@@ -9,7 +9,7 @@ use ore_core::{Account, AccountId, MailStore, MailboxRole};
 use crate::asking::{Asking, ask, stop_asking};
 use crate::autosave::Effect;
 use crate::dock::{ComposerId, Opened};
-use crate::{ComposerHost, close_pane, save};
+use crate::{ComposerHost, save};
 
 /// Moves the composers writing from `account`, which is being removed, to the first account that
 /// stays and can keep drafts, keeping each there at once, and says so; with none, says that the
@@ -32,7 +32,7 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
         }
     }
     for id in closing {
-        close_pane(host, id);
+        host.dock_mut().remove(id);
     }
     let message = match &staying {
         Some(staying) => format!(

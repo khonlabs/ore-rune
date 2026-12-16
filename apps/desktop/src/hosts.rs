@@ -2,10 +2,7 @@
 //! meet the app's state.
 
 mod assistant;
-mod autopilot;
 mod composer;
-mod home;
-mod notes;
 mod sidebar;
 mod workspace;
 
@@ -34,7 +31,6 @@ use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
-use ore_feature_workspace::Shows;
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
 use rune::{El, Image, PointerPress, Tx};
@@ -528,8 +524,8 @@ impl ReaderHost for App {
         composing::open(self, Request::Edit(message));
     }
 
-    fn is_answering(&self, message: MessageId) -> bool {
-        self.dock.answering(message).any(|composer| self.shows_pane(Shows::Draft(composer.number())))
+    fn is_writing(&self) -> bool {
+        !self.dock.is_empty()
     }
 
     fn download_again(&mut self, message: MessageId) {

@@ -143,13 +143,6 @@ fn click(rt: &mut Runtime<Host>, key: &str) {
     settle(rt);
 }
 
-/// Presses `message`'s item in the menu under its More button that translates it, or gives its own
-/// words back.
-fn press_in_menu(rt: &mut Runtime<Host>, message: MessageId) {
-    click(rt, &format!("reader-message-{}-more", message.0));
-    click(rt, "reader-menu-translate");
-}
-
 fn shows(rt: &Runtime<Host>, key: &str) -> bool {
     rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
@@ -167,16 +160,15 @@ fn answer(rt: &mut Runtime<Host>, n: usize, answer: Result<&str, Failure>) {
 
 #[test]
 fn no_provider_no_way_to_translate() {
-    let (mut rt, open, _) = design(Offer::Off, TO);
+    let (rt, open, _) = design(Offer::Off, TO);
     assert!(!shows(&rt, "reader-translate"));
-    click(&mut rt, &format!("reader-message-{}-more", open.0));
-    assert!(shows(&rt, "reader-menu-print") && !shows(&rt, "reader-menu-translate"));
+    assert!(!shows(&rt, &format!("reader-message-{}-translate", open.0)));
 }
 
 #[test]
 fn an_assistant_not_yet_set_up_sends_the_person_to_settings() {
     let (mut rt, open, _) = design(Offer::Unready, TO);
-    press_in_menu(&mut rt, open);
+    click(&mut rt, &format!("reader-message-{}-translate", open.0));
     assert_eq!(rt.state.set_up, 1);
     click(&mut rt, "reader-translate");
     assert_eq!(rt.state.set_up, 2);
@@ -187,7 +179,8 @@ fn an_assistant_not_yet_set_up_sends_the_person_to_settings() {
 #[test]
 fn a_message_reads_in_the_persons_language_in_place_and_gives_its_own_words_back() {
     let (mut rt, open, _) = design(Offer::Ready, TO);
-    press_in_menu(&mut rt, open);
+    let button = format!("reader-message-{}-translate", open.0);
+    click(&mut rt, &button);
     assert_eq!(rt.state.translating, [("รอบสองมาแล้วค่ะ".to_owned(), TO)], "what it says itself, at once");
     assert!(says(&rt, "Translating to English…"));
     assert!(says(&rt, "รอบสองมาแล้วค่ะ"), "its own words show meanwhile");
@@ -203,9 +196,9 @@ fn a_message_reads_in_the_persons_language_in_place_and_gives_its_own_words_back
     click(&mut rt, &format!("reader-translation-{}-translation", open.0));
     assert!(says(&rt, "Round two is up."));
     // Its button does the same, and nothing is asked twice.
-    press_in_menu(&mut rt, open);
+    click(&mut rt, &button);
     assert!(says(&rt, "รอบสองมาแล้วค่ะ"));
-    press_in_menu(&mut rt, open);
+    click(&mut rt, &button);
     assert!(says(&rt, "Round two is up."));
     assert_eq!(rt.state.translating.len(), 1);
 }
@@ -253,7 +246,7 @@ fn a_conversation_already_in_the_persons_language_offers_no_translation_of_the_w
     assert!(!shows(&rt, "reader-translate"));
     assert!(!translate_now(&mut rt));
     // One message still translates when the person asks for it by name.
-    press_in_menu(&mut rt, open);
+    click(&mut rt, &format!("reader-message-{}-translate", open.0));
     assert_eq!(rt.state.translating, [("รอบสองมาแล้วค่ะ".to_owned(), Language::Thai)]);
 }
 
@@ -261,7 +254,7 @@ fn a_conversation_already_in_the_persons_language_offers_no_translation_of_the_w
 fn a_failure_says_why_and_is_tried_again_or_put_away() {
     let (mut rt, open, _) = design(Offer::Ready, TO);
     let id = open.0;
-    press_in_menu(&mut rt, open);
+    click(&mut rt, &format!("reader-message-{id}-translate"));
     let why = Failure::KeyRefused("Invalid API key".to_owned());
     answer(&mut rt, 0, Err(why.clone()));
     assert!(says(&rt, &why.to_string()), "{:?}", texts(&rt));
@@ -279,7 +272,7 @@ fn a_failure_says_why_and_is_tried_again_or_put_away() {
 #[test]
 fn stopping_lets_the_answer_go() {
     let (mut rt, open, _) = design(Offer::Ready, TO);
-    press_in_menu(&mut rt, open);
+    click(&mut rt, &format!("reader-message-{}-translate", open.0));
     click(&mut rt, &format!("reader-translation-{}-stop", open.0));
     assert_eq!(rt.state.reader.translations.of(open), &Translation::None);
     rt.update(|host, _| assert!(!translated(host, AskId(1001), Ok("Late.".to_owned()))));

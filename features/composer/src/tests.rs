@@ -3,18 +3,16 @@ use std::sync::Arc;
 
 use ore_core::{Answer, MessageId, Prefill, Scope, fixture};
 use ore_ui::{Contrast, Theme};
-use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col, row};
+use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
 use super::*;
 use crate::writing::Writing;
 
-/// A window with nothing in it but the composers' panes, keeping drafts in the demo store.
+/// A window with nothing in it but the dock, keeping drafts in the demo store.
 pub(crate) struct Host {
     pub(crate) theme: Theme,
     pub(crate) store: MailStore,
     pub(crate) dock: Dock,
-    /// The panes that show, in the order they were opened.
-    pub(crate) panes: Vec<ComposerId>,
     drafts: u32,
     /// Each message a composer asked to have read: for which composer, and whether with its files.
     pub(crate) reads: Vec<(ComposerId, MessageId, bool)>,
@@ -41,7 +39,6 @@ impl Host {
             theme: Theme::ore(),
             store: fixture::demo(),
             dock: Dock::default(),
-            panes: Vec::new(),
             drafts: 0,
             reads: Vec::new(),
             file_reads: Vec::new(),
@@ -67,16 +64,6 @@ impl ComposerHost for Host {
 
     fn dock_mut(&mut self) -> &mut Dock {
         &mut self.dock
-    }
-
-    fn show_composer(&mut self, composer: ComposerId) {
-        if !self.panes.contains(&composer) {
-            self.panes.push(composer);
-        }
-    }
-
-    fn composer_closed(&mut self, composer: ComposerId) {
-        self.panes.retain(|&pane| pane != composer);
     }
 
     fn new_draft_id(&mut self) -> DraftId {
@@ -156,22 +143,9 @@ fn view_all(host: &Host, cx: &mut Cx<Host>) -> El {
     cx.keyboard_focus_only();
     let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
-    let panes: Vec<El> = host.panes.iter().filter_map(|&id| pane(host, id, scheme, &mut layer)).collect();
+    let dock = view(host, scheme, &mut layer);
     overlays(host, scheme, &mut layer);
-    rune_kit::root(row().w_full().h_full().children(panes), layer)
-}
-
-/// Composer `id` under a bar that puts its pane away and closes it, as the app's panes have.
-fn pane(host: &Host, id: ComposerId, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
-    let button = |key: &str| rune::el().key(id.key(key)).size(24.0, 24.0);
-    let put_away = button("minimize").on_press(move |host: &mut Host| {
-        host.panes.retain(|&pane| pane != id);
-        host.dock.put_away(id);
-    });
-    let bar = row().child(put_away).child(button("close").on_press(move |host: &mut Host| close(host, id)));
-    let content = col().w_full().grow(1.0).min_h(0.0).child(view(host, id, scheme, layer)?);
-    let width = 1200.0 / host.panes.len() as f32;
-    Some(col().key(id.key("pane")).w(width).shrink().min_w(0.0).h_full().child(bar).child(content))
+    rune_kit::root(col().w_full().h_full().children(dock.corner).children(dock.full_size), layer)
 }
 
 pub(crate) fn window() -> Runtime<Host> {
@@ -214,7 +188,7 @@ pub(crate) fn click(rt: &mut Runtime<Host>, key: &str) {
     settle(rt);
 }
 
-/// The composer open, when there is one.
+/// The composer in the dock, when there is one.
 pub(crate) fn only(rt: &Runtime<Host>) -> &Writing {
     let [composer] = rt.state.dock.composers() else { panic!("one composer, not {}", rt.state.dock.composers().len()) };
     composer.writing().expect("writing")
@@ -231,11 +205,10 @@ fn poll_now(rt: &mut Runtime<Host>) -> bool {
 }
 
 #[test]
-fn a_new_message_opens_with_the_keyboard_in_to() {
+fn a_new_message_opens_in_the_corner_with_the_keyboard_in_to() {
     let mut rt = writing_new();
     assert!(rt.find("composer-1-panel").is_some());
-    let id = rt.state.dock.composers()[0].id;
-    assert_eq!(rt.state.dock.title(id), "New Message");
+    assert!(texts(&rt).iter().any(|text| text == "New Message"));
     assert_eq!(focused(only(&rt)), Some(Field::To));
     type_text(&mut rt, "ploy@ore.example");
     assert_eq!(only(&rt).draft.to, "ploy@ore.example");
@@ -496,40 +469,62 @@ fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
 }
 
 #[test]
-fn composers_show_side_by_side_and_a_press_in_one_brings_it_forward_where_it_was_left() {
+fn one_composer_is_expanded_at_a_time_and_its_title_bar_brings_one_forward() {
     let mut rt = writing_new();
     type_text(&mut rt, "ploy@ore.example");
     rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
     settle(&mut rt);
-    assert!(rt.find("composer-1-page").is_some() && rt.find("composer-2-page").is_some());
-    let [first, second] = [0, 1].map(|at| rt.state.dock.composers()[at].id);
-    assert_eq!(rt.state.dock.front(), Some(second));
+    assert!(rt.find("composer-1-page").is_none(), "the first waits as its title bar");
+    assert!(rt.find("composer-1-title-bar").is_some());
+    assert!(rt.find("composer-2-page").is_some());
 
-    // The first makes room for the second over a moment.
-    rt.frame(2.0);
-    rt.frame(4.0);
-    let [x, y, w, h] = rt.presented("composer-1-actions").expect("its foot").0;
-    rt.pointer_down(x + w - 60.0, y + h / 2.0);
-    rt.pointer_up(x + w - 60.0, y + h / 2.0);
-    settle(&mut rt);
-    assert_eq!(rt.state.dock.front(), Some(first));
-    assert_eq!(focused(rt.state.dock.writing(first).unwrap()), Some(Field::To), "where it was left");
+    click(&mut rt, "composer-1-title-bar");
+    assert!(rt.find("composer-1-page").is_some());
+    assert!(rt.find("composer-2-page").is_none());
+    let first = rt.state.dock.composers()[0].writing().unwrap();
+    assert_eq!(focused(first), Some(Field::To), "where it was left");
 
     click(&mut rt, "composer-1-minimize");
-    assert_eq!(rt.state.dock.front(), None);
-    assert_eq!(focused(rt.state.dock.writing(first).unwrap()), None, "put away, it lets go of the keyboard");
+    assert!(rt.find("composer-1-page").is_none());
+    assert!(rt.find("composer-2-page").is_none());
 }
 
 #[test]
-fn a_composer_fits_a_narrow_pane() {
-    let mut rt = Runtime::new(Host::new(), view_all, (400.0, 400.0), Env { system_dark: false, scale: 1.0 });
+fn a_composer_fills_the_window_until_the_dimmed_window_is_clicked() {
+    let mut rt = writing_new();
+    click(&mut rt, "composer-1-full-size");
+    assert!(rt.find("composer-scrim").is_some());
+    let (x, y) = (8.0, 8.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.find("composer-scrim").is_none());
+    assert!(rt.find("composer-1-page").is_some(), "back in the corner");
+}
+
+#[test]
+fn the_dock_says_how_far_it_reaches_along_the_foot() {
+    let mut rt = writing_new();
+    assert_eq!(footprint(&rt.state.dock), 16.0 + 560.0, "the edge, then the expanded composer");
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+    settle(&mut rt);
+    assert_eq!(footprint(&rt.state.dock), 16.0 + 240.0 + 16.0 + 560.0, "a title bar beside it");
+    click(&mut rt, "composer-2-full-size");
+    assert_eq!(footprint(&rt.state.dock), 16.0 + 240.0, "the one filling the window isn't in the corner");
+    rt.update(|host, _| host.dock = Dock::default());
+    assert_eq!(footprint(&rt.state.dock), 0.0);
+}
+
+#[test]
+fn a_composer_fits_a_small_window() {
+    let mut rt = Runtime::new(Host::new(), view_all, (480.0, 400.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
     settle(&mut rt);
-    for part in ["composer-1-panel", "composer-1-send", "composer-1-discard"] {
-        let [x, _, w, _] = rt.presented(part).unwrap_or_else(|| panic!("{part} shows")).0;
-        assert!(x >= 0.0 && x + w <= 400.0, "{part} is in the pane: {x} {w}");
-    }
+    let [x, y, w, h] = rt.presented("composer-1-panel").unwrap().0;
+    assert!(x >= 16.0 && y >= 16.0, "inside the window's edge: {x}, {y}");
+    assert!(x + w <= 480.0 - 16.0 + 0.5 && y + h <= 400.0 - 16.0 + 0.5, "{w}×{h} at {x}, {y}");
+    assert!(rt.find("composer-1-send").is_some(), "its actions still show");
 }
 
 #[test]
@@ -640,8 +635,7 @@ fn an_account_removed_closes_the_replies_to_its_mail_and_moves_what_is_written_f
     settle(&mut rt);
     assert!(rt.find("composer-2-panel").is_none(), "the reply goes with what it answers");
     assert_eq!(rt.state.saves, 1, "what was typed is kept where it went");
-    rt.update(|host, _| host.dock.bring_forward(host.dock.numbered(1).expect("open")));
-    settle(&mut rt);
+    click(&mut rt, "composer-1-title-bar");
     assert!(rt.find("composer-1-alert-dialog").is_some(), "and says so");
 
     rt.update(|host, _| read_original(host, reply, "Lunch?".to_owned()));
@@ -662,8 +656,9 @@ fn a_message_kept_nowhere_asks_before_it_closes() {
     settle(&mut rt);
     click(&mut rt, "composer-1-alert-ok");
 
+    click(&mut rt, "composer-1-minimize");
     click(&mut rt, "composer-1-close");
-    assert!(rt.find("composer-1-close-dialog").is_some(), "closing it asks first");
+    assert!(rt.find("composer-1-close-dialog").is_some(), "closing it, even minimized, asks first");
     assert_eq!(rt.presented_focus_key(), Some("composer-1-close-cancel"));
     rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     settle(&mut rt);
@@ -811,6 +806,35 @@ fn file_of(rt: &Runtime<Host>) -> OutgoingAttachment {
 }
 
 #[test]
+fn composers_that_dont_fit_wait_in_a_menu_and_open_from_it() {
+    let mut rt = Runtime::new(Host::new(), view_all, (900.0, 640.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    for _ in 0..8 {
+        rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+        settle(&mut rt);
+    }
+    assert_eq!(shown_panels(&rt), ["composer-7-panel", "composer-8-panel"], "the newest, beside the one expanded");
+    for key in shown_panels(&rt) {
+        let (x, _) = rt.find(&key).unwrap();
+        assert!((0.0..900.0).contains(&x), "{key} is in the window, at {x}");
+    }
+    assert!(texts(&rt).contains(&"6 More".to_owned()), "{:?}", texts(&rt));
+
+    click(&mut rt, "composer-more");
+    click(&mut rt, "composer-2-more");
+    assert_eq!(rt.state.dock.expanded().map(|id| id.key("panel")), Some("composer-2-panel".to_owned()));
+    assert_eq!(shown_panels(&rt), ["composer-2-panel", "composer-8-panel"], "the newest minimized beside it");
+    assert!(rt.find("composer-2-more").is_none(), "the menu closed");
+}
+
+/// The keys of the composers' panels that show, in the order they lie.
+fn shown_panels(rt: &Runtime<Host>) -> Vec<String> {
+    let is_panel = |key: &str| key.starts_with("composer-") && key.ends_with("-panel");
+    let shown = rt.elements().into_iter().filter(|element| !element.exiting);
+    shown.filter_map(|element| element.key).filter(|key| is_panel(key)).collect()
+}
+
+#[test]
 fn a_draft_written_elsewhere_is_saved_in_its_place() {
     let mut rt = window();
     let elsewhere = message(&rt.state.store, "lunch-re@example.com");
@@ -844,7 +868,7 @@ fn offered(rt: &Runtime<Host>) -> Vec<(&'static str, bool)> {
 }
 
 #[test]
-fn the_menu_bar_is_offered_the_composers_commands_on_the_one_in_front() {
+fn the_menu_bar_is_offered_the_composers_commands_on_the_expanded_one() {
     let mut rt = window();
     assert!(offered(&rt).iter().all(|&(_, enabled)| !enabled), "no composer, nothing to do");
     let mut ran = true;
@@ -881,7 +905,7 @@ fn the_menu_bar_is_offered_the_composers_commands_on_the_one_in_front() {
     assert_eq!(offered(&rt)[0], ("Send", true));
 
     click(&mut rt, "composer-1-minimize");
-    assert!(offered(&rt).iter().all(|&(_, enabled)| !enabled), "put away, it isn't the one written in");
+    assert!(offered(&rt).iter().all(|&(_, enabled)| !enabled), "minimized, it isn't the one written in");
 }
 
 #[test]

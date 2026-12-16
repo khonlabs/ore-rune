@@ -241,14 +241,3 @@ fn removing_an_account_forgets_the_logos_of_those_who_wrote_to_it() {
     settle(&mut rt, &woken);
     assert!(rt.state.avatars.logo("rust-weekly.example").is_none(), "its logo went with it");
 }
-
-#[test]
-fn recents_has_the_logos_of_those_who_wrote_though_no_list_shows_them() {
-    let (mut rt, woken) = crate::testing::window(crate::testing::scene("home-recents"));
-    crate::testing::settle(&mut rt, &woken);
-    assert!(!rt.state.shows_pane(Shows::List), "home alone");
-    let faces = sidebar::faces(&rt.state);
-    let from_companies: Vec<&&str> = faces.iter().filter(|email| email.contains("rust-weekly")).collect();
-    assert!(!from_companies.is_empty());
-    assert!(from_companies.iter().all(|email| rt.state.logo(email).is_some()));
-}

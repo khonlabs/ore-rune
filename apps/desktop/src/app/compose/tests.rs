@@ -7,7 +7,6 @@ use ore_core::{
     OutgoingAttachment, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
 use ore_feature_composer::{self as composer, Request};
-use ore_feature_workspace::Shows;
 use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
 use rune::{Key, Runtime};
@@ -15,8 +14,8 @@ use rune::{Key, Runtime};
 use crate::app::App;
 use crate::app::sync::Providers;
 use crate::testing::{
-    begin_message, click, command, demo, press, reading, rows, sent_from, settle, shift_command, shows, texts, told,
-    type_text, typing, window,
+    click, command, demo, press, reading, rows, sent_from, settle, shift_command, shows, texts, told, type_text,
+    typing, window,
 };
 
 fn drafts(app: &App, mailbox: ore_core::MailboxId) -> Vec<MessageId> {
@@ -24,9 +23,9 @@ fn drafts(app: &App, mailbox: ore_core::MailboxId) -> Vec<MessageId> {
 }
 
 #[test]
-fn add_and_command_n_open_composers_side_by_side_with_the_keyboard_in_to() {
+fn the_new_message_button_and_command_n_open_composers_with_the_keyboard_in_to() {
     let (mut rt, woken) = window(demo());
-    begin_message(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
     assert!(rt.find("composer-1-page").is_some());
     assert!(typing(&mut rt), "the keyboard is in To");
 
@@ -34,27 +33,21 @@ fn add_and_command_n_open_composers_side_by_side_with_the_keyboard_in_to() {
     press(&mut rt, Key::Text("n".to_owned()), command());
     settle(&mut rt, &woken);
     assert!(rt.find("composer-2-page").is_some());
-    let drafts = |rt: &Runtime<App>| {
-        let panes = rt.state.workspace.tab().panes().iter();
-        panes.filter(|pane| matches!(pane.shows, Shows::Draft(_))).map(|pane| pane.shows).collect::<Vec<_>>()
-    };
-    assert_eq!(drafts(&rt), [Shows::Draft(1), Shows::Draft(2)], "each in a pane of its own");
+    assert!(rt.find("composer-1-page").is_none(), "the first waits minimized");
 }
 
 #[test]
 fn a_draft_is_kept_once_typing_pauses_and_when_the_window_closes() {
     let (mut rt, woken) = window(demo());
     let before = drafts(&rt.state, fixture::PERSONAL_DRAFTS).len();
-    begin_message(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
     type_text(&mut rt, "ploy@ore.example");
     assert_eq!(drafts(&rt.state, fixture::PERSONAL_DRAFTS).len(), before, "not while typing");
     rt.frame(1.0);
     assert_eq!(drafts(&rt.state, fixture::PERSONAL_DRAFTS).len(), before + 1, "kept once it paused");
 
-    // Away in the top bar and back, the keyboard is where it was.
-    let pane = rt.state.workspace.tab().pane_showing(Shows::Draft(1)).expect("its pane");
-    click(&mut rt, &woken, &pane.key("minimize"));
-    click(&mut rt, &woken, &pane.key("pill"));
+    click(&mut rt, &woken, "composer-1-title-bar");
+    click(&mut rt, &woken, "composer-1-title-bar");
     type_text(&mut rt, ", nok@ore.example");
     rt.update(|app, tx| app.close(tx));
     let kept = drafts(&rt.state, fixture::PERSONAL_DRAFTS);
@@ -93,24 +86,6 @@ fn a_reply_to_mail_written_in_html_alone_keeps_the_levels_of_what_it_quoted() {
     let writing = rt.state.dock.enclosures().map(|(_, enclosure)| enclosure.text()).next().expect("it quotes");
     assert!(writing.contains("\n>> Lunch on Friday?\n"), "its text, as the message's text part goes: {writing}");
     assert!(writing.contains("\n>>> Shall we meet?"), "each level it quoted stays a level deeper");
-}
-
-#[test]
-fn the_reply_bar_stands_aside_for_an_answer_beside_it_alone() {
-    let (app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
-    let (mut rt, woken) = window(app);
-    rt.update(|app, _| {
-        app.new_message();
-    });
-    settle(&mut rt, &woken);
-    assert!(rt.presented("reader-bar").is_some(), "a message of its own answers nothing here");
-
-    click(&mut rt, &woken, "reader-reply-all");
-    assert!(rt.presented("reader-bar").is_none(), "its answer is being written beside it");
-
-    rt.update(move |app, _| app.open_in_tab(open));
-    settle(&mut rt, &woken);
-    assert!(rt.presented("reader-bar").is_some(), "the answer is in the other tab");
 }
 
 #[test]
@@ -204,7 +179,7 @@ fn files_dropped_on_a_composer_are_read_off_the_window_thread_and_attached() {
     let path = folder.path().join("agenda.txt");
     std::fs::write(&path, "10:00 design review").unwrap();
     let (mut rt, woken) = window(demo());
-    begin_message(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
     let (x, y) = rt.find("composer-1-panel").unwrap();
     rt.drop_files(vec![path, folder.path().join("missing.pdf")], Some((x, y)));
     settle(&mut rt, &woken);
@@ -231,7 +206,7 @@ fn what_is_no_file_or_too_large_to_send_is_said_and_holds_nothing_up() {
         std::iter::once(pipe).chain(dropped).collect()
     };
     let (mut rt, woken) = window(demo());
-    begin_message(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
     let (x, y) = rt.find("composer-1-panel").unwrap();
     rt.drop_files(dropped, Some((x, y)));
     settle(&mut rt, &woken);
@@ -246,17 +221,15 @@ fn what_is_no_file_or_too_large_to_send_is_said_and_holds_nothing_up() {
 }
 
 #[test]
-fn notices_keep_clear_of_what_is_pressed_along_the_foot_of_a_composer() {
+fn notices_keep_clear_of_the_composer_in_the_corner() {
     let (mut rt, woken) = window(demo());
-    begin_message(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
     rt.update(|app, _| app.tell("Couldn’t keep your draft: disk full.".to_owned()));
-    settle(&mut rt, &woken);
-    rt.settle_all();
     rt.frame(1.0 / 60.0);
     let [id] = told(&rt).iter().map(|(id, _)| *id).collect::<Vec<_>>()[..] else { panic!("one notice") };
     let notice = rt.presented(&format!("notice-{id}")).unwrap().0;
-    let send = rt.presented("composer-1-send").unwrap().0;
-    assert!(notice[1] + notice[3] <= send[1], "the notice {notice:?} ends over Send {send:?}");
+    let composer = rt.presented("composer-1-panel").unwrap().0;
+    assert!(notice[0] + notice[2] <= composer[0], "the notice {notice:?} ends before the composer {composer:?}");
 }
 
 #[test]
@@ -276,11 +249,11 @@ fn a_mailto_link_in_a_message_opens_a_composer_filled_in_as_it_asks() {
 fn a_new_message_goes_from_the_account_of_the_mailbox_shown_or_the_first() {
     let (mut rt, woken) = window(demo());
     rt.update(|app, _| app.open_scope(Scope::Mailbox(fixture::WORK_INBOX)));
-    begin_message(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
     assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <nok@ore.example>", "Work's own Inbox shows");
 
     rt.update(|app, _| app.open_scope(Scope::AllInboxes));
-    begin_message(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
     assert_eq!(sent_from(&rt, 2), "Nok Chaiyo <nok@example.com>", "every account's mail shows");
 }
 

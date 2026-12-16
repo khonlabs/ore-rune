@@ -51,7 +51,7 @@ use ore_ai::{AskId, ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, CalendarStore};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
-use ore_core::{Body, Changes, MailStore, MessageId, Note, NoteChange, OutgoingAttachment};
+use ore_core::{Body, Changes, MailStore, MessageId, OutgoingAttachment};
 use ore_feature_composer::{ComposerId, Original};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_mime::enclosing::enclosable;
@@ -127,8 +127,6 @@ pub(crate) struct Loaded {
     /// Why the chats kept couldn't be read, when they couldn't, as a sentence: they were let go,
     /// and `chats` is empty.
     pub(crate) chats_unread: Option<String>,
-    /// The person's notes, in no order of their own.
-    pub(crate) notes: Vec<Note>,
 }
 
 /// The window's side of the disk thread.
@@ -203,8 +201,6 @@ enum Job {
     ClearLogos,
     /// Keep the chats with the assistant that changed, and forget those that are gone.
     Chats(Vec<ChatChange>),
-    /// Write what became of the person's notes.
-    Notes(Vec<NoteChange>),
     Close,
 }
 
@@ -227,7 +223,6 @@ impl Disk {
             database: None,
             unsaved: Changes::default(),
             unsaved_calendars: CalendarChanges::default(),
-            unsaved_notes: Vec::new(),
             answers: answers.clone(),
             wake,
             finds: finds.clone(),
@@ -345,14 +340,6 @@ impl Disk {
         self.send(Job::ClearLogos);
     }
 
-    /// Writes what became of the person's notes: each kept as it now reads, or forgotten. Nothing
-    /// goes when none changed.
-    pub(crate) fn keep_notes(&mut self, changes: Vec<NoteChange>) {
-        if !changes.is_empty() {
-            self.send(Job::Notes(changes));
-        }
-    }
-
     /// Writes what became of the person's chats with the assistant: each kept as it now is, or
     /// forgotten. Nothing goes when none changed.
     pub(crate) fn keep_chats(&mut self, changes: Vec<ChatChange>) {
@@ -409,7 +396,6 @@ struct Keeper {
     database: Option<Database>,
     unsaved: Changes,
     unsaved_calendars: CalendarChanges,
-    unsaved_notes: Vec<NoteChange>,
     answers: Sender<Done>,
     wake: Wake,
     /// How many finds the window has asked for.
@@ -472,10 +458,7 @@ impl Keeper {
             Job::KeepLogo { domain, kept } => self.keep_logo(&domain, &kept),
             Job::ClearLogos => self.clear_logos(),
             Job::Chats(changes) => self.keep_chats(&changes),
-            Job::Notes(changes) => self.keep_notes(changes),
             Job::Close => {
-                // Those a failed save left have this last chance.
-                self.keep_notes(Vec::new());
                 self.scrub();
                 // Closing the connection folds its write-ahead log back into the file.
                 self.database = None;
@@ -666,24 +649,6 @@ impl Keeper {
         }
     }
 
-    /// Writes what became of the notes, with any a failed save left. They are the person's own
-    /// words, so a failing disk is told of, once.
-    fn keep_notes(&mut self, changes: Vec<NoteChange>) {
-        let Some(database) = &mut self.database else { return };
-        let failing = !self.unsaved_notes.is_empty();
-        // What a note last became is all there is to write of it.
-        self.unsaved_notes.retain(|left| !changes.iter().any(|change| change.note() == left.note()));
-        self.unsaved_notes.extend(changes);
-        if self.unsaved_notes.is_empty() {
-            return;
-        }
-        match database.save_notes(&self.unsaved_notes) {
-            Ok(()) => self.unsaved_notes.clear(),
-            Err(err) if !failing => self.answer(Done::SaveFailed(err.to_string())),
-            Err(_) => {}
-        }
-    }
-
     fn answer(&self, done: Done) {
         // Sending fails only once the window has gone, and with it anyone to wake.
         if self.answers.send(done).is_ok() {
@@ -706,13 +671,11 @@ fn load(path: &Path) -> Result<(Database, Loaded), String> {
         Ok(saved) => (CalendarStore::load(saved), None),
         Err(err) => (CalendarStore::new(), Some(let_calendars_go(&mut database, &err))),
     };
-    // The person's own words: a file that can't give them back isn't opened without them.
-    let notes = database.notes().map_err(|err| couldnt(&err))?;
     let (chats, chats_unread) = match database.chats() {
         Ok(chats) => (chats, None),
         Err(err) => (Vec::new(), Some(let_chats_go(&mut database, &err))),
     };
-    Ok((database, Loaded { mail, calendars, calendars_unread, chats, chats_unread, notes }))
+    Ok((database, Loaded { mail, calendars, calendars_unread, chats, chats_unread }))
 }
 
 /// Lets go of the chats with the assistant `database` keeps, which can't be read, `err` saying

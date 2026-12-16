@@ -1,11 +1,9 @@
-//! The tabs a window has open and the panes in each. A tab is never empty: it starts as home, and
-//! when its last pane closes it is home again.
+//! The tabs a window has open and the panes in each. A tab is never empty: it opens on the mail, its
+//! list beside the page ([`MAIL`]), and when its last pane closes it is that again.
 
-use ore_core::{MessageId, NoteId, Scope, Selection};
+use ore_core::{MessageId, Scope, Selection};
 use ore_ui::panes::Carry;
 use rune_kit::shell::TabDragState;
-
-use crate::trail::{Trail, Visit, Way};
 
 /// One tab, for as long as it is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,34 +27,28 @@ impl PaneId {
     }
 }
 
-/// What a pane shows. A tab has one of each at most, but for notes and drafts, which are each
-/// their own and open in one tab at a time.
+/// What a pane shows. A tab has one of each at most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Shows {
     /// The messages of the scope chosen in the sidebar.
     List,
-    /// The message open, or home while none is.
+    /// The message open, or the scope at a glance while none is.
     Page,
     /// The assistant's chat about the mail in the tab.
     Chat,
-    /// The scope at a glance.
-    Glance,
     Calendar,
-    /// What the assistant proposes to do with the mail in the list.
-    Autopilot,
-    Note(NoteId),
-    /// The message being written in this composer, by its number.
-    Draft(u64),
 }
+
+/// What a tab opens with: the mail, its list beside the page.
+const MAIL: [Shows; 2] = [Shows::List, Shows::Page];
 
 impl Shows {
     /// The narrowest a pane of it gets beside others, in points.
     pub fn least(self) -> f32 {
         match self {
-            Self::List | Self::Note(_) => 280.0,
-            Self::Chat | Self::Autopilot => 320.0,
-            Self::Page | Self::Glance => 360.0,
-            Self::Draft(_) => 400.0,
+            Self::List => 280.0,
+            Self::Chat => 320.0,
+            Self::Page => 360.0,
             Self::Calendar => 560.0,
         }
     }
@@ -64,8 +56,8 @@ impl Shows {
     /// What share of the width a pane of it opens with, against the others'.
     fn weight(self) -> f32 {
         match self {
-            Self::List | Self::Chat | Self::Note(_) | Self::Autopilot => 2.0,
-            Self::Page | Self::Glance | Self::Draft(_) => 3.0,
+            Self::List | Self::Chat => 2.0,
+            Self::Page => 3.0,
             Self::Calendar => 5.0,
         }
     }
@@ -76,7 +68,7 @@ impl Shows {
         match self {
             Self::List => 0,
             Self::Page => 1,
-            _ => 2,
+            Self::Chat | Self::Calendar => 2,
         }
     }
 }
@@ -127,7 +119,6 @@ pub struct Tab {
     panes: Vec<Pane>,
     /// Where the person left its mail: the host has where they are while the tab shows.
     left: Place,
-    trail: Trail,
 }
 
 impl Tab {
@@ -180,15 +171,15 @@ pub struct Workspace {
     pub(crate) carry: Carry,
     /// The tab the pointer carries along the strip.
     pub(crate) dragging: TabDragState,
-    /// Whether the menu of what is added to a tab is open.
+    /// Whether the menu of the panes a tab can have beside its own is open.
     pub(crate) adding: bool,
 }
 
 impl Default for Workspace {
-    /// One tab: the list beside the page.
+    /// One tab, on the mail.
     fn default() -> Self {
         let mut workspace = Self::empty();
-        workspace.add_tab(&[Shows::List, Shows::Page], Place::default());
+        workspace.add_tab(&MAIL, Place::default());
         workspace
     }
 }
@@ -230,13 +221,14 @@ impl Workspace {
         self.made
     }
 
-    /// Adds a tab of `shows` at `place` after the one that shows, and shows it.
+    /// Adds a tab of `shows`, the mail where that is none, at `place` after the one that shows, and
+    /// shows it.
     fn add_tab(&mut self, shows: &[Shows], place: Place) -> TabId {
         let id = TabId(self.number());
         let at = if self.tabs.is_empty() { 0 } else { self.at() + 1 };
-        self.tabs.insert(at, Tab { id, panes: Vec::new(), left: place, trail: Trail::default() });
+        self.tabs.insert(at, Tab { id, panes: Vec::new(), left: place });
         self.shown = id;
-        for &shows in shows {
+        for &shows in if shows.is_empty() { &MAIL } else { shows } {
             self.open(shows);
         }
         self.show(id);
@@ -249,11 +241,11 @@ impl Workspace {
         self.tab_mut().panes.iter_mut().for_each(|pane| pane.joined = false);
     }
 
-    /// Opens a tab of `shows`, home where that is none, after the one that shows, which the person
-    /// leaves at `leaving`. The new tab's mail is at `place`.
+    /// Opens a tab of `shows`, the mail where that is none, after the one that shows, which the
+    /// person leaves at `leaving`. The new tab's mail is at `place`.
     pub fn open_tab(&mut self, shows: &[Shows], place: Place, leaving: Place) -> TabId {
         self.tab_mut().left = leaving;
-        self.add_tab(if shows.is_empty() { &[Shows::Page] } else { shows }, place)
+        self.add_tab(shows, place)
     }
 
     /// Shows tab `id`, leaving the one that shows at `leaving`: where the person left the mail of
@@ -284,19 +276,16 @@ impl Workspace {
         }
     }
 
-    /// Closes tab `id` and gives it back, with where the person left the mail of the tab that
-    /// shows in its place, where it was the one that did: the one after it, else before. The last
-    /// tab is home again instead.
-    pub fn close_tab(&mut self, id: TabId) -> Option<(Tab, Option<Place>)> {
-        let at = self.tabs.iter().position(|tab| tab.id == id)?;
-        let showed = id == self.shown;
-        let closed = self.tabs.remove(at);
-        if self.tabs.is_empty() {
-            self.add_tab(&[Shows::Page], Place::default());
-        } else if showed {
-            self.show(self.tabs[at.min(self.tabs.len() - 1)].id);
+    /// Closes tab `id`, unless it is the only one. Where it was the one that showed, the one after
+    /// it shows in its place, else the one before: where the person left the mail of that one.
+    pub fn close_tab(&mut self, id: TabId) -> Option<Place> {
+        let at = self.tabs.iter().position(|tab| tab.id == id).filter(|_| self.tabs.len() > 1)?;
+        self.tabs.remove(at);
+        if id != self.shown {
+            return None;
         }
-        Some((closed, showed.then(|| self.tab().left.clone())))
+        self.show(self.tabs[at.min(self.tabs.len() - 1)].id);
+        Some(self.tab().left.clone())
     }
 
     /// Moves the tab at `from` in the strip to `to`.
@@ -328,20 +317,6 @@ impl Workspace {
         id
     }
 
-    /// Has pane `id` show `shows` instead, for the person to use: home turning into what they
-    /// began there. Where another pane of the tab shows it already, that one is used, and `id`
-    /// stays as it is.
-    pub fn turn(&mut self, id: PaneId, shows: Shows) -> PaneId {
-        if self.tab().pane_showing(shows).is_some() {
-            return self.open(shows);
-        }
-        if let Some(pane) = self.tab_mut().panes.iter_mut().find(|pane| pane.id == id) {
-            pane.shows = shows;
-        }
-        self.use_pane(id);
-        id
-    }
-
     /// The person used pane `id` of the tab that shows, which opens it where it was minimized.
     pub fn use_pane(&mut self, id: PaneId) {
         self.tab_mut().use_pane(id);
@@ -357,32 +332,21 @@ impl Workspace {
         }
     }
 
-    /// Closes the pane that shows `shows`: in the tab that shows, where it has one, else in
-    /// whichever tab it is. A tab whose last pane it was is home again; one left with none open has
-    /// the one used last open.
+    /// Closes the pane of the tab that shows that has `shows`. Where it was the last, the tab is on
+    /// the mail again; where those left were all put away, the one used last comes back.
     pub fn close(&mut self, shows: Shows) {
-        for at in std::iter::once(self.shown_at()).chain(0..self.tabs.len()) {
-            let Some(id) = self.tabs[at].pane_showing(shows) else { continue };
-            self.tabs[at].panes.retain(|pane| pane.id != id);
-            if self.tabs[at].panes.is_empty() {
-                let id = PaneId(self.number());
-                let share = Shows::Page.weight();
-                self.tabs[at].panes.push(Pane {
-                    id,
-                    shows: Shows::Page,
-                    share,
-                    stand: Stand::Open,
-                    used: 1,
-                    joined: false,
-                });
+        self.tab_mut().panes.retain(|pane| pane.shows != shows);
+        if self.tab().panes.is_empty() {
+            for shows in MAIL {
+                self.open(shows);
             }
-            let tab = &mut self.tabs[at];
-            if tab.focused().is_none()
-                && let Some(last) = tab.panes.iter().max_by_key(|pane| pane.used).map(|pane| pane.id)
-            {
-                tab.use_pane(last);
-            }
-            return;
+            self.show(self.shown);
+        }
+        let tab = self.tab_mut();
+        if tab.focused().is_none()
+            && let Some(last) = tab.panes.iter().max_by_key(|pane| pane.used).map(|pane| pane.id)
+        {
+            tab.use_pane(last);
         }
     }
 
@@ -409,22 +373,7 @@ impl Workspace {
         }
     }
 
-    /// The person is at `visit` in the mail of the tab that shows.
-    pub fn follow(&mut self, visit: Visit) {
-        self.tab_mut().trail.follow(visit);
-    }
-
-    /// Whether the tab that shows has somewhere to go `way`.
-    pub fn can_go(&self, way: Way) -> bool {
-        self.tab().trail.can_go(way)
-    }
-
-    /// Goes one place `way` along the trail of the tab that shows: where to, if there is one.
-    pub fn go(&mut self, way: Way) -> Option<Visit> {
-        self.tab_mut().trail.go(way)
-    }
-
-    /// The tabs as they were kept, the one at `shown` showing: one of nothing is home. None to
+    /// The tabs as they were kept, the one at `shown` showing: one of nothing is on the mail. None to
     /// restore leaves the window as it first opens.
     pub fn restored(kept: Vec<KeptTab>, shown: usize) -> Self {
         if kept.is_empty() {
@@ -434,7 +383,7 @@ impl Workspace {
         let mut ids = Vec::new();
         for KeptTab { panes, place } in kept {
             let shows: Vec<Shows> = panes.iter().map(|pane| pane.shows).collect();
-            ids.push(workspace.add_tab(if shows.is_empty() { &[Shows::Page] } else { &shows }, place));
+            ids.push(workspace.add_tab(&shows, place));
             let tab = workspace.tab_mut();
             for kept in &panes {
                 if let Some(pane) = tab.panes.iter_mut().find(|pane| pane.shows == kept.shows) {

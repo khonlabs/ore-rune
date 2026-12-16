@@ -122,9 +122,8 @@ pub(crate) fn flag<H: MessageListHost>(id: MessageId, gist: &Gist, scheme: &Sche
     if gist.flagged { flag } else { flag.group_opacity(0.0, 1.0) }
 }
 
-/// Gmail's importance marker, where the account marks importance, among the row's other marks at
-/// the end of its first line, so that every sender starts on one edge: filled while the row is
-/// important, else showing while the pointer is on the row. A press turns it over.
+/// Gmail's importance marker before the sender, where the account marks importance: filled while
+/// the row is important, else showing while the pointer is on the row. A press turns it over.
 pub(crate) fn importance<H: MessageListHost>(id: MessageId, important: bool, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let button = if important {

@@ -5,10 +5,9 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use ore_core::fixture;
 use ore_feature_workspace::{PaneId, Shows};
 use rune::motion_gate::{self, AllowRow, Job, Recording, Run};
-use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
+use rune::{ElementInfo, Key, KeyEvent, Runtime};
 
 use crate::app::App;
 use crate::testing::{scene, settle, shift_command, window};
@@ -19,26 +18,22 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("text-swap", "", "", "what is named anew reads so at once, as a browser's tab does"),
     AllowRow::new("pop-in", "panes/", "new-tab|t-1", "turning to a tab shows it at once"),
     AllowRow::new("pop-out", "panes/", "new-tab|t-1", "turning to a tab shows it at once"),
-    AllowRow::new("pop-out", "-list", "space-1|t-1", "one account's mailboxes take the place of everyone's at once"),
-    AllowRow::new("pop-out", "pane-3-body/home", "message-4", "a message takes home's place at once"),
+    AllowRow::new("pop-out", "-body/overview", "message-4", "a message takes the overview's place at once"),
     AllowRow::new("pop-out", "reader/reader-4", "message-4", "a message takes the last one's place at once"),
-    AllowRow::new("pop-out", "home-quick", "home: type", "what is typed takes the place of what there is to begin"),
-    AllowRow::new("jump", "home-suggestion", "home: type", "every letter is answered at once"),
     // What crosses for a moment as it moves.
-    AllowRow::new("ink-overlap", "", "scope-flagged|space-", "another mailbox crossfades in"),
-    AllowRow::new("remount", "message-rows/", "scope-flagged|space-", "another mailbox crossfades in"),
-    AllowRow::new(
-        "ink-overlap",
-        "section-title",
-        "t-1|message-4",
-        "Recents comes in as the sections under it make way",
-    ),
-    AllowRow::new("ink-overlap", "label", "t-1|message-4", "a conversation comes in as those under it make way"),
-    AllowRow::new("ink-overlap", "section-title", "open an account", "the next account passes them as they fade in"),
-    AllowRow::new("ink-overlap", "", "add-note", "the menu fades out over the pane it added"),
+    AllowRow::new("ink-overlap", "", "scope-flagged", "another mailbox crossfades in"),
+    AllowRow::new("remount", "message-rows/", "scope-flagged", "another mailbox crossfades in"),
+    AllowRow::new("ink-overlap", "", "add-calendar", "the calendar's sidebar crossfades in for the mail's"),
     AllowRow::new("ink-overlap", "title/label", "new-tab", "the kit fades a tab's name between its two inks"),
+    AllowRow::new("remount", "title/label", "new-tab", "a new tab is on every Inbox, as the one left was"),
     AllowRow::new("ink-overlap", "-header/", "close Chat", "messages' addresses and dates trade lines").max(2),
-    AllowRow::new("jerk", "-slot", "close|minimize|carry", "a pane goes far on the spring all in the window moves on"),
+    AllowRow::new("ink-overlap", "overview-kept", "sidebar", "a card gives up a line as the page widens").max(2),
+    AllowRow::new(
+        "jerk",
+        "-slot",
+        "close|minimize|carry|add-calendar",
+        "a pane goes far on the spring all in the window moves on",
+    ),
     AllowRow::new(
         "appear-then-jump",
         "panes/",
@@ -47,7 +42,14 @@ const ALLOW: &[AllowRow] = &[
     ),
     // What nobody sees.
     AllowRow::new("", "sidebar-peek-edge", "", "the edge that calls the sidebar up draws nothing"),
-    AllowRow::new("never-settles", "status/close", "new-tab", "a close button that is not shown").max(1),
+    AllowRow::new(
+        "never-settles",
+        "",
+        "side-by-side: new-tab",
+        "the tabs follow the sidebar's edge through the last hundredths of a point of its spring",
+    ),
+    AllowRow::new("pixel-jitter", "title/label", "side-by-side: new-tab", "the tabs follow the sidebar's edge").max(1),
+    AllowRow::new("never-settles", "status/close", "browsing: new-tab", "a close button that is not shown").max(1),
     AllowRow::new("overshoot", "reader-files", "message-4", "its body comes a frame later, as it fades in").max(1),
     AllowRow::new("pixel-jitter", "", "message-4", "what is read goes from medium to regular, and its count changes"),
 ];
@@ -189,34 +191,6 @@ fn read_down() -> Recording {
     played.run.rec
 }
 
-/// The personal account's mailboxes opened by its name, then closed again.
-fn account_opened() -> Recording {
-    let mut played = Played::at("home-recents");
-    let name = played.run.rt.state.store.account(fixture::PERSONAL).expect("the demo's").title().to_owned();
-    for _ in 0..2 {
-        let named = |e: &ElementInfo| e.key.as_deref() == Some("section-header") && e.label.as_deref() == Some(&*name);
-        let header = played.run.rt.elements().into_iter().find(named);
-        let [x, y, w, h] = header.expect("no header").rect;
-        played.act("press the account", |rt| {
-            rt.pointer_move(x + w / 2.0, y + h / 2.0);
-            rt.pointer_down(x + w / 2.0, y + h / 2.0);
-            rt.pointer_up(x + w / 2.0, y + h / 2.0);
-        });
-        played.play(REST);
-    }
-    played.run.rec
-}
-
-fn typed() -> Recording {
-    let mut played = Played::at("home");
-    for letter in ["d", "e", "s", "i", "g", "n"] {
-        played.act("type", |rt| rt.key(KeyEvent { key: Key::Text(letter.to_owned()), mods: Mods::default() }));
-        played.play(0.12);
-    }
-    played.play(REST);
-    played.run.rec
-}
-
 /// The pointer comes to `key`, presses it and lets go elsewhere, so that nothing comes of it.
 fn touched(name: &'static str, key: &'static str) -> (String, Job) {
     let job = move || {
@@ -265,27 +239,20 @@ fn sidebar_put_away_and_back() -> Recording {
 #[test]
 fn what_the_person_does_in_the_window_moves_as_one_glide() {
     let cells: Vec<(String, Job)> = vec![
-        played("browsing", &["add", "add-note"]),
         played("browsing", &["new-tab"]),
-        played("home", &["home-note"]),
-        played("home", &["home-chat"]),
-        played("home", &["home-compose"]),
-        played("home", &["home-autopilot"]),
-        played("home", &["t-1"]),
+        played("browsing", &["add-pane", "add-calendar"]),
+        played("new-tab", &["t-1"]),
         played("side-by-side", &["new-tab", "t-1"]),
         played("browsing", &["message-4", "message-5"]),
         played("browsing", &["scope-flagged"]),
         on_pane("browsing", Shows::Page, "close", ""),
         on_pane("browsing", Shows::List, "minimize", "pill"),
-        on_pane("side-by-side", Shows::Chat, "close", ""),
-        touched("home", "home-note"),
-        touched("home", "add"),
-        ("home: type".into(), Box::new(typed)),
+        on_pane("assistant", Shows::Chat, "close", ""),
+        touched("browsing", "new-message"),
+        touched("browsing", "add-pane"),
         ("browsing: carry the list".into(), Box::new(carried)),
         ("browsing: sidebar".into(), Box::new(sidebar_put_away_and_back)),
         ("reading: read down".into(), Box::new(read_down)),
-        ("home-recents: open an account".into(), Box::new(account_opened)),
-        played("home-recents", &["space-1", "space-all"]),
     ];
     motion_gate::gate_rows(cells, ALLOW);
 }

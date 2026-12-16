@@ -13,13 +13,13 @@ use crate::testing::{click, command, press, reading, scene, settle, shift_comman
 
 /// Ore's narrowest window, as tall as the reading scenes' snapshots.
 const NARROWEST: (f32, f32) = (720.0, 760.0);
-/// One with room for the sidebar beside the list and the page, but not beside a chat too.
+/// One with room for the sidebar beside the list and the page, but not beside the assistant too.
 const NARROW: (f32, f32) = (1024.0, 760.0);
 const WIDE: (f32, f32) = (1200.0, 760.0);
 
 /// How wide the sidebar first opens, and the least of each pane's content: a point short of the
 /// pane's own least on each side, for the pane's edge.
-const SIDEBAR: f32 = 208.0;
+const SIDEBAR: f32 = 240.0;
 const LIST: f32 = 278.0;
 const PAGE: f32 = 358.0;
 const CHAT: f32 = 318.0;
@@ -34,7 +34,7 @@ fn reading_in(size: (f32, f32)) -> (Runtime<App>, mpsc::Receiver<()>) {
     (rt, woken)
 }
 
-/// The same, the assistant set up and a chat about the conversation beside it.
+/// The same, the assistant set up and open beside the conversation.
 fn asking_in(size: (f32, f32)) -> (Runtime<App>, mpsc::Receiver<()>) {
     let (mut rt, woken) = window_sized(scene("assistant"), size);
     settle(&mut rt, &woken);
@@ -67,15 +67,15 @@ fn resize(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, size: (f32, f32)) {
 
 #[test]
 fn the_sidebar_docks_where_the_panes_keep_their_least_widths_beside_it() {
-    let (least, panes) = (168.0, 648.0);
-    assert_eq!(Room::of(823.0, least, panes), Room::Over);
-    assert_eq!(Room::of(824.0, least, panes), Room::Docked(168.0));
+    let (least, panes) = (184.0, 648.0);
+    assert_eq!(Room::of(839.0, least, panes), Room::Over);
+    assert_eq!(Room::of(840.0, least, panes), Room::Docked(184.0));
     assert_eq!(Room::of(1200.0, least, panes), Room::Docked(544.0));
 }
 
 #[test]
 fn a_narrow_window_folds_the_sidebar_away_and_keeps_the_list_and_the_reader_at_their_least() {
-    for width in [720.0, 800.0, 823.0] {
+    for width in [720.0, 800.0, 839.0] {
         let (rt, _woken) = reading_in((width, 760.0));
         assert_eq!(rect(&rt, "sidebar-pane")[2], 0.0, "at {width}, the sidebar takes no room");
         assert!(!sidebar_on_screen(&rt), "at {width}");
@@ -92,9 +92,9 @@ fn a_narrow_window_folds_the_sidebar_away_and_keeps_the_list_and_the_reader_at_t
 
 #[test]
 fn a_window_with_less_room_than_the_sidebars_width_docks_it_narrower() {
-    let (rt, _woken) = reading_in((840.0, 760.0));
+    let (rt, _woken) = reading_in((860.0, 760.0));
     let panes = Fit::wants(rt.state.workspace.tab());
-    assert_eq!(rect(&rt, "sidebar-pane")[2], 840.0 - panes - space::SM);
+    assert_eq!(rect(&rt, "sidebar-pane")[2], 860.0 - panes - space::SM);
     assert!(rect(&rt, "message-list")[2] >= LIST && rect(&rt, "reader")[2] >= PAGE);
     assert_eq!(rt.state.sidebar.width(), SIDEBAR, "the width the person left it at is kept");
 
@@ -161,7 +161,7 @@ fn a_window_widened_again_docks_the_sidebar_as_the_person_left_it() {
 }
 
 #[test]
-fn a_chat_opened_beside_the_mail_takes_its_room_from_the_sidebar_before_any_pane() {
+fn the_assistant_opened_beside_the_mail_takes_its_room_from_the_sidebar_before_any_pane() {
     let (mut rt, woken) = reading_in(NARROW);
     assert_eq!(rect(&rt, "sidebar-pane")[2], SIDEBAR);
 
@@ -174,13 +174,21 @@ fn a_chat_opened_beside_the_mail_takes_its_room_from_the_sidebar_before_any_pane
     let (list, page, chat) = (rect(&rt, "message-list"), rect(&rt, "reader"), rect(&rt, "assistant"));
     assert!(list[2] >= LIST && page[2] >= PAGE && chat[2] >= CHAT, "{list:?} {page:?} {chat:?}");
     assert!(list[0] + list[2] <= page[0] && page[0] + page[2] <= chat[0], "side by side");
-    assert!(rt.state.sidebar.is_open(), "as the person left it, for when the chat closes");
+    assert!(rt.state.sidebar.is_open(), "as the person left it, for when the assistant closes");
 
     rt.update(|s, _| s.close_pane(Shows::Chat));
     settle(&mut rt, &woken);
     rest(&mut rt);
     assert!(rt.presented("assistant").is_none());
     assert_eq!(rect(&rt, "sidebar-pane")[2], SIDEBAR);
+}
+
+#[test]
+fn the_sidebar_docks_beside_the_assistant_once_the_page_reads_well_there() {
+    for (width, sidebar) in [(WIDE.0, 0.0), (1287.0, 0.0), (1288.0, 184.0), (1400.0, SIDEBAR)] {
+        let (rt, _woken) = asking_in((width, 760.0));
+        assert_eq!(rect(&rt, "sidebar-pane")[2], sidebar, "at {width}");
+    }
 }
 
 #[test]
@@ -201,7 +209,7 @@ fn panes_without_room_wait_in_the_top_bar_and_come_back_as_they_are_called() {
 }
 
 #[test]
-fn a_chat_stays_with_its_tab() {
+fn the_assistant_stays_with_its_tab() {
     let (mut rt, woken) = asking_in(WIDE);
     rt.update(|s, tx| {
         keys::run(s, Action::ShowCalendar, tx);

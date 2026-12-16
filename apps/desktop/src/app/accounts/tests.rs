@@ -5,7 +5,7 @@ use ore_core::{
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_settings::Removal;
-use ore_feature_sidebar::{Arrangement, Mailboxes, Space};
+use ore_feature_sidebar::Arrangement;
 use rune::{Key, Mods, Runtime};
 
 use crate::app::App;
@@ -59,9 +59,7 @@ fn removing_an_account_in_settings_takes_it_and_what_the_window_held_of_it() {
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt, &woken);
     assert!(rt.find("composer-2-panel").is_some(), "the other account's message is still being written");
-    let pane = rt.state.workspace.tab().pane_showing(ore_feature_workspace::Shows::Draft(1)).expect("its pane");
-    rt.update(|app, _| app.workspace.use_pane(pane));
-    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "composer-1-title-bar");
     assert!(shows(&rt, "It will be sent from nok@example.com instead."), "the reply from it says where it goes");
     let kept = |app: &App| app.store.messages_in(Scope::Mailbox(fixture::PERSONAL_DRAFTS)).into_owned();
     let reply = |app: &App, draft: MessageId| app.store.message(draft).unwrap().subject.starts_with("Re: ");
@@ -192,10 +190,9 @@ fn a_copy_that_cant_end_an_accounts_access_says_so_as_it_removes_the_account() {
 #[test]
 fn the_sidebar_forgets_that_a_removed_accounts_mailboxes_were_closed() {
     let mut app = demo();
-    let closed = [fixture::PERSONAL, fixture::WORK].map(|account| (account, Mailboxes::Closed));
-    app.arrangement = Arrangement::restore(&[], closed, Space::All);
+    app.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
     app.remove_account(fixture::WORK, Removal::Here, 0.0);
-    assert_eq!(app.arrangement.turned().collect::<Vec<_>>(), [(fixture::PERSONAL, Mailboxes::Closed)]);
+    assert_eq!(app.arrangement.closed().collect::<Vec<_>>(), [fixture::PERSONAL]);
 }
 
 #[test]

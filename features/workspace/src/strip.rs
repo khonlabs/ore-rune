@@ -1,12 +1,11 @@
-//! The tabs across the top of the window, and the ways through the one that shows: back and
-//! forward along where it has been.
+//! The tabs across the top of the window.
 
 use ore_ui::{Scheme, icons, space};
-use rune::{El, row};
+use rune::El;
 use rune_kit::shell::{TabItem, TabOrientation, TabOverflow, TabStrip};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
-use crate::{Shows, Tab, TabId, Way, WorkspaceHost};
+use crate::{TabId, WorkspaceHost};
 
 /// The strip's key: the tab called `id` in it is `t-{id}`.
 const STRIP: &str = "tabs";
@@ -27,9 +26,7 @@ pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>) 
     let alone = workspace.tabs().len() == 1;
     let tabs = workspace.tabs().iter().map(|tab| {
         let face = host.tab_face(tab, scheme);
-        // Closing the last tab leaves home: there is nothing to close once it is.
-        let closable = !(alone && is_home(tab));
-        TabItem::new(tab.id.name(), face.title).avatar(face.mark).closable(closable)
+        TabItem::new(tab.id.name(), face.title).avatar(face.mark).closable(!alone)
     });
     let shown = workspace.tab().id.name();
     let another = small(&icons::ADD, "New Tab", hint).on_press(|host: &mut H| host.new_tab()).build(k).key("new-tab");
@@ -54,29 +51,11 @@ pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>) 
         .build(&scheme.tabs)
 }
 
-/// Whether `tab` is home and nothing else: the page with no message open in it.
-fn is_home(tab: &Tab) -> bool {
-    matches!(tab.panes(), [pane] if pane.shows == Shows::Page)
-}
-
 /// Does `act` to the tab called `name` in the strip, if it is still open.
 fn with_tab<H: WorkspaceHost>(host: &mut H, name: &str, act: impl FnOnce(&mut H, TabId)) {
     if let Some(id) = host.workspace().tabs().iter().map(|tab| tab.id).find(|id| id.name() == name) {
         act(host, id);
     }
-}
-
-/// Back and forward along where the tab that shows has been.
-pub fn ways<H: WorkspaceHost>(host: &H, k: &Kit, hints: [Option<String>; 2]) -> El {
-    let [back, forward] = hints;
-    let way = |glyph, label, hint, way: Way| {
-        small(glyph, label, hint).disabled(!host.workspace().can_go(way)).on_press(move |host: &mut H| host.go(way))
-    };
-    row()
-        .key("ways")
-        .center_y()
-        .child(way(&icons::PREVIOUS, "Back", back, Way::Back).build(k).key("back"))
-        .child(way(&icons::NEXT, "Forward", forward, Way::Forward).build(k).key("forward"))
 }
 
 /// A quiet button that is only `glyph`, as the window's bars have them.

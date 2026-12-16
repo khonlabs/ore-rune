@@ -1,5 +1,5 @@
-//! The panel: what was said, over the mail and the files the chat reads and the field the person
-//! asks in, over which provider and model answer. The chats kept and the button that begins a new
+//! The panel: the mail and the files the chat reads, what was said, and the field the person asks
+//! in, over which provider and model answer. The chats kept and the button that begins a new
 //! one go in the bar over it.
 
 use ore_ai::{GivenFile, Group, Offer, Provider, Setup, Source};
@@ -50,13 +50,9 @@ pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
     match (host.assistant().offer(), host.panel().shown_chat()) {
         (Offer::Ready, Some(chat)) => {
             adding::view::<H>(chat, k, layer);
-            let foot = col()
-                .w_full()
-                .max_w(MEASURE)
-                .child(sources(host, chat, k))
-                .child(field::<H>(chat, k))
-                .child(foot(host.assistant(), k));
-            taking::target(host, pane.child(turns::view(host, chat, scheme, layer)).child(foot), k)
+            let foot = col().w_full().max_w(MEASURE).child(field::<H>(chat, k)).child(foot(host.assistant(), k));
+            let chatting = pane.child(sources(host, chat, k)).child(turns::view(host, chat, scheme, layer)).child(foot);
+            taking::target(host, chatting, k)
         }
         _ => pane.child(unready::<H>(k)),
     }
@@ -114,8 +110,9 @@ fn sources<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> El {
     let mut held = row()
         .key("assistant-sources")
         .w_full()
+        .max_w(MEASURE)
         .px(space::MD)
-        .pt(space::SM)
+        .py(space::SM)
         .gap(space::XS)
         .center_y()
         .flex_wrap()
@@ -248,7 +245,7 @@ fn field<H: AssistantHost>(chat: &Chat, k: &Kit) -> El {
             .build(k)
             .key("assistant-stop")
     } else {
-        IconButton::new(&icons::ASK)
+        IconButton::new(&icons::SEND)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label("Ask")

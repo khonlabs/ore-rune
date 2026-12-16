@@ -7,14 +7,26 @@
 //! toggle, from the menu bar or with its keys, and goes when the pointer leaves it. How the person
 //! left it docked stays as it was, for when the window is wide again and for the next launch.
 //!
-//! The mail is read, asked about and answered side by side, so the sidebar folds away before any
-//! pane does. Panes without room even then wait in the top bar ([`Fit`]).
+//! The mail is read while the assistant is asked about it, so the sidebar folds away before any
+//! pane does, and sooner beside the assistant than without it: before the page narrows below what
+//! reads well ([`PAGE_BESIDE`]). Panes without room even then wait in the top bar ([`Fit`]).
 
-use ore_feature_workspace::Fit;
+use ore_feature_workspace::{Fit, Shows, Tab};
 use ore_ui::space;
 use rune_kit::shell::PaneState;
 
 use crate::App;
+
+/// The width the page keeps beside the assistant before the sidebar docks too: what it reads well
+/// in.
+const PAGE_BESIDE: f32 = 480.0;
+
+/// The width the panes of `tab` keep before the sidebar docks beside them: each its least, and the
+/// page what it reads well in beside the assistant.
+fn kept(tab: &Tab) -> f32 {
+    let asked = tab.has_open(Shows::Page) && tab.has_open(Shows::Chat);
+    Fit::wants(tab) + if asked { PAGE_BESIDE - Shows::Page.least() } else { 0.0 }
+}
 
 /// How the sidebar shows in a window of some width.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,7 +39,7 @@ pub(crate) enum Room {
 
 impl Room {
     /// The sidebar's in a window `width` points wide, for a sidebar `least` points wide at least,
-    /// beside panes that take `panes` points at their least.
+    /// beside panes that keep `panes` points.
     fn of(width: f32, least: f32, panes: f32) -> Room {
         let room = width - panes - around(1);
         if room >= least { Room::Docked(room) } else { Room::Over }
@@ -35,7 +47,7 @@ impl Room {
 
     /// The sidebar's in the app's window, `width` points wide.
     pub(crate) fn in_window(s: &App, width: f32) -> Room {
-        Room::of(width, s.sidebar.min_width(), Fit::wants(s.workspace.tab()))
+        Room::of(width, s.sidebar.min_width(), kept(s.workspace.tab()))
     }
 
     /// The sidebar's in the window as it was last laid out.

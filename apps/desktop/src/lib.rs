@@ -18,9 +18,7 @@ use rune::{AppSpec, Chrome};
 pub use app::App;
 
 /// The window's opening size and the smallest it resizes to, in points.
-/// How large the window first opens: wide enough to write a message beside the list, the page and
-/// the sidebar.
-const SIZE: (f32, f32) = (1280.0, 760.0);
+const SIZE: (f32, f32) = (1200.0, 760.0);
 const MIN_SIZE: (f32, f32) = (720.0, 480.0);
 
 /// The longest a `--settle` snapshot waits for bodies and pictures to come in.
@@ -79,8 +77,6 @@ pub fn run() {
     if !rune::is_headless() {
         let links = std::sync::Arc::new(app::LaunchServices::new(app.handle()));
         handle.update(move |app, _| app.offer_mail_app(links));
-        // The system's dictation, which home's microphone starts.
-        handle.update(|app, _| app.offer_dictation(std::sync::Arc::new(app::EditMenu)));
     }
     // Keeping this copy current, in Settings, where it runs from Ore's app on a Mac, from where
     // Ore's installer put it on a PC, or from Ore's AppImage on Linux. Snapshots and scripts leave

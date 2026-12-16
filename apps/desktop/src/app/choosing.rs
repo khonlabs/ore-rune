@@ -2,7 +2,7 @@
 //! message it opens comes in from the side of the one before that the list holds it on.
 
 use ore_core::selection::{self, Effect, Event};
-use ore_core::{Action, MailIntent, MessageId, Scope};
+use ore_core::{Action, MailIntent, MailboxId, MailboxRole, MessageId, Scope};
 use ore_feature_message_list as message_list;
 use ore_feature_reader::Arrival;
 use ore_feature_workspace::Shows;
@@ -47,13 +47,18 @@ impl App {
     }
 
     /// The scope to open `message` in: the one open when that lists it, as a row or a message of a
-    /// conversation's, else where the sidebar does
-    /// ([`Arrangement::scope_of`](ore_feature_sidebar::Arrangement::scope_of)). None once it is
-    /// gone.
+    /// conversation's, else every Inbox while it waits in one, else a mailbox it is filed in. None
+    /// once it is gone.
     pub(crate) fn scope_showing(&self, message: MessageId) -> Option<Scope> {
-        let found = self.store.message(message)?;
-        let here = message_list::lists(self, message);
-        Some(if here { self.scope } else { self.arrangement.scope_of(&self.store, found) })
+        let filed = &self.store.message(message)?.mailboxes;
+        if message_list::lists(self, message) {
+            return Some(self.scope);
+        }
+        let role = |mailbox: &MailboxId| self.store.mailbox(*mailbox).map(|mailbox| mailbox.role);
+        if filed.iter().any(|mailbox| role(mailbox) == Some(MailboxRole::Inbox)) {
+            return Some(Scope::AllInboxes);
+        }
+        Some(filed.first().map_or(Scope::AllMail, |mailbox| Scope::Mailbox(*mailbox)))
     }
 
     /// Moves what is chosen on by `event`, read against the rows the list shows, and a message the

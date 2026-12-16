@@ -7,7 +7,6 @@ pub(crate) mod writing;
 
 pub use writing::{Context, Rewrite};
 
-use crate::autopilot::{self, Errand};
 use crate::chat::{self, Question};
 use crate::{Enclosure, Language, style};
 
@@ -27,8 +26,6 @@ pub enum Task {
     Translate { text: String, to: Language },
     /// Answer what the person asks about their mail, in the chat beside it.
     Chat(Question),
-    /// Suggest what to do with each conversation of the person's mail.
-    Suggest(Errand),
     /// Describe how the person writes, from messages they sent, written out one after another.
     LearnStyle { samples: String },
 }
@@ -126,7 +123,6 @@ impl Task {
                 fenced("text", &fit(text, MOST_READ)),
             ),
             Self::Chat(question) => chat::prompt(question),
-            Self::Suggest(errand) => autopilot::prompt(errand),
             Self::LearnStyle { samples } => style::prompt(samples),
         }
     }

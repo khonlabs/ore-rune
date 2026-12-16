@@ -116,13 +116,13 @@ pub(crate) const BAR_ROOM: f32 = BAR + 2.0 * BAR_INSET;
 /// sender's face and "Reply to …", the whole of it one press that opens a reply where a message
 /// is written, then the other ways to answer with the keys that do the same, the last of them
 /// the one in ink. A draft's goes on with it. None for mail that can't be written from: Ore has
-/// the message no more. None either while its answer is being written beside it
-/// ([`ReaderHost::is_answering`]): there is none to start on, and the open message then carries
-/// buttons of its own, as the others always do ([`card`]).
+/// the message no more. None while a message is being written either
+/// ([`ReaderHost::is_writing`]): what is written is docked over the same foot, and each message
+/// still carries its own buttons ([`card`]).
 ///
 /// Its buttons are keyed `reader-{key}`, the line `reader-reply-to`.
 pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> Option<El> {
-    if host.is_answering(message.id) {
+    if host.is_writing() {
         return None;
     }
     let k = &scheme.kit;
@@ -149,7 +149,7 @@ pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -
     let mut buttons = row().gap(space::XS).center_y();
     // The first way is the bar's own: its button stands last, in ink, where a hand ends up.
     for (at, &(key, glyph, label, writes)) in ways.iter().enumerate().rev() {
-        let variant = if at == 0 { IconButtonVariant::Submit } else { IconButtonVariant::GhostMuted };
+        let variant = if at == 0 { IconButtonVariant::Contrast } else { IconButtonVariant::GhostMuted };
         let mut button = IconButton::new(glyph)
             .variant(variant)
             .control_size(ControlSize::ExtraLarge)

@@ -1,11 +1,10 @@
 //! What things lie on, so that depth reads from lightness and a hairline rather than from shadow:
 //! a [`pane`] for each of what stands side by side in the window; a [`card`] for something that
 //! stands on its own, a step lighter than what it lies on; a [`tile`] for one of a few alike;
-//! [`raised`] for the one field a page is for; [`dotted`] paper for a page to write on; and
-//! [`glass`] for what floats over the page and lets it show through. Glass is only for controls
-//! that float: what is read never lies on it.
+//! [`raised`] for the one field a page is for; and [`glass`] for what floats over the page and lets
+//! it show through. Glass is only for controls that float: what is read never lies on it.
 
-use rune::{Color, El, Shadow, Shape};
+use rune::{Color, El, Shadow};
 use rune_kit::Kit;
 
 use crate::space;
@@ -61,27 +60,6 @@ pub fn glass(k: &Kit, content: El, height: f32) -> El {
         .backdrop_blur(GLASS_BLUR)
         .border(LINE, k.alpha(c.text_base, GLASS_EDGE))
         .box_shadow(Shadow { y: space::SM, blur: space::LG, color: shade(0.28), ..Shadow::default() })
-}
-
-/// How far apart the dots of [`dotted`] paper are, how wide each is, and how much of the ink it
-/// takes.
-const DOTS_APART: f32 = 3.0 * space::GRID;
-const DOT: f32 = 2.0;
-const DOT_INK: f32 = 0.07;
-
-/// `content` on dotted paper, its dots on the grid from the top-left corner: a page to write on,
-/// told from one to read without a word.
-pub fn dotted(k: &Kit, content: El) -> El {
-    let ink = k.alpha(k.c.text_base, DOT_INK);
-    content.shape_with(move |[width, height], _| {
-        let along = |length: f32| {
-            let count = (length / DOTS_APART).ceil().max(0.0) as usize;
-            (0..count).map(|at| (at as f32 + 0.5) * DOTS_APART - DOT / 2.0)
-        };
-        along(height)
-            .flat_map(|y| along(width).map(move |x| [x, y]))
-            .fold(Shape::new(), |paper, [x, y]| paper.rounded_rect([x, y, DOT, DOT], DOT / 2.0, ink))
-    })
 }
 
 /// How tall a [`cluster`] is: a regular control and the capsule round it.

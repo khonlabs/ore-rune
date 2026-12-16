@@ -4,13 +4,12 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ore_core::{MailboxId, MessageId, Scope};
+use ore_core::{MessageId, Scope};
 use ore_feature_message_list as message_list;
-use ore_feature_sidebar::{Space, row_key};
-use rune::{Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
+use crate::app::App;
 use crate::app::fake_web::FakeWeb;
-use crate::app::{App, Half};
 
 /// Ore on the demo, its pictures on the web coming from nowhere.
 pub(crate) fn demo() -> App {
@@ -59,26 +58,6 @@ pub(crate) fn settle(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
     }
 }
 
-/// The modifiers of the halves' keys: ⌃⌘ on a Mac, Alt elsewhere.
-pub(crate) fn halves() -> Mods {
-    match KeyPlatform::current() {
-        KeyPlatform::Mac => Mods { ctrl: true, ..command() },
-        _ => Mods { alt: true, ..Mods::default() },
-    }
-}
-
-/// Goes to `half`, in its tab, and lets what that asked for come in.
-pub(crate) fn go_to(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, half: Half) {
-    rt.update(|app, _| app.show_half(half));
-    settle(rt, woken);
-}
-
-/// Starts a message from the top bar's Add menu.
-pub(crate) fn begin_message(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
-    click(rt, woken, "add");
-    click(rt, woken, "add-message");
-}
-
 /// Presses the tab labelled `label`, a segment of a switch or of a panel's tabs, and lets what
 /// that asked for come in.
 pub(crate) fn press_tab(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, label: &str) {
@@ -106,14 +85,7 @@ pub(crate) fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str
     settle(rt, woken);
 }
 
-/// Goes to `mailbox` by the sidebar: to its account's space, where it is listed, then to its row.
-pub(crate) fn go_to_mailbox(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, mailbox: MailboxId) {
-    let account = rt.state.store.mailbox(mailbox).expect("a mailbox Ore has").account;
-    click(rt, woken, &Space::Account(account).key());
-    click(rt, woken, &row_key(Scope::Mailbox(mailbox)));
-}
-
-/// Presses Tab until the keyboard is on `key`.
+/// Presses Tab until the keyboard is on `key`, which brings it into view.
 pub(crate) fn tab_to(rt: &mut Runtime<App>, key: &str) {
     // More stops than any form of Ore's has.
     for _ in 0..64 {

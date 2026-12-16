@@ -1,6 +1,6 @@
-//! The composer: messages being written, each in a pane of its own that the host shows
-//! ([`view`]). One is in front at a time, the one the person writes in; the host puts a pane
-//! away or brings it back, and says so ([`Dock::put_away`], [`Dock::bring_forward`]).
+//! The composer: messages being written, docked in the window's bottom-trailing corner. One is
+//! expanded at a time, in the corner or filling the window; the rest wait minimized to their title
+//! bars beside it.
 //!
 //! A composer writes a [`Draft`]. It opens for a [`Request`]: a new message, an answer to one, or a
 //! draft to go on with, a message whose sending was taken back among them. An answer or a draft
@@ -19,7 +19,7 @@
 //!
 //! Its keys work while the keyboard is in it, before its fields see them: ⌘Return or ⇧⌘D sends,
 //! ⇧⌘A attaches files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go
-//! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the composer in front ([`offers`],
+//! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the expanded composer ([`offers`],
 //! [`run`]).
 
 #![forbid(unsafe_code)]
@@ -59,7 +59,7 @@ pub use assist::assisted;
 pub use dock::{ComposerId, Dock};
 pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
-pub use keys::{Command, offers, run, takes};
+pub use keys::{Command, offers, run};
 pub use start::{Original, Request};
 pub use writing::Field;
 
@@ -68,11 +68,6 @@ pub trait ComposerHost: 'static {
     fn store(&self) -> &MailStore;
     fn dock(&self) -> &Dock;
     fn dock_mut(&mut self) -> &mut Dock;
-    /// Shows the pane `composer` is written in: a new one for one that just opened, or the one it
-    /// has, wherever it is.
-    fn show_composer(&mut self, composer: ComposerId);
-    /// `composer` has closed: its pane goes.
-    fn composer_closed(&mut self, composer: ComposerId);
     /// A draft id no draft has had, here or on any other device.
     fn new_draft_id(&mut self) -> DraftId;
     /// Reads `message`'s text, and its files when `files`, off the UI thread, for composer
@@ -149,11 +144,11 @@ pub fn open_drafted<H: ComposerHost>(
     start::open_saying(host, request, text, now)
 }
 
-/// Puts `text` in the message the composer in front writes, at `now`: over what is selected in
-/// it, or where the caret is, as one step ⌘Z takes back. False when no composer is in front and
+/// Puts `text` in the message the expanded composer writes, at `now`: over what is selected in
+/// it, or where the caret is, as one step ⌘Z takes back. False when no composer is expanded and
 /// written in ([`Dock::takes_text`]).
 pub fn insert<H: ComposerHost>(host: &mut H, text: &str, now: f64) -> bool {
-    let Some(writing) = host.dock().front().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
+    let Some(writing) = host.dock().expanded().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
     writing.insert(text, now);
     true
 }
@@ -184,10 +179,10 @@ pub fn discard_draft<H: ComposerHost>(host: &mut H, id: &DraftId) {
     }
 }
 
-/// Opens the front composer's writing assistant, or closes it, as ⌘J does. False when no
-/// composer is in front and written in.
+/// Opens the expanded composer's writing assistant, or closes it, as ⌘J does. False when no
+/// composer is expanded and written in.
 pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
-    let Some(id) = host.dock().front().filter(|&id| host.dock().writing(id).is_some()) else { return false };
+    let Some(id) = host.dock().expanded().filter(|&id| host.dock().writing(id).is_some()) else { return false };
     assist::toggle(host, id);
     true
 }
@@ -239,44 +234,32 @@ pub fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
     following::follow_accounts(host)
 }
 
-/// Composer `id` as its pane shows it, filling it; none once it has closed. Its menus go into
-/// `layer`.
-pub fn view<H: ComposerHost>(host: &H, id: ComposerId, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
-    panel::view(host, id, scheme, layer)
+/// The dock's layers, for the window to lay over its content. The From menu goes into `layer`.
+pub struct Layers {
+    /// The composers in the corner, side by side along the window's foot: none while none is
+    /// there. What else lies along the foot keeps clear of them ([`footprint`]).
+    pub corner: Option<El>,
+    /// While a composer fills the window, the dimming behind it and that one, over all the rest.
+    pub full_size: Vec<El>,
 }
 
-/// Closes composer `id`, keeping its draft as it stands, as its pane closes. One kept nowhere,
-/// with something in it, asks first.
-pub fn close<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    leaving::close(host, id);
+pub fn view<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Layers {
+    panel::dock(host, scheme, layer)
 }
 
-/// Opens a composer for `opened_for` at `stage`, in front, in a pane the host opens for it.
-fn open_pane<H: ComposerHost>(host: &mut H, opened_for: dock::Opened, stage: dock::Stage) -> ComposerId {
-    let id = host.dock_mut().add(opened_for, stage);
-    host.show_composer(id);
-    id
+/// How far from the window's trailing edge the composers in the corner reach along its foot, for
+/// what else lies there, notices say, to keep clear of: none while none is there. Where the window
+/// is too narrow for them they take less.
+pub fn footprint(dock: &Dock) -> f32 {
+    panel::footprint(dock)
 }
 
-/// Brings composer `id` to the front, its pane with it.
-fn bring_forward<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    host.dock_mut().bring_forward(id);
-    host.show_composer(id);
-}
-
-/// Takes composer `id` out of the window, its pane with it, and gives it back.
-fn close_pane<H: ComposerHost>(host: &mut H, id: ComposerId) -> Option<dock::Composer> {
-    let closed = host.dock_mut().remove(id)?;
-    host.composer_closed(id);
-    Some(closed)
-}
-
-/// What the composer in front asks, laid over the window above everything else.
+/// What the expanded composer asks, laid over the window above everything else.
 pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     asking::overlays(host, scheme, layer);
 }
 
-/// The front composer's keys, as Settings lists them.
+/// The expanded composer's keys, as Settings lists them.
 pub fn shortcuts() -> ShortcutGroup {
     ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts() }
 }

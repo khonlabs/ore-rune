@@ -56,8 +56,7 @@ use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
 use ore_core::server_search;
 use ore_core::{
-    Carried, Category, Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TabCounts, Tabs,
-    Timestamp,
+    Category, Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TabCounts, Tabs, Timestamp,
 };
 use ore_ui::{Scheme, format, space, widgets};
 use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
@@ -461,12 +460,6 @@ fn choose<H: MessageListHost>(host: &mut H, event: Choice) -> bool {
 /// that travels does, and holds it there: the rows show faint in their places.
 pub fn carry<H: MessageListHost>(host: &mut H, row: MessageId) {
     host.message_list_mut().carried = carrying::carried(host, row).0;
-}
-
-/// The mail the pointer carries out of the list, while it does.
-pub fn carried<H: MessageListHost>(host: &H) -> Option<Carried> {
-    let carried = &host.message_list().carried;
-    (!carried.is_empty()).then(|| Carried(carried.clone()))
 }
 
 /// Puts typing in the search field, its text selected to type over, as ⌘F does.

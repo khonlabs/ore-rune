@@ -8,7 +8,8 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - `apps/desktop` (`ore-desktop`): composition root. `App` state, host-trait impls (`hosts.rs`), window shell (`shell/`).
 - `features/<id>` (`ore-feature-<id>`): one capability each; a `<Name>Host` trait plus `view`. No feature depends on another.
   `features/workspace` is the window's tabs and the panes side by side in each: it knows what a pane shows (`Shows`),
-  never how. Home, the list, the reader, the chat, notes, drafts, the autopilot and the calendar each fill a pane.
+  never how. The list, the reader (the overview while no message is open), the assistant and the calendar each fill a
+  pane; the composers dock over them, in the window's corner.
 - `crates/ore-core`: headless mail domain. No Rune, no UI, no I/O.
 - `crates/ore-ai`: the assistant's domain on the person's own key (OpenAI, Gemini, Claude, OpenAI-compatible servers):
   setup, prompts, each provider's requests and answers. No I/O; features may use it, the app sends its requests.
@@ -56,13 +57,11 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
   A snapshot draws nothing behind the window, so an opaque patch on it goes unseen there: fill nothing with `bg_deep`.
   Every fill, edge and figure is one flat colour: no gradients, glows or washes. Large
   type comes from `ore_ui::display`, a person's face from `ore_ui::face`. One solid (`Submit`) action to a pane or a dialog,
-  besides the top bar's Add.
+  besides the top bar's New Message.
 - No file I/O, network or blocking work on the UI thread. Start slow work in `on_ready`; `poll` returns true only when visible state changed.
   The one read is the preferences, once, before the first frame (`app/prefs.rs`); their writes go to their worker.
-- Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`), the person's notes
-  through `notes::take_due` → the same thread; never write the database from anywhere else.
-- The assistant only suggests: what the autopilot proposes is done once the person approves it, as one change ⌘Z takes
-  back, and it never deletes or sends mail.
+- Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`); never write the
+  database from anywhere else.
 - Read the clock through `rune::time` (`ore_ui::format::now()`), never `SystemTime::now` / `Instant::now` (clippy denies them).
 - Text the person can select is made so by `ore_ui::widgets::selectable`, which shows the selection in its kit's colour, never
   `El::selectable` (clippy denies it: Rune's own highlight is white, unseen on a light page).

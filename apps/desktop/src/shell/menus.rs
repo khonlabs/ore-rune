@@ -2,18 +2,17 @@
 //! means one thing in each (⌘N, ⌘+, ⇧⌘N) has one item to run. Ore's own menu: Check for Updates…,
 //! or Restart to Update once a newer Ore is downloaded, where the copy keeps itself current, then
 //! Settings…; File: New Message, or New Event, New Message and Save Event while the calendar shows,
-//! and New Tab, then Attach Files… and Discard Draft, Print All… while the mail shows, and Close
-//! Pane, or Close Tab where it has one; Edit: Search and Go to Field after the system's own items;
-//! View: the halves, the calendar's views while it shows, the sidebar, the assistant beside the
-//! mail, the ways back and forward and from tab to tab, then the size of what messages say or how
-//! tall the calendar's hours are. While the mail shows, Mailbox: Get All New
-//! Mail; Message: Send and Write with AI…, answering the open message, filing and marking the
-//! chosen messages, and opening up, closing or summing up the conversation. While the calendar
-//! shows, Calendar: Go to Today, Go to Date…, the pages either side and Refresh Calendars; Event:
+//! and New Tab, then Attach Files… and Discard Draft, Close Tab, or Close Window where it is the
+//! last, and Print All… while the mail shows; Edit: Search and Go to Field after the system's own
+//! items; View: the halves, the calendar's views while it shows, the sidebar, the assistant beside
+//! the mail, then the size of what messages say or how tall the calendar's hours are, and the ways
+//! from tab to tab. While the mail shows, Mailbox: Get All New Mail; Message: Send and Write with
+//! AI…, answering the open message, filing and marking the chosen messages, and opening up, closing
+//! or summing up the conversation. While the calendar shows, Calendar: Go to Today, Go to Date…, the pages either side and Refresh Calendars; Event:
 //! Open Event, Edit Event, Duplicate Event, Join Video Call and Email Guests…, then Accept, Maybe
 //! and Decline, then moving it a quarter hour or a day, then Delete Event, for the event picked;
-//! Message: Send and Write with AI… alone, for a message written beside it. The Window menu is the
-//! system's.
+//! Message: Send and Write with AI… alone, for the composers docked over either half. The Window
+//! menu is the system's.
 //!
 //! Every item comes from the tables of keys (the window's [`keys`], the reader's, the calendar's and
 //! the composer's), a few with no key of their own: it shows its key, reads as what it would do now
@@ -154,11 +153,13 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
     };
     // The sidebar shows and hides whatever else is going on, as its key does.
     view.push(entry(keys::offer(s, Action::Sidebar), Does::Window, true));
-    view.push(window(Action::Assistant));
+    if s.half() == Half::Mail {
+        view.push(window(Action::Assistant));
+    }
     view.push(Entry::Separator);
     view.extend(sizes);
     view.push(Entry::Separator);
-    view.extend([Action::Back, Action::Forward, Action::NextTab, Action::PreviousTab].map(window));
+    view.extend([Action::NextTab, Action::PreviousTab].map(window));
     // Right after About Ore, where a Mac app keeps its updates.
     let mut ore = Vec::new();
     if s.updates_offer().is_some() {

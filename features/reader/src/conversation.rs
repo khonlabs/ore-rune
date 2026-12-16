@@ -97,10 +97,11 @@ fn page_key(open: MessageId) -> String {
 }
 
 /// The conversation's subject, flagged and marked important when the open message is, and marked
-/// when it is muted; then how many messages it has
-/// when more than one, the button that opens up or closes them all in a thread (`any_closed`
-/// says whether one is closed, none in a chat), Translate where some of it isn't in the person's
-/// language, Summarize, Copy as Markdown, Print All, and the switch between the thread and the chat.
+/// when it is muted; then how many messages it has when more than one, the button that opens up or
+/// closes them all in a thread (`any_closed` says whether one is closed, none in a chat), Translate
+/// where some of it isn't in the person's language, Summarize, Copy as Markdown, Print All, and the
+/// switch between the thread and the chat. Where the reader is too narrow for all of it the count
+/// gives way first, then the switch goes under the rest.
 pub(crate) fn header<H: ReaderHost>(
     host: &H,
     open: &Message,
@@ -117,13 +118,6 @@ pub(crate) fn header<H: ReaderHost>(
         .grow(1.0)
         .min_w(0.0)
         .role("heading");
-    let id = open.id;
-    let subject = subject.on_visible(move |host: &mut H, seen, tx: &mut Tx| {
-        if host.reader_mut().see_subject(id, seen) {
-            // The bar over the page fades it in and out, though it is a scroll that brings the change.
-            tx.animated();
-        }
-    });
     let mut subject = row().w_full().gap(space::SM).child(widgets::selectable(k, subject));
     if open.is_flagged() {
         // Level with the subject's first line.
@@ -145,12 +139,13 @@ pub(crate) fn header<H: ReaderHost>(
         let muted = icon(&icons::MUTE, 16.0).key("reader-muted").color(k.c.icon_muted).label("Muted");
         subject = subject.child(el().h(display::title(k).line_height).center().child(muted));
     }
-    let between = (count > 1).then(|| {
+    let mut line = row().w_full().flex_wrap().justify_end().gap(space::SM).center_y();
+    if count > 1 {
+        // Its width comes from what the tools leave of the line, from none on.
         let count = text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted);
-        row().gap(space::SM).center_y().child(people(host, open, scheme)).child(count)
-    });
-    // Under who it is between where the reader is too narrow for both, at its right edge still.
-    let mut tools = row().grow(1.0).gap(space::SM).center_y().justify_end();
+        line = line.child(people(host, open, scheme)).child(count.truncate().grow(1.0).min_w(0.0));
+    }
+    let mut tools = row().gap(space::SM).center_y();
     if count > 1
         && let Some(any_closed) = any_closed
     {
@@ -160,9 +155,8 @@ pub(crate) fn header<H: ReaderHost>(
         .children(translation::conversation_button(host, open.id, k))
         .children(summary::button(host, k))
         .child(copy_button::<H>(transcript::gathering_for(host, open.id, Wanted::Copy), k))
-        .child(print_button::<H>(transcript::gathering_for(host, open.id, Wanted::Print), k))
-        .child(view_switch::<H>(host, k));
-    let line = row().w_full().flex_wrap().gaps(space::SM, space::SM).center_y().children(between).child(tools);
+        .child(print_button::<H>(transcript::gathering_for(host, open.id, Wanted::Print), k));
+    line = line.child(tools).child(view_switch::<H>(host, k));
     col().key("reader-header").w_full().px(HEADER_INSET).gap(space::SM).child(subject).child(line)
 }
 
@@ -181,7 +175,7 @@ fn people<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
         }
     }
     let faces = wrote.into_iter().take(PEOPLE).map(|message| crate::face(host, message, face::SMALL, scheme));
-    // Set apart in the colour of the page the reader stands on.
+    // Set apart in the colour of the pane the reader stands in.
     face::stack(faces, face::SMALL, scheme.kit.c.bg_base).key("reader-people")
 }
 

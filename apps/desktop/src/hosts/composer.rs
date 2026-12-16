@@ -1,5 +1,5 @@
-//! The composers, over the app's state: where their drafts are kept, what their messages start
-//! from, and the panes they are written in.
+//! The composers, over the app's state: where their drafts are kept, and what their messages start
+//! from.
 
 use std::path::PathBuf;
 
@@ -8,7 +8,6 @@ use ore_core::document::SourceId;
 use ore_core::{Address, Document, Draft, DraftId, MailStore, MessageId, Timestamp};
 use ore_feature_composer::{ComposerHost, ComposerId, Dock, FileBatch};
 use ore_feature_reader::Picture;
-use ore_feature_workspace::Shows;
 
 use crate::App;
 use crate::app::Purpose;
@@ -24,19 +23,6 @@ impl ComposerHost for App {
 
     fn dock_mut(&mut self) -> &mut Dock {
         &mut self.dock
-    }
-
-    fn show_composer(&mut self, composer: ComposerId) {
-        let shows = Shows::Draft(composer.number());
-        // One already open comes forward in its own tab.
-        if let Some(tab) = self.workspace.tab_showing(shows) {
-            self.show_tab(tab);
-        }
-        self.workspace.open(shows);
-    }
-
-    fn composer_closed(&mut self, composer: ComposerId) {
-        self.workspace.close(Shows::Draft(composer.number()));
     }
 
     fn new_draft_id(&mut self) -> DraftId {

@@ -16,14 +16,8 @@ pub(crate) struct Host {
     pub(crate) store: MailStore,
     pub(crate) scope: Scope,
     pub(crate) arrangement: Arrangement,
-    /// Whether there is a list to show what is chosen.
-    pub(crate) lists: bool,
-    /// The conversations read last, and the one open.
-    pub(crate) recents: Vec<MessageId>,
-    pub(crate) reading: Option<MessageId>,
-    calendar: bool,
     /// How many times the arrangement was handed over to keep.
-    pub(crate) kept: usize,
+    kept: usize,
     /// Where keeping each account in step stands; the rest are kept here alone.
     statuses: Vec<(AccountId, Status)>,
     /// The accounts whose password the person asked to give again, in turn.
@@ -32,8 +26,6 @@ pub(crate) struct Host {
     conversations: bool,
     /// What a press on [`MAIL`] carries.
     pub(crate) payload: Option<DragPayload>,
-    /// The mail the pointer is known to carry.
-    pub(crate) carried: Option<Carried>,
     /// The mail let go on each mailbox, in turn.
     pub(crate) filed: Vec<(Carried, MailboxId)>,
 }
@@ -47,8 +39,8 @@ impl SidebarHost for Host {
         self.conversations
     }
 
-    fn selected_scope(&self) -> Option<Scope> {
-        self.lists.then_some(self.scope)
+    fn selected_scope(&self) -> Scope {
+        self.scope
     }
 
     fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
@@ -75,44 +67,12 @@ impl SidebarHost for Host {
         self.passwords.push(account);
     }
 
-    fn carried(&self) -> Option<Carried> {
-        self.carried.clone()
-    }
-
     fn takes(&self, carried: &Carried, mailbox: MailboxId) -> bool {
         self.store.file_into(&carried.0, mailbox, self.scope, &carried.0).is_some()
     }
 
     fn file(&mut self, carried: &Carried, mailbox: MailboxId) {
         self.filed.push((carried.clone(), mailbox));
-    }
-
-    fn recents(&self) -> &[MessageId] {
-        &self.recents
-    }
-
-    fn is_reading(&self, message: MessageId) -> bool {
-        self.reading == Some(message)
-    }
-
-    fn open_recent(&mut self, message: MessageId) {
-        self.reading = Some(message);
-    }
-
-    fn forget_recent(&mut self, message: MessageId) {
-        self.recents.retain(|&recent| recent != message);
-    }
-
-    fn logo(&self, _: &str) -> Option<&Image> {
-        None
-    }
-
-    fn shows_calendar(&self) -> bool {
-        self.calendar
-    }
-
-    fn show_calendar(&mut self) {
-        self.calendar = true;
     }
 }
 
@@ -123,22 +83,17 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     rune_kit::root(row().h_full().child(sidebar).child(mail), Vec::new())
 }
 
-pub(crate) fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
+fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
     let host = Host {
         theme: Theme::ore(),
         store,
         scope: Scope::AllInboxes,
         arrangement,
-        lists: true,
-        recents: Vec::new(),
-        reading: None,
-        calendar: false,
         kept: 0,
         statuses: Vec::new(),
         passwords: Vec::new(),
         conversations: false,
         payload: None,
-        carried: None,
         filed: Vec::new(),
     };
     let mut rt = Runtime::new(host, view, (320.0, HEIGHT), Env { system_dark: false, scale: 1.0 });
@@ -146,15 +101,9 @@ pub(crate) fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host
     rt
 }
 
-/// Both of the demo's accounts opened by the person.
-pub(crate) fn opened() -> Arrangement {
-    let open = [fixture::PERSONAL, fixture::WORK].map(|account| (account, Mailboxes::Open));
-    Arrangement::restore(&[], open, Space::All)
-}
-
 /// The demo, the first message of the personal Inbox beside the sidebar for the pointer to carry.
 pub(crate) fn window_beside_mail() -> Runtime<Host> {
-    let mut rt = window(fixture::demo(), opened());
+    let mut rt = window(fixture::demo(), Arrangement::default());
     let message = rt.state.store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX))[0];
     rt.state.payload = Some(DragPayload::new(Carried(vec![message])));
     rt.frame(0.0);
@@ -170,7 +119,7 @@ pub(crate) fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) 
     rt.elements().into_iter().find(|element| !element.exiting && found(element))
 }
 
-pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
+fn shown(rt: &Runtime<Host>, key: &str) -> bool {
     element(rt, |element| element.key.as_deref() == Some(key)).is_some()
 }
 
@@ -182,17 +131,7 @@ pub(crate) fn middle(element: &ElementInfo) -> (f32, f32) {
 /// Presses the header of the account titled `title`, where it closes and opens.
 fn press_header(rt: &mut Runtime<Host>, title: &str) {
     let header = element(rt, |e| e.key.as_deref() == Some("section-header") && e.label.as_deref() == Some(title));
-    press_at(rt, &header.expect("the account's header"));
-}
-
-/// Presses the row or tile keyed `key`.
-pub(crate) fn press(rt: &mut Runtime<Host>, key: &str) {
-    let pressed = element(rt, |e| e.key.as_deref() == Some(key));
-    press_at(rt, &pressed.unwrap_or_else(|| panic!("{key} shows")));
-}
-
-pub(crate) fn press_at(rt: &mut Runtime<Host>, element: &ElementInfo) {
-    let (x, y) = middle(element);
+    let (x, y) = middle(&header.expect("the account's header"));
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -222,7 +161,7 @@ fn one_account() -> MailStore {
 #[test]
 fn the_views_across_accounts_come_in_the_persons_order() {
     let kept = ["all-mail", "flagged"].map(str::to_owned);
-    let rt = window(fixture::demo(), Arrangement::restore(&kept, [], Space::All));
+    let rt = window(fixture::demo(), Arrangement::restore(&kept, []));
     assert_eq!(views(&rt), ["scope-all-mail", "scope-flagged", "scope-all-inboxes", "scope-snoozed", "scope-all-sent"]);
 }
 
@@ -259,7 +198,7 @@ fn flagged_counts_the_mail_flagged_and_all_inboxes_the_mail_unread() {
 
 #[test]
 fn closing_an_account_puts_its_mailboxes_out_of_sight_and_keeps_that() {
-    let mut rt = window(fixture::demo(), opened());
+    let mut rt = window(fixture::demo(), Arrangement::default());
     let work_inbox = row_key(Scope::Mailbox(fixture::WORK_INBOX));
     let personal_inbox = row_key(Scope::Mailbox(fixture::PERSONAL_INBOX));
     let work = rt.state.store.account(fixture::WORK).unwrap().title().to_owned();
@@ -267,43 +206,22 @@ fn closing_an_account_puts_its_mailboxes_out_of_sight_and_keeps_that() {
 
     press_header(&mut rt, &work);
     assert!(!shown(&rt, &work_inbox) && shown(&rt, &personal_inbox), "only the work account closes");
-    assert!(rt.state.arrangement.is_closed(&rt.state.store, fixture::WORK));
+    assert!(rt.state.arrangement.is_closed(fixture::WORK));
     assert_eq!(rt.state.kept, 1);
     let header = element(&rt, |e| e.key.as_deref() == Some("section-header") && e.label.as_deref() == Some(&*work));
     assert_eq!(header.and_then(|e| e.expanded), Some(false), "it says it is closed");
 
     press_header(&mut rt, &work);
     assert!(shown(&rt, &work_inbox));
-    assert!(!rt.state.arrangement.is_closed(&rt.state.store, fixture::WORK));
+    assert!(!rt.state.arrangement.is_closed(fixture::WORK));
     assert_eq!(rt.state.kept, 2);
 }
 
 #[test]
-fn accounts_start_closed_where_there_are_several_but_for_one_the_person_opened() {
-    let rt = window(fixture::demo(), Arrangement::default());
-    for inbox in [fixture::PERSONAL_INBOX, fixture::WORK_INBOX] {
-        assert!(!shown(&rt, &row_key(Scope::Mailbox(inbox))));
-    }
-    let opened = Arrangement::restore(&[], [(fixture::WORK, Mailboxes::Open)], Space::All);
-    let rt = window(fixture::demo(), opened);
+fn an_account_kept_closed_starts_closed() {
+    let rt = window(fixture::demo(), Arrangement::restore(&[], [fixture::PERSONAL]));
     assert!(!shown(&rt, &row_key(Scope::Mailbox(fixture::PERSONAL_INBOX))));
     assert!(shown(&rt, &row_key(Scope::Mailbox(fixture::WORK_INBOX))));
-
-    let rt = window(one_account(), Arrangement::default());
-    assert!(shown(&rt, &row_key(Scope::Mailbox(MailboxId(1)))), "one alone is open");
-}
-
-#[test]
-fn a_closed_account_says_how_much_unread_mail_waits_in_its_inbox() {
-    let mut rt = window(fixture::demo(), Arrangement::default());
-    let waiting = |rt: &Runtime<Host>| element(rt, |e| e.key.as_deref() == Some(&*waiting_key(fixture::WORK)));
-    let unread = rt.state.store.unread_count(Scope::Mailbox(fixture::WORK_INBOX));
-    assert!(unread > 0);
-    assert_eq!(waiting(&rt).and_then(|e| e.text), Some(unread.to_string()));
-
-    let work = rt.state.store.account(fixture::WORK).unwrap().title().to_owned();
-    press_header(&mut rt, &work);
-    assert!(waiting(&rt).is_none(), "open, its inbox's row says it");
 }
 
 #[test]
@@ -387,7 +305,7 @@ fn the_key_of_a_password_turned_down_asks_for_it_again() {
 
     press_mark(&mut rt);
     assert_eq!(rt.state.passwords, [AccountId(1)]);
-    assert!(!rt.state.arrangement.is_closed(&rt.state.store, AccountId(1)), "the press is the key's, not the header's");
+    assert!(!rt.state.arrangement.is_closed(AccountId(1)), "the press is the key's, not the header's");
 
     say(&mut rt, Status::SignedOut);
     press_mark(&mut rt);
@@ -427,7 +345,7 @@ fn by_conversation_the_unread_count_is_of_conversations_as_gmails() {
     let inbox = Scope::Mailbox(fixture::WORK_INBOX);
     let listed = store.messages_in(inbox).into_owned();
     store.apply(&MailIntent::new(Action::MarkRead(false), listed.iter().copied()), fixture::DAY0).unwrap();
-    let mut rt = window(store.clone(), opened());
+    let mut rt = window(store.clone(), Arrangement::default());
     let said = |rt: &Runtime<Host>| {
         element(rt, |e| e.key.as_deref() == Some(&row_key(inbox))).and_then(|e| e.description).unwrap_or_default()
     };

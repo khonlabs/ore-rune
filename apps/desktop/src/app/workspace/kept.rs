@@ -1,8 +1,8 @@
 //! The window's tabs as they are kept from one run to the next: the panes in each, how they
 //! share the width, and where in the mail the person was. Kept as Ore closes, as the rest of how
-//! the window is laid out is. A message being written isn't: it is in Drafts.
+//! the window is laid out is.
 
-use ore_core::{MailboxId, MessageId, NoteId, Scope, Selection};
+use ore_core::{MailboxId, MessageId, Scope, Selection};
 use ore_feature_workspace::{KeptPane, KeptTab, Place, Shows, Stand, Workspace};
 use serde::{Deserialize, Serialize};
 
@@ -37,9 +37,10 @@ impl KeptWorkspace {
         let shown = workspace.shown_at();
         let tabs = workspace.tabs().iter().enumerate().map(|(at, tab)| {
             let place = if at == shown { place } else { tab.left() };
-            let panes = tab.panes().iter().filter_map(|pane| {
-                let minimized = pane.stand == Stand::Minimized;
-                Some(PaneKept { shows: pane_name(pane.shows)?, share: pane.share, minimized })
+            let panes = tab.panes().iter().map(|pane| PaneKept {
+                shows: pane_name(pane.shows).to_owned(),
+                share: pane.share,
+                minimized: pane.stand == Stand::Minimized,
             });
             TabKept {
                 panes: panes.collect(),
@@ -65,29 +66,15 @@ impl KeptWorkspace {
     }
 }
 
-/// The names panes are kept by, but for a note's, which is its number after [`NOTE`].
-const PANES: [(&str, Shows); 6] = [
-    ("list", Shows::List),
-    ("page", Shows::Page),
-    ("chat", Shows::Chat),
-    ("glance", Shows::Glance),
-    ("calendar", Shows::Calendar),
-    ("autopilot", Shows::Autopilot),
-];
-const NOTE: &str = "note:";
+/// The names panes are kept by.
+const PANES: [(&str, Shows); 4] =
+    [("list", Shows::List), ("page", Shows::Page), ("chat", Shows::Chat), ("calendar", Shows::Calendar)];
 
-/// The name a pane of `shows` is kept by: none for one that isn't kept.
-fn pane_name(shows: Shows) -> Option<String> {
-    if let Shows::Note(note) = shows {
-        return Some(format!("{NOTE}{}", note.0));
-    }
-    PANES.iter().find(|(_, each)| *each == shows).map(|(name, _)| (*name).to_owned())
+fn pane_name(shows: Shows) -> &'static str {
+    PANES.iter().find(|(_, each)| *each == shows).map(|(name, _)| *name).unwrap_or_default()
 }
 
 fn pane_named(name: &str) -> Option<Shows> {
-    if let Some(number) = name.strip_prefix(NOTE) {
-        return number.parse().ok().map(|number| Shows::Note(NoteId(number)));
-    }
     PANES.iter().find(|(each, _)| *each == name).map(|&(_, shows)| shows)
 }
 

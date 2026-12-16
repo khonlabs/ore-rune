@@ -56,25 +56,23 @@ fn a_pane_joins_the_tab_that_shows_and_is_part_of_one_turned_to() {
 }
 
 #[test]
-fn notes_and_drafts_open_side_by_side_at_the_end() {
+fn what_goes_with_the_mail_opens_at_the_end_in_the_order_it_is_opened() {
     let mut workspace = Workspace::default();
-    for what in [Shows::Note(NoteId(1)), Shows::Draft(1), Shows::Note(NoteId(2))] {
+    for what in [Shows::Calendar, Shows::Chat] {
         workspace.open(what);
     }
 
-    let opened = [Shows::List, Shows::Page, Shows::Note(NoteId(1)), Shows::Draft(1), Shows::Note(NoteId(2))];
-    assert_eq!(shows(&workspace), opened);
+    assert_eq!(shows(&workspace), [Shows::List, Shows::Page, Shows::Calendar, Shows::Chat]);
 }
 
 #[test]
 fn the_list_opens_before_the_page_whenever_it_is_opened() {
     let mut workspace = Workspace::default();
-    workspace.open_tab(&[], Place::default(), Place::default());
-    assert_eq!(shows(&workspace), [Shows::Page]);
-    workspace.open(Shows::Note(NoteId(1)));
+    workspace.open_tab(&[Shows::Page], Place::default(), Place::default());
+    workspace.open(Shows::Chat);
     workspace.open(Shows::List);
 
-    assert_eq!(shows(&workspace), [Shows::List, Shows::Page, Shows::Note(NoteId(1))]);
+    assert_eq!(shows(&workspace), [Shows::List, Shows::Page, Shows::Chat]);
 }
 
 #[test]
@@ -89,26 +87,6 @@ fn a_new_pane_takes_its_usual_share_beside_panes_sized_by_hand() {
 }
 
 #[test]
-fn home_turns_into_what_is_begun_there() {
-    let mut workspace = Workspace::default();
-    workspace.open_tab(&[], Place::default(), Place::default());
-    let home = workspace.tab().pane_showing(Shows::Page).expect("home");
-
-    assert_eq!(workspace.turn(home, Shows::Chat), home);
-    assert_eq!(shows(&workspace), [Shows::Chat]);
-}
-
-#[test]
-fn turning_into_what_the_tab_shows_already_uses_that() {
-    let mut workspace = Workspace::default();
-    let chat = workspace.open(Shows::Chat);
-    let page = workspace.tab().pane_showing(Shows::Page).expect("the page");
-
-    assert_eq!(workspace.turn(page, Shows::Chat), chat);
-    assert_eq!(shows(&workspace), [Shows::List, Shows::Page, Shows::Chat]);
-}
-
-#[test]
 fn the_last_open_pane_is_never_minimized() {
     let mut workspace = Workspace::default();
     for shows in [Shows::List, Shows::Page] {
@@ -120,7 +98,7 @@ fn the_last_open_pane_is_never_minimized() {
 }
 
 #[test]
-fn closing_the_last_pane_leaves_home_and_closing_the_last_open_one_calls_another_back() {
+fn closing_the_last_pane_leaves_the_mail_and_closing_the_last_open_one_calls_another_back() {
     let mut workspace = Workspace::default();
     let list = workspace.tab().pane_showing(Shows::List).expect("the list");
     workspace.minimize(list);
@@ -128,20 +106,7 @@ fn closing_the_last_pane_leaves_home_and_closing_the_last_open_one_calls_another
     assert_eq!((shows(&workspace), focused(&workspace)), (vec![Shows::List], Shows::List));
 
     workspace.close(Shows::List);
-    assert_eq!((shows(&workspace), focused(&workspace)), (vec![Shows::Page], Shows::Page));
-}
-
-#[test]
-fn a_draft_closes_in_whichever_tab_it_is() {
-    let mut workspace = Workspace::default();
-    workspace.open(Shows::Draft(4));
-    let drafting = workspace.tab().id;
-    workspace.open_tab(&[], Place::default(), Place::default());
-    assert_eq!(workspace.tab_showing(Shows::Draft(4)), Some(drafting));
-
-    workspace.close(Shows::Draft(4));
-    assert_eq!(workspace.tab_showing(Shows::Draft(4)), None);
-    assert_eq!(shows(&workspace), [Shows::Page], "the tab that shows is left alone");
+    assert_eq!((shows(&workspace), focused(&workspace)), (vec![Shows::List, Shows::Page], Shows::Page));
 }
 
 #[test]
@@ -162,23 +127,21 @@ fn closing_the_tab_that_shows_shows_the_one_after_it_else_before() {
     let second = workspace.open_tab(&[], Place::default(), reading(1));
     let third = workspace.open_tab(&[], Place::default(), reading(2));
 
-    let (closed, place) = workspace.close_tab(third).expect("it was open");
-    assert_eq!((closed.id, place), (third, Some(reading(2))));
+    assert_eq!(workspace.close_tab(third), Some(reading(2)));
     assert_eq!(workspace.tab().id, second);
 
-    let (_, place) = workspace.close_tab(first).expect("it was open");
-    assert_eq!((place, workspace.tab().id), (None, second), "the one that shows stays");
     assert_eq!(workspace.close_tab(first), None);
+    assert_eq!((workspace.tabs().len(), workspace.tab().id), (1, second), "the one that shows stays");
 }
 
 #[test]
-fn the_last_tab_is_home_again_when_it_closes() {
+fn the_only_tab_never_closes() {
     let mut workspace = Workspace::default();
+    workspace.open(Shows::Chat);
     let only = workspace.tab().id;
 
-    let (_, place) = workspace.close_tab(only).expect("it was open");
-    assert_eq!(place, Some(Place::default()));
-    assert_eq!((workspace.tabs().len(), shows(&workspace)), (1, vec![Shows::Page]));
+    assert_eq!(workspace.close_tab(only), None);
+    assert_eq!((workspace.tab().id, shows(&workspace).len()), (only, 3), "as it was");
 }
 
 #[test]
@@ -217,7 +180,8 @@ fn the_tabs_come_back_as_they_were_kept() {
     assert_eq!(put, [(Shows::Chat, Stand::Open), (Shows::List, Stand::Minimized)], "in the order they lay");
     assert_eq!(tab.panes()[0].share, 1.5);
     assert!(tab.panes()[1].share > 0.0, "a share that can't be read is the usual one");
-    assert_eq!(workspace.tabs()[1].panes()[0].shows, Shows::Page, "a tab of nothing is home");
+    let nothing: Vec<_> = workspace.tabs()[1].panes().iter().map(|pane| pane.shows).collect();
+    assert_eq!(nothing, [Shows::List, Shows::Page], "a tab of nothing is on the mail");
 
     assert_eq!(Workspace::restored(Vec::new(), 4).tabs().len(), 1);
 }

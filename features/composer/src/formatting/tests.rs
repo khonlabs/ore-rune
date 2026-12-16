@@ -9,7 +9,7 @@ use crate::tests::{Host, click, command, only, settle, type_text, writing_new};
 fn writing(text: &str) -> Runtime<Host> {
     let mut rt = writing_new();
     rt.update(|host, _| {
-        let id = host.dock.front().expect("in front");
+        let id = host.dock.expanded().expect("expanded");
         let writing = host.dock.writing_mut(id).unwrap();
         writing.focus(Field::Body);
     });
@@ -20,7 +20,7 @@ fn writing(text: &str) -> Runtime<Host> {
 
 fn select(rt: &mut Runtime<Host>, range: std::ops::Range<usize>) {
     rt.update(|host, _| {
-        let id = host.dock.front().expect("in front");
+        let id = host.dock.expanded().expect("expanded");
         host.dock.edit_mut(id, Field::Body).set_selection(range.start, range.end);
     });
     settle(rt);
@@ -65,7 +65,7 @@ fn formatting_keys_work_in_the_message_and_leave_the_other_fields_theirs() {
     command(&mut rt, Key::Text("8".to_owned()), true, false);
     assert_eq!(kept(&rt).lines, [Line::Bullet(0)], "⇧⌘8");
 
-    rt.update(|host, _| host.dock.writing_mut(host.dock.front().unwrap()).unwrap().focus(Field::Subject));
+    rt.update(|host, _| host.dock.writing_mut(host.dock.expanded().unwrap()).unwrap().focus(Field::Subject));
     settle(&mut rt);
     command(&mut rt, Key::Text("7".to_owned()), true, false);
     assert_eq!(kept(&rt).lines, [Line::Bullet(0)], "not the message's while the subject has the keyboard");

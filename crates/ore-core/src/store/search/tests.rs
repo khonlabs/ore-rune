@@ -360,27 +360,3 @@ fn each_server_is_asked_only_what_it_can_judge() {
         assert_eq!(asked(WORK, input), None, "{input:?}: no server has any");
     }
 }
-
-#[test]
-fn the_newest_conversations_found_come_first_once_each_by_the_newest_message_found() {
-    let store = answered();
-    let found = |input: &str, most| {
-        let found = store.search_conversations(&query(input), at(1_000), &TimeZone::UTC, most);
-        found.into_iter().map(|id| store.message(id).unwrap().received).collect::<Vec<_>>()
-    };
-    assert_eq!(found("ploy", 4), [at(40), at(30)], "the conversation of two by its newer message");
-    assert_eq!(found("ploy", 1), [at(40)]);
-    assert_eq!(found("nobody", 4), []);
-}
-
-#[test]
-fn the_conversations_found_are_those_the_search_itself_finds() {
-    let store = crate::fixture::demo();
-    for input in ["design", "ploy", "build", "in:sent", "is:flagged", "from:ploy reader", "ใบแจ้ง", "zzz"] {
-        let mut threads = HashSet::new();
-        let all = search(&store, input, Scope::AllMail, ServerHits::default());
-        let mut all: Vec<MessageId> = all.into_iter().filter(|&id| !store.is_draft(id)).collect();
-        all.retain(|id| threads.insert(store.message(*id).unwrap().thread));
-        assert_eq!(store.search_conversations(&query(input), at(1_000), &TimeZone::UTC, usize::MAX), all, "{input}");
-    }
-}

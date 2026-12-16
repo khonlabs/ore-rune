@@ -1,29 +1,31 @@
 use std::time::Duration;
 
 use ore_feature_accounts as accounts;
+use ore_feature_assistant as assistant;
 use ore_feature_calendar as calendar;
 use ore_feature_composer as composer;
 use ore_feature_outbox as outbox;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
-use ore_feature_workspace::{self as workspace, Addition, Adds, Fit, Shows};
+use ore_feature_workspace::{self as workspace, Addition, Fit, Shows};
 use ore_ui::window::{self, Backdrop, Ground};
 use ore_ui::{Contrast, Scheme, icons, motion, space, widgets};
-use rune::{Cx, El, Spring, Tx, col, el, row};
+use rune::{Cx, El, Icon, Spring, col, el, icon, row};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 
 use super::room::{self, Room};
 use super::{keys, notices, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
 
-/// The window: the top bar over the sidebar and the panes of the tab that shows. The bar has the
-/// sidebar's toggle, the ways back and forward and the button that gets new mail, the tabs, the
-/// panes put away, and the button that adds another. The sidebar is the mail's, or the calendar's
-/// while the person is in that. Around the panes the window lets a little of the desktop through
-/// ([`window::window`]).
+/// The window: the top bar over the sidebar and the panes of the tab that shows, the composers
+/// docked over the foot of the panes. The bar starts with the switch between the mail and the
+/// calendar and the button that gets new mail, then has the tabs, the panes put away, the button
+/// that opens another beside those that show and, beside mail, the assistant's and, last and in ink,
+/// the one that writes a new message. The sidebar is the mail's, or the calendar's while the person is in that.
+/// Around the panes the window lets a little of the desktop through ([`window::window`]).
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
@@ -36,20 +38,21 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Dialogs and other layers over the window.
     let mut layer = Vec::new();
     let fit = Fit::of(s.workspace.tab(), room::for_panes(s, width));
+    let panes = stage(s, &fit, room::is_beside(s, width), scheme, scheme.ground(backdrop), &mut layer);
+    // The notices lie beside the composers in the corner, and under one filling the window.
+    let dock = composer::view(s, scheme, &mut layer);
     let stage = col()
         .key("stage")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(stage(s, &fit, room::is_beside(s, width), scheme, scheme.ground(backdrop), &mut layer))
-        .children(notices::layer(s, scheme));
+        .child(panes)
+        .children(dock.corner)
+        .children(notices::layer(s, scheme))
+        .children(dock.full_size);
     let side = match s.half() {
         Half::Mail => sidebar::view(s, scheme, Some(sidebar_footer(s, scheme, &mut layer))),
-        Half::Calendar => {
-            let calendars = calendar::sidebar::view(s, scheme, calendar_footer(s, scheme), &mut layer);
-            let calendars = el().w_full().grow(1.0).min_h(0.0).child(calendars);
-            col().w_full().h_full().min_h(0.0).gap(space::SM).child(sidebar::spaces(s, scheme)).child(calendars)
-        }
+        Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(s, scheme), &mut layer),
     };
     let split = SplitView::new(stage);
     let split = match Room::in_window(s, width) {
@@ -120,57 +123,76 @@ fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, ground: Ground, laye
     }
 }
 
-/// The bar across the top of the window, `width` points wide. Over the welcome it is empty: there
-/// is no mail yet to get, go back to or add to, and the welcome's own button is the window's one.
+/// The bar across the top of the window, `width` points wide. Over the welcome only the switch
+/// between the halves stays: there is no mail yet to get, open in a tab or answer, and the
+/// welcome's own button is the window's one.
 fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
+    let bar = Toolbar::new().leading(halves(s, scheme));
     if s.welcomes() {
-        return Toolbar::new();
+        return bar;
     }
-    let k = &scheme.kit;
     let hint = |keys: ore_ui::keys::Keys| keys.hint(s.choices.single_keys);
-    let ways = workspace::ways(s, k, [hint(keys::BACK), hint(keys::FORWARD)]);
     let tabs = workspace::strip(s, scheme, hint(keys::NEW_TAB));
-    let mut bar = Toolbar::new()
-        .leading(row().center_y().child(ways).child(reload(s, scheme)))
+    let bar = bar
+        .leading(reload(s, scheme))
         // As wide as it likes: it shrinks to what is left between the two ends.
         .center(tabs.w(width));
-    for pill in workspace::away(s, fit, scheme) {
-        bar = bar.trailing(pill);
+    let bar = workspace::away(s, fit, scheme).into_iter().fold(bar, Toolbar::trailing);
+    let bar = bar.trailing(workspace::button(s, additions(s), &scheme.kit, layer));
+    if s.half() == Half::Calendar && !s.has_mail() {
+        return bar;
     }
-    bar.trailing(workspace::button(s, additions(s), k, layer))
+    let asks = assistant::button(s, scheme, hint(keys::ASSISTANT));
+    asks.into_iter().fold(bar, Toolbar::trailing).trailing(new_message(s, scheme))
 }
 
-/// What can be added to the tab that shows: something begun, then something there is.
-fn additions(s: &App) -> Vec<Vec<Addition>> {
-    let hint = |keys: ore_ui::keys::Keys| keys.hint(s.choices.single_keys);
-    let add = |what, title, glyph| Addition { what, title, glyph, hint: None, beta: false };
-    let begin = vec![
-        Addition { hint: hint(keys::NEW_MESSAGE), ..add(Adds::Message, "New Message", &icons::COMPOSE) },
-        Addition { hint: hint(keys::ASSISTANT), ..add(Adds::Pane(Shows::Chat), "Chat", &icons::CHAT) },
-        add(Adds::Note, "Note", &icons::NOTE),
-        Addition { beta: true, ..add(Adds::Pane(Shows::Autopilot), "Autopilot", &icons::AUTOPILOT) },
+/// The panes the tab that shows can have beside those it has.
+fn additions(s: &App) -> Vec<Addition> {
+    let each = |shows, title, glyph| Addition { shows, title, glyph, hint: None };
+    let chat = Addition {
+        hint: keys::ASSISTANT.hint(s.choices.single_keys),
+        ..each(Shows::Chat, "Assistant", &icons::SPARKLES)
+    };
+    let every = [
+        Some(each(Shows::List, "Message List", &icons::MESSAGE_LIST)),
+        Some(each(Shows::Page, "Message", &icons::MAIL)),
+        assistant::offered(s).then_some(chat),
+        Some(each(Shows::Calendar, "Calendar", &icons::CALENDAR)),
     ];
-    let lacks = |shows| s.workspace.tab().pane_showing(shows).is_none();
-    let there = [
-        lacks(Shows::List).then(|| add(Adds::Pane(Shows::List), "Message List", &icons::MESSAGE_LIST)),
-        lacks(Shows::Page).then(|| add(Adds::Pane(Shows::Page), "Home", &icons::HOME)),
-        Some(add(Adds::Pane(Shows::Glance), "At a Glance", &icons::GLANCE)),
-        Some(add(Adds::Calendar, "Calendar", &icons::CALENDAR)),
-    ];
-    vec![begin, there.into_iter().flatten().collect()]
+    let lacks = |addition: &Addition| s.workspace.tab().pane_showing(addition.shows).is_none();
+    every.into_iter().flatten().filter(lacks).collect()
+}
+
+/// Mail | Calendar as symbols, the switch between the window's halves: first in the toolbar, so
+/// it stays in one place whichever half shows.
+fn halves(s: &App, scheme: &Scheme) -> El {
+    let items = Half::ALL.map(|half| (half.title(), half_icon(half)));
+    let shown = Half::ALL.iter().position(|&half| half == s.half());
+    let mut switch = SegmentedControl::icons_only(&items, shown).label("Show").as_tabs().on_pick(
+        |s: &mut App, picked, _: &mut _| {
+            if let Some(&half) = Half::ALL.get(picked) {
+                s.show_half(half);
+            }
+        },
+    );
+    for (i, half) in Half::ALL.into_iter().enumerate() {
+        switch = switch.help(i, half.title());
+    }
+    switch.build(&scheme.kit).key("halves")
+}
+
+fn half_icon(half: Half) -> &'static Icon {
+    match half {
+        Half::Mail => &icons::MAIL,
+        Half::Calendar => &icons::CALENDAR,
+    }
 }
 
 /// The foot of the sidebar: the Outbox while anything waits in it, Restart to Update while a newer
-/// Ore waits for the person, then quiet icons: the way to add an account, the gear that opens
-/// Settings, and apart from them, the glass that searches the mail.
+/// Ore waits for the person, then quiet icons: the way to add an account, and the gear that opens
+/// Settings.
 fn sidebar_footer(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> El {
-    let icons = row()
-        .w_full()
-        .gap(space::XS)
-        .child(accounts::button::<App>(scheme))
-        .child(settings::button::<App>(scheme))
-        .child(el().grow(1.0))
-        .child(search(s, scheme));
+    let icons = row().gap(space::XS).child(accounts::button::<App>(scheme)).child(settings::button::<App>(scheme));
     col()
         .w_full()
         .gap(space::XS)
@@ -188,23 +210,27 @@ fn calendar_footer(s: &App, scheme: &Scheme) -> El {
     col().w_full().gap(space::XS).children(settings::update_button(s, scheme)).child(icons)
 }
 
-/// The button that goes to the list's search, whatever the tab shows.
-fn search(s: &App, scheme: &Scheme) -> El {
-    let title = keys::Action::Search.title();
-    let mut button =
-        IconButton::new(&icons::SEARCH).variant(IconButtonVariant::GhostMuted).label(title).help(title).on_press(
-            |s: &mut App, tx: &mut Tx| {
-                keys::run(s, keys::Action::Search, tx);
-            },
-        );
-    if let Some(hint) = keys::SEARCH.hint(s.choices.single_keys) {
+/// The button that writes a new message, from the first account: what the window is for, so its
+/// one button in ink, named in words. Off while there is no account to write from.
+fn new_message(s: &App, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let mut button = Button::new("New Message")
+        .variant(ButtonVariant::Submit)
+        .control_size(ControlSize::Regular)
+        .leading_with(|ink| icon(&icons::COMPOSE, space::MD).color(ink))
+        .help("New Message")
+        .disabled(!s.can_write())
+        .on_press(|s: &mut App| {
+            s.new_message();
+        });
+    if let Some(hint) = keys::NEW_MESSAGE.hint(s.choices.single_keys) {
         button = button.shortcut(hint);
     }
-    button.build(&scheme.kit).key("sidebar-search")
+    button.build(k).key("new-message")
 }
 
-/// The button that reads what shows anew from its server, after the ways back and forward as a
-/// browser has its reload: the mail, or the calendars while the person is in those.
+/// The button that reads what shows anew from its server: the mail, or the calendars while the
+/// person is in those.
 fn reload(s: &App, scheme: &Scheme) -> El {
     match s.half() {
         Half::Mail => get_mail(s, scheme),
@@ -212,7 +238,8 @@ fn reload(s: &App, scheme: &Scheme) -> El {
     }
 }
 
-/// The button that asks every account's server what changed, now: Get Mail. Its glyph turns into a loader while a
+/// The button that asks every account's server what changed, now: Get Mail, beside the switch
+/// between the halves, as it acts on the whole window. Its glyph turns into a loader while a
 /// check runs long enough to notice, Ore's own every few minutes too. Off while there is no server
 /// to ask.
 fn get_mail(s: &App, scheme: &Scheme) -> El {

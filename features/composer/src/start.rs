@@ -7,10 +7,10 @@ use ore_core::{
 };
 use ore_ui::format;
 
+use crate::ComposerHost;
 use crate::asking::Asking;
 use crate::dock::{ComposerId, Opened, Stage};
 use crate::writing::Writing;
-use crate::{ComposerHost, bring_forward, close_pane, open_pane};
 
 /// What a composer is opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
 /// the person is in its message. False when there is nothing to write from.
 pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, saying: String, now: f64) -> bool {
     if let Some(open) = already_open(host, &request) {
-        bring_forward(host, open);
+        host.dock_mut().expand(open);
         if !saying.is_empty()
             && let Some(composer) = host.dock_mut().composer_mut(open)
         {
@@ -82,7 +82,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => add_writing(host, Opened::Edit(message), Writing::new(draft, None), None),
             None if host.store().message(message).is_some() => {
-                let id = open_pane(host, Opened::Edit(message), Stage::Preparing(String::new()));
+                let id = host.dock_mut().add(Opened::Edit(message), Stage::Preparing(String::new()));
                 host.read_message(id, message, true);
             }
             None => return false,
@@ -91,7 +91,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             if host.store().message(message).is_none() {
                 return false;
             }
-            let id = open_pane(host, Opened::Answer(message, answer), Stage::Preparing(saying));
+            let id = host.dock_mut().add(Opened::Answer(message, answer), Stage::Preparing(saying));
             host.read_message(id, message, answer == Answer::Forward);
         }
     }
@@ -129,9 +129,9 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
         Opened::Edit(message) => taken_up(store, message, draft_id, original),
         Opened::New => return,
     };
+    let dock = host.dock_mut();
     match started {
         Some((writing, alert)) => {
-            let dock = host.dock_mut();
             dock.start(id, writing);
             if let Some(composer) = dock.composer_mut(id) {
                 composer.asking = alert;
@@ -139,7 +139,7 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
         }
         // No account left to write from.
         None => {
-            close_pane(host, id);
+            dock.remove(id);
         }
     }
 }
@@ -157,8 +157,9 @@ fn already_open<H: ComposerHost>(host: &H, request: &Request) -> Option<Composer
 }
 
 fn add_writing<H: ComposerHost>(host: &mut H, opened_for: Opened, writing: Writing, alert: Option<Asking>) {
-    let id = open_pane(host, opened_for, Stage::Writing(Box::new(writing)));
-    if let Some(composer) = host.dock_mut().composer_mut(id) {
+    let dock = host.dock_mut();
+    let id = dock.add(opened_for, Stage::Writing(Box::new(writing)));
+    if let Some(composer) = dock.composer_mut(id) {
         composer.asking = alert;
     }
 }

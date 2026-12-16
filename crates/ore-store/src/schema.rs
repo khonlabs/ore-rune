@@ -39,7 +39,9 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V24)?),
     v25,
     |c| Ok(c.execute_batch(V26)?),
-    |c| Ok(c.execute_batch(V27)?),
+    // An Ore that was never released kept notes from this version on. A file it brought here has
+    // them still, in a table nothing reads (`note`); no other file gets one.
+    |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
 ];
 
@@ -598,15 +600,6 @@ ALTER TABLE account ADD COLUMN sorted TEXT NOT NULL DEFAULT '[]';
 /// The mailing list each message came through (ore_core's Message::list_id); NULL for one that came
 /// through none, or that was kept before, until its server lists it again.
 const V26: &str = "ALTER TABLE message ADD COLUMN list_id TEXT;";
-
-/// The person's notes (ore_core's Note), of no account's: removing one leaves them (notes.rs).
-const V27: &str = "
-CREATE TABLE note (
-    id INTEGER PRIMARY KEY,
-    text TEXT NOT NULL,
-    changed INTEGER NOT NULL
-) STRICT;
-";
 
 /// The last id a message was given (ore_core's `Saved::last_message`), kept once its message is gone
 /// so that none is given again. The mail there is says how far they had come, and so do the chats,

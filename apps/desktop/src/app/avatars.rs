@@ -17,13 +17,9 @@ use std::sync::Arc;
 
 use ore_core::Timestamp;
 use ore_core::avatar::{self, Answer, Effect, Event, Kept, LEGIBLE_PIXELS, Logos};
-use ore_feature_autopilot as autopilot;
-use ore_feature_home as home;
 use ore_feature_message_list as message_list;
 use ore_feature_overview as overview;
 use ore_feature_reader as reader;
-use ore_feature_sidebar as sidebar;
-use ore_feature_workspace::Shows;
 use ore_ui::format;
 use rune::{Image, ImageCache, ImageLimits};
 
@@ -192,15 +188,13 @@ impl App {
         self.avatars.logo(&self.store.logo_domain(email)?)
     }
 
-    /// Has the logos of the faces the window shows come, while the person shows logos: those in the
-    /// sidebar and the list, the reader's or home's, and the glance's and the autopilot's where they
-    /// are open. True when one the window draws came or changed.
+    /// Has the logos of the faces the list shows come, and of those beside it: the reader's, or
+    /// the overview's while nothing is chosen, while the person shows logos. True when one the
+    /// window draws came or changed.
     pub(super) fn refresh_faces(&mut self) -> bool {
         let domains: Vec<String> = if self.choices.sender_logos {
-            let page = if self.selection.is_empty() { home::faces(self) } else { reader::faces(self) };
-            let glance = if self.shows_pane(Shows::Glance) { overview::faces(self) } else { Vec::new() };
-            let mail = sidebar::faces(self).into_iter().chain(message_list::faces(self));
-            let faces = mail.chain(page).chain(glance).chain(autopilot::faces(self));
+            let beside = if self.selection.is_empty() { overview::faces(self) } else { reader::faces(self) };
+            let faces = message_list::faces(self).into_iter().chain(beside);
             faces.filter_map(|email| self.store.logo_domain(email)).collect()
         } else {
             Vec::new()

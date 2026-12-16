@@ -52,9 +52,6 @@ impl Http for DemoProvider {
         // style is learned from. Of Ploy's two messages, only her answer speaks of the Composer.
         let asked = String::from_utf8_lossy(&request.body);
         let works_on = |tag: &str| asked.contains(&format!("<{tag}>\\n"));
-        if request.method != Method::Get && works_on("mail") && asked.contains("suggest what to do with each") {
-            return Ok(answered(suggestions(&asked).into_bytes()));
-        }
         let body = match request.method {
             Method::Get => MODELS,
             _ if works_on("mail") => DRAFT,
@@ -65,37 +62,8 @@ impl Http for DemoProvider {
             _ if asked.matches("** · ").count() == 1 => MESSAGE_SUMMARY,
             _ => SUMMARY,
         };
-        Ok(answered(body.as_bytes().to_vec()))
+        Ok(Response { status: 200, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
     }
-}
-
-fn answered(body: Vec<u8>) -> Response {
-    Response { status: 200, content_type: Some("application/json".to_owned()), body }
-}
-
-/// What the demo provider suggests doing with the demo's inboxes, by what each message is about.
-const SUGGESTED: [(&str, &str); 7] = [
-    ("Reader รอบสอง", "reply: พลอยรอคำตอบเรื่อง state ก่อนเริ่มหน้า Composer"),
-    ("Nightly build", "archive: Every platform passed, nothing to do"),
-    ("This week in Rust", "read: A newsletter, its news is in the subject"),
-    ("Lunch on Friday", "reply: Anan asks whether you are free on Friday"),
-    ("ใบแจ้งค่าบริการ", "week: ครบกำหนดชำระสัปดาห์หน้า"),
-    ("Notes from the sync", "flag: Decisions for the release, worth finding again"),
-    ("Invitation: Design", "archive: The review is over"),
-];
-
-/// The answer to `asked`, a line to each message of it [`SUGGESTED`] knows, by the number it was
-/// given.
-fn suggestions(asked: &str) -> String {
-    let numbered = asked.split("\\n[").filter_map(|entry| entry.split_once("] From: "));
-    let lines: Vec<String> = numbered
-        .filter_map(|(number, entry)| {
-            let (_, says) = SUGGESTED.iter().find(|(about, _)| entry.contains(about))?;
-            Some(format!("[{number}] {says}"))
-        })
-        .collect();
-    let text = lines.join("\\n");
-    format!(r#"{{"stop_reason":"end_turn","content":[{{"type":"text","text":"{text}"}}]}}"#)
 }
 
 /// The assistant set up as `changes` say, on the demo provider, a key kept for each provider that

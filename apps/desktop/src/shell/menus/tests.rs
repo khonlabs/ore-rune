@@ -89,7 +89,8 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
     assert_eq!(names, [None, Some("File"), Some("Edit"), Some("View"), Some("Mailbox"), Some("Message")]);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
     assert_eq!(laid_out[0], ["—", "Settings…"], "after About Ore");
-    let file = ["New Message", "New Tab", "—", "Attach Files…", "Discard Draft", "—", "Close Pane", "—", "Print All…"];
+    let file =
+        ["New Message", "New Tab", "—", "Attach Files…", "Discard Draft", "—", "Close Window", "—", "Print All…"];
     assert_eq!(laid_out[1], file);
     assert_eq!(laid_out[2], ["—", "Search", "Go to Field › To, Cc, Bcc, Subject"]);
     assert_eq!(menus[2].after, Some("selectAll:"), "after the system's Select All");
@@ -106,8 +107,6 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "Smaller Text",
             "Actual Size",
             "—",
-            "Back",
-            "Forward",
             "Next Tab",
             "Previous Tab",
         ]
@@ -256,14 +255,11 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
             "4 Days",
             "—",
             "Hide Sidebar",
-            "Show Assistant",
             "—",
             "Zoom In",
             "Zoom Out",
             "Actual Size",
             "—",
-            "Back",
-            "Forward",
             "Next Tab",
             "Previous Tab",
         ]
@@ -300,7 +296,7 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
     assert_eq!(
         laid_out[6],
         ["Send", "Write with AI…"],
-        "for a message written beside the calendar, and nothing of the reader's"
+        "for a composer docked over the calendar, and nothing of the reader's"
     );
 
     assert!(on(&rt, "Show Mail") && on(&rt, "Day") && on(&rt, "Go to Date…") && on(&rt, "Zoom In"));

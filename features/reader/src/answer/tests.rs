@@ -95,14 +95,13 @@ fn the_bar_floats_over_the_foot_of_the_page_which_ends_clear_of_it() {
 }
 
 #[test]
-fn the_bar_stands_aside_while_the_message_is_being_answered() {
+fn the_bar_stands_aside_while_a_message_is_being_written() {
     let (mut rt, open, _) = design();
     assert!(rt.find("reader-bar").is_some());
-    assert!(rt.find(&format!("reader-message-{}-reply", open.0)).is_none(), "the bar is the one way to answer it");
-    rt.update(move |host, _| host.answering = Some(open));
+    rt.update(|host, _| host.writing = true);
     settle(&mut rt);
-    assert!(rt.find("reader-bar").is_none(), "its answer is begun");
-    assert!(rt.find(&format!("reader-message-{}-reply", open.0)).is_some(), "the message has buttons of its own");
+    assert!(rt.find("reader-bar").is_none(), "what is written is docked over the same foot");
+    assert!(rt.find(&format!("reader-message-{}-reply", open.0)).is_some(), "the message keeps its own buttons");
     assert!(type_key(&mut rt, 'r'), "and the keys still answer");
 }
 
@@ -134,7 +133,7 @@ fn each_message_shown_in_full_answers_itself() {
 
     click(&mut rt, &format!("reader-message-{}-turn", first.0));
     click(&mut rt, &reply_all(first));
-    click(&mut rt, "reader-forward");
+    click(&mut rt, &format!("reader-message-{}-forward", open.0));
     assert_eq!(rt.state.answers, [(first, Answer::ReplyAll), (open, Answer::Forward)]);
     assert_eq!(rt.state.selection, Selection::One(open), "answering an earlier message opens nothing else");
 }
@@ -146,8 +145,9 @@ fn a_draft_is_gone_on_with_rather_than_answered() {
     assert!(rt.find(&format!("reader-message-{}-reply", draft.0)).is_none());
     assert_eq!(shown(&rt, "reader-reply-to").label.as_deref(), Some("Go on with this draft…"));
     click(&mut rt, "reader-edit-draft");
+    click(&mut rt, &format!("reader-message-{}-edit-draft", draft.0));
     click(&mut rt, "reader-reply-to");
-    assert_eq!(rt.state.edited, [draft, draft]);
+    assert_eq!(rt.state.edited, [draft, draft, draft]);
 
     assert!(!type_key(&mut rt, 'r'), "a draft isn't answered");
     assert!(rt.state.answers.is_empty());

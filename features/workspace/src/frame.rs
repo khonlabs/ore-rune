@@ -108,10 +108,10 @@ fn bar<H: WorkspaceHost>(host: &H, pane: &Pane, grip: Option<El>, scheme: &Schem
         // The last one open stays: there is nothing to see in its place.
         let others = host.workspace().tab().panes().iter().any(|other| other.id != id && other.stand == Stand::Open);
         let away = small(&icons::MINIMIZE, "Minimize", None)
-            .on_press(move |host: &mut H| host.minimize_pane(shows))
+            .on_press(move |host: &mut H| host.workspace_mut().minimize(id))
             .build(k)
             .key(id.key("minimize"));
-        let close = small(&icons::CLOSE, "Close", host.closing_hint(pane))
+        let close = small(&icons::CLOSE, "Close", None)
             .on_press(move |host: &mut H| host.close_pane(shows))
             .build(k)
             .key(id.key("close"));

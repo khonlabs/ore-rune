@@ -89,7 +89,7 @@ fn asking_again_for_an_answer_brings_its_composer_forward() {
     assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
     assert_eq!(host.dock.composers().len(), 2);
     assert_eq!(host.reads.len(), 1, "read once");
-    assert_eq!(host.dock.front(), Some(host.dock.composers()[0].id));
+    assert_eq!(host.dock.expanded(), Some(host.dock.composers()[0].id));
 
     assert!(open(&mut host, Request::Answer(lunch, Answer::Forward)), "a forward is another message");
     assert_eq!(host.dock.composers().len(), 3);

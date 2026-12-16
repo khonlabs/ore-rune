@@ -1,13 +1,13 @@
-//! What a composer asks of the person, one thing at a time, over the window while it is in front:
+//! What a composer asks of the person, one thing at a time, over the window while it is expanded:
 //! where the message goes from (the From menu, built with its field), when to send it later (the
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
 //! away or close a message kept nowhere, whether to send one that might not be what they meant, and
-//! what they have to know. The question of one
-//! behind waits until it comes forward.
+//! what they have to know. A minimized composer's
+//! question waits until it is expanded.
 
 use ore_ui::{Scheme, space, widgets};
-use rune::{El, TextEdit, row};
+use rune::{El, TextEdit, row, text};
 use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 
 use ore_core::Doubt;
@@ -47,9 +47,9 @@ impl Asking {
     }
 }
 
-/// The front composer's question, as a dialog over the window.
+/// The expanded composer's question, as a dialog over the window.
 pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
-    let Some(id) = host.dock().front() else { return };
+    let Some(id) = host.dock().expanded() else { return };
     match host.dock().composer(id).and_then(|composer| composer.asking.as_ref()) {
         Some(Asking::Discard) => confirm::<H>(id, &DISCARD, scheme, layer),
         Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),
@@ -110,8 +110,9 @@ fn confirm<H: ComposerHost>(id: ComposerId, asked: &Confirm, scheme: &Scheme, la
                 .default_button()
                 .autofocus(),
         );
+    let said = text(asked.said).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key(asked.key), asked.title)
-        .child(widgets::dialog_text(k, asked.said))
+        .child(widgets::dialog_body(k, said))
         .footer(footer)
         .fit()
         .open(true)
@@ -156,8 +157,9 @@ fn send_anyway<H: ComposerHost>(id: ComposerId, doubt: &Doubt, going: Going, sch
                 .build(k)
                 .key(id.key("send-anyway-cancel")),
         );
+    let said = text(message).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key("send-anyway"), title)
-        .child(widgets::dialog_text(k, message))
+        .child(widgets::dialog_body(k, said))
         .footer(footer)
         .fit()
         .open(true)
@@ -174,8 +176,9 @@ fn alert<H: ComposerHost>(id: ComposerId, title: &str, message: &str, scheme: &S
         .key(id.key("alert-ok"))
         .default_button()
         .autofocus();
+    let said = text(message.to_owned()).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key("alert"), title.to_owned())
-        .child(widgets::dialog_text(k, message))
+        .child(widgets::dialog_body(k, said))
         .footer(row().child(ok))
         .fit()
         .open(true)

@@ -23,9 +23,9 @@
 //! back how that goes by the request it gave ([`sent`], [`wrote`], [`answered`]).
 //!
 //! The panel fills the pane the host gives it ([`view`]), under the bar its tools go in
-//! ([`tools`]). It opens and closes from its button beside the mail and with ⌘J ([`toggle`]); an
+//! ([`tools`]). It opens and closes from its button in the toolbar and with ⌘J ([`toggle`]); an
 //! assistant not yet set up sends the person to Settings instead, and with no provider chosen
-//! there is no button beside the mail at all.
+//! there is no button at all.
 
 #![forbid(unsafe_code)]
 
@@ -277,21 +277,26 @@ pub fn offered<H: AssistantHost>(host: &H) -> bool {
 }
 
 /// Opens the panel, the keyboard in its field, or closes it: its button's press, and ⌘J. An
-/// assistant not yet set up sends the person to Settings instead.
-pub fn toggle<H: AssistantHost>(host: &mut H) {
+/// assistant not yet set up sends the person to Settings instead. False when it does nothing: no
+/// provider is chosen.
+pub fn toggle<H: AssistantHost>(host: &mut H) -> bool {
     if host.shows_panel() {
         close(host);
-    } else {
-        open(host);
+        return true;
     }
+    open(host)
 }
 
-/// Opens the panel on the chat about what is chosen, the keyboard in its field. False when the
-/// assistant isn't set up, and the person is sent to Settings to do that first.
+/// Opens the panel on the chat about what is chosen, the keyboard in its field. False when it
+/// does nothing: no provider is chosen.
 pub fn open<H: AssistantHost>(host: &mut H) -> bool {
-    if host.assistant().offer() != Offer::Ready {
-        host.set_up_assistant();
-        return false;
+    match host.assistant().offer() {
+        Offer::Off => return false,
+        Offer::Unready => {
+            host.set_up_assistant();
+            return true;
+        }
+        Offer::Ready => {}
     }
     host.show_panel();
     follow(host);
@@ -420,26 +425,6 @@ pub fn follow_up<H: AssistantHost>(host: &mut H, question: &str, answer: &str) {
     {
         chat.keep(chat::Exchange::new(question.to_owned(), answer.to_owned(), 0, format::now()));
     }
-}
-
-/// Opens the panel on a chat of its own, about `about` and nothing else, and asks `question` in it,
-/// where there is one: the person asked from a page that is about no mail. It stays beside what is
-/// chosen until they choose other mail.
-pub fn ask_afresh<H: AssistantHost>(host: &mut H, question: &str, about: Vec<Source>) {
-    if !open(host) {
-        return;
-    }
-    let chosen = host.selection().clone();
-    let panel = host.panel_mut();
-    panel.show(None, None);
-    panel.staying = Some(Staying::Since(chosen));
-    if let Some(chat) = panel.shown_chat_mut() {
-        chat.field.focused = true;
-    }
-    for source in about {
-        add_source(host, source);
-    }
-    ask(host, question);
 }
 
 /// Opens the panel on the chat about what is chosen and has it read `messages` too: one message
@@ -625,7 +610,7 @@ fn writer(store: &MailStore, about: Option<&Source>) -> Option<Address> {
     }
 }
 
-/// The button beside the mail that opens the panel and closes it; none while the person chose no
+/// The toolbar's button that opens the panel and closes it; none while the person chose no
 /// provider. `shortcut` is how its key reads, where it has one.
 pub fn button<H: AssistantHost>(host: &H, scheme: &Scheme, shortcut: Option<String>) -> Option<El> {
     let help = match host.assistant().offer() {
@@ -633,12 +618,14 @@ pub fn button<H: AssistantHost>(host: &H, scheme: &Scheme, shortcut: Option<Stri
         Offer::Unready => "Finish setting up AI in Settings to ask about your mail",
         Offer::Ready => "Ask about this mail",
     };
-    let mut button = IconButton::new(&icons::CHAT)
+    let mut button = IconButton::new(&icons::SPARKLES)
         .variant(IconButtonVariant::GhostMuted)
-        .label("Ask in Chat")
+        .label("Assistant")
         .help(help)
         .pressed(host.shows_panel())
-        .on_press(|host: &mut H| toggle(host));
+        .on_press(|host: &mut H| {
+            toggle(host);
+        });
     if let Some(shortcut) = shortcut {
         button = button.shortcut(shortcut);
     }

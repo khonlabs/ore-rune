@@ -49,7 +49,7 @@ pub(crate) enum Effect<C = ComposerId> {
     Start(C, Original),
 }
 
-/// The composers waiting for what they start from, by their ids, `C`.
+/// The composers waiting for what they start from, by their ids, `C`: the dock's.
 #[derive(Debug)]
 pub(crate) struct Originals<C = ComposerId> {
     waiting: BTreeMap<C, Reading>,

@@ -47,7 +47,7 @@ const UNDO: &[&str] = &[
     "ALTER TABLE account DROP COLUMN filters; ALTER TABLE account DROP COLUMN blocked;",
     "ALTER TABLE account DROP COLUMN sorted; ALTER TABLE message DROP COLUMN category;",
     "ALTER TABLE message DROP COLUMN list_id;",
-    "DROP TABLE note;",
+    "",
     "DROP TABLE last_message;",
 ];
 

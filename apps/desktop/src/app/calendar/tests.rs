@@ -19,9 +19,14 @@ use crate::app::fake_web::FakeWeb;
 use crate::app::sync::demo;
 use crate::app::{Mail, Outside};
 use crate::testing::{
-    click, command, go_to, press, reading, right_click, settle, shift_command, shows, texts, told, type_key, type_text,
-    typing, window,
+    click, command, press, press_tab, reading, right_click, settle, shift_command, shows, texts, told, type_key,
+    type_text, typing, window,
 };
+
+/// Presses the switch's segment for `half`.
+fn switch_to(rt: &mut Runtime<App>, woken: &Receiver<()>, half: Half) {
+    press_tab(rt, woken, half.title());
+}
 
 fn shown(rt: &Runtime<App>, key: &str) -> bool {
     rt.elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
@@ -38,16 +43,16 @@ fn with_calendars() -> (Runtime<App>, Receiver<()>, CalendarId) {
 }
 
 #[test]
-fn going_to_the_calendar_and_back_finds_each_as_it_was_left() {
+fn the_switch_shows_the_calendar_and_the_mail_again_each_as_it_was_left() {
     let (mut rt, woken, own) = with_calendars();
     let open = rt.state.selection.open().expect("a message is open");
 
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     assert_eq!(rt.state.half(), Half::Calendar);
     assert!(shown(&rt, &calendar_key(own)), "the calendar's sidebar, its calendars listed");
     assert!(shown(&rt, "day-columns"), "the week");
 
-    go_to(&mut rt, &woken, Half::Mail);
+    switch_to(&mut rt, &woken, Half::Mail);
     assert_eq!(rt.state.half(), Half::Mail);
     assert_eq!(rt.state.selection.open(), Some(open), "the message still open");
     assert!(!shown(&rt, "day-columns"));
@@ -56,12 +61,12 @@ fn going_to_the_calendar_and_back_finds_each_as_it_was_left() {
 #[test]
 fn leaving_for_the_mail_closes_a_calendars_menu() {
     let (mut rt, woken, own) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     right_click(&mut rt, &woken, &calendar_key(own));
     assert!(shown(&rt, "calendar-menu-all"), "its menu, where the person pressed");
 
-    go_to(&mut rt, &woken, Half::Mail);
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Mail);
+    switch_to(&mut rt, &woken, Half::Calendar);
     assert!(!shown(&rt, "calendar-menu-all"), "closed as the person left");
 }
 
@@ -78,7 +83,7 @@ fn a_choice_lays_the_calendar_out_again_and_it_opens_so_next_time_where_it_was_l
     let (mut rt, woken) = window(open());
     settle(&mut rt, &woken);
     assert_eq!(rt.state.mail, Mail::Open);
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     rt.update(|app, _| {
         app.make_calendar_choice(CalendarChoice::WeekStart(WeekStart::Sunday));
         app.make_calendar_choice(CalendarChoice::Weekends(false));
@@ -214,7 +219,7 @@ fn showing_a_calendar_shown_already_changes_nothing_and_says_nothing() {
 #[test]
 fn the_sidebars_search_finds_an_event_and_a_press_shows_it_on_its_day() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     rt.update(|app, _| app.calendar.half.focus_search());
     settle(&mut rt, &woken);
     type_text(&mut rt, "lunch");
@@ -239,7 +244,7 @@ fn the_sidebars_search_finds_an_event_and_a_press_shows_it_on_its_day() {
 #[test]
 fn the_calendar_service_is_searched_for_an_event_older_than_ore_keeps() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     rt.update(|app, _| app.calendar.half.search_for("kickoff"));
     settle(&mut rt, &woken);
     assert!(shows(&rt, "No Events Match “kickoff”"), "two years back, not kept: {:?}", texts(&rt));
@@ -254,7 +259,7 @@ fn the_calendar_service_is_searched_for_an_event_older_than_ore_keeps() {
 #[test]
 fn go_to_date_hangs_a_month_under_the_toolbars_title_and_goes_to_the_day_picked() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     let picker = "calendar-go-to-date-picker";
     click(&mut rt, &woken, "calendar-heading");
     assert!(shown(&rt, picker));
@@ -291,7 +296,7 @@ fn today(rt: &Runtime<App>) -> Vec<String> {
 #[test]
 fn a_new_event_is_added_with_command_s_and_taken_back_like_any_change() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     press(&mut rt, Key::Command('n'), command());
     settle(&mut rt, &woken);
     assert!(shown(&rt, "calendar-editor"));
@@ -313,7 +318,7 @@ fn a_new_event_is_added_with_command_s_and_taken_back_like_any_change() {
 #[test]
 fn the_toolbars_plus_adds_an_event_in_a_sentence_taken_back_like_any_change() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     click(&mut rt, &woken, "calendar-new-event");
     click(&mut rt, &woken, "calendar-quick-event-field");
     type_text(&mut rt, "Lunch with Mika today");
@@ -331,7 +336,7 @@ fn the_toolbars_plus_adds_an_event_in_a_sentence_taken_back_like_any_change() {
 #[test]
 fn keys_pressed_in_the_editor_leave_the_event_behind_it_alone() {
     let (mut rt, woken, own) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
     rt.update(|app, _| app.calendar.half.browsing_mut().pick(Some(review.clone())));
     press(&mut rt, Key::Command('e'), command());
@@ -372,7 +377,7 @@ fn demo_calendar(rt: &Runtime<App>, title: &str) -> Option<CalendarId> {
 #[test]
 fn a_calendars_settings_open_from_its_row_and_save_its_new_name() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     let team = demo_calendar(&rt, "Team").expect("the demo account's team calendar");
     right_click(&mut rt, &woken, &calendar_key(team));
     click(&mut rt, &woken, "calendar-menu-settings");
@@ -393,7 +398,7 @@ fn a_calendars_settings_open_from_its_row_and_save_its_new_name() {
 #[test]
 fn a_calendar_removed_from_its_settings_comes_back_with_undo() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     let holidays = demo_calendar(&rt, "Holidays in Thailand").expect("the holidays the demo account follows");
     right_click(&mut rt, &woken, &calendar_key(holidays));
     click(&mut rt, &woken, "calendar-menu-settings");
@@ -411,7 +416,7 @@ fn a_calendar_removed_from_its_settings_comes_back_with_undo() {
 #[test]
 fn coming_back_to_the_window_catches_the_calendar_up_with_the_clock() {
     let (mut rt, woken, _) = with_calendars();
-    go_to(&mut rt, &woken, Half::Calendar);
+    switch_to(&mut rt, &woken, Half::Calendar);
     let today = rt.state.calendar.half.browsing().today();
     rt.window_focus(false);
     // As if the window was left a day ago, and nothing has drawn since.

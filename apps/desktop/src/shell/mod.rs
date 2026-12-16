@@ -1,7 +1,7 @@
 //! The window: where each feature sits, the keys that work anywhere in it, and the menu bar that
 //! offers what they do.
 
-pub(crate) mod keys;
+mod keys;
 mod menus;
 #[cfg(test)]
 mod motion_tests;

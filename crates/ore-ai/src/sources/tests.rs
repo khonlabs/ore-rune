@@ -131,29 +131,6 @@ fn a_source_with_too_many_gives_its_newest() {
 }
 
 #[test]
-fn the_newest_mail_is_the_latest_conversations_each_once() {
-    let store = crowded(MOST_OF_A_SOURCE);
-    let Some(Source::Messages { title, messages }) = Source::newest(&store, Scope::AllInboxes) else {
-        panic!("the inboxes have mail")
-    };
-    assert_eq!(title, "Newest in All Inboxes");
-    assert_eq!(messages.len(), MOST_OF_A_SOURCE);
-    assert!(oldest_first(&store, &messages));
-    assert_eq!(messages.last(), store.messages_in(Scope::AllInboxes).first(), "the newest is among them");
-
-    let store = fixture::demo();
-    let Some(Source::Messages { messages, .. }) = Source::newest(&store, Scope::AllInboxes) else {
-        panic!("the demo has mail")
-    };
-    let mut threads: Vec<_> = messages.iter().map(|&id| store.message(id).unwrap().thread).collect();
-    let all = threads.len();
-    threads.sort_unstable();
-    threads.dedup();
-    assert_eq!(threads.len(), all, "a conversation by one message");
-    assert_eq!(Source::newest(&MailStore::new(), Scope::AllInboxes), None, "no mail, nothing to read");
-}
-
-#[test]
 fn messages_gone_from_the_store_are_left_out() {
     let store = fixture::demo();
     let kept = all(&store)[0];

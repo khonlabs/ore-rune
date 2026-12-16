@@ -150,6 +150,20 @@ pub static SEND: Icon = Icon {
     body: r#"<path d="M13.5 2.5L2.5 7L7 9L9 13.5L13.5 2.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="currentColor"/>"#,
 };
 
+/// Two arrows out to opposite corners: fill the window.
+pub static FULL_SIZE: Icon = Icon {
+    name: "ore-full-size",
+    view: 16.0,
+    body: r#"<path d="M9 7L13 3M13 3H9.75M13 3V6.25M7 9L3 13M3 13H6.25M3 13V9.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Two arrows in from opposite corners: back from filling the window.
+pub static EXIT_FULL_SIZE: Icon = Icon {
+    name: "ore-exit-full-size",
+    view: 16.0,
+    body: r#"<path d="M13 3L9.25 6.75M9.25 6.75H12.25M9.25 6.75V3.75M3 13L6.75 9.25M6.75 9.25H3.75M6.75 9.25V12.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// An arrow turning back: answer the sender.
 pub static REPLY: Icon = Icon {
     name: "ore-reply",
@@ -621,46 +635,11 @@ pub static MINIMIZE: Icon = Icon {
     body: r#"<path d="M4 8H12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
 
-/// A sheet with lines on it and a turned corner: a note.
-pub static NOTE: Icon = Icon {
-    name: "ore-note",
+/// A window in two, a plus in the second half: another pane beside what shows.
+pub static ADD_PANE: Icon = Icon {
+    name: "ore-add-pane",
     view: 16.0,
-    body: r#"<path d="M9.5 13.5H4C3.45 13.5 3 13.05 3 12.5V3.5C3 2.95 3.45 2.5 4 2.5H12C12.55 2.5 13 2.95 13 3.5V10L9.5 13.5Z M9.5 13.5V11C9.5 10.45 9.95 10 10.5 10H13 M5.5 5.5H10.5 M5.5 8H8.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
-
-/// A speech bubble: a chat with the assistant.
-pub static CHAT: Icon = Icon {
-    name: "ore-chat",
-    view: 16.0,
-    body: r#"<path d="M8 2.75C4.96 2.75 2.5 4.88 2.5 7.5C2.5 8.95 3.25 10.25 4.44 11.12L4 13.5L6.62 12.1C7.06 12.2 7.52 12.25 8 12.25C11.04 12.25 13.5 10.12 13.5 7.5C13.5 4.88 11.04 2.75 8 2.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
-};
-
-/// A pointer among the sparks of what it does: the assistant at work in the mail.
-pub static AUTOPILOT: Icon = Icon {
-    name: "ore-autopilot",
-    view: 16.0,
-    body: r#"<path d="M6 6L13.5 8.6L10.1 10.1L8.6 13.5L6 6Z M6 1.75V3.5 M1.75 6H3.5 M3 3L4.25 4.25 M9 3L7.75 4.25 M3 9L4.25 7.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
-
-/// A microphone on its stand: saying what would be typed.
-pub static MICROPHONE: Icon = Icon {
-    name: "ore-microphone",
-    view: 16.0,
-    body: r#"<rect x="6" y="2" width="4" height="7.5" rx="2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M3.75 7.75C3.75 10.1 5.65 12 8 12C10.35 12 12.25 10.1 12.25 7.75 M8 12V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
-};
-
-/// Bars of different heights: the mail at a glance.
-pub static GLANCE: Icon = Icon {
-    name: "ore-glance",
-    view: 16.0,
-    body: r#"<path d="M3.5 12.5V9.5 M6.5 12.5V5.5 M9.5 12.5V7.5 M12.5 12.5V3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>"#,
-};
-
-/// An arrow up: what is written goes.
-pub static ASK: Icon = Icon {
-    name: "ore-ask",
-    view: 16.0,
-    body: r#"<path d="M8 13V3.5 M4 7.25L8 3.25L12 7.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+    body: r#"<path d="M4 3H12C12.83 3 13.5 3.67 13.5 4.5V11.5C13.5 12.33 12.83 13 12 13H4C3.17 13 2.5 12.33 2.5 11.5V4.5C2.5 3.67 3.17 3 4 3Z M6.75 3V13 M10.1 6.4V9.6 M8.5 8H11.7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
 /// Lines of a list: the messages in a mailbox.

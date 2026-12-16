@@ -45,7 +45,7 @@ pub(crate) struct Host {
     /// The drafts asked to be gone on with.
     pub(crate) edited: Vec<MessageId>,
     /// Whether a message is being written over the foot of the reader.
-    pub(crate) answering: Option<MessageId>,
+    pub(crate) writing: bool,
     /// The bodies their servers couldn't give, each with why.
     pub(crate) failed: HashMap<MessageId, String>,
     /// The bodies the person asked for again.
@@ -66,8 +66,9 @@ pub(crate) struct Host {
     pub(crate) set_up: usize,
     /// The summaries taken to the assistant's chat to ask about further.
     pub(crate) followed_up: Vec<String>,
-    /// The messages added to what the assistant's chat reads, each time they were.
+    /// The messages opened in tabs of their own.
     pub(crate) opened_in_tabs: Vec<MessageId>,
+    /// The messages added to what the assistant's chat reads, each time they were.
     pub(crate) added_to_assistant: Vec<Vec<MessageId>>,
     pub(crate) files_added_to_assistant: Vec<(MessageId, String)>,
     /// How to leave the list each message came from, as its body names it.
@@ -228,8 +229,8 @@ impl ReaderHost for Host {
         self.edited.push(message);
     }
 
-    fn is_answering(&self, message: MessageId) -> bool {
-        self.answering == Some(message)
+    fn is_writing(&self) -> bool {
+        self.writing
     }
 
     fn download_again(&mut self, message: MessageId) {
@@ -365,7 +366,7 @@ pub(crate) fn reading_sized(
         saved_files: Vec::new(),
         saving: HashSet::new(),
         answers: Vec::new(),
-        answering: None,
+        writing: false,
         edited: Vec::new(),
         failed: HashMap::new(),
         asked_again: Vec::new(),

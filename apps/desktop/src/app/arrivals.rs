@@ -28,14 +28,6 @@ impl App {
         self.disk.excerpts(request);
     }
 
-    /// Lets go of what Ore kept outside its mail file (what was read last, what the tabs have open)
-    /// and is not in it. Before more mail comes: the file may be another than those were kept of,
-    /// begun anew or put back from a copy, and would give their ids to other mail.
-    fn let_go_of_gone(&mut self) {
-        self.recents.settle(&self.store);
-        self.workspace.let_go(|message| self.store.message(message).is_none());
-    }
-
     /// Takes in what the disk finished. True when what the window shows changed.
     pub(super) fn take_disk(&mut self, tx: &mut Tx) -> bool {
         let finished: Vec<Done> = self.disk.finished().collect();
@@ -43,12 +35,14 @@ impl App {
         for done in finished {
             changed |= match done {
                 Done::Loaded(loaded) => {
-                    let Loaded { mail, calendars, calendars_unread, chats, chats_unread, notes } = *loaded;
+                    let Loaded { mail, calendars, calendars_unread, chats, chats_unread } = *loaded;
                     self.store.replace(mail);
-                    self.let_go_of_gone();
+                    // What the tabs had open is kept outside the mail file, which may be another than
+                    // they were kept of, begun anew or put back from a copy: let go of what isn't
+                    // in it before more mail comes, to which it would give the same ids.
+                    self.workspace.let_go(|message| self.store.message(message).is_none());
                     // The chats kept are about this mail.
                     ore_feature_assistant::restore(self, chats);
-                    self.take_notes(notes);
                     // What an earlier run couldn't forget, it forgets now.
                     for account in self.store.secrets_to_forget() {
                         self.keys.sweep(account);

@@ -475,6 +475,8 @@ fn a_cited_message_opens_in_the_reader_beside_the_same_chat() {
 fn mail_added_from_its_menu_and_by_a_mention_is_read_with_the_open_conversation() {
     let provider = Scripted::answering(citing);
     let (mut rt, woken) = reading_with(provider.clone());
+    // Tall enough for the whole of a row's menu.
+    rt.set_viewport((1200.0, 900.0), 2.0);
     settle(&mut rt, &woken);
     let open = rt.state.selection.open().unwrap();
     let subject = |rt: &rune::Runtime<App>, id| rt.state.store.message(id).unwrap().display_subject().to_owned();
@@ -580,8 +582,7 @@ fn a_message_is_translated_where_it_stands_into_the_language_the_person_reads_in
     let (mut rt, woken) = window(app);
     assert!(on_screen(&rt, "reader-translate"), "written in Thai, read in English: the whole can be translated");
 
-    click(&mut rt, &woken, &format!("reader-message-{}-more", open.0));
-    click(&mut rt, &woken, "reader-menu-translate");
+    click(&mut rt, &woken, &format!("reader-message-{}-translate", open.0));
     assert!(shows(&rt, "Translated to English"));
     assert!(shows(&rt, "They met on Friday."), "in place of its own words");
     let [sent] = provider.sent().try_into().unwrap();

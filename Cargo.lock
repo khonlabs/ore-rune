@@ -2858,10 +2858,8 @@ dependencies = [
 name = "ore-desktop"
 version = "0.1.16"
 dependencies = [
- "dispatch2",
  "getrandom 0.4.3",
  "jiff",
- "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "open",
@@ -2870,12 +2868,9 @@ dependencies = [
  "ore-core",
  "ore-feature-accounts",
  "ore-feature-assistant",
- "ore-feature-autopilot",
  "ore-feature-calendar",
  "ore-feature-composer",
- "ore-feature-home",
  "ore-feature-message-list",
- "ore-feature-notes",
  "ore-feature-outbox",
  "ore-feature-overview",
  "ore-feature-reader",
@@ -2922,17 +2917,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ore-feature-autopilot"
-version = "0.1.16"
-dependencies = [
- "ore-ai",
- "ore-core",
- "ore-ui",
- "rune",
- "rune-kit",
-]
-
-[[package]]
 name = "ore-feature-calendar"
 version = "0.1.16"
 dependencies = [
@@ -2958,28 +2942,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ore-feature-home"
-version = "0.1.16"
-dependencies = [
- "ore-ai",
- "ore-core",
- "ore-ui",
- "rune",
- "rune-kit",
-]
-
-[[package]]
 name = "ore-feature-message-list"
-version = "0.1.16"
-dependencies = [
- "ore-core",
- "ore-ui",
- "rune",
- "rune-kit",
-]
-
-[[package]]
-name = "ore-feature-notes"
 version = "0.1.16"
 dependencies = [
  "ore-core",

@@ -4,19 +4,16 @@ mod alerts;
 mod arrivals;
 mod assistant;
 mod avatars;
-mod beginning;
 mod bodies;
 mod calendar;
 mod choosing;
 mod compose;
-mod dictation;
 mod disk;
 #[cfg(test)]
 pub(crate) mod fake_web;
 mod files;
 mod filing;
 mod history;
-mod homes;
 mod icon;
 mod invitations;
 mod keys;
@@ -25,7 +22,6 @@ mod links;
 mod mail;
 mod mail_app;
 mod motion;
-mod notes;
 mod notices;
 mod notify;
 mod outbox;
@@ -33,7 +29,6 @@ mod outside;
 mod phone;
 mod prefs;
 mod random;
-mod recents;
 mod scenes;
 mod serving;
 mod signing_in;
@@ -54,10 +49,8 @@ use ore_calendar::store::CalendarStore;
 use ore_core::selection::Event;
 use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, Undo, fixture};
 use ore_feature_accounts::Sheet;
-use ore_feature_autopilot::Autopilot;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, MessageList};
-use ore_feature_notes::Notes;
 use ore_feature_outbox::Outbox;
 use ore_feature_overview::Overview;
 use ore_feature_reader::{self as reader, Reader};
@@ -80,15 +73,11 @@ use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals};
-use dictation::Dictation;
-#[cfg(target_os = "macos")]
-pub(crate) use dictation::EditMenu;
 use disk::{Disk, Source};
 use files::Files;
 pub(crate) use files::Folders;
 use history::Change;
 pub(crate) use history::History;
-use homes::Homes;
 use icon::Icon;
 use invitations::{Invitations, Wanted};
 use keys::{Keys, Said};
@@ -105,7 +94,6 @@ use phone::Phone;
 use prefs::{Preference, Preferences};
 pub(crate) use random::random_number;
 use random::{random_bytes, stamp};
-use recents::Recents;
 pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
 use sources::Sources;
@@ -206,7 +194,7 @@ pub struct App {
     files: Files,
     /// The messages saved or forwarded as files, waiting for their sources.
     sources: Sources,
-    /// The messages being written, each in a pane of its own.
+    /// The messages being written, docked in the window's corner.
     pub(crate) dock: Dock,
     /// What each composer waiting for the message it starts from waits on.
     originals: Originals,
@@ -237,14 +225,6 @@ pub struct App {
     pub(crate) unsubscribing: Unsubscribing,
     /// The assistant's chat beside the mail.
     pub(crate) assistant_panel: ore_feature_assistant::Panel,
-    /// What it suggests doing with the inbox, for the person to approve.
-    pub(crate) autopilot: Autopilot,
-    /// What a tab shows before it shows anything else.
-    pub(crate) homes: Homes,
-    /// Speaking into the field of it.
-    dictation: Dictation,
-    /// The person's notes.
-    pub(crate) notes: Notes,
     /// The language the person's system reads in, of those the assistant knows: what mail is
     /// translated into until they name another in Settings.
     system_language: Option<ore_ai::Language>,
@@ -275,8 +255,6 @@ pub struct App {
     pub(crate) window_width: f32,
     /// How the person arranged the sidebar.
     pub(crate) arrangement: Arrangement,
-    /// The conversations read last, which the sidebar lists.
-    pub(crate) recents: Recents,
     /// Where the preferences the person changes are written.
     preferences: Preferences,
     /// Where the window is on the desktop, since it first showed, or was last left.
@@ -393,10 +371,6 @@ impl App {
             assistant: Assistant::new(kept.ai, http.clone(), ai_keys, wake.clone()),
             unsubscribing: Unsubscribing::new(http, wake.clone()),
             assistant_panel: ore_feature_assistant::Panel::default(),
-            autopilot: Autopilot::default(),
-            homes: Homes::default(),
-            dictation: Dictation::default(),
-            notes: Notes::default(),
             system_language,
             text_scale: kept.text_scale,
             window_appearance: None,
@@ -419,7 +393,6 @@ impl App {
             floating_sidebar: kept.layout.sidebar().collapsed(),
             window_width: f32::INFINITY,
             arrangement: kept.arrangement,
-            recents: kept.recents,
             preferences,
             frame: kept.layout.frame,
         };
@@ -453,7 +426,6 @@ impl App {
         // A file's Save button shows whether it is being saved.
         let changed = changed || attached || self.files.transfers().saving() != saving;
         let kept = composer::poll(self, now);
-        self.poll_notes(now, tx);
         match self.dock.next_due() {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
             None => tx.cancel_wake(DRAFT_DUE),
@@ -484,7 +456,6 @@ impl App {
         }
         self.follow_unread();
         let linked = self.follow_mail_app();
-        let explained = self.start_dictation(tx);
         let updated = self.poll_updates(now, tx);
         shell::settle_sidebar(self);
         let menus = shell::menu_bar(self);
@@ -503,14 +474,13 @@ impl App {
             | reader::poll_transcript(self, tx)
             | reader::poll_summary(self)
             | reader::poll_translations(self);
-        // After all that moved where the person is, and before the chat follows that.
-        let turned = self.follow_panes(tx);
+        // After all that moved what the panes show.
+        self.follow_calendar_pane();
         let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_thread();
         self.move_list(list, tx);
-        read | turned
-            | self.refresh_invitations()
+        read | self.refresh_invitations()
             | faces
             | changed
             | kept
@@ -523,7 +493,6 @@ impl App {
             | told
             | linked
             | updated
-            | explained
             | ticked
             | accented
             | assisted
@@ -554,7 +523,6 @@ impl App {
         self.keys.close();
         self.take_keys();
         self.keep_chats();
-        self.keep_notes();
         self.disk.close(self.store.take_changes(), self.calendars.take_changes());
         self.keep_layout();
         self.preferences.close();
@@ -686,40 +654,12 @@ impl App {
         };
         if !undo.is_empty() {
             let what = notices::what_changed(&self.store, &intent.action, self.counted(&undo));
-            self.changed(undo, what);
-        }
-        self.choose(Event::Changed { fallback });
-    }
-
-    /// Carries out `intents` as one change, taken back as one: what the person approved together.
-    /// Those that can't be done are left, and the person told of them.
-    pub(crate) fn perform_together(&mut self, intents: &[MailIntent]) {
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
-        let mut undo = Undo::default();
-        let mut failed = None;
-        for intent in intents {
-            match self.store.apply(intent, format::now()) {
-                Ok(done) => undo.join(done),
-                Err(err) => failed = Some(err),
+            let change = self.history.record(Change::Mail(undo));
+            if let Some(what) = what {
+                self.notices.say(Notice::Changed { what, change });
             }
         }
-        if !undo.is_empty() {
-            let what = format!("Changed {}", self.counted(&undo));
-            self.changed(undo, Some(what));
-        }
-        if let Some(err) = failed {
-            self.report(err);
-        }
         self.choose(Event::Changed { fallback });
-    }
-
-    /// Keeps `undo`, which takes back the change just made, and says `what` it did, where that
-    /// isn't plain where it happened.
-    fn changed(&mut self, undo: Undo, what: Option<String>) {
-        let change = self.history.record(Change::Mail(undo));
-        if let Some(what) = what {
-            self.notices.say(Notice::Changed { what, change });
-        }
     }
 
     /// What `undo`'s change counts in its notice: its messages, or their conversations while the

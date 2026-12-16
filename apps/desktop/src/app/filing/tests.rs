@@ -3,7 +3,6 @@
 use std::sync::mpsc::Receiver;
 
 use ore_core::{MailboxId, MessageId, Scope, fixture};
-use ore_feature_sidebar::{Arrangement, Mailboxes, Space};
 use rune::{Key, Runtime};
 
 use crate::app::App;
@@ -29,14 +28,11 @@ fn carry(rt: &mut Runtime<App>, woken: &Receiver<()>, message: MessageId, mailbo
         (x + width / 2.0, y + height / 2.0)
     };
     let (x, y) = middle(rt, &format!("message-{}", message.0));
+    let (over_x, over_y) = middle(rt, &format!("mailbox-{}", mailbox.0));
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_move(x - 24.0, y);
-    // The account it is in opens for it.
     rt.frame(1.0 / 60.0);
-    rt.settle_all();
-    rt.frame(1.0 / 60.0);
-    let (over_x, over_y) = middle(rt, &format!("mailbox-{}", mailbox.0));
     rt.pointer_move(over_x, over_y);
     settle(rt, woken);
     rt.pointer_up(over_x, over_y);
@@ -66,12 +62,8 @@ fn a_row_let_go_on_a_folder_is_filed_there_and_undo_brings_it_back() {
 
 #[test]
 fn a_mailbox_that_doesnt_take_the_row_changes_nothing() {
-    let (mut rt, woken) = browsing(Scope::AllInboxes);
-    // Another account takes none of it, and so opens for it only where the person opened it.
-    rt.update(|app, _| app.arrangement = Arrangement::restore(&[], [(fixture::WORK, Mailboxes::Open)], Space::All));
-    settle(&mut rt, &woken);
-    let personal = |id: &MessageId| rt.state.store.message(*id).unwrap().account == fixture::PERSONAL;
-    let message = rows(&rt.state).into_iter().find(personal).expect("mail of the account");
+    let (mut rt, woken) = browsing(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let message = rows(&rt.state)[0];
     let revision = rt.state.store.revision();
     for refused in [fixture::PERSONAL_INBOX, fixture::PERSONAL_SENT, fixture::DESIGN] {
         carry(&mut rt, &woken, message, refused);

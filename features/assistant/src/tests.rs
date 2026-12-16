@@ -246,8 +246,7 @@ pub(crate) fn answer(rt: &mut Runtime<Host>, answer: &str) {
 fn no_provider_no_button() {
     let mut rt = window(Selection::None, Offer::Off);
     assert!(!shows(&rt, "assistant-button"));
-    rt.update(|host, _| toggle(host));
-    assert_eq!(rt.state.set_up, 1, "its key goes to Settings, to choose one");
+    rt.update(|host, _| assert!(!toggle(host), "and its key does nothing"));
     assert!(!rt.state.open);
 }
 

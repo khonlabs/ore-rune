@@ -50,14 +50,6 @@ impl Undo {
         self.changes.is_empty() && self.snoozes.is_empty() && self.mutes.is_empty() && self.sorts.is_empty()
     }
 
-    /// Takes `other` back along with this: two changes the person made as one.
-    pub fn join(&mut self, other: Self) {
-        self.changes.extend(other.changes);
-        self.snoozes.extend(other.snoozes);
-        self.mutes.extend(other.mutes);
-        self.sorts.extend(other.sorts);
-    }
-
     /// The messages the intent changed, each once: those it named of the senders it sorted too.
     pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
         let mut messages: Vec<MessageId> = Vec::new();
@@ -179,7 +171,7 @@ impl MailStore {
     /// again since stays where it is now, and one deleted since stays gone. Taken back before its
     /// server was asked, a change never reaches it; after, the server is asked to change it back.
     pub fn undo(&mut self, undo: &Undo, now: Timestamp) {
-        for change in undo.changes.iter().rev() {
+        for change in &undo.changes {
             let Some(message) = self.message(change.message) else { continue };
             let mut placement = Placement::of(message);
             if placement.mailboxes == change.after.mailboxes {
@@ -195,17 +187,17 @@ impl MailStore {
                 self.place(change.message, &placement, now);
             }
         }
-        for snooze in undo.snoozes.iter().rev() {
+        for snooze in &undo.snoozes {
             if self.message(snooze.message).is_some() && self.snoozed_until(snooze.message) == snooze.after {
                 self.set_snooze(snooze.message, snooze.before);
             }
         }
-        for mute in undo.mutes.iter().rev() {
+        for mute in &undo.mutes {
             if self.message(mute.message).is_some() && self.mutes.contains(&mute.message) == mute.muted {
                 self.set_muted(mute.message, !mute.muted);
             }
         }
-        for sort in undo.sorts.iter().rev() {
+        for sort in &undo.sorts {
             let account = self.account(sort.account);
             if account.and_then(|account| account.sorts(&sort.email)) == Some(sort.after) {
                 self.set_sorted(sort.account, &sort.email, sort.before);

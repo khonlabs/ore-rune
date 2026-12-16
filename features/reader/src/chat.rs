@@ -112,20 +112,19 @@ pub(crate) fn shown<H: ReaderHost>(host: &H, open: MessageId) -> Vec<MessageId> 
     shown
 }
 
-/// Keeps which messages are on screen and near it, from `visible`, the rows on screen, and that
-/// the subject, over the first of them, is out of sight once that is: a chat opens at its open
-/// message, where the subject may never have been in sight to be seen leaving it. True when that
-/// changed, and with it the bodies the app reads or who says the subject.
+/// Keeps which messages are on screen and near it, from `visible`, the rows on screen. True when
+/// that changed, and with it the bodies the app reads.
 fn seen<H: ReaderHost>(host: &mut H, open: MessageId, visible: Range<usize>) -> bool {
-    let passed = visible.start > 0 && host.reader_mut().see_subject(open, false);
     let rows = rows(host, open);
     let (start, end) = (visible.start.saturating_sub(NEAR), (visible.end + NEAR).min(rows.len()));
     let near: Vec<MessageId> =
         rows.get(start..end).unwrap_or_default().iter().filter_map(|row| row.message()).collect();
     let chat = &mut host.reader_mut().chat;
-    let moved = chat.near != near;
+    if chat.near == near {
+        return false;
+    }
     chat.near = near;
-    moved || passed
+    true
 }
 
 /// The chat of `open`'s conversation under its header, the open message's bubble in view.

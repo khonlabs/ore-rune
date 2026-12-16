@@ -28,6 +28,18 @@ pub(crate) enum Half {
     Calendar,
 }
 
+impl Half {
+    /// In the order the window's switch offers them.
+    pub(crate) const ALL: [Self; 2] = [Self::Mail, Self::Calendar];
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Mail => "Mail",
+            Self::Calendar => "Calendar",
+        }
+    }
+}
+
 /// The calendar's side of the window's state.
 pub(crate) struct Calendar {
     /// Where the person is in it, and the clock it is drawn by.

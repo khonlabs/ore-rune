@@ -26,12 +26,9 @@ ore-calendar.workspace = true
 ore-core.workspace = true
 ore-feature-accounts.workspace = true
 ore-feature-assistant.workspace = true
-ore-feature-autopilot.workspace = true
 ore-feature-calendar.workspace = true
 ore-feature-composer.workspace = true
-ore-feature-home.workspace = true
 ore-feature-message-list.workspace = true
-ore-feature-notes.workspace = true
 ore-feature-outbox.workspace = true
 ore-feature-overview.workspace = true
 ore-feature-reader.workspace = true
@@ -72,20 +69,10 @@ rusqlite.workspace = true
 # Marking files from mail for Gatekeeper.
 xattr.workspace = true
 # Which app opens email links, from Launch Services; whether the person chose an accent, from
-# the defaults; the Edit menu's Start Dictation.
-dispatch2 = { workspace = true, features = ["std"] }
-objc2 = { workspace = true, features = ["std"] }
-objc2-app-kit = { workspace = true, features = [
-  "std",
-  "NSApplication",
-  "NSMenu",
-  "NSMenuItem",
-  "NSResponder",
-  "NSWorkspace",
-] }
+# the defaults.
+objc2-app-kit = { workspace = true, features = ["std", "NSWorkspace"] }
 objc2-foundation = { workspace = true, features = [
   "std",
-  "NSArray",
   "NSBundle",
   "NSFileManager",
   "NSString",

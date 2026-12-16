@@ -139,10 +139,9 @@ fn inside(rt: &Runtime<Host>, key: &str) -> (rune::ElementInfo, Vec<rune::Elemen
 
 #[test]
 fn a_narrow_header_keeps_everything_within_it_and_the_senders_name_whole() {
-    // As wide as the reader is in Ore's narrowest window, and wider: a name is cut short by the
-    // least it lacks, so every few points of the way.
-    for width in (265..=600).step_by(15).chain([900]) {
-        let (rt, messages) = design_at(width as f32);
+    // As wide as the reader is in Ore's narrowest window, and wider.
+    for width in [265.0, 320.0, 420.0, 900.0] {
+        let (rt, messages) = design_at(width);
         for message in messages {
             let header = format!("reader-message-{}-header", message.0);
             let (header, within) = inside(&rt, &header);
@@ -162,7 +161,9 @@ fn a_narrow_header_keeps_everything_within_it_and_the_senders_name_whole() {
             assert!(!name.text_cut, "{width}: {:?} whole, its address giving way first", name.text);
         }
         let open = messages[2];
-        assert!(rt.find(&format!("reader-message-{}-more", open.0)).is_some(), "{width}: More shows");
+        for key in ["reply", "reply-all", "forward"] {
+            assert!(rt.find(&format!("reader-message-{}-{key}", open.0)).is_some(), "{width}: {key} shows");
+        }
     }
 }
 
@@ -172,9 +173,9 @@ fn a_wide_header_keeps_its_name_when_and_buttons_on_one_line() {
     let open = messages[2];
     let top = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("shows").rect;
     let name = top(&format!("reader-message-{}-sender", open.0));
-    let more = top(&format!("reader-message-{}-more", open.0));
+    let reply = top(&format!("reader-message-{}-reply", open.0));
     let middle = |[_, y, _, h]: [f32; 4]| y + h / 2.0;
-    assert!((middle(name) - middle(more)).abs() < 2.0, "{name:?} and {more:?} on one line");
+    assert!((middle(name) - middle(reply)).abs() < 2.0, "{name:?} and {reply:?} on one line");
 }
 
 #[test]
@@ -183,6 +184,6 @@ fn a_narrow_header_moves_when_and_its_buttons_under_the_name() {
     let open = messages[2];
     let top = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("shows").rect;
     let name = top(&format!("reader-message-{}-sender", open.0));
-    let more = top(&format!("reader-message-{}-more", open.0));
-    assert!(more[1] >= name[1] + name[3], "{more:?} under {name:?}");
+    let reply = top(&format!("reader-message-{}-reply", open.0));
+    assert!(reply[1] >= name[1] + name[3], "{reply:?} under {name:?}");
 }

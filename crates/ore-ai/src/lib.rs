@@ -9,8 +9,7 @@
 //! few words of theirs, or their own words rewritten, as they themselves write once Ore has
 //! learned how ([`style`]); or a question about the mail they have open, and the mail they add to
 //! it ([`Source`]), a file that came with it among that ([`files`]), in the chat beside it
-//! ([`Question`], [`Reply`]), whose chats are kept from one run to the next ([`KeptChat`]); or
-//! what to do with the mail in their inbox, for them to approve ([`autopilot`]).
+//! ([`Question`], [`Reply`]), whose chats are kept from one run to the next ([`KeptChat`]).
 //!
 //! This crate is the domain alone, with no I/O and no UI: it says what to ask ([`Prompt`]), makes
 //! the request each provider takes ([`Call`]) and reads its answer back as it comes
@@ -20,7 +19,6 @@
 #![forbid(unsafe_code)]
 
 mod asking;
-pub mod autopilot;
 mod chat;
 mod endpoint;
 mod failure;

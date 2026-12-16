@@ -32,13 +32,8 @@ ore-rune/
 │           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), scope + selection,
 │           │               choose(event), perform(intent), setup/poll/close
 │           ├── app/workspace แท็บของหน้าต่างและ pane ในแต่ละแท็บ: ที่ที่ผู้ใช้อยู่ในเมลของแท็บที่แสดง (`Place`), สลับแท็บ
-│           │               (`arrive`), เปิด/ปิด pane และสิ่งที่มันถือ, ถอย/ไปข้างหน้า (`go`), ครึ่งที่คีย์และเมนูพูดถึง (`half`);
+│           │               (`arrive`), เปิด/ปิด pane และสิ่งที่มันถือ, ครึ่งที่คีย์และเมนูพูดถึง (`half`);
 │           │               workspace/kept: แท็บที่จำไว้ข้ามการเปิด (`KeptWorkspace`)
-│           ├── app/beginning สิ่งที่เริ่มจาก home (ถามผู้ช่วย, ค้น, ข้อความ, note, event, Autopilot, follow up): สิ่งที่มันเปิด
-│           │               ยืนแทนที่ home
-│           ├── app/notes  note ของผู้ใช้ อันละ pane, เก็บผ่าน disk thread เมื่อหยุดพิมพ์ (`NOTE_DUE`) และตอนปิด
-│           ├── app/recents conversation ที่อ่านล่าสุด (ไม่เกิน 8) ให้ Recents ของ sidebar; อ่านซ้ำแล้วที่ไม่ขยับ
-│           ├── app/dictation พูดลงช่องของ home: `StartsDictation` ของระบบ (Mac: `EditMenu`), เริ่มเมื่อช่องได้คีย์บอร์ดแล้ว
 │           ├── app/arrivals ฝั่ง app ของ disk thread: สิ่งที่ขอให้เก็บและหา และสิ่งที่มันทำเสร็จ
 │           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread (body ไม่อยู่ที่นี่ → ดาวน์โหลด
 │           │               จาก server ก่อน: `Originals`), อ่านไฟล์ที่แนบบน worker, เก็บ/ทิ้ง draft, `mailto:`
@@ -85,7 +80,7 @@ ore-rune/
 │           │               · assistant/reads.rs (`Reads`: คำถามของแชต และ style ที่กำลังเรียน รอ body ของเมลที่ต้อง
 │           │                 อ่าน ทีละ 8 ผ่าน `Bodies` แล้วรอ bytes ของไฟล์ที่ผู้ใช้เพิ่มจาก disk thread: `Files`)
 │           │               · assistant/coming.rs (`Coming`: คำตอบที่ worker เขียนมาทีละส่วน + ธง Stop)
-│           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/adding: เพิ่ม account, scenes/workspace: home, note, Autopilot และ pane, scenes/assistant: provider
+│           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/adding: เพิ่ม account, scenes/workspace: แท็บและ pane, scenes/assistant: provider
 │           │               ของ demo ใน memory ที่ตอบแบบ Claude
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar; แท็บและ pane อยู่ใน workspace/kept): เปิดครั้งหน้า
@@ -114,17 +109,19 @@ ore-rune/
 │           │               decode บน image thread ของ Rune ตอน setup ให้หน้า welcome
 │           ├── hosts.rs    impl MessageListHost / OverviewHost / ReaderHost / CalendarHost / OutboxHost / SettingsHost /
 │           │               AccountsHost for App (ผู้ช่วย AI ของ reader, composer และ settings ผ่าน `App::assistant`);
-│           │               hosts/: workspace (ชื่อ หน้า และของบนแถบของแต่ละ pane จาก feature ที่เป็นเจ้าของ), home, notes,
-│           │               autopilot, assistant, composer, sidebar
+│           │               hosts/: workspace (ชื่อ หน้า และของบนแถบของแต่ละ pane จาก feature ที่เป็นเจ้าของ), assistant,
+│           │               composer, sidebar
 │           ├── shell/      view.rs (พื้นหน้าต่างที่โปร่งเล็กน้อย `ore_ui::window` ใต้ `SplitView`: แถบบนสุด | sidebar | pane ของ
-│           │               แท็บที่แสดง; Outbox + Restart to Update + ปุ่ม Add Account, Settings และ Search ท้าย sidebar;
-│           │               หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings). แถบบน: ปุ่มซ่อน/แสดง sidebar ถัดไฟ
-│           │               จราจร ที่เดิมทั้งตอนเปิดและปิด, ถอย · ไปข้างหน้า · Get Mail (key `get-mail`; ขณะอยู่ในปฏิทินเป็น Refresh
-│           │               Calendars), แท็บ, pane ที่เก็บไว้ (pill ละอัน), **+ Add** (ปุ่มทึบหนึ่งเดียวของแถบ)
+│           │               แท็บที่แสดง และ dock ของ composer ที่มุมทับมัน; Outbox + Restart to Update + ปุ่ม Add Account และ
+│           │               Settings ท้าย sidebar; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings). แถบบน: ปุ่ม
+│           │               ซ่อน/แสดง sidebar ถัดไฟจราจร ที่เดิมทั้งตอนเปิดและปิด, switch Mail | Calendar, Get Mail (key `get-mail`;
+│           │               ขณะอยู่ในปฏิทินเป็น Refresh Calendars), แท็บ, pane ที่เก็บไว้ (pill ละอัน), Add Pane (key `add-pane`),
+│           │               ปุ่มผู้ช่วย และ New Message (key `new-message`: ปุ่มทึบ `Submit` หนึ่งเดียวของแถบ) — สองอันท้ายไม่มีเมื่อแท็บ
+│           │               มีแต่ปฏิทิน
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
 │           │               · notices.rs (แถบ notice ใต้ content)
-│           │               · room.rs (ที่ที่หน้าต่างเหลือให้ sidebar ข้าง pane ของแท็บที่แคบสุดของมัน `Fit::wants`: dock แคบลงได้ถึงความ
+│           │               · room.rs (ที่ที่หน้าต่างเหลือให้ sidebar ข้าง pane ของแท็บที่แคบสุดของมัน `Fit::wants`, ข้างผู้ช่วยหน้าคง 480: dock แคบลงได้ถึงความ
 │           │               กว้างต่ำสุดของมัน น้อยกว่านั้นพับเก็บ แล้วลอยทับ content เมื่อเรียก (`floating_sidebar`) เพราะปุ่มของ
 │           │               rune-kit เปิดแบบ dock เสมอ; sidebar ที่ dock ไว้คงตามที่คนจัด ไว้ใช้ตอนหน้าต่างกว้างอีกและเปิดครั้งหน้า;
 │           │               sidebar พับก่อน pane ไหน ๆ จะถูกเก็บ)
@@ -132,15 +129,9 @@ ore-rune/
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── workspace/          ore-feature-workspace: แท็บบนสุดของหน้าต่าง แต่ละแท็บเป็นแถวของ pane ข้างกัน (`Workspace`, `Shows`),
-│   │                       แบ่งความกว้าง ลากสลับที่ ย่อเก็บ และปุ่ม + Add; `Fit` (pane ไหนแสดงในหน้าต่างแคบ), `Trail` (ถอย/
-│   │                       ไปข้างหน้า) — รู้ว่า pane แสดงอะไร ไม่รู้ว่าแสดงอย่างไร (`WorkspaceHost::body`)
-│   ├── home/               ore-feature-home: หน้าแรกของแท็บ — ช่อง "Ask anything…" ช่องเดียวที่ทั้งถามผู้ช่วยและค้นเมล
-│   │                       (`omnibox`, `asking`), เมลและไฟล์ที่แนบไปกับคำถาม (`adding`), สิ่งที่เริ่มได้ (`quick`), ตรา O (`mark`)
-│   ├── notes/              ore-feature-notes: กระดาษจดข้างเมล note ละ pane เป็นข้อความล้วน ชื่อมาจากบรรทัดแรก;
-│   │                       `keeping` (state machine ว่าเก็บเมื่อไร)
-│   ├── autopilot/          ore-feature-autopilot: ผู้ช่วยไล่เมลใหม่สุดใน inbox แล้วเสนอว่าทำอะไรกับแต่ละ conversation ผู้ใช้อนุมัติ
-│   │                       ก่อนทำเสมอ (`run`: state machine `Run`)
-│   ├── sidebar/            ore-feature-sidebar: tile ของ account และปฏิทิน (`spaces`), conversation ที่อ่านล่าสุด (`recents`), unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
+│   │                       แบ่งความกว้าง ลากสลับที่ ย่อเก็บ และเมนู Add Pane; `Fit` (pane ไหนแสดงในหน้าต่างแคบ) — รู้ว่า pane แสดง
+│   │                       อะไร ไม่รู้ว่าแสดงอย่างไร (`WorkspaceHost::body`)
+│   ├── sidebar/            ore-feature-sidebar: unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
 │   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา,
 │   │                       รับเมลที่ลากมาวางบน mailbox (`taking`)
 │   ├── message-list/       ore-feature-message-list: หัว list (ชื่อ scope ขนาด display + "2 unread · 9 messages"), virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
@@ -149,7 +140,7 @@ ore-rune/
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
 │   │                       ลากแถวออกจาก list (`carrying`: payload `ore_core::Carried` ให้สิ่งที่รับเมลในหน้าต่าง),
 │   │                       list ขยับอย่างไรจากที่แสดงไปที่แสดงต่อ (`motion`: `Shown`)
-│   ├── overview/           ore-feature-overview: เมลของ scope ที่เปิดในพริบตาเดียว ใน pane At a Glance — ทักทาย, hero
+│   ├── overview/           ore-feature-overview: เมลของ scope ที่เปิดในพริบตาเดียว ใน pane `Page` ตอนยังไม่เลือกเมล — ทักทาย, hero
 │   │                       (จำนวน unread ตัวเลขเดียว + กราฟแท่ง 7 วัน + ตัวนับ), การ์ดของคนที่เมลรออยู่, Flagged, Recent files;
 │   │                       กดอะไรก็เปิดข้อความของมัน (`OverviewHost::open`); นับจาก `ore_core::glance`
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El; ประวัติที่
@@ -161,7 +152,7 @@ ore-rune/
 │   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation), แปลข้อความแทนที่ในที่เดิม
 │   │                       (`translation`: state machine `Translation` ต่อข้อความ, ทั้ง conversation, Show Original;
 │   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล)
-│   ├── composer/           ore-feature-composer: ข้อความที่กำลังเขียน อันละ pane (`Dock`: อันไหนอยู่หน้าสุด), field, ไฟล์ที่แนบ,
+│   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
 │   │                       Write / Rewrite › (รวม Translate To ›), ⌘J), คำแนะนำผู้รับใน To/Cc/Bcc แบบ Gmail
 │   │                       (`suggestions`: `Writing::suggesting`, `ComposerHost::people_matching`, PopupList ใต้ field;
@@ -171,10 +162,10 @@ ore-rune/
 │   │                       `ComposerHost::schedule`), แถบรูปแบบข้อความแบบ Gmail (`formatting`, `link`)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
 │   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
-│   │                       state machine `Adding`; ชิปแนะนำ; Add to Chat จากเมนูของแถว), ไฟล์แนบที่เพิ่มให้ model
+│   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), ไฟล์แนบที่เพิ่มให้ model
 │   │                       อ่าน (ชิป, `@`, เมนูของไฟล์ใน reader), starter, คำตอบที่อ้างเมลด้วย
 │   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
-│   │                       แถบของ reader และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
+│   │                       toolbar และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
 │   │                       `restore` ให้ app เก็บลง disk), รับเมลที่ลากมาวางบนแผง (`taking`)
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป, draft ที่ server
 │   │                       ไม่ยอมเก็บ และเมลที่ตั้งเวลาส่ง (state machine `Outbox`), Send Again / Try Now / Send Now /
@@ -205,7 +196,7 @@ ore-rune/
 │   │                       `Numbers`) → `brief` (เขียนลง `<mail>` ตามงบ), `Question` + `Starter`, `Reply` (`Part::Said` /
 │   │                       `Part::Draft`, `cites`), `Listening` (คำตอบแบบ stream ของแต่ละ provider), `style` (Write in My
 │   │                       Style: เมลที่ account ส่งเอง `sent`, ตัวอย่าง `samples`, style guide `guide`, address ที่เก็บ
-│   │                       `kept_under`), `autopilot` (`Errand` → คำตอบบรรทัดละ conversation → `Suggestion`), `Language`, `files` (ไฟล์แนบที่ model อ่านได้: `Kind` = ข้อความ หรือ PDF /
+│   │                       `kept_under`), `Language`, `files` (ไฟล์แนบที่ model อ่านได้: `Kind` = ข้อความ หรือ PDF /
 │   │                       รูปที่ส่งทั้งไฟล์, `GivenFile` → `ReadFile` → `Enclosure` ในรูปของแต่ละ provider)
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
 │   │                       Settings แก้และการเปลี่ยนที่มันได้), Event (+ `EventId` ของแถวและ occurrence),
@@ -230,7 +221,7 @@ ore-rune/
 │   │                       และช่วงของผู้ส่งเดียวกัน, `transcript` เป็น Markdown),
 │   │                       SearchQuery (+ `Matcher` ที่ใช้กับอะไรก็ได้ที่ `Searchable`, excerpt รอบคำที่ค้นเจอ),
 │   │                       compose (Reply/Reply All/Forward → Prefill), Draft,
-│   │                       outbox (`Phase` + `step`), later (`SendLater`, `Snooze`: เวลาที่เลือกจากเมนู), OutgoingMessage, note (`Note`, `NoteChange`), remote (ชื่อบน server, scope, cursor,
+│   │                       outbox (`Phase` + `step`), later (`SendLater`, `Snooze`: เวลาที่เลือกจากเมนู), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
 │   │                       server หรือที่ server ไม่ยอมเก็บ: `Upload`, `RefusedDraft`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
@@ -267,7 +258,7 @@ ore-rune/
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลและปฏิทินบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load /
 │   │                       body / write_file / search_bodies / search_text / logo ของ domain / แชตกับผู้ช่วย
-│   │                       (chats / save_chats / clear_chats) / note ของผู้ใช้ (notes / save_notes) / save_calendars / load_calendars / clear_calendars /
+│   │                       (chats / save_chats / clear_chats) / save_calendars / load_calendars / clear_calendars /
 │   │                       scrub (ร่องรอยของสิ่งที่ลบไม่เหลือในไฟล์); record ที่เป็น JSON เขียนอ่านทีละ field (`json`)
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
@@ -292,7 +283,7 @@ ore-rune/
 │   │                       display (ตัวอักษรขนาดใหญ่: hero, title, figure, heading, eyebrow), icons, format, widgets,
 │   │                       window (`Backdrop`, `Ground`: พื้นหน้าต่างและ pane ที่ให้ desktop ลอดมาเล็กน้อย), panes (`Panes`:
 │   │                       pane ข้างกันกี่อันก็ได้ ลากช่องว่างแบ่งความกว้าง ลากที่จับสลับที่), surface (สิ่งที่ของวางอยู่: `pane`,
-│   │                       `card`, `raised`, `tile`, `dotted`, `glass`, `cluster`), face (`Face`: logo หรือ
+│   │                       `card`, `raised`, `tile`, `glass`, `cluster`), face (`Face`: logo หรือ
 │   │                       initials บนสีของคนนั้น, วงแหวนเมื่อมีของรอ, `stack`),
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ)
@@ -576,12 +567,11 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   สุดท้าย `BAR_ROOM` ให้แถบตอบที่ลอยอยู่ไม่บังท้าย conversation. แชตใช้หน้าเดียวกัน bubble เยื้องเท่าหัวเรื่อง
 - **แถบตอบ (`answer::bar`)** — capsule กระจก (`surface::glass`, key `reader-bar`) ลอยกลางท้าย pane: face ของผู้ส่ง +
   "Reply to {ชื่อ}…" (`reader-reply-to`: กดทั้งแถบ = เริ่ม reply) แล้ว Forward · Reply All · Reply (`reader-{key}`, ตัวสุดท้าย
-  เป็นหมึกทึบ `Submit` ตรงที่มือไปถึง, tooltip บอกคีย์); draft → "Go on with this draft…"; หลบเมื่อคำตอบของ
-  ข้อความนี้กำลังเขียนอยู่ข้าง ๆ ในแท็บเดียวกัน (`ReaderHost::is_answering` — ปุ่มบนการ์ดและคีย์ยังตอบได้). แถบของ pane ไม่มีปุ่มตอบ.
-  สิ่งหนึ่งมีทางเดียว: การ์ดของข้อความที่เปิดมีปุ่มตอบเฉพาะตอนที่แถบนี้หลบ (ฉบับอื่นที่กางไว้มีเสมอ), สรุปและแปลฉบับเดียวอยู่ในเมนู More
+  เป็นหมึก `Contrast` ตรงที่มือไปถึง, tooltip บอกคีย์); draft → "Go on with this draft…"; หลบเมื่อกำลังเขียนเมล
+  (`ReaderHost::is_writing`: dock ของ composer ทับท้าย pane เดียวกัน — ปุ่มบนการ์ดและคีย์ยังตอบได้). แถบของ pane ไม่มีปุ่มตอบ
 - **header** — face (`ore_ui::face::Face`: logo ของบริษัทที่ผู้ส่งเขียนมา (ดู Avatars) ไม่งั้น initials — `Address::initials`:
   อักษรแรกของคำแรกกับคำสุดท้ายของชื่อ หรือของ address ก่อน `@`/`+`, ข้ามสระหน้าของไทย/ลาว — บนสีของคนนั้นเอง
-  (`Scheme::tint_of(email)`: คนเดิมสีเดิมทุกที่ จึงจำผู้ส่งได้ก่อนอ่านชื่อ), ชื่อ, `<address>` (ได้ที่ที่ชื่อเหลือไว้ ชื่อจึงไม่ถูกตัดก่อน), วันที่, แล้ว
+  (`Scheme::tint_of(email)`: คนเดิมสีเดิมทุกที่ จึงจำผู้ส่งได้ก่อนอ่านชื่อ), ชื่อ, `<address>`, วันที่, แล้ว
   To / Cc / Bcc (รู้เฉพาะเมลที่ส่งจากที่นี่) / Reply-To (เมื่อไม่ใช่ผู้ส่ง) ครบทุก address และเลือก copy ได้
 - **เริ่มใหม่ทุกครั้ง** — เมื่อเมลที่เปิดเปลี่ยน app เรียก `Reader::open(arrival)` (หรือ `Reader::leave` เมื่อไม่เหลือเมลเปิด):
   จบคำถามที่ค้าง ลืมการเปิด/ยุบ (consent รูปจากเว็บยังอยู่); scroll viewport ใช้ key ตามเมลที่เปิด (`reader-{id}`)
@@ -708,7 +698,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   บน Windows แทนตัวที่ file system ไม่รับ (`<>"|?*`) ด้วย `-` และใส่ `_` หน้าชื่อ device (`CON`, `nul.txt`); chip,
   การประเมินความเสี่ยง และไฟล์ที่เขียนใช้ชื่อเดียวกันนี้ เพราะนามสกุลของมันคือสิ่งที่ระบบใช้เลือก app ที่เปิด
 - **reader** — chip ต่อไฟล์ (ไอคอน · ชื่อ · ขนาด · ปุ่ม Save; tooltip บอกชื่อตามที่ส่งมาเมื่อการ clean เปลี่ยนมัน):
-  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง และ Add to Chat เมื่อผู้ช่วยอ่านไฟล์ชนิดนั้นได้ (ดูผู้ช่วย AI);
+  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง และ Add to Assistant เมื่อผู้ช่วยอ่านไฟล์ชนิดนั้นได้ (ดูผู้ช่วย AI);
   ระหว่างบันทึก `Loader` ขนาดเท่าปุ่มแทนที่ปุ่ม (เปิดเขียน copy
   ใน disk เครื่องเองเสร็จในไม่กี่ ms จึงไม่แสดง); ไฟล์ที่ `file_risk::assess` บอกว่าเสี่ยง (run code, ไม่ใช่ชนิดที่ผู้ส่งบอก,
   เปิดเป็นหน้าเว็บ) ขึ้น dialog บอกเหตุผล — Cancel เป็น default เปิดได้ต้องกด Open Anyway เท่านั้น
@@ -1590,10 +1580,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
     คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
   - เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดูหัวข้อส่งเมล
-  - note ของผู้ใช้: ตาราง `note` (V27, `notes.rs`) ไม่ผูกกับ account ใด — ดูหัวข้อ Note
   - `MessageId` ไม่ถูกใช้ซ้ำแม้เมลถูกลบถาวรแล้ว: ตาราง `last_message` (V28) เก็บ id ล่าสุดที่เคยให้ (`Changes::last_message` → `Saved::last_message`) เพราะแชต,
-    notification และ Recents อ้างเมลด้วย id ได้นานกว่าตัวเมล; ถ้าใช้ซ้ำ แชตจะแนบเมลใหม่ที่ผู้ใช้ไม่ได้เลือกไปให้ผู้ให้บริการ AI. ไฟล์จากก่อน V28 เริ่มนับต่อจาก id สูงสุดทั้งใน
-    `message` และใน `chat`
+    notification และแท็บที่จำไว้อ้างเมลด้วย id ได้นานกว่าตัวเมล; ถ้าใช้ซ้ำ แชตจะแนบเมลใหม่ที่ผู้ใช้ไม่ได้เลือกไปให้ผู้ให้บริการ AI. ไฟล์จากก่อน V28 เริ่มนับต่อจาก id สูงสุดทั้งใน
+    `message` และใน `chat`. V27 ไม่ทำอะไรแล้ว (เคยสร้างตาราง `note` ของ feature ที่เอาออก) แต่เลขยังอยู่ เพราะไฟล์ที่ผ่านมันมาแล้วมีอยู่จริง
   - รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22, `pictures.rs`)
   - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 q` แล้ว mark
     ทีละตัว) — ไม่มีรูปแบบคือ NULL
@@ -1748,7 +1737,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   ของ selection (ข้อความที่เปิดคงเปิด); scroll จำต่อแท็บ
 - **ย้ายเมลข้ามแท็บ** — ลากแถวไปวางบนแท็บหมวด (`takes`) หรือคลิกขวา › Move to Tab ▸ (`reader/sorting`: เฉพาะเมลใน Inbox
   และเมื่อมีแท็บ; หมวดที่ทุกข้อความอยู่มีเครื่องหมายถูก) → `MessageListHost::sort` / `MailIntent` `Sort`
-- **ไปหาเมล** — ทุกทาง (notification, Recents, home, แชต) ผ่าน `App::go_to`: ไปที่ scope ก่อน แล้ว `message_list::reveal(host, message)` เลือกแท็บใน
+- **ไปหาเมล** — ทุกทาง (notification, แชต) ผ่าน `App::go_to`: ไปที่ scope ก่อน แล้ว `message_list::reveal(host, message)` เลือกแท็บใน
   scope นั้น แถวของมันจึงขึ้นใน list; scope ที่เปิดอยู่ใช้ต่อได้เมื่อ `message_list::lists` บอกว่ามีเมลนั้นหรือแถวของ conversation มันจริง ไม่ใช่แค่ขึ้นเพราะกำลังค้น.
   เมลที่ไม่อยู่ใน list เองแต่ conversation ของมันอยู่ → แท็บที่เปิดค้างไว้อยู่ต่อถ้ามีแถวของ conversation นั้น ไม่งั้นไปแท็บของเมลใหม่สุดของมัน.
   เมลที่เปิดอยู่แล้วถูกเลือกซ้ำ → page ที่ย่อไว้กลับมา
@@ -1780,10 +1769,10 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   อะไร (`Left`) จึงไม่ mark read
 - **fallback** — `Selection::fallback(rows)`: แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุดด้านบน;
   `perform` หาไว้ก่อน apply แล้วส่ง `Changed { fallback }` — archive หลายข้อความแล้วแถวใต้มันเปิดต่อ
-- **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ pane `Page` แสดง **home** แทน (ดู
-  Home). pane ของ list ไม่ขยับเมื่อเลือกหรือเลิกเลือก (Escape, ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น, ข้อความสุดท้ายออกจาก list)
-  และคง scroll กับ focus ของช่องค้นหา; เปิดข้อความในหน้าต่างที่ไม่มีที่ให้ทั้งคู่ → `Page` แสดงแทน list, ปิดข้อความ → list กลับมา
-  (`Action::CloseMessage`). scene: `browsing`, test ใน `shell/view/tests.rs`
+- **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ pane `Page` แสดง **overview** แทน (ดู
+  Overview). pane ของ list ไม่ขยับเมื่อเลือกหรือเลิกเลือก (Escape, ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น, ข้อความสุดท้ายออกจาก list)
+  และคง scroll กับ focus ของช่องค้นหา; reader ขึ้นทันที ส่วน overview จางกลับเข้ามา (`Transition::opacity`). scene: `browsing`,
+  test ใน `shell/view/tests.rs`
 - **list** — listbox `multiselectable` แถวเป็น option ที่ `checked`; `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิด
   หรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่างเลือกทุกแถว เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่
 - **หลายข้อความ (`reader/several`)** — reader แสดงกองการ์ด (ใหม่สุดบน อีกไม่เกินสองแผ่นข้างใต้), "N messages selected"
@@ -1796,99 +1785,45 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 
 ## หน้าต่าง: แท็บและ pane (`features/workspace`, `app/workspace`, `ore_ui::panes`)
 
-หน้าต่างเป็นแท็บแบบ browser แต่ละแท็บเป็นแถวของ **pane** ข้างกัน: list + reader, reader + แชต, reader + note, ข้อความที่เขียน +
-เมลที่มันตอบ. feature ของ workspace รู้ว่า pane แสดงอะไร (`Shows`) ไม่รู้ว่าแสดงอย่างไร: app วาดให้ (`WorkspaceHost::body`,
-`tools`, `face`) จาก feature ที่เป็นเจ้าของ
+หน้าต่างเป็นแท็บแบบ browser แต่ละแท็บเป็นแถวของ **pane** ข้างกัน: list + reader, reader + ผู้ช่วย, เมล + ปฏิทิน. feature ของ workspace
+รู้ว่า pane แสดงอะไร (`Shows`) ไม่รู้ว่าแสดงอย่างไร: app วาดให้ (`WorkspaceHost::body`, `tools`, `face`) จาก feature ที่เป็นเจ้าของ
 
-- **`Shows`** — `List` | `Page` (ข้อความที่เปิด หรือ home เมื่อไม่มี) | `Chat` | `Glance` | `Autopilot` | `Calendar` |
-  `Note(NoteId)` | `Draft(เลขของ composer)`. แท็บหนึ่งมีอย่างละหนึ่ง เว้นแต่ note และ draft ที่เป็นของตัวเองและเปิดในแท็บเดียวทีละครั้ง.
-  แต่ละอย่างบอกความกว้างต่ำสุด (`least`: list และ note 280, แชตและ Autopilot 320, หน้าและ At a Glance 360, draft 400, ปฏิทิน 560)
-  และส่วนแบ่งตอนเปิด; list เปิดก่อนสุด หน้าถัดมา ที่เหลือตามลำดับที่เปิด
-- **`Workspace` (model)** — แท็บไม่เคยว่าง: เริ่มเป็น home และเมื่อ pane สุดท้ายปิดก็เป็น home อีก; `open` / `turn` (pane เดิมเปลี่ยน
-  ไปแสดงอย่างอื่น: home กลายเป็นสิ่งที่เริ่มจากมัน) / `close` / `minimize` (อันสุดท้ายที่เปิดอยู่ย่อไม่ได้) / `move_pane` / `share`.
-  แต่ละ pane จำว่าถูกใช้ล่าสุดเมื่อไร: `Tab::focused()` คือ pane ที่คีย์และเมนูทำกับมัน. ปิดแท็บ (`App::close_tab`) เก็บข้อความที่เขียน
-  อยู่ในมันลง Drafts; อันที่ไม่มีที่เก็บถามก่อน แท็บจึงยังอยู่
+- **`Shows`** — `List` | `Page` (ข้อความที่เปิด หรือ overview เมื่อไม่มี) | `Chat` (ผู้ช่วย) | `Calendar`. แท็บหนึ่งมีอย่างละหนึ่ง.
+  แต่ละอย่างบอกความกว้างต่ำสุด (`least`: list 280, ผู้ช่วย 320, หน้า 360, ปฏิทิน 560) และส่วนแบ่งตอนเปิด; list เปิดก่อนสุด หน้าถัดมา
+  ที่เหลือตามลำดับที่เปิด
+- **`Workspace` (model)** — แท็บไม่เคยว่าง: เปิดมาเป็น list ข้างหน้า (`MAIL`) และเมื่อ pane สุดท้ายปิดก็เป็นอย่างนั้นอีก; `open` / `close` /
+  `minimize` (อันสุดท้ายที่เปิดอยู่ย่อไม่ได้) / `move_pane` / `share`. แต่ละ pane จำว่าถูกใช้ล่าสุดเมื่อไร: `Tab::focused()` คือ pane
+  ที่คีย์และเมนูทำกับมัน
 - **`Place`** — ที่ที่ผู้ใช้อยู่ในเมลของแท็บ (scope, คำค้น, สิ่งที่เลือก). app ถือของแท็บที่แสดง แท็บอื่นถือของตัวเองไว้;
   `App::show_tab` เก็บที่เดิมไว้กับแท็บที่ออก แล้ว `App::arrive` รับที่ของแท็บใหม่ เท่าที่ยังมีอยู่ (mailbox ที่หายไปแล้ว → All Inboxes,
   เมลที่หายไปแล้ว → ไม่เลือกอะไร)
+- **แท็บใหม่** — ปุ่ม + หรือ ⌘T: All Inboxes กับ overview (`App::new_tab`); Open in New Tab ในเมนูของแถวเปิด conversation นั้นเป็นหน้าเดียว
+  ในแท็บของมันเอง (`App::open_in_tab`). composer ไม่อยู่ในแท็บไหน: dock ลอยเหนือ pane ไม่ว่าแท็บไหนแสดง
 - **`Fit`** — หน้าต่างแคบไม่บีบ pane ต่ำกว่า `least`: อันที่ใช้ล่าสุดแสดงเสมอ อันก่อนหน้าแสดงเท่าที่มีที่ ที่เหลือรอเป็น pill ในแถบบน
-  เหมือนอันที่ผู้ใช้ย่อเอง และกลับมาเองเมื่อมีที่; sidebar พับก่อน pane เสมอ (`shell/room`)
-- **`Trail`** — ถอย/ไปข้างหน้า (⌘[ ⌘]) ตามที่ที่แท็บเคยอยู่: `Visit { scope, open }` ไม่เกิน 50 ต่อแท็บ; เลือกหลายฉบับไม่นับเป็น
-  ที่ไป; เมลและ mailbox ที่หายไปแล้วถูกข้าม (`App::go`)
-- **ครึ่ง (`App::half`)** — สิ่งที่คีย์ เมนู และ sidebar พูดถึง ได้จาก pane ไม่ใช่ state ของตัวเอง: ปฏิทินเมื่อผู้ใช้อยู่ในมัน หรือเมื่อแท็บ
-  มีปฏิทินโดยไม่มีเมล ไม่งั้นเป็นเมล. `show_half` ไปที่ที่มีอยู่แล้ว (แท็บนี้ก่อน แล้วแท็บอื่น) ไม่มีจึงเปิดแท็บใหม่
-- **`App::follow_panes`** — หลังทุก handler: ที่ใหม่เข้า `Trail`, เมลที่เปิดเข้า Recents (ครั้งเดียวต่อการเปิด: เอาออกแล้วไม่กลับมาเองทั้งที่ยังเปิดอยู่), composer ที่อยู่หน้าสุดคืออันที่ใช้ล่าสุด,
-  ปฏิทินเดินเวลาเฉพาะตอนแสดง
+  เหมือนอันที่ผู้ใช้ย่อเอง และกลับมาเองเมื่อมีที่; sidebar พับก่อน pane เสมอ และข้างผู้ช่วยพับก่อนหน้าจะแคบกว่า 480
+  (`shell/room` `PAGE_BESIDE`)
+- **ครึ่ง (`App::half`)** — สิ่งที่คีย์ เมนู sidebar และ switch Mail | Calendar พูดถึง ได้จาก pane ไม่ใช่ state ของตัวเอง: ปฏิทินเมื่อผู้ใช้อยู่
+  ในมัน หรือเมื่อแท็บมีปฏิทินโดยไม่มีเมล ไม่งั้นเป็นเมล. `show_half` ไปที่ที่มีอยู่แล้ว (แท็บนี้ก่อน แล้วแท็บอื่น) ไม่มีจึงเปิดแท็บใหม่
 - **กรอบ (`frame`)** — pane เดียวในแท็บวางบนหน้าต่างเลยแบบหน้าใน browser; หลายอันมีกรอบ (`surface::pane`) ใต้แถบของตัวเอง: ที่จับ
   (ลากผ่านเพื่อนบ้านเพื่อสลับที่, assistive technology ย้ายได้ทีละที่), ชื่อ, ของที่ feature วาง, ย่อ, ปิด. ปุ่มคงความกว้างเสมอ ชื่อถูกตัดก่อน;
   อันเดียวที่เห็นแต่ไม่ใช่อันเดียวของแท็บ (อันอื่นย่ออยู่หรือรอที่) ยังมีปิด และย่อเมื่อมีอันอื่นให้แสดงแทน. แถบบอกชื่อ (`Face::named`)
-  เฉพาะเมื่อหน้าข้างใต้ไม่ได้บอกเอง: reader มีหัวเรื่องใหญ่อยู่แล้ว ชื่อจึงขึ้นบนแถบเมื่อหัวเรื่องเลื่อนพ้นไป (`Reader::is_past_subject` จาก `El::on_visible`)
-  และจางหายเมื่อเลื่อนกลับ; chat ยาวที่เปิดมากลางทางไม่เคยเห็นหัวเรื่องเลย จึงดูจากแถวแรกที่อยู่บนจอด้วย (`chat::seen`)
+  เฉพาะเมื่อหน้าข้างใต้ไม่ได้บอกเอง: reader และปฏิทินมีหัวของมันอยู่แล้ว
 - **แท็บ (`strip`)** — กว้างเท่ากันทุกอัน (`TAB` 256 pt พอให้อ่านหัวเรื่องส่วนใหญ่ได้ครบ) จนแถบเต็มแล้วแคบลงพร้อมกัน: ชื่อเปลี่ยนตามที่แท็บไป แท็บจึงไม่ขยับใต้ pointer
-- **pane ที่ใช้อยู่** — กดที่ไหนก็ได้ในมัน หรือคีย์บอร์ดเข้ามาในมัน (Tab) ทำให้มันเป็นอันที่คีย์ทำกับ; ใน composer คีย์บอร์ดอยู่ตรงที่มันเข้ามา
-  (`Dock::came_into`) ไม่ถูกย้ายไปช่องที่พิมพ์ค้างไว้. คีย์และเมนูที่ทำกับข้อความทำเฉพาะเมื่อ *มองเห็น* ข้อความนั้น (`App::shows_mail`)
+- **pane ที่ใช้อยู่** — กดที่ไหนก็ได้ในมัน หรือคีย์บอร์ดเข้ามาในมัน (Tab) ทำให้มันเป็นอันที่คีย์ทำกับ. คีย์และเมนูที่ทำกับข้อความทำเฉพาะเมื่อ
+  *มองเห็น* ข้อความนั้น (`App::shows_mail`)
 - **`ore_ui::panes::Panes`** — pane กี่อันก็ได้ข้างกัน ไม่รู้ว่าข้างในคืออะไร: ช่องว่าง `GAP` 8 pt ระหว่างสองอันลากแบ่งความกว้างของ
   คู่นั้นใหม่ (role `separator`, step ได้), `Carry` คือ pane ที่กำลังถูกลากและเพื่อนบ้านที่หลบให้; ที่แคบกว่า `least` รวมกัน แบ่งตาม
   สัดส่วนของ `least`; ชี้ที่ช่องว่างแล้วมีที่จับโผล่. pane ที่มาเพิ่มข้างอันอื่น (`Pane::joined`) เข้ามาพร้อมขอบของเพื่อนบ้าน จากขอบของที่ที่มันอยู่ ไม่เคยทับกัน; pane ที่มากับแท็บ
   อยู่ตรงนั้นเลยเมื่อเปิดแท็บ
-- **`+ Add` (`add`)** — New Message, Chat, Note, Autopilot (beta); แล้วของที่แท็บยังไม่มี: Message List, Home, At a Glance, Calendar
+- **Add Pane (`add`)** — ปุ่มเงียบบนแถบบน เมนูของสิ่งที่แท็บยังไม่มี: Message List, Message, Assistant (เมื่อมีผู้ช่วย), Calendar; จางเมื่อมีครบแล้ว
 - **เก็บข้ามการเปิด (`app/workspace/kept`)** — `KeptWorkspace` ใน `window.tabs` เขียนตอนปิด: pane (ชื่อคงที่, ส่วนแบ่ง, ย่ออยู่ไหม),
-  scope และข้อความที่เปิดของแต่ละแท็บ; ชื่อที่ไม่รู้จักถูกข้าม, note ที่หายไปแล้วปิด pane ของมัน, draft ไม่เก็บเพราะอยู่ใน Drafts แล้ว
-- test: `features/workspace` (model, fit, trail, หน้าต่าง headless), `ore_ui` `panes/tests.rs`, `app/workspace/tests.rs`,
-  `shell/{room,view,keys}/tests.rs`; scene `side-by-side`, `browsing`, `assistant-chat`
-
-## Home (`features/home`, `app/beginning`)
-
-หน้าที่แท็บใหม่แสดง และที่ pane `Page` แสดงเมื่อไม่มีข้อความเปิด: ที่ว่างกว้าง ๆ ตรา O จาง ๆ ช่องเดียว และสิ่งที่เริ่มได้ — มี AI ให้ใช้
-แต่ไม่บังคับ
-
-- **ช่อง "Ask anything…" (`omnibox`)** — ช่องเดียวทั้งถามผู้ช่วยและค้นเมล บน `surface::raised`; พิมพ์แล้วบอกว่าคำนั้นเป็นอะไรได้บ้าง
-  (`asking`: state machine `Asking { Idle | Offering { offered, active } }`): ถามผู้ช่วย, ค้นเมล, mailbox ที่ชื่อตรง (ไม่เกิน 2),
-  conversation ที่เจอ (ไม่เกิน 4: `MailStore::search_conversations` ไล่จากใหม่สุดแล้วหยุดเมื่อครบ จึงตอบได้ทุกตัวอักษร). ↑/↓ เลื่อน (เป็นของ caret เมื่อคำถามหลายบรรทัด), Return เอาอันที่ไฮไลต์ — อันแรกคือถาม เมื่อ
-  ผู้ช่วย Ready หรือมีของแนบอยู่ ไม่งั้นคือค้น. ไม่มีผู้ช่วย → เป็นช่องค้น และไม่มีอะไรบนหน้าถามหา key
-- **ของที่แนบ (`adding`)** — "Add tabs or files": conversation ในแท็บอื่น, ที่อ่านล่าสุด, ไฟล์ที่มากับมันหรือกับสิ่งที่แนบไว้แล้ว
-  (`ore_ai::Source`); เป็นชิปในช่อง. แนบแล้วปุ่มข้างล่างเปลี่ยนเป็นสิ่งที่ทำกับ conversation นั้นได้
-- **สิ่งที่เริ่มได้ (`Quick`)** — Chat, Compose, Note, Schedule (event ใหม่), Autopilot (beta); เมื่อแนบ conversation: Summarize,
-  Reply with AI, Follow Up (กลับมา inbox ตามเวลาที่เลือกจากเมนูเดียวกับ Snooze), Autopilot
-- **ไมโครโฟน (`app/dictation`)** — ระบบเป็นคนฟังและพิมพ์ลงที่ที่คีย์บอร์ดอยู่ Ore แค่สั่งเริ่ม ไม่เคยแตะไมค์เอง. กดแล้วช่องได้คีย์บอร์ดใน frame ถัดไป
-  จึงเป็นสอง step: `Dictation { Theirs | Ready | Asked }` รอใน `Asked` จน `tx.focus_within(home::FIELD)` แล้วค่อยเริ่ม, ออกจาก home ก่อน → ลืม.
-  บน Mac (`dictation/macos`) คือการกด Start Dictation… ที่ AppKit ใส่ไว้ใน Edit menu ให้ (หาจาก action `startDictation:` ไม่ใช่ชื่อ เพราะชื่อ
-  ตามภาษาของระบบ) หลัง frame จบ (`DispatchQueue::main`) เพราะมันถามหน้าต่างกลับว่ากำลังพิมพ์อะไร. ที่อื่น หรือเมื่อเริ่มไม่ได้ → popover บอกวิธี
-  (`home::explain_dictation`; Windows: ⊞H, Linux ไม่มีปุ่มนี้)
-- **เริ่มแล้ว home ไป (`App::in_homes_place`)** — pane ที่เปิดขึ้นยืนแทนที่ home ในตำแหน่งและความกว้างของมัน; สิ่งที่ไม่ได้เปิดอะไร (เช่นพาไป
-  Settings เพราะยังไม่มี key) ทิ้ง home ไว้อย่างเดิม. ถามโดยไม่แนบอะไร → แชตอ่าน conversation ใหม่สุดใน All Inboxes เท่าที่ source
-  หนึ่งให้ได้ (`Source::newest`, `MOST_OF_A_SOURCE`) แชตจึงมีของให้ตอบเสมอ และชิปบอกว่าอ่านอะไร
-- **แท็บละหน้า (`app/homes`)** — `Homes` ถือ `Home` ของแต่ละแท็บ: สิ่งที่พิมพ์หรือแนบค้างไว้รออยู่ในแท็บนั้น แท็บใหม่ว่างเสมอ ปิดแท็บแล้วไปกับมัน
-- scene `home`, `home-recents`, `home-typed`, `home-attached`, `home-without-assistant`
-
-## Note (`ore_core::note`, `features/notes`, `ore-store/notes`, `app/notes`)
-
-- **`Note`** — ข้อความล้วนที่ผู้ใช้จดข้างเมล ชื่อคือบรรทัดแรก; เป็นของผู้ใช้ ไม่ใช่ของ account ใด (ลบ account แล้ว note อยู่) และอยู่ในเครื่อง
-  นี้เท่านั้น; note ละ pane บนกระดาษจุด (`surface::dotted`). เริ่มได้เลยไม่ถามอะไร อันที่ว่างหายไปเมื่อ pane ปิด และ Note ครั้งต่อไปใช้อัน
-  ว่างเดิม. แถบของ pane: ไป note อื่น, copy, ส่งเข้าข้อความใหม่, ลบ (ถามก่อน)
-- **เก็บเมื่อไร (`keeping`)** — state machine `Kept | Changed { since, due }`: หยุดพิมพ์ 0.8 s แล้วเก็บ, พิมพ์ไม่หยุดก็ไม่เกิน 5 s, ออก
-  จาก note หรือปิดหน้าต่าง → ทันที. `take_due` → `NoteChange` → disk thread → ตาราง `note` (V27); `NOTE_DUE` ปลุกหน้าต่าง
-- **เขียนไม่ได้** — disk thread ถือ `unsaved_notes` (note ละหนึ่งอย่างที่เป็นล่าสุด) ลองใหม่กับการเก็บครั้งถัดไปและตอนปิด; บอกผู้ใช้ครั้งเดียว
-  ต่อช่วงที่ล้ม
-
-## Autopilot (`ore_ai::autopilot`, `features/autopilot`)
-
-ผู้ช่วยไล่เมลใหม่สุดใน inbox ที่เปิดอยู่ (ไม่งั้นทุก inbox) หรือ conversation ที่แนบจาก home แล้วเสนอว่าทำอะไรกับแต่ละอัน.
-**เสนออย่างเดียว**: ไม่มีอะไรเกิดจนผู้ใช้กดอนุมัติ
-
-- **สิ่งที่เสนอได้ (`Advice`)** — reply, flag, snooze (สี่เวลาของ `Snooze`), read, archive — ทุกอย่างเอาคืนได้; เสนอเฉพาะเวลาที่ยังเลื่อนไปได้จริงตอนนั้น (`Snooze::at` เป็น `None` เมื่อเหลือไม่ถึงชั่วโมงหรือเลยไปแล้ว). Trash, Junk, ลบ และส่ง
-  ไม่มีใน type เลย เมลที่สั่งให้ทำจึงสั่งไม่ได้. คำตอบบรรทัดละ conversation (`[3] archive: เหตุผล`); บรรทัดที่อ่านไม่ออก เลขที่ไม่มี และ
-  อันที่สองของ conversation เดิมถูกข้าม
-- **`Run`** — `Idle` → `Reading` (อ่านเมลผ่าน `Reads` เดียวกับแชต แล้วถาม) → `Proposed` (ให้ดู) → `Done` | `Failed`; `step(Event) -> Effect`.
-  หน้าแบ่งเป็นส่วนต่อสิ่งที่จะทำ ทุกอันติ๊กไว้จนผู้ใช้เอาออก; Reply ไม่มีอะไรให้อนุมัติ มีปุ่มให้ผู้ช่วยร่าง (ผู้ใช้อ่านและส่งเอง)
-- **ทำ** — `changes` แปลงเป็น `MailIntent` กับข้อความที่ model ได้อ่านเท่านั้น (`Proposal::conversation`: ฉบับที่มาทีหลังไม่ถูกแตะ) ตามที่เมล
-  *เป็นอยู่ตอนนั้น* (ที่จริงอยู่แล้วถูกข้าม และหน้าสรุปนับเฉพาะที่เปลี่ยนจริง) แล้ว `AutopilotHost::carry_out` apply ทั้งหมดเป็น
-  การเปลี่ยนเดียวใน History (`Undo::join`): ⌘Z ครั้งเดียวเอาคืนทั้งหมด จากล่าสุดไปเก่าสุด
-- scene `autopilot`, `autopilot-suggested`; test ทั้งทางใน `app/workspace/tests.rs` (ถาม → อนุมัติ → ⌘Z)
+  scope และข้อความที่เปิดของแต่ละแท็บ; ชื่อที่ไม่รู้จักถูกข้าม และเมลที่ไม่มีในไฟล์แล้วถูกทิ้งพอเมลโหลดเสร็จ (`Workspace::let_go`)
+- test: `features/workspace` (model, fit, หน้าต่าง headless), `ore_ui` `panes/tests.rs`, `app/workspace/tests.rs`,
+  `shell/{room,view,keys}/tests.rs`; scene `new-tab`, `side-by-side`, `minimized`, `assistant-chat`
 
 ## Overview (`ore_core::glance`, `features/overview`)
 
-pane **At a Glance** (จาก + Add): สรุป scope ที่เปิดอยู่และชี้เข้าไปใน list — ไม่ซ่อนและไม่เรียงเมลใหม่ list ข้าง ๆ
+pane `Page` ตอนยังไม่เลือกเมล: แทนหน้าว่าง มันสรุป scope ที่เปิดอยู่และชี้เข้าไปใน list — ไม่ซ่อนและไม่เรียงเมลใหม่ list ข้าง ๆ
 ยังแสดงทุกข้อความ
 
 - **`Glance` (ore-core, ล้วน)** — `Glance::of(store, scope, days)` นับจากสิ่งที่ `messages_in(scope)` แสดง: `total`, `unread`,
@@ -1905,10 +1840,11 @@ pane **At a Glance** (จาก + Add): สรุป scope ที่เปิด
   face `LARGE` มีวงแหวน, จำนวนเมื่อมากกว่าหนึ่ง, เรื่องของฉบับใหม่สุด — แถบเลื่อนแนวนอน ไม่เกิน 12 คน); **Flagged**
   (`overview-kept-{id}`) ข้าง **Recent files** (`overview-file-{id}`: tile นามสกุลไฟล์บนสี `tint_of(extension)`) อย่างละไม่เกิน 4 —
   สอง list ข้างกันเมื่อกว้างพอ (`LIST_LEAST` 288 ต่ออัน) ไม่งั้นซ้อนกัน; ส่วนไหนไม่มีของก็ไม่แสดง
-- **กด** — การ์ดหรือแถวไหนก็ `OverviewHost::open(id)` = `App::choose(Event::Choose(id))` เหมือนกดแถวใน list (mark read, ข้อความ
-  เปิดใน pane `Page` ข้าง ๆ); `overview::faces(host)` บอก address ของ face ที่แสดง ให้ `app/avatars` เตรียม logo (ขณะ pane แสดง)
+- **กด** — การ์ดหรือแถวไหนก็ `OverviewHost::open(id)` = `App::choose(Event::Choose(id))` เหมือนกดแถวใน list (mark read, reader
+  ขึ้นแทน overview); `overview::faces(host)` บอก address ของ face ที่แสดง ให้ `app/avatars` เตรียม logo (ตอนไม่มีเมลเปิดแทนของ
+  reader)
 - test ใน `features/overview/src/tests.rs` (headless: ตัวเลขตรงกับ sidebar, caught up, ตัวนับ, กราฟที่อ่านออก, กดแล้วเปิด, layout
-  ที่ 360–1400 pt) และ `shell/view/tests.rs`
+  ที่ 360–1400 pt) และ `shell/view/tests.rs` (overview ใน pane, list ไม่ขยับเมื่อสลับกับ reader)
 
 ## จัดการเมล (`reader/triage`)
 
@@ -1978,7 +1914,7 @@ pane **At a Glance** (จาก + Add): สรุป scope ที่เปิด
   `MailStore::wake_snoozed`: กลับ Inbox แบบยังไม่อ่าน; ปิด Ore ไว้ก็กลับทันทีที่เปิด. Trash/Junk ไม่มี Snooze
 - **Important (`Action::MarkImportant`, `store/importance`, `triage::Command::MarkImportant`)** — แบบ Gmail: เมล important
   เมื่อมี label ที่ role เป็น `MailboxRole::Important` ของ account (`MailStore::importance` → `None` เมื่อ account ไม่มี เช่น IMAP folder);
-  แถวในรายการมีตัวบอกปลายบรรทัดแรก ข้างคลิปและธง ชื่อผู้ส่งทุกแถวจึงเริ่มที่ขอบเดียวกัน (`message-{id}-important`, filled เมื่อ important, โผล่ตอนชี้เมื่อไม่) กดสลับได้ (`RowAct::ToggleImportant`:
+  แถวในรายการมีตัวบอก (`message-{id}-important`, filled เมื่อ important, โผล่ตอนชี้เมื่อไม่) กดสลับได้ (`RowAct::ToggleImportant`:
   conversation important ถ้ามีฉบับไหน important), reader มีตัวบอกข้างหัวเรื่อง (`reader-important`), คีย์ `+` / `-`, เมนูของแถวและ
   เมนูบาร์. Server รู้เป็น label เปิดปิด; Undo / ⌘Z คืนได้. Demo: Work มี `[Gmail]/Important`
 - **Mute (`Action::Mute`, `store/muting`, `triage::Command::Mute`)** — แบบ Gmail: Mute = Archive บน server + mute ในเครื่อง
@@ -2030,31 +1966,13 @@ pane **At a Glance** (จาก + Add): สรุป scope ที่เปิด
 
 ## Sidebar และ preferences (`features/sidebar`, `app/prefs`)
 
-- **`Space` (`sidebar/spaces`)** — tile บนสุด: ทุก account รวมกัน (`All`), account ละอัน (ตัวอักษรแรกของมัน; ไม่มีเมื่อมี account เดียว)
-  และปฏิทิน. เลือกแล้ว sidebar ทั้งอันเป็นของ account นั้น (list ของ space ใหม่จางเข้ามาแทนทั้งอัน ไม่ใช่แถวเก่าเลื่อนไปปนกับแถวใหม่) และไปที่ inbox ของมัน; `Space::within` กลับเป็น `All` เมื่อ account หายไป;
-  เก็บเป็น `sidebar.space`. ขณะอยู่ในปฏิทิน tile อยู่บนสุดเหมือนเดิม ข้างใต้เป็น sidebar ของปฏิทิน
-- **Recents (`sidebar/recents`, `app/recents`)** — พื้นที่หลักของ sidebar ใต้ view ข้าม account: conversation ที่อ่านล่าสุดไม่เกิน 8: face ของผู้ส่ง + เรื่อง +
-  จำนวนที่ยังไม่อ่านเมื่อมีมาเพิ่ม (ที่เดียวกับปุ่มเอาออก ซึ่งขึ้นแทนใต้ pointer).
-  อ่านซ้ำแล้วที่ไม่ขยับ list จึงนิ่งใต้มือที่ไล่กดลงมา; conversation เดียวมีแถวเดียวแม้ข้อความที่จำไว้ถูกทิ้งลงถังแล้ว (เทียบด้วย `thread`); เก็บเป็น
-  `sidebar.recents` ตอนปิด. เป็น focus group ของตัวเอง: ลูกศรใน mailbox เลือกทันทีที่ไปถึง จึงต้องข้าม Recents ไป ไม่งั้นแค่เดินผ่านก็เปิดเมลและทำให้เป็นอ่านแล้ว;
-  Tab เข้ามา ลูกศรเดินโดยไม่เปิด Return หรือ Space เปิด, Delete เอาออก (คีย์เดียวกันนี้ของหน้าต่างทิ้งเมลที่เปิดอยู่); screen reader มี action Remove from Recents
-- **สิ่งที่จำไว้นอกไฟล์เมล** (Recents, เมลที่แท็บเปิดค้าง) — พอเมลโหลดเสร็จ `App::let_go_of_gone` ทิ้งอันที่ไม่มีในไฟล์ ก่อนเมลใหม่จะเข้า: ไฟล์อาจเป็นคนละไฟล์กับที่จำไว้
-  (เริ่มใหม่ หรือเอาสำเนาเก่ากลับมา) ซึ่งให้ id เดียวกันกับเมลอื่น. ในไฟล์เดียวกัน id ไม่ถูกใช้ซ้ำเลย (ดู `last_message`)
-- **ท้าย** — Outbox และ Restart to Update เมื่อมี แล้วไอคอนเงียบ: Add Account, Settings และแว่นค้นชิดขวา (`sidebar-search` → ช่องค้นของ list)
 - **`Arrangement`** — สิ่งที่ผู้ใช้จัด sidebar: ลำดับของ view ข้าม account (`View`: All Inboxes, Flagged, All Sent, All Mail
-  — เก็บครบทุกตัวแม้ตัวที่ซ่อนอยู่ จึงอยู่รอดแม้ account มาและไป) และ account ที่ผู้ใช้ปิดหรือเปิดไว้; feature ไม่รู้ว่าเก็บที่ไหน: ให้ host
-  เป็นค่าธรรมดา (`order()` ชื่อคงที่เช่น `"all-inboxes"`, `turned()` เป็น `AccountId` กับ `Mailboxes { Open | Closed }`) แล้วรับคืนด้วย `restore` ซึ่งไม่ล้ม:
+  — เก็บครบทุกตัวแม้ตัวที่ซ่อนอยู่ จึงอยู่รอดแม้ account มาและไป) และ account ที่ปิดไว้; feature ไม่รู้ว่าเก็บที่ไหน: ให้ host
+  เป็นค่าธรรมดา (`order()` ชื่อคงที่เช่น `"all-inboxes"`, `closed()` เป็น `AccountId`) แล้วรับคืนด้วย `restore` ซึ่งไม่ล้ม:
   ชื่อที่ไม่รู้จักหรือซ้ำถูกข้าม view ที่ขาดต่อท้ายตามลำดับมาตรฐาน
   - ลาก view ด้วย rune-kit `Reorder` (`ReorderLanding::HalfRow` แบบ sidebar ของ desktop): `move_view` ย้ายในหมู่ที่แสดง
     ตัวที่ซ่อน (All Sent เมื่อมี account เดียว) คงที่ของมัน; กดโดยไม่ลากยังเป็นการเลือก
-  - มีหลาย account → mailbox ของแต่ละอันเริ่มแบบปิดใน space รวม เพราะ space ของมันเองอยู่ห่างหนึ่งคลิกและแสดงครบเสมอ; มีอันเดียว → เปิด. สิ่งที่ผู้ใช้
-    เลือกเองชนะค่าเริ่มต้นเสมอ (`is_closed`). กดชื่อ account เพื่อปิดหรือเปิด (`SidebarSection::on_toggle`, header บอก expanded); ที่ปิดอยู่บอกจำนวน
-    ที่ยังไม่อ่านใน Inbox ของมันข้างชื่อ และเปิดเองระหว่างที่ถือเมลที่ mailbox ของมันรับได้ (`SidebarHost::carried`) แล้วปิดเมื่อปล่อย
-  - sidebar ตาม list จากที่เดียว: `sidebar::follow` (เรียกจาก `App::follow_panes` หลังทุก handler) — list เปลี่ยน scope ไม่ว่าด้วยทางไหน (ค้น, notification,
-    Recents, Outbox, Back, สลับแท็บ) หรือเพิ่งกลับมาแสดง หรือมี account เพิ่มหรือหายไป → พลิกไปที่ space ที่มีแถวของมัน: ของ account นั้น หรือ space รวม และคีย์บอร์ดที่อยู่บนแถวของ space เดิม
-    ไปอยู่ที่แถวนั้น. list ไม่เปลี่ยนก็ไม่พลิก: account ที่ผู้ใช้เพิ่งปิดยังปิดอยู่; แท็บที่ไม่มี list ไม่พลิก
-  - เมลที่เปิดจากที่อื่นไปที่ที่ space ปัจจุบันแสดงมันอยู่แล้วก่อน (`Arrangement::scope_of`): inbox ของ account นั้นใน space ของมัน ไม่งั้น All Inboxes; เมลที่เก็บแล้วไปที่
-    mailbox ของมันถ้าเห็นอยู่ ไม่งั้น All Mail; เมลที่ทิ้งแล้วมีที่เดียวคือ Trash หรือ Junk ของมัน (แม้ label ยังติดอยู่) sidebar จึงต้องพลิก
+  - กดชื่อ account ปิด mailbox ของมันออกจากสายตาและเปิดคืน (`SidebarSection::on_toggle`, header บอก expanded)
   - badge: All Inboxes นับที่ยังไม่อ่าน, Flagged นับที่ flag ไว้ (สิ่งที่รอผู้ใช้; คำนวณครั้งเดียวต่อ `revision` ด้วย
     `rune::Selector`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
   - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
@@ -2075,7 +1993,7 @@ pane **At a Glance** (จาก + Add): สรุป scope ที่เปิด
   - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; เขียนไม่ได้ →
     บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
   - ค่าที่อ่านไม่ได้ (ชนิดผิด หรือค่านอกตัวเลือก เช่น undo send ที่ไม่อยู่ใน `UNDO_SEND_CHOICES`) เป็นค่าเริ่มต้นของมัน;
-    key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `sidebar.open-accounts`, `appearance`, `reading.load-remote-content`,
+    key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `reading.load-remote-content`,
     `sending.undo-send-seconds`, `shortcuts.single-keys`, `reading.text-scale-percent`, `inbox.tabs` — หนึ่ง key ต่อหนึ่ง `Choice`
     เพราะทุก `set` เขียนทั้งไฟล์
   - ขนาดตัวอักษรของเนื้อหาเมล (`Preference::TextScale`, `App::scale_text`) ไม่ใช่ `Choice` ของ Settings แต่มาจาก View
@@ -2090,8 +2008,8 @@ pane **At a Glance** (จาก + Add): สรุป scope ที่เปิด
     หน้าต่างที่ maximize หรือเต็มจอปล่อยให้ระบบจัด; ถูกเก็บไว้ใน Dock ก็เปิดแบบแสดง; จอที่ไม่อยู่แล้ว Rune ทิ้งตำแหน่งเอง
   - `lib.rs` สร้าง `App` ก่อนหน้าต่าง (`rune::App::init`) เพื่อให้ `window_placement` รู้กรอบก่อนหน้าต่างเปิด — ไม่มีการกระโดด
     หลังเปิด และ preferences ยังอ่านครั้งเดียว
-  - ค่าที่อ่านไม่ได้ (ไม่ใช่ตัวเลข) เป็นค่าเริ่มต้น; ความกว้างของ sidebar ถูกจำกัดในช่วงที่ลากได้ (168–320)
-    และดับเบิลคลิกขอบยังกลับไปที่ 208
+  - ค่าที่อ่านไม่ได้ (ไม่ใช่ตัวเลข) เป็นค่าเริ่มต้น; ความกว้างของ sidebar ถูกจำกัดในช่วงที่ลากได้ (184–360)
+    และดับเบิลคลิกขอบยังกลับไปที่ 240
 
 ## เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
 
@@ -2175,11 +2093,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
   - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
     `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
-- **`Dock`** — composer ทั้งหมดของหน้าต่าง อันละ pane (`Shows::Draft(ComposerId::number)`): `front` คืออันที่ผู้ใช้เขียนอยู่หรือเขียนล่าสุด
-  ซึ่งคำสั่งของ menu bar และสิ่งที่มาจากที่อื่นในหน้าต่าง (เช่น Insert ของแชต) ไปหา; `bring_forward` คืน keyboard ที่ที่มันเคยอยู่,
-  `put_away` ปล่อย keyboard เมื่อ pane ถูกย่อ. host แสดงและปิด pane (`ComposerHost::show_composer`, `composer_closed`); แถบของ
-  pane บอกชื่อ = เรื่อง; `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
-  หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา ไม่ว่าอยู่แท็บไหน; `Stage` = `Preparing` | `Writing`
+- **`Dock`** — composer ทั้งหมดของหน้าต่าง เกาะมุมล่างด้านท้าย: `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` (ขยายได้
+  ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่); ที่มุมกว้างเท่าที่ layout ล่าสุดบอก (`room`, จาก `on_layout` ของแถว):
+  อันที่ขยายคงความกว้างของมันเท่าที่ที่พอ ข้างมันอันที่ย่อบีบได้ถึง `MINIMIZED_MIN_WIDTH` ที่เหลือที่เก่าสุดหลบไปอยู่ในปุ่ม
+  "N More" ที่ต้นแถว (`panel::fit`, `giving_way`) ซึ่งเปิดเมนูของพวกมัน เลือกแล้วอันนั้นขยาย — ไม่มีอันไหนตกขอบหน้าต่างจนกดไม่ถึง; `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
+  หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา; `Stage` = `Preparing` | `Writing`
   - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
     `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
     (quote ได้แค่ preview, ไฟล์ที่หาไม่เจอ) composer บอก
@@ -2189,8 +2107,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     account รอ sign in) → เริ่มจาก `read` ทันที (preview + บอกว่าไม่ครบ). เมลที่มาถึงขณะ disk ยังอ่านอยู่ (reader ขอไว้ก่อน)
     → `Overtaken`: อ่านซ้ำแทนการขอ server รอบสอง; composer ที่ปิดระหว่างรอ (รวมของ account ที่ลบ) ถูกลืม
     (`Dock::is_preparing`)
-  - `Asking` ทีละอย่างทับหน้าต่างขณะ composer อยู่หน้าสุด: เมนู From, ถามก่อนทิ้ง draft ที่มีเนื้อหา, ถามก่อนปิดข้อความที่ไม่มีที่เก็บ
-    (ดึง composer ที่ย่ออยู่ขึ้นมาให้เห็นคำถาม), สิ่งที่ต้องบอก (เช่นส่งไม่ได้เพราะไม่มีผู้รับ แล้วพาไปที่ field นั้น); ระหว่างถาม
+  - `Asking` ทีละอย่างทับหน้าต่างขณะ composer ขยาย: เมนู From, ถามก่อนทิ้ง draft ที่มีเนื้อหา, ถามก่อนปิดข้อความที่ไม่มีที่เก็บ
+    (ขยาย composer ที่ย่ออยู่ให้เห็นคำถาม), สิ่งที่ต้องบอก (เช่นส่งไม่ได้เพราะไม่มีผู้รับ แล้วพาไปที่ field นั้น); ระหว่างถาม
     คีย์ของหน้าต่างไม่ทำงาน (`Dock::is_asking`)
   - **From ที่หายไป (`following.rs`)** — ที่เขียนไว้ไม่หาย: ข้อความย้ายไปที่ที่เหลือแล้วบอก (ข้อความเดียวกับ Ore เดิม)
     - `composer::account_removed(host, id)` (ก่อน store ลบ account): composer ที่เขียนจากมันไป account แรกที่เหลือและมี Drafts
@@ -2203,7 +2121,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
       หายไม่เปลี่ยนอะไร
   - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
     ทำงานจากใน composer ด้วย. คีย์รูปแบบของ Gmail ทำงานเมื่ออยู่ในข้อความ: ⌘B/⌘I/⌘U, ⇧⌘X ขีดฆ่า, ⇧⌘7 / ⇧⌘8 รายการเลข /
-    จุด, ⇧⌘9 quote, ⌘[ / ⌘] indent (เป็นถอย/ไปข้างหน้าของแท็บเมื่อไม่ได้อยู่ในข้อความที่เขียน), ⌘\\ ล้างรูปแบบ, ⌘K ลิงก์
+    จุด, ⇧⌘9 quote, ⌘[ / ⌘] indent, ⌘\\ ล้างรูปแบบ, ⌘K ลิงก์
   - field ที่ได้ keyboard (⌥⌘1–4, alert, Tab) เลื่อนกลับมาให้เห็นแม้ข้อความยาวเลื่อนมันออกไป; คำที่ยาวกว่าบรรทัดใน body
     (เช่นลิงก์) ตัดขึ้นบรรทัดใหม่ (`wrap_anywhere`) ไม่ล้นขอบ composer
   - วางข้อความหลายบรรทัดลง field บรรทัดเดียว (`on_input_paste` ของ To/Cc/Bcc/Subject): field ของ Rune ตัด line break ทิ้ง
@@ -2367,16 +2285,15 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ — รวมเมนูของปฏิทินและ
   Go to Date… ที่เปิดอยู่ `CalendarHalf::is_asking`) → ขณะผู้ใช้อยู่ในปฏิทิน (`App::half`) ตารางของปฏิทิน (`calendar::keys::command_for`) ก่อน
   และคีย์ที่ปฏิทินมีเป็นของมันเท่านั้น แม้จะไม่ได้ทำอะไร (⌘+ ที่สุดแล้วไม่ไปขยายตัวอักษรของเมลที่ซ่อนอยู่) → ตารางของหน้าต่าง
-  เฉพาะ action ที่ทำงานในครึ่งนั้น (`Action::works_in`: Get Mail, ถอย/ไปข้างหน้า, ขนาดตัวอักษร และคีย์ของ list เป็นของครึ่งเมล; New Message,
-  Search, Undo, Settings, แท็บ, ผู้ช่วย, สลับครึ่ง, sidebar ทำงานทั้งสองครึ่ง; New Message, Search, Settings และ `VIEW` ทำงานแม้มีที่พิมพ์;
+  เฉพาะ action ที่ทำงานในครึ่งนั้น (`Action::works_in`: Get Mail, ผู้ช่วย, ขนาดตัวอักษร และคีย์ของ list เป็นของครึ่งเมล; New Message,
+  Search, Undo, Settings, แท็บ, สลับครึ่ง, sidebar ทำงานทั้งสองครึ่ง; New Message, Search, Settings และ `VIEW` ทำงานแม้มีที่พิมพ์;
   ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → ขณะครึ่งเมลแสดง `reader::on_key`
 - **Escape ของ list** — Close Message (`LIST`, `message_list::close` → `Choice::Close`) ได้ Escape หลังทุกอย่างที่อยู่หน้ามัน:
   การลากที่กำลังลาก (Rune กิน Escape ที่ยกเลิกการลาก divider ก็คืนที่เดิมโดยข้อความยังเปิด), popover/dialog/Settings
-  (`keys::asking`), ช่องค้นหา (ล้างก่อน ว่างแล้วออกจากช่อง Escape ถัดไปจึงถึงหน้าต่าง), แล้วจึงปิดข้อความ (และกลับไปที่ list เมื่อหน้าต่างมีที่ให้ pane เดียว); ครึ่งปฏิทินมี
+  (`keys::asking`), ช่องค้นหา (ล้างก่อน ว่างแล้วออกจากช่อง Escape ถัดไปจึงถึงหน้าต่าง), แล้วจึงปิดข้อความ; ครึ่งปฏิทินมี
   Deselect Event ของตัวเอง. ไม่อยู่ใน menu bar (แบบ Deselect Event) แต่อยู่ในหน้า Shortcuts
-- **แท็บและ pane (`TABS`)** — คีย์ของ browser: ⌘T แท็บใหม่ (home), ⌘W ปิด pane ที่ใช้ล่าสุดเมื่อมีหลายอัน ไม่งั้นปิดแท็บ เหลือแค่ home จึง
-  ปิดหน้าต่าง (`App::close_current`), ⌃Tab / ⌃⇧Tab แท็บถัดไป/ก่อนหน้า, ⌘[ / ⌘] ถอย/ไปข้างหน้า. คีย์ที่ composer มีเป็นของมันเท่านั้นขณะ
-  ผู้ใช้อยู่ในข้อความที่เขียน (`composer::takes`: ⌘[ ⌘] indent, ⌘J) ไม่ว่า keyboard อยู่ในช่องหรือไม่
+- **แท็บ (`TABS`)** — คีย์ของ browser: ⌘T แท็บใหม่, ⌘W ปิดแท็บ เหลือแท็บเดียวจึงปิดหน้าต่าง (`App::close_current`), ⌃Tab / ⌃⇧Tab
+  แท็บถัดไป/ก่อนหน้า
 - **สลับครึ่ง** — ⌃⌘1 / ⌃⌘2 (Show Mail / Show Calendar) บน Mac แบบ Swift; ที่อื่นเป็น Alt+1 / Alt+2 เพราะ ⌃⌘ เหลือ Ctrl
   ซึ่ง Ctrl+1–5 คือ view ของปฏิทิน (`mac_or`); Search (/ ⌘F) ไปที่ช่องค้นของครึ่งที่แสดง (ของปฏิทินอยู่หัว sidebar: sidebar ที่ซ่อนอยู่เปิดก่อน)
 - **ขนาดตัวอักษร** — ⌘+ (และ ⌘= ซึ่งคือ ⌘+ ที่ไม่ได้กด Shift บนคีย์บอร์ด US; chord บนตัวอักษรที่ต้องกด Shift ตรงกันทั้งกดและ
@@ -2401,11 +2318,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   Restart to Update เมื่อมีตัวใหม่ที่ดาวน์โหลดแล้ว เฉพาะ copy ที่อัปเดตตัวเอง, ─, Settings…), File (ครึ่งปฏิทิน:
   New Event ⌘N, New Message ไม่มีคีย์ — `keys::offer` ทิ้งคีย์ที่ `calendar::keys::takes` บอกว่าเป็นของปฏิทิน — ─, Save Event;
   แล้ว Attach / Discard ของ composer), Edit (ต่อจาก
-  "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, ผู้ช่วย, เส้นคั่น, Back, Forward, Next Tab,
-  Previous Tab, เส้นคั่น, แล้ว Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง), แล้วครึ่งเมล: Mailbox (Get All New Mail) +
+  "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, ผู้ช่วย (เฉพาะครึ่งเมล), เส้นคั่น,
+  Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง, เส้นคั่น, Next Tab, Previous Tab), แล้วครึ่งเมล: Mailbox (Get All New Mail) +
   Message (Send และของ reader); ครึ่งปฏิทิน: Calendar (Go to Today, Go to Date…, ─, Previous/Next ตาม view เช่น "Next Week",
-  ─, Refresh Calendars) + Event (Open Event, Edit Event, Duplicate Event, Join, Email Guests…, คำตอบ, ย้าย 15 นาที / หนึ่งวัน, Delete) + Message ที่มีแค่ Send เพราะข้อความที่เขียนอยู่ข้างปฏิทินได้ (Swift เป็น
-  หน้าต่างของมันเอง); File มี New Tab และ Close Pane / Close Tab ท้ายสุด;
+  ─, Refresh Calendars) + Event (Open Event, Edit Event, Duplicate Event, Join, Email Guests…, คำตอบ, ย้าย 15 นาที / หนึ่งวัน, Delete) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็น
+  หน้าต่างของมันเอง); File มี New Tab และ Close Tab (Close Window เมื่อเหลือแท็บเดียว);
   Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
 - **`MenuBar`** — `App::poll` คำนวณ bar ทุกครั้งแล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; `Unsupported` (Linux) เลิกถือ handle,
@@ -2850,9 +2767,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 
 ## ปฏิทินในหน้าต่าง (`ore-feature-calendar`)
 
-- **ที่ของมัน** — pane `Shows::Calendar` ที่เปิดเป็นแท็บของตัวเอง (tile ท้ายแถวบนสุดของ sidebar, ⌃⌘2, + Add › Calendar) และมี pane อื่นข้าง ๆ
-  ได้ (note, แชต, ข้อความที่เขียน). แถบของปฏิทินอยู่บนสุดของ pane; Refresh Calendars อยู่ที่ของ Get Mail บนแถบบนสุด.
-  `App::follow_calendar_pane`: พอแสดง อ่าน zone และนาฬิกาใหม่แล้วถาม service; พอไม่แสดง ปล่อยสิ่งที่เลือกไว้
+- **ที่ของมัน** — pane `Shows::Calendar`: switch Mail | Calendar บนแถบบน หรือ ⌃⌘2 ไปหามัน เปิดเป็นแท็บของตัวเองเมื่อยังไม่มี และ Add Pane ›
+  Calendar วางมันข้างเมล. แถบของปฏิทินอยู่บนสุดของ pane; Refresh Calendars อยู่ที่ของ Get Mail บนแถบบนสุด. `App::follow_calendar_pane`:
+  พอแสดง อ่าน zone และนาฬิกาใหม่แล้วถาม service; พอไม่แสดง ปล่อยสิ่งที่เลือกไว้
 - **หน้าและการเดิน** — `Page` คือวันที่ view หนึ่งวาด (Day, Week ตาม `Weeks`, Month = สัปดาห์เต็มของเดือน, Year, Schedule = 28 วัน
   จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร, Days = มุมมองกำหนดเองแบบ Google Calendar: 2–7 วันจากวันที่ไปตาม
   `CustomDays` ใน `Weeks` (ค่าเริ่ม 4, เลือกใน Settings › Calendar › Custom view, เก็บเป็น `calendar.custom-days`) ก้าวทีละจำนวนนั้น
@@ -3260,9 +3177,9 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
 - **สรุป (`reader/summary`)** — state machine `Summary`: Idle → Gathering { open, of } (body ที่มันอ่านต้องมาก่อน เหมือน Copy as
   Markdown) → Asking { ask, of } → Shown { of, text } | Failed { of, why }; `of` = `Summed::Conversation` (ทั้ง conversation) หรือ
   `Summed::Message(id)` (ฉบับเดียว) — มีสรุปได้ทีละอัน ขออันใหม่แทนอันเดิม. ทั้ง conversation: ปุ่ม ✦ ข้าง Copy ใน header
-  (`reader-summarize`) และ Message › Summarize Conversation → การ์ด `reader-summary` เหนือ conversation. ฉบับเดียว: Summarize Message
-  ในเมนู More ของการ์ดและเมนูของ bubble (`reader-menu-summarize`, เลือกซ้ำ = ปิด/หยุด; อยู่ถัดจาก Add to Chat จึงเห็นโดยไม่ต้องเลื่อน)
-  และปุ่ม ✦ บน bubble ที่กางอยู่ (`reader-message-{id}-summarize`) — เฉพาะ conversation ที่มีมากกว่าหนึ่งฉบับ (ฉบับเดียวทั้ง conversation ใช้ปุ่มของ header) → การ์ด
+  (`reader-summarize`) และ Message › Summarize Conversation → การ์ด `reader-summary` เหนือ conversation. ฉบับเดียว: ปุ่ม ✦ บนการ์ด
+  หรือ bubble ที่เปิดอยู่ (`reader-message-{id}-summarize`, กดซ้ำ = ปิด/หยุด) และ Summarize Message ในเมนูของ bubble
+  (`reader-menu-summarize`) — เฉพาะ conversation ที่มีมากกว่าหนึ่งฉบับ (ฉบับเดียวทั้ง conversation ใช้ปุ่มของ header) → การ์ด
   เดียวกันชื่อ "Summary of This Message" เหนือเนื้อหาของฉบับนั้น (`summary::of_message`); อ่าน body ของฉบับนั้นฉบับเดียว
   (`transcript::written_of`). การ์ดมี Copy, Close, Try Again (ถามสิ่งเดิม), Open Settings; เปิดเมลอื่น = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง
   `AskId` → ไม่สนใจ)
@@ -3273,8 +3190,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `Text::parse_mail` (คงการขึ้นบรรทัดของเมล, cell ของตารางคั่นด้วย ` · `, เฉพาะบรรทัดที่ mark ไว้เท่านั้นที่เป็นหัวข้อ) แล้ววาดแทน
   body ในที่เดิม (`reader-translated-{id}`) ใต้แถบ `reader-translation-{id}` ("Translated to English · Show Original" /
   "Translating… · Stop" / เหตุที่ล้ม + Try Again, Open Settings, Dismiss); การ์ดที่ยุบอยู่แสดงต้นคำแปลแทน preview; ไฟล์แนบยังอยู่.
-  สามระดับ: Translate ในเมนู More ของการ์ดและเมนูของ bubble (`reader-menu-translate`, ถามเสมอ), ปุ่มลูกโลกบน bubble ที่กางอยู่
-  (`reader-message-{id}-translate`),
+  สามระดับ: ปุ่มลูกโลกบนการ์ด/bubble (`reader-message-{id}-translate`, ถามเสมอ), เมนูของ bubble (`reader-menu-translate`),
   และทั้ง conversation (`reader-translate` ใน header, Message › Translate Conversation = `Act::Translate`): แปลเฉพาะฉบับของ
   คนอื่นที่ preview ไม่ได้อยู่ในภาษาที่ผู้ใช้อ่านชัด ๆ (`foreign`, memo ด้วย `Selector` ตาม revision), ครบแล้วปุ่มเดิมกลายเป็น
   Show Original; ไม่มีอะไรต้องแปล → ไม่มีปุ่ม. `reader::shown` รวมฉบับที่ยัง Gathering ให้ app อ่าน body; `reader::poll_translations`
@@ -3309,18 +3225,16 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`Context::style` / `Question::style` → "write as this guide describes", model อ่านไม่เกิน `MOST_STYLE` = 2,000 ตัวอักษร) และ
   Rewrite › Sound Like Me
 - **แชตข้างเมล (`features/assistant`)** — pane `Shows::Chat` (`assistant`; ข้อความกว้างไม่เกิน `MEASURE` 704 pt กลาง pane ไม่ว่า
-  กว้างแค่ไหน), เปิด/ปิดด้วยปุ่มฟองคำพูดบนแถบของ reader (`assistant-button`), ⌘J, + Add › Chat หรือ View › Show or Hide Chat; ทุกที่ชื่อ Chat และใช้
-  ไอคอนเดียวกัน (✦ คือสิ่งที่ผู้ช่วยทำกับเมล: สรุป, เขียน); ⌘J ปิดเฉพาะแชตที่มองเห็น (`App::shows_pane`) อันที่ย่อหรือรอที่อยู่ถูกเรียกกลับมา; host
-  เป็นคนแสดง (`AssistantHost::shows_panel` / `show_panel` / `hide_panel`). ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มี
-  ปุ่มข้างเมล. แถบของ pane มีประวัติแชตและ New Chat (`assistant::tools`). ถามจาก home → `ask_afresh`: แชตของตัวเองที่ไม่ได้เป็นของเมล
-  ที่เปิดอยู่ ค้างไว้จนผู้ใช้เลือกเมลอื่น.
+  กว้างแค่ไหน), เปิด/ปิดด้วยปุ่ม ✦ ท้ายแถบบน (`assistant-button`), ⌘J, Add Pane › Assistant หรือ View › Show or Hide Assistant; ⌘J ปิดเฉพาะแชต
+  ที่มองเห็น (`App::shows_pane`) อันที่ย่อหรือรอที่อยู่ถูกเรียกกลับมา; host เป็นคนแสดง (`AssistantHost::shows_panel` / `show_panel` /
+  `hide_panel`). ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มีปุ่ม. แถบของ pane มีประวัติแชตและ New Chat (`assistant::tools`).
   แชตเป็นของสิ่งที่มันถามถึง (`Chat::about`): เมลที่เปิดอยู่ = ทั้ง conversation (`Source::Conversation`), เลือกหลายฉบับ = ฉบับ
   เหล่านั้น (`Source::Messages`); เลือกเมลอื่น `follow` สลับไปแชตของเมลนั้น (ใหม่ถ้ายังไม่มี) กลับมาได้แชตที่ใช้ล่าสุดของ
   เมลนั้น, เก็บไว้ข้ามการเปิดแอป (ดูประวัติแชต; ไม่เกิน `MOST_CHATS` = 100, แชตที่ยังไม่ถามอะไรทิ้งเมื่อออก). ชิปเหนือ field บอกทุกอย่างที่จะส่งให้ model พร้อมจำนวนเมล;
   แชตว่างมี starter สี่ปุ่ม (`Starter::ALL`: Summarize, What do I need to do?, Draft a reply, Translate). state machine
   `chat::Phase`: Idle → Asking(`Stage::Reading` → `Stage::Answering { written, .. }`) → Idle (เก็บ `Exchange`) |
   `Failed { question, why }` (Try Again, Open Settings); `step(Event) -> Effect`. Stop ระหว่างอ่านเมล = คำถามกลับเข้า field,
-  ระหว่างเขียน = เก็บส่วนที่เขียนแล้ว; Escape = Stop แล้วจึงปิด pane. คำตอบวาดจาก `Reply::parse`: `Part::Said` (ย่อหน้า, รายการ,
+  ระหว่างเขียน = เก็บส่วนที่เขียนแล้ว; Escape = Stop แล้วจึงปิดแผง. คำตอบวาดจาก `Reply::parse`: `Part::Said` (ย่อหน้า, รายการ,
   `[n]` เป็นลิงก์ → `AssistantHost::show` เปิดเมลนั้นใน reader) และ `Part::Draft` (`<email>…</email>`) เป็นการ์ด Draft: ปุ่มหลัก
   Insert เมื่อมี composer เขียนอยู่ (`can_insert`) ไม่งั้น Reply, เมนู ⋯ มี Reply All / New Message, Copy. ไม่มีอะไรถูกส่งจากแชต:
   draft ไปที่ composer (`AssistantHost::write` → `composer::open_drafted` / `composer::insert`) แล้วผู้ใช้ส่งเอง.
@@ -3335,7 +3249,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `picks`: คน (`AssistantHost::people_matching`, เฉพาะคนที่มีเมล), conversation ที่คำค้นเจอ (ใหม่สุดก่อน, อันละครั้ง) และ
   "All mail matching …" เมื่อเจอมากกว่าหนึ่ง conversation → `PopupList` เหนือ field (keyboard ยังอยู่ใน field: ↑↓ เลื่อน,
   Return เพิ่มแทน mention, Escape ปิด list แต่คงข้อความไว้ = `Adding::Dismissed { at }`); `step(&mut Adding, Event)` คืน
-  source ที่จะเพิ่ม; (3) เมนูคลิกขวาของแถว **Add to Chat** (`reader-menu-assistant` → `ReaderHost::add_to_assistant` →
+  source ที่จะเพิ่ม; (3) เมนูคลิกขวาของแถว **Add to Assistant** (`reader-menu-assistant` → `ReaderHost::add_to_assistant` →
   `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`); (4) ลากแถวจาก list มาวางบนแผง (ดู
   ลากเมลมาวาง) ซึ่งจบที่ `assistant::add` เดียวกัน. ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
   (`assistant-source-{n}-remove`), ชิปบอก "12 of 40" เมื่ออ่านเฉพาะฉบับใหม่สุด; New Chat คงเมลที่เพิ่มไว้. กด `[n]` ที่อ้างเมล
@@ -3348,7 +3262,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
     เลย. `GivenFile::of(message, &Attachment)` = ไฟล์ที่ให้ได้ (ไม่ใช่รูป inline; ไม่มีชื่อ → "Untitled")
   - **เพิ่มได้สามทาง** — ชิปแนะนำข้างชิป context (`Chat::files_to_add`: ไฟล์ของเมลที่แชตอ่าน ฉบับใหม่สุดก่อน, ที่ยังไม่ได้
     เพิ่มและยังมีที่ว่าง, ไม่เกิน 2 ต่อจากคนไม่เกิน 2; ชื่อยาวถูกย่อ `shortened`), รายการ `@` (ว่าง = คนแล้วไฟล์; พิมพ์ = ชื่อไฟล์ที่มี
-    คำนั้น ไม่สนตัวพิมพ์ ไม่เกิน `FILES` = 4, บรรทัดรอง "PDF · 240 KB") และ **Add to Chat** ในเมนูของ chip ไฟล์ใน reader
+    คำนั้น ไม่สนตัวพิมพ์ ไม่เกิน `FILES` = 4, บรรทัดรอง "PDF · 240 KB") และ **Add to Assistant** ในเมนูของ chip ไฟล์ใน reader
     (`reader-file-menu-assistant`, มีเมื่อผู้ช่วย Ready และไฟล์เป็นชนิดที่อ่านได้ → `ReaderHost::add_file_to_assistant` →
     `assistant::add_file`: เปิดแผงและเพิ่มให้แชตของเมลที่เปิด)
   - **เพดาน** — `MOST_FILE_BYTES` = 12 MiB ของ bytes ดิบรวมทุกไฟล์ต่อคำถาม (base64 โตอีกหนึ่งในสาม; ต่ำกว่าเพดานของทุก
@@ -3407,8 +3321,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   แล้วเขียนลง `Coming` ที่หน้าต่างอ่านตอน poll (`chat::wrote`); จบแล้ว `Listening::end(status)` ให้คำตอบทั้งก้อนหรือ `Failure`.
   Stop ตั้งธงใน `Coming`: ผู้ฟังบอกพอ connection จึงถูกปิด ไม่รอคำตอบที่ไม่มีใครอ่าน. provider ที่ตอบทีเดียว (JSON ทั้งก้อน)
   ได้ผลเดียวกันผ่าน `end`
-- **⌘J** — คีย์เดียวของผู้ช่วยทุกที่: เมื่อ pane ที่ใช้ล่าสุดคือข้อความที่เขียน เป็น Write with AI… ของ composer ไม่ว่า keyboard
-  อยู่ไหน, นอกนั้นเปิด/ปิดแชตข้างเมล; menu bar แสดงคีย์ข้างรายการเดียวเสมอ (`keys::offer` / `keys::composing`)
+- **⌘J** — คีย์เดียวของผู้ช่วยทุกที่: ระหว่างเขียนเมล (`Dock::takes_text`) เป็น Write with AI… ของ composer ไม่ว่า keyboard
+  อยู่ไหน, นอกนั้นเปิด/ปิดแผงข้างเมล; menu bar แสดงคีย์ข้างรายการเดียวเสมอ (`keys::offer` / `keys::composing`)
 - **app (`app/assistant`)** — `Assistant::ask(Purpose, Task) -> AskId`: ยังไม่ Ready → `NotSetUp` ทันที; worker เริ่มไม่ได้ →
   คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `reader::translated`,
   `composer::assisted`, `assistant::answered`, `settings::style_learned`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
@@ -3532,12 +3446,12 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 ## Design system (`ore-ui`)
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
-- **ภาษาออกแบบ** — มืดเป็นหลัก เงียบและโปร่ง: หน้าต่างเกือบดำที่ให้ desktop ลอดมาเล็กน้อย → pane ที่สว่างขึ้นขั้นหนึ่ง → การ์ด → ช่องที่หน้านั้นมี
-  ไว้เพื่อมัน (`raised`); ความลึกมาจากขั้นของความสว่างและเส้นบาง (เงามีแต่ใต้กระจกที่ลอย); สีมาจาก "คน" (face) และ signal เท่านั้น
+- **ภาษาออกแบบ** — มืดเป็นหลัก เงียบและโปร่ง: หน้าต่างเกือบดำที่ให้ desktop ลอดมาเล็กน้อย → pane ที่สว่างขึ้นขั้นหนึ่ง → การ์ด → ช่องที่
+  pane นั้นมีไว้เพื่อมัน (`raised`); ความลึกมาจากขั้นของความสว่างและเส้นบาง (เงามีแต่ใต้กระจกที่ลอย); สีมาจาก "คน" (face) และ signal เท่านั้น
   ที่เหลือเงียบ; control เป็น capsule, ปุ่มไอคอนเป็นวงกลม, มุมทุกผิวเป็น continuous corner และซ้อนกันแบบ concentric (รัศมีลูก =
   รัศมีแม่ − ระยะห่าง); กระจก (glass) ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวและทุก control
   เป็นสีเรียบสีเดียว (`theme::flat`: ปุ่มทึบ, switch และ radio ไม่มีเงาสะท้อน); ปุ่มทึบ (`Submit`) มีหนึ่งเดียวต่อ pane หรือ dialog
-  นอกจาก + Add ของแถบบน
+  นอกจาก New Message ของแถบบน
 - **พื้นหน้าต่าง (`ore_ui::window`)** — `Backdrop::of(cx)`: `Blurred` เมื่อระบบเบลอ desktop ให้ (material หลังหน้าต่างบน Mac, backdrop ที่ขอไว้
   บน Windows และ Wayland) ไม่งั้น `Solid`; Reduce Transparency หรือ Increase Contrast → `Solid` เสมอ. `Scheme::ground(backdrop)` →
   `Ground { window, pane }`: สีของหน้าต่างทับสิ่งที่เบลอ แล้ว pane ทับหน้าต่างอีกชั้น — พอให้รู้สึกเบา ไม่พอให้อ่านทะลุ.
@@ -3579,8 +3493,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   `hero` 72 (ตัวเลขเดียวที่หน้าพูดถึง), `title` 26 (ชื่อ list, หัวเรื่องเมล, คำทักทาย), `figure` 22 (ตัวนับ), `heading` 15 (หัวของส่วน),
   `eyebrow` 11 ตัวพิมพ์ใหญ่ห่างตัว (ป้ายเหนือหัวข้อ) — ยิ่งใหญ่ยิ่งหนาและบีบช่องไฟ, โตตามขนาดที่ผู้ใช้อ่าน; test ใน `display/tests.rs`
 - **surface** — `ore_ui::surface`: `pane(k, ground, content)` (pane หนึ่งในหลายอันบนหน้าต่าง: สีจาก `Ground` + เส้นบาง `hairline`),
-  `card` (ผิวของตัวเองบน pane: `layer_01` + `hairline`), `raised` (ช่องเดียวที่หน้านั้นมีไว้เพื่อมัน เช่นช่องของ home: สว่างกว่า card),
-  `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน), `dotted` (กระดาษจุดบน grid ให้เขียน: note), `glass(k, content, height)` (capsule
+  `card` (ผิวของตัวเองบน pane: `layer_01` + `hairline`), `raised` (ช่องเดียวที่หน้านั้นมีไว้เพื่อมัน เช่นช่องถามของผู้ช่วย: สว่างกว่า card),
+  `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน), `glass(k, content, height)` (capsule
   กระจก: blur ฉากหลังใต้สีของมัน 92 % จึงอ่านออกแม้ลอยทับรูปสีขาว + ขอบเส้นเดียวสม่ำเสมอ + เงานุ่ม — แถบที่ลอย), `cluster` (กลุ่มปุ่มบน capsule ทึบอันเดียว
   สูง `CLUSTER` 32), `LINE` (เส้น 1 pt); test ใน `surface/tests.rs`
 - **face** — `ore_ui::face`: `Face::new(initials).tint(..).logo(..).size(..).ringed(..).build(scheme)` — วงกลมขนาด `SMALL` 24 /
@@ -3597,8 +3511,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   (`clip_soft(0.0)`); Reduce Motion ให้ Rune เล่นแค่การจาง. ใช้กับ reader (เมลถัดไปใน list); test ใน `motion/tests.rs`
   ยึด offset, การหายทันที และการจางอย่างเดียวภายใต้ Reduce Motion. `hovering(view)` ที่รากของหน้าต่าง: สิ่งที่ pointer มาถึงสว่างขึ้นนุ่ม ๆ
   (0.09 วิ) และดับช้ากว่า (0.16 วิ) เท่ากันทุกที่
-- **ตรวจการเคลื่อนไหว** — `shell/motion_tests.rs` เล่นสิ่งที่ผู้ใช้ทำในหน้าต่างทั้งบาน (เพิ่ม ปิด ย่อ เรียกคืน ลาก pane, แท็บใหม่, พิมพ์ใน omnibox,
-  เมลถัดไป, sidebar) ที่ 120 Hz ผ่าน `rune::motion_gate` ซึ่งหาสิ่งที่กระโดด ซ้อนกัน กระตุก หรือไม่หยุด; ข้อยกเว้นอยู่ใน `ALLOW` พร้อมเหตุผล
+- **ตรวจการเคลื่อนไหว** — `shell/motion_tests.rs` เล่นสิ่งที่ผู้ใช้ทำในหน้าต่างทั้งบาน (เพิ่ม ปิด ย่อ เรียกคืน ลาก pane, แท็บใหม่, เมลถัดไป,
+  sidebar) ที่ 120 Hz ผ่าน `rune::motion_gate` ซึ่งหาสิ่งที่กระโดด ซ้อนกัน กระตุก หรือไม่หยุด; ข้อยกเว้นอยู่ใน `ALLOW` พร้อมเหตุผล
   และข้อที่ไม่มีอะไรใช้แล้วทำให้ test ตก. งานที่ขอจาก thread อื่นเข้าครบก่อนเฟรมถัดไปโดยนาฬิกาไม่เดิน (`Played::take_in`)
   และเฟรมที่คำตอบมาถึงต้องเหมือนเฟรมถัดมา ไม่มีอะไรโผล่แค่เฟรมเดียว;
   ผลจึงเหมือนเดิมไม่ว่าเครื่องจะยุ่งแค่ไหน. `MOTION_GATE=<ชื่อ cell>` เล่นเฉพาะ cell นั้น, `MOTION_GATE_OUT=<file>` เขียนรายงาน

@@ -1,8 +1,8 @@
 //! How the window was laid out as Ore last closed, so that it opens laid out so again: where on the
 //! desktop it was, how wide the sidebar was and whether it showed. Its tabs and their panes are
-//! kept beside it ([`KeptWorkspace`]). It is kept as Ore closes rather than as each changes, which a drag
-//! does many times a second. A frame left larger than its screen, or hanging off its edge, opens
-//! fitted onto it.
+//! kept beside it ([`KeptWorkspace`]). It is kept as Ore closes rather than as each changes, which
+//! a drag does many times a second. A frame left larger than its screen, or hanging off its edge,
+//! opens fitted onto it.
 
 use rune::{Tx, WindowPlacement};
 use rune_kit::shell::PaneState;
@@ -13,9 +13,9 @@ use super::workspace::KeptWorkspace;
 use super::{App, Mail};
 
 /// The sidebar's width as Ore first opens, and the narrowest and widest it is dragged to.
-const SIDEBAR_WIDTH: f32 = 208.0;
-const SIDEBAR_MIN: f32 = 168.0;
-const SIDEBAR_MAX: f32 = 320.0;
+const SIDEBAR_WIDTH: f32 = 240.0;
+const SIDEBAR_MIN: f32 = 184.0;
+const SIDEBAR_MAX: f32 = 360.0;
 
 /// How the window was laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,7 +162,6 @@ impl App {
             let tabs = KeptWorkspace::of(&self.workspace, &self.place());
             self.preferences.keep(Preference::Workspace(tabs));
         }
-        self.preferences.keep(Preference::Recents(self.recents.clone()));
     }
 }
 

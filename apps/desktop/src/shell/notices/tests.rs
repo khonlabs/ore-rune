@@ -59,16 +59,18 @@ fn moving_says_where_and_the_next_change_takes_the_notices_place() {
 
 #[test]
 fn a_notice_closes_on_its_own_but_not_while_the_pointer_rests_on_it() {
-    let (mut rt, _woken, _) = reading_inbox();
+    let (mut rt, woken, _) = reading_inbox();
     // Alerts before events would wake the window too.
     rt.update(|app, _| app.make_choice(Choice::EventAlerts(false)));
     type_key(&mut rt, 'e');
     let (id, _) = the_notice(&rt);
+    // Until the message that opens in its place has come in, and the notice is where it stays.
+    settle(&mut rt, &woken);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
     // A window at rest draws nothing: it wakes when the notice is due.
     assert_eq!(rt.wake_deadline(), rt.state.notices.next_due());
     assert!(rt.wake_deadline().is_some());
-    rt.settle_all();
-    rt.frame(1.0 / 60.0);
     let (rect, _) = rt.presented(&format!("notice-{id}")).unwrap();
     rt.pointer_move(rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
     rt.frame(1.0 / 60.0);

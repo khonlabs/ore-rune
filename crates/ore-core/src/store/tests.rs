@@ -405,21 +405,6 @@ fn undo_of_a_batch_restores_each_message() {
 }
 
 #[test]
-fn changes_made_as_one_are_taken_back_as_one_the_last_first() {
-    let mut store = store();
-    let m = add(&mut store, FOLDERS, &[INBOX], 100);
-    let other = add(&mut store, FOLDERS, &[INBOX], 200);
-    let mut made = apply(&mut store, Action::Archive, &[m]);
-    made.join(apply(&mut store, Action::Move { to: PROJECTS, from: None }, &[m]));
-    made.join(apply(&mut store, Action::Flag(true), &[other]));
-    assert_eq!(made.messages().collect::<Vec<_>>(), [m, other]);
-
-    store.undo(&made, DAY0);
-    assert_eq!(store.message(m).unwrap().mailboxes, [INBOX], "where it was before the first of them");
-    assert!(!store.message(other).unwrap().is_flagged());
-}
-
-#[test]
 fn deleting_forever_forgets_the_message() {
     let mut store = store();
     let m = add(&mut store, FOLDERS, &[TRASH], 100);
