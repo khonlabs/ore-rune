@@ -16,30 +16,31 @@ fn names(arrangement: &Arrangement) -> Vec<&'static str> {
 }
 
 #[test]
-fn it_starts_in_the_order_mail_clients_share_with_every_account_open() {
+fn it_starts_in_the_order_mail_clients_share_with_nothing_closed_or_opened() {
     let arrangement = Arrangement::default();
     assert_eq!(names(&arrangement), ["all-inboxes", "flagged", "snoozed", "all-sent", "all-mail"]);
-    assert_eq!(arrangement.closed().count(), 0);
-    assert!(!arrangement.is_closed(fixture::WORK));
+    assert_eq!(arrangement.turned().count(), 0);
 }
 
 #[test]
 fn what_it_keeps_brings_it_back_as_it_was() {
+    let store = fixture::demo();
     let mut arrangement = Arrangement::default();
-    let shown = arrangement.shown(&fixture::demo());
+    let shown = arrangement.shown(&store);
     arrangement.move_view(&shown, 4, 0);
-    arrangement.toggle(fixture::WORK);
+    arrangement.turn(fixture::PERSONAL, Mailboxes::Open);
+    arrangement.turn(fixture::WORK, Mailboxes::Closed);
     let order: Vec<String> = arrangement.order().into_iter().map(str::to_owned).collect();
 
-    let back = Arrangement::restore(&order, arrangement.closed());
+    let back = Arrangement::restore(&order, arrangement.turned(), Space::All);
     assert_eq!(names(&back), ["all-mail", "all-inboxes", "flagged", "snoozed", "all-sent"]);
-    assert!(back.is_closed(fixture::WORK) && !back.is_closed(fixture::PERSONAL));
+    assert!(back.is_closed(&store, fixture::WORK) && !back.is_closed(&store, fixture::PERSONAL));
 }
 
 #[test]
 fn an_order_kept_wrong_or_short_still_names_every_view_once() {
     let kept = ["flagged", "starred", "flagged", "all-mail"].map(str::to_owned);
-    let arrangement = Arrangement::restore(&kept, []);
+    let arrangement = Arrangement::restore(&kept, [], Space::All);
     assert_eq!(names(&arrangement), ["flagged", "all-mail", "all-inboxes", "snoozed", "all-sent"]);
 }
 
@@ -89,13 +90,20 @@ fn a_drag_from_nowhere_changes_nothing() {
 }
 
 #[test]
-fn an_account_closes_and_opens_again() {
+fn accounts_are_closed_from_the_start_where_there_are_several_and_as_the_person_turned_them() {
+    let store = fixture::demo();
     let mut arrangement = Arrangement::default();
-    arrangement.toggle(fixture::PERSONAL);
-    assert!(arrangement.is_closed(fixture::PERSONAL));
-    assert_eq!(arrangement.closed().collect::<Vec<_>>(), [fixture::PERSONAL]);
-    arrangement.toggle(fixture::PERSONAL);
-    assert!(!arrangement.is_closed(fixture::PERSONAL));
+    assert!(arrangement.is_closed(&store, fixture::PERSONAL) && arrangement.is_closed(&store, fixture::WORK));
+    arrangement.turn(fixture::PERSONAL, Mailboxes::Open);
+    assert!(!arrangement.is_closed(&store, fixture::PERSONAL) && arrangement.is_closed(&store, fixture::WORK));
+    arrangement.turn(fixture::PERSONAL, Mailboxes::Closed);
+    assert!(arrangement.is_closed(&store, fixture::PERSONAL));
+
+    // One account has nothing to be told from: it is open, until the person closes it.
+    let (alone, mut arrangement) = (AccountId(1), Arrangement::default());
+    assert!(!arrangement.is_closed(&one_account(), alone));
+    arrangement.turn(alone, Mailboxes::Closed);
+    assert!(arrangement.is_closed(&one_account(), alone));
 }
 
 #[test]
@@ -116,8 +124,22 @@ fn the_flagged_count_follows_the_store() {
 
 #[test]
 fn an_account_removed_is_forgotten_with_whether_it_was_closed() {
-    let mut arrangement = Arrangement::restore(&[], [AccountId(1), AccountId(2)]);
-    assert!(arrangement.forget(AccountId(2)));
-    assert!(!arrangement.forget(AccountId(3)), "never closed: nothing to keep again");
-    assert_eq!(arrangement.closed().collect::<Vec<_>>(), [AccountId(1)]);
+    let closed = [AccountId(1), AccountId(2)].map(|account| (account, Mailboxes::Closed));
+    let mut arrangement = Arrangement::restore(&[], closed, Space::All);
+    let store = fixture::demo();
+    assert!(arrangement.forget(&store, AccountId(2)));
+    assert!(!arrangement.forget(&store, AccountId(3)), "never closed or opened: nothing to keep again");
+    assert_eq!(arrangement.turned().collect::<Vec<_>>(), [(AccountId(1), Mailboxes::Closed)]);
+}
+
+#[test]
+fn a_space_that_goes_with_an_account_doesnt_come_back_with_another() {
+    let mut store = fixture::demo();
+    store.remove_account(fixture::WORK).unwrap();
+    // Its own, and that of the one account left, whose mail is everyone's now.
+    for account in [fixture::WORK, fixture::PERSONAL] {
+        let mut arrangement = Arrangement::restore(&[], [], Space::Account(account));
+        assert!(arrangement.forget(&store, fixture::WORK), "kept again for the next launch");
+        assert_eq!(arrangement.space(), Space::All);
+    }
 }

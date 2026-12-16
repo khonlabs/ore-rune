@@ -1,8 +1,8 @@
 use ore_core::{Carried, MailboxId, MessageId, Scope, fixture};
 use rune::{DragPayload, Key, KeyEvent, Mods, Runtime};
 
-use crate::row_key;
-use crate::tests::{HEIGHT, Host, MAIL, element, middle, settle, window_beside_mail};
+use crate::tests::{HEIGHT, Host, MAIL, element, middle, settle, shown, window, window_beside_mail};
+use crate::{Arrangement, row_key};
 
 fn mailbox(id: MailboxId) -> String {
     row_key(Scope::Mailbox(id))
@@ -110,4 +110,20 @@ fn what_isnt_mail_is_not_taken() {
     assert_eq!(rt.state.arrangement.held_over(), None);
     let_go(&mut rt, &mailbox(fixture::RECEIPTS));
     assert!(rt.state.filed.is_empty());
+}
+
+#[test]
+fn a_closed_account_opens_for_mail_one_of_its_mailboxes_takes_and_closes_after_it() {
+    let mut rt = window(fixture::demo(), Arrangement::default());
+    let (receipts, design) = (mailbox(fixture::RECEIPTS), mailbox(fixture::DESIGN));
+    assert!(!shown(&rt, &receipts));
+    let carried = Carried(vec![message(&rt)]);
+    rt.update(|host, _| host.carried = Some(carried));
+    settle(&mut rt);
+    assert!(shown(&rt, &receipts), "the account whose mail it is");
+    assert!(!shown(&rt, &design), "another's takes none of it");
+    rt.update(|host, _| host.carried = None);
+    settle(&mut rt);
+    assert!(!shown(&rt, &receipts));
+    assert_eq!(rt.state.kept, 0, "the person turned nothing");
 }
