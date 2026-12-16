@@ -26,6 +26,7 @@ members = [
     "features/reader",
     "features/settings",
     "features/sidebar",
+    "features/workspace",
 ]
 default-members = ["apps/desktop"]
 
@@ -61,6 +62,7 @@ ore-feature-overview = { path = "features/overview" }
 ore-feature-reader = { path = "features/reader" }
 ore-feature-settings = { path = "features/settings" }
 ore-feature-sidebar = { path = "features/sidebar" }
+ore-feature-workspace = { path = "features/workspace" }
 
 # Rune, pinned to one `dev` revision. Every `anomalyco/rune` line below, including each
 # `[patch.crates-io]` entry, must use the same URL and the same `rev` (checked by

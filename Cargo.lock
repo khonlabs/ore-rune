@@ -3006,6 +3006,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-feature-workspace"
+version = "0.1.16"
+dependencies = [
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
 name = "ore-imap"
 version = "0.1.16"
 dependencies = [
