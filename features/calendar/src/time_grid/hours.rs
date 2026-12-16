@@ -36,8 +36,6 @@ const TRAILING_ROOM: f32 = 8.0;
 /// How tall a block is, at least, for its top edge to make it start otherwise: room for its first
 /// line under the edge and its bottom edge under that.
 const START_EDGE_FROM: f32 = 4.0 * space::SM;
-/// Events shorter than this are drawn this long, so their title can be read.
-const MINIMUM_MINUTES: i32 = 15;
 /// The line at the time it is now, and the dot where it starts.
 const NOW_LINE: f32 = 2.0;
 const NOW_DOT: f32 = 10.0;
@@ -220,7 +218,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
     let by_id: HashMap<EventId, &Occurrence> =
         occurrences.iter().map(|occurrence| (occurrence.id(), occurrence)).collect();
     let mut held = None;
-    for slot in place_in_grid(grid_items(occurrences, day, zone), MINIMUM_MINUTES) {
+    for slot in place_in_grid(grid_items(occurrences, day, zone), least_minutes(grid.hour)) {
         let Some(occurrence) = by_id.get(&slot.id) else { continue };
         let picked = half.browsing().picked() == Some(&slot.id);
         let look = Look::new(occurrence, store, zone, faded_before(host), picked, scheme);
@@ -315,10 +313,16 @@ fn block_size(slot: &GridPlaced, hour: f32, day_width: f32) -> [f32; 2] {
     [(column * slot.span as f32 - GAP).max(0.0), height([slot.start, slot.end], hour)]
 }
 
+/// The fewest minutes an event is drawn as tall as, an hour being `hour` points: as many as its
+/// title takes, so that one of a quarter of an hour says what it is.
+fn least_minutes(hour: f32) -> i32 {
+    ((chips::ONE_LINE + GAP) / hour * 60.0).ceil() as i32
+}
+
 /// How tall the minutes of a day from `start` to `end` are drawn: at least as tall as the shortest
 /// event.
 fn height([start, end]: [i32; 2], hour: f32) -> f32 {
-    let minutes = (end - start).max(MINIMUM_MINUTES).min(MINUTES_PER_DAY - start);
+    let minutes = (end - start).max(least_minutes(hour)).min(MINUTES_PER_DAY - start);
     (minutes as f32 / 60.0 * hour - GAP).max(0.0)
 }
 

@@ -10,7 +10,7 @@ use ore_calendar::calendar::{Calendar, CalendarId, Palette};
 use ore_calendar::event::Reminders;
 use ore_calendar::intent::CalendarIntent;
 use ore_ui::{icons, space, widgets};
-use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune::{El, TextEdit, Tx, col, el, row};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, IconButton, IconButtonVariant, Kit, Select, SelectAppearance, SelectOption,
     TextInput,
@@ -315,7 +315,7 @@ fn confirm_removal<H: CalendarHost>(calendar: &Calendar, k: &Kit, layer: &mut Ve
         .build(k)
         .key(format!("{KEY}-remove-confirm"));
     Dialog::new(format!("{KEY}-removal"), format!("Remove “{}”?", calendar.title()))
-        .child(widgets::dialog_body(k, text(said).font(k.ty.ui).color(k.c.text_base).wrap()))
+        .child(widgets::dialog_text(k, said))
         .footer(row().gap(space::SM).child(cancel).child(remove))
         .fit()
         .open(true)

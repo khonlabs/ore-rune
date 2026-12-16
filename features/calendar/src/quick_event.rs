@@ -72,6 +72,8 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, trigger: El, scheme: &Scheme, l
     let mut popover = Popover::new(KEY)
         .trigger(trigger)
         .label("Quick Event")
+        .width(WIDTH)
+        .padding(space::SM)
         .open(quick.open)
         .placement(Placement::BottomStart)
         .on_close(|host: &mut H| host.calendar_half_mut().quick_event.close());
@@ -88,7 +90,7 @@ fn content<H: CalendarHost>(host: &H, field: &TextEdit, scheme: &Scheme) -> El {
         .label("Quick Event")
         .placeholder(PLACEHOLDER)
         .spellcheck(false)
-        .width(Some(WIDTH - 2.0 * space::SM))
+        .width(None)
         .on_edit(|host: &mut H| &mut host.calendar_half_mut().quick_event.field)
         .on_submit(|host: &mut H, _: &mut Tx| {
             add(host);
@@ -97,7 +99,7 @@ fn content<H: CalendarHost>(host: &H, field: &TextEdit, scheme: &Scheme) -> El {
         .key(FIELD)
         .autofocus();
     let (title, time) = reading(host, &field.text);
-    col().key(format!("{KEY}-content")).w(WIDTH).padding(space::SM).gap(space::XS).child(input).child(
+    col().key(format!("{KEY}-content")).w_full().gap(space::XS).child(input).child(
         col()
             .px(space::XS)
             .child(text(title).key(format!("{KEY}-title")).font(k.ty.ui_medium).color(k.c.text_base).truncate())

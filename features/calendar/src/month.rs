@@ -18,7 +18,7 @@ use ore_ui::{Scheme, space};
 use rune::{El, Tx, col, el, row, text};
 
 use crate::chips::{self, BAR, Continues, LANE, across};
-use crate::day::{DAY_NUMBER, OTHER_MONTH, month_day_number};
+use crate::day::{DAY_NUMBER, month_day_number};
 use crate::details::Hang;
 use crate::dragging::{self, Grip, Scale, Spot};
 use crate::drawn::Drawn;
@@ -32,8 +32,8 @@ const WEEKDAYS: f32 = space::XL;
 const NUMBERED: f32 = DAY_NUMBER + 2.0 * space::XS;
 /// A week as large as one usually is, before the month is first laid out.
 const USUAL_WEEK: [f32; 2] = [140.0 * space::GRID, 15.0 * space::GRID];
-/// How strongly the ground of a day of the months either side steps back, as its number does
-/// ([`OTHER_MONTH`]).
+/// How strongly the ground of a day of the months either side steps back, its number being quieter
+/// too.
 const OTHER_MONTH_GROUND: f32 = 0.02;
 
 /// The month page.
@@ -264,8 +264,7 @@ fn day_cell<H: CalendarHost>(cell: Cell, draws: Option<Scale>, scheme: &Scheme) 
         .role("button")
         .label(when::weekday_and_date(day))
         .help(format!("Show {}", when::weekday_and_date(day)))
-        .child(month_day_number(day, today, scheme))
-        .opacity(if in_month { 1.0 } else { OTHER_MONTH });
+        .child(month_day_number(day, today, in_month, scheme));
     let number = k.interactive(number).on_press(move |host: &mut H| {
         show(host, Kind::Day);
         host.calendar_half_mut().browsing_mut().go_to(day);

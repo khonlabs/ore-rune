@@ -1,7 +1,7 @@
 //! The calendar's keys, and what the menu bar offers of it ([`Command`]): New Event (c, Google
 //! Calendar's, or ⌘N, Apple Calendar's; the mail's New Message keys, which the calendar takes while
 //! it shows), Quick Event (⌥⌘N) and Save Event (⌘S) in the editor, the views (d, w, m, y and a, Google Calendar's, or
-//! ⌘1 to ⌘5, Apple Calendar's), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), the pages either side (j and
+//! ⌘1 to ⌘5, Apple Calendar's), Today (t), Go to Date… (g, ⇧⌘T), the pages either side (j and
 //! k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥ with an arrow changes
 //! workspace, and ← and →), Refresh Calendars (⇧⌘N, the mail's Get All New Mail), how tall an hour
 //! of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's text size), picking
@@ -142,7 +142,7 @@ const VIEWS: [(Command, Keys); 6] = [
 
 /// Moving through the pages, in the order the Calendar menu offers it.
 const PAGES: [(Command, Keys); 4] = [
-    (Command::Today, Keys::single('t').or(&[command('t')])),
+    (Command::Today, Keys::single('t')),
     (Command::GoToDate, Keys::single('g').or(&[command('t').with(ChordMod::Shift)])),
     (
         Command::Previous,

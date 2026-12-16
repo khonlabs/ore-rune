@@ -48,10 +48,13 @@ fn a_second_zone_reads_the_hours_on_its_own_clock_minutes_and_all() {
 }
 
 #[test]
-fn a_short_event_is_drawn_as_tall_as_a_quarter_hour_and_none_runs_past_midnight() {
+fn a_short_event_is_drawn_tall_enough_for_its_title_and_none_runs_past_midnight() {
     let hour = 48.0;
     assert_eq!(height([540, 600], hour), hour - GAP);
-    assert_eq!(height([540, 545], hour), hour / 4.0 - GAP, "five minutes drawn as fifteen");
+    for hour in [24.0, 48.0, 96.0] {
+        let shortest = height([540, 545], hour);
+        assert!((chips::ONE_LINE..chips::ONE_LINE + 2.0).contains(&shortest), "{shortest} at {hour} an hour");
+    }
     assert_eq!(height([1435, 1440], hour), hour * 5.0 / 60.0 - GAP, "the day's last five minutes");
 }
 

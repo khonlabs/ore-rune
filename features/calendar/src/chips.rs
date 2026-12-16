@@ -23,6 +23,10 @@ pub(crate) const BAR: f32 = 20.0;
 pub(crate) const GAP: f32 = 2.0;
 /// The solid edge of an event on the person's calendar.
 const EDGE: f32 = 3.0;
+/// How tall a line of an event's words is.
+const LINE: f32 = 14.0;
+/// How tall a block is that has room for its title alone.
+pub(crate) const ONE_LINE: f32 = LINE + 2.0 * GAP;
 /// The rounding of an event's corners: small, as events are small shapes.
 const RADIUS: f32 = 4.0;
 /// How thick the ring of an invitation's dot is.
@@ -34,12 +38,12 @@ const TIME_BESIDE_TITLE: f32 = 176.0;
 
 /// An event's title: small and strong.
 pub(crate) fn title_style(kit: &Kit) -> TextStyle {
-    TextStyle { weight: 600.0, ..kit.ty.small }.lh(14.0)
+    TextStyle { weight: 600.0, ..kit.ty.small }.lh(LINE)
 }
 
 /// An event's time or place, under or beside its title: small and quiet, its figures lined up.
 pub(crate) fn detail_style(kit: &Kit) -> TextStyle {
-    kit.ty.small.lh(14.0)
+    kit.ty.small.lh(LINE)
 }
 
 /// An event in the day and week grids, `size` points, keyed `key`: its title, its time and its
@@ -78,7 +82,7 @@ pub(crate) fn block_shape(
         .label(label(occurrence, look, zone))
         .role("button");
     if edge > 0.0 {
-        shape = shape.child(el().w(edge).h_full().fill(look.tint));
+        shape = shape.child(el().w(edge).h_full().fill(look.mark()));
     }
     let shape = shape.child(col().grow(1.0).min_w(0.0).h_full().px(space::XS).py(GAP).child(content));
     look.paint(shape, kit.c.bg_base)
@@ -103,8 +107,8 @@ fn block_text(
     let (title, detail) = (title_style(kit), detail_style(kit));
     let narrow = width < NARROW;
     let ink = look.ink(kit);
-    let muted = kit.c.text_muted;
-    if height < title.line_height + detail.line_height {
+    let muted = look.quiet_ink(kit);
+    if height < 2.0 * LINE {
         // One line: the title, and its start beside it where there's room for both.
         let mut line = row().key(first_key).w_full().gap(space::XS).child(title_text(look, title, ink, 1).shrink());
         if width >= TIME_BESIDE_TITLE {
@@ -113,16 +117,18 @@ fn block_text(
         }
         return line;
     }
-    let location = if look.readable { occurrence.event.location.trim() } else { "" };
-    let details = if location.is_empty() { 1.0 } else { 2.0 };
-    let title_lines = ((height - details * detail.line_height) / title.line_height).floor().clamp(1.0, 3.0);
-    let title_lines = if narrow { 1 } else { title_lines as usize };
+    // Whole lines only: the title and the time first, then the place, then more of the title.
+    let room = (height / LINE).floor() as usize;
+    let location = if look.readable && room > 2 { occurrence.event.location.trim() } else { "" };
+    let details = if location.is_empty() { 1 } else { 2 };
+    let title_lines = if narrow { 1 } else { room.saturating_sub(details).clamp(1, 3) };
+    let place_lines = room.saturating_sub(title_lines + 1).clamp(1, 2);
     let mut lines = col()
         .w_full()
         .child(title_text(look, title, ink, title_lines).key(first_key))
         .child(text(words::range(&occurrence.time, zone)).font(detail).color(muted).truncate());
     if !location.is_empty() {
-        lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap().max_lines(2));
+        lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap().max_lines(place_lines));
     }
     lines
 }
@@ -176,7 +182,7 @@ pub(crate) fn bar_shape(
 ) -> El {
     let kit = &scheme.kit;
     let ink = look.ink(kit);
-    let muted = kit.c.text_muted;
+    let muted = look.quiet_ink(kit);
     let (start, end) = (if continues.before { 0.0 } else { RADIUS }, if continues.after { 0.0 } else { RADIUS });
     let mut shape = row()
         .w_full()
@@ -229,12 +235,12 @@ pub(crate) fn line_shape(occurrence: &Occurrence, look: &Look, zone: &TimeZone, 
         .label(label(occurrence, look, zone))
         .role("button")
         .child(dot(look))
-        .child(text(when::time(start, zone)).font(detail_style(kit)).color(kit.c.text_muted))
-        .child(title_text(look, kit.ty.small, kit.c.text_base, 1).shrink());
+        .child(text(when::time(start, zone)).font(detail_style(kit)).color(look.quiet_ink(kit)))
+        .child(title_text(look, kit.ty.small, look.ink(kit), 1).shrink());
     if look.picked {
         shape = shape.fill(look.tint.alpha(FILL));
     }
-    shape.opacity(look.opacity())
+    shape
 }
 
 /// `shape`, a bare event where a drag would land it: lifted off the page on its own ground and a
@@ -248,8 +254,8 @@ pub(crate) fn lifted(shape: El, kit: &Kit) -> El {
 pub(crate) fn dot(look: &Look) -> El {
     let dot = el().size(space::SM, space::SM).radius(space::XS);
     match look.answer {
-        Answer::Awaiting => dot.border(DOT_RING, look.tint),
-        Answer::Confirmed | Answer::Maybe | Answer::Declined => dot.fill(look.tint),
+        Answer::Awaiting => dot.border(DOT_RING, look.mark()),
+        Answer::Confirmed | Answer::Maybe | Answer::Declined => dot.fill(look.mark()),
     }
 }
 

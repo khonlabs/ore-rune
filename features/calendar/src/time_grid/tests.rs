@@ -56,13 +56,14 @@ fn where_the_system_asks_for_more_contrast_events_keep_their_strength_and_are_ou
     let mut rt = window(host(Kind::Week));
     let key = when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8));
     let past = element(&rt, &key);
-    assert!(past.opacity < 1.0, "Tuesday's standup is over, and steps back");
+    let faded = past.fill;
+    assert_eq!(past.opacity, 1.0, "Tuesday's standup is over: its colour steps back, not its words");
     assert!(past.border_color.is_none(), "on the calendar, it has its edge but no outline");
 
     rt.set_system_increased_contrast(true);
     settle(&mut rt);
     let past = element(&rt, &key);
-    assert_eq!(past.opacity, 1.0, "fading would cost the contrast asked for");
+    assert_ne!(past.fill, faded, "fading would cost the contrast asked for");
     assert!(past.border_color.is_some(), "its shape stands out from the grid");
 }
 
@@ -97,6 +98,19 @@ fn a_press_on_an_event_picks_it_and_opens_its_details() {
     assert_eq!(rt.state.half.browsing().details(), Some(&standup));
     click(&mut rt, "hours-2026-12-10");
     assert_eq!(rt.state.half.browsing().picked(), None, "an empty hour lets go of it");
+}
+
+#[test]
+fn a_declined_event_is_an_empty_outline_until_it_is_picked() {
+    let mut rt = window(host(Kind::Week));
+    let id = event(OWN, "Design review");
+    let key = when::event_key_on(&id, date(2026, 12, 9));
+    let review = element(&rt, &key);
+    assert!(review.fill.a == 0.0 && review.border_color.is_some(), "nothing on the page but its outline");
+
+    rt.update(|host: &mut crate::tests::Host, _| host.calendar_half_mut().browsing_mut().pick(Some(id)));
+    settle(&mut rt);
+    assert_eq!(element(&rt, &key).fill.a, 1.0, "picked, it has its ground");
 }
 
 #[test]
@@ -262,4 +276,25 @@ fn in_a_day_alone_a_bar_moves_into_its_hours() {
     let hour = rt.state.choices.hour_height.points();
     drag_to(&mut rt, (x + 12.0, y + h / 2.0), (column_x + 20.0, column_y + 10.0 * hour + 2.0));
     assert!(!time_of(&rt, &offsite).is_all_day());
+}
+
+#[test]
+fn an_events_words_are_whole_lines_inside_its_block_however_short_it_is() {
+    for kind in [Kind::Week, Kind::Day] {
+        let rt = window(host(kind));
+        let elements = rt.elements();
+        let hours = element(&rt, "hours").path;
+        let blocks = elements.iter().filter(|e| e.path.starts_with(&hours) && e.role == "button");
+        let mut read = 0;
+        for block in blocks {
+            let [_, top, _, height] = block.rect;
+            let inside = format!("{}/", block.path);
+            for words in elements.iter().filter(|e| e.path.starts_with(&inside) && e.text.is_some()) {
+                let [_, y, _, h] = words.rect;
+                assert!(y >= top - 0.5 && y + h <= top + height + 0.5, "{:?} past {:?}", words.text, block.label);
+                read += 1;
+            }
+        }
+        assert!(read > 0, "{kind:?} has events in its hours");
+    }
 }
