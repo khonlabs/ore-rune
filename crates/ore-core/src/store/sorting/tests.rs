@@ -147,3 +147,28 @@ fn what_its_server_says_of_a_messages_category_holds_when_it_says_it_again() {
     store.apply_changes(HOME, upserts(inbox(), vec![sorted_again])).unwrap();
     assert_eq!(categories(&store, &["forum"]), [Category::Updates]);
 }
+
+#[test]
+fn mail_its_server_sorts_again_moves_but_the_persons_sorting_stays() {
+    let mut store = sorted_store();
+    let bill = ids(&store, &["bill"]);
+    sort(&mut store, &bill, Category::Social);
+    store.take_changes();
+    let named = |remote: &str| crate::store::sync::tests::reference(remote);
+    let changes = crate::ChangeSet {
+        categories: vec![
+            (named("deal-1"), Category::Primary),
+            (named("social"), Category::Social),
+            (named("bill"), Category::Primary),
+            (named("gone"), Category::Updates),
+        ],
+        ..crate::ChangeSet::new(crate::SyncScope::Account)
+    };
+    store.apply_changes(HOME, changes).unwrap();
+    assert_eq!(
+        categories(&store, &["deal-1", "social", "bill"]),
+        [Category::Primary, Category::Social, Category::Social]
+    );
+    let kept: Vec<MessageId> = store.take_changes().messages().map(|message| message.id).collect();
+    assert_eq!(kept.len(), 2, "what changed is kept on disk, the rest is left");
+}

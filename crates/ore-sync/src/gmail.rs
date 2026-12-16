@@ -3,7 +3,7 @@
 //!
 //! The account is read whole, as one scope: Gmail numbers every change it keeps a history of, and
 //! the cursor holds how far Ore has read it ([`reading`]). Each label is a mailbox, and a message
-//! is in each it carries ([`labels`]); a change puts labels on and takes them off ([`changing`]).
+//! is in each it carries ([`labels`]), and under the Inbox's tab Gmail has it under ([`categories`]); a change puts labels on and takes them off ([`changing`]).
 //! Gmail keeps drafts and sends mail itself, filing what it sends in Sent, from the addresses it
 //! lets the account send as ([`senders`]). A search is Gmail's own ([`searching`]), and so is the
 //! conversation a message is in, which Gmail gives whole ([`threads`]). Every request carries the
@@ -14,6 +14,7 @@
 
 mod api;
 mod batch;
+mod categories;
 mod changing;
 mod labels;
 mod messages;

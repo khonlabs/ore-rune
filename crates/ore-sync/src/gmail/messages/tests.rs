@@ -77,13 +77,15 @@ fn a_message_is_listed_from_what_gmail_says_of_it() {
 }
 
 #[test]
-fn gmails_category_for_a_message_stands_over_ores_guess() {
+fn gmails_category_for_a_message_stands_in_place_of_ores_guess() {
     let mut message: Message = read(PLAN.as_bytes()).unwrap();
     assert_eq!(header(&message, &places()).unwrap().category, Category::Primary, "CATEGORY_PERSONAL");
     message.label_ids = ["INBOX", "CATEGORY_UPDATES"].map(str::to_owned).to_vec();
     assert_eq!(header(&message, &places()).unwrap().category, Category::Updates, "though a person wrote it");
-    message.label_ids = vec!["SENT".to_owned()];
-    assert_eq!(header(&message, &places()).unwrap().category, Category::Primary, "none: Ore’s guess");
+    let payload = message.payload.as_mut().unwrap();
+    payload.headers.iter_mut().find(|field| field.name == "From").unwrap().value = "no-reply@shop.example".to_owned();
+    message.label_ids = vec!["INBOX".to_owned()];
+    assert_eq!(header(&message, &places()).unwrap().category, Category::Primary, "though a machine sent it");
 }
 
 #[test]
