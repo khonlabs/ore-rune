@@ -15,72 +15,51 @@ fn focused(dock: &Dock, id: ComposerId) -> Vec<Field> {
 }
 
 #[test]
-fn a_composer_opens_expanded_and_the_one_before_it_minimizes() {
+fn a_composer_opens_in_front_of_the_one_before_it() {
     let mut dock = Dock::default();
     let first = dock.add(Opened::New, writing("D-1"));
-    assert_eq!(dock.expanded(), Some(first));
+    assert_eq!(dock.front(), Some(first));
     assert_eq!(focused(&dock, first), [Field::To]);
 
     let second = dock.add(Opened::New, writing("D-2"));
-    assert_eq!(dock.expanded(), Some(second));
-    assert!(focused(&dock, first).is_empty(), "only the expanded one has the keyboard");
+    assert_eq!(dock.front(), Some(second));
+    assert!(focused(&dock, first).is_empty(), "only the one in front has the keyboard");
     assert_eq!(focused(&dock, second), [Field::To]);
     assert_eq!(dock.composers().iter().map(|c| c.id).collect::<Vec<_>>(), [first, second], "oldest first");
 }
 
 #[test]
-fn a_composer_expands_with_the_keyboard_where_it_was() {
+fn a_composer_comes_forward_with_the_keyboard_where_it_was() {
     let mut dock = Dock::default();
     let first = dock.add(Opened::New, writing("D-1"));
     dock.writing_mut(first).unwrap().focus(Field::Subject);
     let second = dock.add(Opened::New, writing("D-2"));
 
-    dock.expand(first);
+    dock.bring_forward(first);
     assert_eq!(focused(&dock, first), [Field::Subject]);
     assert!(focused(&dock, second).is_empty());
 
-    dock.minimize(first);
-    assert_eq!(dock.expanded(), None);
+    dock.put_away(first);
+    assert_eq!(dock.front(), None);
     assert!(focused(&dock, first).is_empty(), "the keyboard goes back to the window");
-    dock.minimize(second);
-    assert_eq!(dock.expanded(), None, "minimizing one already minimized changes nothing");
+    dock.put_away(second);
+    assert_eq!(dock.front(), None, "putting one behind away changes nothing");
 }
 
 #[test]
-fn filling_the_window_lasts_from_one_composer_to_the_next() {
-    let mut dock = Dock::default();
-    let first = dock.add(Opened::New, writing("D-1"));
-    dock.toggle_full_size();
-    assert!(dock.is_full_size());
-
-    let second = dock.add(Opened::New, writing("D-2"));
-    assert!(dock.is_full_size());
-    assert_eq!(dock.expanded(), Some(second));
-    dock.expand(first);
-    assert!(dock.is_full_size());
-
-    dock.exit_full_size();
-    assert!(!dock.is_full_size());
-    assert_eq!(dock.expanded(), Some(first));
-    dock.minimize(first);
-    dock.toggle_full_size();
-    assert!(!dock.is_full_size(), "nothing to fill the window with");
-}
-
-#[test]
-fn closing_the_expanded_composer_leaves_the_rest_minimized() {
+fn closing_the_composer_in_front_leaves_none_there() {
     let mut dock = Dock::default();
     let first = dock.add(Opened::New, writing("D-1"));
     let second = dock.add(Opened::New, writing("D-2"));
     assert!(dock.remove(second).is_some());
-    assert_eq!(dock.expanded(), None);
+    assert_eq!(dock.front(), None);
     assert!(dock.remove(second).is_none());
     assert!(dock.remove(first).is_some());
     assert!(dock.is_empty());
 }
 
 #[test]
-fn a_composer_that_starts_minimized_waits_for_the_keyboard() {
+fn a_composer_that_starts_behind_another_waits_for_the_keyboard() {
     let mut dock = Dock::default();
     let reply = dock.add(Opened::New, Stage::Preparing(String::new()));
     let other = dock.add(Opened::New, writing("D-2"));
@@ -88,7 +67,7 @@ fn a_composer_that_starts_minimized_waits_for_the_keyboard() {
     dock.start(reply, *started);
     assert!(focused(&dock, reply).is_empty(), "typing elsewhere goes on");
     assert_eq!(focused(&dock, other), [Field::To]);
-    dock.expand(reply);
+    dock.bring_forward(reply);
     assert_eq!(focused(&dock, reply), [Field::To]);
 }
 
@@ -104,13 +83,13 @@ fn the_window_wakes_for_the_draft_due_first() {
 }
 
 #[test]
-fn only_the_expanded_composer_asks_over_the_window() {
+fn only_the_composer_in_front_asks_over_the_window() {
     let mut dock = Dock::default();
     let first = dock.add(Opened::New, writing("D-1"));
     dock.composer_mut(first).unwrap().asking = Some(Asking::Discard);
     assert!(dock.is_asking());
     let _second = dock.add(Opened::New, writing("D-2"));
-    assert!(!dock.is_asking(), "its question waits until it is expanded again");
+    assert!(!dock.is_asking(), "its question waits until it comes forward again");
 }
 
 #[test]

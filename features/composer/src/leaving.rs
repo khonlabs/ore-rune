@@ -8,7 +8,7 @@ use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Stage};
 use crate::start::listed;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, following};
+use crate::{ComposerHost, bring_forward, close_pane, following};
 
 /// Closes composer `id`, keeping its draft as it now stands: saved if it changed since it was last
 /// kept, and thrown away if nothing is left in it, so no empty draft stays in Drafts. A message
@@ -16,8 +16,8 @@ use crate::{ComposerHost, following};
 pub(crate) fn close<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let lost = host.dock().writing(id).is_some_and(|writing| writing.draft.has_content());
     if lost && !following::is_kept_somewhere(host, id) {
-        // Its question shows over it expanded: it may be closed from the foot of the window.
-        host.dock_mut().expand(id);
+        // Its question shows while it is in front: it may be closed from elsewhere in the window.
+        bring_forward(host, id);
         return ask(host, id, Asking::Close);
     }
     let Some(writing) = take(host, id) else { return };
@@ -137,9 +137,9 @@ fn first_unreadable(draft: &Draft) -> Option<Field> {
     })
 }
 
-/// Takes composer `id` out of the dock, and gives back what it was writing, if it had started.
+/// Takes composer `id` out of the window, and gives back what it was writing, if it had started.
 fn take<H: ComposerHost>(host: &mut H, id: ComposerId) -> Option<Box<Writing>> {
-    match host.dock_mut().remove(id)?.stage {
+    match close_pane(host, id)?.stage {
         Stage::Writing(writing) => Some(writing),
         Stage::Preparing(_) => None,
     }

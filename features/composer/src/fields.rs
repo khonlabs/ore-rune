@@ -259,7 +259,8 @@ fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, l
         .on_close(move |host: &mut H| stop_asking(host, id))
         .on_choose(move |host: &mut H, chosen: &str, tx: &mut Tx| choose_from(host, id, chosen, tx.clock()))
         .build(k, layer);
-    Some(row().w_full().child(select))
+    // Its words start where those of the fields under it do.
+    Some(row().w_full().pl(space::XS).child(select))
 }
 
 /// How the From menu names `email` of `account`.
@@ -294,13 +295,13 @@ fn toggle_bcc<H: ComposerHost>(host: &mut H, id: ComposerId) {
     if writing.shows_bcc() { writing.hide_bcc() } else { writing.focus(Field::Bcc) }
 }
 
-/// The keyboard came to composer `id`'s `field`: it goes back there when the composer is expanded
-/// again.
+/// The keyboard came to composer `id`'s `field`, which brings the composer to the front and is where
+/// it goes back to when the composer comes forward again; or it left there.
 fn entered<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, focused: bool, now: f64) {
-    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
+    let dock = host.dock_mut();
     if focused {
-        writing.entered(field);
-    } else {
+        dock.entered(id, field);
+    } else if let Some(writing) = dock.writing_mut(id) {
         writing.left(field, now);
     }
 }

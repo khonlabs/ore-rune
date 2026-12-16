@@ -84,7 +84,7 @@ pub(crate) struct Writing {
     bcc: TextEdit,
     subject: TextEdit,
     body: TextEdit,
-    /// The field the keyboard goes back to when the composer is expanded: the one it was in last.
+    /// The field the keyboard goes back to when the composer comes forward: the one it was in last.
     resume: Field,
     /// The person asked for the Bcc row. It shows anyway while it holds anyone.
     pub(crate) asked_for_bcc: bool,
@@ -367,7 +367,7 @@ impl Writing {
         if self.coming[at].files.is_empty() { self.coming.remove(at).unattached } else { Vec::new() }
     }
 
-    /// The title bar's words: the subject, once there is one.
+    /// What its pane goes by: the subject, once there is one.
     pub(crate) fn title(&self) -> &str {
         let subject = self.draft.subject.trim();
         if subject.is_empty() { "New Message" } else { subject }
