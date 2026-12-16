@@ -2,7 +2,7 @@
 //! web load unasked, whether conversations read as threads or as chats and which end of a chat
 //! is newest, which tabs the Inbox has, how long a message sent can be taken back, whether Ore's
 //! icon counts the
-//! mail unread, whether Ore tells of new mail and alerts before events in the system's
+//! mail unread, which new mail Ore tells of and whether it alerts before events in the system's
 //! notifications, and whether single keys act on mail. The host keeps them between launches, in
 //! the plain terms each names itself by, and hands them back as Ore starts; it carries each out
 //! where it applies.
@@ -12,6 +12,7 @@ use std::time::Duration;
 use ore_core::Tabs;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
+use ore_core::new_mail::Notify;
 use rune::ColorScheme;
 
 /// The person's choices, each at its default until they change it.
@@ -31,8 +32,8 @@ pub struct Choices {
     /// Whether Ore's icon (in the Dock on a Mac, on the taskbar on Windows) shows how many
     /// messages are unread in the inboxes, as All Inboxes counts them.
     pub unread_badge: bool,
-    /// Whether Ore tells of new mail in the system's notifications, where the system lets it.
-    pub notify_new_mail: bool,
+    /// Which new mail Ore tells of in the system's notifications, where the system lets it.
+    pub notify_new_mail: Notify,
     /// Whether Ore alerts before events in the system's notifications, as their reminders ask,
     /// where the system lets it.
     pub event_alerts: bool,
@@ -50,7 +51,7 @@ impl Choices {
     /// The defaults: the system's appearance, pictures on the web on request, senders' logos,
     /// conversations as threads and the list by conversation, Gmail's tabs over the Inbox
     /// (Promotions, Social, Updates), the newest message at the top of a chat, five seconds to
-    /// take a message back, the unread count on the icon, notifications of new mail, alerts
+    /// take a message back, the unread count on the icon, notifications of new mail in Primary, alerts
     /// before events, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
@@ -62,7 +63,7 @@ impl Choices {
         chat_order: ChatOrder::NewestFirst,
         undo_send: UNDO_SEND_CHOICES[1],
         unread_badge: true,
-        notify_new_mail: true,
+        notify_new_mail: Notify::Primary,
         event_alerts: true,
         single_keys: true,
     };
@@ -80,7 +81,7 @@ pub enum Choice {
     ChatOrder(ChatOrder),
     UndoSend(Duration),
     UnreadBadge(bool),
-    NotifyNewMail(bool),
+    NotifyNewMail(Notify),
     EventAlerts(bool),
     SingleKeys(bool),
 }
@@ -97,7 +98,7 @@ impl Choices {
             Choice::ChatOrder(order) => self.chat_order = order,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
             Choice::UnreadBadge(on) => self.unread_badge = on,
-            Choice::NotifyNewMail(on) => self.notify_new_mail = on,
+            Choice::NotifyNewMail(notify) => self.notify_new_mail = notify,
             Choice::EventAlerts(on) => self.event_alerts = on,
             Choice::SingleKeys(on) => self.single_keys = on,
         }

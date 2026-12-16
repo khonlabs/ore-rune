@@ -5,15 +5,17 @@
 //! person arranged it is an [`Arrangement`], which the host keeps between launches. Beside each
 //! account's name is a mark of where keeping it in step with its server stands, when that is
 //! worth a look: being checked, out of reach, waiting for the person, whom a password its servers
-//! turned down asks to give it again ([`SidebarHost::update_password`]).
+//! turned down asks to give it again ([`SidebarHost::update_password`]). Mail carried out of the
+//! list is let go on an account's mailboxes to file it there ([`taking`]).
 
 #![forbid(unsafe_code)]
 
 mod arrangement;
 mod status;
+mod taking;
 
 use ore_core::sync::Status;
-use ore_core::{Account, AccountId, MailStore, Mailbox, MailboxRole, Scope};
+use ore_core::{Account, AccountId, Carried, MailStore, Mailbox, MailboxId, MailboxRole, Scope};
 use ore_ui::{Scheme, icons, space};
 use rune::{El, Icon, Tx};
 use rune_kit::Kit;
@@ -41,6 +43,10 @@ pub trait SidebarHost: 'static {
     /// Whether the list counts conversations rather than messages, as it shows them: an unread
     /// count is then of the conversations with unread mail, as Gmail's.
     fn conversations(&self) -> bool;
+    /// Whether letting go of `carried` on `mailbox` would file any of it anew.
+    fn takes(&self, carried: &Carried, mailbox: MailboxId) -> bool;
+    /// Files `carried`, let go on `mailbox`, there.
+    fn file(&mut self, carried: &Carried, mailbox: MailboxId);
 }
 
 /// How much unread mail `scope` shows, as the list counts it: conversations or messages.
@@ -115,7 +121,8 @@ fn account_section<H: SidebarHost>(host: &H, account: &Account, selected: Scope,
             .icon(mailbox_icon(mailbox.role))
             .depth(u8::try_from(mailbox.depth()).unwrap_or(u8::MAX));
         let unread = if counts_unread(mailbox) { unread(host, scope) } else { 0 };
-        finish::<H>(row, scope, unread, selected, k)
+        let held = host.arrangement().is_held_over(mailbox.id);
+        taking::target::<H>(finish::<H>(row, scope, unread, selected, k), mailbox.id, held, k)
     });
     let mut section = SidebarSection::new(account.title())
         .key(format!("account-{}", id.0))

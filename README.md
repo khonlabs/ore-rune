@@ -105,6 +105,10 @@ The views across your accounts (All Inboxes, Flagged, All Sent, All Mail) sit at
 like. All Sent shows once you have two accounts. All Inboxes counts what is unread, and Flagged what is flagged. Press
 an account's name to close its mailboxes, and again to open them. Ore remembers both from one launch to the next.
 
+Drag mail from the list onto one of its account's mailboxes to file it there: a folder or label, the Inbox, Archive, Junk
+or Trash. Drag one of several chosen messages and they all go. A mailbox lights up while it would take what you hold;
+⌘Z takes it back.
+
 ## Reading
 
 The reader shows the open message's whole conversation, oldest first. The open message shows in full, with everyone
@@ -132,7 +136,8 @@ system's mark for files from elsewhere (Gatekeeper's quarantine on macOS, the Ma
 
 The field above the list searches all your mail, or only the mailbox open beside it, as you type. It takes Gmail's
 operators: `"exact phrase"`, `-left out`, `a OR b`, `from:` `to:` `cc:` `bcc:` `subject:` `filename:`, `has:attachment`,
-`is:unread|read|flagged|unflagged`, `in:inbox|sent|trash|…|anywhere`, `label:` (a label or folder of yours, as Gmail
+`is:unread|read|flagged|unflagged|important|muted`, `category:primary|promotions|social|updates|forums` (the Inbox's
+tabs, as you sorted them), `list:` (a mailing list, by its name or address), `in:inbox|sent|trash|snoozed|…|anywhere`, `label:` (a label or folder of yours, as Gmail
 writes it: `label:my-projects`, or `in:` with its name), `larger:`/`smaller:` (`5M`, `200K`, or bytes), `after:`/`before:` (`2026/01/31`, or a Buddhist
 Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`). Words are found in bodies too,
 Thai included, and each result shows where its body has them.
@@ -258,10 +263,11 @@ for good or its account is removed.
 
 The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
 whether pictures on the web load without asking (never in Junk: they tell senders when and where you opened their
-message), how long a message you send can be taken back and, on a Mac or Windows, whether Ore's icon in the Dock or
-on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns the single keys off or on
-and lists every key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch
-to the next.
+message), which new mail Ore notifies you of (none; what comes to Primary, as Gmail does, which is all of it while no
+inbox tabs are on; or all of it), how long a message you send can be taken back and, on a Mac or Windows, whether
+Ore's icon in the Dock or on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns
+the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Each choice holds at
+once and from one launch to the next.
 
 On a Mac and on Windows, General ends with Updates: which Ore this is, and whether a newer one is out. Ore looks a
 little after it opens and every six hours, downloads a newer Ore on its own, and puts it in place as you quit, or at

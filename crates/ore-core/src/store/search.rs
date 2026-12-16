@@ -14,8 +14,8 @@ use crate::search::{self, BodyIndex};
 use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits, ServerSearch};
 use crate::thread_search::ThreadSearch;
 use crate::{
-    AccountId, ChangeSet, Location, MailStore, MailboxRole, MessageId, RemoteMailbox, RemoteRef, Scope, SearchQuery,
-    SearchToken, StoreError, SyncCursor, SyncScope, ThreadId, normalize_message_id,
+    AccountId, Categories, ChangeSet, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox, RemoteRef,
+    Scope, SearchQuery, SearchToken, StoreError, SyncCursor, SyncScope, ThreadId, normalize_message_id,
 };
 
 impl MailStore {
@@ -37,6 +37,7 @@ impl MailStore {
         let area = match &query.location {
             None => self.messages_in(scope),
             Some(Location::Role(role)) => Cow::Owned(self.with_role(*role)),
+            Some(Location::Snoozed) => self.messages_in(Scope::Snoozed),
             Some(Location::Anywhere) => Cow::Owned(self.everything()),
             Some(Location::Label(label)) => Cow::Owned(self.with_label(label)),
         };
@@ -44,10 +45,20 @@ impl MailStore {
         let shown = |id: &MessageId| {
             self.message(*id).is_some_and(|m| {
                 servers.frontier.is_none_or(|frontier| m.received >= frontier)
+                    && self.stands(query, m)
                     && if hits.contains(id) { matcher.admits(m) } else { matcher.matches(m, bodies) }
             })
         };
         area.iter().copied().filter(shown).collect()
+    }
+
+    /// Whether `message` is sorted, marked and muted as `query` asks (`category:`, `is:important`,
+    /// `is:muted`): what the store knows of mail beyond the message itself. Mail of an account that
+    /// marks no importance isn't important.
+    pub fn stands(&self, query: &SearchQuery, message: &Message) -> bool {
+        query.categories.is_none_or(|categories| categories.has(self.category_of(message)))
+            && query.important.is_none_or(|important| important == (self.importance(message) == Some(true)))
+            && query.muted.is_none_or(|muted| muted == self.is_muted(message.id))
     }
 
     /// Every message in a label or folder `label` names ([`search::names`]), newest first.
@@ -66,8 +77,9 @@ impl MailStore {
     }
 
     /// Where on `account`'s server a search for `query` from `scope` looks, as the store's own
-    /// search does (`in:` first, then the scope), and the query to send it: Flagged asks for
-    /// flagged mail. None when the account has nowhere there for it to look.
+    /// search does (`in:` first, then the scope), and the query to send it: what that server can
+    /// judge of it ([`asked_of`](Self::asked_of)), and from Flagged, flagged mail. None when the
+    /// account has nowhere there for it to look, or nothing is left to ask.
     pub fn search_area(
         &self,
         account: AccountId,
@@ -79,36 +91,59 @@ impl MailStore {
                 self.mailboxes_of(account).filter(|m| m.role == role).filter_map(|m| m.remote.clone()).collect();
             (!ids.is_empty()).then_some(SearchArea::Mailboxes(ids))
         };
-        let flagged = || SearchQuery { flagged: query.flagged.or(Some(true)), ..query.clone() };
-        match &query.location {
-            Some(Location::Role(role)) => return with_role(*role).map(|area| (area, query.clone())),
-            Some(Location::Anywhere) => return Some((SearchArea::Anywhere, query.clone())),
-            Some(Location::Label(label)) => {
+        let mut asked = self.asked_of(account, query)?;
+        let area = match (&query.location, scope) {
+            // Snoozing is known here alone.
+            (Some(Location::Snoozed), _) | (None, Scope::Snoozed) => return None,
+            (Some(Location::Role(role)), _) => with_role(*role)?,
+            (Some(Location::Anywhere), _) => SearchArea::Anywhere,
+            (Some(Location::Label(label)), _) => {
                 let ids: Vec<_> = self
                     .mailboxes_of(account)
                     .filter(|m| search::names(label, m))
                     .filter_map(|m| m.remote.clone())
                     .collect();
-                return (!ids.is_empty()).then(|| (SearchArea::Mailboxes(ids), query.clone()));
+                (!ids.is_empty()).then_some(SearchArea::Mailboxes(ids))?
             }
-            None => {}
-        }
-        match scope {
-            Scope::Mailbox(id) => {
+            (None, Scope::Mailbox(id)) => {
                 let mailbox = self.mailbox(id).filter(|m| m.account == account)?;
                 match mailbox.role {
-                    MailboxRole::AllMail => Some((SearchArea::AllMail, query.clone())),
-                    MailboxRole::Flagged => Some((SearchArea::AllMail, flagged())),
-                    _ => mailbox.remote.clone().map(|remote| (SearchArea::Mailboxes(vec![remote]), query.clone())),
+                    MailboxRole::AllMail => SearchArea::AllMail,
+                    MailboxRole::Flagged => {
+                        asked.flagged = asked.flagged.or(Some(true));
+                        SearchArea::AllMail
+                    }
+                    _ => SearchArea::Mailboxes(vec![mailbox.remote.clone()?]),
                 }
             }
-            Scope::AllInboxes => with_role(MailboxRole::Inbox).map(|area| (area, query.clone())),
-            Scope::AllSent => with_role(MailboxRole::Sent).map(|area| (area, query.clone())),
-            Scope::AllMail => Some((SearchArea::AllMail, query.clone())),
-            Scope::Flagged => Some((SearchArea::AllMail, flagged())),
-            // Snoozing is known here alone.
-            Scope::Snoozed => None,
+            (None, Scope::AllInboxes) => with_role(MailboxRole::Inbox)?,
+            (None, Scope::AllSent) => with_role(MailboxRole::Sent)?,
+            (None, Scope::AllMail) => SearchArea::AllMail,
+            (None, Scope::Flagged) => {
+                asked.flagged = asked.flagged.or(Some(true));
+                SearchArea::AllMail
+            }
+        };
+        (!asked.is_empty()).then_some((area, asked))
+    }
+
+    /// What `account`'s server can judge of `query`: its category and importance only where
+    /// the server sorts mail itself, and never muting, which is known here alone. Its hits are judged by the whole query here ([`stands`](Self::stands)). None when
+    /// its server has nothing that can meet it: muted mail, important mail of an account that marks
+    /// none, or mail in no category.
+    fn asked_of(&self, account: AccountId, query: &SearchQuery) -> Option<SearchQuery> {
+        let marks = self.mailbox_with_role(account, MailboxRole::Important).is_some();
+        let nowhere = query.categories.is_some_and(Categories::is_empty);
+        if nowhere || query.muted == Some(true) || (query.important == Some(true) && !marks) {
+            return None;
         }
+        let sorts = self.account(account)?.provider.sorts_mail();
+        Some(SearchQuery {
+            muted: None,
+            important: query.important.filter(|_| sorts && marks),
+            categories: query.categories.filter(|_| sorts),
+            ..query.clone()
+        })
     }
 
     /// The page of `account`'s search on its server for `query` from `scope` that starts `after`

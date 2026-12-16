@@ -70,19 +70,7 @@ impl MailStore {
     /// what it takes to undo it; empty for [`Action::DeleteForever`], which can't be undone, and
     /// whose servers are asked at once.
     pub fn apply(&mut self, intent: &MailIntent, now: Timestamp) -> Result<Undo, StoreError> {
-        let mut changes = Vec::new();
-        for &id in &intent.messages {
-            let message = self.message(id).ok_or(StoreError::UnknownMessage(id))?;
-            let account = self.account(message.account).ok_or(StoreError::UnknownAccount(message.account))?;
-            if intent.action == Action::DeleteForever {
-                continue;
-            }
-            let before = Placement::of(message);
-            let after = self.placement_after(&intent.action, message, account)?;
-            if after != before && !changes.iter().any(|c: &Change| c.message == id) {
-                changes.push(Change { message: id, before, after });
-            }
-        }
+        let changes = self.changes(intent)?;
         if intent.action == Action::DeleteForever {
             for &id in &intent.messages {
                 self.doom(id, now);
@@ -106,6 +94,30 @@ impl MailStore {
             self.set_sorted(sort.account, &sort.email, Some(sort.after));
         }
         Ok(Undo { changes, snoozes, mutes, sorts })
+    }
+
+    /// Where each message `intent` names goes, those it leaves as they are left out. Deleting for
+    /// good files none anywhere.
+    fn changes(&self, intent: &MailIntent) -> Result<Vec<Change>, StoreError> {
+        let mut changes: Vec<Change> = Vec::new();
+        for &id in &intent.messages {
+            let message = self.message(id).ok_or(StoreError::UnknownMessage(id))?;
+            let account = self.account(message.account).ok_or(StoreError::UnknownAccount(message.account))?;
+            if intent.action == Action::DeleteForever {
+                continue;
+            }
+            let before = Placement::of(message);
+            let after = self.placement_after(&intent.action, message, account)?;
+            if after != before && !changes.iter().any(|c| c.message == id) {
+                changes.push(Change { message: id, before, after });
+            }
+        }
+        Ok(changes)
+    }
+
+    /// Whether `intent` can be carried out, and would file or mark any of its messages anew.
+    pub(super) fn would_change(&self, intent: &MailIntent) -> bool {
+        self.changes(intent).is_ok_and(|changes| !changes.is_empty())
     }
 
     /// What `action` does to the snoozes of `messages`: Snooze snoozes each of them, and any other

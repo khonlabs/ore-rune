@@ -184,6 +184,48 @@ impl Default for Tabs {
     }
 }
 
+/// Some of the categories: those a search looks in (`category:`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Categories(u8);
+
+impl Categories {
+    const EVERY: Self = Self((1 << Category::ALL.len()) - 1);
+
+    /// `category` alone.
+    pub const fn only(category: Category) -> Self {
+        Self(1 << category as u8)
+    }
+
+    /// Every category but these.
+    pub const fn others(self) -> Self {
+        Self(Self::EVERY.0 & !self.0)
+    }
+
+    /// Those in both.
+    pub const fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// Those in either.
+    pub const fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether there are none: mail asked to be in two categories at once, or in one and not.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn has(self, category: Category) -> bool {
+        self.0 & Self::only(category).0 != 0
+    }
+
+    /// Each of them, in the order the Inbox's tabs stand.
+    pub fn iter(self) -> impl Iterator<Item = Category> {
+        Category::ALL.into_iter().filter(move |category| self.has(*category))
+    }
+}
+
 /// Domains social networks and media sites send their mail from. A subdomain is theirs too.
 const SOCIAL: &[&str] = &[
     "bsky.app",

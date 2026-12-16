@@ -86,6 +86,7 @@ fn said(term: &Term) -> String {
         Field::Bcc => "bcc:",
         Field::Subject => "subject:",
         Field::Filename => "filename:",
+        Field::List => "list:",
     };
     let sign = if term.negated { "-" } else { "" };
     let value = if term.phrase { format!("\"{}\"", term.value) } else { value(&term.value) };

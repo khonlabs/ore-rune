@@ -38,6 +38,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V23)?),
     |c| Ok(c.execute_batch(V24)?),
     v25,
+    |c| Ok(c.execute_batch(V26)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -591,6 +592,10 @@ const V25: &str = "
 ALTER TABLE message ADD COLUMN category TEXT NOT NULL DEFAULT 'primary';
 ALTER TABLE account ADD COLUMN sorted TEXT NOT NULL DEFAULT '[]';
 ";
+
+/// The mailing list each message came through (ore_core's Message::list_id); NULL for one that came
+/// through none, or that was kept before, until its server lists it again.
+const V26: &str = "ALTER TABLE message ADD COLUMN list_id TEXT;";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

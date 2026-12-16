@@ -45,3 +45,19 @@ fn sizes_go_in_bytes() {
     let query = SearchQuery::parse("larger:5M smaller:6M");
     assert_eq!(words(&query, at(0), &TimeZone::UTC), "larger:5242880 smaller:6291456");
 }
+
+#[test]
+fn categories_importance_and_mailing_lists_go_in_gmails_words() {
+    let said = |input: &str| words(&SearchQuery::parse(input), at(0), &TimeZone::UTC);
+    assert_eq!(said("category:promotions"), "{category:promotions}");
+    assert_eq!(said("category:social OR category:updates"), "{category:social category:updates}");
+    assert_eq!(
+        said("category:primary"),
+        "-category:promotions -category:social -category:updates -category:forums",
+        "what no other category takes, as Ore reads Gmail's labels"
+    );
+    assert_eq!(said("-category:promotions"), "-category:promotions");
+    assert_eq!(said("is:important"), "is:important");
+    assert_eq!(said("-is:important"), "-is:important");
+    assert_eq!(said("list:rust@lists.example -list:news"), "list:rust@lists.example -list:news");
+}

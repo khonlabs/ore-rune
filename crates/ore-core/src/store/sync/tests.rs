@@ -95,6 +95,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        list_id: None,
         category: crate::Category::Primary,
     }
 }
@@ -713,4 +714,17 @@ fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_l
 
     store.list_files(id, Vec::new()).unwrap();
     assert_eq!(store.message(id).unwrap().files().count(), 1, "listed once, as it is");
+}
+
+#[test]
+fn a_message_kept_before_mailing_lists_were_learns_its_list_when_listed_again() {
+    let mut store = store();
+    store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10)])).unwrap();
+    let id = named(&store, HOME, "1");
+    let revision = store.revision();
+    let list = Some("<rust.lists.example>".to_owned());
+    let named_by_its_server = Header { list_id: list.clone(), ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![named_by_its_server])).unwrap();
+    assert_eq!(store.message(id).unwrap().list_id, list);
+    assert!(store.revision() > revision, "a search by it is made again");
 }

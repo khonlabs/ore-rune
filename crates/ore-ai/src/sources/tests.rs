@@ -25,6 +25,7 @@ fn crowded(count: usize) -> MailStore {
             thread_hint: None,
             size: None,
             attachments: Default::default(),
+            list_id: None,
             category: ore_core::Category::Primary,
         };
         store.ingest(message).unwrap();

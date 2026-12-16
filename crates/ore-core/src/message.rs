@@ -189,6 +189,9 @@ pub struct Message {
     pub thread_hint: Option<String>,
     /// How many bytes the whole message takes on its server, when the server says (`larger:`).
     pub size: Option<u64>,
+    /// The mailing list it came through, as its `List-Id` header names it (`list:`): the list's
+    /// name, when it has one, and its id in angle brackets.
+    pub list_id: Option<String>,
     pub attachments: Attachments,
     /// The tab of the Inbox it came in as: its server's word for it, else Ore's guess
     /// ([`Category::guess`]). What the person sorted its sender into goes before it
@@ -253,6 +256,8 @@ pub struct NewMessage {
     pub thread_hint: Option<String>,
     /// How many bytes the whole message takes on its server, when the server says.
     pub size: Option<u64>,
+    /// The mailing list it came through, as its `List-Id` header names it.
+    pub list_id: Option<String>,
     pub attachments: Attachments,
     /// The tab of the Inbox it comes in as.
     pub category: Category,
@@ -279,6 +284,7 @@ impl From<Message> for NewMessage {
             references: message.references,
             thread_hint: message.thread_hint,
             size: message.size,
+            list_id: message.list_id,
             attachments: message.attachments,
             category: message.category,
         }

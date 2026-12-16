@@ -75,6 +75,7 @@ fn header(remote: &str, mailboxes: &[&str], from: Address, ago: SignedDuration) 
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        list_id: None,
         category: crate::Category::Primary,
     }
 }
@@ -94,7 +95,7 @@ fn arrive(store: &mut MailStore, account: AccountId, headers: Vec<Header>) -> Ve
 fn announced(account: AccountId, headers: Vec<Header>) -> Option<Announcement> {
     let mut store = store();
     let arrived = arrive(&mut store, account, headers);
-    announce(&store, account, &arrived, now(), &mut Told::new())
+    announce(&store, account, &arrived, now(), Rule::default(), &mut Told::new())
 }
 
 /// The messages told of one by one, by subject.
@@ -119,7 +120,7 @@ fn an_unread_message_arriving_in_the_inbox_is_told_of_by_sender_subject_and_prev
     let arrived = arrive(&mut store, HOME, vec![inbox("1", 5)]);
     let message = store.message(arrived[0]).unwrap();
 
-    let announcement = announce(&store, HOME, &arrived, now(), &mut Told::new());
+    let announcement = announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new());
     assert_eq!(
         announcement,
         Some(Announcement::Each(vec![NewMail {
@@ -211,7 +212,7 @@ fn a_burst_is_told_of_as_one_summary_naming_the_newest_senders() {
     let mut store = store();
     let arrived = arrive(&mut store, HOME, headers);
 
-    let summary = summary(announce(&store, HOME, &arrived, now(), &mut Told::new()));
+    let summary = summary(announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new()));
     assert_eq!(summary.account, HOME);
     assert_eq!(summary.count, 6);
     assert_eq!(summary.messages, arrived.iter().rev().copied().collect::<Vec<_>>(), "newest first");
@@ -225,7 +226,7 @@ fn a_summary_names_only_the_newest_of_a_great_burst() {
     let mut store = store();
     let arrived = arrive(&mut store, HOME, headers);
 
-    let summary = summary(announce(&store, HOME, &arrived, now(), &mut Told::new()));
+    let summary = summary(announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new()));
     assert_eq!(summary.count, 80);
     assert_eq!(summary.messages, arrived[30..].iter().rev().copied().collect::<Vec<_>>());
     assert_eq!(summary.senders, ["Ana"]);
@@ -238,8 +239,12 @@ fn a_message_is_told_of_once() {
     let arrived = arrive(&mut store, HOME, vec![inbox("1", 5)]);
     let mut told = Told::new();
 
-    assert!(announce(&store, HOME, &arrived, now(), &mut told).is_some());
-    assert_eq!(announce(&store, HOME, &arrived, now(), &mut told), None, "read again by the next pass");
+    assert!(announce(&store, HOME, &arrived, now(), Rule::default(), &mut told).is_some());
+    assert_eq!(
+        announce(&store, HOME, &arrived, now(), Rule::default(), &mut told),
+        None,
+        "read again by the next pass"
+    );
 }
 
 #[test]
@@ -248,12 +253,12 @@ fn copies_of_one_message_are_told_of_once_whatever_their_message_id_looks_like()
     let first =
         arrive(&mut store, HOME, vec![Header { message_id: Some("<Same@Example.com>".into()), ..inbox("1", 5) }]);
     let mut told = Told::new();
-    assert!(announce(&store, HOME, &first, now(), &mut told).is_some());
+    assert!(announce(&store, HOME, &first, now(), Rule::default(), &mut told).is_some());
 
     let copy = Header { message_id: Some(" same@example.com ".into()), ..inbox("2", 5) };
     let copies = arrive(&mut store, HOME, vec![copy]);
     assert_eq!(copies.len(), 1, "another message to the store");
-    assert_eq!(announce(&store, HOME, &copies, now(), &mut told), None);
+    assert_eq!(announce(&store, HOME, &copies, now(), Rule::default(), &mut told), None);
 }
 
 #[test]
@@ -263,8 +268,8 @@ fn messages_without_a_message_id_are_told_apart_by_their_own() {
     let arrived = arrive(&mut store, HOME, vec![bare("1"), bare("2")]);
     let mut told = Told::new();
 
-    assert_eq!(each(announce(&store, HOME, &arrived, now(), &mut told)), ["About 1", "About 2"]);
-    assert_eq!(announce(&store, HOME, &arrived, now(), &mut told), None);
+    assert_eq!(each(announce(&store, HOME, &arrived, now(), Rule::default(), &mut told)), ["About 1", "About 2"]);
+    assert_eq!(announce(&store, HOME, &arrived, now(), Rule::default(), &mut told), None);
 }
 
 #[test]
@@ -273,8 +278,8 @@ fn messages_told_of_in_a_summary_are_told_of_once_too() {
     let arrived = arrive(&mut store, HOME, (0..8).map(|n| inbox(&n.to_string(), 10 - n)).collect());
     let mut told = Told::new();
 
-    summary(announce(&store, HOME, &arrived, now(), &mut told));
-    assert_eq!(announce(&store, HOME, &arrived[..2], now(), &mut told), None);
+    summary(announce(&store, HOME, &arrived, now(), Rule::default(), &mut told));
+    assert_eq!(announce(&store, HOME, &arrived[..2], now(), Rule::default(), &mut told), None);
 }
 
 #[test]
@@ -284,11 +289,15 @@ fn the_oldest_told_are_forgotten_once_too_many_are_remembered() {
     let arrived = arrive(&mut store, HOME, headers);
     let mut told = Told::new();
     for id in &arrived {
-        announce(&store, HOME, &[*id], now(), &mut told);
+        announce(&store, HOME, &[*id], now(), Rule::default(), &mut told);
     }
 
-    assert!(announce(&store, HOME, &arrived[..1], now(), &mut told).is_some(), "the first, forgotten");
-    assert_eq!(announce(&store, HOME, &arrived[TOLD..], now(), &mut told), None, "the last, remembered");
+    assert!(announce(&store, HOME, &arrived[..1], now(), Rule::default(), &mut told).is_some(), "the first, forgotten");
+    assert_eq!(
+        announce(&store, HOME, &arrived[TOLD..], now(), Rule::default(), &mut told),
+        None,
+        "the last, remembered"
+    );
 }
 
 #[test]
@@ -301,8 +310,100 @@ fn only_the_accounts_own_messages_still_here_are_told_of() {
     store.apply_changes(HOME, vanished).unwrap();
 
     let arrived = [work, gone, home].concat();
-    assert_eq!(each(announce(&store, HOME, &arrived, now(), &mut Told::new())), ["About home"]);
-    assert_eq!(announce(&store, AccountId(9), &arrived, now(), &mut Told::new()), None, "no such account");
+    assert_eq!(each(announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new())), ["About home"]);
+    assert_eq!(
+        announce(&store, AccountId(9), &arrived, now(), Rule::default(), &mut Told::new()),
+        None,
+        "no such account"
+    );
+}
+
+/// An unread message from `name` in the Inbox, sorted into `category` by its server.
+fn sorted(name: &str, category: Category) -> Header {
+    Header { category, ..header(name, &["INBOX"], person(name), SignedDuration::from_mins(5)) }
+}
+
+/// One message in each category, the sender of each named after it.
+fn one_in_each() -> Vec<Header> {
+    Category::ALL.into_iter().map(|category| sorted(category.title(), category)).collect()
+}
+
+/// What of `headers` arriving in HOME `rule` tells of, by subject.
+fn told_by(rule: Rule, headers: Vec<Header>) -> Vec<String> {
+    let mut store = store();
+    let arrived = arrive(&mut store, HOME, headers);
+    each(announce(&store, HOME, &arrived, now(), rule, &mut Told::new()))
+}
+
+#[test]
+fn the_person_is_told_of_none_of_the_new_mail_of_primarys_or_of_all_of_it() {
+    let rule = |notify| Rule { notify, tabs: Tabs::DEFAULT };
+    assert_eq!(Notify::default(), Notify::Primary, "as Gmail tells");
+    assert!(told_by(rule(Notify::Off), one_in_each()).is_empty());
+    assert_eq!(
+        told_by(rule(Notify::Primary), one_in_each()),
+        ["About Primary", "About Forums"],
+        "Forums has no tab: its mail shows under Primary"
+    );
+    assert_eq!(told_by(rule(Notify::All), one_in_each()).len(), Category::ALL.len());
+}
+
+#[test]
+fn an_inbox_without_tabs_is_all_primary() {
+    let rule = Rule { notify: Notify::Primary, tabs: Tabs::NONE };
+    assert_eq!(told_by(rule, one_in_each()).len(), Category::ALL.len());
+}
+
+#[test]
+fn mail_is_told_of_by_the_tab_the_person_sorted_its_sender_into() {
+    let mut store = store();
+    let first = arrive(&mut store, HOME, vec![sorted("Ana", Category::Primary), sorted("Shop", Category::Promotions)]);
+    store.apply(&MailIntent::one(Action::Sort(Category::Promotions), first[0]), now()).unwrap();
+    store.apply(&MailIntent::one(Action::Sort(Category::Primary), first[1]), now()).unwrap();
+
+    let again = |name: &str, remote: &str, category| Header {
+        reference: RemoteRef::new(remote),
+        message_id: None,
+        ..sorted(name, category)
+    };
+    let next = vec![again("Ana", "2", Category::Primary), again("Shop", "3", Category::Promotions)];
+    let arrived = arrive(&mut store, HOME, next);
+    let announcement = announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new());
+    assert_eq!(each(announcement), ["About Shop"]);
+}
+
+#[test]
+fn mail_left_out_makes_no_burst_and_counts_in_no_summary() {
+    let shops = || (0..20).map(|n| sorted(&format!("Shop{n}"), Category::Promotions));
+    let people = |count: usize| (0..count).map(|n| inbox(&format!("new {n}"), 1));
+    assert_eq!(told_by(Rule::default(), shops().chain(people(BURST)).collect()).len(), BURST);
+
+    let summary = summary(announced(HOME, shops().chain(people(BURST + 1)).collect()));
+    assert_eq!(summary.count, BURST + 1);
+    assert_eq!(summary.messages.len(), BURST + 1);
+    assert_eq!(summary.senders, ["Ana"]);
+}
+
+#[test]
+fn mail_left_out_is_never_told_of_later() {
+    let mut store = store();
+    let arrived = arrive(&mut store, HOME, one_in_each());
+    for left_out in [Notify::Off, Notify::Primary] {
+        let mut told = Told::new();
+        announce(&store, HOME, &arrived, now(), Rule { notify: left_out, tabs: Tabs::DEFAULT }, &mut told);
+        let all = Rule { notify: Notify::All, tabs: Tabs::DEFAULT };
+        assert_eq!(announce(&store, HOME, &arrived, now(), all, &mut told), None, "{left_out:?}");
+    }
+}
+
+#[test]
+fn which_new_mail_is_told_of_reads_back_by_its_name_and_by_nothing_else() {
+    for notify in Notify::ALL {
+        assert_eq!(Notify::named(notify.name()), Some(notify));
+        assert_eq!(notify.is_on(), notify != Notify::Off);
+    }
+    assert_eq!(Notify::named("Primary"), None);
+    assert_eq!(Notify::named("true"), None);
 }
 
 #[test]
@@ -311,7 +412,7 @@ fn a_notice_goes_out_of_date_once_its_message_is_read_filed_or_gone() {
     let arrived =
         arrive(&mut store, HOME, vec![inbox("read", 5), inbox("filed", 4), inbox("gone", 3), inbox("left", 2)]);
     let mut posted = Posted::new();
-    posted.post(&announce(&store, HOME, &arrived, now(), &mut Told::new()).unwrap());
+    posted.post(&announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new()).unwrap());
     assert!(posted.out_of_date(&store).is_empty(), "all still wait");
 
     store.apply(&MailIntent::one(Action::MarkRead(true), arrived[0]), now()).unwrap();
@@ -330,7 +431,7 @@ fn a_summary_stays_while_any_of_its_messages_waits() {
     let mut store = store();
     let arrived = arrive(&mut store, HOME, (0..7).map(|n| inbox(&n.to_string(), 10 - n)).collect());
     let mut posted = Posted::new();
-    posted.post(&announce(&store, HOME, &arrived, now(), &mut Told::new()).unwrap());
+    posted.post(&announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new()).unwrap());
 
     for id in &arrived[1..] {
         store.apply(&MailIntent::one(Action::MarkRead(true), *id), now()).unwrap();
@@ -348,8 +449,8 @@ fn another_burst_in_an_account_takes_the_place_of_its_summary() {
     let second = arrive(&mut store, HOME, (0..6).map(|n| inbox(&format!("b{n}"), 10 - n)).collect());
     let mut told = Told::new();
     let mut posted = Posted::new();
-    posted.post(&announce(&store, HOME, &first, now(), &mut told).unwrap());
-    posted.post(&announce(&store, HOME, &second, now(), &mut told).unwrap());
+    posted.post(&announce(&store, HOME, &first, now(), Rule::default(), &mut told).unwrap());
+    posted.post(&announce(&store, HOME, &second, now(), Rule::default(), &mut told).unwrap());
 
     for id in &second {
         store.apply(&MailIntent::one(Action::MarkRead(true), *id), now()).unwrap();
@@ -364,7 +465,7 @@ fn the_oldest_notices_are_forgotten_once_too_many_are_kept() {
     let mut told = Told::new();
     let mut posted = Posted::new();
     for id in &arrived {
-        posted.post(&announce(&store, HOME, &[*id], now(), &mut told).unwrap());
+        posted.post(&announce(&store, HOME, &[*id], now(), Rule::default(), &mut told).unwrap());
     }
 
     for id in &arrived {

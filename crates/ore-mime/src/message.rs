@@ -243,6 +243,8 @@ pub struct HeaderSummary {
     pub references: Vec<String>,
     /// `X-Ore-Draft-ID`: the draft a saved copy belongs to, across its saves.
     pub draft_id: Option<String>,
+    /// The mailing list it came through, as `List-Id` names it: its name and its id.
+    pub list_id: Option<String>,
     /// How it was sent: through a list, to many at once, by a program.
     pub traits: Traits,
     /// `multipart/mixed`, which usually means files.
@@ -265,6 +267,7 @@ impl HeaderSummary {
             in_reply_to: ids("In-Reply-To").into_iter().next(),
             references: address::trim_references(ids("References")),
             draft_id: headers.get("X-Ore-Draft-ID").map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned),
+            list_id: headers.decoded("List-Id").map(|id| single_line(&id)).filter(|id| !id.trim().is_empty()),
             traits: traits(headers),
             likely_has_attachments: headers
                 .get("Content-Type")

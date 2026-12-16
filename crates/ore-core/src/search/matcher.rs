@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::text::{Folded, Needle, Reach, words};
-use super::{BodyIndex, Field, SearchQuery, Term};
+use super::{BodyIndex, Field, SearchQuery, Term, list_id};
 use crate::{Address, Message};
 
 /// A query made ready to check messages against: its words folded and its dates placed, once for
@@ -51,7 +51,10 @@ impl Matcher {
     }
 
     /// Whether `message` is mail the query looks for, asking `bodies` for the words of its body.
-    /// Where it is filed is the caller's to decide.
+    /// Where it is filed, and how the store keeps it ([`MailStore::stands`]), is the caller's to
+    /// decide.
+    ///
+    /// [`MailStore::stands`]: crate::MailStore::stands
     pub fn matches(&self, message: &Message, bodies: &dyn BodyIndex) -> bool {
         self.admits(message)
             && (message.size.is_some() || !self.weighs())
@@ -126,13 +129,14 @@ pub(super) fn body_needles(query: &SearchQuery) -> Vec<Needle> {
 
 /// `term` as needles, or `None` when it holds nothing to look for.
 fn compile(term: &Term, short_words_count: bool) -> Option<Compiled> {
+    let value = if term.field == Field::List { Cow::Owned(list_id(&term.value)) } else { Cow::Borrowed(&term.value) };
     let needles: Vec<Needle> = if term.field == Field::Filename {
-        Needle::new(&term.value, Reach::Inside).into_iter().collect()
+        Needle::new(&value, Reach::Inside).into_iter().collect()
     } else if term.phrase || term.negated {
         // A phrase, and a word left out, stand for themselves: "plan" leaves out "plans".
-        Needle::new(&term.value, Reach::Whole).into_iter().collect()
+        Needle::new(&value, Reach::Whole).into_iter().collect()
     } else {
-        words(&term.value)
+        words(&value)
             .filter_map(|w| match w.chars().count() {
                 1 if short_words_count => Needle::new(w, Reach::Whole),
                 1 => None,
@@ -168,9 +172,10 @@ enum Held {
     Copied,
     Blind,
     Files,
+    List,
 }
 
-const HELD: usize = 6;
+const HELD: usize = 7;
 
 impl Part {
     fn of(field: Field) -> &'static [Part] {
@@ -183,6 +188,7 @@ impl Part {
             Field::Bcc => &[Part::Held(Blind)],
             Field::Subject => &[Part::Held(Subject)],
             Field::Filename => &[Part::Held(Files)],
+            Field::List => &[Part::Held(List)],
         }
     }
 }
@@ -217,6 +223,7 @@ impl<'a> Document<'a> {
             Held::Copied => people(&m.cc),
             Held::Blind => people(&m.bcc),
             Held::Files => Cow::Owned(m.files().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\n")),
+            Held::List => Cow::Borrowed(m.list_id.as_deref().unwrap_or_default()),
         }
     }
 }

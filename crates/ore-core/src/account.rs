@@ -102,6 +102,12 @@ impl Provider {
         }
     }
 
+    /// Whether the account's server sorts mail into the Inbox's categories and marks what matters
+    /// itself, and finds it by both, as Gmail's do. Elsewhere Ore sorts it ([`Category::guess`](crate::Category::guess)).
+    pub fn sorts_mail(&self) -> bool {
+        matches!(self, Self::Gmail | Self::GmailImap(_))
+    }
+
     /// Whether the account's server lists the other addresses it sends from, as the Gmail API
     /// does: they are read from it ([`Account::listed_aliases`]), and the person adds them there,
     /// not in Ore. Gmail's IMAP server lists none, so the person adds them in Ore.

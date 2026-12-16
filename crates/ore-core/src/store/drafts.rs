@@ -58,6 +58,7 @@ impl MailStore {
             thread_hint: None,
             size: None,
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
+            list_id: None,
             category: Category::Primary,
         };
         let (account_id, on_server) = (account.id, drafts.remote.is_some());

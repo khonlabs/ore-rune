@@ -1,7 +1,7 @@
 use jiff::civil::Date;
 
 use super::{DateBound, Field, Location, SearchQuery, Term, Unit};
-use crate::MailboxRole;
+use crate::{Categories, Category, MailboxRole};
 
 /// The first year read as the Buddhist Era's (2400 BE is 1857 CE), and how far ahead it counts:
 /// `2569/10/01` is the first of October 2026. No mail is dated that far in the Gregorian future.
@@ -11,11 +11,25 @@ const BUDDHIST_ERA_OFFSET: i16 = 543;
 pub(super) fn parse(input: &str) -> SearchQuery {
     let mut query = SearchQuery::default();
     let mut pending_or = false;
+    // Whether the token before was a category, which `OR` may put another beside.
+    let mut after_category = false;
     for token in tokenize(input) {
         if token.is_or() {
-            pending_or = !query.clauses.is_empty();
+            pending_or = after_category || !query.clauses.is_empty();
             continue;
         }
+        if let Some(named) = category(&token) {
+            let named = if token.negated { named.others() } else { named };
+            query.categories = Some(match query.categories {
+                Some(wanted) if pending_or && after_category => wanted.or(named),
+                Some(wanted) => wanted.and(named),
+                None => named,
+            });
+            after_category = true;
+            pending_or = false;
+            continue;
+        }
+        after_category = false;
         let Some(term) = apply(&mut query, &token) else {
             pending_or = false;
             continue;
@@ -61,10 +75,12 @@ fn apply(query: &mut SearchQuery, token: &Token) -> Option<Term> {
             "read" => query.unread = Some(!positive),
             "flagged" | "starred" => query.flagged = Some(positive),
             "unflagged" | "unstarred" => query.flagged = Some(!positive),
+            "important" => query.important = Some(positive),
+            "muted" => query.muted = Some(positive),
             "" => {}
             _ => return Some(word(&token.text)),
         },
-        "in" | "label" if value.is_empty() => {}
+        "in" | "label" | "category" if value.is_empty() => {}
         // Gmail reads the two alike: a place of its own (`label:inbox`), else a label's name (`in:receipts`).
         "in" | "label" => query.location = Some(location(value).unwrap_or_else(|| Location::Label(value.to_owned()))),
         "after" | "since" => query.after = Some(day(value)?),
@@ -83,6 +99,13 @@ fn apply(query: &mut SearchQuery, token: &Token) -> Option<Term> {
     None
 }
 
+/// The category `category:` names, `None` for any other token and for a name that is no category.
+fn category(token: &Token) -> Option<Categories> {
+    let (key, name) = token.text.split_once(':').filter(|_| !token.quoted)?;
+    let named = Category::named(&name.to_lowercase()).filter(|_| key.eq_ignore_ascii_case("category"))?;
+    Some(Categories::only(named))
+}
+
 fn field(key: &str) -> Option<Field> {
     match key {
         "from" => Some(Field::From),
@@ -91,6 +114,7 @@ fn field(key: &str) -> Option<Field> {
         "bcc" => Some(Field::Bcc),
         "subject" => Some(Field::Subject),
         "filename" => Some(Field::Filename),
+        "list" => Some(Field::List),
         _ => None,
     }
 }
@@ -103,6 +127,8 @@ fn location(value: &str) -> Option<Location> {
         "archive" => MailboxRole::Archive,
         "trash" | "bin" => MailboxRole::Trash,
         "spam" | "junk" => MailboxRole::Junk,
+        "important" => MailboxRole::Important,
+        "snoozed" => return Some(Location::Snoozed),
         "anywhere" | "all" => return Some(Location::Anywhere),
         _ => return None,
     };

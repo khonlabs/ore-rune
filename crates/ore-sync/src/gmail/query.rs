@@ -2,7 +2,7 @@
 //! API and its IMAP server (X-GM-RAW) both search by.
 
 use ore_core::search::{DateBound, Field, Term};
-use ore_core::{SearchQuery, TimeZone, Timestamp};
+use ore_core::{Categories, Category, SearchQuery, TimeZone, Timestamp};
 
 /// `query` in Gmail's search words: each group of terms one word, its terms in braces when there
 /// are several (any of them). Dates are the moments they stand for in `tz`, in seconds.
@@ -23,11 +23,25 @@ pub(crate) fn words(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Strin
         |wanted: Option<bool>, yes: &str, no: &str| wanted.map(|wanted| if wanted { yes } else { no }.to_owned());
     words.extend(mark(query.unread, "is:unread", "is:read"));
     words.extend(mark(query.flagged, "is:starred", "-is:starred"));
+    words.extend(mark(query.important, "is:important", "-is:important"));
+    words.extend(query.categories.map(categories).filter(|words| !words.is_empty()));
     words.extend(mark(query.attachment, "has:attachment", "-has:attachment"));
     // In bytes, so Gmail weighs a K as Ore does.
     words.extend(query.larger.map(|size| format!("larger:{size}")));
     words.extend(query.smaller.map(|size| format!("smaller:{size}")));
     words.join(" ")
+}
+
+/// Mail in one of `wanted`. Primary is the mail no other category takes, as Ore reads Gmail's
+/// labels, so with it the rest are left out instead: nothing, when it is every category.
+fn categories(wanted: Categories) -> String {
+    let named = |categories: Categories, sign: &str| -> Vec<String> {
+        categories.iter().map(|category| format!("{sign}category:{}", category.name())).collect()
+    };
+    if wanted.has(Category::Primary) {
+        return named(wanted.others(), "-").join(" ");
+    }
+    format!("{{{}}}", named(wanted, "").join(" "))
 }
 
 /// `term` as one of Gmail's search words.
@@ -40,6 +54,7 @@ fn term(term: &Term) -> String {
         Field::Bcc => "bcc:",
         Field::Subject => "subject:",
         Field::Filename => "filename:",
+        Field::List => "list:",
     };
     let sign = if term.negated { "-" } else { "" };
     format!("{sign}{field}{}", quoted(&term.value, term.phrase))

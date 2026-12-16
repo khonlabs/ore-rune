@@ -53,7 +53,7 @@ pub use address::{
     typing_entry, unescape_quoted_pairs, with_entries,
 };
 pub use body::{Body, Content, InlineImage};
-pub use category::{Category, Tabs, Traits};
+pub use category::{Categories, Category, Tabs, Traits};
 pub use change::{Change, Placement, Refile};
 pub use compose::Answer;
 pub use document::Document;

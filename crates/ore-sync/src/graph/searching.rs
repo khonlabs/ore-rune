@@ -191,8 +191,8 @@ fn is_hit(entry: &Message, wanted: &Wanted, folders: &Folders, search: &ServerSe
 }
 
 /// What `query` asks of Outlook, its dates the moments they stand for in `tz`; none for a query
-/// that asks nothing. Refused when the words it asks for are all left out: KQL finds mail by what
-/// it holds.
+/// that asks nothing. Refused for a mailing list, and when the words it asks for are all left out:
+/// KQL finds mail by what it holds.
 fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<Wanted>, ServerError> {
     let after = query.after.and_then(|bound: DateBound| bound.resolve(now, tz));
     let before = query.before.and_then(|bound: DateBound| bound.resolve(now, tz));
@@ -201,9 +201,12 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
     for group in &query.clauses {
         match group.as_slice() {
             [] => {}
-            [term] if term.negated => left_out.push(kql_term(term)),
-            [term] => held.push(kql_term(term)),
-            terms => held.push(format!("({})", terms.iter().map(kql_term).collect::<Vec<_>>().join(" OR "))),
+            [term] if term.negated => left_out.push(kql_term(term)?),
+            [term] => held.push(kql_term(term)?),
+            terms => {
+                let terms = terms.iter().map(kql_term).collect::<Result<Vec<_>, _>>()?;
+                held.push(format!("({})", terms.join(" OR ")));
+            }
         }
     }
     let day = |at: Timestamp, by: i64| {
@@ -245,8 +248,9 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
     }))
 }
 
-/// `term` in KQL, without its sign: one excluded is said so by where it stands.
-fn kql_term(term: &Term) -> String {
+/// `term` in KQL, without its sign: one excluded is said so by where it stands. Refused for a
+/// mailing list, which KQL has no word for.
+fn kql_term(term: &Term) -> Result<String, ServerError> {
     let property = match term.field {
         Field::Any => "",
         Field::From => "from:",
@@ -255,8 +259,9 @@ fn kql_term(term: &Term) -> String {
         Field::Bcc => "bcc:",
         Field::Subject => "subject:",
         Field::Filename => "attachment:",
+        Field::List => return Err(ServerError::Refused("Outlook can’t search by mailing list.".to_owned())),
     };
-    format!("{property}{}", kql_value(&term.value, term.phrase))
+    Ok(format!("{property}{}", kql_value(&term.value, term.phrase)))
 }
 
 /// `value` as KQL reads it as it is: quoted when it is a phrase, or holds what KQL would read

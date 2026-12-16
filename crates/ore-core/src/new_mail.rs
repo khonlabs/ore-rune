@@ -9,6 +9,10 @@
 //! told of once ([`Told`]), oldest first so the newest ends on top, and more than [`BURST`] at once
 //! become one [`Summary`].
 //!
+//! The person says which of it they are told of ([`Notify`]): none, what shows under Primary of the
+//! Inbox's tabs, or all of it. What they aren't told of counts towards no burst, and is never told
+//! of later, should they choose otherwise.
+//!
 //! A notice is out of date once none of the messages it tells of still waits to be read in an Inbox
 //! — read, filed, trashed or deleted, here or on another device — and is then taken back
 //! ([`Posted`]).
@@ -17,7 +21,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::{AccountId, Flags, MailStore, MailboxRole, Message, MessageId, ThreadId};
+use crate::{AccountId, Category, Flags, MailStore, MailboxRole, Message, MessageId, Tabs, ThreadId};
 
 /// More messages than this at once are told of as one summary.
 pub const BURST: usize = 5;
@@ -31,6 +35,70 @@ pub const RECENT: SignedDuration = SignedDuration::from_hours(3 * 24);
 pub const TOLD: usize = 1000;
 /// How many notices [`Posted`] keeps; the oldest are forgotten first.
 pub const POSTED: usize = 200;
+
+/// Which new mail the person is told of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Notify {
+    /// None.
+    Off,
+    /// What shows under the Inbox's Primary tab, as Gmail tells of: all of it while the Inbox has
+    /// no tabs.
+    #[default]
+    Primary,
+    /// All of it, whichever tab it shows under.
+    All,
+}
+
+impl Notify {
+    /// Every choice, in the order Settings offers them.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Primary, Self::All];
+
+    /// What Settings calls it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Primary => "Primary",
+            Self::All => "All",
+        }
+    }
+
+    /// The name it is kept under. Never changed: a choice an earlier Ore kept reads by it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Primary => "primary",
+            Self::All => "all",
+        }
+    }
+
+    /// The choice kept as `name`, if it is one.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|notify| notify.name() == name)
+    }
+
+    /// Whether the person is told of any new mail.
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
+}
+
+/// What decides which new mail the person is told of: their choice, and the tabs the Inbox has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rule {
+    pub notify: Notify,
+    pub tabs: Tabs,
+}
+
+impl Rule {
+    /// Whether the person is told of `message`, new mail in `store`.
+    fn tells_of(self, store: &MailStore, message: &Message) -> bool {
+        match self.notify {
+            Notify::Off => false,
+            Notify::Primary => store.tab_of(message, self.tabs) == Category::Primary,
+            Notify::All => true,
+        }
+    }
+}
 
 /// A message told of on its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,12 +153,14 @@ impl Announcement {
 }
 
 /// What to tell of the messages that `arrived` in `account`, the pass having begun at `now`: None
-/// when none is new mail, or every one was told of before. Those told of are noted in `told`.
+/// when none is new mail `rule` tells of, or every one was told of before. All the new mail is
+/// noted in `told`, what `rule` leaves out too, so that none of it is told of later.
 pub fn announce(
     store: &MailStore,
     account: AccountId,
     arrived: &[MessageId],
     now: Timestamp,
+    rule: Rule,
     told: &mut Told,
 ) -> Option<Announcement> {
     let owner = store.account(account)?;
@@ -101,7 +171,7 @@ pub fn announce(
         .filter(|message| !owner.owns(&message.from.email) && is_recent(message.received, now))
         .collect();
     fresh.sort_by_key(|message| (message.received, message.id));
-    fresh.retain(|message| told.admit(message));
+    fresh.retain(|message| told.admit(message) && rule.tells_of(store, message));
     if fresh.is_empty() {
         return None;
     }
@@ -165,16 +235,16 @@ fn summary(account: AccountId, messages: &[&Message]) -> Summary {
     }
 }
 
-/// The messages already told of, so that none is told of twice: a message read again, or a copy
-/// of one delivered twice. Copies are known by their Message-ID; a message without one by its own
-/// id. Remembers the last [`TOLD`].
+/// The new mail already met, told of or left out, so that none is told of twice, or late: a message
+/// read again, or a copy of one delivered twice. Copies are known by their Message-ID; a message
+/// without one by its own id. Remembers the last [`TOLD`].
 #[derive(Debug, Default)]
 pub struct Told {
     order: VecDeque<Known>,
     known: HashSet<Known>,
 }
 
-/// How a message told of is known again.
+/// How a message met is known again.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Known {
     /// By its Message-ID, whatever its case, spaces and angle brackets.
@@ -188,7 +258,7 @@ impl Told {
         Self::default()
     }
 
-    /// Notes `message` as told of: false when it, or a copy of it, was told of before.
+    /// Notes `message` as met: false when it, or a copy of it, was before.
     fn admit(&mut self, message: &Message) -> bool {
         let known = known(message);
         if !self.known.insert(known.clone()) {

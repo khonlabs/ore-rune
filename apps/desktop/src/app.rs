@@ -11,6 +11,7 @@ mod disk;
 #[cfg(test)]
 pub(crate) mod fake_web;
 mod files;
+mod filing;
 mod history;
 mod icon;
 mod invitations;

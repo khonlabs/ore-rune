@@ -2,8 +2,9 @@
 //! the parsed query for itself: the store in memory, the local full-text index, a server.
 //!
 //! Supports free text, `"exact phrases"`, `-excluded` terms, `OR` between terms, `from:` `to:`
-//! `cc:` `bcc:` `subject:` `filename:`, `has:attachment`, `larger:`/`smaller:`/`size:` (`5M`, `200K`, bytes), `is:unread|read|flagged|starred|unflagged`,
-//! `in:<role>|anywhere|<label>`, `label:<role>|<label>`, `after:`/`before:` (`2026/01/31`, `2026-01-31`, or a
+//! `cc:` `bcc:` `subject:` `filename:` `list:`, `has:attachment`, `larger:`/`smaller:`/`size:` (`5M`, `200K`, bytes),
+//! `is:unread|read|flagged|starred|unflagged|important|muted`, `category:primary|promotions|social|updates|forums`,
+//! `in:<role>|snoozed|anywhere|<label>`, `label:<role>|<label>`, `after:`/`before:` (`2026/01/31`, `2026-01-31`, or a
 //! Buddhist Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`).
 
 mod bodies;
@@ -27,7 +28,7 @@ pub use matcher::{Matcher, Searchable};
 pub(crate) use text::words;
 pub use text::{Folded, Needle, Reach, fold, word_ranges};
 
-use crate::{Mailbox, MailboxRole};
+use crate::{Categories, Mailbox, MailboxRole};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SearchQuery {
@@ -44,6 +45,12 @@ pub struct SearchQuery {
     pub unread: Option<bool>,
     /// `is:flagged` (true) or `is:unflagged` (false).
     pub flagged: Option<bool>,
+    /// `is:important` (true) or `-is:important` (false).
+    pub important: Option<bool>,
+    /// `is:muted` (true) or `-is:muted` (false).
+    pub muted: Option<bool>,
+    /// `category:`: mail the Inbox's tabs sort into one of these.
+    pub categories: Option<Categories>,
     /// `has:attachment` (true) or `-has:attachment` (false).
     pub attachment: Option<bool>,
     /// `larger:` (or `size:`): mail of more bytes than this.
@@ -80,6 +87,14 @@ pub enum Field {
     Bcc,
     Subject,
     Filename,
+    /// The mailing list mail came through, by its name or its address ([`list_id`]).
+    List,
+}
+
+/// A mailing list's address, as typed after `list:`, the way its `List-Id` header writes it: a dot
+/// in place of the `@` (`users@lists.example` is `users.lists.example`).
+pub fn list_id(typed: &str) -> String {
+    typed.replace('@', ".")
 }
 
 /// Where `in:` or `label:` looks.
@@ -87,6 +102,8 @@ pub enum Field {
 pub enum Location {
     /// Every account's mailbox with this role.
     Role(MailboxRole),
+    /// Every account's snoozed mail.
+    Snoozed,
     /// Everywhere, Trash and Junk included.
     Anywhere,
     /// Every account's label or folder of this name, as Gmail's `label:` reads it ([`names`]).
@@ -159,6 +176,9 @@ impl SearchQuery {
             || self.location.is_some()
             || self.unread.is_some()
             || self.flagged.is_some()
+            || self.important.is_some()
+            || self.muted.is_some()
+            || self.categories.is_some()
             || self.attachment.is_some()
             || self.larger.is_some()
             || self.smaller.is_some()

@@ -29,7 +29,10 @@ mod property {
     /// How to stop a list's mail (PidTagListUnsubscribe): mail sent to many at once.
     pub const LIST_UNSUBSCRIBE: &str = "String 0x1045";
 
-    pub const ALL: [&str; 4] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE];
+    /// `List-Id`, where Exchange keeps it among the internet header fields the message came with.
+    pub const LIST_ID: &str = "String {00020386-0000-0000-C000-000000000046} Name List-Id";
+
+    pub const ALL: [&str; 5] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID];
 }
 
 /// A message as Graph describes it: as much as the request asked for of it.
@@ -201,6 +204,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         references: message.property(property::REFERENCES).map(message_ids).map(trim_references).unwrap_or_default(),
         thread_hint: message.conversation_id.clone(),
         size: None,
+        list_id: message.property(property::LIST_ID).map(single_line).filter(|id| !id.trim().is_empty()),
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
         category,

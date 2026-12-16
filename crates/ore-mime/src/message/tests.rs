@@ -238,3 +238,14 @@ fn a_lists_message_says_how_to_leave_it() {
     let plain = ParsedMessage::parse(b"Content-Type: text/plain\r\n\r\nHi.").content();
     assert_eq!(plain.body.unsubscribe, None, "mail from a person names no list");
 }
+
+#[test]
+fn the_mailing_list_a_message_came_through_is_read_from_its_list_id() {
+    let list = |fields: &str| HeaderSummary::of_message(format!("From: a@x.com\r\n{fields}\r\n").as_bytes()).list_id;
+    assert_eq!(list(""), None);
+    assert_eq!(list("List-Id: \r\n"), None, "named nothing");
+    let named = list("List-Id: Rust Users\r\n <rust-users.lists.example>\r\n");
+    assert_eq!(named.as_deref(), Some("Rust Users <rust-users.lists.example>"), "on one line");
+    let thai = list("List-Id: =?UTF-8?B?4LiC4LmI4Liy4Lin?= <news.example>\r\n");
+    assert_eq!(thai.as_deref(), Some("ข่าว <news.example>"));
+}

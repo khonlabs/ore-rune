@@ -1,9 +1,12 @@
 use ore_core::Platform;
+use ore_core::new_mail::Notify;
 use rune::Runtime;
 
 use super::{NotificationAccess, purpose, system_settings, why_unavailable};
 use crate::Choice;
-use crate::tests::{Host, element, opened, press, settle, shown};
+use crate::tests::{Host, element, opened, pick_of, press, settle, shown};
+
+const NEW_MAIL: &str = "settings-notify-new-mail";
 
 /// What stands in the way, as the row under the switch says it.
 fn words(rt: &Runtime<Host>) -> Option<String> {
@@ -20,13 +23,15 @@ fn general(access: Option<NotificationAccess>) -> Runtime<Host> {
 }
 
 #[test]
-fn new_mail_is_told_of_until_the_person_turns_it_off() {
+fn new_mail_in_primary_is_told_of_until_the_person_asks_for_all_of_it_or_none() {
     let mut rt = general(None);
-    assert!(rt.state.choices.notify_new_mail);
-    press(&mut rt, "settings-notify-new-mail");
-    assert_eq!(rt.state.made, [Choice::NotifyNewMail(false)]);
-    press(&mut rt, "settings-notify-new-mail");
-    assert!(rt.state.choices.notify_new_mail);
+    assert_eq!(rt.state.choices.notify_new_mail, Notify::Primary);
+    for (name, notify) in [("All", Notify::All), ("Off", Notify::Off), ("Primary", Notify::Primary)] {
+        pick_of(&mut rt, NEW_MAIL, name);
+        assert_eq!(rt.state.made.last(), Some(&Choice::NotifyNewMail(notify)));
+        assert_eq!(rt.state.choices.notify_new_mail, notify);
+    }
+    assert_eq!(rt.state.made.len(), 3, "no other choice was made");
 }
 
 #[test]
@@ -42,7 +47,7 @@ fn events_alert_until_the_person_turns_it_off() {
 fn nothing_stands_in_the_way_while_the_system_shows_them_or_hasnt_said() {
     for access in [None, Some(NotificationAccess::Allowed)] {
         let rt = general(access);
-        assert!(shown(&rt, "settings-notify-new-mail"));
+        assert!(shown(&rt, NEW_MAIL));
         assert!(shown(&rt, "settings-event-alerts"));
         assert_eq!(words(&rt), None, "{access:?}");
     }
@@ -64,7 +69,9 @@ fn notifications_the_person_turned_off_for_ore_are_turned_back_on_in_the_systems
         }
     }
 
-    press(&mut rt, "settings-notify-new-mail");
+    pick_of(&mut rt, NEW_MAIL, "All");
+    assert!(words(&rt).is_some_and(|words| words.contains("told of new mail")), "told of all of it, as of Primary's");
+    pick_of(&mut rt, NEW_MAIL, "Off");
     assert!(words(&rt).is_some_and(|words| words.ends_with("to be alerted before events.")), "events still alert");
     press(&mut rt, "settings-event-alerts");
     assert_eq!(words(&rt), None, "both off in Ore, nothing stands in their way");

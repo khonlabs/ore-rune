@@ -48,6 +48,7 @@ fn header(n: usize) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        list_id: None,
         category: ore_core::Category::Primary,
     }
 }
@@ -153,6 +154,6 @@ fn a_search_looks_only_where_the_server_has_mailboxes_for_it() {
     settle(&mut rt, &woken);
     let search = rt.state.server_search().expect("the servers were asked");
     assert!(search.reaches_none(), "its server has no Sent mailbox");
-    assert!(shows(&rt, "No account has a mailbox on its server for this search."));
+    assert!(shows(&rt, "No account’s server can search for this."));
     assert_eq!(server.calls(), calls, "and it was asked nothing");
 }
