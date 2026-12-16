@@ -108,6 +108,13 @@ impl Provider {
         matches!(self, Self::Gmail | Self::GmailImap(_))
     }
 
+    /// Whether the account's mail is sorted into the Inbox's categories as it comes in, by its
+    /// server or by Ore. iCloud's never is: it all shows under Primary, but for the senders the
+    /// person sorts themselves.
+    pub fn has_categories(&self) -> bool {
+        !matches!(self, Self::Icloud(_))
+    }
+
     /// Whether the account's server lists the other addresses it sends from, as the Gmail API
     /// does: they are read from it ([`Account::listed_aliases`]), and the person adds them there,
     /// not in Ore. Gmail's IMAP server lists none, so the person adds them in Ore.

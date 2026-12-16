@@ -34,10 +34,12 @@ impl TabCounts {
 
 impl MailStore {
     /// The category `message` is sorted into: where the person sorted its sender, else what it
-    /// came in as.
+    /// came in as, or Primary in an account whose mail isn't sorted as it comes in
+    /// ([`Provider::has_categories`](crate::Provider::has_categories)).
     pub fn category_of(&self, message: &Message) -> Category {
-        let sorted = self.account(message.account).and_then(|account| account.sorts(&message.from.email));
-        sorted.unwrap_or(message.category)
+        let Some(account) = self.account(message.account) else { return message.category };
+        let came_in = if account.provider.has_categories() { message.category } else { Category::Primary };
+        account.sorts(&message.from.email).unwrap_or(came_in)
     }
 
     /// The tab of the Inbox `message` shows under while `tabs` are on: its category's, or

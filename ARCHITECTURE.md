@@ -1712,7 +1712,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **ผู้ส่งที่จัดเอง** — `Action::Sort(Category)` (undo ได้, ไม่ขอ server): จัดผู้ส่งของเมลที่เลือกเข้าแท็บนั้นใน
   `Account::sorted` (`SortedSender { email, category }`, ไม่สนตัวพิมพ์) → เมลของคนนั้นใน account นั้น ทั้งที่มีแล้วและที่จะมา
   อยู่แท็บนั้น; จัดเข้าหมวดเดิมไม่เปลี่ยนอะไร; notice "Moved to Promotions"
-- **หมวดที่แสดง** — `MailStore::category_of(id)` = ที่ผู้ส่งถูกจัด ไม่งั้นหมวดของเมล; `tab_of(id, tabs)` พับหมวดที่ปิดอยู่เข้า
+- **หมวดที่แสดง** — `MailStore::category_of(id)` = ที่ผู้ส่งถูกจัด ไม่งั้นหมวดของเมล (account iCloud: Primary เสมอ ไม่ใช้ที่ Ore เดา,
+  `Provider::has_categories`); `tab_of(id, tabs)` พับหมวดที่ปิดอยู่เข้า
   Primary; `in_tab`, `unread_in_tabs(listed, tabs, conversations)` → `TabCounts` (นับ conversation เมื่อรวม conversation)
 - **เปิดแท็บไหน (`Tabs`)** — bitset ของหมวดนอก Primary (`Tabs::DEFAULT` = Promotions + Social + Updates, Forums ปิด);
   Primary มีเองเมื่อเปิดอย่างน้อยหนึ่ง; ไม่เปิดเลย → ไม่มีแถบ; Settings › General › Inbox Tabs สวิตช์ต่อหมวด
