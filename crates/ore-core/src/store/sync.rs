@@ -3,9 +3,9 @@
 //! refuses the set and leaves the store as it was. What the server says stands over what the store
 //! held, but for what the server is yet to be asked, which stays made over it
 //! ([`request`](crate::request)): a message deleted for good here stays gone. A message known here
-//! alone has no name on a server, so no change set reaches it, but for the copy Sent keeps of a
-//! message sent: once the server's copy comes, known by its Message-ID, it takes that one's place,
-//! and its body comes from the server.
+//! alone has no name on a server, so no change set reaches it, but for the stand-in filed for a
+//! message sent: once the server's copy comes, it takes that one's place, and its body comes from
+//! the server ([`standing_in`](super::standing_in)).
 //!
 //! A draft written here is the one to keep while its upload waits ([`uploads`](super::uploads)),
 //! and its server's copy, known by the draft's id, is no more than that: it changes how the draft
@@ -134,9 +134,15 @@ impl MailStore {
             self.forget_scope(account, &changes.scope, scope_mailbox);
         }
         let mut inserted = Vec::new();
+        let mut arrived = Vec::new();
         for (mailboxes, header) in upserts {
-            if !self.is_doomed(account, &header.reference) {
-                inserted.extend(self.upsert(account, header, mailboxes));
+            if self.is_doomed(account, &header.reference) {
+                continue;
+            }
+            let Some(Inserted { id, named_anew }) = self.upsert(account, header, mailboxes) else { continue };
+            inserted.push(id);
+            if arrives && named_anew {
+                arrived.push(id);
             }
         }
         for (reference, mailboxes) in placements {
@@ -154,16 +160,19 @@ impl MailStore {
             }
             self.undoom(account, reference);
         }
+        if changes.cursor.is_some() && changes.reading == (Reading::On { more: false }) {
+            self.relieve_stand_ins(account, &changes.scope);
+        }
         self.advance(account, changes.scope, changes.cursor, changes.reached_end, changes.reading);
         inserted.retain(|id| self.messages.contains_key(id));
-        let arrived = if arrives { inserted.clone() } else { Vec::new() };
+        arrived.retain(|id| self.messages.contains_key(id));
         Ok(Applied { inserted, arrived })
     }
 
     /// Takes `header` as the message its server calls by its name, filed in `mailboxes`: in place
-    /// of the message of that name here, or of the one filed here first it is the server's copy of,
-    /// or as the copy of a draft written here. Gives the message when it is new here.
-    fn upsert(&mut self, account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Option<MessageId> {
+    /// of the message of that name here, or of the stand-in it is the server's copy of, or as the
+    /// copy of a draft written here. Gives the message when it came in whole, with an id of its own.
+    fn upsert(&mut self, account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Option<Inserted> {
         let copy =
             ServerCopy { reference: header.reference.clone(), mailboxes: mailboxes.clone(), flags: header.flags };
         let known = self.servers.named(account, &copy.reference);
@@ -190,15 +199,15 @@ impl MailStore {
                 self.show_server_state(account, id, copy);
             }
             _ => {
-                // The message of that name changed beyond what changes on a server, or this is
-                // the server's copy of one filed here first: either gives way to the server's.
-                if let Some(stale) = known.or_else(|| self.filed_here_first(account, &new)) {
+                // The message of that name changed beyond what changes on a server, or is the
+                // stand-in for this one, named or not: either gives way to the server's.
+                if let Some(stale) = known.or_else(|| self.stand_in_for(account, &new)) {
                     self.remove(stale);
                 }
                 let id = MessageId(self.last_message + 1);
                 self.insert_checked(id, new);
                 self.keep_copy(account, id, copy);
-                return known.is_none().then_some(id);
+                return Some(Inserted { id, named_anew: known.is_none() });
             }
         }
         None
@@ -250,17 +259,6 @@ impl MailStore {
         } else {
             self.remove(id);
         }
-    }
-
-    /// The message of `account` that `new` is the server's copy of, filed here before the server
-    /// had it: the copy of a message sent that Sent keeps. It has `new`'s Message-ID and is here
-    /// alone, with no copy on a server; a draft of Ore's has no Message-ID, so it is never one.
-    fn filed_here_first(&self, account: AccountId, new: &NewMessage) -> Option<MessageId> {
-        let message_id = message_id(new.message_id.clone())?;
-        self.threads.conversation_naming(account, &message_id).iter().copied().find(|&id| {
-            self.servers.copy(id).is_none()
-                && self.messages.get(&id).is_some_and(|m| m.message_id.as_deref() == Some(&message_id))
-        })
     }
 
     /// Changes the server's copy of the message it calls `reference` as `change` says, and shows
@@ -381,6 +379,13 @@ impl MailStore {
         self.servers.set_progress(account, scope, progress);
         Ok(())
     }
+}
+
+/// A message a change set brought whole, its body yet to come.
+struct Inserted {
+    id: MessageId,
+    /// Whether its server's name for it was new here: no message of that name gave way to it.
+    named_anew: bool,
 }
 
 /// An account's mailboxes by their names on its server.

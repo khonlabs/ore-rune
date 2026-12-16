@@ -128,8 +128,9 @@ impl<S: Submission> GmailImapTransport<S> {
 }
 
 impl<S: Submission> Transport for GmailImapTransport<S> {
-    fn send(&mut self, message: &Built) -> Result<(), SendError> {
-        smtp::submit(&mut self.submission, message)
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
+        // SMTP has no word for what Gmail calls the copy it keeps.
+        smtp::submit(&mut self.submission, message).map(|()| None)
     }
 
     fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {

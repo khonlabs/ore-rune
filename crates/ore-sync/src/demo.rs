@@ -349,9 +349,10 @@ impl DemoSession {
 }
 
 impl Transport for DemoTransport {
-    fn send(&mut self, message: &Built) -> Result<(), SendError> {
-        // It answers at once, or turns the message back: it never leaves one in doubt.
-        call(&self.server).and_then(|mut server| server.send(message)).map_err(SendError::TurnedBack)
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
+        // It answers at once, or turns the message back: it never leaves one in doubt. As most
+        // servers, it doesn't say what it calls the copy it keeps.
+        call(&self.server).and_then(|mut server| server.send(message)).map(|()| None).map_err(SendError::TurnedBack)
     }
 
     fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {

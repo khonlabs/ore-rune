@@ -6,7 +6,7 @@
 //! ([`Transport::file_sent`]), once the message has gone.
 
 use ore_core::outbox::Failure;
-use ore_core::{RemoteMailboxId, ServerError};
+use ore_core::{RemoteMailboxId, RemoteRef, ServerError};
 use ore_mime::builder::Built;
 
 /// What hands an account's mail to its server, for the server to deliver. Making one does no work:
@@ -16,7 +16,9 @@ pub trait Transport: Send {
     /// Hands `message`, built to be sent, to the server to deliver to its envelope's recipients.
     /// A server that keeps a copy of what it sends ([`Provider::keeps_sent`](ore_core::Provider::keeps_sent))
     /// has it in the account's Sent once it has taken it, Bcc included, for the next sync to find.
-    fn send(&mut self, message: &Built) -> Result<(), SendError>;
+    /// Gives the name the server keeps that copy under, where it says: the one sure way to know the
+    /// copy when it comes, as a server may send the message under a Message-ID of its own.
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError>;
 
     /// Files the copy of `message`, which went, in `sent`, the account's Sent on its server: read,
     /// naming its Bcc recipients, for the next sync to find. Unless a message with its Message-ID

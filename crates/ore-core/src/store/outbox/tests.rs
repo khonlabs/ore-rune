@@ -4,7 +4,7 @@ use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, PERSONAL_SENT};
 use crate::store::sync::tests::{HOME, WORK};
 use crate::{
-    AccountId, Address, DraftId, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved, Scope, Unsendable,
+    AccountId, Address, DraftId, Flags, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved, Scope, Unsendable,
     outbox::Failure,
 };
 
@@ -14,6 +14,12 @@ fn at(seconds: i64) -> Timestamp {
 
 fn stamp() -> Stamp {
     Stamp { date: at(0), unique: 7 }
+}
+
+/// What a server says that took a message handed over as `message_id`, and doesn't say what it
+/// calls the copy it keeps.
+pub(in crate::store) fn unnamed(message_id: &str) -> Receipt {
+    Receipt { message_id: message_id.to_owned(), kept_as: None }
 }
 
 fn store() -> MailStore {
@@ -135,7 +141,7 @@ fn closing_starts_every_held_message_on_its_way_and_no_other() {
 #[test]
 fn a_message_delivered_is_filed_in_sent_in_its_conversation() {
     let (mut store, id, answered) = sending();
-    let copy = store.delivered(id, "abc@ore.example", at(6)).unwrap();
+    let copy = store.delivered(id, &unnamed("abc@ore.example"), at(6)).unwrap();
 
     assert_eq!(store.outbox().count(), 0);
     assert_eq!(in_mailbox(&store, PERSONAL_SENT)[0], copy, "the newest in Sent");
@@ -162,9 +168,9 @@ fn a_message_not_on_its_way_isnt_delivered() {
     let mut store = store();
     let (draft, _) = reply(&mut store);
     let id = store.queue(draft, stamp(), at(5)).unwrap();
-    assert_eq!(store.delivered(id, "abc@ore.example", at(6)), None);
+    assert_eq!(store.delivered(id, &unnamed("abc@ore.example"), at(6)), None);
     assert_eq!(phase(&store, id), Phase::Held { until: at(5) });
-    assert_eq!(store.delivered(OutboxId(99), "abc@ore.example", at(6)), None);
+    assert_eq!(store.delivered(OutboxId(99), &unnamed("abc@ore.example"), at(6)), None);
 }
 
 #[test]
@@ -288,7 +294,7 @@ fn a_later_change_to_a_message_in_the_outbox_stands() {
 
 /// HOME (IMAP, whose server keeps no copy of what it sends) with a Sent on its server, and WORK
 /// (Gmail, whose server does) with one, nothing to save.
-fn filing() -> MailStore {
+pub(in crate::store) fn filing() -> MailStore {
     use crate::store::sync::tests::{home_listing, listed, name, work_listing};
     let mut store = listed();
     let with_sent = |mut listing: Vec<RemoteMailbox>, remote: &str| {
@@ -302,7 +308,7 @@ fn filing() -> MailStore {
 }
 
 /// A message from `account` of `store` put in the outbox at 0 and on its way at 5.
-fn sending_from(store: &mut MailStore, account: AccountId) -> OutboxId {
+pub(in crate::store) fn sending_from(store: &mut MailStore, account: AccountId) -> OutboxId {
     let mut draft = Draft::start(DraftId::new("D-9"), &Prefill::default(), store.account(account).unwrap());
     draft.to = "ploy@ore.example".to_owned();
     draft.subject = "Lunch".to_owned();
@@ -321,7 +327,7 @@ fn a_message_whose_server_keeps_no_copy_is_filed_in_its_sent_too() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
     let queued = store.queued(id).unwrap().clone();
-    let filed = store.delivered(id, "abc@home.example", at(6)).unwrap();
+    let filed = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
 
     let sent = store.mailbox_with_role(HOME, MailboxRole::Sent).unwrap().id;
     assert_eq!(in_mailbox(&store, sent), [filed], "filed here at once");
@@ -353,7 +359,7 @@ fn a_message_whose_server_keeps_no_copy_is_filed_in_its_sent_too() {
 fn a_copy_not_filed_for_now_is_tried_again_and_one_turned_down_is_given_up() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
-    store.delivered(id, "abc@home.example", at(6));
+    store.delivered(id, &unnamed("abc@home.example"), at(6));
     store.file_due(at(6));
     store.take_changes();
 
@@ -387,12 +393,12 @@ fn a_copy_not_filed_for_now_is_tried_again_and_one_turned_down_is_given_up() {
 fn a_copy_is_left_to_a_server_that_keeps_its_own_or_to_no_sent_on_the_server() {
     let mut store = filing();
     let id = sending_from(&mut store, WORK);
-    assert!(store.delivered(id, "abc@work.example", at(6)).is_some(), "filed here");
+    assert!(store.delivered(id, &unnamed("abc@work.example"), at(6)).is_some(), "filed here");
     assert_eq!(store.sent_copy(id), None, "Gmail files what it sends");
     assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id]);
 
     let (mut store, id, _) = sending();
-    assert!(store.delivered(id, "abc@ore.example", at(6)).is_some());
+    assert!(store.delivered(id, &unnamed("abc@ore.example"), at(6)).is_some());
     assert_eq!(store.sent_copy(id), None, "a Sent known here alone");
     assert!(store.file_due(at(99)).is_empty());
 }
@@ -401,7 +407,7 @@ fn a_copy_is_left_to_a_server_that_keeps_its_own_or_to_no_sent_on_the_server() {
 fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
-    store.delivered(id, "abc@home.example", at(6));
+    store.delivered(id, &unnamed("abc@home.example"), at(6));
     store.file_due(at(6));
     let accounts = store.accounts().iter().map(|a| (a.clone(), store.mailboxes_of(a.id).cloned().collect()));
     let saved = Saved {
@@ -433,7 +439,7 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
 fn a_copy_to_file_is_work_left_undone_and_goes_with_its_account() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
-    store.delivered(id, "abc@home.example", at(6));
+    store.delivered(id, &unnamed("abc@home.example"), at(6));
     assert_eq!(store.pending_work(HOME).changes, 1, "Sent on the server doesn't have it yet");
     assert_eq!(store.pending_work(WORK).changes, 0);
     store.take_changes();

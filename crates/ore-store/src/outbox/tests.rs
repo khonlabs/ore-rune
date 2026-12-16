@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 use ore_core::outbox::Failure;
-use ore_core::{MailStore, MailboxRole, Phase, RemoteMailbox, ServerError, Stage, Stamp, fixture};
+use ore_core::{MailStore, MailboxRole, Phase, Receipt, RemoteMailbox, ServerError, Stage, Stamp, fixture};
 use rusqlite::Connection;
 
 use crate::Database;
@@ -22,6 +22,11 @@ fn sent(files: &[(&str, &[u8])]) -> (MailStore, ore_core::OutboxId, Database) {
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     (store, id, db)
+}
+
+/// What a server says that took a message handed over as `message_id`.
+fn unnamed(message_id: &str) -> Receipt {
+    Receipt { message_id: message_id.to_owned(), kept_as: None }
 }
 
 fn count(db: &Database, sql: &str) -> i64 {
@@ -184,7 +189,7 @@ fn sending_to_file(files: &[(&str, &[u8])]) -> (MailStore, ore_core::OutboxId, D
 #[test]
 fn a_copy_for_sent_keeps_its_row_and_files_until_it_is_filed() {
     let (mut store, id, mut db) = sending_to_file(&[("plan.txt", b"plan")]);
-    store.delivered(id, "abc@home.example", at(1)).unwrap();
+    store.delivered(id, &unnamed("abc@home.example"), at(1)).unwrap();
     db.save(&store.take_changes()).unwrap();
     let loaded = db.load().unwrap();
     assert!(loaded.outbox.is_empty(), "gone");
@@ -212,7 +217,7 @@ fn a_copy_for_sent_keeps_its_row_and_files_until_it_is_filed() {
 #[test]
 fn a_message_sent_and_gone_between_saves_is_written_whole_as_its_copy() {
     let (mut store, id) = on_its_way(&[("plan.txt", b"plan")]);
-    store.delivered(id, "abc@home.example", at(1)).unwrap();
+    store.delivered(id, &unnamed("abc@home.example"), at(1)).unwrap();
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
@@ -230,7 +235,7 @@ fn a_copy_for_sent_holding_what_no_ore_writes_is_refused() {
         "UPDATE outbox SET stage = 'copy-filed'",
     ] {
         let (mut store, id, mut db) = sending_to_file(&[]);
-        store.delivered(id, "abc@home.example", at(1)).unwrap();
+        store.delivered(id, &unnamed("abc@home.example"), at(1)).unwrap();
         db.save(&store.take_changes()).unwrap();
         db.connection.execute(corrupt, []).unwrap();
         assert!(matches!(db.load(), Err(crate::Error::Corrupt(_))), "{corrupt}");

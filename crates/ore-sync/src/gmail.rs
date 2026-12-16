@@ -181,7 +181,7 @@ pub struct GmailTransport {
 }
 
 impl Transport for GmailTransport {
-    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
         // Asked before anything goes, so that a failure turns the message back whole.
         let from = &message.envelope.from;
         if !same_email(from, &self.address) {

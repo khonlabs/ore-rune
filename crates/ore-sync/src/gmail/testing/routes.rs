@@ -272,6 +272,7 @@ fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body
     match path {
         "/messages/send" => {
             let thread = thread_asked(&metadata["threadId"]).unwrap_or_else(|| state.name("t"));
+            let source = state.renamed(&source);
             let id = state.add(source, vec![SENT.to_owned()], received, thread);
             state.describe(&id, "minimal").map_or_else(not_found, ok)
         }

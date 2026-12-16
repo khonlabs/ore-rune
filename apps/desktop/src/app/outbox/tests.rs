@@ -7,7 +7,7 @@ use ore_core::request::HOLD;
 use ore_core::sync::Status;
 use ore_core::{
     Account, AccountId, Draft, DraftId, MailboxId, MailboxRole, MessageId, Phase, Prefill, RemoteMailbox,
-    RemoteMailboxId, SaveOutcome, Scope, ServerError, Stage, fixture,
+    RemoteMailboxId, RemoteRef, SaveOutcome, Scope, ServerError, Stage, fixture,
 };
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
@@ -31,6 +31,8 @@ struct Script {
     answers: VecDeque<SendError>,
     /// What it took, as it took it.
     taken: Vec<String>,
+    /// The name it says it keeps each copy under, when it says.
+    kept_as: Option<RemoteRef>,
     filing_answers: VecDeque<ServerError>,
     /// Each copy it was given to file in Sent: where, and the copy as it was given.
     filed: Vec<(RemoteMailboxId, String)>,
@@ -83,13 +85,13 @@ impl Servers for Server {
 }
 
 impl Transport for Server {
-    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
         let mut script = self.script();
         if let Some(error) = script.answers.pop_front() {
             return Err(error);
         }
         script.taken.push(String::from_utf8_lossy(&message.bytes).into());
-        Ok(())
+        Ok(script.kept_as.clone())
     }
 
     fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
@@ -233,6 +235,20 @@ fn a_message_goes_once_its_hold_ends_and_is_filed_in_sent_in_its_conversation() 
 }
 
 #[test]
+fn the_copy_filed_as_a_message_goes_has_the_name_its_server_keeps_it_under() {
+    let server = Server::default();
+    let name = RemoteRef::new("1a27ea731816a8ea");
+    server.script().kept_as = Some(name.clone());
+    let (mut rt, woken, open) = sending(&server, Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+
+    let filed =
+        rt.state.store.message_named(fixture::WORK, &name).expect("known by it, so the server's takes its place");
+    assert!(in_mailbox(&rt.state, fixture::WORK_SENT).contains(&filed));
+    assert!(rt.state.store.conversation(open).contains(&filed));
+}
+
+#[test]
 fn a_message_sent_without_a_hold_goes_at_once() {
     let server = Server::default();
     let (mut rt, woken, _) = sending(&server, Duration::ZERO);
@@ -347,7 +363,7 @@ struct Quiet {
 }
 
 impl Transport for Quiet {
-    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
         // Let go, or the test is over.
         self.let_go.lock().unwrap_or_else(PoisonError::into_inner).recv().unwrap_or_default();
         self.server.send(message)
