@@ -148,6 +148,8 @@ pub struct Header {
     /// How many bytes the whole message takes on the server (IMAP's RFC822.SIZE, Gmail's
     /// `sizeEstimate`); None from a server that doesn't say.
     pub size: Option<u64>,
+    /// The mailing list it came through, as its `List-Id` header names it.
+    pub list_id: Option<String>,
     pub attachments: Attachments,
     /// The draft written in Ore it is a copy of (`X-Ore-Draft-ID`), when it is one.
     pub draft_id: Option<DraftId>,

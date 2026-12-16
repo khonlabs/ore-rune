@@ -20,6 +20,7 @@ mod importance;
 mod index;
 mod journal;
 mod listing;
+mod moving;
 mod muting;
 mod outbox;
 mod people;
@@ -409,6 +410,7 @@ impl MailStore {
             references: new.references,
             thread_hint: new.thread_hint,
             size: new.size,
+            list_id: new.list_id,
             attachments: new.attachments,
             category: new.category,
         };
@@ -642,22 +644,6 @@ impl MailStore {
         }
         self.mailboxes_of(message.account)
             .filter(|mailbox| mailbox.role == MailboxRole::Custom && message.mailboxes.contains(&mailbox.id))
-            .collect()
-    }
-
-    /// The mailboxes `messages` can be moved to together, in sidebar order: their account's that
-    /// take moved mail ([`MailboxRole::takes_moved_mail`]), but not one every message is in
-    /// already. None when they are of more than one account, as each is moved among its own
-    /// account's mailboxes, or when there are none.
-    pub fn move_targets<'a>(&'a self, messages: &[&'a Message]) -> Vec<&'a Mailbox> {
-        let Some(account) = messages.first().map(|m| m.account) else { return Vec::new() };
-        if messages.iter().any(|m| m.account != account) {
-            return Vec::new();
-        }
-        self.mailboxes_of(account)
-            .filter(|mailbox| {
-                mailbox.role.takes_moved_mail() && !messages.iter().all(|m| m.mailboxes.contains(&mailbox.id))
-            })
             .collect()
     }
 

@@ -202,5 +202,5 @@ fn a_search_no_account_has_anywhere_to_look_for_says_so() {
         s.servers = Some(ore_core::server_search::Search::start(9, query, Scope::AllMail, []).0);
     });
     rt.frame(1.0 / 60.0);
-    assert!(has_text(&rt, "No account has a mailbox on its server for this search. Showing mail on this computer."));
+    assert!(has_text(&rt, "No account’s server can search for this. Showing mail on this computer."));
 }

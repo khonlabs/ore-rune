@@ -49,6 +49,7 @@ pub(crate) fn header(remote: &str, mailbox: &str, seconds: i64) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        list_id: None,
         category: ore_core::Category::Primary,
     }
 }

@@ -76,7 +76,7 @@ ore-rune/
 │           │               · assistant/reads.rs (`Reads`: คำถามของแชต และ style ที่กำลังเรียน รอ body ของเมลที่ต้อง
 │           │                 อ่าน ทีละ 8 ผ่าน `Bodies` แล้วรอ bytes ของไฟล์ที่ผู้ใช้เพิ่มจาก disk thread: `Files`)
 │           │               · assistant/coming.rs (`Coming`: คำตอบที่ worker เขียนมาทีละส่วน + ธง Stop)
-│           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/assistant: provider
+│           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/adding: เพิ่ม account, scenes/assistant: provider
 │           │               ของ demo ใน memory ที่ตอบแบบ Claude
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar, ส่วนของ list): เปิดครั้งหน้าแบบเดิม, กรอบที่
@@ -124,7 +124,8 @@ ore-rune/
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
-│   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
+│   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา,
+│   │                       รับเมลที่ลากมาวางบน mailbox (`taking`)
 │   ├── message-list/       ore-feature-message-list: หัว list (ชื่อ scope ขนาด display + "2 unread · 9 messages"), virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A, Escape), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
@@ -1171,6 +1172,10 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
 (IMAP `LARGER`/`SMALLER`, Gmail `larger:`/`smaller:`, Outlook KQL `size:a..b`); store ตัดสินเองเมื่อรู้ขนาด — hit ของ server
 ที่ยังไม่รู้ขนาดผ่าน (`Matcher::admits`), เมลในเครื่องที่ไม่รู้ขนาดไม่ผ่าน (`matches`); None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent`
 ที่ไม่มี Sent บน server หรือ label ที่ไม่มี);
+  query ที่ส่งมีเฉพาะสิ่งที่ server นั้นตัดสินได้ (`asked_of`): หมวดเฉพาะ server ที่จัดเมลเอง (`Provider::sorts_mail`: Gmail ทั้งสองทาง),
+  importance เฉพาะ server แบบนั้นที่มี mailbox Important, ไม่ส่ง muted; hit ที่ได้มา store ตัดสินซ้ำด้วย query เต็ม (`stands`). None ด้วยเมื่อ
+  ไม่มี server ไหนมีของที่ตรง (`is:muted`, `in:snoozed`, `is:important` ใน account ที่ไม่ทำเครื่องหมาย) หรือตัดแล้วไม่เหลืออะไรให้ถาม
+  (`category:` ล้วนกับ IMAP/Outlook); `list:` เป็น Gmail `list:`, IMAP `HEADER LIST-ID`, Outlook ค้นไม่ได้ → `Refused`;
   `server_search(…)` ประกอบ `ServerSearch`; `take_hits(account, hits)` เก็บ header (change set ที่ชื่อ mailbox ไม่รู้จักถูกปฏิเสธ
   แบบ sync) คืน id ตามลำดับที่ server ให้; `search_frontier` = เวลาของ hit ใหม่สุดใน frontier ของหน้า;
   `search(…, ServerHits { hits, frontier })` รวม hit ของ server ที่ยังอยู่ในที่ที่ค้นและผ่านสิ่งที่ store ตัดสินเองได้
@@ -1245,10 +1250,13 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
 
 เมลใหม่คือเมลที่*มาถึง* (`Applied::arrived`) แล้วรออยู่ใน Inbox: กฎอยู่ใน domain ส่วน app แค่ post, ให้ปุ่ม และเก็บคืน
 
-- **กฎ (`ore_core::new_mail`)** — `announce(store, account, arrived, now, &mut Told) -> Option<Announcement>`
+- **กฎ (`ore_core::new_mail`)** — `announce(store, account, arrived, now, Rule, &mut Told) -> Option<Announcement>`
   - นับเมื่อ: ยังไม่อ่านและไม่ใช่ draft; อยู่ใน mailbox ที่ role เป็น Inbox และไม่อยู่ใน Junk/Trash/Sent/Drafts; ไม่ได้มาจาก
     ที่อยู่ของเจ้าของ (`Account::owns`); ไม่เก่ากว่า `RECENT` (3 วัน; วันในอนาคตนับเป็นตอนนี้) — เมลเก่าที่ server เพิ่งให้มา
     จึงไม่ท่วม notifications
+  - บอกอันไหน (`Rule { notify, tabs }`): `Notify::Off` ไม่บอกเลย; `Primary` (ค่าเริ่ม แบบ Gmail) เฉพาะเมลที่ `tab_of` เป็น
+    Primary — หมวดที่ไม่มีแท็บและ inbox ที่ไม่มีแท็บเลยนับเป็น Primary, ผู้ส่งที่จัดเองนับตามที่จัด; `All` ทุกแท็บ. เมลที่ไม่บอก
+    admit ใน ledger เหมือนกัน (เปลี่ยนใจทีหลังก็ไม่ถูกบอกย้อน) และไม่นับใน `BURST` หรือ `Summary`
   - `Told` (ledger) บอกแต่ละฉบับครั้งเดียว: key คือ Message-ID ที่ normalize (ตัด `<>` และช่องว่าง, ตัวพิมพ์เล็ก) หรือ id ของ
     ที่นี่, จำ 1000 ฉบับล่าสุด — สำเนาเดียวกันในหลาย mailbox บอกครั้งเดียว; admit แม้ notifications ปิดหรือหน้าต่างอยู่หน้าสุด
     เมลจึงไม่ถูกบอกทีหลัง
@@ -1267,7 +1275,7 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
   - ชื่อ: `mail.<id>` (บอกซ้ำแทนอันเดิม), `summary.<account>` (burst ใหม่แทนอันเก่าของ account); เมล: title = ผู้ส่ง, body =
     หัวเรื่อง (`display_subject`) + preview, เสียง, ปุ่ม Mark as Read / Archive / Move to Trash / Reply; summary: "N New
     Messages", ชื่อ account + "Ana, Ben and Cat" / "Ana, Ben, Cat and 2 more", ไม่มีปุ่ม (ปุ่มเป็นของเมลฉบับเดียว)
-  - post เมื่อ `notify_new_mail` เปิด, ระบบอนุญาต (ตามที่ได้ยินล่าสุด) และหน้าต่างไม่ได้ focus (`on_focus`: list แสดงอยู่แล้ว
+  - post เมื่อ `Rule` บอกเมลนั้น (`notify_new_mail` + `inbox_tabs`), ระบบอนุญาต (ตามที่ได้ยินล่าสุด) และหน้าต่างไม่ได้ focus (`on_focus`: list แสดงอยู่แล้ว
     และไอคอนนับ); ไม่งั้นแค่ admit ใน ledger
   - เมลใหม่และ alert ผ่าน `show(Telling)` (notification ที่จะแสดงพร้อมกัน + `Announcement` ของเมล, alert ไม่มี): อนุญาต →
     post (+ `Posted`); คำตอบล่าสุดคือ `Denied` → `Refused` อ่าน permission ใหม่แล้วพักไว้ใน `held` — คนอาจเปิดคืนใน settings
@@ -1283,8 +1291,9 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
   - click: เมล → ปิด Settings, เปิดเมลที่ list แสดงอยู่ ไม่งั้นใน All Inboxes (ยังรอใน Inbox) หรือ mailbox ที่มัน file แล้ว
     `bring_to_front`; summary → Inbox ของ account นั้น (All Inboxes ถ้าไม่มี); Mark as Read / Archive / Move to Trash ทำที่ Ore
     อยู่ผ่าน `perform` (undo ได้, ไม่ดึงหน้าต่างขึ้นมา); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
-- **Settings › General › Notifications (`settings/notifications`)** — สวิตช์ Notify about new mail (`Choice::NotifyNewMail`,
-  เก็บเป็น `notifications.new-mail`); ขณะเปิด: ระบบปิดของ Ore (`NotificationAccess::Denied`) → แถวเตือน + Open System
+- **Settings › General › Notifications (`settings/notifications`)** — Notify about new mail เลือก Off / Primary / All
+  (`Choice::NotifyNewMail(Notify)`, เก็บเป็น `notifications.new-mail` = `Notify::name`; bool ของ Ore รุ่นก่อนอ่านเป็น Primary
+  หรือ Off); ขณะไม่ใช่ Off: ระบบปิดของ Ore (`NotificationAccess::Denied`) → แถวเตือน + Open System
   Settings (Mac: `x-apple.systempreferences:…Notifications-Settings.extension?id=<APP_ID>`) / Open Settings (Windows:
   `ms-settings:notifications`), Linux ไม่มีหน้าให้เปิด; ระบบแสดงของ Ore ไม่ได้ (`Unavailable`) → เหตุผลของ platform (Mac นอก
   .app, Windows ไม่รับ registration, Linux ไม่มี notification service); `NotDetermined` นับเป็น Allowed (Ore ถามเมื่อมีเมลให้บอก)
@@ -1566,6 +1575,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
     จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source; Outlook ไม่บอก
   - filter และ address ที่ block ของ account: column `account.filters` (JSON, `filters.rs`) และ `account.blocked` (list) (V24)
+  - mailing list ของเมล: column `message.list_id` (header `List-Id`; NULL = ไม่ได้มาทาง list หรือเก็บก่อนมี column นี้) —
+    Outlook ให้เฉพาะเมื่อ Exchange เก็บ header นั้นไว้เป็น MAPI property
   - หมวดของเมลและผู้ส่งที่จัดเข้าแท็บ: column `message.category` (tag ของ `Category`) และ `account.sorted` (JSON, `sorted.rs`)
     (V25; เมลที่เก็บก่อน V25 ได้หมวดที่ Ore เดาจากที่เก็บไว้: ผู้ส่ง หัวเรื่อง และวิธีเลิกรับของ body)
   - เมลที่ snooze ไว้: ตาราง `snooze` (V17: message → until, `ON DELETE CASCADE`); `Changes::snoozed(id)` มากับเมลนั้น
@@ -1660,6 +1671,12 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
 ช่องค้นหาอยู่บนสุดของ list (⌘F เข้า, Return ไปที่ผลลัพธ์โดยเปิดอันแรกถ้ายังไม่ได้เปิดอันไหน แล้ว ↑/↓ เลื่อนต่อ,
 Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง) รับ operator แบบ Gmail (`SearchQuery::parse`) และค้นขณะพิมพ์
 
+- **สิ่งที่ store รู้เกินตัวเมล** — `category:` (`Categories`: set ของหมวด; `-` = หมวดที่เหลือ, `OR` ระหว่างหมวด = รวม, วางข้างกัน =
+  ต้องอยู่ทั้งคู่ ซึ่งไม่มี), `is:important`, `is:muted` ตัดสินด้วย `MailStore::stands(query, message)` (`category_of` — ผู้ส่งที่จัดเองชนะ,
+  `importance`, `is_muted`) ข้าง `Matcher` ที่เห็นแค่ตัวเมล; ทั้งการค้นและ filter ของ account ใช้สองตัวนี้ด้วยกัน; `in:snoozed` =
+  `Location::Snoozed`, `in:important` = role Important; ชื่อหมวดที่ Ore ไม่มี (`category:purchases`) เป็นคำธรรมดา
+- **`list:`** — `Field::List` หาใน `Message::list_id` (header `List-Id`: ชื่อ list + id); พิมพ์เป็น address ได้
+  (`search::list_id`: `@` → `.` แบบที่ header เขียน); เมลที่เก็บก่อนมี column นี้ไม่รู้ list จนกว่า server จะ list มันอีกครั้ง
 - **state machine** — `search::Search`: `Off` | `Finding { query, asked, shown }` | `Found(Found)`;
   event `Typed` / `Found` / `Changed`, effect `Find(BodySearch)` ที่ host ส่งให้ disk (`find_in_bodies`)
   - ระหว่างรอ list แสดงผลเดิม (หรือ scope) ต่อจนคำตอบของคำค้นล่าสุดมา: ไม่กระพริบเป็นว่างระหว่างพิมพ์
@@ -1708,7 +1725,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **ไปหาเมล** — `message_list::reveal(host, message)` ก่อนเปิดเมลจาก notification หรือ `go_to`: แท็บที่เลือกไม่มีเมลนั้น →
   ไปที่แท็บของมัน แถวของมันจึงขึ้นใน list
 - ยังไม่ทำ: ย้ายแท็บไม่เปลี่ยน label `CATEGORY_*` บน Gmail, Gmail เปลี่ยนหมวดของเมลเก่าภายหลังไม่ตามมา, ไม่มีหน้าดูหรือลืม
-  ผู้ส่งที่จัดไว้, ไม่มี `category:` ในคำค้น, badge ของ sidebar / Dock / notification นับทั้ง inbox
+  ผู้ส่งที่จัดไว้, badge ของ sidebar / Dock นับทั้ง inbox
 
 ## เลือกเมล (`ore_core::selection`, `message-list`, `reader/several`, `reader/menu`)
 
@@ -1822,7 +1839,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   ที่อยู่ที่เดียวกับแถว (`Gathering::marked_together`, `ReaderHost::marked_together`) เพราะแถวอ่านว่าไม่อ่านจากทั้งหมดนั้น; Important
   ก็เช่นกัน (ตัวบอกของแถว ของหัวเรื่องใน reader และปุ่ม: important ถ้ามีฉบับไหน important, Not Important เอาออกจากทุกฉบับ) —
   ใน label ที่ reply ไม่ได้ติด label เดียวกัน ปุ่มจึงไม่เงียบ. Archive, Snooze และ Mute ของแถวพาทั้ง conversation ออกจาก Inbox แบบ Gmail
-  (`triage::reach`: ข้อความของแถว และฉบับของ conversation นั้นที่ยังอยู่ใน Inbox, `MailStore::in_inbox`) — archive จาก Sent หรือ label
+  (`MailStore::reach` ผ่าน `triage::reach`: ข้อความของแถว และฉบับของ conversation นั้นที่ยังอยู่ใน Inbox, `MailStore::in_inbox`) — archive จาก Sent หรือ label
   จึงไม่เงียบ, reply ของผู้ใช้ยังอยู่ใน Sent. Trash ทิ้งทั้ง conversation ที่อยู่ที่เดียวกับแถวแบบ Gmail รวม reply ใน Sent (ไม่เหลือแถวใน Sent)
   ยกเว้น draft ที่ยังเขียนอยู่
 - **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
@@ -1905,6 +1922,18 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   - badge: All Inboxes นับที่ยังไม่อ่าน, Flagged นับที่ flag ไว้ (สิ่งที่รอผู้ใช้; คำนวณครั้งเดียวต่อ `revision` ด้วย
     `rune::Selector`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
   - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
+- **ลากเมลมาวางบน mailbox (`sidebar/taking`, `ore_core` `store/moving.rs`, `app/filing`)** — แถว mailbox ของ account รับ `Carried`
+  ที่ลากออกจาก list (ดู ลากเมลมาวาง); view ข้าม account ไม่รับ และยังลากเรียงกันได้เหมือนเดิม
+  - **กติกาอยู่ใน core ตาม role** — `MailStore::file_into(messages, to, open, conversation) -> Option<MailIntent>`: Inbox →
+    `MoveToInbox`, Archive → `Archive`, Junk → `MarkJunk`, Trash → `Trash`, Custom → `move_to` ตัวเดียวกับ Move to… (มี label: label
+    ของ mailbox ที่เปิดอยู่หลุดไปด้วย); ปลายทางที่รับได้ใช้กติกาเดียวกับ `move_targets` (account เดียวกับทุกฉบับ,
+    `takes_moved_mail`, ไม่ใช่ที่ที่ทุกฉบับอยู่แล้ว) และ `None` เมื่อไม่มีอะไรเปลี่ยน (`would_change`)
+  - **ไปไกลแค่ไหนใน conversation** — `MailStore::reach(action, messages, conversation)` กติกาเดียวกับคำสั่งของ reader: Trash พา
+    reply ของผู้ใช้ไปด้วย, Archive พาที่อยู่ใน Inbox ออก, ย้ายไปโฟลเดอร์เฉพาะที่ถือมา
+  - **แถวที่ไม่รับก็ไม่บอกว่ารับ** — `accepts_payload` ถาม `SidebarHost::takes` จึงไม่มี hover; แถวที่รับเปลี่ยนสีแบบแท็บของ Inbox
+    ระหว่างที่เมลค้างอยู่ (`Arrangement::held_over` ล้างเมื่อปล่อย ลากออก หรือ Escape); ปล่อย → `SidebarHost::file` →
+    `App::filing` → `App::perform` (notice, Undo, สิ่งที่เลือก และคำขอถึง server เหมือน triage อื่น)
+  - scene `filing` แสดงแถวที่มีเมลค้างอยู่
 - **preferences (`app/prefs.rs`)** — `prefs.json` ใน config folder ของ Ore ผ่าน `rune::prefs::Prefs`:
   - อ่านครั้งเดียวตอนสร้าง `App` ก่อน frame แรก เพราะ frame แรกแสดงมัน (ไฟล์ไม่กี่บรรทัด) — ครั้งเดียวที่ UI thread อ่านไฟล์
   - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; เขียนไม่ได้ →
@@ -3196,7 +3225,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   กติกาเดียวกับ context menu (`menu_targets`): ลากแถวที่เลือกอยู่ = ทุกแถวที่เลือก, ลากแถวอื่น = แถวนั้นแถวเดียว. ระหว่างลาก
   `MessageList::carried` ทำให้แถวเหล่านั้นจาง (`carrying::HELD`) และ `drag_preview` วาดการ์ดใต้ pointer (หัวเรื่อง หรือ
   "N messages"); ปล่อยนอกที่รับหรือกด Escape = ไม่เกิดอะไร. feature ทั้งสองไม่รู้จักกัน: สิ่งเดียวที่ใช้ร่วมคือ type `Carried` ใน
-  `ore-core` — อะไรก็ตามในหน้าต่างที่รับเมลได้แค่ใส่ `on_payload_drop_as::<_, Carried>`. แผงของแชต (เมื่อ Ready และมีแชต)
+  `ore-core` — อะไรก็ตามในหน้าต่างที่รับเมลได้แค่ใส่ `on_payload_drop_as::<_, Carried>` (แท็บของ Inbox, mailbox ใน sidebar). แผงของแชต (เมื่อ Ready และมีแชต)
   รับด้วย `taking::target`: `on_payload_hover` ตั้ง `Panel::taking` → `ore_ui::widgets::drop_target` คลุมแผงบอก "Drop to Add
   to Chat" (widget เดียวกับ "Drop to Attach" ของ composer: ม่านทึบพอให้อ่านข้อความออกไม่ว่าข้างใต้เป็นอะไร), ปล่อย →
   `assistant::add`. scene `assistant-taking` จัดสถานะนี้ด้วย `message_list::carry` + `assistant::hold_mail_over` (การ์ดใต้

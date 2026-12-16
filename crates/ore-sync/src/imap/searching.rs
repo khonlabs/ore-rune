@@ -8,7 +8,7 @@
 //! Where the next page starts is written mailbox by mailbox: each with more to give, under its
 //! UIDVALIDITY, and the UID its next hits are below.
 
-use ore_core::search::Field;
+use ore_core::search::{Field, list_id};
 use ore_core::server_search::SearchArea;
 use ore_core::{
     ChangeSet, Header, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
@@ -233,6 +233,7 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
                 Field::Cc => SearchKey::Cc(value),
                 Field::Bcc => SearchKey::Bcc(value),
                 Field::Subject => SearchKey::Subject(value),
+                Field::List => SearchKey::Header("LIST-ID", list_id(&term.value)),
                 Field::Filename => return Err(no_files()),
             };
             Ok(if term.negated { SearchKey::Not(Box::new(key)) } else { key })

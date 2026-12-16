@@ -30,6 +30,7 @@ use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
 use super::{App, DemoLinks, DemoSoftware, MAIL_FILE, Mail, Unopened, stamp};
 
+mod adding;
 mod assistant;
 mod calendar;
 
@@ -93,6 +94,14 @@ pub(crate) const SCENES: &[Scene] = &[
     ("assistant-history", assistant::history),
     // …and a message carried out of the list, held over the panel that takes it.
     ("assistant-taking", assistant::taking),
+    // A message carried out of the list, held over the folder it is filed in when let go: the card
+    // under the pointer is the pointer's own, so a snapshot has none.
+    ("filing", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        let other = message_list::rows(s)[1];
+        message_list::carry(s, other);
+        s.arrangement.hold_over(fixture::RECEIPTS);
+    }),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own
@@ -529,13 +538,13 @@ pub(crate) const SCENES: &[Scene] = &[
     // Add Account over the welcome, an iCloud Mail address and its app-specific password entered.
     ("add-account", |s: &mut App| {
         s.store.replace(MailStore::new());
-        scene_icloud(s);
+        adding::icloud(s);
     }),
     // Add Account for any other provider's servers, over the mail.
     ("add-account-other", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
         accounts::add(s, Offer::Password(Kind::Imap));
-        scene_enter(
+        adding::enter(
             s,
             &[
                 (Field::Name, "Nok Chaiyo"),
@@ -549,14 +558,14 @@ pub(crate) const SCENES: &[Scene] = &[
     // …signing in with the iCloud Mail address.
     ("signing-in", |s: &mut App| {
         s.store.replace(MailStore::new());
-        scene_icloud(s);
-        scene_signing_in(s);
+        adding::icloud(s);
+        adding::signing_in(s);
     }),
     // …and iCloud Mail turning the password down.
     ("sign-in-refused", |s: &mut App| {
         s.store.replace(MailStore::new());
-        scene_icloud(s);
-        if let Some(trial) = scene_signing_in(s) {
+        adding::icloud(s);
+        if let Some(trial) = adding::signing_in(s) {
             let refused = ServerError::SignInRefused("Authentication failed.".to_owned());
             let why = trial.why_not(&NotSignedIn { protocol: Protocol::Imap, error: refused });
             accounts::step(&mut s.account_sheet, accounts::Event::SignedIn(Err(why)));
@@ -566,7 +575,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("password-required", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
         accounts::renew(s, fixture::PERSONAL);
-        scene_enter(s, &[(Field::Password, "abcd-efgh-ijkl-mnop")]);
+        adding::enter(s, &[(Field::Password, "abcd-efgh-ijkl-mnop")]);
     }),
     // Add Account on Gmail, over the welcome: the person signs in on Google's page.
     ("add-account-gmail", |s: &mut App| {
@@ -577,13 +586,13 @@ pub(crate) const SCENES: &[Scene] = &[
     // entered as Google shows it.
     ("add-account-gmail-password", |s: &mut App| {
         s.store.replace(MailStore::new());
-        scene_gmail_password(s);
+        adding::gmail_password(s);
     }),
     // …and Google turning the password down.
     ("gmail-password-refused", |s: &mut App| {
         s.store.replace(MailStore::new());
-        scene_gmail_password(s);
-        if let Some(trial) = scene_signing_in(s) {
+        adding::gmail_password(s);
+        if let Some(trial) = adding::signing_in(s) {
             let refused = ServerError::SignInRefused("[AUTHENTICATIONFAILED] Invalid credentials".to_owned());
             let why = trial.why_not(&NotSignedIn { protocol: Protocol::Imap, error: refused });
             accounts::step(&mut s.account_sheet, accounts::Event::SignedIn(Err(why)));
@@ -593,7 +602,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("gmail-in-browser", |s: &mut App| {
         s.store.replace(MailStore::new());
         accounts::add(s, Offer::Web(Service::Google));
-        scene_signing_in(s);
+        adding::signing_in(s);
         let page = "https://accounts.google.com/o/oauth2/v2/auth".to_owned();
         accounts::page_opened(s, page, Ok(()));
     }),
@@ -608,39 +617,6 @@ pub(crate) const SCENES: &[Scene] = &[
         accounts::renew(s, fixture::WORK);
     }),
 ];
-
-/// Add Account open on iCloud Mail, an address and its app-specific password entered.
-fn scene_icloud(s: &mut App) {
-    accounts::add(s, Offer::Password(Kind::Icloud));
-    scene_enter(s, &[(Field::Email, "nok@icloud.com"), (Field::Password, "abcd-efgh-ijkl-mnop")]);
-}
-
-/// Add Account open on Gmail with an app password, an address and the password entered.
-fn scene_gmail_password(s: &mut App) {
-    accounts::add(s, Offer::Password(Kind::Gmail));
-    scene_enter(s, &[(Field::Email, "nok.chaiyo@gmail.com"), (Field::Password, "abcd efgh ijkl mnop")]);
-}
-
-/// Enters each text in its field of the account sheet, as the person types it.
-fn scene_enter(s: &mut App, entries: &[(Field, &str)]) {
-    for &(field, text) in entries {
-        s.account_sheet.field_mut(field).replace_text(text);
-        accounts::step(&mut s.account_sheet, accounts::Event::Edited);
-    }
-}
-
-/// Has the account sheet sign in with what was entered: the servers it tries, when it signs in to
-/// them with a password. The sheet waits for a sign-in the scene never starts, as a snapshot
-/// reaches no server.
-fn scene_signing_in(s: &mut App) -> Option<ore_core::adding::Trial> {
-    let read = s.account_sheet.form()?.read(&s.store);
-    let trial = match &read {
-        Ok(accounts::Attempt::Password { trial, .. }) => Some((**trial).clone()),
-        Ok(accounts::Attempt::Web(_)) | Err(_) => None,
-    };
-    accounts::step(&mut s.account_sheet, accounts::Event::Submitted(read.map(Box::new)));
-    trial
-}
 
 /// The mail file the `failed` and `start-over` scenes couldn't open.
 fn scene_unopened() -> Unopened {

@@ -160,8 +160,10 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
     let (parts, _) = search(&mut session, &asked);
     let asked = asking(&mut session, "bcc:tao larger:1K", inbox.clone(), &[], None, 25);
     search(&mut session, &asked);
-    let asked = asking(&mut session, "smaller:1M", inbox, &[], None, 25);
+    let asked = asking(&mut session, "smaller:1M", inbox.clone(), &[], None, 25);
     let (small, _) = search(&mut session, &asked);
+    let asked = asking(&mut session, "list:rust-users@lists.example", inbox, &[], None, 25);
+    search(&mut session, &asked);
 
     let searches: Vec<String> = server.take_commands().into_iter().filter(|c| c.starts_with("UID SEARCH")).collect();
     assert_eq!(
@@ -173,6 +175,7 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
     assert_eq!(searches[2], "UID SEARCH BCC \"tao\" LARGER 1024");
     assert_eq!(searches[3], "UID SEARCH SMALLER 1048576");
     assert_eq!(listed(&small[0]), ["ใบแจ้งหนี้"], "weighed by the server");
+    assert_eq!(searches[4], "UID SEARCH HEADER LIST-ID \"rust-users.lists.example\"", "as the header writes it");
 }
 
 #[test]

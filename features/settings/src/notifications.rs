@@ -1,11 +1,12 @@
-//! Settings › General › Notifications: whether Ore tells of new mail, and alerts before events,
-//! in the system's notifications, and, while it does either, what stands in its way: the person
+//! Settings › General › Notifications: which new mail Ore tells of, and whether it alerts before
+//! events, in the system's notifications, and, while it does either, what stands in its way: the person
 //! turned Ore's notifications off in the system's settings, which Ore opens for them, or the
 //! system shows none of Ore's at all.
 
 use ore_core::Platform;
+use ore_core::new_mail::Notify;
 use rune::{El, Tx, text};
-use rune_kit::{Button, Kit, Switch};
+use rune_kit::{Button, Kit, SegmentedControl, Switch};
 
 use crate::{Choice, SettingsHost};
 use ore_ui::settings::{setting, setting_with_detail};
@@ -22,11 +23,11 @@ pub enum NotificationAccess {
     Unavailable,
 }
 
-/// The section's rows: the switches, and while either is on, what stands in its way.
+/// The section's rows: the two choices, and while either is on, what stands in its way.
 pub(crate) fn rows<H: SettingsHost>(host: &H, k: &Kit) -> Vec<El> {
     let choices = host.choices();
-    let (new_mail, alerts) = (choices.notify_new_mail, choices.event_alerts);
-    let mut rows = vec![new_mail_switch::<H>(new_mail, k), alerts_switch::<H>(alerts, k)];
+    let (new_mail, alerts) = (choices.notify_new_mail.is_on(), choices.event_alerts);
+    let mut rows = vec![new_mail_choice::<H>(choices.notify_new_mail, k), alerts_switch::<H>(alerts, k)];
     let platform = Platform::current();
     match host.notification_access().filter(|_| new_mail || alerts) {
         Some(NotificationAccess::Denied) => rows.push(denied::<H>(platform, purpose(new_mail, alerts), k)),
@@ -64,15 +65,21 @@ pub(crate) fn why_unavailable(platform: Platform) -> &'static str {
     }
 }
 
-fn new_mail_switch<H: SettingsHost>(on: bool, k: &Kit) -> El {
-    let control = Switch::new(on)
+fn new_mail_choice<H: SettingsHost>(chosen: Notify, k: &Kit) -> El {
+    let titles = Notify::ALL.map(Notify::title);
+    let picked = Notify::ALL.iter().position(|&notify| notify == chosen);
+    let control = SegmentedControl::new(&titles, picked)
         .label("Notify about new mail")
-        .hide_label()
-        .on_toggle(move |host: &mut H| host.make_choice(Choice::NotifyNewMail(!on)))
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&notify) = Notify::ALL.get(picked) {
+                host.make_choice(Choice::NotifyNewMail(notify));
+            }
+        })
         .build(k)
         .key("settings-notify-new-mail");
     let detail = "A notification for each new message in an inbox, with buttons to mark it read, archive, \
-                  trash or reply.";
+                  trash or reply. Primary leaves out what the other inbox tabs take.";
     setting(k, "Notify about new mail", detail, control)
 }
 

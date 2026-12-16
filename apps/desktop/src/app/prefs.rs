@@ -11,6 +11,7 @@ use std::time::Duration;
 use ore_ai::{Change, Language, Provider, Setup};
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
+use ore_core::new_mail::Notify;
 use ore_core::{AccountId, Tabs};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CustomDays, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
@@ -41,6 +42,7 @@ const CHAT_NEWEST_FIRST: &str = "reading.chat-newest-first";
 const INBOX_TABS: &str = "inbox.tabs";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
 const UNREAD_BADGE: &str = "app-icon.unread-count";
+/// "off", "primary" or "all"; an earlier Ore kept whether it told of new mail at all.
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
 const EVENT_ALERTS: &str = "notifications.event-alerts";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
@@ -151,7 +153,7 @@ impl Kept {
                 chat_order: chat_order.unwrap_or(defaults.chat_order),
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
                 unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
-                notify_new_mail: prefs.get(NOTIFY_NEW_MAIL).unwrap_or(defaults.notify_new_mail),
+                notify_new_mail: notify_new_mail(prefs).unwrap_or(defaults.notify_new_mail),
                 event_alerts: prefs.get(EVENT_ALERTS).unwrap_or(defaults.event_alerts),
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
@@ -168,6 +170,14 @@ impl Kept {
             ai: ai_setup(prefs),
         }
     }
+}
+
+/// Which new mail `prefs` holds that Ore tells of, if it holds that in a shape Ore can read. Told of
+/// new mail by an earlier Ore, which knew no tabs to tell it by, the person is told of Primary's.
+fn notify_new_mail(prefs: &Prefs) -> Option<Notify> {
+    let named = || prefs.get::<String>(NOTIFY_NEW_MAIL).and_then(|name| Notify::named(&name));
+    let earlier = prefs.get::<bool>(NOTIFY_NEW_MAIL).map(|on| if on { Notify::Primary } else { Notify::Off });
+    earlier.or_else(named)
 }
 
 /// The assistant as `prefs` holds it set up, each part it lacks or can't read unset.
@@ -323,7 +333,7 @@ impl Writer {
             Preference::Choice(Choice::ChatOrder(order)) => prefs.set(CHAT_NEWEST_FIRST, &order.is_newest_first()),
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
             Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
-            Preference::Choice(Choice::NotifyNewMail(on)) => prefs.set(NOTIFY_NEW_MAIL, &on),
+            Preference::Choice(Choice::NotifyNewMail(notify)) => prefs.set(NOTIFY_NEW_MAIL, notify.name()),
             Preference::Choice(Choice::EventAlerts(on)) => prefs.set(EVENT_ALERTS, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
             Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),

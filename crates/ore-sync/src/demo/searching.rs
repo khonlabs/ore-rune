@@ -9,7 +9,7 @@
 use std::cell::OnceCell;
 use std::cmp::Reverse;
 
-use ore_core::search::{Field, Term};
+use ore_core::search::{Field, Term, list_id};
 use ore_core::server_search::SearchArea;
 use ore_core::{
     ChangeSet, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch, SyncScope,
@@ -115,9 +115,11 @@ fn holds<'k>(kept: &Kept, term: &Term, body: &dyn Fn() -> &'k str) -> bool {
         Field::Cc => people(&header.cc),
         Field::Bcc => people(&header.bcc),
         Field::Subject => header.subject.clone(),
+        Field::List => header.list_id.clone().unwrap_or_default(),
         Field::Filename => header.attachments.listed().iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("\n"),
     };
-    text.to_lowercase().contains(&term.value.to_lowercase())
+    let value = if term.field == Field::List { list_id(&term.value) } else { term.value.clone() };
+    text.to_lowercase().contains(&value.to_lowercase())
 }
 
 /// Where the page after `token` starts: below the last hit the page before covered.

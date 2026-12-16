@@ -138,3 +138,25 @@ fn a_filter_can_meet_the_mail_already_there() {
     assert!(store.messages_in(Scope::AllMail).contains(&three));
     assert_eq!(store.filter_existing(WORK, &filter, at(100)), Ok(0), "another account's mail is its own");
 }
+
+#[test]
+fn a_filter_reads_a_category_and_a_mailing_list_as_search_does() {
+    let mut store = store();
+    let filter = |words: &str, actions: Actions| Filter {
+        criteria: Criteria { words: words.to_owned(), ..Criteria::default() },
+        actions,
+    };
+    let filters = vec![
+        filter("category:promotions", Actions { mark_read: true, ..Actions::default() }),
+        filter("list:rust-users@lists.example", Actions { star: true, ..Actions::default() }),
+    ];
+    edit(&mut store, HOME, AccountEdit::Filters(filters));
+    let deal = Header { category: crate::Category::Promotions, ..from("1", "Shop", "deals@shop.example") };
+    let post = Header {
+        list_id: Some("Rust Users <rust-users.lists.example>".to_owned()),
+        ..from("2", "Mika", "mika@example.com")
+    };
+    arrive(&mut store, HOME, vec![deal, post, from("3", "Ploy", "ploy@example.com")]);
+    let flags = |remote: &str| store.message(named(&store, HOME, remote)).unwrap().flags;
+    assert_eq!([flags("1"), flags("2"), flags("3")], [Flags::SEEN, Flags::FLAGGED, Flags::empty()]);
+}

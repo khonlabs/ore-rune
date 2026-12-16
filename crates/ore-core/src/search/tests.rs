@@ -221,6 +221,7 @@ fn message() -> Message {
             ..Attachment::default()
         }]
         .into(),
+        list_id: None,
         category: crate::Category::Primary,
     }
 }
@@ -383,4 +384,54 @@ fn a_size_asked_finds_mail_whose_size_is_known() {
         assert_eq!(matcher(input).admits(&m), found, "{input:?}");
     }
     assert!(matcher("budget").matches(&m, &bodies));
+}
+
+#[test]
+fn categories_are_asked_for_by_name_left_out_and_put_together() {
+    use crate::Category::{Forums, Primary, Promotions, Social, Updates};
+    let wanted = |input: &str| SearchQuery::parse(input).categories.map(|c| c.iter().collect::<Vec<_>>());
+    assert_eq!(wanted("category:promotions"), Some(vec![Promotions]));
+    assert_eq!(wanted("CATEGORY:Social invoice"), Some(vec![Social]));
+    assert_eq!(wanted("-category:promotions"), Some(vec![Primary, Social, Updates, Forums]));
+    assert_eq!(wanted("category:social OR category:updates"), Some(vec![Social, Updates]));
+    assert_eq!(wanted("-category:social -category:updates"), Some(vec![Primary, Promotions, Forums]));
+    assert_eq!(wanted("category:social category:updates"), Some(Vec::new()), "no mail is in two");
+    assert_eq!(wanted("category:social OR -category:updates"), Some(vec![Primary, Promotions, Social, Forums]));
+    assert_eq!(wanted("category:social OR invoice"), Some(vec![Social]), "a filter holds beside words");
+    assert_eq!(clauses("category:social OR invoice"), [[term("invoice")]]);
+    assert_eq!(wanted("invoice"), None);
+
+    let query = SearchQuery::parse("category:social OR category:updates invoice OR receipt");
+    assert_eq!(query.clauses, [[term("invoice"), term("receipt")]], "each OR joins its own kind");
+    assert!(SearchQuery::parse("category:").is_empty(), "still being typed");
+    assert_eq!(clauses("category:purchases"), [[term("category:purchases")]], "no category of Ore's");
+    assert_eq!(clauses(r#""category:social""#), [[phrase("category:social", Field::Any)]]);
+}
+
+#[test]
+fn importance_muting_and_snoozing_are_asked_for_as_gmail_asks() {
+    let query = SearchQuery::parse("is:important -is:muted in:snoozed");
+    assert!(query.clauses.is_empty());
+    assert_eq!((query.important, query.muted), (Some(true), Some(false)));
+    assert_eq!(query.location, Some(Location::Snoozed));
+    assert_eq!(SearchQuery::parse("in:important").location, Some(Location::Role(MailboxRole::Important)));
+    for input in ["-is:important", "is:muted", "category:primary", "list:rust"] {
+        assert!(SearchQuery::parse(input).is_specific_enough_for_server(), "{input:?} says enough");
+    }
+}
+
+#[test]
+fn a_mailing_list_is_found_by_its_name_or_its_address() {
+    let mut m = message();
+    assert!(!finds("list:rust", &m, None), "it came through none");
+    assert!(finds("-list:rust", &m, None));
+    m.list_id = Some("Rust Users <rust-users.lists.example>".to_owned());
+    for input in
+        ["list:rust-users@lists.example", "list:rust-users.lists.example", "list:users", r#"list:"rust users""#]
+    {
+        assert!(finds(input, &m, None), "{input:?} should find it");
+    }
+    for input in ["list:python", "-list:rust-users@lists.example", "rust"] {
+        assert!(!finds(input, &m, None), "{input:?} should not find it");
+    }
 }

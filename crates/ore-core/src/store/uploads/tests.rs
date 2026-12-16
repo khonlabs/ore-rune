@@ -42,6 +42,7 @@ fn copy_in_drafts(remote: &str, draft: Option<&str>, seconds: i64) -> Header {
         flags: Flags::SEEN.union(Flags::DRAFT),
         subject: "What the server says".to_owned(),
         draft_id: draft.map(DraftId::new),
+        list_id: None,
         category: crate::Category::Primary,
         ..header(remote, &["Drafts"], seconds)
     }

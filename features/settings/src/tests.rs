@@ -245,7 +245,19 @@ pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
 
 /// Presses the segment named `name` of a choice or of the tabs.
 pub(crate) fn pick(rt: &mut Runtime<Host>, name: &str) {
-    let [x, y, w, h] = reach(rt, name, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
+    press_segment(rt, name, |_| true);
+}
+
+/// Presses the segment named `name` of the choice keyed `choice`, where another has one by the same
+/// name.
+pub(crate) fn pick_of(rt: &mut Runtime<Host>, choice: &str, name: &str) {
+    let [x, y, w, h] = reach(rt, choice, |e| e.key.as_deref() == Some(choice));
+    press_segment(rt, name, |[left, top, ..]| left >= x && left < x + w && top >= y && top < y + h);
+}
+
+fn press_segment(rt: &mut Runtime<Host>, name: &str, at: impl Fn([f32; 4]) -> bool) {
+    let found = |e: &ElementInfo| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name) && at(e.rect);
+    let [x, y, w, h] = reach(rt, name, found);
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -387,9 +399,9 @@ fn each_category_but_primary_has_a_tab_to_turn_on_or_off() {
 #[test]
 fn the_hold_to_take_a_message_back_is_off_or_up_to_thirty_seconds() {
     let mut rt = opened();
-    pick(&mut rt, "Off");
+    pick_of(&mut rt, "settings-undo-send", "Off");
     assert_eq!(rt.state.choices.undo_send, Duration::ZERO);
-    pick(&mut rt, "30 s");
+    pick_of(&mut rt, "settings-undo-send", "30 s");
     assert_eq!(rt.state.made, [Choice::UndoSend(Duration::ZERO), Choice::UndoSend(Duration::from_secs(30))]);
 }
 

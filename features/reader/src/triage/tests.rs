@@ -1,4 +1,4 @@
-use ore_core::{Document, MailStore, Selection, fixture};
+use ore_core::{Document, MailStore, Scope, Selection, fixture};
 use rune::{Key, KeyPlatform, Mods, Runtime};
 
 use super::*;

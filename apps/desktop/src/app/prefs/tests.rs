@@ -49,7 +49,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         chat_order: ChatOrder::OldestFirst,
         undo_send: UNDO_SEND_CHOICES[4],
         unread_badge: false,
-        notify_new_mail: false,
+        notify_new_mail: Notify::All,
         event_alerts: false,
         single_keys: false,
     };
@@ -82,7 +82,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         r#""reading.chat-newest-first": false"#,
         r#""sending.undo-send-seconds": 30"#,
         r#""app-icon.unread-count": false"#,
-        r#""notifications.new-mail": false"#,
+        r#""notifications.new-mail": "all""#,
         r#""notifications.event-alerts": false"#,
         r#""shortcuts.single-keys": false"#,
     ];
@@ -92,6 +92,24 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let tabs = &file[file.find(r#""inbox.tabs""#).expect("the tabs kept")..];
     let list = &tabs[tabs.find('[').unwrap()..=tabs.find(']').unwrap()];
     assert_eq!(list.split_whitespace().collect::<String>(), r#"["forums"]"#, "the tabs by their names");
+}
+
+#[test]
+fn which_new_mail_to_tell_of_reads_from_what_an_earlier_ore_kept_and_from_its_names() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    for (written, notify) in [
+        ("true", Notify::Primary),
+        ("false", Notify::Off),
+        (r#""off""#, Notify::Off),
+        (r#""primary""#, Notify::Primary),
+        (r#""all""#, Notify::All),
+        ("7", Notify::Primary),
+    ] {
+        fs::write(&path, format!(r#"{{ "notifications.new-mail": {written} }}"#)).unwrap();
+        let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+        assert_eq!(kept.choices, Choices { notify_new_mail: notify, ..Choices::DEFAULT }, "{written}");
+    }
 }
 
 #[test]
@@ -121,6 +139,7 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
         "reading.load-remote-content": "yes",
         "sending.undo-send-seconds": 7,
         "app-icon.unread-count": "on",
+        "notifications.new-mail": "loudly",
         "shortcuts.single-keys": null,
         "reading.text-scale-percent": "large"
     }"#;

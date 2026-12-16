@@ -46,6 +46,7 @@ const UNDO: &[&str] = &[
     "ALTER TABLE message DROP COLUMN size;",
     "ALTER TABLE account DROP COLUMN filters; ALTER TABLE account DROP COLUMN blocked;",
     "ALTER TABLE account DROP COLUMN sorted; ALTER TABLE message DROP COLUMN category;",
+    "ALTER TABLE message DROP COLUMN list_id;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -717,6 +718,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         size: Some(4_286),
         attachments: Attachments::default(),
         draft_id: None,
+        list_id: None,
         category: ore_core::Category::Primary,
     }
 }
@@ -926,4 +928,27 @@ fn mail_from_before_tabs_is_sorted_as_ore_guesses_from_what_was_kept_of_it() {
     assert_eq!(category(deals), Category::Promotions);
     assert_eq!(category(receipt), Category::Updates);
     assert!(loaded.accounts[0].0.sorted.is_empty(), "no sender sorted yet");
+}
+
+#[test]
+fn the_mailing_list_a_message_came_through_is_kept_and_unknown_of_mail_from_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    let post = NewMessage {
+        account: HOME,
+        mailboxes: vec![INBOX],
+        received: fixture::DAY0,
+        list_id: Some("Rust Users <rust-users.lists.example>".to_owned()),
+        ..NewMessage::default()
+    };
+    let post = store.ingest(post).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    let list = || {
+        let loaded = Database::open(&path).unwrap().load().unwrap();
+        loaded.messages.into_iter().find(|(id, _)| *id == post).unwrap().1.list_id
+    };
+    assert_eq!(list().as_deref(), Some("Rust Users <rust-users.lists.example>"));
+    as_left_by(&path, 25);
+    assert_eq!(list(), None);
 }

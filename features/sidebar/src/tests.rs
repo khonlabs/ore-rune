@@ -1,15 +1,21 @@
 use ore_core::{Account, AccountId, Action, MailIntent, Mailbox, MailboxId, Provider, ServerError, Timestamp, fixture};
 use ore_ui::format;
 use ore_ui::{Contrast, Theme};
-use rune::{Cx, ElementInfo, Env, Runtime, row};
+use rune::{Cx, DragPayload, ElementInfo, Env, Runtime, el, row};
 
 use super::*;
 
-struct Host {
+/// The key of the mail the pointer carries from beside the sidebar.
+pub(crate) const MAIL: &str = "mail";
+
+/// How tall the window is: enough for every mailbox of the demo.
+pub(crate) const HEIGHT: f32 = 1000.0;
+
+pub(crate) struct Host {
     theme: Theme,
-    store: MailStore,
-    scope: Scope,
-    arrangement: Arrangement,
+    pub(crate) store: MailStore,
+    pub(crate) scope: Scope,
+    pub(crate) arrangement: Arrangement,
     /// How many times the arrangement was handed over to keep.
     kept: usize,
     /// Where keeping each account in step stands; the rest are kept here alone.
@@ -18,6 +24,10 @@ struct Host {
     passwords: Vec<AccountId>,
     /// Whether the list counts conversations.
     conversations: bool,
+    /// What a press on [`MAIL`] carries.
+    pub(crate) payload: Option<DragPayload>,
+    /// The mail let go on each mailbox, in turn.
+    pub(crate) filed: Vec<(Carried, MailboxId)>,
 }
 
 impl SidebarHost for Host {
@@ -56,11 +66,21 @@ impl SidebarHost for Host {
     fn update_password(&mut self, account: AccountId) {
         self.passwords.push(account);
     }
+
+    fn takes(&self, carried: &Carried, mailbox: MailboxId) -> bool {
+        self.store.file_into(&carried.0, mailbox, self.scope, &carried.0).is_some()
+    }
+
+    fn file(&mut self, carried: &Carried, mailbox: MailboxId) {
+        self.filed.push((carried.clone(), mailbox));
+    }
 }
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false, Contrast::Standard);
-    rune_kit::root(row().w(240.0).h_full().child(super::view(host, scheme, None)), Vec::new())
+    let mail = el().key(MAIL).size(80.0, 40.0).on_drag_payload(|host: &Host| host.payload.clone());
+    let sidebar = row().w(240.0).h_full().child(super::view(host, scheme, None));
+    rune_kit::root(row().h_full().child(sidebar).child(mail), Vec::new())
 }
 
 fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
@@ -73,18 +93,29 @@ fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
         statuses: Vec::new(),
         passwords: Vec::new(),
         conversations: false,
+        payload: None,
+        filed: Vec::new(),
     };
-    let mut rt = Runtime::new(host, view, (240.0, 900.0), Env { system_dark: false, scale: 1.0 });
+    let mut rt = Runtime::new(host, view, (320.0, HEIGHT), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
 }
 
-fn settle(rt: &mut Runtime<Host>) {
+/// The demo, the first message of the personal Inbox beside the sidebar for the pointer to carry.
+pub(crate) fn window_beside_mail() -> Runtime<Host> {
+    let mut rt = window(fixture::demo(), Arrangement::default());
+    let message = rt.state.store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX))[0];
+    rt.state.payload = Some(DragPayload::new(Carried(vec![message])));
+    rt.frame(0.0);
+    rt
+}
+
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
 }
 
-fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
+pub(crate) fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
     rt.elements().into_iter().find(|element| !element.exiting && found(element))
 }
 
@@ -92,7 +123,7 @@ fn shown(rt: &Runtime<Host>, key: &str) -> bool {
     element(rt, |element| element.key.as_deref() == Some(key)).is_some()
 }
 
-fn middle(element: &ElementInfo) -> (f32, f32) {
+pub(crate) fn middle(element: &ElementInfo) -> (f32, f32) {
     let [x, y, w, h] = element.rect;
     (x + w / 2.0, y + h / 2.0)
 }

@@ -253,6 +253,7 @@ impl MailStore {
             thread_hint: None,
             size: None,
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
+            list_id: None,
             category: Category::Primary,
         };
         let id = MessageId(self.next_message + 1);

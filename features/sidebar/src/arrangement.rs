@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use ore_core::{AccountId, MailStore, Scope};
+use ore_core::{AccountId, MailStore, MailboxId, Scope};
 use ore_ui::icons;
 use rune::{Icon, Selector};
 use rune_kit::shell::{Reorder, ReorderLanding};
@@ -70,6 +70,8 @@ pub struct Arrangement {
     closed: BTreeSet<AccountId>,
     /// A view being dragged.
     pub(crate) drag: Reorder,
+    /// The mailbox mail carried out of the list is held over, which takes it.
+    held_over: Option<MailboxId>,
     /// How many messages are flagged, worked out once for each revision of the store.
     flagged: Selector<usize>,
 }
@@ -97,6 +99,7 @@ impl Arrangement {
             order: views.try_into().unwrap_or(View::STANDARD),
             closed: closed.into_iter().collect(),
             drag: Reorder::new().gap(ROW_GAP).landing(ReorderLanding::HalfRow),
+            held_over: None,
             flagged: Selector::new(),
         }
     }
@@ -142,6 +145,29 @@ impl Arrangement {
         if !self.closed.remove(&account) {
             self.closed.insert(account);
         }
+    }
+
+    /// Mail the pointer carries is held over `mailbox`, which takes it.
+    pub fn hold_over(&mut self, mailbox: MailboxId) {
+        self.held_over = Some(mailbox);
+    }
+
+    /// Mail is no longer held over `mailbox`: let go, carried on or put back.
+    pub(crate) fn leave(&mut self, mailbox: MailboxId) {
+        if self.is_held_over(mailbox) {
+            self.held_over = None;
+        }
+    }
+
+    /// Whether mail is held over `mailbox`, which takes it.
+    pub(crate) fn is_held_over(&self, mailbox: MailboxId) -> bool {
+        self.held_over == Some(mailbox)
+    }
+
+    /// The mailbox mail is held over, which takes it.
+    #[cfg(test)]
+    pub(crate) fn held_over(&self) -> Option<MailboxId> {
+        self.held_over
     }
 
     /// Forgets `account`, which is gone. True when the arrangement changed: it was closed.

@@ -3,7 +3,7 @@
 //! deleted for good. Each ends as one [`MailIntent`] for all of them, handed to
 //! [`ReaderHost::apply`].
 
-use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Scope};
+use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, on_mac};
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, icon, row, text};
@@ -155,36 +155,18 @@ pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[Message
     }
 }
 
-/// The messages `command` on `messages` goes on, as Gmail's go on a conversation whole: a mark
-/// (read, important) and Trash on the whole conversation each lies in, where its row does
-/// ([`ReaderHost::marked_together`]), so a conversation thrown away takes the person's replies
-/// with it and leaves no row in Sent, though not a draft of an answer still being written; taking
-/// it out of the Inbox (archive, snooze, mute) on `messages` and on whatever of that conversation
-/// is in an Inbox, so a conversation chosen in Sent or under a label leaves the Inbox too; anything
-/// else on `messages` alone.
+/// The messages `command` on `messages` goes on, as Gmail's go on a conversation whole: as far into
+/// the conversation each lies in as what it does to them goes ([`MailStore::reach`]).
 fn reach<H: ReaderHost>(host: &H, command: Command, messages: &[MessageId]) -> Vec<MessageId> {
-    let store = host.store();
-    match command {
-        Command::MarkRead(_) | Command::MarkImportant(_) => host.marked_together(messages),
-        Command::Trash => together(host, messages, |message| !store.lies_in(message, MailboxRole::Drafts)),
-        Command::Archive | Command::Snooze | Command::Mute => {
-            together(host, messages, |message| store.lies_in(message, MailboxRole::Inbox))
-        }
-        _ => messages.to_vec(),
-    }
-}
-
-/// `messages`, and those of the whole conversation each lies in, where its row does, that `with`
-/// takes, each once.
-fn together<H: ReaderHost>(host: &H, messages: &[MessageId], with: impl Fn(&Message) -> bool) -> Vec<MessageId> {
-    let store = host.store();
-    let mut reach = messages.to_vec();
-    for id in host.marked_together(messages) {
-        if !reach.contains(&id) && store.message(id).is_some_and(&with) {
-            reach.push(id);
-        }
-    }
-    reach
+    let action = match command {
+        Command::MarkRead(read) => Action::MarkRead(read),
+        Command::MarkImportant(important) => Action::MarkImportant(important),
+        Command::Trash => Action::Trash,
+        // Snoozing and muting take mail out of the Inbox as Archive does.
+        Command::Archive | Command::Snooze | Command::Mute => Action::Archive,
+        _ => return messages.to_vec(),
+    };
+    host.store().reach(&action, messages, &host.marked_together(messages))
 }
 
 /// Opens what `command` asks the person before it acts on the chosen messages (the Move to…
@@ -456,16 +438,8 @@ fn mailbox_icon(role: MailboxRole) -> &'static Icon {
 /// leave that mailbox for the other.
 fn move_to<H: ReaderHost>(host: &mut H, messages: &[MessageId], to: MailboxId, tx: &mut Tx) {
     dismiss(host);
-    let store = host.store();
-    let from = match host.scope() {
-        Scope::Mailbox(open)
-            if messages.iter().any(|id| store.message(*id).is_some_and(|m| m.mailboxes.contains(&open))) =>
-        {
-            Some(open)
-        }
-        _ => None,
-    };
-    host.apply(MailIntent::new(Action::Move { to, from }, messages.iter().copied()), tx);
+    let intent = host.store().move_to(messages, to, host.scope());
+    host.apply(intent, tx);
 }
 
 /// What the reader lays over the window for triage: the Move to…, Label as… and Snooze menus

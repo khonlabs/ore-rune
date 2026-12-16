@@ -5,8 +5,11 @@
 use jiff::Timestamp;
 
 use crate::filter::Filter;
-use crate::search::{BodyTexts, Matcher};
-use crate::{AccountId, Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, StoreError, TimeZone};
+use crate::search::BodyTexts;
+use crate::{
+    AccountId, Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, SearchQuery, StoreError,
+    TimeZone,
+};
 
 impl MailStore {
     /// Runs each account's blocked addresses and filters on the mail `applied` brought to its
@@ -48,12 +51,11 @@ impl MailStore {
     ) -> Result<usize, StoreError> {
         let organization = self.account(account).ok_or(StoreError::UnknownAccount(account))?.organization;
         let Some(query) = filter.criteria.query() else { return Ok(0) };
-        let matcher = query.matcher(now, &TimeZone::UTC);
         let found: Vec<MessageId> = self
             .messages_in(crate::Scope::AllMail)
             .iter()
             .filter_map(|&id| self.message(id))
-            .filter(|message| message.account == account && finds(&matcher, message))
+            .filter(|message| message.account == account && self.finds(&query, message, now))
             .map(|message| message.id)
             .collect();
         if found.is_empty() {
@@ -73,9 +75,7 @@ impl MailStore {
         }
         let mut actions: Vec<Action> = Vec::new();
         for filter in &account.filters {
-            let found =
-                filter.criteria.query().is_some_and(|query| finds(&query.matcher(now, &TimeZone::UTC), message));
-            if found {
+            if filter.criteria.query().is_some_and(|query| self.finds(&query, message, now)) {
                 for action in filter.actions.taken(account.organization) {
                     if !actions.contains(&action) {
                         actions.push(action);
@@ -87,14 +87,14 @@ impl MailStore {
         actions.sort_by_key(|action| matches!(action, Action::Trash | Action::MarkJunk));
         actions
     }
-}
 
-/// Whether `matcher` finds `message`, its preview read as its body: what a filter sees of mail
-/// as it arrives, before its body is fetched.
-fn finds(matcher: &Matcher, message: &Message) -> bool {
-    let mut bodies = BodyTexts::default();
-    bodies.insert(message.id, &message.preview);
-    matcher.matches(message, &bodies)
+    /// Whether `query` finds `message` at `now`, its preview read as its body: what a filter sees
+    /// of mail as it arrives, before its body is fetched.
+    fn finds(&self, query: &SearchQuery, message: &Message, now: Timestamp) -> bool {
+        let mut bodies = BodyTexts::default();
+        bodies.insert(message.id, &message.preview);
+        self.stands(query, message) && query.matcher(now, &TimeZone::UTC).matches(message, &bodies)
+    }
 }
 
 #[cfg(test)]

@@ -15,8 +15,9 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Answer, Category, Document, Draft, DraftId, Filter, MailIntent,
-    MailStore, MessageId, OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Tabs, Timestamp, Unsubscribe,
+    Account, AccountEdit, AccountId, Action, Address, Answer, Carried, Category, Document, Draft, DraftId, Filter,
+    MailIntent, MailStore, MailboxId, MessageId, OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Tabs,
+    Timestamp, Unsubscribe,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
@@ -185,6 +186,16 @@ impl SidebarHost for App {
 
     fn conversations(&self) -> bool {
         self.choices.group_conversations
+    }
+
+    fn takes(&self, carried: &Carried, mailbox: MailboxId) -> bool {
+        self.filing(carried, mailbox).is_some()
+    }
+
+    fn file(&mut self, carried: &Carried, mailbox: MailboxId) {
+        if let Some(intent) = self.filing(carried, mailbox) {
+            self.perform(intent);
+        }
     }
 }
 

@@ -6,8 +6,8 @@
 //!
 //! The system is reached on a worker of its own: on Linux the first call connects, for up to a few
 //! seconds. New mail stays quiet while Ore's window has focus (the list shows it, and the icon
-//! counts it), and while the person has turned notifications off; it is told of once either way,
-//! never later. An alert shows whether or not Ore has focus: its event starts either way. The
+//! counts it), and what the person chose not to be told of always does; it is told of once either
+//! way, never later. An alert shows whether or not Ore has focus: its event starts either way. The
 //! person is asked to let Ore notify only once it has mail to tell of or events to alert of
 //! ([`consent`]). A no heard a while ago is read again before it turns a notification away: the
 //! person may have turned them back on in the system's settings, Ore elsewhere; what waits on
@@ -21,7 +21,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::new_mail::{self, Announcement, Notice, Posted, Told};
+use ore_core::new_mail::{self, Announcement, Notice, Posted, Rule, Told};
 use ore_core::{AccountId, Action, Answer, MailIntent, MailStore, MailboxRole, MessageId, Platform, Scope, Timestamp};
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_message_list as message_list;
@@ -70,7 +70,7 @@ pub(crate) struct Notifications {
     consent: Consent,
     /// What came while the system last said no, waiting on its answer to the read that asks again.
     held: Vec<Telling>,
-    /// The messages told of, so none is told of twice.
+    /// The new mail met so far, so none is told of twice, or late.
     told: Told,
     /// The notifications showing, and the mail each tells of.
     posted: Posted,
@@ -152,11 +152,11 @@ impl Notifications {
         effect
     }
 
-    /// Tells of the mail that `arrived` in `account` that is new mail as of `now`: `posting` it,
-    /// or quietly, but never again either way.
-    fn tell(&mut self, store: &MailStore, account: AccountId, arrived: &[MessageId], now: Timestamp, posting: bool) {
-        let Some(announcement) = new_mail::announce(store, account, arrived, now, &mut self.told) else { return };
-        if !posting || self.focused {
+    /// Tells of the mail that `arrived` in `account` that is new mail `rule` tells of as of `now`,
+    /// quietly while Ore has focus; never again either way.
+    fn tell(&mut self, store: &MailStore, account: AccountId, arrived: &[MessageId], now: Timestamp, rule: Rule) {
+        let Some(announcement) = new_mail::announce(store, account, arrived, now, rule, &mut self.told) else { return };
+        if self.focused {
             return;
         }
         self.show(Telling { notifications: content::notifications(store, &announcement), mail: Some(announcement) });
@@ -257,9 +257,9 @@ impl App {
 
     /// Tells of the new mail among what `arrived` in each account, as of `now`.
     pub(crate) fn tell_new_mail(&mut self, arrived: Vec<(AccountId, Vec<MessageId>)>, now: Timestamp) {
-        let posting = self.choices.notify_new_mail;
+        let rule = Rule { notify: self.choices.notify_new_mail, tabs: self.choices.inbox_tabs };
         for (account, messages) in arrived {
-            self.notifications.tell(&self.store, account, &messages, now, posting);
+            self.notifications.tell(&self.store, account, &messages, now, rule);
         }
     }
 
@@ -283,7 +283,7 @@ impl App {
         if let Some(why) = self.notifications.failure() {
             self.tell(why);
         }
-        if (self.choices.notify_new_mail && self.syncs.has_synced()) || self.alerts_wanted() {
+        if (self.choices.notify_new_mail.is_on() && self.syncs.has_synced()) || self.alerts_wanted() {
             self.notifications.want();
         }
         self.notifications.take_back(&self.store);

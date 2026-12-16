@@ -171,13 +171,18 @@ impl MailStore {
         match known.and_then(|id| self.messages.get(&id)) {
             Some(message) if says_the_same(message, &new) => {
                 let id = message.id;
-                // A server says a message's size again each time it lists it; one Ore kept before
-                // it kept sizes learns it so.
-                let size = new.size.or(message.size);
-                // A server that sorts mail itself may sort a message again.
-                if message.preview != new.preview || message.size != size || message.category != new.category {
-                    let message = Message { preview: new.preview, size, category: new.category, ..message.clone() };
-                    self.put(message);
+                // A server may say a message anew, and sorts it again where it sorts mail itself. Its
+                // size and list it says each time it lists it: one Ore kept before it kept those
+                // learns them so.
+                let said = Message {
+                    preview: new.preview,
+                    size: new.size.or(message.size),
+                    list_id: new.list_id.or_else(|| message.list_id.clone()),
+                    category: new.category,
+                    ..message.clone()
+                };
+                if said != *message {
+                    self.put(said);
                 }
                 self.show_server_state(account, id, copy);
             }
@@ -421,6 +426,7 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
         thread_hint: header.thread_hint,
         size: header.size,
         attachments: header.attachments,
+        list_id: header.list_id,
         category: header.category,
     }
 }

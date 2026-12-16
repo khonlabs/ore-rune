@@ -327,3 +327,11 @@ fn the_days_a_query_names_are_checked_to_the_second_in_its_time_zone() {
 
     assert_eq!(parts[0].hits, references(&[&inside]));
 }
+
+#[test]
+fn a_mailing_list_is_refused_as_kql_has_no_word_for_it() {
+    for input in ["list:rust", "invoice -list:rust", "invoice OR list:rust"] {
+        let refused = wanted(&SearchQuery::parse(input), at(0), &TimeZone::UTC);
+        assert!(matches!(refused, Err(ServerError::Refused(_))), "{input:?}");
+    }
+}

@@ -22,7 +22,7 @@ pub(crate) const PAUSE: f64 = 0.8;
 pub(crate) const FOOTER: &str = "message-search-servers";
 
 /// What an empty search says when no account has anywhere on its server for it to look.
-const NO_SERVER: &str = "No account has a mailbox on its server for this search. Showing mail on this computer.";
+const NO_SERVER: &str = "No account’s server can search for this. Showing mail on this computer.";
 
 /// The search on the servers for the results the list shows, once they were asked for it.
 pub(crate) fn shown<H: MessageListHost>(host: &H) -> Option<&Search> {

@@ -5,11 +5,11 @@ use jiff::tz::TimeZone;
 use crate::search::BodyTexts;
 use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits};
 use crate::store::sync::tests::{
-    HOME, WORK, at, header, home_listing, inbox, mailbox, name, named, reference, store, upserts,
+    HOME, WORK, at, header, home_listing, inbox, mailbox, name, named, reference, store, upserts, work_listing,
 };
 use crate::{
-    ChangeSet, Flags, Header, MailStore, MailboxRole, MessageId, Reading, Scope, SearchQuery, SearchToken, SyncCursor,
-    SyncScope,
+    Action, Address, Category, ChangeSet, Flags, Header, MailIntent, MailStore, MailboxRole, MessageId, Reading,
+    RemoteMailbox, Scope, SearchQuery, SearchToken, SyncCursor, SyncScope,
 };
 
 fn query(input: &str) -> SearchQuery {
@@ -283,4 +283,80 @@ fn a_label_is_searched_where_it_is_kept() {
     let area = |input: &str| store.search_area(HOME, &query(input), Scope::AllInboxes).map(|(area, _)| area);
     assert_eq!(area("invoice label:projects"), Some(SearchArea::Mailboxes(vec![name("Projects")])));
     assert_eq!(area("invoice label:receipts"), None, "nowhere on the server to look");
+}
+
+/// HOME, which marks no importance and sorts no mail itself, with one message of each kind in its
+/// Inbox, and WORK, a Gmail account, with one it marks important and one it doesn't.
+fn kinds() -> MailStore {
+    let mut store = store();
+    let of = |remote: &str, from: &str, category: Category, seconds: i64| Header {
+        from: Address::new("", from),
+        category,
+        ..header(remote, &["INBOX"], seconds)
+    };
+    let headers = vec![
+        of("ploy", "ploy@example.com", Category::Primary, 10),
+        of("deal", "deals@shop.example", Category::Promotions, 20),
+        of("bill", "billing@power.example", Category::Updates, 30),
+    ];
+    store.apply_changes(HOME, upserts(inbox(), headers)).unwrap();
+    let important = RemoteMailbox::new(name("IMPORTANT"), MailboxRole::Important, "IMPORTANT");
+    store.replace_mailboxes(WORK, work_listing().into_iter().chain([important]).collect()).unwrap();
+    let marked = header("marked", &["INBOX", "IMPORTANT"], 40);
+    store.apply_changes(WORK, upserts(SyncScope::Account, vec![marked, header("plain", &["INBOX"], 50)])).unwrap();
+    store
+}
+
+#[test]
+fn a_category_finds_the_mail_under_it_where_the_person_sorted_it() {
+    let mut store = kinds();
+    let find = |store: &MailStore, input: &str| search(store, input, Scope::AllMail, ServerHits::default());
+    let [ploy, deal, bill] = ["ploy", "deal", "bill"].map(|remote| named(&store, HOME, remote));
+
+    assert_eq!(find(&store, "category:promotions"), [deal]);
+    assert_eq!(find(&store, "category:promotions OR category:updates"), [bill, deal]);
+    assert!(!find(&store, "-category:promotions").contains(&deal));
+
+    store.apply(&MailIntent::one(Action::Sort(Category::Promotions), ploy), at(100)).unwrap();
+    assert_eq!(find(&store, "category:promotions"), [deal, ploy], "the person has the last word");
+    let hits = ServerHits { hits: &[bill], frontier: None };
+    assert_eq!(search(&store, "category:promotions", Scope::AllMail, hits), [deal, ploy], "over a server's too");
+}
+
+#[test]
+fn important_muted_and_snoozed_mail_is_found() {
+    let mut store = kinds();
+    let find = |store: &MailStore, input: &str| search(store, input, Scope::AllInboxes, ServerHits::default());
+    let (marked, ploy, deal) =
+        (named(&store, WORK, "marked"), named(&store, HOME, "ploy"), named(&store, HOME, "deal"));
+
+    assert_eq!(find(&store, "is:important"), [marked]);
+    assert_eq!(find(&store, "in:important"), [marked]);
+    assert_eq!(find(&store, "-is:important").len(), 4, "mail of an account that marks none isn't important");
+
+    store.apply(&MailIntent::one(Action::Mute(true), ploy), at(100)).unwrap();
+    store.apply(&MailIntent::one(Action::Snooze { until: at(9_000) }, deal), at(100)).unwrap();
+    assert_eq!(search(&store, "is:muted", Scope::AllMail, ServerHits::default()), [ploy]);
+    assert!(!search(&store, "-is:muted", Scope::AllMail, ServerHits::default()).contains(&ploy));
+    assert_eq!(find(&store, "in:snoozed"), [deal], "wherever the search started from");
+    assert!(find(&store, "in:snoozed from:ploy").is_empty());
+}
+
+#[test]
+fn each_server_is_asked_only_what_it_can_judge() {
+    let store = kinds();
+    let asked = |account, input: &str| store.search_area(account, &query(input), Scope::AllMail).map(|(_, q)| q);
+
+    assert_eq!(
+        asked(WORK, "invoice category:social is:important"),
+        Some(query("invoice category:social is:important"))
+    );
+    assert_eq!(asked(HOME, "invoice category:social"), Some(query("invoice")), "Ore judges its hits' category");
+    assert_eq!(asked(HOME, "invoice -is:important"), Some(query("invoice")));
+    assert_eq!(asked(HOME, "invoice is:important"), None, "it marks none");
+    assert_eq!(asked(HOME, "category:social"), None, "nothing is left to ask");
+    assert_eq!(asked(WORK, "invoice -is:muted"), Some(query("invoice")));
+    for input in ["invoice is:muted", "invoice in:snoozed", "category:social category:updates"] {
+        assert_eq!(asked(WORK, input), None, "{input:?}: no server has any");
+    }
 }

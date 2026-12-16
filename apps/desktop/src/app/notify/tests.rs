@@ -6,9 +6,10 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use jiff::SignedDuration;
+use ore_core::new_mail::Notify;
 use ore_core::{
-    Account, AccountId, Action, Address, Attachments, Flags, Header, MailIntent, MailboxRole, MessageId, Platform,
-    Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, Selection,
+    Account, AccountId, Action, Address, Attachments, Category, Flags, Header, MailIntent, MailboxRole, MessageId,
+    Platform, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, Selection, Tabs,
 };
 use ore_feature_settings::{Choice, NotificationAccess};
 use ore_sync::demo::DemoServer;
@@ -50,7 +51,8 @@ fn header(remote: &str) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
-        category: ore_core::Category::Primary,
+        list_id: None,
+        category: Category::Primary,
     }
 }
 
@@ -179,6 +181,37 @@ fn new_mail_is_posted_once_with_what_can_be_done_to_it_and_quiet_while_ore_is_at
 }
 
 #[test]
+fn mail_in_the_inboxs_other_tabs_is_told_of_only_once_the_person_asks_for_all_of_it() {
+    let server = server();
+    let (mut rt, woken, notifier) = allowed(&server);
+    let offer = |remote: &str| Header { category: Category::Promotions, ..header(remote) };
+    let get = |rt: &mut Runtime<App>| {
+        rt.update(|app, _| assert!(app.get_mail()));
+        settle(rt, &woken);
+    };
+
+    server.put(offer("offer1"));
+    get(&mut rt);
+    assert!(named(&rt.state, "offer1").is_some(), "it came");
+    assert!(!any_post(&quiet(&mut rt, &woken, &notifier)), "Promotions has a tab");
+
+    rt.update(|app, _| app.make_choice(Choice::NotifyNewMail(Notify::All)));
+    server.put(offer("offer2"));
+    get(&mut rt);
+    let offer2 = named(&rt.state, "offer2").unwrap();
+    assert_eq!(posted(&notifier.take_asked_once(any_post)), [&telling_of(offer2, "offer2")], "and not the first");
+
+    rt.update(|app, _| {
+        app.make_choice(Choice::NotifyNewMail(Notify::Primary));
+        app.make_choice(Choice::InboxTabs(Tabs::NONE));
+    });
+    server.put(offer("offer3"));
+    get(&mut rt);
+    let offer3 = named(&rt.state, "offer3").unwrap();
+    assert_eq!(posted(&notifier.take_asked_once(any_post)), [&telling_of(offer3, "offer3")], "no tabs: all Primary");
+}
+
+#[test]
 fn a_burst_of_new_mail_is_posted_as_one_summary_of_its_account() {
     let server = server();
     let (mut rt, woken, notifier) = allowed(&server);
@@ -258,7 +291,7 @@ fn mail_that_comes_while_notifications_are_off_is_never_told_of() {
             .notifying_with(Arc::new(notifier.clone())),
     );
     rt.update(|app, _| {
-        app.make_choice(Choice::NotifyNewMail(false));
+        app.make_choice(Choice::NotifyNewMail(Notify::Off));
         // Alerts before events would want them too.
         app.make_choice(Choice::EventAlerts(false));
         let me = Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me");
@@ -269,7 +302,7 @@ fn mail_that_comes_while_notifications_are_off_is_never_told_of() {
     arrive(&mut rt, &woken, &server, &["m2"]);
     assert_eq!(quiet(&mut rt, &woken, &notifier), [], "off, the person isn't asked either");
 
-    rt.update(|app, _| app.make_choice(Choice::NotifyNewMail(true)));
+    rt.update(|app, _| app.make_choice(Choice::NotifyNewMail(Notify::All)));
     settle(&mut rt, &woken);
     assert_eq!(notifier.take_asked_once(|asked| !asked.is_empty()), [Asked::Ask], "on, they are");
     rt.update(|app, _| assert!(app.get_mail()));

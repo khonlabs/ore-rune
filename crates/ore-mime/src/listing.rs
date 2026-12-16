@@ -64,6 +64,7 @@ pub(crate) fn header_of(
         references: summary.references,
         thread_hint: None,
         size: None,
+        list_id: summary.list_id,
         attachments: attachments.into(),
         draft_id: summary.draft_id.map(DraftId::new),
         category,
