@@ -2941,6 +2941,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-feature-home"
+version = "0.1.16"
+dependencies = [
+ "ore-ai",
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
 name = "ore-feature-message-list"
 version = "0.1.16"
 dependencies = [

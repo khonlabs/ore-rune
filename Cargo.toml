@@ -20,6 +20,7 @@ members = [
     "features/assistant",
     "features/calendar",
     "features/composer",
+    "features/home",
     "features/message-list",
     "features/outbox",
     "features/overview",
@@ -56,6 +57,7 @@ ore-feature-accounts = { path = "features/accounts" }
 ore-feature-assistant = { path = "features/assistant" }
 ore-feature-calendar = { path = "features/calendar" }
 ore-feature-composer = { path = "features/composer" }
+ore-feature-home = { path = "features/home" }
 ore-feature-message-list = { path = "features/message-list" }
 ore-feature-outbox = { path = "features/outbox" }
 ore-feature-overview = { path = "features/overview" }
