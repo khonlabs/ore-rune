@@ -101,7 +101,7 @@ fn mail_carried_off_the_panel_again_or_put_back_joins_nothing() {
     let_go(&mut rt, "assistant");
 
     assert_eq!(read(&rt).len(), 1);
-    assert!(rt.state.panel().is_open(), "Escape put the mail back, and left the panel open");
+    assert!(rt.state.open, "Escape put the mail back, and left the panel open");
 }
 
 #[test]
@@ -112,5 +112,5 @@ fn a_closed_panel_takes_no_mail() {
     assert!(!shows(&rt, "assistant"));
     carry(&mut rt, ONE, SEVERAL);
     let_go(&mut rt, SEVERAL);
-    assert!(!rt.state.panel().is_open());
+    assert!(!rt.state.open);
 }

@@ -11,12 +11,13 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 use crate::chat::{Asking, Chat, Exchange, Phase, Stage};
 use crate::draft::{self, DraftAt};
+use crate::panel::MEASURE;
 use crate::{AssistantHost, ask_again, start};
 
 pub(crate) fn view<H: AssistantHost>(host: &H, chat: &Chat, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let shown = Shown { host, chat, k };
-    let mut said = col().w_full().px(space::MD).py(space::SM).gap(space::MD);
+    let mut said = col().w_full().max_w(MEASURE).px(space::MD).py(space::MD).gap(space::MD);
     for (at, exchange) in chat.exchanges().iter().enumerate() {
         said = said.child(question(at, &exchange.question, k)).child(shown.answer(at, exchange, layer));
     }
@@ -32,6 +33,7 @@ pub(crate) fn view<H: AssistantHost>(host: &H, chat: &Chat, scheme: &Scheme, lay
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .items_center()
         .scroll(ScrollSpec::stick_bottom())
         .role("log")
         .label("Chat")

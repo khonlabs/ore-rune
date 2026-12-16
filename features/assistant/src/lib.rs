@@ -22,9 +22,10 @@
 //! host reads what the messages say and the files, off the UI thread, asks the model, and hands
 //! back how that goes by the request it gave ([`sent`], [`wrote`], [`answered`]).
 //!
-//! The panel opens and closes from its button in the toolbar and with ⌘J ([`toggle`]); an
+//! The panel fills the pane the host gives it ([`view`]), under the bar its tools go in
+//! ([`tools`]). It opens and closes from its button beside the mail and with ⌘J ([`toggle`]); an
 //! assistant not yet set up sends the person to Settings instead, and with no provider chosen
-//! there is no button at all.
+//! there is no button beside the mail at all.
 
 #![forbid(unsafe_code)]
 
@@ -47,8 +48,6 @@ use rune_kit::{IconButton, IconButtonVariant};
 use chat::{Chat, ChatId, Event};
 use draft::DraftAt;
 
-pub use panel::WIDTH;
-
 /// The most chats kept: the ones the person was in last.
 const MOST_CHATS: usize = 100;
 
@@ -59,6 +58,12 @@ pub trait AssistantHost: 'static {
     fn selection(&self) -> &Selection;
     fn panel(&self) -> &Panel;
     fn panel_mut(&mut self) -> &mut Panel;
+    /// Whether the window shows the panel.
+    fn shows_panel(&self) -> bool;
+    /// Shows the panel beside the mail, where it doesn't show yet.
+    fn show_panel(&mut self);
+    /// Takes the panel away.
+    fn hide_panel(&mut self);
     /// The assistant as the person set it up: whether it is ready, the language they read in and
     /// how they write.
     fn assistant(&self) -> &Setup;
@@ -109,10 +114,9 @@ pub enum Drafted {
     Insert,
 }
 
-/// The assistant's panel: whether it shows, and its chats.
+/// The assistant's panel: its chats, and the one that shows.
 #[derive(Debug, Default)]
 pub struct Panel {
-    open: bool,
     /// The chats, the one the person was in last at the end.
     chats: Vec<Chat>,
     /// The chat that shows: none before the panel first opens.
@@ -158,11 +162,6 @@ pub(crate) enum Aside {
 }
 
 impl Panel {
-    /// Whether the panel shows beside the mail.
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
     /// Whether no chat waits for the host: every question asked has come back, or was stopped.
     pub fn is_settled(&self) -> bool {
         !self.chats.iter().any(Chat::is_asking)
@@ -278,28 +277,23 @@ pub fn offered<H: AssistantHost>(host: &H) -> bool {
 }
 
 /// Opens the panel, the keyboard in its field, or closes it: its button's press, and ⌘J. An
-/// assistant not yet set up sends the person to Settings instead. False when it does nothing: no
-/// provider is chosen.
-pub fn toggle<H: AssistantHost>(host: &mut H) -> bool {
-    if host.panel().open {
+/// assistant not yet set up sends the person to Settings instead.
+pub fn toggle<H: AssistantHost>(host: &mut H) {
+    if host.shows_panel() {
         close(host);
-        return true;
+    } else {
+        open(host);
     }
-    open(host)
 }
 
-/// Opens the panel on the chat about what is chosen, the keyboard in its field. False when it
-/// does nothing: no provider is chosen.
+/// Opens the panel on the chat about what is chosen, the keyboard in its field. False when the
+/// assistant isn't set up, and the person is sent to Settings to do that first.
 pub fn open<H: AssistantHost>(host: &mut H) -> bool {
-    match host.assistant().offer() {
-        Offer::Off => return false,
-        Offer::Unready => {
-            host.set_up_assistant();
-            return true;
-        }
-        Offer::Ready => {}
+    if host.assistant().offer() != Offer::Ready {
+        host.set_up_assistant();
+        return false;
     }
-    host.panel_mut().open = true;
+    host.show_panel();
     follow(host);
     if let Some(chat) = host.panel_mut().shown_chat_mut() {
         chat.field.focused = true;
@@ -310,11 +304,11 @@ pub fn open<H: AssistantHost>(host: &mut H) -> bool {
 /// Closes the panel. Its chats stay as they are, and a question on its way still gets its answer.
 pub fn close<H: AssistantHost>(host: &mut H) {
     let panel = host.panel_mut();
-    panel.open = false;
     panel.aside = Aside::Nothing;
     for chat in &mut panel.chats {
         chat.field.focused = false;
     }
+    host.hide_panel();
 }
 
 /// Puts the chats an earlier run kept in place of the panel's, the one last asked in at the end:
@@ -362,7 +356,7 @@ fn let_go<H: AssistantHost>(host: &mut H) -> bool {
 pub fn follow<H: AssistantHost>(host: &mut H) -> bool {
     let let_go = let_go(host);
     let (panel, selection) = (host.panel(), host.selection());
-    if !panel.open {
+    if !host.shows_panel() {
         return false;
     }
     // A chat the person had stay is beside mail it isn't about until they choose other mail.
@@ -405,8 +399,8 @@ pub fn answered<H: AssistantHost>(host: &mut H, ask: AskId, answer: Result<Strin
 }
 
 fn step<H: AssistantHost>(host: &mut H, ask: AskId, event: Event) -> bool {
+    let open = host.shows_panel();
     let panel = host.panel_mut();
-    let open = panel.open;
     let shown = panel.shown;
     let Some(chat) = panel.waiting_mut(ask) else { return false };
     let (_, changed) = chat.step(event, format::now());
@@ -426,6 +420,26 @@ pub fn follow_up<H: AssistantHost>(host: &mut H, question: &str, answer: &str) {
     {
         chat.keep(chat::Exchange::new(question.to_owned(), answer.to_owned(), 0, format::now()));
     }
+}
+
+/// Opens the panel on a chat of its own, about `about` and nothing else, and asks `question` in it,
+/// where there is one: the person asked from a page that is about no mail. It stays beside what is
+/// chosen until they choose other mail.
+pub fn ask_afresh<H: AssistantHost>(host: &mut H, question: &str, about: Vec<Source>) {
+    if !open(host) {
+        return;
+    }
+    let chosen = host.selection().clone();
+    let panel = host.panel_mut();
+    panel.show(None, None);
+    panel.staying = Some(Staying::Since(chosen));
+    if let Some(chat) = panel.shown_chat_mut() {
+        chat.field.focused = true;
+    }
+    for source in about {
+        add_source(host, source);
+    }
+    ask(host, question);
 }
 
 /// Opens the panel on the chat about what is chosen and has it read `messages` too: one message
@@ -476,7 +490,7 @@ pub fn show_history<H: AssistantHost>(host: &mut H) {
 /// Holds mail over the panel, as the pointer carrying it there does: the panel says it takes
 /// what is let go on it. False when the panel isn't open on a chat.
 pub fn hold_mail_over<H: AssistantHost>(host: &mut H) -> bool {
-    let chatting = host.panel().open && host.panel().shown_chat().is_some();
+    let chatting = host.shows_panel() && host.panel().shown_chat().is_some();
     host.panel_mut().taking = chatting;
     chatting
 }
@@ -611,7 +625,7 @@ fn writer(store: &MailStore, about: Option<&Source>) -> Option<Address> {
     }
 }
 
-/// The toolbar's button that opens the panel and closes it; none while the person chose no
+/// The button beside the mail that opens the panel and closes it; none while the person chose no
 /// provider. `shortcut` is how its key reads, where it has one.
 pub fn button<H: AssistantHost>(host: &H, scheme: &Scheme, shortcut: Option<String>) -> Option<El> {
     let help = match host.assistant().offer() {
@@ -619,22 +633,26 @@ pub fn button<H: AssistantHost>(host: &H, scheme: &Scheme, shortcut: Option<Stri
         Offer::Unready => "Finish setting up AI in Settings to ask about your mail",
         Offer::Ready => "Ask about this mail",
     };
-    let mut button = IconButton::new(&icons::SPARKLES)
+    let mut button = IconButton::new(&icons::CHAT)
         .variant(IconButtonVariant::GhostMuted)
-        .label("Assistant")
+        .label("Ask in Chat")
         .help(help)
-        .pressed(host.panel().open)
-        .on_press(|host: &mut H| {
-            toggle(host);
-        });
+        .pressed(host.shows_panel())
+        .on_press(|host: &mut H| toggle(host));
     if let Some(shortcut) = shortcut {
         button = button.shortcut(shortcut);
     }
     Some(button.build(&scheme.kit).key("assistant-button"))
 }
 
-/// The panel, beside the mail, while it is open. Its menus go into `layer`.
-pub fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
+/// What the panel puts in the bar over it: the list of the chats kept, and the button that begins
+/// another, each once there is something for it to do. Their menus go into `layer`.
+pub fn tools<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
+    panel::tools(host, &scheme.kit, layer)
+}
+
+/// The panel, filling the pane it shows in. Its menus go into `layer`.
+pub fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     panel::view(host, scheme, layer)
 }
 

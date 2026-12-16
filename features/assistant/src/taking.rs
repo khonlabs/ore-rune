@@ -1,6 +1,6 @@
 //! Mail let go on the panel. Messages the pointer carries from elsewhere in the window (a
 //! [`Carried`], as a drag out of the message list is) join what the chat reads when they are let
-//! go on the panel, as Add to Assistant adds them: one message brings its conversation, several
+//! go on the panel, as Add to Chat adds them: one message brings its conversation, several
 //! come as they are. While they are held over the panel, it says so.
 
 use ore_core::Carried;
@@ -19,7 +19,7 @@ pub(crate) fn target<H: AssistantHost>(host: &H, pane: El, k: &Kit) -> El {
         .on_payload_hover(|host: &mut H, hover: &PayloadHover, _: &mut Tx| host.panel_mut().taking = hover.over())
         .on_payload_drop_as(|host: &mut H, carried: &Carried, _: PointerEvent, _: &mut Tx| add(host, &carried.0));
     if host.panel().taking {
-        pane.child(widgets::drop_target(k, &icons::SPARKLES, "Drop to Add to Chat").key(HELD))
+        pane.child(widgets::drop_target(k, &icons::CHAT, "Drop to Add to Chat").key(HELD))
     } else {
         pane
     }

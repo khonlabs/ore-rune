@@ -1,4 +1,4 @@
-//! The chats kept, listed from the panel's header: the ones something was answered in, the one
+//! The chats kept, listed from the panel's bar: the ones something was answered in, the one
 //! last asked in first. Choosing one goes back to it, opening the conversation it is about where
 //! it is about one; the chat stays beside whatever is open until the person chooses other mail.
 //! The list also deletes the chat that shows, and, once the person says so again, every chat.
@@ -10,7 +10,8 @@ use rune::{El, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::chat::{Chat, ChatId};
-use crate::{Aside, AssistantHost, Panel, Staying, follow, panel};
+use crate::panel::LIST_WIDTH;
+use crate::{Aside, AssistantHost, Panel, Staying, follow};
 
 /// The most chats the list shows: the ones last asked in. An older one shows again beside the
 /// mail it is about.
@@ -37,7 +38,7 @@ fn row_of(chat: &Chat, store: &MailStore, now: Timestamp) -> (String, String) {
     }
 }
 
-/// The header's button that lists the chats kept, and its menu; none while no chat is kept.
+/// The bar's button that lists the chats kept, and its menu; none while no chat is kept.
 pub(crate) fn button<H: AssistantHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let panel = host.panel();
     let kept = panel.kept();
@@ -59,7 +60,7 @@ pub(crate) fn button<H: AssistantHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -
         .label("Chat history")
         .trigger(trigger)
         .open(open)
-        .max_width(panel::WIDTH - 2.0 * space::MD)
+        .max_width(LIST_WIDTH)
         .on_close(|host: &mut H| host.panel_mut().aside = Aside::Nothing)
         .group_label("Chats");
     for chat in kept.iter().take(LISTED) {
