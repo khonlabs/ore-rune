@@ -186,7 +186,7 @@ pub(crate) fn overlay<H: SettingsHost>(account: &Account, editor: &Editor, k: &K
             .autofocus(),
     );
     Dialog::new("settings-remove-account", format!("Remove {}?", account.email))
-        .child(widgets::dialog_body(k, text(said).font(k.ty.ui).color(k.c.text_base).wrap()))
+        .child(widgets::dialog_text(k, said))
         .footer(footer)
         .width(REMOVAL_WIDTH)
         .fit()

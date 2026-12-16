@@ -4,7 +4,7 @@
 
 use ore_core::{MailStore, Phase, display_subject};
 use ore_ui::{space, widgets};
-use rune::{El, el, row, text};
+use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
 use crate::{Event, Listed, OutboxHost, Question, act};
@@ -39,7 +39,7 @@ pub(crate) fn view<H: OutboxHost>(store: &MailStore, asked: Question, k: &Kit, l
                 .autofocus(),
         );
     Dialog::new("outbox-question", title)
-        .child(widgets::dialog_body(k, el().w_full().child(text(detail).font(k.ty.ui).color(k.c.text_base).wrap())))
+        .child(widgets::dialog_text(k, detail))
         .footer(footer)
         .fit()
         .open(true)

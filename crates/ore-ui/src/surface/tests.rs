@@ -1,4 +1,4 @@
-use rune::{Cx, Env, Runtime, col, el};
+use rune::{Color, Cx, Env, Runtime, col, el};
 
 use super::*;
 use crate::{Contrast, Theme};
@@ -41,11 +41,57 @@ fn each_surface_is_a_step_lighter_than_the_page_in_the_dark_and_a_step_darker_in
 }
 
 #[test]
-fn a_wells_corners_follow_the_pages_a_step_inside_them() {
-    let theme = Theme::ore();
-    let k = &theme.scheme(true, Contrast::Standard).kit;
+fn a_field_a_page_is_for_is_the_lightest_thing_on_it() {
+    fn both(theme: &Theme, cx: &mut Cx<Theme>) -> El {
+        let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+        let sized = || el().size(120.0, 80.0);
+        col().gap(space::MD).child(card(k, sized().key("card"))).child(raised(k, sized().key("raised")))
+    }
+    for system_dark in [true, false] {
+        let mut rt = Runtime::new(Theme::ore(), both, (200.0, 300.0), Env { system_dark, scale: 1.0 });
+        rt.frame(0.0);
+        let fill = |key: &str| {
+            let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
+            element.and_then(|element| element.effective_fill).expect("it is filled").luminance()
+        };
+        assert!(fill("raised") > fill("card"), "dark: {system_dark}");
+    }
+}
 
-    // Concentric: the page's radius less how far in the well lies is the next radius down.
-    assert_eq!(k.radius.lg - WELL_INSET, k.radius.md);
-    assert_eq!(WELL_INSET % space::GRID, 0.0);
+#[test]
+fn words_on_glass_read_over_anything_it_floats_over() {
+    let contrast = |ink: Color, on: Color| {
+        let [darker, lighter] = {
+            let mut both = [ink.luminance(), on.luminance()];
+            both.sort_by(f32::total_cmp);
+            both
+        };
+        (lighter + 0.05) / (darker + 0.05)
+    };
+    for dark in [true, false] {
+        let c = &Theme::ore().scheme(dark, Contrast::Standard).kit.c.clone();
+        for behind in [Color::WHITE, Color::BLACK] {
+            let glass = rune_kit::over(c.layer_02.alpha(GLASS_FILL), behind);
+            let reads = contrast(c.text_muted, glass);
+            assert!(reads >= 4.5, "dark: {dark}, over {behind:?}: {reads}");
+        }
+    }
+}
+
+#[test]
+fn a_card_stands_off_its_page_as_far_in_the_light_as_in_the_dark() {
+    let step = |dark: bool| {
+        let c = &Theme::ore().scheme(dark, Contrast::Standard).kit.c.clone();
+        let (card, page) = (c.layer_01.luminance() + 0.05, c.bg_base.luminance() + 0.05);
+        (card / page).max(page / card)
+    };
+    assert!(step(true) > 1.08 && step(false) > 1.08, "dark {}, light {}", step(true), step(false));
+}
+
+#[test]
+fn what_lies_in_a_pane_or_a_dialog_shares_its_centre_of_rounding() {
+    let kit = &Theme::ore().scheme(true, Contrast::Standard).kit.clone();
+    let dialog = kit.metrics.dialog.expect("Ore sets its own");
+    assert_eq!(kit.radius.lg - space::SM, kit.radius.md, "a card in a pane");
+    assert_eq!(dialog.radius - dialog.padding, kit.radius.md, "a card in a dialog");
 }
