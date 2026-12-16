@@ -270,6 +270,14 @@ impl State {
         }
     }
 
+    /// `source`, given to Gmail to send, as Gmail sends and keeps it: under a Message-ID of Gmail's
+    /// own, the one it came with kept beside it.
+    fn renamed(&mut self, source: &[u8]) -> Vec<u8> {
+        let source = String::from_utf8_lossy(source).into_owned();
+        let own = format!("Message-ID: <CA{}@mail.gmail.com>\r\nX-Google-Original-Message-ID: ", self.next);
+        source.replacen("Message-ID: ", &own, 1).into_bytes()
+    }
+
     fn name(&mut self, prefix: &str) -> String {
         self.next += 1;
         format!("{prefix}{}", self.next - 1)

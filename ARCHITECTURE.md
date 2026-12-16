@@ -739,9 +739,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ทุก scope ของ account); provider ที่ชื่อไม่เคยหมดอายุไม่ตั้ง
   - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`says_the_same`: ทุกอย่างยกเว้นที่ file, flag, preview; ไฟล์ที่ list ที่นี่แล้ว
     ไม่ขัดกับ server ที่ list ไม่ได้ — `Attachments::agrees_with`) อยู่ที่เดิม `MessageId` เดิม; ถ้าพูดอย่างอื่นแล้ว (draft ที่แก้บน server) เป็นอีกฉบับ — ฉบับเก่าออก (body ไปด้วย) ฉบับใหม่เข้าแทน
-  - upsert ชื่อใหม่ที่ Message-ID ตรงกับเมลที่อยู่ที่นี่ที่เดียวของ account เดียวกัน (สำเนาที่ Sent เก็บตอนส่ง, `filed_here_first`
-    หาผ่าน index ของ conversation ไม่ไล่ทุกฉบับ) — ฉบับที่นี่ออก (body และไฟล์ไปด้วย) สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่
-    เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น); นับใน `inserted` จึงดึง body จาก server ล่วงหน้า. draft ของ
+  - upsert สำเนาของเมลที่ส่ง — ตัวแทนที่ file ไว้ที่นี่ตอนส่ง (stand-in, `store/standing_in.rs`, หัวข้อส่งเมล) ออก (body และไฟล์ไปด้วย)
+    สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่ เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น). รู้จักกันด้วยชื่อบน
+    server ที่ตัวแทนถืออยู่แล้ว ไม่มีชื่อก็ด้วย Message-ID (`stand_in_for` หาผ่าน index ของ conversation ไม่ไล่ทุกฉบับ). draft ของ
     Ore ไม่มี Message-ID จึงไม่ถูกแทน; เมลที่มีชื่อบน server แล้วไม่ถูกแทนด้วยชื่ออื่น (ส่งถึงตัวเอง = สองฉบับ)
   - สำเนาของ draft ที่เขียนที่นี่ (`Header::draft_id` จาก `X-Ore-Draft-ID`) — ชื่อใหม่ใน Drafts ที่ draft id ตรงกับ draft ของ
     account นี้: draft ที่ยังไม่มีสำเนา → เป็นสำเนาของมัน (upload ที่ไม่รู้ผลแต่ server เก็บไว้); มีสำเนาอยู่แล้ว → สำเนาหลง
@@ -753,8 +753,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
     `Reading::On { more: false }` → `caught_up` (ถึงปัจจุบันแล้ว อยู่อย่างนั้นตลอด batch ของการอ่านครั้งถัดไปจน reset);
     `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง) และ `reached_end` — `caught_up` คงเดิม, ไม่ reset
-  - คืน `Applied { inserted, arrived }` — `inserted`: เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับชื่อเดิม
-    หรือที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับเหล่านั้นเมื่อ change set อ่าน*ต่อ*จาก scope ที่
+  - คืน `Applied { inserted, arrived }` — `inserted`: เมลที่เข้ามาทั้งฉบับตามลำดับที่ server ให้ ทั้งที่ใหม่สำหรับ Ore และที่แทนฉบับ
+    ชื่อเดิม (ไม่นับที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับที่ใหม่สำหรับ Ore เมื่อ change set อ่าน*ต่อ*จาก scope ที่
     `caught_up` อยู่แล้วและไม่ reset — การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และการอ่านย้อน
     (`Reading::Back`, อยู่บน server มาตลอด) จึงไม่มีเมลมาถึง: สิ่งที่อาจเป็น new mail (`ore_core::new_mail`)
 - **`older_mail(scope)`** — `(account, SyncScope)` ที่ list ของ `scope` แสดงซึ่ง server ยังมีเมลเก่ากว่าที่นี่ (มี cursor และยังไม่
@@ -765,7 +765,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ (หัวข้อถัดไป) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known }`: known = ชื่อเมลของทั้ง account หรือที่ server file ใน
   mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server
-- เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นสำเนาใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)
+- เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นตัวแทนใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)
 
 ## สิ่งที่ขอ server (`ore_core::{change, request}`, `store/requests.rs`)
 
@@ -843,7 +843,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ตามที่ server จด (`None` = server แบบนี้ไม่ list: ค่า default; `Provider::lists_senders`: Gmail)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
   `send(&Built)`; server ที่เก็บสำเนาของสิ่งที่ส่งเอง (`Provider::keeps_sent`: Gmail, Microsoft, demo) มีสำเนาใน Sent (มี Bcc)
-  ให้ sync ถัดไปเจอ; SMTP ไม่เก็บ → `file_sent(&Built, sent)` file สำเนา (อ่านแล้ว, มี Bcc) ใน Sent ของ server หลังเมลไปแล้ว
+  ให้ sync ถัดไปเจอ และคืนชื่อที่ server เก็บสำเนานั้นไว้ (`Option<RemoteRef>`; มีแต่ Gmail API ที่บอก); SMTP ไม่เก็บ → `file_sent(&Built, sent)` file สำเนา (อ่านแล้ว, มี Bcc) ใน Sent ของ server หลังเมลไปแล้ว
   เว้นแต่มีเมลที่ Message-ID เดียวกันอยู่แล้ว (try ก่อนหน้า หรือ server ที่เก็บเองอยู่ดี) — ขอกี่ครั้งก็ file ครั้งเดียว.
   `SendError`: `TurnedBack(ServerError)` (ไม่ได้ไป) / `Uncertain` (server รับแล้วคำตอบไม่มา) → `failure()`: `stops_all` →
   `Failure::Later`, `Refused`/`Garbled` → `Refused`, `Uncertain` → `Uncertain`; `wants_sign_in()` เมื่อ server ไม่รับ
@@ -942,7 +942,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ที่ไม่อยู่ในรายการหรือรอ verify → `Refused` พร้อมเหตุผลที่บอกว่าแก้ที่ไหน (Gmail จะส่งในนาม address หลักแทนเงียบ ๆ),
     รายการที่หยุดทุกอย่าง → error นั้น, ที่อ่านไม่ได้ด้วยเหตุอื่น → ส่งต่อ (ให้ Gmail ตัดสิน)
   - `GmailTransport` — `senders::confirm` ก่อน แล้ว upload `/messages/send` พร้อม Bcc ของ envelope (`adding_bcc`), Gmail เก็บใน Sent เอง (`file_sent` ไม่มี
-    อะไรต้องทำ); ไม่มีคำตอบหลังส่ง (`FetchError::Unanswered`) → `SendError::Uncertain`, ต่อไม่ติด → `TurnedBack(Unavailable)`
+    อะไรต้องทำ) ด้วย Message-ID ของ Gmail แทนของ Ore จึงคืน `id` ในคำตอบเป็นชื่อสำเนา (คำตอบอ่านไม่ออก = ไปแล้วแต่ไม่รู้ชื่อ); ไม่มีคำตอบหลังส่ง (`FetchError::Unanswered`) → `SendError::Uncertain`, ต่อไม่ติด → `TurnedBack(Unavailable)`
   - ค้น (`searching`) — `SearchQuery` เป็นคำค้นของ Gmail (กลุ่ม OR เป็น `{…}`, `-` = ไม่เอา, field, `is:unread`, `is:starred`,
     `has:attachment`, วันที่เป็นวินาทีใน time zone ของผู้ใช้); AllMail ทั้ง account ไม่รวม Spam/Trash, Anywhere รวม, Mailboxes
     ค้นทีละ label (`labelIds`) เป็น part ของตัวเอง; ต่อ part ไม่เกิน limit ฉบับที่ไม่มีที่นี่ (ที่มีแล้วไม่นับ), token บอก label +
@@ -2132,6 +2132,15 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   ที่ถึงเวลา เก่าก่อน; `send_held()` (ตอนปิด) เริ่มทุกฉบับที่ยัง Held; `delivered` / `not_delivered` / `take_back` / `send_now` / `withdraw` เป็น step ละหนึ่ง event;
   `outbox_due()` บอกเวลาที่ต้องปลุกครั้งถัดไป (รวมสำเนาที่ต้อง file); `Stamp { date, unique }` ทำ Date และ Message-ID ครั้งเดียว
   ตอนส่ง ทุก try จึงเป็น bytes เดิม และสำเนาที่ file คือเมลที่ไปจริง
+  - ตัวแทน (stand-in, `store/standing_in.rs`): `delivered(id, &Receipt, at)` file สำเนาใน Sent ทันทีให้เห็น จนสำเนาของ server มาแทน —
+    เมลหนึ่งฉบับอยู่ที่นี่ครั้งเดียวเสมอ. `Receipt { message_id, kept_as }` คือสิ่งที่ server ตอบตอนรับเมล: `kept_as` ชื่อที่ server
+    เก็บสำเนาไว้ ตัวแทนถือเป็น `ServerCopy` ตั้งแต่แรก (อยู่บน disk ด้วย) สำเนาที่ sync มาชื่อเดียวกันจึงเข้าแทน. **Message-ID ใช้แทน
+    ชื่อไม่ได้เมื่อ server บอกชื่อ**: Gmail API ส่งเมลด้วย Message-ID ของตัวเอง (`CA…@mail.gmail.com`) แทนของ Ore. ไม่บอกชื่อ (SMTP,
+    Outlook, demo) → รู้จักกันด้วย Message-ID
+    - sync เอาสำเนามาก่อนคำตอบของการส่งถูกรับเข้า (`kept_copy`: ชื่อ หรือ Message-ID ของฉบับใน Sent) → ไม่ file ตัวแทน
+    - ตัวแทนไม่มีชื่อที่ค้างจากการเปิดครั้งก่อน ของ account ที่ server เก็บสำเนาเอง (`stand_ins_left`, หาตอน `restore`) ออกเมื่อ scope ของมัน
+      ถูกอ่านถึงปัจจุบัน (`relieve_stand_ins`: มี cursor และ `On { more: false }`) เพราะสำเนาของ server อยู่ที่นี่แล้ว — เก็บกวาดฉบับซ้ำที่ Ore
+      รุ่นก่อนทิ้งไว้ และกรณี server เปลี่ยน Message-ID โดยไม่บอกชื่อ; account ที่ server ไม่เก็บสำเนาไม่เกี่ยว (ฉบับที่นี่อาจเป็นฉบับเดียว)
   - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
     error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่, อื่น ๆ → ทิ้งแล้วคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file
     ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
@@ -2139,7 +2148,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `choices.undo_send` (เลือกใน Settings: ปิด, 5–30 s) → notice
   "Sending…" + Undo และ ⌘Z (`Change::Send` ใน `History`) → `unsend` เอาคืนเป็น draft แล้วเปิด composer อีกครั้ง
   - `poll_outbox` ทุก poll: รับผลจาก `Mailer` → `Came::Sent`: `delivered` แล้ว `Refresh` account นั้น (สำเนาใน Sent ของ server
-    มาแทนฉบับที่ file ไว้ตอนส่ง — ดู `filed_here_first`) / `not_delivered(error.failure())` และ `Refresh` เมื่อ `wants_sign_in`
+    มาแทนตัวแทนที่ file ไว้ตอนส่ง) / `not_delivered(error.failure())` และ `Refresh` เมื่อ `wants_sign_in`
     (sync ของ account ตรวจ sign-in เอง: SMTP ที่ไม่รับรหัสไม่ได้แปลว่า IMAP ไม่รับ); `Came::Filed`: `copy_filed` แล้ว `Refresh` /
     `copy_not_filed` (ทิ้งแล้ว → notice "“…” was sent, but its copy couldn’t be kept in Sent on the server. …"); `send_due` →
     ฉบับที่ออกเดินทางแล้ว undo ไม่ได้ notice ของมันจึงปิด → `hand_over`; `file_due` → `file_copy`; ปลุกหน้าต่างด้วย

@@ -15,7 +15,7 @@
 use jiff::Timestamp;
 
 use crate::retry::wait_after;
-use crate::{AccountId, Draft, OutboxId, Stage, Stamp};
+use crate::{AccountId, Draft, OutboxId, RemoteRef, Stage, Stamp};
 
 /// What an interrupted try is said to have run into, when Ore opens again.
 const CLOSED_WHILE_SENDING: &str = "Ore closed before the server answered.";
@@ -56,6 +56,16 @@ impl SentCopy {
     pub fn account(&self) -> AccountId {
         self.draft.account
     }
+}
+
+/// What a server said as it took a message: how the copy it keeps in Sent is known when it comes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    /// The Message-ID the message was handed over with. The server may send it under one of its
+    /// own instead, as Gmail does.
+    pub message_id: String,
+    /// The name the server keeps its copy under, where it says.
+    pub kept_as: Option<RemoteRef>,
 }
 
 /// Where a message in the outbox stands.

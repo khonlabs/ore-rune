@@ -29,6 +29,7 @@ mod search;
 mod servers;
 mod snoozing;
 mod sorting;
+mod standing_in;
 mod sync;
 mod threading;
 mod uploads;
@@ -155,6 +156,8 @@ pub struct MailStore {
     outbox: BTreeMap<OutboxId, Queued>,
     /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.
     sent_copies: BTreeMap<OutboxId, SentCopy>,
+    /// The stand-ins an earlier run left, each until its server's copy has surely come.
+    stand_ins_left: BTreeSet<MessageId>,
     /// Each synced message's copy on its server, and how far each server has been read.
     servers: Servers,
     /// The accounts not here whose secret the system's credential store may still keep.
@@ -270,6 +273,7 @@ impl MailStore {
         for id in saved.mutes {
             store.restore_mute(id)?;
         }
+        store.restore_stand_ins();
         store.journal = Journal::default();
         Ok(store)
     }

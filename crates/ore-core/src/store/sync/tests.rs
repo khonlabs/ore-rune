@@ -113,7 +113,7 @@ pub(in crate::store) fn named(store: &MailStore, account: AccountId, remote: &st
     store.message_named(account, &reference(remote)).unwrap()
 }
 
-fn cursor(at: &str) -> Option<SyncCursor> {
+pub(in crate::store) fn cursor(at: &str) -> Option<SyncCursor> {
     Some(SyncCursor::new(at))
 }
 
@@ -191,7 +191,11 @@ fn a_message_that_says_something_else_takes_the_old_ones_place() {
     assert_ne!(new, old);
     assert!(store.message(old).is_none() && store.server_copy(old).is_none());
     assert_eq!(store.message(new).unwrap().subject, "Edited on the server");
-    assert!(applied.inserted.is_empty(), "not new mail");
+    assert_eq!(
+        applied,
+        Applied { inserted: vec![new], arrived: Vec::new() },
+        "its body is to come, but it isn't new mail"
+    );
     let changes = store.take_changes();
     assert_eq!(changes.removed().collect::<Vec<_>>(), vec![old], "its body goes with it");
 }

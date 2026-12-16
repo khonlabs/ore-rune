@@ -66,7 +66,7 @@ pub use jiff::Timestamp;
 pub use jiff::tz::TimeZone;
 pub use mailbox::{Discarded, Labeled, Mailbox, MailboxRole};
 pub use message::{Attachment, Attachments, Flags, Message, NewMessage, display_subject};
-pub use outbox::{Phase, Queued, SentCopy};
+pub use outbox::{Phase, Queued, Receipt, SentCopy};
 pub use outgoing::{DraftId, Enclosed, Enclosure, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
 pub use platform::Platform;
 pub use remote::{

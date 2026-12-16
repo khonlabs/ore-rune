@@ -2,7 +2,7 @@ use crate::fixture::{self, PERSONAL};
 use crate::store::sync::tests::{HOME, at, header, listed, mailbox, name, named, reference, store, upserts};
 use crate::store::tests::saved;
 use crate::{
-    Account, AccountId, Action, Call, Change, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent,
+    Account, AccountId, Action, Applied, Call, Change, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent,
     MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Prefill, Provider, SaveOutcome, ServerCopy, Stage, Stamp,
     SyncScope, Upload, Work,
 };
@@ -323,7 +323,8 @@ fn once_its_server_has_it_a_draft_written_over_elsewhere_gives_way() {
     let id = uploaded(&mut store);
     let applied = store.apply_changes(HOME, account_changes(vec![copy_in_drafts("D1", None, 30)], vec![]));
     let other = named(&store, HOME, "D1");
-    assert_eq!(applied.unwrap().inserted, []);
+    let written_over = Applied { inserted: vec![other], arrived: Vec::new() };
+    assert_eq!(applied.unwrap(), written_over, "its body is to come, but it isn't new mail");
     assert_ne!(other, id, "the server's word stands");
     assert_eq!(store.message(other).unwrap().subject, "What the server says");
     assert_eq!(store.draft(other), None, "a draft written elsewhere");
