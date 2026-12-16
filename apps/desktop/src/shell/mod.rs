@@ -3,8 +3,10 @@
 
 mod keys;
 mod menus;
+#[cfg(test)]
+mod motion_tests;
 mod notices;
-mod room;
+pub(crate) mod room;
 mod unopened;
 mod view;
 

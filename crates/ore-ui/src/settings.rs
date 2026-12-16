@@ -24,7 +24,7 @@ pub fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
 
 /// The card a group of settings lies in.
 pub fn card(k: &Kit, content: El) -> El {
-    col().w_full().radius(k.radius.lg).border(1.0, k.c.border_muted).child(content)
+    col().w_full().radius(k.radius.md).border(1.0, k.c.border_muted).child(content)
 }
 
 /// A setting: its name, and what it does, beside the control that changes it.

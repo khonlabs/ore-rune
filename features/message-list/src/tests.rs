@@ -572,19 +572,13 @@ fn a_right_click_asks_for_the_rows_menu_and_chooses_nothing() {
 
 // The heading.
 
-/// What the element keyed `key` says.
-fn said(rt: &Runtime<Host>, key: &str) -> String {
-    let element = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
-    element.and_then(|element| element.text).unwrap_or_else(|| panic!("{key} says something"))
-}
-
 #[test]
 fn the_heading_names_the_list_and_counts_its_mail_and_how_much_of_it_is_unread() {
     let mut rt = window(Scope::AllInboxes);
     let (shown, unread) = (rows(&rt.state).len(), rt.state.store.unread_count(Scope::AllInboxes));
     assert!(unread > 0, "the demo's inboxes hold unread mail");
-    assert_eq!(said(&rt, "message-list-title"), title(&rt.state));
-    assert_eq!(said(&rt, "message-list-count"), format!("{unread} unread · {shown} messages"));
+    assert_eq!(title(&rt.state), "All Inboxes");
+    assert_eq!(count(&rt.state), format!("{unread} unread · {shown} messages"));
 
     // With all of it read, the count is of the mail alone.
     rt.update(|s, _| {
@@ -592,7 +586,7 @@ fn the_heading_names_the_list_and_counts_its_mail_and_how_much_of_it_is_unread()
         s.store.apply(&MailIntent::new(Action::MarkRead(true), all.iter().copied()), Timestamp::UNIX_EPOCH).unwrap();
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(said(&rt, "message-list-count"), format!("{shown} messages"));
+    assert_eq!(count(&rt.state), format!("{shown} messages"));
 }
 
 #[test]
@@ -605,7 +599,7 @@ fn by_conversation_the_heading_counts_conversations_and_those_unread() {
     });
     rt.frame(1.0 / 60.0);
     let shown = rows(&rt.state).len();
-    assert_eq!(said(&rt, "message-list-count"), format!("{shown} unread · {shown} conversations"));
+    assert_eq!(count(&rt.state), format!("{shown} unread · {shown} conversations"));
 }
 
 #[test]
@@ -615,11 +609,8 @@ fn the_heading_of_a_search_counts_what_it_found() {
     rt.update(|s, _| s.answer_finds());
     rt.frame(1.0 / 60.0);
     let found = rows(&rt.state).len();
-    assert_eq!(said(&rt, "message-list-title"), "Search");
-    assert_eq!(
-        said(&rt, "message-list-count"),
-        if found == 1 { "1 result".to_owned() } else { format!("{found} results") }
-    );
+    assert_eq!(title(&rt.state), "Search");
+    assert_eq!(count(&rt.state), if found == 1 { "1 result".to_owned() } else { format!("{found} results") });
 }
 
 #[test]

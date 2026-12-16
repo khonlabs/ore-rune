@@ -234,6 +234,11 @@ pub fn dialog_body(k: &Kit, content: El) -> El {
     content.w_full().px(inset).pb(inset)
 }
 
+/// A dialog's content where it is words alone, wrapped within the dialog.
+pub fn dialog_text(k: &Kit, says: impl Into<String>) -> El {
+    dialog_body(k, text(says.into()).font(k.ty.ui).color(k.c.text_base).wrap())
+}
+
 /// How far a dialog's title and buttons sit in from its edges, for what goes in its body to line
 /// up with them.
 pub fn dialog_inset(k: &Kit) -> f32 {

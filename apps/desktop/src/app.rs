@@ -1,6 +1,7 @@
 mod accent;
 mod accounts;
 mod alerts;
+mod arrivals;
 mod assistant;
 mod avatars;
 mod bodies;
@@ -39,22 +40,23 @@ mod updates;
 mod wake;
 mod welcome;
 mod workers;
+mod workspace;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_calendar::store::CalendarStore;
-use ore_core::search::BodyHits;
 use ore_core::selection::Event;
 use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, Undo, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
-use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
+use ore_feature_message_list::{self as message_list, MessageList};
 use ore_feature_outbox::Outbox;
 use ore_feature_overview::Overview;
 use ore_feature_reader::{self as reader, Reader};
 use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
+use ore_feature_workspace::Workspace;
 use ore_net::{Fetch, Web};
 use ore_ui::keys::Lead;
 use ore_ui::prose::TextScale;
@@ -71,7 +73,7 @@ use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals};
-use disk::{Disk, Done, Loaded, Source};
+use disk::{Disk, Source};
 use files::Files;
 pub(crate) use files::Folders;
 use history::Change;
@@ -161,15 +163,15 @@ pub struct App {
     pub(crate) store: MailStore,
     /// The calendars, their events and the changes on their way; empty until they have loaded.
     pub(crate) calendars: CalendarStore,
-    /// The half of the window that shows: the mail or the calendar.
-    pub(crate) half: Half,
+    /// The window's tabs, and the panes side by side in each.
+    pub(crate) workspace: Workspace,
     /// Where the person is in the calendar, and how they chose it look.
     pub(crate) calendar: Calendar,
     /// Where the mail is kept, and its bodies read from.
     disk: Disk,
     /// What wakes the window when work on another thread finishes.
     wake: Wake,
-    /// What the list shows: the scope chosen in the sidebar.
+    /// What the list of the tab that shows shows: the scope chosen in the sidebar.
     pub(crate) scope: Scope,
     /// The messages chosen in the list: one, open in the reader, or several.
     pub(crate) selection: Selection,
@@ -255,8 +257,6 @@ pub struct App {
     pub(crate) arrangement: Arrangement,
     /// Where the preferences the person changes are written.
     preferences: Preferences,
-    /// The message list's share of the space beside the sidebar; the reader takes the rest.
-    pub(crate) list_ratio: f32,
     /// Where the window is on the desktop, since it first showed, or was last left.
     frame: Option<Frame>,
 }
@@ -299,8 +299,13 @@ impl App {
     }
 
     /// Adds the demo account beside the fixture's, its mailboxes and mail on its server in memory.
+    /// Nothing once it is there, as `--demo` adds it under a scene that asks for it too.
     pub(crate) fn add_demo_account(&mut self) {
-        if let Err(err) = self.store.add_account(sync::demo::account(), Vec::new()) {
+        let account = sync::demo::account();
+        if self.store.account(account.id).is_some() {
+            return;
+        }
+        if let Err(err) = self.store.add_account(account, Vec::new()) {
             panic!("the demo account doesn’t fit beside the fixture’s: {err}");
         }
     }
@@ -330,6 +335,7 @@ impl App {
         } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
+        let workspace = kept.workspace.restored();
         let mut disk = Disk::start(source, wake.clone());
         if let Some(folders) = &folders {
             disk.empty(folders.written());
@@ -340,7 +346,6 @@ impl App {
             mail,
             store,
             calendars: CalendarStore::new(),
-            half: kept.half,
             calendar: Calendar::new(kept.calendar_view, kept.calendar_choices),
             disk,
             bodies: Bodies::new(web, wake.clone()),
@@ -375,7 +380,8 @@ impl App {
             updating: None,
             outbox: Outbox::default(),
             wake,
-            scope: Scope::AllInboxes,
+            scope: workspace.tab().left().scope,
+            workspace,
             selection: Selection::None,
             lead: Lead::Idle,
             message_list: MessageList::default(),
@@ -388,7 +394,6 @@ impl App {
             window_width: f32::INFINITY,
             arrangement: kept.arrangement,
             preferences,
-            list_ratio: kept.layout.list_ratio,
             frame: kept.layout.frame,
         };
         if let Some(setting) = accent {
@@ -469,6 +474,8 @@ impl App {
             | reader::poll_transcript(self, tx)
             | reader::poll_summary(self)
             | reader::poll_translations(self);
+        // After all that moved what the panes show.
+        self.follow_calendar_pane();
         let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_thread();
@@ -500,24 +507,6 @@ impl App {
                 Said::Failed(why) => self.tell(why),
             }
         }
-    }
-
-    /// Sends what changed in the mail and the calendars since the last save to the disk.
-    /// Whatever the disk is asked after it reads what it holds: a body, a search.
-    fn save_changes(&mut self) {
-        self.disk.save(self.store.take_changes(), self.calendars.take_changes());
-    }
-
-    /// Has the disk find the bodies holding what `search` looks for, in the mail as it stands.
-    pub(crate) fn find_in_bodies(&mut self, search: BodySearch) {
-        self.save_changes();
-        self.disk.find(search);
-    }
-
-    /// Has the disk cut the excerpts `request` asks for, from the mail as it stands.
-    pub(crate) fn cut_excerpts(&mut self, request: ExcerptRequest) {
-        self.save_changes();
-        self.disk.excerpts(request);
     }
 
     /// Keeps every draft being written as it stands, sends what is held for the person to take
@@ -552,7 +541,7 @@ impl App {
             format::reread_zone();
             self.returned_to_mail_app();
             self.ask_accent();
-            if self.half == Half::Calendar {
+            if self.shows_calendar() {
                 self.look_at_calendars();
             }
         }
@@ -628,91 +617,6 @@ impl App {
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
             && self.updating.as_ref().is_none_or(Updating::is_settled)
             && self.assistant.is_idle()
-    }
-
-    /// Takes in what the disk finished. True when what the window shows changed.
-    fn take_disk(&mut self, tx: &mut Tx) -> bool {
-        let finished: Vec<Done> = self.disk.finished().collect();
-        let mut changed = false;
-        for done in finished {
-            changed |= match done {
-                Done::Loaded(loaded) => {
-                    let Loaded { mail, calendars, calendars_unread, chats, chats_unread } = *loaded;
-                    self.store.replace(mail);
-                    // The chats kept are about this mail.
-                    ore_feature_assistant::restore(self, chats);
-                    // What an earlier run couldn't forget, it forgets now.
-                    for account in self.store.secrets_to_forget() {
-                        self.keys.sweep(account);
-                    }
-                    self.calendars = calendars;
-                    self.history.clear();
-                    for why in calendars_unread.into_iter().chain(chats_unread) {
-                        self.tell(why);
-                    }
-                    self.step_mail(MailEvent::Loaded);
-                    true
-                }
-                Done::Unopened(unopened) => {
-                    self.step_mail(MailEvent::Unopened(unopened));
-                    true
-                }
-                Done::Failed(why) => {
-                    self.step_mail(MailEvent::Failed(why));
-                    true
-                }
-                Done::SaveFailed(why) => {
-                    self.tell(format!("Couldn’t save your changes: {why}. Ore tries again with the next one."));
-                    false
-                }
-                Done::Body(message, Ok(Some(body))) => self.bodies.arrived(message, Some(body)),
-                Done::Body(message, Ok(None)) => self.body_missing(message),
-                Done::Body(message, Err(why)) => {
-                    self.tell(format!("Couldn’t read the message: {why}."));
-                    self.bodies.arrived(message, None);
-                    true
-                }
-                Done::WithoutBodies(without) => {
-                    self.fetch_nearby(without);
-                    false
-                }
-                Done::Invitation(message, Ok(bytes)) => self.invitations.arrived(message, bytes, &self.calendars),
-                Done::Invitation(message, Err(why)) => {
-                    self.tell(format!("Couldn’t read the invitation the message carries: {why}."));
-                    self.invitations.arrived(message, None, &self.calendars)
-                }
-                Done::Found(search, Ok(hits)) => message_list::found(self, search, hits),
-                // The search shows what it finds without the bodies.
-                Done::Found(search, Err(why)) => {
-                    self.tell(format!("Couldn’t search the text of your mail: {why}."));
-                    message_list::found(self, search, BodyHits::default());
-                    true
-                }
-                Done::Excerpts(request, Ok(cut)) => message_list::excerpts_cut(self, request, cut),
-                // The rows keep their previews.
-                Done::Excerpts(request, Err(why)) => {
-                    self.tell(format!("Couldn’t show where your mail has the words: {why}."));
-                    let previews = vec![None; request.messages().len()];
-                    message_list::excerpts_cut(self, request, previews);
-                    true
-                }
-                Done::Written(id, written) => {
-                    self.step_files(files::Event::Written(id, written), tx);
-                    false
-                }
-                Done::Files(ask, data) => {
-                    self.files_read_for_assistant(ask, data);
-                    false
-                }
-                Done::Original(composer, original) => {
-                    self.original_read(composer, original);
-                    true
-                }
-                Done::Logo(domain, kept) => self.avatars.recalled(domain, kept, &mut self.disk, format::now()),
-                Done::Closed => false,
-            };
-        }
-        changed
     }
 
     /// Reads the invitations of the messages the reader shows, once their bodies are read, and

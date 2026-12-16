@@ -89,7 +89,9 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
     assert_eq!(names, [None, Some("File"), Some("Edit"), Some("View"), Some("Mailbox"), Some("Message")]);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
     assert_eq!(laid_out[0], ["—", "Settings…"], "after About Ore");
-    assert_eq!(laid_out[1], ["New Message", "—", "Attach Files…", "Discard Draft", "—", "Print All…"]);
+    let file =
+        ["New Message", "New Tab", "—", "Attach Files…", "Discard Draft", "—", "Close Window", "—", "Print All…"];
+    assert_eq!(laid_out[1], file);
     assert_eq!(laid_out[2], ["—", "Search", "Go to Field › To, Cc, Bcc, Subject"]);
     assert_eq!(menus[2].after, Some("selectAll:"), "after the system's Select All");
     assert_eq!(
@@ -103,7 +105,10 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "—",
             "Bigger Text",
             "Smaller Text",
-            "Actual Size"
+            "Actual Size",
+            "—",
+            "Next Tab",
+            "Previous Tab",
         ]
     );
     assert_eq!(laid_out[4], ["Get All New Mail"]);
@@ -218,7 +223,19 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
     let calendar = [None, Some("File"), Some("Edit"), Some("View"), Some("Calendar"), Some("Event"), Some("Message")];
     assert_eq!(names, calendar);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
-    let file = ["New Event", "Quick Event", "New Message", "—", "Save Event", "—", "Attach Files…", "Discard Draft"];
+    let file = [
+        "New Event",
+        "Quick Event",
+        "New Message",
+        "New Tab",
+        "—",
+        "Save Event",
+        "—",
+        "Attach Files…",
+        "Discard Draft",
+        "—",
+        "Close Tab",
+    ];
     assert_eq!(laid_out[1], file);
     let key = |title: &str| items(&menus).into_iter().find(|offer| offer.title == title).unwrap().keys.menu_key();
     assert_eq!(key("New Event"), "mod+n".parse().ok());
@@ -242,6 +259,9 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
             "Zoom In",
             "Zoom Out",
             "Actual Size",
+            "—",
+            "Next Tab",
+            "Previous Tab",
         ]
     );
     assert_eq!(
@@ -309,7 +329,7 @@ fn picking_a_calendar_item_does_what_its_key_does() {
     assert!(on(&rt, "Show Mail"));
 
     assert!(pick(&mut rt, &woken, Does::Window(Action::ShowMail)));
-    assert_eq!(rt.state.half, Half::Mail);
+    assert_eq!(rt.state.half(), Half::Mail);
 }
 
 #[test]

@@ -16,8 +16,8 @@ use ore_calendar::search::{Found, Index, service_searches};
 use ore_calendar::store::CalendarStore;
 use ore_core::search::SearchQuery;
 use ore_ui::widgets::{empty_state, empty_state_with_actions};
-use ore_ui::{Scheme, icons, space};
-use rune::{El, Key, KeyEvent, ScrollSpec, Selector, Shadow, TextEdit, Tx, col, row, text};
+use ore_ui::{Scheme, icons, space, surface};
+use rune::{El, Key, KeyEvent, ScrollSpec, Selector, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
 
 use crate::header::reveal;
@@ -177,14 +177,8 @@ fn section<H: CalendarHost>(
     let k = &scheme.kit;
     let half = host.calendar_half();
     let zone = half.zone();
-    let heading = row()
-        .key(format!("{key}-heading"))
-        .w_full()
-        .px(space::SM)
-        .py(space::SM)
-        .fill(k.c.bg_base)
+    let heading = surface::tile(k, row().key(format!("{key}-heading")).w_full().px(space::MD).py(space::SM))
         .sticky_top(0.0)
-        .stuck_shadow(Shadow { y: 0.5, color: k.c.border_muted, ..Shadow::default() })
         .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base));
     let mut list = col().key(key.to_owned()).w_full().child(heading);
     let mut last_day = None;

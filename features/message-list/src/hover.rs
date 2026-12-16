@@ -58,7 +58,7 @@ pub(crate) fn buttons(discarded: Option<Discarded>, read: bool) -> [Button; 3] {
     [first, second, mark]
 }
 
-/// The row's buttons in a glass cluster pinned over the end of its foot, shown while the pointer
+/// The row's buttons in a cluster pinned over the end of its foot, shown while the pointer
 /// is over the row: keyed `message-{id}-actions`, each button `message-{id}-{key}`, Snooze last
 /// while it is kept.
 pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, gist: &Gist, k: &Kit) -> El {
@@ -110,9 +110,10 @@ pub(crate) fn flag<H: MessageListHost>(id: MessageId, gist: &Gist, scheme: &Sche
     let button = if gist.flagged {
         IconButton::from_el(icon(&icons::FLAG_FILLED, FLAG).color(scheme.signal)).label("Unflag")
     } else {
-        IconButton::new(&icons::FLAG).variant(IconButtonVariant::GhostMuted).label("Flag")
+        IconButton::new(&icons::FLAG).label("Flag")
     };
     let flag = button
+        .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Mini)
         .on_press(move |host: &mut H, tx: &mut Tx| host.act(id, RowAct::ToggleFlag, tx))
         .build(k)
@@ -128,9 +129,10 @@ pub(crate) fn importance<H: MessageListHost>(id: MessageId, important: bool, sch
     let button = if important {
         IconButton::from_el(icon(&icons::IMPORTANT_FILLED, FLAG).color(k.c.icon_base)).label("Mark as Not Important")
     } else {
-        IconButton::new(&icons::IMPORTANT).variant(IconButtonVariant::GhostMuted).label("Mark as Important")
+        IconButton::new(&icons::IMPORTANT).label("Mark as Important")
     };
     let marker = button
+        .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Mini)
         .on_press(move |host: &mut H, tx: &mut Tx| host.act(id, RowAct::ToggleImportant, tx))
         .build(k)
@@ -151,7 +153,7 @@ pub(crate) fn face<H: MessageListHost>(id: MessageId, face: El, checked: bool, k
         el().size(FACE, FACE).radius(FACE / 2.0).fill(fill).center().child(icon(&icons::CHECK, TICK).color(tick))
     };
     let shown = if checked {
-        el().child(disc(c.bg_accent, c.white))
+        el().child(disc(c.bg_accent, c.knob_on))
     } else {
         let over = disc(c.layer_02, c.icon_muted).border(1.0, c.border_base);
         el().hover_group_pointer()

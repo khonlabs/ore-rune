@@ -39,6 +39,10 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V24)?),
     v25,
     |c| Ok(c.execute_batch(V26)?),
+    // An Ore that was never released kept notes from this version on. A file it brought here has
+    // them still, in a table nothing reads (`note`); no other file gets one.
+    |_| Ok(()),
+    |c| Ok(c.execute_batch(V28)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -596,6 +600,26 @@ ALTER TABLE account ADD COLUMN sorted TEXT NOT NULL DEFAULT '[]';
 /// The mailing list each message came through (ore_core's Message::list_id); NULL for one that came
 /// through none, or that was kept before, until its server lists it again.
 const V26: &str = "ALTER TABLE message ADD COLUMN list_id TEXT;";
+
+/// The last id a message was given (ore_core's `Saved::last_message`), kept once its message is gone
+/// so that none is given again. The mail there is says how far they had come, and so do the chats,
+/// which may name mail deleted since; one that can't be read says nothing here, and is let go of
+/// where the chats are read.
+const V28: &str = "
+CREATE TABLE last_message (
+    only INTEGER PRIMARY KEY CHECK (only = 1),
+    id INTEGER NOT NULL
+) STRICT;
+INSERT INTO last_message (only, id)
+SELECT 1, max(id) FROM (
+    SELECT id FROM message
+    UNION ALL
+    SELECT named.value FROM chat, json_tree(CASE WHEN json_valid(chat.kept) THEN chat.kept END) AS named
+    WHERE named.type = 'integer'
+        AND (named.key = 'message' OR named.path = '$.numbers' OR named.path LIKE '%.messages')
+)
+HAVING max(id) IS NOT NULL;
+";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

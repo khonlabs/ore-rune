@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
-use rune::{Color, Cx, SystemAccent};
+use rune::{Color, Cx, SystemAccent, TextStyle};
 use rune_kit::{
-    ButtonMetrics, BySize, FieldMetrics, IconButtonMetrics, Kit, PaletteSeed, PopupBackdrop, Radius, SegmentedMetrics,
+    ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics, Kit, PaletteSeed, PopupBackdrop, RadioLook,
+    Radius, SegmentedMetrics, SwitchLook,
 };
 
+use crate::window::{Backdrop, Ground};
+
 /// Ore's look: a window of near-black (or pale grey) with its panes lifted off it in steps of
-/// lightness, *ink* for the one primary action in a context, and one *signal* colour used
+/// lightness, *ink* for the one primary action in a context and for a control that is on, and one *signal* colour used
 /// sparingly, for state worth noticing (the unread ring, a flag): ember, unless the person chose
 /// an accent for their computer. Colour otherwise comes from the mail itself: the faces of
 /// the people who wrote ([`Scheme::tints`]) and what their messages show.
@@ -24,7 +27,7 @@ pub struct Theme {
     dark: Contrasts,
 }
 
-/// The colour of the signal, and of rune-kit's accent with it.
+/// The colour of the signal, and what fills a control that is on ([`Accent::fills`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Accent {
     /// Ember, Ore's own.
@@ -46,6 +49,24 @@ impl Accent {
             Self::Chosen(chosen) => [chosen.accent(false), chosen.accent(true)],
         }
     }
+
+    /// What fills a control that is on (a switch, a box checked), and what lies on that fill, on a
+    /// light page, then on a dark one. Ore's own is ink: ember says mail is unread or flagged, and
+    /// would say nothing in a page of switches. An accent the person chose fills them as it does
+    /// every other app's.
+    fn fills(self) -> [Fill; 2] {
+        match self {
+            Self::Ore => [0, 1].map(|of| Fill { color: srgb(INK[of]), over: srgb(PAGE[of]) }),
+            Self::Chosen(_) => self.colors().map(|color| Fill { color, over: Color::WHITE }),
+        }
+    }
+}
+
+/// The fill of a control that is on, and the knob or the tick over it.
+#[derive(Clone, Copy)]
+struct Fill {
+    color: Color,
+    over: Color,
 }
 
 /// How strongly the window sets things apart: as Ore is designed, or more, where the system asks
@@ -69,6 +90,14 @@ impl Contrast {
 #[derive(Clone)]
 pub struct Scheme {
     pub kit: Kit,
+    /// The kit the window's own shell is built with: `kit`, but for the page and its edge, which
+    /// draw nothing, as the panes in the shell bring their own ([`Scheme::ground`]), and for the
+    /// sidebar where it comes in over them: a step lighter than they are, with an edge and a shadow
+    /// of its own.
+    pub shell: Arc<Kit>,
+    /// The kit the window's tabs are built with: `kit`, but a tab that is open or under the pointer
+    /// is one solid piece on the window, as the strip paints the end of a tab over itself.
+    pub tabs: Arc<Kit>,
     /// What a message with a colour scheme of its own is drawn on, in either appearance.
     pub pages: Pages,
     /// Unread marks and flags, nothing else.
@@ -89,7 +118,21 @@ pub struct Scheme {
 impl Scheme {
     /// The scheme drawn with `kit`, its signal in `signal`, its messages on `pages`.
     fn new(kit: Kit, signal: Color, pages: Pages) -> Self {
-        Self { kit, pages, signal, tints: Tint::all(), logo_ground: srgb(0xFFFFFF), contrast: Contrast::Standard }
+        Self {
+            shell: Arc::new(shell(&kit)),
+            tabs: Arc::new(tabs(&kit)),
+            kit,
+            pages,
+            signal,
+            tints: Tint::all(),
+            logo_ground: srgb(0xFFFFFF),
+            contrast: Contrast::Standard,
+        }
+    }
+
+    /// What the window and its panes are filled with over `backdrop`.
+    pub fn ground(&self, backdrop: Backdrop) -> Ground {
+        Ground::over(backdrop, self.kit.c.bg_deep, self.kit.c.bg_base, self.kit.dark)
     }
 
     /// The tint that stands for `name`, a sender's address or a kind of file: the same one however
@@ -107,8 +150,11 @@ impl Scheme {
 
     /// The scheme with more contrast, for a system that asks for it.
     fn increased(&self) -> Self {
+        let kit = self.kit.increased_contrast();
         Self {
-            kit: self.kit.increased_contrast(),
+            shell: Arc::new(shell(&kit)),
+            tabs: Arc::new(tabs(&kit)),
+            kit,
             pages: self.pages.increased(),
             contrast: Contrast::Increased,
             ..self.clone()
@@ -162,29 +208,51 @@ fn oklch(lightness: f32, chroma: f32, hue: f32) -> Color {
 }
 
 /// The window around its panes, the page the panes are made of, and the ink on it: in the light
-/// appearance, then the dark. Near-black with a breath of blue rather than grey, so the faces and
-/// the signal are the only warmth in the window.
-const WINDOW: [u32; 2] = [0xEEEEF1, 0x050506];
-pub(crate) const PAGE: [u32; 2] = [0xFFFFFF, 0x0E0E11];
+/// appearance, then the dark. Near-black and all but neutral, so the faces and the signal are the
+/// only warmth in the window, the page a step over the window in either appearance.
+const WINDOW: [u32; 2] = [0xE9E9EC, 0x0B0B0D];
+pub(crate) const PAGE: [u32; 2] = [0xFFFFFF, 0x171719];
+/// A card on the page: as far a step from a white page as from a near-black one.
+const CARD: [u32; 2] = [0xF4F4F7, 0x202022];
 const INK: [u32; 2] = [0x0E0E11, 0xF5F5F7];
 
-/// How round surfaces are, each step for what lies inside the one above it: a mark, a chip, a
-/// row or a card inside a pane, a pane or a dialog, a sheet.
+/// What says less than the ink: the words and icons beside what is read first, then those a glance
+/// may pass over. Both read on a pane and on the window around it, whatever the window lets through
+/// ([`crate::window`]), in the light appearance as in the dark.
+const MUTED: [u32; 2] = [0x525258, 0xAFB0B2];
+const FAINT: [u32; 2] = [0x66666C, 0x909093];
+
+/// How round surfaces are: a mark, a chip, a card or a row, a pane, a dialog. What lies inside
+/// another shares its centre of rounding, so each is as much rounder than the next as that one
+/// stands in from it: a card 8 points inside a pane (22 − 8), or 16 inside a dialog (30 − 16).
 const RADIUS: Radius = Radius { xs: 6.0, sm: 10.0, md: 14.0, lg: 22.0, xl: 30.0 };
+
+/// A dialog's title, its line as tall as the button that closes the dialog beside it.
+const DIALOG_TITLE: f32 = 15.0;
+const DIALOG_TITLE_LINE: f32 = 24.0;
 
 /// How much of what lies behind a menu or a popover shows through it, blurred: glass is for what
 /// floats over the mail, never for the mail.
 const POPUP_BLUR: f32 = 24.0;
 const POPUP_FILL: f32 = 0.82;
 
-/// The tokens of a `page` with `ink` on it in a window of `window`'s colour, and rune-kit's accent
-/// in `signal`.
-fn kit(window: u32, page: u32, ink: u32, signal: Color) -> Kit {
-    let mut kit = Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal });
+/// The tokens of the light appearance, or the dark, with a control that is on in `on`, which is
+/// rune-kit's accent.
+fn kit(dark: bool, on: Fill) -> Kit {
+    let of = |colors: [u32; 2]| srgb(colors[usize::from(dark)]);
+    let mut kit = Kit::from_palette(PaletteSeed { bg: of(PAGE), fg: of(INK), accent: on.color });
+    kit.c.layer_01 = of(CARD);
     // The window shows around its panes, a step under the page they are made of.
-    kit.c.bg_deep = srgb(window);
+    kit.c.bg_deep = of(WINDOW);
+    quieten(&mut kit, of(MUTED), of(FAINT));
     kit.radius = RADIUS;
+    flat(&mut kit, on.over);
     capsules(&mut kit);
+    kit.metrics.dialog = Some(DialogMetrics {
+        radius: RADIUS.xl,
+        title: Some(TextStyle { size: DIALOG_TITLE, ..kit.ty.ui_medium }.lh(DIALOG_TITLE_LINE)),
+        ..DialogMetrics::kit(&kit)
+    });
     kit.metrics.popup_backdrop = Some(PopupBackdrop::frosted(POPUP_BLUR, POPUP_FILL));
     // A popover closes on Escape wherever focus is, as a Mac's does.
     kit.popover_escape = true;
@@ -192,6 +260,51 @@ fn kit(window: u32, page: u32, ink: u32, signal: Color) -> Kit {
     // more of the width than its neighbours, rather than cutting it to an equal share.
     kit.segments_fit_labels = true;
     kit
+}
+
+/// Has `kit` say in `muted` and `faint` what says less than its ink.
+fn quieten(kit: &mut Kit, muted: Color, faint: Color) {
+    let c = &mut kit.c;
+    (c.text_muted, c.text_weak, c.icon_muted, c.std_icon) = (muted, muted, muted, muted);
+    (c.text_faint, c.icon_faint, c.icon_weaker) = (faint, faint, faint);
+}
+
+/// How far the shadow of the sidebar over the panes falls: a surface as tall as the window needs
+/// more than a menu.
+const DRAWER_SHADOW: f32 = 48.0;
+
+/// `kit` for the window's shell, whose page and edge draw nothing. What it fills with its ground
+/// and lifts is the sidebar over the panes alone.
+fn shell(kit: &Kit) -> Kit {
+    let mut shell = kit.clone();
+    shell.c.bg_base = Color::TRANSPARENT;
+    shell.c.border_muted = Color::TRANSPARENT;
+    shell.c.bg_deep = kit.c.layer_01;
+    for layer in &mut shell.elevation.floating {
+        match layer.blur {
+            // Its edge: stronger than a pane's, as it crosses them.
+            0.0 => layer.color = kit.c.border_base,
+            _ => layer.blur = DRAWER_SHADOW,
+        }
+    }
+    shell
+}
+
+/// `kit` for the window's tabs, whose washes are the solid colours they make on the window.
+fn tabs(kit: &Kit) -> Kit {
+    let mut tabs = kit.clone();
+    let solid = |wash| rune_kit::over(wash, kit.c.bg_deep);
+    (tabs.c.hover, tabs.c.pressed) = (solid(kit.c.hover), solid(kit.c.pressed));
+    tabs
+}
+
+/// Has every control of `kit` filled with one flat colour: no sheen on a solid button, a switch or
+/// a radio, what slides in them plain white, and `over` the fill of one that is on.
+fn flat(kit: &mut Kit, over: Color) {
+    kit.c.submit_highlight = Color::TRANSPARENT;
+    (kit.c.knob, kit.c.knob_on) = (Color::WHITE, over);
+    kit.metrics.switch_look = Some(SwitchLook::flat(kit));
+    kit.metrics.radio_look = Some(RadioLook::flat(kit));
 }
 
 /// Gives every control of `kit` the one shape Ore's have: a capsule, its ends half as round as
@@ -249,8 +362,8 @@ impl Theme {
     /// Ore's look with its signal in `accent`.
     pub fn new(accent: Accent) -> Self {
         let [light, dark] = accent.colors();
-        let light_kit = kit(WINDOW[0], PAGE[0], INK[0], light);
-        let dark_kit = kit(WINDOW[1], PAGE[1], INK[1], dark);
+        let [light_on, dark_on] = accent.fills();
+        let (light_kit, dark_kit) = (kit(false, light_on), kit(true, dark_on));
         let pages = Pages { light: Arc::new(light_kit.clone()), dark: Arc::new(dark_kit.clone()) };
         let light = Scheme::new(light_kit, light, pages.clone());
         let dark = Scheme::new(dark_kit, dark, pages);

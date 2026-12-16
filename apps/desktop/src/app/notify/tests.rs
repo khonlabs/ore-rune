@@ -241,7 +241,7 @@ fn clicking_a_notification_opens_its_message_and_takes_the_notification_back_onc
     });
 
     click(&mut rt, &woken, &notifier, &format!("mail.{}", m2.0), None);
-    assert_eq!(rt.state.half, Half::Mail, "not behind the calendar");
+    assert_eq!(rt.state.half(), Half::Mail, "not behind the calendar");
     assert_eq!(rt.state.scope, Scope::AllInboxes, "where it waits");
     assert_eq!(rt.state.selection, Selection::One(m2));
     assert!(rows(&rt.state).contains(&m2));

@@ -1,41 +1,46 @@
-//! What things lie on. The window's panes are the kit's; these are what a pane holds, so depth
-//! reads from lightness and a hairline rather than from shadow: a [`well`] for the stage a page's
-//! content is shown on, sunk into the page; a [`card`] for something that stands on its own, a
-//! step lighter than what it lies on; a [`tile`] for one of a few alike; and [`glass`] for what
-//! floats over the page and lets it show through. Glass is only for controls that float: what is
-//! read never lies on it.
+//! What things lie on, so that depth reads from lightness and a hairline rather than from shadow:
+//! a [`pane`] for each of what stands side by side in the window; a [`card`] for something that
+//! stands on its own, a step lighter than what it lies on; a [`tile`] for one of a few alike;
+//! [`raised`] for the one field a page is for; and [`glass`] for what floats over the page and lets
+//! it show through. Glass is only for controls that float: what is read never lies on it.
 
 use rune::{Color, El, Shadow};
 use rune_kit::Kit;
 
 use crate::space;
+use crate::window::Ground;
 
 /// How much of what lies behind glass is blurred into it, and how much of its own colour covers
-/// that: enough for a glyph on it to read over anything, with or without the blur, which Rune
-/// leaves out under Reduce Transparency.
+/// that: enough for words on it to read over anything, a white picture under a dark bar too, with
+/// or without the blur, which Rune leaves out under Reduce Transparency.
 const GLASS_BLUR: f32 = 20.0;
-const GLASS_FILL: f32 = 0.78;
+const GLASS_FILL: f32 = 0.92;
 /// How much of the ink the edge of a piece of glass takes: one even line round it.
 const GLASS_EDGE: f32 = 0.10;
 
 /// How wide a line between two things is.
 pub const LINE: f32 = 1.0;
 
-/// How far a [`well`] lies in from the edges of the page it is sunk into.
-pub const WELL_INSET: f32 = space::SM;
-
-/// `content` on a well: a stage sunk into the page, as deep as the window behind the page, so
-/// that what stands on it is lit against the dark. Its corners follow the page's own, a step
-/// inside them: the page's radius less [`WELL_INSET`].
-pub fn well(k: &Kit, content: El) -> El {
-    let radius = (k.radius.lg - WELL_INSET).max(0.0);
-    content.fill(k.c.bg_deep).radius(radius).continuous_corners().clip_rounded(radius)
+/// `content` in a pane of the window, on `ground`: one of several side by side, with the continuous
+/// corners every surface has and a hairline round it, so that each stands as a thing of its own on
+/// the window that shows between them.
+pub fn pane(k: &Kit, ground: Ground, content: El) -> El {
+    let radius = k.radius.lg;
+    content.fill(ground.pane).radius(radius).continuous_corners().border(LINE, hairline(k)).clip_rounded(radius)
 }
 
 /// `content` as a card: a surface of its own in a page, a step lighter than the page, with the
 /// continuous corners every surface has.
 pub fn card(k: &Kit, content: El) -> El {
     content.fill(k.c.layer_01).radius(k.radius.md).continuous_corners().border(1.0, hairline(k))
+}
+
+/// `content` as the one thing a page is for, a field the person starts from: lifted off whatever
+/// it stands on, which is a step lighter than a card in the dark, and the page's own white, the
+/// lightest there is, in the light.
+pub fn raised(k: &Kit, content: El) -> El {
+    let fill = if k.dark { k.c.layer_02 } else { k.c.bg_base };
+    content.fill(fill).radius(k.radius.lg).continuous_corners().border(LINE, hairline(k)).clip_rounded(k.radius.lg)
 }
 
 /// `content` as one of a few tiles alike: a card without an edge of its own.
@@ -57,11 +62,12 @@ pub fn glass(k: &Kit, content: El, height: f32) -> El {
         .box_shadow(Shadow { y: space::SM, blur: space::LG, color: shade(0.28), ..Shadow::default() })
 }
 
-/// How tall a [`cluster`] is: a regular control and the glass round it.
+/// How tall a [`cluster`] is: a regular control and the capsule round it.
 pub const CLUSTER: f32 = 4.0 * space::GRID;
 
-/// `controls`, a row of buttons that act on one thing, on one piece of glass: grouped by what
-/// they do, as a toolbar's are, rather than each standing alone.
+/// `controls`, a row of buttons that act on one thing, on one capsule: grouped by what they do, as
+/// a toolbar's are, rather than each standing alone. Solid, as it comes to lie over words (a row's,
+/// under the pointer) which would show through between its glyphs.
 pub fn cluster(k: &Kit, controls: El) -> El {
     let c = &k.c;
     controls
@@ -69,7 +75,7 @@ pub fn cluster(k: &Kit, controls: El) -> El {
         .px(space::XS)
         .center_y()
         .radius(CLUSTER / 2.0)
-        .fill(k.alpha(c.layer_02, GLASS_FILL))
+        .fill(c.layer_02)
         .border(LINE, k.alpha(c.text_base, GLASS_EDGE))
 }
 

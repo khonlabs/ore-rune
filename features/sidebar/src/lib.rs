@@ -152,6 +152,18 @@ fn finish<H: SidebarHost>(row: SidebarRow, scope: Scope, count: usize, selected:
     row.build(k).key(row_key(scope))
 }
 
+/// The icon `scope` goes by, here and wherever else the window names it.
+pub fn scope_icon(store: &MailStore, scope: Scope) -> &'static Icon {
+    match scope {
+        Scope::AllInboxes => View::AllInboxes.icon(),
+        Scope::Flagged => View::Flagged.icon(),
+        Scope::Snoozed => View::Snoozed.icon(),
+        Scope::AllSent => View::AllSent.icon(),
+        Scope::AllMail => View::AllMail.icon(),
+        Scope::Mailbox(id) => store.mailbox(id).map_or(&icons::FOLDER, |mailbox| mailbox_icon(mailbox.role)),
+    }
+}
+
 /// Unread mail is news only where mail arrives: an inbox, a folder or label it is filed in. In
 /// Sent, Drafts, Junk or Trash the count is noise.
 fn counts_unread(mailbox: &Mailbox) -> bool {

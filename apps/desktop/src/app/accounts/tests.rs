@@ -11,7 +11,8 @@ use rune::{Key, Mods, Runtime};
 use crate::app::App;
 use crate::app::keys::unrevoked;
 use crate::testing::{
-    click, command, demo, press, press_tab, reading, rows, sent_from, settle, shift_command, shows, told, window,
+    click, command, demo, press, press_tab, reading, rows, sent_from, settle, shift_command, shows, tab_to, told,
+    window,
 };
 
 fn account(app: &App, message: MessageId) -> AccountId {
@@ -27,17 +28,6 @@ fn first_row(app: &App, of: AccountId) -> MessageId {
 fn top(rt: &Runtime<App>, key: &str) -> f32 {
     let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
     element.unwrap_or_else(|| panic!("{key} is on screen")).rect[1]
-}
-
-/// Presses Tab until the keyboard is on `key`.
-fn tab_to(rt: &mut Runtime<App>, key: &str) {
-    for _ in 0..16 {
-        if rt.presented_focus_key() == Some(key) {
-            return;
-        }
-        press(rt, Key::Tab, Mods::default());
-    }
-    panic!("Tab never reaches {key}");
 }
 
 #[test]

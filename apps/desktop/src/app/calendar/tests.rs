@@ -48,12 +48,12 @@ fn the_switch_shows_the_calendar_and_the_mail_again_each_as_it_was_left() {
     let open = rt.state.selection.open().expect("a message is open");
 
     switch_to(&mut rt, &woken, Half::Calendar);
-    assert_eq!(rt.state.half, Half::Calendar);
+    assert_eq!(rt.state.half(), Half::Calendar);
     assert!(shown(&rt, &calendar_key(own)), "the calendar's sidebar, its calendars listed");
     assert!(shown(&rt, "day-columns"), "the week");
 
     switch_to(&mut rt, &woken, Half::Mail);
-    assert_eq!(rt.state.half, Half::Mail);
+    assert_eq!(rt.state.half(), Half::Mail);
     assert_eq!(rt.state.selection.open(), Some(open), "the message still open");
     assert!(!shown(&rt, "day-columns"));
 }
@@ -96,7 +96,7 @@ fn a_choice_lays_the_calendar_out_again_and_it_opens_so_next_time_where_it_was_l
 
     let (mut next, woken) = window(open());
     settle(&mut next, &woken);
-    assert_eq!(next.state.half, Half::Calendar, "on the half it was left on");
+    assert_eq!(next.state.half(), Half::Calendar, "on the half it was left on");
     assert_eq!(next.state.calendar.choices.week_start, WeekStart::Sunday);
     assert_eq!(next.state.calendar.half.browsing().page().days().len(), 5);
 }

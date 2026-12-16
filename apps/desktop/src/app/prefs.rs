@@ -19,9 +19,9 @@ use ore_feature_sidebar::Arrangement;
 use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
-use super::calendar::Half;
 use super::layout::Layout;
 use super::wake::Wake;
+use super::workspace::KeptWorkspace;
 
 /// The longest quitting waits for the preferences still to be written.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
@@ -46,7 +46,8 @@ const UNREAD_BADGE: &str = "app-icon.unread-count";
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
 const EVENT_ALERTS: &str = "notifications.event-alerts";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
-const HALF: &str = "window.half";
+/// The window's tabs and their panes, as `workspace::KeptWorkspace` writes them.
+const TABS: &str = "window.tabs";
 const CALENDAR_VIEW: &str = "calendar.view";
 const WEEK_START: &str = "calendar.week-start";
 const WEEKENDS: &str = "calendar.weekends";
@@ -64,8 +65,6 @@ const HOUR_HEIGHT: &str = "calendar.hour-height";
 const WINDOW_FRAME: &str = "window.frame";
 const SIDEBAR_WIDTH: &str = "sidebar.width";
 const SIDEBAR_SHOWN: &str = "sidebar.shown";
-/// The message list's share of the space beside the sidebar, from 0 to 1.
-const LIST_RATIO: &str = "mail.list-ratio";
 /// The AI provider chosen, by its name; empty for none.
 const AI_PROVIDER: &str = "ai.provider";
 /// The address of the OpenAI-compatible server.
@@ -93,14 +92,14 @@ pub(crate) enum Preference {
     Choice(Choice),
     /// How large they read what messages say.
     TextScale(TextScale),
-    /// The half of the window that shows.
-    Half(Half),
     /// The calendar's view they chose last.
     CalendarView(Kind),
     /// One of their choices of how the calendar looks.
     Calendar(CalendarChoice),
     /// How the window was laid out as it closed.
     Layout(Layout),
+    /// Its tabs and their panes as it closed.
+    Workspace(KeptWorkspace),
     /// How they set up the assistant.
     Ai(Change),
 }
@@ -116,7 +115,7 @@ pub(crate) struct Kept {
     pub(crate) arrangement: Arrangement,
     pub(crate) choices: Choices,
     pub(crate) text_scale: TextScale,
-    pub(crate) half: Half,
+    pub(crate) workspace: KeptWorkspace,
     pub(crate) calendar_view: Kind,
     pub(crate) calendar_choices: CalendarChoices,
     pub(crate) layout: Layout,
@@ -158,15 +157,10 @@ impl Kept {
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
             text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
-            half: prefs.get::<String>(HALF).and_then(|name| Half::named(&name)).unwrap_or_default(),
+            workspace: prefs.get(TABS).unwrap_or_default(),
             calendar_view: prefs.get::<String>(CALENDAR_VIEW).and_then(|name| Kind::named(&name)).unwrap_or_default(),
             calendar_choices: calendar_choices(prefs),
-            layout: Layout::kept(
-                prefs.get(WINDOW_FRAME),
-                prefs.get(SIDEBAR_WIDTH),
-                prefs.get(SIDEBAR_SHOWN),
-                prefs.get(LIST_RATIO),
-            ),
+            layout: Layout::kept(prefs.get(WINDOW_FRAME), prefs.get(SIDEBAR_WIDTH), prefs.get(SIDEBAR_SHOWN)),
             ai: ai_setup(prefs),
         }
     }
@@ -337,7 +331,6 @@ impl Writer {
             Preference::Choice(Choice::EventAlerts(on)) => prefs.set(EVENT_ALERTS, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
             Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
-            Preference::Half(half) => prefs.set(HALF, half.name()),
             Preference::CalendarView(kind) => prefs.set(CALENDAR_VIEW, kind.name()),
             Preference::Calendar(CalendarChoice::WeekStart(start)) => prefs.set(WEEK_START, start.name()),
             Preference::Calendar(CalendarChoice::Weekends(on)) => prefs.set(WEEKENDS, &on),
@@ -357,8 +350,8 @@ impl Writer {
                 .frame
                 .map_or(Ok(()), |frame| prefs.set(WINDOW_FRAME, &frame))
                 .and_then(|()| prefs.set(SIDEBAR_WIDTH, &layout.sidebar_width))
-                .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown))
-                .and_then(|()| prefs.set(LIST_RATIO, &layout.list_ratio)),
+                .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown)),
+            Preference::Workspace(tabs) => prefs.set(TABS, &tabs),
             Preference::Ai(Change::Provider(provider)) => prefs.set(AI_PROVIDER, provider.map_or("", Provider::name)),
             Preference::Ai(Change::Model(provider, model)) => prefs.set(&ai_model(provider), &model),
             Preference::Ai(Change::Key(provider, kept)) => prefs.set(&ai_key(provider), &kept),

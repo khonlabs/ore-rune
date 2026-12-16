@@ -105,3 +105,18 @@ fn work_that_ends_soon_never_takes_a_working_buttons_glyph_away() {
     rt.update(|working, _| *working = false);
     run(&mut rt, 2.0 * CHECK_SHOWS_AFTER, as_at_rest);
 }
+
+#[test]
+fn what_a_dialog_says_wraps_within_it() {
+    const WIDTH: f32 = 300.0;
+    fn dialog(theme: &Theme, cx: &mut Cx<Theme>) -> El {
+        let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+        let says = "“Last chance: 11.11 sale ends tonight” will be gone for good. This can’t be undone.";
+        row().child(col().w(WIDTH).child(dialog_text(k, says).key("says")))
+    }
+    let mut rt = Runtime::new(Theme::ore(), dialog, (600.0, 400.0), Env::default());
+    rt.frame(0.0);
+    let ([_, _, width, height], _) = rt.presented("says").expect("it is drawn");
+    assert!(width <= WIDTH, "{width} wide");
+    assert!(height > 40.0, "on more lines than one: {height} tall");
+}

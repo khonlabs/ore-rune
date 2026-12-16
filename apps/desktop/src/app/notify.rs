@@ -24,7 +24,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use ore_core::new_mail::{self, Announcement, Notice, Posted, Rule, Told};
 use ore_core::{AccountId, Action, Answer, MailIntent, MailStore, MailboxRole, MessageId, Platform, Scope, Timestamp};
 use ore_feature_composer::{self as composer, Request};
-use ore_feature_message_list as message_list;
 use ore_feature_settings::NotificationAccess;
 use rune::Tx;
 use rune_notify::{Click, Notification, Permission};
@@ -332,7 +331,7 @@ impl App {
     fn show_inbox(&mut self, account: AccountId) {
         self.show_mail();
         let inbox = self.store.mailbox_with_role(account, MailboxRole::Inbox).map(|inbox| inbox.id);
-        self.open_scope(inbox.map_or(Scope::AllInboxes, Scope::Mailbox));
+        self.show_scope(inbox.map_or(Scope::AllInboxes, Scope::Mailbox));
         self.notifications.bring_to_front();
     }
 
@@ -340,13 +339,9 @@ impl App {
     /// since, Ore comes forward as it is.
     fn show_notified(&mut self, message: MessageId, answer: Option<Answer>) {
         self.show_mail();
-        message_list::reveal(self, message);
-        if let Some(scope) = self.scope_showing(message) {
-            self.open_scope(scope);
-            self.open_message(message);
-            if let Some(answer) = answer {
-                composer::open(self, Request::Answer(message, answer));
-            }
+        self.go_to(message);
+        if let Some(answer) = answer.filter(|_| self.store.message(message).is_some()) {
+            composer::open(self, Request::Answer(message, answer));
         }
         self.notifications.bring_to_front();
     }

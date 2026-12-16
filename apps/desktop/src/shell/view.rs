@@ -4,97 +4,70 @@ use ore_feature_accounts as accounts;
 use ore_feature_assistant as assistant;
 use ore_feature_calendar as calendar;
 use ore_feature_composer as composer;
-use ore_feature_message_list as message_list;
 use ore_feature_outbox as outbox;
-use ore_feature_overview as overview;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
-use ore_ui::split::DetailSplit;
-use ore_ui::surface::{self, LINE};
-use ore_ui::{Contrast, Scheme, icons, space, widgets};
-use rune::{Cx, El, Icon, Spring, Transition, col, el, row};
+use ore_feature_workspace::{self as workspace, Addition, Fit, Shows};
+use ore_ui::window::{self, Backdrop, Ground};
+use ore_ui::{Contrast, Scheme, icons, motion, space, widgets};
+use rune::{Cx, El, Icon, Spring, col, el, icon, row};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 
-use super::room::{self, Beside, Room};
+use super::room::{self, Room};
 use super::{keys, notices, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
 
-/// The list and the stage beside it never get narrower than this, in points, the stage's the
-/// least the reader reads in and what the well it lies in keeps of the page: a window without
-/// room for the sidebar beside them folds it away ([`room`]).
-pub(super) const LIST_MIN: f32 = 280.0;
-pub(super) const STAGE_MIN: f32 = 360.0 + surface::WELL_INSET;
-
-/// The half of the window that shows, in rune-kit's window shell, the composers docked over the
-/// foot of the content: sidebar | message list | stage for the mail, the stage a well sunk into
-/// the page that shows the open message or, while none is, the mail at a glance; sidebar | page
-/// for the calendar. The assistant's
-/// panel, while open, stands on the far side of the mail, the composers docked beside it so both
-/// show; in a window too narrow for that it lies over the stage. The toolbar starts with the
-/// switch between the halves, then carries the half's own: the button that gets new mail, the
-/// chosen messages' actions, the assistant's button and, last and in ink, the one that writes a
-/// new message; or the buttons that refresh the calendars and add an event, the calendar's page,
-/// and the way to the pages around it.
+/// The window: the top bar over the sidebar and the panes of the tab that shows, the composers
+/// docked over the foot of the panes. The bar starts with the switch between the mail and the
+/// calendar and the button that gets new mail, then has the tabs, the panes put away, the button
+/// that opens another beside those that show and, beside mail, the assistant's and, last and in ink,
+/// the one that writes a new message. The sidebar is the mail's, or the calendar's while the person is in that.
+/// Around the panes the window lets a little of the desktop through ([`window::window`]).
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
     // focus behind to fall into the search field. Fields and lists still take it.
     cx.keyboard_focus_only();
     let scheme = s.theme.scheme(s.choices.appearance.is_dark(cx.system_dark()), Contrast::of(cx));
-    let k = &scheme.kit;
+    let backdrop = Backdrop::of(cx);
+    let width = cx.window_size().0;
 
     // Dialogs and other layers over the window.
     let mut layer = Vec::new();
-    let (content, toolbar) = match s.half {
-        Half::Mail => (mail(s, scheme), mail_toolbar(s, scheme)),
-        Half::Calendar => (calendar::view(s, scheme, &mut layer), calendar_toolbar(s, scheme, &mut layer)),
-    };
+    let fit = Fit::of(s.workspace.tab(), room::for_panes(s, width));
+    let panes = stage(s, &fit, room::is_beside(s, width), scheme, scheme.ground(backdrop), &mut layer);
     // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);
-    let width = cx.window_size().0;
-    let beside = Beside::of(s, width);
-    let (docked, over) = assistant_panel(s, scheme, beside, &mut layer);
-    // What the composers and the notices lie over the foot of: the content, without the panel.
     let stage = col()
         .key("stage")
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(col().w_full().grow(1.0).min_h(0.0).child(content))
-        .children(dock.corner)
-        .children(notices::layer(s, scheme));
-    let main = col()
-        .key("main")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(row().w_full().grow(1.0).min_h(0.0).child(stage).children(docked))
-        .children(over)
+        .child(panes)
+        .children(dock.corner)
+        .children(notices::layer(s, scheme))
         .children(dock.full_size);
-
-    let side = match s.half {
+    let side = match s.half() {
         Half::Mail => sidebar::view(s, scheme, Some(sidebar_footer(s, scheme, &mut layer))),
         Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(s, scheme), &mut layer),
     };
-    let window = SplitView::new(main);
-    let window = match Room::of(width, s.sidebar.min_width(), beside) {
-        Room::Docked(most) => window.sidebar(&room::docked(&s.sidebar, most), |s: &mut App| &mut s.sidebar, side),
-        Room::Over => window.sidebar(&room::floating(s), |s: &mut App| &mut s.floating_sidebar, side),
+    let split = SplitView::new(stage);
+    let split = match Room::in_window(s, width) {
+        Room::Docked(most) => split.sidebar(&room::docked(&s.sidebar, most), |s: &mut App| &mut s.sidebar, side),
+        Room::Over => split.sidebar(&room::floating(s), |s: &mut App| &mut s.floating_sidebar, side),
     };
-    let window = window
-        .toolbar(toolbar)
+    let split = split
+        .flat_main(true)
+        .toolbar(top_bar(s, &fit, width, scheme, &mut layer))
         .titlebar_inset(cx.titlebar_inset())
-        .frame_inset(space::FRAME_INSET)
-        .toolbar_in_panel()
-        .sidebar_padding(space::MD, space::SM)
+        .sidebar_padding(space::SM, space::SM)
         // Past the traffic lights whether the sidebar is open or closed, so it stays under the
         // pointer to undo what it just did.
         .sidebar_toggle(
-            SidebarToggle::new().size(ControlSize::Large).past_lights(space::MD).edge(space::MD).gap(space::XS),
+            SidebarToggle::new().size(ControlSize::Regular).past_lights(space::MD).edge(space::MD).gap(space::XS),
         )
         .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)).fade_tail(0.15))
         .sidebar_peek(
@@ -106,11 +79,12 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .spring(Spring::new(0.18, 0.0)),
         )
         .reduced_motion(cx.is_reduced_motion())
-        .build(k)
+        .build(&scheme.shell)
+        .fill(rune::Color::TRANSPARENT)
         .on_layout(|s: &mut App, rect: [f32; 4]| s.window_width = rect[2]);
 
     reader::overlays(s, scheme, &mut layer);
-    if s.half == Half::Calendar {
+    if s.shows_pane(Shows::Calendar) {
         calendar::overlays(s, scheme, &mut layer);
     }
     composer::overlays(s, scheme, &mut layer);
@@ -119,43 +93,25 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Over Settings, which opens it too.
     accounts::overlay(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
-    rune_kit::root(window, layer)
+    rune_kit::root(motion::hovering(window::window(scheme, backdrop, split)), layer)
 }
 
-/// The assistant's panel as `beside` says it shows: docked, behind the line between it and the
-/// reader, or over the reader, lifted off it; each none while the other is. Its menus go into
-/// `layer`.
-fn assistant_panel(s: &App, scheme: &Scheme, beside: Beside, layer: &mut Vec<El>) -> (Option<El>, Option<El>) {
-    let k = &scheme.kit;
-    let panel = match beside {
-        Beside::Hidden => None,
-        Beside::Docked | Beside::Over => assistant::view(s, scheme, layer),
-    };
-    let Some(panel) = panel else { return (None, None) };
-    match beside {
-        Beside::Over => {
-            let lifted = panel.fill(k.c.bg_base).border(LINE, k.c.border_muted).radius(k.radius.lg);
-            let over = k.elevate(lifted, &k.elevation.floating).pin(None, Some(0.0), Some(0.0), Some(0.0));
-            (None, Some(over))
-        }
-        Beside::Hidden | Beside::Docked => {
-            let line = el().key("assistant-line").w(LINE).h_full().fill(k.c.border_muted).a11y_hidden();
-            (Some(row().key("assistant-dock").h_full().min_h(0.0).child(line).child(panel)), None)
-        }
-    }
-}
-
-/// The mail's half: the list and the stage beside it, or what stands in their place.
-fn mail(s: &App, scheme: &Scheme) -> El {
+/// The panes of the tab that shows, or what stands in their place before there is mail to show
+/// in them. One alone lies on the window; several stand off its edges, and off the sidebar where
+/// it isn't `beside` them.
+fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, ground: Ground, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     match &s.mail {
         // Before any account, the window welcomes the person and says how to add one.
         Mail::Open if s.welcomes() => accounts::welcome(s, scheme, s.mark.image()),
-        Mail::Open => DetailSplit::new("list-reader", s.list_ratio, message_list::view(s, scheme), stage(s, scheme))
-            .min_widths(LIST_MIN, STAGE_MIN)
-            .label("Resize message list")
-            .on_change(|s: &mut App, ratio| s.list_ratio = ratio)
-            .build(),
+        Mail::Open => {
+            let panes = workspace::panes(s, fit, scheme, ground, layer);
+            let stands_off = if fit.shown.len() > 1 { space::SM } else { 0.0 };
+            let before = if beside { 0.0 } else { stands_off };
+            // A pane comes in from the edge of this room, never over the sidebar beside it.
+            let room = el().w_full().h_full().min_h(0.0).clip_x();
+            room.pl(before).pr(stands_off).pb(stands_off).child(panes)
+        }
         // Mail opens in a moment: the window holds its place rather than say the mailboxes are empty.
         Mail::Opening(_) => el().key("mail-opening").w_full().h_full(),
         Mail::Failed(why) => {
@@ -167,59 +123,51 @@ fn mail(s: &App, scheme: &Scheme) -> El {
     }
 }
 
-/// What stands beside the list, on a well sunk into the page: the chosen messages in the reader,
-/// or, while none is chosen, the open scope at a glance, so the stage is never an empty one. The
-/// page shows round the well at the window's side and its foot.
-fn stage(s: &App, scheme: &Scheme) -> El {
-    // A message opens at once, as fast as it was chosen; closed, the overview fades up in its
-    // place, and neither ever lies over the other.
-    let shown = reader::view(s, scheme).unwrap_or_else(|| overview::view(s, scheme).transition(Transition::opacity()));
-    let stage = el().key("well").w_full().h_full().child_exit(Transition::none()).child(shown);
-    let well = surface::well(&scheme.kit, stage);
-    el().w_full().h_full().pr(surface::WELL_INSET).pb(surface::WELL_INSET).child(well)
-}
-
-/// The mail's toolbar: the button that gets new mail, the chosen messages' actions, the button
-/// that opens the assistant, once the person chose a provider, and last the one that writes a new
-/// message, the window's one button in ink. Over the welcome only the switch between the halves
-/// stays: there is no mail yet to get, act on or answer, and the welcome's own button is the
-/// window's one.
-fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
-    let toolbar = Toolbar::new().leading(halves(s, scheme));
+/// The bar across the top of the window, `width` points wide. Over the welcome only the switch
+/// between the halves stays: there is no mail yet to get, open in a tab or answer, and the
+/// welcome's own button is the window's one.
+fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
+    let bar = Toolbar::new().leading(halves(s, scheme));
     if s.welcomes() {
-        return toolbar;
+        return bar;
     }
-    let mut toolbar = toolbar.leading(get_mail(s, scheme)).trailing(reader::actions(s, scheme));
-    if let Some(button) = assistant::button(s, scheme, keys::ASSISTANT.hint(s.choices.single_keys)) {
-        toolbar = toolbar.trailing(button);
+    let hint = |keys: ore_ui::keys::Keys| keys.hint(s.choices.single_keys);
+    let tabs = workspace::strip(s, scheme, hint(keys::NEW_TAB));
+    let bar = bar
+        .leading(reload(s, scheme))
+        // As wide as it likes: it shrinks to what is left between the two ends.
+        .center(tabs.w(width));
+    let bar = workspace::away(s, fit, scheme).into_iter().fold(bar, Toolbar::trailing);
+    let bar = bar.trailing(workspace::button(s, additions(s), &scheme.kit, layer));
+    if s.half() == Half::Calendar && !s.has_mail() {
+        return bar;
     }
-    toolbar.trailing(new_message(s, scheme))
+    let asks = assistant::button(s, scheme, hint(keys::ASSISTANT));
+    asks.into_iter().fold(bar, Toolbar::trailing).trailing(new_message(s, scheme))
 }
 
-/// The calendar's toolbar: the buttons that refresh the calendars, which stands where the mail's
-/// Get Mail does, and add an event in a sentence, its field hanging in `layer`, the page it
-/// shows, which opens Go to Date…'s month in `layer`, then the way to the pages around it and the
-/// views. The search field heads the calendar's sidebar.
-fn calendar_toolbar(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
-    Toolbar::new()
-        .leading(halves(s, scheme))
-        .leading(calendar::refresh_button(s, scheme))
-        .leading(calendar::new_event_button(s, scheme, layer))
-        .leading(calendar::heading(s, scheme, layer))
-        .trailing(calendar::navigation(s, scheme, toolbar_spare(), layer))
-}
-
-/// What the toolbar had to spare beyond what it holds as it was last laid out: how wide the
-/// rune-kit `Toolbar`'s spacer between its sides stood. None to spare before its first layout.
-fn toolbar_spare() -> f32 {
-    rune::memo::layout_in_with("toolbar", "spacer", |rect| rect[2]).unwrap_or(0.0)
+/// The panes the tab that shows can have beside those it has.
+fn additions(s: &App) -> Vec<Addition> {
+    let each = |shows, title, glyph| Addition { shows, title, glyph, hint: None };
+    let chat = Addition {
+        hint: keys::ASSISTANT.hint(s.choices.single_keys),
+        ..each(Shows::Chat, "Assistant", &icons::SPARKLES)
+    };
+    let every = [
+        Some(each(Shows::List, "Message List", &icons::MESSAGE_LIST)),
+        Some(each(Shows::Page, "Message", &icons::MAIL)),
+        assistant::offered(s).then_some(chat),
+        Some(each(Shows::Calendar, "Calendar", &icons::CALENDAR)),
+    ];
+    let lacks = |addition: &Addition| s.workspace.tab().pane_showing(addition.shows).is_none();
+    every.into_iter().flatten().filter(lacks).collect()
 }
 
 /// Mail | Calendar as symbols, the switch between the window's halves: first in the toolbar, so
 /// it stays in one place whichever half shows.
 fn halves(s: &App, scheme: &Scheme) -> El {
     let items = Half::ALL.map(|half| (half.title(), half_icon(half)));
-    let shown = Half::ALL.iter().position(|&half| half == s.half);
+    let shown = Half::ALL.iter().position(|&half| half == s.half());
     let mut switch = SegmentedControl::icons_only(&items, shown).label("Show").as_tabs().on_pick(
         |s: &mut App, picked, _: &mut _| {
             if let Some(&half) = Half::ALL.get(picked) {
@@ -267,9 +215,9 @@ fn calendar_footer(s: &App, scheme: &Scheme) -> El {
 fn new_message(s: &App, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let mut button = Button::new("New Message")
-        .variant(ButtonVariant::Contrast)
-        .control_size(ControlSize::Large)
-        .leading_with(|ink| rune::icon(&icons::COMPOSE, space::MD).color(ink))
+        .variant(ButtonVariant::Submit)
+        .control_size(ControlSize::Regular)
+        .leading_with(|ink| icon(&icons::COMPOSE, space::MD).color(ink))
         .help("New Message")
         .disabled(!s.can_write())
         .on_press(|s: &mut App| {
@@ -279,6 +227,15 @@ fn new_message(s: &App, scheme: &Scheme) -> El {
         button = button.shortcut(hint);
     }
     button.build(k).key("new-message")
+}
+
+/// The button that reads what shows anew from its server: the mail, or the calendars while the
+/// person is in those.
+fn reload(s: &App, scheme: &Scheme) -> El {
+    match s.half() {
+        Half::Mail => get_mail(s, scheme),
+        Half::Calendar => calendar::refresh_button(s, scheme),
+    }
 }
 
 /// The button that asks every account's server what changed, now: Get Mail, beside the switch

@@ -33,6 +33,7 @@ use super::{App, DemoLinks, DemoSoftware, MAIL_FILE, Mail, Unopened, stamp};
 mod adding;
 mod assistant;
 mod calendar;
+mod workspace;
 
 use calendar::{
     scene_add_calendar, scene_calendar, scene_calendar_settings, scene_delete_series, scene_details, scene_details_in,
@@ -94,6 +95,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("assistant-history", assistant::history),
     // …and a message carried out of the list, held over the panel that takes it.
     ("assistant-taking", assistant::taking),
+    // A new tab, then several panes side by side in one, and two of those put away.
+    ("new-tab", workspace::new_tab),
+    ("side-by-side", workspace::side_by_side),
+    ("minimized", workspace::minimized),
     // A message carried out of the list, held over the folder it is filed in when let go: the card
     // under the pointer is the pointer's own, so a snapshot has none.
     ("filing", |s: &mut App| {

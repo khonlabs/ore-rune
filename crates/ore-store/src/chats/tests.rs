@@ -115,3 +115,40 @@ fn a_file_from_before_chats_were_kept_takes_them_once_opened() {
     db.save_chats(&[ChatChange::Keep(chat(1, &[HOME]))]).unwrap();
     assert_eq!(db.chats().unwrap(), [chat(1, &[HOME])]);
 }
+
+#[test]
+fn a_file_from_before_ids_were_kept_goes_on_past_every_one_its_chats_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Mail.sqlite");
+    let named = |chat: KeptChat| {
+        let mut db = Database::open(&path).unwrap();
+        db.save_chats(&[ChatChange::Keep(chat)]).unwrap();
+        drop(db);
+        as_left_by(&path, 27);
+        Database::open(&path).unwrap().load().unwrap().last_message
+    };
+    // Its one answer leaves out 99 messages, which is no message's id, nor is the time it came.
+    let plain = KeptChat { exchanges: vec![KeptExchange { left_out: 99, ..asked("?", "", 0) }], ..chat(1, &[HOME]) };
+    assert_eq!(named(plain.clone()), Some(MessageId(9)), "by the numbers its answers cite");
+    let file = Source::File { message: MessageId(12), part: "2".to_owned() };
+    assert_eq!(named(KeptChat { added: vec![file], ..plain.clone() }), Some(MessageId(12)));
+    let several = Source::Messages { title: "2 messages".to_owned(), messages: vec![MessageId(3), MessageId(15)] };
+    assert_eq!(named(KeptChat { added: vec![several], ..plain.clone() }), Some(MessageId(15)));
+    let about = Some(Source::Conversation(MessageId(20)));
+    assert_eq!(named(KeptChat { about, ..plain }), Some(MessageId(20)));
+}
+
+#[test]
+fn a_chat_that_cant_be_read_keeps_no_mail_from_coming_up_to_date() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Mail.sqlite");
+    Database::open(&path).unwrap().save_chats(&[ChatChange::Keep(chat(1, &[HOME]))]).unwrap();
+    as_left_by(&path, 27);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.execute("INSERT INTO chat (id, kept) VALUES (2, 'half of {')", []).unwrap();
+    drop(connection);
+
+    let db = Database::open(&path).unwrap();
+    assert_eq!(db.load().unwrap().last_message, Some(MessageId(9)), "by the one that can");
+    assert!(matches!(db.chats(), Err(Error::Corrupt(_))), "which is for who reads the chats to see to");
+}

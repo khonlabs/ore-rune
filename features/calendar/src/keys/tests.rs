@@ -80,8 +80,7 @@ fn apple_calendars_chords_do_the_same() {
     };
     assert!(press(&mut rt, next.0, next.1));
     assert_eq!(anchor(&rt), today() + 1.day());
-    assert!(press(&mut rt, Key::Command('t'), command()), "⌘T goes to today");
-    assert_eq!(anchor(&rt), today());
+    assert!(!press(&mut rt, Key::Command('t'), command()), "⌘T is the window's, for another tab");
 }
 
 #[test]

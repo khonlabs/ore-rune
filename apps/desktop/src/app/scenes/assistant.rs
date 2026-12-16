@@ -84,7 +84,7 @@ fn set_up(s: &mut App, changes: &[Change]) {
 }
 
 /// Claude chosen, its model `claude-sonnet-5-5`.
-fn claude(s: &mut App) {
+pub(super) fn claude(s: &mut App) {
     set_up(
         s,
         &[Change::Provider(Some(Provider::Claude)), Change::Model(Provider::Claude, "claude-sonnet-5-5".to_owned())],

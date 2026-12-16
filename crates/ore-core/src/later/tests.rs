@@ -73,3 +73,15 @@ fn snoozing_leaves_out_what_is_too_close_or_already_here() {
     let saturday: Vec<Snooze> = snoozes(local(date(2026, 12, 19), 9, 0)).into_iter().map(|(s, _)| s).collect();
     assert_eq!(saturday, [Snooze::LaterToday, Snooze::Tomorrow, Snooze::NextWeek], "the weekend is here");
 }
+
+#[test]
+fn a_time_that_has_come_is_none_to_put_mail_off_to() {
+    let zone = bangkok();
+    let wednesday = |hour, minute| local(date(2026, 12, 16), hour, minute);
+    assert_eq!(Snooze::LaterToday.at(wednesday(17, 0), &zone), Some(wednesday(18, 0)));
+    assert_eq!(Snooze::LaterToday.at(wednesday(18, 52), &zone), None);
+    assert_eq!(Snooze::ThisWeekend.at(local(date(2026, 12, 19), 9, 0), &zone), None, "it is here");
+    // Offered once as tomorrow, on a Friday, it is a time still.
+    let friday = local(date(2026, 12, 18), 19, 0);
+    assert_eq!(Snooze::ThisWeekend.at(friday, &zone), Snooze::Tomorrow.at(friday, &zone));
+}

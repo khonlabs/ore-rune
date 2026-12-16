@@ -3,11 +3,13 @@
 
 use std::sync::mpsc::Receiver;
 
-use ore_core::{MessageId, Scope, fixture};
+use ore_core::{Action, Category, MailIntent, MessageId, NewMessage, Scope, fixture};
+use ore_feature_message_list as message_list;
+use ore_feature_workspace::Shows;
 use rune::{ElementInfo, Key, Mods, Runtime};
 
 use crate::app::App;
-use crate::testing::{command, press, press_tab, reading, rows, settle, tap_tab, type_key, window};
+use crate::testing::{command, demo, press, press_tab, reading, rows, settle, tap_tab, type_key, window};
 
 /// The Inbox in a window, its newest message open, and everything resting.
 fn reading_inbox() -> (Runtime<App>, Receiver<()>, MessageId) {
@@ -119,4 +121,99 @@ fn going_to_an_older_message_of_a_conversation_the_list_shows_keeps_the_list() {
     settle(&mut rt, &woken);
     assert_eq!(rt.state.scope, Scope::Mailbox(fixture::WORK_INBOX), "the list stays where it was");
     assert_eq!(rt.state.selection.open(), Some(older));
+}
+
+/// The demo in a window, every Inbox in its list, and everything resting.
+fn listing_inboxes() -> (Runtime<App>, Receiver<()>) {
+    let (mut rt, woken) = window(demo());
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// Goes to `message` as its notification does, and says what the list then shows.
+fn go_to_mail(rt: &mut Runtime<App>, woken: &Receiver<()>, message: MessageId) -> Scope {
+    rt.update(|app, _| app.go_to(message));
+    settle(rt, woken);
+    assert_eq!(rt.state.selection.open(), Some(message));
+    assert!(message_list::lists(&rt.state, message), "the list beside it has it");
+    rt.state.scope
+}
+
+/// Files the first message of the personal account's Inbox away, and gives it.
+fn archived(rt: &mut Runtime<App>, woken: &Receiver<()>) -> MessageId {
+    let message = rt.state.store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX))[0];
+    let intent = MailIntent::new(Action::Archive, rt.state.store.conversation(message));
+    rt.update(|app, _| drop(app.store.apply(&intent, fixture::DAY0).unwrap()));
+    settle(rt, woken);
+    message
+}
+
+#[test]
+fn an_answered_conversations_earlier_mail_filed_away_is_gone_to_under_its_row() {
+    let (mut rt, woken) = listing_inboxes();
+    let earlier = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+    let conversation = rt.state.store.conversation(earlier);
+    // All of it filed away, then an answer that comes under another tab than its own.
+    let answer = NewMessage {
+        account: fixture::WORK,
+        mailboxes: vec![fixture::WORK_INBOX],
+        received: fixture::DAY0,
+        thread_hint: Some("gm-reader".to_owned()),
+        category: Category::Updates,
+        ..NewMessage::default()
+    };
+    rt.update(|app, _| drop(app.store.apply(&MailIntent::new(Action::Archive, conversation), fixture::DAY0).unwrap()));
+    let answer = rt.state.store.ingest(answer).unwrap();
+    assert!(rt.state.store.conversation(answer).contains(&earlier));
+    rt.update(|app, _| message_list::choose_tab(app, Some(Category::Promotions)));
+    settle(&mut rt, &woken);
+
+    assert_eq!(go_to_mail(&mut rt, &woken, earlier), Scope::AllInboxes, "the list its row is in");
+    assert!(rows(&rt.state).contains(&answer), "under the tab its row is in");
+
+    // Thrown away it is with the rest no more, only in Trash.
+    rt.update(|app, _| drop(app.store.apply(&MailIntent::new(Action::Trash, [earlier]), fixture::DAY0).unwrap()));
+    settle(&mut rt, &woken);
+    assert!(!message_list::lists(&rt.state, earlier));
+}
+
+#[test]
+fn the_open_message_chosen_again_brings_its_page_back_into_sight() {
+    let (mut rt, woken, open) = reading_inbox();
+    let page = |rt: &Runtime<App>| rt.state.workspace.tab().pane_showing(Shows::Page).expect("a page");
+    for again in [App::go_to, App::open_message] {
+        let id = page(&rt);
+        rt.update(|app, _| app.workspace.minimize(id));
+        settle(&mut rt, &woken);
+        assert!(!rt.state.workspace.tab().has_open(Shows::Page));
+        rt.update(|app, _| again(app, open));
+        settle(&mut rt, &woken);
+        assert!(rt.state.workspace.tab().has_open(Shows::Page));
+        assert_eq!(rt.state.selection.open(), Some(open));
+    }
+}
+
+#[test]
+fn mail_under_another_tab_of_the_inbox_gone_to_shows_under_its_own() {
+    let (mut rt, woken) = listing_inboxes();
+    rt.update(|app, _| message_list::choose_tab(app, Some(Category::Primary)));
+    let inbox = rt.state.store.messages_in(Scope::AllInboxes).into_owned();
+    let elsewhere = |id: &MessageId| rt.state.store.message(*id).unwrap().category == Category::Promotions;
+    let offer = inbox.into_iter().find(elsewhere).expect("an offer in the inbox");
+    rt.update(|app, _| app.show_scope(Scope::Flagged));
+    settle(&mut rt, &woken);
+
+    assert_eq!(go_to_mail(&mut rt, &woken, offer), Scope::AllInboxes);
+    assert!(rows(&rt.state).contains(&offer), "its row shows, not Primary's alone");
+}
+
+#[test]
+fn mail_a_search_found_and_the_mailbox_searched_doesnt_hold_is_gone_to_where_it_is() {
+    let (mut rt, woken) = listing_inboxes();
+    let archived = archived(&mut rt, &woken);
+    let subject = rt.state.store.message(archived).unwrap().subject.clone();
+    rt.update(|app, _| message_list::search_for(app, &subject));
+    settle(&mut rt, &woken);
+    assert!(rows(&rt.state).contains(&archived), "it is among what was found");
+    assert_eq!(go_to_mail(&mut rt, &woken, archived), Scope::Mailbox(fixture::PERSONAL_ARCHIVE));
 }

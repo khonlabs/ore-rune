@@ -85,13 +85,14 @@ fn an_event_without_a_title_says_so_and_one_whose_details_are_hidden_is_busy() {
 fn past_and_declined_events_step_back_unless_picked() {
     let store = store();
     let standup = look(&store, "Standup", false);
-    assert!(standup.past, "Tuesday's");
-    assert_eq!(standup.opacity(), 0.6);
-    assert_eq!(look(&store, "Standup", true).opacity(), 1.0);
+    assert!(standup.past && standup.steps_back(), "Tuesday's");
+    assert_eq!(standup.mark(), standup.tint.alpha(FADED));
+    let picked = look(&store, "Standup", true);
+    assert!(!picked.steps_back());
+    assert_eq!(picked.mark(), picked.tint);
 
     let late = look(&store, "Late call", false);
-    assert!(!late.past);
-    assert_eq!(late.opacity(), 1.0);
+    assert!(!late.past && !late.steps_back());
 
     let bright = Look::new(
         &occurrence(&store, "Standup"),
@@ -102,35 +103,74 @@ fn past_and_declined_events_step_back_unless_picked() {
         Theme::ore().scheme(true, Contrast::Standard),
     );
     assert!(!bright.past, "past events kept bright, as the person chose");
-    assert_eq!(bright.opacity(), 1.0);
+    assert!(!bright.steps_back());
 
     let declined = look(&store, "Design review", false);
     assert_eq!(declined.answer, Answer::Declined);
-    assert_eq!(declined.opacity(), 0.5);
-    assert_eq!(look(&store, "Design review", true).opacity(), 1.0);
+    assert!(declined.steps_back());
+    assert!(!look(&store, "Design review", true).steps_back());
 }
 
 #[test]
 fn where_the_system_asks_for_more_contrast_nothing_steps_back() {
     let store = store();
     for title in ["Standup", "Design review"] {
-        assert_eq!(look_at(&store, title, false, Contrast::Increased).opacity(), 1.0, "{title}");
+        assert!(!look_at(&store, title, false, Contrast::Increased).steps_back(), "{title}");
     }
 }
 
+/// The colours Google gives calendars and events.
+const GOOGLES: [u32; 35] = [
+    0xAC725E, 0xD06B64, 0xF83A22, 0xFA573C, 0xFF7537, 0xFFAD46, 0x42D692, 0x16A765, 0x7BD148, 0xB3DC6C, 0xFBE983,
+    0xFAD165, 0x92E1C0, 0x9FE1E7, 0x9FC6E7, 0x4986E7, 0x9A9CFF, 0xB99AFF, 0xC2C2C2, 0xCABDBF, 0xCCA6AC, 0xF691B2,
+    0xCD74E6, 0xA47AE2, 0xA4BDFC, 0x7AE7BF, 0xDBADFF, 0xFF887C, 0xFBD75B, 0xFFB878, 0x46D6DB, 0xE1E1E1, 0x5484ED,
+    0x51B749, 0xDC2127,
+];
+
 #[test]
-fn an_event_has_an_edge_once_it_is_on_the_calendar_and_unanswered_ones_are_written_in_their_tint() {
+fn an_events_words_read_whatever_its_colour_and_however_far_it_steps_back() {
     let theme = Theme::ore();
-    let kit = &theme.scheme(false, Contrast::Standard).kit;
+    let event = look(&store(), "Late call", false);
+    let answers = [Answer::Confirmed, Answer::Awaiting, Answer::Maybe, Answer::Declined];
+    let mut lost = Vec::new();
+    for (dark, color) in [false, true].into_iter().flat_map(|dark| GOOGLES.map(|color| (dark, color))) {
+        let kit = &theme.scheme(dark, Contrast::Standard).kit;
+        for (answer, past, picked) in answers.into_iter().flat_map(|answer| {
+            [(false, false), (true, false), (false, true)].map(|(past, picked)| (answer, past, picked))
+        }) {
+            let look = Look { tint: shown(srgb(color), dark), answer, past, picked, ..event.clone() };
+            // Its words may lie on a stripe, the most of its colour there is.
+            let mut ground = over(kit.c.bg_base, look.tint, look.fill());
+            if answer == Answer::Maybe {
+                ground = over(ground, look.tint, FILL * look.strength());
+            }
+            for (words, ink) in [("title", look.ink(kit)), ("details", look.quiet_ink(kit))] {
+                let reads = contrast(ink, ground);
+                if reads < 4.5 {
+                    lost.push(format!(
+                        "{words} {color:06X} {answer:?} dark: {dark} past: {past} picked: {picked}: {reads:.2}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
+/// How far `ink` stands out from `on`, as WCAG counts it.
+fn contrast(ink: Color, on: Color) -> f32 {
+    let (ink, on) = (ink.luminance(), on.luminance());
+    (ink.max(on) + 0.05) / (ink.min(on) + 0.05)
+}
+
+#[test]
+fn an_event_has_an_edge_once_it_is_on_the_calendar() {
     let answered = |answer| Look { answer, ..look(&store(), "Late call", false) };
     for (answer, edge) in
         [(Answer::Confirmed, true), (Answer::Maybe, true), (Answer::Awaiting, false), (Answer::Declined, false)]
     {
         assert_eq!(answered(answer).has_edge(), edge, "{answer:?}");
     }
-    let awaiting = answered(Answer::Awaiting);
-    assert_eq!(awaiting.ink(kit), awaiting.tint);
-    assert_eq!(answered(Answer::Confirmed).ink(kit), kit.c.text_base);
 }
 
 #[test]

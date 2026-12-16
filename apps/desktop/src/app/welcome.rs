@@ -4,7 +4,7 @@
 
 use rune::{Image, ImageCache, Waker};
 
-use super::{App, Mail};
+use super::{App, Half, Mail};
 
 /// Ore's app icon as the bundle carries it for Linux's desktop entry: 256 pixels a side, enough
 /// for the welcome's mark at twice its size in points.
@@ -55,9 +55,10 @@ impl Mark {
 }
 
 impl App {
-    /// Whether the window welcomes the person: their mail is open, and holds no account yet.
+    /// Whether the window welcomes the person: their mail is open, and holds no account yet. The
+    /// calendar, while they are in it, shows all the same.
     pub(crate) fn welcomes(&self) -> bool {
-        self.mail == Mail::Open && self.store.accounts().is_empty()
+        self.mail == Mail::Open && self.store.accounts().is_empty() && self.half() == Half::Mail
     }
 }
 

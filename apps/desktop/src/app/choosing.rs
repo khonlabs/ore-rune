@@ -5,6 +5,7 @@ use ore_core::selection::{self, Effect, Event};
 use ore_core::{Action, MailIntent, MailboxId, MailboxRole, MessageId, Scope};
 use ore_feature_message_list as message_list;
 use ore_feature_reader::Arrival;
+use ore_feature_workspace::Shows;
 use ore_ui::format;
 
 use super::App;
@@ -20,6 +21,12 @@ impl App {
         }
     }
 
+    /// Shows `scope` in the list, beside what the tab shows: the person chose it.
+    pub(crate) fn show_scope(&mut self, scope: Scope) {
+        self.workspace.open(Shows::List);
+        self.open_scope(scope);
+    }
+
     /// Opens `message` in the reader, as a click on its row does.
     pub(crate) fn open_message(&mut self, message: MessageId) {
         self.choose(Event::Choose(message));
@@ -30,21 +37,21 @@ impl App {
     /// ([`App::scope_showing`]), under its tab when the inbox open shows tabs. Nothing once it is
     /// gone.
     pub(crate) fn go_to(&mut self, message: MessageId) {
-        message_list::reveal(self, message);
         let Some(scope) = self.scope_showing(message) else { return };
         let beside = self.selection.open().is_some_and(|open| self.store.conversation(open).contains(&message));
         if !beside {
             self.open_scope(scope);
         }
+        message_list::reveal(self, message);
         self.open_message(message);
     }
 
-    /// The scope to open `message` in: the one the list shows when it shows it, as a row or a
-    /// message of a conversation's, else every
-    /// Inbox while it waits in one, else a mailbox it is filed in. None once it is gone.
+    /// The scope to open `message` in: the one open when that lists it, as a row or a message of a
+    /// conversation's, else every Inbox while it waits in one, else a mailbox it is filed in. None
+    /// once it is gone.
     pub(crate) fn scope_showing(&self, message: MessageId) -> Option<Scope> {
         let filed = &self.store.message(message)?.mailboxes;
-        if message_list::rows(self).shows(message) {
+        if message_list::lists(self, message) {
             return Some(self.scope);
         }
         let role = |mailbox: &MailboxId| self.store.mailbox(*mailbox).map(|mailbox| mailbox.role);
@@ -55,8 +62,8 @@ impl App {
     }
 
     /// Moves what is chosen on by `event`, read against the rows the list shows, and a message the
-    /// reader opens is read by being opened. That reading is not a change of the person's to undo:
-    /// ⌘Z still takes back what they last did.
+    /// reader opens, in the page of the tab that shows, is read by being opened. That reading is
+    /// not a change of the person's to undo: ⌘Z still takes back what they last did.
     pub(crate) fn choose(&mut self, event: Event) {
         if let Some(opened) = self.choose_quietly(event) {
             self.mark_read(opened);
@@ -64,18 +71,26 @@ impl App {
     }
 
     /// Moves what is chosen on by `event`, as [`App::choose`] does, but leaves a message the reader
-    /// opens as it was: the message it opens, if it opens one.
+    /// opens as it was: the message it opens, if it opens one. The one open chosen again comes back
+    /// into sight, its page put away or not.
     pub(super) fn choose_quietly(&mut self, event: Event) -> Option<MessageId> {
         let rows = message_list::chosen_rows(self);
         let shown = self.selection.open();
+        let again = matches!(event, Event::Choose(message) if shown == Some(message));
         match selection::step(&mut self.selection, event, &rows) {
-            Effect::None => None,
+            Effect::None => {
+                if again {
+                    self.workspace.open(Shows::Page);
+                }
+                None
+            }
             Effect::Left => {
                 self.reader.leave();
                 None
             }
             Effect::Opened(message) => {
                 self.reader.open(Arrival::between(shown, message, &rows));
+                self.workspace.open(Shows::Page);
                 Some(message)
             }
         }

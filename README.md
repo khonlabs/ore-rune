@@ -67,10 +67,14 @@ each script also runs on a computer of your own.
 | Path | Crate | What |
 | --- | --- | --- |
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
+| `features/workspace` | `ore-feature-workspace` | The window's tabs, and the panes side by side in each |
 | `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
 | `features/message-list` | `ore-feature-message-list` | Virtualised message rows, choosing them, search |
 | `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
 | `features/composer` | `ore-feature-composer` | Messages being written: the dock, their fields and files, drafts kept as you write |
+| `features/assistant` | `ore-feature-assistant` | The assistant beside the mail |
+| `features/calendar` | `ore-feature-calendar` | The calendars of your accounts |
+| `features/overview` | `ore-feature-overview` | A mailbox at a glance, where no message is open |
 | `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
 | `features/settings` | `ore-feature-settings` | Settings: the choices for the whole app, and every key |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
@@ -98,6 +102,19 @@ Your accounts' passwords are never in Ore's files: they are kept in your system'
 removes its password too.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
+
+## Window
+
+Ore's window has tabs across its top, as a browser does, and each tab has panes side by side: the message list, the
+message you read, the assistant, the calendar. A new tab (**+** or ⌘T) opens on your inboxes, the list beside the
+message; Open in New Tab in a message's menu gives a conversation a tab of its own. **Add Pane** in the top bar puts
+another pane beside what is there. Drag the gap between two panes to share their width and a pane's grip to carry it past
+another, and use its bar to minimize or close it: one minimized waits as a pill in the top bar. In a narrow window the
+sidebar folds away first, then the panes you used longest ago wait there too. ⌘W closes the tab, or the window when it is
+the last, and ⌃Tab goes to the next. Ore opens next time with the tabs you left.
+
+The window lets a little of your desktop through, blurred. It is solid where your system is set to reduce transparency
+or increase contrast.
 
 ## Sidebar
 
@@ -146,14 +163,14 @@ Thai included, and each result shows where its body has them.
 
 Choose messages as in the system's lists: ⌘-click adds a message or takes it out, ⇧-click runs from the last one
 chosen, ⇧↓ and ⇧↑ grow or shrink the run, ⌘A chooses every message listed. The reader then shows them as a stack,
-with the commands run most on them; the toolbar and the single keys act on all of them at once, and one Undo takes it
+with the commands run most on them; the bar over them and the single keys act on all of them at once, and one Undo takes it
 all back. Right-click a message (or ⌃-click it) for a menu of the same commands: on every chosen message when it is
 one of them, else on that message alone, leaving what is chosen as it was.
 
 ## Writing
 
 New Message (⌘N) opens a composer in the window's bottom-trailing corner. Reply, Reply All and Forward open one answering
-a message: on the toolbar, on each message of the conversation shown in full, in a row's menu, or with ⌘R, ⇧⌘R and ⇧⌘F
+a message: on the bar under the conversation, on each message of it shown in full, in a row's menu, or with ⌘R, ⇧⌘R and ⇧⌘F
 (r, a and f as single keys). One composer is expanded at a time, in the corner or filling the window; the rest wait
 minimized to their title bars beside it. A reply goes where the message asks replies to go, from the address it came
 to, quoting it; replying to all copies everyone else it went to, never you and never anyone twice; a forward carries the
@@ -308,6 +325,8 @@ the server. Its composers close, and what showed its mail moves on.
 | /, ⌘F | Search |
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
+| ⌘T, ⌘W | New tab; close the tab, or the window when it is the last |
+| ⌃Tab, ⌃⇧Tab | Next / previous tab |
 | ⇧⌘B | Show / hide the sidebar |
 | ⌘J | Show / hide the assistant beside the mail; in a composer, Write with AI… |
 | ⌘+ or ⌘=, ⌘-, ⌘0 | Bigger / smaller message text, back to its actual size |
@@ -324,8 +343,8 @@ desktop's own keys for changing workspace.
 Only the text grows: pictures and the room between paragraphs keep their size, so a newsletter laid out in columns still
 fits. Ore keeps the size for the next time it opens.
 
-On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, Attach
-Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Show or Hide
-Assistant, Bigger Text, Smaller Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
+On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, New
+Tab, Attach Files…, Discard Draft and Close Tab under File; Search and Go to Field under Edit; Show or Hide Sidebar, Show
+or Hide Assistant, Bigger Text, Smaller Text, Actual Size and the tabs either side under View; and under Message, Send, the answers, filing, marking and opening up the
 conversation, each named for what it would do (Unflag when every chosen message is flagged, Not Junk in Junk). An
 item is dimmed while it would do nothing; while a menu, dialog or Settings is open, all but the sidebar's are.

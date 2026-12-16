@@ -37,7 +37,14 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         secrets_to_forget: secrets::load(connection)?,
         snoozes: snoozes::load(connection)?,
         mutes: mutes::load(connection)?,
+        last_message: last_message(connection)?,
     })
+}
+
+/// The last id a message was given; none before the first.
+fn last_message(connection: &Connection) -> Result<Option<MessageId>, Error> {
+    let last = connection.query_row("SELECT id FROM last_message", [], |row| row.get(0)).optional()?;
+    last.map(|last| Ok(MessageId(id(last)?))).transpose()
 }
 
 /// Each account with its aliases and mailboxes, the accounts in sidebar order.

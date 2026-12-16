@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ore_core::{Account, AccountId, Provider};
+use ore_feature_workspace::{Pane, Shows};
 use rune::prefs::Prefs;
 use rune::{Runtime, WindowPlacement};
 
@@ -85,20 +86,20 @@ fn a_window_kept_in_the_dock_opens_shown() {
 #[test]
 fn what_can_t_be_read_back_is_laid_out_as_ore_first_opens() {
     let standard = Layout::default();
-    assert_eq!(Layout::kept(None, None, None, None), standard);
-    let unreadable = Layout::kept(None, Some(f32::NAN), None, Some(1.5));
+    assert_eq!(Layout::kept(None, None, None), standard);
+    let unreadable = Layout::kept(None, Some(f32::NAN), None);
     assert_eq!(unreadable, standard);
     assert!(standard.sidebar().is_open());
-    assert_eq!(standard.sidebar().width(), 240.0);
+    assert_eq!(standard.sidebar().width(), SIDEBAR_WIDTH);
 }
 
 #[test]
 fn the_sidebar_opens_at_its_width_within_its_range_and_hidden_if_it_was() {
     let wide = Layout { sidebar_width: 900.0, sidebar_shown: false, ..Layout::default() };
     let sidebar = wide.sidebar();
-    assert_eq!(sidebar.width(), 360.0);
+    assert_eq!(sidebar.width(), SIDEBAR_MAX);
     assert!(!sidebar.is_open());
-    assert_eq!(sidebar.default_width(), 240.0, "double-clicking its edge still returns it there");
+    assert_eq!(sidebar.default_width(), SIDEBAR_WIDTH, "double-clicking its edge still returns it there");
 }
 
 #[test]
@@ -124,7 +125,8 @@ fn the_window_opens_laid_out_as_it_was_left() {
     let before = list_width(&rt);
     rt.update(|app, tx| {
         app.placed(left, tx);
-        app.list_ratio = 0.3;
+        let (list, page) = (pane(app, Shows::List), pane(app, Shows::Page));
+        app.workspace.share(&[(list.id, 0.3), (page.id, 0.7)]);
         app.sidebar.set_width(300.0);
     });
     rt.update(|app, tx| app.close(tx));
@@ -132,9 +134,15 @@ fn the_window_opens_laid_out_as_it_was_left() {
     let (mut next, woken) = window(open());
     settle(&mut next, &woken);
     assert_eq!(next.state.opening_placement(), Some(left));
-    assert_eq!(next.state.list_ratio, 0.3);
+    let share = |shows| pane(&next.state, shows).share;
+    assert!((share(Shows::List) / (share(Shows::List) + share(Shows::Page)) - 0.3).abs() < 0.001);
     assert_eq!(next.state.sidebar.width(), 300.0);
     assert!(list_width(&next) < before, "the list takes its narrower share");
+}
+
+/// The pane of `shows` in the tab that shows.
+fn pane(app: &App, shows: Shows) -> Pane {
+    app.workspace.tab().panes().iter().find(|pane| pane.shows == shows).expect("it has one").clone()
 }
 
 /// How wide the message list is laid out.

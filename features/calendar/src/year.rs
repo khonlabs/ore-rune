@@ -14,7 +14,7 @@ use ore_ui::{Scheme, space};
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
 use crate::busyness::{Counts, Heat};
-use crate::day::{DAY_NUMBER, OTHER_MONTH};
+use crate::day::DAY_NUMBER;
 use crate::header::show;
 use crate::page::month_and_year;
 use crate::{Aside, CalendarHost, Kind, when};
@@ -212,7 +212,7 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
     let number = text(day.day().to_string());
     let cell = el().grow(1.0).min_w(0.0).h_full().center();
     if stands == Stands::Outside {
-        return cell.a11y_hidden().child(number.font(layout.number(k.ty.ui)).color(k.c.text_base.alpha(OTHER_MONTH)));
+        return cell.a11y_hidden().child(number.font(layout.number(k.ty.ui)).color(k.c.text_faint));
     }
     let (font, ink) = match stands {
         Stands::Today => (k.ty.ui_medium, k.c.white),

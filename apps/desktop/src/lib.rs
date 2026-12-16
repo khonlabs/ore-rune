@@ -12,6 +12,7 @@ mod testing;
 
 use std::time::Duration;
 
+use ore_ui::window::SYSTEM_BACKDROP;
 use rune::{AppSpec, Chrome};
 
 pub use app::App;
@@ -52,8 +53,8 @@ pub fn run() {
     }
     // Start the GPU device and shaders while the event loop and window come up.
     rune::prewarm_gpu();
-    // Content runs under the title bar; the traffic lights sit centred on the in-panel toolbar.
-    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
+    // Content runs under the title bar; the traffic lights sit centred on the top bar.
+    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
     // Ore is made before its window, which then opens where the last one was left.
     let ore = App::new();
     let placement = ore.opening_placement();
@@ -87,6 +88,9 @@ pub fn run() {
         handle.update(move |app, _| app.offer_updates(software));
     }
     app.chrome(chrome)
+        // The window lets a little of the desktop through, blurred (`ore_ui::window`).
+        .transparent(true)
+        .window_backdrop(SYSTEM_BACKDROP)
         // The window, each time the system makes it, for its icon to count the mail unread.
         .on_window(move |window| {
             let window = window.clone();

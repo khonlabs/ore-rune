@@ -55,7 +55,7 @@ fn a_file_is_added_from_its_own_menu_with_the_panel_closed() {
     assert!(reads_file(&rt.state, file.message, &file.part));
     rt.update(|host, _| add_file(host, file.message, &file.part));
     rt.frame(0.0);
-    assert!(rt.state.panel.is_open(), "the panel opens on the conversation");
+    assert!(rt.state.open, "the panel opens on the conversation");
     assert_eq!(rt.state.panel.shown_chat().unwrap().reading(&rt.state.store).files, vec![file.clone()]);
 
     // Asked again, the chat reads it once.
@@ -71,7 +71,7 @@ fn a_file_no_model_is_given_is_not_offered_nor_is_any_while_the_assistant_isnt_r
     let mut unready = window(Selection::One(file.message), Offer::Unready);
     assert!(!reads_file(&unready.state, file.message, &file.part));
     unready.update(|host, _| add_file(host, file.message, &file.part));
-    assert!(!unready.state.panel.is_open());
+    assert!(!unready.state.open);
 
     let ready = window(Selection::One(file.message), Offer::Ready);
     assert!(!reads_file(&ready.state, file.message, "no-such-part"));

@@ -1,5 +1,5 @@
-//! The room the window leaves the sidebar beside the message list and the stage at their least
-//! widths, and how the sidebar shows in it.
+//! The room the window leaves the sidebar beside the panes of the tab that shows, each at its
+//! least, and how the sidebar shows in it.
 //!
 //! Docked, the sidebar is as wide as the person left it, or as the room is where that is less. A
 //! window with less room than the sidebar's least folds it away, as a Mac's do: then it shows over
@@ -7,65 +7,25 @@
 //! toggle, from the menu bar or with its keys, and goes when the pointer leaves it. How the person
 //! left it docked stays as it was, for when the window is wide again and for the next launch.
 //!
-//! The assistant's panel, while open, docks on the far side of the stage and takes its width
-//! from that room first. The mail is read while it is asked about, so the sidebar folds away
-//! sooner beside the panel than without it: before the stage narrows below what reads well
-//! ([`STAGE_BESIDE`]). A window without room for the panel beside the list and the stage at
-//! their least shows it over the stage instead ([`Beside`]).
+//! The mail is read while the assistant is asked about it, so the sidebar folds away before any
+//! pane does, and sooner beside the assistant than without it: before the page narrows below what
+//! reads well ([`PAGE_BESIDE`]). Panes without room even then wait in the top bar ([`Fit`]).
 
-use ore_feature_assistant as assistant;
+use ore_feature_workspace::{Fit, Shows, Tab};
 use ore_ui::space;
-use ore_ui::surface::{self, LINE};
 use rune_kit::shell::PaneState;
 
-use super::view::{LIST_MIN, STAGE_MIN};
 use crate::App;
-use crate::app::{Half, Mail};
 
-/// What the assistant's panel takes of the window's width, docked: itself, and the line between
-/// it and the reader.
-const PANEL: f32 = assistant::WIDTH + LINE;
+/// The width the page keeps beside the assistant before the sidebar docks too: what it reads well
+/// in.
+const PAGE_BESIDE: f32 = 480.0;
 
-/// The width the stage keeps beside the docked panel before the sidebar docks too: what the
-/// reader reads well in, and what the well it lies in keeps of the page.
-const STAGE_BESIDE: f32 = 480.0 + surface::WELL_INSET;
-
-/// How the assistant's panel shows in a window of some width.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Beside {
-    /// Not at all: closed, or the window shows no mail to ask about.
-    Hidden,
-    /// Docked on the far side of the reader.
-    Docked,
-    /// Over the reader: the window has no room for it beside the list and the reader.
-    Over,
-}
-
-impl Beside {
-    /// The panel's in a window `width` points wide.
-    pub(crate) fn of(s: &App, width: f32) -> Beside {
-        if s.half != Half::Mail || s.mail != Mail::Open || !s.assistant_panel.is_open() {
-            return Beside::Hidden;
-        }
-        // So narrow a window has folded the sidebar away, and the frame's inset is on its near
-        // side too.
-        if content_room(width) - space::FRAME_INSET >= PANEL { Beside::Docked } else { Beside::Over }
-    }
-
-    /// How much of the window's width it takes from the sidebar's room: docked, its own and what
-    /// the reader keeps over its least beside it.
-    fn takes(self) -> f32 {
-        match self {
-            Beside::Docked => PANEL + (STAGE_BESIDE - STAGE_MIN),
-            Beside::Hidden | Beside::Over => 0.0,
-        }
-    }
-}
-
-/// What a window `width` points wide has left once the list, the stage beside it and the frame's
-/// inset on the window's far side have their least.
-fn content_room(width: f32) -> f32 {
-    width - LIST_MIN - STAGE_MIN - space::FRAME_INSET
+/// The width the panes of `tab` keep before the sidebar docks beside them: each its least, and the
+/// page what it reads well in beside the assistant.
+fn kept(tab: &Tab) -> f32 {
+    let asked = tab.has_open(Shows::Page) && tab.has_open(Shows::Chat);
+    Fit::wants(tab) + if asked { PAGE_BESIDE - Shows::Page.least() } else { 0.0 }
 }
 
 /// How the sidebar shows in a window of some width.
@@ -79,15 +39,34 @@ pub(crate) enum Room {
 
 impl Room {
     /// The sidebar's in a window `width` points wide, for a sidebar `least` points wide at least,
-    /// the assistant's panel showing as `beside` says.
-    pub(crate) fn of(width: f32, least: f32, beside: Beside) -> Room {
-        let room = content_room(width) - beside.takes();
+    /// beside panes that keep `panes` points.
+    fn of(width: f32, least: f32, panes: f32) -> Room {
+        let room = width - panes - around(1);
         if room >= least { Room::Docked(room) } else { Room::Over }
+    }
+
+    /// The sidebar's in the app's window, `width` points wide.
+    pub(crate) fn in_window(s: &App, width: f32) -> Room {
+        Room::of(width, s.sidebar.min_width(), kept(s.workspace.tab()))
     }
 
     /// The sidebar's in the window as it was last laid out.
     fn now(s: &App) -> Room {
-        Room::of(s.window_width, s.sidebar.min_width(), Beside::of(s, s.window_width))
+        Room::in_window(s, s.window_width)
+    }
+}
+
+/// What the window keeps round its panes of its width, on `sides` sides of them: beside the
+/// docked sidebar, only past the last.
+fn around(sides: u8) -> f32 {
+    space::SM * f32::from(sides)
+}
+
+/// How much of a window `width` points wide the panes get, beside the sidebar where it is docked.
+pub(crate) fn for_panes(s: &App, width: f32) -> f32 {
+    match Room::in_window(s, width) {
+        Room::Docked(most) if s.sidebar.is_open() => width - docked(&s.sidebar, most).width() - around(1),
+        Room::Docked(_) | Room::Over => width - around(2),
     }
 }
 
@@ -100,6 +79,11 @@ pub(crate) fn docked(sidebar: &PaneState, most: f32) -> PaneState {
     shown
 }
 
+/// Whether the sidebar is docked and open beside the panes of a window `width` points wide.
+pub(crate) fn is_beside(s: &App, width: f32) -> bool {
+    matches!(Room::in_window(s, width), Room::Docked(_)) && s.sidebar.is_open()
+}
+
 /// The folded sidebar as the window shows it: floated ([`floated`]), and as wide as the docked one.
 pub(crate) fn floating(s: &App) -> PaneState {
     let mut shown = floated(s.floating_sidebar);
@@ -108,7 +92,7 @@ pub(crate) fn floating(s: &App) -> PaneState {
 }
 
 /// `pane` over the content where it was opened: rune-kit's toggle docks the pane it opens, which in
-/// a window without room for it would put the list and the reader back under their least widths.
+/// a window without room for it would put the panes back under their least widths.
 fn floated(mut pane: PaneState) -> PaneState {
     if pane.is_open() {
         pane.set_open(false);

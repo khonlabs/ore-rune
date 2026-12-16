@@ -93,6 +93,24 @@ fn a_menu_on_a_chosen_row_acts_on_every_chosen_message() {
 }
 
 #[test]
+fn a_row_opens_in_a_tab_of_its_own_and_several_conversations_do_not() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    pick(&mut rt, "reader-menu-open-in-tab");
+    assert_eq!(rt.state.opened_in_tabs, [rows[1]]);
+    assert!(!rt.state.reader.is_asking(), "the menu closed");
+    assert_eq!(rt.state.selection, Selection::One(rows[0]), "and the open message stays open");
+
+    rt.update(|host, _| {
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        assert_eq!(effect, selection::Effect::Left);
+        host.reader.leave();
+    });
+    right_click(&mut rt, rows[0]);
+    assert!(rt.find("reader-menu-open-in-tab").is_none(), "a tab is about one of them");
+}
+
+#[test]
 fn the_menu_adds_its_messages_to_the_assistant_where_there_is_one() {
     let (mut rt, rows) = inbox();
     right_click(&mut rt, rows[1]);

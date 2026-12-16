@@ -170,7 +170,10 @@ pub struct MailStore {
     threads: Threads,
     journal: Journal,
     next_mailbox: u64,
-    next_message: u64,
+    /// The last id a message was given, whether it is still here or not: none is given twice, as
+    /// what names a message outside the store (a chat that read it, a notification that tells of
+    /// it) may outlast it, and must never name another.
+    last_message: u64,
     next_queued: u64,
     revision: u64,
     /// Moves with [`revision`](Self::revision) when what search reads in bodies changes.
@@ -209,6 +212,8 @@ pub struct Saved {
     pub snoozes: Vec<(MessageId, Timestamp)>,
     /// The messages muted with their conversations.
     pub mutes: Vec<MessageId>,
+    /// The last id a message was given, one gone since among them.
+    pub last_message: Option<MessageId>,
 }
 
 impl MailStore {
@@ -273,6 +278,7 @@ impl MailStore {
         for id in saved.mutes {
             store.restore_mute(id)?;
         }
+        store.last_message = store.last_message.max(saved.last_message.map_or(0, |id| id.0));
         store.restore_stand_ins();
         store.journal = Journal::default();
         Ok(store)
@@ -301,6 +307,9 @@ impl MailStore {
                 mailboxes: self.mailboxes_of(id).cloned().collect(),
             });
             changes.record_account(id, record);
+        }
+        if !journal.messages.is_empty() {
+            changes.record_last_message(MessageId(self.last_message));
         }
         for id in journal.messages {
             let record = self.messages.get(&id).map(|message| MessageRecord {
@@ -346,7 +355,7 @@ impl MailStore {
 
     /// Stores a message that arrived, filing it and putting it in its conversation.
     pub fn ingest(&mut self, new: NewMessage) -> Result<MessageId, StoreError> {
-        let id = MessageId(self.next_message + 1);
+        let id = MessageId(self.last_message + 1);
         self.insert(id, new)?;
         Ok(id)
     }
@@ -379,7 +388,7 @@ impl MailStore {
     /// [`insert`](Self::insert), once its account and mailboxes are known to take it.
     fn insert_checked(&mut self, id: MessageId, new: NewMessage) {
         let mailboxes = filing(new.mailboxes.clone());
-        self.next_message = self.next_message.max(id.0);
+        self.last_message = self.last_message.max(id.0);
         let trusted = !mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk));
         let joined = self.threads.join(id, &new, trusted);
         // Mail of the conversations this one joined together is of its conversation now, and

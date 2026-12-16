@@ -26,7 +26,7 @@ use super::{CalendarSyncs, Found, not_kept, told};
 use crate::app::sync::{Revoker, Servers, demo};
 use crate::app::{App, sync};
 use crate::testing::{
-    click, command, press, press_tab, settle, shift_command, shows, told as notices, type_text, window,
+    click, command, press, press_tab, settle, shift_command, shows, tab_to, told as notices, type_text, window,
 };
 
 /// The demo account, whose calendars the tests keep up to date.
@@ -501,6 +501,8 @@ fn find_a_time(rt: &mut Runtime<App>, woken: &Receiver<()>) {
     rt.update(|app, _| app.calendar.half.browsing_mut().pick(Some(review)));
     press(rt, Key::Command('e'), command());
     settle(rt, woken);
+    // Down the form, out of sight.
+    tab_to(rt, "calendar-editor-find-button");
     click(rt, woken, "calendar-editor-find-button");
     settle(rt, woken);
 }

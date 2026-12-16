@@ -1,8 +1,9 @@
 //! How an event looks wherever it is drawn, by Google Calendar's conventions: a tinted fill with a
 //! solid edge once it is on the person's calendar, an outline while an invitation waits for an
-//! answer, stripes for "maybe", struck through when declined, faded once it is over. Where the
-//! system asks for more contrast, nothing fades and every event is outlined, so its shape stands
-//! out from the grid whatever its fill.
+//! answer, stripes for "maybe", struck through when declined, faded once it is over. What fades is
+//! its colour alone: its words go quiet, never faint, so last week reads as well as next. Where
+//! the system asks for more contrast, nothing fades and every event is outlined, so its shape
+//! stands out from the grid whatever its fill.
 
 use std::sync::LazyLock;
 
@@ -20,8 +21,13 @@ use rune_kit::Kit;
 
 use crate::CalendarHost;
 
-/// How strongly an event's tint fills it: its colour, faint, under text that stays readable.
-pub(crate) const FILL: f32 = 0.24;
+/// How strongly an event's tint fills it: its colour, faint, under text that stays readable on the
+/// palest of them in a dark window.
+pub(crate) const FILL: f32 = 0.2;
+/// How strongly a picked one's does: as twice over.
+const STRONG_FILL: f32 = 1.0 - (1.0 - FILL) * (1.0 - FILL);
+/// How much of its colour an event keeps once it steps back ([`Look::steps_back`]).
+const FADED: f32 = 0.5;
 
 /// The person's answer to an event, as it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,26 +112,33 @@ impl Look {
         }
     }
 
-    /// The colour of its words: the tint for an invitation not answered yet, which has no fill to
-    /// stand on; the page's text otherwise.
-    pub(crate) fn ink(&self, kit: &Kit) -> Color {
-        match self.answer {
-            Answer::Awaiting => self.tint,
-            Answer::Confirmed | Answer::Maybe | Answer::Declined => kit.c.text_base,
-        }
-    }
-
     /// Past events and declined ones step back, unless picked, or where the system asks for more
     /// contrast: fading would cost what was asked for, and a declined event is still struck
     /// through.
-    pub(crate) fn opacity(&self) -> f32 {
+    pub(crate) fn steps_back(&self) -> bool {
         let full = self.picked || self.contrast == Contrast::Increased;
-        match (full, self.answer) {
-            (true, _) => 1.0,
-            (false, Answer::Declined) => 0.5,
-            (false, _) if self.past => 0.6,
-            _ => 1.0,
-        }
+        !full && (self.past || self.answer == Answer::Declined)
+    }
+
+    /// The colour of its title: the page's text, as quiet as what else it says once it steps back.
+    pub(crate) fn ink(&self, kit: &Kit) -> Color {
+        if self.steps_back() { kit.c.text_muted } else { kit.c.text_base }
+    }
+
+    /// The colour of what else it says, its time and its place: quieter than its title, but not on
+    /// the stronger ground of a picked one.
+    pub(crate) fn quiet_ink(&self, kit: &Kit) -> Color {
+        if self.picked { kit.c.text_base } else { kit.c.text_muted }
+    }
+
+    /// The colour of its edge, its outline and its dot: the tint, fainter once it steps back.
+    pub(crate) fn mark(&self) -> Color {
+        self.tint.alpha(self.strength())
+    }
+
+    /// How much of its colour it shows.
+    fn strength(&self) -> f32 {
+        if self.steps_back() { FADED } else { 1.0 }
     }
 
     /// Whether it carries a solid edge of its tint: once it is on the person's calendar.
@@ -133,27 +146,36 @@ impl Look {
         matches!(self.answer, Answer::Confirmed | Answer::Maybe)
     }
 
-    /// Paints `shape` as the event's ground on `page`: the tint, faint, for a confirmed event;
-    /// the page for an invitation not answered yet or declined, which has only its outline; the
-    /// page striped with the tint for "maybe". A picked event is filled more strongly, and
-    /// outlined; so is every event, more thinly, where the system asks for more contrast.
-    pub(crate) fn paint(&self, shape: El, page: Color) -> El {
-        let tinted = match (self.answer, self.picked) {
+    /// How strongly its tint fills it.
+    fn fill(&self) -> f32 {
+        let fill = match (self.answer, self.picked) {
             (Answer::Confirmed, false) => FILL,
-            (Answer::Confirmed, true) => 1.0 - (1.0 - FILL) * (1.0 - FILL),
+            (Answer::Confirmed, true) => STRONG_FILL,
             (Answer::Awaiting | Answer::Declined | Answer::Maybe, false) => 0.0,
             (Answer::Awaiting | Answer::Declined | Answer::Maybe, true) => FILL,
         };
-        let mut shape = shape.fill(over(page, self.tint, tinted));
-        if self.answer == Answer::Maybe {
-            shape = striped(shape, self.tint.alpha(FILL));
-        }
+        fill * self.strength()
+    }
+
+    /// Paints `shape` as the event's ground on `page`: the tint, faint, for a confirmed event;
+    /// the page for an invitation not answered yet, which has only its outline; the page striped
+    /// with the tint for "maybe"; nothing for one declined, whose outline stands empty on the hours
+    /// it leaves free. A picked event is filled more strongly, and outlined; so is every event,
+    /// more thinly, where the system asks for more contrast. All of it fainter once the event steps
+    /// back.
+    pub(crate) fn paint(&self, shape: El, page: Color) -> El {
+        let ground = over(page, self.tint, self.fill());
+        let mut shape = match self.answer {
+            Answer::Declined if !self.picked => shape,
+            Answer::Maybe => striped(shape.fill(ground), self.tint.alpha(FILL * self.strength())),
+            Answer::Confirmed | Answer::Awaiting | Answer::Declined => shape.fill(ground),
+        };
         if self.picked {
-            shape = shape.border(2.0, self.tint);
+            shape = shape.border(2.0, self.mark());
         } else if matches!(self.answer, Answer::Awaiting | Answer::Declined) || self.contrast == Contrast::Increased {
-            shape = shape.border(1.0, self.tint);
+            shape = shape.border(1.0, self.mark());
         }
-        shape.opacity(self.opacity())
+        shape
     }
 }
 

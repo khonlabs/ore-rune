@@ -1,4 +1,4 @@
-//! The calendar's part of the toolbar: the buttons that add an event and refresh the calendars,
+//! The calendar's part of the window's bars: the buttons that add an event and refresh the calendars,
 //! what the page shows, which opens Go to Date…, the arrows and Today to move through the pages,
 //! and the views to choose from: tabs while the title has room beside them to read whole, else one
 //! menu.
@@ -34,9 +34,8 @@ const ROUNDING: f32 = 0.5;
 const CHEVRON: f32 = 12.0;
 
 /// The + that adds an event in a sentence, as Apple Calendar's does: Quick Event's field hangs
-/// under it, laid in `layer` ([`quick_event`]). It stands where the mail's toolbar has the button
-/// that writes a new message; its tooltip names its key. Off while there is no calendar to add an
-/// event to.
+/// under it, laid in `layer` ([`quick_event`]). It stands beside the
+/// page's title; its tooltip names its key. Off while there is no calendar to add an event to.
 pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let title = Command::QuickEvent.title();
     let mut button = IconButton::new(&icons::ADD)
@@ -55,7 +54,7 @@ pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut 
 }
 
 /// The button that asks every account's calendar service what changed, now: Refresh Calendars,
-/// beside the one that adds an event, where the mail's toolbar has Get Mail. Its glyph turns into
+/// where the top bar has Get Mail while the mail shows. Its glyph turns into
 /// a loader while calendars are read long enough to notice, Ore's own reads every few minutes too.
 /// Off while there is no calendar service to ask.
 pub fn refresh_button<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {

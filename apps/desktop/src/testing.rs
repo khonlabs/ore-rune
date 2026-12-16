@@ -85,6 +85,18 @@ pub(crate) fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str
     settle(rt, woken);
 }
 
+/// Presses Tab until the keyboard is on `key`, which brings it into view.
+pub(crate) fn tab_to(rt: &mut Runtime<App>, key: &str) {
+    // More stops than any form of Ore's has.
+    for _ in 0..64 {
+        if rt.presented_focus_key() == Some(key) {
+            return;
+        }
+        press(rt, Key::Tab, Mods::default());
+    }
+    panic!("Tab never reaches {key}");
+}
+
 /// Right-clicks the middle of `key`, as a secondary press, and lets what that asked for come in.
 pub(crate) fn right_click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
     let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key));

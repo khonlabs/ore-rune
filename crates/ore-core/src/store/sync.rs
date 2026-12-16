@@ -204,7 +204,7 @@ impl MailStore {
                 if let Some(stale) = known.or_else(|| self.stand_in_for(account, &new)) {
                     self.remove(stale);
                 }
-                let id = MessageId(self.next_message + 1);
+                let id = MessageId(self.last_message + 1);
                 self.insert_checked(id, new);
                 self.keep_copy(account, id, copy);
                 return Some(Inserted { id, named_anew: known.is_none() });

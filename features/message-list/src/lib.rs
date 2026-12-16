@@ -58,8 +58,8 @@ use ore_core::server_search;
 use ore_core::{
     Category, Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TabCounts, Tabs, Timestamp,
 };
-use ore_ui::{Scheme, display, format, space, widgets};
-use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col, text};
+use ore_ui::{Scheme, format, space, widgets};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
 
 pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
@@ -266,6 +266,28 @@ pub fn chosen_rows<H: MessageListHost>(host: &H) -> Vec<MessageId> {
     rows.iter().map(|row| chosen_in(host, *row).unwrap_or(*row)).collect()
 }
 
+/// Whether the open scope lists `message`, as a row or a message of a conversation's: under
+/// whichever tab, and whatever is searched for in it meanwhile.
+pub fn lists<H: MessageListHost>(host: &H, message: MessageId) -> bool {
+    !listed_for(host, message).is_empty()
+}
+
+/// What the open scope lists `message` by, newest first: itself alone, or, where it isn't there
+/// and the list is by conversation, those of its conversation that are. Mail thrown away shows
+/// with none of the rest of its conversation, only where it was thrown.
+fn listed_for<H: MessageListHost>(host: &H, message: MessageId) -> Vec<MessageId> {
+    let store = host.store();
+    let listed = store.messages_in(host.scope());
+    if listed.contains(&message) {
+        return vec![message];
+    }
+    if !host.conversations() || store.message(message).is_none_or(|message| store.is_discarded(message)) {
+        return Vec::new();
+    }
+    let conversation = store.conversation(message);
+    listed.iter().copied().filter(|each| conversation.contains(each)).collect()
+}
+
 /// The message chosen of what `row` stands for: the row's own, or, while the list is by
 /// conversation, any of its conversation's. A chosen row reads so whichever message of it is.
 pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<MessageId> {
@@ -293,7 +315,7 @@ pub fn marked_together<H: MessageListHost>(host: &H, chosen: impl IntoIterator<I
     rows(host).marked_together(host.store(), chosen)
 }
 
-/// What the toolbar calls what the list shows.
+/// What the bar over the list calls what it shows.
 pub fn title<H: MessageListHost>(host: &H) -> &str {
     match host.message_list().search.shown() {
         Some(_) => "Search",
@@ -303,7 +325,7 @@ pub fn title<H: MessageListHost>(host: &H) -> &str {
 
 pub fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     let list = col().key("message-list").w_full().h_full().min_h(0.0);
-    let list = list.child(heading(host, scheme)).child(field::view(host, scheme));
+    let list = list.child(field::view(host, scheme));
     let list = match tabs::view(host, scheme) {
         Some(tabs) => list.child(tabs),
         None => list,
@@ -311,23 +333,10 @@ pub fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     list.child(listing(host, scheme))
 }
 
-/// What the list shows, as the title of its pane, over how much of it there is and how much of
-/// that is unread.
-fn heading<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let title = text(title(host).to_owned())
-        .key("message-list-title")
-        .font(display::title(k))
-        .color(k.c.text_base)
-        .truncate()
-        .role("heading");
-    let count = text(count(host)).key("message-list-count").font(k.ty.small).color(k.c.text_muted).truncate();
-    col().key("message-list-heading").w_full().px(space::MD).pb(space::SM + space::XS).child(title).child(count)
-}
-
 /// How many messages or conversations the list shows, and how many of the open scope's (of the tab
-/// shown, when one is) are unread, counted the same way: "2 unread · 9 conversations".
-fn count<H: MessageListHost>(host: &H) -> String {
+/// shown, when one is) are unread, counted the same way: "2 unread · 9 conversations". What the bar
+/// over the list says after its [`title`].
+pub fn count<H: MessageListHost>(host: &H) -> String {
     let shown = rows(host).len();
     if host.message_list().search.shown().is_some() {
         return format!("{shown} {}", if shown == 1 { "result" } else { "results" });
@@ -467,6 +476,11 @@ pub fn search_for<H: MessageListHost>(host: &mut H, input: &str) {
     let text_revision = host.store().text_revision();
     run(host, Event::Typed { query: SearchQuery::parse(input), text_revision });
     servers::ask_now(host);
+}
+
+/// What the search field holds: empty while nothing is searched for.
+pub fn searched<H: MessageListHost>(host: &H) -> &str {
+    &host.message_list().field.text
 }
 
 /// Ends the search, emptying the field: the list shows the open scope again, and the servers

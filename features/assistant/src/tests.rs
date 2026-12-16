@@ -11,6 +11,8 @@ pub(crate) struct Host {
     pub(crate) store: MailStore,
     pub(crate) selection: Selection,
     pub(crate) panel: Panel,
+    /// Whether the panel shows.
+    pub(crate) open: bool,
     setup: Setup,
     /// The questions asked, each as the request it was given.
     pub(crate) asked: Vec<Asked>,
@@ -40,6 +42,18 @@ impl AssistantHost for Host {
 
     fn panel_mut(&mut self) -> &mut Panel {
         &mut self.panel
+    }
+
+    fn shows_panel(&self) -> bool {
+        self.open
+    }
+
+    fn show_panel(&mut self) {
+        self.open = true;
+    }
+
+    fn hide_panel(&mut self) {
+        self.open = false;
     }
 
     fn assistant(&self) -> &Setup {
@@ -85,11 +99,20 @@ impl AssistantHost for Host {
     }
 }
 
-/// The toolbar's button over the panel, and what the panel lays over them.
+/// How wide the panel's pane stands.
+const WIDTH: f32 = 360.0;
+
+/// The panel under its bar, as its pane shows it while it does.
+fn pane(host: &Host, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
+    let bar = host.open.then(|| tools(host, scheme, layer))?;
+    Some(rune::col().w(WIDTH).grow(1.0).min_h(0.0).child(bar).child(view(host, scheme, layer)))
+}
+
+/// The button beside the mail over the panel, and what the panel lays over them.
 fn view_with_button(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
-    let panel = view(host, scheme, &mut layer);
+    let panel = pane(host, scheme, &mut layer);
     let content = rune::col().w_full().h_full().children(button(host, scheme, None)).children(panel);
     rune_kit::root(content, layer)
 }
@@ -114,6 +137,7 @@ fn host(selection: Selection, offer: Offer) -> Host {
         store: fixture::demo(),
         selection,
         panel: Panel::default(),
+        open: false,
         setup: offering(offer),
         asked: Vec::new(),
         stopped: Vec::new(),
@@ -149,7 +173,7 @@ fn view_beside_mail(host: &Host, _: &mut Cx<Host>) -> El {
         rune::el().key(key).w_full().h(40.0).drag_payload(ore_core::Carried(messages.to_vec()))
     };
     let list = rune::col().w(MAIL_WIDTH).h_full().child(mail(ONE, &inbox[..1])).child(mail(SEVERAL, &inbox));
-    let content = rune::row().w_full().h_full().child(list).children(view(host, scheme, &mut layer));
+    let content = rune::row().w_full().h_full().child(list).children(pane(host, scheme, &mut layer));
     rune_kit::root(content, layer)
 }
 
@@ -223,7 +247,7 @@ fn no_provider_no_button() {
     let mut rt = window(Selection::None, Offer::Off);
     assert!(!shows(&rt, "assistant-button"));
     rt.update(|host, _| assert!(!toggle(host), "and its key does nothing"));
-    assert!(!rt.state.panel.is_open());
+    assert!(!rt.state.open);
 }
 
 #[test]
@@ -231,13 +255,13 @@ fn an_assistant_not_yet_set_up_sends_the_person_to_settings() {
     let mut rt = window(Selection::None, Offer::Unready);
     click(&mut rt, "assistant-button");
     assert_eq!(rt.state.set_up, 1);
-    assert!(!rt.state.panel.is_open());
+    assert!(!rt.state.open);
 }
 
 #[test]
 fn the_button_opens_the_panel_on_the_open_conversation_and_closes_it() {
     let (mut rt, open) = chatting();
-    assert!(rt.state.panel.is_open());
+    assert!(rt.state.open);
     assert!(shows(&rt, "assistant"));
     let conversation = rt.state.store.conversation(open);
     assert!(conversation.len() > 1, "a conversation of several messages");
@@ -251,8 +275,8 @@ fn the_button_opens_the_panel_on_the_open_conversation_and_closes_it() {
     rt.update(|_, tx| typing = tx.text_focused());
     assert!(typing, "the keyboard is in the field");
 
-    click(&mut rt, "assistant-close");
-    assert!(!rt.state.panel.is_open());
+    click(&mut rt, "assistant-button");
+    assert!(!rt.state.open);
     assert!(!shows(&rt, "assistant"));
 }
 
@@ -320,10 +344,10 @@ fn stopping_before_anything_is_written_puts_the_question_back() {
     press(&mut rt, Key::Enter);
     press(&mut rt, Key::Escape);
     assert_eq!(rt.state.stopped, [AskId(1)]);
-    assert!(rt.state.panel.is_open(), "Escape stops first");
+    assert!(rt.state.open, "Escape stops first");
     assert!(says(&rt, "When is the review?") && !shows(&rt, "assistant-question-0"), "back in the field");
     press(&mut rt, Key::Escape);
-    assert!(!rt.state.panel.is_open(), "then closes the panel");
+    assert!(!rt.state.open, "then closes the panel");
 }
 
 #[test]
@@ -446,7 +470,7 @@ fn a_summary_is_gone_on_with_in_the_chat() {
     let mut rt = window(Selection::One(open), Offer::Ready);
     rt.update(|host, _| follow_up(host, "Summarize this for me.", "- Round two is up."));
     settle(&mut rt);
-    assert!(rt.state.panel.is_open());
+    assert!(rt.state.open);
     assert!(says(&rt, "Round two is up."), "the summary is the chat's first answer");
     type_text(&mut rt, "Who decides?");
     press(&mut rt, Key::Enter);
@@ -564,7 +588,7 @@ fn escape_sends_a_mentions_list_away_and_leaves_the_words() {
     assert!(offers(&rt));
     press(&mut rt, Key::Escape);
     assert!(!offers(&rt));
-    assert!(rt.state.panel.is_open(), "Escape closed the list, not the panel");
+    assert!(rt.state.open, "Escape closed the list, not the panel");
     assert_eq!(typed(&rt), "ask @rust");
     type_text(&mut rt, "y");
     assert!(!offers(&rt), "it stays away for this mention");
@@ -667,7 +691,7 @@ fn messages_added_from_their_menu_open_the_panel_and_are_read_with_what_is_chose
     let mut rt = window(Selection::One(open), Offer::Ready);
     rt.update(|host, _| add(host, &others[..1]));
     settle(&mut rt);
-    assert!(rt.state.panel.is_open());
+    assert!(rt.state.open);
     assert_eq!(chips(&rt).len(), 2, "its conversation, beside the one open");
 
     rt.update(|host, _| {

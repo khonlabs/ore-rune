@@ -7,14 +7,15 @@
 //! lands before it has, a body from the disk or a server's news: the rows below then step up.
 
 use ore_feature_message_list::{self as message_list, Shown};
+use ore_feature_workspace::Shows;
 use rune::Tx;
 
-use super::{App, Half, Mail};
+use super::{App, Mail};
 
 impl App {
     /// What the list shows, while the window shows it.
     pub(super) fn list_on_screen(&self) -> Option<Shown> {
-        let shown = self.half == Half::Mail && self.mail == Mail::Open && !self.store.accounts().is_empty();
+        let shown = self.shows_pane(Shows::List) && self.mail == Mail::Open && !self.store.accounts().is_empty();
         shown.then(|| message_list::shown(self))
     }
 

@@ -31,6 +31,16 @@ fn ore_opens_on_all_inboxes_with_nothing_selected() {
 }
 
 #[test]
+fn a_scene_that_asks_for_the_demo_account_opens_on_a_demo_that_has_it() {
+    let mut app = demo();
+    app.add_demo_account();
+    let accounts = app.store.accounts().len();
+    let (_, calendar) = SCENES.iter().find(|(name, _)| *name == "calendar-week").expect("a scene of the calendar");
+    calendar(&mut app);
+    assert_eq!(app.store.accounts().len(), accounts);
+}
+
+#[test]
 fn opening_an_unread_message_marks_it_read() {
     let (app, first) = reading(Scope::AllInboxes);
     assert_eq!(app.selection.open(), Some(first));

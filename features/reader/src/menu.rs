@@ -2,7 +2,8 @@
 //! presses one of them ([`Selection::menu_targets`]). It files, moves, labels and marks them as
 //! the toolbar does, but acts on the messages it was opened on: opening it on a row that isn't chosen
 //! chooses nothing, so the message open in the reader stays open, unread mail stays unread. On
-//! one message it starts with the ways to answer it, or to go on with it when it is a draft.
+//! one message it starts with the ways to answer it, or to go on with it when it is a draft. One
+//! conversation opens in a tab of its own from there.
 //!
 //! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and so has each message
 //! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either ends
@@ -121,9 +122,10 @@ fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
         .open(open)
 }
 
-/// For one message, how to write from it, and for any, forwarding them as files; then where
-/// `messages` go, as the toolbar files them, and the other mailboxes they can be moved to; then how
-/// they are marked. `base` is the menu without its items.
+/// For one message, how to write from it, and for any, forwarding them as files; for a
+/// conversation in the list, the tab of its own it opens in; then where `messages` go, as the
+/// toolbar files them, and the other mailboxes they can be moved to; then how they are marked.
+/// `base` is the menu without its items.
 fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], base: Menu, k: &Kit) -> Menu {
     let store = host.store();
     let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
@@ -136,6 +138,10 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item);
     }
     menu = menu.item(forward_as_attachment::<H>(&ids)).separator();
+    let one_conversation = messages.iter().all(|message| message.thread == messages[0].thread);
+    if open.on == Opened::Rows && one_conversation {
+        menu = menu.item(open_in_tab::<H>(messages[0].id)).separator();
+    }
     let single_keys = host.single_keys();
     for &filing in triage::filing(triage::discarded(store, messages)) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
@@ -207,6 +213,15 @@ fn forward_as_attachment<H: ReaderHost>(messages: &[MessageId]) -> MenuItem {
             host.forward_as_attachment(messages.clone(), tx);
         },
     )
+}
+
+/// The item that opens the conversation of `message` in a tab of its own, the one that shows left
+/// as it is.
+fn open_in_tab<H: ReaderHost>(message: MessageId) -> MenuItem {
+    MenuItem::new("Open in New Tab").key("reader-menu-open-in-tab").icon(&icons::ADD).on_select(move |host: &mut H| {
+        triage::dismiss(host);
+        host.open_in_tab(message);
+    })
 }
 
 /// The item that prints `message` alone.

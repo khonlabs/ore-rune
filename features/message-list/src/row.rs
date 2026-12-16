@@ -200,7 +200,8 @@ fn content<H: MessageListHost>(
         .child(lines)
         .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
-    r = k.interactive(r).hover_group_pointer();
+    // What it holds follows its edges as a pane beside it comes, goes or changes width.
+    r = k.interactive(r).hover_group_pointer().animate_layout();
     if look.chosen {
         // Lifted off the page as the card it opens beside the list: the two read as one thing.
         r = r.fill(c.layer_02).border(1.0, surface::hairline(k));

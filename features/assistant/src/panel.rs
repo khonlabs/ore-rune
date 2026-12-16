@@ -1,21 +1,24 @@
-//! The panel beside the mail: its name, beside the chats kept and the button that begins a new
-//! one, over the mail and the files the chat reads, what was said, and the field the person asks
-//! in, over which provider and model answer.
+//! The panel: the mail and the files the chat reads, what was said, and the field the person asks
+//! in, over which provider and model answer. The chats kept and the button that begins a new
+//! one go in the bar over it.
 
 use ore_ai::{GivenFile, Group, Offer, Provider, Setup, Source};
 use ore_core::MailStore;
-use ore_ui::{Scheme, format, icons, space};
+use ore_ui::{Scheme, format, icons, space, surface};
 use rune::{El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
 
-use crate::chat::Chat;
+use crate::chat::{Chat, Phase};
 use crate::{AssistantHost, add_source, adding, ask_typed, begin_again, close, history, stop, take_out, taking, turns};
 
 /// The key of the field the person asks in.
 pub(crate) const FIELD: &str = "assistant-field";
 
-/// How wide the panel is, in points: a comfortable line of an answer.
-pub const WIDTH: f32 = 45.0 * space::GRID;
+/// The widest the chat runs: a comfortable line of an answer, in a pane however wide.
+pub(crate) const MEASURE: f32 = 88.0 * space::GRID;
+
+/// How wide the lists over the panel are: the chats kept, and the mail a mention could mean.
+pub(crate) const LIST_WIDTH: f32 = 41.0 * space::GRID;
 
 /// The most lines the field grows to as the person types, before it scrolls.
 const MOST_LINES: usize = 8;
@@ -33,71 +36,43 @@ struct Held {
     said: String,
 }
 
-pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
-    let panel = host.panel();
-    if !panel.open {
-        return None;
-    }
+pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
-    let chat = panel.shown_chat();
     let pane = col()
         .key("assistant")
-        .w(WIDTH)
+        .w_full()
         .h_full()
         .min_h(0.0)
+        .items_center()
         .role("complementary")
         .label("Assistant")
-        .child(header(host, chat, k, layer))
         .children(history::deleting_all(host, k));
-    let pane = match (host.assistant().offer(), chat) {
+    match (host.assistant().offer(), host.panel().shown_chat()) {
         (Offer::Ready, Some(chat)) => {
             adding::view::<H>(chat, k, layer);
-            let chatting = pane
-                .child(sources(host, chat, k))
-                .child(turns::view(host, chat, scheme, layer))
-                .child(field::<H>(chat, k))
-                .child(foot(host.assistant(), k));
+            let foot = col().w_full().max_w(MEASURE).child(field::<H>(chat, k)).child(foot(host.assistant(), k));
+            let chatting = pane.child(sources(host, chat, k)).child(turns::view(host, chat, scheme, layer)).child(foot);
             taking::target(host, chatting, k)
         }
         _ => pane.child(unready::<H>(k)),
-    };
-    Some(pane)
+    }
 }
 
-/// The panel's name, the button that lists the chats kept, the one that begins a new chat once
-/// anything was asked in this one, and the one that closes the panel.
-fn header<H: AssistantHost>(host: &H, chat: Option<&Chat>, k: &Kit, layer: &mut Vec<El>) -> El {
-    let title = row()
-        .gap(space::SM)
-        .center_y()
-        .grow(1.0)
-        .min_w(0.0)
-        .child(icon(&icons::SPARKLES, 16.0).color(k.c.icon_muted))
-        .child(text("Assistant").font(k.ty.ui_medium).color(k.c.text_base).role("heading"));
-    let mut tools = row().gap(space::XS).center_y().children(history::button(host, k, layer));
-    if chat.is_some_and(|chat| !chat.exchanges().is_empty() || chat.phase != crate::chat::Phase::Idle) {
-        tools = tools.child(
-            IconButton::new(&icons::COMPOSE)
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .label("New Chat")
-                .help("Begin a new chat about this mail")
-                .on_press(|host: &mut H| begin_again(host))
-                .build(k)
-                .key("assistant-new"),
-        );
-    }
-    tools = tools.child(
-        IconButton::new(&icons::CLOSE)
+/// The button that lists the chats kept, and the one that begins a new chat once anything was
+/// asked in this one.
+pub(crate) fn tools<H: AssistantHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
+    let begun = host.panel().shown_chat().is_some_and(|chat| !chat.exchanges().is_empty() || chat.phase != Phase::Idle);
+    let new = begun.then(|| {
+        IconButton::new(&icons::COMPOSE)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
-            .label("Close Assistant")
-            .help("Close the assistant")
-            .on_press(|host: &mut H| close(host))
+            .label("New Chat")
+            .help("Begin a new chat about this mail")
+            .on_press(|host: &mut H| begin_again(host))
             .build(k)
-            .key("assistant-close"),
-    );
-    row().w_full().px(space::MD).pt(space::MD).pb(space::SM).gap(space::SM).center_y().child(title).child(tools)
+            .key("assistant-new")
+    });
+    row().gap(space::XS).center_y().children(history::button(host, k, layer)).children(new)
 }
 
 /// What the chat reads, a chip to each source, mail or file: all that a question takes along.
@@ -135,8 +110,9 @@ fn sources<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> El {
     let mut held = row()
         .key("assistant-sources")
         .w_full()
+        .max_w(MEASURE)
         .px(space::MD)
-        .pb(space::SM)
+        .py(space::SM)
         .gap(space::XS)
         .center_y()
         .flex_wrap()
@@ -307,7 +283,7 @@ fn field<H: AssistantHost>(chat: &Chat, k: &Kit) -> El {
         })
         .build(k)
         .key(FIELD);
-    let framed = col().w_full().radius(k.radius.lg).fill(k.c.bg_base).border(1.0, k.c.border_base).child(area);
+    let framed = surface::raised(k, col().w_full().px(space::SM).child(area));
     col().w_full().px(space::MD).pt(space::SM).child(framed)
 }
 

@@ -1,22 +1,21 @@
 //! How the window was laid out as Ore last closed, so that it opens laid out so again: where on the
-//! desktop it was, how wide the sidebar was and whether it showed, and the message list's share of
-//! the space beside the sidebar. It is kept as Ore closes rather than as each changes, which a drag
-//! does many times a second. A frame left larger than its screen, or hanging off its edge, opens
-//! fitted onto it.
+//! desktop it was, how wide the sidebar was and whether it showed. Its tabs and their panes are
+//! kept beside it ([`KeptWorkspace`]). It is kept as Ore closes rather than as each changes, which
+//! a drag does many times a second. A frame left larger than its screen, or hanging off its edge,
+//! opens fitted onto it.
 
 use rune::{Tx, WindowPlacement};
 use rune_kit::shell::PaneState;
 use serde::{Deserialize, Serialize};
 
-use super::App;
 use super::prefs::Preference;
+use super::workspace::KeptWorkspace;
+use super::{App, Mail};
 
 /// The sidebar's width as Ore first opens, and the narrowest and widest it is dragged to.
 const SIDEBAR_WIDTH: f32 = 240.0;
 const SIDEBAR_MIN: f32 = 184.0;
 const SIDEBAR_MAX: f32 = 360.0;
-/// The message list's share of the space beside the sidebar as Ore first opens.
-const LIST_RATIO: f32 = 0.4;
 
 /// How the window was laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,31 +25,23 @@ pub(crate) struct Layout {
     pub(crate) frame: Option<Frame>,
     pub(crate) sidebar_width: f32,
     pub(crate) sidebar_shown: bool,
-    /// The message list's share of the space beside the sidebar; the reader took the rest.
-    pub(crate) list_ratio: f32,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { frame: None, sidebar_width: SIDEBAR_WIDTH, sidebar_shown: true, list_ratio: LIST_RATIO }
+        Self { frame: None, sidebar_width: SIDEBAR_WIDTH, sidebar_shown: true }
     }
 }
 
 impl Layout {
-    /// The layout read back as kept: `frame` as it was, `sidebar_width` and `list_ratio` where they
-    /// can be read, each at its default otherwise.
-    pub(crate) fn kept(
-        frame: Option<Frame>,
-        sidebar_width: Option<f32>,
-        shown: Option<bool>,
-        ratio: Option<f32>,
-    ) -> Self {
+    /// The layout read back as kept: `frame` as it was, and the sidebar's width where it can be
+    /// read, at its default otherwise.
+    pub(crate) fn kept(frame: Option<Frame>, sidebar_width: Option<f32>, shown: Option<bool>) -> Self {
         let standard = Self::default();
         Self {
             frame,
             sidebar_width: sidebar_width.filter(|width| width.is_finite()).unwrap_or(standard.sidebar_width),
             sidebar_shown: shown.unwrap_or(standard.sidebar_shown),
-            list_ratio: ratio.filter(|ratio| (0.0..=1.0).contains(ratio)).unwrap_or(standard.list_ratio),
         }
     }
 
@@ -163,13 +154,14 @@ impl App {
 
     /// Keeps how the window is laid out for the next launch.
     pub(crate) fn keep_layout(&mut self) {
-        let layout = Layout {
-            frame: self.frame,
-            sidebar_width: self.sidebar.width(),
-            sidebar_shown: self.sidebar.is_open(),
-            list_ratio: self.list_ratio,
-        };
+        let layout =
+            Layout { frame: self.frame, sidebar_width: self.sidebar.width(), sidebar_shown: self.sidebar.is_open() };
         self.preferences.keep(Preference::Layout(layout));
+        // Before the mail opens, where the person was in it is still as it was kept.
+        if self.mail == Mail::Open {
+            let tabs = KeptWorkspace::of(&self.workspace, &self.place());
+            self.preferences.keep(Preference::Workspace(tabs));
+        }
     }
 }
 

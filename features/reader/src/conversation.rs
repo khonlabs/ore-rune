@@ -77,7 +77,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
 }
 
 /// A conversation's page, keyed `key` and scrolling as one: its `header`, then `said`, what its
-/// messages say, which keeps its own distance from the stage's sides.
+/// messages say, which keeps its own distance from the pane's sides.
 ///
 /// The page ends a bar's height past the last of it, so the bar that answers the conversation,
 /// which floats over its foot, never covers the end of it.
@@ -86,7 +86,7 @@ pub(crate) fn page(key: String, header: El, said: El) -> El {
     col().key(key).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(page)
 }
 
-/// How far the header stands in from the stage's sides: as far as what a message's card holds,
+/// How far the header stands in from the pane's sides: as far as what a message's card holds,
 /// so the subject starts above the faces of those who wrote under it. A chat's bubbles keep the
 /// same distance.
 pub(crate) const HEADER_INSET: f32 = space::LG;
@@ -97,10 +97,11 @@ fn page_key(open: MessageId) -> String {
 }
 
 /// The conversation's subject, flagged and marked important when the open message is, and marked
-/// when it is muted; then how many messages it has
-/// when more than one, the button that opens up or closes them all in a thread (`any_closed`
-/// says whether one is closed, none in a chat), Translate where some of it isn't in the person's
-/// language, Summarize, Copy as Markdown, Print All, and the switch between the thread and the chat.
+/// when it is muted; then how many messages it has when more than one, the button that opens up or
+/// closes them all in a thread (`any_closed` says whether one is closed, none in a chat), Translate
+/// where some of it isn't in the person's language, Summarize, Copy as Markdown, Print All, and the
+/// switch between the thread and the chat. Where the reader is too narrow for all of it the count
+/// gives way first, then the switch goes under the rest.
 pub(crate) fn header<H: ReaderHost>(
     host: &H,
     open: &Message,
@@ -138,13 +139,13 @@ pub(crate) fn header<H: ReaderHost>(
         let muted = icon(&icons::MUTE, 16.0).key("reader-muted").color(k.c.icon_muted).label("Muted");
         subject = subject.child(el().h(display::title(k).line_height).center().child(muted));
     }
-    let mut tools = row().w_full().gap(space::SM).center_y();
+    let mut line = row().w_full().flex_wrap().justify_end().gap(space::SM).center_y();
     if count > 1 {
-        // The count gives way first where the reader is too narrow for all of its tools.
+        // Its width comes from what the tools leave of the line, from none on.
         let count = text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted);
-        tools = tools.child(people(host, open, scheme)).child(count.truncate().shrink());
+        line = line.child(people(host, open, scheme)).child(count.truncate().grow(1.0).min_w(0.0));
     }
-    tools = tools.child(el().grow(1.0));
+    let mut tools = row().gap(space::SM).center_y();
     if count > 1
         && let Some(any_closed) = any_closed
     {
@@ -154,9 +155,9 @@ pub(crate) fn header<H: ReaderHost>(
         .children(translation::conversation_button(host, open.id, k))
         .children(summary::button(host, k))
         .child(copy_button::<H>(transcript::gathering_for(host, open.id, Wanted::Copy), k))
-        .child(print_button::<H>(transcript::gathering_for(host, open.id, Wanted::Print), k))
-        .child(view_switch::<H>(host, k));
-    col().key("reader-header").w_full().px(HEADER_INSET).gap(space::SM).child(subject).child(tools)
+        .child(print_button::<H>(transcript::gathering_for(host, open.id, Wanted::Print), k));
+    line = line.child(tools).child(view_switch::<H>(host, k));
+    col().key("reader-header").w_full().px(HEADER_INSET).gap(space::SM).child(subject).child(line)
 }
 
 /// How many of a conversation's people its header shows the faces of.
@@ -174,8 +175,8 @@ fn people<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
         }
     }
     let faces = wrote.into_iter().take(PEOPLE).map(|message| crate::face(host, message, face::SMALL, scheme));
-    // Set apart in the colour of the stage the reader stands on.
-    face::stack(faces, face::SMALL, scheme.kit.c.bg_deep).key("reader-people")
+    // Set apart in the colour of the pane the reader stands in.
+    face::stack(faces, face::SMALL, scheme.kit.c.bg_base).key("reader-people")
 }
 
 /// The button that copies the conversation as Markdown; a loader in its place while the bodies it

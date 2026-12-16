@@ -21,12 +21,13 @@ const VIDEO: f32 = 14.0;
 pub(crate) fn event(occurrence: &Occurrence, look: &Look, day: Date, zone: &TimeZone, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let (line, small) = (k.ty.ui, k.ty.small);
+    let quiet = look.quiet_ink(k);
     // The time and the dot sit on the title's first line.
     let beside_title = |height: f32| (line.line_height - height).max(0.0) / 2.0;
-    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(title_text(look, line, k.c.text_base, 1));
+    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(title_text(look, line, look.ink(k), 1));
     let location = occurrence.event.location.trim();
     if !location.is_empty() {
-        words = words.child(text(location.to_owned()).font(small).color(k.c.text_muted).truncate());
+        words = words.child(text(location.to_owned()).font(small).color(quiet).truncate());
     }
     let mut listed = row()
         .w_full()
@@ -39,7 +40,7 @@ pub(crate) fn event(occurrence: &Occurrence, look: &Look, day: Date, zone: &Time
         .child(
             text(when::on_day(&occurrence.time, day, zone))
                 .font(small)
-                .color(k.c.text_muted)
+                .color(quiet)
                 .w(TIME)
                 .truncate()
                 .mt(beside_title(small.line_height)),
@@ -47,16 +48,16 @@ pub(crate) fn event(occurrence: &Occurrence, look: &Look, day: Date, zone: &Time
         .child(dot(look).mt(beside_title(space::SM)))
         .child(words);
     if occurrence.event.conference.as_ref().and_then(|call| call.video_link()).is_some() {
-        let mark = icon(&icons::VIDEO, VIDEO).color(k.c.text_muted).help("Video call");
+        let mark = icon(&icons::VIDEO, VIDEO).color(quiet).help("Video call");
         listed = listed.child(mark.mt(beside_title(VIDEO)));
     }
     if let Some(answer) = answer(look.answer) {
-        listed = listed.child(text(answer).font(small).color(k.c.text_muted).mt(beside_title(small.line_height)));
+        listed = listed.child(text(answer).font(small).color(quiet).mt(beside_title(small.line_height)));
     }
     if look.picked {
         listed = listed.fill(look.tint.alpha(FILL));
     }
-    k.interactive(listed.checked(look.picked).opacity(look.opacity()))
+    k.interactive(listed.checked(look.picked))
 }
 
 /// What a list says of the person's answer, when there is one to say.

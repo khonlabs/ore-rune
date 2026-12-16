@@ -1,13 +1,13 @@
-//! The schedule: the page's days that have events, one after another, each under a heading that
-//! stays at the top while its events scroll under it. Days without events are left out, an event
+//! The schedule: the page's days that have events, one after another, each under a heading on a
+//! tile of its own that stays at the top while its events scroll under it. Days without events are left out, an event
 //! over several days is listed under each of them, and a page with none says so.
 
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;
 use ore_calendar::occurrence::Occurrence;
 use ore_ui::widgets::empty_state;
-use ore_ui::{Scheme, space};
-use rune::{El, ScrollSpec, Shadow, col, row, text};
+use ore_ui::{Scheme, space, surface};
+use rune::{El, ScrollSpec, col, row, text};
 
 use crate::day::day_number;
 use crate::details::Hang;
@@ -36,8 +36,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         let detail = format!("No events until {}.", long_date(page.last()));
         return empty_state(&scheme.kit, "Nothing Scheduled", &detail).key("schedule-empty");
     }
-    // Keyed by the page, so each page opens at its top. Inset, so the headings' ground stays off
-    // the page's edge.
+    // Keyed by the page, so each page opens at its top. Inset, so the headings' tiles stay off the
+    // page's edge.
     let mut list = col()
         .key(format!("schedule-from-{}", page.first()))
         .w_full()
@@ -59,17 +59,12 @@ fn day_events<H: CalendarHost>(host: &H, day: Date, events: &[&Occurrence], sche
     let browsing = half.browsing();
     let zone = half.zone();
     let key = format!("schedule-day-{day}");
-    let heading = row()
-        .w_full()
-        .px(space::SM)
-        .py(space::XS)
-        .fill(k.c.bg_base)
-        .sticky_top(0.0)
-        .stuck_shadow(Shadow { y: 0.5, color: k.c.border_muted, ..Shadow::default() })
-        .child(heading(day, day == browsing.today(), &key, scheme).on_press(move |host: &mut H| {
+    let heading = surface::tile(k, row().w_full().px(space::SM).py(space::XS)).sticky_top(0.0).child(
+        heading(day, day == browsing.today(), &key, scheme).on_press(move |host: &mut H| {
             show(host, Kind::Day);
             host.calendar_half_mut().browsing_mut().go_to(day);
-        }));
+        }),
+    );
     let mut section = col().key(key).w_full().child(heading);
     for occurrence in events {
         let id = occurrence.id();

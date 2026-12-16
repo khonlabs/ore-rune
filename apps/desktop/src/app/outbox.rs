@@ -328,8 +328,8 @@ impl App {
     /// Shows `account`'s Sent, where a message that may have gone would be.
     pub(crate) fn show_sent(&mut self, account: AccountId) {
         match self.store.mailbox_with_role(account, MailboxRole::Sent) {
-            Some(sent) => self.open_scope(Scope::Mailbox(sent.id)),
-            None => self.open_scope(Scope::AllSent),
+            Some(sent) => self.show_scope(Scope::Mailbox(sent.id)),
+            None => self.show_scope(Scope::AllSent),
         }
     }
 

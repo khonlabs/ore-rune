@@ -627,3 +627,24 @@ pub static FORUMS: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M3.5 3H9.5C10.05 3 10.5 3.45 10.5 4V7.75C10.5 8.3 10.05 8.75 9.5 8.75H5.75L3.5 10.75V8.75C2.95 8.75 2.5 8.3 2.5 7.75V4C2.5 3.45 2.95 3 3.5 3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M10.5 5.75H12.5C13.05 5.75 13.5 6.2 13.5 6.75V10.5C13.5 11.05 13.05 11.5 12.5 11.5V13.25L10.5 11.5H7.5C6.95 11.5 6.5 11.05 6.5 10.5V8.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A dash, low in the space: a pane put away.
+pub static MINIMIZE: Icon = Icon {
+    name: "ore-minimize",
+    view: 16.0,
+    body: r#"<path d="M4 8H12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// A window in two, a plus in the second half: another pane beside what shows.
+pub static ADD_PANE: Icon = Icon {
+    name: "ore-add-pane",
+    view: 16.0,
+    body: r#"<path d="M4 3H12C12.83 3 13.5 3.67 13.5 4.5V11.5C13.5 12.33 12.83 13 12 13H4C3.17 13 2.5 12.33 2.5 11.5V4.5C2.5 3.67 3.17 3 4 3Z M6.75 3V13 M10.1 6.4V9.6 M8.5 8H11.7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Lines of a list: the messages in a mailbox.
+pub static MESSAGE_LIST: Icon = Icon {
+    name: "ore-message-list",
+    view: 16.0,
+    body: r#"<path d="M2.75 4H3.25 M5.75 4H13.25 M2.75 8H3.25 M5.75 8H13.25 M2.75 12H3.25 M5.75 12H13.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};

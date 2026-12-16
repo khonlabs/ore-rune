@@ -1,10 +1,11 @@
-//! The calendar half of the window: the page it shows, drawn by the clock to the minute, and the
+//! The calendar in the window: the page it shows, drawn by the clock to the minute, and the
 //! person's choices of how it looks, kept between launches.
 
 use ore_calendar::{CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
 use ore_core::people::People;
 use ore_core::{Account, Address};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
+use ore_feature_workspace::Shows;
 use ore_ui::format;
 use rune::{Tx, WakeKey};
 
@@ -19,10 +20,10 @@ const MINUTE_DUE: WakeKey = WakeKey::new(6);
 /// How many of the newest messages say whom the person exchanges mail with.
 const CORRESPONDENCE: usize = 2_000;
 
-/// The half of the window that shows. Each keeps where the person was in it while the other shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the person is in: the mail or the calendar. Each keeps where they were in it while they
+/// are in the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Half {
-    #[default]
     Mail,
     Calendar,
 }
@@ -36,19 +37,6 @@ impl Half {
             Self::Mail => "Mail",
             Self::Calendar => "Calendar",
         }
-    }
-
-    /// How the preferences keep it.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Mail => "mail",
-            Self::Calendar => "calendar",
-        }
-    }
-
-    /// The half kept as `name`, if it is one.
-    pub(crate) fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|half| half.name() == name)
     }
 }
 
@@ -64,6 +52,8 @@ pub(crate) struct Calendar {
     /// What the page read when the calendars were last asked to look back: they are asked again
     /// once it moves, or the calendar shows again.
     looked_back: Option<Window>,
+    /// Whether it showed as the window last followed its panes.
+    showing: bool,
 }
 
 impl Calendar {
@@ -72,7 +62,7 @@ impl Calendar {
         let languages = rune::system_languages();
         let weeks = weeks(&choices, &languages);
         let half = CalendarHalf::new(view, format::now(), format::zone(), weeks);
-        Self { half, choices, languages, looked_back: None }
+        Self { half, choices, languages, looked_back: None, showing: false }
     }
 
     fn weeks(&self) -> Weeks {
@@ -122,36 +112,34 @@ impl App {
         people.matching(typed, limit)
     }
 
-    /// Shows `half` of the window, which it opens on next time too.
-    pub(crate) fn show_half(&mut self, half: Half) {
-        if self.half == half {
+    /// Whether the window shows the calendar, whatever it shows beside it.
+    pub(super) fn shows_calendar(&self) -> bool {
+        self.shows_pane(Shows::Calendar)
+    }
+
+    /// Has the calendar take up where the clock, the machine's zone and its servers got to while
+    /// it was out of sight, once it shows, and let go of what was picked in it once it doesn't.
+    pub(super) fn follow_calendar_pane(&mut self) {
+        let shows = self.shows_calendar();
+        if std::mem::replace(&mut self.calendar.showing, shows) == shows {
             return;
         }
-        self.half = half;
-        // The half that shows is drawn anew: the message the reader shows doesn't come in again.
-        self.reader.rest();
-        match half {
-            Half::Calendar => {
-                // The clock moved on while the mail showed, the machine may have changed zone, and
-                // the calendars may have changed.
-                format::reread_zone();
-                self.calendar.keep_time();
-                self.look_at_calendars();
-            }
-            Half::Mail => {
-                self.calendar.half.dismiss();
-                // What couldn't be read of the past is asked for again when the calendar shows.
-                self.calendar.looked_back = None;
-            }
+        if shows {
+            format::reread_zone();
+            self.calendar.keep_time();
+            self.look_at_calendars();
+        } else {
+            self.calendar.half.dismiss();
+            // What couldn't be read of the past is asked for again when the calendar shows.
+            self.calendar.looked_back = None;
         }
-        self.preferences.keep(Preference::Half(half));
     }
 
     /// Moves the calendar on with the clock while it shows, waking for the next minute, and has the
     /// calendars read for what its page reaches back to before the horizon; `now` is the window's
     /// clock. True when what it shows changed.
     pub(super) fn poll_calendar(&mut self, now: f64, tx: &mut Tx) -> bool {
-        if self.half != Half::Calendar {
+        if !self.shows_calendar() {
             tx.cancel_wake(MINUTE_DUE);
             return false;
         }
