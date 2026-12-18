@@ -253,7 +253,11 @@ impl Syncs {
         let Some(account) = synced.map(|message| message.account) else { return Err(Asked::Nowhere) };
         let Some(line) = self.lines.get(&account) else {
             let stopped = self.stopped.contains(&account);
-            return Err(if stopped { Asked::Failed(ServerError::Unavailable(STOPPED.to_owned())) } else { Asked::Nowhere });
+            return Err(if stopped {
+                Asked::Failed(ServerError::Unavailable(STOPPED.to_owned()))
+            } else {
+                Asked::Nowhere
+            });
         };
         if let Some(why) = line.syncing.state().waits_for_sign_in() {
             return Err(Asked::Failed(why));
@@ -266,9 +270,9 @@ impl Syncs {
                 };
                 match Downloads::start(session, &self.wake) {
                     Ok(downloads) => Ok(unstarted.insert(downloads)),
-                    Err(err) => {
-                        Err(Asked::Failed(ServerError::Unavailable(format!("Ore couldn’t start downloading it: {err}."))))
-                    }
+                    Err(err) => Err(Asked::Failed(ServerError::Unavailable(format!(
+                        "Ore couldn’t start downloading it: {err}."
+                    )))),
                 }
             }
         }

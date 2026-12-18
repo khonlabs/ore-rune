@@ -43,7 +43,7 @@ pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_titl
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
 pub use notifications::NotificationAccess;
 pub use panel::{Page, Settings, Spot, close, open_at, overlay};
-pub use updates::{Effect as UpdatesEffect, Event as UpdatesEvent, Last, Newer, Offer as UpdatesOffer, Updates};
+pub use updates::{Last, Offer as UpdatesOffer, Phase as UpdatesPhase, Updates};
 
 /// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.
 pub const OPEN: Chord = Chord::new(ChordKey::Char(',')).with(ChordMod::Primary);
@@ -93,13 +93,14 @@ pub trait SettingsHost: 'static {
     /// `tx` is the window's, to open them with.
     fn open_notification_settings(&mut self, tx: &mut Tx);
     /// Which Ore this is and its updates, where the copy keeps itself current; `None` where it
-    /// doesn't (one built from source, or not on a Mac), and General leaves the row out.
+    /// doesn't (one built from source, say), and General leaves the row out.
     fn updates(&self) -> Option<&Updates>;
-    /// Looks for a newer Ore now ([`UpdatesEvent::Check`]).
+    /// Looks for a newer Ore now.
     fn check_for_updates(&mut self);
-    /// Puts the newer Ore downloaded in place, and opens it in place of this one
-    /// ([`UpdatesEvent::Restart`]).
-    fn restart_to_update(&mut self);
+    /// Takes the newer Ore on offer ([`UpdatesOffer::Restart`], [`UpdatesOffer::Download`]): puts
+    /// the one downloaded in place and opens it in place of this one, or opens its download where
+    /// this copy can't replace itself.
+    fn install_update(&mut self);
     /// The Calendar page, as the calendar lays out its own choices; what it lays over the page,
     /// as an open menu, goes in `layer`.
     fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El;

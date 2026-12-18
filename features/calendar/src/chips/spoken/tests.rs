@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::event::EventId;
 use rune::Runtime;
-use rune::accesskit::{Action, ActionData};
+use rune::rune_a11y::{Action, ActionData};
 
 use crate::tests::{HOLIDAYS, Host, OWN, TEAM, host, settle, window};
 use crate::{Kind, when};

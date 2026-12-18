@@ -469,7 +469,7 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         // Checking opens Settings › General, whose row tells how the look goes.
         Action::Updates => match s.updates_offer() {
             Some(UpdatesOffer::Restart(_)) => {
-                s.restart_to_update();
+                s.install_update();
                 true
             }
             Some(UpdatesOffer::Check | UpdatesOffer::Wait | UpdatesOffer::Download(_)) => {

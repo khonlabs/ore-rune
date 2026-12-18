@@ -1,16 +1,18 @@
 [package]
 name = "ore-update"
-description = "Keeping a copy of Ore current: reading Khon Labs' release feed, downloading the newer Ore it offers, checking it as far as the copy it replaces is trusted, and putting it in this copy's place"
+description = "Keeping a copy of Ore current: Khon Labs' signed release feed, read and acted on by Rune's own updater (rune-update), as Ore configures it for each system"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-ore-net.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
+rune-update.workspace = true
+
+# On Windows Ore installs itself (Rune's per-user installer) and registers as a mail app.
+[target.'cfg(windows)'.dependencies]
+rune-core.workspace = true
+rune-update = { workspace = true, features = ["win-install"] }
 
 [lints]
 workspace = true

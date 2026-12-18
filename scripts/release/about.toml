@@ -46,13 +46,9 @@ clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6
 clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
 [rune-kit]
 clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
-[rune-media]
-clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
 [rune-notify]
 clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
 [rune-spell]
-clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
-[rune-taffy]
 clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
 
 # rune also draws Chromium's Windows cursors (Rune's THIRD_PARTY_NOTICES.md).
@@ -81,21 +77,6 @@ path = "crates/rune/assets/Inter-LICENSE.txt"
 license = "OFL-1.1"
 checksum = "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
 
-# AccessKit is partly derived from Chromium, under a licence its packages leave out.
-[accesskit.clarify]
-license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
-[[accesskit.clarify.git]]
-path = "LICENSE.chromium"
-license = "BSD-3-Clause"
-checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
-
-[accesskit_consumer.clarify]
-license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
-[[accesskit_consumer.clarify.git]]
-path = "LICENSE.chromium"
-license = "BSD-3-Clause"
-checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
-
 # Crates whose licence files hold more than one licence, which cargo-about can't read on its own.
 [aws-lc-rs.clarify]
 license = "ISC AND (Apache-2.0 OR ISC)"
@@ -112,27 +93,3 @@ license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause A
 path = "LICENSE"
 license = "ISC"
 checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
-
-[dpi.clarify]
-license = "Apache-2.0 AND MIT"
-[[dpi.clarify.files]]
-path = "LICENSE"
-license = "Apache-2.0"
-checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
-[[dpi.clarify.files]]
-path = "LICENSE-LIBM-MIT"
-license = "MIT"
-checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
-
-[libm.clarify]
-license = "MIT"
-[[libm.clarify.files]]
-path = "LICENSE.txt"
-checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
-
-# Taffy's package leaves out its licence, and with it the copyright.
-[taffy.clarify]
-license = "MIT"
-[[taffy.clarify.git]]
-path = "LICENSE"
-checksum = "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"

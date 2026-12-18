@@ -40,8 +40,9 @@ pub(crate) struct Host {
     pub(crate) notification_settings: usize,
     /// This copy's updates, where it would keep itself current; none to start with.
     pub(crate) updates: Option<Updates>,
-    /// What the row asked of the updates, in turn.
-    pub(crate) update_effects: Vec<UpdatesEffect>,
+    /// How many times the person asked to look for a newer Ore, and to take the one on offer.
+    pub(crate) checks: usize,
+    pub(crate) installs: usize,
     pub(crate) ai: ore_ai::Setup,
     /// The keys sent to the credential store, in turn, by provider: none for one forgotten.
     pub(crate) keys: Vec<(ore_ai::Provider, Option<String>)>,
@@ -143,11 +144,11 @@ impl SettingsHost for Host {
     }
 
     fn check_for_updates(&mut self) {
-        self.step_updates(UpdatesEvent::Check);
+        self.checks += 1;
     }
 
-    fn restart_to_update(&mut self) {
-        self.step_updates(UpdatesEvent::Restart);
+    fn install_update(&mut self) {
+        self.installs += 1;
     }
 
     fn calendar_settings(&self, _: &Kit, layer: &mut Vec<El>) -> El {
@@ -189,13 +190,6 @@ impl Host {
         self.asked += 1;
         ore_ai::AskId(self.asked)
     }
-
-    /// Takes `event` into the updates, keeping what it asks.
-    pub(crate) fn step_updates(&mut self, event: UpdatesEvent) {
-        let Some(updates) = &mut self.updates else { return };
-        let effect = updates.step(event);
-        self.update_effects.push(effect);
-    }
 }
 
 const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
@@ -231,7 +225,8 @@ fn window_of(size: (f32, f32)) -> Runtime<Host> {
         notification_access: None,
         notification_settings: 0,
         updates: None,
-        update_effects: Vec::new(),
+        checks: 0,
+        installs: 0,
         ai: ore_ai::Setup::default(),
         keys: Vec::new(),
         asked: 0,

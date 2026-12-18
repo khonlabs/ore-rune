@@ -1,90 +1,162 @@
-//! What Windows does for an update. Ore's installer puts `ore.exe` in a folder of the person's own
-//! (`%LOCALAPPDATA%\Programs\Ore`), with its uninstaller and third-party notices beside it; an
-//! update replaces that program, and the notices with it. Releases for Windows aren't signed yet,
-//! so an update is trusted as far as the feed is: fetched over HTTPS, and only with the feed's
-//! length and SHA-256 (`Download::check`). Windows' own `tar` unpacks the zip.
+//! Ore on Windows: installed for the person alone in `%LOCALAPPDATA%\Programs\Ore` by Rune's own
+//! per-user installer, which is Ore itself (`setup.exe` is `ore.exe` carrying the release, and
+//! `ore.exe --uninstall` takes it out), and kept current by swapping that whole folder for the
+//! newer release's.
+//!
+//! Two things are Ore's own, beside what the installer registers:
+//! - **A copy Inno Setup installed**, as Ore's installer was before, is taken over as it first
+//!   runs the updater: registered as the installer registers it, Inno's uninstaller and its entry
+//!   in Settings › Apps removed, since the first update's swap would leave that entry pointing at
+//!   an uninstaller gone with the folder.
+//! - **Ore as a mail app** Windows offers in Settings › Apps › Default apps: email links open Ore,
+//!   which Rune hands to `App::open_url`. Registered while Ore runs from its install, so a fresh
+//!   install and an update alike keep it, and removed as Ore uninstalls.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::Arc;
 
-use crate::{Source, staging};
+use rune_core::win_reg::CURRENT_USER;
+use rune_update::apply::ApplyHostConfig;
+use rune_update::config::UpdaterConfig;
+use rune_update::feed::Feed;
+use rune_update::hooks::DefaultHooks;
+use rune_update::platform::Platform;
+use rune_update::store::UpdateStore;
+use rune_update::transport::Transport;
+use rune_update::win_install::{self, Identity, ProductSpec, UNINSTALL_KEY};
+use rune_update::windows::supervisor::SupervisorConfig;
+use rune_update::windows::{WindowsOptions, WindowsPlatform};
 
-/// What the feed's downloads and Ore's words call this kind of computer.
-pub const COMPUTER: &str = "PC";
+use crate::{APP, ARTIFACT, CHANNEL, Copy};
 
-/// The program an update replaces, and the one an update brings.
-const PROGRAM: &str = "ore.exe";
+/// The program, at the top of the install folder and of each release's zip.
+const EXE: &str = "ore.exe";
 
-/// What Ore's installer leaves beside the program it installs.
-const UNINSTALLER: &str = "unins000.exe";
+/// Inno Setup's entry for Ore among installed programs: its `AppId`, as Inno Setup keys it.
+const INNO_ENTRY: &str = "{ACF9B1AC-526F-456D-927F-9DE3E259AC88}_is1";
 
-/// What goes beside the program, which the installer puts there and each update brings again: the
-/// third-party notices of the program it brings (scripts/release/notices.sh).
-pub const BESIDE: &[&str] = &["ThirdPartyNotices.txt"];
+/// What Inno Setup left beside `ore.exe`: its uninstaller and the record it uninstalls from.
+const INNO_FILES: [&str; 2] = ["unins000.exe", "unins000.dat"];
 
-/// The program this process runs from, when it runs as Ore's installer lays it out: `ore.exe` in
-/// a folder named `Ore`. A program run by `cargo` has none. Only the path is looked at: whether the
-/// installer put it there is [`why_held`]'s to find out, off the UI thread.
-pub fn running_app() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let named = exe.file_name()?.to_string_lossy().eq_ignore_ascii_case(PROGRAM);
-    let folder = exe.parent()?.file_name()?.to_string_lossy().eq_ignore_ascii_case("Ore");
-    (named && folder).then_some(exe)
+/// Ore's email links: the class they open, and where Windows' Default apps finds Ore's offer.
+const MAILTO_CLASS: &str = r"Software\Classes\Ore.mailto";
+const CAPABILITIES: &str = r"Software\Khon Labs\Ore\Capabilities";
+const REGISTERED_APPLICATIONS: &str = r"Software\RegisteredApplications";
+
+/// Ore as Rune's installer knows it: its entry among installed programs and its notifications'
+/// identity are both Ore's bundle identifier; no URL scheme of its own (`mailto:` is registered
+/// as Windows' Default apps expects, [`register_mail_app`]).
+fn product(copy: &Copy) -> ProductSpec {
+    ProductSpec::new("Ore", &copy.bundle_id, EXE, &copy.version)
+        .with_app_artifact(APP, ARTIFACT)
+        .with_channels(CHANNEL, CHANNEL)
+        .with_publisher("Khon Labs")
+        .with_homepage("https://khonlabs.com/ore")
+        .with_scheme("")
+        .with_family("", vec![INNO_ENTRY.to_owned()])
 }
 
-/// Why the running copy at `app` can't put an update in its own place, if it can't: Ore's
-/// installer didn't put it there, or it can't change where it is.
-pub fn why_held(app: &Path, _: &Source) -> Option<String> {
-    let installed = app.parent().is_some_and(|folder| folder.join(UNINSTALLER).is_file());
-    if !installed {
-        return Some("it wasn’t installed with Ore’s installer".to_owned());
+/// Settles the install `exe` runs from, before the updater looks at it: a copy Inno Setup
+/// installed is taken over, and an installed Ore is offered as a mail app. Whether or not this
+/// build keeps itself current.
+pub(crate) fn settle(exe: &Path, config: &UpdaterConfig) {
+    let Some(root) = exe.parent() else { return };
+    let spec = product(&copy_of(config));
+    if let Err(why) = adopt_inno_install(&spec, root) {
+        eprintln!("updater: couldn't take over the install Inno Setup made: {why}");
     }
-    why_fixed(app)
+    if win_install::settle_identity(&spec, root) == Identity::Installed
+        && let Err(why) = register_mail_app(&root.join(EXE))
+    {
+        eprintln!("updater: couldn't register Ore as a mail app: {why}");
+    }
 }
 
-/// Why this person can't put another program in `app`'s place, if they can't: it is in a folder
-/// they can't change, as one installed for everyone is.
-pub fn why_fixed(app: &Path) -> Option<String> {
-    let Some(folder) = app.parent() else { return Some("it has no folder".to_owned()) };
-    (!staging::can_change(folder))
-        .then(|| format!("you can’t change {}; install Ore again, for you alone", folder.display()))
+/// The folder Ore's installer put it in, kept current; none when this copy wasn't installed (run
+/// from where it was unpacked, say), and the updater says so.
+pub(crate) fn platform(
+    exe: &Path,
+    config: UpdaterConfig,
+    feed: Arc<dyn Feed>,
+    transport: Arc<dyn Transport>,
+    store: Arc<dyn UpdateStore>,
+) -> Option<Arc<dyn Platform>> {
+    let options = WindowsOptions { product: Some(product(&copy_of(&config))), ..WindowsOptions::default() };
+    let windows =
+        WindowsPlatform::build(exe, config, feed, transport, Some(store), Some(Arc::new(DefaultHooks)), options)?;
+    Some(windows)
 }
 
-/// The program an unpacked update holds.
-pub fn the_app(unpacked: &Path) -> Result<PathBuf, String> {
-    staging::the_exe(unpacked, PROGRAM)
+/// The copy `config` was made for.
+fn copy_of(config: &UpdaterConfig) -> Copy {
+    Copy {
+        bundle_id: config.bundle_id.clone(),
+        version: config.current_version.clone(),
+        updates: config.updates_dir.clone().unwrap_or_default(),
+    }
 }
 
-/// Why the update just downloaded won't go in, if it won't. Unsigned, it has nothing to show
-/// beyond the feed's length and digest, which it already matched.
-pub fn check(_: &Path, _: &Path, _: &Source, _: &str) -> Result<(), String> {
-    Ok(())
+/// The helper's configuration: after an update's swap it refreshes Ore's entry among installed
+/// programs; an uninstall first takes Ore out of the mail apps Windows offers.
+pub(crate) fn host<D: FnOnce() -> Option<PathBuf>>(copy: &Copy, host: ApplyHostConfig<D>) -> ApplyHostConfig<D> {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--uninstall") {
+        unregister_mail_app();
+    }
+    let spec = product(copy);
+    host.with_windows(move || SupervisorConfig { product: Some(spec), ..SupervisorConfig::default() })
 }
 
-/// Why the update checked won't go in now, if it won't: nothing more to ask of it than at first.
-pub fn recheck(_: &Path, _: &Path, _: &Source) -> Result<(), String> {
-    Ok(())
-}
-
-/// Unpacks the zip at `archive` into `into` with Windows' own `tar`, by its full path.
-pub fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
-    let root = std::env::var_os("SystemRoot").ok_or("Windows doesn’t say where it is")?;
-    let tar = PathBuf::from(root).join("System32").join("tar.exe");
-    let output = Command::new(tar)
-        .arg("-xf")
-        .arg(archive)
-        .arg("-C")
-        .arg(into)
-        .output()
-        .map_err(|err| format!("couldn’t unpack the update ({err})"))?;
-    if output.status.success() {
+/// Takes over a copy Inno Setup installed at `root`: registers it as Rune's installer does,
+/// keeping a Desktop shortcut the person had, then removes Inno's entry and uninstaller. Nothing
+/// when Inno Setup didn't install the copy at `root`.
+fn adopt_inno_install(spec: &ProductSpec, root: &Path) -> Result<(), String> {
+    let entry = format!(r"{UNINSTALL_KEY}\{INNO_ENTRY}");
+    let Ok(inno) = CURRENT_USER.open_read(&entry) else { return Ok(()) };
+    let location = inno.get_string("InstallLocation").map_err(|e| format!("{e:?}"))?;
+    if !win_install::same_path(Path::new(location.trim_end_matches('\\')), root) {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&output.stderr);
-    Err(format!("couldn’t unpack the update ({})", said.trim()))
+    let desktop_shortcut = desktop_shortcut_exists(spec);
+    win_install::register(spec, root, desktop_shortcut)?;
+    CURRENT_USER.delete_tree(&entry).map_err(|e| format!("{e:?}"))?;
+    for file in INNO_FILES {
+        match std::fs::remove_file(root.join(file)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{file}: {e}")),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
-/// Copies the program at `from` to `to`.
-pub fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::copy(from, to).map(|_| ())
+/// Whether the person has Ore's shortcut on their Desktop, as Inno Setup offered to make it.
+fn desktop_shortcut_exists(spec: &ProductSpec) -> bool {
+    let (Some(profile), Ok(link)) = (std::env::var_os("USERPROFILE"), spec.shortcut_file_name()) else {
+        return false;
+    };
+    PathBuf::from(profile).join("Desktop").join(link).is_file()
+}
+
+/// Offers Ore among the mail apps in Windows' Default apps, opening email links with `exe`.
+fn register_mail_app(exe: &Path) -> Result<(), String> {
+    let exe = exe.display();
+    let set = |key: &str, name: &str, value: &str| {
+        CURRENT_USER.create(key).and_then(|key| key.set_string(name, value)).map_err(|e| format!("{key}: {e:?}"))
+    };
+    set(MAILTO_CLASS, "", "Email Link")?;
+    set(MAILTO_CLASS, "URL Protocol", "")?;
+    set(&format!(r"{MAILTO_CLASS}\DefaultIcon"), "", &format!("{exe},0"))?;
+    set(&format!(r"{MAILTO_CLASS}\shell\open\command"), "", &format!("\"{exe}\" \"%1\""))?;
+    set(CAPABILITIES, "ApplicationName", "Ore")?;
+    set(CAPABILITIES, "ApplicationDescription", "Mail and calendar, kept on this PC")?;
+    set(&format!(r"{CAPABILITIES}\URLAssociations"), "mailto", "Ore.mailto")?;
+    set(REGISTERED_APPLICATIONS, "Ore", CAPABILITIES)
+}
+
+/// Takes Ore out of the mail apps Windows offers. What is already gone stays gone.
+fn unregister_mail_app() {
+    if let Ok(apps) = CURRENT_USER.open(REGISTERED_APPLICATIONS) {
+        apps.delete_value("Ore").ok();
+    }
+    CURRENT_USER.delete_tree(MAILTO_CLASS).ok();
+    CURRENT_USER.delete_tree(r"Software\Khon Labs\Ore").ok();
 }

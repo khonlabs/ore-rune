@@ -218,15 +218,15 @@ impl SettingsHost for App {
     }
 
     fn updates(&self) -> Option<&Updates> {
-        self.updating.as_ref().map(|updating| updating.record())
+        self.updating.as_ref()?.record()
     }
 
     fn check_for_updates(&mut self) {
         App::check_for_updates(self);
     }
 
-    fn restart_to_update(&mut self) {
-        App::restart_to_update(self);
+    fn install_update(&mut self) {
+        App::install_update(self);
     }
 
     fn notification_access(&self) -> Option<NotificationAccess> {

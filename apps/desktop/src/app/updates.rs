@@ -1,360 +1,193 @@
 //! Keeping this copy of Ore current, for Settings › General › Updates, the button at the foot of
-//! the sidebar and Ore's menu. Asking the release feed, downloading the newer Ore and putting it in
-//! place each take a while, so they happen on a worker of their own ([`Software`]): Khon Labs'
-//! updater ([`ore_update::Updater`]) on a Mac running Ore's app, a PC running the Ore its installer
-//! put in place or Linux running Ore's AppImage; nowhere else, where the row, the button and the
-//! menu item are left out.
-//! Ore looks on its own a while after its window first polls, then hourly, and sooner while the
-//! person has the row in front of them ([`Schedule`]); it downloads a newer Ore unasked, and puts it
-//! in place as it quits, or at once with Restart to Update, after which it opens
-//! ([`Software::reopen`]); one that won't go in then is told over the window.
+//! the sidebar and Ore's menu: Rune's own updater ([`ore_update`]), which reads Khon Labs' signed
+//! feed, downloads and checks a newer Ore on its worker and puts it in place, as opencode keeps
+//! itself current. Ore looks on its own a little after it opens and hourly after that, downloads
+//! a newer Ore unasked, and puts it in place as it quits, or at once with Restart to Update, after
+//! which it opens. A copy that can't replace itself offers the download instead.
+//!
+//! The updater's lifecycle is its own state machine; Ore only draws where it stands
+//! ([`phase`]), says what the person asked for, and does what the updater leaves the window:
+//! quit for the update, and say why one that won't go in didn't.
 
-use std::ops::ControlFlow;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp};
-use ore_core::document::Href;
-use ore_feature_settings::{Newer, Page, Updates, UpdatesEffect, UpdatesEvent, UpdatesOffer};
-use ore_ui::format;
-use rune::{Tx, WakeKey};
+use ore_feature_settings::{Last, Page, Updates, UpdatesOffer, UpdatesPhase as Phase};
+use ore_update::{
+    Answer, Copy, Platform, QuitDecision, QuitRequester, Report, Snapshot, StageStep, Target, Ticket, UpdaterService,
+    View, Waker,
+};
+use rune::{AppHandle, QuitReason, Tx, WakeKey};
 
-use super::wake::Wake;
 use super::{App, Notice, Notices};
 
 /// This copy's version, as its app says it: the workspace's.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// How long after the window first polls Ore first looks: never in the way of the first frames.
-const FIRST_LOOK: SignedDuration = SignedDuration::from_secs(10);
+/// The wake that redraws a download's progress while the row is in front of the person: the
+/// updater wakes the window for each step only while the person's own look is on its way.
+const PROGRESS_DUE: WakeKey = WakeKey::new(9);
 
-/// How long Ore waits between looks after that: a release reaches a copy left open within the hour.
-const INTERVAL: SignedDuration = SignedDuration::from_hours(1);
+/// How often a download's progress redraws, in seconds.
+const PROGRESS_STEP: f64 = 0.25;
 
-/// The oldest look the row in Settings goes on showing: opened on a look older than this, it looks
-/// again, so the person who comes to see whether a newer Ore is out isn't told of an old answer.
-const FRESH: SignedDuration = SignedDuration::from_mins(5);
-
-/// The wake for the next look.
-const UPDATE_DUE: WakeKey = WakeKey::new(9);
-
-/// The longest quitting waits for a downloaded update to go in.
-const INSTALL_WAIT: Duration = Duration::from_secs(20);
-
-/// What looks for, downloads and puts in place a newer Ore. Each blocks: it runs on a worker.
-pub(crate) trait Software: Send + Sync + 'static {
-    /// The newer Ore the feed offers; none when this copy is the latest.
-    fn latest(&self) -> Result<Option<Newer>, String>;
-    /// Downloads Ore `version`, as last offered, and checks it.
-    fn stage(&self, version: &str) -> Result<(), String>;
-    /// Puts the update downloaded in this copy's place.
-    fn install(&self) -> Result<(), String>;
-    /// Opens the update put in place once Ore has quit, as `tx` is told to: Rune starts Ore again
-    /// ([`rune::Tx::relaunch`]), unless Ore runs from where Rune can't start it again itself.
-    fn reopen(&self, tx: &mut Tx) -> Result<(), String> {
-        tx.relaunch();
-        Ok(())
-    }
+/// This copy, as the updater knows it: Ore's bundle identifier and version, downloading into
+/// Ore's cache. None without a cache folder, and the row is left out.
+pub(crate) fn this_copy() -> Option<Copy> {
+    let updates = rune::dirs::AppDirs::new(super::APP_ID)?.cache().join("Updates");
+    Some(Copy { bundle_id: super::APP_ID.to_owned(), version: VERSION.to_owned(), updates })
 }
 
-/// A release feed for the scenes and tests: a newer Ore is out, downloads and goes in.
-pub(crate) struct DemoSoftware;
-
-impl Software for DemoSoftware {
-    fn latest(&self) -> Result<Option<Newer>, String> {
-        let page = Href::parse("https://updates.khonlabs.com/ore/").ok_or("no page")?;
-        Ok(Some(Newer { version: next_minor(VERSION), page, held: None }))
-    }
-
-    fn stage(&self, _: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn install(&self) -> Result<(), String> {
-        Ok(())
-    }
+/// Where Ore keeps the person's data, which an uninstall the person asked to purge removes.
+pub(crate) fn data_dir() -> Option<std::path::PathBuf> {
+    Some(rune::dirs::AppDirs::new(super::APP_ID)?.data().to_path_buf())
 }
 
-/// The version after `version` in its minor part, as the demo's newer Ore: `0.2.0` after `0.1.3`.
-fn next_minor(version: &str) -> String {
-    let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
-    let major = parts.next().unwrap_or(0);
-    let minor = parts.next().unwrap_or(0);
-    format!("{major}.{}.0", minor + 1)
+/// Asks Ore to quit for Restart to Update through `handle`, as quitting from the menu does, and
+/// tells the updater whether it may.
+pub(crate) fn quit_for_update(handle: AppHandle<App>) -> QuitRequester {
+    Arc::new(move |_, reply| {
+        handle.request_quit_then(QuitReason::Update, move |approved| {
+            reply(if approved { QuitDecision::Approved } else { QuitDecision::Cancelled });
+        });
+    })
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-impl Software for ore_update::Updater {
-    fn latest(&self) -> Result<Option<Newer>, String> {
-        let Some(newer) = ore_update::Updater::latest(self)? else { return Ok(None) };
-        let page = Href::parse(&newer.page).ok_or("the release feed’s download page isn’t a link Ore opens")?;
-        Ok(Some(Newer { version: newer.version, page, held: newer.held }))
-    }
-
-    fn stage(&self, version: &str) -> Result<(), String> {
-        ore_update::Updater::stage(self, version)
-    }
-
-    fn install(&self) -> Result<(), String> {
-        ore_update::Updater::install(self)
-    }
-
-    /// An AppImage runs Ore from a mount of its own, which goes with this Ore: Rune would start
-    /// the old Ore's program again from there. The AppImage opens once Ore has gone instead.
-    #[cfg(target_os = "linux")]
-    fn reopen(&self, tx: &mut Tx) -> Result<(), String> {
-        ore_update::Updater::reopen(self)?;
-        tx.quit();
-        Ok(())
-    }
+/// Where keeping this copy current stands, as the row draws it, from the updater's `snapshot`
+/// and what the last look the person may hear of found (`last`); none while the updater is still
+/// inspecting the copy, or where it doesn't keep itself current.
+fn phase(snapshot: &Snapshot, last: &Last) -> Option<Phase> {
+    Some(match &snapshot.state {
+        View::Starting | View::Disabled => return None,
+        // A look the person didn't ask for that failed (offline, say) leaves what they last heard.
+        View::Idle | View::Error(_) => Phase::Idle(last.clone()),
+        View::UpToDate => Phase::Idle(Last::Latest),
+        View::Checking => Phase::Checking,
+        View::Downloading(version) => Phase::Downloading {
+            version: version.clone(),
+            done: snapshot.progress.and_then(|progress| progress.fraction()).map(|done| done as f32),
+        },
+        View::Ready(version) => Phase::Ready(version.clone()),
+        View::Installing(version) => Phase::Installing(version.clone()),
+        View::Installed(version) => Phase::Installed(version.clone()),
+        View::DownloadRequired(version) => Phase::Download(version.clone()),
+    })
 }
 
-/// Khon Labs' updater for this copy; `None` when it doesn't run from Ore's app (on Windows, the
-/// program Ore's installer put in place; on Linux, Ore's AppImage), or has no folder to download
-/// into.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-pub(crate) fn khon_labs() -> Option<Arc<dyn Software>> {
-    /// The release feed every copy of Ore reads.
-    const FEED: &str = "https://updates.khonlabs.com/ore/release.json";
-    /// Khon Labs' Apple Developer team, whose Developer ID signs every release for a Mac.
-    const TEAM: &str = "67MBMKNV87";
-    let staging = rune::dirs::AppDirs::new(super::APP_ID)?.cache().join("Updates");
-    let source =
-        ore_update::Source { feed: FEED.to_owned(), bundle_id: super::APP_ID.to_owned(), team: TEAM.to_owned() };
-    let updater = ore_update::Updater::for_this_copy(Arc::new(ore_net::Web::new()), source, VERSION, staging)?;
-    Some(Arc::new(updater))
+/// What the person reads when keeping Ore current failed, `why`.
+fn failure(why: &str) -> String {
+    format!("Couldn’t update Ore: {why}")
 }
 
-/// When Ore next looks at the release feed on its own: [`FIRST_LOOK`] after its window first polls,
-/// then [`INTERVAL`] after the last look, or [`FRESH`] after it while the person has the row in
-/// Settings in front of them. Kept by the wall clock, not the window's, which stops while the
-/// computer sleeps: by the window's, a Mac asleep overnight would put each look off by the night;
-/// by the wall clock, a look that came due meanwhile goes out at the first poll once the computer
-/// wakes or the person comes back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Schedule {
-    /// The window hasn't polled yet.
-    #[default]
-    Unstarted,
-    /// Waiting for `wait`, since then.
-    Waiting(Wait, Timestamp),
-}
-
-/// Which wait Ore is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Wait {
-    /// For the first look, since the window first polled.
-    First,
-    /// For the next, since Ore last looked or a look last came due.
-    Next,
-}
-
-impl Schedule {
-    /// When the next look is due, at `at`, with the row in front of the person or not (`watched`).
-    /// The first time it is asked, the wait for the first look starts.
-    fn due(&mut self, at: Timestamp, watched: bool) -> Timestamp {
-        let (wait, since) = match *self {
-            Self::Unstarted => (Wait::First, at),
-            // A clock set back waits from where it reads now, not for the time it read before.
-            Self::Waiting(wait, since) => (wait, since.min(at)),
-        };
-        *self = Self::Waiting(wait, since);
-        since
-            + match wait {
-                Wait::First => FIRST_LOOK,
-                Wait::Next if watched => FRESH,
-                Wait::Next => INTERVAL,
-            }
-    }
-
-    /// A look went out at `at`, or came due with one on its way or a newer Ore already downloaded:
-    /// the next waits from then.
-    fn restart(&mut self, at: Timestamp) {
-        *self = Self::Waiting(Wait::Next, at);
-    }
-}
-
-/// Work for the worker.
-enum Job {
-    Look,
-    Stage(String),
-    Install,
-}
-
-/// What it did.
-enum Answer {
-    Found(Result<Option<Newer>, String>),
-    Staged(Result<(), String>),
-    Installed(Result<(), String>),
-}
-
-impl Answer {
-    fn event(self) -> UpdatesEvent {
-        match self {
-            Self::Found(found) => UpdatesEvent::Found(found),
-            Self::Staged(staged) => UpdatesEvent::Staged(staged),
-            Self::Installed(installed) => UpdatesEvent::Installed(installed),
-        }
-    }
-}
-
-/// What a step leaves the window to do, once the worker has its job.
-enum Left {
-    Nothing,
-    /// Quit and open the update put in place.
-    Relaunch,
-    /// Tell the person this, over the window.
-    Tell(String),
-}
-
-/// This copy's updates, kept moving: the record Settings shows, the worker that does the work,
-/// and when to look next.
+/// This copy's updates, kept moving by Rune's updater, and the record Settings draws of them.
 pub(crate) struct Updating {
-    record: Updates,
-    /// What does the work, for what is left to the window: opening the update put in place.
-    software: Arc<dyn Software>,
-    jobs: Sender<Job>,
-    answers: Receiver<Answer>,
-    /// How many jobs the worker has yet to answer.
-    working: usize,
-    /// When to look next.
-    schedule: Schedule,
+    service: UpdaterService,
+    /// Where they stand, as Settings draws them; none while the row is left out.
+    record: Option<Updates>,
+    /// The look the person asked for, until it answers: its failure is theirs to hear.
+    asked: Option<Ticket>,
+    /// The update the person asked to take, until it answers: one that won't go in is told.
+    taking: Option<Ticket>,
+    /// What the last look the person may hear of found.
+    last: Last,
 }
 
 impl Updating {
-    /// Keeps this copy current through `software`, on a worker of its own; `None` when that can't
-    /// start, and the row is left out.
-    pub(crate) fn start(software: Arc<dyn Software>, wake: Wake) -> Option<Self> {
-        let (jobs, inbox) = mpsc::channel();
-        let (answering, answers) = mpsc::channel();
-        let worker = Arc::clone(&software);
-        rune::task::serve("ore-updates", inbox, move |job| {
-            let answer = match job {
-                Job::Look => Answer::Found(worker.latest()),
-                Job::Stage(version) => Answer::Staged(worker.stage(&version)),
-                Job::Install => Answer::Installed(worker.install()),
-            };
-            // Sending fails only once the window has gone, and with it anyone to tell.
-            match answering.send(answer) {
-                Ok(()) => {
-                    wake.wake();
-                    ControlFlow::Continue(())
-                }
-                Err(_) => ControlFlow::Break(()),
-            }
-        })
-        .ok()?;
-        Some(Self { record: Updates::new(VERSION), software, jobs, answers, working: 0, schedule: Schedule::default() })
+    pub(crate) fn new(service: UpdaterService) -> Self {
+        let mut updating = Self { service, record: None, asked: None, taking: None, last: Last::Unknown };
+        updating.record = updating.project();
+        updating
     }
 
-    pub(crate) fn record(&self) -> &Updates {
-        &self.record
+    pub(crate) fn record(&self) -> Option<&Updates> {
+        self.record.as_ref()
     }
 
-    /// Whether every job asked of the worker has been answered.
+    /// Whether nothing the person asked for is on its way, nor any download.
     pub(crate) fn is_settled(&self) -> bool {
-        self.working == 0
+        self.asked.is_none()
+            && self.taking.is_none()
+            && !matches!(self.service.snapshot().state, View::Starting | View::Checking | View::Downloading(_))
     }
 
-    /// Takes in `event` and sets the worker to what it calls for, giving back what is left for the
-    /// window.
-    fn step(&mut self, event: UpdatesEvent) -> Left {
-        let job = match self.record.step(event) {
-            // Waiting is quitting's alone ([`quit`](Self::quit)).
-            UpdatesEffect::None | UpdatesEffect::AwaitInstall => return Left::Nothing,
-            UpdatesEffect::Relaunch => return Left::Relaunch,
-            UpdatesEffect::Tell(words) => return Left::Tell(words),
-            UpdatesEffect::Look => Job::Look,
-            UpdatesEffect::Download(version) => Job::Stage(version),
-            UpdatesEffect::Install { .. } => Job::Install,
-        };
-        // The worker goes only with the window.
-        if self.jobs.send(job).is_ok() {
-            self.working += 1;
+    fn project(&self) -> Option<Updates> {
+        phase(self.service.snapshot(), &self.last).map(|phase| Updates::new(VERSION, phase))
+    }
+
+    /// Looks for a newer Ore now, for the person, who hears how it went.
+    fn check(&mut self) {
+        if let Some(earlier) = self.asked.replace(self.service.check()) {
+            self.service.forget(earlier);
         }
-        Left::Nothing
     }
 
-    /// Looks for a newer Ore at `at`, for `event`: the person's Check Now, or the time come to look.
-    /// Either way the next look Ore makes on its own waits from `at`. True when where the updates
-    /// stand changed.
-    fn look(&mut self, event: UpdatesEvent, at: Timestamp) -> bool {
-        self.schedule.restart(at);
-        let before = self.record.clone();
-        // A look leaves the window nothing to do: only an install does.
-        self.step(event);
-        self.record != before
+    /// Takes the newer Ore on offer: puts the one downloaded in place and quits into it, or opens
+    /// its download.
+    fn take(&mut self) {
+        if let Some(earlier) = self.taking.replace(self.service.install()) {
+            self.service.forget(earlier);
+        }
     }
 
-    /// Takes in what the worker answered and looks when it is time, at `at` on the wall clock and
-    /// `now` on the window's, sooner while the person has the row in front of them (`watched`); an
-    /// update put in place on Restart quits Ore and opens it, and one that wouldn't go in is told
-    /// in `notices`. True when where the updates stand changed.
-    fn poll(&mut self, now: f64, at: Timestamp, watched: bool, tx: &mut Tx, notices: &mut Notices) -> bool {
-        let mut changed = false;
-        while let Ok(answer) = self.answers.try_recv() {
-            self.working -= 1;
-            match self.step(answer.event()) {
-                Left::Nothing => {}
-                Left::Relaunch => {
-                    if let Err(why) = self.software.reopen(tx) {
-                        notices.say(Notice::Problem(why));
-                    }
-                }
-                Left::Tell(words) => notices.say(Notice::Problem(words)),
+    /// Takes in what the updater did: the answers to what the person asked, Restart to Update's
+    /// quit, an update that wouldn't go in (told in `notices`). True when where the updates stand
+    /// changed.
+    fn poll(&mut self, tx: &mut Tx, notices: &mut Notices) -> bool {
+        self.service.poll();
+        if let Some(asked) = self.asked
+            && let Some(answer) = self.service.take_answer(asked)
+        {
+            self.asked = None;
+            match answer {
+                Answer::Checked(View::Error(why)) => self.last = Last::Failed(why),
+                Answer::Checked(View::UpToDate) => self.last = Last::Latest,
+                Answer::Checked(_) | Answer::Installed(_) => {}
             }
-            changed = true;
         }
-        let mut due = self.schedule.due(at, watched);
-        if at >= due {
-            changed |= self.look(UpdatesEvent::Due, at);
-            due = self.schedule.due(at, watched);
+        if let Some(taking) = self.taking
+            && let Some(answer) = self.service.take_answer(taking)
+        {
+            self.taking = None;
+            if let Answer::Installed(Err(why)) = answer {
+                // Ore stays: the quit the update asked for is off.
+                tx.cancel_quit();
+                notices.say(Notice::Problem(failure(&why)));
+                self.last = Last::Failed(why);
+            }
         }
-        tx.wake_at_key(UPDATE_DUE, now + at.duration_until(due).as_secs_f64().max(0.0));
+        if self.service.take_handoff_quit() {
+            // The window stays on screen while the update takes over, not a blank desktop.
+            rune::fast_exit_hide_after_last(true);
+            if self.service.relaunches() { tx.relaunch() } else { tx.quit() }
+        }
+        if let View::UpToDate = self.service.snapshot().state {
+            self.last = Last::Latest;
+        }
+        let record = self.project();
+        let changed = record != self.record;
+        self.record = record;
         changed
     }
 
-    /// Ore is quitting: an update downloaded goes in now, or the one Restart to Update is putting
-    /// in place finishes, and Ore waits for it, up to [`INSTALL_WAIT`], so the next launch opens it.
+    /// Ore is quitting: a newer Ore downloaded goes in now, and Ore waits for it, so the next
+    /// launch opens it.
     fn quit(&mut self) {
-        match self.record.step(UpdatesEvent::Quit) {
-            UpdatesEffect::Install { relaunch: false } => {
-                if self.jobs.send(Job::Install).is_err() {
-                    return;
-                }
-                self.working += 1;
-            }
-            UpdatesEffect::AwaitInstall => {}
-            // Only one ready goes in; a look or a download on its way is left behind.
-            _ => return,
-        }
-        loop {
-            match self.answers.recv_timeout(INSTALL_WAIT) {
-                // Ore is going: there is no one left to tell, nor anything to open.
-                Ok(Answer::Installed(installed)) => {
-                    self.working -= 1;
-                    self.step(UpdatesEvent::Installed(installed));
-                    return;
-                }
-                // Only an install is on its way once one is ready; anything else is past.
-                Ok(_) => self.working -= 1,
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return,
-            }
+        if self.service.quitting() {
+            self.service.finish_quit();
         }
     }
 }
 
 impl App {
-    /// Offers the row in Settings › General, keeping this copy current through `software`.
-    pub(crate) fn offer_updates(&mut self, software: Arc<dyn Software>) {
-        self.updating = Updating::start(software, self.wake.clone());
+    /// Offers the row in Settings › General, keeping this copy current through the updater `start`
+    /// makes, which wakes the window with the waker it is given.
+    pub(crate) fn offer_updates(&mut self, start: impl FnOnce(Waker) -> UpdaterService) {
+        self.updating = Some(Updating::new(start(self.wake.waker())));
     }
 
     /// Looks for a newer Ore now, as the row's Check Now does.
     pub(crate) fn check_for_updates(&mut self) {
         if let Some(updating) = &mut self.updating {
-            updating.look(UpdatesEvent::Check, format::now());
+            updating.check();
         }
     }
 
@@ -366,27 +199,33 @@ impl App {
         self.check_for_updates();
     }
 
-    /// Puts the newer Ore downloaded in place, as Restart to Update does in the row, at the foot of
-    /// the sidebar and in Ore's menu; once it is, Ore quits and opens it.
-    pub(crate) fn restart_to_update(&mut self) {
+    /// Takes the newer Ore on offer, as Restart to Update and Download do in the row, at the foot
+    /// of the sidebar and in Ore's menu: Ore quits and opens it, or opens its download.
+    pub(crate) fn install_update(&mut self) {
         if let Some(updating) = &mut self.updating {
-            updating.step(UpdatesEvent::Restart);
+            updating.take();
         }
     }
 
     /// What the person can do about updates now; none where this copy doesn't keep itself current.
     pub(crate) fn updates_offer(&self) -> Option<UpdatesOffer<'_>> {
-        self.updating.as_ref().map(|updating| updating.record.offer())
+        self.updating.as_ref()?.record().map(Updates::offer)
     }
 
-    /// Takes in what the updates' worker answered and looks when it is time, by `now` on the
-    /// window's clock. True when where they stand changed: what the row, the sidebar's button and
-    /// Ore's menu show.
+    /// Takes in what the updater did, by `now` on the window's clock. True when where the updates
+    /// stand changed: what the row, the sidebar's button and Ore's menu show. While the row is in
+    /// front of the person, a download's progress moves on.
     pub(crate) fn poll_updates(&mut self, now: f64, tx: &mut Tx) -> bool {
-        // The row shows on General, while Settings is open.
         let watched = self.settings.page() == Some(Page::General);
         let Some(updating) = &mut self.updating else { return false };
-        updating.poll(now, format::now(), watched, tx, &mut self.notices)
+        let changed = updating.poll(tx, &mut self.notices);
+        let downloading = updating.record().is_some_and(|record| matches!(record.phase(), Phase::Downloading { .. }));
+        if watched && downloading {
+            tx.wake_at_key(PROGRESS_DUE, now + PROGRESS_STEP);
+        } else {
+            tx.cancel_wake(PROGRESS_DUE);
+        }
+        changed
     }
 
     /// Puts an update downloaded in place as Ore quits.
@@ -395,6 +234,58 @@ impl App {
             updating.quit();
         }
     }
+}
+
+/// A newer Ore for the scenes and tests: the version after this one in its minor part, which
+/// downloads in a few steps and goes in.
+pub(crate) struct Demo;
+
+impl Demo {
+    /// The demo's updater, quitting for Restart to Update unasked.
+    pub(crate) fn start(waker: Waker) -> UpdaterService {
+        let copy = Copy {
+            bundle_id: super::APP_ID.to_owned(),
+            version: VERSION.to_owned(),
+            updates: std::env::temp_dir().join("ore-demo-updates"),
+        };
+        let approve: QuitRequester = Arc::new(|_, reply| reply(QuitDecision::Approved));
+        ore_update::start_with(&copy, Box::new(|| Some(Arc::new(Demo) as Arc<dyn Platform>)), approve, waker)
+    }
+}
+
+impl Platform for Demo {
+    fn version(&self) -> &str {
+        VERSION
+    }
+
+    fn check(&self) -> Result<Option<Target>, String> {
+        Ok(Some(Target::Restart(next_minor(VERSION))))
+    }
+
+    fn stage(&self, report: Report<'_>) -> Result<(), String> {
+        const SIZE: u64 = 48 * 1024 * 1024;
+        for step in 0..=4 {
+            report(StageStep::Downloading { delta: false }, SIZE / 4 * step, SIZE);
+        }
+        report(StageStep::Verifying, SIZE, SIZE);
+        Ok(())
+    }
+
+    fn install(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn relaunches(&self) -> bool {
+        true
+    }
+}
+
+/// The version after `version` in its minor part, as the demo's newer Ore: `0.2.0` after `0.1.3`.
+fn next_minor(version: &str) -> String {
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    let major = parts.next().unwrap_or(0);
+    let minor = parts.next().unwrap_or(0);
+    format!("{major}.{}.0", minor + 1)
 }
 
 #[cfg(test)]

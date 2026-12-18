@@ -100,10 +100,9 @@ use sources::Sources;
 use sync::Syncs;
 use sync::nearby::Nearby;
 use unsubscribing::Unsubscribing;
-pub(crate) use updates::DemoSoftware;
+pub(crate) use updates::Demo as DemoUpdates;
 use updates::Updating;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-pub(crate) use updates::khon_labs;
+pub(crate) use updates::{data_dir, quit_for_update, this_copy};
 use wake::Wake;
 use welcome::Mark;
 
