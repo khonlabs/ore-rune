@@ -1,4 +1,5 @@
 use ore_core::chat::{ChatOrder, ConversationView};
+use ore_core::newer::Reveal;
 
 use super::*;
 
@@ -12,6 +13,7 @@ fn the_defaults_follow_the_system_ask_before_loading_and_hold_five_seconds() {
     assert!(choices.sender_logos);
     assert_eq!(choices.conversation_view, ConversationView::Thread, "as Ore always read");
     assert_eq!(choices.chat_order, ChatOrder::NewestFirst);
+    assert_eq!(choices.newer_mail, Reveal::Button, "moving nothing the person reads");
     assert_eq!(choices.undo_send, Duration::from_secs(5));
     assert!(choices.unread_badge);
     assert_eq!(choices.notify_new_mail, Notify::Primary, "as Gmail tells");

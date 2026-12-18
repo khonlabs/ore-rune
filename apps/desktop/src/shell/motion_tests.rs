@@ -10,7 +10,7 @@ use rune::motion_gate::{self, AllowRow, Job, Recording, Run};
 use rune::{ElementInfo, Key, KeyEvent, Runtime};
 
 use crate::app::App;
-use crate::testing::{scene, settle, shift_command, window};
+use crate::testing::{arriving, inbox_server, scene, served, settle, shift_command, window, window_sized};
 
 /// What the checker finds that is meant, and why.
 const ALLOW: &[AllowRow] = &[
@@ -20,6 +20,7 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("pop-out", "panes/", "new-tab|t-1", "turning to a tab shows it at once"),
     AllowRow::new("pop-out", "-body/overview", "message-4", "a message takes the overview's place at once"),
     AllowRow::new("pop-out", "reader/reader-4", "message-4", "a message takes the last one's place at once"),
+    AllowRow::new("pop-out", "get-mail/", "newer mail", "mail got before its loader shows takes the glyph back at once"),
     // What crosses for a moment as it moves.
     AllowRow::new("ink-overlap", "", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("remount", "message-rows/", "scope-flagged", "another mailbox crossfades in"),
@@ -30,6 +31,13 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("ink-overlap", "overview-kept", "sidebar", "a card gives up a line as the page widens").max(2),
     AllowRow::new("ink-overlap", "message-", "turn tabs off", "the mail shows through Settings as it fades in"),
     AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
+    AllowRow::new(
+        "ink-overlap",
+        "message-",
+        "newer mail",
+        "the rows pass under the new mail's button, which floats on glass over them",
+    )
+    .max(8),
     AllowRow::new(
         "jerk",
         "-slot",
@@ -73,7 +81,12 @@ struct Played {
 impl Played {
     /// The scene `name`, at rest, its first frame recorded.
     fn at(name: &str) -> Self {
-        let (mut rt, woken) = window(scene(name));
+        let (rt, woken) = window(scene(name));
+        Self::from(rt, woken)
+    }
+
+    /// The window `rt`, woken through `woken`, at rest, its first frame recorded.
+    fn from(mut rt: Runtime<App>, woken: Receiver<()>) -> Self {
         settle(&mut rt, &woken);
         let mut run = Run::new(rt, HZ);
         run.idle(REST);
@@ -246,6 +259,25 @@ fn tabs_turned_off() -> Recording {
     played.run.rec
 }
 
+/// Mail comes above the rows read further down All Inboxes: the button that floats up over the
+/// list, and the list going up to the mail as the button is pressed.
+fn newer_mail() -> Recording {
+    let server = inbox_server();
+    let (rt, woken) = window_sized(served(&server), (crate::SIZE.0, 560.0));
+    let mut played = Played::from(rt, woken);
+    let (x, y) = played.run.rt.find("message-scroll-all-inboxes").expect("All Inboxes shows");
+    played.act("point at the list", |rt| rt.pointer_move(x, y));
+    played.act("read down", |rt| rt.wheel(x, y, -2000.0));
+    played.play(REST);
+    server.put(arriving("m1"));
+    played.act("get mail", |rt| rt.update(|app, _| assert!(app.get_mail())));
+    played.play(REST);
+    tap(&mut played, "message-newer");
+    // From this far down, the glide's spring takes more than a second to its last tenth of a point.
+    played.play(REST);
+    played.run.rec
+}
+
 fn sidebar_put_away_and_back() -> Recording {
     let mut played = Played::at("browsing");
     for _ in 0..2 {
@@ -273,6 +305,7 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         ("browsing: sidebar".into(), Box::new(sidebar_put_away_and_back)),
         ("new-tab: turn tabs off".into(), Box::new(tabs_turned_off)),
         ("reading: read down".into(), Box::new(read_down)),
+        ("browsing: newer mail".into(), Box::new(newer_mail)),
     ];
     motion_gate::gate_rows(cells, ALLOW);
 }

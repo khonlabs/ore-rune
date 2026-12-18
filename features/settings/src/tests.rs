@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
+use ore_core::newer::Reveal;
 use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
 use ore_ui::{Contrast, Theme};
@@ -434,6 +435,16 @@ fn tabs_are_turned_off_in_general_where_the_window_sends_the_person_scrolled_to(
     assert!(!rt.state.choices.window_tabs);
     press(&mut rt, "settings-window-tabs");
     assert!(rt.state.choices.window_tabs, "and back on where they were turned off");
+}
+
+#[test]
+fn new_mail_above_the_list_brings_a_button_or_scrolls_up_to_it() {
+    let mut rt = opened();
+    assert_eq!(rt.state.choices.newer_mail, Reveal::Button);
+    pick_of(&mut rt, "settings-newer-mail", "Scroll Up");
+    assert_eq!(rt.state.choices.newer_mail, Reveal::Scroll);
+    pick_of(&mut rt, "settings-newer-mail", "Show Button");
+    assert_eq!(rt.state.made, [Choice::NewerMail(Reveal::Scroll), Choice::NewerMail(Reveal::Button)]);
 }
 
 #[test]

@@ -302,6 +302,13 @@ pub static NEXT: Icon = Icon { name: "ore-next", view: 16.0, body: CHEVRON_RIGHT
 /// fold into when the header is narrow.
 pub static DROP_DOWN: Icon = Icon { name: "ore-drop-down", view: 16.0, body: CHEVRON_DOWN };
 
+/// An arrow pointing up: up to what is newer, at the top of a list.
+pub static NEWER: Icon = Icon {
+    name: "ore-newer",
+    view: 16.0,
+    body: r#"<path d="M8 13V3.5M3.75 7.75L8 3.5L12.25 7.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// Two columns of dots: a handle that drags its row to a new place.
 pub static GRIP: Icon = Icon {
     name: "ore-grip",

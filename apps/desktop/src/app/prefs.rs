@@ -12,6 +12,7 @@ use ore_ai::{Change, Language, Provider, Setup};
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
+use ore_core::newer::Reveal;
 use ore_core::{AccountId, Tabs};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CustomDays, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
@@ -38,6 +39,8 @@ const GROUP_CONVERSATIONS: &str = "reading.group-conversations";
 /// "thread" or "chat".
 const CONVERSATION_VIEW: &str = "reading.conversation-view";
 const CHAT_NEWEST_FIRST: &str = "reading.chat-newest-first";
+/// "button" or "scroll".
+const NEWER_MAIL: &str = "reading.newer-mail";
 /// The categories with tabs over the Inbox beside Primary, by their names.
 const INBOX_TABS: &str = "inbox.tabs";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
@@ -136,6 +139,7 @@ impl Kept {
             .map(|load| if load { RemoteContent::Load } else { RemoteContent::Ask });
         let conversation_view = prefs.get::<String>(CONVERSATION_VIEW).and_then(|name| ConversationView::named(&name));
         let chat_order = prefs.get::<bool>(CHAT_NEWEST_FIRST).map(ChatOrder::newest_first);
+        let newer_mail = prefs.get::<String>(NEWER_MAIL).and_then(|name| Reveal::named(&name));
         let undo_send = prefs
             .get::<u64>(UNDO_SEND_SECONDS)
             .map(Duration::from_secs)
@@ -153,6 +157,7 @@ impl Kept {
                     .map_or(defaults.inbox_tabs, |names| Tabs::named(&names)),
                 conversation_view: conversation_view.unwrap_or(defaults.conversation_view),
                 chat_order: chat_order.unwrap_or(defaults.chat_order),
+                newer_mail: newer_mail.unwrap_or(defaults.newer_mail),
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
                 unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
                 notify_new_mail: notify_new_mail(prefs).unwrap_or(defaults.notify_new_mail),
@@ -329,6 +334,7 @@ impl Writer {
             Preference::Choice(Choice::InboxTabs(tabs)) => prefs.set(INBOX_TABS, &tabs.names()),
             Preference::Choice(Choice::ConversationView(view)) => prefs.set(CONVERSATION_VIEW, view.name()),
             Preference::Choice(Choice::ChatOrder(order)) => prefs.set(CHAT_NEWEST_FIRST, &order.is_newest_first()),
+            Preference::Choice(Choice::NewerMail(reveal)) => prefs.set(NEWER_MAIL, reveal.name()),
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
             Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
             Preference::Choice(Choice::NotifyNewMail(notify)) => prefs.set(NOTIFY_NEW_MAIL, notify.name()),
