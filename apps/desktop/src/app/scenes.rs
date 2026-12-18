@@ -29,7 +29,7 @@ use rune_notify::Permission;
 use super::accent::AlwaysChosen;
 use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
-use super::{App, DemoLinks, DemoSoftware, MAIL_FILE, Mail, Unopened, stamp};
+use super::{App, DemoLinks, DemoUpdates, MAIL_FILE, Mail, Unopened, stamp};
 
 mod adding;
 mod assistant;
@@ -165,7 +165,7 @@ pub(crate) const SCENES: &[Scene] = &[
     // General with a newer Ore downloaded, ready to go in: its row is at the foot of the page.
     ("settings-updates", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
-        s.offer_updates(Arc::new(DemoSoftware));
+        s.offer_updates(DemoUpdates::start);
         s.check_for_updates();
         s.settings.open();
     }),
@@ -173,7 +173,7 @@ pub(crate) const SCENES: &[Scene] = &[
     // sidebar, over the way to add an account and the gear.
     ("update-ready", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
-        s.offer_updates(Arc::new(DemoSoftware));
+        s.offer_updates(DemoUpdates::start);
         s.check_for_updates();
     }),
     // General where the person turned Ore's notifications off in the system's settings.

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 
 use jiff::ToSpan;
 use ore_calendar::EventId;
@@ -13,7 +13,7 @@ use ore_ui::keys::Keys;
 use rune::{Key, Mods, Runtime};
 
 use super::*;
-use crate::app::DemoSoftware;
+use crate::app::DemoUpdates;
 use crate::shell::shortcuts;
 use crate::testing::{demo, press, reading, settle, told, window};
 
@@ -148,7 +148,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
 #[test]
 fn ores_menu_checks_for_updates_where_the_copy_keeps_itself_current_then_restarts_to_one() {
     let mut app = demo();
-    app.offer_updates(Arc::new(DemoSoftware));
+    app.offer_updates(DemoUpdates::start);
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     assert_eq!(lines(&bar(&rt.state)[0]), ["Check for Updates…", "—", "Settings…"], "after About Ore");

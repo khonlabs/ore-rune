@@ -1,50 +1,136 @@
-//! Keeping a copy of Ore current from Khon Labs' release feed, as Ore's own updater rather than a
-//! framework's: [`Feed`] reads the feed and says what it offers a copy at a [`Version`]; on a Mac, a
-//! PC or Linux, [`Updater`] downloads that, checks it as far as the copy it replaces is trusted (a
-//! Mac copy that is Khon Labs' signed app takes only Khon Labs' notarized app), and puts it in the
-//! running copy's place ([`staging`]).
+//! Keeping a copy of Ore current, through Rune's own updater (`rune-update`), as opencode keeps
+//! itself current: this crate is Ore's configuration of it, and nothing more.
 //!
-//! Only a copy running from Ore's app, on Windows one Ore's installer put in a folder of the
-//! person's own, or on Linux Ore's AppImage, replaces itself. One built and run by `cargo`, run from where it was downloaded or
-//! kept in a folder the person can't change, learns of the newer Ore and points to its download
-//! page instead.
+//! - **The feed:** Khon Labs' `schema: 1` manifest for Ore's stable channel ([`FEED`]), whose every
+//!   download is signed with Khon Labs' Ed25519 key ([`PUBLIC_KEYS`]); a manifest that isn't, or
+//!   whose release sequence goes back, is turned away. scripts/release/publish.sh writes and signs
+//!   it.
+//! - **Each system's copy** ([`platform`]): Ore.app on a Mac, swapped whole for the newer one Rune
+//!   downloads and checks; on Windows the folder Ore's own installer put it in (Rune's per-user
+//!   installer, [`windows`]); on Linux Ore's AppImage. Anywhere else, or a copy built from source,
+//!   doesn't keep itself current: the updater says so ([`View::Disabled`]).
+//! - **The work** runs on the updater's worker; the window drives [`UpdaterService`] from its poll
+//!   and draws its [`Snapshot`].
+//! - **The helper**: putting a newer Ore in place happens in a copy of Ore started for it after Ore
+//!   quits (`--apply-update`), and on Windows installing and uninstalling are Ore's too
+//!   (`--install-windows`, `--uninstall`): [`run_if_asked`] takes them, first thing in `main`.
 
 #![forbid(unsafe_code)]
 
-mod feed;
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "macos")]
-mod mac;
-pub mod staging;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-mod updater;
-mod version;
-#[cfg(target_os = "windows")]
+mod platform;
+#[cfg(windows)]
 mod windows;
 
-pub use feed::{Download, Feed, Offer};
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-pub use updater::{Newer, Source, Updater};
-pub use version::Version;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
-/// The kind of computer this copy is built for, as the feed names its downloads: `macos-arm64`,
-/// `macos-x64`, `windows-x64`, `windows-arm64`, `linux-x64`, `linux-arm64`; none for one the feed has
-/// no downloads for.
-pub fn target() -> Option<&'static str> {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Some("macos-arm64")
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        Some("macos-x64")
-    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        Some("windows-x64")
-    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-        Some("windows-arm64")
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Some("linux-x64")
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        Some("linux-arm64")
-    } else {
-        None
+use rune_update::config::UpdaterConfig;
+use rune_update::model::BuildChannel;
+use rune_update::service::MakePlatform;
+use rune_update::store::{FileUpdateStore, UpdateStore};
+use rune_update::trust::{SignatureMode, TrustPolicy};
+
+pub use rune_update::machine::{Target, View};
+pub use rune_update::platform::{Platform, Report, StageStep};
+pub use rune_update::service::{Answer, Progress, QuitDecision, QuitRequester, Snapshot, Ticket, UpdaterService};
+
+/// Ore's name in the feed: the manifest names the app, the artifact and the channel it is for, and
+/// a copy takes only its own.
+pub const APP: &str = "ore";
+/// The desktop app, as against anything else Khon Labs ships under Ore's name.
+pub const ARTIFACT: &str = "desktop";
+/// The channel every copy of Ore follows.
+pub const CHANNEL: &str = "stable";
+
+/// The manifest every copy of Ore reads.
+pub const FEED: &str = "https://updates.khonlabs.com/ore/stable/latest.json";
+
+/// Khon Labs' release signing keys (Ed25519 public keys), as `rune-update-sign keygen` prints
+/// them: every download the feed names must be signed by one. scripts/release/setup-secrets.sh
+/// makes the key and keeps its secret half in the release workflow's secrets. Until one is here,
+/// no copy keeps itself current: an unsigned feed is never trusted.
+pub const PUBLIC_KEYS: &[[u8; 32]] = &[];
+
+/// Wakes the window from the updater's worker: Rune's own waker type.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// How long after Ore opens it first looks: never in the way of the first frames.
+const FIRST_LOOK: Duration = Duration::from_secs(10);
+
+/// How long Ore waits between looks after that: a release reaches a copy left open within the hour.
+const INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// This copy of Ore, as the updater needs to know it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copy {
+    /// Ore's bundle identifier, which a Mac's newer Ore.app must carry too.
+    pub bundle_id: String,
+    /// This copy's version.
+    pub version: String,
+    /// Where the updater downloads into and keeps what it knows, outside wherever Ore is installed.
+    pub updates: PathBuf,
+}
+
+impl Copy {
+    /// The updater's configuration for this copy: Khon Labs' signed stable feed, looked at
+    /// [`FIRST_LOOK`] after Ore opens and every [`INTERVAL`], a newer Ore downloaded unasked and put
+    /// in place as Ore quits, or at once on Restart to Update.
+    pub fn config(&self) -> UpdaterConfig {
+        let mut config = UpdaterConfig::new("Ore", &self.version)
+            .with_channels(BuildChannel::Stable, CHANNEL)
+            .with_trust(trust())
+            .with_updates_dir(&self.updates);
+        config.app_slug = APP.to_owned();
+        config.bundle_id = self.bundle_id.clone();
+        config.initial_delay = FIRST_LOOK;
+        config.check_interval = INTERVAL;
+        config.auto_check = true;
+        config.install_on_quit = true;
+        config
+    }
+
+    /// Where the updater keeps what it knows across launches: the update it downloaded, the
+    /// newest release it has seen.
+    fn store(&self) -> Arc<dyn UpdateStore> {
+        Arc::new(FileUpdateStore::new(self.updates.join("updater.json")))
     }
 }
+
+/// What the updater trusts: a download signed with one of [`PUBLIC_KEYS`] and named by a release
+/// no older than the last one seen. Ore isn't signed by Apple's or Windows' publisher checks yet,
+/// so they don't add to it.
+fn trust() -> TrustPolicy {
+    TrustPolicy {
+        ed25519_public_keys: PUBLIC_KEYS.to_vec(),
+        signature_mode: SignatureMode::Required,
+        enforce_monotonic_sequence: true,
+        ..TrustPolicy::default()
+    }
+}
+
+/// Keeps this copy current from Khon Labs' feed, as far as this system and copy allow: Rune's
+/// updater, its work on a worker of its own. `quit` asks Ore to quit for Restart to Update, and
+/// `waker` wakes the window when where the updates stand changes.
+pub fn start(copy: &Copy, quit: QuitRequester, waker: Waker) -> UpdaterService {
+    let config = copy.config();
+    let store = copy.store();
+    let make = platform::for_this_copy(config.clone(), Arc::clone(&store));
+    UpdaterService::start(&config, make, Some(store), None, Some(quit), Some(waker))
+}
+
+/// Keeps a copy current through `make`'s platform instead, in memory: for the demo and tests.
+pub fn start_with(copy: &Copy, make: MakePlatform, quit: QuitRequester, waker: Waker) -> UpdaterService {
+    UpdaterService::start(&copy.config(), make, None, None, Some(quit), Some(waker))
+}
+
+/// Takes over this process when it was started as the updater's helper or, on Windows, as Ore's
+/// installer or uninstaller, and exits once that is done; returns at once otherwise. First thing
+/// in `main`, before any window. `data` is where Ore keeps the person's data, which an uninstall
+/// asked to purge removes.
+pub fn run_if_asked(copy: &Copy, data: impl FnOnce() -> Option<PathBuf>) {
+    platform::run_if_asked(copy, data);
+}
+
+#[cfg(test)]
+mod tests;

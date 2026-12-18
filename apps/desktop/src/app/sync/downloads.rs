@@ -188,7 +188,9 @@ impl Downloads {
             };
             let Some(copy) = store.server_copy(message) else {
                 match kind {
-                    Kind::Whole => finished.downloaded.push(Downloaded { message, body: Err(ServerError::Refused(GONE.to_owned())) }),
+                    Kind::Whole => finished
+                        .downloaded
+                        .push(Downloaded { message, body: Err(ServerError::Refused(GONE.to_owned())) }),
                     Kind::Source => finished.sourced.push(Sourced { message, source: Err(GONE.to_owned()) }),
                 }
                 continue;

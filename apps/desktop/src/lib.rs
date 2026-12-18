@@ -35,6 +35,11 @@ const ICON_RESOURCE: u16 = 1;
 
 /// Opens Ore's main window and runs until it closes.
 pub fn run() {
+    // Started as the updater's helper, or on Windows as Ore's installer or uninstaller: that is
+    // all this process does.
+    if let Some(copy) = app::this_copy() {
+        ore_update::run_if_asked(&copy, app::data_dir);
+    }
     // On Windows a second launch hands its links to the Ore already running and goes. Snapshots
     // and scripts run beside it.
     #[cfg(target_os = "windows")]
@@ -80,11 +85,11 @@ pub fn run() {
     // Keeping this copy current, in Settings, where it runs from Ore's app on a Mac, from where
     // Ore's installer put it on a PC, or from Ore's AppImage on Linux. Snapshots and scripts leave
     // the release feed alone: their scenes bring their own.
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     if !rune::is_headless()
-        && let Some(software) = app::khon_labs()
+        && let Some(copy) = app::this_copy()
     {
-        handle.update(move |app, _| app.offer_updates(software));
+        let quit = app::quit_for_update(app.handle());
+        handle.update(move |app, _| app.offer_updates(move |waker| ore_update::start(&copy, quit, waker)));
     }
     app.chrome(chrome)
         // The window, each time the system makes it, for its icon to count the mail unread.

@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use ore_core::adding::{Kind, NotSignedIn, Trial, Tries};
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountId, Call, ChangeSet, DraftSave, MailStore, MailboxRole, Protocol, Provider, RemoteMailbox, RemoteRef,
-    Scope, Secret, ServerError, Servers, SyncScope, SyncState, fixture,
+    Account, AccountId, Call, ChangeSet, DraftSave, MailStore, MailboxRole, Protocol, Provider, RemoteMailbox,
+    RemoteRef, Scope, Secret, ServerError, Servers, SyncScope, SyncState, fixture,
 };
 use ore_feature_accounts::Purpose;
 use ore_feature_settings::Page;
@@ -487,9 +487,11 @@ fn a_message_its_server_wouldnt_give_comes_once_its_account_reconnects_from_the_
     assert!(in_step(&rt.state), "{:?}", status(&rt.state));
     let store = &rt.state.store;
     let archive = store.mailbox_with_role(fixture::PERSONAL, MailboxRole::Archive).unwrap().id;
-    let welcome = store.messages_in(Scope::Mailbox(archive)).iter().copied().find(|&id| {
-        store.message(id).is_some_and(|message| message.subject == "Welcome aboard!")
-    });
+    let welcome = store
+        .messages_in(Scope::Mailbox(archive))
+        .iter()
+        .copied()
+        .find(|&id| store.message(id).is_some_and(|message| message.subject == "Welcome aboard!"));
     let welcome = welcome.expect("older mail, downloaded once opened");
 
     // The password Ore kept stops working, as one changed with the provider does.
