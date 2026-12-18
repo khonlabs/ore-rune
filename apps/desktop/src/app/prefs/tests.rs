@@ -42,12 +42,14 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
     let chosen = Choices {
         appearance: Appearance::Dark,
+        window_tabs: false,
         remote_content: RemoteContent::Load,
         sender_logos: false,
         conversation_view: ConversationView::Chat,
         group_conversations: false,
         inbox_tabs: Tabs::NONE.with(Category::Forums, true),
         chat_order: ChatOrder::OldestFirst,
+        newer_mail: Reveal::Scroll,
         undo_send: UNDO_SEND_CHOICES[4],
         unread_badge: false,
         notify_new_mail: Notify::All,
@@ -56,12 +58,14 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     };
     for choice in [
         Choice::Appearance(chosen.appearance),
+        Choice::WindowTabs(chosen.window_tabs),
         Choice::RemoteContent(chosen.remote_content),
         Choice::SenderLogos(chosen.sender_logos),
         Choice::ConversationView(chosen.conversation_view),
         Choice::GroupConversations(chosen.group_conversations),
         Choice::InboxTabs(chosen.inbox_tabs),
         Choice::ChatOrder(chosen.chat_order),
+        Choice::NewerMail(chosen.newer_mail),
         Choice::UndoSend(chosen.undo_send),
         Choice::UnreadBadge(chosen.unread_badge),
         Choice::NotifyNewMail(chosen.notify_new_mail),
@@ -78,9 +82,11 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let file = fs::read_to_string(&path).unwrap();
     let written = [
         r#""appearance": "dark""#,
+        r#""window.use-tabs": false"#,
         r#""reading.sender-logos": false"#,
         r#""reading.conversation-view": "chat""#,
         r#""reading.chat-newest-first": false"#,
+        r#""reading.newer-mail": "scroll""#,
         r#""sending.undo-send-seconds": 30"#,
         r#""app-icon.unread-count": false"#,
         r#""notifications.new-mail": "all""#,

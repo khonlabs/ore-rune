@@ -123,8 +123,9 @@ fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
 }
 
 /// For one message, how to write from it, and for any, forwarding them as files; for a
-/// conversation in the list, the tab of its own it opens in; then where `messages` go, as the
-/// toolbar files them, and the other mailboxes they can be moved to; then how they are marked.
+/// conversation in the list, the tab of its own it opens in, where the window works in tabs; then
+/// where `messages` go, as the toolbar files them, and the other mailboxes they can be moved to;
+/// then how they are marked.
 /// `base` is the menu without its items.
 fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], base: Menu, k: &Kit) -> Menu {
     let store = host.store();
@@ -139,7 +140,7 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     }
     menu = menu.item(forward_as_attachment::<H>(&ids)).separator();
     let one_conversation = messages.iter().all(|message| message.thread == messages[0].thread);
-    if open.on == Opened::Rows && one_conversation {
+    if open.on == Opened::Rows && one_conversation && host.has_tabs() {
         menu = menu.item(open_in_tab::<H>(messages[0].id)).separator();
     }
     let single_keys = host.single_keys();

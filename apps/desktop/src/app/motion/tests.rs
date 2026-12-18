@@ -3,49 +3,16 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use jiff::SignedDuration;
-use ore_core::{
-    Account, AccountId, Address, Attachments, Flags, Header, MailboxRole, MessageId, Provider, RemoteMailbox,
-    RemoteMailboxId, RemoteRef,
-};
+use ore_core::newer::Reveal;
+use ore_core::{MessageId, RemoteRef};
 use ore_feature_message_list as message_list;
 use ore_feature_message_list::ROW_HEIGHT;
+use ore_feature_settings::Choice;
 use ore_sync::demo::DemoServer;
-use ore_ui::format;
 use rune::{ElementInfo, Runtime};
 
 use crate::app::App;
-use crate::app::sync::Providers;
-use crate::testing::{demo, rows, settle, window, window_sized};
-
-/// The account the mail comes to.
-const SYNCED: AccountId = AccountId(3);
-
-/// A message the server calls `remote`, in its Inbox, the newest there is: it came a minute ago.
-fn header(remote: &str) -> Header {
-    Header {
-        reference: RemoteRef::new(remote),
-        mailboxes: vec![RemoteMailboxId::new("INBOX")],
-        from: Address::new("Ploy", "ploy@example.com"),
-        to: vec![Address::new("Me", "me@demo.example")],
-        cc: Vec::new(),
-        bcc: Vec::new(),
-        reply_to: Vec::new(),
-        subject: format!("About {remote}"),
-        preview: format!("What {remote} says"),
-        received: format::now() - SignedDuration::from_mins(1),
-        flags: Flags::empty(),
-        message_id: Some(format!("<{remote}@example.com>")),
-        in_reply_to: None,
-        references: Vec::new(),
-        thread_hint: None,
-        size: None,
-        attachments: Attachments::default(),
-        draft_id: None,
-        list_id: None,
-        category: ore_core::Category::Primary,
-    }
-}
+use crate::testing::{SERVED, arriving, demo, inbox_server, rows, served, settle, window, window_sized};
 
 /// A window tall enough for all of the demo's inboxes and a message more: the rows of a list
 /// that scrolls hold still, and what comes lands above the first of them.
@@ -54,11 +21,16 @@ const TALL: (f32, f32) = (crate::SIZE.0, 1000.0);
 /// The demo, the account beside it kept in step with a server holding an Inbox, which brings what
 /// changed on it when Get Mail asks: its first pass done, and the list resting.
 fn opened() -> (Runtime<App>, Receiver<()>, DemoServer) {
-    let server =
-        DemoServer::new(vec![RemoteMailbox::new(RemoteMailboxId::new("INBOX"), MailboxRole::Inbox, "INBOX")]).silent();
-    let mut app = demo().syncing_with(Box::new(Providers::default().serving(SYNCED, &server)));
-    app.store.add_account(Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me"), Vec::new()).unwrap();
-    let (mut rt, woken) = window_sized(app, TALL);
+    opened_in(TALL, Reveal::default())
+}
+
+/// [`opened`], in a window `size` points wide and tall, newer mail than the list's top brought as
+/// `reveal` says.
+fn opened_in(size: (f32, f32), reveal: Reveal) -> (Runtime<App>, Receiver<()>, DemoServer) {
+    let server = inbox_server();
+    let mut app = served(&server);
+    app.make_choice(Choice::NewerMail(reveal));
+    let (mut rt, woken) = window_sized(app, size);
     settle(&mut rt, &woken);
     rest(&mut rt);
     (rt, woken, server)
@@ -84,7 +56,7 @@ fn get_mail(rt: &mut Runtime<App>, woken: &Receiver<()>, done: impl Fn(&App) -> 
 }
 
 fn named(app: &App, remote: &str) -> Option<MessageId> {
-    app.store.message_named(SYNCED, &RemoteRef::new(remote))
+    app.store.message_named(SERVED, &RemoteRef::new(remote))
 }
 
 /// Where the element keyed `key` is drawn, while it is.
@@ -103,7 +75,7 @@ fn mail_a_server_takes_away_fades_where_it_stood_and_the_rows_below_close_up() {
     let (mut rt, woken, server) = opened();
     let below = rows(&rt.state)[0];
     let was = top(&rt, below);
-    server.put(header("m1"));
+    server.put(arriving("m1"));
     get_mail(&mut rt, &woken, |app| named(app, "m1").is_some());
     let came = named(&rt.state, "m1").unwrap();
     // Rune holds still the rows of a list the person reads: what comes lands in place.
@@ -140,4 +112,77 @@ fn a_searchs_results_crossfade_in_once_they_are_found() {
     assert!(!results.exiting && (0.0..1.0).contains(&results.opacity), "as the results fade in");
     rest(&mut rt);
     assert!(drawn(&rt, "message-scroll-all-inboxes").is_none());
+}
+
+/// The list's scroll, of All Inboxes.
+const INBOXES: &str = "message-scroll-all-inboxes";
+
+/// The button that goes up to newer mail.
+const NEWER: &str = "message-newer";
+
+/// A window short enough for All Inboxes to run past it by more than a row.
+const SHORT: (f32, f32) = (crate::SIZE.0, 560.0);
+
+/// Where the list stands, from its top.
+fn scrolled(rt: &Runtime<App>) -> f64 {
+    rt.scroll_offset_f64(INBOXES).expect("the list scrolls").1
+}
+
+/// Reads to the end of the list, the first row out of view, which the list hears of the frame
+/// after.
+fn read_down(rt: &mut Runtime<App>) {
+    let (x, y) = rt.find(INBOXES).expect("the list shows");
+    rt.wheel(x, y, -2000.0);
+    rest(rt);
+    rt.frame(1.0 / 60.0);
+    assert!(scrolled(rt) >= f64::from(ROW_HEIGHT), "the first row out of view: {}", scrolled(rt));
+}
+
+/// Plays a second of frames: long enough for a glide up to land.
+fn glide(rt: &mut Runtime<App>) {
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn mail_that_comes_above_the_rows_read_brings_a_button_that_goes_up_to_it() {
+    let (mut rt, woken, server) = opened_in(SHORT, Reveal::Button);
+    read_down(&mut rt);
+    let (was, chosen) = (scrolled(&rt), rt.state.selection.clone());
+    server.put(arriving("m1"));
+    get_mail(&mut rt, &woken, |app| named(app, "m1").is_some());
+    rest(&mut rt);
+    assert_eq!(scrolled(&rt), was + f64::from(ROW_HEIGHT), "the rows read hold still");
+    assert!(rt.find(NEWER).is_some(), "the button floats over the list");
+
+    rt.click(NEWER);
+    glide(&mut rt);
+    assert_eq!(scrolled(&rt), 0.0, "up to the new mail");
+    assert!(rt.find(NEWER).is_none());
+    assert_eq!(rt.state.selection, chosen, "nothing opened or chosen");
+}
+
+#[test]
+fn mail_that_comes_above_the_rows_read_takes_the_list_up_when_the_person_chose_so() {
+    let (mut rt, woken, server) = opened_in(SHORT, Reveal::Scroll);
+    read_down(&mut rt);
+    let chosen = rt.state.selection.clone();
+    server.put(arriving("m1"));
+    get_mail(&mut rt, &woken, |app| named(app, "m1").is_some());
+    glide(&mut rt);
+    assert_eq!(scrolled(&rt), 0.0, "up to the new mail");
+    assert!(rt.find(NEWER).is_none());
+    assert_eq!(rt.state.selection, chosen, "nothing opened or chosen");
+}
+
+#[test]
+fn mail_that_comes_while_the_list_is_at_its_top_shows_there() {
+    let (mut rt, woken, server) = opened_in(SHORT, Reveal::Button);
+    server.put(arriving("m1"));
+    get_mail(&mut rt, &woken, |app| named(app, "m1").is_some());
+    rest(&mut rt);
+    assert_eq!(scrolled(&rt), 0.0, "still at the top");
+    assert_eq!(rows(&rt.state)[0], named(&rt.state, "m1").unwrap());
+    assert!(rt.find(NEWER).is_none());
 }

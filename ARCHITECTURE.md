@@ -1800,7 +1800,16 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   เหมือนอันที่ผู้ใช้ย่อเอง และกลับมาเองเมื่อมีที่; sidebar พับก่อน pane เสมอ และข้างผู้ช่วยพับก่อนหน้าจะแคบกว่า 480
   (`shell/room` `PAGE_BESIDE`)
 - **ครึ่ง (`App::half`)** — สิ่งที่คีย์ เมนู sidebar และ switch Mail | Calendar พูดถึง ได้จาก pane ไม่ใช่ state ของตัวเอง: ปฏิทินเมื่อผู้ใช้อยู่
-  ในมัน หรือเมื่อแท็บมีปฏิทินโดยไม่มีเมล ไม่งั้นเป็นเมล. `show_half` ไปที่ที่มีอยู่แล้ว (แท็บนี้ก่อน แล้วแท็บอื่น) ไม่มีจึงเปิดแท็บใหม่
+  ในมัน หรือเมื่อแท็บมีปฏิทินโดยไม่มีเมล ไม่งั้นเป็นเมล. `show_half` ไปที่ที่มีอยู่แล้ว (แท็บนี้ก่อน แล้วแท็บอื่น) ไม่มีจึงเปิดแท็บใหม่;
+  เมื่อปิดแท็บเปิด pane ของครึ่งนั้นข้างสิ่งที่แท็บเดียวมีแทน
+- **ไม่ใช้แท็บ (`Choices::window_tabs`, key `window.use-tabs`, ค่าตั้งต้นเปิด)** — ปิดแล้วหน้าต่างมีแท็บเดียวเสมอ: ตอนเปิด Ore
+  และตอนปิด แท็บที่แสดงอยู่คงไว้ ที่เหลือปิด (`App::keep_to_one_tab` → `Workspace::close_others`); `App::open_tab` ไม่เปิดแท็บ,
+  แถบบนไม่มี strip, เมนู bar ไม่มี New Tab / Next Tab / Previous Tab, เมนูของแถวไม่มี Open in New Tab
+  (`ReaderHost::has_tabs`) และ Shortcuts ไม่มีกลุ่ม Tabs
+- **เมนูของ strip** — คลิกขวาที่ไหนก็ได้บน strip (แท็บหรือที่ว่างถัดจากแท็บ): New Tab และ Turn Off Tabs… ซึ่งไม่ปิดเอง
+  แต่เปิด Settings › General ที่สวิตช์ Tabs (`WorkspaceHost::show_tabs_setting` → `settings::open_at(Spot::WindowTabs)`) ให้ผู้ใช้ปิดเอง
+  จะได้รู้ว่าเปิดกลับมาได้ที่ไหน; แถวนั้นมีเส้นขอบ `border_focus` (`ore_ui::settings::marked`) และเลื่อนมาให้เห็น
+  (`Tx::scroll_into_view`) จนผู้ใช้ออกจากหน้านั้น
 - **กรอบ (`frame`)** — pane เดียวในแท็บวางบนหน้าต่างเลยแบบหน้าใน browser; หลายอันมีกรอบ (`surface::pane`) ใต้แถบของตัวเอง: ที่จับ
   (ลากผ่านเพื่อนบ้านเพื่อสลับที่, assistive technology ย้ายได้ทีละที่), ชื่อ, ของที่ feature วาง, ย่อ, ปิด. ปุ่มคงความกว้างเสมอ ชื่อถูกตัดก่อน;
   อันเดียวที่เห็นแต่ไม่ใช่อันเดียวของแท็บ (อันอื่นย่ออยู่หรือรอที่) ยังมีปิด และย่อเมื่อมีอันอื่นให้แสดงแทน. แถบบอกชื่อ (`Face::named`)
@@ -1816,7 +1825,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **เก็บข้ามการเปิด (`app/workspace/kept`)** — `KeptWorkspace` ใน `window.tabs` เขียนตอนปิด: pane (ชื่อคงที่, ส่วนแบ่ง, ย่ออยู่ไหม),
   scope และข้อความที่เปิดของแต่ละแท็บ; ชื่อที่ไม่รู้จักถูกข้าม และเมลที่ไม่มีในไฟล์แล้วถูกทิ้งพอเมลโหลดเสร็จ (`Workspace::let_go`)
 - test: `features/workspace` (model, fit, หน้าต่าง headless), `ore_ui` `panes/tests.rs`, `app/workspace/tests.rs`,
-  `shell/{room,view,keys}/tests.rs`; scene `new-tab`, `side-by-side`, `minimized`, `assistant-chat`
+  `shell/{room,view,keys}/tests.rs`; scene `new-tab`, `tabs-menu`, `settings-tabs`, `without-tabs`, `side-by-side`, `minimized`,
+  `assistant-chat`
 
 ## Overview (`ore_core::glance`, `features/overview`)
 

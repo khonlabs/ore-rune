@@ -68,6 +68,8 @@ pub(crate) struct Host {
     pub(crate) set_up: usize,
     /// The summaries taken to the assistant's chat to ask about further.
     pub(crate) followed_up: Vec<String>,
+    /// Whether the window works in tabs.
+    pub(crate) window_tabs: bool,
     /// The messages opened in tabs of their own.
     pub(crate) opened_in_tabs: Vec<MessageId>,
     /// The messages added to what the assistant's chat reads, each time they were.
@@ -279,6 +281,10 @@ impl ReaderHost for Host {
         AskId(1000 + self.translating.len() as u64)
     }
 
+    fn has_tabs(&self) -> bool {
+        self.window_tabs
+    }
+
     fn open_in_tab(&mut self, message: MessageId) {
         self.opened_in_tabs.push(message);
     }
@@ -385,6 +391,7 @@ pub(crate) fn reading_sized(
         summaries: Vec::new(),
         set_up: 0,
         followed_up: Vec::new(),
+        window_tabs: true,
         opened_in_tabs: Vec::new(),
         added_to_assistant: Vec::new(),
         files_added_to_assistant: Vec::new(),

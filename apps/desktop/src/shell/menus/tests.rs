@@ -372,7 +372,7 @@ fn every_item_has_an_id_of_its_own_and_shows_keys_settings_lists() {
     assert!(items.iter().all(|offer| !offer.title.trim().is_empty()));
 
     let listed: Vec<Keys> =
-        shortcuts().iter().flat_map(|group| group.shortcuts.iter().map(|shortcut| shortcut.keys)).collect();
+        shortcuts(&rt.state).iter().flat_map(|group| group.shortcuts.iter().map(|shortcut| shortcut.keys)).collect();
     for offer in items.iter().filter(|offer| offer.keys != Keys::chords(&[])) {
         assert!(listed.contains(&offer.keys), "{} shows keys Settings doesn't list", offer.title);
     }

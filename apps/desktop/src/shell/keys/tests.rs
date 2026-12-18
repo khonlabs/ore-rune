@@ -373,8 +373,18 @@ fn command_plus_and_minus_set_what_messages_say_larger_and_smaller_and_command_z
 }
 
 #[test]
+fn without_tabs_their_keys_do_nothing_and_settings_lists_none_for_them() {
+    let (mut rt, _, _) = reading_inbox();
+    rt.update(|s, _| s.make_choice(Choice::WindowTabs(false)));
+    assert!(shortcuts(&rt.state).iter().all(|group| group.title != "Tabs"));
+    press(&mut rt, Key::Command('t'), command());
+    assert_eq!(rt.state.workspace.tabs().len(), 1, "⌘T opens none");
+}
+
+#[test]
 fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
-    let groups = shortcuts();
+    let (rt, _, _) = reading_inbox();
+    let groups = shortcuts(&rt.state);
     let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
     let mail = ["Mail", "Message List", "Go To", "Tabs", "Messages", "Answering", "Conversation", "View", "Writing"];
     assert_eq!(

@@ -14,6 +14,7 @@ use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, RemoteContent, SourceId};
+use ore_core::newer::Reveal;
 use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
@@ -169,7 +170,7 @@ impl SettingsHost for App {
     }
 
     fn shortcuts(&self) -> Vec<ShortcutGroup> {
-        shell::shortcuts()
+        shell::shortcuts(self)
     }
 
     fn store(&self) -> &MailStore {
@@ -379,6 +380,10 @@ impl MessageListHost for App {
     fn sort(&mut self, messages: &[MessageId], category: Category) {
         self.perform(MailIntent::new(Action::Sort(category), messages.iter().copied()));
     }
+
+    fn newer_mail(&self) -> Reveal {
+        self.choices.newer_mail
+    }
 }
 
 impl OverviewHost for App {
@@ -576,6 +581,10 @@ impl ReaderHost for App {
 
     fn add_file_to_assistant(&mut self, message: MessageId, part: &str) {
         ore_feature_assistant::add_file(self, message, part);
+    }
+
+    fn has_tabs(&self) -> bool {
+        App::has_tabs(self)
     }
 
     fn open_in_tab(&mut self, message: MessageId) {

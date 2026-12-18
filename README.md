@@ -118,6 +118,10 @@ another, and use its bar to minimize or close it: one minimized waits as a pill 
 sidebar folds away first, then the panes you used longest ago wait there too. ⌘W closes the tab, or the window when it is
 the last, and ⌃Tab goes to the next. Ore opens next time with the tabs you left.
 
+Rather work without tabs? Right-click the tabs and choose **Turn Off Tabs…**: Settings › General opens at the **Tabs**
+switch, where you turn them off and, any time later, back on. Without tabs the window keeps the tab you were in, and the
+calendar opens beside the mail rather than in a tab of its own.
+
 ## Sidebar
 
 The views across your accounts (All Inboxes, Flagged, All Sent, All Mail) sit at the top; drag them into the order you

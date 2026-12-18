@@ -1,5 +1,5 @@
-//! General: the choices that hold for the whole app, each taking effect as it is made (the tabs
-//! of the Inbox among them: which categories have one), under the
+//! General: the choices that hold for the whole app, each taking effect as it is made (whether the
+//! window works in tabs, and the tabs of the Inbox: which categories have one), under the
 //! app that opens email links where the system tells, and over which Ore this is and its updates
 //! where the copy keeps itself current.
 
@@ -7,14 +7,15 @@ use std::time::Duration;
 
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
+use ore_core::newer::Reveal;
 use ore_core::{Category, Platform, Tabs};
 use ore_ui::space;
 use rune::{El, col};
 use rune_kit::{Kit, SegmentedControl, Switch};
 
-use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title};
+use crate::{Appearance, Choice, SettingsHost, Spot, UNDO_SEND_CHOICES, undo_send_title};
 use crate::{mail_app, notifications, updates};
-use ore_ui::settings::{section, setting};
+use ore_ui::settings::{marked, section, setting};
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let choices = host.choices();
@@ -24,6 +25,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     }
     page = page
         .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
+        .child(section(k, "Window", vec![window_tabs(host, choices.window_tabs, k)]))
         .child(section(
             k,
             "Reading",
@@ -31,6 +33,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
                 remote_content::<H>(choices.remote_content, k),
                 sender_logos::<H>(choices.sender_logos, k),
                 group_conversations::<H>(choices.group_conversations, k),
+                newer_mail::<H>(choices.newer_mail, k),
                 conversation_view::<H>(choices.conversation_view, k),
                 chat_order::<H>(choices.chat_order, k),
             ],
@@ -88,6 +91,20 @@ fn appearance<H: SettingsHost>(chosen: Appearance, k: &Kit) -> El {
     setting(k, "Theme", "Match the system, or always use light or dark.", control)
 }
 
+/// Whether the window works in tabs: marked while the person was sent here to turn them off.
+fn window_tabs<H: SettingsHost>(host: &H, on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Tabs")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::WindowTabs(!on)))
+        .build(k)
+        .key("settings-window-tabs");
+    let detail = "Work in tabs across the top of the window, each with panes of its own. Off, the window keeps \
+                  the tab you’re in and closes the others.";
+    let row = setting(k, "Tabs", detail, control).key(Spot::WindowTabs.key());
+    if host.settings().spot() == Some(Spot::WindowTabs) { marked(k, row) } else { row }
+}
+
 fn remote_content<H: SettingsHost>(chosen: RemoteContent, k: &Kit) -> El {
     let loads = chosen == RemoteContent::Load;
     let control = Switch::new(loads)
@@ -136,6 +153,24 @@ fn group_conversations<H: SettingsHost>(on: bool, k: &Kit) -> El {
     let detail = "The message list shows a conversation as one row, and archiving, deleting or marking it acts \
                   on every message of it there. Off, each message has a row of its own.";
     setting(k, "Group into conversations", detail, control)
+}
+
+fn newer_mail<H: SettingsHost>(chosen: Reveal, k: &Kit) -> El {
+    let titles = Reveal::ALL.map(Reveal::title);
+    let picked = Reveal::ALL.iter().position(|&reveal| reveal == chosen);
+    let control = SegmentedControl::new(&titles, picked)
+        .label("New mail above")
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&reveal) = Reveal::ALL.get(picked) {
+                host.make_choice(Choice::NewerMail(reveal));
+            }
+        })
+        .build(k)
+        .key("settings-newer-mail");
+    let detail = "Mail that comes in while you read further down the message list lands above, out of view. \
+                  A button takes you up to it, or the list scrolls up on its own. Nothing opens.";
+    setting(k, "New mail above", detail, control)
 }
 
 fn conversation_view<H: SettingsHost>(chosen: ConversationView, k: &Kit) -> El {

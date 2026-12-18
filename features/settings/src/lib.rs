@@ -1,6 +1,7 @@
 //! Settings: a panel over the window, opened with the gear at the foot of the sidebar or with ⌘,
-//! ([`OPEN`]). Its pages are General, where the person makes the [`Choices`] that hold for the
-//! whole app (how Ore looks, whether pictures on the web load unasked, whether Ore tells of new
+//! ([`OPEN`]), or by the window at one of its settings, marked there ([`open_at`]). Its pages are
+//! General, where the person makes the [`Choices`] that hold for the whole app (how Ore looks,
+//! whether the window works in tabs, whether pictures on the web load unasked, whether Ore tells of new
 //! mail, how long a message sent can be taken back) and, where the host's system tells, sees which
 //! app opens email links ([`MailApp`]) and whether the system shows Ore's notifications
 //! ([`NotificationAccess`]), and, where the copy keeps itself current, which Ore it is and its
@@ -41,7 +42,7 @@ pub use ai::{AiPage, key_kept, models_listed, wants_models};
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
 pub use notifications::NotificationAccess;
-pub use panel::{Page, Settings, close, overlay};
+pub use panel::{Page, Settings, Spot, close, open_at, overlay};
 pub use updates::{Last, Offer as UpdatesOffer, Phase as UpdatesPhase, Updates};
 
 /// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.

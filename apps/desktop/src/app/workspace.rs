@@ -6,11 +6,15 @@
 //! A tab opens on the mail, its list beside the page, and panes come as they are needed: a message
 //! opened shows in the page, a mailbox chosen in the list. What each shows is its feature's; what
 //! opening and closing one means for it is here.
+//!
+//! The person can work without tabs ([`App::has_tabs`]): the window then has the one tab, and what
+//! would open another opens its panes there instead, or isn't offered.
 
 use ore_core::selection::Event;
 use ore_core::{MessageId, Scope, Selection};
 use ore_feature_assistant as assistant;
 use ore_feature_message_list as message_list;
+use ore_feature_settings::Spot;
 use ore_feature_workspace::{Fit, Place, Shows, TabId};
 use rune::Tx;
 
@@ -55,18 +59,24 @@ impl App {
     }
 
     /// Goes to the mail, or to the calendar: where the tab that shows has it, else the first tab
-    /// that does, else a new one.
+    /// that does, else a new one; without tabs, beside what the one tab shows.
     pub(crate) fn show_half(&mut self, half: Half) {
         if self.half() == half {
             return;
         }
         let (wanted, opens): (&[Shows], &[Shows]) = match half {
-            Half::Mail => (&[Shows::Page, Shows::List], &[]),
+            Half::Mail => (&[Shows::Page, Shows::List], &[Shows::List, Shows::Page]),
             Half::Calendar => (&[Shows::Calendar], &[Shows::Calendar]),
         };
         let here = wanted.iter().copied().find(|&shows| self.workspace.tab().pane_showing(shows).is_some());
         if let Some(shows) = here {
             self.workspace.open(shows);
+            return;
+        }
+        if !self.has_tabs() {
+            for &shows in opens {
+                self.workspace.open(shows);
+            }
             return;
         }
         if let Some((tab, shows)) = wanted.iter().find_map(|&shows| Some((self.workspace.tab_showing(shows)?, shows))) {
@@ -75,6 +85,26 @@ impl App {
             return;
         }
         self.open_tab(opens, Place::default());
+    }
+
+    /// Whether the window works in tabs, as the person chose: a strip of them across its top. Off,
+    /// it has the one, and nothing opens another.
+    pub(crate) fn has_tabs(&self) -> bool {
+        self.choices.window_tabs
+    }
+
+    /// Leaves the window the tab that shows alone where the person works without tabs: as Ore
+    /// starts, and as they turn tabs off.
+    pub(crate) fn keep_to_one_tab(&mut self) {
+        if !self.has_tabs() {
+            self.workspace.close_others();
+        }
+    }
+
+    /// Opens Settings at the switch that turns the tabs off, for the person to turn them off there
+    /// and know where to turn them back on: the tabs' menu sends them.
+    pub(crate) fn show_tabs_setting(&mut self, tx: &mut Tx) {
+        ore_feature_settings::open_at(self, Spot::WindowTabs, tx);
     }
 
     /// Where the person is in the mail of the tab that shows.
@@ -104,23 +134,29 @@ impl App {
     }
 
     /// Opens a tab of `panes`, the list beside the page where that is none, on the mail at `place`,
-    /// and shows it.
-    fn open_tab(&mut self, panes: &[Shows], place: Place) {
+    /// and shows it. False, and nothing opens, where the person works without tabs.
+    fn open_tab(&mut self, panes: &[Shows], place: Place) -> bool {
+        if !self.has_tabs() {
+            return false;
+        }
         let leaving = self.place();
         self.workspace.open_tab(panes, place.clone(), leaving);
         self.arrive(place);
+        true
     }
 
-    /// Opens another tab, on every Inbox.
-    pub(crate) fn new_tab(&mut self) {
-        self.open_tab(&[], Place::default());
+    /// Opens another tab, on every Inbox. False where the person works without tabs.
+    pub(crate) fn new_tab(&mut self) -> bool {
+        self.open_tab(&[], Place::default())
     }
 
-    /// Opens `message` in a tab of its own, from where the list shows it. Nothing once it is gone.
+    /// Opens `message` in a tab of its own, from where the list shows it. Nothing once it is gone,
+    /// nor where the person works without tabs.
     pub(crate) fn open_in_tab(&mut self, message: MessageId) {
         let Some(scope) = self.scope_showing(message) else { return };
-        self.open_tab(&[Shows::Page], Place { scope, ..Place::default() });
-        self.open_message(message);
+        if self.open_tab(&[Shows::Page], Place { scope, ..Place::default() }) {
+            self.open_message(message);
+        }
     }
 
     pub(crate) fn show_tab(&mut self, tab: TabId) {

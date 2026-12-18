@@ -14,9 +14,9 @@
 //! wait for the key after them ([`Lead`]). Then, while the mail shows, the reader's, on the chosen
 //! messages: e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
 //! [`reader::on_key`]). ⌘T opens a tab, ⌘W closes the one that shows, and ⌃Tab and ⌃⇧Tab go from
-//! tab to tab. ⇧⌘B shows and hides the sidebar whatever else is going on. ⌘J shows and hides the
-//! assistant beside the mail; pressed in a composer it is the composer's, which writes with AI
-//! there.
+//! tab to tab, where the window works in tabs; without them ⌘W closes the window. ⇧⌘B shows and
+//! hides the sidebar whatever else is going on. ⌘J shows and hides the assistant beside the mail;
+//! pressed in a composer it is the composer's, which writes with AI there.
 //!
 //! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
 //! every key from the same tables ([`shortcuts`]), and the menu bar offers what they do
@@ -379,7 +379,7 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
         }
         Action::Close if s.has_panes() && s.workspace.tabs().len() > 1 => (action.title(), true),
         Action::Close => ("Close Window", true),
-        Action::NewTab => (action.title(), s.has_panes()),
+        Action::NewTab => (action.title(), s.has_panes() && s.has_tabs()),
         Action::NextTab | Action::PreviousTab => (action.title(), s.has_panes() && s.workspace.tabs().len() > 1),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
         Action::GetMail => (action.title(), s.can_get_mail()),
@@ -410,9 +410,10 @@ pub(super) fn composing(s: &App, offer: Offer<composer::Command>) -> Offer<compo
     Offer { keys: if elsewhere { NONE } else { offer.keys }, ..offer }
 }
 
-/// Every key, as Settings lists them: the window's for the mail, the list and its tabs, the
-/// reader's, the calendar's, the window's for how it shows, then the composer's.
-pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
+/// Every key that works in `s`, as Settings lists them: the window's for the mail, the list and its
+/// tabs (where it works in tabs), the reader's, the calendar's, the window's for how it shows, then
+/// the composer's.
+pub(crate) fn shortcuts(s: &App) -> Vec<ShortcutGroup> {
     let listed = |table: &[(Action, Keys)]| -> Vec<Shortcut> {
         table.iter().map(|&(action, keys)| Shortcut { does: action.title(), keys }).collect()
     };
@@ -420,8 +421,10 @@ pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
         ShortcutGroup { title: "Mail", shortcuts: [listed(&WINDOW), listed(&SHORTCUTS)].concat() },
         ShortcutGroup { title: "Message List", shortcuts: [listed(&LIST), listed(&PICK)].concat() },
         ShortcutGroup { title: "Go To", shortcuts: listed(&GO) },
-        ShortcutGroup { title: "Tabs", shortcuts: listed(&TABS) },
     ];
+    if s.has_tabs() {
+        groups.push(ShortcutGroup { title: "Tabs", shortcuts: listed(&TABS) });
+    }
     groups.extend(reader::shortcuts());
     groups.push(calendar::keys::shortcuts());
     groups.push(ShortcutGroup { title: "View", shortcuts: listed(&VIEW) });
@@ -452,10 +455,7 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             true
         }
         Action::Assistant => s.mail == Mail::Open && assistant::toggle(s),
-        Action::NewTab if s.has_panes() => {
-            s.new_tab();
-            true
-        }
+        Action::NewTab if s.has_panes() => s.new_tab(),
         Action::Close => {
             s.close_current(tx);
             true

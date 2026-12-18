@@ -1,9 +1,10 @@
-//! The tabs across the top of the window.
+//! The tabs across the top of the window, and their context menu: another tab, or the way to turn
+//! them off.
 
 use ore_ui::{Scheme, icons, space};
-use rune::El;
+use rune::{El, PointerPress, Tx};
 use rune_kit::shell::{TabItem, TabOrientation, TabOverflow, TabStrip};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Menu, MenuItem};
 
 use crate::{TabId, WorkspaceHost};
 
@@ -18,9 +19,10 @@ const TAB_HEIGHT: f32 = 28.0;
 /// How far the tabs fade out past the strip's ends while it scrolls.
 const FADE: f32 = space::LG;
 
-/// The tabs, taking the room they are given, and after them the button that opens another.
-/// `hint` is how the key that does reads.
-pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>) -> El {
+/// The tabs, taking the room they are given, and after them the button that opens another; a
+/// secondary press anywhere on them opens their context menu, in `layer`. `hint` is how the key
+/// that opens another tab reads.
+pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let workspace = host.workspace();
     let alone = workspace.tabs().len() == 1;
@@ -29,8 +31,9 @@ pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>) 
         TabItem::new(tab.id.name(), face.title).avatar(face.mark).closable(!alone)
     });
     let shown = workspace.tab().id.name();
-    let another = small(&icons::ADD, "New Tab", hint).on_press(|host: &mut H| host.new_tab()).build(k).key("new-tab");
-    TabStrip::new(STRIP, TabOrientation::Horizontal)
+    let another =
+        small(&icons::ADD, "New Tab", hint.clone()).on_press(|host: &mut H| host.new_tab()).build(k).key("new-tab");
+    let strip = TabStrip::new(STRIP, TabOrientation::Horizontal)
         .tabs(tabs)
         .active(Some(&shown))
         .viewport_width(rune::memo::layout_with(STRIP, |rect| rect[2]))
@@ -49,6 +52,39 @@ pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>) 
         .on_close(|host: &mut H, name, _| with_tab(host, name, H::close_tab))
         .on_reorder(|host: &mut H, moved, _| host.workspace_mut().move_tab(moved.from, moved.to))
         .build(&scheme.tabs)
+        .w_full()
+        .min_w(0.0)
+        .on_secondary_press(|host: &mut H, at: PointerPress, _: &mut Tx| host.workspace_mut().open_menu(at));
+    menu::<H>(strip, workspace.menu, hint).build(k, layer).min_w(0.0)
+}
+
+/// The strip's context menu, over `strip`, open where the person pressed when `at` is some: another
+/// tab, then Turn Off Tabs…, which shows them where to, and where to turn them back on.
+fn menu<H: WorkspaceHost>(strip: El, at: Option<PointerPress>, hint: Option<String>) -> Menu {
+    let another = MenuItem::new("New Tab").key("tabs-menu-new-tab").icon(&icons::ADD).on_select(|host: &mut H| {
+        close_menu(host);
+        host.new_tab();
+    });
+    let another = match hint {
+        Some(hint) => another.shortcut(hint),
+        None => another,
+    };
+    let off = MenuItem::new("Turn Off Tabs…").key("tabs-menu-turn-off").icon(&icons::SETTINGS).on_select_tx(
+        |host: &mut H, tx: &mut Tx| {
+            close_menu(host);
+            host.show_tabs_setting(tx);
+        },
+    );
+    rune_kit::context_menu("tabs-menu", strip, at)
+        .label("Tabs")
+        .item(another)
+        .separator()
+        .item(off)
+        .on_close(close_menu::<H>)
+}
+
+fn close_menu<H: WorkspaceHost>(host: &mut H) {
+    host.workspace_mut().menu = None;
 }
 
 /// Does `act` to the tab called `name` in the strip, if it is still open.

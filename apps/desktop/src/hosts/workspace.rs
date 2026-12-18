@@ -11,7 +11,7 @@ use ore_feature_sidebar as sidebar;
 use ore_feature_workspace::{Face, Place, Shows, Tab, TabId, Workspace, WorkspaceHost};
 use ore_ui::face::Face as Person;
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Icon, Transition, el, icon, row};
+use rune::{El, Icon, Transition, Tx, el, icon, row};
 
 use crate::App;
 
@@ -82,6 +82,10 @@ impl WorkspaceHost for App {
 
     fn close_tab(&mut self, tab: TabId) {
         App::close_tab(self, tab);
+    }
+
+    fn show_tabs_setting(&mut self, tx: &mut Tx) {
+        App::show_tabs_setting(self, tx);
     }
 
     fn open_pane(&mut self, shows: Shows) {
