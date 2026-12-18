@@ -16,6 +16,5 @@ pub mod space;
 pub mod surface;
 mod theme;
 pub mod widgets;
-pub mod window;
 
 pub use theme::{Accent, Contrast, Pages, Scheme, Theme, Tint, srgb};

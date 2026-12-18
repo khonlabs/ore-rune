@@ -6,8 +6,6 @@ use rune_kit::{
     Radius, SegmentedMetrics, SwitchLook,
 };
 
-use crate::window::{Backdrop, Ground};
-
 /// Ore's look: a window of near-black (or pale grey) with its panes lifted off it in steps of
 /// lightness, *ink* for the one primary action in a context and for a control that is on, and one *signal* colour used
 /// sparingly, for state worth noticing (the unread ring, a flag): ember, unless the person chose
@@ -91,7 +89,7 @@ impl Contrast {
 pub struct Scheme {
     pub kit: Kit,
     /// The kit the window's own shell is built with: `kit`, but for the page and its edge, which
-    /// draw nothing, as the panes in the shell bring their own ([`Scheme::ground`]), and for the
+    /// draw nothing, as the panes in the shell bring their own (`kit.c.bg_base`), and for the
     /// sidebar where it comes in over them: a step lighter than they are, with an edge and a shadow
     /// of its own.
     pub shell: Arc<Kit>,
@@ -128,11 +126,6 @@ impl Scheme {
             logo_ground: srgb(0xFFFFFF),
             contrast: Contrast::Standard,
         }
-    }
-
-    /// What the window and its panes are filled with over `backdrop`.
-    pub fn ground(&self, backdrop: Backdrop) -> Ground {
-        Ground::over(backdrop, self.kit.c.bg_deep, self.kit.c.bg_base, self.kit.dark)
     }
 
     /// The tint that stands for `name`, a sender's address or a kind of file: the same one however

@@ -8,7 +8,6 @@ use rune::{Color, El, Shadow};
 use rune_kit::Kit;
 
 use crate::space;
-use crate::window::Ground;
 
 /// How much of what lies behind glass is blurred into it, and how much of its own colour covers
 /// that: enough for words on it to read over anything, a white picture under a dark bar too, with
@@ -21,12 +20,13 @@ const GLASS_EDGE: f32 = 0.10;
 /// How wide a line between two things is.
 pub const LINE: f32 = 1.0;
 
-/// `content` in a pane of the window, on `ground`: one of several side by side, with the continuous
-/// corners every surface has and a hairline round it, so that each stands as a thing of its own on
-/// the window that shows between them.
-pub fn pane(k: &Kit, ground: Ground, content: El) -> El {
+/// `content` in a pane of the window: one of several side by side, with the continuous corners
+/// every surface has and a hairline round it, so that each stands as a thing of its own on the
+/// window that shows between them. Clips rectangularly (`clip_soft(0.0)`) rather than by rounded
+/// mask so scroll fast-paths stay active inside the pane.
+pub fn pane(k: &Kit, content: El) -> El {
     let radius = k.radius.lg;
-    content.fill(ground.pane).radius(radius).continuous_corners().border(LINE, hairline(k)).clip_rounded(radius)
+    content.fill(k.c.bg_base).radius(radius).continuous_corners().border(LINE, hairline(k)).clip_soft(0.0)
 }
 
 /// `content` as a card: a surface of its own in a page, a step lighter than the page, with the

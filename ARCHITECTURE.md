@@ -111,7 +111,7 @@ ore-rune/
 │           │               AccountsHost for App (ผู้ช่วย AI ของ reader, composer และ settings ผ่าน `App::assistant`);
 │           │               hosts/: workspace (ชื่อ หน้า และของบนแถบของแต่ละ pane จาก feature ที่เป็นเจ้าของ), assistant,
 │           │               composer, sidebar
-│           ├── shell/      view.rs (พื้นหน้าต่างที่โปร่งเล็กน้อย `ore_ui::window` ใต้ `SplitView`: แถบบนสุด | sidebar | pane ของ
+│           ├── shell/      view.rs (SplitView บนพื้นหน้าต่างทึบ `bg_deep`: แถบบนสุด | sidebar | pane ของ
 │           │               แท็บที่แสดง และ dock ของ composer ที่มุมทับมัน; Outbox + Restart to Update + ปุ่ม Add Account และ
 │           │               Settings ท้าย sidebar; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings). แถบบน: ปุ่ม
 │           │               ซ่อน/แสดง sidebar ถัดไฟจราจร ที่เดิมทั้งตอนเปิดและปิด, switch Mail | Calendar, Get Mail (key `get-mail`;
@@ -281,8 +281,7 @@ ore-rune/
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   ├── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal ember, `tints`), 8pt grid, prose,
 │   │                       display (ตัวอักษรขนาดใหญ่: hero, title, figure, heading, eyebrow), icons, format, widgets,
-│   │                       window (`Backdrop`, `Ground`: พื้นหน้าต่างและ pane ที่ให้ desktop ลอดมาเล็กน้อย), panes (`Panes`:
-│   │                       pane ข้างกันกี่อันก็ได้ ลากช่องว่างแบ่งความกว้าง ลากที่จับสลับที่), surface (สิ่งที่ของวางอยู่: `pane`,
+│   │                       panes (`Panes`: pane ข้างกันกี่อันก็ได้ ลากช่องว่างแบ่งความกว้าง ลากที่จับสลับที่), surface (สิ่งที่ของวางอยู่: `pane`,
 │   │                       `card`, `raised`, `tile`, `glass`, `cluster`), face (`Face`: logo หรือ
 │   │                       initials บนสีของคนนั้น, วงแหวนเมื่อมีของรอ, `stack`),
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
@@ -3455,23 +3454,14 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 ## Design system (`ore-ui`)
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
-- **ภาษาออกแบบ** — มืดเป็นหลัก เงียบและโปร่ง: หน้าต่างเกือบดำที่ให้ desktop ลอดมาเล็กน้อย → pane ที่สว่างขึ้นขั้นหนึ่ง → การ์ด → ช่องที่
+- **ภาษาออกแบบ** — มืดเป็นหลัก เงียบและโปร่ง: หน้าต่างทึบเกือบดำ (หรือเทาอ่อน) `bg_deep` → pane ที่สว่างขึ้นขั้นหนึ่ง `bg_base` → การ์ด → ช่องที่
   pane นั้นมีไว้เพื่อมัน (`raised`); ความลึกมาจากขั้นของความสว่างและเส้นบาง (เงามีแต่ใต้กระจกที่ลอย); สีมาจาก "คน" (face) และ signal เท่านั้น
   ที่เหลือเงียบ; control เป็น capsule, ปุ่มไอคอนเป็นวงกลม, มุมทุกผิวเป็น continuous corner และซ้อนกันแบบ concentric (รัศมีลูก =
   รัศมีแม่ − ระยะห่าง); กระจก (glass) ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวและทุก control
   เป็นสีเรียบสีเดียว (`theme::flat`: ปุ่มทึบ, switch และ radio ไม่มีเงาสะท้อน); ปุ่มทึบ (`Submit`) มีหนึ่งเดียวต่อ pane หรือ dialog
   นอกจาก New Message ของแถบบน
-- **พื้นหน้าต่าง (`ore_ui::window`)** — `Backdrop::of(cx)`: `Blurred` เมื่อระบบเบลอ desktop ให้ (material หลังหน้าต่างบน Mac, backdrop ที่ขอไว้
-  บน Windows และ Wayland) ไม่งั้น `Solid`; Reduce Transparency หรือ Increase Contrast → `Solid` เสมอ. `Scheme::ground(backdrop)` →
-  `Ground { window, pane }`: สีของหน้าต่างทับสิ่งที่เบลอ แล้ว pane ทับหน้าต่างอีกชั้น — พอให้รู้สึกเบา ไม่พอให้อ่านทะลุ.
-  `Blur { span, cover }` บอกว่าระบบวางอะไรไว้ข้างหลังได้บ้าง (เทามืดสุด–สว่างสุด) และทับเท่าไร: `MAC` คือ material `UnderWindowBackground`
-  ซึ่งวัดบนจอจริงได้ 199–224 (สว่าง) / 37–81 (มืด) ไม่ว่า desktop เป็นสีอะไร จึงทับแค่ 65 / 76 %; `BARE` คือ desktop เปล่า ๆ บน Windows และ Wayland
-  เป็นได้ทุกสี จึงทับ 85 / 82 %. material มีแสงของตัวเอง `covering` จึงหักแสงที่ลอดมาออกจากสีที่ทา ให้บนจอจริงหน้าต่างและ pane ออกมาเป็นสีของ `Scheme`
-  และ pane ยังสว่างกว่าหน้าต่างหนึ่งขั้น. test ใน `window/tests.rs` ยึดสองอย่างนี้ กับ contrast ของ ink ทั้งสามขั้นตลอดช่วงของทั้งสองแบบ ทั้งบนพื้นหน้าต่าง
-  (sidebar, แถบบน, pane ที่อยู่คนเดียว) และบน pane: `text_base` ≥ 7, `text_muted` ≥ 4.5, `text_faint` ≥ 3 / 4.2. snapshot ไม่มี material: เทากลางช่วงของ
-  material ยืนแทน desktop ที่ลอดมาและสิ่งที่ทาทึบบนพื้นหน้าต่างจึงไม่เห็นใน snapshot ต้องดูในหน้าต่างจริง —
-  แท็บใช้ `Scheme::tabs` (wash ของ kit เป็นสีทึบที่มันทำบนหน้าต่าง) เพราะ `TabStrip` ทาปลายแท็บทับตัวเอง
-  sidebar ที่ลอยทับ pane (หน้าต่างแคบ หรือที่พับไว้แล้วชี้ขอบหน้าต่าง) สว่างกว่า pane หนึ่งขั้น + เส้นขอบ `border_base` + เงากว้าง (`Scheme::shell`)
+- **พื้นหน้าต่างและ shell** — `SplitView` ใช้ `bg_deep` เป็นพื้นทึบของหน้าต่าง; แถบแท็บใช้ `Scheme::tabs` (wash ของ kit เป็นสีทึบที่มันทำบนหน้าต่าง)
+  เพราะ `TabStrip` ทาปลายแท็บทับตัวเอง; sidebar ที่ลอยทับ pane (หน้าต่างแคบ หรือที่พับไว้แล้วชี้ขอบหน้าต่าง) สว่างกว่า pane หนึ่งขั้น + เส้นขอบ `border_base` + เงากว้าง (`Scheme::shell`)
   ให้เห็นว่าอยู่คนละชั้น; ที่ dock ไว้ไม่มีพื้นของตัวเอง จึงเป็นพื้นหน้าต่าง
 - **สี (ink + signal)** — `Theme::new(accent)` สร้าง `Kit` จาก `PaletteSeed` ของทุก scheme ครั้งเดียว (light: หน้าต่าง #E9E9EC,
   page #FFFFFF, ink #0E0E11 · dark: หน้าต่าง #0B0B0D, page #171719, ink #F5F5F7); ink ที่เงียบกว่ามีสองขั้น `MUTED` (#525258 / #AFB0B2)
@@ -3501,7 +3491,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`); ขนาดใหญ่มาจาก `ore_ui::display`:
   `hero` 72 (ตัวเลขเดียวที่หน้าพูดถึง), `title` 26 (ชื่อ list, หัวเรื่องเมล, คำทักทาย), `figure` 22 (ตัวนับ), `heading` 15 (หัวของส่วน),
   `eyebrow` 11 ตัวพิมพ์ใหญ่ห่างตัว (ป้ายเหนือหัวข้อ) — ยิ่งใหญ่ยิ่งหนาและบีบช่องไฟ, โตตามขนาดที่ผู้ใช้อ่าน; test ใน `display/tests.rs`
-- **surface** — `ore_ui::surface`: `pane(k, ground, content)` (pane หนึ่งในหลายอันบนหน้าต่าง: สีจาก `Ground` + เส้นบาง `hairline`),
+- **surface** — `ore_ui::surface`: `pane(k, content)` (pane หนึ่งในหลายอันบนหน้าต่าง: `bg_base` + เส้นบาง `hairline` + `clip_soft(0.0)`),
   `card` (ผิวของตัวเองบน pane: `layer_01` + `hairline`), `raised` (ช่องเดียวที่หน้านั้นมีไว้เพื่อมัน เช่นช่องถามของผู้ช่วย: สว่างกว่า card),
   `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน), `glass(k, content, height)` (capsule
   กระจก: blur ฉากหลังใต้สีของมัน 92 % จึงอ่านออกแม้ลอยทับรูปสีขาว + ขอบเส้นเดียวสม่ำเสมอ + เงานุ่ม — แถบที่ลอย), `cluster` (กลุ่มปุ่มบน capsule ทึบอันเดียว
@@ -3518,8 +3508,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   `step_in(Some(edge))` เข้ามาจาก `edge` หนึ่งก้าว (`STEP` = `space::XL` ไม่ใช่ทั้งกรอบ จึงอ่านเป็นหน้าที่เลื่อนต่อ ไม่ใช่หน้าอื่น
   ทับ) พร้อมจางเข้า, `step_in(None)` แสดงที่ของมันทันที; `stepping(frame)` ให้สิ่งที่ออกหายทันทีและสิ่งที่เข้าขยับในกรอบ
   (`clip_soft(0.0)`); Reduce Motion ให้ Rune เล่นแค่การจาง. ใช้กับ reader (เมลถัดไปใน list); test ใน `motion/tests.rs`
-  ยึด offset, การหายทันที และการจางอย่างเดียวภายใต้ Reduce Motion. `hovering(view)` ที่รากของหน้าต่าง: สิ่งที่ pointer มาถึงสว่างขึ้นนุ่ม ๆ
-  (0.09 วิ) และดับช้ากว่า (0.16 วิ) เท่ากันทุกที่
+  ยึด offset, การหายทันที และการจางอย่างเดียวภายใต้ Reduce Motion
 - **ตรวจการเคลื่อนไหว** — `shell/motion_tests.rs` เล่นสิ่งที่ผู้ใช้ทำในหน้าต่างทั้งบาน (เพิ่ม ปิด ย่อ เรียกคืน ลาก pane, แท็บใหม่, เมลถัดไป,
   sidebar) ที่ 120 Hz ผ่าน `rune::motion_gate` ซึ่งหาสิ่งที่กระโดด ซ้อนกัน กระตุก หรือไม่หยุด; ข้อยกเว้นอยู่ใน `ALLOW` พร้อมเหตุผล
   และข้อที่ไม่มีอะไรใช้แล้วทำให้ test ตก. งานที่ขอจาก thread อื่นเข้าครบก่อนเฟรมถัดไปโดยนาฬิกาไม่เดิน (`Played::take_in`)

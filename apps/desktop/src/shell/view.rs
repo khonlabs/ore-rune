@@ -9,9 +9,8 @@ use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
 use ore_feature_workspace::{self as workspace, Addition, Fit, Shows};
-use ore_ui::window::{self, Backdrop, Ground};
-use ore_ui::{Contrast, Scheme, icons, motion, space, widgets};
-use rune::{Cx, El, Icon, Spring, col, el, icon, row};
+use ore_ui::{Contrast, Scheme, icons, space, widgets};
+use rune::{Anim, Cx, El, Icon, Spring, col, el, icon, row};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 
@@ -25,20 +24,18 @@ use crate::app::{Half, Mail};
 /// calendar and the button that gets new mail, then has the tabs, the panes put away, the button
 /// that opens another beside those that show and, beside mail, the assistant's and, last and in ink,
 /// the one that writes a new message. The sidebar is the mail's, or the calendar's while the person is in that.
-/// Around the panes the window lets a little of the desktop through ([`window::window`]).
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
     // focus behind to fall into the search field. Fields and lists still take it.
     cx.keyboard_focus_only();
     let scheme = s.theme.scheme(s.choices.appearance.is_dark(cx.system_dark()), Contrast::of(cx));
-    let backdrop = Backdrop::of(cx);
     let width = cx.window_size().0;
 
     // Dialogs and other layers over the window.
     let mut layer = Vec::new();
     let fit = Fit::of(s.workspace.tab(), room::for_panes(s, width));
-    let panes = stage(s, &fit, room::is_beside(s, width), scheme, scheme.ground(backdrop), &mut layer);
+    let panes = stage(s, &fit, room::is_beside(s, width), scheme, &mut layer);
     // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);
     let stage = col()
@@ -80,7 +77,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         )
         .reduced_motion(cx.is_reduced_motion())
         .build(&scheme.shell)
-        .fill(rune::Color::TRANSPARENT)
+        .fill(scheme.kit.c.bg_deep)
         .on_layout(|s: &mut App, rect: [f32; 4]| s.window_width = rect[2]);
 
     reader::overlays(s, scheme, &mut layer);
@@ -93,19 +90,20 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Over Settings, which opens it too.
     accounts::overlay(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
-    rune_kit::root(motion::hovering(window::window(scheme, backdrop, split)), layer)
+    // Hover snaps at once across controls, menus and row reveals, without spinning frames on a sweep.
+    rune_kit::root(split, layer).hover_motion_within(Anim::INSTANT, Anim::INSTANT)
 }
 
 /// The panes of the tab that shows, or what stands in their place before there is mail to show
 /// in them. One alone lies on the window; several stand off its edges, and off the sidebar where
 /// it isn't `beside` them.
-fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, ground: Ground, layer: &mut Vec<El>) -> El {
+fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     match &s.mail {
         // Before any account, the window welcomes the person and says how to add one.
         Mail::Open if s.welcomes() => accounts::welcome(s, scheme, s.mark.image()),
         Mail::Open => {
-            let panes = workspace::panes(s, fit, scheme, ground, layer);
+            let panes = workspace::panes(s, fit, scheme, layer);
             let stands_off = if fit.shown.len() > 1 { space::SM } else { 0.0 };
             let before = if beside { 0.0 } else { stands_off };
             // A pane comes in from the edge of this room, never over the sidebar beside it.

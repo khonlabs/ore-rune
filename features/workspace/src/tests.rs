@@ -1,4 +1,3 @@
-use ore_ui::window::Ground;
 use ore_ui::{Contrast, Theme, icons};
 use rune::{Cx, Env, Runtime, col, el, icon, row, text};
 
@@ -86,8 +85,7 @@ fn draw(host: &Host, cx: &mut Cx<Host>) -> El {
         .child(el().grow(1.0).min_w(0.0).child(strip(host, scheme, None)))
         .children(away(host, &fit, scheme))
         .child(button(host, additions, k, &mut layer));
-    let ground = Ground { window: k.c.bg_deep, pane: k.c.bg_base };
-    let panes = panes(host, &fit, scheme, ground, &mut layer);
+    let panes = panes(host, &fit, scheme, &mut layer);
     rune_kit::root(col().w_full().h_full().child(bar).child(el().w_full().grow(1.0).min_h(0.0).child(panes)), layer)
 }
 
