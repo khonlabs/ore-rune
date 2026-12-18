@@ -200,6 +200,10 @@ impl SettingsHost for App {
         accounts::add(self, Offer::default());
     }
 
+    fn sync_status(&self, id: AccountId) -> Option<Status> {
+        self.account_status(id)
+    }
+
     fn reconnect(&mut self, id: AccountId) {
         accounts::renew(self, id);
     }

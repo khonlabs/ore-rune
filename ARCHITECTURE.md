@@ -2357,6 +2357,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   server ยังไม่มีอย่างที่ save ล่าสุด, `changes`)
 - **Settings › Accounts** — `Accounts { view: List | Account(Editor), sorting }`: รายการเป็น rune-kit `SortableList`
   (ลากที่ grip — ส่วนที่เหลือของแถวกดเปิดหน้า account, ⌥↑/⌥↓ บนแถวที่ focus) → `SettingsHost::move_account`;
+  แถวของ account ที่รอ sign in (`SettingsHost::sync_status` → `Status::waits_for_sign_in`) บอก "Needs to reconnect" สีเตือน
+  แทน address; หน้า account เปิดด้วย section Sign-In สำหรับ account ที่มี `Reconnection`: แถว Password หรือ
+  "{Google|Microsoft} Account" บอกวิธี sign in (หรือเหตุผลที่ server ไม่ให้เข้า + "Reconnect to keep this account up to
+  date." สีเตือน, key `settings-account-sign-in-detail`) + ปุ่ม Reconnect… (`settings-account-reconnect` →
+  `SettingsHost::reconnect`) ที่ใช้ได้เสมอ เผื่อผู้ใช้เปลี่ยนรหัสหรือถอนสิทธิ์ Ore ก่อน server ปฏิเสธ;
   หน้า account มี `TextEdit` ของแต่ละช่อง ชื่อและ signature ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์);
   aliases ไม่ส่งระหว่างพิมพ์ — `keep_aliases` ส่งเมื่อออกจากช่อง (blur, รวมถึงช่องถูกเอาออก), กด Return, กด Back (`leave`),
   เปลี่ยนแท็บ (`panel::show`), ปิด panel (`settings::close` ซึ่ง `Dialog::on_close` และ `App::close_settings` ใช้) หรือ
@@ -2426,9 +2431,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **ทางเข้า** — หน้า welcome (`accounts::welcome`) แทนทั้งหน้าต่างเมื่อเมลเปิดแล้วไม่มี account: ปุ่มต่อ `Offer`;
   ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ footer ของ sidebar ข้าง Settings; Settings › Accounts มีการ์ด Add Account ใต้
   รายการ (`SettingsHost::add_account`); Password Required: กุญแจข้างชื่อ account ใน sidebar กดได้เมื่อ account รอ sign in
-  และมี server (`SidebarHost::reconnect`), หน้า account ใน Settings มีแถว Password สำหรับ account ที่มี server
-  (`SettingsHost::reconnect`) — เปลี่ยนรหัสก่อน server ปฏิเสธได้; account ที่ sign in บนหน้าของ service ได้ Sign In
-  Required จากทางเข้าเดียวกัน (`accounts::renew`); sheet ทับ Settings และ Esc ปิดแค่ sheet
+  และมี server (`SidebarHost::reconnect`), Reconnect… ในหน้า account ของ Settings (`SettingsHost::reconnect`) และใน
+  callout ของ reader (`ReaderHost::reconnect`); account ที่ sign in บนหน้าของ service ได้ Sign In Required จากทางเข้า
+  เดียวกัน (`accounts::renew` ตาม `Reconnection::of`); sheet ทับ Settings และ Esc ปิดแค่ sheet
 - **app (`app/signing_in`)** — `SignIns`: ทุก `Attempt` ได้ worker ของตัวเอง (`rune::task::spawn("ore-sign-in")`) ที่ sign in
   ผ่าน `Outside.sign_in: Arc<dyn SignIn>` (`Network` = `ore_sync::sign_in` กับ `Credentials::given`; `Nowhere` ใน demo,
   scene และ test ที่ไม่แตะ server ของใคร) แล้ว `Keychain::write` เมื่อ server รับ; ผลกลับทาง channel + `Wake` พร้อม ticket;

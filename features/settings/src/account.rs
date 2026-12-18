@@ -1,5 +1,5 @@
-//! An account's own page: what Ore calls it and the name its mail goes out under, the other
-//! addresses it sends from, its signature, giving it a new password where Ore keeps one, and
+//! An account's own page: how it signs in, and the way to sign it in again; what Ore calls it and
+//! the name its mail goes out under, the other addresses it sends from, its signature, and
 //! removing it. Names and the signature are kept as the person writes them. The other addresses
 //! are kept once the person leaves their field, or the page, or Settings: a field emptied to be
 //! written again, or an address half written, takes no address away from the messages being
@@ -7,7 +7,9 @@
 //! once the person leaves the field. An account whose server lists the other addresses it sends
 //! from shows them as the server lists them, for the person to change there.
 
+use ore_core::adding::Reconnection;
 use ore_core::document::Href;
+use ore_core::sync::Status;
 use ore_core::{Account, AccountEdit, AccountId, MailStore, PendingWork, Revocation, SenderAlias};
 use ore_ui::{icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -112,13 +114,21 @@ impl Editor {
     }
 }
 
-pub(crate) fn view<H: SettingsHost>(store: &MailStore, account: &Account, editor: &Editor, k: &Kit) -> El {
+/// The page of `account`, which stands as `status` says where Ore keeps it in step.
+pub(crate) fn view<H: SettingsHost>(
+    store: &MailStore,
+    account: &Account,
+    status: Option<&Status>,
+    editor: &Editor,
+    k: &Kit,
+) -> El {
     let nickname = input::<H>(editor, Field::Nickname, &account.email, k);
     let sender = input::<H>(editor, Field::Sender, "Your name", k);
     col()
         .w_full()
         .gap(space::LG)
         .child(header::<H>(account, k))
+        .children(sign_in::<H>(account, status, k).map(|row| section(k, "Sign-In", vec![row])))
         .child(section(
             k,
             "Names",
@@ -133,14 +143,9 @@ pub(crate) fn view<H: SettingsHost>(store: &MailStore, account: &Account, editor
         .child(section(k, "Account", account_rows::<H>(account, k)))
 }
 
-/// Its address, its password where Ore keeps one, and removing it.
+/// Its address, and removing it.
 fn account_rows<H: SettingsHost>(account: &Account, k: &Kit) -> Vec<El> {
-    let mut rows = vec![address(account, k)];
-    if account.provider.servers().is_some() {
-        rows.push(password::<H>(account.id, k));
-    }
-    rows.push(removal::<H>(k));
-    rows
+    vec![address(account, k), removal::<H>(k)]
 }
 
 /// The question before the account is removed, while it is asked.
@@ -336,15 +341,35 @@ fn address(account: &Account, k: &Kit) -> El {
     setting(k, "Email", account.provider.name(), email)
 }
 
-/// The way to give the account a new password: the one Ore keeps stops working once the person
-/// changes it with their provider, or revokes it.
-fn password<H: SettingsHost>(id: AccountId, k: &Kit) -> El {
-    let button = Button::new("Update Password…")
+/// How `account` signs in, and Reconnect…, which signs it in again: what Ore keeps stops working
+/// once the person changes their password with their provider or takes Ore's access away there.
+/// While its server no longer lets Ore in, as `status` says, the row says why in the warning's
+/// colour. None for an account that signs in with nothing Ore keeps.
+fn sign_in<H: SettingsHost>(account: &Account, status: Option<&Status>, k: &Kit) -> Option<El> {
+    let (name, kept) = match Reconnection::of(account)? {
+        Reconnection::Password(_) => (
+            "Password".to_owned(),
+            "Kept in your system’s credential store. Reconnect once you change it with your provider.".to_owned(),
+        ),
+        Reconnection::Web(renewal) => {
+            let service = renewal.service.name();
+            let said = format!(
+                "Signed in on {service}’s page. Reconnect if you change your password or remove Ore’s access there."
+            );
+            (format!("{service} Account"), said)
+        }
+    };
+    let detail = match status.and_then(Status::waits_for_sign_in) {
+        Some(why) => text(format!("{why} Reconnect to keep this account up to date.")).color(k.c.warning.fg),
+        None => text(kept).color(k.c.text_muted),
+    };
+    let detail = detail.font(k.ty.caption()).wrap().key("settings-account-sign-in-detail");
+    let id = account.id;
+    let button = Button::new("Reconnect…")
         .on_press(move |host: &mut H| host.reconnect(id))
         .build(k)
-        .key("settings-update-password");
-    let detail = "Kept in your system’s credential store. Enter it again here once you change it with your provider.";
-    setting(k, "Password", detail, button)
+        .key("settings-account-reconnect");
+    Some(setting_with_detail(k, &name, detail, button))
 }
 
 fn removal<H: SettingsHost>(k: &Kit) -> El {

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use ore_core::chat::{ChatOrder, ConversationView};
@@ -24,6 +25,8 @@ pub(crate) struct Host {
     pub(crate) claims: usize,
     /// How many times the way to add an account was opened.
     pub(crate) adding: usize,
+    /// Where keeping each account in step stands; the rest are kept here alone.
+    pub(crate) statuses: HashMap<AccountId, Status>,
     /// The accounts the person asked to sign in again, in turn.
     pub(crate) reconnected: Vec<AccountId>,
     /// The accounts removed, in turn, and how far each removal reached.
@@ -105,6 +108,10 @@ impl SettingsHost for Host {
 
     fn add_account(&mut self) {
         self.adding += 1;
+    }
+
+    fn sync_status(&self, id: AccountId) -> Option<Status> {
+        self.statuses.get(&id).cloned()
     }
 
     fn reconnect(&mut self, id: AccountId) {
@@ -211,6 +218,7 @@ pub(crate) fn window() -> Runtime<Host> {
         mail_app: None,
         claims: 0,
         adding: 0,
+        statuses: HashMap::new(),
         reconnected: Vec::new(),
         removed: Vec::new(),
         links: Vec::new(),

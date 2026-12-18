@@ -2,6 +2,7 @@
 //! dragging one, or with ⌥↑ and ⌥↓, and the way to add another. Each opens a page of its own
 //! ([`account`](crate::account)).
 
+use ore_core::sync::Status;
 use ore_core::{Account, AccountId};
 use ore_ui::{icons, space, widgets};
 use rune::{Cursor, El, TextEdit, col, icon, row, text};
@@ -15,6 +16,9 @@ use ore_ui::settings::{card, setting};
 
 /// How big a row's handle and chevron are.
 const ICON: f32 = 2.0 * space::GRID;
+
+/// What an account's row says while it waits for the person to sign it in again.
+const RECONNECT: &str = "Needs to reconnect";
 
 /// The Accounts page: the list, or the account opened from it.
 #[derive(Clone, Debug, Default)]
@@ -112,7 +116,9 @@ impl Accounts {
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let opened = host.settings().accounts().opened();
     match opened.and_then(|editor| Some((editor, host.store().account(editor.id())?))) {
-        Some((editor, account)) => account::view::<H>(host.store(), account, editor, k),
+        Some((editor, account)) => {
+            account::view::<H>(host.store(), account, host.sync_status(account.id).as_ref(), editor, k)
+        }
         None => list::<H>(host, k),
     }
 }
@@ -143,7 +149,10 @@ fn accounts<H: SettingsHost>(host: &H, k: &Kit) -> El {
     }
     let items = accounts
         .iter()
-        .map(|account| SortableItem::new(account.id.0.to_string(), account.title(), line::<H>(account, k)));
+        .map(|account| {
+            let line = line::<H>(account, host.sync_status(account.id).as_ref(), k);
+            SortableItem::new(account.id.0.to_string(), account.title(), line)
+        });
     let list = SortableList::new("settings-accounts")
         .label("Accounts")
         .items(items)
@@ -160,12 +169,19 @@ fn accounts<H: SettingsHost>(host: &H, k: &Kit) -> El {
 }
 
 /// An account's row: the handle it is dragged by, then what Ore calls it and its address (or its
-/// provider, where the name is the address already), which open its page. While a drag starts on
-/// the handle, the rest of the row takes the press.
-fn line<H: SettingsHost>(account: &Account, k: &Kit) -> El {
+/// provider, where the name is the address already), which open its page; in their place, in the
+/// warning's colour, that it waits for the person to sign it in again, as `status` says, which its
+/// page does. While a drag starts on the handle, the rest of the row takes the press.
+fn line<H: SettingsHost>(account: &Account, status: Option<&Status>, k: &Kit) -> El {
     let id = account.id;
     let title = account.title();
-    let detail = if title == account.email { account.provider.name() } else { account.email.as_str() };
+    let (detail, ink) = if status.and_then(Status::waits_for_sign_in).is_some() {
+        (RECONNECT, k.c.warning.fg)
+    } else if title == account.email {
+        (account.provider.name(), k.c.text_muted)
+    } else {
+        (account.email.as_str(), k.c.text_muted)
+    };
     let grip = icon(&icons::GRIP, ICON).color(k.c.icon_faint).cursor(Cursor::Grab).a11y_hidden();
     let open = row()
         .grow(1.0)
@@ -185,7 +201,7 @@ fn line<H: SettingsHost>(account: &Account, k: &Kit) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(text(title.to_owned()).font(k.ty.ui).color(k.c.text_base).truncate())
-                .child(text(detail.to_owned()).font(k.ty.caption()).color(k.c.text_muted).truncate()),
+                .child(text(detail.to_owned()).font(k.ty.caption()).color(ink).truncate()),
         )
         .child(icon(&icons::DISCLOSURE, ICON).color(k.c.icon_muted).a11y_hidden())
         .key(format!("settings-account-{}", id.0));
