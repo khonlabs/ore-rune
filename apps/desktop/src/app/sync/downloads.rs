@@ -95,7 +95,7 @@ pub(super) struct Finished {
 #[derive(Debug)]
 pub(crate) struct Downloaded {
     pub message: MessageId,
-    pub body: Result<Body, String>,
+    pub body: Result<Body, ServerError>,
 }
 
 impl Downloads {
@@ -163,7 +163,7 @@ impl Downloads {
 
     /// What the reader, a composer or the person is left waiting for once the worker has stopped,
     /// each said in `finished` with `why`.
-    pub(super) fn left(self, why: &str, finished: &mut Finished) {
+    pub(super) fn left(self, why: &ServerError, finished: &mut Finished) {
         let mut sources: Vec<MessageId> = self.sources.into();
         let mut bodies: Vec<MessageId> = self.now.into();
         match self.busy {
@@ -171,8 +171,8 @@ impl Downloads {
             Some((message, Kind::Whole)) => bodies.push(message),
             None => {}
         }
-        finished.sourced.extend(sources.into_iter().map(|message| Sourced { message, source: Err(why.to_owned()) }));
-        finished.downloaded.extend(bodies.into_iter().map(|message| Downloaded { message, body: Err(why.to_owned()) }));
+        finished.sourced.extend(sources.into_iter().map(|message| Sourced { message, source: Err(why.to_string()) }));
+        finished.downloaded.extend(bodies.into_iter().map(|message| Downloaded { message, body: Err(why.clone()) }));
     }
 
     /// Hands the worker the next message waiting, when it is free: one its server still has. Those
@@ -188,7 +188,7 @@ impl Downloads {
             };
             let Some(copy) = store.server_copy(message) else {
                 match kind {
-                    Kind::Whole => finished.downloaded.push(Downloaded { message, body: Err(GONE.to_owned()) }),
+                    Kind::Whole => finished.downloaded.push(Downloaded { message, body: Err(ServerError::Refused(GONE.to_owned())) }),
                     Kind::Source => finished.sourced.push(Sourced { message, source: Err(GONE.to_owned()) }),
                 }
                 continue;
@@ -244,8 +244,9 @@ fn download(session: &mut dyn Session, job: Download) -> Read {
 fn keep(store: &mut MailStore, message: MessageId, content: Result<Content, ServerError>) -> Downloaded {
     let body = match content {
         // Kept only while the message is still here: gone meanwhile, most likely, when it isn't.
-        Ok(content) => take_whole(store, message, content).map_err(|err| format!("Ore couldn’t keep it: {err}.")),
-        Err(why) => Err(why.to_string()),
+        Ok(content) => take_whole(store, message, content)
+            .map_err(|err| ServerError::Garbled(format!("Ore couldn’t keep it: {err}."))),
+        Err(why) => Err(why),
     };
     Downloaded { message, body }
 }

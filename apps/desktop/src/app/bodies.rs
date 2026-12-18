@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::document::{Document, Href, ImageSource, SourceId};
-use ore_core::{Body, InlineImage, MessageId, Unsubscribe};
+use ore_core::{Body, InlineImage, MessageId, ServerError, Unsubscribe};
 use ore_feature_composer::ComposerId;
 use ore_feature_reader::{self as reader, Picture, Reading};
 use ore_mime::document::of_body;
@@ -108,7 +108,7 @@ enum Stage {
     /// None was saved and none is on a server Ore reaches, or it couldn't be read.
     Unavailable,
     /// Its server couldn't give it, for this reason.
-    Failed(String),
+    Failed(ServerError),
 }
 
 /// What brings pictures in: Rune's image cache decodes them, the fetcher gets those on the web.
@@ -256,7 +256,7 @@ impl Bodies {
 
     /// `message`'s body came from its server, or why it didn't. True when that changed what the
     /// reader draws.
-    pub(crate) fn downloaded(&mut self, message: MessageId, body: Result<Body, String>) -> bool {
+    pub(crate) fn downloaded(&mut self, message: MessageId, body: Result<Body, ServerError>) -> bool {
         // Not shown since, or downloaded ahead of being shown.
         if !self.is_at(message, |stage| matches!(stage, Stage::Fetching | Stage::Downloading)) {
             return false;

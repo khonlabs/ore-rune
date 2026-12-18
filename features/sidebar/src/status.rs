@@ -46,7 +46,7 @@ pub(crate) fn mark<H: SidebarHost>(account: &Account, status: &Status, key: Stri
         .control_size(ControlSize::Small)
         .label("Update Password…")
         .help(why)
-        .on_press(move |host: &mut H| host.update_password(id))
+        .on_press(move |host: &mut H| host.reconnect(id))
         .build(k);
     Some(button.key(key))
 }

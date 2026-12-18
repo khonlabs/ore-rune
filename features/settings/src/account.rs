@@ -340,7 +340,7 @@ fn address(account: &Account, k: &Kit) -> El {
 /// changes it with their provider, or revokes it.
 fn password<H: SettingsHost>(id: AccountId, k: &Kit) -> El {
     let button = Button::new("Update Password…")
-        .on_press(move |host: &mut H| host.update_password(id))
+        .on_press(move |host: &mut H| host.reconnect(id))
         .build(k)
         .key("settings-update-password");
     let detail = "Kept in your system’s credential store. Enter it again here once you change it with your provider.";

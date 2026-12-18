@@ -260,7 +260,7 @@ fn waiting_section<H: CalendarHost>(accounts: &[&Account], k: &Kit) -> SidebarSe
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .help("Sign in again to let Ore read this account’s calendars")
-            .on_press(move |host: &mut H| host.sign_in_again(id))
+            .on_press(move |host: &mut H| host.reconnect(id))
             .build(k)
             .key(format!("calendar-account-{}-sign-in", id.0));
         let address = rune::text(account.email.clone()).font(k.ty.ui).color(k.c.text_base).truncate().shrink();

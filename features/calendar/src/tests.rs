@@ -141,7 +141,7 @@ impl CalendarHost for Host {
         }
     }
 
-    fn sign_in_again(&mut self, account: AccountId) {
+    fn reconnect(&mut self, account: AccountId) {
         self.signing_in.push(account);
     }
 

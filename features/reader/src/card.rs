@@ -4,7 +4,7 @@
 
 use std::f32::consts::PI;
 
-use ore_core::{Address, Attachment, Message, MessageId};
+use ore_core::{Address, Attachment, Message, MessageId, ServerError};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
@@ -262,7 +262,7 @@ pub(crate) fn loading(message: MessageId, scheme: &Scheme) -> El {
 }
 
 /// Why `message`'s server couldn't give its body, and the button that tries again.
-pub(crate) fn download_failed<H: ReaderHost>(message: MessageId, why: &str, scheme: &Scheme) -> El {
+pub(crate) fn download_failed<H: ReaderHost>(message: MessageId, why: &ServerError, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let again = Button::new("Try Again")
         .control_size(ControlSize::Small)

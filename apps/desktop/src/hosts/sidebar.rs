@@ -37,7 +37,7 @@ impl SidebarHost for App {
         self.account_status(account)
     }
 
-    fn update_password(&mut self, account: AccountId) {
+    fn reconnect(&mut self, account: AccountId) {
         accounts::renew(self, account);
     }
 

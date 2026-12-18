@@ -2387,6 +2387,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   TLS/STARTTLS, username ของ IMAP และ SMTP); `Problem { field, why }` บอกช่องแรกที่ต้องแก้ (ที่อยู่เต็ม, ยังไม่มีใน Ore,
   host เป็นแค่ชื่อ server, port เป็นเลข port); `Trial` = server ที่จะลอง + username ที่ลองตามลำดับต่อ server (iCloud: IMAP ลองชื่อหน้า
   `@` ก่อน, SMTP ลองที่อยู่เต็มก่อน); `Trial::renewing(account)` ลอง server ที่ account ใช้อยู่ด้วย username ที่มันรับแล้ว;
+  `Reconnection::of(account)` = ทางเดียวที่บอกว่า account sign in ใหม่อย่างไร: `Password(Trial)` หรือ `Web(Renewal)`, ไม่มีสำหรับ
+  account ที่ไม่มีอะไรให้ Ore เก็บ (sheet, sidebar, Settings และ reader ใช้ตัวนี้ตัวเดียว);
   `Trial::account(id, servers)` = account ใหม่พร้อม username ที่ server รับ; `why_not(NotSignedIn)` = ประโยคที่บอกว่า server
   ไหนไม่รับเพราะอะไร (iCloud: เตือนเรื่อง app-specific password; Gmail: app password และ IMAP ที่ผู้ดูแล Workspace ปิดได้); `MailStore::fresh_account_id(random)` = id สุ่ม 63 bit ที่ไม่ซ้ำ
 - **domain ของเว็บ (`adding::web`)** — `Service::Google | Microsoft` (`Service::of(provider)`: Gmail, Microsoft),
@@ -2421,8 +2423,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **ทางเข้า** — หน้า welcome (`accounts::welcome`) แทนทั้งหน้าต่างเมื่อเมลเปิดแล้วไม่มี account: ปุ่มต่อ `Offer`;
   ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ footer ของ sidebar ข้าง Settings; Settings › Accounts มีการ์ด Add Account ใต้
   รายการ (`SettingsHost::add_account`); Password Required: กุญแจข้างชื่อ account ใน sidebar กดได้เมื่อ account รอ sign in
-  และมี server (`SidebarHost::update_password`), หน้า account ใน Settings มีแถว Password สำหรับ account ที่มี server
-  (`SettingsHost::update_password`) — เปลี่ยนรหัสก่อน server ปฏิเสธได้; account ที่ sign in บนหน้าของ service ได้ Sign In
+  และมี server (`SidebarHost::reconnect`), หน้า account ใน Settings มีแถว Password สำหรับ account ที่มี server
+  (`SettingsHost::reconnect`) — เปลี่ยนรหัสก่อน server ปฏิเสธได้; account ที่ sign in บนหน้าของ service ได้ Sign In
   Required จากทางเข้าเดียวกัน (`accounts::renew`); sheet ทับ Settings และ Esc ปิดแค่ sheet
 - **app (`app/signing_in`)** — `SignIns`: ทุก `Attempt` ได้ worker ของตัวเอง (`rune::task::spawn("ore-sign-in")`) ที่ sign in
   ผ่าน `Outside.sign_in: Arc<dyn SignIn>` (`Network` = `ore_sync::sign_in` กับ `Credentials::given`; `Nowhere` ใน demo,

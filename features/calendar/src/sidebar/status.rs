@@ -46,7 +46,7 @@ pub(super) fn mark<H: CalendarHost>(account: AccountId, status: &Status, zone: &
         .control_size(ControlSize::Small)
         .label("Sign In Again…")
         .help(why)
-        .on_press(move |host: &mut H| host.sign_in_again(account))
+        .on_press(move |host: &mut H| host.reconnect(account))
         .build(k);
     Some(button.key(key))
 }

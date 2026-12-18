@@ -71,7 +71,8 @@ use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{
-    AccountId, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, Tabs, Unsubscribe,
+    AccountId, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, ServerError, Tabs,
+    Unsubscribe,
 };
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
@@ -231,9 +232,10 @@ pub enum Reading<'a> {
     Read(&'a Document),
     /// Not to be had (on no server Ore reaches, or not readable): its preview stands in.
     Unavailable,
-    /// Its server couldn't give it, for this reason: its preview stands in, under why and a way
-    /// to try again.
-    Failed(&'a str),
+    /// Its server couldn't give it, for this reason: its preview stands in, under why and the
+    /// way to have it after all: trying again, or reconnecting an account its server no longer
+    /// lets in.
+    Failed(&'a ServerError),
 }
 
 impl<'a> Reading<'a> {

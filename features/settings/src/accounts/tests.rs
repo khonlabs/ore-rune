@@ -349,7 +349,7 @@ fn an_account_whose_password_ore_keeps_can_be_given_a_new_one() {
     let mut rt = account(PERSONAL);
     tab_to(&mut rt, "settings-update-password");
     click(&mut rt, "settings-update-password");
-    assert_eq!(rt.state.passwords, [PERSONAL]);
+    assert_eq!(rt.state.reconnected, [PERSONAL]);
 
     let rt = account(WORK);
     assert!(!shown(&rt, "settings-update-password"), "it signs in with no password Ore keeps");

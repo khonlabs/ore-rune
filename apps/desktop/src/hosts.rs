@@ -114,7 +114,7 @@ impl CalendarHost for App {
         App::people_matching(self, typed, limit)
     }
 
-    fn sign_in_again(&mut self, account: AccountId) {
+    fn reconnect(&mut self, account: AccountId) {
         accounts::renew(self, account);
     }
 
@@ -200,7 +200,7 @@ impl SettingsHost for App {
         accounts::add(self, Offer::default());
     }
 
-    fn update_password(&mut self, id: AccountId) {
+    fn reconnect(&mut self, id: AccountId) {
         accounts::renew(self, id);
     }
 

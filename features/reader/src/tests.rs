@@ -47,7 +47,7 @@ pub(crate) struct Host {
     /// Whether a message is being written over the foot of the reader.
     pub(crate) writing: bool,
     /// The bodies their servers couldn't give, each with why.
-    pub(crate) failed: HashMap<MessageId, String>,
+    pub(crate) failed: HashMap<MessageId, ServerError>,
     /// The bodies the person asked for again.
     pub(crate) asked_again: Vec<MessageId>,
     /// The logos the host has, by the address of who writes from their company.
@@ -507,7 +507,7 @@ fn a_body_its_server_couldnt_give_says_why_over_its_preview_and_tries_again() {
     let (failed, again) = (format!("reader-download-failed-{}", open.0), format!("reader-download-again-{}", open.0));
     rt.update(|host, _| {
         host.bodies.clear();
-        host.failed.insert(open, "No connection.".to_owned());
+        host.failed.insert(open, ServerError::Unavailable("No connection.".to_owned()));
     });
     settle(&mut rt);
     assert!(rt.find(&failed).is_some());

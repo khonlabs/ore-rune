@@ -75,9 +75,9 @@ pub trait SettingsHost: 'static {
     fn open_link(&mut self, href: &Href, tx: &mut Tx);
     /// Opens the way to add an account, over Settings.
     fn add_account(&mut self);
-    /// Opens the way to give account `id` a new password, over Settings: one it signs in with, which
-    /// Ore keeps.
-    fn update_password(&mut self, id: AccountId);
+    /// Opens the way to sign account `id` in again, over Settings: with a new password, or on its
+    /// service's page.
+    fn reconnect(&mut self, id: AccountId);
     /// Which app opens email links, where the system says and lets Ore become it; `None` where
     /// it doesn't, and General leaves the row out.
     fn mail_app(&self) -> Option<&MailApp>;
