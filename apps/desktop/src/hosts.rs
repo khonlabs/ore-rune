@@ -170,7 +170,7 @@ impl SettingsHost for App {
     }
 
     fn shortcuts(&self) -> Vec<ShortcutGroup> {
-        shell::shortcuts()
+        shell::shortcuts(self)
     }
 
     fn store(&self) -> &MailStore {
@@ -581,6 +581,10 @@ impl ReaderHost for App {
 
     fn add_file_to_assistant(&mut self, message: MessageId, part: &str) {
         ore_feature_assistant::add_file(self, message, part);
+    }
+
+    fn has_tabs(&self) -> bool {
+        App::has_tabs(self)
     }
 
     fn open_in_tab(&mut self, message: MessageId) {

@@ -1,7 +1,9 @@
 //! The scenes of the window's tabs, and of the panes side by side in one.
 
 use ore_core::fixture;
+use ore_feature_settings::{Choice, Spot};
 use ore_feature_workspace::Shows;
+use rune::PointerPress;
 
 use super::super::App;
 use super::assistant::claude;
@@ -11,6 +13,25 @@ use super::scene_reading;
 pub(super) fn new_tab(s: &mut App) {
     scene_reading(s, fixture::WORK_INBOX);
     s.new_tab();
+}
+
+/// …the tabs' context menu open, over the strip.
+pub(super) fn tabs_menu(s: &mut App) {
+    new_tab(s);
+    s.workspace.open_menu(PointerPress { x: 640.0, y: 26.0 });
+}
+
+/// Settings, opened from the tabs' menu at the switch that turns them off.
+pub(super) fn settings_tabs(s: &mut App) {
+    new_tab(s);
+    s.settings.open_at(Spot::WindowTabs);
+}
+
+/// The window without tabs, the calendar beside the mail.
+pub(super) fn without_tabs(s: &mut App) {
+    new_tab(s);
+    s.make_choice(Choice::WindowTabs(false));
+    s.open_pane(Shows::Calendar);
 }
 
 /// Everything at once: the list, the conversation, the assistant and the calendar, on a wide screen.

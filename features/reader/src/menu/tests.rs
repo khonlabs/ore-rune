@@ -111,6 +111,15 @@ fn a_row_opens_in_a_tab_of_its_own_and_several_conversations_do_not() {
 }
 
 #[test]
+fn a_row_is_offered_no_tab_of_its_own_where_the_window_works_without_tabs() {
+    let (mut rt, rows) = inbox();
+    rt.update(|host, _| host.window_tabs = false);
+    right_click(&mut rt, rows[1]);
+    assert!(rt.find("reader-menu-flag").is_some(), "the menu opens");
+    assert!(rt.find("reader-menu-open-in-tab").is_none());
+}
+
+#[test]
 fn the_menu_adds_its_messages_to_the_assistant_where_there_is_one() {
     let (mut rt, rows) = inbox();
     right_click(&mut rt, rows[1]);

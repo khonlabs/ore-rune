@@ -51,6 +51,8 @@ const EVENT_ALERTS: &str = "notifications.event-alerts";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
 /// The window's tabs and their panes, as `workspace::KeptWorkspace` writes them.
 const TABS: &str = "window.tabs";
+/// Whether the window works in tabs at all.
+const USE_TABS: &str = "window.use-tabs";
 const CALENDAR_VIEW: &str = "calendar.view";
 const WEEK_START: &str = "calendar.week-start";
 const WEEKENDS: &str = "calendar.weekends";
@@ -146,6 +148,7 @@ impl Kept {
             arrangement: Arrangement::restore(&order, closed.into_iter().map(AccountId)),
             choices: Choices {
                 appearance: appearance.unwrap_or(defaults.appearance),
+                window_tabs: prefs.get(USE_TABS).unwrap_or(defaults.window_tabs),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
                 sender_logos: prefs.get(SENDER_LOGOS).unwrap_or(defaults.sender_logos),
                 group_conversations: prefs.get(GROUP_CONVERSATIONS).unwrap_or(defaults.group_conversations),
@@ -322,6 +325,7 @@ impl Writer {
                 prefs.set(SIDEBAR_ORDER, &order).and_then(|()| prefs.set(CLOSED_ACCOUNTS, &closed))
             }
             Preference::Choice(Choice::Appearance(appearance)) => prefs.set(APPEARANCE, appearance.name()),
+            Preference::Choice(Choice::WindowTabs(on)) => prefs.set(USE_TABS, &on),
             Preference::Choice(Choice::RemoteContent(remote_content)) => {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
             }

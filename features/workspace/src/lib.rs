@@ -7,6 +7,10 @@
 //! Each tab has its own place in the mail, kept while another shows ([`Place`]). In a window without
 //! room for every pane, those used last show and the rest wait in the top bar ([`Fit`]).
 //!
+//! The person can work without tabs: the host then draws no strip and keeps one tab
+//! ([`Workspace::close_others`]). The strip's context menu shows them where they turn tabs off, and
+//! so where to turn them back on ([`WorkspaceHost::show_tabs_setting`]).
+//!
 //! The workspace knows what each pane shows, never how: the app draws what is in it
 //! ([`WorkspaceHost::body`]).
 
@@ -19,7 +23,7 @@ mod model;
 mod strip;
 
 use ore_ui::Scheme;
-use rune::El;
+use rune::{El, Tx};
 
 pub use add::{Addition, away, button};
 pub use fit::Fit;
@@ -43,6 +47,9 @@ pub trait WorkspaceHost: 'static {
     fn new_tab(&mut self);
     fn show_tab(&mut self, tab: TabId);
     fn close_tab(&mut self, tab: TabId);
+    /// Shows the person the setting that turns the tabs off, for them to turn them off there and
+    /// know where to turn them back on. `tx` is the window's.
+    fn show_tabs_setting(&mut self, tx: &mut Tx);
     /// Opens a pane of `shows` in the tab that shows, beside its others.
     fn open_pane(&mut self, shows: Shows);
     /// Closes the pane of `shows` and what it holds.

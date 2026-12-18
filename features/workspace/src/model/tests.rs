@@ -145,6 +145,25 @@ fn the_only_tab_never_closes() {
 }
 
 #[test]
+fn closing_the_others_keeps_the_tab_that_shows_as_it_was() {
+    let mut workspace = Workspace::default();
+    workspace.open_tab(&[Shows::Calendar], Place::default(), reading(1));
+    let middle = workspace.open_tab(&[], Place::default(), reading(2));
+    workspace.open(Shows::Chat);
+    workspace.open_tab(&[], Place::default(), reading(3));
+    workspace.show_tab(middle, reading(4));
+
+    workspace.close_others();
+    assert_eq!(workspace.tabs().len(), 1);
+    assert_eq!(workspace.tab().id, middle);
+    assert_eq!(shows(&workspace), [Shows::List, Shows::Page, Shows::Chat], "its panes stay");
+    assert_eq!(workspace.neighbour(1), middle, "there is no other to go to");
+
+    workspace.close_others();
+    assert_eq!((workspace.tabs().len(), workspace.tab().id), (1, middle), "alone, it stays");
+}
+
+#[test]
 fn stepping_through_the_tabs_goes_round() {
     let mut workspace = Workspace::default();
     let first = workspace.tab().id;

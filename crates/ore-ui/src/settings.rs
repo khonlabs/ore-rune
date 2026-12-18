@@ -45,6 +45,14 @@ pub fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<O
         .children(control.into())
 }
 
+/// How thick the outline of a setting the person was sent to is: as a row a menu acts on.
+const MARK: f32 = 2.0;
+
+/// `setting`, outlined as the one the person was sent to, in its card's corners, for them to find it.
+pub fn marked(k: &Kit, setting: El) -> El {
+    setting.radius(k.radius.md).outline(MARK, -MARK, k.c.border_focus)
+}
+
 /// The hairline between two rows of a card, inset as the rows are.
 fn hairline(k: &Kit) -> El {
     row().w_full().px(space::MD).child(Divider::horizontal().build(k))

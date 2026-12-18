@@ -1,4 +1,5 @@
 use ore_core::{Action, MailIntent, fixture};
+use ore_feature_settings::Choice;
 use ore_feature_workspace::{Shows, Stand};
 use rune::Key;
 
@@ -91,6 +92,60 @@ fn the_calendar_is_gone_to_where_it_is_open_rather_than_opened_twice() {
     assert_eq!((app.half(), app.workspace.tabs().len()), (Half::Mail, 2));
     app.show_half(Half::Calendar);
     assert_eq!((app.half(), app.workspace.tabs().len()), (Half::Calendar, 2));
+}
+
+#[test]
+fn turning_tabs_off_keeps_the_tab_that_shows_where_the_person_was_in_it() {
+    let (mut app, _) = reading(PERSONAL);
+    app.new_tab();
+    app.open_scope(WORK);
+    let other = rows(&app)[0];
+    app.open_message(other);
+    let shown = app.workspace.tab().id;
+
+    app.make_choice(Choice::WindowTabs(false));
+    assert_eq!(app.workspace.tabs().len(), 1);
+    assert_eq!(app.workspace.tab().id, shown);
+    assert_eq!((app.scope, app.selection.open()), (WORK, Some(other)), "the person stays where they were");
+
+    app.make_choice(Choice::WindowTabs(true));
+    assert_eq!(app.workspace.tabs().len(), 1, "turned back on, tabs start from the one there is");
+    assert!(app.new_tab());
+}
+
+#[test]
+fn without_tabs_nothing_opens_another_and_the_calendar_comes_beside_the_mail() {
+    let (mut app, read) = reading(PERSONAL);
+    app.make_choice(Choice::WindowTabs(false));
+    assert!(!app.new_tab());
+    app.open_in_tab(rows(&app)[1]);
+    assert_eq!(app.workspace.tabs().len(), 1);
+    assert_eq!(app.selection.open(), Some(read), "the message open stays open");
+
+    app.show_half(Half::Calendar);
+    assert_eq!((app.half(), app.workspace.tabs().len()), (Half::Calendar, 1));
+    assert_eq!(open_panes(&app), [Shows::List, Shows::Page, Shows::Calendar]);
+    app.show_half(Half::Mail);
+    assert_eq!((app.half(), app.workspace.tabs().len()), (Half::Mail, 1));
+
+    // With only the calendar left, the mail comes back beside it.
+    app.close_pane(Shows::List);
+    app.close_pane(Shows::Page);
+    assert_eq!(open_panes(&app), [Shows::Calendar]);
+    app.show_half(Half::Mail);
+    assert_eq!(open_panes(&app), [Shows::List, Shows::Page, Shows::Calendar]);
+    assert_eq!(app.half(), Half::Mail);
+}
+
+#[test]
+fn starting_without_tabs_keeps_the_tab_that_showed() {
+    let mut app = demo();
+    app.new_tab();
+    app.show_half(Half::Calendar);
+    app.choices.window_tabs = false;
+    app.keep_to_one_tab();
+    assert_eq!(app.workspace.tabs().len(), 1);
+    assert_eq!(app.half(), Half::Calendar, "the tab that showed is the one kept");
 }
 
 #[test]
