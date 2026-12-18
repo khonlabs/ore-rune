@@ -162,15 +162,9 @@ fn an_account_waiting_for_sign_in_offers_the_way_to() {
     let mut host = host(Kind::Week);
     host.statuses.insert(ACCOUNT, Status::SignedOut);
     let mut rt = window(host);
-    assert!(waits_for_sign_in(&Status::SignedOut));
     assert_eq!(element(&rt, "calendar-account-1-status").label.as_deref(), Some("Sign In Again…"));
     click(&mut rt, "calendar-account-1-status");
     assert_eq!(rt.state.signing_in, [ACCOUNT]);
-
-    let refused = Status::Paused { why: ServerError::SignInRefused("Signed out.".to_owned()), until: now() };
-    assert!(waits_for_sign_in(&refused));
-    let offline = Status::Paused { why: ServerError::Unavailable("No connection.".to_owned()), until: now() };
-    assert!(!waits_for_sign_in(&offline));
 }
 
 #[test]

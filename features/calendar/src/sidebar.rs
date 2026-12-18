@@ -22,7 +22,6 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 use crate::look::calendar_tint;
 use crate::{CalendarHost, search};
 
-use status::waits_for_sign_in;
 
 /// The side of a calendar's box, and how round its corners are.
 const BOX: f32 = 14.0;
@@ -52,7 +51,7 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, footer: El, layer: &mut 
             calendars.iter().copied().filter(|calendar| calendar.account == account.id && !calendar.hidden).collect();
         if !listed.is_empty() {
             sidebar = sidebar.section(account_section(host, account, status.as_ref(), &listed, k));
-        } else if status.as_ref().is_some_and(waits_for_sign_in) {
+        } else if status.as_ref().is_some_and(|status| status.waits_for_sign_in().is_some()) {
             waiting.push(account);
         }
     }

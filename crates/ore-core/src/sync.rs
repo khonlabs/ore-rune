@@ -227,6 +227,18 @@ pub enum Status {
     SignedOut,
 }
 
+impl Status {
+    /// Why the account waits for the person to sign in again before Ore asks its server anything
+    /// more, as [`State::waits_for_sign_in`] says; none when it doesn't.
+    pub fn waits_for_sign_in(&self) -> Option<ServerError> {
+        match self {
+            Self::SignedOut => Some(ServerError::NoCredentials),
+            Self::Paused { why: why @ ServerError::SignInRefused(_), .. } => Some(why.clone()),
+            Self::Checking | Self::Updated(_) | Self::Failed(_) | Self::Paused { .. } => None,
+        }
+    }
+}
+
 /// A pass under way: the job with the account's worker, and what comes after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pass {

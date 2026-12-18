@@ -36,7 +36,7 @@ pub(crate) fn mark<H: SidebarHost>(account: &Account, status: &Status, key: Stri
         Status::Failed(why) => (&icons::WARNING, c.warning.icon, why.to_string()),
     };
     let glyph = icon(glyph, SIDE).color(ink);
-    let waits_for_password = waits_for_sign_in(status) && account.provider.servers().is_some();
+    let waits_for_password = status.waits_for_sign_in().is_some() && account.provider.servers().is_some();
     if !waits_for_password {
         return Some(glyph.key(key).label(why.clone()).help(why));
     }
@@ -49,12 +49,6 @@ pub(crate) fn mark<H: SidebarHost>(account: &Account, status: &Status, key: Stri
         .on_press(move |host: &mut H| host.reconnect(id))
         .build(k);
     Some(button.key(key))
-}
-
-/// Whether the account waits for the person to sign in again before Ore asks its servers anything
-/// more.
-fn waits_for_sign_in(status: &Status) -> bool {
-    matches!(status, Status::SignedOut | Status::Paused { why: ServerError::SignInRefused(_), .. })
 }
 
 /// Why the account is paused, and when Ore tries again on its own.
