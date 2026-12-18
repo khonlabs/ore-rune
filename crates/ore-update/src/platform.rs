@@ -11,7 +11,7 @@ use rune_update::service::MakePlatform;
 use rune_update::store::UpdateStore;
 use rune_update::transport::{Transport, UreqTransport};
 
-use crate::{APP, ARTIFACT, CHANNEL, Copy, FEED, PUBLIC_KEYS};
+use crate::{APP, ARTIFACT, CHANNEL, Copy, FEED};
 
 /// The platform for the copy this process runs from, made on the updater's worker; none where it
 /// can't keep itself current, and the updater says so.
@@ -20,10 +20,6 @@ pub(crate) fn for_this_copy(config: UpdaterConfig, store: Arc<dyn UpdateStore>) 
         let exe = std::env::current_exe().ok()?;
         #[cfg(windows)]
         crate::windows::settle(&exe, &config);
-        if PUBLIC_KEYS.is_empty() {
-            eprintln!("updater: off: no release signing key is built in (ore_update::PUBLIC_KEYS)");
-            return None;
-        }
         build(&exe, config, store)
     })
 }

@@ -48,6 +48,12 @@ fn only_a_signed_feed_that_never_goes_back_is_trusted() {
 }
 
 #[test]
+fn every_copy_holds_khon_labs_release_key() {
+    assert!(!PUBLIC_KEYS.is_empty(), "without a key no copy of Ore takes an update");
+    assert!(PUBLIC_KEYS.iter().all(|key| key.iter().any(|&byte| byte != 0)));
+}
+
+#[test]
 fn the_feed_is_one_the_updater_reads() {
     assert!(allowed_update_url(FEED), "{FEED} is HTTPS on a public host");
 }

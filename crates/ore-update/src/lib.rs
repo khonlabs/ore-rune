@@ -47,10 +47,17 @@ pub const CHANNEL: &str = "stable";
 pub const FEED: &str = "https://updates.khonlabs.com/ore/stable/latest.json";
 
 /// Khon Labs' release signing keys (Ed25519 public keys), as `rune-update-sign keygen` prints
-/// them: every download the feed names must be signed by one. scripts/release/setup-secrets.sh
-/// makes the key and keeps its secret half in the release workflow's secrets. Until one is here,
-/// no copy keeps itself current: an unsigned feed is never trusted.
-pub const PUBLIC_KEYS: &[[u8; 32]] = &[];
+/// them: every download the feed names must be signed by one. Its secret half is the release
+/// workflow's `ORE_UPDATE_SIGNING_KEY`, kept offline too. A new key goes in beside the old one, and
+/// the old one leaves only once no copy that trusts it alone is still about: a copy takes a feed
+/// signed by a key it holds, and no other.
+pub const PUBLIC_KEYS: &[[u8; 32]] = &[
+    // 2026-12-19, base64 MrQm/Afk9GMUYH6HWIbYPop6rXiFAkH1Za7hiTQaw34=
+    [
+        0x32, 0xb4, 0x26, 0xfc, 0x07, 0xe4, 0xf4, 0x63, 0x14, 0x60, 0x7e, 0x87, 0x58, 0x86, 0xd8, 0x3e, 0x8a, 0x7a,
+        0xad, 0x78, 0x85, 0x02, 0x41, 0xf5, 0x65, 0xae, 0xe1, 0x89, 0x34, 0x1a, 0xc3, 0x7e,
+    ],
+];
 
 /// Wakes the window from the updater's worker: Rune's own waker type.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;

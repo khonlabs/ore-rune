@@ -3087,8 +3087,9 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
 
 - **feed** — `https://updates.khonlabs.com/ore/stable/latest.json` (`schema: 1`, app `ore`, artifact `desktop`, channel `stable`;
   repo `khonlabs/updates`, ไฟล์ดาวน์โหลดอยู่ที่ GitHub release ของ ore-rune): ทุก target มี Ed25519 signature ของ key Khon Labs
-  (`ore_update::PUBLIC_KEYS`, `SignatureMode::Required`) และ `sequence` ห้ามถอย (`enforce_monotonic_sequence`); `PUBLIC_KEYS` ว่าง
-  → ไม่มี platform (`View::Disabled`) แถวหายไป ไม่เชื่อ feed ที่ไม่ sign. targets: `darwin-aarch64` (zip ของ Ore.app, แตกด้วย
+  (`ore_update::PUBLIC_KEYS`, `SignatureMode::Required`) และ `sequence` ห้ามถอย (`enforce_monotonic_sequence`); secret half คือ
+  `ORE_UPDATE_SIGNING_KEY` ของ workflow (เก็บ offline ด้วย), เปลี่ยน key = ใส่ key ใหม่ข้าง key เดิมก่อน แล้วค่อยถอด key เดิม
+  เมื่อไม่มี copy ที่เชื่อแค่ key เดิมเหลือแล้ว. targets: `darwin-aarch64` (zip ของ Ore.app, แตกด้วย
   ditto), `macos-arm64-dmg` (ดาวน์โหลดเองเมื่อ app แทนตัวเองไม่ได้), `windows-x64` (zip: `ore.exe` + notices), `windows-x64-setup`,
   `linux-x64-appimage`. `release.json` เดิมยังเขียนต่อเป็นสะพานให้ copy ก่อนย้ายมา `rune-update`
 - **`ore-update`** — แค่ config ของ Ore: `Copy` (bundle id, version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
