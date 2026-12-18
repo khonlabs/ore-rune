@@ -532,6 +532,10 @@ impl ReaderHost for App {
         self.bodies.forget(message);
     }
 
+    fn reconnect(&mut self, account: AccountId) {
+        accounts::renew(self, account);
+    }
+
     fn logo(&self, email: &str) -> Option<&Image> {
         App::logo(self, email)
     }

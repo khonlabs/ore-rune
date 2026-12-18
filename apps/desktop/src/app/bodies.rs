@@ -279,6 +279,20 @@ impl Bodies {
         self.loader.fetcher.drop_waiting(|job| job.of == Of::Message(message));
     }
 
+    /// Forgets each body its server couldn't give of the messages `of` picks, as
+    /// [`forget`](Self::forget) does: their account signed in again.
+    pub(crate) fn forget_failed(&mut self, of: impl Fn(MessageId) -> bool) {
+        let failed: Vec<MessageId> = self
+            .kept
+            .iter()
+            .filter(|(message, kept)| matches!(kept.stage, Stage::Failed(_)) && of(**message))
+            .map(|(message, _)| *message)
+            .collect();
+        for message in failed {
+            self.forget(message);
+        }
+    }
+
     /// Whether `message`'s body is kept, at a stage `at` accepts.
     fn is_at(&self, message: MessageId, at: impl Fn(&Stage) -> bool) -> bool {
         self.kept.get(&message).is_some_and(|kept| at(&kept.stage))

@@ -523,10 +523,13 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   เมื่อมีพจนานุกรมของระบบ — ไม่ใช่ link พจนานุกรม ICU4X (~3.8 MB) เข้า Ore บน macOS
 - **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
   - body ขอจาก disk thread ตอนข้อความถูกแสดง; ไม่มีบน disk → `App::body_missing` ขอจาก server ของมัน (`app/sync`)
-    (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(why)); reader เห็นเป็น `Reading`: Pending
+    (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(`ServerError`)); reader เห็นเป็น `Reading`: Pending
     (ไม่แสดงอะไรช่วงที่ปกติใช้ — ไม่ให้หน้ากระโดดจาก preview เป็น body — แล้วเป็น `Loader` เมื่อนานถึง 0.5 s), Read (Document),
     Unavailable (ไม่มี body และไม่อยู่บน server ที่ Ore ไปถึง หรืออ่านไม่ได้ — แสดง preview แทน), Failed (server ให้ไม่ได้:
-    callout เตือนบอกเหตุผล + Try Again เหนือ preview; Try Again = `Bodies::forget` ให้อ่านใหม่ disk ก่อนแล้ว server)
+    callout เตือนบอกเหตุผล + Try Again เหนือ preview; Try Again = `Bodies::forget` ให้อ่านใหม่ disk ก่อนแล้ว server;
+    server ไม่ให้ account เข้าแล้ว (`wants_sign_in`) และ account มี `Reconnection` → ปุ่ม Reconnect… (`reader-reconnect-{id}`,
+    `ReaderHost::reconnect` → `accounts::renew`) แทน Try Again เพราะขอซ้ำไม่ช่วย; sign in ใหม่สำเร็จ (`end_sign_in` →
+    `App::reconnected`) → `Bodies::forget_failed` ของ account นั้น body จึงมาเองโดยไม่ต้องกดอะไรอีก)
   - body ที่ server ให้ไม่ได้ถูกปล่อยเมื่อไม่ได้แสดง (แม้อยู่ใน 8 ล่าสุด) เปิดอีกครั้งจึงลองใหม่
   - body ไม่เกิน 64 KB แปลงเป็น Document ใน frame ที่มาถึง (~1 ms); ยาวกว่านั้นแปลงบน worker (`rune::task::spawn`)
   - รูป `cid:` มาจาก `InlineImage` ที่มากับ body ซึ่งเก็บไว้คู่กับ Document

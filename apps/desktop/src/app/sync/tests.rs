@@ -720,9 +720,10 @@ fn nothing_is_downloaded_while_the_account_waits_for_the_person_to_sign_in_again
     settle(&mut rt, &woken);
     let before = server.calls();
 
-    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    let m3 = open(&mut rt, &woken, MailboxRole::Trash, "m3");
     assert!(shows(&rt, "Couldn’t download this message. The server turned down the password."));
     assert_eq!(server.calls(), before, "not one more sign-in for the server to turn down");
+    assert!(rt.find(&format!("reader-reconnect-{}", m3.0)).is_none(), "nothing Ore keeps signs it in again");
 }
 
 /// The demo account `--demo` opens: its mailboxes and sample mail come from its server in memory,

@@ -150,7 +150,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
         (_, Reading::Pending) => content = content.child(card::loading(id, scheme)),
         (_, Reading::Unavailable) => content = content.child(card::preview(message, host.text_scale(), scheme)),
         (_, Reading::Failed(why)) => {
-            content = content.child(card::download_failed::<H>(id, why, scheme));
+            content = content.child(card::download_failed(host, message, why, scheme));
             content = content.child(card::preview(message, host.text_scale(), scheme));
         }
     }

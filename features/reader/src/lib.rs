@@ -176,6 +176,10 @@ pub trait ReaderHost: 'static {
     fn is_writing(&self) -> bool;
     /// Tries again for `message`'s body, which its server couldn't give.
     fn download_again(&mut self, message: MessageId);
+    /// Opens the way to sign `account` in again, whose server no longer lets Ore download its
+    /// mail: its password, or its service's page. Once it signs in, the bodies its server
+    /// couldn't give come on their own.
+    fn reconnect(&mut self, account: AccountId);
     /// The logo of the company `email` writes from, where one is to be had and the person shows
     /// them: a message from it shows it in place of the sender's initials.
     fn logo(&self, email: &str) -> Option<&Image>;
