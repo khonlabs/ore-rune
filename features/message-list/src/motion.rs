@@ -4,20 +4,24 @@
 //! glide into place, rows in a new order slide, and another list (another scope, another tab of
 //! the Inbox) crossfades in. An edited search
 //! swaps its rows at once, and rows that only look different (read, flagged) stay still. Rows that
-//! come land in place: Rune holds still the rows of a list the person reads.
+//! come land in place: Rune holds still the rows of a list the person reads, and what comes above
+//! them is brought to the person as they chose ([`crate::came`]).
 
 use std::rc::Rc;
 
-use ore_core::{Gathering, SearchQuery};
+use ore_core::{Gathering, SearchQuery, Timestamp};
 
-use crate::{List, MessageListHost, list, rows};
+use crate::{List, MessageListHost, list, newer, rows};
 
-/// What the list shows: which list, the search it shows, and its rows, newest first.
+/// What the list shows: which list, the search it shows, and its rows, newest first, the first
+/// dated `top`.
 #[derive(Clone, Debug)]
 pub struct Shown {
-    list: List,
+    pub(crate) list: List,
     query: Option<Rc<SearchQuery>>,
-    rows: Rc<Gathering>,
+    pub(crate) rows: Rc<Gathering>,
+    /// When the first row was last added to: rows dated after it are newer than the top.
+    pub(crate) top: Option<Timestamp>,
 }
 
 /// How the list went from one [`Shown`] to the next.
@@ -56,10 +60,12 @@ impl Shown {
 
 /// What the list shows now.
 pub fn shown<H: MessageListHost>(host: &H) -> Shown {
+    let rows = rows(host);
     Shown {
         list: list(host),
         query: host.message_list().search.shown().map(|found| Rc::clone(&found.query)),
-        rows: rows(host),
+        top: rows.first().and_then(|row| newer::dated(host.store(), *row)),
+        rows,
     }
 }
 

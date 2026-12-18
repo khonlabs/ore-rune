@@ -14,6 +14,7 @@ use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, RemoteContent, SourceId};
+use ore_core::newer::Reveal;
 use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
@@ -378,6 +379,10 @@ impl MessageListHost for App {
 
     fn sort(&mut self, messages: &[MessageId], category: Category) {
         self.perform(MailIntent::new(Action::Sort(category), messages.iter().copied()));
+    }
+
+    fn newer_mail(&self) -> Reveal {
+        self.choices.newer_mail
     }
 }
 

@@ -30,6 +30,10 @@
 //! Under the last row, older mail than the list shows is asked for from the servers that hold it
 //! as the end of the list comes near ([`MessageListHost::load_older`]), and shows loading or why it
 //! couldn't be had ([`OlderMail`]).
+//!
+//! Over the rows, newer mail than the top that comes on its own while the person reads further
+//! down is brought to them as they chose ([`came`], [`MessageListHost::newer_mail`]): a button at
+//! the foot of the list goes up to it, or the list goes up on its own.
 
 #![forbid(unsafe_code)]
 
@@ -39,6 +43,7 @@ mod excerpts;
 mod field;
 mod hover;
 mod motion;
+mod newer;
 mod older;
 mod row;
 mod search;
@@ -52,6 +57,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
+use ore_core::newer::Reveal;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
 use ore_core::server_search;
@@ -66,6 +72,8 @@ pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
 pub use hover::RowAct;
 pub use motion::{Shown, shown};
+pub use newer::came;
+use newer::Place;
 pub use older::OlderMail;
 pub use search::BodySearch;
 use search::{Effect, Event, Search};
@@ -133,6 +141,9 @@ pub trait MessageListHost: 'static {
     /// Sorts `messages` into `category`'s tab, with all mail from their senders from now on, as
     /// rows let go on its tab are ([`ore_core::Action::Sort`]).
     fn sort(&mut self, messages: &[MessageId], category: Category);
+    /// How newer mail than the top of the list, come in while the person reads further down, is
+    /// brought to them ([`came`]).
+    fn newer_mail(&self) -> Reveal;
 }
 
 /// The list's own state.
@@ -164,6 +175,8 @@ pub struct MessageList {
     held_over: Option<Category>,
     /// How much is unread under each tab, kept until what it counts changes.
     counts: Selector<TabCounts>,
+    /// Where the person is in the rows, as far as newer mail than their top goes.
+    place: Place,
 }
 
 /// Which list shows. Each scrolls on its own, and another crossfades in: the end seen of one is
@@ -330,7 +343,11 @@ pub fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         Some(tabs) => list.child(tabs),
         None => list,
     };
-    list.child(listing(host, scheme))
+    let list = list.child(listing(host, scheme));
+    match newer::button(host, scheme) {
+        Some(button) => list.child(button),
+        None => list,
+    }
 }
 
 /// How many messages or conversations the list shows, and how many of the open scope's (of the tab
@@ -418,13 +435,26 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
             seen(host, visible);
             ask_excerpts(host);
             older::ask(host) | servers::ask_more(host)
-        });
+        })
+        .on_fully_visible_rows(|host: &mut H, whole| newer::in_view(host, whole));
 
-    let scroll_key = match list.search.shown() {
+    col()
+        .key(scroll_key(host))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(space::SM)
+        .scroll(ScrollSpec::default())
+        .child(rows_el)
+}
+
+/// What the rows' scroll is known by: a search's results', or the open scope's, and its tab's when
+/// it shows one. Each list scrolls on its own.
+fn scroll_key<H: MessageListHost>(host: &H) -> Cow<'static, str> {
+    match host.message_list().search.shown() {
         Some(_) => Cow::Borrowed("message-scroll-search"),
-        None => Cow::Owned(tabs::scroll_key(scope_key(scope), tabs::filter(host).map(|(category, _)| category))),
-    };
-    col().key(scroll_key).w_full().grow(1.0).min_h(0.0).px(space::SM).scroll(ScrollSpec::default()).child(rows_el)
+        None => Cow::Owned(tabs::scroll_key(scope_key(host.scope()), tabs::filter(host).map(|(category, _)| category))),
+    }
 }
 
 /// Chooses the row `by` rows down from what is chosen (up, when negative) on its own: ↓ and ↑.

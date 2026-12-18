@@ -1,6 +1,7 @@
 //! What the person chooses in Settings for the whole app: how it looks, whether pictures on the
 //! web load unasked, whether conversations read as threads or as chats and which end of a chat
-//! is newest, which tabs the Inbox has, how long a message sent can be taken back, whether Ore's
+//! is newest, how the list brings them mail newer than its top while they read further down, which
+//! tabs the Inbox has, how long a message sent can be taken back, whether Ore's
 //! icon counts the
 //! mail unread, which new mail Ore tells of and whether it alerts before events in the system's
 //! notifications, and whether single keys act on mail. The host keeps them between launches, in
@@ -13,6 +14,7 @@ use ore_core::Tabs;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
+use ore_core::newer::Reveal;
 use rune::ColorScheme;
 
 /// The person's choices, each at its default until they change it.
@@ -26,6 +28,9 @@ pub struct Choices {
     pub conversation_view: ConversationView,
     /// Which end of a chat the newest message is at.
     pub chat_order: ChatOrder,
+    /// How the message list brings the person mail newer than its top, come in while they read
+    /// further down: a button to go up to it, or going up on its own.
+    pub newer_mail: Reveal,
     /// How long a message sent is held for the person to take it back: one of
     /// [`UNDO_SEND_CHOICES`].
     pub undo_send: Duration,
@@ -50,8 +55,8 @@ pub struct Choices {
 impl Choices {
     /// The defaults: the system's appearance, pictures on the web on request, senders' logos,
     /// conversations as threads and the list by conversation, Gmail's tabs over the Inbox
-    /// (Promotions, Social, Updates), the newest message at the top of a chat, five seconds to
-    /// take a message back, the unread count on the icon, notifications of new mail in Primary, alerts
+    /// (Promotions, Social, Updates), the newest message at the top of a chat, a button for mail
+    /// newer than the top of the list, five seconds to take a message back, the unread count on the icon, notifications of new mail in Primary, alerts
     /// before events, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
@@ -61,6 +66,7 @@ impl Choices {
         group_conversations: true,
         inbox_tabs: Tabs::DEFAULT,
         chat_order: ChatOrder::NewestFirst,
+        newer_mail: Reveal::Button,
         undo_send: UNDO_SEND_CHOICES[1],
         unread_badge: true,
         notify_new_mail: Notify::Primary,
@@ -79,6 +85,7 @@ pub enum Choice {
     GroupConversations(bool),
     InboxTabs(Tabs),
     ChatOrder(ChatOrder),
+    NewerMail(Reveal),
     UndoSend(Duration),
     UnreadBadge(bool),
     NotifyNewMail(Notify),
@@ -96,6 +103,7 @@ impl Choices {
             Choice::GroupConversations(on) => self.group_conversations = on,
             Choice::InboxTabs(tabs) => self.inbox_tabs = tabs,
             Choice::ChatOrder(order) => self.chat_order = order,
+            Choice::NewerMail(reveal) => self.newer_mail = reveal,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
             Choice::UnreadBadge(on) => self.unread_badge = on,
             Choice::NotifyNewMail(notify) => self.notify_new_mail = notify,

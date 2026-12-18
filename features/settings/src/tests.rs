@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
+use ore_core::newer::Reveal;
 use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
 use ore_ui::{Contrast, Theme};
@@ -388,6 +389,16 @@ fn conversations_read_as_threads_or_as_chats_newest_first_or_last() {
             Choice::ConversationView(ConversationView::Thread),
         ]
     );
+}
+
+#[test]
+fn new_mail_above_the_list_brings_a_button_or_scrolls_up_to_it() {
+    let mut rt = opened();
+    assert_eq!(rt.state.choices.newer_mail, Reveal::Button);
+    pick_of(&mut rt, "settings-newer-mail", "Scroll Up");
+    assert_eq!(rt.state.choices.newer_mail, Reveal::Scroll);
+    pick_of(&mut rt, "settings-newer-mail", "Show Button");
+    assert_eq!(rt.state.made, [Choice::NewerMail(Reveal::Scroll), Choice::NewerMail(Reveal::Button)]);
 }
 
 #[test]
