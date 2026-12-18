@@ -324,7 +324,7 @@ pub enum Attempt {
 pub enum Event<'a> {
     /// Add Account: the sheet opens on the form for what is offered.
     Add(Offer),
-    /// Update Password or Sign In Again: the sheet opens on what `account` signs in with.
+    /// Reconnect…: the sheet opens on what `account` signs in with.
     Renew(&'a Account),
     /// Another kind of account was picked, while one is added. Picking the mail added already,
     /// the other way ([`Offer::instead`]), keeps the way the person chose.

@@ -2430,8 +2430,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   (`LABEL_WIDTH` พอสำหรับ "App-Specific Password"), รหัสใน secure field กลายเป็น `Secret` เมื่อส่ง
 - **ทางเข้า** — หน้า welcome (`accounts::welcome`) แทนทั้งหน้าต่างเมื่อเมลเปิดแล้วไม่มี account: ปุ่มต่อ `Offer`;
   ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ footer ของ sidebar ข้าง Settings; Settings › Accounts มีการ์ด Add Account ใต้
-  รายการ (`SettingsHost::add_account`); Password Required: กุญแจข้างชื่อ account ใน sidebar กดได้เมื่อ account รอ sign in
-  และมี server (`SidebarHost::reconnect`), Reconnect… ในหน้า account ของ Settings (`SettingsHost::reconnect`) และใน
+  รายการ (`SettingsHost::add_account`); Reconnect… (ป้ายเดียวทุกจุด ไม่ว่าจะเปิด Password Required หรือ Sign In
+  Required): กุญแจข้างชื่อ account ใน sidebar ของเมลและของปฏิทินกดได้เมื่อ account รอ sign in และมี `Reconnection`
+  (`SidebarHost::reconnect`, `CalendarHost::reconnect`), Reconnect… ในหน้า account ของ Settings (`SettingsHost::reconnect`) และใน
   callout ของ reader (`ReaderHost::reconnect`); account ที่ sign in บนหน้าของ service ได้ Sign In Required จากทางเข้า
   เดียวกัน (`accounts::renew` ตาม `Reconnection::of`); sheet ทับ Settings และ Esc ปิดแค่ sheet
 - **app (`app/signing_in`)** — `SignIns`: ทุก `Attempt` ได้ worker ของตัวเอง (`rune::task::spawn("ore-sign-in")`) ที่ sign in

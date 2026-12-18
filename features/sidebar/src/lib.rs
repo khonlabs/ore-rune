@@ -4,8 +4,8 @@
 //! through [`SidebarHost::select_scope`]; what opening it means is the host's decision. How the
 //! person arranged it is an [`Arrangement`], which the host keeps between launches. Beside each
 //! account's name is a mark of where keeping it in step with its server stands, when that is
-//! worth a look: being checked, out of reach, waiting for the person, whom a password its servers
-//! turned down asks to give it again ([`SidebarHost::reconnect`]). Mail carried out of the
+//! worth a look: being checked, out of reach, or waiting for the person to sign it in again, which
+//! the mark does ([`SidebarHost::reconnect`]). Mail carried out of the
 //! list is let go on an account's mailboxes to file it there ([`taking`]).
 
 #![forbid(unsafe_code)]

@@ -255,10 +255,10 @@ fn hidden_section<H: CalendarHost>(calendars: &[&Calendar], k: &Kit) -> SidebarS
 fn waiting_section<H: CalendarHost>(accounts: &[&Account], k: &Kit) -> SidebarSection {
     let rows = accounts.iter().map(|account| {
         let id = account.id;
-        let sign_in = Button::new("Sign In Again")
+        let sign_in = Button::new("Reconnect")
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
-            .help("Sign in again to let Ore read this account’s calendars")
+            .help("Reconnect to let Ore read this account’s calendars")
             .on_press(move |host: &mut H| host.reconnect(id))
             .build(k)
             .key(format!("calendar-account-{}-sign-in", id.0));

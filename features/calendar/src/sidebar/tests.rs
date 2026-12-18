@@ -162,7 +162,7 @@ fn an_account_waiting_for_sign_in_offers_the_way_to() {
     let mut host = host(Kind::Week);
     host.statuses.insert(ACCOUNT, Status::SignedOut);
     let mut rt = window(host);
-    assert_eq!(element(&rt, "calendar-account-1-status").label.as_deref(), Some("Sign In Again…"));
+    assert_eq!(element(&rt, "calendar-account-1-status").label.as_deref(), Some("Reconnect…"));
     click(&mut rt, "calendar-account-1-status");
     assert_eq!(rt.state.signing_in, [ACCOUNT]);
 }

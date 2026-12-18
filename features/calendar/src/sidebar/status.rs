@@ -44,7 +44,7 @@ pub(super) fn mark<H: CalendarHost>(account: AccountId, status: &Status, zone: &
     let button = IconButton::from_el(glyph)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .label("Sign In Again…")
+        .label("Reconnect…")
         .help(why)
         .on_press(move |host: &mut H| host.reconnect(account))
         .build(k);
