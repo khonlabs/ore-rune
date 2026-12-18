@@ -551,6 +551,14 @@ impl App {
         self
     }
 
+    /// This app with `account` beside its own, kept in step with `server` from now on.
+    #[cfg(test)]
+    pub(crate) fn served(self, account: ore_core::Account, server: &ore_sync::demo::DemoServer) -> Self {
+        let mut app = self.syncing_with(Box::new(Providers::default().serving(account.id, server)));
+        app.store.add_account(account, Vec::new()).expect("an account the store hasn't");
+        app
+    }
+
     /// Moves each account's syncing on, its mail's and its calendars': takes in what its workers
     /// finished and starts what came due, then wakes the window when the next is due. `now` is the window's clock. True when what the
     /// window shows changed.

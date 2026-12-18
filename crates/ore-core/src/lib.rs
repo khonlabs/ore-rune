@@ -27,6 +27,7 @@ pub mod later;
 mod mailbox;
 mod message;
 pub mod new_mail;
+pub mod newer;
 pub mod outbox;
 mod outgoing;
 pub mod people;

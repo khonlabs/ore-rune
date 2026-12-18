@@ -16,7 +16,7 @@ pub(crate) struct Host {
     theme: Theme,
     pub(crate) store: MailStore,
     pub(crate) scope: Scope,
-    selection: Selection,
+    pub(crate) selection: Selection,
     pub(crate) list: MessageList,
     bodies: BodyTexts,
     texts: HashMap<MessageId, String>,
@@ -52,6 +52,8 @@ pub(crate) struct Host {
     pub(crate) tabs: Tabs,
     /// What the list sorted into which tab, each time.
     pub(crate) sorted: Vec<(Vec<MessageId>, Category)>,
+    /// How newer mail than the top of the list is brought to the person.
+    pub(crate) newer_mail: Reveal,
 }
 
 impl MessageListHost for Host {
@@ -160,6 +162,10 @@ impl MessageListHost for Host {
         let intent = MailIntent::new(Action::Sort(category), messages.iter().copied());
         self.store.apply(&intent, fixture::DAY0).unwrap();
     }
+
+    fn newer_mail(&self) -> Reveal {
+        self.newer_mail
+    }
 }
 
 pub(crate) fn host(scope: Scope) -> Host {
@@ -195,6 +201,7 @@ pub(crate) fn host(scope: Scope) -> Host {
         taken: Vec::new(),
         tabs: Tabs::NONE,
         sorted: Vec::new(),
+        newer_mail: Reveal::Button,
     }
 }
 

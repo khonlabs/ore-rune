@@ -4,8 +4,14 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ore_core::{MessageId, Scope};
+use jiff::SignedDuration;
+use ore_core::{
+    Account, AccountId, Address, Attachments, Category, Flags, Header, MailboxRole, MessageId, Provider, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Scope,
+};
 use ore_feature_message_list as message_list;
+use ore_sync::demo::DemoServer;
+use ore_ui::format;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::App;
@@ -14,6 +20,46 @@ use crate::app::fake_web::FakeWeb;
 /// Ore on the demo, its pictures on the web coming from nowhere.
 pub(crate) fn demo() -> App {
     App::demo(Arc::new(FakeWeb::default()), None)
+}
+
+/// The account beside the demo's that [`served`] keeps in step with a server.
+pub(crate) const SERVED: AccountId = AccountId(3);
+
+/// A server holding an Inbox, empty until a test puts mail in it, which brings what changed on it
+/// when Get Mail asks.
+pub(crate) fn inbox_server() -> DemoServer {
+    DemoServer::new(vec![RemoteMailbox::new(RemoteMailboxId::new("INBOX"), MailboxRole::Inbox, "INBOX")]).silent()
+}
+
+/// Ore on the demo, beside it the account [`SERVED`], kept in step with `server`.
+pub(crate) fn served(server: &DemoServer) -> App {
+    demo().served(Account::new(SERVED, Provider::Demo, "me@demo.example", "Me"), server)
+}
+
+/// A message `server` calls `remote`, in its Inbox, the newest there is: it came a minute ago.
+pub(crate) fn arriving(remote: &str) -> Header {
+    Header {
+        reference: RemoteRef::new(remote),
+        mailboxes: vec![RemoteMailboxId::new("INBOX")],
+        from: Address::new("Ploy", "ploy@example.com"),
+        to: vec![Address::new("Me", "me@demo.example")],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: Vec::new(),
+        subject: format!("About {remote}"),
+        preview: format!("What {remote} says"),
+        received: format::now() - SignedDuration::from_mins(1),
+        flags: Flags::empty(),
+        message_id: Some(format!("<{remote}@example.com>")),
+        in_reply_to: None,
+        references: Vec::new(),
+        thread_hint: None,
+        size: None,
+        attachments: Attachments::default(),
+        draft_id: None,
+        list_id: None,
+        category: Category::Primary,
+    }
 }
 
 /// Ore on the demo as the scene `name` leaves it.
