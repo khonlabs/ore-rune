@@ -51,6 +51,18 @@ size_of() { wc -c <"$1" | tr -d ' '; }
 # Whether file `$1` holds the bytes `$2` anywhere.
 holds() { LC_ALL=C grep -aqF "$2" "$1"; }
 
+# Holds download `$1` to MAX_SIZE, as linux.sh holds its AppImage. Only a release is published: a
+# trial build, without whole-program optimisation, is larger than the release, and main's own
+# release build (.github/workflows/release.yml) holds the release to it.
+within_max_size() {
+  local size
+  size="$(size_of "$1")"
+  echo "$(basename "$1"): $(awk -v s="$size" 'BEGIN { printf "%.1f MiB", s / 1048576 }')"
+  (( size > MAX_SIZE )) || return 0
+  [[ "$PROFILE" != release ]] || fail "$(basename "$1") is over 100 MiB"
+  echo "warning: this trial build is over 100 MiB; a release must be under it" >&2
+}
+
 step "Checking prerequisites"
 command -v cargo >/dev/null || fail "cargo not found (rustup.rs)"
 command -v cygpath >/dev/null || fail "run this in Git Bash on Windows"
@@ -100,7 +112,7 @@ step "Zipping for the updater"
 # install folder's program for what the zip holds.
 (cd "$(dirname "$EXE")" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ore.exe >/dev/null)
 (cd "$WORK" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ThirdPartyNotices.txt >/dev/null)
-(( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 100 MiB"
+within_max_size "$ZIP"
 
 step "Building the installer"
 # ore.exe as cargo built it (--bin-path), with its notices beside it. No --icon: ore.exe carries its
@@ -125,7 +137,7 @@ built=("$BUNDLE"/*-setup.exe)
 mv "${built[0]}" "$SETUP"
 # What setup.exe installs from: the RNWINSETUP_V1 footer at its very end (it isn't signed yet).
 [[ "$(tail -c 80 "$SETUP" | head -c 13)" == RNWINSETUP_V1 ]] || fail "$(basename "$SETUP") carries no RNWINSETUP_V1 overlay"
-(( $(size_of "$SETUP") <= MAX_SIZE )) || fail "$(basename "$SETUP") is over 100 MiB"
+within_max_size "$SETUP"
 
 rm -rf "$WORK"
 step "Done: $OUT"
