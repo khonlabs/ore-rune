@@ -378,3 +378,38 @@ fn the_tabs_and_their_panes_are_there_the_next_time_ore_starts() {
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
     assert_eq!(kept.workspace, KeptWorkspace::default(), "in a shape Ore can't read: as it first opens");
 }
+
+#[test]
+fn the_window_and_tabs_an_earlier_ore_kept_read_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    // As an Ore that kept them through serde wrote them: tuples as arrays, none as null.
+    let earlier = r#"{
+        "window.frame": {
+            "position": [120, 80], "content_position": [120, 108], "content_size": [1280, 800],
+            "scale": 2.0, "maximized": false, "full_screen": false,
+            "restore": null, "display": [[0, 0], [1728, 1117]], "work_area": [[0, 38], [1728, 1079]]
+        },
+        "window.tabs": {
+            "tabs": [
+                { "panes": [{ "shows": "list", "share": 0.4, "minimized": false }], "scope": "flagged", "open": null },
+                { "panes": [{ "shows": "calendar", "share": 1.0, "minimized": true }], "scope": "mailbox:7", "open": 42 }
+            ],
+            "shown": 1
+        }
+    }"#;
+    fs::write(&path, earlier).unwrap();
+
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    let frame = kept.layout.frame.expect("the frame reads back");
+    let workspace = kept.workspace.clone().restored();
+    assert_eq!(workspace.tabs().len(), 2);
+    assert_eq!(workspace.shown_at(), 1);
+
+    preferences.keep(Preference::Layout(kept.layout));
+    preferences.keep(Preference::Workspace(kept.workspace.clone()));
+    preferences.close();
+    let (_, again) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(again.layout.frame, Some(frame), "written back as read");
+    assert_eq!(again.workspace, kept.workspace);
+}

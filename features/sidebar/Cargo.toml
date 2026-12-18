@@ -10,7 +10,7 @@ publish.workspace = true
 ore-core.workspace = true
 ore-ui.workspace = true
 rune.workspace = true
-rune-kit.workspace = true
+rune-kit = { workspace = true, features = ["shell-layout"] }
 
 [lints]
 workspace = true

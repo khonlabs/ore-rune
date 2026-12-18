@@ -4,17 +4,20 @@
 
 use ore_core::{MailboxId, MessageId, Scope, Selection};
 use ore_feature_workspace::{KeptPane, KeptTab, Place, Shows, Stand, Workspace};
-use serde::{Deserialize, Serialize};
+use rune::prefs::{FromPrefsValue, ToPrefsValue};
+use rune::rune_json::Value;
+
+use crate::app::prefs::record::{field, object, optional};
 
 /// What is written of the window's tabs, in a shape that reads back without Ore's types.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct KeptWorkspace {
     tabs: Vec<TabKept>,
     /// Which of them showed.
     shown: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 struct TabKept {
     panes: Vec<PaneKept>,
     /// By [`scope_name`].
@@ -23,12 +26,52 @@ struct TabKept {
     open: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 struct PaneKept {
     /// By [`pane_name`].
     shows: String,
     share: f32,
     minimized: bool,
+}
+
+impl ToPrefsValue for KeptWorkspace {
+    fn to_prefs_value(&self) -> Result<Value, String> {
+        object([("tabs", &self.tabs), ("shown", &self.shown)])
+    }
+}
+
+impl FromPrefsValue for KeptWorkspace {
+    fn from_prefs_value(value: &Value) -> Option<Self> {
+        Some(Self { tabs: field(value, "tabs")?, shown: field(value, "shown")? })
+    }
+}
+
+impl ToPrefsValue for TabKept {
+    fn to_prefs_value(&self) -> Result<Value, String> {
+        object([("panes", &self.panes), ("scope", &self.scope), ("open", &self.open)])
+    }
+}
+
+impl FromPrefsValue for TabKept {
+    fn from_prefs_value(value: &Value) -> Option<Self> {
+        Some(Self { panes: field(value, "panes")?, scope: field(value, "scope")?, open: optional(value, "open") })
+    }
+}
+
+impl ToPrefsValue for PaneKept {
+    fn to_prefs_value(&self) -> Result<Value, String> {
+        object([("shows", &self.shows), ("share", &self.share), ("minimized", &self.minimized)])
+    }
+}
+
+impl FromPrefsValue for PaneKept {
+    fn from_prefs_value(value: &Value) -> Option<Self> {
+        Some(Self {
+            shows: field(value, "shows")?,
+            share: field(value, "share")?,
+            minimized: field(value, "minimized")?,
+        })
+    }
 }
 
 impl KeptWorkspace {

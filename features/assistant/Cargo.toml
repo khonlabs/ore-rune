@@ -11,7 +11,7 @@ ore-ai.workspace = true
 ore-core.workspace = true
 ore-ui.workspace = true
 rune.workspace = true
-rune-kit.workspace = true
+rune-kit = { workspace = true, features = ["menu"] }
 
 [lints]
 workspace = true

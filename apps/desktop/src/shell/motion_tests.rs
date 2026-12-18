@@ -25,7 +25,6 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("remount", "message-rows/", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("ink-overlap", "", "add-calendar", "the calendar's sidebar crossfades in for the mail's"),
     AllowRow::new("ink-overlap", "title/label", "new-tab", "the kit fades a tab's name between its two inks"),
-    AllowRow::new("remount", "title/label", "new-tab", "a new tab is on every Inbox, as the one left was"),
     AllowRow::new("ink-overlap", "-header/", "close Chat", "messages' addresses and dates trade lines").max(2),
     AllowRow::new("ink-overlap", "overview-kept", "sidebar", "a card gives up a line as the page widens").max(2),
     AllowRow::new(
@@ -48,8 +47,22 @@ const ALLOW: &[AllowRow] = &[
         "side-by-side: new-tab",
         "the tabs follow the sidebar's edge through the last hundredths of a point of its spring",
     ),
-    AllowRow::new("pixel-jitter", "title/label", "side-by-side: new-tab", "the tabs follow the sidebar's edge").max(1),
+    // The kit draws a tab's name and its status slot twice, for the pointer on it and off it, and
+    // trades one for the other as it lets the hover go: the same words, a ground of the tab's own
+    // colour.
     AllowRow::new("never-settles", "status/close", "browsing: new-tab", "a close button that is not shown").max(1),
+    AllowRow::new("never-settles", "status/ground-", "browsing: new-tab", "a slot's ground in its tab's own colour")
+        .max(2),
+    AllowRow::new("never-settles", "rest/label", "browsing: new-tab", "a tab's name traded for the same name").max(1),
+    AllowRow::new("never-settles", "title/hovered", "browsing: new-tab", "a tab's name traded for the same name")
+        .max(1),
+    AllowRow::new(
+        "appear-then-jump",
+        "status/ground-rest",
+        "side-by-side: new-tab",
+        "a slot's ground in its tab's own colour, as the tabs follow the sidebar's edge",
+    )
+    .max(1),
     AllowRow::new("overshoot", "reader-files", "message-4", "its body comes a frame later, as it fades in").max(1),
     AllowRow::new("pixel-jitter", "", "message-4", "what is read goes from medium to regular, and its count changes"),
 ];

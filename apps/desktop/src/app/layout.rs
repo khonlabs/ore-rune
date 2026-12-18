@@ -4,11 +4,13 @@
 //! a drag does many times a second. A frame left larger than its screen, or hanging off its edge,
 //! opens fitted onto it.
 
+use rune::prefs::{FromPrefsValue, ToPrefsValue};
+use rune::rune_json::Value;
 use rune::{Tx, WindowPlacement};
 use rune_kit::shell::PaneState;
-use serde::{Deserialize, Serialize};
 
 use super::prefs::Preference;
+use super::prefs::record::{field, object, optional};
 use super::workspace::KeptWorkspace;
 use super::{App, Mail};
 
@@ -55,7 +57,7 @@ impl Layout {
 
 /// Where the window was on the desktop, in the system's pixels: Rune's `WindowPlacement` in a shape
 /// kept in the preferences file.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Frame {
     /// The frame's top-left, and its content's, which is lower and further in by its title bar
     /// and borders, where it has them.
@@ -87,6 +89,38 @@ impl From<WindowPlacement> for Frame {
             display: placement.display,
             work_area: placement.work_area,
         }
+    }
+}
+
+impl ToPrefsValue for Frame {
+    fn to_prefs_value(&self) -> Result<Value, String> {
+        object([
+            ("position", &self.position),
+            ("content_position", &self.content_position),
+            ("content_size", &self.content_size),
+            ("scale", &self.scale),
+            ("maximized", &self.maximized),
+            ("full_screen", &self.full_screen),
+            ("restore", &self.restore),
+            ("display", &self.display),
+            ("work_area", &self.work_area),
+        ])
+    }
+}
+
+impl FromPrefsValue for Frame {
+    fn from_prefs_value(value: &Value) -> Option<Self> {
+        Some(Self {
+            position: field(value, "position")?,
+            content_position: field(value, "content_position")?,
+            content_size: field(value, "content_size")?,
+            scale: field(value, "scale")?,
+            maximized: field(value, "maximized")?,
+            full_screen: field(value, "full_screen")?,
+            restore: optional(value, "restore"),
+            display: optional(value, "display"),
+            work_area: optional(value, "work_area"),
+        })
     }
 }
 

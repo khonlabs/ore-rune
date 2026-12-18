@@ -53,8 +53,6 @@ getrandom.workspace = true
 open.workspace = true
 # The times the demo server's sample mail came.
 jiff.workspace = true
-# Where the window was, as the preferences file keeps it.
-serde.workspace = true
 tempfile.workspace = true
 
 # Ore's icon and version in its Windows program, built on Windows.

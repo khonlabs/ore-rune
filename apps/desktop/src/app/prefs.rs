@@ -371,5 +371,7 @@ impl Writer {
     }
 }
 
+pub(crate) mod record;
+
 #[cfg(test)]
 mod tests;
