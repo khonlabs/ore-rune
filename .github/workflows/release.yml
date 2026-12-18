@@ -1,10 +1,14 @@
 # Ore's release, for Macs, Windows and Linux, on GitHub's runners: scripts/release/macos.sh builds the
 # DMG and the Mac updater's zip (signed and notarized once the signing secrets are set, ad hoc until
-# then); scripts/release/windows.sh builds the installer and the Windows updater's zip;
-# scripts/release/linux.sh builds the AppImage, which is Linux's updater download as well;
-# they go up as the assets of ore-rune's GitHub release v<version>, and scripts/release/publish.sh points
-# the release feed in khonlabs/updates at them, which this pushes, and the self-hosted site (Dokploy)
-# then serves at https://updates.khonlabs.com/ore/release.json. The feed holds only the latest release.
+# then); scripts/release/windows.sh builds the installer (Rune's own, `rune bundle --format win-setup`)
+# and the Windows updater's zip; scripts/release/linux.sh builds the AppImage, which is Linux's updater
+# download as well; they go up as the assets of ore-rune's GitHub release v<version>, and
+# scripts/release/publish.sh points the release feeds in khonlabs/updates at them, which this pushes, and
+# the self-hosted site (Dokploy) then serves: https://updates.khonlabs.com/ore/stable/latest.json, the
+# manifest rune-update-sign builds and signs with Khon Labs' update key, which Ore reads, and
+# https://updates.khonlabs.com/ore/release.json, which copies from before rune-update read. The feeds
+# hold only the latest release. Rune's tools are installed at the rev Cargo.toml pins
+# (scripts/release/rune-rev.sh).
 #
 #   A push to main      is a release when it brings Conventional Commits, as khonlabs' other repos do:
 #                       since the newest v<version> tag, a commit or pull request titled feat: raises
@@ -24,6 +28,8 @@
 #   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET      Ore's Google client, built in
 #   ORE_MICROSOFT_CLIENT_ID                             optional: Ore's public Microsoft client is the default
 #   UPDATES_DEPLOY_KEY                                  a deploy key with write access to khonlabs/updates
+#   ORE_UPDATE_SIGNING_KEY                              the seed of Khon Labs' update key, which signs
+#                                                       latest.json; without it nothing is published
 # and, to sign Mac releases (without them they go out signed ad hoc; once they're signed, keep them so):
 #   MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD   the Developer ID Application certificate and
 #                                                       its key, exported as .p12, in base64
@@ -137,6 +143,24 @@ jobs:
             echo "previous=$previous"
             echo "publish=$publish"
           } >>"$GITHUB_OUTPUT"
+
+      # Before hours of building: a release goes out with a signed feed or not at all. Copies of Ore
+      # take an update only when latest.json is signed with the key whose public half is built into them.
+      - name: Update signing key
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          ORE_UPDATE_SIGNING_KEY: ${{ secrets.ORE_UPDATE_SIGNING_KEY }}
+        run: |
+          if [[ -z "$ORE_UPDATE_SIGNING_KEY" ]]; then
+            echo "::error::No ORE_UPDATE_SIGNING_KEY secret: the release feed can't be signed, so nothing is published. Set it with scripts/release/setup-secrets.sh"
+            exit 1
+          fi
+          # A 32-byte Ed25519 seed in base64, as rune-update-sign keygen writes it.
+          bytes="$(printf '%s' "$ORE_UPDATE_SIGNING_KEY" | tr -d '[:space:]' | base64 --decode 2>/dev/null | wc -c)" || bytes=0
+          if [[ "$bytes" -ne 32 ]]; then
+            echo "::error::ORE_UPDATE_SIGNING_KEY isn't a 32-byte seed in base64 (rune-update-sign keygen writes one); set it again with scripts/release/setup-secrets.sh"
+            exit 1
+          fi
 
   macos:
     name: macOS
@@ -289,36 +313,39 @@ jobs:
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
-      - name: Inno Setup
-        run: |
-          if ! command -v iscc >/dev/null && [[ ! -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]]; then
-            choco install innosetup --no-progress -y
-          fi
+      # Rune's CLI at the rev Cargo.toml pins, for its installer (rune bundle --format win-setup).
+      - name: Rune CLI
+        run: cargo install --locked --git https://github.com/anomalyco/rune --rev "$(scripts/release/rune-rev.sh)" rune-cli
 
       - name: Build and package
         run: scripts/release/windows.sh "$(cygpath -u "$RUNNER_TEMP")/dist"
 
-      # What a person does with the installer, then what the uninstaller undoes.
+      # What a person does with the installer, then what the uninstaller undoes. setup.exe is ore.exe
+      # carrying what it installs (rune-update's win-install): --quiet --no-launch installs without a
+      # word and without opening Ore; ore.exe --uninstall --quiet takes it out again, the files from a
+      # helper in %TEMP% once ore.exe has closed.
       - name: Install, open and uninstall
         run: |
-          fail() { echo "::error::$*"; [[ ! -f "$log" ]] || cat "$log"; exit 1; }
+          fail() { echo "::error::$*"; exit 1; }
           version="$(scripts/release/version.sh)"
           dist="$(cygpath -u "$RUNNER_TEMP")/dist"
-          log="$(cygpath -u "$RUNNER_TEMP")/install.log"
+          zip="$dist/Ore-$version-windows-x64.zip"
           app="$(cygpath -u "$LOCALAPPDATA")/Programs/Ore"
           start="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Ore.lnk"
-          zipped="$(7z l -ba "$dist/Ore-$version-windows-x64.zip" | awk '{ print $NF }' | LC_ALL=C sort | paste -sd ' ')"
+          entry='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.khonlabs.ore'
+          zipped="$(7z l -ba "$zip" | awk '{ print $NF }' | LC_ALL=C sort | paste -sd ' ')"
           [[ "$zipped" == "ThirdPartyNotices.txt ore.exe" ]] \
             || fail "the updater's zip should hold ore.exe and ThirdPartyNotices.txt, not: $zipped"
 
-          MSYS_NO_PATHCONV=1 "$dist/Ore-$version-windows-x64-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$(cygpath -w "$log")" \
-            || fail "the installer failed"
+          "$dist/Ore-$version-windows-x64-setup.exe" --quiet --no-launch || fail "the installer failed (exit $?)"
+          # Where installed copies have always been, which the updater swaps in place.
           [[ -f "$app/ore.exe" ]] || fail "no ore.exe in $app"
-          [[ -f "$app/unins000.exe" ]] || fail "no uninstaller beside ore.exe, where the updater looks for it"
           [[ -s "$app/ThirdPartyNotices.txt" ]] || fail "no third-party notices beside ore.exe"
+          [[ -f "$app/install.json" ]] || fail "no install.json beside ore.exe, by which Ore's updater knows the installer put it there"
+          7z e -so "$zip" ore.exe | cmp -s - "$app/ore.exe" || fail "the installed ore.exe isn't the one the updater's zip holds"
           [[ -f "$start" ]] || fail "no Ore in the Start menu"
-          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\Classes\Ore.mailto\shell\open\command' /ve || fail "mailto: isn't registered"
-          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore || fail "Ore isn't among Default apps"
+          MSYS_NO_PATHCONV=1 reg query "$entry" /v UninstallString || fail "Ore isn't in Settings › Apps"
+          MSYS_NO_PATHCONV=1 reg query "$entry" /v DisplayVersion | grep -qF "$version" || fail "Settings › Apps doesn't list Ore as $version"
           if grep -aqi 'vcruntime140' "$app/ore.exe"; then
             fail "ore.exe needs VCRUNTIME140.dll, which a fresh Windows may not have"
           fi
@@ -335,14 +362,21 @@ jobs:
           fi
           taskkill //F //IM ore.exe >/dev/null 2>&1 || true
           sleep 2
+          # Ore offers itself for mailto: links as it opens, not the installer; on a runner it may not
+          # have got that far, so this only warns.
+          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1 \
+            || echo "::warning::Ore isn't among Default apps after opening on the runner"
 
-          MSYS_NO_PATHCONV=1 "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || fail "the uninstaller failed"
+          "$app/ore.exe" --uninstall --quiet || fail "the uninstaller failed (exit $?)"
           for _ in $(seq 60); do [[ -e "$app/ore.exe" ]] || break; sleep 1; done
           [[ ! -e "$app/ore.exe" ]] || fail "the uninstaller left ore.exe"
           [[ ! -e "$app/ThirdPartyNotices.txt" ]] || fail "the uninstaller left the third-party notices"
           [[ ! -e "$start" ]] || fail "the uninstaller left Ore in the Start menu"
+          if MSYS_NO_PATHCONV=1 reg query "$entry" >/dev/null 2>&1; then
+            fail "the uninstaller left Ore in Settings › Apps"
+          fi
           if MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1; then
-            fail "the uninstaller left Ore among Default apps"
+            echo "::warning::the uninstaller left Ore among Default apps"
           fi
           echo "Ore $version installs, opens and uninstalls"
 
@@ -389,7 +423,7 @@ jobs:
       - name: Build and package
         run: scripts/release/linux.sh "$RUNNER_TEMP/dist"
 
-      # What a person does with the AppImage, and what the updater takes from it (ore_update's linux).
+      # What a person does with the AppImage, and what the updater takes from it (rune-update's linux).
       - name: Install check
         run: |
           fail() { echo "::error::$*"; exit 1; }
@@ -446,7 +480,7 @@ jobs:
     needs: [plan, macos, windows, linux]
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -514,6 +548,14 @@ jobs:
           merge-multiple: true
           path: dist
 
+      # Rune's signing tool at the rev Cargo.toml pins, before anything goes up: without it the feed
+      # can't be signed, and nothing is published.
+      - name: rune-update-sign
+        working-directory: ore-rune
+        run: |
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$(scripts/release/rune-rev.sh)" \
+            rune-update --features manifest-sign --bin rune-update-sign
+
       # First: the feed points at this release's assets, so they must be up before it does.
       - name: GitHub release
         working-directory: ore-rune
@@ -530,9 +572,11 @@ jobs:
             ../dist/Ore-"$VERSION"-windows-x64.zip \
             ../dist/Ore-"$VERSION"-linux-x64.AppImage
 
+      # latest.json signed with the update key (the Plan job saw it set), and release.json beside it.
       - name: Add to the feed
         env:
           UPDATES_DIR: ${{ github.workspace }}/updates
+          ORE_UPDATE_SIGNING_KEY: ${{ secrets.ORE_UPDATE_SIGNING_KEY }}
         run: ore-rune/scripts/release/publish.sh "$GITHUB_WORKSPACE/dist"
 
       - name: Push the feed

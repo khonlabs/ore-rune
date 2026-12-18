@@ -190,7 +190,7 @@ finish() {
 # Run from anywhere: scripts/release/setup-secrets.sh (on a Mac, with gh signed in).
 # ──────────────────────────────────────────────────────────────────────────
 
-TOTAL_STAGES=6
+TOTAL_STAGES=7
 cd "$(dirname "$0")/../.."
 export GH_REPO="khonlabs/ore-rune"
 TEAM_ID="67MBMKNV87"
@@ -201,6 +201,29 @@ SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 # Whether Mac releases are signed: without it they go out signed ad hoc, as Ore is released for now.
 SIGNING=0
+# The public half of a new update key, shown again once the wizard is done.
+UPDATE_PUBLIC_HEX=""
+UPDATE_PUBLIC_B64=""
+
+# destroy FILE overwrites a file holding a secret before removing it, where the system can.
+destroy() {
+  if command -v shred >/dev/null 2>&1; then shred -u "$1"
+  else rm -P "$1" 2>/dev/null || rm -f "$1"; fi
+}
+
+# has_secret NAME: whether the repository already has the GitHub secret NAME (names only, never values).
+has_secret() { gh secret list | awk '{ print $1 }' | grep -qx "$1"; }
+
+# need_sign_tool: rune-update-sign on the PATH, installed at the rev Cargo.toml pins Rune to if missing.
+need_sign_tool() {
+  command -v rune-update-sign >/dev/null 2>&1 && return 0
+  warn "rune-update-sign isn't installed: it is Rune's tool that makes and signs Ore's release feed."
+  command -v cargo >/dev/null 2>&1 || { warn "cargo isn't installed either (rustup.rs)"; return 1; }
+  confirm "Install it with cargo now (a few minutes)?" || return 1
+  cargo install --locked --git https://github.com/anomalyco/rune --rev "$(scripts/release/rune-rev.sh)" \
+    rune-update --features manifest-sign --bin rune-update-sign || return 1
+  command -v rune-update-sign >/dev/null 2>&1
+}
 
 banner "Ore release: GitHub Actions secrets"
 
@@ -341,10 +364,57 @@ fi
 pause
 
 # ── 6 ────────────────────────────────────────────────────────────────────
+stage "Update signing key"
+say "CI signs each release's feed (ore/stable/latest.json) with Khon Labs' update key. A copy of Ore"
+say "takes an update only when its signature holds against the public key built into that copy."
+warn "Lose the key and no installed copy of Ore can be updated again: keep it offline as well as in GitHub."
+KEEP_UPDATE_KEY=0
+if has_secret ORE_UPDATE_SIGNING_KEY; then
+  warn "$GH_REPO already has ORE_UPDATE_SIGNING_KEY."
+  warn "A new key signs feeds that copies built with the old public key turn away: they never update again."
+  confirm "Replace it with a new key anyway?" || { note "kept the key already set"; KEEP_UPDATE_KEY=1; }
+fi
+if (( ! KEEP_UPDATE_KEY )); then
+  if need_sign_tool; then
+    SEED="$SCRATCH/update-signing-seed"
+    # keygen writes the seed to the file alone (0600) and prints only the public key.
+    KEYGEN="$(rune-update-sign keygen --out "$SEED")"
+    UPDATE_PUBLIC_HEX="$(sed -n 's/^public_key_hex: //p' <<<"$KEYGEN")"
+    UPDATE_PUBLIC_B64="$(sed -n 's/^public_key_base64: //p' <<<"$KEYGEN")"
+    if gh secret set ORE_UPDATE_SIGNING_KEY <"$SEED" >/dev/null; then
+      WRITTEN_SECRET+=("ORE_UPDATE_SIGNING_KEY")
+      say "${GREEN}✓${RESET} set GitHub secret ORE_UPDATE_SIGNING_KEY (the seed, not shown)"
+    else
+      SKIPPED+=("GitHub secret ORE_UPDATE_SIGNING_KEY: run this stage again")
+      warn "couldn't set ORE_UPDATE_SIGNING_KEY; run this wizard again"
+    fi
+    step "Keep the seed offline too: it goes to the clipboard, never the screen."
+    if command -v pbcopy >/dev/null 2>&1 && confirm "Copy the seed to the clipboard for the password manager?"; then
+      pbcopy <"$SEED"
+      pause "Paste it into a new password manager item, \"Ore update signing seed\", then press Enter to clear the clipboard"
+      printf '' | pbcopy
+      say "${GREEN}✓${RESET} clipboard cleared"
+    else
+      SKIPPED+=("an offline copy of the update signing seed (generate a new key with this wizard if none was kept)")
+    fi
+    destroy "$SEED"
+    say ""
+    say "${BOLD}Public key (not secret), for crates/ore-update's PUBLIC_KEYS:${RESET}"
+    say "  base64  $UPDATE_PUBLIC_B64"
+    say "  hex     $UPDATE_PUBLIC_HEX"
+    note "Shown again at the end. Releases built before it is in PUBLIC_KEYS don't take feeds it signs."
+  else
+    SKIPPED+=("GitHub secret ORE_UPDATE_SIGNING_KEY (install rune-update-sign, then run this wizard again)")
+    warn "skipped: without rune-update-sign there's no key to make"
+  fi
+fi
+pause
+
+# ── 7 ────────────────────────────────────────────────────────────────────
 stage "Check"
 say "The secrets $GH_REPO now has (names only):"
 gh secret list | awk '{ print "    " $1 }'
-needed=(ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET UPDATES_DEPLOY_KEY)
+needed=(ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET UPDATES_DEPLOY_KEY ORE_UPDATE_SIGNING_KEY)
 (( SIGNING )) && needed+=(MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER)
 for name in "${needed[@]}"; do
   gh secret list | awk '{ print $1 }' | grep -qx "$name" || warn "$name is missing"
@@ -356,3 +426,12 @@ say "a tag v<version> (the workspace's version) builds and publishes."
 pause "Press Enter to finish"
 
 finish
+
+# The new update key's public half, last, where it stays on screen.
+if [[ -n "$UPDATE_PUBLIC_B64" ]]; then
+  say "${BOLD}Put the new update key's public half in crates/ore-update's PUBLIC_KEYS:${RESET}"
+  say "  base64  $UPDATE_PUBLIC_B64"
+  say "  hex     $UPDATE_PUBLIC_HEX"
+  note "Keep the seed itself offline as well as in GitHub: lose it, and installed copies of Ore never update again."
+  printf '\n'
+fi

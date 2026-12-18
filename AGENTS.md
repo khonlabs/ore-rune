@@ -35,9 +35,12 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
   Conventional Commits since the newest `v<version>` tag (`feat:` minor, `fix:` patch, `type!:` major; anything else
   releases nothing), set at build time by `scripts/release/set-version.sh`, and makes the tag and the GitHub release.
   So title pull requests `feat: …` / `fix: …`, in words the person using Ore reads in the notes: `scripts/release/macos.sh` (Ore.app for Apple
-  silicon: DMG and updater zip, signed ad hoc for now), `scripts/release/windows.sh` (per-user installer and updater
-  zip, unsigned), `scripts/release/linux.sh` (x86_64 AppImage, built on Ubuntu 22.04, which is also the updater's
-  download; unsigned) and `scripts/release/publish.sh` (the khonlabs/updates feed, which the workflow pushes). Each
+  silicon: DMG and updater zip, signed ad hoc for now), `scripts/release/windows.sh` (Rune's per-user installer,
+  `rune bundle --format win-setup`, and updater zip, unsigned), `scripts/release/linux.sh` (x86_64 AppImage, built on
+  Ubuntu 22.04, which is also the updater's download; unsigned) and `scripts/release/publish.sh` (the khonlabs/updates
+  feeds, which the workflow pushes: `ore/stable/latest.json`, signed by `rune-update-sign` with the
+  `ORE_UPDATE_SIGNING_KEY` secret, without which nothing is published, and the old `ore/release.json`). Rune's tools
+  install at the pinned rev (`scripts/release/rune-rev.sh`). Each
   build carries the third-party notices `scripts/release/notices.sh <target> <file>` writes from the lockfile
   (cargo-about).
 

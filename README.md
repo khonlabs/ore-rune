@@ -40,16 +40,20 @@ else (`docs:`, `chore:`, a plain title) releases nothing. The workflow builds as
   of Ore to update from. For now it is signed ad hoc; once the signing secrets are set, it is signed with Khon Labs'
   Developer ID and notarized, and from then on it should stay so.
 - `scripts/release/windows.sh` builds Ore for 64-bit Windows: an installer that puts it in the person's own
-  `%LOCALAPPDATA%\Programs\Ore` without an administrator (`apps/desktop/bundle/ore.iss`, Inno Setup), and a zip for
-  copies of Ore to update from. Neither is signed yet.
+  `%LOCALAPPDATA%\Programs\Ore` without an administrator (Rune's own, `rune bundle --format win-setup`: `ore.exe`
+  carrying what it installs, which installs, uninstalls and updates itself), and a zip for copies of Ore to update
+  from. Neither is signed yet.
 - `scripts/release/linux.sh` builds Ore for 64-bit Linux PCs (x86_64) on Ubuntu 22.04, so it needs no newer glibc
   than 2.35: an AppImage, one file a person marks as a program and opens, which copies of Ore also update from, in
   place, wherever the person keeps it. It isn't signed.
 - The workflow puts them all up as the assets of ore-rune's GitHub release `v<version>`. Then
-  `scripts/release/publish.sh` writes a page with the notes and links to those downloads, and a new `release.json`
-  naming them, into the khonlabs/updates checkout's `public/ore/`, taking out the page of the release before: the feed
-  holds only the latest release and no files of Ore's own. The workflow pushes it, and the self-hosted site (Dokploy)
-  serves it.
+  `scripts/release/publish.sh` writes a page with the notes and links to those downloads into the khonlabs/updates
+  checkout's `public/ore/`, taking out the page of the release before, and then the feeds naming the downloads:
+  `stable/latest.json`, which Ore reads, a manifest Rune's `rune-update-sign` builds and signs with Khon Labs' update
+  key (the `ORE_UPDATE_SIGNING_KEY` secret; without it nothing is published), and `release.json`, which copies from
+  before Ore moved to Rune's updater read. The feeds hold only the latest release and no files of Ore's own. The
+  workflow pushes them, and the self-hosted site (Dokploy) serves them. Rune's tools are installed at the rev
+  `Cargo.toml` pins (`scripts/release/rune-rev.sh`).
 
 Each build carries the third-party notices of what is built into it: `scripts/release/notices.sh` writes them from
 `Cargo.lock` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --version
@@ -59,8 +63,9 @@ where to read those crates don't carry; a crate under any other, or a licence fi
 stops the release, and main's own build of it on each push.
 
 A pull request that changes the release tries it without publishing. `scripts/release/setup-secrets.sh` walks you
-through the secrets the workflow needs (certificate, notary key, OAuth clients, a deploy key for khonlabs/updates);
-each script also runs on a computer of your own.
+through the secrets the workflow needs (certificate, notary key, OAuth clients, a deploy key for khonlabs/updates,
+the update signing key, whose public half goes into `crates/ore-update`); each script also runs on a computer of your
+own.
 
 ## Layout
 
@@ -85,7 +90,7 @@ each script also runs on a computer of your own.
 | `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
 | `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
 | `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
-| `crates/ore-update` | `ore-update` | Keeping Ore current on a Mac, a PC or Linux: the release feed, checking a download, putting it in place |
+| `crates/ore-update` | `ore-update` | Keeping Ore current on a Mac, a PC or Linux: Ore's configuration of Rune's updater (signed feed, each system's copy, Windows install) |
 
 Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
 macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`
@@ -283,12 +288,14 @@ Ore's icon in the Dock or on the taskbar counts the mail unread in your inboxes,
 the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Each choice holds at
 once and from one launch to the next.
 
-On a Mac and on Windows, General ends with Updates: which Ore this is, and whether a newer one is out. Ore looks a
-little after it opens and every six hours, downloads a newer Ore on its own, and puts it in place as you quit, or at
-once with Restart to Update. A download goes in only when it is exactly what the release feed
-(`https://updates.khonlabs.com/ore/release.json`) says and, on a Mac, Ore whole; a Mac copy that is Khon Labs'
-notarized app takes only another. A copy that can't replace itself (still on its disk image, not installed with
-Ore's installer, or in a folder it can't write to) says why and links to the download instead.
+On a Mac, on Windows and in Linux's AppImage, General ends with Updates: which Ore this is, and whether a newer one
+is out. Ore looks a little after it opens and every hour, downloads a newer Ore on its own (the row shows how far the
+download has come), and puts it in place as you quit, or at once with Restart to Update. It uses Rune's own updater,
+as opencode does: a download goes in only when Khon Labs' release key signed it in the feed
+(`https://updates.khonlabs.com/ore/stable/latest.json`), the feed's release never goes backwards and, on a Mac, Ore.app
+checks out whole. A copy that can't replace itself (still on its disk image, or in a folder it can't write to) offers
+the download instead. On Windows Ore is its own installer: `setup.exe` puts it in `%LOCALAPPDATA%\Programs\Ore`, and
+Settings › Apps uninstalls it; a copy the earlier Inno Setup installer put there is taken over on its next launch.
 
 Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
 move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you

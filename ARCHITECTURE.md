@@ -22,9 +22,9 @@ ore-rune/
 ├── apps/
 │   └── desktop/            ore-desktop: composition root (lib `ore_desktop` + binary `ore`)
 │       ├── build.rs        Windows: icon (`Ore.ico`, resource 1) + version ใส่ใน `ore.exe` (winresource)
-│       ├── bundle/         `Info.plist` (template ของ release/macos.sh) + `AppIcon.icns` ของ Ore.app; `Ore.ico` +
-│       │                   `ore.iss` (Inno Setup: ติดตั้งให้ผู้ใช้คนเดียวใน `%LOCALAPPDATA%\Programs\Ore`, `mailto:`,
-│       │                   `ThirdPartyNotices.txt` ข้าง `ore.exe`); `com.khonlabs.ore.desktop` + `.png` ของ AppImage
+│       ├── bundle/         `Info.plist` (template ของ release/macos.sh) + `AppIcon.icns` ของ Ore.app; `Ore.ico`
+│       │                   (installer ของ Windows คือ `ore.exe` เอง: `rune bundle --format win-setup`);
+│       │                   `com.khonlabs.ore.desktop` + `.png` ของ AppImage
 │       │                   (release/linux.sh; `StartupWMClass` = app id ที่ `rune::set_app_id` ให้หน้าต่างบน Linux)
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
@@ -70,9 +70,9 @@ ore-rune/
 │           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
 │           ├── app/alerts  แจ้งเตือนก่อน event (reminder แบบ pop-up ที่ถึงเวลา) ผ่าน notifications: ดูปฏิทินตามนาฬิกา, Snooze,
 │           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
-│           ├── app/updates ทำให้ copy นี้เป็นตัวล่าสุด: `Updating` (worker `ore-updates` + `Updates` ของ settings), ดูตามนาฬิกา,
-│           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update (แถวใน Settings, ปุ่มท้าย sidebar, เมนู Ore),
-│           │               ใส่ไม่ได้หลังผู้ใช้กด Restart → notice; `khon_labs()` = `ore_update::Updater` บน Mac และ Windows
+│           ├── app/updates ทำให้ copy นี้เป็นตัวล่าสุด: `Updating` ถือ `UpdaterService` ของ Rune และฉายสถานะเป็น `Updates`
+│           │               ของ settings (แถวใน Settings + progress, ปุ่มท้าย sidebar, เมนู Ore); quit เพื่ออัปเดตผ่าน
+│           │               `request_quit_then(QuitReason::Update)`, ใส่ไม่ได้ → notice; `Demo` สำหรับ scene และ test
 │           ├── app/assistant ผู้ช่วย AI บน key ของผู้ใช้: `Assistant` (`Setup` + worker `ore-ai` ถามได้ 3 อันพร้อมกัน) ถาม
 │           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปและคำแปลของ
 │           │               reader, ผู้ช่วยเขียนของ composer, แชตข้างเมล, Writing Style ของ settings); `Offline` = demo,
@@ -286,19 +286,15 @@ ore-rune/
 │   │                       initials บนสีของคนนั้น, วงแหวนเมื่อมีของรอ, `stack`),
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ)
-│   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
-│                           `Version`, `staging` (app หรือ exe เดียวใน zip ที่แตก, สลับด้วย rename สองครั้งที่ย้อนได้,
-│                           `sweep` ของที่เหลือ, `put_beside` ของที่ไปกับ program), `Updater` (`latest` / `stage` /
-│                           `install`, แล้ววาง `os::BESIDE` ตาม: notices บน Windows, ไม่มีบน Mac/Linux) ผ่าน `os`:
-│                           `mac` (codesign, spctl, ditto, plutil), `windows` (`tar.exe`, ไม่มี signature) หรือ
-│                           `linux` (AppImage: `$APPIMAGE` เมื่อ program อยู่ใน `$APPDIR`, download คือ AppImage เอง,
-│                           เช็ค magic `AI\x02`; `reopen` เปิด AppImage ใหม่ด้วย `/bin/sh` หลัง process เดิมจบ เพราะ
-│                           `Tx::relaunch` ของ Rune เปิด program ใน mount เดิม)
+│   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุดด้วย `rune-update`: config ของ Ore (`Copy`, feed `stable/latest.json`,
+│                           Ed25519 `PUBLIC_KEYS`), `platform` ต่อ OS (Mac: `MacPlatform`, Linux: AppImage,
+│                           Windows: `windows.rs` = `WindowsPlatform` + installer ของ Rune, รับ install ของ Inno Setup,
+│                           ลงทะเบียน mailto), `run_if_asked` (`--apply-update`, `--install-windows`, `--uninstall`)
 └── scripts/
     ├── arch-check.sh       guardrails
     ├── release/            release (GitHub Actions `.github/workflows/release.yml` รัน): `macos.sh` (build, sign,
     │                       notarize, DMG + zip), `windows.sh` (installer + zip), `linux.sh` (AppImage x86_64 บน Ubuntu
-│                       22.04, appimagetool + runtime pin ด้วย SHA-256), `publish.sh` (หน้า notes + `release.json`
+│                       22.04, appimagetool + runtime pin ด้วย SHA-256), `publish.sh` (หน้า notes + `release.json` + `stable/latest.json` ที่ sign แล้ว
     │                       ใน repo updates), `version.sh`, `setup-secrets.sh` (wizard ตั้ง secret ของ workflow),
     │                       `notices.sh` (third-party notices จาก `Cargo.lock` ด้วย cargo-about: `about.toml` = licence ที่รับ
     │                       + clarification ที่ pin ด้วย SHA-256, `notices.hbs` = template; ไม่ผ่านถ้า licence ไม่อยู่ในรายการ
@@ -321,8 +317,7 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
       ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
       ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
-      ├─▶ crates/ore-update ──▶ crates/ore-net, serde_json, sha2 (+ codesign, spctl, ditto, plutil ของ macOS;
-      │                          tar.exe ของ Windows; /bin/sh ของ Linux)
+      ├─▶ crates/ore-update ──▶ rune-update (+ rune-core บน Windows; rev เดียวกับ rune)
       ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
@@ -3086,55 +3081,44 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 
 ## อัปเดต Ore (`ore-update`, `settings/updates`, `app/updates`)
 
-- **feed** — `https://updates.khonlabs.com/ore/release.json` (repo `khonlabs/updates`, self-hosted บน Dokploy; ไฟล์ดาวน์โหลดอยู่ที่ GitHub release ของ ore-rune): version ล่าสุด,
-  `page` (หน้า notes ที่มีลิงก์ DMG และ installer), `notes`, และ zip ต่อชนิดเครื่อง (`downloads["macos-arm64"]`,
-  `downloads["windows-x64"]`: url, size, sha256);
-  `Feed::parse` รับเฉพาะ `https://` และ digest ที่เป็น SHA-256 ตัวเล็ก; `Feed::offer(this, target)` ไม่มีอะไรเมื่อไม่ใหม่กว่า
-- **เชื่อ feed แค่ไหน** — แค่เท่าที่ HTTPS ให้ (feed ไม่มี signature ของตัวเองแบบ Sparkle): zip ต้องยาวและมี SHA-256 ตามที่ feed
-  บอกก่อนแตก. Mac: ความเชื่อตาม copy ที่ถูกแทน — copy ที่เป็น Developer ID ของ Khon Labs รับแค่ app ที่ผ่าน
-  `codesign --verify --deep --strict` กับ requirement ของ Developer ID ทีม `67MBMKNV87` สำหรับ `com.khonlabs.ore` + `notarized`
-  และ `spctl --assess` (Gatekeeper) จึงไม่ถอยไปตัวที่ไม่ sign; copy ที่ release แบบไม่ sign (ตอนนี้ทุกตัว) รับ app ที่ signature
-  (ad hoc ก็ได้) ครบทุกไฟล์และ identifier เป็น `com.khonlabs.ore`; ทั้งสองแบบ version ใน Info.plist ต้องตรงกับที่ feed บอก.
-  Windows release ยังไม่ sign จึงเชื่อแค่ HTTPS + size + SHA-256 ของ feed
-- **`Updater` (macOS, Windows)** — ส่วนที่ต่างกันอยู่ใน `os` (`mac` / `windows`): `running_app`, `why_held`, `unpack`, `the_app`,
-  `check`, `recheck`, `copy`. Windows: copy นี้คือ `ore.exe` ใน folder ชื่อ `Ore` ที่มี `unins000.exe` ของ installer อยู่ข้าง ๆ
-  และ folder เขียนได้; `the_app` = `ore.exe` ตัวเดียวใน zip; `install` เปลี่ยนชื่อ `ore.exe` ที่รันอยู่ไปเป็น `.ore.exe.previous-…`
-  (Windows ลบ exe ที่รันอยู่ไม่ได้แต่เปลี่ยนชื่อได้) แล้ว `latest` ครั้งหน้า `sweep` ทิ้ง. macOS: `for_this_copy` ไม่มีเมื่อ
-  ไม่ได้รันจาก `.app` (`cargo run`, test); `latest` อ่าน feed และบอก `held` เมื่อ
-  copy นี้แทนตัวเองไม่ได้ (ไม่มี zip สำหรับเครื่องนี้, รันจาก App Translocation หรือ DMG, folder เขียนไม่ได้): แถวลิงก์ไปหน้า
-  ดาวน์โหลดแทน; `stage` ดาวน์โหลด เช็ก แตกด้วย `ditto` ลง cache (`Updates/`) แล้วเช็ก app; `install`
-  เช็กอีกครั้ง (ไม่ถาม Gatekeeper) แล้วสลับ: ของใหม่ไปข้าง ๆ (`.Ore.app.update-…`, copy เมื่อข้าม volume), ของเดิมเป็น
-  `.previous-…`, ของใหม่เข้าที่, ล้มตรงไหนย้ายกลับ, แล้วลบของเดิม — ไม่มี unsafe ไม่มี helper process: `tx.relaunch()` ของ Rune
-  เปิด bundle ที่ path เดิมหลัง process จบ
-- **`Updates` (features/settings)** — state machine ของแถว General › Updates: `Phase` = Idle(Last) / Checking / Downloading /
-  Ready / Installing / Installed; `Last` = Unknown / Latest / Held(Newer) / Failed; `step(Event) -> Effect` (Look, Download,
-  Install { relaunch }, AwaitInstall, Relaunch); เจอตัวใหม่ → ดาวน์โหลดเอง; ปิด Ore ระหว่าง Restart to Update กำลังใส่
-  (`Installing` + `Quit`) → `AwaitInstall` และไม่ relaunch — ไม่งั้น process จบกลางการสลับ (update หาย หรือ Ore.app หายถ้าโดน
-  ระหว่าง rename สองครั้ง); ใส่เสร็จแล้ว (`Installed`) ไม่มีอะไรให้รอ; ตัวใหม่ที่ copy นี้ใส่แทนตัวเองไม่ได้ (`Last::Held`) ยังดูต่อทุก `Due`
-  (แถวมีแค่ Download ไม่มี Check Now — ไม่งั้นค้างที่ตัวที่เจอครั้งแรกทั้ง run แม้ตัวใหม่กว่าออก หรือ feed มีของที่ใส่ได้แล้ว);
-  การดูที่ผู้ใช้ไม่ได้ขอ (`Due`) ล้มแล้วเงียบ แสดงสิ่งเดิมต่อ (Held ด้วย); ปุ่ม Check Now / Restart to Update / Download (Held);
-  ใส่ไม่ได้หลัง Restart (`Installing { relaunch: true }` + `Installed(Err)`) → `Effect::Tell(ประโยค)` ให้ host บอกผู้ใช้ทุกที่ที่เขาอยู่
-  (ใส่ตอน quit ล้มไม่บอกใคร: Ore ไปแล้ว)
-- **สิ่งที่ผู้ใช้ทำได้ตอนนี้ (`Updates::offer` → `UpdatesOffer`)** — `Check` (Idle), `Wait` (Checking / Downloading),
-  `Restart(version)` (Ready), `Installing(version)` (Installing / Installed), `Download(&Newer)` (Held): ที่เดียวที่แถว, ปุ่มท้าย
-  sidebar และเมนู Ore อ่าน จึงไม่มีใครเดา phase เอง
-  - **ปุ่มท้าย sidebar (`settings::update_button`)** — ทั้ง sidebar ของเมลและของปฏิทิน ใต้ Outbox เหนือไอคอน Add Account และเฟือง
-    (`shell/view.rs` ประกอบแบบ Outbox); แสดงเฉพาะเมื่อมีตัวใหม่รอผู้ใช้: Restart to Update (glyph `icons::UPDATE` สี
-    `icon_accent`), Installing Update… (Loader, กดไม่ได้) ระหว่างใส่จนกว่า Ore จะไป, Download Update (Held) เปิดหน้าดาวน์โหลด;
-    ระหว่างดูหรือดาวน์โหลดไม่มีอะไร (ทำเงียบ ๆ แถวใน Settings บอกผล); tooltip คือประโยคเดียวกับแถว; GhostMuted แบบ Outbox (`signal`
-    สงวนไว้ให้ unread, flag, วันนี้)
-  - **เมนู Ore (`Action::Updates`, ไม่มีคีย์)** — เฉพาะ copy ที่อัปเดตตัวเอง ต่อจาก About: Restart to Update เมื่อ `Restart`
-    (กดไม่ได้ระหว่าง `Installing`) ไม่งั้น Check for Updates… ซึ่งเปิด Settings › General แล้วดูทันที
-    (`App::check_for_updates_in_settings`: แถวบอกว่าการดูเป็นอย่างไร)
-- **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูเอง
-  (`Schedule`, `UPDATE_DUE`) ครั้งแรก 10 s หลัง poll แรก แล้ว 1 ชม. หลังการดูครั้งล่าสุด (Check Now ด้วย) หรือ 5 นาทีระหว่างที่
-  แถวอยู่ตรงหน้า (Settings เปิดที่ General: เปิดมาดูแล้วไม่เจอคำตอบเก่า) — นับตามนาฬิกาจริง (`format::now()`) ไม่ใช่นาฬิกาของ
-  หน้าต่าง (`Instant` ที่หยุดเดินตอนเครื่อง sleep ซึ่งจะเลื่อนการดูออกไปทั้งคืน) จึงดูทันทีใน poll แรกหลังเครื่องตื่นหรือผู้ใช้
-  กลับมา; นาฬิกาที่ถูกตั้งย้อนนับใหม่จากเวลาที่อ่านได้ตอนนี้; Restart to Update → install → `tx.relaunch()`, ใส่ไม่ได้ → `Notice::Problem`
-  ("Couldn’t update Ore: …", อยู่จนผู้ใช้ปิด); ตอนปิด (`App::close`) ของที่
-  Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene
-  `settings-updates` และ `update-ready` (ปุ่มท้าย sidebar) ใช้ `DemoSoftware`; Linux ยังไม่มีแถว ปุ่ม หรือรายการในเมนู. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
-  process ใหม่ไปถึง Ore ที่เปิดอยู่, demo ใช้ id ของมันเอง) และ `set_app_icon_resource(1)`; release ไม่มี console window
+ใช้ updater ของ Rune เอง (`rune-update`) แบบที่ opencode ใช้: lifecycle (ดู → ดาวน์โหลด → เช็ก → พร้อม → ใส่ → เปิดใหม่) เป็น state
+machine ของ `rune_update::machine` ทำงานบน worker ของมัน; Ore แค่ตั้งค่า, วาดสถานะ และทำสิ่งที่ updater ฝากหน้าต่างไว้ (quit เพื่อ
+อัปเดต, บอกเมื่อใส่ไม่ได้)
+
+- **feed** — `https://updates.khonlabs.com/ore/stable/latest.json` (`schema: 1`, app `ore`, artifact `desktop`, channel `stable`;
+  repo `khonlabs/updates`, ไฟล์ดาวน์โหลดอยู่ที่ GitHub release ของ ore-rune): ทุก target มี Ed25519 signature ของ key Khon Labs
+  (`ore_update::PUBLIC_KEYS`, `SignatureMode::Required`) และ `sequence` ห้ามถอย (`enforce_monotonic_sequence`); `PUBLIC_KEYS` ว่าง
+  → ไม่มี platform (`View::Disabled`) แถวหายไป ไม่เชื่อ feed ที่ไม่ sign. targets: `darwin-aarch64` (zip ของ Ore.app, แตกด้วย
+  ditto), `macos-arm64-dmg` (ดาวน์โหลดเองเมื่อ app แทนตัวเองไม่ได้), `windows-x64` (zip: `ore.exe` + notices), `windows-x64-setup`,
+  `linux-x64-appimage`. `release.json` เดิมยังเขียนต่อเป็นสะพานให้ copy ก่อนย้ายมา `rune-update`
+- **`ore-update`** — แค่ config ของ Ore: `Copy` (bundle id, version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
+  แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled` เพราะ release ยังไม่ sign),
+  store ไฟล์ `Updates/updater.json`; `platform` สร้างตาม OS บน worker: `MacPlatform` (สลับ Ore.app ทั้ง bundle หลังเช็ก
+  codesign + bundle id + version), `Linux` (AppImage), `windows::platform`; `run_if_asked` ต้นสุดของ `run()` ส่ง process ให้ helper
+  ของ Rune (`--apply-update`, Windows: `--install-windows` / `--uninstall` ด้วย)
+- **Windows** — ติดตั้งด้วย installer ของ Rune เอง (`rune bundle --format win-setup`: `setup.exe` = `ore.exe` + overlay ของ release,
+  feature `win-install`): `%LOCALAPPDATA%\Programs\Ore`, `install.json`, entry `com.khonlabs.ore` ใน Apps (= AUMID ของ notification),
+  `ore.exe --uninstall`; อัปเดตสลับทั้ง folder. Ore ทำเองอีกสองอย่าง (`ore-update/src/windows.rs`): copy ที่ Inno Setup เคยติดตั้ง
+  ถูกรับมา (register แบบ installer ของ Rune, ลบ entry `{ACF9B1AC-…}_is1` และ `unins000.*`) ก่อน swap ครั้งแรกจะทิ้ง uninstaller;
+  และลงทะเบียน Ore เป็นแอปเมลใน Default apps (`Ore.mailto`, `Capabilities`, `RegisteredApplications`) ทุกครั้งที่รันจาก install,
+  ลบออกตอน `--uninstall`
+- **`Updates` (features/settings)** — ไม่ใช่ state machine แล้ว: ข้อมูลที่ app ฉายมาให้วาด `Phase` = Idle(Last) / Checking /
+  Downloading { version, done } / Ready / Installing / Installed / Download; `Last` = Unknown / Latest / Failed. แถวมี progress bar
+  (`rune_kit::Progress`, สูง 4 pt สี `bg_accent`, sweep เมื่อยังไม่รู้ขนาด) ระหว่างดาวน์โหลดพร้อม %; `Updates::offer` → `UpdatesOffer`
+  (`Check`, `Wait`, `Restart`, `Installing`, `Download`) ที่เดียวที่แถว ปุ่มท้าย sidebar และเมนู Ore อ่าน; Restart to Update และ
+  Download เรียก `SettingsHost::install_update` เหมือนกัน (updater รู้ว่าต้องใส่หรือเปิดลิงก์ดาวน์โหลด)
+  - **ปุ่มท้าย sidebar (`settings::update_button`)** — แสดงเฉพาะเมื่อมีตัวใหม่รอผู้ใช้: Restart to Update, Installing Update…
+    (Loader), Download Update; ระหว่างดูหรือดาวน์โหลดไม่มีอะไร; tooltip คือประโยคเดียวกับแถว; GhostMuted
+  - **เมนู Ore (`Action::Updates`)** — Restart to Update เมื่อ `Restart` ไม่งั้น Check for Updates… ซึ่งเปิด Settings › General แล้วดูทันที
+- **`Updating` (app/updates)** — ถือ `UpdaterService`; `phase(snapshot, last)` ฉาย `View` เป็น `Phase` (Starting/Disabled → ไม่มีแถว;
+  Error ที่ผู้ใช้ไม่ได้ขอ → แสดง `last` เดิม เช่นตอน offline); ticket ของ Check Now (`asked`) และของ install (`taking`): คำตอบ
+  error ของ look ที่ขอ → `Last::Failed`, install ล้ม → `tx.cancel_quit()` + `Notice::Problem`; `take_handoff_quit` →
+  `fast_exit_hide_after_last(true)` แล้ว `tx.relaunch()` (หรือ `quit`); quit ขอผ่าน `AppHandle::request_quit_then(QuitReason::Update)`
+  (`quit_for_update`); ตอนปิด (`App::close`) `quitting()` + `finish_quit()` ให้ของที่ Ready เข้าที่ก่อน process จบ (Rune จบแบบ
+  fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`PROGRESS_DUE`) ให้ bar เดิน (updater ปลุก
+  หน้าต่างทุก step เฉพาะตอนผู้ใช้กด Check Now); headless ไม่แตะ feed: scene `settings-updates` และ `update-ready` ใช้ `Demo`
+  (`Platform` ที่ดาวน์โหลดเป็นขั้น ๆ แล้วใส่ได้). Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง และ
+  `set_app_icon_resource(1)`; release ไม่มี console window
 - **release (`.github/workflows/release.yml`)** — workflow เดียวของ repo: push เข้า main เป็น release ตาม Conventional Commits ตั้งแต่ tag `v<version>`
   ล่าสุด: `feat:` ขึ้น minor, `fix:` ขึ้น patch, `type!:` หรือ `BREAKING CHANGE:` ขึ้น major, อย่างอื่นไม่ release; ตั้ง version ตอน build ด้วย
   `scripts/release/set-version.sh` (ไม่ commit); notes = `ReleaseNotes/<version>.html` ถ้ามี ไม่งั้นชื่อ `feat:`/`fix:` ตั้งแต่ tag ก่อน;
@@ -3147,14 +3131,15 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     เช็กกับ requirement เดียวกับ updater, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
     DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG
   - `scripts/release/windows.sh` (runner `windows-2022`, Git Bash) — build `x86_64-pc-windows-msvc`, zip ของ `ore.exe` ให้
-    updater, installer ของ Inno Setup (`ore.iss`); ยังไม่ sign; C runtime อยู่ใน `ore.exe` เอง (`+crt-static` ใน
+    updater, installer ของ Rune (`rune bundle --format win-setup`, ต้องมี marker `RNWININSTALL_V1` ใน `ore.exe`); ยังไม่ sign; C runtime อยู่ใน `ore.exe` เอง (`+crt-static` ใน
     `.cargo/config.toml`) จึงไม่ต้องมี Visual C++ Redistributable
   - ทุก run ลองติดตั้งจริงบน runner: Mac เปิด DMG, copy Ore.app ออกมาเช็ก signature, arm64, library, zip ของ updater;
     Windows ติดตั้งแบบ silent, เช็ก folder, Start menu, `mailto:`, ไม่พึ่ง VCRUNTIME140, ลองเปิด, แล้วถอนการติดตั้ง
   - ไฟล์ของ release อยู่ใน GitHub release `v<version>` ของ ore-rune (workflow สร้างก่อน) ไม่อยู่ใน repo updates
   - `scripts/release/publish.sh` — ไม่รับ build ที่ quick, หน้าที่มีแล้ว, หรือ version ที่ไม่ใหม่กว่า feed; เขียนหน้า notes ลง
     `updates/public/ore/releases/` พร้อมลิงก์ดาวน์โหลดไปที่ asset ของ GitHub release แล้วเขียน `release.json` (url ของ zip/AppImage ก็ชี้
-    ไปที่ asset) เป็นอย่างสุดท้าย และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
+    ไปที่ asset) และ `stable/latest.json` ที่ `rune-update-sign` sign ด้วย secret `ORE_UPDATE_SIGNING_KEY` เป็นอย่างสุดท้าย
+    (ไม่มี key ไม่ publish) และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
     เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow commit + push repo updates (deploy key)
   - ไฟล์เกิน 100 MiB ไม่ปล่อย
 
