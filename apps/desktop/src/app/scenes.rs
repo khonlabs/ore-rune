@@ -99,6 +99,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("assistant-taking", assistant::taking),
     // A new tab, then several panes side by side in one, and two of those put away.
     ("new-tab", workspace::new_tab),
+    ("tabs-menu", workspace::tabs_menu),
+    ("settings-tabs", workspace::settings_tabs),
+    ("without-tabs", workspace::without_tabs),
     ("side-by-side", workspace::side_by_side),
     ("minimized", workspace::minimized),
     // A message carried out of the list, held over the folder it is filed in when let go: the card

@@ -21,9 +21,10 @@ use crate::app::{Half, Mail};
 
 /// The window: the top bar over the sidebar and the panes of the tab that shows, the composers
 /// docked over the foot of the panes. The bar starts with the switch between the mail and the
-/// calendar and the button that gets new mail, then has the tabs, the panes put away, the button
-/// that opens another beside those that show and, beside mail, the assistant's and, last and in ink,
-/// the one that writes a new message. The sidebar is the mail's, or the calendar's while the person is in that.
+/// calendar and the button that gets new mail, then has the tabs where the window works in tabs,
+/// the panes put away, the button that opens another beside those that show and, beside mail, the
+/// assistant's and, last and in ink, the one that writes a new message. The sidebar is the mail's,
+/// or the calendar's while the person is in that.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
@@ -130,11 +131,12 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
         return bar;
     }
     let hint = |keys: ore_ui::keys::Keys| keys.hint(s.choices.single_keys);
-    let tabs = workspace::strip(s, scheme, hint(keys::NEW_TAB));
-    let bar = bar
-        .leading(reload(s, scheme))
+    let mut bar = bar.leading(reload(s, scheme));
+    if s.has_tabs() {
+        let tabs = workspace::strip(s, scheme, hint(keys::NEW_TAB), layer);
         // As wide as it likes: it shrinks to what is left between the two ends.
-        .center(tabs.w(width));
+        bar = bar.center(tabs.w(width));
+    }
     let bar = workspace::away(s, fit, scheme).into_iter().fold(bar, Toolbar::trailing);
     let bar = bar.trailing(workspace::button(s, additions(s), &scheme.kit, layer));
     if s.half() == Half::Calendar && !s.has_mail() {

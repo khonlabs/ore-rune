@@ -1,7 +1,8 @@
-//! The panel itself: whether it is open, the page it shows, and the dialog it lies in.
+//! The panel itself: whether it is open, the page it shows, the setting it was opened at, and the
+//! dialog it lies in.
 
 use ore_ui::{Scheme, space, widgets};
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::{Dialog, SegmentedControl};
 
 use ore_core::{Account, AccountId};
@@ -55,6 +56,30 @@ impl Page {
     }
 }
 
+/// A setting the window sends the person to, where they change what they asked about there: Settings
+/// opens on its page with it marked, so they know where to change it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    /// Whether the window works in tabs: where the tabs' menu sends the person to turn them off.
+    WindowTabs,
+}
+
+impl Spot {
+    /// The page it is on.
+    fn page(self) -> Page {
+        match self {
+            Self::WindowTabs => Page::General,
+        }
+    }
+
+    /// The key of its row.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::WindowTabs => "settings-window-tabs-row",
+        }
+    }
+}
+
 /// Whether Settings is open, and on which page; on Accounts, the account open, if one is.
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
@@ -67,11 +92,11 @@ pub struct Settings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     /// Out of sight: it opens again on `last`, the page the person left it on.
-    Closed {
-        last: Page,
-    },
+    Closed { last: Page },
     Open {
         page: Page,
+        /// The setting on `page` it was opened at, marked until the person leaves the page.
+        spot: Option<Spot>,
     },
 }
 
@@ -85,14 +110,23 @@ impl Settings {
     /// Opens the panel on the page the person last left it on; open already, it stays as it is.
     pub fn open(&mut self) {
         if let State::Closed { last } = self.state {
-            self.state = State::Open { page: last };
+            self.state = State::Open { page: last, spot: None };
+        }
+    }
+
+    /// Opens the panel at `spot`, marked on its page, whichever page it showed or was left on.
+    pub fn open_at(&mut self, spot: Spot) {
+        self.open();
+        self.show(spot.page());
+        if let State::Open { spot: marked, .. } = &mut self.state {
+            *marked = Some(spot);
         }
     }
 
     /// Closes the panel, remembering its page. What the account page open has written and not yet
     /// kept goes with it: [`close`] keeps that first.
     pub fn close(&mut self) {
-        if let State::Open { page } = self.state {
+        if let State::Open { page, .. } = self.state {
             self.state = State::Closed { last: page };
             self.accounts.back();
             self.ai.close();
@@ -106,17 +140,26 @@ impl Settings {
     /// The page shown, while the panel is open.
     pub fn page(&self) -> Option<Page> {
         match self.state {
-            State::Open { page } => Some(page),
+            State::Open { page, .. } => Some(page),
+            State::Closed { .. } => None,
+        }
+    }
+
+    /// The setting the panel was opened at, while its page shows.
+    pub fn spot(&self) -> Option<Spot> {
+        match self.state {
+            State::Open { spot, .. } => spot,
             State::Closed { .. } => None,
         }
     }
 
     /// Shows `page`, while the panel is open.
     pub fn show(&mut self, page: Page) {
-        if let State::Open { page: shown } = &mut self.state
+        if let State::Open { page: shown, spot } = &mut self.state
             && *shown != page
         {
             *shown = page;
+            *spot = None;
             self.accounts.back();
             self.ai.close();
         }
@@ -177,6 +220,16 @@ fn show<H: SettingsHost>(host: &mut H, page: Page) {
         account::keep_aliases(host);
     }
     host.settings_mut().show(page);
+}
+
+/// Opens the panel at `spot`, marked on its page and scrolled to, keeping first what the account
+/// page open has written when that goes.
+pub fn open_at<H: SettingsHost>(host: &mut H, spot: Spot, tx: &mut Tx) {
+    if host.settings().page().is_some_and(|page| page != spot.page()) {
+        account::keep_aliases(host);
+    }
+    host.settings_mut().open_at(spot);
+    tx.scroll_into_view(spot.key());
 }
 
 /// The panel, while open: its tabs above the page they show, which scrolls when it is taller than

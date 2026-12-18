@@ -400,6 +400,7 @@ impl App {
             app.follow_accent(setting);
         }
         app.settings.ai_mut().load(app.assistant.setup());
+        app.keep_to_one_tab();
         app
     }
 
@@ -553,12 +554,17 @@ impl App {
     }
 
     /// Takes in `choice`, made in Settings, and keeps it for the next launch. The window's frame
-    /// takes a new appearance as the frame after it is drawn; logos turned off are forgotten.
+    /// takes a new appearance as the frame after it is drawn; logos turned off are forgotten; with
+    /// tabs turned off, the window keeps the tab that shows alone.
     pub(crate) fn make_choice(&mut self, choice: Choice) {
         self.choices.apply(choice);
         self.preferences.keep(Preference::Choice(choice));
-        if choice == Choice::SenderLogos(false) {
-            self.avatars.forget(&mut self.disk, format::now());
+        match choice {
+            Choice::SenderLogos(false) => {
+                self.avatars.forget(&mut self.disk, format::now());
+            }
+            Choice::WindowTabs(_) => self.keep_to_one_tab(),
+            _ => {}
         }
     }
 

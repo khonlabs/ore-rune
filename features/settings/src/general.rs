@@ -1,5 +1,5 @@
-//! General: the choices that hold for the whole app, each taking effect as it is made (the tabs
-//! of the Inbox among them: which categories have one), under the
+//! General: the choices that hold for the whole app, each taking effect as it is made (whether the
+//! window works in tabs, and the tabs of the Inbox: which categories have one), under the
 //! app that opens email links where the system tells, and over which Ore this is and its updates
 //! where the copy keeps itself current.
 
@@ -12,9 +12,9 @@ use ore_ui::space;
 use rune::{El, col};
 use rune_kit::{Kit, SegmentedControl, Switch};
 
-use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title};
+use crate::{Appearance, Choice, SettingsHost, Spot, UNDO_SEND_CHOICES, undo_send_title};
 use crate::{mail_app, notifications, updates};
-use ore_ui::settings::{section, setting};
+use ore_ui::settings::{marked, section, setting};
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let choices = host.choices();
@@ -24,6 +24,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     }
     page = page
         .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
+        .child(section(k, "Window", vec![window_tabs(host, choices.window_tabs, k)]))
         .child(section(
             k,
             "Reading",
@@ -86,6 +87,20 @@ fn appearance<H: SettingsHost>(chosen: Appearance, k: &Kit) -> El {
         .build(k)
         .key("settings-appearance");
     setting(k, "Theme", "Match the system, or always use light or dark.", control)
+}
+
+/// Whether the window works in tabs: marked while the person was sent here to turn them off.
+fn window_tabs<H: SettingsHost>(host: &H, on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Tabs")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::WindowTabs(!on)))
+        .build(k)
+        .key("settings-window-tabs");
+    let detail = "Work in tabs across the top of the window, each with panes of its own. Off, the window keeps \
+                  the tab you’re in and closes the others.";
+    let row = setting(k, "Tabs", detail, control).key(Spot::WindowTabs.key());
+    if host.settings().spot() == Some(Spot::WindowTabs) { marked(k, row) } else { row }
 }
 
 fn remote_content<H: SettingsHost>(chosen: RemoteContent, k: &Kit) -> El {

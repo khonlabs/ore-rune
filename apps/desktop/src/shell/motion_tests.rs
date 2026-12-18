@@ -28,6 +28,8 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("remount", "title/label", "new-tab", "a new tab is on every Inbox, as the one left was"),
     AllowRow::new("ink-overlap", "-header/", "close Chat", "messages' addresses and dates trade lines").max(2),
     AllowRow::new("ink-overlap", "overview-kept", "sidebar", "a card gives up a line as the page widens").max(2),
+    AllowRow::new("ink-overlap", "message-", "turn tabs off", "the mail shows through Settings as it fades in"),
+    AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
     AllowRow::new(
         "jerk",
         "-slot",
@@ -227,6 +229,23 @@ fn carried() -> Recording {
     played.run.rec
 }
 
+/// The tabs turned off as their menu shows the person: right-clicked, Turn Off Tabs…, then the switch
+/// in Settings, the strip going from behind it.
+fn tabs_turned_off() -> Recording {
+    let mut played = Played::at("new-tab");
+    let (x, y) = played.run.rt.find("t-1").expect("no t-1");
+    played.act("point at the tab", |rt| rt.pointer_move(x, y));
+    played.play(0.2);
+    played.act("right-click the tab", |rt| {
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+    });
+    played.play(REST);
+    tap(&mut played, "tabs-menu-turn-off");
+    tap(&mut played, "settings-window-tabs");
+    played.run.rec
+}
+
 fn sidebar_put_away_and_back() -> Recording {
     let mut played = Played::at("browsing");
     for _ in 0..2 {
@@ -252,6 +271,7 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         touched("browsing", "add-pane"),
         ("browsing: carry the list".into(), Box::new(carried)),
         ("browsing: sidebar".into(), Box::new(sidebar_put_away_and_back)),
+        ("new-tab: turn tabs off".into(), Box::new(tabs_turned_off)),
         ("reading: read down".into(), Box::new(read_down)),
     ];
     motion_gate::gate_rows(cells, ALLOW);

@@ -6,7 +6,7 @@
 //! last, and Print All… while the mail shows; Edit: Search and Go to Field after the system's own
 //! items; View: the halves, the calendar's views while it shows, the sidebar, the assistant beside
 //! the mail, then the size of what messages say or how tall the calendar's hours are, and the ways
-//! from tab to tab. While the mail shows, Mailbox: Get All New Mail; Message: Send and Write with
+//! from tab to tab. Where the window works without tabs, nothing offers to open one or go to one. While the mail shows, Mailbox: Get All New Mail; Message: Send and Write with
 //! AI…, answering the open message, filing and marking the chosen messages, and opening up, closing
 //! or summing up the conversation. While the calendar shows, Calendar: Go to Today, Go to Date…, the pages either side and Refresh Calendars; Event:
 //! Open Event, Edit Event, Duplicate Event, Join Video Call and Email Guests…, then Accept, Maybe
@@ -84,11 +84,16 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
         offers.map(|&offer| entry(offer, Does::Calendar, free)).collect::<Vec<_>>()
     };
 
+    let tabs = |actions: &[Action]| -> Vec<Entry> {
+        if s.has_tabs() { actions.iter().map(|&action| window(action)).collect() } else { Vec::new() }
+    };
     let mut file = match s.half() {
-        Half::Mail => vec![window(Action::NewMessage), window(Action::NewTab)],
+        Half::Mail => [vec![window(Action::NewMessage)], tabs(&[Action::NewTab])].concat(),
         Half::Calendar => {
             let mut file = calendar(|command| matches!(command, Calendar::NewEvent | Calendar::QuickEvent));
-            file.extend([window(Action::NewMessage), window(Action::NewTab), Entry::Separator]);
+            file.push(window(Action::NewMessage));
+            file.extend(tabs(&[Action::NewTab]));
+            file.push(Entry::Separator);
             file.extend(calendar(|command| command == Calendar::Save));
             file
         }
@@ -158,8 +163,11 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
     }
     view.push(Entry::Separator);
     view.extend(sizes);
-    view.push(Entry::Separator);
-    view.extend([Action::NextTab, Action::PreviousTab].map(window));
+    let stepping = tabs(&[Action::NextTab, Action::PreviousTab]);
+    if !stepping.is_empty() {
+        view.push(Entry::Separator);
+        view.extend(stepping);
+    }
     // Right after About Ore, where a Mac app keeps its updates.
     let mut ore = Vec::new();
     if s.updates_offer().is_some() {

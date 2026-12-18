@@ -203,6 +203,8 @@ pub trait ReaderHost: 'static {
     /// Goes on from `summary`, the open conversation summed up, in the assistant's chat beside the
     /// mail: it is the first thing said there, for the person to ask further.
     fn follow_up(&mut self, summary: String);
+    /// Whether the window works in tabs: a conversation is offered one of its own only then.
+    fn has_tabs(&self) -> bool;
     /// Opens `message` in a tab of its own.
     fn open_in_tab(&mut self, message: MessageId);
     /// Has the assistant's chat beside the mail read `messages` too, opening it: the person

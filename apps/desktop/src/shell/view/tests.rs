@@ -3,13 +3,14 @@ use ore_core::sync::Status;
 use ore_core::{Account, Scope, Timestamp, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_overview as overview;
+use ore_feature_settings::{Page, Spot};
 use ore_feature_workspace::Shows;
 use ore_ui::panes::GAP;
 use ore_ui::space;
 use rune::{Key, Mods, Pick, Runtime};
 
 use crate::App;
-use crate::testing::{click, demo, press, reading, rows, scene, settle, tap_tab, window};
+use crate::testing::{click, demo, press, reading, right_click, rows, scene, settle, tap_tab, window};
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
@@ -65,6 +66,36 @@ fn another_pane_comes_from_the_menu_of_those_the_tab_lacks() {
     click(&mut rt, &woken, "add-calendar");
     let shows: Vec<Shows> = rt.state.workspace.tab().panes().iter().map(|pane| pane.shows).collect();
     assert_eq!(shows, [Shows::List, Shows::Page, Shows::Calendar]);
+}
+
+#[test]
+fn the_tabs_menu_sends_the_person_to_settings_to_turn_tabs_off_and_back_on() {
+    let (mut rt, woken) = window(demo());
+    settle(&mut rt, &woken);
+    // The window's first tab.
+    right_click(&mut rt, &woken, "t-1");
+    click(&mut rt, &woken, "tabs-menu-turn-off");
+    assert_eq!(rt.state.settings.page(), Some(Page::General));
+    assert_eq!(rt.state.settings.spot(), Some(Spot::WindowTabs));
+    assert!(rt.state.has_tabs(), "the menu turns nothing off by itself");
+    assert!(rt.presented("tabs").is_some());
+
+    click(&mut rt, &woken, "settings-window-tabs");
+    assert!(!rt.state.has_tabs());
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt, &woken);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.settings.is_open());
+    assert!(rt.presented("tabs").is_none() && rt.presented("new-tab").is_none(), "the strip is gone");
+    assert!(rt.presented("new-message").is_some() && rt.presented("add-pane").is_some(), "the rest of the bar stays");
+
+    // Settings opens again as the person left it, where they turn the tabs back on.
+    rt.update(|app, _| app.settings.open());
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.settings.spot(), None);
+    click(&mut rt, &woken, "settings-window-tabs");
+    assert!(rt.state.has_tabs());
 }
 
 #[test]

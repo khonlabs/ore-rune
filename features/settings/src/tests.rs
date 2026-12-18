@@ -209,6 +209,11 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
 }
 
 pub(crate) fn window() -> Runtime<Host> {
+    window_of((900.0, 700.0))
+}
+
+/// A window `size` across, Settings closed.
+fn window_of(size: (f32, f32)) -> Runtime<Host> {
     let host = Host {
         theme: Theme::ore(),
         settings: Settings::default(),
@@ -233,7 +238,7 @@ pub(crate) fn window() -> Runtime<Host> {
         stopped: Vec::new(),
         filtered: Vec::new(),
     };
-    let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
+    let mut rt = Runtime::new(host, view, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
 }
@@ -388,6 +393,47 @@ fn conversations_read_as_threads_or_as_chats_newest_first_or_last() {
             Choice::ConversationView(ConversationView::Thread),
         ]
     );
+}
+
+#[test]
+fn settings_opened_at_a_spot_shows_its_page_and_marks_it_until_the_person_leaves_the_page() {
+    let mut settings = Settings::default();
+    settings.open();
+    settings.show(Page::Shortcuts);
+    settings.close();
+
+    settings.open_at(Spot::WindowTabs);
+    assert_eq!((settings.page(), settings.spot()), (Some(Page::General), Some(Spot::WindowTabs)));
+    settings.show(Page::General);
+    assert_eq!(settings.spot(), Some(Spot::WindowTabs), "on its page still");
+    settings.show(Page::Accounts);
+    assert_eq!(settings.spot(), None);
+    settings.show(Page::General);
+    assert_eq!(settings.spot(), None, "back on the page, it was found already");
+
+    settings.open_at(Spot::WindowTabs);
+    settings.close();
+    assert_eq!(settings.spot(), None);
+    settings.open();
+    assert_eq!((settings.page(), settings.spot()), (Some(Page::General), None), "as the person left it");
+}
+
+#[test]
+fn tabs_are_turned_off_in_general_where_the_window_sends_the_person_scrolled_to() {
+    // Short enough that the page runs past the panel.
+    let mut rt = window_of((900.0, 300.0));
+    rt.update(|host, tx| open_at(host, Spot::WindowTabs, tx));
+    settle(&mut rt);
+    let page = element(&rt, |e| e.key.as_deref() == Some("settings-page-general")).expect("General shows").visible;
+    let row = element(&rt, |e| e.key.as_deref() == Some(Spot::WindowTabs.key())).expect("the row shows").rect;
+    assert!(row[1] >= page[1] && row[1] + row[3] <= page[1] + page[3], "{row:?} in sight within {page:?}");
+
+    rt.click("settings-window-tabs");
+    settle(&mut rt);
+    assert_eq!(rt.state.made, [Choice::WindowTabs(false)]);
+    assert!(!rt.state.choices.window_tabs);
+    press(&mut rt, "settings-window-tabs");
+    assert!(rt.state.choices.window_tabs, "and back on where they were turned off");
 }
 
 #[test]

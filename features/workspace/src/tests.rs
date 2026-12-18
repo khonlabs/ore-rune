@@ -15,6 +15,7 @@ enum Asked {
     NewTab,
     Show(TabId),
     CloseTab(TabId),
+    TabsSetting,
     OpenPane(Shows),
     ClosePane(Shows),
 }
@@ -56,6 +57,10 @@ impl WorkspaceHost for Host {
         self.asked.push(Asked::CloseTab(tab));
     }
 
+    fn show_tabs_setting(&mut self, _: &mut Tx) {
+        self.asked.push(Asked::TabsSetting);
+    }
+
     fn open_pane(&mut self, shows: Shows) {
         self.asked.push(Asked::OpenPane(shows));
     }
@@ -82,7 +87,7 @@ fn draw(host: &Host, cx: &mut Cx<Host>) -> El {
     let bar = row()
         .w_full()
         .h(44.0)
-        .child(el().grow(1.0).min_w(0.0).child(strip(host, scheme, None)))
+        .child(el().grow(1.0).min_w(0.0).child(strip(host, scheme, None, &mut layer)))
         .children(away(host, &fit, scheme))
         .child(button(host, additions, k, &mut layer));
     let panes = panes(host, &fit, scheme, &mut layer);
@@ -256,6 +261,42 @@ fn the_strip_goes_to_a_tab_and_opens_another() {
     click(&mut rt, &format!("t-{}", first.name()));
     click(&mut rt, "new-tab");
     assert_eq!(rt.state.asked, [Asked::Show(first), Asked::NewTab]);
+}
+
+/// Right-clicks the middle of `key`, and lets what that asked for come in.
+fn right_click(rt: &mut Runtime<Host>, key: &str) {
+    let ([x, y, w, h], _) = rt.presented(key).unwrap_or_else(|| panic!("{key} shows"));
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    rest(rt);
+}
+
+#[test]
+fn a_right_click_on_a_tab_or_beside_them_opens_the_strips_menu() {
+    let mut rt = window(&[Shows::List, Shows::Page], WIDE);
+    let tab = format!("t-{}", rt.state.workspace.tab().id.name());
+    right_click(&mut rt, &tab);
+    assert!(rt.find("tabs-menu-turn-off").is_some(), "on a tab");
+    click(&mut rt, "tabs-menu-new-tab");
+    assert_eq!(rt.state.asked, [Asked::NewTab]);
+    assert!(rt.find("tabs-menu-turn-off").is_none(), "the menu closes as one is chosen");
+
+    // The empty strip past the tabs and their button is the strip's as well.
+    let ([x, y, w, h], _) = rt.presented("tabs").expect("the strip shows");
+    rt.secondary_down(x + w - 4.0, y + h / 2.0);
+    rt.secondary_up(x + w - 4.0, y + h / 2.0);
+    rest(&mut rt);
+    assert!(rt.find("tabs-menu-turn-off").is_some(), "past the tabs");
+}
+
+#[test]
+fn turning_tabs_off_from_their_menu_asks_the_host_to_show_the_setting() {
+    let mut rt = window(&[Shows::List, Shows::Page], WIDE);
+    let tab = format!("t-{}", rt.state.workspace.tab().id.name());
+    right_click(&mut rt, &tab);
+    click(&mut rt, "tabs-menu-turn-off");
+    assert_eq!(rt.state.asked, [Asked::TabsSetting], "it never turns them off by itself");
+    assert_eq!(rt.state.workspace.menu, None);
 }
 
 #[test]

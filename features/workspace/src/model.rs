@@ -3,6 +3,7 @@
 
 use ore_core::{MessageId, Scope, Selection};
 use ore_ui::panes::Carry;
+use rune::PointerPress;
 use rune_kit::shell::TabDragState;
 
 /// One tab, for as long as it is open.
@@ -173,6 +174,8 @@ pub struct Workspace {
     pub(crate) dragging: TabDragState,
     /// Whether the menu of the panes a tab can have beside its own is open.
     pub(crate) adding: bool,
+    /// The strip's context menu, open where the person pressed.
+    pub(crate) menu: Option<PointerPress>,
 }
 
 impl Default for Workspace {
@@ -213,6 +216,7 @@ impl Workspace {
             carry: Carry::default(),
             dragging: TabDragState::default(),
             adding: false,
+            menu: None,
         }
     }
 
@@ -286,6 +290,20 @@ impl Workspace {
         }
         self.show(self.tabs[at.min(self.tabs.len() - 1)].id);
         Some(self.tab().left.clone())
+    }
+
+    /// Opens the strip's context menu at `at`, where the person pressed.
+    pub fn open_menu(&mut self, at: PointerPress) {
+        self.menu = Some(at);
+    }
+
+    /// Closes every tab but the one that shows: the window has that one alone.
+    pub fn close_others(&mut self) {
+        let tab = self.tabs.swap_remove(self.at());
+        self.shown = tab.id;
+        self.tabs = vec![tab];
+        self.dragging = TabDragState::default();
+        self.menu = None;
     }
 
     /// Moves the tab at `from` in the strip to `to`.
