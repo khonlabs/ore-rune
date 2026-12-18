@@ -95,3 +95,25 @@ fn what_lies_in_a_pane_or_a_dialog_shares_its_centre_of_rounding() {
     assert_eq!(kit.radius.lg - space::SM, kit.radius.md, "a card in a pane");
     assert_eq!(dialog.radius - dialog.padding, kit.radius.md, "a card in a dialog");
 }
+
+#[test]
+fn a_pane_is_filled_with_the_opaque_page_colour() {
+    fn built(theme: &Theme, cx: &mut Cx<Theme>) -> El {
+        let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+        pane(k, el().size(120.0, 80.0)).key("pane")
+    }
+    let theme = Theme::ore();
+    for system_dark in [true, false] {
+        let k = &theme.scheme(system_dark, Contrast::Standard).kit;
+        let mut rt = Runtime::new(Theme::ore(), built, (200.0, 200.0), Env { system_dark, scale: 1.0 });
+        rt.frame(0.0);
+        let fill = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("pane"))
+            .and_then(|element| element.effective_fill)
+            .expect("the pane is filled");
+        assert_eq!(fill, k.c.bg_base, "dark: {system_dark}");
+        assert_eq!(fill.a, 1.0, "dark: {system_dark}");
+    }
+}

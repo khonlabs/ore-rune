@@ -113,9 +113,6 @@ another, and use its bar to minimize or close it: one minimized waits as a pill 
 sidebar folds away first, then the panes you used longest ago wait there too. ⌘W closes the tab, or the window when it is
 the last, and ⌃Tab goes to the next. Ore opens next time with the tabs you left.
 
-The window lets a little of your desktop through, blurred. It is solid where your system is set to reduce transparency
-or increase contrast.
-
 ## Sidebar
 
 The views across your accounts (All Inboxes, Flagged, All Sent, All Mail) sit at the top; drag them into the order you

@@ -6,7 +6,6 @@
 
 use ore_ui::panes::{Panes, Spec};
 use ore_ui::surface::{self, LINE};
-use ore_ui::window::Ground;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, PointerButton, PointerEvent, Transition, Tx, col, el, icon, row, text};
 
@@ -18,8 +17,8 @@ const ROW: &str = "panes";
 /// How tall the bar over a pane is.
 const BAR: f32 = 5.0 * space::GRID;
 
-/// The panes `fit` shows of the tab that shows, on `ground`, their menus in `layer`.
-pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, ground: Ground, layer: &mut Vec<El>) -> El {
+/// The panes `fit` shows of the tab that shows, their menus in `layer`.
+pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let tab = host.workspace().tab();
     let shown: Vec<&Pane> = fit.shown.iter().filter_map(|&id| tab.pane(id)).collect();
     let specs = shown.iter().map(|pane| Spec {
@@ -48,7 +47,7 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, ground: Gro
         let body = body.child(host.body(pane.shows, scheme, layer));
         let filled = col().children(bar(host, pane, grip, scheme, layer)).child(body);
         let filled = filled.key(pane.id.key("pane")).role("region").label(host.face(pane.shows, scheme).title);
-        let framed = if alone { filled } else { surface::pane(&scheme.kit, ground, filled) };
+        let framed = if alone { filled } else { surface::pane(&scheme.kit, filled) };
         in_use(host, pane.id, framed)
     });
     let contents = contents.collect();

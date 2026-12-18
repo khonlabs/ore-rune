@@ -8,7 +8,7 @@ use ore_core::selection::Event as Choice;
 use ore_core::{Discarded, Message, MessageId};
 use ore_ui::face::SIZE as FACE;
 use ore_ui::{Scheme, icons, space, surface};
-use rune::{El, Icon, PointerPress, Tx, el, icon, row};
+use rune::{El, Icon, MotionIntent, PointerPress, Tx, el, icon, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::MessageListHost;
@@ -68,7 +68,7 @@ pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, gist: &Gist, k:
         .into_iter()
         .fold(row().gap(space::XS), |controls, button| controls.child(act_button::<H>(id, button, k)));
     let controls = if discarded.is_none() { controls.child(snooze_button::<H>(id, k)) } else { controls };
-    let cluster = surface::cluster(k, controls).key(format!("message-{}-actions", id.0)).group_opacity(0.0, 1.0);
+    let cluster = on_hover(surface::cluster(k, controls).key(format!("message-{}-actions", id.0)));
     row().pin(None, None, Some(space::SM), Some(space::SM)).child(cluster)
 }
 
@@ -119,7 +119,7 @@ pub(crate) fn flag<H: MessageListHost>(id: MessageId, gist: &Gist, scheme: &Sche
         .build(k)
         .focusable(false)
         .key(format!("message-{}-flag", id.0));
-    if gist.flagged { flag } else { flag.group_opacity(0.0, 1.0) }
+    if gist.flagged { flag } else { on_hover(flag) }
 }
 
 /// Gmail's importance marker before the sender, where the account marks importance: filled while
@@ -138,7 +138,7 @@ pub(crate) fn importance<H: MessageListHost>(id: MessageId, important: bool, sch
         .build(k)
         .focusable(false)
         .key(format!("message-{}-important", id.0));
-    if important { marker } else { marker.group_opacity(0.0, 1.0) }
+    if important { marker } else { on_hover(marker) }
 }
 
 /// How large the flag's glyph is: as large as the paperclip beside it.
@@ -158,7 +158,7 @@ pub(crate) fn face<H: MessageListHost>(id: MessageId, face: El, checked: bool, k
         let over = disc(c.layer_02, c.icon_muted).border(1.0, c.border_base);
         el().hover_group_pointer()
             .child(face.key(format!("message-{}-face", id.0)))
-            .child(over.pin(Some(0.0), Some(0.0), None, None).group_opacity(0.0, 1.0))
+            .child(on_hover(over.pin(Some(0.0), Some(0.0), None, None)))
     };
     shown
         .size(FACE, FACE)
@@ -169,6 +169,11 @@ pub(crate) fn face<H: MessageListHost>(id: MessageId, face: El, checked: bool, k
 
 /// How large the tick on a face is.
 const TICK: f32 = 20.0;
+
+/// Shown while the pointer is over its group, cutting on and off at once with the rest of hover.
+fn on_hover(content: El) -> El {
+    content.group_opacity(0.0, 1.0).motion_intent(MotionIntent::CUT)
+}
 
 #[cfg(test)]
 mod tests;

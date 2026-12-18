@@ -12,7 +12,6 @@ mod testing;
 
 use std::time::Duration;
 
-use ore_ui::window::SYSTEM_BACKDROP;
 use rune::{AppSpec, Chrome};
 
 pub use app::App;
@@ -88,9 +87,6 @@ pub fn run() {
         handle.update(move |app, _| app.offer_updates(software));
     }
     app.chrome(chrome)
-        // The window lets a little of the desktop through, blurred (`ore_ui::window`).
-        .transparent(true)
-        .window_backdrop(SYSTEM_BACKDROP)
         // The window, each time the system makes it, for its icon to count the mail unread.
         .on_window(move |window| {
             let window = window.clone();

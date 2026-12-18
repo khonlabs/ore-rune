@@ -52,9 +52,7 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
   unread, flags and the calendar's now and today; `tints` only for a person, in their face and their own card, and for kinds of file).
   A control that is on is ink (`bg_accent`, with `knob_on` on it), or the accent the person chose for their system.
 - Depth is lightness, not shadow: window, pane, card, raised field, each from `ore_ui::surface`; glass only for controls that
-  float. The window lets a little of the desktop through, blurred, and only as `ore_ui::window` says (`Ground`): what is
-  read keeps its contrast whatever lies behind, and the window is solid where the person asked for less transparency.
-  A snapshot draws nothing behind the window, so an opaque patch on it goes unseen there: fill nothing with `bg_deep`.
+  float.
   Every fill, edge and figure is one flat colour: no gradients, glows or washes. Large
   type comes from `ore_ui::display`, a person's face from `ore_ui::face`. One solid (`Submit`) action to a pane or a dialog,
   besides the top bar's New Message.

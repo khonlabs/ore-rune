@@ -79,27 +79,3 @@ fn under_reduce_motion_a_page_only_fades_in() {
     assert_eq!(next.rect[1], next.target[1], "it doesn't move");
     assert!(next.opacity < 1.0, "it fades in: {}", next.opacity);
 }
-
-#[test]
-fn what_the_pointer_comes_to_lights_softly_and_goes_out_softly() {
-    fn view(_: &(), _: &mut Cx<()>) -> El {
-        let shown = el().key("shown").size(20.0, 20.0).group_opacity(0.0, 1.0);
-        hovering(el().w_full().h_full().child(el().key("row").size(100.0, 40.0).hover_group_pointer().child(shown)))
-    }
-    let mut rt = Runtime::new((), view, (400.0, 300.0), Env::default());
-    rt.frame(0.0);
-    let opacity = |rt: &Runtime<()>| rt.presented("shown").expect("it is laid out").1;
-    let halfway = |rt: &mut Runtime<()>, to: (f32, f32), rests: f32| {
-        rt.pointer_move(to.0, to.1);
-        rt.frame(1.0 / 60.0);
-        rt.frame(1.0 / 60.0);
-        let on_its_way = opacity(rt);
-        assert!(on_its_way > 0.0 && on_its_way < 1.0, "{on_its_way} on its way to {rests}");
-        for _ in 0..12 {
-            rt.frame(1.0 / 60.0);
-        }
-        assert!((opacity(rt) - rests).abs() < 0.01, "{} rests at {rests}", opacity(rt));
-    };
-    halfway(&mut rt, (50.0, 20.0), 1.0);
-    halfway(&mut rt, (300.0, 200.0), 0.0);
-}
