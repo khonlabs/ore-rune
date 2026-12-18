@@ -20,8 +20,8 @@ pub(crate) struct Host {
     kept: usize,
     /// Where keeping each account in step stands; the rest are kept here alone.
     statuses: Vec<(AccountId, Status)>,
-    /// The accounts whose password the person asked to give again, in turn.
-    passwords: Vec<AccountId>,
+    /// The accounts the person asked to sign in again, in turn.
+    reconnected: Vec<AccountId>,
     /// Whether the list counts conversations.
     conversations: bool,
     /// What a press on [`MAIL`] carries.
@@ -63,8 +63,8 @@ impl SidebarHost for Host {
         self.statuses.iter().find(|(each, _)| *each == account).map(|(_, status)| status.clone())
     }
 
-    fn update_password(&mut self, account: AccountId) {
-        self.passwords.push(account);
+    fn reconnect(&mut self, account: AccountId) {
+        self.reconnected.push(account);
     }
 
     fn takes(&self, carried: &Carried, mailbox: MailboxId) -> bool {
@@ -91,7 +91,7 @@ fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
         arrangement,
         kept: 0,
         statuses: Vec::new(),
-        passwords: Vec::new(),
+        reconnected: Vec::new(),
         conversations: false,
         payload: None,
         filed: Vec::new(),
@@ -294,26 +294,42 @@ fn press_mark(rt: &mut Runtime<Host>) {
 }
 
 #[test]
-fn the_key_of_a_password_turned_down_asks_for_it_again() {
+fn the_key_of_a_password_turned_down_reconnects_the_account() {
     let mut rt = window(one_account(), Arrangement::default());
     let until = Timestamp::from_second(1_796_428_920).unwrap();
     let why = ServerError::SignInRefused("Wrong password.".to_owned());
     say(&mut rt, Status::Paused { why, until });
     let key = mark(&rt).expect("marked");
-    assert_eq!(key.label.as_deref(), Some("Update Password…"));
+    assert_eq!(key.label.as_deref(), Some("Reconnect…"));
     assert_eq!(key.role, "button");
 
     press_mark(&mut rt);
-    assert_eq!(rt.state.passwords, [AccountId(1)]);
+    assert_eq!(rt.state.reconnected, [AccountId(1)]);
     assert!(!rt.state.arrangement.is_closed(AccountId(1)), "the press is the key's, not the header's");
 
     say(&mut rt, Status::SignedOut);
     press_mark(&mut rt);
-    assert_eq!(rt.state.passwords, [AccountId(1), AccountId(1)]);
+    assert_eq!(rt.state.reconnected, [AccountId(1), AccountId(1)]);
 }
 
 #[test]
-fn an_account_with_no_password_kept_has_a_key_that_only_says_why() {
+fn the_key_of_an_account_signed_in_on_its_services_page_reconnects_it_there_too() {
+    let mut store = MailStore::new();
+    store.add_account(Account::new(AccountId(1), Provider::Gmail, "pim@gmail.com", "Pim"), Vec::new()).unwrap();
+    let mut rt = window(store, Arrangement::default());
+    let until = Timestamp::from_second(1_796_428_920).unwrap();
+    let why = ServerError::SignInRefused("Token has been expired or revoked.".to_owned());
+    say(&mut rt, Status::Paused { why, until });
+    let key = mark(&rt).expect("marked");
+    assert_eq!(key.label.as_deref(), Some("Reconnect…"));
+    assert_eq!(key.role, "button");
+
+    press_mark(&mut rt);
+    assert_eq!(rt.state.reconnected, [AccountId(1)]);
+}
+
+#[test]
+fn an_account_with_nothing_kept_to_sign_in_with_has_a_key_that_only_says_why() {
     let mut store = MailStore::new();
     store.add_account(Account::new(AccountId(1), Provider::Demo, "pim@ore.example", "Pim"), Vec::new()).unwrap();
     let mut rt = window(store, Arrangement::default());
@@ -323,7 +339,7 @@ fn an_account_with_no_password_kept_has_a_key_that_only_says_why() {
     assert_ne!(key.role, "button");
 
     press_mark(&mut rt);
-    assert!(rt.state.passwords.is_empty());
+    assert!(rt.state.reconnected.is_empty());
 }
 
 #[test]

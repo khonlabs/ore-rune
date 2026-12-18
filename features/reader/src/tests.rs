@@ -47,9 +47,11 @@ pub(crate) struct Host {
     /// Whether a message is being written over the foot of the reader.
     pub(crate) writing: bool,
     /// The bodies their servers couldn't give, each with why.
-    pub(crate) failed: HashMap<MessageId, String>,
+    pub(crate) failed: HashMap<MessageId, ServerError>,
     /// The bodies the person asked for again.
     pub(crate) asked_again: Vec<MessageId>,
+    /// The accounts the person asked to sign in again, in turn.
+    pub(crate) reconnected: Vec<AccountId>,
     /// The logos the host has, by the address of who writes from their company.
     pub(crate) logos: HashMap<String, Image>,
     /// The invitations messages carry, read, with where each stands on the person's calendars.
@@ -238,6 +240,10 @@ impl ReaderHost for Host {
         self.asked_again.push(message);
     }
 
+    fn reconnect(&mut self, account: AccountId) {
+        self.reconnected.push(account);
+    }
+
     fn logo(&self, email: &str) -> Option<&Image> {
         self.logos.get(email)
     }
@@ -370,6 +376,7 @@ pub(crate) fn reading_sized(
         edited: Vec::new(),
         failed: HashMap::new(),
         asked_again: Vec::new(),
+        reconnected: Vec::new(),
         logos: HashMap::new(),
         invitations: HashMap::new(),
         zone: TimeZone::get("Asia/Bangkok").unwrap(),
@@ -507,7 +514,7 @@ fn a_body_its_server_couldnt_give_says_why_over_its_preview_and_tries_again() {
     let (failed, again) = (format!("reader-download-failed-{}", open.0), format!("reader-download-again-{}", open.0));
     rt.update(|host, _| {
         host.bodies.clear();
-        host.failed.insert(open, "No connection.".to_owned());
+        host.failed.insert(open, ServerError::Unavailable("No connection.".to_owned()));
     });
     settle(&mut rt);
     assert!(rt.find(&failed).is_some());
@@ -518,6 +525,28 @@ fn a_body_its_server_couldnt_give_says_why_over_its_preview_and_tries_again() {
     settle(&mut rt);
     assert_eq!(rt.state.asked_again, vec![open]);
     assert!(rt.find(&failed).is_none(), "on its way again");
+}
+
+#[test]
+fn a_body_its_server_no_longer_lets_the_account_in_for_offers_to_reconnect_it_not_to_try_again() {
+    let (mut rt, open) = runtime(Document::new(Vec::new(), Vec::new()));
+    let account = rt.state.store.message(open).unwrap().account;
+    let email = rt.state.store.account(account).unwrap().email.clone();
+    let (reconnect, again) = (format!("reader-reconnect-{}", open.0), format!("reader-download-again-{}", open.0));
+    rt.update(|host, _| {
+        host.bodies.clear();
+        host.failed.insert(open, ServerError::SignInRefused("Token has been expired or revoked.".to_owned()));
+    });
+    settle(&mut rt);
+    let said = format!("Couldn’t download this message. Token has been expired or revoked. Reconnect {email} to read it.");
+    assert!(texts(&rt).contains(&said), "{:?}", texts(&rt));
+    assert!(rt.find(&again).is_none(), "asking again can't change what the server said");
+    assert!(rt.find(&format!("reader-preview-{}", open.0)).is_some(), "its first lines stand in");
+
+    rt.click(&reconnect);
+    settle(&mut rt);
+    assert_eq!(rt.state.reconnected, [account]);
+    assert!(rt.state.asked_again.is_empty());
 }
 
 #[test]

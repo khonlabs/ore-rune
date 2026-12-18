@@ -374,8 +374,7 @@ impl App {
                 Ok(())
             }
             (Whose::Known(account), Ok(_)) => {
-                self.refresh_account(account);
-                self.refresh_calendars(account);
+                self.reconnected(account);
                 Ok(())
             }
             (Whose::Known(_), Err(why)) => Err(why),
@@ -383,6 +382,15 @@ impl App {
         if awaited {
             accounts::signed_in(self, told);
         }
+    }
+
+    /// `account` signed in again: its mail and calendars are asked for at once, and each body its
+    /// server couldn't give is asked for again as it shows, with no Try Again to press.
+    fn reconnected(&mut self, account: AccountId) {
+        self.refresh_account(account);
+        self.refresh_calendars(account);
+        let store = &self.store;
+        self.bodies.forget_failed(|message| store.message(message).is_some_and(|message| message.account == account));
     }
 
     /// Adds the account `taken` signed in to, under `account`; or says why it couldn't be, what

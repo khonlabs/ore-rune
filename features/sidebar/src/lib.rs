@@ -4,8 +4,8 @@
 //! through [`SidebarHost::select_scope`]; what opening it means is the host's decision. How the
 //! person arranged it is an [`Arrangement`], which the host keeps between launches. Beside each
 //! account's name is a mark of where keeping it in step with its server stands, when that is
-//! worth a look: being checked, out of reach, waiting for the person, whom a password its servers
-//! turned down asks to give it again ([`SidebarHost::update_password`]). Mail carried out of the
+//! worth a look: being checked, out of reach, or waiting for the person to sign it in again, which
+//! the mark does ([`SidebarHost::reconnect`]). Mail carried out of the
 //! list is let go on an account's mailboxes to file it there ([`taking`]).
 
 #![forbid(unsafe_code)]
@@ -38,8 +38,9 @@ pub trait SidebarHost: 'static {
     fn keep_arrangement(&mut self);
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.
     fn sync_status(&self, account: AccountId) -> Option<Status>;
-    /// Asks for `account`'s password again: its servers turned down the one Ore keeps.
-    fn update_password(&mut self, account: AccountId);
+    /// Opens the way to sign `account` in again, whose servers no longer let Ore in: its password,
+    /// or its service's page.
+    fn reconnect(&mut self, account: AccountId);
     /// Whether the list counts conversations rather than messages, as it shows them: an unread
     /// count is then of the conversations with unread mail, as Gmail's.
     fn conversations(&self) -> bool;

@@ -6,8 +6,8 @@
 //! ([`NotificationAccess`]), and, where the copy keeps itself current, which Ore it is and its
 //! updates ([`Updates`]), which also put a button at the foot of the sidebar while a newer Ore
 //! waits for the person ([`update_button`]); Accounts, which adds an account, puts the accounts in
-//! the sidebar's order and opens each to name it, say how its mail goes out, give it a new
-//! password and remove it; Calendar, where the host's calendar lays out its own choices
+//! the sidebar's order and opens each to sign it in again, name it, say how its mail goes out
+//! and remove it; Calendar, where the host's calendar lays out its own choices
 //! ([`SettingsHost::calendar_settings`]); AI, which sets the assistant up with a provider, the
 //! person's own key for it and its model ([`AiPage`]); and Shortcuts, which turns single keys off or on and
 //! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host keeps
@@ -29,6 +29,7 @@ mod updates;
 
 use ore_ai::{AskId, Provider};
 use ore_core::document::Href;
+use ore_core::sync::Status;
 use ore_core::{AccountEdit, AccountId, MailStore, Secret};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::{Scheme, icons};
@@ -75,9 +76,11 @@ pub trait SettingsHost: 'static {
     fn open_link(&mut self, href: &Href, tx: &mut Tx);
     /// Opens the way to add an account, over Settings.
     fn add_account(&mut self);
-    /// Opens the way to give account `id` a new password, over Settings: one it signs in with, which
-    /// Ore keeps.
-    fn update_password(&mut self, id: AccountId);
+    /// Where keeping account `id` in step with its server stands; None when it is kept here alone.
+    fn sync_status(&self, id: AccountId) -> Option<Status>;
+    /// Opens the way to sign account `id` in again, over Settings: with a new password, or on its
+    /// service's page.
+    fn reconnect(&mut self, id: AccountId);
     /// Which app opens email links, where the system says and lets Ore become it; `None` where
     /// it doesn't, and General leaves the row out.
     fn mail_app(&self) -> Option<&MailApp>;

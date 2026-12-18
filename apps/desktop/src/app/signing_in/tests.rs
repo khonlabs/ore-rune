@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use ore_core::adding::{Kind, NotSignedIn, Trial, Tries};
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountId, Call, ChangeSet, DraftSave, MailStore, Protocol, Provider, RemoteMailbox, RemoteRef, Secret,
-    ServerError, Servers, SyncScope, SyncState, fixture,
+    Account, AccountId, Call, ChangeSet, DraftSave, MailStore, MailboxRole, Protocol, Provider, RemoteMailbox, RemoteRef,
+    Scope, Secret, ServerError, Servers, SyncScope, SyncState, fixture,
 };
 use ore_feature_accounts::Purpose;
 use ore_feature_settings::Page;
@@ -375,9 +375,9 @@ impl Session for Signed {
     }
 }
 
-/// The demo's iCloud account with no password kept, waiting for the person to give it, in a
-/// window that signs in through `sign_in`.
-fn signed_out(sign_in: impl SignIn + 'static, keychain: Arc<Watched>) -> (Runtime<App>, Receiver<()>) {
+/// The demo's iCloud account kept in step with the demo's server, signed in to with the password
+/// `keychain` keeps for it, in a window that signs in through `sign_in`.
+fn guarded(sign_in: impl SignIn + 'static, keychain: Arc<Watched>) -> (Runtime<App>, Receiver<()>) {
     let outside = Outside {
         sign_in: Arc::new(sign_in),
         keychain: keychain.clone(),
@@ -387,6 +387,13 @@ fn signed_out(sign_in: impl SignIn + 'static, keychain: Arc<Watched>) -> (Runtim
     let app = App::start(Source::Memory, fixture::demo(), Mail::Open, outside).syncing_with(Box::new(guarded));
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// The demo's iCloud account with no password kept, waiting for the person to give it, in a
+/// window that signs in through `sign_in`.
+fn signed_out(sign_in: impl SignIn + 'static, keychain: Arc<Watched>) -> (Runtime<App>, Receiver<()>) {
+    let (rt, woken) = guarded(sign_in, keychain);
     assert_eq!(status(&rt.state), Some(Status::SignedOut));
     (rt, woken)
 }
@@ -470,4 +477,39 @@ fn a_password_given_again_for_an_account_removed_meanwhile_is_forgotten() {
     assert_eq!(keychain.read(fixture::PERSONAL).unwrap(), None, "forgotten after it was kept");
     rt.state.take_keys();
     assert_eq!(rt.state.store.secrets_to_forget().count(), 0);
+}
+
+#[test]
+fn a_message_its_server_wouldnt_give_comes_once_its_account_reconnects_from_the_reader() {
+    let keychain = Arc::new(Watched::default());
+    keychain.write(fixture::PERSONAL, &Secret::new(ICLOUD_PASSWORD)).unwrap();
+    let (mut rt, woken) = guarded(Takes, keychain.clone());
+    assert!(in_step(&rt.state), "{:?}", status(&rt.state));
+    let store = &rt.state.store;
+    let archive = store.mailbox_with_role(fixture::PERSONAL, MailboxRole::Archive).unwrap().id;
+    let welcome = store.messages_in(Scope::Mailbox(archive)).iter().copied().find(|&id| {
+        store.message(id).is_some_and(|message| message.subject == "Welcome aboard!")
+    });
+    let welcome = welcome.expect("older mail, downloaded once opened");
+
+    // The password Ore kept stops working, as one changed with the provider does.
+    keychain.delete(fixture::PERSONAL).unwrap();
+    rt.update(|app, _| {
+        app.open_scope(Scope::Mailbox(archive));
+        app.open_message(welcome);
+    });
+    settle(&mut rt, &woken);
+    let email = rt.state.store.account(fixture::PERSONAL).unwrap().email.clone();
+    assert!(shows(&rt, &format!("Ore isn’t signed in to this account. Reconnect {email} to read it.")));
+    assert!(!shown(&rt, &format!("reader-download-again-{}", welcome.0)), "asking again can't change it");
+
+    click(&mut rt, &format!("reader-reconnect-{}", welcome.0));
+    assert!(shows(&rt, "Password Required"));
+    type_into(&mut rt, "account-sheet-password", ICLOUD_PASSWORD);
+    click(&mut rt, "account-sheet-submit");
+    settle(&mut rt, &woken);
+
+    assert!(!rt.state.account_sheet.is_open());
+    assert!(shows(&rt, "Your desk is the one by the window"), "it comes on its own, with no Try Again to press");
+    assert!(!shown(&rt, &format!("reader-download-failed-{}", welcome.0)));
 }

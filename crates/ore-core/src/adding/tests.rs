@@ -207,6 +207,20 @@ fn renewing_a_password_tries_the_servers_an_account_signs_in_to_as_they_took_it(
 }
 
 #[test]
+fn an_account_reconnects_with_its_password_or_on_its_services_page_and_one_with_neither_doesnt() {
+    let store = fixture::demo();
+    let personal = store.account(PERSONAL).unwrap();
+    let work = store.account(WORK).unwrap();
+    let password = Trial::renewing(personal).map(Box::new).map(Reconnection::Password);
+    assert_eq!(Reconnection::of(personal), password);
+    assert_eq!(Reconnection::of(work), Renewal::of(work).map(Reconnection::Web));
+    assert!(matches!(Reconnection::of(work), Some(Reconnection::Web(_))), "Gmail signs in on Google's page");
+
+    let demo = Account::new(AccountId(9), Provider::Demo, "a@example.com", "A");
+    assert_eq!(Reconnection::of(&demo), None, "nothing Ore keeps signs it in");
+}
+
+#[test]
 fn each_server_listens_where_its_security_usually_has_it() {
     let ports = [Security::Tls, Security::StartTls]
         .map(|security| (security.usual_port(Protocol::Imap), security.usual_port(Protocol::Smtp)));

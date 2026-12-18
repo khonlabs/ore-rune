@@ -1,5 +1,6 @@
 //! What an account's name shows of where keeping it in step with its server stands.
 
+use ore_core::adding::Reconnection;
 use ore_core::sync::Status;
 use ore_core::{Account, ServerError, Timestamp};
 use ore_ui::widgets::CHECK_SHOWS_AFTER;
@@ -13,9 +14,9 @@ use crate::SidebarHost;
 const SIDE: f32 = 12.0;
 
 /// The mark beside `account`'s name, keyed `key`: a loader while a check runs long enough to
-/// notice, and a glyph saying why when something holds the account back. When that is a password
-/// its servers wait for, which Ore keeps, the glyph opens the way to give it again. None while the
-/// account is in step.
+/// notice, and a glyph saying why when something holds the account back. When that is a sign-in
+/// its servers wait for, with something Ore keeps, the glyph reconnects it. None while the account
+/// is in step.
 pub(crate) fn mark<H: SidebarHost>(account: &Account, status: &Status, key: String, k: &Kit) -> Option<El> {
     let c = &k.c;
     let (glyph, ink, why): (&Icon, _, String) = match status {
@@ -36,25 +37,19 @@ pub(crate) fn mark<H: SidebarHost>(account: &Account, status: &Status, key: Stri
         Status::Failed(why) => (&icons::WARNING, c.warning.icon, why.to_string()),
     };
     let glyph = icon(glyph, SIDE).color(ink);
-    let waits_for_password = waits_for_sign_in(status) && account.provider.servers().is_some();
-    if !waits_for_password {
+    let reconnects = status.waits_for_sign_in().is_some() && Reconnection::of(account).is_some();
+    if !reconnects {
         return Some(glyph.key(key).label(why.clone()).help(why));
     }
     let id = account.id;
     let button = IconButton::from_el(glyph)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .label("Update Password…")
+        .label("Reconnect…")
         .help(why)
-        .on_press(move |host: &mut H| host.update_password(id))
+        .on_press(move |host: &mut H| host.reconnect(id))
         .build(k);
     Some(button.key(key))
-}
-
-/// Whether the account waits for the person to sign in again before Ore asks its servers anything
-/// more.
-fn waits_for_sign_in(status: &Status) -> bool {
-    matches!(status, Status::SignedOut | Status::Paused { why: ServerError::SignInRefused(_), .. })
 }
 
 /// Why the account is paused, and when Ore tries again on its own.

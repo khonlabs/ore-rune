@@ -1,5 +1,8 @@
 use ore_core::fixture::{PERSONAL, WORK};
-use ore_core::{Account, AccountEdit, AccountId, Directory, PendingWork, Provider, Revocation, SenderAlias};
+use ore_core::sync::Status;
+use ore_core::{
+    Account, AccountEdit, AccountId, Directory, PendingWork, Provider, Revocation, SenderAlias, ServerError, Timestamp,
+};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use crate::account::{access, lost};
@@ -134,7 +137,9 @@ fn names_and_the_signature_are_kept_as_they_are_written() {
 
     click(&mut rt, "settings-account-sender");
     type_text(&mut rt, "!");
-    click(&mut rt, "settings-account-signature");
+    // Below the page's fold: Tab brings it into view, past Also Send As.
+    press(&mut rt, Key::Tab, Mods::default());
+    press(&mut rt, Key::Tab, Mods::default());
     type_text(&mut rt, "Nok\n");
     let personal = rt.state.store.account(PERSONAL).unwrap();
     assert_eq!((personal.display_name.as_str(), personal.signature.as_str()), ("Nok Chaiyo!", "Nok\n"));
@@ -344,13 +349,65 @@ fn add_opens_the_way_to_add_an_account_with_accounts_or_without() {
     assert_eq!(rt.state.adding, 2);
 }
 
-#[test]
-fn an_account_whose_password_ore_keeps_can_be_given_a_new_one() {
-    let mut rt = account(PERSONAL);
-    tab_to(&mut rt, "settings-update-password");
-    click(&mut rt, "settings-update-password");
-    assert_eq!(rt.state.passwords, [PERSONAL]);
+/// What the sign-in row says under its name.
+fn sign_in_said(rt: &Runtime<Host>) -> String {
+    let detail = element(rt, |element| element.key.as_deref() == Some("settings-account-sign-in-detail"));
+    detail.and_then(|element| element.text).expect("the sign-in row")
+}
 
-    let rt = account(WORK);
-    assert!(!shown(&rt, "settings-update-password"), "it signs in with no password Ore keeps");
+/// Every text the window shows.
+fn texts(rt: &Runtime<Host>) -> Vec<String> {
+    rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
+}
+
+#[test]
+fn an_account_whose_password_ore_keeps_reconnects_with_a_new_one() {
+    let mut rt = account(PERSONAL);
+    assert!(texts(&rt).iter().any(|text| text == "Password"));
+    assert!(sign_in_said(&rt).starts_with("Kept in your system’s credential store."));
+    tab_to(&mut rt, "settings-account-reconnect");
+    click(&mut rt, "settings-account-reconnect");
+    assert_eq!(rt.state.reconnected, [PERSONAL]);
+}
+
+#[test]
+fn an_account_signed_in_on_its_services_page_reconnects_there() {
+    let mut rt = account(WORK);
+    assert!(texts(&rt).iter().any(|text| text == "Google Account"));
+    assert!(sign_in_said(&rt).starts_with("Signed in on Google’s page."));
+    click(&mut rt, "settings-account-reconnect");
+    assert_eq!(rt.state.reconnected, [WORK]);
+}
+
+#[test]
+fn an_account_its_server_no_longer_lets_in_says_why_on_its_page_and_in_the_list() {
+    let mut rt = accounts();
+    let revoked = ServerError::SignInRefused("Token has been expired or revoked.".to_owned());
+    rt.update(|host, _| {
+        host.statuses.insert(WORK, Status::Paused { why: revoked, until: Timestamp::UNIX_EPOCH });
+    });
+    settle(&mut rt);
+    assert!(texts(&rt).iter().any(|text| text == "Needs to reconnect"), "the list says which");
+
+    rt.click(&format!("settings-account-{}", WORK.0));
+    settle(&mut rt);
+    let said = "Token has been expired or revoked. Reconnect to keep this account up to date.";
+    assert_eq!(sign_in_said(&rt), said);
+    click(&mut rt, "settings-account-reconnect");
+    assert_eq!(rt.state.reconnected, [WORK]);
+}
+
+#[test]
+fn an_account_that_signs_in_with_nothing_ore_keeps_has_no_way_to_reconnect() {
+    let mut rt = accounts();
+    let demo = AccountId(9);
+    rt.update(|host, _| {
+        let account = Account::new(demo, Provider::Demo, "pim@ore.example", "Pim");
+        host.store.add_account(account, Vec::new()).unwrap();
+        host.statuses.insert(demo, Status::SignedOut);
+    });
+    settle(&mut rt);
+    rt.click(&format!("settings-account-{}", demo.0));
+    settle(&mut rt);
+    assert!(!shown(&rt, "settings-account-reconnect"));
 }

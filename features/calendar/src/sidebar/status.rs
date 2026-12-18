@@ -38,23 +38,17 @@ pub(super) fn mark<H: CalendarHost>(account: AccountId, status: &Status, zone: &
         Status::Failed(why) => (&icons::WARNING, c.warning.icon, why.to_string()),
     };
     let glyph = icon(glyph, SIDE).color(ink);
-    if !waits_for_sign_in(status) {
+    if status.waits_for_sign_in().is_none() {
         return Some(glyph.key(key).label(why.clone()).help(why));
     }
     let button = IconButton::from_el(glyph)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .label("Sign In Again…")
+        .label("Reconnect…")
         .help(why)
-        .on_press(move |host: &mut H| host.sign_in_again(account))
+        .on_press(move |host: &mut H| host.reconnect(account))
         .build(k);
     Some(button.key(key))
-}
-
-/// Whether the account's calendars wait for the person to sign in again before Ore asks its
-/// calendar service anything more.
-pub(crate) fn waits_for_sign_in(status: &Status) -> bool {
-    matches!(status, Status::SignedOut | Status::Paused { why: ServerError::SignInRefused(_), .. })
 }
 
 /// Why the calendars are paused, and when Ore tries again on its own, in `zone`.

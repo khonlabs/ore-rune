@@ -523,10 +523,13 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   เมื่อมีพจนานุกรมของระบบ — ไม่ใช่ link พจนานุกรม ICU4X (~3.8 MB) เข้า Ore บน macOS
 - **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
   - body ขอจาก disk thread ตอนข้อความถูกแสดง; ไม่มีบน disk → `App::body_missing` ขอจาก server ของมัน (`app/sync`)
-    (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(why)); reader เห็นเป็น `Reading`: Pending
+    (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(`ServerError`)); reader เห็นเป็น `Reading`: Pending
     (ไม่แสดงอะไรช่วงที่ปกติใช้ — ไม่ให้หน้ากระโดดจาก preview เป็น body — แล้วเป็น `Loader` เมื่อนานถึง 0.5 s), Read (Document),
     Unavailable (ไม่มี body และไม่อยู่บน server ที่ Ore ไปถึง หรืออ่านไม่ได้ — แสดง preview แทน), Failed (server ให้ไม่ได้:
-    callout เตือนบอกเหตุผล + Try Again เหนือ preview; Try Again = `Bodies::forget` ให้อ่านใหม่ disk ก่อนแล้ว server)
+    callout เตือนบอกเหตุผล + Try Again เหนือ preview; Try Again = `Bodies::forget` ให้อ่านใหม่ disk ก่อนแล้ว server;
+    server ไม่ให้ account เข้าแล้ว (`wants_sign_in`) และ account มี `Reconnection` → ปุ่ม Reconnect… (`reader-reconnect-{id}`,
+    `ReaderHost::reconnect` → `accounts::renew`) แทน Try Again เพราะขอซ้ำไม่ช่วย; sign in ใหม่สำเร็จ (`end_sign_in` →
+    `App::reconnected`) → `Bodies::forget_failed` ของ account นั้น body จึงมาเองโดยไม่ต้องกดอะไรอีก)
   - body ที่ server ให้ไม่ได้ถูกปล่อยเมื่อไม่ได้แสดง (แม้อยู่ใน 8 ล่าสุด) เปิดอีกครั้งจึงลองใหม่
   - body ไม่เกิน 64 KB แปลงเป็น Document ใน frame ที่มาถึง (~1 ms); ยาวกว่านั้นแปลงบน worker (`rune::task::spawn`)
   - รูป `cid:` มาจาก `InlineImage` ที่มากับ body ซึ่งเก็บไว้คู่กับ Document
@@ -2354,6 +2357,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   server ยังไม่มีอย่างที่ save ล่าสุด, `changes`)
 - **Settings › Accounts** — `Accounts { view: List | Account(Editor), sorting }`: รายการเป็น rune-kit `SortableList`
   (ลากที่ grip — ส่วนที่เหลือของแถวกดเปิดหน้า account, ⌥↑/⌥↓ บนแถวที่ focus) → `SettingsHost::move_account`;
+  แถวของ account ที่รอ sign in (`SettingsHost::sync_status` → `Status::waits_for_sign_in`) บอก "Needs to reconnect" สีเตือน
+  แทน address; หน้า account เปิดด้วย section Sign-In สำหรับ account ที่มี `Reconnection`: แถว Password หรือ
+  "{Google|Microsoft} Account" บอกวิธี sign in (หรือเหตุผลที่ server ไม่ให้เข้า + "Reconnect to keep this account up to
+  date." สีเตือน, key `settings-account-sign-in-detail`) + ปุ่ม Reconnect… (`settings-account-reconnect` →
+  `SettingsHost::reconnect`) ที่ใช้ได้เสมอ เผื่อผู้ใช้เปลี่ยนรหัสหรือถอนสิทธิ์ Ore ก่อน server ปฏิเสธ;
   หน้า account มี `TextEdit` ของแต่ละช่อง ชื่อและ signature ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์);
   aliases ไม่ส่งระหว่างพิมพ์ — `keep_aliases` ส่งเมื่อออกจากช่อง (blur, รวมถึงช่องถูกเอาออก), กด Return, กด Back (`leave`),
   เปลี่ยนแท็บ (`panel::show`), ปิด panel (`settings::close` ซึ่ง `Dialog::on_close` และ `App::close_settings` ใช้) หรือ
@@ -2387,6 +2395,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   TLS/STARTTLS, username ของ IMAP และ SMTP); `Problem { field, why }` บอกช่องแรกที่ต้องแก้ (ที่อยู่เต็ม, ยังไม่มีใน Ore,
   host เป็นแค่ชื่อ server, port เป็นเลข port); `Trial` = server ที่จะลอง + username ที่ลองตามลำดับต่อ server (iCloud: IMAP ลองชื่อหน้า
   `@` ก่อน, SMTP ลองที่อยู่เต็มก่อน); `Trial::renewing(account)` ลอง server ที่ account ใช้อยู่ด้วย username ที่มันรับแล้ว;
+  `Reconnection::of(account)` = ทางเดียวที่บอกว่า account sign in ใหม่อย่างไร: `Password(Trial)` หรือ `Web(Renewal)`, ไม่มีสำหรับ
+  account ที่ไม่มีอะไรให้ Ore เก็บ (sheet, sidebar, Settings และ reader ใช้ตัวนี้ตัวเดียว);
   `Trial::account(id, servers)` = account ใหม่พร้อม username ที่ server รับ; `why_not(NotSignedIn)` = ประโยคที่บอกว่า server
   ไหนไม่รับเพราะอะไร (iCloud: เตือนเรื่อง app-specific password; Gmail: app password และ IMAP ที่ผู้ดูแล Workspace ปิดได้); `MailStore::fresh_account_id(random)` = id สุ่ม 63 bit ที่ไม่ซ้ำ
 - **domain ของเว็บ (`adding::web`)** — `Service::Google | Microsoft` (`Service::of(provider)`: Gmail, Microsoft),
@@ -2420,10 +2430,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   (`LABEL_WIDTH` พอสำหรับ "App-Specific Password"), รหัสใน secure field กลายเป็น `Secret` เมื่อส่ง
 - **ทางเข้า** — หน้า welcome (`accounts::welcome`) แทนทั้งหน้าต่างเมื่อเมลเปิดแล้วไม่มี account: ปุ่มต่อ `Offer`;
   ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ footer ของ sidebar ข้าง Settings; Settings › Accounts มีการ์ด Add Account ใต้
-  รายการ (`SettingsHost::add_account`); Password Required: กุญแจข้างชื่อ account ใน sidebar กดได้เมื่อ account รอ sign in
-  และมี server (`SidebarHost::update_password`), หน้า account ใน Settings มีแถว Password สำหรับ account ที่มี server
-  (`SettingsHost::update_password`) — เปลี่ยนรหัสก่อน server ปฏิเสธได้; account ที่ sign in บนหน้าของ service ได้ Sign In
-  Required จากทางเข้าเดียวกัน (`accounts::renew`); sheet ทับ Settings และ Esc ปิดแค่ sheet
+  รายการ (`SettingsHost::add_account`); Reconnect… (ป้ายเดียวทุกจุด ไม่ว่าจะเปิด Password Required หรือ Sign In
+  Required): กุญแจข้างชื่อ account ใน sidebar ของเมลและของปฏิทินกดได้เมื่อ account รอ sign in และมี `Reconnection`
+  (`SidebarHost::reconnect`, `CalendarHost::reconnect`), Reconnect… ในหน้า account ของ Settings (`SettingsHost::reconnect`) และใน
+  callout ของ reader (`ReaderHost::reconnect`); account ที่ sign in บนหน้าของ service ได้ Sign In Required จากทางเข้า
+  เดียวกัน (`accounts::renew` ตาม `Reconnection::of`); sheet ทับ Settings และ Esc ปิดแค่ sheet
 - **app (`app/signing_in`)** — `SignIns`: ทุก `Attempt` ได้ worker ของตัวเอง (`rune::task::spawn("ore-sign-in")`) ที่ sign in
   ผ่าน `Outside.sign_in: Arc<dyn SignIn>` (`Network` = `ore_sync::sign_in` กับ `Credentials::given`; `Nowhere` ใน demo,
   scene และ test ที่ไม่แตะ server ของใคร) แล้ว `Keychain::write` เมื่อ server รับ; ผลกลับทาง channel + `Wake` พร้อม ticket;

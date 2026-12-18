@@ -114,7 +114,7 @@ impl CalendarHost for App {
         App::people_matching(self, typed, limit)
     }
 
-    fn sign_in_again(&mut self, account: AccountId) {
+    fn reconnect(&mut self, account: AccountId) {
         accounts::renew(self, account);
     }
 
@@ -200,7 +200,11 @@ impl SettingsHost for App {
         accounts::add(self, Offer::default());
     }
 
-    fn update_password(&mut self, id: AccountId) {
+    fn sync_status(&self, id: AccountId) -> Option<Status> {
+        self.account_status(id)
+    }
+
+    fn reconnect(&mut self, id: AccountId) {
         accounts::renew(self, id);
     }
 
@@ -530,6 +534,10 @@ impl ReaderHost for App {
 
     fn download_again(&mut self, message: MessageId) {
         self.bodies.forget(message);
+    }
+
+    fn reconnect(&mut self, account: AccountId) {
+        accounts::renew(self, account);
     }
 
     fn logo(&self, email: &str) -> Option<&Image> {

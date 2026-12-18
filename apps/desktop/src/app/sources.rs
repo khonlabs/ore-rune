@@ -193,7 +193,7 @@ impl App {
         for message in asking {
             let source = match self.download_source(message) {
                 Asked::Downloading => continue,
-                Asked::Failed(why) => Err(why),
+                Asked::Failed(why) => Err(why.to_string()),
                 Asked::Nowhere => Err("it isn’t on a server Ore reaches".to_owned()),
             };
             self.sourced(Sourced { message, source }, tx);

@@ -22,7 +22,6 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 use crate::look::calendar_tint;
 use crate::{CalendarHost, search};
 
-use status::waits_for_sign_in;
 
 /// The side of a calendar's box, and how round its corners are.
 const BOX: f32 = 14.0;
@@ -52,7 +51,7 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, footer: El, layer: &mut 
             calendars.iter().copied().filter(|calendar| calendar.account == account.id && !calendar.hidden).collect();
         if !listed.is_empty() {
             sidebar = sidebar.section(account_section(host, account, status.as_ref(), &listed, k));
-        } else if status.as_ref().is_some_and(waits_for_sign_in) {
+        } else if status.as_ref().is_some_and(|status| status.waits_for_sign_in().is_some()) {
             waiting.push(account);
         }
     }
@@ -256,11 +255,11 @@ fn hidden_section<H: CalendarHost>(calendars: &[&Calendar], k: &Kit) -> SidebarS
 fn waiting_section<H: CalendarHost>(accounts: &[&Account], k: &Kit) -> SidebarSection {
     let rows = accounts.iter().map(|account| {
         let id = account.id;
-        let sign_in = Button::new("Sign In Again")
+        let sign_in = Button::new("Reconnect")
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
-            .help("Sign in again to let Ore read this account’s calendars")
-            .on_press(move |host: &mut H| host.sign_in_again(id))
+            .help("Reconnect to let Ore read this account’s calendars")
+            .on_press(move |host: &mut H| host.reconnect(id))
             .build(k)
             .key(format!("calendar-account-{}-sign-in", id.0));
         let address = rune::text(account.email.clone()).font(k.ty.ui).color(k.c.text_base).truncate().shrink();

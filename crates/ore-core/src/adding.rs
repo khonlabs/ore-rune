@@ -1,7 +1,8 @@
 //! Adding an account: what the person enters for it ([`Entered`]), read into what signing in to
 //! its servers tries ([`Trial`]) or into what to put right ([`Problem`]); and, once its servers
 //! took it, the account itself. Renewing the password of an account Ore has tries the servers it
-//! already signs in to, as they took it ([`Trial::renewing`]).
+//! already signs in to, as they took it ([`Trial::renewing`]); how any account Ore has signs in
+//! again is its [`Reconnection`].
 //!
 //! Which servers a preset names and which usernames each may take are known here; reaching them
 //! is the app's. iCloud Mail's IMAP server usually takes the name before the `@` and its SMTP
@@ -228,6 +229,26 @@ pub fn password(kind: Kind, typed: &str) -> Result<Secret, Problem> {
         return Err(Problem::new(Field::Password, why));
     }
     Ok(password)
+}
+
+/// How an account Ore has signs in again, once its servers no longer let Ore in or the person
+/// changed how they sign in: the one place that says so, for every way the person reconnects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reconnection {
+    /// With a new password, tried on the servers it signs in to ([`Trial::renewing`]).
+    Password(Box<Trial>),
+    /// On its service's page, in the person's browser.
+    Web(Renewal),
+}
+
+impl Reconnection {
+    /// How `account` signs in again; none for one that signs in with nothing Ore keeps.
+    pub fn of(account: &Account) -> Option<Self> {
+        match Trial::renewing(account) {
+            Some(trial) => Some(Self::Password(Box::new(trial))),
+            None => Renewal::of(account).map(Self::Web),
+        }
+    }
 }
 
 impl Trial {

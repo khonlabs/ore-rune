@@ -3,7 +3,9 @@
 //! person signs in on their service's page in their browser. [`step`] moves it on and returns what
 //! the host is to do.
 
-use ore_core::adding::{self, Entered, EnteredServer, Field, Kind, Offer, Problem, Renewal, Service, Trial, WebSignIn};
+use ore_core::adding::{
+    self, Entered, EnteredServer, Field, Kind, Offer, Problem, Reconnection, Renewal, Service, Trial, WebSignIn,
+};
 use ore_core::{Account, AccountId, MailStore, Protocol, Secret, Security};
 use rune::TextEdit;
 
@@ -322,7 +324,7 @@ pub enum Attempt {
 pub enum Event<'a> {
     /// Add Account: the sheet opens on the form for what is offered.
     Add(Offer),
-    /// Update Password or Sign In Again: the sheet opens on what `account` signs in with.
+    /// Reconnect…: the sheet opens on what `account` signs in with.
     Renew(&'a Account),
     /// Another kind of account was picked, while one is added. Picking the mail added already,
     /// the other way ([`Offer::instead`]), keeps the way the person chose.
@@ -394,10 +396,10 @@ pub fn step(sheet: &mut Sheet, event: Event<'_>) -> Effect {
 /// What signing `account` in again asks for: its password, or a sign-in on its service's page.
 /// None for an account that signs in with neither.
 fn renewal(account: &Account) -> Option<Purpose> {
-    match Trial::renewing(account) {
-        Some(trial) => Some(Purpose::Renew { account: account.id, trial: Box::new(trial) }),
-        None => Renewal::of(account).map(Purpose::SignInAgain),
-    }
+    Some(match Reconnection::of(account)? {
+        Reconnection::Password(trial) => Purpose::Renew { account: account.id, trial },
+        Reconnection::Web(renewal) => Purpose::SignInAgain(renewal),
+    })
 }
 
 fn open(state: &mut State, purpose: Purpose) -> Effect {

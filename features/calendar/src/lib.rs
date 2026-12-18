@@ -89,8 +89,9 @@ pub trait CalendarHost: 'static {
     /// Makes the change the person asked for. False when it is refused, the person told why: the
     /// event it changes is gone, or they may no longer change it.
     fn change_calendars(&mut self, intent: CalendarIntent) -> bool;
-    /// Asks the person to sign in to `account` again, whose calendar service waits for it.
-    fn sign_in_again(&mut self, account: AccountId);
+    /// Opens the way to sign `account` in again, whose calendar service waits for it: its
+    /// password, or its service's page.
+    fn reconnect(&mut self, account: AccountId);
     /// Whether there is a calendar service to ask what changed: an account Ore keeps the calendars
     /// of.
     fn can_refresh_services(&self) -> bool;

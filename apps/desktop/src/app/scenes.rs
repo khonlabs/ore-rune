@@ -20,6 +20,7 @@ use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page};
 use ore_feature_sidebar::Arrangement;
 use ore_sync::Syncing;
+use ore_sync::demo::DemoServer;
 use ore_ui::format;
 use ore_ui::prose::TextScale;
 use rune::PointerPress;
@@ -33,6 +34,7 @@ use super::{App, DemoLinks, DemoSoftware, MAIL_FILE, Mail, Unopened, stamp};
 mod adding;
 mod assistant;
 mod calendar;
+mod reconnecting;
 mod workspace;
 
 use calendar::{
@@ -538,6 +540,10 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_demo_account(s, Some(refused), Here::All);
         scene_demo_reading(s, MailboxRole::Archive, "Lease renewal for 2027");
     }),
+    // …an account signed in on Google's page, whose sign-in Google took back: Reconnect….
+    ("reconnect", reconnecting::reading),
+    // …its page in Settings, saying why.
+    ("settings-reconnect", reconnecting::settings),
     // Before any account: the welcome, with the way to add each kind.
     ("welcome", |s: &mut App| s.store.replace(MailStore::new())),
     // Add Account over the welcome, an iCloud Mail address and its app-specific password entered.
@@ -663,8 +669,8 @@ enum Here {
 /// The demo account as an earlier run left it, its mailboxes and as much of its mail as `here`
 /// listed and nothing downloaded, kept in step with its server from now on; a server that answers
 /// each call with `failure` from now on, when there is one. The fixture's accounts are closed in
-/// the sidebar, for the demo account's to show.
-fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) {
+/// the sidebar, for the demo account's to show. Its server.
+fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) -> DemoServer {
     s.add_demo_account();
     s.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
     let server = demo::server(&demo::account());
@@ -684,6 +690,7 @@ fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) {
     }
     server.fail_with(failure);
     s.syncs = Syncs::new(Box::new(Providers::default().serving(demo::ACCOUNT, &server)), s.wake.clone());
+    server
 }
 
 /// The demo account as its first pass left it, searched for "lease" there and on its server,

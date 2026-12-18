@@ -4,7 +4,8 @@
 
 use std::f32::consts::PI;
 
-use ore_core::{Address, Attachment, Message, MessageId};
+use ore_core::adding::Reconnection;
+use ore_core::{Account, Address, Attachment, Message, MessageId, ServerError};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
@@ -229,7 +230,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
             content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
         }
         Reading::Failed(why) => {
-            content = content.child(download_failed::<H>(id, why, scheme));
+            content = content.child(download_failed(host, message, why, scheme));
             content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
         }
     }
@@ -261,19 +262,35 @@ pub(crate) fn loading(message: MessageId, scheme: &Scheme) -> El {
         .enter_delay(LOADER_AFTER)
 }
 
-/// Why `message`'s server couldn't give its body, and the button that tries again.
-pub(crate) fn download_failed<H: ReaderHost>(message: MessageId, why: &str, scheme: &Scheme) -> El {
+/// Why `message`'s server couldn't give its body, and the way to have it after all: Reconnect…
+/// when the server no longer lets its account in, which asking again can't change, and the
+/// account signs in with something Ore keeps; Try Again otherwise. Once the account signs in
+/// again, the body comes on its own.
+pub(crate) fn download_failed<H: ReaderHost>(host: &H, message: &Message, why: &ServerError, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let again = Button::new("Try Again")
-        .control_size(ControlSize::Small)
-        .on_press(move |host: &mut H| host.download_again(message))
-        .build(k)
-        .key(format!("reader-download-again-{}", message.0));
-    Callout::warning()
-        .description(format!("Couldn’t download this message. {why}"))
-        .trailing(again)
-        .build(k)
-        .key(format!("reader-download-failed-{}", message.0))
+    let id = message.id;
+    let reconnects = |account: &&Account| why.wants_sign_in() && Reconnection::of(account).is_some();
+    let (said, action) = match host.store().account(message.account).filter(reconnects) {
+        Some(account) => {
+            let said = format!("Couldn’t download this message. {why} Reconnect {} to read it.", account.email);
+            let account = account.id;
+            let reconnect = Button::new("Reconnect…")
+                .control_size(ControlSize::Small)
+                .on_press(move |host: &mut H| host.reconnect(account))
+                .build(k)
+                .key(format!("reader-reconnect-{}", id.0));
+            (said, reconnect)
+        }
+        None => {
+            let again = Button::new("Try Again")
+                .control_size(ControlSize::Small)
+                .on_press(move |host: &mut H| host.download_again(id))
+                .build(k)
+                .key(format!("reader-download-again-{}", id.0));
+            (format!("Couldn’t download this message. {why}"), again)
+        }
+    };
+    Callout::warning().description(said).trailing(action).build(k).key(format!("reader-download-failed-{}", id.0))
 }
 
 /// Why `message`'s pictures from the web don't show, and the button that loads them.
