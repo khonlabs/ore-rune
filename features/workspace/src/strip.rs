@@ -1,7 +1,7 @@
 //! The tabs across the top of the window, and their context menu: another tab, or the way to turn
 //! them off.
 
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, surface};
 use rune::{El, PointerPress, Tx};
 use rune_kit::shell::{TabItem, TabOrientation, TabOverflow, TabStrip};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Menu, MenuItem};
@@ -26,9 +26,11 @@ pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>, 
     let k = &scheme.kit;
     let workspace = host.workspace();
     let alone = workspace.tabs().len() == 1;
+    let open = workspace.tab().id;
     let tabs = workspace.tabs().iter().map(|tab| {
         let face = host.tab_face(tab, scheme);
-        TabItem::new(tab.id.name(), face.title).avatar(face.mark).closable(!alone)
+        let item = TabItem::new(tab.id.name(), face.title).avatar(face.mark).closable(!alone);
+        if tab.id == open { item.decorate(|slot, _| edged(slot, scheme)) } else { item }
     });
     let shown = workspace.tab().id.name();
     let another =
@@ -56,6 +58,14 @@ pub fn strip<H: WorkspaceHost>(host: &H, scheme: &Scheme, hint: Option<String>, 
         .min_w(0.0)
         .on_secondary_press(|host: &mut H, at: PointerPress, _: &mut Tx| host.workspace_mut().open_menu(at));
     menu::<H>(strip, workspace.menu, hint).build(k, layer).min_w(0.0)
+}
+
+/// The open tab's `slot`, edged by one thin line round its corners: told apart from the window
+/// by its edge as well as by its fill.
+fn edged(slot: El, scheme: &Scheme) -> El {
+    let k = &scheme.tabs;
+    let radius = k.metrics.tab_strip.map_or(k.radius.md, |metrics| metrics.radius);
+    slot.radius(radius).border(surface::LINE, surface::hairline(k))
 }
 
 /// The strip's context menu, over `strip`, open where the person pressed when `at` is some: another

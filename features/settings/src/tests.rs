@@ -283,7 +283,7 @@ pub(crate) fn press(rt: &mut Runtime<Host>, key: &str) {
 
 /// Where the element `found` picks out, `what`, is, scrolled to, as the person would, when the
 /// page runs past the panel.
-fn reach(rt: &mut Runtime<Host>, what: &str, found: impl Fn(&ElementInfo) -> bool) -> [f32; 4] {
+pub(crate) fn reach(rt: &mut Runtime<Host>, what: &str, found: impl Fn(&ElementInfo) -> bool) -> [f32; 4] {
     let at = |rt: &Runtime<Host>| element(rt, &found).unwrap_or_else(|| panic!("{what} is shown")).rect;
     let page = element(rt, |e| e.key.as_deref().is_some_and(|key| key.starts_with("settings-page-")));
     let [px, top, pw, ph] = page.expect("a page shows").rect;

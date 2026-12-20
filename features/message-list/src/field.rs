@@ -12,7 +12,7 @@ use rune_kit::{Kit, SegmentedControl, TextInput};
 
 use crate::{MessageListHost, Within, end_search, rows, search_within, servers, typed};
 
-/// The field's height: a capsule a finger's width tall, on the 8 pt grid (with its half step).
+/// The field's height: a finger's width, on the 8 pt grid (with its half step).
 const HEIGHT: f32 = 4.5 * space::GRID;
 
 pub(crate) fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {

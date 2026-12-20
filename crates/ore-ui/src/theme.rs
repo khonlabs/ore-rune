@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use rune::{Color, Cx, SystemAccent, TextStyle};
 use rune_kit::{
-    ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics, Kit, PaletteSeed, PopupBackdrop, RadioLook,
-    Radius, SegmentedMetrics, SwitchLook,
+    ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics, Kit, PaletteFocus, PaletteSeed,
+    PopupBackdrop, RadioLook, Radius, SegmentedMetrics, SwitchLook, TabStripMetrics,
 };
 
 /// Ore's look: a window of near-black (or pale grey) with its panes lifted off it in steps of
@@ -12,9 +12,10 @@ use rune_kit::{
 /// an accent for their computer. Colour otherwise comes from the mail itself: the faces of
 /// the people who wrote ([`Scheme::tints`]) and what their messages show.
 ///
-/// Its shapes are three: a capsule for every control (a button, a field, a switch between views),
-/// a circle for one that is only a glyph, and a continuous corner for every surface, each a step
-/// smaller than the surface it lies in ([`Radius`]).
+/// Its shapes are rounded rectangles in a few steps of [`Radius`]: the smallest for a badge and a
+/// button that is only a glyph, the next for a control, a tab or a row, then a card or a field, a
+/// pane, a dialog; each a continuous corner a step smaller than the surface it lies in. Depth
+/// reads from lightness and a hairline, with one soft shadow at most under what floats.
 ///
 /// Every scheme is derived once, when the theme is made; views borrow the one matching the
 /// appearance and the contrast the system asks for.
@@ -94,7 +95,8 @@ pub struct Scheme {
     /// of its own.
     pub shell: Arc<Kit>,
     /// The kit the window's tabs are built with: `kit`, but a tab that is open or under the pointer
-    /// is one solid piece on the window, as the strip paints the end of a tab over itself.
+    /// is one solid piece on the window, as the strip paints the end of a tab over itself, and the
+    /// open one is an elevated surface.
     pub tabs: Arc<Kit>,
     /// What a message with a colour scheme of its own is drawn on, in either appearance.
     pub pages: Pages,
@@ -201,24 +203,35 @@ fn oklch(lightness: f32, chroma: f32, hue: f32) -> Color {
 }
 
 /// The window around its panes, the page the panes are made of, and the ink on it: in the light
-/// appearance, then the dark. Near-black and all but neutral, so the faces and the signal are the
-/// only warmth in the window, the page a step over the window in either appearance.
-const WINDOW: [u32; 2] = [0xE9E9EC, 0x0B0B0D];
-pub(crate) const PAGE: [u32; 2] = [0xFFFFFF, 0x171719];
-/// A card on the page: as far a step from a white page as from a near-black one.
-const CARD: [u32; 2] = [0xF4F4F7, 0x202022];
-const INK: [u32; 2] = [0x0E0E11, 0xF5F5F7];
+/// appearance, then the dark. Pure neutral greys, so the faces and the signal are the only colour
+/// in the window, the page a step over the window in either appearance.
+const WINDOW: [u32; 2] = [0xEBEBEB, 0x0E0E0E];
+pub(crate) const PAGE: [u32; 2] = [0xFFFFFF, 0x161616];
+/// A card on the page, and the elevated surfaces like it: as far a step from a white page as from
+/// a near-black one.
+const CARD: [u32; 2] = [0xF5F5F5, 0x1F1F1F];
+/// Soft rather than pure: a calm white on near-black, a near-black on white.
+const INK: [u32; 2] = [0x141414, 0xEDEDED];
 
 /// What says less than the ink: the words and icons beside what is read first, then those a glance
-/// may pass over. Both read on a pane and on the window around it, whatever the window lets through
-/// ([`crate::window`]), in the light appearance as in the dark.
-const MUTED: [u32; 2] = [0x525258, 0xAFB0B2];
-const FAINT: [u32; 2] = [0x66666C, 0x909093];
+/// may pass over. Both read at 4.5:1 or more on every surface they lie on, the chosen row's too, in
+/// the light appearance as in the dark: the quietest words still read.
+const MUTED: [u32; 2] = [0x525252, 0xAEAEAE];
+const FAINT: [u32; 2] = [0x666666, 0x939393];
 
-/// How round surfaces are: a mark, a chip, a card or a row, a pane, a dialog. What lies inside
-/// another shares its centre of rounding, so each is as much rounder than the next as that one
-/// stands in from it: a card 8 points inside a pane (22 − 8), or 16 inside a dialog (30 − 16).
-const RADIUS: Radius = Radius { xs: 6.0, sm: 10.0, md: 14.0, lg: 22.0, xl: 30.0 };
+/// How strongly what the pointer is over, and what is pressed, wash in the ink: barely, so a state
+/// changes the surface without leaving it.
+const HOVER: f32 = 0.05;
+const PRESSED: f32 = 0.08;
+/// How much of the ink an edge takes: a quiet one between surfaces, then the edge of a control.
+const EDGE_MUTED: f32 = 0.08;
+const EDGE: f32 = 0.12;
+
+/// How round surfaces are: a badge or a glyph's button, a control or a row, a card or a field, a
+/// pane, a dialog. What lies inside another shares its centre of rounding, so each is as much
+/// rounder than the next as that one stands in from it: a card 8 points inside a pane (20 − 8), or
+/// 16 inside a dialog (28 − 16).
+const RADIUS: Radius = Radius { xs: 6.0, sm: 10.0, md: 12.0, lg: 20.0, xl: 28.0 };
 
 /// A dialog's title, its line as tall as the button that closes the dialog beside it.
 const DIALOG_TITLE: f32 = 15.0;
@@ -227,20 +240,31 @@ const DIALOG_TITLE_LINE: f32 = 24.0;
 /// How much of what lies behind a menu or a popover shows through it, blurred: glass is for what
 /// floats over the mail, never for the mail.
 const POPUP_BLUR: f32 = 24.0;
-const POPUP_FILL: f32 = 0.82;
+const POPUP_FILL: f32 = 0.88;
+
+/// What words are set in: controls, lists and fields at the size of running text, the words
+/// beside them a step smaller, each on a line about one and a half times as tall as its letters.
+const COMPACT: (f32, f32) = (14.0, 18.0);
+const SMALL: (f32, f32) = (11.0, 16.0);
 
 /// The tokens of the light appearance, or the dark, with a control that is on in `on`, which is
 /// rune-kit's accent.
 fn kit(dark: bool, on: Fill) -> Kit {
     let of = |colors: [u32; 2]| srgb(colors[usize::from(dark)]);
-    let mut kit = Kit::from_palette(PaletteSeed { bg: of(PAGE), fg: of(INK), accent: on.color });
+    // Focus is a thin outline in the quieter ink, light on the dark page: it says where the
+    // keyboard is without a colour of its own.
+    let seed = PaletteSeed { bg: of(PAGE), fg: of(INK), accent: on.color };
+    let mut kit = Kit::from_palette_focus(seed, PaletteFocus::Custom(of(MUTED)));
     kit.c.layer_01 = of(CARD);
     // The window shows around its panes, a step under the page they are made of.
     kit.c.bg_deep = of(WINDOW);
     quieten(&mut kit, of(MUTED), of(FAINT));
+    settle(&mut kit);
     kit.radius = RADIUS;
     flat(&mut kit, on.over);
-    capsules(&mut kit);
+    soften(&mut kit);
+    shapes(&mut kit);
+    words(&mut kit);
     kit.metrics.dialog = Some(DialogMetrics {
         radius: RADIUS.xl,
         title: Some(TextStyle { size: DIALOG_TITLE, ..kit.ty.ui_medium }.lh(DIALOG_TITLE_LINE)),
@@ -262,33 +286,58 @@ fn quieten(kit: &mut Kit, muted: Color, faint: Color) {
     (c.text_faint, c.icon_faint, c.icon_weaker) = (faint, faint, faint);
 }
 
-/// How far the shadow of the sidebar over the panes falls: a surface as tall as the window needs
-/// more than a menu.
-const DRAWER_SHADOW: f32 = 48.0;
+/// Has `kit`'s states and edges as quiet as Ore's: what the pointer is over and what is pressed
+/// a faint wash of the ink, edges one thin line of it.
+fn settle(kit: &mut Kit) {
+    let ink = kit.c.text_base;
+    kit.c.hover = kit.alpha(ink, HOVER);
+    kit.c.pressed = kit.alpha(ink, PRESSED);
+    kit.c.surface_hover = kit.c.hover;
+    kit.c.border_muted = kit.alpha(ink, EDGE_MUTED);
+    kit.c.border_base = kit.alpha(ink, EDGE);
+}
+
+/// Has everything `kit` lifts lifted by its edge and one soft shadow at most
+/// ([`crate::surface::lift`]): depth reads from lightness, not from a cast shadow.
+fn soften(kit: &mut Kit) {
+    let lift = crate::surface::lift(kit.dark);
+    let e = &mut kit.elevation;
+    for layers in [&mut e.raised, &mut e.floating, &mut e.overlay, &mut e.md, &mut e.elements] {
+        let cast = layers.iter().any(|layer| layer.blur > 0.0 && !layer.inset);
+        layers.retain(|layer| layer.blur == 0.0 || layer.inset);
+        if cast {
+            layers.push(lift);
+        }
+    }
+}
 
 /// `kit` for the window's shell, whose page and edge draw nothing. What it fills with its ground
-/// and lifts is the sidebar over the panes alone.
+/// and lifts is the sidebar over the panes alone: a step lighter than they are, with an edge
+/// stronger than a pane's, as it crosses them.
 fn shell(kit: &Kit) -> Kit {
     let mut shell = kit.clone();
     shell.c.bg_base = Color::TRANSPARENT;
     shell.c.border_muted = Color::TRANSPARENT;
     shell.c.bg_deep = kit.c.layer_01;
-    for layer in &mut shell.elevation.floating {
-        match layer.blur {
-            // Its edge: stronger than a pane's, as it crosses them.
-            0.0 => layer.color = kit.c.border_base,
-            _ => layer.blur = DRAWER_SHADOW,
-        }
+    for layer in shell.elevation.floating.iter_mut().filter(|layer| layer.blur == 0.0) {
+        layer.color = kit.c.border_base;
     }
     shell
 }
 
-/// `kit` for the window's tabs, whose washes are the solid colours they make on the window.
+/// `kit` for the window's tabs, each one solid piece on the window: the open one the elevated
+/// surface a card is, the one under the pointer the colour its wash makes there.
 fn tabs(kit: &Kit) -> Kit {
     let mut tabs = kit.clone();
-    let solid = |wash| rune_kit::over(wash, kit.c.bg_deep);
-    (tabs.c.hover, tabs.c.pressed) = (solid(kit.c.hover), solid(kit.c.pressed));
+    tabs.c.hover = rune_kit::over(kit.c.hover, kit.c.bg_deep);
+    tabs.c.pressed = open_tab(kit);
     tabs
+}
+
+/// The fill of the tab that is open: the elevated surface in the dark, the page's white in the
+/// light, so it stands lighter than the window around it in either.
+fn open_tab(kit: &Kit) -> Color {
+    if kit.dark { kit.c.layer_01 } else { kit.c.bg_base }
 }
 
 /// Has every control of `kit` filled with one flat colour: no sheen on a solid button, a switch or
@@ -300,23 +349,36 @@ fn flat(kit: &mut Kit, over: Color) {
     kit.metrics.radio_look = Some(RadioLook::flat(kit));
 }
 
-/// Gives every control of `kit` the one shape Ore's have: a capsule, its ends half as round as
-/// it is tall, which makes a circle of a button that is only a glyph.
-fn capsules(kit: &mut Kit) {
-    let capsule = |m: ButtonMetrics| ButtonMetrics { radius: m.height / 2.0, ..m };
-    let circle = |m: IconButtonMetrics| IconButtonMetrics { radius: m.size / 2.0, ..m };
-    kit.metrics.button = Some(by_size(ButtonMetrics::kit(kit), capsule));
-    kit.metrics.icon_button = Some(by_size(IconButtonMetrics::kit(kit), circle));
+/// Gives every control of `kit` the shape Ore's have, from [`RADIUS`]: a button, a tab or a
+/// switch between views the control's corner, a button that is only a glyph the badge's smaller
+/// one, a field the card's larger one. None is rounder than half as tall as it is.
+fn shapes(kit: &mut Kit) {
+    let r = kit.radius;
+    let button = |m: ButtonMetrics| ButtonMetrics { radius: r.sm.min(m.height / 2.0), ..m };
+    let glyph = |m: IconButtonMetrics| IconButtonMetrics { radius: r.xs.min(m.size / 2.0), ..m };
+    kit.metrics.button = Some(by_size(ButtonMetrics::kit(kit), button));
+    kit.metrics.icon_button = Some(by_size(IconButtonMetrics::kit(kit), glyph));
     let field = FieldMetrics::kit(kit);
-    kit.metrics.field =
-        Some(FieldMetrics { radius: field.large_height / 2.0, padding_x: SEGMENT_INSET * 6.0, ..field });
+    kit.metrics.field = Some(FieldMetrics { radius: r.md, padding_x: SEGMENT_INSET * 6.0, ..field });
+    // The chosen segment stands in from its track, so the track is as much rounder as that.
     let segmented = SegmentedMetrics::kit(kit);
     kit.metrics.segmented = Some(SegmentedMetrics {
         height: segmented.height + 2.0 * SEGMENT_INSET,
-        radius: segmented.height / 2.0 + SEGMENT_INSET,
+        radius: r.sm,
         inset: SEGMENT_INSET,
         ..segmented
     });
+    kit.metrics.tab_strip = Some(TabStripMetrics { radius: r.sm });
+}
+
+/// Has `kit` set its words as Ore's are: what fields, lists, menus and tabs say at the size of
+/// running text, and the small words beside them on a line with room to breathe.
+fn words(kit: &mut Kit) {
+    let ty = &mut kit.ty;
+    ty.ui_compact = TextStyle { size: COMPACT.0, ..ty.ui }.lh(COMPACT.1);
+    ty.small = ty.small.lh(SMALL.1);
+    ty.small_medium = ty.small_medium.lh(SMALL.1);
+    debug_assert_eq!(ty.small.size, SMALL.0);
 }
 
 /// How far a segmented control's chosen segment stands in from the track it slides along.

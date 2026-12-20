@@ -75,7 +75,7 @@ fn browse<H: CalendarHost>(glyph: &'static Icon, label: &str, months: i32, k: &K
 /// A day of the month, which goes to it.
 fn day_cell<H: CalendarHost>(day: Date, today: bool, banded: bool, busy: bool, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let style = if today { TextStyle { weight: 600.0, ..k.ty.small } } else { k.ty.small };
+    let style = if today { TextStyle { weight: ore_ui::display::MEDIUM, ..k.ty.small } } else { k.ty.small };
     let number = text(day.day().to_string()).font(style).color(if today { k.c.white } else { k.c.text_base });
     let mut circle = el().size(DAY, DAY).radius(DAY / 2.0).center().child(number);
     if today {

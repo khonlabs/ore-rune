@@ -133,7 +133,6 @@ pub(crate) fn button<H: MessageListHost>(host: &H, scheme: &Scheme) -> Option<El
     }
     let k = &scheme.kit;
     let says = if count == 1 { "1 New Message".to_owned() } else { format!("{count} New Messages") };
-    let inside = surface::CLUSTER - 2.0 * space::XS;
     let pressable = Button::new(says)
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
@@ -146,16 +145,17 @@ pub(crate) fn button<H: MessageListHost>(host: &H, scheme: &Scheme) -> Option<El
         })
         .build(k)
         .key(BUTTON)
-        .radius(inside / 2.0);
+        .radius(surface::cluster_radius(k) - space::XS);
     // On glass, as the reader's floating bar is: lifted off the rows that pass under it.
-    let capsule = surface::glass(k, row().px(space::XS).center_y().child(pressable), surface::CLUSTER);
+    let glass = row().px(space::XS).center_y().child(pressable);
+    let bar = surface::glass(k, glass, surface::CLUSTER, surface::cluster_radius(k));
     // Centred over the foot of the list; what it doesn't cover still scrolls and takes presses.
     let beside = || el().grow(1.0).a11y_hidden();
     let foot = row()
         .key("message-newer-foot")
         .pin(Some(space::MD), None, Some(space::MD), Some(space::MD))
         .transition(Transition::offset(0.0, space::MD).combined(Transition::opacity()));
-    Some(foot.child(beside()).child(capsule).child(beside()))
+    Some(foot.child(beside()).child(bar).child(beside()))
 }
 
 /// Has the list do `effect`.

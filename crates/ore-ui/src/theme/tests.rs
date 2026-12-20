@@ -67,7 +67,8 @@ fn the_sidebar_over_the_panes_is_a_step_off_them_with_an_edge_of_its_own() {
         assert_ne!(drawer.c.bg_deep, pane.bg_deep, "nor the window, as it is beside the panes");
         let edge = drawer.elevation.floating.iter().find(|layer| layer.blur == 0.0).expect("an edge");
         assert_eq!(edge.color, pane.border_base);
-        assert!(drawer.elevation.floating.iter().any(|layer| layer.blur >= DRAWER_SHADOW), "and a shadow");
+        let cast: Vec<_> = drawer.elevation.floating.iter().filter(|layer| layer.blur > 0.0).collect();
+        assert_eq!(cast, [&crate::surface::lift(dark)], "and the one soft shadow of what floats");
     }
 }
 
@@ -142,18 +143,41 @@ fn messages_are_drawn_on_the_page_their_colours_were_chosen_for_in_either_appear
 }
 
 #[test]
-fn every_control_is_a_capsule_and_a_glyphs_button_a_circle() {
+fn a_control_has_a_controls_corner_a_glyphs_button_a_badges_and_a_field_a_cards() {
     let theme = Theme::ore();
-    let metrics = &theme.scheme(true, Contrast::Standard).kit.metrics;
+    let kit = &theme.scheme(true, Contrast::Standard).kit;
+    let (metrics, r) = (&kit.metrics, kit.radius);
     let (buttons, icons) = (metrics.button.expect("set"), metrics.icon_button.expect("set"));
     for size in
         [ControlSize::Mini, ControlSize::Small, ControlSize::Regular, ControlSize::Large, ControlSize::ExtraLarge]
     {
-        assert_eq!(buttons.get(size).radius, buttons.get(size).height / 2.0);
-        assert_eq!(icons.get(size).radius, icons.get(size).size / 2.0);
+        let (button, glyph) = (buttons.get(size), icons.get(size));
+        assert_eq!(button.radius, r.sm.min(button.height / 2.0), "{size:?}");
+        assert_eq!(glyph.radius, r.xs.min(glyph.size / 2.0), "{size:?}");
     }
+    assert_eq!(metrics.field.expect("set").radius, r.md);
+    assert_eq!(metrics.tab_strip.expect("set").radius, r.sm);
     let segmented = metrics.segmented.expect("set");
-    assert_eq!(segmented.radius, segmented.height / 2.0);
+    assert_eq!(segmented.radius - segmented.inset, r.sm - SEGMENT_INSET, "the chosen segment a step in");
+    assert!((8.0..=10.0).contains(&r.sm) && r.xs == 6.0 && (12.0..=16.0).contains(&r.md));
+}
+
+#[test]
+fn states_and_edges_are_a_faint_wash_and_one_thin_line_of_the_ink() {
+    let theme = Theme::ore();
+    for dark in [false, true] {
+        let kit = &theme.scheme(dark, Contrast::Standard).kit;
+        let c = &kit.c;
+        assert_eq!(c.hover, kit.alpha(c.text_base, HOVER), "dark: {dark}");
+        assert_eq!(c.pressed, kit.alpha(c.text_base, PRESSED));
+        assert_eq!(c.border_muted, kit.alpha(c.text_base, EDGE_MUTED));
+        assert_eq!(c.border_base, kit.alpha(c.text_base, EDGE));
+        assert_eq!(c.border_focus, c.text_muted, "focus is a light outline, not a colour");
+        let cast = [&kit.elevation.floating, &kit.elevation.overlay, &kit.elevation.raised, &kit.elevation.md];
+        for layer in cast.into_iter().flatten().filter(|layer| layer.blur > 0.0 && !layer.inset) {
+            assert_eq!(*layer, crate::surface::lift(dark), "no shadow but the soft one");
+        }
+    }
 }
 
 #[test]
@@ -185,17 +209,18 @@ fn a_solid_button_is_one_flat_colour_from_its_head_to_its_foot() {
 }
 
 #[test]
-fn a_tab_is_one_solid_piece_on_the_window_in_the_colour_its_wash_makes_there() {
+fn a_tab_is_one_solid_piece_on_the_window_the_open_one_lighter_than_it() {
     let theme = Theme::ore();
     for (dark, contrast) in
         [false, true].into_iter().flat_map(|dark| [(dark, Contrast::Standard), (dark, Contrast::Increased)])
     {
         let scheme = theme.scheme(dark, contrast);
         let (tabs, c) = (&scheme.tabs.c, &scheme.kit.c);
-        for (solid, wash) in [(tabs.hover, c.hover), (tabs.pressed, c.pressed)] {
+        assert_eq!(tabs.hover, rune_kit::over(c.hover, c.bg_deep), "dark: {dark}, {contrast:?}");
+        for solid in [tabs.hover, tabs.pressed] {
             assert_eq!(solid.a, 1.0, "nothing shows through it, dark: {dark}, {contrast:?}");
-            assert_eq!(solid, rune_kit::over(wash, c.bg_deep));
         }
+        assert!(tabs.pressed.luminance() > c.bg_deep.luminance(), "the open tab is lighter than the window");
         assert_ne!(tabs.hover, tabs.pressed, "the open tab stands out from one under the pointer");
     }
 }

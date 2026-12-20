@@ -97,7 +97,7 @@ pub fn glyph_tile(k: &Kit, glyph: &'static Icon, side: f32, mark: f32) -> El {
 /// How tall a [`chip`] is: a line of small words and its padding, on the 8 pt grid.
 pub const CHIP: f32 = 3.0 * space::GRID;
 
-/// A few words on a quiet capsule, `glyph` before them where one helps: something true of what it
+/// A few words on a quiet badge, `glyph` before them where one helps: something true of what it
 /// stands on, as how many messages a conversation has, or that it came with files. It says, and
 /// takes no press.
 pub fn chip(k: &Kit, glyph: Option<&'static Icon>, says: impl Into<String>) -> El {
@@ -106,7 +106,8 @@ pub fn chip(k: &Kit, glyph: Option<&'static Icon>, says: impl Into<String>) -> E
         .px(space::SM)
         .gap(space::XS)
         .center_y()
-        .radius(CHIP / 2.0)
+        .radius(k.radius.xs)
+        .continuous_corners()
         .fill(k.c.layer_02)
         .children(glyph.map(|glyph| icon(glyph, CHIP / 2.0).color(k.c.icon_muted)))
         .child(text(says.into()).font(k.ty.small_medium).color(k.c.text_muted))

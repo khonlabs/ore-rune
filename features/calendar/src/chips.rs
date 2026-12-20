@@ -38,7 +38,7 @@ const TIME_BESIDE_TITLE: f32 = 176.0;
 
 /// An event's title: small and strong.
 pub(crate) fn title_style(kit: &Kit) -> TextStyle {
-    TextStyle { weight: 600.0, ..kit.ty.small }.lh(LINE)
+    TextStyle { weight: ore_ui::display::MEDIUM, ..kit.ty.small }.lh(LINE)
 }
 
 /// An event's time or place, under or beside its title: small and quiet, its figures lined up.
@@ -197,7 +197,7 @@ pub(crate) fn bar_shape(
     if continues.before {
         shape = shape.child(icon(&icons::PREVIOUS, 10.0).color(muted));
     }
-    shape = shape.child(title_text(look, TextStyle { weight: 500.0, ..title_style(kit) }, ink, 1).shrink());
+    shape = shape.child(title_text(look, title_style(kit), ink, 1).shrink());
     if !occurrence.time.is_all_day() {
         let start = occurrence.time.window(zone).start;
         shape = shape.child(text(when::time(start, zone)).font(detail_style(kit)).color(muted).truncate());

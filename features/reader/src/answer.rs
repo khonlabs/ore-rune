@@ -98,15 +98,14 @@ fn write<H: ReaderHost>(host: &mut H, message: MessageId, write: Write) {
     }
 }
 
-/// How tall the bar that answers the open message is: a capsule a finger's width tall and the
-/// glass round it.
+/// How tall the bar that answers the open message is: a finger's width and the glass round it.
 const BAR: f32 = 6.0 * space::GRID;
 /// How far the bar floats off the foot and the sides of the page.
 const BAR_INSET: f32 = space::MD;
 /// The widest the bar gets: a line to press, not a field to fill.
 const BAR_WIDEST: f32 = 60.0 * space::GRID;
 /// The face on the bar, and how far its last button stands off the bar's end: as far as off its
-/// top and foot, so the two round off as one.
+/// top and foot, so the bar's corner is the button's, that far out, and the two round off as one.
 const BAR_FACE: f32 = face::SMALL + space::SM;
 const BAR_EDGE: f32 = space::XS + space::XS / 2.0;
 /// What a page leaves under its last card for the bar that floats over its foot.
@@ -162,7 +161,7 @@ pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -
         buttons = buttons.child(button.build(k).key(format!("reader-{key}")));
     }
     let inside = row().w_full().max_w(BAR_WIDEST).pl(space::SM).pr(BAR_EDGE).gap(space::SM).center_y();
-    let glass = surface::glass(k, inside, BAR).key("reader-bar").child(line).child(buttons);
+    let glass = surface::glass(k, inside, BAR, k.radius.xs + BAR_EDGE).key("reader-bar").child(line).child(buttons);
     // Centred over the foot of the page; what it doesn't cover still scrolls and takes presses.
     let beside = || el().grow(1.0).a11y_hidden();
     let foot = row().key("reader-bar-row").pin(Some(BAR_INSET), None, Some(BAR_INSET), Some(BAR_INSET));
