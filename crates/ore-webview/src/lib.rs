@@ -33,7 +33,7 @@ use ore_core::document::{Href, SourceId};
 
 pub use fit::{LEAST_FIT, zoom};
 pub use page::{Look, Page};
-pub use pictures::{Answer, Pictures};
+pub use pictures::{Answer, Pictures, Served};
 pub use shown::WebPage;
 
 /// Whether this system has a web view Ore shows pages in.

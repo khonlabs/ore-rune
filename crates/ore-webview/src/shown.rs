@@ -104,7 +104,7 @@ fn serve(
     let send = move |reply: Reply| responder.respond(response(reply));
     match origin::route(request.method().as_str(), request.uri().path()) {
         Some(Route::Page) => send(Reply::page(html, policy.to_owned())),
-        Some(Route::Picture(id)) => pictures.picture(id, Answer::new(send)),
+        Some(Route::Picture(id)) => pictures.picture(id, Answer::new(move |served| send(Reply::from(served)))),
         None => send(Reply::missing()),
     }
 }
