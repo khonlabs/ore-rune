@@ -180,6 +180,12 @@ impl ReaderHost for Host {
         }
     }
 
+    fn original(&self, _: MessageId) -> OriginalView<'_> {
+        OriginalView::Drawn
+    }
+
+    fn place_original(&mut self, _: MessageId, _: OriginalPlace) {}
+
     fn open_link(&mut self, href: &Href, _: &mut Tx) {
         self.opened.push(href.clone());
     }

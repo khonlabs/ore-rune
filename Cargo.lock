@@ -1616,6 +1616,7 @@ dependencies = [
  "ore-sync",
  "ore-ui",
  "ore-update",
+ "ore-webview",
  "rune",
  "rune-kit",
  "rune-notify",
