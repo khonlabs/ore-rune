@@ -24,7 +24,7 @@ use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
 pub use arrangement::Arrangement;
 use arrangement::View;
 
-/// How tall a row is: a capsule easy to press, on the 8 pt grid.
+/// How tall a row is: easy to press, on the 8 pt grid.
 const ROW: f32 = 4.0 * space::GRID;
 
 /// What the sidebar needs from the app that embeds it.

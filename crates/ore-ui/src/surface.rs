@@ -2,7 +2,8 @@
 //! a [`pane`] for each of what stands side by side in the window; a [`card`] for something that
 //! stands on its own, a step lighter than what it lies on; a [`tile`] for one of a few alike;
 //! [`raised`] for the one field a page is for; and [`glass`] for what floats over the page and lets
-//! it show through. Glass is only for controls that float: what is read never lies on it.
+//! it show through, blurred. Glass is only for controls that float: what is read never lies on it.
+//! What floats is lifted by one soft shadow at most ([`lift`]), never by a cast one.
 
 use rune::{Color, El, Shadow};
 use rune_kit::Kit;
@@ -14,8 +15,10 @@ use crate::space;
 /// or without the blur, which Rune leaves out under Reduce Transparency.
 const GLASS_BLUR: f32 = 20.0;
 const GLASS_FILL: f32 = 0.92;
-/// How much of the ink the edge of a piece of glass takes: one even line round it.
-const GLASS_EDGE: f32 = 0.10;
+
+/// How dark the one soft shadow under what floats is, on a light page, then on a dark one, where
+/// the same shade would vanish.
+const LIFT: [f32; 2] = [0.12, 0.30];
 
 /// How wide a line between two things is.
 pub const LINE: f32 = 1.0;
@@ -32,15 +35,15 @@ pub fn pane(k: &Kit, content: El) -> El {
 /// `content` as a card: a surface of its own in a page, a step lighter than the page, with the
 /// continuous corners every surface has.
 pub fn card(k: &Kit, content: El) -> El {
-    content.fill(k.c.layer_01).radius(k.radius.md).continuous_corners().border(1.0, hairline(k))
+    content.fill(k.c.layer_01).radius(k.radius.md).continuous_corners().border(LINE, hairline(k))
 }
 
 /// `content` as the one thing a page is for, a field the person starts from: lifted off whatever
 /// it stands on, which is a step lighter than a card in the dark, and the page's own white, the
-/// lightest there is, in the light.
+/// lightest there is, in the light. Rounded as a field is, edged as a control is.
 pub fn raised(k: &Kit, content: El) -> El {
     let fill = if k.dark { k.c.layer_02 } else { k.c.bg_base };
-    content.fill(fill).radius(k.radius.lg).continuous_corners().border(LINE, hairline(k)).clip_rounded(k.radius.lg)
+    content.fill(fill).radius(k.radius.md).continuous_corners().border(LINE, k.c.border_base).clip_rounded(k.radius.md)
 }
 
 /// `content` as one of a few tiles alike: a card without an edge of its own.
@@ -48,40 +51,55 @@ pub fn tile(k: &Kit, content: El) -> El {
     content.fill(k.c.layer_01).radius(k.radius.md).continuous_corners()
 }
 
-/// `content` as glass, its ends round as a capsule `height` points tall: a bar of controls that
-/// floats over the page, edged by one even line and lifted off the page by a soft
-/// shadow.
-pub fn glass(k: &Kit, content: El, height: f32) -> El {
+/// `content` as glass `height` points tall, its corners `radius`, which shares its centre of
+/// rounding with the controls on it: a bar of controls that floats over the page, edged by one
+/// even line and lifted off the page by the soft shadow of what floats.
+pub fn glass(k: &Kit, content: El, height: f32, radius: f32) -> El {
     let c = &k.c;
     content
         .h(height)
-        .radius(height / 2.0)
+        .radius(radius)
+        .continuous_corners()
         .fill(k.alpha(c.layer_02, GLASS_FILL))
         .backdrop_blur(GLASS_BLUR)
-        .border(LINE, k.alpha(c.text_base, GLASS_EDGE))
-        .box_shadow(Shadow { y: space::SM, blur: space::LG, color: shade(0.28), ..Shadow::default() })
+        .border(LINE, c.border_base)
+        .box_shadow(lift(k.dark))
 }
 
-/// How tall a [`cluster`] is: a regular control and the capsule round it.
+/// The one shadow under what floats, on a dark page or a light one: a point down, two soft, so it
+/// sits on the page rather than hovering high above it.
+pub fn lift(dark: bool) -> Shadow {
+    Shadow { y: 1.0, blur: 2.0, color: shade(LIFT[usize::from(dark)]), ..Shadow::default() }
+}
+
+/// How tall a [`cluster`] is: a regular control and the surface round it.
 pub const CLUSTER: f32 = 4.0 * space::GRID;
 
-/// `controls`, a row of buttons that act on one thing, on one capsule: grouped by what they do, as
+/// `controls`, a row of buttons that act on one thing, on one surface: grouped by what they do, as
 /// a toolbar's are, rather than each standing alone. Solid, as it comes to lie over words (a row's,
-/// under the pointer) which would show through between its glyphs.
+/// under the pointer) which would show through between its glyphs. Its corners are a control's, the
+/// glyphs' buttons on it a step in ([`cluster_radius`]).
 pub fn cluster(k: &Kit, controls: El) -> El {
     let c = &k.c;
     controls
         .h(CLUSTER)
         .px(space::XS)
         .center_y()
-        .radius(CLUSTER / 2.0)
+        .radius(cluster_radius(k))
+        .continuous_corners()
         .fill(c.layer_02)
-        .border(LINE, k.alpha(c.text_base, GLASS_EDGE))
+        .border(LINE, c.border_base)
+}
+
+/// How round a [`cluster`], or glass as tall as one, is: a control's corner, so a glyph's button
+/// on it, [`space::XS`] in, shares its centre of rounding.
+pub fn cluster_radius(k: &Kit) -> f32 {
+    k.radius.sm
 }
 
 /// The edge of a surface on a surface: barely there, so the step in lightness does the work.
 pub fn hairline(k: &Kit) -> Color {
-    k.alpha(k.c.text_base, 0.06)
+    k.c.border_muted
 }
 
 /// Black at `alpha`, for the shadow under what floats.

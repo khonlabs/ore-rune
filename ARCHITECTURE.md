@@ -562,7 +562,7 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   `face::stack` ไม่เกิน 4) ก่อนจำนวนข้อความ; แต่ละข้อความเป็นการ์ดของตัวเองใน pane (`surface::card` ตัวที่เปิด, `surface::tile`
   ตัวที่ยุบ; ห่างขอบ pane 8 pt, เนื้อหาในการ์ดเยื้อง 16 pt); หน้าจบสูงกว่าการ์ด
   สุดท้าย `BAR_ROOM` ให้แถบตอบที่ลอยอยู่ไม่บังท้าย conversation. แชตใช้หน้าเดียวกัน bubble เยื้องเท่าหัวเรื่อง
-- **แถบตอบ (`answer::bar`)** — capsule กระจก (`surface::glass`, key `reader-bar`) ลอยกลางท้าย pane: face ของผู้ส่ง +
+- **แถบตอบ (`answer::bar`)** — กระจก (`surface::glass`, key `reader-bar`) ลอยกลางท้าย pane: face ของผู้ส่ง +
   "Reply to {ชื่อ}…" (`reader-reply-to`: กดทั้งแถบ = เริ่ม reply) แล้ว Forward · Reply All · Reply (`reader-{key}`, ตัวสุดท้าย
   เป็นหมึก `Contrast` ตรงที่มือไปถึง, tooltip บอกคีย์); draft → "Go on with this draft…"; หลบเมื่อกำลังเขียนเมล
   (`ReaderHost::is_writing`: dock ของ composer ทับท้าย pane เดียวกัน — ปุ่มบนการ์ดและคีย์ยังตอบได้). แถบของ pane ไม่มีปุ่มตอบ
@@ -1729,7 +1729,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   (`Choice::InboxTabs`, `inbox.tabs` = list ของ `Category::name`)
 - **แถบ (`message-list/tabs`)** — แสดงเหนือ list เฉพาะ scope ที่เป็น inbox (All Inboxes หรือ mailbox `MailboxRole::Inbox`) และ
   ไม่ใช่ผลค้นหา; `MessageList::tab: Option<Category>` (None = All) เป็นของทุก inbox, เริ่มที่ All ทุกครั้งที่เปิด Ore;
-  `rune_kit::headless::Tabs` (tablist, ←/→) แต่ละแท็บเป็น capsule ที่มีไอคอนของหมวด, ชื่อเมื่อเลือกหรือลากมาวาง (ไม่งั้นเป็น
+  `rune_kit::headless::Tabs` (tablist, ←/→) แต่ละแท็บเป็นปุ่มมุมมน (`radius.sm`) ที่มีไอคอนของหมวด, ชื่อเมื่อเลือกหรือลากมาวาง (ไม่งั้นเป็น
   tooltip) และจำนวนที่ยังไม่อ่าน; แคบเกินก็ scroll แนวนอน; แท็บว่างบอก "Promotions is empty"; เลือกแท็บ → `Choice::Relisted`
   ของ selection (ข้อความที่เปิดคงเปิด); scroll จำต่อแท็บ
 - **ย้ายเมลข้ามแท็บ** — ลากแถวไปวางบนแท็บหมวด (`takes`) หรือคลิกขวา › Move to Tab ▸ (`reader/sorting`: เฉพาะเมลใน Inbox
@@ -3462,25 +3462,30 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
 - **ภาษาออกแบบ** — มืดเป็นหลัก เงียบและโปร่ง: หน้าต่างทึบเกือบดำ (หรือเทาอ่อน) `bg_deep` → pane ที่สว่างขึ้นขั้นหนึ่ง `bg_base` → การ์ด → ช่องที่
-  pane นั้นมีไว้เพื่อมัน (`raised`); ความลึกมาจากขั้นของความสว่างและเส้นบาง (เงามีแต่ใต้กระจกที่ลอย); สีมาจาก "คน" (face) และ signal เท่านั้น
-  ที่เหลือเงียบ; control เป็น capsule, ปุ่มไอคอนเป็นวงกลม, มุมทุกผิวเป็น continuous corner และซ้อนกันแบบ concentric (รัศมีลูก =
-  รัศมีแม่ − ระยะห่าง); กระจก (glass) ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวและทุก control
+  pane นั้นมีไว้เพื่อมัน (`raised`); ความลึกมาจากขั้นของความสว่างและเส้นบาง 1 pt (เงาเดียวที่มีคือ `surface::lift`: y 1, blur 2 ใต้สิ่งที่ลอย);
+  สีมาจาก "คน" (face) และ signal เท่านั้น ที่เหลือเป็นเทากลางล้วน; control เป็นสี่เหลี่ยมมุมมน (ไม่ใช่ capsule) ตาม `RADIUS`, มุมทุกผิวเป็น
+  continuous corner และซ้อนกันแบบ concentric (รัศมีลูก = รัศมีแม่ − ระยะห่าง); state ทุกแบบเบา: hover = ink 5 %, press = ink 8 %,
+  focus = เส้นบางสี `MUTED` (`PaletteFocus::Custom`) ไม่ใช่สีน้ำเงิน; กระจก (glass) ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวและทุก control
   เป็นสีเรียบสีเดียว (`theme::flat`: ปุ่มทึบ, switch และ radio ไม่มีเงาสะท้อน); ปุ่มทึบ (`Submit`) มีหนึ่งเดียวต่อ pane หรือ dialog
   นอกจาก New Message ของแถบบน
-- **พื้นหน้าต่างและ shell** — `SplitView` ใช้ `bg_deep` เป็นพื้นทึบของหน้าต่าง; แถบแท็บใช้ `Scheme::tabs` (wash ของ kit เป็นสีทึบที่มันทำบนหน้าต่าง)
-  เพราะ `TabStrip` ทาปลายแท็บทับตัวเอง; sidebar ที่ลอยทับ pane (หน้าต่างแคบ หรือที่พับไว้แล้วชี้ขอบหน้าต่าง) สว่างกว่า pane หนึ่งขั้น + เส้นขอบ `border_base` + เงากว้าง (`Scheme::shell`)
-  ให้เห็นว่าอยู่คนละชั้น; ที่ dock ไว้ไม่มีพื้นของตัวเอง จึงเป็นพื้นหน้าต่าง
-- **สี (ink + signal)** — `Theme::new(accent)` สร้าง `Kit` จาก `PaletteSeed` ของทุก scheme ครั้งเดียว (light: หน้าต่าง #E9E9EC,
-  page #FFFFFF, ink #0E0E11 · dark: หน้าต่าง #0B0B0D, page #171719, ink #F5F5F7); ink ที่เงียบกว่ามีสองขั้น `MUTED` (#525258 / #AFB0B2)
-  และ `FAINT` (#66666C / #909093) ซึ่งยังได้ 4.5:1 บนทุกผิว รวมแถวที่เลือก; `Theme::ore()` = `Theme::new(Accent::Ore)`
+- **พื้นหน้าต่างและ shell** — `SplitView` ใช้ `bg_deep` เป็นพื้นทึบของหน้าต่าง (ทึบโดยตั้งใจ: หน้าต่างโปร่งทำให้ Rune ไม่ให้ present lease
+  นอก UI thread ซึ่ง scroll และ hover ต้องใช้ — ความโปร่งและ blur จึงมีแต่ใน popup และ `glass` ที่ลอย); แถบแท็บใช้ `Scheme::tabs`
+  (แท็บใต้ pointer เป็นสีทึบที่ wash ทำบนหน้าต่าง, แท็บที่เปิดเป็นผิวยก: `layer_01` ในมืด, `bg_base` ในสว่าง + เส้นขอบ `hairline` ผ่าน
+  `TabItem::decorate`) เพราะ `TabStrip` ทาปลายแท็บทับตัวเอง; sidebar ที่ลอยทับ pane (หน้าต่างแคบ หรือที่พับไว้แล้วชี้ขอบหน้าต่าง) สว่างกว่า pane
+  หนึ่งขั้น + เส้นขอบ `border_base` + เงา `lift` (`Scheme::shell`) ให้เห็นว่าอยู่คนละชั้น; ที่ dock ไว้ไม่มีพื้นของตัวเอง จึงเป็นพื้นหน้าต่าง
+- **สี (ink + signal)** — `Theme::new(accent)` สร้าง `Kit` จาก `PaletteSeed` ของทุก scheme ครั้งเดียว (light: หน้าต่าง #EBEBEB,
+  page #FFFFFF, การ์ด #F5F5F5, ink #141414 · dark: หน้าต่าง #0E0E0E, page #161616, การ์ด #1F1F1F, ink #EDEDED); ink ที่เงียบกว่ามีสองขั้น
+  `MUTED` (#525252 / #AEAEAE) และ `FAINT` (#666666 / #939393) ซึ่งยังได้ 4.5:1 บนทุกผิว รวมแถวที่เลือก (เทาที่เข้มกว่านี้ เช่น #7A7A7A
+  ไม่ถึง 4.5:1 บนแถวที่เลือก); เส้นขอบ `border_muted` ink 8 % (`hairline`) และ `border_base` ink 12 % (`theme::settle`); `Theme::ore()` = `Theme::new(Accent::Ore)`
   - **`Pages`** — `Scheme::pages` คือ Kit สว่างและ Kit มืดที่เมลวาดบนตามสีที่หน้าออกแบบไว้ ไม่ว่า appearance ไหน (ทั้งสองแบบมีใน
     ทุก `Scheme` และตาม contrast ของมัน)
   - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { fill, ink }`: สีเรียบของวงกลม + สีตัวอักษรบนมัน) สำหรับ face, การ์ดของคนคนนั้น
     ใน overview (สีเดียวกับ face ของเขา ระดับเดียวจาง ๆ ทับ `layer_01`) และชนิดไฟล์ เท่านั้น;
     `Scheme::tint_of(name)` เลือกจากชื่อ (FNV-1a ของชื่อที่ trim และเป็น ASCII ตัวเล็ก) คนเดิมหรือนามสกุลไฟล์เดิมจึงได้สีเดิม
     ทุกที่ทุกครั้ง — `ore-ui` ไม่รู้ว่าชื่อนั้นคือ email
-  - **รูปทรง** — `RADIUS` xs 6 · sm 10 · md 14 (การ์ด, แถว) · lg 22 (pane) · xl 30 (dialog): การ์ดใน pane ห่าง 8, ใน dialog ห่าง 16
-    จึงร่วมศูนย์กลางมุมกันพอดี; `capsules(kit)` ทำให้ control ของ rune-kit ปลายมน; popup เป็นกระจกฝ้า
+  - **รูปทรง** — `RADIUS` xs 6 (badge, ปุ่มไอคอน) · sm 10 (ปุ่ม, แท็บ, segmented, แถว, `cluster`) · md 12 (การ์ด, ช่องกรอก, `raised`) ·
+    lg 20 (pane) · xl 28 (dialog): การ์ดใน pane ห่าง 8, ใน dialog ห่าง 16 จึงร่วมศูนย์กลางมุมกันพอดี; `theme::shapes` ตั้ง metrics ของ rune-kit
+    (ไม่มีอะไรมนเกินครึ่งความสูง); popup เป็นกระจกฝ้า (blur 24, สีของมัน 88 %); `theme::soften` ให้ทุก elevation ของ kit เหลือขอบ + `lift`
   - **signal** ใช้เฉพาะ unread (วงแหวนรอบ face ที่มีของรอ, ตัวเลขของ overview, แท่ง "วันนี้"), flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน, วงกลมของวันนี้ในหัววัน mini month และ Year,
     ชื่อเดือนนี้ใน Year) เท่านั้น: control ที่เปิดอยู่ (switch, เครื่องหมายถูก) เป็นหมึก (`Accent::fills` → `bg_accent` ของ kit, สิ่งที่อยู่บนมันคือ
     `knob_on`) เว้นแต่ผู้ใช้เลือก accent ของเครื่องเอง ซึ่งใช้กับทั้งสองอย่างเหมือนแอปอื่น; ตัวอักษรบน signal
@@ -3495,14 +3500,16 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
     คง ember: Windows มี accent เสมอ ไม่เคยปล่อยให้แต่ละแอปเลือก, Rune บน Linux ไม่รายงาน accent; `Outside::memory`
     (demo, scene, test) ก็คง ember. scene `reading-accent` / `calendar-week-accent` ใช้ `AlwaysChosen` (ไม่มีหน้าต่างจริง
     จึงเป็นน้ำเงินของ macOS); test ใน `theme/tests.rs` และ `app/accent/tests.rs`
-- **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`); ขนาดใหญ่มาจาก `ore_ui::display`:
-  `hero` 72 (ตัวเลขเดียวที่หน้าพูดถึง), `title` 26 (ชื่อ list, หัวเรื่องเมล, คำทักทาย), `figure` 22 (ตัวนับ), `heading` 15 (หัวของส่วน),
-  `eyebrow` 11 ตัวพิมพ์ใหญ่ห่างตัว (ป้ายเหนือหัวข้อ) — ยิ่งใหญ่ยิ่งหนาและบีบช่องไฟ, โตตามขนาดที่ผู้ใช้อ่าน; test ใน `display/tests.rs`
+- **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui` 13/20, `ui_medium`, `small` 11/16, `body` 14, `body_medium`); `ui_compact` ของ Ore
+  เป็น 14/18 (ช่องกรอก, sidebar, เมนู, แท็บ: `theme::words`); ขนาดใหญ่มาจาก `ore_ui::display`:
+  `hero` 72 (ตัวเลขเดียวที่หน้าพูดถึง), `title` 16 (ชื่อ pane, หัวเรื่องเมล, คำทักทาย), `figure` 22 (ตัวนับ), `heading` 15 (หัวของส่วน),
+  `eyebrow` 11 ตัวพิมพ์ใหญ่ห่างตัว (ป้ายเหนือหัวข้อ) — ทุกตัวเป็น medium (`display::MEDIUM` 500) ไม่มีตัวหนา, ยิ่งใหญ่ยิ่งบีบช่องไฟ,
+  โตตามขนาดที่ผู้ใช้อ่าน; test ใน `display/tests.rs`
 - **surface** — `ore_ui::surface`: `pane(k, content)` (pane หนึ่งในหลายอันบนหน้าต่าง: `bg_base` + เส้นบาง `hairline` + `clip_soft(0.0)`),
   `card` (ผิวของตัวเองบน pane: `layer_01` + `hairline`), `raised` (ช่องเดียวที่หน้านั้นมีไว้เพื่อมัน เช่นช่องถามของผู้ช่วย: สว่างกว่า card),
-  `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน), `glass(k, content, height)` (capsule
-  กระจก: blur ฉากหลังใต้สีของมัน 92 % จึงอ่านออกแม้ลอยทับรูปสีขาว + ขอบเส้นเดียวสม่ำเสมอ + เงานุ่ม — แถบที่ลอย), `cluster` (กลุ่มปุ่มบน capsule ทึบอันเดียว
-  สูง `CLUSTER` 32), `LINE` (เส้น 1 pt); test ใน `surface/tests.rs`
+  `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน), `glass(k, content, height, radius)`
+  (กระจก: blur ฉากหลังใต้สีของมัน 92 % จึงอ่านออกแม้ลอยทับรูปสีขาว + ขอบ `border_base` + `lift` — แถบที่ลอย; `radius` ร่วมศูนย์กลางกับปุ่มบนมัน),
+  `cluster` (กลุ่มปุ่มบนผิวทึบอันเดียว สูง `CLUSTER` 32 มุม `cluster_radius`), `lift(dark)` (เงาเดียวของสิ่งที่ลอย), `LINE` (เส้น 1 pt); test ใน `surface/tests.rs`
 - **face** — `ore_ui::face`: `Face::new(initials).tint(..).logo(..).size(..).ringed(..).build(scheme)` — วงกลมขนาด `SMALL` 24 /
   `SIZE` 40 / `LARGE` 56: logo บน `logo_ground` หรือ initials บนสีเรียบของ `Tint`; `ringed` วาดวงแหวนสี `signal` รอบนอกโดยไม่กินที่
   (face ที่มีวงแหวนอยู่ตำแหน่งเดียวกับที่ไม่มี); `stack(faces, size, ground)` ซ้อน face เป็นกลุ่ม คั่นด้วยขอบสีพื้น; ซ่อนจาก assistive

@@ -8,8 +8,13 @@ const BAR: f32 = 5.0 * space::GRID;
 fn surfaces(theme: &Theme, cx: &mut Cx<Theme>) -> El {
     let k = &theme.scheme(cx.system_dark(), Contrast::of(cx)).kit;
     col().padding(space::MD).gap(space::MD).child(card(k, el().size(120.0, 80.0)).key("card")).child(
-        glass(k, el().w(120.0).child(el().key("button").size(40.0, BAR).on_press(|_: &mut Theme| {})), BAR)
-            .key("glass"),
+        glass(
+            k,
+            el().w(120.0).child(el().key("button").size(40.0, BAR).on_press(|_: &mut Theme| {})),
+            BAR,
+            k.radius.md,
+        )
+        .key("glass"),
     )
 }
 

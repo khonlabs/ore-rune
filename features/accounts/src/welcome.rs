@@ -21,8 +21,8 @@ const GLYPH: f32 = 6.0 * space::GRID;
 const MARK_ROUNDING: f32 = 2.0 / 9.0;
 /// The welcome's own words: a title over the window, larger than any other.
 const TITLE: (f32, f32) = (28.0, 34.0);
-/// A title's weight: heavier than any heading in the window.
-const TITLE_WEIGHT: f32 = 600.0;
+/// A title's weight: the medium every leading word in the window takes.
+const TITLE_WEIGHT: f32 = ore_ui::display::MEDIUM;
 /// A row's tile, and the glyph on it.
 const ROW_TILE: f32 = 4.0 * space::GRID;
 const ROW_GLYPH: f32 = 2.0 * space::GRID;

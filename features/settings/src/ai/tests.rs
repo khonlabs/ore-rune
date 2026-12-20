@@ -26,7 +26,10 @@ pub(crate) fn redraw(rt: &mut Runtime<Host>) {
     settle(rt);
 }
 
+/// Types `typed` into the field `key`, scrolled to first, as the person would, when the page runs
+/// past the panel.
 pub(crate) fn type_into(rt: &mut Runtime<Host>, key: &str, typed: &str) {
+    crate::tests::reach(rt, key, |e| e.key.as_deref() == Some(key));
     rt.click(key);
     settle(rt);
     rt.key(KeyEvent { key: Key::Text(typed.to_owned()), mods: Mods::default() });

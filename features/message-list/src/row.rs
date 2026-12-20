@@ -191,7 +191,7 @@ fn content<H: MessageListHost>(
         .px(space::SM + space::XS)
         .gap(space::SM + space::XS)
         .center_y()
-        .radius(k.radius.md)
+        .radius(k.radius.sm)
         .continuous_corners()
         .role("option")
         .checked(look.chosen)
@@ -230,7 +230,7 @@ fn chip(label: &str, scheme: &Scheme) -> El {
         .truncate()
         .max_w(CHIP_WIDEST)
         .px(space::XS)
-        .radius(k.radius.sm)
+        .radius(k.radius.xs)
         .border(1.0, k.c.border_muted)
         .shrink()
 }

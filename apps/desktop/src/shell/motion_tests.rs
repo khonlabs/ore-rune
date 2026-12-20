@@ -27,7 +27,7 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("ink-overlap", "", "add-calendar", "the calendar's sidebar crossfades in for the mail's"),
     AllowRow::new("ink-overlap", "title/label", "new-tab", "the kit fades a tab's name between its two inks"),
     AllowRow::new("ink-overlap", "-header/", "close Chat", "messages' addresses and dates trade lines").max(2),
-    AllowRow::new("ink-overlap", "overview-kept", "sidebar", "a card gives up a line as the page widens").max(2),
+    AllowRow::new("ink-overlap", "overview-kept", "minimize List", "a card gives up a line as the page widens").max(2),
     AllowRow::new("ink-overlap", "message-", "turn tabs off", "the mail shows through Settings as it fades in"),
     AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
     AllowRow::new(

@@ -22,7 +22,7 @@ use rune_kit::headless::{TabItem, Tabs as TabList};
 
 use crate::{MessageListHost, ask_excerpts};
 
-/// A tab's height: a capsule shorter than the search field over it, on the 8 pt grid.
+/// A tab's height: shorter than the search field over it, on the 8 pt grid.
 const HEIGHT: f32 = 3.5 * space::GRID;
 
 /// One of the tabs: All, or a category's.
@@ -163,7 +163,8 @@ fn trigger<H: MessageListHost>(tab: Tab, look: Look, name: &str, scheme: &Scheme
         .px(space::SM)
         .gap(space::XS)
         .center_y()
-        .radius(HEIGHT / 2.0)
+        .radius(k.radius.sm)
+        .continuous_corners()
         .child(icon(tab.glyph(), 16.0).color(glyph_ink));
     if look.chosen || look.held {
         el = el.child(text(tab.title()).font(k.ty.ui_medium).color(ink));
