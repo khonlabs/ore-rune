@@ -18,7 +18,7 @@ mod styles;
 
 use std::collections::{HashMap, HashSet};
 
-use ore_core::document::{Href, ImageSource, SourceId};
+use ore_core::document::{ColorScheme, Href, ImageSource, SourceId};
 
 use super::MAX_IMAGES;
 use super::html::image_source;
@@ -37,15 +37,22 @@ pub struct Original {
     pub sources: Vec<ImageSource>,
 }
 
-/// The page `html` as its sender laid it out, made safe. Its pictures are named on from `sources`,
-/// those of the page's [`Document`](ore_core::Document), so a picture has the same id in both;
-/// each is at the address `address` gives its id.
-pub fn original(html: &str, sources: &[ImageSource], address: impl Fn(SourceId) -> String) -> Original {
+/// The page `html` as its sender laid it out, made safe, read in `scheme`: the colour scheme Ore
+/// reads it in ([`Document::in_window`](ore_core::Document::in_window)), its styles for which apply
+/// whatever the web view's own. Its pictures are named on from `sources`, those of the page's
+/// [`Document`](ore_core::Document), so a picture has the same id in both; each is at the address
+/// `address` gives its id.
+pub fn original(
+    html: &str,
+    scheme: ColorScheme,
+    sources: &[ImageSource],
+    address: impl Fn(SourceId) -> String,
+) -> Original {
     let tree = Tree::parse(html);
     let mut pictures = Pictures::new(sources.to_vec(), address);
     let mut sheets = String::new();
     for (_, text) in tree.elements("style") {
-        sheets.push_str(&styles::sheet(&text, &mut pictures));
+        sheets.push_str(&styles::sheet(&text, scheme, &mut pictures));
     }
     let mut writer = Writer { pictures, body: String::new(), closes: Vec::new(), after_pre: false };
     tree.read(&mut writer);

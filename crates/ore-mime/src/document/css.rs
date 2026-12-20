@@ -14,6 +14,7 @@ mod variables;
 
 use ore_core::document::{Approximation, Approximations, BackdropFit, Color, Cross, Justify, Side, VerticalAlign};
 
+pub(crate) use media::Media;
 pub(crate) use schemes::ColorSchemes;
 pub(crate) use selectors::Ancestor;
 pub(crate) use sheet::{
