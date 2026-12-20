@@ -1,4 +1,4 @@
-use ore_core::document::{Href, ImageSource, SourceId};
+use ore_core::document::{ColorScheme, Href, ImageSource, SourceId};
 
 use super::*;
 
@@ -7,9 +7,9 @@ fn address(id: SourceId) -> String {
     format!("ore-mail:picture/{}", id.0)
 }
 
-/// `html` made safe, its pictures named from none.
+/// `html` made safe to read in the light, its pictures named from none.
 fn safe(html: &str) -> Original {
-    original(html, &[], address)
+    original(html, ColorScheme::Light, &[], address)
 }
 
 /// The whole of what `html` is made, styles and body.
@@ -122,6 +122,7 @@ fn pictures_are_named_by_their_place_among_the_drawings_sources() {
         <img src="https://cdn.example/hero.png" srcset="https://evil.example/2x.png 2x" usemap="#m" alt="Hero">
         <img src="cid:logo"><img src="https://cdn.example/new.png"><img src="/relative.png">
         <img src="https://cdn.example/new.png"></td></tr></table>"##,
+        ColorScheme::Light,
         &sources,
         address,
     );
@@ -308,6 +309,48 @@ fn a_page_however_crafted_is_written_in_time_with_its_length() {
     let page = safe(&pictures);
     assert_eq!(page.sources.len(), MAX_IMAGES, "as many pictures as a page loads, no more");
     assert_eq!(page.body.matches("<img").count(), MAX_IMAGES);
+}
+
+#[test]
+fn the_sheet_is_read_in_the_scheme_ore_reads_the_page_in() {
+    let sheet = "<style>p { color: #111 }
+        @media (prefers-color-scheme: dark) { p { color: #eee } .logo { background: url(cid:dark) } }
+        @media screen and (prefers-color-scheme: light) { p { color: #222 } }
+        @media not all and (prefers-color-scheme: dark) { q { color: #333 } }
+        @media (prefers-color-scheme: dark) and (max-width: 600px) { p { color: #999 } }
+        @media (max-width: 600px) { .col { display: block } }</style>";
+    let light = original(sheet, ColorScheme::Light, &[], address);
+    assert_eq!(
+        light.styles,
+        "p { color: #111 }\np { color: #222 }\nq { color: #333 }\n\
+         @media (max-width: 600px) {\n.col { display: block }\n}\n"
+    );
+    assert!(light.sources.is_empty(), "the other scheme's pictures aren't loaded: {:?}", light.sources);
+    let dark = original(sheet, ColorScheme::Dark, &[], address);
+    assert_eq!(
+        dark.styles,
+        "p { color: #111 }\np { color: #eee }\n.logo { background: url(\"ore-mail:picture/0\") }\n\
+         @media (max-width: 600px) {\n.col { display: block }\n}\n"
+    );
+    assert_eq!(dark.sources, [ImageSource::Attached("dark".to_owned())]);
+}
+
+#[test]
+fn lengths_of_the_views_height_are_left_out() {
+    let page = written(
+        r#"<style>.hero { min-height: 100vh; height: calc(50VH + 2px); padding: 2vmin; margin: .5svh }
+        .w { width: 50vw; height: 120px; font-size: 3vmax } .h1vh { color: #1fvh } .t { content: "5vh" }</style>
+        <div style="height: 100dvh; width: 80vw">Hi</div>"#,
+    );
+    assert_left_out(&page, &["100vh", "vh +", "vmin", "svh", "vmax", "dvh"]);
+    for kept in [
+        ".w { width: 50vw; height: 120px }",
+        ".h1vh { color: #1fvh }",
+        r#".t { content: "5vh" }"#,
+        r#"<div style="width: 80vw">Hi</div>"#,
+    ] {
+        assert!(page.contains(kept), "{kept} in {page}");
+    }
 }
 
 #[test]

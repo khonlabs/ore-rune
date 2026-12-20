@@ -30,7 +30,7 @@ use ore_feature_message_list::{
 };
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
-use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
+use ore_feature_reader::{self as reader, Invited, OriginalPlace, OriginalView, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
@@ -479,6 +479,14 @@ impl ReaderHost for App {
 
     fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_> {
         self.bodies.picture(message, source)
+    }
+
+    fn original(&self, message: MessageId) -> OriginalView<'_> {
+        self.web_pages.original(message)
+    }
+
+    fn place_original(&mut self, message: MessageId, place: OriginalPlace) {
+        App::place_original(self, message, place);
     }
 
     fn open_link(&mut self, href: &Href, tx: &mut Tx) {

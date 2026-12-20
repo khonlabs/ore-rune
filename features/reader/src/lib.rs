@@ -69,7 +69,7 @@ use ore_calendar::Invitation;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
-use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
+use ore_core::document::{Color, ColorScheme, Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{
     AccountId, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, ServerError, Tabs,
     Unsubscribe,
@@ -78,7 +78,7 @@ use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, space, surface, widgets};
-use rune::{Edge, El, Image, PointerPress, Tx, col, row};
+use rune::{Edge, El, Image, NativeView, PointerPress, Tx, col, row};
 
 pub use ore_page::Picture;
 
@@ -92,6 +92,7 @@ use translation::Translations;
 pub use answer::answer;
 pub use conversation::expand_all;
 pub use files::ask_before_opening;
+pub use links::press as follow_link;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
 pub use snoozing::open_at as open_snooze_menu;
@@ -141,6 +142,12 @@ pub trait ReaderHost: 'static {
     fn reading(&self, message: MessageId) -> Reading<'_>;
     /// How far picture `source` of `message`'s document has come.
     fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_>;
+    /// How `message`'s page shows as its sender laid it out, once the reader has placed it
+    /// ([`ReaderHost::place_original`]).
+    fn original(&self, message: MessageId) -> OriginalView<'_>;
+    /// The reader placed `message`'s page as its sender laid it out, as `place` says: the app
+    /// makes it ready there, and keeps it while the message shows.
+    fn place_original(&mut self, message: MessageId, place: OriginalPlace);
     /// Opens `href`, a link the person chose to follow.
     fn open_link(&mut self, href: &Href, tx: &mut Tx);
     /// How to leave the list `message` came from, once its body came and names one.
@@ -242,6 +249,33 @@ pub enum Reading<'a> {
     /// way to have it after all: trying again, or reconnecting an account its server no longer
     /// lets in.
     Failed(&'a ServerError),
+}
+
+/// How a message's page shows as its sender laid it out, in a web view the app keeps for it.
+#[derive(Clone, Copy, Debug)]
+pub enum OriginalView<'a> {
+    /// Not at all, not yet or not on this page: the reader draws the page.
+    Drawn,
+    /// Loading in `0`, which the reader places where the page goes, under its drawing of it
+    /// until it shows.
+    Loading(&'a NativeView),
+    /// Laid out in `view`, `height` points tall.
+    Shown { view: &'a NativeView, height: f32 },
+}
+
+/// Where the reader placed a message's page as its sender laid it out, and how it reads there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OriginalPlace {
+    /// The colour scheme of the window it shows in.
+    pub window: ColorScheme,
+    /// What the page is written on where it sets nothing, as the reader draws it.
+    pub paper: Color,
+    /// Its words' colour where it sets none, as the reader draws them.
+    pub ink: Color,
+    /// Its words' size where it sets none, in points before the person's text scale.
+    pub text_size: f32,
+    /// Where it is in the window, in points: its left, top, width and height.
+    pub frame: [f32; 4],
 }
 
 impl<'a> Reading<'a> {

@@ -287,10 +287,16 @@ ore-rune/
 │   │                       initials บนสีของคนนั้น, วงแหวนเมื่อมีของรอ, `stack`),
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ)
-│   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุดด้วย `rune-update`: config ของ Ore (`Copy`, feed `stable/latest.json`,
-│                           Ed25519 `PUBLIC_KEYS`), `platform` ต่อ OS (Mac: `MacPlatform`, Linux: AppImage,
-│                           Windows: `windows.rs` = `WindowsPlatform` + installer ของ Rune, รับ install ของ Inno Setup,
-│                           ลงทะเบียน mailto), `run_if_asked` (`--apply-update`, `--install-windows`, `--uninstall`)
+│   ├── ore-update/         ทำให้ Ore เป็นตัวล่าสุดด้วย `rune-update`: config ของ Ore (`Copy`, feed `stable/latest.json`,
+│   │                       Ed25519 `PUBLIC_KEYS`), `platform` ต่อ OS (Mac: `MacPlatform`, Linux: AppImage,
+│   │                       Windows: `windows.rs` = `WindowsPlatform` + installer ของ Rune, รับ install ของ Inno Setup,
+│   │                       ลงทะเบียน mailto), `run_if_asked` (`--apply-update`, `--install-windows`, `--uninstall`)
+│   └── ore-webview/        เมลที่ออกแบบเป็นหน้า แสดงตามที่ผู้ส่งวาง ใน web view ของระบบผ่าน `wry` (WKWebView, WebView2;
+│                           Linux ไม่มี: `SUPPORTED`): `WebPage` (ปิด script ของหน้า, ไม่ออก network, ไม่ navigate,
+│                           ไม่เปิด window, ไม่รับ drop), `Page` + `Look` (หน้าที่ `ore_mime::document::original` ทำให้
+│                           ปลอดภัย ใต้ style ของ Ore ใน `@layer ore`), origin ของ Ore (`ore-mail:`; หน้าเดียว + รูปตาม
+│                           `SourceId` จาก `Pictures` ของ app, CSP เป็น response header), `PageEvent` (ขนาด, ลิงก์, เมนู,
+│                           process จบ), `zoom` (ย่อให้พอดี pane ต่ำสุด `LEAST_FIT`)
 └── scripts/
     ├── arch-check.sh       guardrails
     ├── release/            release (GitHub Actions `.github/workflows/release.yml` รัน): `macos.sh` (build, sign,
@@ -319,13 +325,14 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
       ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
       ├─▶ crates/ore-update ──▶ rune-update (+ rune-core บน Windows; rev เดียวกับ rune)
+      ├─▶ crates/ore-webview ──▶ ore-mime, ore-core, wry (macOS, Windows), raw-window-handle, serde_json
       ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync` หรือ `ore-update` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
+feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync`, `ore-update` หรือ `ore-webview` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
 
@@ -3571,7 +3578,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
 2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-keychain`,
-   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync` หรือ `ore-update` (`ore-core`, `ore-calendar` และ
+   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync`, `ore-update` หรือ `ore-webview` (`ore-core`, `ore-calendar` และ
    `ore-ai` เป็น domain ล้วน ใช้ได้)
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)

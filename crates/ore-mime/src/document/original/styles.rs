@@ -9,15 +9,22 @@
 //! on the page ([`DRAWING`]) and at the address the page's pictures give it, the declaration left
 //! out with any other.
 //!
+//! The page is laid out in the colour scheme Ore reads it in, whatever the web view's own: an
+//! `@media` rule that asks for the scheme is answered here, its rules kept bare in that scheme and
+//! left out in the other; one that asks for the scheme and a width too is left out in both, as
+//! [`Media`] can't answer the width. And it is laid out in a view as tall as it is, which has no
+//! height of its own to size boxes by: a length in the view's height (`vh`, `vmin`…) would grow
+//! with the page it sizes, so it is left out, as Ore's own reading leaves it out.
+//!
 //! Every piece written is one a browser reads as this reader does: no escapes, no end of a
 //! `<style>` element, strings closed on their line and brackets closed, and no braces, semicolons or
 //! at-signs but those this writes. So a rule, and a declaration in it, ends where it is read to.
 
 use std::ops::Range;
 
-use ore_core::document::SourceId;
+use ore_core::document::{ColorScheme, SourceId};
 
-use super::super::css::{self, MAX_MEDIA_NESTING, block_end, skip_at_rule, without_comments};
+use super::super::css::{self, MAX_MEDIA_NESTING, Media, block_end, skip_at_rule, without_comments};
 use super::Pictures;
 
 /// Properties left out whatever their value: they bind behaviour to an element, or let its words
@@ -35,10 +42,16 @@ const UNSAFE: &[&str] =
 const DRAWING: &[&str] =
     &["background", "background-image", "list-style", "list-style-image", "border-image", "border-image-source"];
 
-/// The page's style sheet `text` made safe: its rules, one to a line.
-pub(super) fn sheet<F: Fn(SourceId) -> String>(text: &str, pictures: &mut Pictures<F>) -> String {
+/// Units of the view's height, or of whichever of its sides is the shorter or longer.
+const VIEWPORT_HEIGHT: &[&str] = &[
+    "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "vmin", "svmin", "lvmin", "dvmin", "vmax", "svmax", "lvmax",
+    "dvmax",
+];
+
+/// The page's style sheet `text` made safe, read in `scheme`: its rules, one to a line.
+pub(super) fn sheet<F: Fn(SourceId) -> String>(text: &str, scheme: ColorScheme, pictures: &mut Pictures<F>) -> String {
     let mut out = String::new();
-    rules(&without_comments(text), 0, pictures, &mut out);
+    rules(&without_comments(text), 0, scheme, pictures, &mut out);
     out
 }
 
@@ -53,8 +66,14 @@ pub(super) fn declarations<F: Fn(SourceId) -> String>(style: &str, pictures: &mu
     kept.join("; ")
 }
 
-/// Writes the rules of `text`, inside `nesting` `@media` rules, to `out`.
-fn rules<F: Fn(SourceId) -> String>(text: &str, nesting: usize, pictures: &mut Pictures<F>, out: &mut String) {
+/// Writes the rules of `text`, inside `nesting` `@media` rules, read in `scheme`, to `out`.
+fn rules<F: Fn(SourceId) -> String>(
+    text: &str,
+    nesting: usize,
+    scheme: ColorScheme,
+    pictures: &mut Pictures<F>,
+    out: &mut String,
+) {
     let mut rest = text;
     loop {
         rest = rest.trim_start();
@@ -62,7 +81,7 @@ fn rules<F: Fn(SourceId) -> String>(text: &str, nesting: usize, pictures: &mut P
             break;
         }
         if rest.starts_with('@') {
-            rest = at_rule(rest, nesting, pictures, out);
+            rest = at_rule(rest, nesting, scheme, pictures, out);
             continue;
         }
         let Some(open) = rest.find('{') else { break };
@@ -83,10 +102,12 @@ fn rules<F: Fn(SourceId) -> String>(text: &str, nesting: usize, pictures: &mut P
 }
 
 /// Writes the at-rule `text` starts with to `out` if it is an `@media` rule, with its rules made
-/// safe; leaves out any other. What follows it.
+/// safe, and its query on the colour scheme answered for `scheme`; leaves out any other. What
+/// follows it.
 fn at_rule<'t, F: Fn(SourceId) -> String>(
     text: &'t str,
     nesting: usize,
+    scheme: ColorScheme,
     pictures: &mut Pictures<F>,
     out: &mut String,
 ) -> &'t str {
@@ -99,12 +120,18 @@ fn at_rule<'t, F: Fn(SourceId) -> String>(
         return skip_at_rule(text);
     };
     let Some(close) = block_end(&after[open..]) else { return "" };
-    let query = after[..open].trim();
+    let (query, block, rest) = (after[..open].trim(), &after[open + 1..open + close], &after[open + close + 1..]);
     if !is_plain(query) {
-        return &after[open + close + 1..];
+        return rest;
+    }
+    if query.to_ascii_lowercase().contains("prefers-color-scheme") {
+        if Media::of(query).holds(scheme) {
+            rules(block, nesting + 1, scheme, pictures, out);
+        }
+        return rest;
     }
     let mut inner = String::new();
-    rules(&after[open + 1..open + close], nesting + 1, pictures, &mut inner);
+    rules(block, nesting + 1, scheme, pictures, &mut inner);
     if !inner.is_empty() {
         out.push_str("@media ");
         out.push_str(query);
@@ -112,7 +139,7 @@ fn at_rule<'t, F: Fn(SourceId) -> String>(
         out.push_str(&inner);
         out.push_str("}\n");
     }
-    &after[open + close + 1..]
+    rest
 }
 
 /// `value` of `property` made safe: `None` when the declaration is left out.
@@ -129,11 +156,49 @@ fn value<F: Fn(SourceId) -> String>(property: &str, value: &str, pictures: &mut 
     if property == "position" && matches!(lower.trim(), "fixed" | "sticky") {
         return None;
     }
-    if lower.contains("url(") && !DRAWING.contains(&property) {
+    if lower.contains("url(") && !DRAWING.contains(&property) || sized_by_viewport_height(&lower) {
         return None;
     }
     let value = with_addresses(value, &lower, pictures)?;
     is_plain(&value).then_some(value)
+}
+
+/// Whether `lower`, a value in lowercase, holds a length in the view's height ([`VIEWPORT_HEIGHT`]).
+/// What a string or a picture's address holds is words, not lengths.
+fn sized_by_viewport_height(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        at = match byte {
+            b'"' | b'\'' => past(bytes, at + 1, byte),
+            b'u' if bytes[at..].starts_with(b"url(") => past(bytes, at + 4, b')'),
+            _ if starts_number(bytes, at) => {
+                let number_end = at + bytes[at..].iter().take_while(|b| b.is_ascii_digit() || **b == b'.').count();
+                let unit_end = number_end + bytes[number_end..].iter().take_while(|b| b.is_ascii_lowercase()).count();
+                if VIEWPORT_HEIGHT.contains(&&lower[number_end..unit_end]) {
+                    return true;
+                }
+                unit_end
+            }
+            _ => at + 1,
+        };
+    }
+    false
+}
+
+/// Whether a number starts at `at` in `bytes`: a digit, or a point before one, that doesn't go on
+/// a word, a colour (`#1fa`) or another number.
+fn starts_number(bytes: &[u8], at: usize) -> bool {
+    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+    let goes_on = at
+        .checked_sub(1)
+        .is_some_and(|before| bytes[before].is_ascii_alphanumeric() || matches!(bytes[before], b'_' | b'#' | b'.'));
+    (digit(at) || bytes[at] == b'.' && digit(at + 1)) && !goes_on
+}
+
+/// Where `bytes` go on past the first `end` from `from`: their end when there's none.
+fn past(bytes: &[u8], from: usize, end: u8) -> usize {
+    bytes[from.min(bytes.len())..].iter().position(|&b| b == end).map_or(bytes.len(), |n| from + n + 1)
 }
 
 /// `value`, whose lowercase is `lower`, with each picture it draws (`url(…)`) at the address the

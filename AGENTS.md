@@ -17,9 +17,10 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
   bodies and the composer's enclosed original share it through its `Source<H>` trait.
 - `crates/ore-ui`: design system on rune-kit (theme, 8 pt grid, icons, formatting, widgets). Knows nothing about mail.
 - `crates/ore-imap`, `crates/ore-smtp`, `crates/ore-keychain`, `crates/ore-mime`, `crates/ore-net`, `crates/ore-store`,
-  `crates/ore-sync`, `crates/ore-update`: talking to IMAP and SMTP servers, account passwords in the system's credential
-  store, mail format, web requests and connections, mail on disk, keeping accounts in step with their servers and sending
-  through them, keeping Ore itself current from Khon Labs' release feed. The app's to use; features never depend on them.
+  `crates/ore-sync`, `crates/ore-update`, `crates/ore-webview`: talking to IMAP and SMTP servers, account passwords in
+  the system's credential store, mail format, web requests and connections, mail on disk, keeping accounts in step with
+  their servers and sending through them, keeping Ore itself current from Khon Labs' release feed, showing designed mail
+  as its sender laid it out in the system's web view. The app's to use; features never depend on them.
 
 ## Commands
 

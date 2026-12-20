@@ -2,7 +2,7 @@
 //! near nothing, so they stay drawn when the layout is left to Ore; and each made safe for a web
 //! view keeps every word Ore draws of it, its pictures at the addresses Ore serves them from.
 
-use ore_core::document::{Layout, LayoutChoice, SourceId, plain};
+use ore_core::document::{ColorScheme, Layout, LayoutChoice, SourceId, plain};
 use ore_mime::document::{from_html, original};
 
 const PAGES: [(&str, &str); 10] = [
@@ -36,7 +36,7 @@ fn every_designed_page_ore_draws_well_stays_drawn_when_left_to_ore() {
 fn every_designed_page_made_safe_keeps_its_words_and_its_pictures_at_their_addresses() {
     for (name, html) in PAGES {
         let document = from_html(html);
-        let page = original(html, document.sources(), address);
+        let page = original(html, ColorScheme::Light, document.sources(), address);
         assert!(page.sources.starts_with(document.sources()), "{name}: the drawing's pictures first");
         let all = format!("{}{}", page.styles, page.body);
         // In a sheet `url("…")`, in a `style` attribute its quotes escaped.

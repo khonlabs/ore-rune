@@ -16,6 +16,7 @@ members = [
     "crates/ore-sync",
     "crates/ore-ui",
     "crates/ore-update",
+    "crates/ore-webview",
     "features/accounts",
     "features/assistant",
     "features/calendar",
@@ -52,6 +53,7 @@ ore-store = { path = "crates/ore-store" }
 ore-sync = { path = "crates/ore-sync" }
 ore-ui = { path = "crates/ore-ui" }
 ore-update = { path = "crates/ore-update" }
+ore-webview = { path = "crates/ore-webview" }
 ore-feature-accounts = { path = "features/accounts" }
 ore-feature-assistant = { path = "features/assistant" }
 ore-feature-calendar = { path = "features/calendar" }
@@ -100,6 +102,8 @@ open = { version = "5.3", features = ["shellexecute-on-windows"] }
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
 percent-encoding = "2"
+# A window as the system knows it, the version Rune's `NativeView` and wry share.
+raw-window-handle = "0.6"
 rusqlite = { version = "0.43", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
@@ -111,6 +115,9 @@ unicode-segmentation = "1"
 ureq = { version = "3", default-features = false }
 # Ore's icon and version in its Windows program (apps/desktop/build.rs).
 winresource = { version = "0.1.34", default-features = false }
+# The system's web view, for mail shown as its sender laid it out (crates/ore-webview): WKWebView
+# and WebView2. Its defaults are WebKitGTK's on Linux, where Ore draws every message.
+wry = { version = "0.58", default-features = false }
 xattr = "1"
 zeroize = "1"
 
