@@ -2,13 +2,13 @@ use rune::{Cx, Env, Runtime};
 use rune_kit::SegmentedControl;
 
 use super::*;
-use crate::{Contrast, Theme};
+use crate::{Contrast, PaneStyle, Theme};
 
 const LABELS: [&str; 3] = ["Day", "Week", "Schedule"];
 
 /// Tabs named [`LABELS`], as wide as [`segments_width`] says.
 fn tabs(theme: &Theme, cx: &mut Cx<Theme>) -> El {
-    let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+    let k = &theme.scheme(cx.system_dark(), Contrast::Standard, PaneStyle::Separate).kit;
     row().child(SegmentedControl::new(&LABELS, Some(0)).width(Some(segments_width(k, &LABELS))).build(k).key("tabs"))
 }
 
@@ -17,7 +17,7 @@ fn tabs_as_wide_as_their_labels_need_show_each_label_whole_each_tab_as_wide_as_i
     let mut rt = Runtime::new(Theme::ore(), tabs, (600.0, 100.0), Env::default());
     rt.frame(0.0);
     let theme = Theme::ore();
-    let k = &theme.scheme(false, Contrast::Standard).kit;
+    let k = &theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit;
     let padding = segmented(k).padding_x;
 
     for (i, label) in LABELS.iter().enumerate() {
@@ -32,7 +32,7 @@ fn tabs_as_wide_as_their_labels_need_show_each_label_whole_each_tab_as_wide_as_i
 /// An [`ellipsis_toggle`] keyed "more", shown or not as the state says; pressing it turns it.
 fn more(shown: &bool, cx: &mut Cx<bool>) -> El {
     let theme = Theme::ore();
-    let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+    let k = &theme.scheme(cx.system_dark(), Contrast::Standard, PaneStyle::Separate).kit;
     row().child(ellipsis_toggle(k, "more", "Trimmed Content", *shown, |shown: &mut bool| *shown = !*shown))
 }
 
@@ -55,7 +55,7 @@ fn an_ellipsis_toggle_shows_and_hides_what_was_left_out_and_says_which_it_does()
 /// A [`working_button`] keyed "refresh", working while the state says so.
 fn refresh(working: &bool, cx: &mut Cx<bool>) -> El {
     let theme = Theme::ore();
-    let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+    let k = &theme.scheme(cx.system_dark(), Contrast::Standard, PaneStyle::Separate).kit;
     row().child(working_button(k, &icons::REFRESH, *working).label("Refresh").build(k).key("refresh"))
 }
 
@@ -110,7 +110,7 @@ fn work_that_ends_soon_never_takes_a_working_buttons_glyph_away() {
 fn what_a_dialog_says_wraps_within_it() {
     const WIDTH: f32 = 300.0;
     fn dialog(theme: &Theme, cx: &mut Cx<Theme>) -> El {
-        let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+        let k = &theme.scheme(cx.system_dark(), Contrast::Standard, PaneStyle::Separate).kit;
         let says = "“Last chance: 11.11 sale ends tonight” will be gone for good. This can’t be undone.";
         row().child(col().w(WIDTH).child(dialog_text(k, says).key("says")))
     }

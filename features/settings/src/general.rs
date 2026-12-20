@@ -9,7 +9,7 @@ use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use ore_core::newer::Reveal;
 use ore_core::{Category, Platform, Tabs};
-use ore_ui::space;
+use ore_ui::{PaneStyle, space};
 use rune::{El, col};
 use rune_kit::{Kit, SegmentedControl, Switch};
 
@@ -24,7 +24,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
         page = page.child(section(k, "System", vec![mail_app::view::<H>(mail_app, k)]));
     }
     page = page
-        .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
+        .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k), panes::<H>(choices.panes, k)]))
         .child(section(k, "Window", vec![window_tabs(host, choices.window_tabs, k)]))
         .child(section(
             k,
@@ -89,6 +89,25 @@ fn appearance<H: SettingsHost>(chosen: Appearance, k: &Kit) -> El {
         .build(k)
         .key("settings-appearance");
     setting(k, "Theme", "Match the system, or always use light or dark.", control)
+}
+
+/// How the window's panes meet: set apart on the window, or joined edge to edge.
+fn panes<H: SettingsHost>(chosen: PaneStyle, k: &Kit) -> El {
+    let titles = PaneStyle::ALL.map(PaneStyle::title);
+    let picked = PaneStyle::ALL.iter().position(|&panes| panes == chosen);
+    let control = SegmentedControl::new(&titles, picked)
+        .label("Panes")
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&panes) = PaneStyle::ALL.get(picked) {
+                host.make_choice(Choice::Panes(panes));
+            }
+        })
+        .build(k)
+        .key("settings-panes");
+    let detail = "Separate sets each pane apart on the window, rounded. Joined lays the sidebar and the panes \
+                  edge to edge, a line between them, for a calmer window with fewer layers.";
+    setting(k, "Panes", detail, control)
 }
 
 /// Whether the window works in tabs: marked while the person was sent here to turn them off.

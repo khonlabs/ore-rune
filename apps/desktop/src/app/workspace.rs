@@ -15,7 +15,7 @@ use ore_core::{MessageId, Scope, Selection};
 use ore_feature_assistant as assistant;
 use ore_feature_message_list as message_list;
 use ore_feature_settings::Spot;
-use ore_feature_workspace::{Fit, Place, Shows, TabId};
+use ore_feature_workspace::{Place, Shows, TabId};
 use rune::Tx;
 
 use super::{App, Half, Mail};
@@ -49,7 +49,7 @@ impl App {
     /// waiting for room.
     pub(crate) fn shows_pane(&self, shows: Shows) -> bool {
         let tab = self.workspace.tab();
-        let fit = Fit::of(tab, room::for_panes(self, self.window_width));
+        let fit = room::fit(self, self.window_width);
         tab.pane_showing(shows).is_some_and(|pane| fit.shown.contains(&pane))
     }
 

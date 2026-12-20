@@ -6,6 +6,8 @@ use rune_kit::{
     PopupBackdrop, RadioLook, Radius, SegmentedMetrics, SwitchLook, TabStripMetrics,
 };
 
+use crate::surface::PaneStyle;
+
 /// Ore's look: a window of near-black (or pale grey) with its panes lifted off it in steps of
 /// lightness, *ink* for the one primary action in a context and for a control that is on, and one *signal* colour used
 /// sparingly, for state worth noticing (the unread ring, a flag): ember, unless the person chose
@@ -17,13 +19,17 @@ use rune_kit::{
 /// pane, a dialog; each a continuous corner a step smaller than the surface it lies in. Depth
 /// reads from lightness and a hairline, with one soft shadow at most under what floats.
 ///
-/// Every scheme is derived once, when the theme is made; views borrow the one matching the
-/// appearance and the contrast the system asks for.
+/// Its panes are set apart on the window or joined edge to edge, as the person chose
+/// ([`PaneStyle`]); the colours are the same either way.
+///
+/// Every scheme is derived once, when the theme is made, and kept off the stack, shared by every
+/// copy of the theme; views borrow the one matching the appearance, the contrast the system asks
+/// for and the pane style.
 #[derive(Clone)]
 pub struct Theme {
     accent: Accent,
-    light: Contrasts,
-    dark: Contrasts,
+    light: Arc<Styles>,
+    dark: Arc<Styles>,
 }
 
 /// The colour of the signal, and what fills a control that is on ([`Accent::fills`]).
@@ -89,14 +95,17 @@ impl Contrast {
 #[derive(Clone)]
 pub struct Scheme {
     pub kit: Kit,
-    /// The kit the window's own shell is built with: `kit`, but for the page and its edge, which
-    /// draw nothing, as the panes in the shell bring their own (`kit.c.bg_base`), and for the
-    /// sidebar where it comes in over them: a step lighter than they are, with an edge and a shadow
-    /// of its own.
+    /// How the window's panes meet: set apart on the window, or joined edge to edge.
+    pub panes: PaneStyle,
+    /// The kit the window's own shell is built with: `kit`, but for the page, which draws
+    /// nothing, as the panes in the shell bring their own (`kit.c.bg_base`), for its edge, which
+    /// draws nothing where the panes are set apart and a hairline where they are joined, and for
+    /// the sidebar where it comes in over them: a step lighter than they are, with an edge and a
+    /// shadow of its own.
     pub shell: Arc<Kit>,
     /// The kit the window's tabs are built with: `kit`, but a tab that is open or under the pointer
-    /// is one solid piece on the window, as the strip paints the end of a tab over itself, and the
-    /// open one is an elevated surface.
+    /// is one solid piece on the window's [`ground`](Scheme::ground), as the strip paints the end
+    /// of a tab over itself, and the open one is an elevated surface.
     pub tabs: Arc<Kit>,
     /// What a message with a colour scheme of its own is drawn on, in either appearance.
     pub pages: Pages,
@@ -116,11 +125,14 @@ pub struct Scheme {
 }
 
 impl Scheme {
-    /// The scheme drawn with `kit`, its signal in `signal`, its messages on `pages`.
+    /// The scheme drawn with `kit`, its panes set apart, its signal in `signal`, its messages on
+    /// `pages`.
     fn new(kit: Kit, signal: Color, pages: Pages) -> Self {
+        let panes = PaneStyle::Separate;
         Self {
-            shell: Arc::new(shell(&kit)),
-            tabs: Arc::new(tabs(&kit)),
+            shell: Arc::new(shell(&kit, panes)),
+            tabs: Arc::new(tabs(&kit, panes)),
+            panes,
             kit,
             pages,
             signal,
@@ -143,17 +155,29 @@ impl Scheme {
         self.tints[which]
     }
 
+    /// What fills the window behind everything: the window's own grey round panes set apart, the
+    /// page itself where they are joined, so the sidebar and the top bar are of one surface with
+    /// them.
+    pub fn ground(&self) -> Color {
+        ground(&self.kit, self.panes)
+    }
+
     /// The scheme with more contrast, for a system that asks for it.
     fn increased(&self) -> Self {
         let kit = self.kit.increased_contrast();
         Self {
-            shell: Arc::new(shell(&kit)),
-            tabs: Arc::new(tabs(&kit)),
+            shell: Arc::new(shell(&kit, self.panes)),
+            tabs: Arc::new(tabs(&kit, self.panes)),
             kit,
             pages: self.pages.increased(),
             contrast: Contrast::Increased,
             ..self.clone()
         }
+    }
+
+    /// The scheme with its panes meeting as `panes` has them.
+    fn with_panes(&self, panes: PaneStyle) -> Self {
+        Self { shell: Arc::new(shell(&self.kit, panes)), tabs: Arc::new(tabs(&self.kit, panes)), panes, ..self.clone() }
     }
 }
 
@@ -311,13 +335,26 @@ fn soften(kit: &mut Kit) {
     }
 }
 
-/// `kit` for the window's shell, whose page and edge draw nothing. What it fills with its ground
-/// and lifts is the sidebar over the panes alone: a step lighter than they are, with an edge
-/// stronger than a pane's, as it crosses them.
-fn shell(kit: &Kit) -> Kit {
+/// What fills the window of `kit` behind everything, its panes meeting as `panes` has them.
+fn ground(kit: &Kit, panes: PaneStyle) -> Color {
+    match panes {
+        PaneStyle::Separate => kit.c.bg_deep,
+        PaneStyle::Joined => kit.c.bg_base,
+    }
+}
+
+/// `kit` for the window's shell, whose page draws nothing. Its edge, where the content meets the
+/// sidebar and the top bar, draws nothing round panes set apart, which bring their own, and a
+/// hairline where they are joined, the one line between two parts of one surface. What it fills
+/// with its ground and lifts is the sidebar over the panes alone: a step lighter than they are,
+/// with an edge stronger than a pane's, as it crosses them.
+fn shell(kit: &Kit, panes: PaneStyle) -> Kit {
     let mut shell = kit.clone();
     shell.c.bg_base = Color::TRANSPARENT;
-    shell.c.border_muted = Color::TRANSPARENT;
+    shell.c.border_muted = match panes {
+        PaneStyle::Separate => Color::TRANSPARENT,
+        PaneStyle::Joined => crate::surface::hairline(kit),
+    };
     shell.c.bg_deep = kit.c.layer_01;
     for layer in shell.elevation.floating.iter_mut().filter(|layer| layer.blur == 0.0) {
         layer.color = kit.c.border_base;
@@ -325,19 +362,23 @@ fn shell(kit: &Kit) -> Kit {
     shell
 }
 
-/// `kit` for the window's tabs, each one solid piece on the window: the open one the elevated
-/// surface a card is, the one under the pointer the colour its wash makes there.
-fn tabs(kit: &Kit) -> Kit {
+/// `kit` for the window's tabs, each one solid piece on the window's ground: the open one the
+/// elevated surface a card is, the one under the pointer the colour its wash makes there.
+fn tabs(kit: &Kit, panes: PaneStyle) -> Kit {
     let mut tabs = kit.clone();
-    tabs.c.hover = rune_kit::over(kit.c.hover, kit.c.bg_deep);
-    tabs.c.pressed = open_tab(kit);
+    tabs.c.hover = rune_kit::over(kit.c.hover, ground(kit, panes));
+    tabs.c.pressed = open_tab(kit, panes);
     tabs
 }
 
-/// The fill of the tab that is open: the elevated surface in the dark, the page's white in the
-/// light, so it stands lighter than the window around it in either.
-fn open_tab(kit: &Kit) -> Color {
-    if kit.dark { kit.c.layer_01 } else { kit.c.bg_base }
+/// The fill of the tab that is open, so it stands apart from the window's ground in either
+/// appearance: on the window's grey, the elevated surface in the dark and the page's white in the
+/// light; on the page itself, where panes are joined, the card a step off it.
+fn open_tab(kit: &Kit, panes: PaneStyle) -> Color {
+    match panes {
+        PaneStyle::Separate if !kit.dark => kit.c.bg_base,
+        PaneStyle::Separate | PaneStyle::Joined => kit.c.layer_01,
+    }
 }
 
 /// Has every control of `kit` filled with one flat colour: no sheen on a solid button, a switch or
@@ -406,6 +447,36 @@ impl Contrasts {
     fn new(standard: Scheme) -> Self {
         Self { increased: standard.increased(), standard }
     }
+
+    /// The scheme at `contrast`.
+    fn at(&self, contrast: Contrast) -> &Scheme {
+        match contrast {
+            Contrast::Standard => &self.standard,
+            Contrast::Increased => &self.increased,
+        }
+    }
+}
+
+/// One appearance's schemes for each pane style, at each contrast.
+#[derive(Clone)]
+struct Styles {
+    separate: Contrasts,
+    joined: Contrasts,
+}
+
+impl Styles {
+    fn new(separate: Scheme) -> Self {
+        let joined = Contrasts::new(separate.with_panes(PaneStyle::Joined));
+        Self { separate: Contrasts::new(separate), joined }
+    }
+
+    /// The schemes for `panes`.
+    fn of(&self, panes: PaneStyle) -> &Contrasts {
+        match panes {
+            PaneStyle::Separate => &self.separate,
+            PaneStyle::Joined => &self.joined,
+        }
+    }
 }
 
 impl Theme {
@@ -422,7 +493,7 @@ impl Theme {
         let pages = Pages { light: Arc::new(light_kit.clone()), dark: Arc::new(dark_kit.clone()) };
         let light = Scheme::new(light_kit, light, pages.clone());
         let dark = Scheme::new(dark_kit, dark, pages);
-        Self { accent, light: Contrasts::new(light), dark: Contrasts::new(dark) }
+        Self { accent, light: Arc::new(Styles::new(light)), dark: Arc::new(Styles::new(dark)) }
     }
 
     /// The accent its signal is in.
@@ -430,13 +501,11 @@ impl Theme {
         self.accent
     }
 
-    /// The scheme of a dark window or a light one, at `contrast`.
-    pub fn scheme(&self, dark: bool, contrast: Contrast) -> &Scheme {
+    /// The scheme of a dark window or a light one, at `contrast`, its panes meeting as `panes`
+    /// has them.
+    pub fn scheme(&self, dark: bool, contrast: Contrast, panes: PaneStyle) -> &Scheme {
         let appearance = if dark { &self.dark } else { &self.light };
-        match contrast {
-            Contrast::Standard => &appearance.standard,
-            Contrast::Increased => &appearance.increased,
-        }
+        appearance.of(panes).at(contrast)
     }
 }
 

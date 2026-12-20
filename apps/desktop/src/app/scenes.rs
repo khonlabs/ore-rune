@@ -103,6 +103,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("settings-tabs", workspace::settings_tabs),
     ("without-tabs", workspace::without_tabs),
     ("side-by-side", workspace::side_by_side),
+    // The panes joined edge to edge, a line between, as Settings › Panes offers.
+    ("reading-joined", workspace::joined),
+    ("side-by-side-joined", workspace::side_by_side_joined),
     ("minimized", workspace::minimized),
     // A message carried out of the list, held over the folder it is filed in when let go: the card
     // under the pointer is the pointer's own, so a snapshot has none.

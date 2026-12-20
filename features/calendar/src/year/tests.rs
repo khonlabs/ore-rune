@@ -1,6 +1,6 @@
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
-use ore_ui::{Contrast, Theme};
+use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::Runtime;
 
 use super::*;
@@ -106,7 +106,7 @@ fn a_page_too_short_for_the_year_scrolls_rather_than_crowd_its_weeks() {
 
 #[test]
 fn a_days_number_keeps_its_size_while_it_fits_and_shrinks_no_further_than_reads() {
-    let ui = Theme::ore().scheme(false, Contrast::Standard).kit.ty.ui;
+    let ui = Theme::ore().scheme(false, Contrast::Standard, PaneStyle::Separate).kit.ty.ui;
     let roomy = YearLayout::new([1200.0, 900.0]);
     assert_eq!((roomy.number(ui).size, roomy.circle()), (ui.size, DAY_NUMBER), "{roomy:?}");
     assert!(roomy.inset() > 0.0, "the names stand in to the days under them");
@@ -129,7 +129,7 @@ fn circle(rt: &Runtime<Host>, day: Date) -> rune::Color {
 #[test]
 fn each_day_is_shaded_by_how_busy_it_is_once_chosen_and_a_free_day_is_not() {
     let mut rt = window(host(Kind::Year));
-    let accent = rt.state.theme.scheme(false, Contrast::Standard).kit.c.bg_accent;
+    let accent = rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit.c.bg_accent;
     let busy = crate::busyness::count(&rt.state.store, date(2026, 12, 1), date(2026, 12, 31), &TimeZone::UTC, true);
     assert_eq!(circle(&rt, date(2026, 12, 10)).a, 0.0, "the year is plain until the person chooses otherwise");
     rt.update(|host, _| host.make_calendar_choice(CalendarChoice::BusyYear(true)));

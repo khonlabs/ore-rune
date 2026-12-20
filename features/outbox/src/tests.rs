@@ -4,7 +4,7 @@ use ore_core::outbox::Failure;
 use ore_core::{
     Draft, DraftId, MailboxRole, Prefill, Receipt, RemoteMailbox, RemoteMailboxId, SaveOutcome, Stamp, Upload, fixture,
 };
-use ore_ui::{Contrast, Theme, format};
+use ore_ui::{Contrast, PaneStyle, Theme, format};
 use rune::{Cx, Env, Runtime, col};
 
 use super::*;
@@ -63,7 +63,7 @@ impl OutboxHost for Host {
 
 /// The sidebar's foot, as the window lays it, with the Outbox's layers over it.
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     let foot = super::view(host, scheme, &mut layer);
     let sidebar = col().w(240.0).h_full().child(rune::el().grow(1.0)).children(foot);

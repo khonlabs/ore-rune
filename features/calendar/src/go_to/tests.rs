@@ -1,5 +1,5 @@
 use jiff::civil::date;
-use ore_ui::Contrast;
+use ore_ui::{Contrast, PaneStyle};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
 use super::*;
@@ -8,7 +8,7 @@ use crate::{Kind, heading};
 
 /// The page's title over the calendar's page, and the month it lays over them.
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(host.dark, Contrast::Standard);
+    let scheme = host.theme.scheme(host.dark, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     let title = heading(host, scheme, &mut layer);
     let page = crate::view(host, scheme, &mut layer);

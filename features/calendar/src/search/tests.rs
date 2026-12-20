@@ -2,7 +2,7 @@ use jiff::civil::date;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::event::EventId;
 use ore_calendar::store::EventPage;
-use ore_ui::Contrast;
+use ore_ui::{Contrast, PaneStyle};
 use rune::{Cx, Env, Mods, Runtime};
 
 use super::*;
@@ -19,7 +19,7 @@ fn found(id: &EventId) -> String {
 
 /// The arrows over the calendar's page, beside a sidebar the search field heads, as the window has them.
 pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(host.dark, Contrast::Standard);
+    let scheme = host.theme.scheme(host.dark, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     let side = col().w(30.0 * space::GRID).h_full().padding(space::SM).child(field(host, scheme, &mut layer));
     let navigation = navigation(host, scheme, 0.0, &mut layer);

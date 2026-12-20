@@ -3,7 +3,8 @@ use std::sync::mpsc;
 use ore_core::{Scope, fixture};
 use ore_feature_workspace::{Fit, Shows};
 use ore_ui::keys::Keys;
-use ore_ui::{Contrast, space};
+use ore_ui::panes::GAP;
+use ore_ui::{Contrast, PaneStyle, space};
 use rune::{Key, Runtime};
 
 use super::Room;
@@ -68,9 +69,9 @@ fn resize(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, size: (f32, f32)) {
 #[test]
 fn the_sidebar_docks_where_the_panes_keep_their_least_widths_beside_it() {
     let (least, panes) = (184.0, 648.0);
-    assert_eq!(Room::of(839.0, least, panes), Room::Over);
-    assert_eq!(Room::of(840.0, least, panes), Room::Docked(184.0));
-    assert_eq!(Room::of(1200.0, least, panes), Room::Docked(544.0));
+    assert_eq!(Room::of(839.0, least, panes, PaneStyle::Separate), Room::Over);
+    assert_eq!(Room::of(840.0, least, panes, PaneStyle::Separate), Room::Docked(184.0));
+    assert_eq!(Room::of(1200.0, least, panes, PaneStyle::Separate), Room::Docked(544.0));
 }
 
 #[test]
@@ -93,7 +94,7 @@ fn a_narrow_window_folds_the_sidebar_away_and_keeps_the_list_and_the_reader_at_t
 #[test]
 fn a_window_with_less_room_than_the_sidebars_width_docks_it_narrower() {
     let (rt, _woken) = reading_in((860.0, 760.0));
-    let panes = Fit::wants(rt.state.workspace.tab());
+    let panes = Fit::wants(rt.state.workspace.tab(), GAP);
     assert_eq!(rect(&rt, "sidebar-pane")[2], 860.0 - panes - space::SM);
     assert!(rect(&rt, "message-list")[2] >= LIST && rect(&rt, "reader")[2] >= PAGE);
     assert_eq!(rt.state.sidebar.width(), SIDEBAR, "the width the person left it at is kept");
@@ -265,7 +266,7 @@ fn a_sidebar_over_the_panes_stands_off_them_however_wide_the_window_is() {
         settle(&mut rt, &woken);
         rest(&mut rt);
         let surface = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("pane-surface")).unwrap();
-        let kit = &rt.state.theme.scheme(false, Contrast::Standard).kit;
+        let kit = &rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit;
         assert_eq!((surface.opacity, surface.fill), (1.0, kit.c.layer_01), "{size:?}: a step off the panes");
     }
 }

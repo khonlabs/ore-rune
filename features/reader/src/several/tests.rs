@@ -1,6 +1,6 @@
 use ore_core::selection::{self, Event};
 use ore_core::{Action, Discarded, Document, MailIntent, MessageId, Scope, fixture};
-use ore_ui::Contrast;
+use ore_ui::{Contrast, PaneStyle};
 use rune::Runtime;
 
 use super::*;
@@ -144,6 +144,9 @@ fn the_top_card_shows_the_newest_senders_logo_where_the_host_has_one() {
         host.logos.insert(newest, logo());
     });
     settle(&mut rt);
-    assert_ne!(initials, rt.state.theme.scheme(false, Contrast::Standard).logo_ground);
-    assert_eq!(fill(&rt, "reader-several-face"), rt.state.theme.scheme(false, Contrast::Standard).logo_ground);
+    assert_ne!(initials, rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).logo_ground);
+    assert_eq!(
+        fill(&rt, "reader-several-face"),
+        rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).logo_ground
+    );
 }

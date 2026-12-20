@@ -1,6 +1,6 @@
 use ore_ai::{Change, Offer, Provider, Turn};
 use ore_core::{Scope, Selection, fixture};
-use ore_ui::{Contrast, Theme};
+use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -110,7 +110,7 @@ fn pane(host: &Host, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
 
 /// The button beside the mail over the panel, and what the panel lays over them.
 fn view_with_button(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     let panel = pane(host, scheme, &mut layer);
     let content = rune::col().w_full().h_full().children(button(host, scheme, None)).children(panel);
@@ -166,7 +166,7 @@ const MAIL_WIDTH: f32 = 160.0;
 
 /// Mail for the pointer to carry, as the app's list has it, and the panel beside it.
 fn view_beside_mail(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     let inbox = host.store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX));
     let mail = |key: &str, messages: &[MessageId]| {

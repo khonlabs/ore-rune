@@ -28,7 +28,12 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("ink-overlap", "title/label", "new-tab", "the kit fades a tab's name between its two inks"),
     AllowRow::new("ink-overlap", "-header/", "close Chat", "messages' addresses and dates trade lines").max(2),
     AllowRow::new("ink-overlap", "overview-kept", "minimize List", "a card gives up a line as the page widens").max(2),
-    AllowRow::new("ink-overlap", "message-", "turn tabs off", "the mail shows through Settings as it fades in"),
+    AllowRow::new(
+        "ink-overlap",
+        "message-",
+        "turn tabs off|panes joined",
+        "the mail shows through Settings as it fades",
+    ),
     AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
     AllowRow::new(
         "ink-overlap",
@@ -75,6 +80,9 @@ const ALLOW: &[AllowRow] = &[
     .max(1),
     AllowRow::new("overshoot", "reader-files", "message-4", "its body comes a frame later, as it fades in").max(1),
     AllowRow::new("pixel-jitter", "", "message-4", "what is read goes from medium to regular, and its count changes"),
+    // rune-kit's segmented control sets the label picked anew a pixel over as it is chosen, the Theme
+    // picker beside it alike.
+    AllowRow::new("pixel-jitter", "segment", "panes joined", "the label picked is set anew as it is chosen").max(2),
 ];
 
 /// Frames a second the window is played at.
@@ -291,6 +299,27 @@ fn newer_mail() -> Recording {
     played.run.rec
 }
 
+/// The panes joined from Settings, the mail glimpsed behind it, then Settings closed on them; and
+/// set apart again.
+fn panes_joined_and_apart() -> Recording {
+    let mut played = Played::at("settings");
+    for style in ["Joined", "Separate"] {
+        let segment = |e: &ElementInfo| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(style);
+        let [x, y, w, h] = played.run.rt.elements().into_iter().find(segment).expect("Settings offers it").rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        played.act(&format!("point at {style}"), |rt| rt.pointer_move(x, y));
+        played.play(0.2);
+        played.act(&format!("pick {style}"), |rt| {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        });
+        played.play(REST);
+    }
+    played.act("close Settings", |rt| rt.key(KeyEvent { key: Key::Escape, mods: Default::default() }));
+    played.play(REST);
+    played.run.rec
+}
+
 fn sidebar_put_away_and_back() -> Recording {
     let mut played = Played::at("browsing");
     for _ in 0..2 {
@@ -312,11 +341,14 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         on_pane("browsing", Shows::Page, "close", ""),
         on_pane("browsing", Shows::List, "minimize", "pill"),
         on_pane("assistant", Shows::Chat, "close", ""),
+        on_pane("reading-joined", Shows::List, "minimize", "pill"),
+        played("reading-joined", &["add-pane", "add-calendar"]),
         touched("browsing", "new-message"),
         touched("browsing", "add-pane"),
         ("browsing: carry the list".into(), Box::new(carried)),
         ("browsing: sidebar".into(), Box::new(sidebar_put_away_and_back)),
         ("new-tab: turn tabs off".into(), Box::new(tabs_turned_off)),
+        ("settings: panes joined and apart".into(), Box::new(panes_joined_and_apart)),
         ("reading: read down".into(), Box::new(read_down)),
         ("browsing: newer mail".into(), Box::new(newer_mail)),
     ];

@@ -6,7 +6,7 @@ use ore_core::document::{
     Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
 };
 use ore_core::{Gathering, MailStore, Scope, Selection, Unsubscribe, fixture};
-use ore_ui::{Contrast, Theme, prose};
+use ore_ui::{Contrast, PaneStyle, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -304,7 +304,7 @@ impl ReaderHost for Host {
 
 /// The reader under its toolbar, and what it lays over them.
 fn view_with_overlays(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(host.dark, Contrast::Standard);
+    let scheme = host.theme.scheme(host.dark, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     overlays(host, scheme, &mut layer);
     rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).children(view(host, scheme)), layer)
@@ -545,7 +545,8 @@ fn a_body_its_server_no_longer_lets_the_account_in_for_offers_to_reconnect_it_no
         host.failed.insert(open, ServerError::SignInRefused("Token has been expired or revoked.".to_owned()));
     });
     settle(&mut rt);
-    let said = format!("Couldn’t download this message. Token has been expired or revoked. Reconnect {email} to read it.");
+    let said =
+        format!("Couldn’t download this message. Token has been expired or revoked. Reconnect {email} to read it.");
     assert!(texts(&rt).contains(&said), "{:?}", texts(&rt));
     assert!(rt.find(&again).is_none(), "asking again can't change what the server said");
     assert!(rt.find(&format!("reader-preview-{}", open.0)).is_some(), "its first lines stand in");

@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use ore_core::{Body, MessageId};
 use ore_feature_settings::{Appearance, Choice};
-use ore_ui::Contrast;
+use ore_ui::{Contrast, PaneStyle};
 use rune::{Color, ElementInfo, Key, KeyEvent, Mods, Runtime};
 use rune_kit::Kit;
 
@@ -183,7 +183,7 @@ impl Read {
 
     /// The pages a designed message is drawn on in this window.
     fn page(&self, scheme: Scheme) -> Arc<Kit> {
-        let pages = self.rt.state.theme.scheme(self.dark, Contrast::Standard).pages.clone();
+        let pages = self.rt.state.theme.scheme(self.dark, Contrast::Standard, PaneStyle::Separate).pages.clone();
         match scheme {
             Scheme::Light => pages.light,
             Scheme::Dark => pages.dark,

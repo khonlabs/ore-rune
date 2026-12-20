@@ -281,8 +281,9 @@ ore-rune/
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   ├── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal ember, `tints`), 8pt grid, prose,
 │   │                       display (ตัวอักษรขนาดใหญ่: hero, title, figure, heading, eyebrow), icons, format, widgets,
-│   │                       panes (`Panes`: pane ข้างกันกี่อันก็ได้ ลากช่องว่างแบ่งความกว้าง ลากที่จับสลับที่), surface (สิ่งที่ของวางอยู่: `pane`,
-│   │                       `card`, `raised`, `tile`, `glass`, `cluster`), face (`Face`: logo หรือ
+│   │                       panes (`Panes`: pane ข้างกันกี่อันก็ได้ ลาก `Seam` (ช่องว่างหรือเส้น) แบ่งความกว้าง ลากที่จับสลับที่), surface (สิ่งที่ของวางอยู่: `pane`,
+│   │                       `card`, `raised`, `tile`, `glass`, `cluster`; `PaneStyle` Separate/Joined: pane แยกบนพื้นหน้าต่าง หรือติดกันเป็นผิวเดียว
+│   │                       คั่นด้วยเส้น — `Theme::scheme(dark, contrast, panes)` ให้ `Scheme::ground` และ kit ของ shell/แท็บตามแบบนั้น สีเดิมทุกสี), face (`Face`: logo หรือ
 │   │                       initials บนสีของคนนั้น, วงแหวนเมื่อมีของรอ, `stack`),
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ)
@@ -1810,7 +1811,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   แต่เปิด Settings › General ที่สวิตช์ Tabs (`WorkspaceHost::show_tabs_setting` → `settings::open_at(Spot::WindowTabs)`) ให้ผู้ใช้ปิดเอง
   จะได้รู้ว่าเปิดกลับมาได้ที่ไหน; แถวนั้นมีเส้นขอบ `border_focus` (`ore_ui::settings::marked`) และเลื่อนมาให้เห็น
   (`Tx::scroll_into_view`) จนผู้ใช้ออกจากหน้านั้น
-- **กรอบ (`frame`)** — pane เดียวในแท็บวางบนหน้าต่างเลยแบบหน้าใน browser; หลายอันมีกรอบ (`surface::pane`) ใต้แถบของตัวเอง: ที่จับ
+- **กรอบ (`frame`)** — pane เดียวในแท็บวางบนหน้าต่างเลยแบบหน้าใน browser; หลายอันแบบ Separate มีกรอบ (`surface::pane`) ห่างกัน
+  `GAP`, แบบ Joined ไม่มีกรอบ ติดกันคั่นด้วยเส้น (`Seam::Line`, จับลากได้กว้างเท่าช่องว่าง) และชนขอบหน้าต่าง; ทุกอันอยู่ใต้แถบของตัวเอง: ที่จับ
   (ลากผ่านเพื่อนบ้านเพื่อสลับที่, assistive technology ย้ายได้ทีละที่), ชื่อ, ของที่ feature วาง, ย่อ, ปิด. ปุ่มคงความกว้างเสมอ ชื่อถูกตัดก่อน;
   อันเดียวที่เห็นแต่ไม่ใช่อันเดียวของแท็บ (อันอื่นย่ออยู่หรือรอที่) ยังมีปิด และย่อเมื่อมีอันอื่นให้แสดงแทน. แถบบอกชื่อ (`Face::named`)
   เฉพาะเมื่อหน้าข้างใต้ไม่ได้บอกเอง: reader และปฏิทินมีหัวของมันอยู่แล้ว
@@ -2000,7 +2002,7 @@ pane `Page` ตอนยังไม่เลือกเมล: แทนหน
   - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; เขียนไม่ได้ →
     บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
   - ค่าที่อ่านไม่ได้ (ชนิดผิด หรือค่านอกตัวเลือก เช่น undo send ที่ไม่อยู่ใน `UNDO_SEND_CHOICES`) เป็นค่าเริ่มต้นของมัน;
-    key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `reading.load-remote-content`,
+    key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `window.panes`, `reading.load-remote-content`,
     `sending.undo-send-seconds`, `shortcuts.single-keys`, `reading.text-scale-percent`, `inbox.tabs` — หนึ่ง key ต่อหนึ่ง `Choice`
     เพราะทุก `set` เขียนทั้งไฟล์
   - ขนาดตัวอักษรของเนื้อหาเมล (`Preference::TextScale`, `App::scale_text`) ไม่ใช่ `Choice` ของ Settings แต่มาจาก View
@@ -2246,7 +2248,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 ## Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
 
-- **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `remote_content` (Ask/Load), `sender_logos`
+- **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `panes` (`PaneStyle`: Separate/Joined,
+  แถว Panes ใต้ Theme), `remote_content` (Ask/Load), `sender_logos`
   (ดู Avatars),
   `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`, `notify_new_mail`
   (ดู เมลใหม่), `inbox_tabs` (ดู แท็บของ Inbox); เปลี่ยนทีละ `Choice`
@@ -3462,7 +3465,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
 - **ภาษาออกแบบ** — มืดเป็นหลัก เงียบและโปร่ง: หน้าต่างทึบเกือบดำ (หรือเทาอ่อน) `bg_deep` → pane ที่สว่างขึ้นขั้นหนึ่ง `bg_base` → การ์ด → ช่องที่
-  pane นั้นมีไว้เพื่อมัน (`raised`); ความลึกมาจากขั้นของความสว่างและเส้นบาง 1 pt (เงาเดียวที่มีคือ `surface::lift`: y 1, blur 2 ใต้สิ่งที่ลอย);
+  pane นั้นมีไว้เพื่อมัน (`raised`); แบบ Joined (`PaneStyle`) ทั้งหน้าต่างเป็น `bg_base` ผิวเดียว sidebar แถบบน และ pane คั่นกันด้วยเส้นบาง ชั้นน้อยลงหนึ่งขั้น; ความลึกมาจากขั้นของความสว่างและเส้นบาง 1 pt (เงาเดียวที่มีคือ `surface::lift`: y 1, blur 2 ใต้สิ่งที่ลอย);
   สีมาจาก "คน" (face) และ signal เท่านั้น ที่เหลือเป็นเทากลางล้วน; control เป็นสี่เหลี่ยมมุมมน (ไม่ใช่ capsule) ตาม `RADIUS`, มุมทุกผิวเป็น
   continuous corner และซ้อนกันแบบ concentric (รัศมีลูก = รัศมีแม่ − ระยะห่าง); state ทุกแบบเบา: hover = ink 5 %, press = ink 8 %,
   focus = เส้นบางสี `MUTED` (`PaletteFocus::Custom`) ไม่ใช่สีน้ำเงิน; กระจก (glass) ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวและทุก control

@@ -4,11 +4,77 @@
 //! [`raised`] for the one field a page is for; and [`glass`] for what floats over the page and lets
 //! it show through, blurred. Glass is only for controls that float: what is read never lies on it.
 //! What floats is lifted by one soft shadow at most ([`lift`]), never by a cast one.
+//!
+//! How the window's panes meet is the person's [`PaneStyle`]: each set apart on the window, or
+//! all of one surface edge to edge, a line between every two.
 
 use rune::{Color, El, Shadow};
 use rune_kit::Kit;
 
+use crate::panes::{self, Seam};
 use crate::space;
+
+/// How the panes of the window meet one another, the sidebar and the window's edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneStyle {
+    /// Each pane a rounded surface of its own, the window showing round it: depth from lightness.
+    #[default]
+    Separate,
+    /// The sidebar, the top bar and every pane one surface edge to edge, a hairline where two meet:
+    /// fewer layers, the window calm and of a piece.
+    Joined,
+}
+
+impl PaneStyle {
+    /// Every style, in the order Settings offers them.
+    pub const ALL: [Self; 2] = [Self::Separate, Self::Joined];
+
+    /// What lies between two panes side by side, the line in `k`'s colours.
+    pub fn seam(self, k: &Kit) -> Seam {
+        match self {
+            Self::Separate => Seam::Gap,
+            Self::Joined => Seam::Line(hairline(k)),
+        }
+    }
+
+    /// How wide its [`seam`](Self::seam) is, which the window's room for panes has to spare
+    /// between every two.
+    pub fn gap(self) -> f32 {
+        match self {
+            Self::Separate => panes::GAP,
+            Self::Joined => LINE,
+        }
+    }
+
+    /// How much of the window shows round the panes, at each edge the sidebar isn't beside.
+    pub fn margin(self) -> f32 {
+        match self {
+            Self::Separate => space::SM,
+            Self::Joined => 0.0,
+        }
+    }
+
+    /// What Settings calls it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Separate => "Separate",
+            Self::Joined => "Joined",
+        }
+    }
+
+    /// The name it is kept under. Never changed: a choice an earlier Ore kept reads by it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Separate => "separate",
+            Self::Joined => "joined",
+        }
+    }
+
+    /// The style kept as `name`, if it is one.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|style| style.name() == name)
+    }
+}
 
 /// How much of what lies behind glass is blurred into it, and how much of its own colour covers
 /// that: enough for words on it to read over anything, a white picture under a dark bar too, with

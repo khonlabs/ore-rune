@@ -14,7 +14,10 @@ fn hex_values_decode_as_runes_parser_does() {
 fn popovers_close_on_escape_in_either_appearance() {
     let theme = Theme::ore();
     for contrast in [Contrast::Standard, Contrast::Increased] {
-        assert!(theme.scheme(false, contrast).kit.popover_escape && theme.scheme(true, contrast).kit.popover_escape);
+        assert!(
+            theme.scheme(false, contrast, PaneStyle::Separate).kit.popover_escape
+                && theme.scheme(true, contrast, PaneStyle::Separate).kit.popover_escape
+        );
     }
 }
 
@@ -22,7 +25,10 @@ fn popovers_close_on_escape_in_either_appearance() {
 fn more_contrast_brings_muted_words_and_edges_closer_to_the_ink() {
     let theme = Theme::ore();
     for dark in [false, true] {
-        let (standard, increased) = (theme.scheme(dark, Contrast::Standard), theme.scheme(dark, Contrast::Increased));
+        let (standard, increased) = (
+            theme.scheme(dark, Contrast::Standard, PaneStyle::Separate),
+            theme.scheme(dark, Contrast::Increased, PaneStyle::Separate),
+        );
         assert_eq!((standard.contrast, increased.contrast), (Contrast::Standard, Contrast::Increased));
         let (c, more) = (&standard.kit.c, &increased.kit.c);
         assert_eq!(more.text_base, c.text_base, "the ink stays");
@@ -40,7 +46,7 @@ fn the_quietest_words_still_read_on_every_surface() {
         ink.max(on) / ink.min(on)
     };
     for dark in [false, true] {
-        let c = &Theme::ore().scheme(dark, Contrast::Standard).kit.c.clone();
+        let c = &Theme::ore().scheme(dark, Contrast::Standard, PaneStyle::Separate).kit.c.clone();
         for (surface, on) in
             [("window", c.bg_deep), ("page", c.bg_base), ("card", c.layer_01), ("chosen row", c.layer_02)]
         {
@@ -61,7 +67,7 @@ fn the_sidebar_over_the_panes_is_a_step_off_them_with_an_edge_of_its_own() {
         (true, Contrast::Standard),
         (true, Contrast::Increased),
     ] {
-        let scheme = Theme::ore().scheme(dark, contrast).clone();
+        let scheme = Theme::ore().scheme(dark, contrast, PaneStyle::Separate).clone();
         let (pane, drawer) = (&scheme.kit.c, &scheme.shell);
         assert_ne!(drawer.c.bg_deep, pane.bg_base, "dark: {dark}");
         assert_ne!(drawer.c.bg_deep, pane.bg_deep, "nor the window, as it is beside the panes");
@@ -77,8 +83,8 @@ fn ores_own_signal_is_ember() {
     let theme = Theme::ore();
     assert_eq!(theme.accent(), Accent::Ore);
     for contrast in [Contrast::Standard, Contrast::Increased] {
-        assert_eq!(theme.scheme(false, contrast).signal, srgb(0xE8501C));
-        assert_eq!(theme.scheme(true, contrast).signal, srgb(0xFF6B3D));
+        assert_eq!(theme.scheme(false, contrast, PaneStyle::Separate).signal, srgb(0xE8501C));
+        assert_eq!(theme.scheme(true, contrast, PaneStyle::Separate).signal, srgb(0xFF6B3D));
     }
 }
 
@@ -87,7 +93,7 @@ fn a_control_that_is_on_is_in_ink_so_that_ember_says_only_what_is_worth_noticing
     let theme = Theme::ore();
     for contrast in [Contrast::Standard, Contrast::Increased] {
         for dark in [false, true] {
-            let scheme = theme.scheme(dark, contrast);
+            let scheme = theme.scheme(dark, contrast, PaneStyle::Separate);
             let c = &scheme.kit.c;
             assert_eq!(c.bg_accent, c.text_base, "dark: {dark}, {contrast:?}");
             assert_eq!(c.knob_on, c.bg_base, "what lies on it is the page's, and seen");
@@ -104,7 +110,7 @@ fn an_accent_the_person_chose_takes_embers_place_in_either_appearance() {
     assert_eq!(theme.accent(), chosen);
     for contrast in [Contrast::Standard, Contrast::Increased] {
         for (is_dark, color) in [(false, light), (true, dark)] {
-            let scheme = theme.scheme(is_dark, contrast);
+            let scheme = theme.scheme(is_dark, contrast, PaneStyle::Separate);
             assert_eq!(scheme.signal, color, "the signal, dark: {is_dark}, {contrast:?}");
             assert_eq!(scheme.kit.c.bg_accent, color, "and rune-kit's accent with it");
             assert_eq!(scheme.kit.c.text_accent, color);
@@ -113,12 +119,12 @@ fn an_accent_the_person_chose_takes_embers_place_in_either_appearance() {
     }
     let ore = Theme::ore();
     assert_eq!(
-        theme.scheme(false, Contrast::Standard).kit.c.bg_base,
-        ore.scheme(false, Contrast::Standard).kit.c.bg_base
+        theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit.c.bg_base,
+        ore.scheme(false, Contrast::Standard, PaneStyle::Separate).kit.c.bg_base
     );
     assert_eq!(
-        theme.scheme(true, Contrast::Standard).kit.c.bg_deep,
-        ore.scheme(true, Contrast::Standard).kit.c.bg_deep,
+        theme.scheme(true, Contrast::Standard, PaneStyle::Separate).kit.c.bg_deep,
+        ore.scheme(true, Contrast::Standard, PaneStyle::Separate).kit.c.bg_deep,
         "the page and the window stay"
     );
 }
@@ -127,8 +133,8 @@ fn an_accent_the_person_chose_takes_embers_place_in_either_appearance() {
 fn messages_are_drawn_on_the_page_their_colours_were_chosen_for_in_either_appearance() {
     let theme = Theme::ore();
     for contrast in [Contrast::Standard, Contrast::Increased] {
-        let light = theme.scheme(false, contrast);
-        let dark = theme.scheme(true, contrast);
+        let light = theme.scheme(false, contrast, PaneStyle::Separate);
+        let dark = theme.scheme(true, contrast, PaneStyle::Separate);
         for scheme in [light, dark] {
             assert_eq!(scheme.pages.light.c.page, srgb(PAGE[0]), "{contrast:?}");
             assert_eq!(scheme.pages.light.c.text_base, light.kit.c.text_base);
@@ -145,7 +151,7 @@ fn messages_are_drawn_on_the_page_their_colours_were_chosen_for_in_either_appear
 #[test]
 fn a_control_has_a_controls_corner_a_glyphs_button_a_badges_and_a_field_a_cards() {
     let theme = Theme::ore();
-    let kit = &theme.scheme(true, Contrast::Standard).kit;
+    let kit = &theme.scheme(true, Contrast::Standard, PaneStyle::Separate).kit;
     let (metrics, r) = (&kit.metrics, kit.radius);
     let (buttons, icons) = (metrics.button.expect("set"), metrics.icon_button.expect("set"));
     for size in
@@ -166,7 +172,7 @@ fn a_control_has_a_controls_corner_a_glyphs_button_a_badges_and_a_field_a_cards(
 fn states_and_edges_are_a_faint_wash_and_one_thin_line_of_the_ink() {
     let theme = Theme::ore();
     for dark in [false, true] {
-        let kit = &theme.scheme(dark, Contrast::Standard).kit;
+        let kit = &theme.scheme(dark, Contrast::Standard, PaneStyle::Separate).kit;
         let c = &kit.c;
         assert_eq!(c.hover, kit.alpha(c.text_base, HOVER), "dark: {dark}");
         assert_eq!(c.pressed, kit.alpha(c.text_base, PRESSED));
@@ -183,7 +189,7 @@ fn states_and_edges_are_a_faint_wash_and_one_thin_line_of_the_ink() {
 #[test]
 fn a_name_takes_the_same_tint_however_it_is_cased_and_names_spread_over_the_tints() {
     let theme = Theme::ore();
-    let scheme = theme.scheme(true, Contrast::Standard);
+    let scheme = theme.scheme(true, Contrast::Standard, PaneStyle::Separate);
 
     assert_eq!(scheme.tint_of(" Nok@Ore.Example "), scheme.tint_of("nok@ore.example"));
     let senders =
@@ -202,7 +208,7 @@ fn a_name_takes_the_same_tint_however_it_is_cased_and_names_spread_over_the_tint
 fn a_solid_button_is_one_flat_colour_from_its_head_to_its_foot() {
     let theme = Theme::ore();
     for dark in [false, true] {
-        let kit = &theme.scheme(dark, Contrast::Standard).kit;
+        let kit = &theme.scheme(dark, Contrast::Standard, PaneStyle::Separate).kit;
         let skin = rune_kit::ButtonSkin::for_variant(kit, rune_kit::ButtonVariant::Submit);
         assert!(skin.sheen.is_none_or(|stops| stops.iter().all(|stop| stop.a == 0.0)), "dark: {dark}");
     }
@@ -214,7 +220,7 @@ fn a_tab_is_one_solid_piece_on_the_window_the_open_one_lighter_than_it() {
     for (dark, contrast) in
         [false, true].into_iter().flat_map(|dark| [(dark, Contrast::Standard), (dark, Contrast::Increased)])
     {
-        let scheme = theme.scheme(dark, contrast);
+        let scheme = theme.scheme(dark, contrast, PaneStyle::Separate);
         let (tabs, c) = (&scheme.tabs.c, &scheme.kit.c);
         assert_eq!(tabs.hover, rune_kit::over(c.hover, c.bg_deep), "dark: {dark}, {contrast:?}");
         for solid in [tabs.hover, tabs.pressed] {
@@ -222,5 +228,32 @@ fn a_tab_is_one_solid_piece_on_the_window_the_open_one_lighter_than_it() {
         }
         assert!(tabs.pressed.luminance() > c.bg_deep.luminance(), "the open tab is lighter than the window");
         assert_ne!(tabs.hover, tabs.pressed, "the open tab stands out from one under the pointer");
+    }
+}
+
+#[test]
+fn joined_panes_keep_every_colour_and_lie_on_the_page_parted_by_a_hairline() {
+    let theme = Theme::ore();
+    let every = [false, true].map(|dark| [Contrast::Standard, Contrast::Increased].map(|contrast| (dark, contrast)));
+    for (dark, contrast) in every.into_iter().flatten() {
+        let separate = theme.scheme(dark, contrast, PaneStyle::Separate);
+        let joined = theme.scheme(dark, contrast, PaneStyle::Joined);
+        assert_eq!((separate.panes, joined.panes), (PaneStyle::Separate, PaneStyle::Joined));
+        let colours = |scheme: &Scheme| {
+            let c = &scheme.kit.c;
+            [c.bg_deep, c.bg_base, c.layer_01, c.layer_02, c.text_base, c.text_muted, c.border_muted, c.bg_accent]
+        };
+        assert_eq!(colours(separate), colours(joined), "the same colours either way: dark {dark}, {contrast:?}");
+        assert_eq!(separate.signal, joined.signal);
+        assert_eq!(separate.ground(), separate.kit.c.bg_deep, "set apart, the window shows round the panes");
+        assert_eq!(joined.ground(), joined.kit.c.bg_base, "joined, the window is the page they are made of");
+        assert_eq!(separate.shell.c.border_muted, Color::TRANSPARENT, "panes set apart bring their own edge");
+        assert_eq!(joined.shell.c.border_muted, crate::surface::hairline(&joined.kit), "one line where two meet");
+        assert_eq!(joined.shell.c.bg_deep, separate.shell.c.bg_deep, "the sidebar comes in over them alike");
+        for scheme in [separate, joined] {
+            let tabs = &scheme.tabs.c;
+            assert_ne!(tabs.pressed, scheme.ground(), "the open tab stands off the window: dark {dark}, {contrast:?}");
+            assert_eq!(tabs.hover, rune_kit::over(scheme.kit.c.hover, scheme.ground()));
+        }
     }
 }

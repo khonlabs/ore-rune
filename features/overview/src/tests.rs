@@ -1,5 +1,5 @@
 use ore_core::{Action, MailIntent, Timestamp, fixture};
-use ore_ui::{Contrast, Theme};
+use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, ElementInfo, Env, Runtime};
 
 use super::*;
@@ -36,7 +36,7 @@ impl OverviewHost for Host {
 }
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(true, Contrast::Standard);
+    let scheme = host.theme.scheme(true, Contrast::Standard, PaneStyle::Separate);
     rune_kit::root(el().w_full().h_full().child(super::view(host, scheme)), Vec::new())
 }
 

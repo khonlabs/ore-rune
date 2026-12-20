@@ -1,10 +1,12 @@
-use ore_ui::{Contrast, Theme, icons};
+use ore_ui::surface::LINE;
+use ore_ui::{Contrast, PaneStyle, Theme, icons};
 use rune::{Cx, Env, Runtime, col, el, icon, row, text};
 
 use super::*;
 
 struct Host {
     theme: Theme,
+    panes: PaneStyle,
     workspace: Workspace,
     /// What was asked of the host, in order.
     asked: Vec<Asked>,
@@ -76,11 +78,11 @@ const WIDE: f32 = 1400.0;
 const TOOLS: f32 = 120.0;
 
 fn draw(host: &Host, cx: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(true, Contrast::Standard);
+    let scheme = host.theme.scheme(true, Contrast::Standard, host.panes);
     let k = &scheme.kit;
     let mut layer = Vec::new();
     let width = cx.window_size().0;
-    let fit = Fit::of(host.workspace.tab(), width);
+    let fit = Fit::of(host.workspace.tab(), width, host.panes.gap());
     let every = [("Assistant", Shows::Chat), ("Calendar", Shows::Calendar)];
     let lacks = every.into_iter().filter(|(_, shows)| host.workspace.tab().pane_showing(*shows).is_none());
     let additions = lacks.map(|(title, shows)| Addition { shows, title, glyph: &icons::MAIL, hint: None }).collect();
@@ -94,8 +96,13 @@ fn draw(host: &Host, cx: &mut Cx<Host>) -> El {
     rune_kit::root(col().w_full().h_full().child(bar).child(el().w_full().grow(1.0).min_h(0.0).child(panes)), layer)
 }
 
-/// A window `width` wide whose tab shows `shows`.
+/// A window `width` wide whose tab shows `shows`, set apart.
 fn window(shows: &[Shows], width: f32) -> Runtime<Host> {
+    window_of(PaneStyle::Separate, shows, width)
+}
+
+/// A window `width` wide whose tab shows `shows`, meeting as `panes` has them.
+fn window_of(panes: PaneStyle, shows: &[Shows], width: f32) -> Runtime<Host> {
     let mut workspace = Workspace::default();
     for what in [Shows::List, Shows::Page].into_iter().filter(|what| !shows.contains(what)) {
         workspace.close(what);
@@ -103,7 +110,7 @@ fn window(shows: &[Shows], width: f32) -> Runtime<Host> {
     for &what in shows {
         workspace.open(what);
     }
-    let host = Host { theme: Theme::ore(), workspace, asked: Vec::new() };
+    let host = Host { theme: Theme::ore(), panes, workspace, asked: Vec::new() };
     let mut rt = Runtime::new(host, draw, (width, 700.0), Env { system_dark: true, scale: 1.0 });
     rest(&mut rt);
     rt
@@ -140,6 +147,32 @@ fn panes_lie_side_by_side_and_one_alone_has_no_frame() {
     assert_eq!(lies(&rt, Shows::Page), (0.0, WIDE), "a page in a browser fills the window");
     assert!(rt.find(&pane(&rt, Shows::Page).key("close")).is_none());
     assert!(rt.find(&pane(&rt, Shows::Page).key("grip")).is_none(), "there is nothing to carry it past");
+}
+
+#[test]
+fn joined_panes_meet_edge_to_edge_at_a_line_that_takes_the_pointer_as_wide_as_a_gap() {
+    let mut rt = window_of(PaneStyle::Joined, &[Shows::List, Shows::Page], WIDE);
+    let (list, page) = (lies(&rt, Shows::List), lies(&rt, Shows::Page));
+    assert_eq!(list.0, 0.0);
+    assert!((list.0 + list.1 + LINE - page.0).abs() < 0.01, "a line between: {list:?} then {page:?}");
+    assert!((page.0 + page.1 - WIDE).abs() < 0.01, "and nothing past the last");
+
+    let ([x, y, w, h], _) = rt.presented("panes-divider-0").expect("the line is there");
+    assert!(w > 4.0 * LINE, "it takes the pointer wider than it is drawn: {w}");
+    assert!((x + w / 2.0 - (page.0 - LINE / 2.0)).abs() < 0.01, "centred on the line");
+    // Taken a little off the line, over the list, it still shares the width anew.
+    let (at, mid) = (x + 1.0, y + h / 2.0);
+    rt.pointer_move(at, mid);
+    rt.pointer_down(at, mid);
+    for step in 1..=10 {
+        rt.pointer_move(at - 10.0 * step as f32, mid);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(at - 100.0, mid);
+    rest(&mut rt);
+    let (narrower, wider) = (lies(&rt, Shows::List), lies(&rt, Shows::Page));
+    assert!((narrower.1 - (list.1 - 100.0)).abs() < 1.0, "{list:?} became {narrower:?}");
+    assert!((narrower.0 + narrower.1 + LINE - wider.0).abs() < 0.01, "and they still meet at the line");
 }
 
 #[test]

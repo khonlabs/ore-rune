@@ -1,10 +1,10 @@
 use rune::{Cx, Env, Runtime, col};
 
 use super::*;
-use crate::{Contrast, Theme};
+use crate::{Contrast, PaneStyle, Theme};
 
 fn faces(theme: &Theme, cx: &mut Cx<Theme>) -> El {
-    let scheme = theme.scheme(cx.system_dark(), Contrast::of(cx));
+    let scheme = theme.scheme(cx.system_dark(), Contrast::of(cx), PaneStyle::Separate);
     col()
         .padding(space::MD)
         .gap(space::MD)
@@ -67,7 +67,7 @@ fn faces_sit_on_the_grid() {
 #[test]
 fn the_tints_are_told_apart_and_carry_white_initials() {
     let theme = Theme::ore();
-    let scheme = theme.scheme(true, Contrast::Standard);
+    let scheme = theme.scheme(true, Contrast::Standard, PaneStyle::Separate);
 
     for (i, tint) in scheme.tints.iter().enumerate() {
         assert!(scheme.tints[i + 1..].iter().all(|other| other != tint), "tint {i} is its own");

@@ -6,7 +6,7 @@ use ore_core::document::RemoteContent;
 use ore_core::newer::Reveal;
 use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
-use ore_ui::{Contrast, Theme};
+use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row, text};
 use rune_kit::Kit;
 
@@ -196,7 +196,7 @@ const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
 const UNDO: Chord = Chord::new(ChordKey::Char('z')).with(ChordMod::Primary);
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);
     let foot = row().w_full().h_full().child(button::<Host>(scheme)).children(update_button(host, scheme));
@@ -343,6 +343,17 @@ fn the_theme_is_chosen_from_system_light_and_dark() {
     assert_eq!(rt.state.choices.appearance, Appearance::Dark);
     pick(&mut rt, "System");
     assert_eq!(rt.state.choices.appearance, Appearance::System);
+}
+
+#[test]
+fn the_panes_are_set_apart_or_joined_as_chosen() {
+    let mut rt = opened();
+    assert_eq!(rt.state.choices.panes, PaneStyle::Separate);
+    pick(&mut rt, "Joined");
+    assert_eq!(rt.state.made, [Choice::Panes(PaneStyle::Joined)]);
+    assert_eq!(rt.state.choices.panes, PaneStyle::Joined);
+    pick(&mut rt, "Separate");
+    assert_eq!(rt.state.choices.panes, PaneStyle::Separate);
 }
 
 #[test]
