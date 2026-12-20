@@ -60,6 +60,12 @@ pub(super) fn joined(s: &mut App) {
     scene_open_first(s);
 }
 
+/// …Settings open over them, the lines between the panes under it.
+pub(super) fn settings_joined(s: &mut App) {
+    joined(s);
+    s.settings.open();
+}
+
 /// …everything at once, joined.
 pub(super) fn side_by_side_joined(s: &mut App) {
     s.make_choice(Choice::Panes(PaneStyle::Joined));

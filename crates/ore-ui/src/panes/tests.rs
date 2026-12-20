@@ -15,6 +15,8 @@ struct Desk {
     seam: Seam,
     panes: Vec<(&'static str, f32)>,
     carry: Carry,
+    /// Whether a dialog lies over the row, as Settings does over the window.
+    covered: bool,
 }
 
 fn view(s: &Desk, _: &mut Cx<Desk>) -> El {
@@ -39,9 +41,18 @@ fn view(s: &Desk, _: &mut Cx<Desk>) -> El {
         row().key(format!("content-{key}")).child(grip)
     });
     let contents = contents.collect();
-    panes.build(s.carry, contents, rune::Color::WHITE, |s: &mut Desk, shares| {
+    let row = panes.build(s.carry, contents, rune::Color::WHITE, |s: &mut Desk, shares| {
         s.panes.iter_mut().zip(shares).for_each(|((_, kept), share)| *kept = *share);
-    })
+    });
+    if !s.covered {
+        return row;
+    }
+    let dialog = el()
+        .key("dialog")
+        .fill(rune::Color::WHITE)
+        .on_drag(|_: &mut Desk, _: &mut Drag, tx: &mut Tx| tx.live_only())
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    el().w_full().h_full().child(row).child(dialog)
 }
 
 fn window(panes: &[(&'static str, f32)]) -> Runtime<Desk> {
@@ -49,7 +60,7 @@ fn window(panes: &[(&'static str, f32)]) -> Runtime<Desk> {
 }
 
 fn window_with(seam: Seam, panes: &[(&'static str, f32)]) -> Runtime<Desk> {
-    let desk = Desk { set: "panes", joined: true, seam, panes: panes.to_vec(), carry: Carry::default() };
+    let desk = Desk { set: "panes", joined: true, seam, panes: panes.to_vec(), carry: Carry::default(), covered: false };
     let mut rt = Runtime::new(desk, view, (WIDTH, HEIGHT), Env::default());
     rt.frame(0.0);
     // The row reads its width as it was last laid out.
@@ -107,6 +118,18 @@ fn panes_of_one_surface_share_the_width_with_a_line_between_that_drags_as_a_gap_
     drag(&mut rt, "desk-divider-0", 60.0);
     let (list, page) = (rect(&rt, "list"), rect(&rt, "page"));
     assert!(near(list[2], (WIDTH - LINE) / 2.0 + 60.0) && near(page[0], list[2] + LINE), "{list:?} then {page:?}");
+}
+
+#[test]
+fn a_line_between_panes_lies_under_a_dialog_over_the_row() {
+    let mut rt = window_with(Seam::Line(rune::Color::WHITE), &[("list", 1.0), ("page", 1.0)]);
+    rt.update(|desk, _| desk.covered = true);
+    rest(&mut rt);
+    let before = rect(&rt, "list")[2];
+
+    drag(&mut rt, "desk-divider-0", 60.0);
+
+    assert!(near(rect(&rt, "list")[2], before), "the dialog takes the pointer, not the line under it");
 }
 
 #[test]

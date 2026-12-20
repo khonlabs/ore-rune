@@ -29,6 +29,12 @@ const CLEARED: f32 = 0.5;
 const STEP: f32 = 0.02;
 /// What shows in a gap while the pointer is on it, to say it can be dragged: how wide and how tall.
 const HANDLE: [f32; 2] = [space::XS, 4.0 * space::GRID];
+/// Where a seam paints among the row's parts: over the panes, which a line lies half over each of,
+/// and so takes the pointer before them. Within the row alone, never over what floats on the
+/// window, such as a dialog.
+const SEAM_ORDER: i16 = 1;
+/// Where a carried pane paints among the row's parts: over its neighbours and the seams it passes.
+const CARRIED_ORDER: i16 = 2;
 
 /// What lies between two panes side by side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,7 +188,7 @@ impl Panes {
                 .offset(carry.offset(index, &lane.widths(), seam.width()), 0.0)
                 .transition(if spec.joined { passage(index, last) } else { departure(passage(index, last)) })
                 .child(content.w_full().h_full().min_w(0.0).min_h(0.0));
-            let slot = if carried { slot.raise().offset_motion(rune::Anim::INSTANT) } else { slot };
+            let slot = if carried { slot.paint_order(CARRIED_ORDER).offset_motion(rune::Anim::INSTANT) } else { slot };
             lined = lined.child(slot);
             if index < last {
                 lined = lined.child(divider(&key, index, seam, lane.clone(), handle, Rc::clone(&shared)));
@@ -217,7 +223,7 @@ fn departure(passage: Transition) -> Transition {
 
 /// The seam after the pane at `index`, which takes the pointer, `handle` showing under it, and
 /// assistive technology. A line takes the pointer as wide as a gap would, half over the pane
-/// either side, raised over both so they leave it the pointer.
+/// either side, painted over both so they leave it the pointer.
 fn divider<S: 'static>(
     key: &str,
     index: usize,
@@ -246,11 +252,12 @@ fn divider<S: 'static>(
         Seam::Line(color) => {
             let past = (GRAB - LINE) / 2.0;
             let line = el().key(format!("{key}-line")).w(LINE).h_full().fill(color);
-            divider.w(GRAB).ml(-past).mr(-past).raise().child(line.pin(Some(past), Some(0.0), None, Some(0.0)))
+            divider.w(GRAB).ml(-past).mr(-past).child(line.pin(Some(past), Some(0.0), None, Some(0.0)))
         }
     };
     let mark = el().key(format!("{key}-handle")).size(HANDLE[0], HANDLE[1]).radius(HANDLE[0] / 2.0);
     divider
+        .paint_order(SEAM_ORDER)
         .role("separator")
         .orientation(Orientation::Vertical)
         .label("Resize panes")
