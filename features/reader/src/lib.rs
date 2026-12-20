@@ -173,7 +173,11 @@ pub trait ReaderHost: 'static {
     fn edit_draft(&mut self, message: MessageId);
     /// Whether a message is being written where the window docks what is written, over the foot
     /// of the reader: the bar that offers to start one stands aside for it.
-    fn is_writing(&self) -> bool;
+    fn covers_foot(&self) -> bool;
+    /// What is being written under `conversation`, the one the reader shows, oldest first: an
+    /// answer to one of its messages, which the reader lays under the last of them, as Gmail
+    /// does. None while none is.
+    fn answer_here(&self, conversation: &[MessageId], scheme: &Scheme, layer: &mut Vec<El>) -> Option<El>;
     /// Tries again for `message`'s body, which its server couldn't give.
     fn download_again(&mut self, message: MessageId);
     /// Opens the way to sign `account` in again, whose server no longer lets Ore download its
@@ -506,18 +510,21 @@ pub(crate) fn face<H: ReaderHost>(host: &H, message: &Message, size: f32, scheme
 }
 
 /// What the reader shows: the open message's conversation, coming in as it arrived
-/// ([`Arrival`]), under the bar that answers it, or how many messages are chosen. What it showed
-/// before goes at once. Nothing while no message is chosen: the host shows what it will in the
-/// reader's place.
-pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
+/// ([`Arrival`]), with the answer being written under it ([`ReaderHost::answer_here`]) or else
+/// under the bar that answers it; or how many messages are chosen. What it showed before goes at
+/// once. Nothing while no message is chosen: the host shows what it will in the reader's place.
+/// What the answer lays over the window goes into `layer`.
+pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
     let frame = motion::stepping(col().key("reader").w_full().h_full());
     let shown = match host.selection() {
         Selection::None | Selection::Closed(_) => return None,
         Selection::One(open) => match host.store().message(*open) {
             Some(message) => {
-                let page =
-                    conversation::view(host, message, scheme).transition(motion::step_in(host.reader().arrival.edge()));
-                return Some(frame.child(page).children(answer::bar(host, message, scheme)));
+                let answering = host.answer_here(&host.store().conversation(message.id), scheme, layer);
+                let bar = answer::bar(host, message, answering.is_some(), scheme);
+                let page = conversation::view(host, message, answering, scheme)
+                    .transition(motion::step_in(host.reader().arrival.edge()));
+                return Some(frame.child(page).children(bar));
             }
             // Gone from the store while it was open: deleted from another device, say.
             None => widgets::empty_state(&scheme.kit, "Message unavailable", "It has been deleted."),

@@ -115,13 +115,13 @@ pub(crate) const BAR_ROOM: f32 = BAR + 2.0 * BAR_INSET;
 /// sender's face and "Reply to …", the whole of it one press that opens a reply where a message
 /// is written, then the other ways to answer with the keys that do the same, the last of them
 /// the one in ink. A draft's goes on with it. None for mail that can't be written from: Ore has
-/// the message no more. None while a message is being written either
-/// ([`ReaderHost::is_writing`]): what is written is docked over the same foot, and each message
-/// still carries its own buttons ([`card`]).
+/// the message no more. None while the conversation is `answered` either, an answer being written
+/// under it, nor while a message is being written over the same foot
+/// ([`ReaderHost::covers_foot`]); each message still carries its own buttons ([`card`]).
 ///
 /// Its buttons are keyed `reader-{key}`, the line `reader-reply-to`.
-pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> Option<El> {
-    if host.is_writing() {
+pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Scheme) -> Option<El> {
+    if answered || host.covers_foot() {
         return None;
     }
     let k = &scheme.kit;

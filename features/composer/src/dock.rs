@@ -140,9 +140,10 @@ impl Dock {
         self.front().and_then(|id| self.composer(id)).is_some_and(|composer| composer.asking.is_some())
     }
 
-    /// Whether a composer in the corner covers the foot of the window: one is expanded there.
+    /// Whether a composer in the corner covers the foot of the window, expanded or minimized to its
+    /// title bar.
     pub fn covers_foot(&self) -> bool {
-        self.expanded().is_some()
+        self.composers.iter().any(|composer| composer.seat == Seat::Corner)
     }
 
     /// Whether composer `id` is open and waits for what it starts from: the message it answers,

@@ -188,7 +188,7 @@ fn an_answer_under_its_conversation_comes_in_front_without_a_corner_expanded() {
         dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Seat::Inline, writing("D-2"));
     assert_eq!(dock.front(), Some(answer));
     assert_eq!(dock.expanded(), None, "nothing in the corner covers what is written under the conversation");
-    assert!(!dock.covers_foot());
+    assert!(dock.covers_foot(), "its title bar still lies along the foot");
     assert!(focused(&dock, new).is_empty(), "the one in the corner let go of the keyboard");
     dock.toggle_full_size();
     assert_eq!(dock.front(), Some(answer), "only one in the corner fills the window");

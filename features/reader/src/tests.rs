@@ -45,7 +45,9 @@ pub(crate) struct Host {
     /// The drafts asked to be gone on with.
     pub(crate) edited: Vec<MessageId>,
     /// Whether a message is being written over the foot of the reader.
-    pub(crate) writing: bool,
+    pub(crate) covering: bool,
+    /// Whether an answer is being written under the conversation the reader shows.
+    pub(crate) answering: bool,
     /// The bodies their servers couldn't give, each with why.
     pub(crate) failed: HashMap<MessageId, ServerError>,
     /// The bodies the person asked for again.
@@ -233,8 +235,12 @@ impl ReaderHost for Host {
         self.edited.push(message);
     }
 
-    fn is_writing(&self) -> bool {
-        self.writing
+    fn covers_foot(&self) -> bool {
+        self.covering
+    }
+
+    fn answer_here(&self, _: &[MessageId], _: &Scheme, _: &mut Vec<El>) -> Option<El> {
+        self.answering.then(|| rune::el().key("answer-here").w_full().h(160.0))
     }
 
     fn download_again(&mut self, message: MessageId) {
@@ -307,7 +313,10 @@ fn view_with_overlays(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     overlays(host, scheme, &mut layer);
-    rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).children(view(host, scheme)), layer)
+    rune_kit::root(
+        rune::col().w_full().h_full().child(actions(host, scheme)).children(view(host, scheme, &mut layer)),
+        layer,
+    )
 }
 
 fn href(raw: &str) -> Href {
@@ -378,7 +387,8 @@ pub(crate) fn reading_sized(
         saved_files: Vec::new(),
         saving: HashSet::new(),
         answers: Vec::new(),
-        writing: false,
+        covering: false,
+        answering: false,
         edited: Vec::new(),
         failed: HashMap::new(),
         asked_again: Vec::new(),

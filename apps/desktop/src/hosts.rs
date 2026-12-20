@@ -32,6 +32,7 @@ use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
+use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
 use rune::{El, Image, PointerPress, Tx};
@@ -533,8 +534,12 @@ impl ReaderHost for App {
         composing::open(self, Request::Edit(message));
     }
 
-    fn is_writing(&self) -> bool {
-        !self.dock.is_empty()
+    fn covers_foot(&self) -> bool {
+        self.dock.covers_foot()
+    }
+
+    fn answer_here(&self, _: &[MessageId], _: &Scheme, _: &mut Vec<El>) -> Option<El> {
+        None
     }
 
     fn download_again(&mut self, message: MessageId) {

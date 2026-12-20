@@ -127,8 +127,9 @@ fn seen<H: ReaderHost>(host: &mut H, open: MessageId, visible: Range<usize>) -> 
     true
 }
 
-/// The chat of `open`'s conversation under its header, the open message's bubble in view.
-pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
+/// The chat of `open`'s conversation under its header, the open message's bubble in view, and the
+/// answer being written to it under its bubbles.
+pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El>, scheme: &Scheme) -> El {
     let all = rows(host, open.id);
     let count = all.iter().filter(|row| row.message().is_some()).count();
     let days: Vec<usize> =
@@ -165,7 +166,14 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
     // Level with the header: the first face stands under where the subject starts.
     let bubbles =
         col().w_full().px(conversation::HEADER_INSET).gap(space::SM).children(summary::card(host, scheme)).child(list);
-    conversation::page(format!("reader-chat-{}", open.id.0), header, bubbles)
+    let answered = answering.is_some();
+    // The answer keeps a card's distance from the pane's sides, as it does under a thread.
+    let said = col()
+        .w_full()
+        .gap(space::SM)
+        .child(bubbles)
+        .children(answering.map(|answer| col().w_full().px(space::SM).child(answer)));
+    conversation::page(format!("reader-chat-{}", open.id.0), header, said, answered)
 }
 
 fn day_key(day: jiff::civil::Date) -> String {
