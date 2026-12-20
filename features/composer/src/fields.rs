@@ -16,9 +16,6 @@ use crate::{ComposerHost, files, formatting, pictures, recipients, suggestions};
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
 /// A row's least height: a regular control's, on the 8 pt grid.
 const ROW_HEIGHT: f32 = 5.0 * space::GRID;
-/// The message's least height in lines: enough to fill a composer in the corner below its
-/// fields, so a press anywhere there lands in it.
-const BODY_ROWS: usize = 14;
 
 /// The rows above the message.
 pub(crate) fn header<H: ComposerHost>(
@@ -51,8 +48,8 @@ pub(crate) fn header<H: ComposerHost>(
 /// pasted in say, breaks to fit rather than running out of sight past the composer's edge. The
 /// pictures set in it show as they will go, once the host has them ready; until then, by name.
 /// Files dropped or pasted on it are set in it where they are pictures, as in Gmail, and attached
-/// otherwise; so is a picture pasted on its own.
-pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
+/// otherwise; so is a picture pasted on its own. It is `rows` lines tall at the least.
+pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, rows: usize, scheme: &Scheme) -> El {
     let shown = pictures::shown(host, id, writing);
     // It takes no typing while the assistant works on it.
     TextArea::new(writing.edit(Field::Body))
@@ -61,7 +58,7 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .plain()
         .width(None)
         .wrap_anywhere()
-        .rows(BODY_ROWS)
+        .rows(rows)
         .label(Field::Body.name())
         .reveal_caret_on_focus(true)
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))

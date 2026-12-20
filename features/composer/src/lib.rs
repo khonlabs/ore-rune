@@ -40,6 +40,7 @@ mod panel;
 mod pictures;
 mod recipients;
 mod scheduling;
+mod sheet;
 mod start;
 mod suggestions;
 mod writing;

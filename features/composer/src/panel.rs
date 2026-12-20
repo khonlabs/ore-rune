@@ -1,15 +1,17 @@
 //! The dock and each composer in it: a title bar that minimizes, resizes and closes the composer,
-//! and while it is expanded its fields, its files and its actions. Files dropped on a composer
-//! attach to it.
+//! and while it is expanded its fields, the message and its foot ([`sheet`]).
 
-use ore_ui::{Scheme, icons, space, widgets};
+use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem, State};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem};
 
 use crate::dock::{Composer, ComposerId, Dock};
-use crate::leaving::{ask_to_discard, close, send};
-use crate::writing::{Place, Writing};
-use crate::{ComposerHost, Layers, assist, enclosed, fields, files, formatting, keys, scheduling};
+use crate::leaving::close;
+use crate::{ComposerHost, Layers, fields, keys, sheet};
+
+/// The message's least height in lines: enough to fill a composer in the corner below its
+/// fields, so a press anywhere there lands in it.
+const BODY_ROWS: usize = 14;
 
 /// An expanded composer's size in the corner, in points.
 const EXPANDED: (f32, f32) = (70.0 * space::GRID, 70.0 * space::GRID);
@@ -196,23 +198,16 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
             .on_press(move |host: &mut H| host.dock_mut().expand(id))
             .child(el().w_full().h(1.0).fill(c.border_muted));
         panel = match composer.writing() {
-            Some(writing) => panel
-                .on_key_preview(move |host: &mut H, ev: &rune::KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx))
-                .child(
-                    col()
-                        .key(id.key("page"))
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(ScrollSpec::default())
-                        .child(fields::header(host, id, writing, scheme, layer))
-                        .child(fields::body::<H>(host, id, writing, scheme))
-                        .children(enclosed::view(host, id, writing, scheme)),
-                )
-                .children(files::chips::<H>(id, writing, scheme))
-                .children(formatting::bar(host, id, writing, k, layer))
-                .children(assist::bar(host, id, writing, k, layer))
-                .child(actions::<H>(host, id, writing, k, layer)),
+            Some(writing) => {
+                let head = fields::header(host, id, writing, scheme, layer);
+                let message = sheet::message(host, id, writing, head, BODY_ROWS, scheme);
+                panel
+                    .on_key_preview(move |host: &mut H, ev: &rune::KeyEvent, tx: &mut Tx| {
+                        keys::on_key(host, id, ev, tx)
+                    })
+                    .child(message.grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
+                    .children(sheet::foot(host, id, writing, scheme, layer))
+            }
             // Until what it starts from is read, a reply or a draft written elsewhere takes no
             // typing, which that would write over.
             None => panel.child(
@@ -221,25 +216,9 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
         };
     }
     if composer.writing().is_some() {
-        panel = takes_files::<H>(panel, id, composer.dropping, k);
+        panel = sheet::takes_files::<H>(panel, id, composer.dropping, k);
     }
     k.elevate(panel, &k.elevation.floating)
-}
-
-/// Files dropped anywhere on a composer that has started, minimized or not, attach to it; while
-/// they are dragged over it, it says so.
-fn takes_files<H: ComposerHost>(panel: El, id: ComposerId, dropping: bool, k: &Kit) -> El {
-    let panel = panel
-        .on_drop_files(move |host: &mut H, paths: &[std::path::PathBuf], _: &mut Tx| {
-            host.dock_mut().expand(id);
-            files::expect(host, id, paths.to_vec(), Place::Files);
-        })
-        .on_drop_hover(move |host: &mut H, over: bool, _: &mut Tx| {
-            if let Some(composer) = host.dock_mut().composer_mut(id) {
-                composer.dropping = over;
-            }
-        });
-    if dropping { panel.child(widgets::drop_target(k, &icons::PAPERCLIP, "Drop to Attach")) } else { panel }
 }
 
 /// Clicking the bar itself minimizes or expands the composer, as the title bars it imitates do.
@@ -290,58 +269,6 @@ fn title_bar<H: ComposerHost>(composer: &Composer, expanded: bool, full: bool, k
 
 fn bar_button(button: IconButton, label: &str, help: &str) -> IconButton {
     button.variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(help)
-}
-
-/// Send and Schedule Send, Attach, Insert Photo, Formatting Options, Write with AI and, apart from
-/// them, Discard.
-fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
-    let can_send = writing.can_send();
-    let mut send_button = Button::new("Send")
-        .variant(ButtonVariant::Submit)
-        .icon(&icons::SEND)
-        .shortcut(keys::SEND.to_string())
-        .on_press(move |host: &mut H| send(host, id));
-    if !can_send {
-        send_button = send_button.state(State::Disabled);
-    }
-    let attach = IconButton::new(&icons::PAPERCLIP)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Attach Files…")
-        .shortcut(keys::ATTACH.to_string())
-        .on_press(move |_: &mut H, tx: &mut Tx| files::choose::<H>(id, tx));
-    let insert_photo = IconButton::new(&icons::INSERT_PHOTO)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Insert Photo…")
-        .on_press(move |_: &mut H, tx: &mut Tx| files::choose_pictures::<H>(id, tx));
-    let formatting_options = IconButton::new(&icons::FORMATTING)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Formatting Options")
-        .pressed(writing.shows_formatting)
-        .on_press(move |host: &mut H| {
-            if let Some(writing) = host.dock_mut().writing_mut(id) {
-                writing.shows_formatting = !writing.shows_formatting;
-            }
-        });
-    let discard = IconButton::new(&icons::TRASH)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Discard Draft")
-        .shortcut(keys::DISCARD.to_string())
-        .on_press(move |host: &mut H| ask_to_discard(host, id));
-    row()
-        .key(id.key("actions"))
-        .w_full()
-        .px(space::MD)
-        .py(space::SM)
-        .gap(space::SM)
-        .center_y()
-        .child(send_button.build(k).key(id.key("send")))
-        .child(scheduling::button(host, id, writing, k, layer))
-        .child(attach.build(k).key(id.key("attach")))
-        .child(insert_photo.build(k).key(id.key("insert-photo")))
-        .child(formatting_options.build(k).key(id.key("formatting")))
-        .children(assist::button(host, id, writing, k))
-        .child(el().grow(1.0))
-        .child(discard.build(k).key(id.key("discard")))
 }
 
 fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {
