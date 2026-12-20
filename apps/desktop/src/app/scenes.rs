@@ -34,6 +34,7 @@ use super::{App, DemoLinks, DemoUpdates, MAIL_FILE, Mail, Unopened, stamp};
 mod adding;
 mod assistant;
 mod calendar;
+mod listing;
 mod reconnecting;
 mod workspace;
 
@@ -117,6 +118,8 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
+    ("reading-compact", listing::compact_reading),
+    ("browsing-compact", listing::compact),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own
     // dark theme when Ore is dark.
     ("reading-designed", |s: &mut App| {

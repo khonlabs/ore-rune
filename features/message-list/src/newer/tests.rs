@@ -1,3 +1,4 @@
+use ore_core::density::Density;
 use ore_core::newer::Reveal;
 use ore_core::{Address, NewMessage, Scope, Selection, Timestamp, fixture};
 use ore_ui::format;
@@ -5,7 +6,7 @@ use rune::Runtime;
 
 use super::*;
 use crate::tests::{Host, texts, window};
-use crate::{ROW_HEIGHT, row, scope_key};
+use crate::{row, row_height, scope_key};
 
 const INBOXES: List = List::Scope(Scope::AllInboxes, None);
 
@@ -181,7 +182,7 @@ fn further_down_new_mail_brings_a_button_that_goes_up_to_it_and_opens_nothing() 
     let was = offset(&rt);
     arrives(&mut rt, "Fresh", someone());
     rest(&mut rt);
-    assert_eq!(offset(&rt), was + f64::from(ROW_HEIGHT), "the rows read hold still");
+    assert_eq!(offset(&rt), was + f64::from(row_height(Density::Full)), "the rows read hold still");
     assert!(texts(&rt).iter().any(|text| text == "1 New Message"), "{:?}", texts(&rt));
 
     arrives(&mut rt, "Fresher", someone());
@@ -218,7 +219,7 @@ fn the_persons_own_mail_brings_no_button() {
     arrives(&mut rt, "Sent from my phone", Address::new("Me", me));
     rest(&mut rt);
     assert!(rt.find(BUTTON).is_none());
-    assert_eq!(offset(&rt), was + f64::from(ROW_HEIGHT), "the rows read hold still");
+    assert_eq!(offset(&rt), was + f64::from(row_height(Density::Full)), "the rows read hold still");
 }
 
 #[test]

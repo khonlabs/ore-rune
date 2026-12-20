@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use ore_core::chat::{ChatOrder, ConversationView};
+use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::newer::Reveal;
 use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
@@ -354,6 +355,17 @@ fn the_panes_are_set_apart_or_joined_as_chosen() {
     assert_eq!(rt.state.choices.panes, PaneStyle::Joined);
     pick(&mut rt, "Separate");
     assert_eq!(rt.state.choices.panes, PaneStyle::Separate);
+}
+
+#[test]
+fn the_message_list_shows_rows_in_full_or_compact_as_chosen() {
+    let mut rt = opened();
+    assert_eq!(rt.state.choices.list_density, Density::Full);
+    pick(&mut rt, "Compact");
+    assert_eq!(rt.state.made, [Choice::ListDensity(Density::Compact)]);
+    assert_eq!(rt.state.choices.list_density, Density::Compact);
+    pick(&mut rt, "Full");
+    assert_eq!(rt.state.choices.list_density, Density::Full);
 }
 
 #[test]

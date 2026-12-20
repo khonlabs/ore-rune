@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use ore_core::chat::{ChatOrder, ConversationView};
+use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::newer::Reveal;
 use ore_core::{Category, Platform, Tabs};
@@ -24,7 +25,15 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
         page = page.child(section(k, "System", vec![mail_app::view::<H>(mail_app, k)]));
     }
     page = page
-        .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k), panes::<H>(choices.panes, k)]))
+        .child(section(
+            k,
+            "Appearance",
+            vec![
+                appearance::<H>(choices.appearance, k),
+                panes::<H>(choices.panes, k),
+                list_density::<H>(choices.list_density, k),
+            ],
+        ))
         .child(section(k, "Window", vec![window_tabs(host, choices.window_tabs, k)]))
         .child(section(
             k,
@@ -108,6 +117,25 @@ fn panes<H: SettingsHost>(chosen: PaneStyle, k: &Kit) -> El {
     let detail = "Separate sets each pane apart on the window, rounded. Joined lays the sidebar and the panes \
                   edge to edge, a line between them, for a calmer window with fewer layers.";
     setting(k, "Panes", detail, control)
+}
+
+/// How much of each message the message list's rows show: three lines, or one.
+fn list_density<H: SettingsHost>(chosen: Density, k: &Kit) -> El {
+    let titles = Density::ALL.map(Density::title);
+    let picked = Density::ALL.iter().position(|&density| density == chosen);
+    let control = SegmentedControl::new(&titles, picked)
+        .label("Message list")
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&density) = Density::ALL.get(picked) {
+                host.make_choice(Choice::ListDensity(density));
+            }
+        })
+        .build(k)
+        .key("settings-list-density");
+    let detail = "Full shows who wrote, the subject and the start of each message. Compact fits each on one \
+                  line, without the preview, so more fit at a glance.";
+    setting(k, "Message list", detail, control)
 }
 
 /// Whether the window works in tabs: marked while the person was sent here to turn them off.

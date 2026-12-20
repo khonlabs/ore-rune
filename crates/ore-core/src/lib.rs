@@ -13,6 +13,7 @@ pub mod category;
 mod change;
 pub mod chat;
 pub mod compose;
+pub mod density;
 pub mod document;
 mod draft;
 pub mod file_risk;

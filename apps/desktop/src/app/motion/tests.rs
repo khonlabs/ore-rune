@@ -3,10 +3,11 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use ore_core::density::Density;
 use ore_core::newer::Reveal;
 use ore_core::{MessageId, RemoteRef};
 use ore_feature_message_list as message_list;
-use ore_feature_message_list::ROW_HEIGHT;
+use ore_feature_message_list::row_height;
 use ore_feature_settings::Choice;
 use ore_sync::demo::DemoServer;
 use rune::{ElementInfo, Runtime};
@@ -79,7 +80,11 @@ fn mail_a_server_takes_away_fades_where_it_stood_and_the_rows_below_close_up() {
     get_mail(&mut rt, &woken, |app| named(app, "m1").is_some());
     let came = named(&rt.state, "m1").unwrap();
     // Rune holds still the rows of a list the person reads: what comes lands in place.
-    assert_eq!((top(&rt, came), top(&rt, below)), (was, was + ROW_HEIGHT), "on top, the rest a row down");
+    assert_eq!(
+        (top(&rt, came), top(&rt, below)),
+        (was, was + row_height(Density::Full)),
+        "on top, the rest a row down"
+    );
     rest(&mut rt);
 
     server.delete(&RemoteRef::new("m1"));
@@ -135,7 +140,7 @@ fn read_down(rt: &mut Runtime<App>) {
     rt.wheel(x, y, -2000.0);
     rest(rt);
     rt.frame(1.0 / 60.0);
-    assert!(scrolled(rt) >= f64::from(ROW_HEIGHT), "the first row out of view: {}", scrolled(rt));
+    assert!(scrolled(rt) >= f64::from(row_height(Density::Full)), "the first row out of view: {}", scrolled(rt));
 }
 
 /// Plays a second of frames: long enough for a glide up to land.
@@ -153,7 +158,7 @@ fn mail_that_comes_above_the_rows_read_brings_a_button_that_goes_up_to_it() {
     server.put(arriving("m1"));
     get_mail(&mut rt, &woken, |app| named(app, "m1").is_some());
     rest(&mut rt);
-    assert_eq!(scrolled(&rt), was + f64::from(ROW_HEIGHT), "the rows read hold still");
+    assert_eq!(scrolled(&rt), was + f64::from(row_height(Density::Full)), "the rows read hold still");
     assert!(rt.find(NEWER).is_some(), "the button floats over the list");
 
     rt.click(NEWER);

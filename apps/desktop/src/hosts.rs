@@ -13,6 +13,7 @@ use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
 use ore_core::chat::{ChatOrder, ConversationView};
+use ore_core::density::Density;
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::newer::Reveal;
 use ore_core::selection::Event;
@@ -383,6 +384,10 @@ impl MessageListHost for App {
 
     fn newer_mail(&self) -> Reveal {
         self.choices.newer_mail
+    }
+
+    fn density(&self) -> Density {
+        self.choices.list_density
     }
 }
 

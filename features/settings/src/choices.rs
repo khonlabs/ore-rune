@@ -1,6 +1,7 @@
 //! What the person chooses in Settings for the whole app: how it looks and how its panes meet,
 //! whether the window works in
-//! tabs, whether pictures on the web load unasked, whether conversations read as threads or as
+//! tabs, how much of each message the message list's rows show, whether pictures on the web load
+//! unasked, whether conversations read as threads or as
 //! chats and which end of a chat is newest, how the list brings them mail newer than its top while
 //! they read further down, which tabs the Inbox has, how long a message sent can be taken back,
 //! whether Ore's icon counts the mail unread, which new mail Ore tells of and whether it alerts
@@ -12,6 +13,7 @@ use std::time::Duration;
 
 use ore_core::Tabs;
 use ore_core::chat::{ChatOrder, ConversationView};
+use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
 use ore_core::newer::Reveal;
@@ -27,6 +29,8 @@ pub struct Choices {
     /// Whether the window works in tabs, a strip of them across its top, each a row of panes of its
     /// own. Off, it has the one row of panes.
     pub window_tabs: bool,
+    /// How much of each message the message list's rows show: three lines, or one.
+    pub list_density: Density,
     pub remote_content: RemoteContent,
     /// Whether a person writing from a company's domain shows its logo in place of their initials.
     pub sender_logos: bool,
@@ -59,7 +63,8 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// The defaults: the system's appearance, panes set apart, tabs, pictures on the web on request, senders' logos,
+    /// The defaults: the system's appearance, panes set apart, tabs, rows of the list in full,
+    /// pictures on the web on request, senders' logos,
     /// conversations as threads and the list by conversation, Gmail's tabs over the Inbox
     /// (Promotions, Social, Updates), the newest message at the top of a chat, a button for mail
     /// newer than the top of the list, five seconds to take a message back, the unread count on the icon, notifications of new mail in Primary, alerts
@@ -68,6 +73,7 @@ impl Choices {
         appearance: Appearance::System,
         panes: PaneStyle::Separate,
         window_tabs: true,
+        list_density: Density::Full,
         remote_content: RemoteContent::Ask,
         sender_logos: true,
         conversation_view: ConversationView::Thread,
@@ -89,6 +95,7 @@ pub enum Choice {
     Appearance(Appearance),
     Panes(PaneStyle),
     WindowTabs(bool),
+    ListDensity(Density),
     RemoteContent(RemoteContent),
     SenderLogos(bool),
     ConversationView(ConversationView),
@@ -109,6 +116,7 @@ impl Choices {
             Choice::Appearance(appearance) => self.appearance = appearance,
             Choice::Panes(panes) => self.panes = panes,
             Choice::WindowTabs(on) => self.window_tabs = on,
+            Choice::ListDensity(density) => self.list_density = density,
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
             Choice::SenderLogos(on) => self.sender_logos = on,
             Choice::ConversationView(view) => self.conversation_view = view,
