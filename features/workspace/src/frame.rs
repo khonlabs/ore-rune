@@ -130,8 +130,6 @@ fn handle(id: PaneId, scheme: &Scheme) -> El {
         .key(id.key("grip"))
         .size(space::LG, space::LG)
         .center()
-        .radius(k.radius.xs)
-        .hover(k.c.hover)
         .label("Move Pane")
         .help("Drag to move")
         .child(icon(&icons::GRIP, space::MD).color(k.c.icon_faint))
