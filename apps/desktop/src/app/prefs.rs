@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use ore_ai::{Change, Language, Provider, Setup};
 use ore_core::chat::{ChatOrder, ConversationView};
+use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
 use ore_core::newer::Reveal;
@@ -42,6 +43,8 @@ const GROUP_CONVERSATIONS: &str = "reading.group-conversations";
 /// "thread" or "chat".
 const CONVERSATION_VIEW: &str = "reading.conversation-view";
 const CHAT_NEWEST_FIRST: &str = "reading.chat-newest-first";
+/// "full" or "compact".
+const LIST_DENSITY: &str = "reading.list-density";
 /// "button" or "scroll".
 const NEWER_MAIL: &str = "reading.newer-mail";
 /// The categories with tabs over the Inbox beside Primary, by their names.
@@ -144,6 +147,7 @@ impl Kept {
         let conversation_view = prefs.get::<String>(CONVERSATION_VIEW).and_then(|name| ConversationView::named(&name));
         let chat_order = prefs.get::<bool>(CHAT_NEWEST_FIRST).map(ChatOrder::newest_first);
         let newer_mail = prefs.get::<String>(NEWER_MAIL).and_then(|name| Reveal::named(&name));
+        let list_density = prefs.get::<String>(LIST_DENSITY).and_then(|name| Density::named(&name));
         let undo_send = prefs
             .get::<u64>(UNDO_SEND_SECONDS)
             .map(Duration::from_secs)
@@ -154,6 +158,7 @@ impl Kept {
                 appearance: appearance.unwrap_or(defaults.appearance),
                 panes: panes.unwrap_or(defaults.panes),
                 window_tabs: prefs.get(USE_TABS).unwrap_or(defaults.window_tabs),
+                list_density: list_density.unwrap_or(defaults.list_density),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
                 sender_logos: prefs.get(SENDER_LOGOS).unwrap_or(defaults.sender_logos),
                 group_conversations: prefs.get(GROUP_CONVERSATIONS).unwrap_or(defaults.group_conversations),
@@ -332,6 +337,7 @@ impl Writer {
             Preference::Choice(Choice::Appearance(appearance)) => prefs.set(APPEARANCE, appearance.name()),
             Preference::Choice(Choice::Panes(panes)) => prefs.set(PANES, panes.name()),
             Preference::Choice(Choice::WindowTabs(on)) => prefs.set(USE_TABS, &on),
+            Preference::Choice(Choice::ListDensity(density)) => prefs.set(LIST_DENSITY, density.name()),
             Preference::Choice(Choice::RemoteContent(remote_content)) => {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
             }

@@ -34,6 +34,9 @@
 //! Over the rows, newer mail than the top that comes on its own while the person reads further
 //! down is brought to them as they chose ([`came`], [`MessageListHost::newer_mail`]): a button at
 //! the foot of the list goes up to it, or the list goes up on its own.
+//!
+//! Each row shows as much of its message as the person chose ([`MessageListHost::density`]): in
+//! full, three lines of it, or compact, one ([`row_height`]).
 
 #![forbid(unsafe_code)]
 
@@ -57,6 +60,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
+use ore_core::density::Density;
 use ore_core::newer::Reveal;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
@@ -72,15 +76,21 @@ pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
 pub use hover::RowAct;
 pub use motion::{Shown, shown};
-pub use newer::came;
 use newer::Place;
+pub use newer::came;
 pub use older::OlderMail;
 pub use search::BodySearch;
 use search::{Effect, Event, Search};
 pub use tabs::{choose as choose_tab, reveal};
 
-/// A row's height: three lines of text and their padding, on the 8 pt grid.
-pub const ROW_HEIGHT: f32 = 10.0 * space::GRID;
+/// A row's height, on the 8 pt grid, as it shows its message: three lines of text and their
+/// padding in full, one line around a small face in compact.
+pub fn row_height(density: Density) -> f32 {
+    match density {
+        Density::Full => 10.0 * space::GRID,
+        Density::Compact => 5.0 * space::GRID,
+    }
+}
 
 /// How many rows short of the end more is asked for (older mail, a search's next pages), so that
 /// it comes before the person reaches the end: about two screens of rows.
@@ -144,6 +154,8 @@ pub trait MessageListHost: 'static {
     /// How newer mail than the top of the list, come in while the person reads further down, is
     /// brought to them ([`came`]).
     fn newer_mail(&self) -> Reveal;
+    /// How much of its message each row shows: three lines, or one ([`row_height`]).
+    fn density(&self) -> Density;
 }
 
 /// The list's own state.
@@ -409,6 +421,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     // follows the last message's.
     let count = ids.len() + usize::from(older::has_footer(host) || servers::has_footer(host));
     let footer_key = if list.search.shown().is_some() { servers::FOOTER } else { older::FOOTER };
+    let density = host.density();
     let rows_el = col()
         .key("message-rows")
         .w_full()
@@ -418,7 +431,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             count,
-            ROW_HEIGHT,
+            row_height(density),
             move |host: &H, i| match rows(host).get(i) {
                 Some(id) => Cow::Owned(row::key(*id)),
                 None => Cow::Borrowed(footer_key),
@@ -429,6 +442,10 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
                 None => older::footer(host, &row_scheme),
             },
         )
+        // Every message's row is as tall as its density, known before it is built: another
+        // density takes the rows out of view to their new height at once, the footer measured.
+        .virtual_row_heights(|host: &H, i| rows(host).get(i).map(|_| row_height(host.density())))
+        .virtual_row_heights_version(density)
         .reveal_selected(true)
         .virtual_selected_row(focus.as_deref())
         .on_visible_rows(|host: &mut H, visible| {
@@ -438,14 +455,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         })
         .on_fully_visible_rows(|host: &mut H, whole| newer::in_view(host, whole));
 
-    col()
-        .key(scroll_key(host))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(space::SM)
-        .scroll(ScrollSpec::default())
-        .child(rows_el)
+    col().key(scroll_key(host)).w_full().grow(1.0).min_h(0.0).px(space::SM).scroll(ScrollSpec::default()).child(rows_el)
 }
 
 /// What the rows' scroll is known by: a search's results', or the open scope's, and its tab's when

@@ -134,7 +134,8 @@ ore-rune/
 │   ├── sidebar/            ore-feature-sidebar: unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
 │   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา,
 │   │                       รับเมลที่ลากมาวางบน mailbox (`taking`)
-│   ├── message-list/       ore-feature-message-list: หัว list (ชื่อ scope ขนาด display + "2 unread · 9 messages"), virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
+│   ├── message-list/       ore-feature-message-list: หัว list (ชื่อ scope ขนาด display + "2 unread · 9 messages"), virtual rows (cache ต่อ scope หรือการค้นหา + revision;
+│   │                       แถวเต็มสามบรรทัด หรือ compact บรรทัดเดียวตาม `Density` ที่ผู้ใช้เลือก: `row_height`), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A, Escape), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
@@ -183,7 +184,7 @@ ore-rune/
 │   │                       Gmail มาก่อนและเป็น `Offer::default`), Password Required และ Sign In Required (state machine
 │   │                       `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน browser), หน้า welcome ก่อนมี account (mark ของ Ore,
 │   │                       ปุ่ม Continue with Gmail, รายการ account ชนิดอื่น; scroll ได้ในหน้าต่างเตี้ย), ปุ่ม Add Account
-│   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว), `Updates` + panel (state
+│   └── settings/           ore-feature-settings: `Choices` (theme, ความหนาแน่นของ list, remote content, logo, undo send, คีย์เดี่ยว), `Updates` + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account), AI (`ai`: provider,
 │                           key, model, address ของ server ที่พูด API ของ OpenAI) และ Shortcuts; ปุ่มอัปเดตท้าย sidebar
 │                           (`update_button`)
@@ -219,6 +220,7 @@ ore-rune/
 │   │                       (`Writer`), เมลต่อวันของ 7 วัน, ที่ flag ไว้, ที่มีไฟล์ — ให้ overview วาด),
 │   │                       chat (conversation เป็นแชท: `ConversationView`, `ChatOrder`, `Side`, `rows` แบ่งวันตาม zone
 │   │                       และช่วงของผู้ส่งเดียวกัน, `transcript` เป็น Markdown),
+│   │                       density (แถวของ message list แสดงเมลแค่ไหน: `Density` Full สามบรรทัด / Compact บรรทัดเดียว),
 │   │                       SearchQuery (+ `Matcher` ที่ใช้กับอะไรก็ได้ที่ `Searchable`, excerpt รอบคำที่ค้นเจอ),
 │   │                       compose (Reply/Reply All/Forward → Prefill), Draft,
 │   │                       outbox (`Phase` + `step`), later (`SendLater`, `Snooze`: เวลาที่เลือกจากเมนู), OutgoingMessage, remote (ชื่อบน server, scope, cursor,

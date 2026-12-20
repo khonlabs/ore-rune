@@ -54,6 +54,8 @@ pub(crate) struct Host {
     pub(crate) sorted: Vec<(Vec<MessageId>, Category)>,
     /// How newer mail than the top of the list is brought to the person.
     pub(crate) newer_mail: Reveal,
+    /// How much of its message each row shows.
+    pub(crate) density: Density,
 }
 
 impl MessageListHost for Host {
@@ -166,6 +168,10 @@ impl MessageListHost for Host {
     fn newer_mail(&self) -> Reveal {
         self.newer_mail
     }
+
+    fn density(&self) -> Density {
+        self.density
+    }
 }
 
 pub(crate) fn host(scope: Scope) -> Host {
@@ -202,6 +208,7 @@ pub(crate) fn host(scope: Scope) -> Host {
         tabs: Tabs::NONE,
         sorted: Vec::new(),
         newer_mail: Reveal::Button,
+        density: Density::Full,
     }
 }
 
