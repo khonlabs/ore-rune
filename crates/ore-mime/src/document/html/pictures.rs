@@ -124,7 +124,7 @@ fn attribute_dimension(value: &str) -> Option<Dimension> {
 
 /// Where a picture's bytes are: a part of the message (`cid:`), the page itself (`data:`) or the
 /// web. Any other source, a relative one included, shows nothing.
-fn image_source(src: &str) -> Option<ImageSource> {
+pub(in crate::document) fn image_source(src: &str) -> Option<ImageSource> {
     let src = src.trim();
     let (scheme, rest) = src.split_once(':')?;
     match scheme.to_ascii_lowercase().as_str() {

@@ -16,7 +16,9 @@ use ore_core::document::{Approximation, Approximations, BackdropFit, Color, Cros
 
 pub(crate) use schemes::ColorSchemes;
 pub(crate) use selectors::Ancestor;
-pub(crate) use sheet::{Budget, Element, MAX_ANCESTORS, MAX_SIBLINGS, Sheet};
+pub(crate) use sheet::{
+    Budget, Element, MAX_ANCESTORS, MAX_MEDIA_NESTING, MAX_SIBLINGS, Sheet, block_end, skip_at_rule, without_comments,
+};
 pub(crate) use values::{Dimension, color, dimension, legacy_color, length};
 pub(crate) use variables::Variables;
 

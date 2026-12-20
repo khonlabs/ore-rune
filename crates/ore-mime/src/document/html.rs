@@ -33,6 +33,7 @@ use super::css::{self, Ancestor, ColorSchemes, Display, Element, MAX_SIBLINGS, S
 use super::flow::{Flow, Written};
 use super::tree::{Content, Enter, Reader, Tag, Tree};
 use containers::{Container, Entry, FrameRole};
+pub(super) use pictures::image_source;
 use tables::GroupKind;
 
 /// Elements whose content never shows here: the page's head, what would run, text a page keeps for

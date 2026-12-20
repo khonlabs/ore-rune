@@ -33,7 +33,7 @@ pub(crate) const MATCHING_BUDGET: usize = 4_000_000;
 const MAX_RULES: usize = 4096;
 
 /// The deepest `@media` rules nest whose rules are read: more than any page needs.
-const MAX_MEDIA_NESTING: usize = 4;
+pub(crate) const MAX_MEDIA_NESTING: usize = 4;
 
 /// An element as selectors see it.
 #[derive(Clone, Debug, Default)]
@@ -232,7 +232,7 @@ impl Sheet {
 }
 
 /// `text` without its `/* … */` comments; an unclosed one runs to the end.
-fn without_comments(text: &str) -> String {
+pub(crate) fn without_comments(text: &str) -> String {
     let mut kept = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("/*") {
@@ -250,7 +250,7 @@ fn without_comments(text: &str) -> String {
 
 /// Where the block opened by the `{` that `text` starts with closes, as an index into `text`;
 /// `None` when it never does.
-fn block_end(text: &str) -> Option<usize> {
+pub(crate) fn block_end(text: &str) -> Option<usize> {
     let mut depth = 0usize;
     let mut quote = None;
     for (index, c) in text.char_indices() {
@@ -272,7 +272,7 @@ fn block_end(text: &str) -> Option<usize> {
 }
 
 /// What follows the at-rule `text` starts with: past its block, or past its `;` when it has none.
-fn skip_at_rule(text: &str) -> &str {
+pub(crate) fn skip_at_rule(text: &str) -> &str {
     let semicolon = text.find(';');
     match text.find('{') {
         Some(open) if semicolon.is_none_or(|semicolon| open < semicolon) => {
