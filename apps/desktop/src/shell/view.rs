@@ -9,6 +9,7 @@ use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
 use ore_feature_workspace::{self as workspace, Addition, Fit, Shows};
+use ore_ui::surface::LINE;
 use ore_ui::{Contrast, Scheme, icons, space, widgets};
 use rune::{Anim, Cx, El, Icon, Spring, col, el, icon, row};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar};
@@ -26,7 +27,8 @@ use crate::app::{Half, Mail};
 /// assistant's and, last and in ink, the one that writes a new message. The sidebar is the mail's,
 /// or the calendar's while the person is in that. Panes set apart stand on the window's grey;
 /// joined, the window is one surface with them, a hairline where the content meets the sidebar and
-/// the top bar.
+/// the top bar. The bar is the content's, not the window's: the sidebar runs the window's full
+/// height beside both, its line up to the window's top, and the bar's line under it stops there.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
@@ -42,11 +44,13 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let panes = stage(s, &fit, room::is_beside(s, width), scheme, &mut layer);
     // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);
+    // Under the bar, the shell's edge: nothing round panes set apart, a hairline where joined.
     let stage = col()
         .key("stage")
         .w_full()
         .h_full()
         .min_h(0.0)
+        .border_sides([LINE, 0.0, 0.0, 0.0], scheme.shell.c.border_muted)
         .child(panes)
         .children(dock.corner)
         .children(notices::layer(s, scheme))
@@ -62,6 +66,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     let split = split
         .flat_main(true)
+        // The bar in the content's own column, so the sidebar's edge runs beside it too.
+        .toolbar_in_panel()
         .toolbar(top_bar(s, &fit, width, scheme, &mut layer))
         .titlebar_inset(cx.titlebar_inset())
         .sidebar_padding(space::SM, space::SM)

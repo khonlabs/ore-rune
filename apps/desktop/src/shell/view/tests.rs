@@ -40,6 +40,23 @@ fn panes_side_by_side_stand_off_the_windows_edges_and_one_alone_lies_on_the_wind
 }
 
 #[test]
+fn joined_the_sidebar_runs_the_windows_full_height_beside_the_bar_and_the_panes() {
+    let (mut rt, woken) = window(scene("reading-joined"));
+    settle(&mut rt, &woken);
+    let sidebar = rect(&rt, "sidebar-pane");
+    let content = rect(&rt, "main-pane");
+    assert_eq!(content[1], 0.0, "the content's edge beside the sidebar reaches the window's top");
+    assert_eq!(content[0], sidebar[0] + sidebar[2], "right beside the sidebar");
+
+    // The bar is the content's: its first control past the sidebar's edge, the stage under it.
+    let halves = rect(&rt, "halves");
+    assert!(halves[0] > content[0], "the bar starts in the content: {halves:?}");
+    let stage = rect(&rt, "stage");
+    assert!(stage[1] >= halves[1] + halves[3], "the panes under the bar: {stage:?}");
+    assert_eq!(stage[0], content[0], "its line under the bar starts at the sidebar's edge");
+}
+
+#[test]
 fn the_mails_own_buttons_go_with_the_mail() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
