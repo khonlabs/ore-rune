@@ -17,6 +17,7 @@ use ore_core::{AccountId, Answer, Draft, DraftId, MessageId, OutgoingAttachment,
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request, Unattached};
 use ore_feature_message_list as message_list;
+use ore_feature_workspace::Shows;
 use ore_mime::mailto;
 use ore_ui::format;
 use rune::Tx;
@@ -121,6 +122,16 @@ fn name(path: &Path) -> String {
 }
 
 impl App {
+    /// Whether the reader shows the conversation `message` is in, in a pane of the tab that shows:
+    /// an answer to it is written under it there.
+    pub(crate) fn reads_conversation_of(&self, message: MessageId) -> bool {
+        let Some(open) = self.selection.open() else { return false };
+        self.shows_pane(Shows::Page)
+            && self.store.message(open).is_some()
+            && self.store.message(message).is_some()
+            && self.store.conversation(open).contains(&message)
+    }
+
     /// Whether there is an account to write from.
     pub(crate) fn can_write(&self) -> bool {
         !self.store.accounts().is_empty()

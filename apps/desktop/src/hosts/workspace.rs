@@ -65,7 +65,7 @@ impl WorkspaceHost for App {
             Shows::List => message_list::view(self, scheme),
             // A message opens at once, as fast as it was chosen; closed, the overview fades up in its
             // place.
-            Shows::Page => reader::view(self, scheme)
+            Shows::Page => reader::view(self, scheme, layer)
                 .unwrap_or_else(|| overview::view(self, scheme).transition(Transition::opacity())),
             Shows::Chat => assistant::view(self, scheme, layer),
             Shows::Calendar => calendar::view(self, scheme, layer),

@@ -7,10 +7,11 @@ use ore_core::{
 };
 use ore_ui::format;
 
-use crate::ComposerHost;
+use crate::answering::{self, Carrying};
 use crate::asking::Asking;
-use crate::dock::{ComposerId, Opened, Stage};
+use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::writing::Writing;
+use crate::{ComposerHost, inline};
 
 /// What a composer is opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +55,11 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
 /// the person is in its message. False when there is nothing to write from.
 pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, saying: String, now: f64) -> bool {
     if let Some(open) = already_open(host, &request) {
-        host.dock_mut().expand(open);
+        // One written under a conversation the reader no longer shows comes to the corner.
+        if inline::out_of_sight(host, open) {
+            host.dock_mut().pop_out(open);
+        }
+        host.dock_mut().bring_forward(open);
         if !saying.is_empty()
             && let Some(composer) = host.dock_mut().composer_mut(open)
         {
@@ -82,7 +87,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => add_writing(host, Opened::Edit(message), Writing::new(draft, None), None),
             None if host.store().message(message).is_some() => {
-                let id = host.dock_mut().add(Opened::Edit(message), Stage::Preparing(String::new()));
+                let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(String::new()));
                 host.read_message(id, message, true);
             }
             None => return false,
@@ -91,7 +96,9 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             if host.store().message(message).is_none() {
                 return false;
             }
-            let id = host.dock_mut().add(Opened::Answer(message, answer), Stage::Preparing(saying));
+            // Under its conversation where the reader shows that, as Gmail writes an answer.
+            let seat = if host.answers_here(message) { Seat::Inline } else { Seat::Corner };
+            let id = host.dock_mut().add(Opened::Answer(message, answer), seat, Stage::Preparing(saying));
             host.read_message(id, message, answer == Answer::Forward);
         }
     }
@@ -117,9 +124,13 @@ pub(crate) fn open_with_files<H: ComposerHost>(
 }
 
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
-/// it. Nothing happens once it has started or closed.
+/// it; or has one the person made a forward of carry it ([`answering::carry`]). Nothing happens
+/// once it has started, waiting for nothing more, or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {
     let Some(composer) = host.dock().composer(id) else { return };
+    if composer.carrying == Carrying::Asked {
+        return answering::carry(host, id, original);
+    }
     let Stage::Preparing(saying) = &composer.stage else { return };
     let (opened_for, saying) = (composer.opened_for, saying.clone());
     let draft_id = host.new_draft_id();
@@ -132,9 +143,14 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
     let dock = host.dock_mut();
     match started {
         Some((writing, alert)) => {
+            let carrying = match opened_for {
+                Opened::Answer(_, Answer::Forward) => Carrying::Carried(writing.draft.files.clone()),
+                Opened::Answer(..) | Opened::Edit(_) | Opened::New => Carrying::Nothing,
+            };
             dock.start(id, writing);
             if let Some(composer) = dock.composer_mut(id) {
                 composer.asking = alert;
+                composer.carrying = carrying;
             }
         }
         // No account left to write from.
@@ -158,7 +174,7 @@ fn already_open<H: ComposerHost>(host: &H, request: &Request) -> Option<Composer
 
 fn add_writing<H: ComposerHost>(host: &mut H, opened_for: Opened, writing: Writing, alert: Option<Asking>) {
     let dock = host.dock_mut();
-    let id = dock.add(opened_for, Stage::Writing(Box::new(writing)));
+    let id = dock.add(opened_for, Seat::Corner, Stage::Writing(Box::new(writing)));
     if let Some(composer) = dock.composer_mut(id) {
         composer.asking = alert;
     }
@@ -233,7 +249,7 @@ fn blank(
 
 /// What a forward says it left out: the original's text, read only as far as its preview, or its
 /// files that couldn't be read.
-fn forward_incomplete(text_missing: bool, missing: &[String]) -> Option<Asking> {
+pub(crate) fn forward_incomplete(text_missing: bool, missing: &[String]) -> Option<Asking> {
     let said = match (text_missing, missing.is_empty()) {
         (false, true) => return None,
         (true, true) => "The original message couldn’t be read in full, so only its preview is included.".to_owned(),

@@ -179,11 +179,31 @@ impl Draft {
     /// signature as Ore placed it. A signature alone is no message.
     pub fn has_content(&self) -> bool {
         let typed = [&self.to, &self.cc, &self.bcc, &self.subject].into_iter().any(|field| !field.trim().is_empty());
+        typed || self.enclosure.is_some() || !self.files.is_empty() || self.says_anything()
+    }
+
+    /// Whether the person said anything in it themselves: text besides the signature as Ore placed
+    /// it, or a picture. An answer starts with who it goes to and what it quotes filled in, and
+    /// says nothing until the person writes. Its files may be theirs or the ones a forward carries,
+    /// which only whoever started it knows.
+    pub fn says_anything(&self) -> bool {
         let text = match self.placed_signature() {
             Some((at, signature)) => [&self.text[..at], &self.text[at + signature.block.len()..]].concat(),
             None => self.text.clone(),
         };
-        typed || !self.files.is_empty() || self.enclosure.is_some() || !text.trim().is_empty()
+        !self.pictures.is_empty() || !text.trim().is_empty()
+    }
+
+    /// Answers as `answer` does instead, the person switching a reply to one to everyone, say, or
+    /// to a forward: who it goes to, its subject, the conversation it continues and what it
+    /// encloses come from that. What they wrote, whom they put in Bcc and where it goes from stay.
+    pub fn answer_as(&mut self, answer: &Prefill) {
+        self.to = written(&answer.to);
+        self.cc = written(&answer.cc);
+        self.subject = single_line(&answer.subject).trim().to_owned();
+        self.in_reply_to.clone_from(&answer.in_reply_to);
+        self.references.clone_from(&answer.references);
+        self.enclosure.clone_from(&answer.enclosure);
     }
 
     /// Sends it from `email` of `account`, or from the account's own address when the account

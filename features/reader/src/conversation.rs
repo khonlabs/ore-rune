@@ -53,10 +53,11 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
     shortcuts
 }
 
-/// The conversation of `open`, the message open in the reader, as a thread or as a chat.
-pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
+/// The conversation of `open`, the message open in the reader, as a thread or as a chat, the
+/// answer being written to it under the last of its messages ([`ReaderHost::answer_here`]).
+pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El>, scheme: &Scheme) -> El {
     if host.conversation_view() == ConversationView::Chat {
-        return chat::view(host, open, scheme);
+        return chat::view(host, open, answering, scheme);
     }
     let store = host.store();
     let messages: Vec<(&Message, Fold)> = store
@@ -72,18 +73,27 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
     }
     let header =
         header(host, open, messages.len(), Some(messages.iter().any(|&(_, fold)| fold == Fold::Closed)), scheme);
-    let cards = col().w_full().px(space::SM).gap(space::SM).children(summary::card(host, scheme)).child(list);
+    let cards = col()
+        .w_full()
+        .px(space::SM)
+        .gap(space::SM)
+        .children(summary::card(host, scheme))
+        .child(list)
+        .children(answering);
     page(page_key(open.id), header, cards)
 }
 
 /// A conversation's page, keyed `key` and scrolling as one: its `header`, then `said`, what its
-/// messages say, which keeps its own distance from the pane's sides.
+/// messages say and the answer being written under them, which keeps its own distance from the
+/// pane's sides.
 ///
-/// The page ends a bar's height past the last of it, so the bar that answers the conversation,
-/// which floats over its foot, never covers the end of it.
+/// The page ends a bar's height past the last of it, and what it brings into view stops that far
+/// from its foot: what floats over the foot (the bar that answers the conversation, notices, the
+/// composers in the window's corner) never covers the end of it, nor the answer being written.
 pub(crate) fn page(key: String, header: El, said: El) -> El {
-    let page = col().w_full().pt(space::LG).pb(crate::answer::BAR_ROOM).gap(space::MD).child(header).child(said);
-    col().key(key).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(page)
+    let room = crate::answer::BAR_ROOM;
+    let page = col().w_full().pt(space::LG).pb(room).gap(space::MD).child(header).child(said);
+    col().key(key).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).scroll_margin(room).child(page)
 }
 
 /// How far the header stands in from the pane's sides: as far as what a message's card holds,

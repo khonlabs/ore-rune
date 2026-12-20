@@ -129,6 +129,61 @@ fn a_signature_alone_is_nothing_to_keep() {
 }
 
 #[test]
+fn an_answer_says_nothing_until_the_person_writes_in_it() {
+    let block = "---------- Forwarded message ----------";
+    let filled = Prefill {
+        to: vec![Address::email("ploy@ore.example")],
+        subject: "Re: Plans".to_owned(),
+        enclosure: Some(crate::fixture::forward(block, "")),
+        ..Prefill::default()
+    };
+    let mut draft = Draft::start(id(), &filled, &home());
+    assert!(draft.has_content(), "it is kept");
+    assert!(!draft.says_anything(), "who it goes to, what it encloses and the signature are Ore's");
+    type_text(&mut draft, " \n");
+    assert!(!draft.says_anything(), "nor is space");
+    type_text(&mut draft, "Sounds good");
+    assert!(draft.says_anything());
+
+    let mut with_file = Draft::start(id(), &filled, &home());
+    with_file.files.push(OutgoingAttachment {
+        name: "a.txt".into(),
+        mime_type: "text/plain".into(),
+        data: Arc::from([]),
+    });
+    assert!(!with_file.says_anything(), "a file may be the one a forward carries");
+    assert!(with_file.has_content());
+}
+
+#[test]
+fn an_answer_switched_to_another_way_keeps_what_the_person_wrote() {
+    let reply = Prefill {
+        to: vec![Address::email("ploy@ore.example")],
+        subject: "Re: Plans".to_owned(),
+        in_reply_to: Some("plans@ore.example".to_owned()),
+        references: vec!["plans@ore.example".to_owned()],
+        enclosure: Some(crate::fixture::quote("On Friday, Ploy wrote:", "Lunch?")),
+        ..Prefill::default()
+    };
+    let mut draft = Draft::start(id(), &reply, &home());
+    type_text(&mut draft, "Sounds good");
+    draft.bcc = "nok@ore.example".to_owned();
+    let (text, from) = (draft.text.clone(), draft.from.clone());
+
+    let forward = Prefill {
+        subject: "Fwd: Plans".to_owned(),
+        enclosure: Some(crate::fixture::forward("---------- Forwarded message ----------", "Lunch?")),
+        ..Prefill::default()
+    };
+    draft.answer_as(&forward);
+    assert_eq!((draft.to.as_str(), draft.cc.as_str()), ("", ""), "a forward goes to whom the person picks");
+    assert_eq!(draft.subject, "Fwd: Plans");
+    assert_eq!((draft.in_reply_to.as_deref(), draft.references.len()), (None, 0), "nor continues the conversation");
+    assert_eq!(draft.enclosure, forward.enclosure);
+    assert_eq!((draft.text, draft.from, draft.bcc.as_str()), (text, from, "nok@ore.example"));
+}
+
+#[test]
 fn moving_to_another_account_brings_its_signature_along() {
     let mut draft = Draft::start(id(), &Prefill::default(), &home());
     type_text(&mut draft, "Hi");

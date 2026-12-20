@@ -1,10 +1,11 @@
-//! What a composer asks of the person, one thing at a time, over the window while it is expanded:
-//! where the message goes from (the From menu, built with its field), when to send it later (the
+//! What a composer asks of the person, one thing at a time, over the window while it is in front:
+//! where the message goes from (the From menu, built with its field), how it answers (the menu
+//! beside who an answer goes to, built with it), when to send it later (the
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
 //! away or close a message kept nowhere, whether to send one that might not be what they meant, and
 //! what they have to know. A minimized composer's
-//! question waits until it is expanded.
+//! question waits until it is in front again.
 
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, TextEdit, row, text};
@@ -21,6 +22,8 @@ use crate::{ComposerHost, discard, link, scheduling};
 pub(crate) enum Asking {
     /// Where it goes from: the From menu is open.
     From,
+    /// How it answers: the menu of Reply, Reply All and Forward is open.
+    Answering,
     /// When to send it later: the Schedule Send menu is open.
     Schedule,
     /// What colour to give text: the Text Colour menu is open.
@@ -47,9 +50,9 @@ impl Asking {
     }
 }
 
-/// The expanded composer's question, as a dialog over the window.
+/// The question of the composer in front, as a dialog over the window.
 pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
-    let Some(id) = host.dock().expanded() else { return };
+    let Some(id) = host.dock().front() else { return };
     match host.dock().composer(id).and_then(|composer| composer.asking.as_ref()) {
         Some(Asking::Discard) => confirm::<H>(id, &DISCARD, scheme, layer),
         Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),
@@ -61,7 +64,7 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
                 link::dialog::<H>(id, address, writing.edit(Field::Body), &scheme.kit, layer);
             }
         }
-        Some(Asking::From | Asking::Schedule | Asking::Colour) | None => {}
+        Some(Asking::From | Asking::Answering | Asking::Schedule | Asking::Colour) | None => {}
     }
 }
 

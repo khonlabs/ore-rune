@@ -17,7 +17,7 @@ pub(crate) fn close<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let lost = host.dock().writing(id).is_some_and(|writing| writing.draft.has_content());
     if lost && !following::is_kept_somewhere(host, id) {
         // Its question shows over it expanded: it may be closed from the foot of the window.
-        host.dock_mut().expand(id);
+        host.dock_mut().bring_forward(id);
         return ask(host, id, Asking::Close);
     }
     let Some(writing) = take(host, id) else { return };

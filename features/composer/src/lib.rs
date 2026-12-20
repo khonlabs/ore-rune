@@ -19,11 +19,12 @@
 //!
 //! Its keys work while the keyboard is in it, before its fields see them: ⌘Return or ⇧⌘D sends,
 //! ⇧⌘A attaches files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go
-//! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the expanded composer ([`offers`],
+//! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the composer in front ([`offers`],
 //! [`run`]).
 
 #![forbid(unsafe_code)]
 
+mod answering;
 mod asking;
 mod assist;
 mod autosave;
@@ -33,6 +34,7 @@ mod fields;
 mod files;
 mod following;
 mod formatting;
+mod inline;
 mod keys;
 mod leaving;
 mod link;
@@ -40,6 +42,7 @@ mod panel;
 mod pictures;
 mod recipients;
 mod scheduling;
+mod sheet;
 mod start;
 mod suggestions;
 mod writing;
@@ -56,7 +59,7 @@ use autosave::{Effect, Event};
 use leaving::discard;
 
 pub use assist::assisted;
-pub use dock::{ComposerId, Dock};
+pub use dock::{ComposerId, Dock, Seat};
 pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
 pub use keys::{Command, offers, run};
@@ -108,6 +111,9 @@ pub trait ComposerHost: 'static {
     /// How far the picture `content_id` the person set in composer `composer`'s message has come
     /// ([`Dock::pictures`]): decoded, it shows among the words; until then, its name does.
     fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_>;
+    /// Whether the reader shows the conversation `message` is in: an answer to it is written under
+    /// it there, as Gmail writes one, rather than in the corner.
+    fn answers_here(&self, message: MessageId) -> bool;
 }
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
@@ -144,11 +150,11 @@ pub fn open_drafted<H: ComposerHost>(
     start::open_saying(host, request, text, now)
 }
 
-/// Puts `text` in the message the expanded composer writes, at `now`: over what is selected in
-/// it, or where the caret is, as one step ⌘Z takes back. False when no composer is expanded and
+/// Puts `text` in the message the composer in front writes, at `now`: over what is selected in
+/// it, or where the caret is, as one step ⌘Z takes back. False when no composer is in front and
 /// written in ([`Dock::takes_text`]).
 pub fn insert<H: ComposerHost>(host: &mut H, text: &str, now: f64) -> bool {
-    let Some(writing) = host.dock().expanded().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
+    let Some(writing) = host.dock().front().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
     writing.insert(text, now);
     true
 }
@@ -179,10 +185,10 @@ pub fn discard_draft<H: ComposerHost>(host: &mut H, id: &DraftId) {
     }
 }
 
-/// Opens the expanded composer's writing assistant, or closes it, as ⌘J does. False when no
-/// composer is expanded and written in.
+/// Opens the writing assistant of the composer in front, or closes it, as ⌘J does. False when no
+/// composer is in front and written in.
 pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
-    let Some(id) = host.dock().expanded().filter(|&id| host.dock().writing(id).is_some()) else { return false };
+    let Some(id) = host.dock().front().filter(|&id| host.dock().writing(id).is_some()) else { return false };
     assist::toggle(host, id);
     true
 }
@@ -247,6 +253,26 @@ pub fn view<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
     panel::dock(host, scheme, layer)
 }
 
+/// The answers written under `conversation`, the conversation the reader shows, oldest first, for
+/// the reader to lay under its last message: none while none is. What they lay over the window,
+/// the From menu say, goes into `layer`.
+pub fn inline<H: ComposerHost>(
+    host: &H,
+    conversation: &[MessageId],
+    scheme: &Scheme,
+    layer: &mut Vec<El>,
+) -> Option<El> {
+    inline::view(host, conversation, scheme, layer)
+}
+
+/// Moves each answer written under a conversation on from what the reader shows now: ask it
+/// whenever that may have changed. One whose message is gone moves to the corner; one the person
+/// wrote nothing in goes; the rest wait out of the front for their conversation to show again.
+/// True when one moved.
+pub fn follow_reader<H: ComposerHost>(host: &mut H) -> bool {
+    inline::follow_reader(host)
+}
+
 /// How far from the window's trailing edge the composers in the corner reach along its foot, for
 /// what else lies there, notices say, to keep clear of: none while none is there. Where the window
 /// is too narrow for them they take less.
@@ -254,19 +280,19 @@ pub fn footprint(dock: &Dock) -> f32 {
     panel::footprint(dock)
 }
 
-/// What the expanded composer asks, laid over the window above everything else.
+/// What the composer in front asks, laid over the window above everything else.
 pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     asking::overlays(host, scheme, layer);
 }
 
-/// The expanded composer's keys, as Settings lists them.
+/// The keys of the composer in front, as Settings lists them.
 pub fn shortcuts() -> ShortcutGroup {
     ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts() }
 }
 
 /// Keeps composer `id`'s draft as it stands, unless there is nothing in it or nowhere to keep it:
 /// what was kept before stays until the composer closes.
-fn save<H: ComposerHost>(host: &mut H, id: ComposerId) {
+pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(writing) = host.dock().writing(id) else { return };
     if writing.draft.has_content() && following::is_kept_somewhere(host, id) {
         let (draft, taken_from) = (writing.draft.clone(), writing.taken_from);

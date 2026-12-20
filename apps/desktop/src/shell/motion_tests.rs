@@ -21,6 +21,30 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("pop-out", "-body/overview", "message-4", "a message takes the overview's place at once"),
     AllowRow::new("pop-out", "reader/reader-4", "message-4", "a message takes the last one's place at once"),
     AllowRow::new("pop-out", "get-mail/", "newer mail", "mail got before its loader shows takes the glyph back at once"),
+    AllowRow::new(
+        "pop-in",
+        "-written",
+        "reader-reply",
+        "what an answer starts from is read on another thread, and lands at once as all that comes unasked does",
+    ),
+    AllowRow::new(
+        "pop-out",
+        "-written-answer-",
+        "composer-1-answer-forward",
+        "an answer switched to another way takes the last way's place at once, as a message the reader steps to does",
+    ),
+    AllowRow::new(
+        "ink-overlap",
+        "content/label",
+        "composer-1-answer-forward",
+        "the menu of ways to answer fades as it closes, floating over the forward that comes up under it",
+    ),
+    AllowRow::new(
+        "pop-out",
+        "-preparing",
+        "reader-reply",
+        "an answer's loader gives way at once to what it waited for",
+    ),
     // What crosses for a moment as it moves.
     AllowRow::new("ink-overlap", "", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("remount", "message-rows/", "scope-flagged", "another mailbox crossfades in"),
@@ -35,6 +59,12 @@ const ALLOW: &[AllowRow] = &[
         "the mail shows through Settings as it fades",
     ),
     AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
+    AllowRow::new(
+        "ink-overlap",
+        "reader-message-",
+        "composer-1-pop-out",
+        "the conversation shows through the answer popped out as it fades in over it, in the corner",
+    ),
     AllowRow::new(
         "ink-overlap",
         "message-",
@@ -350,6 +380,9 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         ("new-tab: turn tabs off".into(), Box::new(tabs_turned_off)),
         ("settings: panes joined and apart".into(), Box::new(panes_joined_and_apart)),
         ("reading: read down".into(), Box::new(read_down)),
+        played("reading", &["reader-reply"]),
+        played("reading", &["reader-reply", "composer-1-pop-out"]),
+        played("reading", &["reader-reply", "composer-1-kind", "composer-1-answer-forward"]),
         ("browsing: newer mail".into(), Box::new(newer_mail)),
     ];
     motion_gate::gate_rows(cells, ALLOW);

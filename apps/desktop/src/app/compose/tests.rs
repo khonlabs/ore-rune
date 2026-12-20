@@ -18,6 +18,12 @@ use crate::testing::{
     typing, window,
 };
 
+/// The subject of the answer written under the conversation, as its card is named.
+fn composed_subject(rt: &Runtime<App>) -> String {
+    let card = rt.elements().into_iter().find(|element| element.key.as_deref() == Some("composer-1-inline"));
+    card.and_then(|card| card.label).expect("an answer written under its conversation")
+}
+
 fn drafts(app: &App, mailbox: ore_core::MailboxId) -> Vec<MessageId> {
     app.store.messages_in(Scope::Mailbox(mailbox)).into_owned()
 }
@@ -112,7 +118,8 @@ fn a_forward_carries_the_files_of_the_message_it_forwards() {
     let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
     let (mut rt, woken) = window(app);
     click(&mut rt, &woken, "reader-forward");
-    assert!(shows(&rt, "Fwd: Re: ร่างดีไซน์หน้า Reader รอบสอง"));
+    assert!(rt.find("composer-1-inline").is_some(), "under the message it forwards");
+    assert_eq!(composed_subject(&rt), "Fwd: Re: ร่างดีไซน์หน้า Reader รอบสอง");
     assert!(shows(&rt, "reader-states.png"), "its file is attached: {:?}", texts(&rt));
 }
 
@@ -401,7 +408,7 @@ fn a_message_opened_and_answered_at_once_downloads_once_for_both() {
         assert!(composer::open(app, Request::Answer(plans, Answer::Reply)));
     });
     settle(&mut rt, &woken);
-    assert!(shows(&rt, "Re: Plans"));
+    assert_eq!(composed_subject(&rt), "Re: Plans");
     click(&mut rt, &woken, "composer-1-quoted");
     assert!(texts(&rt).iter().filter(|text| text.contains("the budget on the last")).count() >= 2, "shown and quoted");
     assert_eq!(server.calls(), before + 1, "downloaded once");

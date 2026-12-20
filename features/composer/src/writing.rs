@@ -5,10 +5,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use ore_core::{Account, Draft, Enclosed, MessageId, OutgoingAttachment};
+use ore_core::{Account, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, Prefill};
 use rune::TextEdit;
 use rune::machine::{Attempt, Seq};
 
+use crate::answering::Carrying;
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
 use crate::files::Unattached;
@@ -99,6 +100,10 @@ pub(crate) struct Writing {
     pub(crate) shows_enclosure: bool,
     /// The formatting bar shows under the message, as it does in Gmail until the person hides it.
     pub(crate) shows_formatting: bool,
+    /// An answer written under its conversation shows its To, Cc and Bcc rows, rather than the
+    /// names of who it goes to: once the person asks, or the keyboard goes to one, and from the
+    /// start while it goes to no one yet.
+    pub(crate) shows_recipients: bool,
 }
 
 impl Writing {
@@ -126,6 +131,7 @@ impl Writing {
             suggesting: Suggesting::default(),
             shows_enclosure,
             shows_formatting: true,
+            shows_recipients: resume == Field::To,
         }
     }
 
@@ -149,7 +155,8 @@ impl Writing {
         }
     }
 
-    /// Gives `field` the keyboard, and takes it from the others. Bcc shows to take it.
+    /// Gives `field` the keyboard, and takes it from the others. Bcc shows to take it, and so do
+    /// the rows of who it goes to.
     pub(crate) fn focus(&mut self, field: Field) {
         for each in Field::ALL {
             self.edit_mut(each).focused = each == field;
@@ -157,6 +164,9 @@ impl Writing {
         self.resume = field;
         if field == Field::Bcc {
             self.asked_for_bcc = true;
+        }
+        if matches!(field, Field::To | Field::Cc | Field::Bcc) {
+            self.shows_recipients = true;
         }
     }
 
@@ -255,9 +265,9 @@ impl Writing {
     }
 
     /// Goes from `email` of `account` because the account or address it went from went: what
-    /// changes is kept at once ([`Event::Moved`]).
+    /// changes is kept at once ([`Event::Changed`]).
     pub(crate) fn moved_to(&mut self, account: &Account, email: &str) -> Effect {
-        if self.go_from(account, email) { self.saving.step(Event::Moved) } else { Effect::None }
+        if self.go_from(account, email) { self.saving.step(Event::Changed) } else { Effect::None }
     }
 
     /// Has the draft go from `email` of `account`, its signature following and the body showing it.
@@ -277,6 +287,35 @@ impl Writing {
             self.body.set_caret(if caret <= own_end { caret } else { self.draft.own_text_end() });
         }
         true
+    }
+
+    /// Answers as `answer` does instead at `now`, leaving behind the files `carried` holds, those
+    /// a forward carried ([`Draft::answer_as`](ore_core::Draft::answer_as)). Its fields show who it
+    /// goes to and its subject anew, a forward shows what it carries at once, and the keyboard goes
+    /// to To while it goes to no one.
+    pub(crate) fn answer_as(&mut self, answer: &Prefill, carried: &Carrying, now: f64) {
+        self.draft.answer_as(answer);
+        self.draft.files.retain(|file| !carried.carries(file));
+        self.to = recipients::edit(&self.draft.to);
+        self.cc = recipients::edit(&self.draft.cc);
+        self.subject = TextEdit::new(self.draft.subject.clone());
+        self.shows_enclosure =
+            self.draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
+        if self.draft.to.trim().is_empty() {
+            self.focus(Field::To);
+        }
+        self.edited(now);
+    }
+
+    /// Carries what the message it has come to forward holds: `files`, and `enclosure` once it was
+    /// read in full. What changes is kept at once ([`Event::Changed`]).
+    pub(crate) fn carry(&mut self, enclosure: Option<Enclosure>, files: Vec<OutgoingAttachment>) -> Effect {
+        let changed = enclosure.is_some() || !files.is_empty();
+        if enclosure.is_some() {
+            self.draft.enclosure = enclosure;
+        }
+        self.draft.files.extend(files);
+        if changed { self.saving.step(Event::Changed) } else { Effect::None }
     }
 
     /// Attaches `files` at `now`.

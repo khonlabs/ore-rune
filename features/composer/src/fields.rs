@@ -16,12 +16,35 @@ use crate::{ComposerHost, files, formatting, pictures, recipients, suggestions};
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
 /// A row's least height: a regular control's, on the 8 pt grid.
 const ROW_HEIGHT: f32 = 5.0 * space::GRID;
-/// The message's least height in lines: enough to fill a composer in the corner below its
-/// fields, so a press anywhere there lands in it.
-const BODY_ROWS: usize = 14;
 
-/// The rows above the message.
+/// The rows above the message: who it goes to ([`recipients`]), then Subject.
 pub(crate) fn header<H: ComposerHost>(
+    host: &H,
+    id: ComposerId,
+    writing: &Writing,
+    scheme: &Scheme,
+    layer: &mut Vec<El>,
+) -> El {
+    let k = &scheme.kit;
+    let subject = labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k));
+    recipients(host, id, writing, scheme, layer).child(subject)
+}
+
+/// Who the message goes to, by their names as To, Cc and Bcc hold them, for a line that stands
+/// for those rows: none while it goes to no one yet.
+pub(crate) fn names(writing: &Writing) -> Option<String> {
+    let draft = &writing.draft;
+    let names: Vec<String> = [&draft.to, &draft.cc, &draft.bcc]
+        .into_iter()
+        .flat_map(|field| ore_core::Draft::addresses(field))
+        .map(|address| address.display_name().to_owned())
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// The rows of who the message goes to: From while there is a choice, To with the Bcc button, Cc,
+/// and Bcc while it shows.
+pub(crate) fn recipients<H: ComposerHost>(
     host: &H,
     id: ComposerId,
     writing: &Writing,
@@ -44,15 +67,15 @@ pub(crate) fn header<H: ComposerHost>(
         rows = rows.child(labelled(k, "Bcc", field::<H>(id, writing, Field::Bcc, k)));
     }
     suggestions::view::<H>(id, writing, k, layer);
-    rows.child(labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k)))
+    rows
 }
 
 /// The message itself, growing with what is written in it. A word longer than a line, a link
 /// pasted in say, breaks to fit rather than running out of sight past the composer's edge. The
 /// pictures set in it show as they will go, once the host has them ready; until then, by name.
 /// Files dropped or pasted on it are set in it where they are pictures, as in Gmail, and attached
-/// otherwise; so is a picture pasted on its own.
-pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
+/// otherwise; so is a picture pasted on its own. It is `rows` lines tall at the least.
+pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, rows: usize, scheme: &Scheme) -> El {
     let shown = pictures::shown(host, id, writing);
     // It takes no typing while the assistant works on it.
     TextArea::new(writing.edit(Field::Body))
@@ -61,7 +84,7 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .plain()
         .width(None)
         .wrap_anywhere()
-        .rows(BODY_ROWS)
+        .rows(rows)
         .label(Field::Body.name())
         .reveal_caret_on_focus(true)
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
@@ -294,14 +317,16 @@ fn toggle_bcc<H: ComposerHost>(host: &mut H, id: ComposerId) {
     if writing.shows_bcc() { writing.hide_bcc() } else { writing.focus(Field::Bcc) }
 }
 
-/// The keyboard came to composer `id`'s `field`: it goes back there when the composer is expanded
-/// again.
+/// The keyboard came to composer `id`'s `field`, however it did: it goes back there when the
+/// composer comes in front again, and it is in front now. Or the keyboard left it.
 fn entered<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, focused: bool, now: f64) {
     let Some(writing) = host.dock_mut().writing_mut(id) else { return };
-    if focused {
-        writing.entered(field);
-    } else {
-        writing.left(field, now);
+    if !focused {
+        return writing.left(field, now);
+    }
+    writing.entered(field);
+    if host.dock().front() != Some(id) {
+        host.dock_mut().bring_forward(id);
     }
 }
 

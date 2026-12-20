@@ -26,9 +26,10 @@ pub(crate) enum Event {
     Tick { now: f64 },
     /// Its composer is leaving it, closing or sending it or the window quitting.
     Leave,
-    /// It moved to another account or address because the one it was from went: kept at once in
-    /// its new place.
-    Moved,
+    /// Ore changed it, not the person: it moved to another account or address because the one it
+    /// was from went, or came to carry the files of the message it forwards. Kept at once, as no
+    /// typing is waited for.
+    Changed,
 }
 
 /// What to do about it.
@@ -56,7 +57,7 @@ impl Saving {
                 *self = Self::Saved;
                 Effect::Save
             }
-            (Self::Edited { .. }, Event::Leave) | (_, Event::Moved) => {
+            (Self::Edited { .. }, Event::Leave) | (_, Event::Changed) => {
                 *self = Self::Saved;
                 Effect::Save
             }

@@ -98,11 +98,27 @@ fn the_bar_floats_over_the_foot_of_the_page_which_ends_clear_of_it() {
 fn the_bar_stands_aside_while_a_message_is_being_written() {
     let (mut rt, open, _) = design();
     assert!(rt.find("reader-bar").is_some());
-    rt.update(|host, _| host.writing = true);
+    rt.update(|host, _| host.covering = true);
     settle(&mut rt);
     assert!(rt.find("reader-bar").is_none(), "what is written is docked over the same foot");
     assert!(rt.find(&format!("reader-message-{}-reply", open.0)).is_some(), "the message keeps its own buttons");
     assert!(type_key(&mut rt, 'r'), "and the keys still answer");
+}
+
+#[test]
+fn an_answer_written_under_the_conversation_stands_under_its_last_message_in_place_of_the_bar() {
+    let (mut rt, open, _) = design();
+    rt.update(|host, _| host.answering = true);
+    settle(&mut rt);
+    assert!(rt.find("reader-bar").is_none(), "the answer is where the bar would start one");
+    let page = shown(&rt, &format!("reader-{}", open.0)).rect;
+    rt.wheel(page[0] + page[2] / 2.0, page[1] + page[3] / 2.0, -100_000.0);
+    settle(&mut rt);
+    let last = shown(&rt, &format!("reader-message-{}", open.0)).rect;
+    let answer = shown(&rt, "answer-here").rect;
+    assert!(answer[1] >= last[1] + last[3], "{answer:?} under {last:?}");
+    assert!(answer[1] + answer[3] <= page[1] + page[3], "scrolled to, it ends inside the page");
+    assert!((answer[0] - last[0]).abs() < 0.5 && (answer[2] - last[2]).abs() < 0.5, "as wide as the cards");
 }
 
 #[test]

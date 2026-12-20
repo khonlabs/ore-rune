@@ -38,7 +38,7 @@ fn removing_an_account_in_settings_takes_it_and_what_the_window_held_of_it() {
     let personal = Prefill { account: Some(fixture::PERSONAL), ..Prefill::default() };
     rt.update(|app, _| assert!(composer::open(app, Request::New(Box::new(personal)))));
     settle(&mut rt, &woken);
-    assert!(rt.find("composer-1-panel").is_some() && rt.find("composer-2-panel").is_some());
+    assert!(rt.find("composer-1-inline").is_some() && rt.find("composer-2-panel").is_some());
 
     press(&mut rt, Key::Text(",".to_owned()), command());
     settle(&mut rt, &woken);
