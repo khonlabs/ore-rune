@@ -7,6 +7,7 @@ use ore_core::{
 };
 use ore_ui::format;
 
+use crate::answering::{self, Carrying};
 use crate::asking::Asking;
 use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::writing::Writing;
@@ -123,9 +124,13 @@ pub(crate) fn open_with_files<H: ComposerHost>(
 }
 
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
-/// it. Nothing happens once it has started or closed.
+/// it; or has one the person made a forward of carry it ([`answering::carry`]). Nothing happens
+/// once it has started, waiting for nothing more, or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {
     let Some(composer) = host.dock().composer(id) else { return };
+    if composer.carrying == Carrying::Asked {
+        return answering::carry(host, id, original);
+    }
     let Stage::Preparing(saying) = &composer.stage else { return };
     let (opened_for, saying) = (composer.opened_for, saying.clone());
     let draft_id = host.new_draft_id();
@@ -138,9 +143,14 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
     let dock = host.dock_mut();
     match started {
         Some((writing, alert)) => {
+            let carrying = match opened_for {
+                Opened::Answer(_, Answer::Forward) => Carrying::Carried(writing.draft.files.clone()),
+                Opened::Answer(..) | Opened::Edit(_) | Opened::New => Carrying::Nothing,
+            };
             dock.start(id, writing);
             if let Some(composer) = dock.composer_mut(id) {
                 composer.asking = alert;
+                composer.carrying = carrying;
             }
         }
         // No account left to write from.
@@ -239,7 +249,7 @@ fn blank(
 
 /// What a forward says it left out: the original's text, read only as far as its preview, or its
 /// files that couldn't be read.
-fn forward_incomplete(text_missing: bool, missing: &[String]) -> Option<Asking> {
+pub(crate) fn forward_incomplete(text_missing: bool, missing: &[String]) -> Option<Asking> {
     let said = match (text_missing, missing.is_empty()) {
         (false, true) => return None,
         (true, true) => "The original message couldn’t be read in full, so only its preview is included.".to_owned(),

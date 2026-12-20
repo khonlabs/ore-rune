@@ -29,6 +29,18 @@ const ALLOW: &[AllowRow] = &[
     ),
     AllowRow::new(
         "pop-out",
+        "-written-answer-",
+        "composer-1-answer-forward",
+        "an answer switched to another way takes the last way's place at once, as a message the reader steps to does",
+    ),
+    AllowRow::new(
+        "ink-overlap",
+        "content/label",
+        "composer-1-answer-forward",
+        "the menu of ways to answer fades as it closes, floating over the forward that comes up under it",
+    ),
+    AllowRow::new(
+        "pop-out",
         "-preparing",
         "reader-reply",
         "an answer's loader gives way at once to what it waited for",
@@ -370,6 +382,7 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         ("reading: read down".into(), Box::new(read_down)),
         played("reading", &["reader-reply"]),
         played("reading", &["reader-reply", "composer-1-pop-out"]),
+        played("reading", &["reader-reply", "composer-1-kind", "composer-1-answer-forward"]),
         ("browsing: newer mail".into(), Box::new(newer_mail)),
     ];
     motion_gate::gate_rows(cells, ALLOW);

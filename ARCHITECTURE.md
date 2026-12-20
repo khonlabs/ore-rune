@@ -2120,9 +2120,20 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     (`surface::card`, ขึ้นมาหนึ่งก้าว): face ของ From, ไอคอนชนิดคำตอบ, ชื่อผู้รับบรรทัดเดียว (กดแล้วแสดง To/Cc/Bcc แทน:
     `Writing::shows_recipients`), Pop Out; ข้อความเริ่ม 4 บรรทัดแล้วโตตามที่เขียน, ท้ายการ์ดเหมือน composer ที่มุม (`sheet`).
     การ์ดเลื่อนเข้ามาให้เห็นทุกครั้งที่มันขึ้น (`Tx::scroll_into_view`). ที่อื่น (calendar, page pane ปิด) คำตอบเปิดที่มุมเหมือนเดิม
+  - **เปลี่ยนชนิดคำตอบ (`answering.rs`)** — ไอคอนชนิดคำตอบ + ▾ บนการ์ดเปิดเมนูแบบ Gmail (`Asking::Answering`): Reply / Reply All /
+    Forward (radio; ชนิดที่ composer อื่นตอบข้อความนั้นอยู่แล้วกดไม่ได้), Edit Subject (pop out แล้ว keyboard ที่ Subject), Pop Out.
+    `answering::switch` คิดคำตอบใหม่จาก `compose::answer` ด้วยสิ่งที่ enclosure เก็บไว้ (`said`, `html`, รูป) แล้ว
+    `Draft::answer_as` เปลี่ยนผู้รับ หัวเรื่อง in-reply-to/references และ enclosure — สิ่งที่คนเขียน Bcc และ From คงอยู่; reply ที่ถูกเอา
+    quote ออกยังไม่มี quote. `Carrying` (`Nothing` | `Asked` | `Carried(files)`) ของแต่ละ composer: เปลี่ยนเป็น Forward ขอ
+    `read_message(files: true)` (`Asked`; `Dock::is_preparing`/`is_settled` รอมัน) → `start::read` ส่งให้ `answering::carry` ซึ่งแนบไฟล์
+    และใส่ข้อความเต็มของเมล เก็บทันที (`autosave::Event::Changed`); เปลี่ยนกลับเป็น reply เอาเฉพาะไฟล์ที่ forward พามาออก. ไฟล์ที่
+    พามาไม่นับว่าคนเขียน (`Composer::wrote_in`, `Draft::says_anything` ไม่นับไฟล์) forward ที่ไม่ได้เขียนอะไรจึงหายไปเมื่อออกจาก
+    conversation
+    ส่วนที่เขียนของการ์ดมี key ตามชนิดคำตอบ (`composer-{n}-written-answer-{way}`) ในกรอบ `motion::stepping`: เปลี่ยนชนิดแล้วของเดิมไป
+    ทันทีและของใหม่จางเข้าที่เดิม แทนการไหลผ่านกันระหว่าง field และ forward ที่เพิ่งแสดง
   - `composer::follow_reader(host)` จาก `App::poll`: คำตอบที่ reader ไม่แสดง conversation ของมันแล้ว — ข้อความที่ตอบหายไป
-    → ไปมุม (ที่เขียนไว้ยังอยู่); ยังไม่ได้เขียนอะไร (`Draft::says_anything`: ข้อความของคนเขียนนอกจาก signature, ไฟล์, รูป) → ทิ้ง;
-    เขียนแล้ว → ออกจากข้างหน้า รอ conversation ของมันกลับมา. ขอคำตอบเดิมจากที่ที่ไม่เห็น conversation ของมันพามันไปมุม
+    → ไปมุม (ที่เขียนไว้ยังอยู่); ยังไม่ได้เขียนอะไร (ข้อความของคนเขียนนอกจาก signature, รูป, ไฟล์ที่เขาแนบเอง) → ทิ้ง;
+    เขียนแล้ว (`Composer::wrote_in`) → ออกจากข้างหน้า รอ conversation ของมันกลับมา. ขอคำตอบเดิมจากที่ที่ไม่เห็น conversation ของมันพามันไปมุม
   - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
     `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
     (quote ได้แค่ preview, ไฟล์ที่หาไม่เจอ) composer บอก

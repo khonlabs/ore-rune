@@ -24,6 +24,7 @@
 
 #![forbid(unsafe_code)]
 
+mod answering;
 mod asking;
 mod assist;
 mod autosave;
@@ -291,7 +292,7 @@ pub fn shortcuts() -> ShortcutGroup {
 
 /// Keeps composer `id`'s draft as it stands, unless there is nothing in it or nowhere to keep it:
 /// what was kept before stays until the composer closes.
-fn save<H: ComposerHost>(host: &mut H, id: ComposerId) {
+pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(writing) = host.dock().writing(id) else { return };
     if writing.draft.has_content() && following::is_kept_somewhere(host, id) {
         let (draft, taken_from) = (writing.draft.clone(), writing.taken_from);

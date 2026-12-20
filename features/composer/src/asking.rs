@@ -1,5 +1,6 @@
 //! What a composer asks of the person, one thing at a time, over the window while it is in front:
-//! where the message goes from (the From menu, built with its field), when to send it later (the
+//! where the message goes from (the From menu, built with its field), how it answers (the menu
+//! beside who an answer goes to, built with it), when to send it later (the
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
 //! away or close a message kept nowhere, whether to send one that might not be what they meant, and
@@ -21,6 +22,8 @@ use crate::{ComposerHost, discard, link, scheduling};
 pub(crate) enum Asking {
     /// Where it goes from: the From menu is open.
     From,
+    /// How it answers: the menu of Reply, Reply All and Forward is open.
+    Answering,
     /// When to send it later: the Schedule Send menu is open.
     Schedule,
     /// What colour to give text: the Text Colour menu is open.
@@ -61,7 +64,7 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
                 link::dialog::<H>(id, address, writing.edit(Field::Body), &scheme.kit, layer);
             }
         }
-        Some(Asking::From | Asking::Schedule | Asking::Colour) | None => {}
+        Some(Asking::From | Asking::Answering | Asking::Schedule | Asking::Colour) | None => {}
     }
 }
 

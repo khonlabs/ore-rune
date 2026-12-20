@@ -10,9 +10,11 @@
 
 use ore_core::{Answer, Draft, MessageId};
 use ore_ui::{Scheme, face, icons, motion, space, surface};
-use rune::{Edge, El, Icon, KeyEvent, Tx, col, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader};
+use rune::{Edge, El, Icon, KeyEvent, Transition, Tx, col, el, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem};
 
+use crate::answering;
+use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::{Composer, ComposerId, Opened, Seat};
 use crate::leaving::discard;
 use crate::writing::{Field, Writing};
@@ -85,7 +87,7 @@ fn moving_on<H: ComposerHost>(host: &H, composer: &Composer) -> Option<Move> {
         return None;
     }
     let gone = composer.answers().is_none_or(|message| host.store().message(message).is_none());
-    let says_nothing = composer.writing().is_none_or(|writing| !writing.draft.says_anything());
+    let says_nothing = !composer.wrote_in();
     match (gone, says_nothing) {
         (true, _) => Some(Move::ToCorner),
         (false, true) => Some(Move::Away),
@@ -109,11 +111,14 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
     frame = match composer.writing() {
         Some(writing) => {
             let head = head::<H>(host, composer, writing, scheme, layer);
+            // Keyed by how it answers: switched to another way, it is written anew, fading in
+            // where the last stood rather than reflowing through it.
             let written = col()
-                .key(id.key("written"))
+                .key(id.key(&format!("written-{}", way_key(composer))))
                 .w_full()
                 .child(sheet::message(host, id, writing, head, BODY_ROWS, scheme))
-                .children(sheet::foot(host, id, writing, scheme, layer));
+                .children(sheet::foot(host, id, writing, scheme, layer))
+                .transition(Transition::opacity());
             frame
                 .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx))
                 .child(revealed::<H>(id, written))
@@ -132,7 +137,15 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
     if composer.writing().is_some() {
         frame = sheet::takes_files::<H>(frame, id, composer.dropping, k);
     }
-    surface::card(k, frame).transition(motion::step_in(Some(Edge::Bottom)))
+    surface::card(k, motion::stepping(frame)).transition(motion::step_in(Some(Edge::Bottom)))
+}
+
+/// The key of how `composer` answers, as its menu items name it.
+fn way_key(composer: &Composer) -> &'static str {
+    match composer.opened_for {
+        Opened::Answer(_, answer) => WAYS.iter().find(|way| way.0 == answer).map_or("message", |way| way.3),
+        Opened::New | Opened::Edit(_) => "message",
+    }
 }
 
 /// `content` of composer `id`'s card, which scrolls the card into view as it comes: as the answer
@@ -156,7 +169,7 @@ fn head<H: ComposerHost>(host: &H, composer: &Composer, writing: &Writing, schem
         .gap(space::MD)
         .center_y()
         .children(sender_face(&writing.draft, scheme))
-        .child(kind(composer, k))
+        .child(ways::<H>(host, composer, k, layer))
         .child(if writing.shows_recipients { el().grow(1.0) } else { names::<H>(id, writing, k) })
         .child(
             IconButton::new(&icons::OPEN_OUTSIDE)
@@ -179,15 +192,65 @@ fn sender_face(draft: &Draft, scheme: &Scheme) -> Option<El> {
     Some(face::Face::new(&initials).tint(scheme.tint_of(&from.email)).size(face::SIZE).build(scheme))
 }
 
-/// How the composer answers, as the reader's buttons show it.
-fn kind(composer: &Composer, k: &Kit) -> El {
-    let (glyph, label): (&'static Icon, &str) = match composer.opened_for {
-        Opened::Answer(_, Answer::Reply) => (&icons::REPLY, "Reply"),
-        Opened::Answer(_, Answer::ReplyAll) => (&icons::REPLY_ALL, "Reply All"),
-        Opened::Answer(_, Answer::Forward) => (&icons::FORWARD, "Forward"),
-        Opened::New | Opened::Edit(_) => (&icons::COMPOSE, "Message"),
+/// The ways to answer, each with its glyph as the reader's buttons show it and its menu item's key.
+const WAYS: [(Answer, &Icon, &str, &str); 3] = [
+    (Answer::Reply, &icons::REPLY, "Reply", "answer-reply"),
+    (Answer::ReplyAll, &icons::REPLY_ALL, "Reply All", "answer-reply-all"),
+    (Answer::Forward, &icons::FORWARD, "Forward", "answer-forward"),
+];
+
+/// How the composer answers, its glyph a press away from the menu that switches it, as Gmail's
+/// beside who an answer goes to: Reply, Reply All and Forward ([`answering::switch`]), a way
+/// another composer answers the message already offered but not taken; then Edit Subject and Pop
+/// Out, which move it to the corner, where its subject shows.
+fn ways<H: ComposerHost>(host: &H, composer: &Composer, k: &Kit, layer: &mut Vec<El>) -> El {
+    let id = composer.id;
+    let answering = match composer.opened_for {
+        Opened::Answer(_, answer) => Some(answer),
+        Opened::New | Opened::Edit(_) => None,
     };
-    icon(glyph, 16.0).color(k.c.icon_muted).label(label).key(composer.id.key("kind"))
+    let (glyph, label) = WAYS
+        .iter()
+        .find(|way| Some(way.0) == answering)
+        .map_or((&icons::COMPOSE, "Message"), |&(_, glyph, label, _)| (glyph, label));
+    let trigger = row()
+        .key(id.key("kind"))
+        .padding(space::XS)
+        .center_y()
+        .radius(k.radius.sm)
+        .role("button")
+        .label(format!("Type of Response: {label}"))
+        .child(icon(glyph, 16.0).color(k.c.icon_muted))
+        .child(icon(k.glyph.chevron_down, 12.0).color(k.c.icon_muted))
+        .on_press(move |host: &mut H| {
+            let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::Answering));
+            if open { stop_asking(host, id) } else { ask(host, id, Asking::Answering) }
+        });
+    let menu = Menu::new(id.key("ways"))
+        .label("Type of Response")
+        .trigger(k.interactive(trigger))
+        .open(matches!(composer.asking, Some(Asking::Answering)))
+        .on_close(move |host: &mut H| stop_asking(host, id));
+    let items = WAYS.iter().map(|&(answer, glyph, label, key)| {
+        let item = MenuItem::new(label).key(id.key(key)).icon(glyph).radio(answering == Some(answer));
+        if answering == Some(answer) || answering::can_switch(host, id, answer) {
+            item.on_select_tx(move |host: &mut H, tx: &mut Tx| answering::switch(host, id, answer, tx.clock()))
+        } else {
+            item.aria_disabled(true).help("Another message answers this way already")
+        }
+    });
+    let edit_subject = MenuItem::new("Edit Subject").key(id.key("edit-subject")).on_select(move |host: &mut H| {
+        pop_out(host, id);
+        if let Some(writing) = host.dock_mut().writing_mut(id) {
+            writing.focus(Field::Subject);
+        }
+    });
+    let pop_out_item = MenuItem::new("Pop Out").key(id.key("pop-out-item")).icon(&icons::OPEN_OUTSIDE).on_select(
+        move |host: &mut H| {
+            pop_out(host, id);
+        },
+    );
+    items.fold(menu, Menu::item).separator().item(edit_subject).item(pop_out_item).build(k, layer)
 }
 
 /// Who the answer goes to, by name, on one line: a press shows To, Cc and Bcc in its place, the
@@ -217,6 +280,7 @@ fn names<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit) -> El {
 
 /// Moves composer `id` to the corner, as Gmail's Pop Out does, with the keyboard where it was.
 pub(crate) fn pop_out<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    stop_asking(host, id);
     let dock = host.dock_mut();
     dock.pop_out(id);
     dock.bring_forward(id);

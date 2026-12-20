@@ -8,6 +8,7 @@ use ore_core::{Answer, Enclosure, InlineImage, MessageId};
 use rune::TextEdit;
 use rune_kit::DateTimeFieldState;
 
+use crate::answering::Carrying;
 use crate::asking::Asking;
 use crate::writing::{Field, Writing};
 
@@ -61,6 +62,8 @@ pub(crate) struct Composer {
     pub(crate) asking: Option<Asking>,
     /// Whether files are being dragged over it.
     pub(crate) dropping: bool,
+    /// The files of the message it forwards it carries, or waits for.
+    pub(crate) carrying: Carrying,
 }
 
 impl Composer {
@@ -84,6 +87,15 @@ impl Composer {
             Opened::Answer(message, _) => Some(message),
             Opened::New | Opened::Edit(_) => None,
         }
+    }
+
+    /// Whether the person wrote anything in it themselves: words, a picture, or a file besides
+    /// those it carries.
+    pub(crate) fn wrote_in(&self) -> bool {
+        self.writing().is_some_and(|writing| {
+            let draft = &writing.draft;
+            draft.says_anything() || draft.files.iter().any(|file| !self.carrying.carries(file))
+        })
     }
 
     /// The title bar's words.
@@ -139,7 +151,10 @@ impl Dock {
     /// Whether no composer waits for what the host reads for it: a message to start from, or files
     /// to attach.
     pub fn is_settled(&self) -> bool {
-        self.composers.iter().all(|composer| composer.writing().is_some_and(|writing| writing.coming.is_empty()))
+        let settled = |composer: &Composer| {
+            composer.carrying != Carrying::Asked && composer.writing().is_some_and(|writing| writing.coming.is_empty())
+        };
+        self.composers.iter().all(settled)
     }
 
     /// Whether the composer in front asks the person something over the window: what nothing
@@ -154,10 +169,12 @@ impl Dock {
         self.composers.iter().any(|composer| composer.seat == Seat::Corner)
     }
 
-    /// Whether composer `id` is open and waits for what it starts from: the message it answers,
-    /// or a draft written elsewhere.
+    /// Whether composer `id` is open and waits for what the host reads of a message for it: the
+    /// message it answers, a draft written elsewhere, or the files of the one it now forwards.
     pub fn is_preparing(&self, id: ComposerId) -> bool {
-        self.composer(id).is_some_and(|composer| matches!(composer.stage, Stage::Preparing(_)))
+        self.composer(id).is_some_and(|composer| {
+            matches!(composer.stage, Stage::Preparing(_)) || composer.carrying == Carrying::Asked
+        })
     }
 
     /// Whether the composer in front is written in: one that can take text put into its message
@@ -251,7 +268,8 @@ impl Dock {
     pub(crate) fn add(&mut self, opened_for: Opened, seat: Seat, stage: Stage) -> ComposerId {
         self.next += 1;
         let id = ComposerId(self.next);
-        self.composers.push(Composer { id, opened_for, seat, stage, asking: None, dropping: false });
+        let carrying = Carrying::Nothing;
+        self.composers.push(Composer { id, opened_for, seat, stage, asking: None, dropping: false, carrying });
         self.bring_forward(id);
         id
     }
