@@ -37,6 +37,43 @@ pub fn day(day: Date, now: Timestamp) -> String {
     day_in(day, now, &zone())
 }
 
+/// A stretch of time a list newest first is headed by, counted on the calendar where the person is
+/// as [`short_date`] counts: the rows under `Today` show their time, those under `Yesterday` say
+/// so, those under `Previous 7 Days` their weekday, and the rest their date, a month at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Period {
+    /// The day it is, and any time still to come on a clock set wrong, which lists first.
+    Today,
+    Yesterday,
+    /// The five days before yesterday.
+    Week,
+    /// The month that began on `first`, short of the days above; `this_year` while it is in the
+    /// year it is now.
+    Month {
+        first: Date,
+        this_year: bool,
+    },
+}
+
+impl Period {
+    /// The period `at` falls in, seen from `now`.
+    pub fn of(at: Timestamp, now: Timestamp) -> Self {
+        period_in(at, now, &zone())
+    }
+
+    /// What its header says: `Today`, `Yesterday`, `Previous 7 Days`, then the month (`November`),
+    /// with its year before this one (`December 2025`).
+    pub fn title(self) -> String {
+        match self {
+            Self::Today => "Today".to_owned(),
+            Self::Yesterday => "Yesterday".to_owned(),
+            Self::Week => "Previous 7 Days".to_owned(),
+            Self::Month { first, this_year: true } => first.strftime("%B").to_string(),
+            Self::Month { first, this_year: false } => first.strftime("%B %Y").to_string(),
+        }
+    }
+}
+
 /// When the day `at` falls on ends in the person's time zone: when what `short_date` says of any
 /// time moves on.
 pub fn day_end(at: Timestamp) -> Timestamp {
@@ -154,6 +191,17 @@ fn short_date_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
         2..=6 => at.strftime("%a").to_string(),
         _ if at.year() == today.year() => at.strftime("%-d %b").to_string(),
         _ => at.strftime("%-d %b %Y").to_string(),
+    }
+}
+
+fn period_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> Period {
+    let day = at.to_zoned(tz.clone()).date();
+    let today: Date = now.to_zoned(tz.clone()).date();
+    match today.duration_since(day).as_hours() / 24 {
+        ..=0 => Period::Today,
+        1 => Period::Yesterday,
+        2..=6 => Period::Week,
+        _ => Period::Month { first: day.first_of_month(), this_year: day.year() == today.year() },
     }
 }
 

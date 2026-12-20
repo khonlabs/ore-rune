@@ -44,6 +44,34 @@ fn a_chats_days_read_today_yesterday_then_their_date() {
 }
 
 #[test]
+fn a_list_is_headed_by_today_yesterday_the_week_before_then_each_month() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    // Saturday 5 December 2026, noon in Bangkok.
+    let now = at("2026-12-05T05:00:00Z");
+    let period = |s: &str| period_in(at(s), now, &bangkok);
+    let month = |s: &str, this_year| Period::Month { first: s.parse().unwrap(), this_year };
+    // 23:30 UTC on the 4th is already the 5th in Bangkok.
+    assert_eq!(period("2026-12-04T23:30:00Z"), Period::Today);
+    assert_eq!(period("2026-12-07T05:00:00Z"), Period::Today, "a time still to come lists first");
+    assert_eq!(period("2026-12-04T02:00:00Z"), Period::Yesterday);
+    assert_eq!(period("2026-12-03T02:00:00Z"), Period::Week);
+    assert_eq!(period("2026-11-29T02:00:00Z"), Period::Week, "as far back as a row shows its weekday");
+    assert_eq!(period("2026-11-28T02:00:00Z"), month("2026-11-01", true));
+    assert_eq!(period("2026-12-01T02:00:00Z"), Period::Week);
+    assert_eq!(period("2025-12-03T02:00:00Z"), month("2025-12-01", false));
+}
+
+#[test]
+fn a_periods_header_names_the_month_and_its_year_before_this_one() {
+    let month = |s: &str, this_year| Period::Month { first: s.parse().unwrap(), this_year };
+    assert_eq!(Period::Today.title(), "Today");
+    assert_eq!(Period::Yesterday.title(), "Yesterday");
+    assert_eq!(Period::Week.title(), "Previous 7 Days");
+    assert_eq!(month("2026-11-01", true).title(), "November");
+    assert_eq!(month("2025-12-01", false).title(), "December 2025");
+}
+
+#[test]
 fn a_time_still_to_come_shows_its_date() {
     let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
     let now = at("2026-12-05T05:00:00Z");

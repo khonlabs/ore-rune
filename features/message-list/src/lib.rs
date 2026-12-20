@@ -36,7 +36,9 @@
 //! the foot of the list goes up to it, or the list goes up on its own.
 //!
 //! Each row shows as much of its message as the person chose ([`MessageListHost::density`]): in
-//! full, three lines of it, or compact, one ([`row_height`]).
+//! full, three lines of it, or compact, one ([`row_height`]). The rows lie under headers naming
+//! the period their mail came in, Today, Yesterday, the week before, then month by month
+//! ([`Period`]), each held at the top while its rows scroll under it.
 
 #![forbid(unsafe_code)]
 
@@ -45,6 +47,7 @@ mod checking;
 mod excerpts;
 mod field;
 mod hover;
+mod lines;
 mod motion;
 mod newer;
 mod older;
@@ -68,6 +71,7 @@ use ore_core::server_search;
 use ore_core::{
     Category, Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TabCounts, Tabs, Timestamp,
 };
+use ore_ui::format::Period;
 use ore_ui::{Scheme, format, space, widgets};
 use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
 
@@ -75,6 +79,8 @@ pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
 pub use hover::RowAct;
+pub use lines::HEADER_HEIGHT;
+use lines::{Line, Lines};
 pub use motion::{Shown, shown};
 use newer::Place;
 pub use newer::came;
@@ -163,13 +169,16 @@ pub trait MessageListHost: 'static {
 pub struct MessageList {
     /// The rows shown, kept until what they come from changes.
     rows: Selector<Gathering>,
+    /// The rows under the headers of their periods, kept until the rows or the day change.
+    lines: Selector<Lines>,
     /// What the search field holds.
     field: TextEdit,
     search: Search,
     /// Where a search looks; back to All Mail when the search ends.
     within: Within,
     excerpts: Excerpts,
-    /// The rows on screen, by index, as they were last seen.
+    /// The rows on screen, by index among the rows (not the lines, headers among them), as they
+    /// were last seen.
     visible: Range<usize>,
     /// What the list showed when its rows on screen were last seen.
     seen_in: Option<List>,
@@ -277,6 +286,17 @@ pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
             })
         }
     }
+}
+
+/// The rows as the list lays them out: each run of them in one period under its header. Put
+/// together once per change to the rows, or to the day their periods count from.
+fn lines<H: MessageListHost>(host: &H) -> Rc<Lines> {
+    let rows = rows(host);
+    let (list, store) = (host.message_list(), host.store());
+    list.lines.get_or_compute((list.rows.revision(), list.dates_until), || {
+        let now = format::now();
+        Lines::of(&rows, |row| store.message(row).map(|message| Period::of(message.received, now)))
+    })
 }
 
 /// The rows as what is chosen reads them ([`MessageListHost::choose`]): each conversation's row
@@ -417,9 +437,10 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .map(row::key);
     let row_scheme = Rc::new(scheme.clone());
     let now = format::now();
+    let laid_out = lines(host);
     // While the servers hold older mail, or have something to say of a search, a footer row
     // follows the last message's.
-    let count = ids.len() + usize::from(older::has_footer(host) || servers::has_footer(host));
+    let count = laid_out.len() + usize::from(older::has_footer(host) || servers::has_footer(host));
     let footer_key = if list.search.shown().is_some() { servers::FOOTER } else { older::FOOTER };
     let density = host.density();
     let rows_el = col()
@@ -432,28 +453,41 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .virtual_rows(
             count,
             row_height(density),
-            move |host: &H, i| match rows(host).get(i) {
-                Some(id) => Cow::Owned(row::key(*id)),
+            move |host: &H, i| match lines(host).get(i) {
+                Some(Line::Header(period)) => Cow::Owned(lines::key(period)),
+                Some(Line::Row(id)) => Cow::Owned(row::key(id)),
                 None => Cow::Borrowed(footer_key),
             },
-            move |host: &H, i| match rows(host).get(i) {
-                Some(_) => row::build(host, i, &row_scheme, now),
+            move |host: &H, i| match lines(host).get(i) {
+                Some(Line::Header(period)) => lines::header(period, &row_scheme.kit),
+                Some(Line::Row(id)) => row::build(host, id, &row_scheme, now),
                 None if host.message_list().search.shown().is_some() => servers::footer(host, &row_scheme),
                 None => older::footer(host, &row_scheme),
             },
         )
-        // Every message's row is as tall as its density, known before it is built: another
-        // density takes the rows out of view to their new height at once, the footer measured.
-        .virtual_row_heights(|host: &H, i| rows(host).get(i).map(|_| row_height(host.density())))
+        // Every header and message's row is as tall as it is known to be before it is built:
+        // another density takes the rows out of view to their new height at once, the footer
+        // measured.
+        .virtual_row_heights(|host: &H, i| {
+            lines(host).get(i).map(|line| match line {
+                Line::Header(_) => HEADER_HEIGHT,
+                Line::Row(_) => row_height(host.density()),
+            })
+        })
         .virtual_row_heights_version(density)
+        .virtual_sticky_headers(laid_out.headers().to_vec())
         .reveal_selected(true)
         .virtual_selected_row(focus.as_deref())
         .on_visible_rows(|host: &mut H, visible| {
+            let visible = lines(host).rows_among(visible);
             seen(host, visible);
             ask_excerpts(host);
             older::ask(host) | servers::ask_more(host)
         })
-        .on_fully_visible_rows(|host: &mut H, whole| newer::in_view(host, whole));
+        .on_fully_visible_rows(|host: &mut H, whole| {
+            let whole = lines(host).rows_among(whole);
+            newer::in_view(host, whole)
+        });
 
     col().key(scroll_key(host)).w_full().grow(1.0).min_h(0.0).px(space::SM).scroll(ScrollSpec::default()).child(rows_el)
 }

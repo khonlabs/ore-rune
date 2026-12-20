@@ -10,7 +10,7 @@ use rune::{Color, El, Mods, PointerPress, TextStyle, Tx, col, el, icon, row, tex
 use rune_kit::Kit;
 
 use crate::search::Marks;
-use crate::{MessageListHost, carrying, chosen_in, hover, row_height, rows};
+use crate::{MessageListHost, carrying, chosen_in, hover, row_height};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
@@ -24,15 +24,15 @@ struct Found<'a> {
     excerpt: Option<&'a str>,
 }
 
-/// Row `i`. A virtual row is built lazily, so it looks its message up again rather than trusting
-/// what the list saw when it was laid out. A draft's row goes on with it on a double-click, as a
-/// file opens from a list of files, and any row is carried out of the list by a press that
-/// travels ([`carrying`]). The pointer over a row shows what it offers ([`hover`]). How much of
-/// its message it shows is the host's [`MessageListHost::density`].
-pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>, now: Timestamp) -> El {
+/// The row of `id`. A virtual row is built lazily, so it looks its message up again rather than
+/// trusting what the list saw when it was laid out. A draft's row goes on with it on a
+/// double-click, as a file opens from a list of files, and any row is carried out of the list by a
+/// press that travels ([`carrying`]). The pointer over a row shows what it offers ([`hover`]). How
+/// much of its message it shows is the host's [`MessageListHost::density`].
+pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Scheme>, now: Timestamp) -> El {
     let store = host.store();
     let density = host.density();
-    let Some(message) = rows(host).get(i).and_then(|id| store.message(*id)) else {
+    let Some(message) = store.message(id) else {
         return el().h(row_height(density));
     };
     let list = host.message_list();
@@ -40,7 +40,6 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .search
         .shown()
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
-    let id = message.id;
     // The message chosen of it: its own, or one of the conversation it stands for.
     let chosen_as = chosen_in(host, id);
     let chosen = chosen_as.is_some_and(|message| host.selection().contains(message));
@@ -74,8 +73,8 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
     let actions = hover::actions(host, message, &gist, density, &scheme.kit);
     let said = Said { message, gist: &gist, found, scheme, now };
     let lines = match density {
-        Density::Full => said.full::<H>(),
-        Density::Compact => said.compact::<H>(),
+        Density::Full => said.full(),
+        Density::Compact => said.compact(),
     };
     let content = frame::<H>(message, &gist, look, face, lines, density, &scheme.kit).child(actions);
     let row = carrying::source::<H>(content, id, scheme);
@@ -151,30 +150,25 @@ struct Said<'a> {
 }
 
 impl Said<'_> {
-    /// In full, three lines: who wrote and when, the subject, and the start of what it says.
-    fn full<H: MessageListHost>(&self) -> El {
-        let (k, m, gist) = (&self.scheme.kit, self.message, self.gist);
-        let mut top = row().w_full().gap(space::XS).center_y();
-        if let Some(important) = gist.important {
-            top = top.child(hover::importance::<H>(m.id, important, self.scheme));
-        }
-        top = top.child(self.sender().shrink()).children(self.count()).child(el().grow(1.0));
-        top = top.children(self.files()).child(hover::flag::<H>(m.id, gist, self.scheme)).child(self.date());
-        let body = self.found.as_ref().and_then(|found| found.excerpt).unwrap_or(&m.preview);
-        let preview = self.marked(|marks| &marks.body, body).font(k.ty.small).color(k.c.text_faint).truncate();
-        col().grow(1.0).shrink().child(top).child(self.subject_line().w_full()).child(preview)
+    /// In full, three lines: who wrote, what it is marked as and when, the subject, and the start
+    /// of what it says.
+    fn full(&self) -> El {
+        let top = row()
+            .w_full()
+            .gap(space::XS)
+            .center_y()
+            .child(self.sender().shrink())
+            .children(self.count())
+            .child(el().grow(1.0))
+            .children(self.ends());
+        col().grow(1.0).shrink().child(top).child(self.subject_line().w_full()).child(self.preview().w_full())
     }
 
-    /// Compact, one line: the flag and importance as Gmail's star and marker lead it, then who
-    /// wrote in a column of their own, the subject, and when. No preview: the line is the row.
-    fn compact<H: MessageListHost>(&self) -> El {
-        let (m, gist) = (self.message, self.gist);
-        // A slot as wide on every row, so the senders line up whether or not a row's account
-        // marks importance.
-        let mut marks = row().w(MARKS).gap(space::SM).center_y().child(hover::flag::<H>(m.id, gist, self.scheme));
-        if let Some(important) = gist.important {
-            marks = marks.child(hover::importance::<H>(m.id, important, self.scheme));
-        }
+    /// Compact, one line, as Gmail's and Superhuman's: who wrote in a column of their own, the
+    /// subject with the start of what it says after it in the faint ink, what it is marked as, and
+    /// when. The subject keeps its room; the preview has what is left.
+    fn compact(&self) -> El {
+        let m = self.message;
         let sender = row()
             .key(format!("message-{}-sender", m.id.0))
             .w(SENDER_COLUMN)
@@ -184,18 +178,49 @@ impl Said<'_> {
             .center_y()
             .child(self.sender().shrink())
             .children(self.count());
-        let subject = self.subject_line().grow(1.0).shrink().min_w(0.0);
-        row()
+        let said = row()
             .grow(1.0)
-            .shrink()
             .min_w(0.0)
             .gap(space::SM)
             .center_y()
-            .child(marks)
-            .child(sender)
-            .child(subject)
-            .children(self.files())
-            .child(self.date())
+            .child(self.subject_line().shrink().min_w(0.0))
+            .child(self.preview().grow(1.0).min_w(0.0));
+        row().grow(1.0).shrink().min_w(0.0).gap(space::SM).center_y().child(sender).child(said).children(self.ends())
+    }
+
+    /// The start of what it says, in the faint ink: where a search found its words in the body,
+    /// the excerpt round them in its place.
+    fn preview(&self) -> El {
+        let k = &self.scheme.kit;
+        let body = self.found.as_ref().and_then(|found| found.excerpt).unwrap_or(&self.message.preview);
+        self.marked(|marks| &marks.body, body).font(k.ty.small).color(k.c.text_faint).truncate()
+    }
+
+    /// What closes the row's first line: a paperclip while it carries files, what it is marked
+    /// as, and when it came.
+    fn ends(&self) -> impl Iterator<Item = El> {
+        self.files().into_iter().chain(self.marks()).chain([self.date()])
+    }
+
+    /// What it is marked as, only while it is, as Apple Mail and Notion Mail show it at the
+    /// row's end, and as the reader's header does: important in the muted ink, flagged in the
+    /// signal colour. Glyphs alone: the row's buttons turn either over ([`hover::actions`]).
+    /// Keyed `message-{id}-marked-important` and `message-{id}-flagged`.
+    fn marks(&self) -> impl Iterator<Item = El> {
+        let (c, id) = (&self.scheme.kit.c, self.message.id.0);
+        let important = (self.gist.important == Some(true)).then(|| {
+            icon(&icons::IMPORTANT_FILLED, MARK)
+                .color(c.icon_muted)
+                .label("Important")
+                .key(format!("message-{id}-marked-important"))
+        });
+        let flagged = self.gist.flagged.then(|| {
+            icon(&icons::FLAG_FILLED, MARK)
+                .color(self.scheme.signal)
+                .label("Flagged")
+                .key(format!("message-{id}-flagged"))
+        });
+        important.into_iter().chain(flagged)
     }
 
     /// Who wrote, heavier while any of it is unread.
@@ -225,13 +250,13 @@ impl Said<'_> {
             .iter()
             .take(MOST_CHIPS)
             .fold(row().gap(space::XS).center_y(), |line, label| line.child(chip(label, self.scheme)))
-            .child(self.marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate().grow(1.0).min_w(0.0))
+            .child(self.marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate().shrink().min_w(0.0))
     }
 
     /// A paperclip while it carries files.
     fn files(&self) -> Option<El> {
         let c = &self.scheme.kit.c;
-        self.gist.files.then(|| icon(&icons::PAPERCLIP, 12.0).color(c.icon_muted).label("Has attachments"))
+        self.gist.files.then(|| icon(&icons::PAPERCLIP, MARK).color(c.icon_muted).label("Has attachments"))
     }
 
     fn date(&self) -> El {
@@ -256,8 +281,8 @@ impl Said<'_> {
 const SENDER_COLUMN: f32 = 20.0 * space::GRID;
 /// The most of a compact row the sender's column takes, so a narrow list keeps room for subjects.
 const SENDER_SHARE: f32 = 1.0 / 3.0;
-/// How wide the slot leading a compact row is: the flag and the importance marker, side by side.
-const MARKS: f32 = 2.0 * hover::MARKER + space::SM;
+/// How large the glyphs at the end of a row's first line are: the paperclip and the marks.
+const MARK: f32 = 12.0;
 
 /// Row `m` as it looks, its `lines` beside its sender's `face`, standing out as `look` says.
 fn frame<H: MessageListHost>(
@@ -276,6 +301,12 @@ fn frame<H: MessageListHost>(
     let mut name = if gist.unread { format!("Unread, {sender}, {subject}") } else { format!("{sender}, {subject}") };
     if gist.count > 1 {
         name = format!("{name}, {} messages", gist.count);
+    }
+    if gist.important == Some(true) {
+        name = format!("{name}, important");
+    }
+    if gist.flagged {
+        name = format!("{name}, flagged");
     }
     if !gist.labels.is_empty() {
         name = format!("{name}, labelled {}", gist.labels.join(", "));
