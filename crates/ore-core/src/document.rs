@@ -10,6 +10,7 @@
 //! unset is Ore's to decide: the reader's type, size and ink.
 
 mod fresh;
+mod layout;
 mod link;
 pub mod look;
 mod markdown;
@@ -21,6 +22,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 pub use fresh::{Fresh, fresh};
+pub use layout::{Approximation, Approximations, Layout, LayoutChoice};
 pub use link::{Destination, Href, LinkCheck, LinkRisk};
 pub use look::{
     Alignment, Backdrop, BackdropFit, Border, Case, Color, ColorScheme, Length, LineHeight, Look, Margin, Px, Side,
@@ -47,6 +49,8 @@ pub struct Document {
     scheme: Option<ColorScheme>,
     /// How a dark window reads the page, where that is not as this reading is.
     dark: Option<Box<Document>>,
+    /// See [`Document::approximations`].
+    approximations: Approximations,
 }
 
 impl Document {
@@ -56,7 +60,12 @@ impl Document {
         let mut coloured = false;
         visit(&blocks, &mut |block| coloured |= block.colours());
         let scheme = coloured.then_some(ColorScheme::Light);
-        Self { blocks, sources, scheme, dark: None }
+        Self { blocks, sources, scheme, dark: None, approximations: Approximations::default() }
+    }
+
+    /// The page, whose drawing comes near it in `approximations`.
+    pub fn approximating(self, approximations: Approximations) -> Self {
+        Self { approximations, ..self }
     }
 
     /// The page read in `scheme`, a colour scheme it says it reads in: drawn on that scheme's
@@ -67,10 +76,13 @@ impl Document {
 
     /// The page as a light window reads it, and as `dark`, a dark window does, where that
     /// differs. `dark` was read on from this reading's sources, its own list starting with them,
-    /// so a picture has one id in both; each keeps the whole list.
-    pub fn with_dark(mut self, dark: Document) -> Self {
+    /// so a picture has one id in both; each keeps the whole list, and what drawing either comes
+    /// near.
+    pub fn with_dark(mut self, mut dark: Document) -> Self {
         debug_assert!(dark.sources.starts_with(&self.sources), "a dark reading names pictures as the light one does");
         self.sources.clone_from(&dark.sources);
+        self.approximations = self.approximations.union(dark.approximations);
+        dark.approximations = self.approximations;
         self.dark = Some(Box::new(dark));
         self
     }
@@ -94,6 +106,12 @@ impl Document {
 
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
+    }
+
+    /// What drawing the page comes near rather than lays out as a browser does, in either reading
+    /// of it: none for a page drawn as it asks, and for one Ore wrote itself.
+    pub fn approximations(&self) -> Approximations {
+        self.approximations
     }
 
     /// Where the pictures come from, each once: a [`SourceId`] is a place in this list.

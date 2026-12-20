@@ -7,14 +7,20 @@
 //! and leaves out its scripts and anything hidden. Every reader here is linear in the length of
 //! what it reads, however that is crafted, and nests boxes, quotes, lists and tables at most
 //! [`MAX_NESTING`] deep.
+//!
+//! The page itself, as its sender laid it out, is made safe for a web view to lay out instead
+//! ([`original`]), by the same rules of what never runs or loads.
 
 mod css;
 mod flow;
 mod html;
+mod original;
 mod plain;
 mod tree;
 
 use ore_core::{Body, Content, Document};
+
+pub use original::{Original, original};
 
 /// The deepest boxes, rows, quotes, lists and tables nest; deeper ones are read as lines of their
 /// parent. Mail laid out in tables nests a dozen deep.

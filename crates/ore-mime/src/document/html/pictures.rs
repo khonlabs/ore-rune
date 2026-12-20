@@ -1,7 +1,9 @@
 //! Pictures: shown in a line of text or on lines of their own, in the box their styles draw
 //! round them; pictures behind boxes; and where each one's bytes are.
 
-use ore_core::document::{Backdrop, BackdropFit, Block, Frame, Href, Image, ImageSource, Length, Px, SourceId, Style};
+use ore_core::document::{
+    Approximation, Backdrop, BackdropFit, Block, Frame, Href, Image, ImageSource, Length, Px, SourceId, Style,
+};
 use ore_core::single_line;
 
 use super::super::MAX_IMAGES;
@@ -101,6 +103,7 @@ impl Builder<'_> {
             return Some(id);
         }
         if self.sources.len() >= MAX_IMAGES {
+            self.approximations.insert(Approximation::PicturesCut);
             return None;
         }
         let id = SourceId(self.sources.len() as u32);
@@ -121,7 +124,7 @@ fn attribute_dimension(value: &str) -> Option<Dimension> {
 
 /// Where a picture's bytes are: a part of the message (`cid:`), the page itself (`data:`) or the
 /// web. Any other source, a relative one included, shows nothing.
-fn image_source(src: &str) -> Option<ImageSource> {
+pub(in crate::document) fn image_source(src: &str) -> Option<ImageSource> {
     let src = src.trim();
     let (scheme, rest) = src.split_once(':')?;
     match scheme.to_ascii_lowercase().as_str() {
