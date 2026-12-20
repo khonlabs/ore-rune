@@ -1,7 +1,8 @@
 //! Panes side by side, as many as there are: each a share of the width, none narrower than it may
-//! be, a gap between every two. The person drags a gap to share the width anew between the two
-//! panes it parts, and carries a pane by its grip past its neighbours, which step aside for it. A
-//! pane comes and goes with the room it takes ([`passage`]), so that none ever lies over another.
+//! be, a [`Seam`] between every two: a gap the window shows through, or a line where they are of
+//! one surface. The person drags a seam to share the width anew between the two panes it parts,
+//! and carries a pane by its grip past its neighbours, which step aside for it. A pane comes and
+//! goes with the room it takes ([`passage`]), so that none ever lies over another.
 //!
 //! The widget knows how the width is shared and who lies where; what a pane shows, and the frame
 //! it shows it in, are the host's.
@@ -13,10 +14,14 @@ use rune::{
 };
 
 use crate::space;
+use crate::surface::LINE;
 
 /// The gap between two panes, which the person drags: as wide as the panes lie in from the
 /// window's edge, so the window shows evenly round each.
 pub const GAP: f32 = space::SM;
+/// How wide a line between two panes takes the pointer: as wide as a gap, lying half over each
+/// pane, so it is as easy to take hold of as one.
+const GRAB: f32 = GAP;
 /// How much of its neighbours' way a pane in the middle waits out before it shows, and shows no
 /// more on its own way out.
 const CLEARED: f32 = 0.5;
@@ -24,6 +29,25 @@ const CLEARED: f32 = 0.5;
 const STEP: f32 = 0.02;
 /// What shows in a gap while the pointer is on it, to say it can be dragged: how wide and how tall.
 const HANDLE: [f32; 2] = [space::XS, 4.0 * space::GRID];
+
+/// What lies between two panes side by side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seam {
+    /// A [`GAP`] the window shows through, each pane a surface of its own.
+    Gap,
+    /// A hairline in this colour, the panes one surface either side of it.
+    Line(Color),
+}
+
+impl Seam {
+    /// How much of the row's width it takes.
+    pub fn width(self) -> f32 {
+        match self {
+            Self::Gap => GAP,
+            Self::Line(_) => LINE,
+        }
+    }
+}
 
 /// One pane as the row lays it out.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,10 +75,10 @@ pub enum Carry {
 
 impl Carry {
     /// How far the pane at `index` is drawn from where it lies: the carried one with the pointer,
-    /// those it has passed a carried pane's width out of its way.
-    fn offset(self, index: usize, widths: &[f32]) -> f32 {
+    /// those it has passed a carried pane's width, and the seam after it, out of its way.
+    fn offset(self, index: usize, widths: &[f32], seam: f32) -> f32 {
         let Self::Carried { from, by, over } = self else { return 0.0 };
-        let aside = widths.get(from).copied().unwrap_or(0.0) + GAP;
+        let aside = widths.get(from).copied().unwrap_or(0.0) + seam;
         if index == from {
             by
         } else if (from + 1..=over).contains(&index) {
@@ -67,25 +91,26 @@ impl Carry {
     }
 }
 
-/// Panes side by side: `Panes::new("workspace", "tab-1", specs)`, then each pane's
+/// Panes side by side: `Panes::new("workspace", "tab-1", specs, Seam::Gap)`, then each pane's
 /// [`grip`](Panes::grip) for its header, then [`build`](Panes::build) with what they show.
 pub struct Panes {
     key: String,
     set: String,
     specs: Vec<Spec>,
+    seam: Seam,
     lane: Lane,
 }
 
 impl Panes {
-    /// `specs` in the order they lie, in the row called `key`: the gap after the pane at `i` is
-    /// `{key}-divider-{i}`. They are the panes of `set`: those of another take their place at
-    /// once, rather than come in beside them.
-    pub fn new(key: impl Into<String>, set: impl Into<String>, specs: Vec<Spec>) -> Self {
+    /// `specs` in the order they lie, `seam` between every two, in the row called `key`: the seam
+    /// after the pane at `i` is `{key}-divider-{i}`. They are the panes of `set`: those of another
+    /// take their place at once, rather than come in beside them.
+    pub fn new(key: impl Into<String>, set: impl Into<String>, specs: Vec<Spec>, seam: Seam) -> Self {
         let (key, set) = (key.into(), set.into());
-        let gaps = GAP * specs.len().saturating_sub(1) as f32;
-        let room = memo::layout_with(&key, |rect| rect[2]).map(|width| (width - gaps).max(0.0));
-        let lane = Lane::new(&specs, room);
-        Self { key, set, specs, lane }
+        let seams = seam.width() * specs.len().saturating_sub(1) as f32;
+        let room = memo::layout_with(&key, |rect| rect[2]).map(|width| (width - seams).max(0.0));
+        let lane = Lane::new(&specs, room, seam.width());
+        Self { key, set, specs, seam, lane }
     }
 
     /// `handle` as the grip of the pane at `index`: dragged, it carries the pane along the row in
@@ -131,9 +156,9 @@ impl Panes {
     }
 
     /// The row: each pane's slot holding what `contents` has for it, in the same order, and
-    /// between every two the gap that shares the width anew, handed to `shared` as every pane's
+    /// between every two the seam that shares the width anew, handed to `shared` as every pane's
     /// share. The pane `carry` carries lies over the others, with the pointer. `handle` is the
-    /// colour of what shows in a gap under the pointer.
+    /// colour of what shows on a seam under the pointer.
     pub fn build<S: 'static>(
         self,
         carry: Carry,
@@ -141,7 +166,7 @@ impl Panes {
         handle: Color,
         shared: impl Fn(&mut S, &[f32]) + 'static,
     ) -> El {
-        let Self { key, set, specs, lane } = self;
+        let Self { key, set, specs, seam, lane } = self;
         let shared = Rc::new(shared);
         let last = specs.len().saturating_sub(1);
         let mut lined = row().key(set).w_full().h_full().min_w(0.0).min_h(0.0).transition(Transition::none());
@@ -154,13 +179,13 @@ impl Panes {
                 .min_w(0.0)
                 .min_h(0.0)
                 .h_full()
-                .offset(carry.offset(index, &lane.widths()), 0.0)
+                .offset(carry.offset(index, &lane.widths(), seam.width()), 0.0)
                 .transition(if spec.joined { passage(index, last) } else { departure(passage(index, last)) })
                 .child(content.w_full().h_full().min_w(0.0).min_h(0.0));
             let slot = if carried { slot.raise().offset_motion(rune::Anim::INSTANT) } else { slot };
             lined = lined.child(slot);
             if index < last {
-                lined = lined.child(divider(&key, index, lane.clone(), handle, Rc::clone(&shared)));
+                lined = lined.child(divider(&key, index, seam, lane.clone(), handle, Rc::clone(&shared)));
             }
         }
         el().key(key).w_full().h_full().min_w(0.0).min_h(0.0).child(lined)
@@ -190,11 +215,13 @@ fn departure(passage: Transition) -> Transition {
     Transition { insertion: Effect::IDENTITY, ..passage }
 }
 
-/// The gap after the pane at `index`, which takes the pointer, `handle` showing under it, and
-/// assistive technology.
+/// The seam after the pane at `index`, which takes the pointer, `handle` showing under it, and
+/// assistive technology. A line takes the pointer as wide as a gap would, half over the pane
+/// either side, raised over both so they leave it the pointer.
 fn divider<S: 'static>(
     key: &str,
     index: usize,
+    seam: Seam,
     lane: Lane,
     handle: Color,
     shared: Rc<impl Fn(&mut S, &[f32]) + 'static>,
@@ -210,9 +237,20 @@ fn divider<S: 'static>(
     };
     let set = Rc::new(set);
     let (dragged, stepped) = (Rc::clone(&set), Rc::clone(&set));
-    el().key(format!("{key}-divider-{index}"))
-        .w(GAP)
-        .h_full()
+    let key = format!("{key}-divider-{index}");
+    let divider = el().key(&key).h_full();
+    // Each part keyed, so that the line coming as the panes join is a line of its own, never the
+    // handle stretched into one.
+    let divider = match seam {
+        Seam::Gap => divider.w(GAP),
+        Seam::Line(color) => {
+            let past = (GRAB - LINE) / 2.0;
+            let line = el().key(format!("{key}-line")).w(LINE).h_full().fill(color);
+            divider.w(GRAB).ml(-past).mr(-past).raise().child(line.pin(Some(past), Some(0.0), None, Some(0.0)))
+        }
+    };
+    let mark = el().key(format!("{key}-handle")).size(HANDLE[0], HANDLE[1]).radius(HANDLE[0] / 2.0);
+    divider
         .role("separator")
         .orientation(Orientation::Vertical)
         .label("Resize panes")
@@ -222,7 +260,7 @@ fn divider<S: 'static>(
         .fill(Color::TRANSPARENT)
         .center()
         .hover_group_pointer()
-        .child(el().size(HANDLE[0], HANDLE[1]).radius(HANDLE[0] / 2.0).group_fill(handle))
+        .child(mark.group_fill(handle))
         // Nothing to see comes or goes with it.
         .transition(Transition::none())
         .motion_intent(MotionIntent::CUT)
@@ -257,14 +295,16 @@ struct Lane {
     shares: Vec<f32>,
     /// The narrowest each may be, in points.
     least: Vec<f32>,
-    /// Points for the panes, the gaps taken off; none before the row is first laid out.
+    /// Points for the panes, the seams taken off; none before the row is first laid out.
     room: Option<f32>,
+    /// How wide each seam between two panes is.
+    seam: f32,
 }
 
 impl Lane {
     /// The shares `specs` ask for, those that would leave a pane under its least made up from the
     /// others'. Where the room can't hold every pane's least, it is shared in proportion to them.
-    fn new(specs: &[Spec], room: Option<f32>) -> Self {
+    fn new(specs: &[Spec], room: Option<f32>, seam: f32) -> Self {
         let points = |value: f32| if value.is_finite() { value.max(0.0) } else { 0.0 };
         let least: Vec<f32> = specs.iter().map(|spec| points(spec.least)).collect();
         let asked = whole(specs.iter().map(|spec| points(spec.share)).collect());
@@ -274,7 +314,7 @@ impl Lane {
             Some(room) if least.iter().sum::<f32>() >= room => whole(least.clone()),
             Some(room) => settle(&asked, &least.iter().map(|least| least / room).collect::<Vec<_>>()),
         };
-        Self { shares, least, room }
+        Self { shares, least, room, seam }
     }
 
     /// How wide each pane is drawn, in points; nothing before the row is first laid out.
@@ -305,7 +345,7 @@ impl Lane {
     fn over(&self, from: usize, by: f32) -> usize {
         let widths = self.widths();
         let middle = |index: usize| {
-            let before: f32 = widths[..index].iter().map(|width| width + GAP).sum();
+            let before: f32 = widths[..index].iter().map(|width| width + self.seam).sum();
             before + widths[index] / 2.0
         };
         let at = middle(from) + by;

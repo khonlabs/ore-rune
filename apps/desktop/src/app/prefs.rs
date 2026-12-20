@@ -17,6 +17,7 @@ use ore_core::{AccountId, Tabs};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CustomDays, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
 use ore_feature_sidebar::Arrangement;
+use ore_ui::PaneStyle;
 use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
@@ -32,6 +33,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 const SIDEBAR_ORDER: &str = "sidebar.order";
 const CLOSED_ACCOUNTS: &str = "sidebar.closed-accounts";
 const APPEARANCE: &str = "appearance";
+/// "separate" or "joined".
+const PANES: &str = "window.panes";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
 const TEXT_SCALE: &str = "reading.text-scale-percent";
 const SENDER_LOGOS: &str = "reading.sender-logos";
@@ -134,6 +137,7 @@ impl Kept {
         let closed: Vec<u64> = prefs.get(CLOSED_ACCOUNTS).unwrap_or_default();
         let defaults = Choices::DEFAULT;
         let appearance = prefs.get::<String>(APPEARANCE).and_then(|name| Appearance::named(&name));
+        let panes = prefs.get::<String>(PANES).and_then(|name| PaneStyle::named(&name));
         let remote_content = prefs
             .get::<bool>(LOAD_REMOTE_CONTENT)
             .map(|load| if load { RemoteContent::Load } else { RemoteContent::Ask });
@@ -148,6 +152,7 @@ impl Kept {
             arrangement: Arrangement::restore(&order, closed.into_iter().map(AccountId)),
             choices: Choices {
                 appearance: appearance.unwrap_or(defaults.appearance),
+                panes: panes.unwrap_or(defaults.panes),
                 window_tabs: prefs.get(USE_TABS).unwrap_or(defaults.window_tabs),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
                 sender_logos: prefs.get(SENDER_LOGOS).unwrap_or(defaults.sender_logos),
@@ -325,6 +330,7 @@ impl Writer {
                 prefs.set(SIDEBAR_ORDER, &order).and_then(|()| prefs.set(CLOSED_ACCOUNTS, &closed))
             }
             Preference::Choice(Choice::Appearance(appearance)) => prefs.set(APPEARANCE, appearance.name()),
+            Preference::Choice(Choice::Panes(panes)) => prefs.set(PANES, panes.name()),
             Preference::Choice(Choice::WindowTabs(on)) => prefs.set(USE_TABS, &on),
             Preference::Choice(Choice::RemoteContent(remote_content)) => {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))

@@ -1,4 +1,5 @@
-//! What the person chooses in Settings for the whole app: how it looks, whether the window works in
+//! What the person chooses in Settings for the whole app: how it looks and how its panes meet,
+//! whether the window works in
 //! tabs, whether pictures on the web load unasked, whether conversations read as threads or as
 //! chats and which end of a chat is newest, how the list brings them mail newer than its top while
 //! they read further down, which tabs the Inbox has, how long a message sent can be taken back,
@@ -14,12 +15,15 @@ use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
 use ore_core::newer::Reveal;
+use ore_ui::PaneStyle;
 use rune::ColorScheme;
 
 /// The person's choices, each at its default until they change it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choices {
     pub appearance: Appearance,
+    /// How the window's panes meet: each set apart on the window, or joined edge to edge.
+    pub panes: PaneStyle,
     /// Whether the window works in tabs, a strip of them across its top, each a row of panes of its
     /// own. Off, it has the one row of panes.
     pub window_tabs: bool,
@@ -55,13 +59,14 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// The defaults: the system's appearance, tabs, pictures on the web on request, senders' logos,
+    /// The defaults: the system's appearance, panes set apart, tabs, pictures on the web on request, senders' logos,
     /// conversations as threads and the list by conversation, Gmail's tabs over the Inbox
     /// (Promotions, Social, Updates), the newest message at the top of a chat, a button for mail
     /// newer than the top of the list, five seconds to take a message back, the unread count on the icon, notifications of new mail in Primary, alerts
     /// before events, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
+        panes: PaneStyle::Separate,
         window_tabs: true,
         remote_content: RemoteContent::Ask,
         sender_logos: true,
@@ -82,6 +87,7 @@ impl Choices {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Appearance(Appearance),
+    Panes(PaneStyle),
     WindowTabs(bool),
     RemoteContent(RemoteContent),
     SenderLogos(bool),
@@ -101,6 +107,7 @@ impl Choices {
     pub fn apply(&mut self, choice: Choice) {
         match choice {
             Choice::Appearance(appearance) => self.appearance = appearance,
+            Choice::Panes(panes) => self.panes = panes,
             Choice::WindowTabs(on) => self.window_tabs = on,
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
             Choice::SenderLogos(on) => self.sender_logos = on,

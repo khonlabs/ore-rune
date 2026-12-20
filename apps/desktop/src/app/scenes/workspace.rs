@@ -3,11 +3,12 @@
 use ore_core::fixture;
 use ore_feature_settings::{Choice, Spot};
 use ore_feature_workspace::Shows;
+use ore_ui::PaneStyle;
 use rune::PointerPress;
 
 use super::super::App;
 use super::assistant::claude;
-use super::scene_reading;
+use super::{scene_open_first, scene_reading};
 
 /// A new tab beside the one the person reads in.
 pub(super) fn new_tab(s: &mut App) {
@@ -50,4 +51,17 @@ pub(super) fn minimized(s: &mut App) {
             s.workspace.minimize(pane);
         }
     }
+}
+
+/// The mail read with its panes joined: the sidebar, the top bar and the panes one surface, a line
+/// where two meet.
+pub(super) fn joined(s: &mut App) {
+    s.make_choice(Choice::Panes(PaneStyle::Joined));
+    scene_open_first(s);
+}
+
+/// …everything at once, joined.
+pub(super) fn side_by_side_joined(s: &mut App) {
+    s.make_choice(Choice::Panes(PaneStyle::Joined));
+    side_by_side(s);
 }

@@ -10,9 +10,12 @@
 //! The mail is read while the assistant is asked about it, so the sidebar folds away before any
 //! pane does, and sooner beside the assistant than without it: before the page narrows below what
 //! reads well ([`PAGE_BESIDE`]). Panes without room even then wait in the top bar ([`Fit`]).
+//!
+//! Panes set apart keep the window's margin round them and a gap between every two; joined, they
+//! reach the window's edges, a line between every two ([`PaneStyle`]).
 
 use ore_feature_workspace::{Fit, Shows, Tab};
-use ore_ui::space;
+use ore_ui::PaneStyle;
 use rune_kit::shell::PaneState;
 
 use crate::App;
@@ -21,11 +24,11 @@ use crate::App;
 /// in.
 const PAGE_BESIDE: f32 = 480.0;
 
-/// The width the panes of `tab` keep before the sidebar docks beside them: each its least, and the
-/// page what it reads well in beside the assistant.
-fn kept(tab: &Tab) -> f32 {
+/// The width the panes of `tab`, meeting as `style` has them, keep before the sidebar docks beside
+/// them: each its least, and the page what it reads well in beside the assistant.
+fn kept(tab: &Tab, style: PaneStyle) -> f32 {
     let asked = tab.has_open(Shows::Page) && tab.has_open(Shows::Chat);
-    Fit::wants(tab) + if asked { PAGE_BESIDE - Shows::Page.least() } else { 0.0 }
+    Fit::wants(tab, style.gap()) + if asked { PAGE_BESIDE - Shows::Page.least() } else { 0.0 }
 }
 
 /// How the sidebar shows in a window of some width.
@@ -39,15 +42,16 @@ pub(crate) enum Room {
 
 impl Room {
     /// The sidebar's in a window `width` points wide, for a sidebar `least` points wide at least,
-    /// beside panes that keep `panes` points.
-    fn of(width: f32, least: f32, panes: f32) -> Room {
-        let room = width - panes - around(1);
+    /// beside panes that keep `panes` points and meet as `style` has them.
+    fn of(width: f32, least: f32, panes: f32, style: PaneStyle) -> Room {
+        let room = width - panes - around(style, 1);
         if room >= least { Room::Docked(room) } else { Room::Over }
     }
 
     /// The sidebar's in the app's window, `width` points wide.
     pub(crate) fn in_window(s: &App, width: f32) -> Room {
-        Room::of(width, s.sidebar.min_width(), kept(s.workspace.tab()))
+        let style = s.choices.panes;
+        Room::of(width, s.sidebar.min_width(), kept(s.workspace.tab(), style), style)
     }
 
     /// The sidebar's in the window as it was last laid out.
@@ -56,18 +60,24 @@ impl Room {
     }
 }
 
-/// What the window keeps round its panes of its width, on `sides` sides of them: beside the
-/// docked sidebar, only past the last.
-fn around(sides: u8) -> f32 {
-    space::SM * f32::from(sides)
+/// What the window keeps round panes meeting as `style` has them, of its width, on `sides` sides
+/// of them: beside the docked sidebar, only past the last.
+fn around(style: PaneStyle, sides: u8) -> f32 {
+    style.margin() * f32::from(sides)
 }
 
 /// How much of a window `width` points wide the panes get, beside the sidebar where it is docked.
-pub(crate) fn for_panes(s: &App, width: f32) -> f32 {
+fn for_panes(s: &App, width: f32) -> f32 {
+    let style = s.choices.panes;
     match Room::in_window(s, width) {
-        Room::Docked(most) if s.sidebar.is_open() => width - docked(&s.sidebar, most).width() - around(1),
-        Room::Docked(_) | Room::Over => width - around(2),
+        Room::Docked(most) if s.sidebar.is_open() => width - docked(&s.sidebar, most).width() - around(style, 1),
+        Room::Docked(_) | Room::Over => width - around(style, 2),
     }
+}
+
+/// Which panes of the tab that shows a window `width` points wide has room for side by side.
+pub(crate) fn fit(s: &App, width: f32) -> Fit {
+    Fit::of(s.workspace.tab(), for_panes(s, width), s.choices.panes.gap())
 }
 
 /// The docked sidebar as the window shows it: as wide as the person left it, or as `most`.

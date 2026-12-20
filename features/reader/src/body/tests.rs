@@ -3,8 +3,8 @@ use ore_core::document::{
     Row, SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
 };
 use ore_core::{Document, MessageId};
-use ore_ui::Contrast;
 use ore_ui::prose::{self, TextScale};
+use ore_ui::{Contrast, PaneStyle};
 use rune::{ElementInfo, Runtime};
 
 use crate::tests::{Host, runtime, settle};
@@ -43,14 +43,14 @@ fn a_page_that_sets_colours_is_drawn_on_the_light_page_in_either_appearance() {
     let (mut rt, open) = runtime(designed);
     rt.update(|host, _| host.dark = true);
     settle(&mut rt);
-    let light = rt.state.theme.scheme(true, Contrast::Standard).pages.light.clone();
+    let light = rt.state.theme.scheme(true, Contrast::Standard, PaneStyle::Separate).pages.light.clone();
     assert_eq!(body(&rt, open).fill, light.c.page, "a white page, even in the dark");
     assert_eq!(words(&rt, "Thanks").text_color, Some(light.c.text_base), "in the light page's ink");
 
     let (mut rt, open) = runtime(Document::new(vec![paragraph("Thanks")], Vec::new()));
     rt.update(|host, _| host.dark = true);
     settle(&mut rt);
-    let dark = rt.state.theme.scheme(true, Contrast::Standard).kit.c.text_base;
+    let dark = rt.state.theme.scheme(true, Contrast::Standard, PaneStyle::Separate).kit.c.text_base;
     assert_eq!(body(&rt, open).fill.a, 0.0, "Ore's own page shows through words alone");
     assert_eq!(words(&rt, "Thanks").text_color, Some(dark));
 }
@@ -66,7 +66,7 @@ fn a_page_that_reads_in_both_schemes_is_read_the_windows_way_on_its_page() {
         .with_dark(reading(Color::rgb(32, 33, 36), "By night").drawn_in(ColorScheme::Dark));
     let (mut rt, open) = runtime(both);
     settle(&mut rt);
-    let pages = rt.state.theme.scheme(false, Contrast::Standard).pages.clone();
+    let pages = rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).pages.clone();
     assert_eq!(body(&rt, open).fill, pages.light.c.page, "the light reading on the light page");
     assert_eq!(words(&rt, "By day").text_color, Some(pages.light.c.text_base));
 
@@ -279,7 +279,8 @@ fn a_box_in_a_line_round_a_table_is_as_wide_as_its_share_of_a_column_asks() {
     let promo = Block::Inline(vec![Atom::Frame(frame(Look::default(), vec![Block::Table(table)]))]);
     let (rt, open) = runtime(Document::new(vec![promo], Vec::new()));
     let [x, _, width, _] = body(&rt, open).rect;
-    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let font =
+        prose::body(&rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit, TextScale::ACTUAL);
     let (written, _) = rune::text::measure("Stay updated at a glance", &[], font, None);
     assert!(2.0 * written < width, "the halves fit the message: {written} in {width}");
     let (stay, widget) = (words(&rt, "Stay updated at a glance"), words(&rt, "Widget").rect);
@@ -328,7 +329,7 @@ const THAI: [&str; 16] = [
 #[test]
 fn thai_written_without_spaces_wraps_between_its_words() {
     let (rt, _) = runtime(Document::new(Vec::new(), Vec::new()));
-    let kit = rt.state.theme.scheme(false, Contrast::Standard).kit.clone();
+    let kit = rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit.clone();
     let style = ore_ui::prose::body(&kit, TextScale::default());
     let sentence = THAI.concat();
     let ends: Vec<usize> = THAI
@@ -360,7 +361,7 @@ fn a_long_thai_paragraph_wraps_within_the_message() {
     let [left, _, drawn, tall] = thai.rect;
     assert!(left >= x && left + drawn <= x + width + 0.5, "{:?} within {x}..{}", thai.rect, x + width);
     // On as many lines as its words need at that width, however wide this system's Thai font is.
-    let kit = rt.state.theme.scheme(false, Contrast::Standard).kit.clone();
+    let kit = rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit.clone();
     let style = ore_ui::prose::body(&kit, TextScale::default());
     assert!(near(style.size, set.size), "measured at {} as drawn at {}", style.size, set.size);
     let (natural, _) = rune::text::measure(&long, &[], style, None);
@@ -391,7 +392,8 @@ fn a_picture_among_words_stands_between_them_in_their_line() {
     let (mut rt, open) = runtime(document);
     settle(&mut rt);
     let line = words(&rt, "Privacy NoticeSupport").rect;
-    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let font =
+        prose::body(&rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit, TextScale::ACTUAL);
     assert!(near(line[3], font.line_height), "the words and their dot on one line: {line:?}");
 
     let ([x, y, width, height], _) = rt.presented(&format!("reader-picture-{}-0", open.0)).expect("the dot shows");
@@ -411,7 +413,8 @@ fn a_picture_that_cant_show_keeps_the_room_its_page_set_between_the_words() {
     let web = Href::parse("https://cdn.x.example/dot.png").expect("an address");
     let (mut rt, _) = runtime(Document::new(vec![Block::Paragraph(footer)], vec![ImageSource::Remote(web)]));
     settle(&mut rt);
-    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let font =
+        prose::body(&rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit, TextScale::ACTUAL);
     let [wide, _] = words(&rt, "Privacy NoticeSupport").text_size.expect("laid out");
     let (written, _) = rune::text::measure("Privacy NoticeSupport", &[], font, None);
     assert!(near(wide, written + 16.0 + 4.0 + 16.0), "16 points either side of its 4: {wide}, the words {written}");
@@ -438,7 +441,7 @@ fn words_the_page_sets_in_capitals_spaced_apart_are_drawn_so_and_keep_their_lett
         let (mut rt, _) = runtime(Document::new(vec![Block::Paragraph(support)], Vec::new()));
         rt.update(|host, _| host.text_scale = scale);
         settle(&mut rt);
-        let body = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, scale).size;
+        let body = prose::body(&rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit, scale).size;
         // The words as written are what reads out and copies.
         (words(&rt, "Support").text_size.expect("laid out")[0], body)
     };
@@ -465,7 +468,8 @@ fn runs_the_page_keeps_on_one_line_break_only_between_each_other() {
     let kept = Text::plain(content.clone()).with_unbroken(vec![first, second]);
     let (mut rt, _) = runtime(Document::new(vec![Block::Paragraph(kept)], Vec::new()));
     settle(&mut rt);
-    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let font =
+        prose::body(&rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit, TextScale::ACTUAL);
     let (one, _) = rune::text::measure(run.trim_end(), &[], font, None);
     let line = words(&rt, &content);
     assert!(one < line.rect[2] && 2.0 * one > line.rect[2], "{one} each in a line {:?} wide", line.rect[2]);
@@ -500,7 +504,7 @@ fn words_standing_in_for_a_picture_keep_within_its_frame_and_show_whole_when_cut
     let web = |n: u32| ImageSource::Remote(Href::parse(&format!("https://cdn.x.example/{n}.png")).expect("an address"));
     let (mut rt, open) = runtime(Document::new(blocks, (0..3).map(web).collect()));
     settle(&mut rt);
-    let font = rt.state.theme.scheme(false, Contrast::Standard).kit.ty.small;
+    let font = rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit.ty.small;
     let stand_in = |n: usize| {
         let frame = rt.presented(&format!("reader-picture-{}-{n}", open.0)).expect("its frame shows").0;
         let elements = rt.elements();
@@ -554,7 +558,8 @@ fn greedy_percent_and_tiny_pixel_columns_keep_their_words_whole() {
     let status = words(&rt, "Status").rect;
     let job = words(&rt, "CI / check (windows-latest)").rect;
     let two = words(&rt, "2").rect;
-    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let font =
+        prose::body(&rt.state.theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit, TextScale::ACTUAL);
     let (status_w, _) = rune::text::measure("Status", &[], font, None);
     assert!(status[2] >= status_w - 0.5, "Status not squished to 1px: {status:?} < {status_w}");
     assert!(near(status[1], job[1]) && near(job[1], two[1]), "all cells on one row");

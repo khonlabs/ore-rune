@@ -2,7 +2,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::{EventTime, Window};
-use ore_ui::Contrast;
+use ore_ui::{Contrast, PaneStyle};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, row};
 
 use super::*;
@@ -12,7 +12,7 @@ use crate::tests::{Host, OWN, at, click, host, settle, shown, shows};
 
 /// The toolbar's + over the page, and what the calendar lays over them.
 fn view(host: &Host, cx: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(host.dark, Contrast::of(cx));
+    let scheme = host.theme.scheme(host.dark, Contrast::of(cx), PaneStyle::Separate);
     let mut layer = Vec::new();
     let plus = new_event_button(host, scheme, &mut layer);
     let page = col().grow(1.0).w_full().min_h(0.0).child(crate::view(host, scheme, &mut layer));

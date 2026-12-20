@@ -42,6 +42,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
     let chosen = Choices {
         appearance: Appearance::Dark,
+        panes: PaneStyle::Joined,
         window_tabs: false,
         remote_content: RemoteContent::Load,
         sender_logos: false,
@@ -58,6 +59,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     };
     for choice in [
         Choice::Appearance(chosen.appearance),
+        Choice::Panes(chosen.panes),
         Choice::WindowTabs(chosen.window_tabs),
         Choice::RemoteContent(chosen.remote_content),
         Choice::SenderLogos(chosen.sender_logos),
@@ -82,6 +84,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let file = fs::read_to_string(&path).unwrap();
     let written = [
         r#""appearance": "dark""#,
+        r#""window.panes": "joined""#,
         r#""window.use-tabs": false"#,
         r#""reading.sender-logos": false"#,
         r#""reading.conversation-view": "chat""#,
@@ -141,6 +144,7 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
         "sidebar.order": 7,
         "sidebar.closed-accounts": [2, "three"],
         "appearance": "sepia",
+        "window.panes": "glass",
         "reading.conversation-view": "bubbles",
         "reading.chat-newest-first": "yes",
         "reading.load-remote-content": "yes",

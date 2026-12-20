@@ -1,5 +1,5 @@
 use ore_core::sync::Status;
-use ore_ui::Contrast;
+use ore_ui::{Contrast, PaneStyle};
 use rune::{Cx, Env, Runtime};
 
 use super::*;
@@ -29,7 +29,7 @@ fn the_views_fold_into_a_menu_before_the_title_is_cut_short() {
 
 /// Refresh Calendars on its own, as the toolbar holds it.
 fn refresh(host: &Host, cx: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(host.dark, Contrast::of(cx));
+    let scheme = host.theme.scheme(host.dark, Contrast::of(cx), PaneStyle::Separate);
     row().child(refresh_button(host, scheme))
 }
 

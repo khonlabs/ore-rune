@@ -1,12 +1,13 @@
 //! The panes of the tab that shows. One alone lies on the window itself, as a page in a browser
-//! does. Several stand side by side, each in a frame of its own under a bar: the grip that
-//! carries the pane past its neighbours, what it is, what its content puts there, and the buttons
-//! that put it away and close it. One alone has those two as well while others of its tab are away,
-//! as it is one of several still.
+//! does. Several stand side by side under a bar each: the grip that carries the pane past its
+//! neighbours, what it is, what its content puts there, and the buttons that put it away and close
+//! it. Set apart, each is in a frame of its own; joined, they are of one surface with the window, a
+//! line between every two. One alone has those two buttons as well while others of its tab are
+//! away, as it is one of several still.
 
 use ore_ui::panes::{Panes, Spec};
 use ore_ui::surface::{self, LINE};
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{PaneStyle, Scheme, icons, space};
 use rune::{El, PointerButton, PointerEvent, Transition, Tx, col, el, icon, row, text};
 
 use crate::strip::small;
@@ -27,7 +28,7 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut
         least: pane.shows.least(),
         joined: pane.joined,
     });
-    let row = Panes::new(ROW, tab.id.name(), specs.collect());
+    let row = Panes::new(ROW, tab.id.name(), specs.collect(), scheme.panes.seam(&scheme.kit));
     let alone = shown.len() == 1;
     let contents = shown.iter().enumerate().map(|(index, pane)| {
         let grip = (!alone).then(|| {
@@ -47,7 +48,10 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut
         let body = body.child(host.body(pane.shows, scheme, layer));
         let filled = col().children(bar(host, pane, grip, scheme, layer)).child(body);
         let filled = filled.key(pane.id.key("pane")).role("region").label(host.face(pane.shows, scheme).title);
-        let framed = if alone { filled } else { surface::pane(&scheme.kit, filled) };
+        let framed = match scheme.panes {
+            PaneStyle::Separate if !alone => surface::pane(&scheme.kit, filled),
+            PaneStyle::Separate | PaneStyle::Joined => filled,
+        };
         in_use(host, pane.id, framed)
     });
     let contents = contents.collect();

@@ -57,7 +57,9 @@ fn a_choice_changes_only_what_it_names() {
     choices.apply(Choice::SingleKeys(false));
     choices.apply(Choice::SenderLogos(false));
     choices.apply(Choice::WindowTabs(false));
+    choices.apply(Choice::Panes(PaneStyle::Joined));
     assert!(!choices.window_tabs);
+    assert_eq!(choices.panes, PaneStyle::Joined);
     assert_eq!(choices.remote_content, RemoteContent::Load);
     assert!(!choices.single_keys);
     assert!(!choices.sender_logos);

@@ -11,6 +11,8 @@ struct Desk {
     set: &'static str,
     /// Whether what comes next comes beside the panes there are.
     joined: bool,
+    /// What lies between every two.
+    seam: Seam,
     panes: Vec<(&'static str, f32)>,
     carry: Carry,
 }
@@ -22,7 +24,7 @@ fn view(s: &Desk, _: &mut Cx<Desk>) -> El {
         least: 200.0,
         joined: s.joined,
     });
-    let panes = Panes::new("desk", s.set, specs.collect());
+    let panes = Panes::new("desk", s.set, specs.collect(), s.seam);
     let contents = s.panes.iter().enumerate().map(|(index, (key, _))| {
         let handle = el().key(format!("grip-{key}")).size(20.0, 20.0);
         let grip = panes.grip(
@@ -43,7 +45,11 @@ fn view(s: &Desk, _: &mut Cx<Desk>) -> El {
 }
 
 fn window(panes: &[(&'static str, f32)]) -> Runtime<Desk> {
-    let desk = Desk { set: "panes", joined: true, panes: panes.to_vec(), carry: Carry::default() };
+    window_with(Seam::Gap, panes)
+}
+
+fn window_with(seam: Seam, panes: &[(&'static str, f32)]) -> Runtime<Desk> {
+    let desk = Desk { set: "panes", joined: true, seam, panes: panes.to_vec(), carry: Carry::default() };
     let mut rt = Runtime::new(desk, view, (WIDTH, HEIGHT), Env::default());
     rt.frame(0.0);
     // The row reads its width as it was last laid out.
@@ -87,6 +93,20 @@ fn drag(rt: &mut Runtime<Desk>, key: &str, dx: f32) {
 
 fn order(rt: &Runtime<Desk>) -> Vec<&'static str> {
     rt.state.panes.iter().map(|(key, _)| *key).collect()
+}
+
+#[test]
+fn panes_of_one_surface_share_the_width_with_a_line_between_that_drags_as_a_gap_does() {
+    let mut rt = window_with(Seam::Line(rune::Color::WHITE), &[("list", 1.0), ("page", 1.0)]);
+
+    let (list, page) = (rect(&rt, "list"), rect(&rt, "page"));
+    assert!(near(list[2], (WIDTH - LINE) / 2.0) && near(page[0], list[2] + LINE), "{list:?} then {page:?}");
+    let seam = rect(&rt, "desk-divider-0");
+    assert!(near(seam[2], GRAB) && near(seam[0] + seam[2] / 2.0, list[2] + LINE / 2.0), "over the line: {seam:?}");
+
+    drag(&mut rt, "desk-divider-0", 60.0);
+    let (list, page) = (rect(&rt, "list"), rect(&rt, "page"));
+    assert!(near(list[2], (WIDTH - LINE) / 2.0 + 60.0) && near(page[0], list[2] + LINE), "{list:?} then {page:?}");
 }
 
 #[test]
@@ -165,6 +185,7 @@ fn a_pane_carried_back_over_where_it_lay_stays() {
     let lane = Lane::new(
         &["a", "b"].map(|key| Spec { key: key.to_owned(), share: 1.0, least: 0.0, joined: false }),
         Some(400.0),
+        GAP,
     );
 
     assert_eq!((lane.over(0, 0.0), lane.over(0, 209.0), lane.over(1, -209.0)), (0, 1, 0));
@@ -175,7 +196,7 @@ fn a_pane_carried_back_over_where_it_lay_stays() {
 fn a_row_too_narrow_for_every_least_is_shared_in_proportion_to_them() {
     let specs = [("a", 300.0), ("b", 100.0)];
     let specs = specs.map(|(key, least)| Spec { key: key.to_owned(), share: 1.0, least, joined: false });
-    let lane = Lane::new(&specs, Some(200.0));
+    let lane = Lane::new(&specs, Some(200.0), GAP);
 
     assert_eq!(lane.shares, [0.75, 0.25]);
     assert_eq!(lane.bounds(0), (0.75, 0.75), "nothing to drag");

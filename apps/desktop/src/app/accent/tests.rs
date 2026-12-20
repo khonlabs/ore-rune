@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
-use ore_ui::{Contrast, srgb};
+use ore_ui::{Contrast, PaneStyle, srgb};
 use rune::Color;
 use rune::Runtime;
 
@@ -43,7 +43,7 @@ fn chosen() -> Accent {
 
 /// Ore's signal on a light page and a dark one.
 fn signals(rt: &Runtime<App>) -> [Color; 2] {
-    [false, true].map(|dark| rt.state.theme.scheme(dark, Contrast::Standard).signal)
+    [false, true].map(|dark| rt.state.theme.scheme(dark, Contrast::Standard, PaneStyle::Separate).signal)
 }
 
 #[test]

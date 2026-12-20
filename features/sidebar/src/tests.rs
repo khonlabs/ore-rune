@@ -1,6 +1,6 @@
 use ore_core::{Account, AccountId, Action, MailIntent, Mailbox, MailboxId, Provider, ServerError, Timestamp, fixture};
 use ore_ui::format;
-use ore_ui::{Contrast, Theme};
+use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, DragPayload, ElementInfo, Env, Runtime, el, row};
 
 use super::*;
@@ -77,7 +77,7 @@ impl SidebarHost for Host {
 }
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mail = el().key(MAIL).size(80.0, 40.0).on_drag_payload(|host: &Host| host.payload.clone());
     let sidebar = row().w(240.0).h_full().child(super::view(host, scheme, None));
     rune_kit::root(row().h_full().child(sidebar).child(mail), Vec::new())

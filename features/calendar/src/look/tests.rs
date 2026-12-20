@@ -3,7 +3,7 @@ use ore_calendar::calendar::{AccessRole, CalendarId};
 use ore_calendar::event::KindDetails;
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::time::Window;
-use ore_ui::{Contrast, Theme};
+use ore_ui::{Contrast, PaneStyle, Theme};
 
 use super::*;
 use crate::tests::{ACCOUNT, OWN, invited, meeting, now, store};
@@ -27,7 +27,7 @@ fn look_at(store: &CalendarStore, title: &str, picked: bool, contrast: Contrast)
         &TimeZone::UTC,
         Some(now()),
         picked,
-        Theme::ore().scheme(true, contrast),
+        Theme::ore().scheme(true, contrast, PaneStyle::Separate),
     )
 }
 
@@ -100,7 +100,7 @@ fn past_and_declined_events_step_back_unless_picked() {
         &TimeZone::UTC,
         None,
         false,
-        Theme::ore().scheme(true, Contrast::Standard),
+        Theme::ore().scheme(true, Contrast::Standard, PaneStyle::Separate),
     );
     assert!(!bright.past, "past events kept bright, as the person chose");
     assert!(!bright.steps_back());
@@ -134,7 +134,7 @@ fn an_events_words_read_whatever_its_colour_and_however_far_it_steps_back() {
     let answers = [Answer::Confirmed, Answer::Awaiting, Answer::Maybe, Answer::Declined];
     let mut lost = Vec::new();
     for (dark, color) in [false, true].into_iter().flat_map(|dark| GOOGLES.map(|color| (dark, color))) {
-        let kit = &theme.scheme(dark, Contrast::Standard).kit;
+        let kit = &theme.scheme(dark, Contrast::Standard, PaneStyle::Separate).kit;
         for (answer, past, picked) in answers.into_iter().flat_map(|answer| {
             [(false, false), (true, false), (false, true)].map(|(past, picked)| (answer, past, picked))
         }) {
