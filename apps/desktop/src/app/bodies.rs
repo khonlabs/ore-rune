@@ -523,4 +523,6 @@ mod conformance_tests;
 #[cfg(test)]
 mod designed_tests;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod tests;

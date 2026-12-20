@@ -25,7 +25,8 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use ore_core::document::{
-    Alignment, Atom, Block, ColorScheme, Document, Href, ImageSource, Length, Look, SourceId, Space, Style, TextSize,
+    Alignment, Approximation, Approximations, Atom, Block, ColorScheme, Document, Href, ImageSource, Length, Look,
+    SourceId, Space, Style, TextSize,
 };
 
 use super::css::{self, Ancestor, ColorSchemes, Display, Element, MAX_SIBLINGS, Sheet, Variables, WhiteSpace};
@@ -199,6 +200,9 @@ struct Builder<'s> {
     /// Where the pictures come from, each once, and the place of each in that list.
     sources: Vec<ImageSource>,
     source_ids: HashMap<ImageSource, SourceId>,
+    /// What the document comes near of the page it reads, rather than lays it out as a browser
+    /// does.
+    approximations: Approximations,
 }
 
 impl<'s> Builder<'s> {
@@ -218,6 +222,7 @@ impl<'s> Builder<'s> {
             image_row: false,
             sources,
             source_ids,
+            approximations: Approximations::default(),
         }
     }
 
@@ -236,6 +241,7 @@ impl<'s> Builder<'s> {
         drop(ancestors);
         matched.unwrap_or_else(|| {
             self.sheet = None;
+            self.approximations.insert(Approximation::StylesCut);
             Vec::new()
         })
     }
@@ -268,6 +274,7 @@ impl<'s> Builder<'s> {
             self.record_closed_sibling(element);
             return Enter::Past;
         }
+        self.approximations = self.approximations.union(styled.declared.approximations());
         let parent = self.open.last();
         let inherited = parent.map_or_else(Style::default, |open| open.style);
         let text = style::text_style(name, styled.display, &styled.declared, inherited);
@@ -307,6 +314,9 @@ impl<'s> Builder<'s> {
         look.backdrop = self.backdrop(&styled.declared);
         let link = (name == "a").then(|| tag.attribute("href").and_then(Href::parse)).flatten();
         let room = self.containers.len() < super::MAX_NESTING;
+        if !room && styled.display != Display::Inline {
+            self.approximations.insert(Approximation::NestingCut);
+        }
         let opens_item = room && self.in_flex_row();
         let mut frame = false;
         let mut anon_cell = false;
@@ -655,7 +665,7 @@ impl<'s> Builder<'s> {
             self.close_container();
         }
         containers::trim(&mut self.root);
-        Document::new(self.root, self.sources)
+        Document::new(self.root, self.sources).approximating(self.approximations)
     }
 }
 
@@ -691,5 +701,7 @@ fn element_of(tag: &Tag) -> Element {
     }
 }
 
+#[cfg(test)]
+mod approximations_tests;
 #[cfg(test)]
 mod tests;

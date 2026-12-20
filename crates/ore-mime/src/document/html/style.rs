@@ -167,15 +167,21 @@ fn attributes(name: &str, tag: &Tag, declared: &mut Declared, legacy_align: &mut
     }
     if let Some(side) = attribute("align").and_then(|a| side(&a.to_ascii_lowercase())) {
         match name {
-            // A table set in the middle or at the right of what holds it, by its margins.
+            // A table set in the middle of what holds it, by its margins; one set to a side
+            // floats there, drawn at that side.
             "table" => match side {
                 Side::Center => {
                     declared.margin[1] = Some(Dimension::Auto);
                     declared.margin[3] = Some(Dimension::Auto);
                 }
-                Side::Right => declared.margin[3] = Some(Dimension::Auto),
-                Side::Left => {}
+                Side::Right => {
+                    declared.margin[3] = Some(Dimension::Auto);
+                    declared.floated = true;
+                }
+                Side::Left => declared.floated = true,
             },
+            // A picture set to a side floats there, the words beside it.
+            "img" | "image" => declared.floated = side != Side::Center,
             "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "legend" => declared.align = Some(side),
             "div" | "td" | "th" | "tr" | "tbody" | "thead" | "tfoot" | "caption" | "center" => {
                 *legacy_align = Some(side);

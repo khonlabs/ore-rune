@@ -2,7 +2,8 @@
 //! the order CSS applies them. What is kept is what lays a message's page out and shows it: what
 //! hides, how boxes take room, frame and fill, how text is set, and the colour schemes the page
 //! reads in. What would run, load fonts, animate or reach outside the message's own area (scripts,
-//! positions, transforms) is not read.
+//! positions, transforms) is not read, but what of the page's layout its drawing only comes near
+//! is noted ([`Declared::approximations`]).
 
 mod media;
 mod schemes;
@@ -11,7 +12,7 @@ mod sheet;
 mod values;
 mod variables;
 
-use ore_core::document::{BackdropFit, Color, Cross, Justify, Side, VerticalAlign};
+use ore_core::document::{Approximation, Approximations, BackdropFit, Color, Cross, Justify, Side, VerticalAlign};
 
 pub(crate) use schemes::ColorSchemes;
 pub(crate) use selectors::Ancestor;
@@ -239,6 +240,14 @@ pub(crate) struct Declared {
     /// The colour schemes it reads in (`color-scheme`, or WebKit's first name for it,
     /// `supported-color-schemes`): the page's, on its root element.
     pub color_scheme: Option<ColorSchemes>,
+    /// Placed by coordinates: `position: absolute` or `fixed`.
+    positioned: bool,
+    /// Set to one side, with the page flowing round it: `float`, or an HTML `align` that floats.
+    pub floated: bool,
+    /// Its children set on a grid: `display: grid` or `inline-grid`.
+    grid: bool,
+    /// Filled with colours blending into one another: a `*-gradient()` behind it.
+    gradient: bool,
 }
 
 impl Declared {
@@ -281,12 +290,32 @@ impl Declared {
             || ((self.zero_max_height || self.height.is_some_and(is_zero_length)) && self.overflow_hidden)
     }
 
+    /// What drawing the element comes near rather than lays it out as declared. A box floated
+    /// across the whole of what holds it sits on lines of its own as drawn.
+    pub fn approximations(&self) -> Approximations {
+        let floated = self.floated && self.width != Some(Dimension::Percent(100.0));
+        let kinds = [
+            (self.positioned, Approximation::Positioned),
+            (floated, Approximation::Floated),
+            (self.grid, Approximation::Grid),
+            (self.gradient, Approximation::Gradient),
+        ];
+        kinds.into_iter().filter_map(|(made, kind)| made.then_some(kind)).collect()
+    }
+
     /// Applies one declaration.
     pub fn apply(&mut self, property: &str, value: &str) {
         let lower = value.to_ascii_lowercase();
         let keyword = lower.as_str();
         match property {
-            "display" => self.display = display(keyword).or(self.display),
+            "display" => {
+                if let Some(display) = display(keyword) {
+                    self.display = Some(display);
+                    self.grid = matches!(keyword, "grid" | "inline-grid");
+                }
+            }
+            "position" => self.positioned = matches!(keyword, "absolute" | "fixed"),
+            "float" => self.floated = matches!(keyword, "left" | "right" | "inline-start" | "inline-end"),
             "visibility" => self.visibility_hidden = matches!(keyword, "hidden" | "collapse"),
             "opacity" => self.transparent = values::number(keyword) == Some(0.0),
             "mso-hide" => self.mso_hidden = keyword == "all",
@@ -295,7 +324,10 @@ impl Declared {
             "overflow" | "overflow-y" => self.overflow_hidden = matches!(keyword, "hidden" | "clip"),
             "color" => self.color = color(keyword).or(self.color),
             "background-color" => self.background = color(keyword).or(self.background),
-            "background-image" => self.backdrop = picture_address(value).or(self.backdrop.take()),
+            "background-image" => {
+                self.backdrop = picture_address(value).or(self.backdrop.take());
+                self.gradient = keyword.contains("gradient(");
+            }
             "background-size" => self.backdrop_fit = backdrop_fit(keyword).or(self.backdrop_fit),
             "background-repeat" if keyword == "no-repeat" => {
                 self.backdrop_fit = self.backdrop_fit.or(Some(BackdropFit::Cover));
@@ -413,6 +445,7 @@ impl Declared {
     /// `background: #fff url(a.png) center / cover no-repeat`: its colour, picture and fit.
     fn background_shorthand(&mut self, value: &str) {
         let lower = value.to_ascii_lowercase();
+        self.gradient = lower.contains("gradient(");
         if lower.trim() == "none" {
             self.background = None;
             self.backdrop = None;
