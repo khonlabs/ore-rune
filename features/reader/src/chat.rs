@@ -166,14 +166,13 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
     // Level with the header: the first face stands under where the subject starts.
     let bubbles =
         col().w_full().px(conversation::HEADER_INSET).gap(space::SM).children(summary::card(host, scheme)).child(list);
-    let answered = answering.is_some();
     // The answer keeps a card's distance from the pane's sides, as it does under a thread.
     let said = col()
         .w_full()
         .gap(space::SM)
         .child(bubbles)
         .children(answering.map(|answer| col().w_full().px(space::SM).child(answer)));
-    conversation::page(format!("reader-chat-{}", open.id.0), header, said, answered)
+    conversation::page(format!("reader-chat-{}", open.id.0), header, said)
 }
 
 fn day_key(day: jiff::civil::Date) -> String {

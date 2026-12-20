@@ -269,7 +269,7 @@ fn the_buttons_of_a_notification_do_what_they_say_where_ore_is() {
     assert_eq!(asked, [Asked::Remove(vec![name(m2)]), Asked::Remove(vec![name(m3)])], "nothing comes forward");
 
     click(&mut rt, &woken, &notifier, &name(m4), Some("reply"));
-    assert!(rt.find("composer-1-panel").is_some() && shows(&rt, "Re: About m4"));
+    assert!(rt.find("composer-1-inline").is_some(), "a reply under the message it answers");
     assert_eq!(rt.state.selection, Selection::One(m4), "beside the message it answers");
     assert!(notifier.take_asked_once(|asked| asked.contains(&Asked::BringToFront)).contains(&Asked::BringToFront));
 

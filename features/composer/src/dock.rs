@@ -78,6 +78,14 @@ impl Composer {
         }
     }
 
+    /// The message it answers, if it answers one.
+    pub(crate) fn answers(&self) -> Option<MessageId> {
+        match self.opened_for {
+            Opened::Answer(message, _) => Some(message),
+            Opened::New | Opened::Edit(_) => None,
+        }
+    }
+
     /// The title bar's words.
     pub(crate) fn title(&self) -> &str {
         self.writing().map_or("New Message", Writing::title)
@@ -202,6 +210,13 @@ impl Dock {
         self.composer_mut(id)?.writing_mut()
     }
 
+    /// The answers written under `conversation`, oldest first: each to one of its messages.
+    pub(crate) fn answering_in<'a>(&'a self, conversation: &'a [MessageId]) -> impl Iterator<Item = &'a Composer> {
+        self.composers.iter().filter(move |composer| {
+            composer.seat == Seat::Inline && composer.answers().is_some_and(|message| conversation.contains(&message))
+        })
+    }
+
     /// The composer opened for `opened_for`, if one is.
     pub(crate) fn opened_for(&self, opened_for: Opened) -> Option<ComposerId> {
         self.composers.iter().find(|composer| composer.opened_for == opened_for).map(|composer| composer.id)
@@ -323,6 +338,16 @@ impl Dock {
             Shown::FullSize(id) => Shown::Corner(id),
             shown @ (Shown::Minimized | Shown::Inline(_)) => shown,
         };
+    }
+
+    /// Composer `id`, written under its conversation, moves to the corner: expanded there if it
+    /// was in front, with the keyboard where it was, minimized otherwise.
+    pub(crate) fn pop_out(&mut self, id: ComposerId) {
+        let Some(composer) = self.composer_mut(id) else { return };
+        composer.seat = Seat::Corner;
+        if self.shown == Shown::Inline(id) {
+            self.bring_forward(id);
+        }
     }
 
     /// The expanded composer goes back to the corner, if it fills the window.

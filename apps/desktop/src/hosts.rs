@@ -538,8 +538,8 @@ impl ReaderHost for App {
         self.dock.covers_foot()
     }
 
-    fn answer_here(&self, _: &[MessageId], _: &Scheme, _: &mut Vec<El>) -> Option<El> {
-        None
+    fn answer_here(&self, conversation: &[MessageId], scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
+        composing::inline(self, conversation, scheme, layer)
     }
 
     fn download_again(&mut self, message: MessageId) {

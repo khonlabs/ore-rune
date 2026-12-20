@@ -80,4 +80,8 @@ impl ComposerHost for App {
     fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_> {
         self.bodies.drafted_picture(composer, content_id)
     }
+
+    fn answers_here(&self, message: MessageId) -> bool {
+        self.reads_conversation_of(message)
+    }
 }

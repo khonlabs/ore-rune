@@ -33,6 +33,7 @@ mod fields;
 mod files;
 mod following;
 mod formatting;
+mod inline;
 mod keys;
 mod leaving;
 mod link;
@@ -109,6 +110,9 @@ pub trait ComposerHost: 'static {
     /// How far the picture `content_id` the person set in composer `composer`'s message has come
     /// ([`Dock::pictures`]): decoded, it shows among the words; until then, its name does.
     fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_>;
+    /// Whether the reader shows the conversation `message` is in: an answer to it is written under
+    /// it there, as Gmail writes one, rather than in the corner.
+    fn answers_here(&self, message: MessageId) -> bool;
 }
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
@@ -246,6 +250,26 @@ pub struct Layers {
 
 pub fn view<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Layers {
     panel::dock(host, scheme, layer)
+}
+
+/// The answers written under `conversation`, the conversation the reader shows, oldest first, for
+/// the reader to lay under its last message: none while none is. What they lay over the window,
+/// the From menu say, goes into `layer`.
+pub fn inline<H: ComposerHost>(
+    host: &H,
+    conversation: &[MessageId],
+    scheme: &Scheme,
+    layer: &mut Vec<El>,
+) -> Option<El> {
+    inline::view(host, conversation, scheme, layer)
+}
+
+/// Moves each answer written under a conversation on from what the reader shows now: ask it
+/// whenever that may have changed. One whose message is gone moves to the corner; one the person
+/// wrote nothing in goes; the rest wait out of the front for their conversation to show again.
+/// True when one moved.
+pub fn follow_reader<H: ComposerHost>(host: &mut H) -> bool {
+    inline::follow_reader(host)
 }
 
 /// How far from the window's trailing edge the composers in the corner reach along its foot, for

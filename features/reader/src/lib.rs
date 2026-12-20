@@ -521,10 +521,10 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
         Selection::One(open) => match host.store().message(*open) {
             Some(message) => {
                 let answering = host.answer_here(&host.store().conversation(message.id), scheme, layer);
-                let bar = answer::bar(host, message, answering.is_some(), scheme);
+                let foot = answer::foot(host, message, answering.is_some(), scheme);
                 let page = conversation::view(host, message, answering, scheme)
                     .transition(motion::step_in(host.reader().arrival.edge()));
-                return Some(frame.child(page).children(bar));
+                return Some(frame.child(page).child(foot));
             }
             // Gone from the store while it was open: deleted from another device, say.
             None => widgets::empty_state(&scheme.kit, "Message unavailable", "It has been deleted."),
@@ -566,7 +566,7 @@ pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
 
 /// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, then
 /// how they are marked, each kind on a piece of glass of its own. Writing from the open one is
-/// the bar's, over the foot of its conversation ([`answer::bar`]).
+/// the bar's, over the foot of its conversation ([`answer::foot`]).
 pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let chosen = chosen(host);

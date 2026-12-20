@@ -17,8 +17,34 @@ const LABEL_WIDTH: f32 = 7.0 * space::GRID;
 /// A row's least height: a regular control's, on the 8 pt grid.
 const ROW_HEIGHT: f32 = 5.0 * space::GRID;
 
-/// The rows above the message.
+/// The rows above the message: who it goes to ([`recipients`]), then Subject.
 pub(crate) fn header<H: ComposerHost>(
+    host: &H,
+    id: ComposerId,
+    writing: &Writing,
+    scheme: &Scheme,
+    layer: &mut Vec<El>,
+) -> El {
+    let k = &scheme.kit;
+    let subject = labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k));
+    recipients(host, id, writing, scheme, layer).child(subject)
+}
+
+/// Who the message goes to, by their names as To, Cc and Bcc hold them, for a line that stands
+/// for those rows: none while it goes to no one yet.
+pub(crate) fn names(writing: &Writing) -> Option<String> {
+    let draft = &writing.draft;
+    let names: Vec<String> = [&draft.to, &draft.cc, &draft.bcc]
+        .into_iter()
+        .flat_map(|field| ore_core::Draft::addresses(field))
+        .map(|address| address.display_name().to_owned())
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// The rows of who the message goes to: From while there is a choice, To with the Bcc button, Cc,
+/// and Bcc while it shows.
+pub(crate) fn recipients<H: ComposerHost>(
     host: &H,
     id: ComposerId,
     writing: &Writing,
@@ -41,7 +67,7 @@ pub(crate) fn header<H: ComposerHost>(
         rows = rows.child(labelled(k, "Bcc", field::<H>(id, writing, Field::Bcc, k)));
     }
     suggestions::view::<H>(id, writing, k, layer);
-    rows.child(labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k)))
+    rows
 }
 
 /// The message itself, growing with what is written in it. A word longer than a line, a link

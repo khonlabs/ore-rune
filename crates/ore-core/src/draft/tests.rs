@@ -129,6 +129,32 @@ fn a_signature_alone_is_nothing_to_keep() {
 }
 
 #[test]
+fn an_answer_says_nothing_until_the_person_writes_in_it() {
+    let block = "---------- Forwarded message ----------";
+    let filled = Prefill {
+        to: vec![Address::email("ploy@ore.example")],
+        subject: "Re: Plans".to_owned(),
+        enclosure: Some(crate::fixture::forward(block, "")),
+        ..Prefill::default()
+    };
+    let mut draft = Draft::start(id(), &filled, &home());
+    assert!(draft.has_content(), "it is kept");
+    assert!(!draft.says_anything(), "who it goes to, what it encloses and the signature are Ore's");
+    type_text(&mut draft, " \n");
+    assert!(!draft.says_anything(), "nor is space");
+    type_text(&mut draft, "Sounds good");
+    assert!(draft.says_anything());
+
+    let mut with_file = Draft::start(id(), &filled, &home());
+    with_file.files.push(OutgoingAttachment {
+        name: "a.txt".into(),
+        mime_type: "text/plain".into(),
+        data: Arc::from([]),
+    });
+    assert!(with_file.says_anything(), "a file is said too");
+}
+
+#[test]
 fn moving_to_another_account_brings_its_signature_along() {
     let mut draft = Draft::start(id(), &Prefill::default(), &home());
     type_text(&mut draft, "Hi");

@@ -152,7 +152,8 @@ ore-rune/
 │   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation), แปลข้อความแทนที่ในที่เดิม
 │   │                       (`translation`: state machine `Translation` ต่อข้อความ, ทั้ง conversation, Show Original;
 │   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล)
-│   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
+│   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง, คำตอบใต้ conversation
+│   │                       แบบ Gmail: `inline`), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
 │   │                       Write / Rewrite › (รวม Translate To ›), ⌘J), คำแนะนำผู้รับใน To/Cc/Bcc แบบ Gmail
 │   │                       (`suggestions`: `Writing::suggesting`, `ComposerHost::people_matching`, PopupList ใต้ field;
@@ -563,10 +564,14 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   `face::stack` ไม่เกิน 4) ก่อนจำนวนข้อความ; แต่ละข้อความเป็นการ์ดของตัวเองใน pane (`surface::card` ตัวที่เปิด, `surface::tile`
   ตัวที่ยุบ; ห่างขอบ pane 8 pt, เนื้อหาในการ์ดเยื้อง 16 pt); หน้าจบสูงกว่าการ์ด
   สุดท้าย `BAR_ROOM` ให้แถบตอบที่ลอยอยู่ไม่บังท้าย conversation. แชตใช้หน้าเดียวกัน bubble เยื้องเท่าหัวเรื่อง
-- **แถบตอบ (`answer::bar`)** — กระจก (`surface::glass`, key `reader-bar`) ลอยกลางท้าย pane: face ของผู้ส่ง +
-  "Reply to {ชื่อ}…" (`reader-reply-to`: กดทั้งแถบ = เริ่ม reply) แล้ว Forward · Reply All · Reply (`reader-{key}`, ตัวสุดท้าย
-  เป็นหมึก `Contrast` ตรงที่มือไปถึง, tooltip บอกคีย์); draft → "Go on with this draft…"; หลบเมื่อกำลังเขียนเมล
-  (`ReaderHost::is_writing`: dock ของ composer ทับท้าย pane เดียวกัน — ปุ่มบนการ์ดและคีย์ยังตอบได้). แถบของ pane ไม่มีปุ่มตอบ
+- **แถบตอบ (`answer::foot`)** — กระจก (`surface::glass`, key `reader-bar`) ลอยกลางท้าย pane (`reader-bar-row` อยู่ตลอด แถบจางเข้า
+  และจางออกในนั้น): face ของผู้ส่ง + "Reply to {ชื่อ}…" (`reader-reply-to`: กดทั้งแถบ = เริ่ม reply) แล้ว Forward · Reply All ·
+  Reply (`reader-{key}`, ตัวสุดท้ายเป็นหมึก `Contrast` ตรงที่มือไปถึง, tooltip บอกคีย์); draft → "Go on with this draft…"; หลบเมื่อ
+  มีคำตอบเขียนอยู่ใต้ conversation หรือ composer ที่มุมทับท้าย pane เดียวกัน (`ReaderHost::covers_foot`) — ปุ่มบนการ์ดและคีย์ยัง
+  ตอบได้. แถบของ pane ไม่มีปุ่มตอบ
+- **คำตอบใต้ conversation (`ReaderHost::answer_here`)** — reader ถาม app ว่ามีอะไรเขียนอยู่ใต้ conversation ที่เปิดไหม (app ส่ง
+  `composer::inline`); มีก็วางต่อจากข้อความสุดท้ายแทนแถบตอบ. viewport ของหน้ามี `scroll_margin(BAR_ROOM)` ให้สิ่งที่มันพาเข้ามา
+  เห็น (การ์ดคำตอบตอนเปิด) หยุดเหนือสิ่งที่ลอยทับท้ายหน้า
 - **header** — face (`ore_ui::face::Face`: logo ของบริษัทที่ผู้ส่งเขียนมา (ดู Avatars) ไม่งั้น initials — `Address::initials`:
   อักษรแรกของคำแรกกับคำสุดท้ายของชื่อ หรือของ address ก่อน `@`/`+`, ข้ามสระหน้าของไทย/ลาว — บนสีของคนนั้นเอง
   (`Scheme::tint_of(email)`: คนเดิมสีเดิมทุกที่ จึงจำผู้ส่งได้ก่อนอ่านชื่อ), ชื่อ, `<address>`, วันที่, แล้ว
@@ -2102,11 +2107,22 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
   - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
     `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
-- **`Dock`** — composer ทั้งหมดของหน้าต่าง เกาะมุมล่างด้านท้าย: `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` (ขยายได้
-  ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่); ที่มุมกว้างเท่าที่ layout ล่าสุดบอก (`room`, จาก `on_layout` ของแถว):
+- **`Dock`** — composer ทั้งหมดของหน้าต่าง แต่ละอันมีที่ (`Seat`): `Corner` เกาะมุมล่างด้านท้าย หรือ `Inline` ใต้ conversation ที่มัน
+  ตอบ. `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` | `Inline(id)` คืออันที่อยู่ข้างหน้า (กำลังเขียน: `front()`; key,
+  คำถาม, ⌘J ไปที่มัน); `expanded()` คืออันที่ขยายที่มุมเท่านั้น. `bring_forward(id)` เอาอันไหนขึ้นหน้า (focus ใน field ของมันก็ทำ),
+  `pop_out(id)` ย้ายคำตอบไปมุม (ปุ่ม Pop Out, หรือไป Subject ที่มีแต่ที่มุม), `covers_foot()` = มี composer ที่มุม (ขยายหรือย่อ)
+  ทับท้าย pane. ที่มุมขยายได้ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่; ที่มุมกว้างเท่าที่ layout ล่าสุดบอก (`room`, จาก `on_layout` ของแถว):
   อันที่ขยายคงความกว้างของมันเท่าที่ที่พอ ข้างมันอันที่ย่อบีบได้ถึง `MINIMIZED_MIN_WIDTH` ที่เหลือที่เก่าสุดหลบไปอยู่ในปุ่ม
   "N More" ที่ต้นแถว (`panel::fit`, `giving_way`) ซึ่งเปิดเมนูของพวกมัน เลือกแล้วอันนั้นขยาย — ไม่มีอันไหนตกขอบหน้าต่างจนกดไม่ถึง; `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
   หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา; `Stage` = `Preparing` | `Writing`
+  - **คำตอบแบบ Gmail (`inline.rs`)** — Reply / Reply All / Forward ขณะ reader แสดง conversation ของข้อความนั้น
+    (`ComposerHost::answers_here`: app ดูว่า page pane แสดงอยู่และ conversation ที่เปิดมีข้อความนั้น) เปิดเป็นการ์ดใต้ข้อความสุดท้าย
+    (`surface::card`, ขึ้นมาหนึ่งก้าว): face ของ From, ไอคอนชนิดคำตอบ, ชื่อผู้รับบรรทัดเดียว (กดแล้วแสดง To/Cc/Bcc แทน:
+    `Writing::shows_recipients`), Pop Out; ข้อความเริ่ม 4 บรรทัดแล้วโตตามที่เขียน, ท้ายการ์ดเหมือน composer ที่มุม (`sheet`).
+    การ์ดเลื่อนเข้ามาให้เห็นทุกครั้งที่มันขึ้น (`Tx::scroll_into_view`). ที่อื่น (calendar, page pane ปิด) คำตอบเปิดที่มุมเหมือนเดิม
+  - `composer::follow_reader(host)` จาก `App::poll`: คำตอบที่ reader ไม่แสดง conversation ของมันแล้ว — ข้อความที่ตอบหายไป
+    → ไปมุม (ที่เขียนไว้ยังอยู่); ยังไม่ได้เขียนอะไร (`Draft::says_anything`: ข้อความของคนเขียนนอกจาก signature, ไฟล์, รูป) → ทิ้ง;
+    เขียนแล้ว → ออกจากข้างหน้า รอ conversation ของมันกลับมา. ขอคำตอบเดิมจากที่ที่ไม่เห็น conversation ของมันพามันไปมุม
   - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
     `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
     (quote ได้แค่ preview, ไฟล์ที่หาไม่เจอ) composer บอก

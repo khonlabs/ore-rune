@@ -31,6 +31,8 @@ pub(crate) struct Host {
     pub(crate) set_up: usize,
     /// The page each composer encloses, once read.
     pub(crate) pages: std::collections::HashMap<ComposerId, Document>,
+    /// The conversation the reader shows, under which answers to it are written: none.
+    pub(crate) reading: Vec<MessageId>,
 }
 
 impl Host {
@@ -49,6 +51,7 @@ impl Host {
             tasks: Vec::new(),
             set_up: 0,
             pages: std::collections::HashMap::new(),
+            reading: Vec::new(),
         }
     }
 }
@@ -126,6 +129,10 @@ impl ComposerHost for Host {
     fn picture(&self, _composer: ComposerId, _content_id: &str) -> Picture<'_> {
         Picture::Pending
     }
+
+    fn answers_here(&self, message: MessageId) -> bool {
+        self.reading.contains(&message) && self.store.message(message).is_some()
+    }
 }
 
 /// The message filed under `message_id`.
@@ -143,9 +150,11 @@ fn view_all(host: &Host, cx: &mut Cx<Host>) -> El {
     cx.keyboard_focus_only();
     let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
+    let answers = inline(host, &host.reading, scheme, &mut layer);
     let dock = view(host, scheme, &mut layer);
     overlays(host, scheme, &mut layer);
-    rune_kit::root(col().w_full().h_full().children(dock.corner).children(dock.full_size), layer)
+    let page = col().key("page").w_full().h_full().min_h(0.0).scroll(rune::ScrollSpec::default()).children(answers);
+    rune_kit::root(col().w_full().h_full().child(page).children(dock.corner).children(dock.full_size), layer)
 }
 
 pub(crate) fn window() -> Runtime<Host> {

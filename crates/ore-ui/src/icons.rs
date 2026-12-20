@@ -464,7 +464,7 @@ pub static MUTE: Icon = Icon {
 };
 
 /// An arrow out of a box: open what this is about somewhere else, as an event on its calendar's
-/// own pages.
+/// own pages, or an answer written under its conversation popped out to the corner.
 pub static OPEN_OUTSIDE: Icon = Icon {
     name: "ore-open-outside",
     view: 16.0,

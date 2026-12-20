@@ -1,6 +1,6 @@
 //! Writing from a message: answering it (to its sender, to everyone it went to, or on to someone
 //! else) or, when it is a draft, going on with it. The bar over the foot of the open message's
-//! conversation offers it ([`bar`]),
+//! conversation offers it ([`foot`]),
 //! each message of the conversation shown in full offers it for itself, the row menu for the one
 //! message it is opened on, and r, a and f, or Apple Mail's ⌘R, ⇧⌘R and ⇧⌘F, answer the open
 //! message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
@@ -9,7 +9,7 @@
 use ore_core::{Answer, Message, MessageId};
 use ore_ui::keys::{Keys, Press, Shortcut};
 use ore_ui::{Scheme, face, icons, space, surface};
-use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, row, text};
+use rune::{Chord, ChordKey, ChordMod, El, Icon, Transition, Tx, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
 use crate::ReaderHost;
@@ -120,7 +120,7 @@ pub(crate) const BAR_ROOM: f32 = BAR + 2.0 * BAR_INSET;
 /// ([`ReaderHost::covers_foot`]); each message still carries its own buttons ([`card`]).
 ///
 /// Its buttons are keyed `reader-{key}`, the line `reader-reply-to`.
-pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Scheme) -> Option<El> {
+fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Scheme) -> Option<El> {
     if answered || host.covers_foot() {
         return None;
     }
@@ -161,11 +161,21 @@ pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, sc
         buttons = buttons.child(button.build(k).key(format!("reader-{key}")));
     }
     let inside = row().w_full().max_w(BAR_WIDEST).pl(space::SM).pr(BAR_EDGE).gap(space::SM).center_y();
-    let glass = surface::glass(k, inside, BAR, k.radius.xs + BAR_EDGE).key("reader-bar").child(line).child(buttons);
-    // Centred over the foot of the page; what it doesn't cover still scrolls and takes presses.
+    Some(surface::glass(k, inside, BAR, k.radius.xs + BAR_EDGE).key("reader-bar").child(line).child(buttons))
+}
+
+/// The foot of the open message's conversation, which holds its [`bar`] while it offers one,
+/// centred; what the bar doesn't cover still scrolls and takes presses. The bar fades as it goes
+/// for an answer and as it comes back, the foot staying where it is.
+pub(crate) fn foot<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Scheme) -> El {
     let beside = || el().grow(1.0).a11y_hidden();
-    let foot = row().key("reader-bar-row").pin(Some(BAR_INSET), None, Some(BAR_INSET), Some(BAR_INSET));
-    Some(foot.child(beside()).child(glass).child(beside()))
+    let bar = bar(host, message, answered, scheme).map(|bar| bar.transition(Transition::opacity()));
+    row()
+        .key("reader-bar-row")
+        .pin(Some(BAR_INSET), None, Some(BAR_INSET), Some(BAR_INSET))
+        .child(beside())
+        .children(bar)
+        .child(beside())
 }
 
 /// The smaller buttons a message of the conversation shown in full carries for writing from it,

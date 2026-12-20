@@ -99,6 +99,10 @@ pub(crate) struct Writing {
     pub(crate) shows_enclosure: bool,
     /// The formatting bar shows under the message, as it does in Gmail until the person hides it.
     pub(crate) shows_formatting: bool,
+    /// An answer written under its conversation shows its To, Cc and Bcc rows, rather than the
+    /// names of who it goes to: once the person asks, or the keyboard goes to one, and from the
+    /// start while it goes to no one yet.
+    pub(crate) shows_recipients: bool,
 }
 
 impl Writing {
@@ -126,6 +130,7 @@ impl Writing {
             suggesting: Suggesting::default(),
             shows_enclosure,
             shows_formatting: true,
+            shows_recipients: resume == Field::To,
         }
     }
 
@@ -149,7 +154,8 @@ impl Writing {
         }
     }
 
-    /// Gives `field` the keyboard, and takes it from the others. Bcc shows to take it.
+    /// Gives `field` the keyboard, and takes it from the others. Bcc shows to take it, and so do
+    /// the rows of who it goes to.
     pub(crate) fn focus(&mut self, field: Field) {
         for each in Field::ALL {
             self.edit_mut(each).focused = each == field;
@@ -157,6 +163,9 @@ impl Writing {
         self.resume = field;
         if field == Field::Bcc {
             self.asked_for_bcc = true;
+        }
+        if matches!(field, Field::To | Field::Cc | Field::Bcc) {
+            self.shows_recipients = true;
         }
     }
 

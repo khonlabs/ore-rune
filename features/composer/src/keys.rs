@@ -142,6 +142,10 @@ fn run_on<H: ComposerHost>(host: &mut H, id: ComposerId, command: Command, tx: &
         Command::Discard => ask_to_discard(host, id),
         Command::Assist => assist::toggle(host, id),
         Command::GoTo(field) => {
+            // Only the corner shows the subject: an answer under its conversation goes there.
+            if field == Field::Subject {
+                host.dock_mut().pop_out(id);
+            }
             if let Some(writing) = host.dock_mut().writing_mut(id) {
                 writing.focus(field);
             }

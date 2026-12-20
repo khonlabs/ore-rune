@@ -7,10 +7,10 @@ use ore_core::{
 };
 use ore_ui::format;
 
-use crate::ComposerHost;
 use crate::asking::Asking;
 use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::writing::Writing;
+use crate::{ComposerHost, inline};
 
 /// What a composer is opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +54,10 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
 /// the person is in its message. False when there is nothing to write from.
 pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, saying: String, now: f64) -> bool {
     if let Some(open) = already_open(host, &request) {
+        // One written under a conversation the reader no longer shows comes to the corner.
+        if inline::out_of_sight(host, open) {
+            host.dock_mut().pop_out(open);
+        }
         host.dock_mut().bring_forward(open);
         if !saying.is_empty()
             && let Some(composer) = host.dock_mut().composer_mut(open)
@@ -91,7 +95,9 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             if host.store().message(message).is_none() {
                 return false;
             }
-            let id = host.dock_mut().add(Opened::Answer(message, answer), Seat::Corner, Stage::Preparing(saying));
+            // Under its conversation where the reader shows that, as Gmail writes an answer.
+            let seat = if host.answers_here(message) { Seat::Inline } else { Seat::Corner };
+            let id = host.dock_mut().add(Opened::Answer(message, answer), seat, Stage::Preparing(saying));
             host.read_message(id, message, answer == Answer::Forward);
         }
     }

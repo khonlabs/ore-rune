@@ -73,7 +73,6 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
     }
     let header =
         header(host, open, messages.len(), Some(messages.iter().any(|&(_, fold)| fold == Fold::Closed)), scheme);
-    let answered = answering.is_some();
     let cards = col()
         .w_full()
         .px(space::SM)
@@ -81,19 +80,20 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
         .children(summary::card(host, scheme))
         .child(list)
         .children(answering);
-    page(page_key(open.id), header, cards, answered)
+    page(page_key(open.id), header, cards)
 }
 
 /// A conversation's page, keyed `key` and scrolling as one: its `header`, then `said`, what its
 /// messages say and the answer being written under them, which keeps its own distance from the
 /// pane's sides.
 ///
-/// Unless it is `answered` so, the page ends a bar's height past the last of it, so the bar that
-/// answers the conversation, which floats over its foot, never covers the end of it.
-pub(crate) fn page(key: String, header: El, said: El, answered: bool) -> El {
-    let foot = if answered { space::LG } else { crate::answer::BAR_ROOM };
-    let page = col().w_full().pt(space::LG).pb(foot).gap(space::MD).child(header).child(said);
-    col().key(key).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(page)
+/// The page ends a bar's height past the last of it, and what it brings into view stops that far
+/// from its foot: what floats over the foot (the bar that answers the conversation, notices, the
+/// composers in the window's corner) never covers the end of it, nor the answer being written.
+pub(crate) fn page(key: String, header: El, said: El) -> El {
+    let room = crate::answer::BAR_ROOM;
+    let page = col().w_full().pt(space::LG).pb(room).gap(space::MD).child(header).child(said);
+    col().key(key).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).scroll_margin(room).child(page)
 }
 
 /// How far the header stands in from the pane's sides: as far as what a message's card holds,

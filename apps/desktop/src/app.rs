@@ -476,6 +476,8 @@ impl App {
             | reader::poll_translations(self);
         // After all that moved what the panes show.
         self.follow_calendar_pane();
+        // An answer written under a conversation the reader no longer shows moves on from it.
+        let answers_followed = composer::follow_reader(self);
         let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_thread();
@@ -484,6 +486,7 @@ impl App {
             | faces
             | changed
             | kept
+            | answers_followed
             | mailed
             | signed
             | clicked

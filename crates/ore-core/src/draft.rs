@@ -179,11 +179,18 @@ impl Draft {
     /// signature as Ore placed it. A signature alone is no message.
     pub fn has_content(&self) -> bool {
         let typed = [&self.to, &self.cc, &self.bcc, &self.subject].into_iter().any(|field| !field.trim().is_empty());
+        typed || self.enclosure.is_some() || self.says_anything()
+    }
+
+    /// Whether the person said anything in it themselves: text besides the signature as Ore placed
+    /// it, a picture or a file. An answer starts with who it goes to and what it quotes filled in,
+    /// and says nothing until the person writes.
+    pub fn says_anything(&self) -> bool {
         let text = match self.placed_signature() {
             Some((at, signature)) => [&self.text[..at], &self.text[at + signature.block.len()..]].concat(),
             None => self.text.clone(),
         };
-        typed || !self.files.is_empty() || self.enclosure.is_some() || !text.trim().is_empty()
+        !self.files.is_empty() || !self.pictures.is_empty() || !text.trim().is_empty()
     }
 
     /// Sends it from `email` of `account`, or from the account's own address when the account

@@ -349,7 +349,7 @@ fn picking_an_item_does_what_its_key_does() {
     assert!(pick(&mut rt, &woken, Does::Reader(Act::Run(reader::Command::Archive))));
     assert!(rt.state.store.message(open).unwrap().is_filed_in(fixture::PERSONAL_ARCHIVE));
     assert!(pick(&mut rt, &woken, Does::Reader(Act::Answer(ore_core::Answer::Reply))));
-    assert!(rt.find("composer-1-panel").is_some(), "a reply to the message open now");
+    assert!(rt.find("composer-1-inline").is_some(), "a reply to the message open now, under it");
 
     assert!(pick(&mut rt, &woken, Does::Window(Action::NewMessage)));
     assert!(rt.find("composer-2-panel").is_some());
