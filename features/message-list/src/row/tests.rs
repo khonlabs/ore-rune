@@ -45,7 +45,7 @@ fn a_full_row_is_three_lines_tall_and_previews_what_its_message_says() {
 }
 
 #[test]
-fn a_compact_row_is_one_line_tall_with_a_small_face_and_no_preview() {
+fn a_compact_row_is_one_line_tall_with_a_small_face_its_subject_then_its_preview() {
     let rt = listed(Density::Compact);
     let ids = rows(&rt.state);
     let [first, second] = [ids[0], ids[1]].map(|id| rect(&rt, &row::key(id)));
@@ -58,8 +58,34 @@ fn a_compact_row_is_one_line_tall_with_a_small_face_and_no_preview() {
         let message = store.message(id).unwrap();
         assert!(shown.contains(&message.display_subject().to_owned()), "{id:?} says its subject");
     }
-    for (id, preview) in previewed(&rt) {
-        assert!(!shown.contains(&preview), "{id:?} previews nothing");
+    let previews = previewed(&rt);
+    assert!(!previews.is_empty(), "the demo's first rows preview something");
+    for (id, preview) in previews {
+        assert!(shown.contains(&preview), "{id:?} previews {preview:?}");
+        let subject = store.message(id).unwrap().display_subject().to_owned();
+        let [subject, preview] = [subject, preview].map(|said| {
+            let drawn = rt.elements().into_iter().find(|element| element.text.as_deref() == Some(said.as_str()));
+            drawn.unwrap_or_else(|| panic!("{said:?} is drawn")).rect
+        });
+        assert!(preview[0] > subject[0], "{id:?}'s preview after its subject, on its line");
+        assert_eq!(preview[1] + preview[3] / 2.0, subject[1] + subject[3] / 2.0, "on one line");
+    }
+}
+
+#[test]
+fn a_row_shows_its_flag_and_importance_only_while_it_has_them() {
+    let rt = listed(Density::Compact);
+    let store = &rt.state.store;
+    let on_screen: Vec<MessageId> =
+        rows(&rt.state).iter().copied().filter(|id| crate::tests::has(&rt, &row::key(*id))).collect();
+    let flagged = |id: &MessageId| store.message(*id).is_some_and(|message| message.is_flagged());
+    assert!(on_screen.iter().any(flagged) && !on_screen.iter().all(flagged), "rows of both kinds on screen");
+    for id in on_screen {
+        let message = store.message(id).unwrap();
+        let flagged = crate::tests::has(&rt, &format!("message-{}-flagged", id.0));
+        assert_eq!(flagged, message.is_flagged(), "{id:?} flagged as it is");
+        let important = crate::tests::has(&rt, &format!("message-{}-marked-important", id.0));
+        assert_eq!(important, store.importance(message) == Some(true), "{id:?} important as it is");
     }
 }
 

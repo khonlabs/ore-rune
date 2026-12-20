@@ -1,15 +1,17 @@
 //! What a row offers the pointer over it, as Gmail's rows do: buttons to file and mark its message
-//! at the end of its foot ([`RowAct`]), and to snooze it while it is kept, its flag to turn on or off, and its sender's face to check
-//! it by ([`Choice::Check`]), which shows a tick while it is checked. Each acts on that row alone,
+//! at the end of its foot ([`RowAct`]), to flag it or not, to mark it important or not where its
+//! account marks importance, and to snooze it while it is kept; and its sender's face to check it
+//! by ([`Choice::Check`]), which shows a tick while it is checked. Each acts on that row alone,
 //! whatever else is chosen; the keyboard and the context menu reach the same, so they take no Tab
-//! stops of their own.
+//! stops of their own. What the row is marked as shows on it at rest ([`crate::row`]); its buttons
+//! turn it over.
 
 use ore_core::density::Density;
 use ore_core::selection::Event as Choice;
 use ore_core::{Discarded, Message, MessageId};
-use ore_ui::{Scheme, icons, space, surface};
+use ore_ui::{icons, space, surface};
 use rune::{El, Icon, MotionIntent, PointerPress, Tx, el, icon, row};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use crate::row::Gist;
 use crate::{MessageListHost, row_height};
@@ -60,13 +62,17 @@ pub(crate) fn buttons(discarded: Option<Discarded>, read: bool) -> [Button; 3] {
 
 /// The row's buttons in a cluster pinned over its end, shown while the pointer is over the row:
 /// over the end of its foot in full, centred on its one line in compact. Keyed
-/// `message-{id}-actions`, each button `message-{id}-{key}`, Snooze last while it is kept.
+/// `message-{id}-actions`, each button `message-{id}-{key}`: filing and the read mark, the flag
+/// (`flag`) and the importance marker (`important`) where its account marks importance, then
+/// Snooze while it is kept.
 pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, gist: &Gist, density: Density, k: &Kit) -> El {
     let id = m.id;
     let discarded = host.store().discarded(m);
     let controls = buttons(discarded, !gist.unread)
         .into_iter()
-        .fold(row().gap(space::XS), |controls, button| controls.child(act_button::<H>(id, button, k)));
+        .fold(row().gap(space::XS), |controls, button| controls.child(act_button::<H>(id, button, k)))
+        .child(flag::<H>(id, gist.flagged, k))
+        .children(gist.important.map(|important| importance::<H>(id, important, k)));
     let controls = if discarded.is_none() { controls.child(snooze_button::<H>(id, k)) } else { controls };
     let cluster = on_hover(surface::cluster(k, controls).key(format!("message-{}-actions", id.0)));
     let pinned = match density {
@@ -108,50 +114,27 @@ fn snooze_button<H: MessageListHost>(id: MessageId, k: &Kit) -> El {
         .key(format!("message-{}-snooze", id.0))
 }
 
-/// The row's flag, which turns it on or off: in the signal colour while it, or any message of the
-/// conversation it stands for, is flagged, and while not,
-/// an outline shown only while the pointer is over the row. Keyed `message-{id}-flag`.
-pub(crate) fn flag<H: MessageListHost>(id: MessageId, gist: &Gist, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let button = if gist.flagged {
-        IconButton::from_el(icon(&icons::FLAG_FILLED, FLAG).color(scheme.signal)).label("Unflag")
+/// The flag, which turns it on or off: filled while the row, or any message of the conversation it
+/// stands for, is flagged, as the reader's toolbar shows it. Keyed `message-{id}-flag`.
+fn flag<H: MessageListHost>(id: MessageId, flagged: bool, k: &Kit) -> El {
+    let button = if flagged {
+        ("flag", &icons::FLAG_FILLED, "Unflag", RowAct::ToggleFlag)
     } else {
-        IconButton::new(&icons::FLAG).label("Flag")
+        ("flag", &icons::FLAG, "Flag", RowAct::ToggleFlag)
     };
-    let flag = button
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Mini)
-        .on_press(move |host: &mut H, tx: &mut Tx| host.act(id, RowAct::ToggleFlag, tx))
-        .build(k)
-        .focusable(false)
-        .key(format!("message-{}-flag", id.0));
-    if gist.flagged { flag } else { on_hover(flag) }
+    act_button::<H>(id, button, k)
 }
 
-/// Gmail's importance marker before the sender, where the account marks importance: filled while
-/// the row is important, else showing while the pointer is on the row. A press turns it over.
-pub(crate) fn importance<H: MessageListHost>(id: MessageId, important: bool, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
+/// Gmail's importance marker, which turns it over: filled while the row is important. Keyed
+/// `message-{id}-important`.
+fn importance<H: MessageListHost>(id: MessageId, important: bool, k: &Kit) -> El {
     let button = if important {
-        IconButton::from_el(icon(&icons::IMPORTANT_FILLED, FLAG).color(k.c.icon_base)).label("Mark as Not Important")
+        ("important", &icons::IMPORTANT_FILLED, "Mark as Not Important", RowAct::ToggleImportant)
     } else {
-        IconButton::new(&icons::IMPORTANT).label("Mark as Important")
+        ("important", &icons::IMPORTANT, "Mark as Important", RowAct::ToggleImportant)
     };
-    let marker = button
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Mini)
-        .on_press(move |host: &mut H, tx: &mut Tx| host.act(id, RowAct::ToggleImportant, tx))
-        .build(k)
-        .focusable(false)
-        .key(format!("message-{}-important", id.0));
-    if important { marker } else { on_hover(marker) }
+    act_button::<H>(id, button, k)
 }
-
-/// How large the flag's glyph is: as large as the paperclip beside it.
-const FLAG: f32 = 12.0;
-
-/// How wide the flag and the importance marker are: a mini control each.
-pub(crate) const MARKER: f32 = 2.0 * space::SM;
 
 /// The sender's `face`, `size` across, which a press checks the row by: a tick shows over it while
 /// the pointer is on it, and in its place while the row is `checked`. Keyed `message-{id}-check`,

@@ -5,7 +5,7 @@ use ore_ui::format;
 use rune::Runtime;
 
 use super::*;
-use crate::tests::{Host, texts, window};
+use crate::tests::{Host, has, rect, texts, window};
 use crate::{row, row_height, scope_key};
 
 const INBOXES: List = List::Scope(Scope::AllInboxes, None);
@@ -164,6 +164,14 @@ fn someone() -> Address {
     Address::new("Ploy", "ploy@example.com")
 }
 
+/// A row the person reads, well under the top of the list, and how far down the window it is.
+fn reading(rt: &Runtime<Host>) -> (String, f32) {
+    let on_screen = rows(&rt.state).iter().map(|id| row::key(*id)).filter(|key| has(rt, key)).collect::<Vec<_>>();
+    let key = on_screen.get(on_screen.len() / 2).cloned().expect("rows on screen");
+    let top = rect(rt, &key)[1];
+    (key, top)
+}
+
 #[test]
 fn at_the_top_new_mail_shows_at_the_top() {
     let mut rt = opened(Reveal::Button);
@@ -179,10 +187,11 @@ fn at_the_top_new_mail_shows_at_the_top() {
 fn further_down_new_mail_brings_a_button_that_goes_up_to_it_and_opens_nothing() {
     let mut rt = opened(Reveal::Button);
     read_down(&mut rt);
-    let was = offset(&rt);
+    let (was, (read, top)) = (offset(&rt), reading(&rt));
     arrives(&mut rt, "Fresh", someone());
     rest(&mut rt);
-    assert_eq!(offset(&rt), was + f64::from(row_height(Density::Full)), "the rows read hold still");
+    assert!(offset(&rt) >= was + f64::from(row_height(Density::Full)), "it came above");
+    assert_eq!(rect(&rt, &read)[1], top, "the rows read hold still");
     assert!(texts(&rt).iter().any(|text| text == "1 New Message"), "{:?}", texts(&rt));
 
     arrives(&mut rt, "Fresher", someone());
@@ -214,12 +223,13 @@ fn further_down_new_mail_takes_the_list_up_when_the_person_chose_so() {
 fn the_persons_own_mail_brings_no_button() {
     let mut rt = opened(Reveal::Button);
     read_down(&mut rt);
-    let was = offset(&rt);
+    let (was, (read, top)) = (offset(&rt), reading(&rt));
     let me = rt.state.store.account(fixture::WORK).unwrap().email.clone();
     arrives(&mut rt, "Sent from my phone", Address::new("Me", me));
     rest(&mut rt);
     assert!(rt.find(BUTTON).is_none());
-    assert_eq!(offset(&rt), was + f64::from(row_height(Density::Full)), "the rows read hold still");
+    assert!(offset(&rt) >= was + f64::from(row_height(Density::Full)), "it came above");
+    assert_eq!(rect(&rt, &read)[1], top, "the rows read hold still");
 }
 
 #[test]

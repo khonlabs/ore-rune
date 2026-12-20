@@ -10,6 +10,7 @@ use ore_feature_message_list as message_list;
 use ore_feature_message_list::row_height;
 use ore_feature_settings::Choice;
 use ore_sync::demo::DemoServer;
+use ore_ui::format::{self, Period};
 use rune::{ElementInfo, Runtime};
 
 use crate::app::App;
@@ -71,6 +72,14 @@ fn top(rt: &Runtime<App>, message: MessageId) -> f32 {
     drawn(rt, &key).unwrap_or_else(|| panic!("{key} is drawn")).rect[1]
 }
 
+/// What else comes above the rows read with `came`, the mail that came over `first`, the row that
+/// was the top: the header of its period, where that isn't `first`'s.
+fn header_with(app: &App, came: MessageId, first: MessageId) -> f32 {
+    let now = format::now();
+    let period = |message| app.store.message(message).map(|message| Period::of(message.received, now));
+    if period(came) == period(first) { 0.0 } else { message_list::HEADER_HEIGHT }
+}
+
 #[test]
 fn mail_a_server_takes_away_fades_where_it_stood_and_the_rows_below_close_up() {
     let (mut rt, woken, server) = opened();
@@ -82,8 +91,8 @@ fn mail_a_server_takes_away_fades_where_it_stood_and_the_rows_below_close_up() {
     // Rune holds still the rows of a list the person reads: what comes lands in place.
     assert_eq!(
         (top(&rt, came), top(&rt, below)),
-        (was, was + row_height(Density::Full)),
-        "on top, the rest a row down"
+        (was, was + row_height(Density::Full) + header_with(&rt.state, came, below)),
+        "on top, the rest a row down, and its period's header where it is the first of it"
     );
     rest(&mut rt);
 
@@ -154,11 +163,12 @@ fn glide(rt: &mut Runtime<App>) {
 fn mail_that_comes_above_the_rows_read_brings_a_button_that_goes_up_to_it() {
     let (mut rt, woken, server) = opened_in(SHORT, Reveal::Button);
     read_down(&mut rt);
-    let (was, chosen) = (scrolled(&rt), rt.state.selection.clone());
+    let (was, chosen, first) = (scrolled(&rt), rt.state.selection.clone(), rows(&rt.state)[0]);
     server.put(arriving("m1"));
     get_mail(&mut rt, &woken, |app| named(app, "m1").is_some());
     rest(&mut rt);
-    assert_eq!(scrolled(&rt), was + f64::from(row_height(Density::Full)), "the rows read hold still");
+    let above = row_height(Density::Full) + header_with(&rt.state, named(&rt.state, "m1").unwrap(), first);
+    assert_eq!(scrolled(&rt), was + f64::from(above), "the rows read hold still");
     assert!(rt.find(NEWER).is_some(), "the button floats over the list");
 
     rt.click(NEWER);
