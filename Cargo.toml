@@ -70,13 +70,13 @@ ore-feature-workspace = { path = "features/workspace" }
 # `[patch.crates-io]` entry, must use the same URL and the same `rev` (checked by
 # scripts/arch-check.sh). To bump: read `git show <rev>:Cargo.toml` in the Rune repo, align the
 # patch list with its `[patch.crates-io]`, replace the rev everywhere, run `cargo check`.
-rune = { git = "https://github.com/anomalyco/rune", rev = "4d2daae0d6980bb6e8554fdf6c902ae875ad85f6" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
 # Windows' registry, for what Ore registers beside its installer's entries (crates/ore-update).
-rune-core = { git = "https://github.com/anomalyco/rune", rev = "4d2daae0d6980bb6e8554fdf6c902ae875ad85f6" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4d2daae0d6980bb6e8554fdf6c902ae875ad85f6", default-features = false }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "4d2daae0d6980bb6e8554fdf6c902ae875ad85f6" }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c", default-features = false }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
 # Rune's self-updater: signed feed, verified download, swap and relaunch (crates/ore-update).
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "4d2daae0d6980bb6e8554fdf6c902ae875ad85f6" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
 
 # Shared external crates.
 base64 = "0.22"
