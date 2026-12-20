@@ -291,14 +291,16 @@ fn toggle_bcc<H: ComposerHost>(host: &mut H, id: ComposerId) {
     if writing.shows_bcc() { writing.hide_bcc() } else { writing.focus(Field::Bcc) }
 }
 
-/// The keyboard came to composer `id`'s `field`: it goes back there when the composer is expanded
-/// again.
+/// The keyboard came to composer `id`'s `field`, however it did: it goes back there when the
+/// composer comes in front again, and it is in front now. Or the keyboard left it.
 fn entered<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, focused: bool, now: f64) {
     let Some(writing) = host.dock_mut().writing_mut(id) else { return };
-    if focused {
-        writing.entered(field);
-    } else {
-        writing.left(field, now);
+    if !focused {
+        return writing.left(field, now);
+    }
+    writing.entered(field);
+    if host.dock().front() != Some(id) {
+        host.dock_mut().bring_forward(id);
     }
 }
 

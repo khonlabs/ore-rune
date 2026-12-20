@@ -1,10 +1,10 @@
-//! What a composer asks of the person, one thing at a time, over the window while it is expanded:
+//! What a composer asks of the person, one thing at a time, over the window while it is in front:
 //! where the message goes from (the From menu, built with its field), when to send it later (the
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
 //! away or close a message kept nowhere, whether to send one that might not be what they meant, and
 //! what they have to know. A minimized composer's
-//! question waits until it is expanded.
+//! question waits until it is in front again.
 
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, TextEdit, row, text};
@@ -47,9 +47,9 @@ impl Asking {
     }
 }
 
-/// The expanded composer's question, as a dialog over the window.
+/// The question of the composer in front, as a dialog over the window.
 pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
-    let Some(id) = host.dock().expanded() else { return };
+    let Some(id) = host.dock().front() else { return };
     match host.dock().composer(id).and_then(|composer| composer.asking.as_ref()) {
         Some(Asking::Discard) => confirm::<H>(id, &DISCARD, scheme, layer),
         Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),

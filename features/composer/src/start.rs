@@ -9,7 +9,7 @@ use ore_ui::format;
 
 use crate::ComposerHost;
 use crate::asking::Asking;
-use crate::dock::{ComposerId, Opened, Stage};
+use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::writing::Writing;
 
 /// What a composer is opened for.
@@ -54,7 +54,7 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
 /// the person is in its message. False when there is nothing to write from.
 pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, saying: String, now: f64) -> bool {
     if let Some(open) = already_open(host, &request) {
-        host.dock_mut().expand(open);
+        host.dock_mut().bring_forward(open);
         if !saying.is_empty()
             && let Some(composer) = host.dock_mut().composer_mut(open)
         {
@@ -82,7 +82,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => add_writing(host, Opened::Edit(message), Writing::new(draft, None), None),
             None if host.store().message(message).is_some() => {
-                let id = host.dock_mut().add(Opened::Edit(message), Stage::Preparing(String::new()));
+                let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(String::new()));
                 host.read_message(id, message, true);
             }
             None => return false,
@@ -91,7 +91,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             if host.store().message(message).is_none() {
                 return false;
             }
-            let id = host.dock_mut().add(Opened::Answer(message, answer), Stage::Preparing(saying));
+            let id = host.dock_mut().add(Opened::Answer(message, answer), Seat::Corner, Stage::Preparing(saying));
             host.read_message(id, message, answer == Answer::Forward);
         }
     }
@@ -158,7 +158,7 @@ fn already_open<H: ComposerHost>(host: &H, request: &Request) -> Option<Composer
 
 fn add_writing<H: ComposerHost>(host: &mut H, opened_for: Opened, writing: Writing, alert: Option<Asking>) {
     let dock = host.dock_mut();
-    let id = dock.add(opened_for, Stage::Writing(Box::new(writing)));
+    let id = dock.add(opened_for, Seat::Corner, Stage::Writing(Box::new(writing)));
     if let Some(composer) = dock.composer_mut(id) {
         composer.asking = alert;
     }

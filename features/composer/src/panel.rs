@@ -5,7 +5,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem};
 
-use crate::dock::{Composer, ComposerId, Dock};
+use crate::dock::{Composer, ComposerId, Dock, Seat};
 use crate::leaving::close;
 use crate::{ComposerHost, Layers, fields, keys, sheet};
 
@@ -105,7 +105,8 @@ struct Fit<'a> {
 fn fit(dock: &Dock) -> Fit<'_> {
     let full = dock.expanded().filter(|_| dock.is_full_size());
     let expanded = dock.expanded().filter(|_| !dock.is_full_size());
-    let corner: Vec<&Composer> = dock.composers().iter().filter(|composer| Some(composer.id) != full).collect();
+    let corner: Vec<&Composer> =
+        dock.composers().iter().filter(|composer| composer.seat == Seat::Corner && Some(composer.id) != full).collect();
     let minimized = corner.iter().filter(|composer| Some(composer.id) != expanded).count();
     let mut giving_way = dock.room().map_or(0, |room| giving_way(minimized, expanded.is_some(), room));
     let (mut shown, mut more) = (Vec::new(), Vec::new());
@@ -165,7 +166,9 @@ fn more<H: ComposerHost>(dock: &Dock, more: &[&Composer], k: &Kit, layer: &mut V
         .on_close(|host: &mut H| host.dock_mut().list_more(false));
     let items = more.iter().map(|composer| {
         let id = composer.id;
-        MenuItem::new(composer.title()).key(id.key("more")).on_select(move |host: &mut H| host.dock_mut().expand(id))
+        MenuItem::new(composer.title())
+            .key(id.key("more"))
+            .on_select(move |host: &mut H| host.dock_mut().bring_forward(id))
     });
     items.fold(menu, Menu::item).build(k, layer)
 }
@@ -195,7 +198,7 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
         // A press on its margins or labels gives it the keyboard back, as a click in a window
         // does; one on a button inside leaves the keyboard where it was.
         panel = panel
-            .on_press(move |host: &mut H| host.dock_mut().expand(id))
+            .on_press(move |host: &mut H| host.dock_mut().bring_forward(id))
             .child(el().w_full().h(1.0).fill(c.border_muted));
         panel = match composer.writing() {
             Some(writing) => {
@@ -273,7 +276,7 @@ fn bar_button(button: IconButton, label: &str, help: &str) -> IconButton {
 
 fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let dock = host.dock_mut();
-    if dock.expanded() == Some(id) { dock.minimize(id) } else { dock.expand(id) }
+    if dock.expanded() == Some(id) { dock.minimize(id) } else { dock.bring_forward(id) }
 }
 
 #[cfg(test)]

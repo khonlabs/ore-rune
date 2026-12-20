@@ -1,6 +1,8 @@
-//! The composers open in the window, docked to its bottom-trailing corner as large mail clients
-//! dock them: one expanded at a time, the rest minimized to their title bars beside it, oldest
-//! first. The expanded one can fill the window instead.
+//! The composers open in the window. Most are docked to its bottom-trailing corner as large mail
+//! clients dock them: one expanded at a time, the rest minimized to their title bars beside it,
+//! oldest first; the expanded one can fill the window instead. An answer can be written under the
+//! conversation it answers instead, as Gmail writes one ([`Seat`]). One composer at a time is in
+//! front: the one being written, which the keys and the menu bar act on ([`Dock::front`]).
 
 use ore_core::{Answer, Enclosure, InlineImage, MessageId};
 use rune::TextEdit;
@@ -31,6 +33,15 @@ pub(crate) enum Opened {
     Edit(MessageId),
 }
 
+/// Where a composer is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    /// Docked in the window's corner.
+    Corner,
+    /// Under the conversation of the message it answers, where the reader shows that.
+    Inline,
+}
+
 /// How far a composer has come.
 #[derive(Debug)]
 pub(crate) enum Stage {
@@ -44,6 +55,7 @@ pub(crate) enum Stage {
 pub(crate) struct Composer {
     pub(crate) id: ComposerId,
     pub(crate) opened_for: Opened,
+    pub(crate) seat: Seat,
     pub(crate) stage: Stage,
     /// What it asks of the person, over the window while it is expanded.
     pub(crate) asking: Option<Asking>,
@@ -72,16 +84,19 @@ impl Composer {
     }
 }
 
-/// Which composer is expanded, and how.
+/// Which composer is in front, and how it shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Shown {
-    /// None: every composer is minimized to its title bar.
+    /// None: every composer in the corner is minimized to its title bar, and none written under a
+    /// conversation is being written.
     #[default]
     Minimized,
-    /// One, in the corner.
+    /// One, expanded in the corner.
     Corner(ComposerId),
     /// One, filling the window.
     FullSize(ComposerId),
+    /// One written under a conversation; those in the corner are minimized, so none covers it.
+    Inline(ComposerId),
 }
 
 /// The composers open in a window.
@@ -119,10 +134,15 @@ impl Dock {
         self.composers.iter().all(|composer| composer.writing().is_some_and(|writing| writing.coming.is_empty()))
     }
 
-    /// Whether the expanded composer asks the person something over the window: what nothing
+    /// Whether the composer in front asks the person something over the window: what nothing
     /// behind it moves for.
     pub fn is_asking(&self) -> bool {
-        self.expanded().and_then(|id| self.composer(id)).is_some_and(|composer| composer.asking.is_some())
+        self.front().and_then(|id| self.composer(id)).is_some_and(|composer| composer.asking.is_some())
+    }
+
+    /// Whether a composer in the corner covers the foot of the window: one is expanded there.
+    pub fn covers_foot(&self) -> bool {
+        self.expanded().is_some()
     }
 
     /// Whether composer `id` is open and waits for what it starts from: the message it answers,
@@ -131,10 +151,10 @@ impl Dock {
         self.composer(id).is_some_and(|composer| matches!(composer.stage, Stage::Preparing(_)))
     }
 
-    /// Whether a composer is expanded and written in: one that can take text put into its
-    /// message from outside ([`insert`](crate::insert)).
+    /// Whether the composer in front is written in: one that can take text put into its message
+    /// from outside ([`insert`](crate::insert)).
     pub fn takes_text(&self) -> bool {
-        self.expanded().is_some_and(|id| self.writing(id).is_some())
+        self.front().is_some_and(|id| self.writing(id).is_some())
     }
 
     /// The messages the open composers' drafts enclose and show, for the host to read as pages
@@ -211,28 +231,37 @@ impl Dock {
         self.listing_more = open;
     }
 
-    /// Opens a composer for `opened_for` at `stage`, expanded.
-    pub(crate) fn add(&mut self, opened_for: Opened, stage: Stage) -> ComposerId {
+    /// Opens a composer for `opened_for` at `stage`, written at `seat`, in front.
+    pub(crate) fn add(&mut self, opened_for: Opened, seat: Seat, stage: Stage) -> ComposerId {
         self.next += 1;
         let id = ComposerId(self.next);
-        self.composers.push(Composer { id, opened_for, stage, asking: None, dropping: false });
-        self.expand(id);
+        self.composers.push(Composer { id, opened_for, seat, stage, asking: None, dropping: false });
+        self.bring_forward(id);
         id
     }
 
     /// Takes composer `id` out of the dock, and gives it back.
     pub(crate) fn remove(&mut self, id: ComposerId) -> Option<Composer> {
         let at = self.composers.iter().position(|composer| composer.id == id)?;
-        if self.expanded() == Some(id) {
+        if self.front() == Some(id) {
             self.shown = Shown::Minimized;
         }
         Some(self.composers.remove(at))
     }
 
-    /// The expanded composer, if one is.
-    pub(crate) fn expanded(&self) -> Option<ComposerId> {
+    /// The composer in front, if one is: the one being written, expanded in the corner or under
+    /// its conversation.
+    pub(crate) fn front(&self) -> Option<ComposerId> {
         match self.shown {
             Shown::Minimized => None,
+            Shown::Corner(id) | Shown::FullSize(id) | Shown::Inline(id) => Some(id),
+        }
+    }
+
+    /// The composer expanded in the corner, if one is.
+    pub(crate) fn expanded(&self) -> Option<ComposerId> {
+        match self.shown {
+            Shown::Minimized | Shown::Inline(_) => None,
             Shown::Corner(id) | Shown::FullSize(id) => Some(id),
         }
     }
@@ -242,39 +271,43 @@ impl Dock {
         matches!(self.shown, Shown::FullSize(_))
     }
 
-    /// Expands composer `id`, minimizing whichever was expanded, and gives it the keyboard back
-    /// where it was. It fills the window if that one did.
-    pub(crate) fn expand(&mut self, id: ComposerId) {
-        if self.composer(id).is_none() {
-            return;
-        }
+    /// Brings composer `id` in front, taking whichever was there back, and gives it the keyboard
+    /// back where it was: expanded in the corner, filling the window if the one in front did, or
+    /// under its conversation.
+    pub(crate) fn bring_forward(&mut self, id: ComposerId) {
+        let Some(seat) = self.composer(id).map(|composer| composer.seat) else { return };
         // What shows in the corner changes: the menu of those that don't fit lists others now.
         self.listing_more = false;
-        if let Some(was) = self.expanded().filter(|&was| was != id)
+        if let Some(was) = self.front().filter(|&was| was != id)
             && let Some(writing) = self.writing_mut(was)
         {
             writing.blur();
         }
-        self.shown = if self.is_full_size() { Shown::FullSize(id) } else { Shown::Corner(id) };
+        self.shown = match seat {
+            Seat::Inline => Shown::Inline(id),
+            Seat::Corner if self.is_full_size() => Shown::FullSize(id),
+            Seat::Corner => Shown::Corner(id),
+        };
         if let Some(writing) = self.writing_mut(id) {
             writing.refocus();
         }
     }
 
-    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it is expanded.
+    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it is in front.
     pub(crate) fn start(&mut self, id: ComposerId, mut writing: Writing) {
-        let expanded = self.expanded() == Some(id);
+        let in_front = self.front() == Some(id);
         let Some(composer) = self.composer_mut(id) else { return };
-        if expanded {
+        if in_front {
             writing.refocus();
         }
         composer.stage = Stage::Writing(Box::new(writing));
     }
 
-    /// Minimizes composer `id` to its title bar, if it is expanded. Its fields let go of the
-    /// keyboard, which goes back to the window.
+    /// Takes composer `id` back from the front, if it is there: minimized to its title bar in the
+    /// corner, or left as it is under its conversation. Its fields let go of the keyboard, which
+    /// goes back to the window.
     pub(crate) fn minimize(&mut self, id: ComposerId) {
-        if self.expanded() == Some(id) {
+        if self.front() == Some(id) {
             self.shown = Shown::Minimized;
             if let Some(writing) = self.writing_mut(id) {
                 writing.blur();
@@ -287,7 +320,7 @@ impl Dock {
         self.shown = match self.shown {
             Shown::Corner(id) => Shown::FullSize(id),
             Shown::FullSize(id) => Shown::Corner(id),
-            Shown::Minimized => Shown::Minimized,
+            shown @ (Shown::Minimized | Shown::Inline(_)) => shown,
         };
     }
 

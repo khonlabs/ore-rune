@@ -53,7 +53,7 @@ pub(crate) fn foot<H: ComposerHost>(
 pub(crate) fn takes_files<H: ComposerHost>(frame: El, id: ComposerId, dropping: bool, k: &Kit) -> El {
     let frame = frame
         .on_drop_files(move |host: &mut H, paths: &[std::path::PathBuf], _: &mut Tx| {
-            host.dock_mut().expand(id);
+            host.dock_mut().bring_forward(id);
             files::expect(host, id, paths.to_vec(), Place::Files);
         })
         .on_drop_hover(move |host: &mut H, over: bool, _: &mut Tx| {

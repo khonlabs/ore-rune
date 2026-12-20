@@ -1,11 +1,11 @@
-//! The expanded composer's keys, while the keyboard is anywhere in it, before its fields see them:
-//! ⌘Return (as in Gmail) or ⇧⌘D (as in Apple Mail) sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the
+//! The keys of the composer in front, while the keyboard is anywhere in it, before its fields see
+//! them: ⌘Return (as in Gmail) or ⇧⌘D (as in Apple Mail) sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the
 //! draft, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and
 //! Subject. In the message, Gmail's formatting keys format it ([`Format`]): ⌘B, ⌘I and ⌘U,
 //! ⇧⌘X strikethrough, ⇧⌘7 and ⇧⌘8 numbered and bulleted lists, ⌘[ and ⌘] indent less and more,
 //! ⇧⌘9 quote, ⌘\ remove formatting, and ⌘K a link; elsewhere they are the field's. Its fields keep
 //! every other key, ⌘⌫ deleting to the start of the line among them. The menu bar offers the same
-//! [`Command`]s, on the expanded composer wherever the keyboard is ([`offers`], [`run`]).
+//! [`Command`]s, on the composer in front wherever the keyboard is ([`offers`], [`run`]).
 
 use ore_ui::keys::{Keys, Offer, Press, Shortcut};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
@@ -93,11 +93,11 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
 
 /// The commands the menu bar offers, with whether each would do anything now: Send, Attach Files…,
 /// Discard Draft and Write with AI…, then going to each field, named as its label names it. All act
-/// on the expanded composer, once it is written in: none is while every composer is minimized, or
-/// the expanded one is still getting ready. Send waits, as its button does, for someone to send to
+/// on the composer in front, once it is written in: none is while none is in front, or
+/// the one in front is still getting ready. Send waits, as its button does, for someone to send to
 /// and for the files on their way; Write with AI… for the person to choose a provider.
 pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
-    let writing = host.dock().expanded().and_then(|id| host.dock().writing(id));
+    let writing = host.dock().front().and_then(|id| host.dock().writing(id));
     KEYS.iter()
         .map(|&(command, keys)| {
             let (title, enabled) = match command {
@@ -113,9 +113,9 @@ pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
         .collect()
 }
 
-/// Runs `command` on the expanded composer, from the menu bar. False when none is expanded.
+/// Runs `command` on the composer in front, from the menu bar. False when none is.
 pub fn run<H: ComposerHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
-    let Some(id) = host.dock().expanded() else { return false };
+    let Some(id) = host.dock().front() else { return false };
     run_on(host, id, command, tx);
     true
 }

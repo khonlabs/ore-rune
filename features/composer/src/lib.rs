@@ -19,7 +19,7 @@
 //!
 //! Its keys work while the keyboard is in it, before its fields see them: ⌘Return or ⇧⌘D sends,
 //! ⇧⌘A attaches files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go
-//! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the expanded composer ([`offers`],
+//! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the composer in front ([`offers`],
 //! [`run`]).
 
 #![forbid(unsafe_code)]
@@ -57,7 +57,7 @@ use autosave::{Effect, Event};
 use leaving::discard;
 
 pub use assist::assisted;
-pub use dock::{ComposerId, Dock};
+pub use dock::{ComposerId, Dock, Seat};
 pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
 pub use keys::{Command, offers, run};
@@ -145,11 +145,11 @@ pub fn open_drafted<H: ComposerHost>(
     start::open_saying(host, request, text, now)
 }
 
-/// Puts `text` in the message the expanded composer writes, at `now`: over what is selected in
-/// it, or where the caret is, as one step ⌘Z takes back. False when no composer is expanded and
+/// Puts `text` in the message the composer in front writes, at `now`: over what is selected in
+/// it, or where the caret is, as one step ⌘Z takes back. False when no composer is in front and
 /// written in ([`Dock::takes_text`]).
 pub fn insert<H: ComposerHost>(host: &mut H, text: &str, now: f64) -> bool {
-    let Some(writing) = host.dock().expanded().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
+    let Some(writing) = host.dock().front().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
     writing.insert(text, now);
     true
 }
@@ -180,10 +180,10 @@ pub fn discard_draft<H: ComposerHost>(host: &mut H, id: &DraftId) {
     }
 }
 
-/// Opens the expanded composer's writing assistant, or closes it, as ⌘J does. False when no
-/// composer is expanded and written in.
+/// Opens the writing assistant of the composer in front, or closes it, as ⌘J does. False when no
+/// composer is in front and written in.
 pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
-    let Some(id) = host.dock().expanded().filter(|&id| host.dock().writing(id).is_some()) else { return false };
+    let Some(id) = host.dock().front().filter(|&id| host.dock().writing(id).is_some()) else { return false };
     assist::toggle(host, id);
     true
 }
@@ -255,12 +255,12 @@ pub fn footprint(dock: &Dock) -> f32 {
     panel::footprint(dock)
 }
 
-/// What the expanded composer asks, laid over the window above everything else.
+/// What the composer in front asks, laid over the window above everything else.
 pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     asking::overlays(host, scheme, layer);
 }
 
-/// The expanded composer's keys, as Settings lists them.
+/// The keys of the composer in front, as Settings lists them.
 pub fn shortcuts() -> ShortcutGroup {
     ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts() }
 }
