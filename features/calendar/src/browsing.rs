@@ -151,7 +151,7 @@ impl Browsing {
         let kind = match self.kind() {
             Kind::Month | Kind::Year => Kind::Day,
             Kind::Week if !Page::new(Kind::Week, day, self.weeks()).contains(day) => Kind::Day,
-            kind @ (Kind::Day | Kind::Week | Kind::Schedule | Kind::Days) => kind,
+            kind @ (Kind::Day | Kind::Week | Kind::Schedule) => kind,
         };
         self.set_page(Page::new(kind, day, self.weeks()));
         self.aside = Aside::Nothing;

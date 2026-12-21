@@ -1,6 +1,5 @@
 //! How the person likes their calendar laid out, in Settings › Calendar and the View menu: the
-//! day weeks start on, whether the week view keeps its weekends, how many days the custom view
-//! lays out, whether the month view numbers
+//! day weeks start on, whether the week view keeps its weekends, whether the month view numbers
 //! its weeks, the hours of the working day, a second time zone beside the hours, whether declined
 //! invitations stay on the calendar, and how tall an hour is. The host keeps them between
 //! launches, in the plain terms each names itself by, and hands them back as Ore starts.
@@ -13,7 +12,6 @@ pub struct CalendarChoices {
     pub week_start: WeekStart,
     /// Saturday and Sunday in the week view.
     pub weekends: bool,
-    pub custom_days: CustomDays,
     /// Each week's number beside it in the month view.
     pub week_numbers: bool,
     /// Each day of the year view shaded by how busy it is, as Apple Calendar can; plain, as a wall
@@ -32,12 +30,11 @@ pub struct CalendarChoices {
 
 impl CalendarChoices {
     /// The defaults: weeks as the person's region starts them, with weekends and without numbers;
-    /// a custom view of four days; a plain year; a working day of 08:00 to 18:00; no second zone; declined invitations shown; past events
+    /// a plain year; a working day of 08:00 to 18:00; no second zone; declined invitations shown; past events
     /// faded; an hour at its actual size.
     pub const DEFAULT: Self = Self {
         week_start: WeekStart::System,
         weekends: true,
-        custom_days: CustomDays::Four,
         week_numbers: false,
         busy_year: false,
         working_hours: WorkingHours::DEFAULT,
@@ -51,7 +48,6 @@ impl CalendarChoices {
         match choice {
             CalendarChoice::WeekStart(start) => self.week_start = start,
             CalendarChoice::Weekends(on) => self.weekends = on,
-            CalendarChoice::CustomDays(days) => self.custom_days = days,
             CalendarChoice::WeekNumbers(on) => self.week_numbers = on,
             CalendarChoice::BusyYear(on) => self.busy_year = on,
             CalendarChoice::WorkingHours(hours) => self.working_hours = hours,
@@ -74,7 +70,6 @@ impl Default for CalendarChoices {
 pub enum CalendarChoice {
     WeekStart(WeekStart),
     Weekends(bool),
-    CustomDays(CustomDays),
     WeekNumbers(bool),
     BusyYear(bool),
     WorkingHours(WorkingHours),
@@ -173,66 +168,6 @@ fn region_week_start(region: &str) -> Weekday {
         Weekday::Friday
     } else {
         Weekday::Monday
-    }
-}
-
-/// How many days the custom view lays out side by side, from the day the person went to, as
-/// Google Calendar's custom view does: two to seven, four until they pick another.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum CustomDays {
-    Two,
-    Three,
-    #[default]
-    Four,
-    Five,
-    Six,
-    Seven,
-}
-
-impl CustomDays {
-    /// Every choice, fewest first, in the order Settings offers them.
-    pub const ALL: [Self; 6] = [Self::Two, Self::Three, Self::Four, Self::Five, Self::Six, Self::Seven];
-
-    /// How many days.
-    pub fn count(self) -> i32 {
-        match self {
-            Self::Two => 2,
-            Self::Three => 3,
-            Self::Four => 4,
-            Self::Five => 5,
-            Self::Six => 6,
-            Self::Seven => 7,
-        }
-    }
-
-    /// What the header, the View menu and Settings call the view: "4 Days".
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Two => "2 Days",
-            Self::Three => "3 Days",
-            Self::Four => "4 Days",
-            Self::Five => "5 Days",
-            Self::Six => "6 Days",
-            Self::Seven => "7 Days",
-        }
-    }
-
-    /// The name it is kept under: its count. Never changed: a choice an earlier Ore kept reads by
-    /// it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Two => "2",
-            Self::Three => "3",
-            Self::Four => "4",
-            Self::Five => "5",
-            Self::Six => "6",
-            Self::Seven => "7",
-        }
-    }
-
-    /// The choice kept as `name`, if it is one.
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|days| days.name() == name)
     }
 }
 

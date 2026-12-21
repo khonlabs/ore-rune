@@ -95,7 +95,7 @@ fn said(calendars: &CalendarStore, notice: CalendarNotice) -> String {
 
 /// The weeks `choices` make, the day they start on read from `languages` when left to the system.
 fn weeks(choices: &CalendarChoices, languages: &[String]) -> Weeks {
-    Weeks { first: choices.week_start.weekday(languages), weekends: choices.weekends, days: choices.custom_days }
+    Weeks { first: choices.week_start.weekday(languages), weekends: choices.weekends }
 }
 
 impl App {

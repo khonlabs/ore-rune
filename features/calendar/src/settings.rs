@@ -1,4 +1,4 @@
-//! Settings › Calendar: how the calendar lays out its weeks and days, the custom view's included, a second time zone beside
+//! Settings › Calendar: how the calendar lays out its weeks and days, a second time zone beside
 //! its hours, whether invitations the person declined stay on it, and whether past events fade. Settings shows it as one of
 //! its pages; each choice takes effect as it is made ([`CalendarHost::make_calendar_choice`]).
 
@@ -11,7 +11,7 @@ use rune::{El, col, row, text};
 use rune_kit::{Combobox, ComboboxOption, ComboboxState, Kit, Select, SelectOption, Switch};
 
 use crate::when::hour;
-use crate::{CalendarChoice, CalendarHost, CustomDays, WeekStart, WorkingHours};
+use crate::{CalendarChoice, CalendarHost, WeekStart, WorkingHours};
 
 /// The zone choice that is none.
 const NO_ZONE: &str = "none";
@@ -35,7 +35,6 @@ impl SettingsMenus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Menu {
     WeekStart,
-    CustomDays,
     DayStarts,
     DayEnds,
 }
@@ -45,7 +44,6 @@ impl Menu {
     fn label(self) -> &'static str {
         match self {
             Self::WeekStart => "Week starts on",
-            Self::CustomDays => "Custom view",
             Self::DayStarts => "Day starts at",
             Self::DayEnds => "Day ends at",
         }
@@ -55,7 +53,6 @@ impl Menu {
     fn key(self) -> &'static str {
         match self {
             Self::WeekStart => "calendar-week-start",
-            Self::CustomDays => "calendar-custom-days",
             Self::DayStarts => "calendar-day-starts",
             Self::DayEnds => "calendar-day-ends",
         }
@@ -73,7 +70,6 @@ pub fn settings_page<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) ->
             choices.weekends,
             CalendarChoice::Weekends,
         ),
-        custom_days(host, k, layer),
         switch::<H>(
             k,
             ("Show week numbers", "Each week’s number in the month view."),
@@ -117,18 +113,6 @@ fn week_start<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
         }
     });
     setting(k, Menu::WeekStart.label(), "The first day of each week in the week, month and year views.", control)
-}
-
-/// How many days the custom view lays out.
-fn custom_days<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
-    let options = CustomDays::ALL.map(|days| SelectOption::new(days.name(), days.title()));
-    let chosen = host.calendar_choices().custom_days.name();
-    let control = menu(host, Menu::CustomDays, &options, chosen, k, layer, |host: &mut H, id| {
-        if let Some(days) = CustomDays::named(id) {
-            host.make_calendar_choice(CalendarChoice::CustomDays(days));
-        }
-    });
-    setting(k, Menu::CustomDays.label(), "How many days the custom view shows, from the day you go to.", control)
 }
 
 /// The start and the end of the working day, each on the hour, the end after the start.

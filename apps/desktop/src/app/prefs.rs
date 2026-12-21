@@ -15,7 +15,7 @@ use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
 use ore_core::newer::Reveal;
 use ore_core::{AccountId, Tabs};
-use ore_feature_calendar::{CalendarChoice, CalendarChoices, CustomDays, HourHeight, Kind, WeekStart, WorkingHours};
+use ore_feature_calendar::{CalendarChoice, CalendarChoices, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
 use ore_feature_sidebar::Arrangement;
 use ore_ui::PaneStyle;
@@ -62,7 +62,6 @@ const USE_TABS: &str = "window.use-tabs";
 const CALENDAR_VIEW: &str = "calendar.view";
 const WEEK_START: &str = "calendar.week-start";
 const WEEKENDS: &str = "calendar.weekends";
-const CUSTOM_DAYS: &str = "calendar.custom-days";
 const BUSY_YEAR: &str = "calendar.busy-year";
 const WEEK_NUMBERS: &str = "calendar.week-numbers";
 const DAY_START_HOUR: &str = "calendar.day-start-hour";
@@ -222,10 +221,6 @@ fn calendar_choices(prefs: &Prefs) -> CalendarChoices {
             .and_then(|name| WeekStart::named(&name))
             .unwrap_or(defaults.week_start),
         weekends: prefs.get(WEEKENDS).unwrap_or(defaults.weekends),
-        custom_days: prefs
-            .get::<String>(CUSTOM_DAYS)
-            .and_then(|name| CustomDays::named(&name))
-            .unwrap_or(defaults.custom_days),
         week_numbers: prefs.get(WEEK_NUMBERS).unwrap_or(defaults.week_numbers),
         busy_year: prefs.get(BUSY_YEAR).unwrap_or(defaults.busy_year),
         working_hours: WorkingHours::new(
@@ -356,7 +351,6 @@ impl Writer {
             Preference::CalendarView(kind) => prefs.set(CALENDAR_VIEW, kind.name()),
             Preference::Calendar(CalendarChoice::WeekStart(start)) => prefs.set(WEEK_START, start.name()),
             Preference::Calendar(CalendarChoice::Weekends(on)) => prefs.set(WEEKENDS, &on),
-            Preference::Calendar(CalendarChoice::CustomDays(days)) => prefs.set(CUSTOM_DAYS, days.name()),
             Preference::Calendar(CalendarChoice::BusyYear(on)) => prefs.set(BUSY_YEAR, &on),
             Preference::Calendar(CalendarChoice::WeekNumbers(on)) => prefs.set(WEEK_NUMBERS, &on),
             Preference::Calendar(CalendarChoice::WorkingHours(hours)) => {

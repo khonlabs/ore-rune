@@ -24,7 +24,7 @@ use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{move_page, show};
-use crate::{CalendarChoice, CalendarHost, CustomDays, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event};
+use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event};
 
 /// What the calendar does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,13 +131,12 @@ const EDITING: [(Command, Keys); 3] =
     [(Command::NewEvent, NEW_EVENT), (Command::QuickEvent, QUICK_EVENT), (Command::Save, SAVE)];
 
 /// The views, in the order the header and the View menu offer them.
-const VIEWS: [(Command, Keys); 6] = [
+const VIEWS: [(Command, Keys); 5] = [
     (Command::Show(Kind::Day), Keys::single('d').or(&[command('1')])),
     (Command::Show(Kind::Week), Keys::single('w').or(&[command('2')])),
     (Command::Show(Kind::Month), Keys::single('m').or(&[command('3')])),
     (Command::Show(Kind::Year), Keys::single('y').or(&[command('4')])),
     (Command::Show(Kind::Schedule), Keys::single('a').or(&[command('5')])),
-    (Command::Show(Kind::Days), Keys::single('x').or(&[command('6')])),
 ];
 
 /// Moving through the pages, in the order the Calendar menu offers it.
@@ -332,7 +331,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
                 Some(editor) if editor.draft().is_new() => ("Add Event", half.editor.can_save()),
                 _ => (command.title(), half.editor.can_save()),
             },
-            Command::Show(kind) => (kind.label(browsing.weeks().days), kind != browsing.kind()),
+            Command::Show(kind) => (kind.title(), kind != browsing.kind()),
             Command::Today => (command.title(), !browsing.is_on_today() || half.is_searching()),
             Command::GoToDate => (command.title(), !half.go_to.is_open()),
             Command::Previous => (stepping(browsing.page(), -1), true),
@@ -508,7 +507,7 @@ fn zoom<H: CalendarHost>(host: &mut H, to: impl FnOnce(HourHeight) -> Option<Hou
 }
 
 /// What a step of `steps` pages on from `page` does, as the menu and the arrows' tooltips say:
-/// "Next Week", "Previous Month"; the schedule steps by four weeks, the custom view by its days.
+/// "Next Week", "Previous Month"; the schedule steps by four weeks.
 pub(crate) fn stepping(page: &Page, steps: i32) -> &'static str {
     let back = steps < 0;
     match page.kind() {
@@ -522,25 +521,6 @@ pub(crate) fn stepping(page: &Page, steps: i32) -> &'static str {
         Kind::Year => "Next Year",
         Kind::Schedule if back => "Previous Four Weeks",
         Kind::Schedule => "Next Four Weeks",
-        Kind::Days => stepping_days(page.weeks().days, back),
-    }
-}
-
-/// What a step of the custom view's `days` does: "Next 4 Days", or back.
-fn stepping_days(days: CustomDays, back: bool) -> &'static str {
-    match days {
-        CustomDays::Two if back => "Previous 2 Days",
-        CustomDays::Two => "Next 2 Days",
-        CustomDays::Three if back => "Previous 3 Days",
-        CustomDays::Three => "Next 3 Days",
-        CustomDays::Four if back => "Previous 4 Days",
-        CustomDays::Four => "Next 4 Days",
-        CustomDays::Five if back => "Previous 5 Days",
-        CustomDays::Five => "Next 5 Days",
-        CustomDays::Six if back => "Previous 6 Days",
-        CustomDays::Six => "Next 6 Days",
-        CustomDays::Seven if back => "Previous 7 Days",
-        CustomDays::Seven => "Next 7 Days",
     }
 }
 

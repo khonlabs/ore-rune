@@ -2844,9 +2844,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   Calendar วางมันข้างเมล. แถบของปฏิทินอยู่บนสุดของ pane; Refresh Calendars อยู่ที่ของ Get Mail บนแถบบนสุด. `App::follow_calendar_pane`:
   พอแสดง อ่าน zone และนาฬิกาใหม่แล้วถาม service; พอไม่แสดง ปล่อยสิ่งที่เลือกไว้
 - **หน้าและการเดิน** — `Page` คือวันที่ view หนึ่งวาด (Day, Week ตาม `Weeks`, Month = สัปดาห์เต็มของเดือน, Year, Schedule = 28 วัน
-  จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร, Days = มุมมองกำหนดเองแบบ Google Calendar: 2–7 วันจากวันที่ไปตาม
-  `CustomDays` ใน `Weeks` (ค่าเริ่ม 4, เลือกใน Settings › Calendar › Custom view, เก็บเป็น `calendar.custom-days`) ก้าวทีละจำนวนนั้น
-  ไม่ตัดเสาร์–อาทิตย์; header และเมนูเรียกตามจำนวน "4 Days" ผ่าน `Kind::label`, ที่ที่ไม่นับวันเรียก "Custom Days"); `Browsing` ถือ view, วันที่ไป, `Picked` (`Nothing` /
+  จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร; view `"days"` ที่ Ore รุ่นก่อนเก็บไว้อ่านเป็นไม่มี จึงเปิดเป็น Week);
+  `Browsing` ถือ view, วันที่ไป, `Picked` (`Nothing` /
   `Event(id)` เลือกไว้ / `Details(id)` เลือกไว้และรายละเอียดเปิด — enum เดียวแทน id + bool) และ `Aside` (วันที่ list ข้างหน้า)
   — เปลี่ยนหน้าแล้ว aside ปิด; `pick(Some/None)`, `open(id)`, `close_details()` (event ยังเลือกอยู่), `reveal(id, day)`
   (ไปวันนั้นแล้วเปิดรายละเอียด), `go_to(day)` (event ที่เลือกอยู่ต่อเมื่อหน้าใหม่วางวันชุดเดิมเท่านั้น: วันของเดือนถัดไปบนหน้า

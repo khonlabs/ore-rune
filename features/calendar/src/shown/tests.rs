@@ -3,7 +3,7 @@ use ore_calendar::event::EventId;
 
 use super::*;
 use crate::tests::OWN;
-use crate::{CustomDays, Kind, Weeks};
+use crate::{Kind, Weeks};
 use jiff::civil::Weekday;
 
 fn event(remote: &str) -> EventId {
@@ -11,7 +11,7 @@ fn event(remote: &str) -> EventId {
 }
 
 fn week_of(day: i8) -> Page {
-    Page::new(Kind::Week, date(2026, 12, day), Weeks { first: Weekday::Monday, weekends: true, days: CustomDays::Four })
+    Page::new(Kind::Week, date(2026, 12, day), Weeks { first: Weekday::Monday, weekends: true })
 }
 
 #[test]
