@@ -325,36 +325,8 @@ pub(crate) fn marking(messages: &[&Message], marked_together: &[&Message]) -> [F
     [read, flag]
 }
 
-/// The toolbar's buttons for where `chosen` can go, the Move to… menu and the Label as… one. Mail thrown away
-/// offers the way back and the way out for good rather than the way in.
-pub(crate) fn filing_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
-    let mut filed = row().gap(space::XS).center_y();
-    for &filing in filing(discarded(host.store(), chosen)) {
-        filed = filed.child(button::<H>(filing, host.single_keys(), k));
-    }
-    if let Some(menu) = move_menu(host, chosen, k) {
-        filed = filed.child(menu.build_trigger(k));
-    }
-    match labeling::menu(host, chosen, k) {
-        Some(menu) => filed.child(menu.build_trigger(k)),
-        None => filed,
-    }
-}
-
-/// The toolbar's buttons for how `chosen` are marked, and the Snooze menu while they are kept.
-pub(crate) fn marking_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
-    let mut marked = row().gap(space::XS).center_y();
-    for filing in marking(chosen, &crate::marked_together(host, chosen)) {
-        marked = marked.child(button::<H>(filing, host.single_keys(), k));
-    }
-    match snoozing::menu(host, chosen, k) {
-        Some(menu) => marked.child(menu.build_trigger(k)),
-        None => marked,
-    }
-}
-
-/// The button that runs `command`; its tooltip names the key that does too.
-fn button<H: ReaderHost>((key, glyph, label, command): Filing, single_keys: bool, k: &Kit) -> El {
+/// The toolbar's button that runs `command`; its tooltip names the key that does too.
+pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, single_keys: bool, k: &Kit) -> El {
     let mut button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press(
         move |host: &mut H, tx: &mut Tx| {
             run(host, command, tx);
@@ -368,7 +340,7 @@ fn button<H: ReaderHost>((key, glyph, label, command): Filing, single_keys: bool
 
 /// Move to…: a button that opens the list of the mailboxes the chosen messages can be moved to,
 /// as the sidebar lists them. `None` when they can go nowhere together.
-fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Menu> {
+pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Menu> {
     let targets = host.store().move_targets(chosen);
     if targets.is_empty() {
         return None;

@@ -582,7 +582,8 @@ fn a_message_is_translated_where_it_stands_into_the_language_the_person_reads_in
     let (mut rt, woken) = window(app);
     assert!(on_screen(&rt, "reader-translate"), "written in Thai, read in English: the whole can be translated");
 
-    click(&mut rt, &woken, &format!("reader-message-{}-translate", open.0));
+    click(&mut rt, &woken, &format!("reader-message-{}-more", open.0));
+    click(&mut rt, &woken, "reader-menu-translate");
     assert!(shows(&rt, "Translated to English"));
     assert!(shows(&rt, "They met on Friday."), "in place of its own words");
     let [sent] = provider.sent().try_into().unwrap();

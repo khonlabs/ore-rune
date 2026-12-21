@@ -1,8 +1,10 @@
 //! Writing from a message: answering it (to its sender, to everyone it went to, or on to someone
 //! else) or, when it is a draft, going on with it. The bar over the foot of the open message's
-//! conversation offers it ([`foot`]),
-//! each message of the conversation shown in full offers it for itself, the row menu for the one
-//! message it is opened on, and r, a and f, or Apple Mail's ⌘R, ⇧⌘R and ⇧⌘F, answer the open
+//! conversation offers it ([`foot`]); each message of a thread shown in full offers its first way
+//! for itself, Reply or Edit Draft, as Gmail's do, and the rest under its More button ([`first`]);
+//! a chat's bubble shown whole offers every way, having no More button ([`buttons`]); the row menu
+//! offers it for the one message it is opened on; and r, a and f, or Apple Mail's
+//! ⌘R, ⇧⌘R and ⇧⌘F, answer the open
 //! message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
 //! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 
@@ -178,23 +180,31 @@ pub(crate) fn foot<H: ReaderHost>(host: &H, message: &Message, answered: bool, s
         .child(beside())
 }
 
-/// The smaller buttons a message of the conversation shown in full carries for writing from it,
-/// keyed `reader-message-{id}-{key}`. `from` names its sender, so each button names the message
-/// it writes from to assistive technology.
-pub(crate) fn card<H: ReaderHost>(host: &H, message: MessageId, from: &str, k: &Kit) -> El {
-    let mut buttons = row().gap(space::XS).center_y();
-    for &(key, glyph, label, writes) in writing(host, message) {
-        let button = IconButton::new(glyph)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label(format!("{label}, message from {from}"))
-            .help(label)
-            .on_press(move |host: &mut H| write(host, message, writes))
-            .build(k)
-            .key(format!("reader-message-{}-{key}", message.0));
-        buttons = buttons.child(button);
-    }
-    buttons
+/// The smaller button a message of a thread shown in full carries for writing from it: its first
+/// way, Reply or Edit Draft, keyed `reader-message-{id}-{key}`; the others are under its More
+/// button. `from` names its sender, so the button names the message it writes from to assistive
+/// technology.
+pub(crate) fn first<H: ReaderHost>(host: &H, message: MessageId, from: &str, k: &Kit) -> Option<El> {
+    writing(host, message).first().map(|&writing| small::<H>(message, writing, from, k))
+}
+
+/// The smaller buttons a chat's bubble shown whole carries for writing from its message, every
+/// way, keyed `reader-message-{id}-{key}`. `from` names its sender, as [`first`]'s does.
+pub(crate) fn buttons<H: ReaderHost>(host: &H, message: MessageId, from: &str, k: &Kit) -> El {
+    let buttons = writing(host, message).iter().map(|&writing| small::<H>(message, writing, from, k));
+    row().gap(space::XS).center_y().children(buttons)
+}
+
+/// The smaller button that writes from `message` as `writing` says.
+fn small<H: ReaderHost>(message: MessageId, (key, glyph, label, writes): Writing, from: &str, k: &Kit) -> El {
+    IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(format!("{label}, message from {from}"))
+        .help(label)
+        .on_press(move |host: &mut H| write(host, message, writes))
+        .build(k)
+        .key(format!("reader-message-{}-{key}", message.0))
 }
 
 /// The row menu's items for writing from `message`, the one message it is opened on, keyed

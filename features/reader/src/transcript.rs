@@ -123,14 +123,10 @@ pub fn poll<H: ReaderHost>(host: &mut H, tx: &mut Tx) -> bool {
     }
 }
 
-/// Whether the reader shows the conversation of `open` whole, for a copy or a printout.
+/// Whether the reader shows the conversation of `open` whole, for a copy or a printout: the
+/// toolbar's More shows a loader while it does.
 pub(crate) fn gathering<H: ReaderHost>(host: &H, open: MessageId) -> bool {
     matches!(host.reader().transcript, Transcript::Gathering { open: asked, .. } if asked == open)
-}
-
-/// Whether the conversation of `open` is on its way for `wanted`, which its button shows.
-pub(crate) fn gathering_for<H: ReaderHost>(host: &H, open: MessageId, wanted: Wanted) -> bool {
-    host.reader().transcript == Transcript::Gathering { open, wanted }
 }
 
 /// The transcript of the conversation of `open`, as it stands.

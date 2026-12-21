@@ -536,6 +536,7 @@ fn copy_as_markdown_puts_the_whole_conversation_on_the_clipboard_once_its_bodies
     rt.use_clipboard(&clipboard);
     let first = rows(&rt.state)[0];
     click(&mut rt, &woken, &format!("message-{}", first.0));
+    click(&mut rt, &woken, "reader-more");
     click(&mut rt, &woken, "reader-copy-markdown");
     for _ in 0..20 {
         if clipboard.text().is_some() {
