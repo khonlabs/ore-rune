@@ -60,7 +60,7 @@ use ore_ui::Scheme;
 use rune::{El, Selector, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
-pub use choices::{CalendarChoice, CalendarChoices, CustomDays, HourHeight, WeekStart, WorkingHours};
+pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
 pub use header::{heading, navigation, new_event_button, refresh_button};
 pub use page::{Kind, Page, Weeks, month_and_year, stepped};
 pub use settings::settings_page;
@@ -590,7 +590,7 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
     } else {
         let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
         let page = match half.browsing.kind() {
-            Kind::Day | Kind::Week | Kind::Days => time_grid::view(host, &drawn, scheme),
+            Kind::Day | Kind::Week => time_grid::view(host, &drawn, scheme),
             Kind::Month => month::view(host, &drawn, scheme),
             Kind::Year => year::view(host, scheme),
             Kind::Schedule => schedule::view(host, &drawn, scheme),

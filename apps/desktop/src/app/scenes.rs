@@ -398,8 +398,6 @@ pub(crate) const SCENES: &[Scene] = &[
         browsing.list_day(browsing.today());
     }),
     ("calendar-schedule", |s: &mut App| scene_calendar(s, CalendarView::Schedule)),
-    // The custom view, its four days from today.
-    ("calendar-days", |s: &mut App| scene_calendar(s, CalendarView::Days)),
     // Go to Date…'s month, hanging under the week's title.
     ("calendar-go-to-date", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);
