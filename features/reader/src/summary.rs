@@ -233,8 +233,8 @@ pub(crate) fn gathering<H: ReaderHost>(host: &H, open: MessageId) -> Vec<Message
     }
 }
 
-/// The button that sums the conversation up, or that finishes setting the assistant up; none while
-/// the person chose no provider.
+/// The toolbar's button that sums the conversation up, or that finishes setting the assistant up;
+/// none while the person chose no provider.
 pub(crate) fn button<H: ReaderHost>(host: &H, k: &Kit) -> Option<El> {
     let ready = match host.assistant().offer() {
         Offer::Off => return None,
@@ -245,7 +245,6 @@ pub(crate) fn button<H: ReaderHost>(host: &H, k: &Kit) -> Option<El> {
         if ready { "Sum up this conversation" } else { "Finish setting up AI in Settings to sum up conversations" };
     let button = IconButton::new(&icons::SPARKLES)
         .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
         .label("Summarize")
         .help(help)
         .on_press(|host: &mut H| {
@@ -257,7 +256,7 @@ pub(crate) fn button<H: ReaderHost>(host: &H, k: &Kit) -> Option<El> {
 }
 
 /// Whether `message` is offered a summary of its own: the person chose a provider, and its
-/// conversation holds more, the header's button summing up a message that is all of one.
+/// conversation holds more, the toolbar's button summing up a message that is all of one.
 fn offered_on<H: ReaderHost>(host: &H, message: MessageId) -> bool {
     host.assistant().offer() != Offer::Off && host.store().conversation(message).len() > 1
 }
@@ -272,8 +271,8 @@ fn does<H: ReaderHost>(host: &H, message: MessageId) -> &'static str {
     }
 }
 
-/// The button that sums `message` up alone, puts its summary away, or stops waiting for it; none
-/// where it is offered none. `from` names its sender to assistive technology.
+/// The button of a chat's bubble that sums `message` up alone, puts its summary away, or stops
+/// waiting for it; none where it is offered none. `from` names its sender to assistive technology.
 pub(crate) fn message_button<H: ReaderHost>(host: &H, message: MessageId, from: &str, k: &Kit) -> Option<El> {
     if !offered_on(host, message) {
         return None;

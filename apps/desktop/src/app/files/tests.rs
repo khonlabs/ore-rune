@@ -310,6 +310,7 @@ fn with_nowhere_to_write_opening_a_file_says_so() {
 fn print_all_opens_a_page_of_the_whole_conversation_that_prints_itself() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, _) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
+    click(&mut rt, &woken, "reader-more");
     click(&mut rt, &woken, "reader-print");
     settle(&mut rt, &woken);
     let [page] = &opened(&mut rt)[..] else { panic!("one page opens") };

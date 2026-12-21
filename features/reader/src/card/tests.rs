@@ -164,7 +164,7 @@ fn a_narrow_header_keeps_everything_within_it_and_the_senders_name_whole() {
             assert!(!name.text_cut, "{width}: {:?} whole, its address giving way first", name.text);
         }
         let open = messages[2];
-        for key in ["reply", "reply-all", "forward"] {
+        for key in ["reply", "more"] {
             assert!(rt.find(&format!("reader-message-{}-{key}", open.0)).is_some(), "{width}: {key} shows");
         }
     }

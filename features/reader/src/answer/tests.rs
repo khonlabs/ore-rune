@@ -144,13 +144,16 @@ fn apple_mails_chords_answer_the_open_message_too() {
 #[test]
 fn each_message_shown_in_full_answers_itself() {
     let (mut rt, open, [first, _]) = design();
-    let reply_all = |message: MessageId| format!("reader-message-{}-reply-all", message.0);
-    assert!(rt.find(&reply_all(first)).is_none(), "a message closed to a line has none");
+    let reply = |message: MessageId| format!("reader-message-{}-reply", message.0);
+    assert!(rt.find(&reply(first)).is_none(), "a message closed to a line has none");
 
     click(&mut rt, &format!("reader-message-{}-turn", first.0));
-    click(&mut rt, &reply_all(first));
-    click(&mut rt, &format!("reader-message-{}-forward", open.0));
-    assert_eq!(rt.state.answers, [(first, Answer::ReplyAll), (open, Answer::Forward)]);
+    click(&mut rt, &reply(first));
+    // Its other ways are under its More button, as Gmail's are.
+    assert!(rt.find(&format!("reader-message-{}-reply-all", open.0)).is_none(), "one way on the card");
+    click(&mut rt, &format!("reader-message-{}-more", open.0));
+    click(&mut rt, "reader-menu-forward");
+    assert_eq!(rt.state.answers, [(first, Answer::Reply), (open, Answer::Forward)]);
     assert_eq!(rt.state.selection, Selection::One(open), "answering an earlier message opens nothing else");
 }
 

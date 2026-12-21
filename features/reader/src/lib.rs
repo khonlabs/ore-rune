@@ -3,9 +3,10 @@
 //! chosen messages, one or several: file them (Archive, Junk, Trash, Move to…, back to the Inbox),
 //! label them (Label as…, where mail has labels), snooze them until later (Snooze…), mark them, or
 //! delete them for good once they are thrown away. Each is a [`MailIntent`] handed to
-//! [`ReaderHost::apply`]; the reader never changes mail itself. The toolbar's buttons and the keys
-//! run the same [`Command`]s on the chosen messages, and a row's context menu runs them on its
-//! messages ([`open_menu`]); `;` and `:` open up and close the whole conversation ([`on_key`]).
+//! [`ReaderHost::apply`]; the reader never changes mail itself. The toolbar's buttons ([`actions`])
+//! and the keys run the same [`Command`]s on the chosen messages, and a row's context menu runs
+//! them on its messages ([`open_menu`]); `;` and `:` open up and close the whole conversation
+//! ([`on_key`]). The toolbar ends with what is done with the open conversation as a whole.
 //! Settings lists every key ([`shortcuts`]), and the menu bar offers what the keys do ([`offers`]).
 //! A message is answered, or a draft gone on with, by a composer the app opens for it
 //! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
@@ -14,7 +15,7 @@
 //! ([`ConversationView::Chat`]): a bubble of what each message says itself, under the day it was
 //! sent, theirs on one side and everyone else's on the other. They switch between the two over
 //! the conversation, and the choice holds for every conversation after
-//! ([`ReaderHost::choose_conversation_view`]). Either copies as a Markdown transcript
+//! ([`ReaderHost::choose_conversation_view`]), from the toolbar. Either copies as a Markdown transcript
 //! ([`copy_as_markdown`]), either prints whole ([`print_all`]), and either is summed up by the assistant, once the person has set one
 //! up, in a card above it ([`summarize`]).
 //!
@@ -54,6 +55,7 @@ mod several;
 mod snoozing;
 mod sorting;
 mod summary;
+mod toolbar;
 mod transcript;
 mod translation;
 mod triage;
@@ -77,8 +79,8 @@ use ore_core::{
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
-use ore_ui::{Scheme, motion, space, surface, widgets};
-use rune::{Edge, El, Image, NativeView, PointerPress, Tx, col, row};
+use ore_ui::{Scheme, motion, widgets};
+use rune::{Edge, El, Image, NativeView, PointerPress, Tx, col};
 
 pub use ore_page::Picture;
 
@@ -97,6 +99,7 @@ pub use menu::open_menu;
 pub use offers::{Act, act, offers};
 pub use snoozing::open_at as open_snooze_menu;
 pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
+pub use toolbar::actions;
 pub use transcript::{copy_as_markdown, poll as poll_transcript, print_all};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
 pub use triage::{Command, ask, run, run_on};
@@ -401,7 +404,7 @@ impl Reader {
     /// The messages a context menu is open on, none while none is: the list outlines their rows.
     pub fn menu_messages(&self) -> &[MessageId] {
         match &self.asking {
-            Some(Asking::Menu(menu)) => menu.messages(),
+            Some(Asking::Menu(menu)) => menu.outlined(),
             _ => &[],
         }
     }
@@ -596,23 +599,6 @@ pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     snoozing::overlay(host, scheme, layer);
     triage::overlays(host, scheme, layer);
     unsubscribing::dialog(host, scheme, layer);
-}
-
-/// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, then
-/// how they are marked, each kind on a piece of glass of its own. Writing from the open one is
-/// the bar's, over the foot of its conversation ([`answer::foot`]).
-pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let chosen = chosen(host);
-    if chosen.is_empty() {
-        return row();
-    }
-    row()
-        .key("reader-actions")
-        .gap(space::SM)
-        .center_y()
-        .child(surface::cluster(k, triage::filing_buttons::<H>(host, &chosen, k)))
-        .child(surface::cluster(k, triage::marking_buttons::<H>(host, &chosen, k)))
 }
 
 /// The messages the chosen rows stand for ([`stood_for`]) still in the store, newest first, as the

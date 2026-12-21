@@ -5,6 +5,7 @@ use rune::Runtime;
 use super::*;
 use crate::shown;
 use crate::tests::{Host, reading, settle, texts, type_key};
+use crate::toolbar::tests::pick_from_more;
 
 /// The newest message of the design conversation open: Ploy's second answer, unread, after her
 /// first message and Nok's reply, both read.
@@ -77,14 +78,16 @@ fn pressing_a_header_or_its_chevron_opens_the_message_up_and_closes_it_again() {
 #[test]
 fn expand_all_and_collapse_all_turn_every_message_but_the_open_one() {
     let (mut rt, open, [first, reply]) = design();
-    assert!(rt.find("reader-collapse-all").is_none());
-    click(&mut rt, "reader-expand-all");
+    pick_from_more(&mut rt, "reader-expand-all");
     assert_eq!(shown(&rt.state), [first, reply, open]);
-    assert!(rt.find("reader-expand-all").is_none(), "with nothing closed, the button closes them instead");
+    rt.click("reader-more");
+    settle(&mut rt);
+    assert!(rt.find("reader-expand-all").is_none(), "with nothing closed, More closes them instead");
+    rt.update(|host, _| host.reader.stop_asking());
+    settle(&mut rt);
 
-    click(&mut rt, "reader-collapse-all");
+    pick_from_more(&mut rt, "reader-collapse-all");
     assert_eq!(shown(&rt.state), [open], "the open message stays in full");
-    assert!(rt.find("reader-expand-all").is_some());
 }
 
 #[test]
@@ -143,7 +146,7 @@ fn a_message_alone_has_no_count_and_nothing_to_open_up() {
 #[test]
 fn another_message_opens_as_its_conversation_starts() {
     let (mut rt, open, [first, _]) = design();
-    click(&mut rt, "reader-expand-all");
+    pick_from_more(&mut rt, "reader-expand-all");
     assert_eq!(shown(&rt.state).len(), 3);
 
     // The app's way to another message, and back.

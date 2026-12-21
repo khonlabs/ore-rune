@@ -6,15 +6,19 @@
 //! conversation opens in a tab of its own from there.
 //!
 //! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and so has each message
-//! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either ends
-//! with Summarize Message and Translate, while the person has an assistant; Copy, on a bubble:
-//! what the message says itself, as plain text; then Print and Download Message, its source as
+//! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either has
+//! Summarize Message and Translate under the ways to answer it, while the person has an assistant;
+//! and ends with Copy, on a bubble: what the message says itself, as plain text; then Print and
+//! Download Message, its source as
 //! an `.eml` file; then Filter Messages Like This and Block its sender ([`blocking`]). While the person has an assistant, Add to Assistant has its chat beside the
 //! mail read the messages too. Forward as Attachment starts a message carrying the messages as
 //! files.
 //!
 //! Mail in an Inbox moves to another of its tabs from Move to Tab, while the person keeps tabs
 //! ([`sorting`]).
+//!
+//! The toolbar's More (⋯) is a menu on the chosen messages too ([`on_toolbar`]); what it holds is
+//! the toolbar's ([`crate::toolbar`]).
 //!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
@@ -27,7 +31,8 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry,
 
 use crate::triage::{self, Command, Filing};
 use crate::{
-    Asking, ReaderHost, answer, blocking, body, labeling, newest_first, snoozing, sorting, summary, translation,
+    Asking, ReaderHost, answer, blocking, body, labeling, newest_first, snoozing, sorting, summary, toolbar,
+    translation,
 };
 
 /// The menu, open where the person pressed, on the messages it acts on.
@@ -44,7 +49,7 @@ pub(crate) struct MessagesMenu {
 
 /// A submenu of the menu's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Submenu {
+pub(crate) enum Submenu {
     MoveTo,
     LabelAs,
     MoveToTab,
@@ -60,12 +65,29 @@ enum Opened {
     Bubble,
     /// A message's More button, in a thread.
     More,
+    /// The toolbar's More button, on the chosen messages.
+    Toolbar,
 }
 
 impl MessagesMenu {
-    pub(crate) fn messages(&self) -> &[MessageId] {
-        &self.messages
+    /// The messages whose rows the list outlines while the menu is open: none for the toolbar's,
+    /// which is on the chosen rows, outlined as chosen already.
+    pub(crate) fn outlined(&self) -> &[MessageId] {
+        match self.on {
+            Opened::Toolbar => &[],
+            Opened::Rows | Opened::Bubble | Opened::More => &self.messages,
+        }
     }
+}
+
+/// The toolbar's More menu, open on `messages`, the chosen ones.
+pub(crate) fn on_toolbar(messages: Vec<MessageId>) -> Asking {
+    Asking::Menu(MessagesMenu { messages, at: None, submenu: None, on: Opened::Toolbar })
+}
+
+/// Whether the toolbar's More menu is open.
+pub(crate) fn toolbar_open<H: ReaderHost>(host: &H) -> bool {
+    matches!(&host.reader().asking, Some(Asking::Menu(menu)) if menu.on == Opened::Toolbar)
 }
 
 /// Opens the context menu of the list's row `row` where the person pressed it, `at`: on what every
@@ -91,6 +113,7 @@ pub(crate) fn overlay<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
     }
     let k = &scheme.kit;
     let base = match (open.on, open.at) {
+        (Opened::Toolbar, _) => return toolbar::more_overlay(host, &messages, open.submenu, k, layer),
         (Opened::More, _) => more_menu::<H>(messages[0].id, true, k),
         (_, at) => rune_kit::context_menu("reader-menu", el(), at),
     };
@@ -139,6 +162,14 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item);
     }
     menu = menu.item(forward_as_attachment::<H>(&ids)).separator();
+    // What a message's own buttons did before its More took them: high up, where they are found.
+    if let (Opened::Bubble | Opened::More, [only]) = (open.on, ids.as_slice()) {
+        let summarize = summary::menu_item::<H>(host, *only, triage::dismiss::<H>);
+        let translate = translation::menu_item::<H>(host, *only, triage::dismiss::<H>);
+        if summarize.is_some() || translate.is_some() {
+            menu = summarize.into_iter().chain(translate).fold(menu, Menu::item).separator();
+        }
+    }
     let one_conversation = messages.iter().all(|message| message.thread == messages[0].thread);
     if open.on == Opened::Rows && one_conversation && host.has_tabs() {
         menu = menu.item(open_in_tab::<H>(messages[0].id)).separator();
@@ -185,16 +216,10 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     }
     if let (Opened::Bubble | Opened::More, [only]) = (open.on, ids.as_slice()) {
         menu = menu.separator();
-        if let Some(summarize) = summary::menu_item::<H>(host, *only, triage::dismiss::<H>) {
-            menu = menu.item(summarize);
-        }
-        if let Some(translate) = translation::menu_item::<H>(host, *only, triage::dismiss::<H>) {
-            menu = menu.item(translate);
-        }
         if open.on == Opened::Bubble {
             menu = menu.item(copy::<H>(*only, body::window(k)));
         }
-        menu = menu.separator().item(print::<H>(*only)).item(download::<H>(*only));
+        menu = menu.item(print::<H>(*only)).item(download::<H>(*only));
         if let Some(message) = messages.first() {
             let items = blocking::menu_items::<H>(host, message);
             if !items.is_empty() {
@@ -273,7 +298,11 @@ fn copy<H: ReaderHost>(message: MessageId, window: ColorScheme) -> MenuItem {
 }
 
 /// The item that runs `command` on `messages`, with the key that runs it on the chosen ones.
-fn item<H: ReaderHost>((key, glyph, label, command): Filing, messages: &[MessageId], single_keys: bool) -> MenuItem {
+pub(crate) fn item<H: ReaderHost>(
+    (key, glyph, label, command): Filing,
+    messages: &[MessageId],
+    single_keys: bool,
+) -> MenuItem {
     let messages = messages.to_vec();
     let item = MenuItem::new(label)
         .key(format!("reader-menu-{key}"))
@@ -290,7 +319,12 @@ fn item<H: ReaderHost>((key, glyph, label, command): Filing, messages: &[Message
 }
 
 /// `item` as the trigger of submenu `which` of `entries`, open while `open` says it is.
-fn submenu<H: ReaderHost>(item: MenuItem, which: Submenu, entries: Vec<MenuEntry>, open: Option<Submenu>) -> MenuItem {
+pub(crate) fn submenu<H: ReaderHost>(
+    item: MenuItem,
+    which: Submenu,
+    entries: Vec<MenuEntry>,
+    open: Option<Submenu>,
+) -> MenuItem {
     item.submenu(entries, open == Some(which))
         .on_submenu(move |host: &mut H, shown: bool| show_submenu(host, which, shown))
         // A press opens it too, not only resting the pointer on it or the keys.

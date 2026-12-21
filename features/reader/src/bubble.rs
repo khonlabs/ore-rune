@@ -105,7 +105,7 @@ fn sender<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Op
         line = line
             .children(summary::message_button::<H>(host, id, message.from.display_name(), k))
             .children(translation::button::<H>(host, id, message.from.display_name(), k))
-            .child(answer::card::<H>(host, id, message.from.display_name(), k));
+            .child(answer::buttons::<H>(host, id, message.from.display_name(), k));
     }
     line
 }

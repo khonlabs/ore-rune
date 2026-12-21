@@ -162,7 +162,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
         .virtual_selected_row(Some(selected.as_str()))
         .reveal_selected(true)
         .on_visible_rows(move |host: &mut H, visible| seen(host, open_id, visible));
-    let header = conversation::header(host, open, count, None, scheme);
+    let header = conversation::header(host, open, count, scheme);
     // Level with the header: the first face stands under where the subject starts.
     let bubbles =
         col().w_full().px(conversation::HEADER_INSET).gap(space::SM).children(summary::card(host, scheme)).child(list);

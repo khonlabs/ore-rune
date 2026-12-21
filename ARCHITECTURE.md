@@ -566,11 +566,13 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   ผู้ส่ง วันที่ ต้นข้อความ จุด unread และคลิปเมื่อมีไฟล์); `Reader::fold` ตัดสินจาก `opened: HashMap<MessageId, bool>` (สิ่งที่
   คนเลือกเอง) ไม่งั้นตาม unread; `reader::shown` (ข้อความที่ไม่ `Closed`) คือ body ที่ app ไปอ่านมา
 - **เปิด/ยุบ** — กด header ของข้อความ (pointer) หรือ chevron ของมัน (`IconButton` ที่ keyboard และ assistive technology ถึง,
-  มี `expanded`; ลูกศรหมุนกลับหัวแทนการเปลี่ยนไอคอน); Expand All / Collapse All ใต้หัวเรื่อง และคีย์ `;` / `:` แบบ Gmail
+  มี `expanded`; ลูกศรหมุนกลับหัวแทนการเปลี่ยนไอคอน); Expand All / Collapse All ใน More (⋯) ของ toolbar และคีย์ `;` / `:` แบบ Gmail
   (`reader::on_key` → `expand_all`, false เมื่อไม่มีอะไรเปลี่ยน)
 - **หน้า** — `conversation::page(key, header, said)`: หัวเรื่องขนาด `display::title` (เยื้อง `HEADER_INSET` = 24 pt ตรงกับ
-  face ในการ์ดข้างล่าง) เหนือแถวเครื่องมือ — face ของทุกคนใน conversation คนละครั้ง ซ้อนกันเป็นกลุ่ม (`reader-people`,
-  `face::stack` ไม่เกิน 4) ก่อนจำนวนข้อความ; แต่ละข้อความเป็นการ์ดของตัวเองใน pane (`surface::card` ตัวที่เปิด, `surface::tile`
+  face ในการ์ดข้างล่าง) และเมื่อมีมากกว่าหนึ่งฉบับ บรรทัดเล็กใต้มัน — face ของทุกคนใน conversation คนละครั้ง ซ้อนกันเป็นกลุ่ม
+  (`reader-people`, `face::stack` ไม่เกิน 4) ก่อนจำนวนข้อความ; header ไม่มีปุ่ม สิ่งที่ทำกับ conversation อยู่บน toolbar
+  (`reader/toolbar`) ทั้งหมด; การ์ดของข้อความที่เปิดเต็มมีแค่ Reply (หรือ Edit Draft) กับ More (⋮) ที่เหลือ (Reply All,
+  Forward, Summarize Message, Translate) อยู่ใต้ More แบบ Gmail; แต่ละข้อความเป็นการ์ดของตัวเองใน pane (`surface::card` ตัวที่เปิด, `surface::tile`
   ตัวที่ยุบ; ห่างขอบ pane 8 pt, เนื้อหาในการ์ดเยื้อง 16 pt); หน้าจบสูงกว่าการ์ด
   สุดท้าย `BAR_ROOM` ให้แถบตอบที่ลอยอยู่ไม่บังท้าย conversation. แชตใช้หน้าเดียวกัน bubble เยื้องเท่าหัวเรื่อง
 - **แถบตอบ (`answer::foot`)** — กระจก (`surface::glass`, key `reader-bar`) ลอยกลางท้าย pane (`reader-bar-row` อยู่ตลอด แถบจางเข้า
@@ -604,8 +606,8 @@ reader แสดงทั้ง conversation ของเมลที่เป�
 ## Chat (`ore_core::chat`, `ore_core::document::fresh`, `reader/chat`, `reader/bubble`, `reader/transcript`)
 
 อ่าน conversation ได้สองแบบ (`ConversationView`): **Thread** (ทุกข้อความเต็ม ตามหัวข้อด้านบน — ค่าเริ่มต้น) หรือ **Chat**
-(bubble ของสิ่งที่แต่ละข้อความพูดเอง) สลับได้ด้วย `SegmentedControl` บนหัวของ conversation (`reader-view`) ข้างจำนวนข้อความ
-และปุ่ม Copy as Markdown; ที่เลือกคือ `Choices::conversation_view` (Settings → General → Reading → Default conversation
+(bubble ของสิ่งที่แต่ละข้อความพูดเอง) สลับได้ด้วยปุ่มคู่บน toolbar (`reader-view-thread` / `reader-view-chat`, icon `THREAD` /
+`CHAT`, อันที่ใช้อยู่ `pressed`) หรือ Read as Thread / Read as Chat ใน More เมื่อปุ่มถูกพับ; ที่เลือกคือ `Choices::conversation_view` (Settings → General → Reading → Default conversation
 view ก็ตัวเดียวกัน) host เก็บผ่าน `make_choice` ใน prefs (`reading.conversation-view` = `"thread"`/`"chat"`) จึงเป็นของทุก
 conversation ต่อจากนั้นและหลังเปิด Ore ใหม่
 
@@ -648,11 +650,11 @@ conversation ต่อจากนั้นและหลังเปิด Ore
 - **Copy as Markdown / Print All** (`transcript.rs`) — state machine `Transcript { Idle, Gathering { open, wanted } }`
   (`Wanted::{Copy, Print}`) + `step(Event) -> Effect`:
   กดแล้ว `reader::shown` คืนทั้ง conversation ให้ app อ่านทุก body; `reader::poll_transcript` (ใน `App::poll` หลัง
-  `refresh_bodies`) copy เมื่อไม่มี body ไหน `Pending` (อ่านไม่ได้ → ใช้ preview), ทิ้งเมื่อเมลที่เปิดเปลี่ยน; ปุ่มเป็น loader
-  ระหว่างรอ. `transcript()` (core): `# หัวเรื่องของฉบับแรก`, แต่ละฉบับเก่าสุดก่อน `**ชื่อ** · วันเวลา`, `markdown(fresh)`,
+  `refresh_bodies`) copy เมื่อไม่มี body ไหน `Pending` (อ่านไม่ได้ → ใช้ preview), ทิ้งเมื่อเมลที่เปิดเปลี่ยน; อยู่ใน More (⋯)
+  ของ toolbar (`reader-copy-markdown`, `reader-print`) ซึ่งเป็น loader ระหว่างรอ. `transcript()` (core): `# หัวเรื่องของฉบับแรก`, แต่ละฉบับเก่าสุดก่อน `**ชื่อ** · วันเวลา`, `markdown(fresh)`,
   `*Attached: …*`, คั่นด้วย `---`; `markdown` เขียน inline style/link ให้ถูก (marker ไม่ครอบช่องว่าง, fence ยาวกว่า backtick
   ใน code, `<href>`), ตาราง pipe, รูปเป็น `[Image: alt]` ไม่ใส่ URL
-  - Print All แบบ Gmail (ปุ่มเครื่องพิมพ์ `reader-print` บนหัว conversation, ⌘P, File › Print All…): เมื่อ body ครบ
+  - Print All แบบ Gmail (`reader-print` ใน More ของ toolbar, ⌘P, File › Print All…): เมื่อ body ครบ
     `ReaderHost::print(conversation)` → `App::print` ทำ `ore_mime::printout::Printout` (หัวเรื่อง, account, ต่อฉบับ: ผู้ส่ง,
     วันเวลา, To/Cc, preview, โหลดรูปจากเว็บไหม) → transfer แบบเปิด: disk อ่าน body จริงของทุกฉบับ, `printout::page`
     เขียนหน้า HTML ลง `Opened/print-<id>/<หัวเรื่อง>.html` แล้วให้ระบบเปิดใน browser ซึ่งสั่งพิมพ์เอง. หน้านี้คือเมลจากใครก็ได้
@@ -1871,8 +1873,16 @@ pane `Page` ตอนยังไม่เลือกเมล: แทนหน
 
 ## จัดการเมล (`reader/triage`)
 
-ปุ่มบนแถบของ pane (สอง cluster `surface::cluster`: file แล้ว mark) และคีย์เดี่ยวเรียก `reader::run(host, Command, tx)` ตัวเดียวกันกับข้อความที่เลือกทั้งหมด คีย์จึงทำสิ่งเดียวกับปุ่ม
+ปุ่มบนแถบของ pane (toolbar, `reader/toolbar`: cluster file แล้ว mark ทางซ้าย, ทางขวาคือการอ่าน — Thread/Chat แล้ว
+Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, Expand/Collapse All, Copy as Markdown, Print All) และคีย์เดี่ยวเรียก `reader::run(host, Command, tx)` ตัวเดียวกันกับข้อความที่เลือกทั้งหมด คีย์จึงทำสิ่งเดียวกับปุ่ม
 เสมอ (tooltip บอกคีย์); context menu เรียก `run_on` กับข้อความของมัน
+
+- **Toolbar พอดีห้อง (`reader/toolbar`)** — `Offered` (สิ่งที่มีให้สำหรับข้อความที่เลือก) + `folding(offered, tool, room, kept)`
+  (ล้วน): วัดห้องของ toolbar (`reader-actions`) กับความกว้างปุ่ม (`reader-read`) จาก layout ครั้งก่อน แล้วพับเข้า More ทีละอัน
+  ตาม `Tool::FOLDING` (View → Translate → Summarize → Label as → Move to → Snooze) จนพอดี; file, mark และ More ไม่พับ; ก่อน
+  layout ครั้งแรกไม่พับอะไร. ปุ่มที่เมนูเปิดอยู่ (`kept`) ไม่พับ: คีย์ `v`/`l`/`b` ขณะปุ่มถูกพับจึงพาปุ่มกลับมาให้เมนูเปิดใต้มัน
+  แล้วพับอีกเมื่อเมนูปิด. More เป็น `MessagesMenu` แบบ `Opened::Toolbar` บนข้อความที่เลือก (submenu ของ Move/Label/Snooze
+  ที่พับใช้ state เดียวกับ context menu)
 
 - **`Command`** — Archive, Junk, Trash, MoveToInbox, MarkRead, ToggleFlag, MoveTo, DeleteForever; `outcome` (ล้วน) ตัดสินว่า
   จบเป็น `Apply(MailIntent)` | `Ask(Asking)` | `Nothing` ตามที่ที่ทุกข้อความอยู่ (`discarded`: ทุกอันอยู่ Trash หรือทุกอันอยู่ Junk
@@ -3230,10 +3240,11 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (ย่อหน้า, หัวข้อ, รายการ) ที่ feature วาดเอง ไม่ render Markdown ของ model
 - **สรุป (`reader/summary`)** — state machine `Summary`: Idle → Gathering { open, of } (body ที่มันอ่านต้องมาก่อน เหมือน Copy as
   Markdown) → Asking { ask, of } → Shown { of, text } | Failed { of, why }; `of` = `Summed::Conversation` (ทั้ง conversation) หรือ
-  `Summed::Message(id)` (ฉบับเดียว) — มีสรุปได้ทีละอัน ขออันใหม่แทนอันเดิม. ทั้ง conversation: ปุ่ม ✦ ข้าง Copy ใน header
-  (`reader-summarize`) และ Message › Summarize Conversation → การ์ด `reader-summary` เหนือ conversation. ฉบับเดียว: ปุ่ม ✦ บนการ์ด
-  หรือ bubble ที่เปิดอยู่ (`reader-message-{id}-summarize`, กดซ้ำ = ปิด/หยุด) และ Summarize Message ในเมนูของ bubble
-  (`reader-menu-summarize`) — เฉพาะ conversation ที่มีมากกว่าหนึ่งฉบับ (ฉบับเดียวทั้ง conversation ใช้ปุ่มของ header) → การ์ด
+  `Summed::Message(id)` (ฉบับเดียว) — มีสรุปได้ทีละอัน ขออันใหม่แทนอันเดิม. ทั้ง conversation: ปุ่ม ✦ บน toolbar
+  (`reader-summarize`, พับเข้า More เมื่อแคบ) และ Message › Summarize Conversation → การ์ด `reader-summary` เหนือ conversation. ฉบับเดียว: Summarize Message ใน More
+  ของการ์ดหรือเมนูของ bubble (`reader-menu-summarize`, ใต้วิธีตอบ) และปุ่ม ✦ บน bubble ที่เปิดอยู่
+  (`reader-message-{id}-summarize`, กดซ้ำ = ปิด/หยุด) — เฉพาะ conversation ที่มีมากกว่าหนึ่งฉบับ (ฉบับเดียวทั้ง conversation
+  ใช้ปุ่มของ toolbar) → การ์ด
   เดียวกันชื่อ "Summary of This Message" เหนือเนื้อหาของฉบับนั้น (`summary::of_message`); อ่าน body ของฉบับนั้นฉบับเดียว
   (`transcript::written_of`). การ์ดมี Copy, Close, Try Again (ถามสิ่งเดิม), Open Settings; เปิดเมลอื่น = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง
   `AskId` → ไม่สนใจ)
@@ -3244,8 +3255,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `Text::parse_mail` (คงการขึ้นบรรทัดของเมล, cell ของตารางคั่นด้วย ` · `, เฉพาะบรรทัดที่ mark ไว้เท่านั้นที่เป็นหัวข้อ) แล้ววาดแทน
   body ในที่เดิม (`reader-translated-{id}`) ใต้แถบ `reader-translation-{id}` ("Translated to English · Show Original" /
   "Translating… · Stop" / เหตุที่ล้ม + Try Again, Open Settings, Dismiss); การ์ดที่ยุบอยู่แสดงต้นคำแปลแทน preview; ไฟล์แนบยังอยู่.
-  สามระดับ: ปุ่มลูกโลกบนการ์ด/bubble (`reader-message-{id}-translate`, ถามเสมอ), เมนูของ bubble (`reader-menu-translate`),
-  และทั้ง conversation (`reader-translate` ใน header, Message › Translate Conversation = `Act::Translate`): แปลเฉพาะฉบับของ
+  สามระดับ: ปุ่มลูกโลกบน bubble (`reader-message-{id}-translate`, ถามเสมอ), More ของการ์ดและเมนูของ bubble
+  (`reader-menu-translate`), และทั้ง conversation (`reader-translate` บน toolbar, Message › Translate Conversation = `Act::Translate`): แปลเฉพาะฉบับของ
   คนอื่นที่ preview ไม่ได้อยู่ในภาษาที่ผู้ใช้อ่านชัด ๆ (`foreign`, memo ด้วย `Selector` ตาม revision), ครบแล้วปุ่มเดิมกลายเป็น
   Show Original; ไม่มีอะไรต้องแปล → ไม่มีปุ่ม. `reader::shown` รวมฉบับที่ยัง Gathering ให้ app อ่าน body; `reader::poll_translations`
   (ใน `App::poll`) ถามเมื่อ body มา; `ReaderHost::translate` → `Purpose::Translation` → `reader::translated`. แต่ละฉบับเป็น

@@ -77,9 +77,10 @@ const NAME_ROOM: f32 = 15.0 * space::GRID;
 /// once the address has gone.
 const ADDRESS_YIELDS: f32 = 100.0;
 
-/// The sender's name and address, then when it came, the buttons that answer it (or go on with
-/// it, a draft) while it shows in full, and the chevron. Closed, it also marks a message still
-/// unread, and one that has files.
+/// The sender's name and address, then when it came, the button that answers it (or goes on with
+/// it, a draft) and its More button while it shows in full, and the chevron. Closed, it also marks
+/// a message still unread, and one that has files. Whatever else is done with it alone (answering
+/// everyone, forwarding it, summing it up, translating it) is under More.
 ///
 /// Nothing goes past a header [`NAME_ROOM`] wide or wider, as every reader Ore draws is: the name
 /// and address take the room the rest leaves them, at least `NAME_ROOM`; with less, when it came
@@ -121,9 +122,7 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     rest = rest.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
     if fold != Fold::Closed {
         rest = rest
-            .children(summary::message_button::<H>(host, id, from.display_name(), k))
-            .children(translation::button::<H>(host, id, from.display_name(), k))
-            .child(answer::card::<H>(host, id, from.display_name(), k))
+            .children(answer::first::<H>(host, id, from.display_name(), k))
             .child(menu::more_button::<H>(host, id, k));
     }
     if fold != Fold::Open {

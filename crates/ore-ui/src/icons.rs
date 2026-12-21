@@ -655,3 +655,17 @@ pub static MESSAGE_LIST: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M2.75 4H3.25 M5.75 4H13.25 M2.75 8H3.25 M5.75 8H13.25 M2.75 12H3.25 M5.75 12H13.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
+
+/// Two messages stacked, one under the other: a conversation read as a thread.
+pub static THREAD: Icon = Icon {
+    name: "ore-thread",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="2.5" width="11" height="4.5" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="2.5" y="9" width="11" height="4.5" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/>"#,
+};
+
+/// Two speech bubbles, one answering the other: a conversation read as a chat.
+pub static CHAT: Icon = Icon {
+    name: "ore-chat",
+    view: 16.0,
+    body: r#"<path d="M3.75 2.5H9.25C9.94 2.5 10.5 3.06 10.5 3.75V7C10.5 7.69 9.94 8.25 9.25 8.25H5.5L3.5 10V8.25C2.95 8.25 2.5 7.8 2.5 7.25V3.75C2.5 3.06 3.06 2.5 3.75 2.5Z M10.5 5.75H12.25C12.94 5.75 13.5 6.31 13.5 7V10.5C13.5 11.05 13.05 11.5 12.5 11.5V13.25L10.5 11.5H7.75C7.06 11.5 6.5 10.94 6.5 10.25V8.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};

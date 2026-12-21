@@ -43,14 +43,11 @@ fn click(rt: &mut Runtime<Host>, key: &str) {
     settle(rt);
 }
 
-/// Picks the segment named `name` of the switch between thread and chat.
-fn switch(rt: &mut Runtime<Host>, name: &str) {
-    let segment = rt.elements().into_iter().find(|e| e.role == "radio" && e.label.as_deref() == Some(name));
-    let [x, y, w, h] = segment.unwrap_or_else(|| panic!("a segment named {name}")).rect;
-    let (x, y) = (x + w / 2.0, y + h / 2.0);
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
+/// Presses the toolbar's button that reads the conversation as `view`.
+fn switch(rt: &mut Runtime<Host>, view: ConversationView) {
+    let key = format!("reader-view-{}", view.name());
+    assert!(rt.find(&key).is_some(), "the toolbar's {key} shows");
+    rt.click(&key);
     settle(rt);
 }
 
@@ -107,16 +104,15 @@ fn the_switch_reads_the_conversation_as_a_chat_and_as_a_thread_again() {
     assert!(rt.find("reader-conversation").is_some());
     assert!(rt.find("reader-chat").is_none());
 
-    switch(&mut rt, "Chat");
+    switch(&mut rt, ConversationView::Chat);
     assert_eq!(rt.state.conversation_view, ConversationView::Chat, "the host keeps the choice");
     assert!(rt.find("reader-conversation").is_none());
     for &message in &conversation {
         assert!(rt.find(&bubble::key(message)).is_some(), "every message is a bubble");
     }
     assert!(rt.find("reader-count").is_some_and(|_| texts(&rt).iter().any(|text| text == "3 messages")));
-    assert!(rt.find("reader-expand-all").is_none(), "nothing to open up in a chat");
 
-    switch(&mut rt, "Thread");
+    switch(&mut rt, ConversationView::Thread);
     assert_eq!(rt.state.conversation_view, ConversationView::Thread);
     assert!(rt.find("reader-conversation").is_some());
     assert!(rt.find(&bubble::key(open)).is_none());

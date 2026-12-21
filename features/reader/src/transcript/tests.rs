@@ -7,6 +7,7 @@ use rune::clipboard::MemoryClipboard;
 use super::*;
 use crate::shown;
 use crate::tests::{Host, reading, settle};
+use crate::toolbar::tests::pick_from_more;
 
 const A: MessageId = MessageId(1);
 const B: MessageId = MessageId(2);
@@ -70,8 +71,7 @@ fn poll_now(rt: &mut Runtime<Host>) -> bool {
 #[test]
 fn copy_as_markdown_gathers_every_body_then_copies_the_transcript() {
     let (mut rt, open, conversation, clipboard) = design();
-    rt.click("reader-copy-markdown");
-    settle(&mut rt);
+    pick_from_more(&mut rt, "reader-copy-markdown");
     assert!(clipboard.text().is_none(), "two bodies are on their way");
     assert_eq!(shown(&rt.state), conversation, "so the app reads them all");
     assert!(!poll_now(&mut rt), "nothing came yet");
@@ -104,8 +104,7 @@ fn copy_as_markdown_copies_at_once_when_every_body_is_here_in_either_view() {
             }
         });
         settle(&mut rt);
-        rt.click("reader-copy-markdown");
-        settle(&mut rt);
+        pick_from_more(&mut rt, "reader-copy-markdown");
         assert!(clipboard.text().is_some_and(|text| text.contains("Round two is up.")), "{view:?}");
     }
 }
@@ -113,8 +112,7 @@ fn copy_as_markdown_copies_at_once_when_every_body_is_here_in_either_view() {
 #[test]
 fn a_transcript_still_gathering_is_dropped_when_another_message_opens() {
     let (mut rt, open, _, clipboard) = design();
-    rt.click("reader-copy-markdown");
-    settle(&mut rt);
+    pick_from_more(&mut rt, "reader-copy-markdown");
     let other = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[1];
     rt.update(|host, _| {
         host.reader.open(crate::Arrival::InPlace);
@@ -129,10 +127,9 @@ fn a_transcript_still_gathering_is_dropped_when_another_message_opens() {
 #[test]
 fn print_all_gathers_every_body_then_prints_the_conversation_once() {
     let (mut rt, open, conversation, clipboard) = design();
-    rt.click("reader-print");
-    settle(&mut rt);
+    pick_from_more(&mut rt, "reader-print");
     assert!(rt.state.printed.is_empty(), "two bodies are on their way");
-    assert!(rt.find("reader-print").is_some(), "its loader in its place");
+    assert!(gathering(&rt.state, open), "More shows a loader in its place meanwhile");
     assert_eq!(shown(&rt.state), conversation, "so the app reads them all");
 
     rt.update(|host, _| {

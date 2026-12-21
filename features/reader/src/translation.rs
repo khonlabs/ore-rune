@@ -1,8 +1,8 @@
 //! Translate: what a message says, in the language the person reads in, in place of its own
 //! words.
 //!
-//! The person asks for one message, by its button in a thread or its menu in a chat, or for the
-//! whole conversation, by its header: every message someone else wrote that isn't plainly in
+//! The person asks for one message, by its menu in a thread or its button and menu in a chat, or
+//! for the whole conversation, by the toolbar: every message someone else wrote that isn't plainly in
 //! their language already ([`Language::of`]). A translation reads what the message says itself,
 //! as a transcript does, so it waits for the body ([`poll`]), then goes to the model by the host
 //! ([`ReaderHost::translate`]); the answer comes back by its request ([`translated`]).
@@ -405,8 +405,8 @@ fn does(translation: &Translation, to: Language) -> String {
     }
 }
 
-/// The button that translates `message`, shows its own words again, or stops waiting; none while
-/// the person chose no provider. `from` names its sender to assistive technology.
+/// The button of a chat's bubble that translates `message`, shows its own words again, or stops
+/// waiting; none while the person chose no provider. `from` names its sender to assistive technology.
 pub(crate) fn button<H: ReaderHost>(host: &H, message: MessageId, from: &str, k: &Kit) -> Option<El> {
     if host.assistant().offer() == Offer::Off {
         return None;
@@ -443,7 +443,7 @@ pub(crate) fn menu_item<H: ReaderHost>(host: &H, message: MessageId, dismiss: fn
     Some(item)
 }
 
-/// The header's button that translates the whole conversation of `open`, or shows it as it was
+/// The toolbar's button that translates the whole conversation of `open`, or shows it as it was
 /// written again; none while the person chose no provider, or nothing there needs translating.
 pub(crate) fn conversation_button<H: ReaderHost>(host: &H, open: MessageId, k: &Kit) -> Option<El> {
     if host.assistant().offer() == Offer::Off {
@@ -465,7 +465,6 @@ pub(crate) fn conversation_button<H: ReaderHost>(host: &H, open: MessageId, k: &
     };
     let button = glyph
         .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
         .label(label)
         .help(help)
         .on_press(|host: &mut H| {
