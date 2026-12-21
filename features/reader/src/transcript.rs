@@ -13,7 +13,7 @@ use ore_core::{Message, MessageId};
 use ore_ui::format;
 use rune::Tx;
 
-use crate::{ReaderHost, Reading};
+use crate::{ReaderHost, Reading, conversation};
 
 /// Where copying or printing the open conversation stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,7 +108,8 @@ fn ask<H: ReaderHost>(host: &mut H, wanted: Wanted, tx: &mut Tx) -> bool {
 pub fn poll<H: ReaderHost>(host: &mut H, tx: &mut Tx) -> bool {
     let Transcript::Gathering { open: asked, .. } = host.reader().transcript else { return false };
     let open = host.selection().open();
-    let settled = host.store().conversation(asked).into_iter().all(|id| !matches!(host.reading(id), Reading::Pending));
+    let settled =
+        conversation::messages(host, asked).into_iter().all(|id| !matches!(host.reading(id), Reading::Pending));
     match step(&mut host.reader_mut().transcript, Event::Looked { open, settled }) {
         Effect::None => host.reader().transcript == Transcript::Idle,
         Effect::Copy(open) => {
@@ -116,8 +117,7 @@ pub fn poll<H: ReaderHost>(host: &mut H, tx: &mut Tx) -> bool {
             true
         }
         Effect::Print(open) => {
-            let conversation = host.store().conversation(open);
-            host.print(conversation, tx);
+            host.print(conversation::messages(host, open), tx);
             true
         }
     }
@@ -131,7 +131,7 @@ pub(crate) fn gathering<H: ReaderHost>(host: &H, open: MessageId) -> bool {
 
 /// The transcript of the conversation of `open`, as it stands.
 pub(crate) fn written<H: ReaderHost>(host: &H, open: MessageId) -> String {
-    written_of(host, &host.store().conversation(open))
+    written_of(host, &conversation::messages(host, open))
 }
 
 /// The transcript of `messages` alone, as they stand.

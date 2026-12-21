@@ -135,6 +135,63 @@ fn a_reply_to_the_persons_own_message_goes_to_whoever_it_went_to() {
     assert_eq!(emails(&answered(&mut store(), note, "", Answer::Reply).to), ["me@home.example"], "a note to themself");
 }
 
+/// [`store`], its own alias asking for replies at an address of its own, as Gmail's "Send mail as"
+/// sets one.
+fn store_answered_at(reply_to: &str) -> MailStore {
+    let mut store = store();
+    let mut aliases = store.account(ME).unwrap().aliases.clone();
+    aliases[0].reply_to = reply_to.to_owned();
+    store.edit_account(ME, crate::AccountEdit::Aliases(aliases)).unwrap();
+    store
+}
+
+#[test]
+fn a_reply_to_mail_the_person_sent_goes_on_to_whom_it_went_wherever_it_asked_for_replies() {
+    let sent = |reply_to: &str| NewMessage {
+        mailboxes: vec![SENT],
+        from: Address::new("Me", "me@alias.example"),
+        to: vec![ploy()],
+        reply_to: vec![Address::email(reply_to)],
+        ..received()
+    };
+    let to_alias = answered(&mut store_answered_at("desk@home.example"), sent("Desk@home.example"), "", Answer::Reply);
+    assert_eq!(to_alias.to, [ploy()], "the alias's own Reply-To is where others answer the person");
+    let to_self = answered(&mut store(), sent("me@home.example"), "", Answer::Reply);
+    assert_eq!(to_self.to, [ploy()], "and so is an address of theirs");
+}
+
+#[test]
+fn a_reply_to_mail_the_person_sent_from_an_address_they_share_goes_on_to_whom_it_went() {
+    let shared = |mailbox: MailboxId| NewMessage {
+        mailboxes: vec![mailbox],
+        from: Address::new("Help", "help@home.example"),
+        to: vec![ploy()],
+        cc: vec![Address::email("me@home.example")],
+        ..received()
+    };
+    let sent = answered(&mut store(), shared(SENT), "", Answer::Reply);
+    assert_eq!(sent.to, [ploy()]);
+    assert_eq!(sent.from.as_deref(), Some("help@home.example"), "from the address it went from");
+    let colleagues = answered(&mut store(), shared(INBOX), "", Answer::Reply);
+    assert_eq!(emails(&colleagues.to), ["help@home.example"], "someone else sent this one");
+}
+
+#[test]
+fn a_reply_to_mail_the_person_sent_to_copies_alone_goes_to_those() {
+    let copied = |to: Vec<Address>| NewMessage {
+        mailboxes: vec![SENT],
+        from: Address::email("me@home.example"),
+        to,
+        cc: vec![ploy(), Address::email("anan@example.com")],
+        ..received()
+    };
+    for to in [Vec::new(), vec![Address::email("me@home.example")]] {
+        let reply = answered(&mut store(), copied(to), "", Answer::ReplyAll);
+        assert_eq!(emails(&reply.to), ["ploy@example.com", "anan@example.com"]);
+        assert!(reply.cc.is_empty(), "each once: {:?}", reply.cc);
+    }
+}
+
 #[test]
 fn a_message_asking_for_replies_elsewhere_is_not_the_persons_own() {
     let shared = NewMessage {

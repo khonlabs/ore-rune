@@ -25,8 +25,8 @@ pub enum Answer {
 /// `None` once its account is gone.
 ///
 /// A reply goes where the original asks replies to go, its Reply-To, else to its sender. A reply to
-/// the person's own message (from Sent) goes to whoever that went to instead, or back to them for a
-/// note to themself. Replying to all copies everyone else the original went to, never the person
+/// mail the person sent themself ([`is_own`]) goes on to whoever that went to instead: those in its
+/// To, else those copied, or back to them for a note to themself. Replying to all copies everyone else the original went to, never the person
 /// and never anyone twice. A reply goes from the address the original came to, when the account
 /// sends from it, and quotes the original under who wrote it and when.
 ///
@@ -58,19 +58,33 @@ pub fn answer(
     Some(prefill)
 }
 
-fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) -> Prefill {
-    let own = is_own(original, account);
-    let to = if own {
-        let others = distinct(&original.to, |a| account.owns(&a.email), &[]);
-        if others.is_empty() { distinct(&original.to, |_| false, &[]) } else { others }
+/// Whom a reply to `original` goes to, by the rules [`answer`] goes by: no one when it names no
+/// one to answer, or once its account is gone.
+pub fn replies_to(store: &MailStore, original: &Message) -> Vec<Address> {
+    store.account(original.account).map(|account| reply_recipients(store, account, original)).unwrap_or_default()
+}
+
+fn reply_recipients(store: &MailStore, account: &Account, original: &Message) -> Vec<Address> {
+    if is_own(store, account, original) {
+        let others = |list: &[Address]| distinct(list, |a| account.owns(&a.email), &[]);
+        let lists = [others(&original.to), others(&original.cc), distinct(&original.to, |_| false, &[])];
+        lists.into_iter().find(|list| !list.is_empty()).unwrap_or_default()
     } else if original.reply_to.is_empty() {
         distinct(std::slice::from_ref(&original.from), |_| false, &[])
     } else {
         distinct(&original.reply_to, |_| false, &[])
-    };
+    }
+}
+
+fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) -> Prefill {
+    let to = reply_recipients(store, account, original);
     let recipients: Vec<Address> = original.to.iter().chain(&original.cc).cloned().collect();
     let cc = if all { distinct(&recipients, |a| account.owns(&a.email), &to) } else { Vec::new() };
-    let from = if own { original.from.email.clone() } else { account.reply_sender(&recipients).email };
+    let from = if is_own(store, account, original) {
+        original.from.email.clone()
+    } else {
+        account.reply_sender(&recipients).email
+    };
     let spam = store.discarded(original) == Some(Discarded::Junk);
     Prefill {
         to,
@@ -152,10 +166,19 @@ pub fn references(original: &Message, spam: bool) -> Vec<String> {
     ids
 }
 
-/// Whether `original` is the person's own: sent from one of their addresses, asking for replies
-/// nowhere else.
-fn is_own(original: &Message, account: &Account) -> bool {
-    original.reply_to.is_empty() && account.owns(&original.from.email)
+/// Whether the person sent `original` themself: from an address of theirs, or, where it lies in
+/// Sent, from one they share with others. What it asks of replies says so too: they come back to
+/// the person, at an address of theirs or where mail sent from its address asks for them
+/// ([`Account::reply_to`]). One asking for them elsewhere only names the person as its sender, as
+/// a form on their website does.
+fn is_own(store: &MailStore, account: &Account, original: &Message) -> bool {
+    let from = &original.from.email;
+    let sent = account.owns(from) || (account.can_send_from(from) && store.is_sent(original));
+    let asked_for = account.reply_to(from);
+    let comes_back = |to: &Address| {
+        account.owns(&to.email) || to.is(from) || asked_for.as_ref().is_some_and(|asked| asked.is(&to.email))
+    };
+    sent && original.reply_to.iter().all(comes_back)
 }
 
 /// `addresses` but those `left_out`, those in `already` and any without an address, each once.

@@ -1,9 +1,9 @@
 //! Mail on its way out. A message sent is held a moment, for the person to take it back, then goes
 //! to its account's server; one scheduled waits for the time the person chose, kept while Ore is
-//! closed and sent once it opens if that time passed meanwhile. A try that fails for a reason that passes (no connection, a server
-//! busy or down) is made again, later each time; a message refused for good, or lost on its way
-//! with no word of whether it arrived, waits for the person to send it again, change it or throw
-//! it away.
+//! closed and sent once it opens if that time passed meanwhile. A try that fails for a reason that
+//! passes (no connection, a server busy or down) is made again, later each time, or as soon as the
+//! way to the server opens again; a message refused for good, or lost on its way with no word of
+//! whether it arrived, waits for the person to send it again, change it or throw it away.
 //!
 //! What each message goes through is one state machine, [`step`]: the store keeps each message
 //! with its [`Phase`], and the app does what each step returns.
@@ -149,6 +149,9 @@ pub enum Event {
     TakeBack,
     /// The person asked for it to go now: Send Again, Try Now, or Send Now for one scheduled.
     SendNow,
+    /// The way to the server is open again at this time: a message waiting out the time after a
+    /// failed try is tried at once, rather than up to an hour later.
+    Hurry(Timestamp),
     /// Ore is closing: no one is left to take back what is held, so it goes now rather than wait
     /// for Ore to open again. What is scheduled keeps its time.
     Closing,
@@ -181,6 +184,9 @@ pub fn step(phase: &mut Phase, event: Event) -> Effect {
         (Phase::Scheduled { .. }, Event::SendNow) => Phase::Sending { tries: 1 },
         (Phase::Held { .. }, Event::Closing) => Phase::Sending { tries: 1 },
         (Phase::Retrying { at, tries, .. }, Event::Tick(now)) if *at <= now => Phase::Sending { tries: tries + 1 },
+        (Phase::Retrying { at, tries, error }, Event::Hurry(now)) if *at > now => {
+            Phase::Retrying { at: now, tries: *tries, error: error.clone() }
+        }
         (Phase::Retrying { tries, .. } | Phase::Unsent { tries, .. }, Event::SendNow) => {
             Phase::Sending { tries: tries + 1 }
         }

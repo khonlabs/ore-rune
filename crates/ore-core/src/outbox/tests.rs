@@ -71,6 +71,16 @@ fn a_try_that_fails_for_now_is_made_again_later_each_time() {
 }
 
 #[test]
+fn only_a_message_waiting_to_be_tried_again_goes_sooner_once_the_way_is_open() {
+    let due = Phase::Retrying { at: at(7), tries: 1, error: "No connection.".to_owned() };
+    assert_eq!(stepped(retrying(), Event::Hurry(at(7))), (due, Effect::Changed), "its tries still count");
+    assert_eq!(stepped(retrying(), Event::Hurry(at(15))), (retrying(), Effect::None), "due already");
+    for phase in [held(), scheduled(), Phase::Sending { tries: 1 }, unsent(true)] {
+        assert_eq!(stepped(phase.clone(), Event::Hurry(at(1))), (phase, Effect::None), "not waiting for the way");
+    }
+}
+
+#[test]
 fn a_message_refused_for_good_or_maybe_arrived_waits_for_the_person() {
     let refused = Event::Failed(Failure::Refused("Mailbox full.".to_owned()), at(9));
     assert_eq!(stepped(Phase::Sending { tries: 2 }, refused), (unsent(false), Effect::Changed));

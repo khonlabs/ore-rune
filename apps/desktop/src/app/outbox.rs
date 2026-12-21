@@ -1,8 +1,8 @@
 //! Sending mail. A message sent waits in the store's outbox, held a moment for the person to take
-//! it back ([`App::send`]), or until the time the person scheduled it for ([`App::schedule`]); once due, it is built and handed to its account's server through the
-//! account's transport on the account's worker, one message at a time, in the order they were sent
-//! ([`Mailer`]). What the server answered moves it on in the outbox: gone and filed in Sent, tried
-//! again later, or waiting for the person, who sends it again, changes it or throws it away from
+//! it back ([`App::send`]), or until the time the person scheduled it for ([`App::schedule`]);
+//! once due, it is built and handed to its account's server through the account's transport on the
+//! account's worker, one message at a time, in the order they were sent ([`Mailer`]). What the server answered moves it on in the outbox: gone and filed in Sent, tried
+//! again later or once the server is reached again, or waiting for the person, who sends it again, changes it or throws it away from
 //! the Outbox. Once one went, its account's server is asked what changed: the copy it keeps in Sent
 //! takes the place of the stand-in filed here. A server that keeps no copy of what it sends, as SMTP
 //! keeps none, has the copy filed in its Sent by the same worker, tried again later while what
@@ -17,7 +17,7 @@ use ore_core::{
     Account, AccountId, Draft, MailboxRole, OutboxId, OutgoingMessage, Phase, Receipt, RemoteMailboxId, Scope,
     ServerError, Stamp, StoreError, Timestamp, display_subject,
 };
-use ore_feature_composer::{self as composer, Request};
+use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_mime::builder::{self, Purpose};
 use ore_sync::{SendError, Transport};
@@ -170,37 +170,43 @@ fn run(mut job: Job) -> Handed {
 }
 
 impl App {
-    /// Sends `draft`, kept in Drafts just before: it leaves Drafts for the outbox, held for the
-    /// person to take back with the notice's Undo or ⌘Z, then goes. Refused, it stays in Drafts.
+    /// Sends `draft`: it leaves Drafts for the outbox, held for the person to take back with the
+    /// notice's Undo or ⌘Z, then goes. Refused, it opens again.
     pub(crate) fn send(&mut self, draft: Draft) {
         let now = format::now();
         let stamp = stamp(now);
         let fallback = self.selection.fallback(&message_list::chosen_rows(self));
         let hold = self.choices.undo_send;
-        match self.store.queue(draft, stamp, now + hold) {
+        match self.store.queue(draft.clone(), stamp, now + hold) {
             Ok(id) if !hold.is_zero() => {
                 let change = self.history.record(Change::Send(id));
                 self.notices.say(Notice::Sending { change });
             }
             Ok(_) => {}
-            Err(err) => self.tell(format!("Couldn’t send your message: {err}. It’s still in Drafts.")),
+            Err(err) => {
+                self.tell(format!("Couldn’t send your message: {err}."));
+                composer::go_on(self, draft);
+            }
         }
         self.choose(Event::Changed { fallback });
     }
 
-    /// Schedules `draft`, kept in Drafts just before, to be sent at `at`: it leaves Drafts for the
-    /// outbox, where the Outbox lists it until then, and a notice says when it goes, its Undo or
-    /// ⌘Z putting it back in Drafts. Refused, it stays in Drafts.
+    /// Schedules `draft` to be sent at `at`: it leaves Drafts for the outbox, where the Outbox lists
+    /// it until then, and a notice says when it goes, its Undo or ⌘Z putting it back in Drafts.
+    /// Refused, it opens again.
     pub(crate) fn schedule(&mut self, draft: Draft, at: Timestamp) {
         let now = format::now();
         let fallback = self.selection.fallback(&message_list::chosen_rows(self));
-        match self.store.schedule(draft, stamp(now), at) {
+        match self.store.schedule(draft.clone(), stamp(now), at) {
             Ok(id) => {
                 let change = self.history.record(Change::Send(id));
                 let what = format!("Scheduled for {}", format::coming(at, now));
                 self.notices.say(Notice::Changed { what, change });
             }
-            Err(err) => self.tell(format!("Couldn’t schedule your message: {err}. It’s still in Drafts.")),
+            Err(err) => {
+                self.tell(format!("Couldn’t schedule your message: {err}."));
+                composer::go_on(self, draft);
+            }
         }
         self.choose(Event::Changed { fallback });
     }
@@ -210,7 +216,7 @@ impl App {
     pub(crate) fn unsend(&mut self, id: OutboxId, change: ChangeId, now: f64) {
         self.notices.withdraw(change, now);
         match self.store.take_back(id) {
-            Some(draft) => self.reopen(draft),
+            Some(draft) => composer::go_on(self, draft),
             None => self.tell("Your message was already on its way, so it couldn’t be taken back.".to_owned()),
         }
     }
@@ -237,9 +243,9 @@ impl App {
     }
 
     /// Takes in what came of the jobs handed over, then starts the messages due on their way and
-    /// the copies due to be filed, and wakes the window when the next is due. `now` is the window's
-    /// clock. True when the outbox changed, or what came of a job did.
-    pub(crate) fn poll_outbox(&mut self, now: f64, tx: &mut Tx) -> bool {
+    /// the copies due to be filed. `now` is the window's clock. True when the outbox changed, or
+    /// what came of a job did.
+    pub(crate) fn poll_outbox(&mut self, now: f64) -> bool {
         let at = format::now();
         let handed = self.mailer.handed();
         let came = !handed.is_empty();
@@ -257,11 +263,17 @@ impl App {
         for id in self.store.file_due(at) {
             self.file_copy(id, at);
         }
+        came || started
+    }
+
+    /// Wakes the window when the outbox next has something due, once all that moves it on this
+    /// poll has: a server reached again as its account syncs makes what waited for it due at once.
+    /// `now` is the window's clock.
+    pub(crate) fn wake_for_outbox(&self, now: f64, tx: &mut Tx) {
         match self.store.outbox_due() {
-            Some(due) => tx.wake_at_key(OUTBOX_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
+            Some(due) => tx.wake_at_key(OUTBOX_DUE, now + format::now().duration_until(due).as_secs_f64().max(0.0)),
             None => tx.cancel_wake(OUTBOX_DUE),
         }
-        came || started
     }
 
     /// Lets go of the sending of each message past taking back, its notice closing: on its way, by
@@ -316,7 +328,7 @@ impl App {
     /// and opens it for the person to change.
     pub(crate) fn edit_unsent(&mut self, id: OutboxId) {
         if let Some(draft) = self.store.withdraw(id) {
-            self.reopen(draft);
+            composer::go_on(self, draft);
         }
     }
 
@@ -382,16 +394,6 @@ impl App {
             Phase::Unsent { .. } => self.tell(format!("Couldn’t send “{subject}”. It waits in the Outbox.")),
             // Tried again on its own; the Outbox shows it waiting.
             _ => {}
-        }
-    }
-
-    /// Puts `draft` back in Drafts and opens it in a composer.
-    fn reopen(&mut self, draft: Draft) {
-        match self.store.save_draft(draft, None, stamp(format::now())) {
-            Ok(message) => {
-                composer::open(self, Request::Edit(message));
-            }
-            Err(err) => self.tell(format!("Couldn’t put your message back in Drafts: {err}.")),
         }
     }
 }

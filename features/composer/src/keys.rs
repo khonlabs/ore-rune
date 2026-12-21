@@ -97,11 +97,12 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
 /// the one in front is still getting ready. Send waits, as its button does, for someone to send to
 /// and for the files on their way; Write with AI… for the person to choose a provider.
 pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
-    let writing = host.dock().front().and_then(|id| host.dock().writing(id));
+    let front = host.dock().front();
+    let writing = front.and_then(|id| host.dock().writing(id));
     KEYS.iter()
         .map(|&(command, keys)| {
             let (title, enabled) = match command {
-                Command::Send => (command.title(), writing.is_some_and(|writing| writing.can_send())),
+                Command::Send => (command.title(), front.is_some_and(|id| host.dock().can_send(id))),
                 Command::Assist => {
                     (command.title(), writing.is_some() && host.assistant().offer() != ore_ai::Offer::Off)
                 }

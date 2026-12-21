@@ -1,6 +1,8 @@
 //! When a composer keeps its draft, as an explicit state machine: a moment after the person stops
 //! typing, and every few seconds while they type on, so a long stretch of writing is never all at
-//! risk. Leaving the composer keeps at once what isn't kept yet.
+//! risk. Leaving the composer keeps at once what isn't kept yet. While its account has no Drafts to
+//! keep it in, what changed waits, and is kept as soon as there is one, or with the next change made
+//! once it goes from an account that has one.
 
 /// Seconds without an edit after which the draft is kept.
 pub(crate) const PAUSE: f64 = 0.5;
@@ -15,6 +17,8 @@ pub(crate) enum Saving {
     Saved,
     /// Changed since it was last kept: first at `since`, last at `last`, on the window's clock.
     Edited { since: f64, last: f64 },
+    /// Changed since it was last kept, and there was nowhere to keep it.
+    Unkept,
 }
 
 /// What happens to a draft.
@@ -30,6 +34,10 @@ pub(crate) enum Event {
     /// was from went, or came to carry the files of the message it forwards. Kept at once, as no
     /// typing is waited for.
     Changed,
+    /// It was to be kept, and there is nowhere: its account has no Drafts.
+    NowhereToKeep,
+    /// There is somewhere to keep it now.
+    SomewhereToKeep,
 }
 
 /// What to do about it.
@@ -45,7 +53,9 @@ pub(crate) enum Effect {
 impl Saving {
     pub(crate) fn step(&mut self, event: Event) -> Effect {
         match (*self, event) {
-            (Self::Saved, Event::Edited { now }) => {
+            // Kept nowhere yet, it is tried again as any edit is: it may be what gave it somewhere,
+            // the person picking another account to send from.
+            (Self::Saved | Self::Unkept, Event::Edited { now }) => {
                 *self = Self::Edited { since: now, last: now };
                 Effect::None
             }
@@ -57,20 +67,27 @@ impl Saving {
                 *self = Self::Saved;
                 Effect::Save
             }
-            (Self::Edited { .. }, Event::Leave) | (_, Event::Changed) => {
+            (Self::Edited { .. } | Self::Unkept, Event::Leave)
+            | (Self::Unkept, Event::SomewhereToKeep)
+            | (_, Event::Changed) => {
                 *self = Self::Saved;
                 Effect::Save
             }
-            (Self::Saved, Event::Tick { .. } | Event::Leave) | (Self::Edited { .. }, Event::Tick { .. }) => {
+            (_, Event::NowhereToKeep) => {
+                *self = Self::Unkept;
                 Effect::None
             }
+            (Self::Saved, Event::Tick { .. } | Event::Leave)
+            | (Self::Edited { .. }, Event::Tick { .. })
+            | (Self::Unkept, Event::Tick { .. })
+            | (Self::Saved | Self::Edited { .. }, Event::SomewhereToKeep) => Effect::None,
         }
     }
 
     /// When the draft is next to be kept: once the person pauses, or has gone on long enough.
     pub(crate) fn due(self) -> Option<f64> {
         match self {
-            Self::Saved => None,
+            Self::Saved | Self::Unkept => None,
             Self::Edited { since, last } => Some((last + PAUSE).min(since + LONGEST)),
         }
     }

@@ -34,3 +34,24 @@ fn leaving_keeps_what_is_not_kept_yet() {
     assert_eq!(saving.step(Event::Leave), Effect::Save);
     assert_eq!(saving, Saving::Saved);
 }
+
+#[test]
+fn with_nowhere_to_keep_it_a_change_waits_for_somewhere() {
+    let mut saving = Saving::default();
+    assert_eq!(saving.step(Event::SomewhereToKeep), Effect::None, "nothing to keep");
+    assert_eq!(saving.step(Event::Edited { now: 1.0 }), Effect::None);
+    assert_eq!(saving.step(Event::SomewhereToKeep), Effect::None, "typing is still waited for");
+    assert_eq!(saving.step(Event::Leave), Effect::Save);
+    assert_eq!(saving.step(Event::NowhereToKeep), Effect::None);
+    assert_eq!((saving, saving.due()), (Saving::Unkept, None), "no moment is worth trying again at");
+    assert_eq!(saving.step(Event::SomewhereToKeep), Effect::Save);
+    assert_eq!(saving, Saving::Saved);
+}
+
+#[test]
+fn a_change_to_what_is_kept_nowhere_is_tried_again_as_any_is() {
+    let mut saving = Saving::Unkept;
+    assert_eq!(saving.step(Event::Edited { now: 2.0 }), Effect::None);
+    assert_eq!(saving.due(), Some(2.0 + PAUSE), "it may go from an account that keeps drafts now");
+    assert_eq!(saving.step(Event::Tick { now: 2.0 + PAUSE }), Effect::Save);
+}

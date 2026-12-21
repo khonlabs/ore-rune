@@ -183,15 +183,16 @@ impl Draft {
     }
 
     /// Whether the person said anything in it themselves: text besides the signature as Ore placed
-    /// it, or a picture. An answer starts with who it goes to and what it quotes filled in, and
-    /// says nothing until the person writes. Its files may be theirs or the ones a forward carries,
-    /// which only whoever started it knows.
+    /// it. A picture set among the words says something by the text it stands over; one taken out
+    /// again, kept for undoing that, says nothing. An answer starts with who it goes to and what it
+    /// quotes filled in, and says nothing until the person writes. Its files may be theirs or the
+    /// ones a forward carries, which only whoever started it knows.
     pub fn says_anything(&self) -> bool {
         let text = match self.placed_signature() {
             Some((at, signature)) => [&self.text[..at], &self.text[at + signature.block.len()..]].concat(),
             None => self.text.clone(),
         };
-        !self.pictures.is_empty() || !text.trim().is_empty()
+        !text.trim().is_empty()
     }
 
     /// Answers as `answer` does instead, the person switching a reply to one to everyone, say, or

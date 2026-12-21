@@ -68,6 +68,21 @@ impl MailStore {
         due.into_iter().filter(|&id| self.start(id, Event::Tick(now), now)).collect()
     }
 
+    /// Tries `account`'s mail again at once, at `now`, that waits for a later try: messages to go,
+    /// and copies for Sent to be filed. Its server was out of reach, and is in reach again.
+    pub fn hurry_outbox(&mut self, account: AccountId, now: Timestamp) {
+        let waiting: Vec<OutboxId> =
+            self.outbox.values().filter(|queued| queued.account() == account).map(|queued| queued.id).collect();
+        for id in waiting {
+            self.step_outbox(id, Event::Hurry(now));
+        }
+        for copy in self.sent_copies.values_mut().filter(|copy| copy.account() == account) {
+            if request::step(&mut copy.stage, request::Event::Hurry(now)) != request::Effect::None {
+                self.journal.outbox.insert(copy.id);
+            }
+        }
+    }
+
     /// Ore is closing: each message held for the person to take back is past that, and starts on
     /// its way now, oldest first. Gives them, for each to be handed to its account's server.
     pub fn send_held(&mut self) -> Vec<OutboxId> {

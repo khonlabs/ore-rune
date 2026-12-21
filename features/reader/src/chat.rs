@@ -90,8 +90,9 @@ pub(crate) fn rows<H: ReaderHost>(host: &H, open: MessageId) -> Rc<Vec<Row>> {
     let store = host.store();
     let order = host.chat_order();
     let zone = format::zone();
-    let key = (open, store.revision(), order, zone.iana_name().map(str::to_owned));
-    host.reader().chat.rows.get_or_compute(key, || chat_rows(store, &store.conversation(open), &zone, order))
+    let messages = conversation::messages(host, open);
+    let key = (messages.clone(), store.revision(), order, zone.iana_name().map(str::to_owned));
+    host.reader().chat.rows.get_or_compute(key, || chat_rows(store, &messages, &zone, order))
 }
 
 /// The messages whose bodies the chat of `open` shows: those on screen and near it, or before the

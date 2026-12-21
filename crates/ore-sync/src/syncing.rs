@@ -172,7 +172,8 @@ impl Syncing {
     }
 
     /// Takes what the worker did into the store at `now`, then moves on: the next job, and what
-    /// the store took that the app acts on.
+    /// the store took that the app acts on. A full pass getting to its end after the
+    /// server was out of reach, the account's mail waiting to be tried again is due at once.
     pub fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn {
         let mut turn = Turn::default();
         let event = match done {
@@ -209,7 +210,11 @@ impl Syncing {
         if self.requests_due(store, now) {
             step(&mut self.state, Event::Due, now);
         }
+        let lost = self.state.lost_server();
         turn.job = self.handle(store, event, now);
+        if lost && !self.state.lost_server() {
+            store.hurry_outbox(self.account, now);
+        }
         self.settle_older(failure.as_ref());
         turn
     }

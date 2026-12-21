@@ -14,6 +14,7 @@ use crate::ComposerHost;
 use crate::asking::stop_asking;
 use crate::autosave::Effect;
 use crate::dock::{ComposerId, Opened};
+use crate::leaving::go_on_closing;
 use crate::start::{Original, forward_incomplete};
 
 /// The files of the message a composer forwards, as far as it carries them.
@@ -22,7 +23,8 @@ pub(crate) enum Carrying {
     /// None: it doesn't forward.
     #[default]
     Nothing,
-    /// Asked of the host, for an answer the person made a forward of.
+    /// Asked of the host, for an answer the person made a forward of: it goes once they have
+    /// come.
     Asked,
     /// These, among its files.
     Carried(Vec<OutgoingAttachment>),
@@ -112,6 +114,7 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
     if carried == Some(Effect::Save) {
         crate::save(host, id);
     }
+    go_on_closing(host, id);
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ use ore_ui::keys::{Keys, Shortcut, on_mac};
 use ore_ui::{Scheme, display, face, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, col, el, icon, row, text};
 
-use crate::{Fold, ReaderHost, card, chat, summary};
+use crate::{Fold, ReaderHost, WrittenIn, card, chat, summary};
 
 /// The keys that open up every message of the conversation, and close them: Gmail's single keys,
 /// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
@@ -52,6 +52,22 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
     shortcuts
 }
 
+/// The messages the reader shows of the conversation of `open`, oldest first
+/// ([`MailStore::conversation`]): a draft being written shows where it is written, not here
+/// besides. One open in the reader itself shows here all the same, unless it is written under
+/// this very conversation.
+///
+/// [`MailStore::conversation`]: ore_core::MailStore::conversation
+pub(crate) fn messages<H: ReaderHost>(host: &H, open: MessageId) -> Vec<MessageId> {
+    let mut messages = host.store().conversation(open);
+    messages.retain(|&message| match host.written_in(message) {
+        None => true,
+        Some(WrittenIn::Reader) => false,
+        Some(WrittenIn::Elsewhere) => message == open,
+    });
+    messages
+}
+
 /// The conversation of `open`, the message open in the reader, as a thread or as a chat, the
 /// answer being written to it under the last of its messages ([`ReaderHost::answer_here`]).
 pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El>, scheme: &Scheme) -> El {
@@ -59,10 +75,9 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
         return chat::view(host, open, answering, scheme);
     }
     let store = host.store();
-    let messages: Vec<(&Message, Fold)> = store
-        .conversation(open.id)
-        .iter()
-        .filter_map(|&id| store.message(id))
+    let messages: Vec<(&Message, Fold)> = messages(host, open.id)
+        .into_iter()
+        .filter_map(|id| store.message(id))
         .map(|message| (message, host.reader().fold(message, open.id)))
         .collect();
 
@@ -154,7 +169,7 @@ const PEOPLE: usize = 4;
 fn people<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
     let store = host.store();
     let mut wrote: Vec<&Message> = Vec::new();
-    for message in store.conversation(open.id).iter().filter_map(|&id| store.message(id)) {
+    for message in messages(host, open.id).into_iter().filter_map(|id| store.message(id)) {
         if !wrote.iter().any(|other| same_email(&other.from.email, &message.from.email)) {
             wrote.push(message);
         }
@@ -182,8 +197,7 @@ pub(crate) fn turning<H: ReaderHost>(host: &H, opened: bool) -> Vec<MessageId> {
         return Vec::new();
     }
     let store = host.store();
-    store
-        .conversation(open)
+    messages(host, open)
         .into_iter()
         .filter(|&id| {
             store.message(id).is_some_and(|message| match host.reader().fold(message, open) {

@@ -8,19 +8,20 @@
 //! A draft is made in Drafts from its RFC 5322 source, and the copy it replaces deleted. Mail is
 //! sent from its source too, Bcc recipients named, and Outlook files it in Sent itself. A request
 //! carries at most a few megabytes ([`MOST_INLINE`]): a larger message is made a draft without its
-//! files, which are then added to it one at a time ([`attaching`]), before that draft is sent.
+//! files, nor the pictures its HTML shows when it is still too large, which are then added to it
+//! one at a time ([`attaching`]), before that draft is sent.
 
 use std::borrow::Cow;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use ore_core::{Call, DraftSave, Flags, OutgoingAttachment, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
-use ore_mime::builder::{Built, Detached, adding_bcc, detach_files};
+use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
+use ore_mime::builder::{Built, adding_bcc, detach_files, detach_pictures};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::api::{Api, asked_again, found, literal, query, read, segment};
-use super::attaching::{self, MOST_INLINE};
+use super::attaching::{self, MOST_INLINE, Part};
 use super::batch::{Answer, Item};
 use crate::SendError;
 
@@ -112,7 +113,7 @@ pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<R
 pub(super) fn send(api: &Api, message: &Built) -> Result<(), SendError> {
     let source = adding_bcc(&message.bytes, &message.envelope);
     let fitted = fit(&source).map_err(SendError::TurnedBack)?;
-    if fitted.files.is_empty() {
+    if fitted.parts.is_empty() {
         api.create("/me/sendMail", "text/plain", STANDARD.encode(&fitted.source).into_bytes())?;
         return Ok(());
     }
@@ -128,33 +129,44 @@ pub(super) fn send(api: &Api, message: &Built) -> Result<(), SendError> {
     sent.map(drop)
 }
 
-/// A message as requests carry it: its source, without its files when it is too large with them.
+/// A message as requests carry it.
 struct Fitted<'a> {
+    /// Its source, without `parts`.
     source: Cow<'a, [u8]>,
-    files: Vec<OutgoingAttachment>,
+    /// What it is too large with, to be added to it: its pictures, then its files.
+    parts: Vec<Part>,
 }
 
-/// `source` fitted to requests: refused when even without its files it is too large for one.
+/// `source` fitted to requests, too large for one going without its files, then without its
+/// pictures: refused when it is too large even so.
 fn fit(source: &[u8]) -> Result<Fitted<'_>, ServerError> {
-    if source.len() <= MOST_INLINE {
-        return Ok(Fitted { source: Cow::Borrowed(source), files: Vec::new() });
+    let mut fitted = Fitted { source: Cow::Borrowed(source), parts: Vec::new() };
+    if fitted.source.len() > MOST_INLINE
+        && let Some(detached) = detach_files(&fitted.source)
+    {
+        fitted.source = Cow::Owned(detached.bytes);
+        fitted.parts = detached.parts.into_iter().map(Part::File).collect();
     }
-    let too_large = || ServerError::Refused("The message is larger than Outlook takes.".to_owned());
-    let Detached { bytes, files } = detach_files(source).ok_or_else(too_large)?;
-    if bytes.len() > MOST_INLINE {
-        return Err(too_large());
+    if fitted.source.len() > MOST_INLINE
+        && let Some(detached) = detach_pictures(&fitted.source)
+    {
+        fitted.source = Cow::Owned(detached.bytes);
+        fitted.parts.splice(0..0, detached.parts.into_iter().map(Part::Picture));
     }
-    Ok(Fitted { source: Cow::Owned(bytes), files })
+    if fitted.source.len() > MOST_INLINE {
+        return Err(ServerError::Refused("The message is larger than Outlook takes.".to_owned()));
+    }
+    Ok(fitted)
 }
 
-/// Makes `message` a draft in `folder`, then adds its files to it: the name Outlook keeps it
+/// Makes `message` a draft in `folder`, then adds its parts to it: the name Outlook keeps it
 /// under. Uncertain when the answer making it never came: it may be there.
 fn make(api: &Api, folder: &RemoteMailboxId, message: &Fitted) -> Result<RemoteRef, SendError> {
     let path = format!("/me/mailFolders/{}/messages", segment(folder.as_str()));
     let made: Made = read(&api.create(&path, "text/plain", STANDARD.encode(&message.source).into_bytes())?)
         .map_err(SendError::TurnedBack)?;
     let draft = RemoteRef::new(made.id);
-    if let Err(error) = message.files.iter().try_for_each(|file| attaching::attach(api, &draft, file)) {
+    if let Err(error) = message.parts.iter().try_for_each(|part| attaching::attach(api, &draft, part)) {
         // Half made, it would linger in the folder: it is made again, whole, on the next try.
         api.delete(&format!("/me/messages/{}", segment(draft.as_str()))).ok();
         return Err(SendError::TurnedBack(error));

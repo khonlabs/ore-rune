@@ -57,7 +57,7 @@ pub use address::{
 pub use body::{Body, Content, InlineImage};
 pub use category::{Categories, Category, Tabs, Traits};
 pub use change::{Change, Placement, Refile};
-pub use compose::Answer;
+pub use compose::{Answer, replies_to};
 pub use document::Document;
 pub use draft::{Doubt, Draft, Signature, Unsendable, picture_label};
 pub use filter::Filter;

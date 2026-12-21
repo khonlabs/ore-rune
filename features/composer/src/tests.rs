@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ore_core::{Answer, MessageId, Prefill, Scope, fixture};
+use ore_core::{
+    Account, AccountId, Answer, Mailbox, MailboxId, MailboxRole, MessageId, Prefill, Provider, Scope, fixture,
+};
 use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
@@ -145,12 +147,22 @@ pub(crate) fn message(store: &MailStore, message_id: &str) -> MessageId {
     found.unwrap_or_else(|| panic!("no message {message_id}"))
 }
 
+/// Adds account `id`, with a Drafts when `drafts`: an account just added has none until its
+/// server's mailboxes are listed.
+pub(crate) fn added(host: &mut Host, id: u64, drafts: bool) -> AccountId {
+    let id = AccountId(id);
+    let drafts = drafts.then(|| Mailbox::new(MailboxId(id.0 * 10), id, MailboxRole::Drafts, "Drafts"));
+    let account = Account::new(id, Provider::Gmail, format!("ploy{}@ore.example", id.0), "Ploy");
+    host.store.add_account(account, drafts.into_iter().collect()).unwrap();
+    id
+}
+
 fn view_all(host: &Host, cx: &mut Cx<Host>) -> El {
     // As the app's window: a click presses a button without taking the keyboard.
     cx.keyboard_focus_only();
     let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
-    let answers = inline(host, &host.reading, scheme, &mut layer);
+    let answers = inline(host, scheme, &mut layer);
     let dock = view(host, scheme, &mut layer);
     overlays(host, scheme, &mut layer);
     let page = col().key("page").w_full().h_full().min_h(0.0).scroll(rune::ScrollSpec::default()).children(answers);
@@ -764,11 +776,11 @@ fn a_file_slow_to_come_can_be_stopped_and_sending_waits_for_it_no_longer() {
     rt.update(|host, tx| attach(host, batch, 0, Ok(file), tx.clock()));
     settle(&mut rt);
     assert_eq!(only(&rt).draft.files.len(), 1, "each comes as it is read");
-    assert!(!only(&rt).can_send(), "the other is still on its way");
+    assert!(!can_send(&rt), "the other is still on its way");
 
     let [coming] = coming_keys(&rt).try_into().expect("one file on its way");
     click(&mut rt, &format!("{coming}-stop"));
-    assert!(only(&rt).can_send(), "stopped, it holds sending up no longer");
+    assert!(can_send(&rt), "stopped, it holds sending up no longer");
     assert!(rt.find(&coming).is_none());
     assert!(!asked(&rt), "the person stopped it: nothing to say");
 
@@ -802,6 +814,11 @@ fn coming_keys(rt: &Runtime<Host>) -> Vec<String> {
     let is_chip = |key: &str| key.starts_with("composer-1-coming-") && !key.ends_with("-stop");
     let shown = rt.elements().into_iter().filter(|element| !element.exiting);
     shown.filter_map(|element| element.key).filter(|key| is_chip(key)).collect()
+}
+
+/// Whether the menu bar offers to send the message in front.
+pub(crate) fn can_send(rt: &Runtime<Host>) -> bool {
+    offers(&rt.state).iter().any(|offer| offer.title == "Send" && offer.enabled)
 }
 
 /// Whether the composer asks the person something.

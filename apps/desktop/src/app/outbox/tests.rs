@@ -203,6 +203,46 @@ fn undo_takes_a_held_message_back_to_drafts_and_opens_it_again() {
     assert!(server.taken().is_empty());
 }
 
+/// Ore holding what it sends for a while, beside an account whose server lists no Drafts.
+fn sending_without_drafts() -> (Runtime<App>, Receiver<()>) {
+    let mut app = testing::served(&testing::inbox_server());
+    app.choices.undo_send = Duration::from_secs(5);
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert!(rt.state.store.mailbox_with_role(testing::SERVED, MailboxRole::Drafts).is_none());
+    (rt, woken)
+}
+
+#[test]
+fn undo_opens_a_message_again_with_no_drafts_to_put_it_back_in() {
+    let (mut rt, woken) = sending_without_drafts();
+    rt.update(|app, _| {
+        let draft = note_from(app, testing::SERVED, "Plans for Friday");
+        app.send(draft);
+    });
+    settle(&mut rt, &woken);
+    let (id, _) = told(&rt)[0].clone();
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+    assert!(writing(&rt, "Plans for Friday"), "nothing else holds it any more: {:?}", told(&rt));
+    assert!(told(&rt).is_empty(), "nor does Ore say it was lost: {:?}", told(&rt));
+
+    click(&mut rt, &woken, "composer-1-close");
+    assert!(rt.find("composer-1-close-dialog").is_some(), "closing it would lose it, so Ore asks");
+}
+
+#[test]
+fn a_message_that_cant_be_sent_after_all_opens_again() {
+    let (mut rt, woken) = sending_without_drafts();
+    rt.update(|app, _| {
+        let draft = Draft { to: "nobody".to_owned(), ..note_from(app, testing::SERVED, "Plans for Friday") };
+        app.send(draft);
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(writing(&rt, "Plans for Friday"));
+    assert!(told(&rt)[0].1.starts_with("Couldn’t send your message:"), "{:?}", told(&rt));
+}
+
 #[test]
 fn command_z_takes_back_the_message_just_sent() {
     let server = Server::default();
@@ -571,6 +611,24 @@ fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_
     let (_, phase) = only_queued(&rt.state);
     let Phase::Retrying { tries: 2, error, .. } = phase else { panic!("tried again later: {phase:?}") };
     assert_eq!(error, "The server turned down the password.");
+}
+
+#[test]
+fn a_message_that_couldnt_go_goes_as_soon_as_its_server_is_reached_again() {
+    let server = demo::server(&demo::account());
+    let (mut rt, woken) = sending_from_demo(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    rt.update(|app, _| assert!(app.get_mail()));
+    settle(&mut rt, &woken);
+    send_from_demo(&mut rt, &woken, "Once online", "anan@example.org");
+    let (_, phase) = only_queued(&rt.state);
+    assert!(matches!(phase, Phase::Retrying { tries: 1, .. }), "{phase:?}");
+
+    server.fail_with(None);
+    rt.update(|app, _| assert!(app.get_mail()));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.store.outbox().count(), 0, "it went, without waiting for its next try");
+    assert_eq!(about(&rt.state, MailboxRole::Sent, "Once online").len(), 1);
 }
 
 /// A window sending to `server` each message at once, the personal account (iCloud, whose server

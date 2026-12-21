@@ -35,7 +35,7 @@ impl MailStore {
     }
 
     /// Files the stand-in for `queued`, which its server took at `at` as `receipt` says: from, to
-    /// and about what it went, saying what it said and carrying its files. `None` when its account
+    /// and about what it went, saying what it said, what it enclosed too, and carrying its files. `None` when its account
     /// or the account's Sent is gone.
     pub(super) fn file_stand_in(&mut self, queued: &Queued, receipt: &Receipt, at: Timestamp) -> Option<MessageId> {
         let account = self.account(queued.account())?;
@@ -70,7 +70,7 @@ impl MailStore {
         for (index, file) in draft.files.iter().enumerate() {
             self.journal.files.insert((id, part(index)), Arc::clone(&file.data));
         }
-        self.journal.bodies.insert(id, Body::text(draft.text.clone()));
+        self.journal.bodies.insert(id, Body::text(draft.plain()));
         self.text_revision += 1;
         if let Some(reference) = receipt.kept_as.clone() {
             self.keep_copy(queued.account(), id, ServerCopy { reference, mailboxes: vec![sent], flags: Flags::SEEN });

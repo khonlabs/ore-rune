@@ -2,6 +2,7 @@ use ore_core::{Draft, DraftId, Prefill, fixture};
 
 use super::*;
 use crate::autosave::{Effect, Event, PAUSE};
+use crate::writing::Place;
 
 fn writing(id: &str) -> Stage {
     let store = fixture::demo();
@@ -44,6 +45,26 @@ fn a_composer_expands_with_the_keyboard_where_it_was() {
     assert!(focused(&dock, first).is_empty(), "the keyboard goes back to the window");
     dock.minimize(second);
     assert_eq!(dock.expanded(), None, "minimizing one already minimized changes nothing");
+}
+
+#[test]
+fn sending_waits_for_someone_to_send_to_and_for_every_file_on_its_way() {
+    let mut dock = Dock::default();
+    let id = dock.add(Opened::New, Seat::Corner, writing("D-1"));
+    assert!(!dock.can_send(id));
+    let written = dock.writing_mut(id).unwrap();
+    written.draft.cc = "ploy@ore.example".to_owned();
+    assert!(dock.can_send(id), "anyone in To, Cc or Bcc");
+
+    let attempt = dock.writing_mut(id).unwrap().expect(vec!["film.mov".to_owned()], Place::Files);
+    assert!(!dock.can_send(id), "one the person attached");
+    dock.writing_mut(id).unwrap().stop(attempt, 0);
+    assert!(dock.can_send(id));
+
+    dock.composer_mut(id).unwrap().carrying = Carrying::Asked;
+    assert!(!dock.can_send(id), "those of the message it forwards");
+    dock.composer_mut(id).unwrap().carrying = Carrying::Carried(Vec::new());
+    assert!(dock.can_send(id));
 }
 
 #[test]

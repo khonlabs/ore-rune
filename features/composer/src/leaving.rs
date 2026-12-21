@@ -5,21 +5,49 @@ use ore_core::{Draft, Timestamp, Typed, Unsendable, parse_typed};
 
 use crate::asking::{Asking, ask};
 use crate::autosave::{Effect, Event};
-use crate::dock::{ComposerId, Stage};
+use crate::dock::{Composer, ComposerId, Stage};
 use crate::start::listed;
 use crate::writing::{Field, Writing};
 use crate::{ComposerHost, following};
 
 /// Closes composer `id`, keeping its draft as it now stands: saved if it changed since it was last
 /// kept, and thrown away if nothing is left in it, so no empty draft stays in Drafts. A message
-/// kept nowhere, its account gone with no other left, asks first: closing loses it.
+/// kept nowhere asks first, as closing loses it, and so does one with files still on their way, which
+/// its draft would be kept without ([`loses`]).
 pub(crate) fn close<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let lost = host.dock().writing(id).is_some_and(|writing| writing.draft.has_content());
-    if lost && !following::is_kept_somewhere(host, id) {
-        // Its question shows over it expanded: it may be closed from the foot of the window.
-        host.dock_mut().bring_forward(id);
-        return ask(host, id, Asking::Close);
+    match host.dock().composer(id).and_then(|composer| loses(host, composer)) {
+        Some(question) => {
+            // It shows over the composer expanded: that may be closed from the foot of the window.
+            host.dock_mut().bring_forward(id);
+            ask(host, id, question);
+        }
+        None => close_as_is(host, id),
     }
+}
+
+/// What `composer` asks before it closes, for something of its message to be lost by it: all of a
+/// message kept nowhere, or the files still on their way into it. None where nothing is.
+pub(crate) fn loses<H: ComposerHost>(host: &H, composer: &Composer) -> Option<Asking> {
+    let holds = composer.writing().is_some_and(|writing| writing.draft.has_content());
+    if holds && !following::is_kept_somewhere(host, composer.id) {
+        Some(Asking::Close)
+    } else {
+        composer.awaits_files().then_some(Asking::CloseWithoutFiles)
+    }
+}
+
+/// A file composer `id` waited for came, or is waited for no longer: one the person was closing
+/// closes once it waits for none, what they were asked being settled.
+pub(crate) fn go_on_closing<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let settled =
+        |composer: &Composer| matches!(composer.asking, Some(Asking::CloseWithoutFiles)) && !composer.awaits_files();
+    if host.dock().composer(id).is_some_and(settled) {
+        close_as_is(host, id);
+    }
+}
+
+/// Closes composer `id`, keeping what has come of its draft.
+pub(crate) fn close_as_is<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(writing) = take(host, id) else { return };
     let Writing { mut saving, draft, taken_from, .. } = *writing;
     if !draft.has_content() {
@@ -83,16 +111,16 @@ pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, as
     }
 }
 
-/// Composer `id`'s message, out of its composer and kept in Drafts, for it to go as `going`
-/// says: or `None`, saying why it can't go as it is (no account left to send it from, no one to
-/// send it to, or an entry in To, Cc or Bcc that names no address), or, unless `asked` already,
-/// asking whether to send it as it is, as Gmail asks: with nothing in it, or a file spoken of
-/// but none attached.
+/// Composer `id`'s message, out of its composer and kept in Drafts where its account has one, for
+/// it to go as `going` says: or `None`, saying why it can't go as it is (no account left to send it
+/// from, no one to send it to, or an entry in To, Cc or Bcc that names no address), or, unless
+/// `asked` already, asking whether to send it as it is, as Gmail asks: with nothing in it, or a file
+/// spoken of but none attached.
 fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Asked) -> Option<Draft> {
-    let writing = host.dock().writing(id)?;
-    if !writing.can_send() {
+    if !host.dock().can_send(id) {
         return None;
     }
+    let writing = host.dock().writing(id)?;
     let Some(account) = host.store().account(writing.draft.account) else {
         let message = "There’s no account to send this message from. Add one in Settings, then send it.";
         ask(host, id, Asking::alert("Couldn’t Send", message));
@@ -119,8 +147,11 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
         ask(host, id, problem);
         return None;
     }
+    let kept = following::is_kept_somewhere(host, id);
     let Writing { draft, taken_from, .. } = *take(host, id)?;
-    host.save_draft(draft.clone(), taken_from);
+    if kept {
+        host.save_draft(draft.clone(), taken_from);
+    }
     Some(draft)
 }
 

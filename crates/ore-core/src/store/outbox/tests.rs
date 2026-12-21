@@ -390,6 +390,32 @@ fn a_copy_not_filed_for_now_is_tried_again_and_one_turned_down_is_given_up() {
 }
 
 #[test]
+fn an_accounts_waiting_mail_is_tried_again_at_once_when_its_server_is_reached() {
+    let mut store = filing();
+    let offline = || Failure::Later("No connection.".to_owned());
+    let copy = sending_from(&mut store, HOME);
+    store.delivered(copy, &unnamed("abc@home.example"), at(6));
+    store.file_due(at(6));
+    store.copy_not_filed(copy, &ServerError::Unavailable("No connection.".to_owned()), at(7));
+    let [waiting, elsewhere] = [HOME, WORK].map(|account| sending_from(&mut store, account));
+    for id in [waiting, elsewhere] {
+        assert!(store.not_delivered(id, offline(), at(7)));
+    }
+    store.take_changes();
+
+    store.hurry_outbox(HOME, at(9));
+    assert_eq!(phase(&store, waiting).due(), Some(at(9)));
+    assert_eq!(stage(&store, copy), Stage::Due { at: at(9), tries: 1 });
+    assert_eq!(phase(&store, elsewhere).due(), Some(at(22)), "another account's server may be out of reach still");
+    let changes = store.take_changes();
+    assert_eq!(changes.queued().map(|queued| queued.id).collect::<Vec<_>>(), [waiting], "kept as it now waits");
+    assert_eq!(changes.sent_copies().map(|copy| copy.id).collect::<Vec<_>>(), [copy]);
+
+    store.hurry_outbox(HOME, at(10));
+    assert!(store.take_changes().is_empty(), "due already");
+}
+
+#[test]
 fn a_copy_is_left_to_a_server_that_keeps_its_own_or_to_no_sent_on_the_server() {
     let mut store = filing();
     let id = sending_from(&mut store, WORK);

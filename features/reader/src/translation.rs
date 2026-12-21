@@ -23,7 +23,7 @@ use ore_ui::{icons, space};
 use rune::{El, Selector, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, MenuItem};
 
-use crate::{ReaderHost, Reading, words};
+use crate::{ReaderHost, Reading, conversation, words};
 
 /// The most translations kept: a few long conversations' worth.
 const MOST: usize = 200;
@@ -340,7 +340,7 @@ pub fn poll<H: ReaderHost>(host: &mut H) -> bool {
     if waiting.is_empty() {
         return false;
     }
-    let conversation = host.selection().open().map(|open| host.store().conversation(open)).unwrap_or_default();
+    let conversation = host.selection().open().map(|open| conversation::messages(host, open)).unwrap_or_default();
     let mut changed = false;
     for id in waiting {
         let event = match host.store().message(id) {

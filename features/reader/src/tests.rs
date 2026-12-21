@@ -48,6 +48,8 @@ pub(crate) struct Host {
     pub(crate) covering: bool,
     /// Whether an answer is being written under the conversation the reader shows.
     pub(crate) answering: bool,
+    /// The drafts being written, each with where.
+    pub(crate) written: HashMap<MessageId, WrittenIn>,
     /// The bodies their servers couldn't give, each with why.
     pub(crate) failed: HashMap<MessageId, ServerError>,
     /// The bodies the person asked for again.
@@ -249,7 +251,11 @@ impl ReaderHost for Host {
         self.covering
     }
 
-    fn answer_here(&self, _: &[MessageId], _: &Scheme, _: &mut Vec<El>) -> Option<El> {
+    fn written_in(&self, message: MessageId) -> Option<WrittenIn> {
+        self.written.get(&message).copied()
+    }
+
+    fn answer_here(&self, _: &Scheme, _: &mut Vec<El>) -> Option<El> {
         self.answering.then(|| rune::el().key("answer-here").w_full().h(160.0))
     }
 
@@ -399,6 +405,7 @@ pub(crate) fn reading_sized(
         answers: Vec::new(),
         covering: false,
         answering: false,
+        written: HashMap::new(),
         edited: Vec::new(),
         failed: HashMap::new(),
         asked_again: Vec::new(),

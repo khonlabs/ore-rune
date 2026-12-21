@@ -25,13 +25,15 @@ use ore_core::{
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
-use ore_feature_composer::{self as composing, Request};
+use ore_feature_composer::{self as composing, Request, Seat};
 use ore_feature_message_list::{
     self as message_list, BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail, RowAct,
 };
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
-use ore_feature_reader::{self as reader, Invited, OriginalPlace, OriginalView, Picture, Reader, ReaderHost, Reading};
+use ore_feature_reader::{
+    self as reader, Invited, OriginalPlace, OriginalView, Picture, Reader, ReaderHost, Reading, WrittenIn,
+};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
@@ -551,8 +553,15 @@ impl ReaderHost for App {
         self.dock.covers_foot()
     }
 
-    fn answer_here(&self, conversation: &[MessageId], scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
-        composing::inline(self, conversation, scheme, layer)
+    fn answer_here(&self, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
+        composing::inline(self, scheme, layer)
+    }
+
+    fn written_in(&self, message: MessageId) -> Option<WrittenIn> {
+        composing::written_in(self, message).map(|seat| match seat {
+            Seat::Inline => WrittenIn::Reader,
+            Seat::Corner => WrittenIn::Elsewhere,
+        })
     }
 
     fn download_again(&mut self, message: MessageId) {

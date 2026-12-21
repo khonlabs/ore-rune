@@ -423,11 +423,9 @@ impl Writing {
         !self.draft.bcc.trim().is_empty()
     }
 
-    /// Whether Send is offered: something is typed in To, Cc or Bcc, and no file is on its way.
-    /// Sending says what is wrong with what is typed rather than staying off without a reason.
-    pub(crate) fn can_send(&self) -> bool {
-        let typed = [&self.draft.to, &self.draft.cc, &self.draft.bcc].into_iter().any(|field| !field.trim().is_empty());
-        typed && self.coming.is_empty()
+    /// Whether anything is typed in To, Cc or Bcc.
+    pub(crate) fn names_anyone(&self) -> bool {
+        [&self.draft.to, &self.draft.cc, &self.draft.bcc].into_iter().any(|field| !field.trim().is_empty())
     }
 
     fn edited(&mut self, now: f64) {

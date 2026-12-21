@@ -80,6 +80,16 @@ fn the_bar_names_who_a_reply_goes_to_and_a_press_on_the_line_starts_one() {
 }
 
 #[test]
+fn the_bar_names_whom_the_persons_own_message_went_to() {
+    let store = fixture::demo();
+    let sent = store.messages_in(Scope::Mailbox(fixture::WORK_SENT))[0];
+    let to: Vec<String> = store.message(sent).unwrap().to.iter().map(|a| a.display_name().to_owned()).collect();
+    let rt = reading(store, Scope::Mailbox(fixture::WORK_SENT), sent, Document::default());
+    let label = shown(&rt, "reader-reply-to").label;
+    assert_eq!(label, Some(format!("Reply to {}…", to.join(", "))), "a reply goes on to them, not back to the person");
+}
+
+#[test]
 fn the_bar_floats_over_the_foot_of_the_page_which_ends_clear_of_it() {
     let (mut rt, open, _) = design();
     let page = shown(&rt, &format!("reader-{}", open.0)).rect;

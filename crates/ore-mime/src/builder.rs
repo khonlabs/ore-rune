@@ -14,7 +14,7 @@ use crate::encoded_word;
 use crate::formatted;
 use crate::headers::{Headers, Params};
 use crate::message::HeaderSummary;
-use crate::part::{self, Role};
+use crate::part::{self, Part, Role};
 use crate::safety;
 use crate::transfer;
 
@@ -39,14 +39,16 @@ pub struct Built {
     pub envelope: Envelope,
 }
 
-/// A message [`build`] wrote, its files taken out, for a server whose requests carry only a few
-/// megabytes (Outlook): it takes the message, then each file on its own.
+/// A message [`build`] wrote, its files ([`detach_files`]) or its pictures ([`detach_pictures`])
+/// taken out, for a server whose requests carry only a few megabytes (Outlook): it takes the
+/// message, then each of them on its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Detached {
-    /// The message without its files: the same header fields, Bcc and Message-ID included, and
-    /// the same text, as [`build`] writes it for a message with no files.
+pub struct Detached<T> {
+    /// The message without them: the same header fields, Bcc and Message-ID included, and the same
+    /// text, as [`build`] writes it for a message with none.
     pub bytes: Vec<u8>,
-    pub files: Vec<OutgoingAttachment>,
+    /// What was taken out, in the order the message carried them.
+    pub parts: Vec<T>,
 }
 
 /// Longest file name written as a plain quoted parameter; a longer or non-ASCII one is written in
@@ -131,31 +133,75 @@ pub fn adding_bcc<'m>(message: &'m [u8], envelope: &Envelope) -> Cow<'m, [u8]> {
     Cow::Owned(copy)
 }
 
-/// `message`, as [`build`] (and [`adding_bcc`]) wrote it, without the files of its top-level
-/// `multipart/mixed`; `None` when it carries none.
-pub fn detach_files(message: &[u8]) -> Option<Detached> {
-    let (header_end, body_start) = part::header_boundary(message);
-    let head = &message[..header_end];
-    let content_type = Params::parse(Headers::parse(head).get("Content-Type")?);
-    let boundary = content_type.get("boundary").filter(|_| content_type.value == "multipart/mixed")?;
-    let mut kept = Vec::new();
-    let mut files = Vec::new();
-    for raw in part::split_multipart(&message[body_start..], boundary, part::MAX_PARTS) {
-        let entity = part::parse(raw);
-        if entity.is_multipart() || entity.role() != Role::Attachment {
-            kept.push(raw);
-            continue;
-        }
-        files.push(OutgoingAttachment {
-            name: entity.sent_filename().unwrap_or("attachment").to_owned(),
-            mime_type: entity.mime_type().to_owned(),
-            data: entity.decoded().into(),
-        });
-    }
-    if files.is_empty() {
+/// `message`, as [`build`] (and [`adding_bcc`]) wrote it, without the files the person attached;
+/// `None` when it carries none.
+pub fn detach_files(message: &[u8]) -> Option<Detached<OutgoingAttachment>> {
+    detach(message, "multipart/mixed", &|part| {
+        (!part.is_multipart() && part.role() == Role::Attachment).then(|| OutgoingAttachment {
+            name: part.sent_filename().unwrap_or("attachment").to_owned(),
+            mime_type: part.mime_type().to_owned(),
+            data: part.decoded().into(),
+        })
+    })
+}
+
+/// `message`, as [`build`] (and [`adding_bcc`]) wrote it, without the pictures its HTML shows,
+/// which still names each by its Content-ID; `None` when it carries none.
+pub fn detach_pictures(message: &[u8]) -> Option<Detached<InlineImage>> {
+    detach(message, "multipart/related", &|part| {
+        part.content_id().map(|id| InlineImage {
+            content_id: id.to_owned(),
+            mime_type: part.mime_type().to_owned(),
+            data: part.decoded().into(),
+        })
+    })
+}
+
+/// `message` without the parts of its `container` that `take` makes something of; `None` when it
+/// makes nothing of any.
+fn detach<T>(message: &[u8], container: &str, take: &impl Fn(&Part) -> Option<T>) -> Option<Detached<T>> {
+    let mut parts = Vec::new();
+    let mut bytes = without(message, container, take, &mut parts).into_owned();
+    if parts.is_empty() {
         return None;
     }
-    let mut bytes = Vec::with_capacity(message.len());
+    if !bytes.ends_with(b"\r\n") {
+        bytes.extend_from_slice(b"\r\n");
+    }
+    Some(Detached { bytes, parts })
+}
+
+/// `entity`, a message or a part of one, without the parts of the `container` it is or holds that
+/// `take` makes something of, each put in `taken`.
+fn without<'e, T>(
+    entity: &'e [u8],
+    container: &str,
+    take: &impl Fn(&Part) -> Option<T>,
+    taken: &mut Vec<T>,
+) -> Cow<'e, [u8]> {
+    let (header_end, body_start) = part::header_boundary(entity);
+    let head = &entity[..header_end];
+    let content_type = Headers::parse(head).get("Content-Type").map(Params::parse);
+    let Some(content_type) = content_type.filter(|content_type| content_type.value.starts_with("multipart/")) else {
+        return Cow::Borrowed(entity);
+    };
+    let Some(boundary) = content_type.get("boundary") else { return Cow::Borrowed(entity) };
+    let already = taken.len();
+    let mut kept = Vec::new();
+    for raw in part::split_multipart(&entity[body_start..], boundary, part::MAX_PARTS) {
+        if content_type.value != container {
+            kept.push(without(raw, container, take, taken));
+        } else if let Some(part) = take(&part::parse(raw)) {
+            taken.push(part);
+        } else {
+            kept.push(Cow::Borrowed(raw));
+        }
+    }
+    if taken.len() == already {
+        return Cow::Borrowed(entity);
+    }
+    let mut bytes =
+        Vec::with_capacity(head.len() + kept.iter().map(|part| part.len() + boundary.len() + 8).sum::<usize>());
     match kept.as_slice() {
         // The one part left is the whole body: its own fields stand in for the container's.
         [only] => {
@@ -173,10 +219,7 @@ pub fn detach_files(message: &[u8]) -> Option<Detached> {
             bytes.extend_from_slice(format!("--{boundary}--").as_bytes());
         }
     }
-    if !bytes.ends_with(b"\r\n") {
-        bytes.extend_from_slice(b"\r\n");
-    }
-    Some(Detached { bytes, files })
+    Cow::Owned(bytes)
 }
 
 /// The header fields of `head`, each line ending in CRLF, without those named in `dropping`.

@@ -513,3 +513,44 @@ fn the_last_full_pass_to_reach_the_server_holds_until_the_next_or_a_stop() {
     assert_eq!(state.synced_at(), None, "nor while paused");
     assert_eq!(State::SignedOut.synced_at(), None);
 }
+
+#[test]
+fn a_server_lost_is_in_reach_again_once_a_full_pass_gets_to_its_end() {
+    let mut state = State::new(at(0));
+    assert!(state.lost_server(), "not reached yet since Ore opened");
+    step(&mut state, Event::Tick, at(0));
+    step(&mut state, Event::Listed(vec![inbox(), archive()]), at(1));
+    assert!(state.lost_server(), "it answered, and may be gone again before the pass is done");
+    finish(&mut state, at(2));
+    assert!(!state.lost_server());
+    step(&mut state, Event::Refresh, at(3));
+    assert!(!state.lost_server(), "asked for mail, not lost");
+
+    step(&mut state, Event::Failed(offline()), at(4));
+    assert!(state.lost_server(), "paused");
+    step(&mut state, Event::Tick, at(34));
+    assert!(state.lost_server(), "tried again, and yet to answer");
+    step(&mut state, Event::Failed(refused()), at(35));
+    assert!(!state.lost_server(), "it refused to list: it answered all the pass asked");
+
+    step(&mut state, Event::Due, at(36));
+    step(&mut state, Event::Reconnect, at(37));
+    assert!(state.lost_server(), "the way to it may have closed for a while");
+    assert_eq!(step(&mut state, Event::Performed, at(38)), Effect::List { hurry: true });
+    assert!(state.lost_server(), "handing over requests reads nothing to its end");
+    step(&mut state, Event::Listed(vec![]), at(39));
+    assert!(!state.lost_server());
+
+    step(&mut state, Event::Reconnect, at(40));
+    step(&mut state, Event::Failed(ServerError::NoCredentials), at(41));
+    assert!(state.lost_server(), "signed out");
+}
+
+#[test]
+fn a_reconnect_while_a_pause_is_being_ended_keeps_the_count_of_its_failures() {
+    let mut state = paused(offline(), 2);
+    step(&mut state, Event::Refresh, at(5));
+    step(&mut state, Event::Reconnect, at(6));
+    step(&mut state, Event::Failed(offline()), at(7));
+    assert!(matches!(state, State::Paused { failures: 3, .. }), "{state:?}");
+}

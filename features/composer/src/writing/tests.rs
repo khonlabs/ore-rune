@@ -129,20 +129,15 @@ fn the_keyboard_goes_back_to_the_field_it_was_in_last() {
 }
 
 #[test]
-fn sending_waits_for_someone_to_send_to_and_for_files_on_their_way() {
+fn files_that_couldnt_be_attached_are_given_once_the_last_has_come_or_is_stopped() {
     let mut writing = from_work("Hello");
-    assert!(!writing.can_send());
-    type_in(&mut writing, Field::Cc, "ploy@ore.example", 1.0);
-    assert!(writing.can_send(), "anyone in To, Cc or Bcc");
-
     let attempt = writing.expect(vec!["plan.pdf".to_owned(), "film.mov".to_owned()], Place::Files);
-    assert!(!writing.can_send());
     let unreadable = || Err(Unattached::Unreadable("plan.pdf".to_owned()));
     assert_eq!(writing.came(attempt, 0, unreadable(), 2.0), [], "said once the last has come");
-    assert!(!writing.can_send(), "one is still on its way");
+    assert!(!writing.coming.is_empty(), "one is still on its way");
     assert_eq!(writing.came(attempt, 0, unreadable(), 2.0), [], "it came once");
     assert_eq!(writing.stop(attempt, 1), [Unattached::Unreadable("plan.pdf".to_owned())]);
-    assert!(writing.can_send(), "the person stopped the last");
+    assert!(writing.coming.is_empty(), "the person stopped the last");
     assert_eq!(writing.stop(attempt, 1), [], "stopped once");
 }
 

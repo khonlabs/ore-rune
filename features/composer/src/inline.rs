@@ -8,7 +8,7 @@
 //! An answer stays with its conversation, showing whenever the reader shows that: one the person
 //! leaves without writing in goes ([`follow_reader`]).
 
-use ore_core::{Answer, Draft, MessageId};
+use ore_core::{Answer, Draft};
 use ore_ui::{Scheme, face, icons, motion, space, surface};
 use rune::{Edge, El, Icon, KeyEvent, Transition, Tx, col, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem};
@@ -25,30 +25,30 @@ const BODY_ROWS: usize = 4;
 /// How tall a card is while what its answer starts from is read: about as tall as it will be.
 const PREPARING_HEIGHT: f32 = 16.0 * space::GRID;
 
-/// The answers written under `conversation`, the one the reader shows, oldest first: none while
-/// none is.
-pub(crate) fn view<H: ComposerHost>(
-    host: &H,
-    conversation: &[MessageId],
-    scheme: &Scheme,
-    layer: &mut Vec<El>,
-) -> Option<El> {
-    let answers: Vec<&Composer> = host.dock().answering_in(conversation).collect();
-    if answers.is_empty() {
-        return None;
-    }
-    let cards: Vec<El> = answers.into_iter().map(|composer| card(host, composer, scheme, layer)).collect();
-    Some(col().key("composer-answers").w_full().gap(space::SM).children(cards))
+/// The answers written under the conversation the reader shows, oldest first: none while none is.
+pub(crate) fn view<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
+    let answers = host.dock().composers().iter().filter(|composer| shown_at(host, composer) == Some(Seat::Inline));
+    let cards: Vec<El> = answers.map(|composer| card(host, composer, scheme, layer)).collect();
+    (!cards.is_empty()).then(|| col().key("composer-answers").w_full().gap(space::SM).children(cards))
 }
 
-/// Whether composer `id` is written under a conversation the reader doesn't show: what it answers
-/// is open no more, or gone.
-pub(crate) fn out_of_sight<H: ComposerHost>(host: &H, id: ComposerId) -> bool {
-    host.dock()
-        .composer(id)
-        .filter(|composer| composer.seat == Seat::Inline)
-        .and_then(Composer::answers)
-        .is_some_and(|message| !host.answers_here(message))
+/// Where `composer` shows: nowhere while it is written under a conversation the reader doesn't
+/// show, what it answers being open no more, or gone. The one answer to that, for what is drawn
+/// under the conversation, what the reader leaves to it, and what comes to the corner.
+pub(crate) fn shown_at<H: ComposerHost>(host: &H, composer: &Composer) -> Option<Seat> {
+    match composer.seat {
+        Seat::Corner => Some(Seat::Corner),
+        Seat::Inline => composer.answers().is_none_or(|message| host.answers_here(message)).then_some(Seat::Inline),
+    }
+}
+
+/// Brings composer `id` in front where the person sees it: one written under a conversation the
+/// reader doesn't show comes to the corner.
+pub(crate) fn bring_in_sight<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    if host.dock().composer(id).is_some_and(|composer| shown_at(host, composer).is_none()) {
+        host.dock_mut().pop_out(id);
+    }
+    host.dock_mut().bring_forward(id);
 }
 
 /// Moves each answer written under a conversation the reader no longer shows on: one whose message
@@ -83,7 +83,7 @@ enum Move {
 /// How `composer` moves on from what the reader shows now: nothing while it shows, or waits aside
 /// already.
 fn moving_on<H: ComposerHost>(host: &H, composer: &Composer) -> Option<Move> {
-    if !out_of_sight(host, composer.id) {
+    if shown_at(host, composer).is_some() {
         return None;
     }
     let gone = composer.answers().is_none_or(|message| host.store().message(message).is_none());

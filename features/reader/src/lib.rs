@@ -73,8 +73,8 @@ use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Color, ColorScheme, Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{
-    AccountId, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, ServerError, Tabs,
-    Unsubscribe,
+    AccountId, Address, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, ServerError,
+    Tabs, Unsubscribe,
 };
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
@@ -184,10 +184,13 @@ pub trait ReaderHost: 'static {
     /// Whether a message is being written where the window docks what is written, over the foot
     /// of the reader: the bar that offers to start one stands aside for it.
     fn covers_foot(&self) -> bool;
-    /// What is being written under `conversation`, the one the reader shows, oldest first: an
-    /// answer to one of its messages, which the reader lays under the last of them, as Gmail
-    /// does. None while none is.
-    fn answer_here(&self, conversation: &[MessageId], scheme: &Scheme, layer: &mut Vec<El>) -> Option<El>;
+    /// What is being written under the conversation the reader shows, oldest first: an answer to
+    /// one of its messages, which the reader lays under the last of them, as Gmail does. None
+    /// while none is.
+    fn answer_here(&self, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El>;
+    /// Where `message`, a draft, is being written for the person to see: none while it isn't. The
+    /// reader shows such a draft once, where it is written.
+    fn written_in(&self, message: MessageId) -> Option<WrittenIn>;
     /// Tries again for `message`'s body, which its server couldn't give.
     fn download_again(&mut self, message: MessageId);
     /// Opens the way to sign `account` in again, whose server no longer lets Ore download its
@@ -239,6 +242,15 @@ pub struct Invited<'a> {
     pub standing: &'a Standing,
     /// The person's zone, its times shown in.
     pub zone: &'a TimeZone,
+}
+
+/// Where a draft is being written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrittenIn {
+    /// Under the conversation it answers, where the reader lays it ([`ReaderHost::answer_here`]).
+    Reader,
+    /// Over the window, or in its corner.
+    Elsewhere,
 }
 
 /// How far a message's body has come.
@@ -506,7 +518,7 @@ pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool 
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     let Some(open) = host.selection().open() else { return Vec::new() };
     let store = host.store();
-    let conversation = store.conversation(open);
+    let conversation = conversation::messages(host, open);
     let summed = summary::gathering(host, open);
     if transcript::gathering(host, open) || summed == conversation {
         return conversation;
@@ -533,17 +545,24 @@ pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
     let store = host.store();
     let messages = match host.selection() {
         Selection::None | Selection::Closed(_) => Vec::new(),
-        Selection::One(open) => store.conversation(*open).iter().filter_map(|&id| store.message(id)).collect(),
+        Selection::One(open) => {
+            conversation::messages(host, *open).into_iter().filter_map(|id| store.message(id)).collect()
+        }
         Selection::Several(_) => chosen(host).into_iter().take(1).collect(),
     };
     messages.into_iter().map(|message| message.from.email.as_str()).collect()
 }
 
-/// The face of `message`'s sender, `size` points across: the logo of the company they write
-/// from where the host has one, else their initials in their own colour.
+/// The face of `message`'s sender, `size` points across ([`face_of`]).
 pub(crate) fn face<H: ReaderHost>(host: &H, message: &Message, size: f32, scheme: &Scheme) -> El {
-    let from = &message.from;
-    Face::new(&from.initials()).tint(scheme.tint_of(&from.email)).logo(host.logo(&from.email)).size(size).build(scheme)
+    face_of(host, &message.from, size, scheme)
+}
+
+/// The face of `person`, `size` points across: the logo of the company they write from where the
+/// host has one, else their initials in their own colour.
+pub(crate) fn face_of<H: ReaderHost>(host: &H, person: &Address, size: f32, scheme: &Scheme) -> El {
+    let logo = host.logo(&person.email);
+    Face::new(&person.initials()).tint(scheme.tint_of(&person.email)).logo(logo).size(size).build(scheme)
 }
 
 /// What the reader shows: the open message's conversation, coming in as it arrived
@@ -557,7 +576,7 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
         Selection::None | Selection::Closed(_) => return None,
         Selection::One(open) => match host.store().message(*open) {
             Some(message) => {
-                let answering = host.answer_here(&host.store().conversation(message.id), scheme, layer);
+                let answering = host.answer_here(scheme, layer);
                 let foot = answer::foot(host, message, answering.is_some(), scheme);
                 let page = conversation::view(host, message, answering, scheme)
                     .transition(motion::step_in(host.reader().arrival.edge()));
