@@ -184,6 +184,19 @@ impl State {
             Self::Paused { .. } | Self::SignedOut => false,
         }
     }
+
+    /// Whether the server was lost, and no full pass has got to its end since: it wasn't reached
+    /// yet since Ore opened, a failure stopped everything, or the way to it may have closed for a
+    /// while ([`Event::Reconnect`]). Once one has, mail that waits for a later try is worth trying
+    /// at once ([`MailStore::hurry_outbox`](crate::MailStore::hurry_outbox)). An answer alone
+    /// doesn't say so: a server may answer and be gone again, over and over.
+    pub fn lost_server(&self) -> bool {
+        match self {
+            Self::Resting { last, .. } => last.reach() != Reach::Held,
+            Self::Working(pass) => pass.reach != Reach::Held,
+            Self::Paused { .. } | Self::SignedOut => true,
+        }
+    }
 }
 
 /// How the last full pass ended.
@@ -206,6 +219,14 @@ impl Last {
                 None => Status::Updated(Some(*at)),
             },
             Self::Failed(why) => Status::Failed(why.clone()),
+        }
+    }
+
+    /// How the server stands for a pass that starts after it.
+    fn reach(&self) -> Reach {
+        match self {
+            Self::Never => Reach::Lost { streak: None },
+            Self::Synced { .. } | Self::Failed(_) => Reach::Held,
         }
     }
 }
@@ -250,9 +271,7 @@ pub struct Pass {
     due: bool,
     /// A full pass this one doesn't make was asked for: it starts once this one ends.
     again: bool,
-    /// The failures that paused the account before this pass, while none of its jobs has gone
-    /// well: one more like them pauses it for longer.
-    streak: Option<Streak>,
+    reach: Reach,
     /// The scopes this pass couldn't read, each with why.
     skipped: Vec<(SyncScope, ServerError)>,
 }
@@ -266,6 +285,17 @@ enum Kind {
     /// changed or reading one back for older mail, then resting as before: until `next`, the last
     /// full pass having ended as `last` says.
     Between { next: Timestamp, last: Last },
+}
+
+/// Whether the server is in reach, as far as a pass knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Reach {
+    /// It is: a full pass got to its end since it last wasn't.
+    Held,
+    /// It wasn't, or may not have been, and no full pass has got to its end since. `streak` is the
+    /// failures that paused the account before the pass, while none of its jobs has gone well: one
+    /// more like them pauses it for longer.
+    Lost { streak: Option<Streak> },
 }
 
 /// Failures of one kind in a row.
@@ -322,19 +352,20 @@ impl Job {
 }
 
 impl Pass {
-    /// A full pass, after `streak` when failures paused the account.
-    fn full(streak: Option<Streak>) -> Self {
-        Self::new(Job::List, Kind::Full, streak)
+    /// A full pass, the server standing as `reach` says.
+    fn full(reach: Reach) -> Self {
+        Self::new(Job::List, Kind::Full, reach)
     }
 
     /// A pass between full passes that starts with `job`: handing over requests, reading a scope
     /// the server said changed, or reading one back for older mail.
     fn between(job: Job, next: Timestamp, last: Last) -> Self {
-        Self::new(job, Kind::Between { next, last }, None)
+        let reach = last.reach();
+        Self::new(job, Kind::Between { next, last }, reach)
     }
 
-    fn new(job: Job, kind: Kind, streak: Option<Streak>) -> Self {
-        Self { job, plan: VecDeque::new(), kind, due: false, again: false, streak, skipped: Vec::new() }
+    fn new(job: Job, kind: Kind, reach: Reach) -> Self {
+        Self { job, plan: VecDeque::new(), kind, due: false, again: false, reach, skipped: Vec::new() }
     }
 
     /// Whether it lists the mailboxes and reads every scope, rather than only handing over requests.
@@ -345,6 +376,21 @@ impl Pass {
     /// Whether it makes the full pass asked for now: a full pass that has yet to list the mailboxes.
     fn covers_full_pass(&self) -> bool {
         self.job == Job::List
+    }
+
+    /// The way to the server may have closed and opened again.
+    fn lose_server(&mut self) {
+        if self.reach == Reach::Held {
+            self.reach = Reach::Lost { streak: None };
+        }
+    }
+
+    /// The failures that paused the account before it, while none of its jobs has gone well.
+    fn streak(&self) -> Option<&Streak> {
+        match &self.reach {
+            Reach::Held => None,
+            Reach::Lost { streak } => streak.as_ref(),
+        }
     }
 
     /// Reads `scope` once the jobs planned are done, as the server said it changed: unless this
@@ -408,7 +454,9 @@ impl Pass {
             _ => return Took::Ignored,
         };
         // The server answered: whatever paused the account is over.
-        self.streak = None;
+        if let Reach::Lost { streak } = &mut self.reach {
+            *streak = None;
+        }
         match failure {
             None => Took::Went,
             Some(error) => Took::Failed(error),
@@ -420,7 +468,8 @@ impl Pass {
     fn end(self, now: Timestamp, failure: Option<ServerError>) -> State {
         let due = matches!(&self.kind, Kind::Between { next, .. } if *next <= now);
         if self.again || due {
-            return State::Working(Pass::full(None));
+            let reach = if self.is_full() { Reach::Held } else { self.reach };
+            return State::Working(Pass::full(reach));
         }
         let (next, last) = match self.kind {
             Kind::Full => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }),
@@ -495,8 +544,15 @@ pub enum Effect {
 pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
     match state {
         State::Resting { next, last } => match event {
-            Event::Tick if *next <= now => enter(state, State::Working(Pass::full(None))),
-            Event::Refresh | Event::Reconnect => enter(state, State::Working(Pass::full(None))),
+            Event::Tick if *next <= now => {
+                let pass = Pass::full(last.reach());
+                enter(state, State::Working(pass))
+            }
+            Event::Refresh => {
+                let pass = Pass::full(last.reach());
+                enter(state, State::Working(pass))
+            }
+            Event::Reconnect => enter(state, State::Working(Pass::full(Reach::Lost { streak: None }))),
             Event::Due => {
                 let pass = Pass::between(Job::Perform, *next, last.clone());
                 enter(state, State::Working(pass))
@@ -523,8 +579,13 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 pass.due = true;
                 Effect::None
             }
-            Event::Refresh | Event::Reconnect => {
+            Event::Refresh => {
                 pass.again |= !pass.covers_full_pass();
+                Effect::None
+            }
+            Event::Reconnect => {
+                pass.again |= !pass.covers_full_pass();
+                pass.lose_server();
                 Effect::None
             }
             Event::Pushed(scope) => {
@@ -536,14 +597,14 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 Effect::None
             }
             Event::Failed(error) if error.stops_all() => {
-                let stopped = stopped(pass.streak.take(), error, now);
+                let stopped = stopped(pass.streak(), error, now);
                 enter(state, stopped)
             }
             result => match pass.took(result) {
                 Took::Ignored => Effect::None,
                 Took::Went => next(state, now),
                 Took::Failed(error) => {
-                    let ended = mem::replace(pass, Pass::full(None)).end(now, Some(error));
+                    let ended = mem::replace(pass, Pass::full(Reach::Held)).end(now, Some(error));
                     enter(state, ended)
                 }
             },
@@ -559,10 +620,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 return Effect::None;
             }
             let streak = Streak { error: error.clone(), failures: *failures };
-            enter(state, State::Working(Pass::full(Some(streak))))
+            enter(state, State::Working(Pass::full(Reach::Lost { streak: Some(streak) })))
         }
         State::SignedOut => match event {
-            Event::Refresh => enter(state, State::Working(Pass::full(None))),
+            Event::Refresh => enter(state, State::Working(Pass::full(Reach::Lost { streak: None }))),
             _ => Effect::None,
         },
     }
@@ -587,14 +648,14 @@ fn next(state: &mut State, now: Timestamp) -> Effect {
             pass.job.effect()
         }
         None => {
-            let ended = mem::replace(pass, Pass::full(None)).end(now, None);
+            let ended = mem::replace(pass, Pass::full(Reach::Held)).end(now, None);
             enter(state, ended)
         }
     }
 }
 
 /// Where a failure that stops everything leaves the account at `now`, after `streak`.
-fn stopped(streak: Option<Streak>, error: ServerError, now: Timestamp) -> State {
+fn stopped(streak: Option<&Streak>, error: ServerError, now: Timestamp) -> State {
     if error == ServerError::NoCredentials {
         return State::SignedOut;
     }

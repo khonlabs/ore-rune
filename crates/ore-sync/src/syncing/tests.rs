@@ -1,11 +1,13 @@
 //! An account kept in step with the demo server end to end: the state machine, the store and the
 //! server, with the jobs run in turn as the account's worker would.
 
+use jiff::SignedDuration;
+use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
-use ore_core::sync::{FULL_PASS_EVERY, Last, State};
+use ore_core::sync::{Event, FULL_PASS_EVERY, Last, State};
 use ore_core::{
-    Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, Prefill,
-    Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, Upload, fixture,
+    Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, OutboxId,
+    Prefill, Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, Upload, fixture,
 };
 
 use super::{Older, Syncing, Turn};
@@ -168,6 +170,90 @@ fn an_unreachable_server_pauses_syncing_and_what_waits_goes_once_it_answers() {
     work(&mut syncing, &mut store, &server, job, at(45));
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
     assert!(matches!(syncing.state(), State::Resting { last: Last::Synced { .. }, .. }));
+}
+
+/// A message of the account's that failed to go again and again, last at `now`: due again an hour on.
+fn waiting_to_go(store: &mut MailStore, now: Timestamp) -> OutboxId {
+    let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(ACCOUNT).unwrap());
+    draft.to = "ploy@ore.example".to_owned();
+    let id = store.queue(draft, fixture::stamp(now), now).unwrap();
+    for _ in 0..9 {
+        assert!(store.send_now(id, now) || !store.send_due(now).is_empty());
+        assert!(store.not_delivered(id, Failure::Later("No connection.".to_owned()), now));
+    }
+    assert_eq!(store.outbox_due(), Some(now + SignedDuration::from_hours(1)));
+    id
+}
+
+#[test]
+fn mail_waiting_to_be_tried_again_goes_as_soon_as_its_server_is_reached_again() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.fail_with(Some(offline()));
+    let job = syncing.handle(&mut store, Event::Refresh, at(10));
+    work(&mut syncing, &mut store, &server, job, at(10));
+    waiting_to_go(&mut store, at(11));
+
+    // The pause ends, and the server is out of reach still.
+    let job = syncing.wake(&mut store, at(40));
+    server.fail_with(Some(offline()));
+    work(&mut syncing, &mut store, &server, job, at(40));
+    assert!(store.outbox_due() > Some(at(41)), "no use trying");
+
+    server.fail_with(None);
+    let job = syncing.handle(&mut store, Event::Reconnect, at(50));
+    assert!(store.outbox_due() > Some(at(51)), "not before the server answers");
+    work(&mut syncing, &mut store, &server, job, at(50));
+    assert_eq!(store.outbox_due(), Some(at(50)));
+}
+
+#[test]
+fn mail_waiting_to_be_tried_again_goes_once_the_person_signs_in_again() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.fail_with(Some(ServerError::NoCredentials));
+    let job = syncing.handle(&mut store, Event::Refresh, at(10));
+    work(&mut syncing, &mut store, &server, job, at(10));
+    assert_eq!(syncing.state(), &State::SignedOut);
+    waiting_to_go(&mut store, at(11));
+    server.fail_with(None);
+    let job = syncing.handle(&mut store, Event::Refresh, at(20));
+    work(&mut syncing, &mut store, &server, job, at(20));
+    assert_eq!(store.outbox_due(), Some(at(20)));
+}
+
+#[test]
+fn a_server_that_lists_but_drops_every_read_has_waiting_mail_keep_its_own_time() {
+    // Answering once and gone again, over and over: mail hurried each time would be sent again
+    // every half a minute, and a password its sending server refuses tried as often.
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    waiting_to_go(&mut store, at(11));
+    let due = store.outbox_due();
+    let mut job = syncing.handle(&mut store, Event::Reconnect, at(20));
+    for round in 1..=5 {
+        let now = at(20 + round * 30);
+        assert_eq!(job, Some(Job::List));
+        let listed = run(&mut server.session(), Job::List);
+        let turn = syncing.finished(&mut store, listed, now);
+        assert!(matches!(turn.job, Some(Job::Sync { .. })), "it answered: {turn:?}");
+        syncing.finished(&mut store, Done::Synced(Err(offline())), now);
+        assert!(matches!(syncing.state(), State::Paused { .. }));
+        assert_eq!(store.outbox_due(), due, "round {round}");
+        job = syncing.handle(&mut store, Event::Reconnect, now);
+    }
+}
+
+#[test]
+fn a_full_pass_with_a_server_in_reach_leaves_mail_waiting_its_turn() {
+    // A sending server may refuse what the one mail is read from takes: asked again each time that
+    // one answers, it would be asked without end.
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    waiting_to_go(&mut store, at(11));
+    let job = syncing.handle(&mut store, Event::Refresh, at(20));
+    work(&mut syncing, &mut store, &server, job, at(20));
+    assert_eq!(store.outbox_due(), Some(at(11) + SignedDuration::from_hours(1)));
 }
 
 #[test]

@@ -106,6 +106,8 @@ pub fn run() {
         .on_placement(App::placed)
         // Woken from sleep, Ore tries each server again at once.
         .on_power(App::power)
+        // A message that would be lost by quitting is asked about first.
+        .on_quit_request(App::may_quit)
         // Whichever comes first writes what is left to save; the other finds the mail closed.
         .on_quit(App::close)
         .on_close(App::close)

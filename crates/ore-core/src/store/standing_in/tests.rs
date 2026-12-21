@@ -2,7 +2,8 @@ use crate::store::outbox::tests::{filing, sending_from, unnamed};
 use crate::store::sync::tests::{HOME, WORK, at, cursor, header, inbox, mailbox, name, named, reference, upserts};
 use crate::store::tests::saved;
 use crate::{
-    AccountId, Applied, ChangeSet, Flags, Header, MailStore, MessageId, Reading, Receipt, Scope, ServerError, SyncScope,
+    AccountId, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MessageId, Prefill, Reading, Receipt,
+    Scope, ServerError, Stamp, SyncScope, fixture,
 };
 
 /// The Message-ID Ore gives the message [`sending_from`] puts on its way.
@@ -57,6 +58,23 @@ fn a_servers_copy_takes_its_stand_ins_place_by_the_name_the_server_gave_it() {
     assert_eq!(store.message(copy).unwrap().message_id.as_deref(), Some("caabc@mail.gmail.com"), "Gmail's own");
     assert!(store.message(stand_in).is_none());
     assert_eq!(applied, Applied { inserted: vec![copy], arrived: Vec::new() }, "its body is to come from Gmail");
+}
+
+#[test]
+fn a_stand_in_says_all_the_message_said_what_it_enclosed_too() {
+    let mut store = filing();
+    let mut draft = Draft::start(DraftId::new("D-10"), &Prefill::default(), store.account(HOME).unwrap());
+    draft.to = "ploy@ore.example".to_owned();
+    draft.text = "Noon works.".to_owned();
+    draft.enclosure = Some(fixture::forward("---------- Forwarded message ----------", "Lunch on Friday?"));
+    let id = store.queue(draft.clone(), Stamp { date: at(0), unique: 1 }, at(0)).unwrap();
+    assert_eq!(store.send_due(at(5)), [id]);
+    store.take_changes();
+
+    let filed = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
+    let body = store.take_changes().body(filed).expect("its body goes to the disk").plain.clone();
+    assert_eq!(body, draft.plain());
+    assert!(body.ends_with("Lunch on Friday?"), "{body}");
 }
 
 #[test]

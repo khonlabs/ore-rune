@@ -152,6 +152,17 @@ fn an_answer_says_nothing_until_the_person_writes_in_it() {
         data: Arc::from([]),
     });
     assert!(!with_file.says_anything(), "a file may be the one a forward carries");
+
+    // The person set a picture, then took it out: its bytes stay at hand for ⌘Z to bring it back.
+    let mut with_picture = Draft::start(id(), &filled, &home());
+    with_picture.pictures.push(crate::InlineImage {
+        content_id: "ore_1_d".into(),
+        mime_type: "image/png".into(),
+        data: Arc::from([]),
+    });
+    assert!(!with_picture.says_anything(), "a picture shows only where the text has it");
+    type_text(&mut with_picture, "[image: sketch.png]");
+    assert!(with_picture.says_anything(), "and says something there");
     assert!(with_file.has_content());
 }
 

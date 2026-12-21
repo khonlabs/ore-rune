@@ -67,7 +67,7 @@ pub(crate) fn takes_files<H: ComposerHost>(frame: El, id: ComposerId, dropping: 
 /// Send and Schedule Send, Attach, Insert Photo, Formatting Options, Write with AI and, apart from
 /// them, Discard.
 fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
-    let can_send = writing.can_send();
+    let can_send = host.dock().can_send(id);
     let mut send_button = Button::new("Send")
         .variant(ButtonVariant::Submit)
         .icon(&icons::SEND)
@@ -107,7 +107,7 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
         .gap(space::SM)
         .center_y()
         .child(send_button.build(k).key(id.key("send")))
-        .child(scheduling::button(host, id, writing, k, layer))
+        .child(scheduling::button(host, id, k, layer))
         .child(attach.build(k).key(id.key("attach")))
         .child(insert_photo.build(k).key(id.key("insert-photo")))
         .child(formatting_options.build(k).key(id.key("formatting")))

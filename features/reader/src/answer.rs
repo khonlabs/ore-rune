@@ -8,7 +8,7 @@
 //! message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
 //! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 
-use ore_core::{Answer, Message, MessageId};
+use ore_core::{Address, Answer, Message, MessageId, replies_to};
 use ore_ui::keys::{Keys, Press, Shortcut};
 use ore_ui::{Scheme, face, icons, space, surface};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Transition, Tx, el, row, text};
@@ -113,8 +113,8 @@ const BAR_EDGE: f32 = space::XS + space::XS / 2.0;
 /// What a page leaves under its last card for the bar that floats over its foot.
 pub(crate) const BAR_ROOM: f32 = BAR + 2.0 * BAR_INSET;
 
-/// The bar that answers `message`, the open one, floating over the foot of its conversation: its
-/// sender's face and "Reply to …", the whole of it one press that opens a reply where a message
+/// The bar that answers `message`, the open one, floating over the foot of its conversation: the
+/// face of who a reply goes to and "Reply to …", the whole of it one press that opens a reply where a message
 /// is written, then the other ways to answer with the keys that do the same, the last of them
 /// the one in ink. A draft's goes on with it. None for mail that can't be written from: Ore has
 /// the message no more. None while the conversation is `answered` either, an answer being written
@@ -130,10 +130,18 @@ fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Sche
     let id = message.id;
     let ways = writing(host, id);
     let &(_, _, _, first) = ways.first()?;
+    // Who the reply goes to, who needn't be who wrote the message: mail the person sent goes on to
+    // whom it went, and a list may ask for replies elsewhere.
+    let answered = replies_to(host.store(), message);
     let says = match first {
-        Write::Answer(_) => format!("Reply to {}…", message.from.display_name()),
+        Write::Answer(_) if answered.is_empty() => "Reply…".to_owned(),
+        Write::Answer(_) => {
+            let names: Vec<&str> = answered.iter().map(Address::display_name).collect();
+            format!("Reply to {}…", names.join(", "))
+        }
         Write::EditDraft => "Go on with this draft…".to_owned(),
     };
+    let to = answered.first().filter(|_| matches!(first, Write::Answer(_))).unwrap_or(&message.from);
     let line = row()
         .key("reader-reply-to")
         .grow(1.0)
@@ -143,7 +151,7 @@ fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Sche
         .center_y()
         .role("button")
         .label(says.clone())
-        .child(crate::face(host, message, BAR_FACE, scheme))
+        .child(crate::face_of(host, to, BAR_FACE, scheme))
         .child(text(says).font(k.ty.ui).color(k.c.text_muted).truncate().grow(1.0).min_w(0.0))
         .on_press(move |host: &mut H| write(host, id, first));
 

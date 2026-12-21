@@ -35,6 +35,14 @@ fn a_reply_quotes_the_original_beside_a_line_and_plain_text_goes_as_lines() {
 }
 
 #[test]
+fn lines_keep_their_indentation_and_the_spaces_between_words() {
+    assert_eq!(
+        lines("Totals:\n  Tea    40\n  https://x.example  ok\n"),
+        "Totals:<br>&nbsp; Tea&nbsp; &nbsp; 40<br>&nbsp; <a href=\"https://x.example\">https://x.example</a>&nbsp; ok"
+    );
+}
+
+#[test]
 fn what_encloses_is_the_body_with_its_head_styles_without_scripts() {
     let page = "<!DOCTYPE html><html><head><title>Hi</title><style>p{color:red}</style><STYLE type=x>td{}</STYLE>\
                 <script>alert(1)</script></head><BODY class=a><p>One</p><script src=x></script><p>Two</p>\

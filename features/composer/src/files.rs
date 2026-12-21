@@ -16,6 +16,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 use crate::ComposerHost;
 use crate::asking::{Asking, ask};
 use crate::dock::ComposerId;
+use crate::leaving::go_on_closing;
 use crate::start::listed;
 use crate::writing::{Place, Writing};
 
@@ -89,6 +90,7 @@ pub(crate) fn came<H: ComposerHost>(
     let Some(writing) = host.dock_mut().writing_mut(batch.composer) else { return };
     let unattached = writing.came(batch.attempt, index, read, now);
     say(host, batch.composer, &unattached);
+    go_on_closing(host, batch.composer);
 }
 
 /// The person stopped file `index` of `batch` from coming: a file slow to read, from a server far
@@ -97,6 +99,7 @@ fn stop<H: ComposerHost>(host: &mut H, batch: FileBatch, index: usize) {
     let Some(writing) = host.dock_mut().writing_mut(batch.composer) else { return };
     let unattached = writing.stop(batch.attempt, index);
     say(host, batch.composer, &unattached);
+    go_on_closing(host, batch.composer);
 }
 
 /// Says why `unattached`, files picked for composer `id`, aren't attached: nothing when there are

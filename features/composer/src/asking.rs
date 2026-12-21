@@ -3,9 +3,9 @@
 //! beside who an answer goes to, built with it), when to send it later (the
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
-//! away or close a message kept nowhere, whether to send one that might not be what they meant, and
-//! what they have to know. A minimized composer's
-//! question waits until it is in front again.
+//! away, close a message kept nowhere or before its files have come, whether to send one that might
+//! not be what they meant, and what they have to know. A minimized composer's question waits until
+//! it is in front again.
 
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, TextEdit, row, text};
@@ -14,7 +14,7 @@ use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 use ore_core::Doubt;
 
 use crate::dock::ComposerId;
-use crate::leaving::{Asked, Going, go};
+use crate::leaving::{Asked, Going, close_as_is, go};
 use crate::writing::Field;
 use crate::{ComposerHost, discard, link, scheduling};
 
@@ -37,8 +37,11 @@ pub(crate) enum Asking {
     SendAnyway { doubt: Doubt, going: Going },
     /// Whether to throw the draft away.
     Discard,
-    /// Whether to close a message kept nowhere: its account is gone, with no other left.
+    /// Whether to close a message kept nowhere: its account has no Drafts, or is gone with no other
+    /// left.
     Close,
+    /// Whether to close a message whose files are still on their way, keeping it without them.
+    CloseWithoutFiles,
     /// Something to read under its title, why it can't be sent or what it started without; then the
     /// field to put right, if there is one.
     Alert { title: String, message: String, then: Option<Field> },
@@ -54,8 +57,9 @@ impl Asking {
 pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let Some(id) = host.dock().front() else { return };
     match host.dock().composer(id).and_then(|composer| composer.asking.as_ref()) {
-        Some(Asking::Discard) => confirm::<H>(id, &DISCARD, scheme, layer),
-        Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),
+        Some(Asking::Discard) => confirm::<H>(id, &DISCARD, discard, scheme, layer),
+        Some(Asking::Close) => confirm::<H>(id, &CLOSE, discard, scheme, layer),
+        Some(Asking::CloseWithoutFiles) => confirm::<H>(id, &CLOSE_WITHOUT_FILES, close_as_is, scheme, layer),
         Some(Asking::Alert { title, message, .. }) => alert::<H>(id, title, message, scheme, layer),
         Some(Asking::SendAnyway { doubt, going }) => send_anyway::<H>(id, doubt, *going, scheme, layer),
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
@@ -68,7 +72,8 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
     }
 }
 
-/// A question whose yes loses what was written, with no way back: keeping it is the default.
+/// A question whose yes loses something of the message, with no way back: keeping it is the
+/// default.
 struct Confirm {
     /// The dialog's key, after its composer's.
     key: &'static str,
@@ -92,15 +97,28 @@ const CLOSE: Confirm = Confirm {
     act: "Close Message",
 };
 
-/// `asked` as a dialog over the window; going ahead throws composer `id`'s message away.
-fn confirm<H: ComposerHost>(id: ComposerId, asked: &Confirm, scheme: &Scheme, layer: &mut Vec<El>) {
+const CLOSE_WITHOUT_FILES: Confirm = Confirm {
+    key: "close-without-files",
+    title: "Close without the files?",
+    said: "They’re still being attached. The draft is kept without them.",
+    act: "Close Anyway",
+};
+
+/// `asked` of composer `id` as a dialog over the window; `go_ahead` does it.
+fn confirm<H: ComposerHost>(
+    id: ComposerId,
+    asked: &Confirm,
+    go_ahead: fn(&mut H, ComposerId),
+    scheme: &Scheme,
+    layer: &mut Vec<El>,
+) {
     let k = &scheme.kit;
     let footer = row()
         .gap(space::SM)
         .child(
             Button::new(asked.act)
                 .variant(ButtonVariant::Danger)
-                .on_press(move |host: &mut H| discard(host, id))
+                .on_press(move |host: &mut H| go_ahead(host, id))
                 .build(k)
                 .key(id.key(&format!("{}-confirm", asked.key))),
         )

@@ -16,17 +16,16 @@ use crate::ComposerHost;
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
 use crate::leaving::schedule;
-use crate::writing::Writing;
 
 /// The button beside Send and the menu of times it opens, laid in `layer`: off while Send is.
-pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
+pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, k: &Kit, layer: &mut Vec<El>) -> El {
     let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::Schedule));
     let mut trigger = IconButton::new(&icons::CLOCK)
         .variant(IconButtonVariant::GhostMuted)
         .label("Schedule Send")
         .expanded(open)
         .on_press(move |host: &mut H| if open { stop_asking(host, id) } else { ask(host, id, Asking::Schedule) });
-    if !writing.can_send() {
+    if !host.dock().can_send(id) {
         trigger = trigger.state(State::Disabled);
     }
     let now = format::now();

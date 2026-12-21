@@ -17,8 +17,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, MenuItem};
 
-use crate::transcript;
-use crate::{ReaderHost, Reading, words};
+use crate::{ReaderHost, Reading, conversation, transcript, words};
 
 /// What a summary sums up, of the conversation open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,7 +147,7 @@ fn ask<H: ReaderHost>(host: &mut H, of: Summed) -> bool {
     let Some(open) = host.selection().open() else { return false };
     let known = match of {
         Summed::Conversation => host.store().message(open).is_some(),
-        Summed::Message(message) => host.store().conversation(open).contains(&message),
+        Summed::Message(message) => conversation::messages(host, open).contains(&message),
     };
     if !known || host.assistant().offer() != Offer::Ready {
         return false;
@@ -213,7 +212,7 @@ pub fn poll<H: ReaderHost>(host: &mut H) -> bool {
 /// The messages a summary `of` the conversation of `open` reads.
 fn read<H: ReaderHost>(host: &H, open: MessageId, of: Summed) -> Vec<MessageId> {
     match of {
-        Summed::Conversation => host.store().conversation(open),
+        Summed::Conversation => conversation::messages(host, open),
         Summed::Message(message) => vec![message],
     }
 }
@@ -258,7 +257,7 @@ pub(crate) fn button<H: ReaderHost>(host: &H, k: &Kit) -> Option<El> {
 /// Whether `message` is offered a summary of its own: the person chose a provider, and its
 /// conversation holds more, the toolbar's button summing up a message that is all of one.
 fn offered_on<H: ReaderHost>(host: &H, message: MessageId) -> bool {
-    host.assistant().offer() != Offer::Off && host.store().conversation(message).len() > 1
+    host.assistant().offer() != Offer::Off && conversation::messages(host, message).len() > 1
 }
 
 /// What pressing `message`'s button, or its menu's item, does as its summary stands.

@@ -79,7 +79,8 @@ pub(crate) fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
 /// [`window`], `size` points wide and tall.
 pub(crate) fn window_sized(app: App, size: (f32, f32)) -> (Runtime<App>, mpsc::Receiver<()>) {
     let env = Env { system_dark: false, scale: 2.0 };
-    let mut rt = rune::App::new(crate::spec()).init(move || app).headless_runtime(size, env);
+    let mut rt =
+        rune::App::new(crate::spec()).init(move || app).on_quit_request(App::may_quit).headless_runtime(size, env);
     let (wake, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
     rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));

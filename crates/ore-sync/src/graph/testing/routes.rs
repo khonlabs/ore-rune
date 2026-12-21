@@ -268,13 +268,21 @@ fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {
     let Some(data) = asked["contentBytes"].as_str().and_then(|bytes| STANDARD.decode(bytes).ok()) else {
         return refused(400, "ErrorInvalidRequest", "No content bytes.");
     };
-    let file = File {
-        name: asked["name"].as_str().unwrap_or_default().to_owned(),
-        content_type: asked["contentType"].as_str().unwrap_or_default().to_owned(),
-        data,
-    };
+    let file = described(&asked, data);
     let name = file.name.clone();
     if state.change(id, |kept| kept.files.push(file)) { made(json!({ "id": "a1", "name": name })) } else { not_found() }
+}
+
+/// The file `asked` describes, holding `data`: a file attachment and an upload's item name its
+/// fields alike.
+fn described(asked: &Value, data: Vec<u8>) -> File {
+    let text = |field: &str| asked[field].as_str().map(str::to_owned);
+    File {
+        name: text("name").unwrap_or_default(),
+        content_type: text("contentType").unwrap_or_default(),
+        shown_as: text("contentId").filter(|_| asked["isInline"] == true),
+        data,
+    }
 }
 
 fn open_upload(state: &mut State, id: &str, body: &[u8]) -> Reply {
@@ -291,10 +299,8 @@ fn open_upload(state: &mut State, id: &str, body: &[u8]) -> Reply {
     }
     let upload = Upload {
         message: id.to_owned(),
-        name: item["name"].as_str().unwrap_or_default().to_owned(),
-        content_type: item["contentType"].as_str().unwrap_or_default().to_owned(),
+        file: described(item, Vec::new()),
         size: item["size"].as_u64().unwrap_or_default() as usize,
-        data: Vec::new(),
     };
     let session = state.name("u");
     state.uploads.insert(session.clone(), upload);
@@ -316,7 +322,7 @@ pub(super) fn upload(state: &mut State, request: &Request, authorized: bool) -> 
     let Some(upload) = state.uploads.get_mut(session) else { return respond(not_found()) };
     let fits = range.is_some_and(|(first, last, size)| {
         let piece = request.body.len();
-        first == upload.data.len()
+        first == upload.file.data.len()
             && last + 1 - first == piece
             && size == upload.size
             && piece <= MOST_REQUEST
@@ -325,13 +331,12 @@ pub(super) fn upload(state: &mut State, request: &Request, authorized: bool) -> 
     if request.method != Method::Put || !fits {
         return respond(refused(400, "InvalidRange", "The range doesn't follow on."));
     }
-    upload.data.extend_from_slice(&request.body);
-    if upload.data.len() < upload.size {
-        return respond(ok(json!({ "nextExpectedRanges": [format!("{}-", upload.data.len())] })));
+    upload.file.data.extend_from_slice(&request.body);
+    if upload.file.data.len() < upload.size {
+        return respond(ok(json!({ "nextExpectedRanges": [format!("{}-", upload.file.data.len())] })));
     }
     let upload = state.uploads.remove(session).unwrap();
-    let file = File { name: upload.name, content_type: upload.content_type, data: upload.data };
-    state.change(&upload.message, |kept| kept.files.push(file));
+    state.change(&upload.message, |kept| kept.files.push(upload.file));
     respond(made(json!({})))
 }
 

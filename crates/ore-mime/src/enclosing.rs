@@ -5,7 +5,7 @@
 use ore_core::{Enclosed, Enclosure};
 
 use crate::content_id;
-use crate::linkify::{escape_into, to_html};
+use crate::linkify::{escape_into, line_to_html};
 
 /// How a reply's quote is set apart, as Gmail sets it: a grey line down its left.
 pub(crate) const QUOTE_STYLE: &str = "margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex";
@@ -45,15 +45,15 @@ pub fn html(own: &str, enclosure: &Enclosure) -> String {
     html
 }
 
-/// `text`'s lines as HTML, a `<br>` between each two, each escaped with its web addresses links;
-/// blank lines at its end left out.
+/// `text`'s lines as HTML, a `<br>` between each two, each escaped with its spaces kept and its web
+/// addresses links; blank lines at its end left out.
 pub fn lines(text: &str) -> String {
     let mut html = String::with_capacity(text.len() * 2);
     for (index, line) in text.trim_end().split('\n').enumerate() {
         if index > 0 {
             html.push_str("<br>");
         }
-        html.push_str(&to_html(line));
+        html.push_str(&line_to_html(line));
     }
     html
 }

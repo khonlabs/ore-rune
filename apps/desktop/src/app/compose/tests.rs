@@ -3,19 +3,20 @@ use std::sync::mpsc::Receiver;
 
 use ore_core::document::Href;
 use ore_core::{
-    Account, AccountId, Address, Answer, Attachments, Body, Flags, Header, InlineImage, MailboxRole, MessageId,
-    OutgoingAttachment, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
+    Account, AccountId, Action, Address, Answer, Attachments, Body, Flags, Header, InlineImage, MailIntent,
+    MailboxRole, MessageId, OutgoingAttachment, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    ServerError, Timestamp, fixture,
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
-use rune::{Key, Runtime};
+use rune::{Key, QuitReason, QuitResponse, Runtime};
 
 use crate::app::App;
 use crate::app::sync::Providers;
 use crate::testing::{
-    click, command, demo, press, reading, rows, sent_from, settle, shift_command, shows, texts, told, type_text,
-    typing, window,
+    SERVED, click, command, demo, inbox_server, press, reading, rows, sent_from, served, settle, shift_command, shows,
+    texts, told, type_text, typing, window,
 };
 
 /// The subject of the answer written under the conversation, as its card is named.
@@ -66,6 +67,30 @@ fn a_draft_is_kept_once_typing_pauses_and_when_the_window_closes() {
 }
 
 #[test]
+fn quitting_asks_about_a_message_kept_nowhere_before_it_is_lost() {
+    // The account it goes from has an Inbox alone: there is no Drafts to keep it in.
+    let (mut rt, woken) = window(served(&inbox_server()));
+    settle(&mut rt, &woken);
+    let plans = Prefill { account: Some(SERVED), subject: "Plans for Friday".to_owned(), ..Prefill::default() };
+    rt.update(|app, _| app.write(plans));
+    settle(&mut rt, &woken);
+    rt.update(|app, _| app.settings.open());
+    settle(&mut rt, &woken);
+
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    settle(&mut rt, &woken);
+    assert!(!rt.state.settings.is_open(), "nothing covers what it asks");
+    click(&mut rt, &woken, "composer-1-close-cancel");
+    assert!(shows(&rt, "Plans for Friday") && !rt.quitted(), "Ore stays, and so does the message");
+
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer, "it asks again");
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "composer-1-close-confirm");
+    assert!(rt.state.dock.is_empty());
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit, "with nothing left to lose");
+}
+
+#[test]
 fn a_reply_quotes_the_open_message_once_the_disk_has_read_it() {
     let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
     let (mut rt, woken) = window(app);
@@ -75,6 +100,49 @@ fn a_reply_quotes_the_open_message_once_the_disk_has_read_it() {
     assert!(!shows(&rt, "Ploy Srisuk wrote:"), "its quote waits behind three dots, as Gmail's does");
     click(&mut rt, &woken, "composer-1-quoted");
     assert!(shows(&rt, "Ploy Srisuk wrote:"), "it quotes the message: {:?}", texts(&rt));
+}
+
+/// The messages the reader shows of the conversation it shows, by the key of each one's card.
+fn cards(rt: &Runtime<App>) -> Vec<MessageId> {
+    let of = |key: &str| key.strip_prefix("reader-message-")?.parse().ok().map(MessageId);
+    rt.elements().iter().filter(|element| !element.exiting).filter_map(|element| of(element.key.as_deref()?)).collect()
+}
+
+#[test]
+fn an_answer_kept_while_it_is_written_shows_once_in_its_conversation() {
+    let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    let before = cards(&rt);
+    let kept = drafts(&rt.state, fixture::WORK_DRAFTS).len();
+    click(&mut rt, &woken, "reader-reply");
+    type_text(&mut rt, "On it.");
+    rt.frame(1.0);
+    settle(&mut rt, &woken);
+    assert_eq!(drafts(&rt.state, fixture::WORK_DRAFTS).len(), kept + 1, "kept once it paused");
+    assert_eq!(cards(&rt), before, "the composer is where it shows: no card of its own beside it");
+}
+
+#[test]
+fn a_draft_whose_answered_message_went_to_the_trash_shows_as_any_draft_does() {
+    let (app, answered) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    let kept = drafts(&rt.state, fixture::WORK_DRAFTS);
+    click(&mut rt, &woken, "reader-reply");
+    type_text(&mut rt, "On it.");
+    rt.frame(1.0);
+    settle(&mut rt, &woken);
+    let draft = drafts(&rt.state, fixture::WORK_DRAFTS).into_iter().find(|id| !kept.contains(id)).expect("kept");
+
+    rt.update(|app, _| {
+        app.perform(MailIntent::one(Action::Trash, answered));
+        app.open_scope(Scope::Mailbox(fixture::WORK_DRAFTS));
+        app.open_message(draft);
+    });
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-inline").is_none(), "what it answers isn't here to write it under");
+    assert!(cards(&rt).contains(&draft), "so the draft itself shows");
+    click(&mut rt, &woken, "reader-edit-draft");
+    assert!(rt.find("composer-1-panel").is_some(), "and going on with it brings its composer to the corner");
 }
 
 #[test]

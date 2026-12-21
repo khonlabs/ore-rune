@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use ore_core::{Answer, Enclosed, MessageId, OutgoingAttachment};
-use rune::Runtime;
+use ore_core::{Answer, DraftId, Enclosed, MessageId, OutgoingAttachment};
+use rune::{Key, Runtime};
 
 use crate::dock::{ComposerId, Opened};
 use crate::start::Original;
-use crate::tests::{Host, click, focused, message, only, read_original, settle, type_text, window};
+use crate::tests::{Host, can_send, click, command, focused, message, only, read_original, settle, type_text, window};
 use crate::writing::Field;
 use crate::{Request, follow_reader, open, read};
 
@@ -79,6 +79,53 @@ fn a_reply_made_a_forward_goes_to_whom_the_person_picks_and_carries_the_files_of
     assert_eq!(said, Some("Lunch? Khao soi!"), "all it says, once read in full");
     assert!(rt.state.dock.is_settled());
     assert!(rt.state.saves > 0, "what it carries is kept at once");
+}
+
+#[test]
+fn a_forward_goes_only_once_the_files_of_its_message_have_come() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    switch_to(&mut rt, "forward");
+    type_text(&mut rt, "nok@ore.example");
+    command(&mut rt, Key::Enter, false, false);
+    click(&mut rt, "composer-1-send");
+    assert!(rt.state.sent.is_empty() && !rt.state.dock.is_empty(), "it would go without them");
+    assert!(!can_send(&rt), "nor does the menu bar offer to send it");
+
+    let menu = file("menu.txt");
+    rt.update(|host, _| read(host, composer, read_as("Lunch? Khao soi!", vec![menu.clone()])));
+    settle(&mut rt);
+    assert!(can_send(&rt));
+    command(&mut rt, Key::Enter, false, false);
+    let [sent] = &rt.state.sent[..] else { panic!("one message sent: {:?}", rt.state.sent) };
+    assert_eq!(sent.files, [menu]);
+}
+
+#[test]
+fn closing_before_the_files_have_come_asks_and_closes_with_them_if_they_come_meanwhile() {
+    let forwarding = || {
+        let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+        switch_to(&mut rt, "forward");
+        rt.update(|host, _| host.dock.pop_out(composer));
+        settle(&mut rt);
+        click(&mut rt, "composer-1-close");
+        assert!(rt.find("composer-1-close-without-files-dialog").is_some(), "its draft would be without them");
+        (rt, composer)
+    };
+    let kept = |rt: &Runtime<Host>| {
+        let store = &rt.state.store;
+        let filed = store.draft_message(&DraftId::new("D-1")).expect("kept in Drafts");
+        store.draft(filed).expect("a draft of Ore's").files.clone()
+    };
+    let (mut rt, _) = forwarding();
+    click(&mut rt, "composer-1-close-without-files-confirm");
+    assert!(rt.state.dock.is_empty() && kept(&rt).is_empty());
+
+    let (mut rt, composer) = forwarding();
+    let menu = file("menu.txt");
+    rt.update(|host, _| read(host, composer, read_as("Lunch?", vec![menu.clone()])));
+    settle(&mut rt);
+    assert!(rt.state.dock.is_empty(), "nothing is left to ask about");
+    assert_eq!(kept(&rt), [menu]);
 }
 
 #[test]

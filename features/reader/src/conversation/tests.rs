@@ -47,6 +47,31 @@ fn the_open_message_shows_in_full_and_read_ones_before_it_as_a_line() {
 }
 
 #[test]
+fn a_draft_being_written_shows_where_it_is_written_and_here_only_when_it_is_open() {
+    let (mut rt, open, [first, reply]) = design();
+    let shows = |rt: &Runtime<Host>, message: MessageId| rt.find(&format!("reader-message-{}", message.0)).is_some();
+    for place in [WrittenIn::Reader, WrittenIn::Elsewhere] {
+        rt.update(|host, _| host.written = [(reply, place)].into());
+        settle(&mut rt);
+        assert!(!shows(&rt, reply) && shows(&rt, first) && shows(&rt, open), "{place:?}");
+        assert!(texts(&rt).iter().any(|text| text == "2 messages"), "nor is it counted: {:?}", texts(&rt));
+        rt.update(|host, _| host.conversation_view = ConversationView::Chat);
+        settle(&mut rt);
+        assert!(!crate::chat::rows(&rt.state, open).iter().any(|row| row.message() == Some(reply)), "{place:?}, chat");
+        rt.update(|host, _| host.conversation_view = ConversationView::Thread);
+        settle(&mut rt);
+    }
+    assert_eq!(messages(&rt.state, open), [first, open], "nor printed, copied or summed up half written");
+
+    rt.update(|host, _| host.written = [(open, WrittenIn::Elsewhere)].into());
+    settle(&mut rt);
+    assert!(shows(&rt, open), "written in the corner, the draft the person opened still shows");
+    rt.update(|host, _| host.written = [(open, WrittenIn::Reader)].into());
+    settle(&mut rt);
+    assert!(!shows(&rt, open), "written right here, it shows there alone");
+}
+
+#[test]
 fn an_unread_message_starts_open_until_it_is_closed() {
     let (mut rt, open, [first, _]) = design();
     rt.update(|host, _| {

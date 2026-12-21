@@ -91,6 +91,8 @@ struct Kept {
 pub(crate) struct File {
     pub name: String,
     pub content_type: String,
+    /// The Content-ID its message's HTML shows it by, when it is inline.
+    pub shown_as: Option<String>,
     pub data: Vec<u8>,
 }
 
@@ -101,13 +103,12 @@ struct Change {
     folders: Vec<String>,
 }
 
-/// An upload session: a file of `size` bytes, so far `data`, on its way to message `message`.
+/// An upload session: a file of `size` bytes, so far those `file` holds, on its way to message
+/// `message`.
 struct Upload {
     message: String,
-    name: String,
-    content_type: String,
+    file: File,
     size: usize,
-    data: Vec<u8>,
 }
 
 /// A message Graph sent, as RFC 5322 source, with the files added to it before it went.
@@ -451,15 +452,32 @@ pub(crate) fn account(graph: &Arc<Graph>) -> GraphAccount {
 
 /// A message the account sends to Ploy, blind copied to Anan, carrying `files`, as built to go.
 pub(crate) fn note(files: Vec<ore_core::OutgoingAttachment>) -> Built {
-    let message = OutgoingMessage {
+    built(OutgoingMessage { attachments: files, ..lunch() })
+}
+
+/// [`note`], showing `pictures` in its text.
+pub(crate) fn note_showing(
+    pictures: Vec<ore_core::InlineImage>,
+    files: Vec<ore_core::OutgoingAttachment>,
+) -> OutgoingMessage {
+    let shown: String = pictures.iter().map(|p| format!("<img src=\"cid:{}\">", p.content_id)).collect();
+    OutgoingMessage { html: Some(format!("<p>Noon?</p>{shown}")), pictures, attachments: files, ..lunch() }
+}
+
+/// What the account writes to Ploy, blind copied to Anan.
+fn lunch() -> OutgoingMessage {
+    OutgoingMessage {
         from: Address::new("Me", "me@outlook.com"),
         to: vec![Address::new("Ploy", "ploy@example.com")],
         bcc: vec![Address::new("Anan", "anan@example.org")],
         subject: "Lunch".to_owned(),
         text: "Noon at the usual place?".to_owned(),
-        attachments: files,
         ..OutgoingMessage::default()
-    };
+    }
+}
+
+/// `message` as built to go.
+pub(crate) fn built(message: OutgoingMessage) -> Built {
     let date = Timestamp::from_second(1_796_428_800).unwrap();
     builder::build(&message, Purpose::Transmission, Stamp { date, unique: 1 })
 }

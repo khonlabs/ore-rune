@@ -9,9 +9,10 @@ use ore_ui::format;
 
 use crate::answering::{self, Carrying};
 use crate::asking::Asking;
+use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::writing::Writing;
-use crate::{ComposerHost, inline};
+use crate::{ComposerHost, inline, save};
 
 /// What a composer is opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,8 +22,7 @@ pub enum Request {
     New(Box<Prefill>),
     /// A reply, a reply to everyone or a forward of a message.
     Answer(MessageId, Answer),
-    /// The draft a message in Drafts is, to go on writing: one kept here, one written elsewhere,
-    /// or one whose sending was taken back and put back in Drafts.
+    /// The draft a message in Drafts is, to go on writing: one kept here, or one written elsewhere.
     Edit(MessageId),
 }
 
@@ -55,11 +55,7 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
 /// the person is in its message. False when there is nothing to write from.
 pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, saying: String, now: f64) -> bool {
     if let Some(open) = already_open(host, &request) {
-        // One written under a conversation the reader no longer shows comes to the corner.
-        if inline::out_of_sight(host, open) {
-            host.dock_mut().pop_out(open);
-        }
-        host.dock_mut().bring_forward(open);
+        inline::bring_in_sight(host, open);
         if !saying.is_empty()
             && let Some(composer) = host.dock_mut().composer_mut(open)
         {
@@ -85,7 +81,9 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             add_writing(host, Opened::New, Writing::new(draft, None), None);
         }
         Request::Edit(message) => match host.store().draft(message).cloned() {
-            Some(draft) => add_writing(host, Opened::Edit(message), Writing::new(draft, None), None),
+            Some(draft) => {
+                add_writing(host, Opened::Edit(message), Writing::new(draft, None), None);
+            }
             None if host.store().message(message).is_some() => {
                 let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(String::new()));
                 host.read_message(id, message, true);
@@ -103,6 +101,14 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
         }
     }
     true
+}
+
+/// Opens a composer going on with `draft`, kept in Drafts no longer, and puts it back there at once.
+pub(crate) fn go_on<H: ComposerHost>(host: &mut H, draft: Draft) {
+    let id = add_writing(host, Opened::New, Writing::new(draft, None), None);
+    if host.dock_mut().writing_mut(id).map(|writing| writing.saving.step(Event::Changed)) == Some(Effect::Save) {
+        save(host, id);
+    }
 }
 
 /// Opens a composer for a new message as `prefill` fills it in, carrying `files`: messages
@@ -172,12 +178,18 @@ fn already_open<H: ComposerHost>(host: &H, request: &Request) -> Option<Composer
     }
 }
 
-fn add_writing<H: ComposerHost>(host: &mut H, opened_for: Opened, writing: Writing, alert: Option<Asking>) {
+fn add_writing<H: ComposerHost>(
+    host: &mut H,
+    opened_for: Opened,
+    writing: Writing,
+    alert: Option<Asking>,
+) -> ComposerId {
     let dock = host.dock_mut();
     let id = dock.add(opened_for, Seat::Corner, Stage::Writing(Box::new(writing)));
     if let Some(composer) = dock.composer_mut(id) {
         composer.asking = alert;
     }
+    id
 }
 
 /// An answer to `message`, quoting what `original` read of it, or its preview without that, and

@@ -320,7 +320,7 @@ fn files_detach_from_the_message_they_were_built_into() {
 
         let plain = build(&without_files, purpose, STAMP);
         assert_eq!(detached.bytes, adding_bcc(&plain.bytes, &plain.envelope).as_ref());
-        assert_eq!(detached.files, files);
+        assert_eq!(detached.parts, files);
     }
 }
 
@@ -340,11 +340,51 @@ fn a_text_alone_keeps_its_own_fields() {
 }
 
 #[test]
+fn pictures_detach_from_the_message_that_shows_them() {
+    let picture = |id: &str, byte: u8| InlineImage {
+        content_id: format!("{id}@ore"),
+        mime_type: "image/png".to_owned(),
+        data: vec![byte; 300].into(),
+    };
+    let pictures = vec![picture("one", 1), picture("two", 2)];
+    let html = "<p>Look</p><img src=\"cid:one@ore\"><img src=\"cid:two@ore\">";
+    let alone = OutgoingMessage { html: Some(html.to_owned()), ..outgoing("you@example.com") };
+    let showing = OutgoingMessage { pictures: pictures.clone(), ..alone.clone() };
+    let files = vec![file("notes.txt", "text/plain", b"line one")];
+
+    for attachments in [Vec::new(), files.clone()] {
+        let built = sent(&OutgoingMessage { attachments: attachments.clone(), ..showing.clone() });
+        let without = sent(&OutgoingMessage { attachments: attachments.clone(), ..alone.clone() });
+
+        let detached = detach_pictures(&built.bytes).expect("pictures");
+
+        assert_eq!(detached.parts, pictures);
+        assert_lines_within_998(&detached.bytes);
+        assert_eq!(header_lines(&detached.bytes).len(), header_lines(&without.bytes).len());
+        let [left, without] = [&detached.bytes, &without.bytes].map(|bytes| ParsedMessage::parse(bytes));
+        assert_eq!(left.body(), without.body(), "the words as they would be built without them");
+        assert!(left.inline_images().is_empty(), "none left");
+        assert_eq!(left.attachments().len(), attachments.len());
+    }
+
+    // Both taken out, one after the other, leave the words alone.
+    let both = sent(&OutgoingMessage { attachments: files.clone(), ..showing });
+    let detached = detach_files(&both.bytes).expect("files");
+    assert_eq!(detached.parts, files);
+    let detached = detach_pictures(&detached.bytes).expect("pictures");
+    assert_eq!(detached.parts, pictures);
+    assert_eq!(ParsedMessage::parse(&detached.bytes).body().html.as_deref(), Some(html));
+}
+
+#[test]
 fn a_message_without_files_has_nothing_to_detach() {
     let html = OutgoingMessage { html: Some("<p>Body</p>".to_owned()), ..outgoing("you@example.com") };
 
     assert_eq!(detach_files(&sent(&outgoing("you@example.com")).bytes), None);
     assert_eq!(detach_files(&sent(&html).bytes), None);
+    assert_eq!(detach_pictures(&sent(&html).bytes), None);
+    let with_file = OutgoingMessage { attachments: vec![file("a.txt", "text/plain", b"a")], ..html };
+    assert_eq!(detach_pictures(&sent(&with_file).bytes), None);
 }
 
 #[test]

@@ -1,13 +1,12 @@
 use ore_core::{
-    Account, AccountEdit, AccountId, Answer, Draft, Mailbox, MailboxId, MailboxRole, Prefill, Provider, SenderAlias,
-    fixture,
+    AccountEdit, AccountId, Answer, Draft, MailboxRole, Prefill, RemoteMailbox, RemoteMailboxId, SenderAlias, fixture,
 };
 
 use super::*;
 use crate::leaving::close;
-use crate::start::Request;
-use crate::tests::{Host, message};
-use crate::{leave_all, open};
+use crate::start::{Original, Request};
+use crate::tests::{Host, added, message};
+use crate::{leave_all, open, poll};
 
 /// Opens a new message to someone from `from` of `account`, its own address when `None`.
 fn writing(host: &mut Host, account: AccountId, from: Option<&str>) -> ComposerId {
@@ -31,16 +30,6 @@ fn said(host: &Host, id: ComposerId) -> (&str, &str) {
         Some(Asking::Alert { title, message, .. }) => (title, message),
         other => panic!("no alert but {other:?}"),
     }
-}
-
-/// Adds account `id`, with a Drafts when `drafts`: an account just added has none until its
-/// server's mailboxes are listed.
-fn added(host: &mut Host, id: u64, drafts: bool) -> AccountId {
-    let id = AccountId(id);
-    let drafts = drafts.then(|| Mailbox::new(MailboxId(id.0 * 10), id, MailboxRole::Drafts, "Drafts"));
-    let account = Account::new(id, Provider::Gmail, format!("ploy{}@ore.example", id.0), "Ploy");
-    host.store.add_account(account, drafts.into_iter().collect()).unwrap();
-    id
 }
 
 #[test]
@@ -137,4 +126,81 @@ fn an_address_its_account_no_longer_sends_from_gives_way_to_the_accounts_own_and
     );
     assert!(!follow_accounts(&mut host), "said once");
     assert_eq!(host.saves, 1);
+}
+
+#[test]
+fn a_message_written_before_its_accounts_drafts_is_listed_is_kept_there_once_it_is() {
+    let mut host = Host::new();
+    let ploy = added(&mut host, 8, false);
+    let id = writing(&mut host, ploy, None);
+    host.dock.writing_mut(id).unwrap().edit_mut(crate::Field::Subject).replace_text("Plans".to_owned());
+    host.dock.writing_mut(id).unwrap().typed(crate::Field::Subject, 1.0);
+    assert!(!poll(&mut host, 10.0), "nothing changed that shows");
+    assert_eq!((host.saves, host.dock.next_due()), (0, None), "there is nowhere yet, and no use trying again");
+
+    let listed = [("INBOX", MailboxRole::Inbox), ("DRAFT", MailboxRole::Drafts)];
+    let listed = listed.map(|(name, role)| RemoteMailbox::new(RemoteMailboxId::new(name), role, name));
+    host.store.replace_mailboxes(ploy, listed.to_vec()).unwrap();
+    assert!(follow_accounts(&mut host));
+    assert_eq!(host.saves, 1, "it isn't left for the person to edit it again");
+    close(&mut host, id);
+    assert!(host.dock.is_empty());
+    let kept = host
+        .store
+        .messages_in(ore_core::Scope::AllMail)
+        .iter()
+        .any(|&message| host.store.draft(message).is_some_and(|draft| draft.subject == "Plans"));
+    assert!(kept, "nor lost with its composer");
+    assert!(!follow_accounts(&mut host));
+}
+
+#[test]
+fn a_message_sent_from_an_account_with_no_drafts_goes_without_being_kept_there() {
+    let mut host = Host::new();
+    let ploy = added(&mut host, 8, false);
+    let id = writing(&mut host, ploy, None);
+    let written = host.dock.writing_mut(id).unwrap();
+    written.draft.subject = "Plans".to_owned();
+    written.draft.text = "Friday?".to_owned();
+    crate::leaving::send(&mut host, id);
+    assert_eq!(host.sent.len(), 1);
+    assert_eq!(host.saves, 0, "nor is the person told it couldn't be");
+}
+
+#[test]
+fn a_message_kept_nowhere_is_kept_once_the_person_sends_it_from_an_account_with_a_drafts() {
+    let mut host = Host::new();
+    let ploy = added(&mut host, 8, false);
+    let id = writing(&mut host, ploy, None);
+    host.dock.writing_mut(id).unwrap().edit_mut(crate::Field::Subject).replace_text("Plans".to_owned());
+    host.dock.writing_mut(id).unwrap().typed(crate::Field::Subject, 1.0);
+    poll(&mut host, 10.0);
+    assert_eq!(host.saves, 0, "nowhere yet");
+
+    let personal = host.store.account(fixture::PERSONAL).unwrap().clone();
+    host.dock.writing_mut(id).unwrap().send_from(&personal, &personal.email, 11.0);
+    assert!(poll(&mut host, 12.0));
+    assert_eq!(host.saves, 1, "as any change is, without waiting for an account to change");
+}
+
+#[test]
+fn a_forward_whose_original_goes_with_its_account_waits_for_its_files_no_longer() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    let going = host.store.message(lunch).unwrap().account;
+    assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
+    let id = host.dock.composers()[0].id;
+    crate::read(&mut host, id, Original { text: Some("Lunch?".to_owned()), ..Original::default() });
+    crate::answering::switch(&mut host, id, Answer::Forward, 1.0);
+    assert!(host.dock.composers()[0].awaits_files());
+
+    account_removed(&mut host, going);
+    host.store.remove_account(going).unwrap();
+    let (title, message) = said(&host, id);
+    assert_eq!(title, "Account Removed");
+    assert!(message.ends_with("It goes without the files of the message it forwards."), "{message}");
+    let written = host.dock.writing_mut(id).unwrap();
+    written.edit_mut(crate::Field::To).replace_text("ploy@ore.example".to_owned());
+    written.typed(crate::Field::To, 2.0);
+    assert!(!host.dock.is_preparing(id) && host.dock.can_send(id), "nothing more is to come");
 }

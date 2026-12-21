@@ -89,6 +89,24 @@ impl Composer {
         }
     }
 
+    /// Whether files are on their way into it: ones the person attached, or those of the message
+    /// they made it a forward of.
+    pub(crate) fn awaits_files(&self) -> bool {
+        self.carrying == Carrying::Asked || self.writing().is_some_and(|writing| !writing.coming.is_empty())
+    }
+
+    /// Whether it asks whether to close, something of its message being lost by it
+    /// ([`loses`](crate::leaving::loses)).
+    pub(crate) fn is_closing(&self) -> bool {
+        matches!(self.asking, Some(Asking::Close | Asking::CloseWithoutFiles))
+    }
+
+    /// Whether Send is offered: someone is typed to send it to, and all it is to carry has come.
+    /// Sending says what is wrong with what is typed rather than staying off without a reason.
+    pub(crate) fn can_send(&self) -> bool {
+        self.writing().is_some_and(Writing::names_anyone) && !self.awaits_files()
+    }
+
     /// Whether the person wrote anything in it themselves: words, a picture, or a file besides
     /// those it carries.
     pub(crate) fn wrote_in(&self) -> bool {
@@ -129,6 +147,8 @@ pub struct Dock {
     room: Option<f32>,
     /// Whether the menu of the minimized composers that don't fit in the corner is open.
     listing_more: bool,
+    /// The composer whose answer quitting waits for, while it does.
+    quit_waits_on: Option<ComposerId>,
     next: u64,
     /// Typing that reaches a field of a composer that has just closed lands here, and goes no
     /// further.
@@ -151,9 +171,7 @@ impl Dock {
     /// Whether no composer waits for what the host reads for it: a message to start from, or files
     /// to attach.
     pub fn is_settled(&self) -> bool {
-        let settled = |composer: &Composer| {
-            composer.carrying != Carrying::Asked && composer.writing().is_some_and(|writing| writing.coming.is_empty())
-        };
+        let settled = |composer: &Composer| composer.writing().is_some() && !composer.awaits_files();
         self.composers.iter().all(settled)
     }
 
@@ -227,11 +245,9 @@ impl Dock {
         self.composer_mut(id)?.writing_mut()
     }
 
-    /// The answers written under `conversation`, oldest first: each to one of its messages.
-    pub(crate) fn answering_in<'a>(&'a self, conversation: &'a [MessageId]) -> impl Iterator<Item = &'a Composer> {
-        self.composers.iter().filter(move |composer| {
-            composer.seat == Seat::Inline && composer.answers().is_some_and(|message| conversation.contains(&message))
-        })
+    /// Whether composer `id`'s message can be sent as far as it has come ([`Composer::can_send`]).
+    pub(crate) fn can_send(&self, id: ComposerId) -> bool {
+        self.composer(id).is_some_and(Composer::can_send)
     }
 
     /// The composer opened for `opened_for`, if one is.
@@ -262,6 +278,16 @@ impl Dock {
     /// Opens or closes the menu of the minimized composers that don't fit in the corner.
     pub(crate) fn list_more(&mut self, open: bool) {
         self.listing_more = open;
+    }
+
+    /// The composer whose answer quitting waits for, if it waits for one.
+    pub(crate) fn quit_waiting_on(&self) -> Option<ComposerId> {
+        self.quit_waits_on
+    }
+
+    /// Quitting waits for the answer of composer `id`, or for none.
+    pub(crate) fn quit_waits_on(&mut self, id: Option<ComposerId>) {
+        self.quit_waits_on = id;
     }
 
     /// Opens a composer for `opened_for` at `stage`, written at `seat`, in front.

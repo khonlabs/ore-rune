@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
 use ore_core::{
-    AccountId, Address, Change, DraftId, DraftSave, Flags, MessageId, OutgoingAttachment, OutgoingMessage, Stamp,
+    AccountId, Address, Change, DraftId, DraftSave, Flags, InlineImage, MessageId, OutgoingAttachment, OutgoingMessage,
+    Stamp,
 };
 use ore_mime::builder::{self, Purpose, detach_files};
-use ore_mime::message::HeaderSummary;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_net::FetchError;
 
 use super::*;
-use crate::graph::testing::{Graph, UPLOADS, account, at, message, note};
+use crate::graph::testing::{Graph, UPLOADS, account, at, built, message, note, note_showing};
 
 fn call(work: Work, references: &[&str]) -> Call {
     Call {
@@ -36,6 +37,11 @@ fn arrived(graph: &Arc<Graph>, count: usize) -> Vec<String> {
 fn file(name: &str, size: usize) -> OutgoingAttachment {
     let data: Vec<u8> = (0..size).map(|n| (n % 251) as u8).collect();
     OutgoingAttachment { name: name.to_owned(), mime_type: "application/pdf".to_owned(), data: data.into() }
+}
+
+fn picture(id: &str, size: usize) -> InlineImage {
+    let data = file(id, size).data;
+    InlineImage { content_id: format!("{id}@ore"), mime_type: "image/png".to_owned(), data }
 }
 
 #[test]
@@ -233,6 +239,38 @@ fn mail_too_large_for_a_request_goes_as_a_draft_given_its_files() {
     assert_eq!(graph.ids_in("f-sentitems").len(), 1);
     let uploads = graph.asked().into_iter().filter(|request| request.url.starts_with(UPLOADS)).count();
     assert_eq!(uploads, 3);
+}
+
+#[test]
+fn mail_whose_pictures_are_too_large_for_a_request_goes_as_a_draft_given_them_too() {
+    let graph = Graph::new();
+    let pictures = vec![picture("small", 2_000), picture("large", 5_000_000)];
+    let note = built(note_showing(pictures.clone(), vec![file("terms.pdf", 1_000)]));
+
+    send(&account(&graph).api, &note).unwrap();
+
+    let sent = graph.sent();
+    assert_eq!(sent.len(), 1);
+    let source = ParsedMessage::parse(&sent[0].source);
+    let html = source.body().html.as_deref().unwrap_or_default();
+    assert!(html.contains("cid:small@ore") && html.contains("cid:large@ore"), "shown where they were: {html}");
+    assert!(source.inline_images().is_empty(), "too large to go with it");
+    let given: Vec<_> = sent[0].files.iter().map(|f| (f.name.as_str(), f.shown_as.as_deref(), f.data.len())).collect();
+    let large = ("image.png", Some("large@ore"), 5_000_000);
+    assert_eq!(given, [("image.png", Some("small@ore"), 2_000), large, ("terms.pdf", None, 1_000)]);
+    assert_eq!(sent[0].files[1].data, pictures[1].data.to_vec());
+}
+
+#[test]
+fn mail_too_large_for_its_files_alone_goes_with_its_pictures_in_it() {
+    let graph = Graph::new();
+    let note = built(note_showing(vec![picture("logo", 2_000)], vec![file("large.pdf", 5_000_000)]));
+
+    send(&account(&graph).api, &note).unwrap();
+
+    let sent = graph.sent();
+    assert_eq!(ParsedMessage::parse(&sent[0].source).inline_images().len(), 1);
+    assert_eq!(sent[0].files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["large.pdf"]);
 }
 
 #[test]

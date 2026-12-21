@@ -2,39 +2,46 @@
 //! address no longer one its account sends from. What was written isn't lost: the message moves
 //! to what is left, and the composer says so. With no account left to keep it in, it stays open,
 //! to be read or copied, kept nowhere: closing it asks first, and it goes to the next account
-//! that can keep it, once that account's Drafts is listed.
+//! that can keep it, once that account's Drafts is listed. So does one from an account just added,
+//! whose Drafts is yet to be listed: it is kept there once it is.
 
-use ore_core::{Account, AccountId, MailStore, MailboxRole};
+use ore_core::{Account, AccountId, MailStore, MailboxRole, MessageId};
 
-use crate::asking::{Asking, ask, stop_asking};
-use crate::autosave::Effect;
+use crate::answering::Carrying;
+use crate::asking::{Asking, ask};
+use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened};
 use crate::{ComposerHost, save};
 
 /// Moves the composers writing from `account`, which is being removed, to the first account that
 /// stays and can keep drafts, keeping each there at once, and says so; with none, says that the
-/// message is kept nowhere. Those getting ready to answer or go on with one of its messages close: what they
-/// would start from goes with it. Asked while `account` is still in the host's store.
+/// message is kept nowhere. Those getting ready to answer or go on with one of its messages close:
+/// what they would start from goes with it. One made a forward of such a message, its files still
+/// on their way, goes on without them, and says that too. Asked while `account` is still in the
+/// host's store.
 pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId) {
     let store = host.store();
     let staying = store.accounts().iter().find(|staying| staying.id != account && keeps_drafts(store, staying.id));
     let staying = staying.cloned();
-    let (mut moving, mut closing) = (Vec::new(), Vec::new());
+    let of_it = |message: MessageId| store.message(message).is_some_and(|message| message.account == account);
+    let (mut staying_open, mut closing) = (Vec::new(), Vec::new());
     for composer in host.dock().composers() {
         match (composer.writing(), composer.opened_for) {
-            (Some(writing), _) if writing.draft.account == account => moving.push(composer.id),
-            (None, Opened::Answer(message, _) | Opened::Edit(message))
-                if store.message(message).is_some_and(|message| message.account == account) =>
-            {
-                closing.push(composer.id);
+            (Some(writing), _) => {
+                let moves = writing.draft.account == account;
+                let loses_files = composer.carrying == Carrying::Asked && composer.answers().is_some_and(of_it);
+                if moves || loses_files {
+                    staying_open.push((composer.id, moves, loses_files));
+                }
             }
-            _ => {}
+            (None, Opened::Answer(message, _) | Opened::Edit(message)) if of_it(message) => closing.push(composer.id),
+            (None, _) => {}
         }
     }
     for id in closing {
         host.dock_mut().remove(id);
     }
-    let message = match &staying {
+    let moved = match &staying {
         Some(staying) => format!(
             "The account this message was from has been removed. It will be sent from {} instead.",
             staying.email
@@ -43,20 +50,58 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
                  it in."
             .to_owned(),
     };
-    for id in moving {
-        if let Some(staying) = &staying {
+    for (id, moves, loses_files) in staying_open {
+        if loses_files && let Some(composer) = host.dock_mut().composer_mut(id) {
+            composer.carrying = Carrying::Carried(Vec::new());
+        }
+        if moves && let Some(staying) = &staying {
             move_to(host, id, staying);
         }
-        ask(host, id, Asking::alert("Account Removed", message.clone()));
+        let without = "It goes without the files of the message it forwards.";
+        let message = match (moves, loses_files) {
+            (true, true) => format!("{moved} {without}"),
+            (true, false) => moved.clone(),
+            (false, _) => format!("The account of the message this one forwards has been removed. {without}"),
+        };
+        ask(host, id, Asking::alert("Account Removed", message));
     }
 }
 
 /// Moves each composer on from what the host's accounts no longer offer, keeping it at once where
 /// it goes: an address its account no longer sends from gives way to the account's own, saying
 /// so, and a message kept nowhere, its account removed with none left, goes to the first account
-/// that can keep it now. Asked again with nothing gone, it changes nothing. True when a composer
-/// changed.
+/// that can keep it now. One whose own account had no Drafts is kept there now that it has. Asked
+/// again with nothing gone or come, it changes nothing. True when a composer changed.
 pub(crate) fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
+    let moved = leave_what_went(host);
+    let kept = keep_unkept(host);
+    moved || kept
+}
+
+/// Keeps each message there was nowhere to keep that has somewhere now. True when one had.
+fn keep_unkept<H: ComposerHost>(host: &mut H) -> bool {
+    let ids: Vec<ComposerId> = host.dock().composers().iter().map(|composer| composer.id).collect();
+    let mut kept = false;
+    for id in ids {
+        if !is_kept_somewhere(host, id) {
+            continue;
+        }
+        let Some(composer) = host.dock_mut().composer_mut(id) else { continue };
+        // Kept now, it no longer asks whether to close it unkept.
+        if matches!(composer.asking, Some(Asking::Close)) {
+            composer.asking = None;
+            kept = true;
+        }
+        if composer.writing_mut().map(|writing| writing.saving.step(Event::SomewhereToKeep)) == Some(Effect::Save) {
+            save(host, id);
+            kept = true;
+        }
+    }
+    kept
+}
+
+/// Moves each composer on from an account or an address that went. True when one had.
+fn leave_what_went<H: ComposerHost>(host: &mut H) -> bool {
     let store = host.store();
     let gone: Vec<(ComposerId, Gone)> = host
         .dock()
@@ -78,22 +123,12 @@ pub(crate) fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
     for (id, gone) in gone {
         let (Gone::Account(account) | Gone::Address { account, .. }) = &gone;
         move_to(host, id, account);
-        match gone {
-            Gone::Address { address, account } => {
-                let message = format!(
-                    "{address} is no longer one of this account’s addresses. The message will be sent from {} \
-                     instead.",
-                    account.email
-                );
-                ask(host, id, Asking::alert("From Address Unavailable", message));
-            }
-            // Kept now, it no longer asks whether to close it unkept.
-            Gone::Account(_) => {
-                let asked = host.dock().composer(id).and_then(|composer| composer.asking.as_ref());
-                if matches!(asked, Some(Asking::Close)) {
-                    stop_asking(host, id);
-                }
-            }
+        if let Gone::Address { address, account } = gone {
+            let message = format!(
+                "{address} is no longer one of this account’s addresses. The message will be sent from {} instead.",
+                account.email
+            );
+            ask(host, id, Asking::alert("From Address Unavailable", message));
         }
     }
     changed

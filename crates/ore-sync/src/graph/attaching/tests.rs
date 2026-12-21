@@ -1,7 +1,7 @@
-use ore_core::{OutgoingAttachment, RemoteRef};
+use ore_core::{InlineImage, OutgoingAttachment, RemoteRef};
 use ore_net::FetchError;
 
-use super::{CHUNK, attach};
+use super::{CHUNK, Part, attach, picture_name};
 use crate::graph::testing::{Graph, UPLOADS, account, at, message};
 
 fn file(size: usize) -> OutgoingAttachment {
@@ -16,7 +16,7 @@ fn a_small_file_goes_in_one_request() {
     let graph = Graph::new();
     let draft = graph.put(&message("me@outlook.com", "Draft", "d@x"), "f-drafts", at(0));
 
-    attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &file(10)).unwrap();
+    attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &Part::File(file(10))).unwrap();
 
     let files = graph.files_of(&draft).unwrap();
     assert_eq!((files[0].name.as_str(), files[0].content_type.as_str()), ("รายงาน.pdf", "application/pdf"));
@@ -30,7 +30,7 @@ fn a_large_file_goes_through_an_upload_session_a_piece_at_a_time() {
     let draft = graph.put(&message("me@outlook.com", "Draft", "d@x"), "f-drafts", at(0));
     let size = 2 * CHUNK + 5;
 
-    attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &file(size)).unwrap();
+    attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &Part::File(file(size))).unwrap();
 
     assert_eq!(graph.files_of(&draft).unwrap()[0].data, file(size).data.to_vec());
     let ranges: Vec<String> = graph
@@ -56,8 +56,34 @@ fn a_file_that_fails_to_go_says_why() {
     let draft = graph.put(&message("me@outlook.com", "Draft", "d@x"), "f-drafts", at(0));
     graph.cut_off_at(UPLOADS, FetchError::Unanswered("reset".to_owned()));
 
-    let attached = attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &file(CHUNK + 1));
+    let attached = attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &Part::File(file(CHUNK + 1)));
 
     assert!(matches!(attached, Err(ore_core::ServerError::Unavailable(_))), "{attached:?}");
     assert_eq!(graph.files_of(&draft), Some(Vec::new()));
+}
+
+#[test]
+fn a_picture_is_shown_by_its_content_id_however_it_goes() {
+    let graph = Graph::new();
+    let draft = graph.put(&message("me@outlook.com", "Draft", "d@x"), "f-drafts", at(0));
+
+    for size in [10, CHUNK] {
+        let picture =
+            InlineImage { content_id: "p1@ore".to_owned(), mime_type: "image/png".to_owned(), data: file(size).data };
+        attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &Part::Picture(picture)).unwrap();
+    }
+
+    let files = graph.files_of(&draft).unwrap();
+    assert_eq!(files.iter().map(|file| file.data.len()).collect::<Vec<_>>(), [10, CHUNK]);
+    for file in files {
+        assert_eq!((file.name.as_str(), file.content_type.as_str()), ("image.png", "image/png"));
+        assert_eq!(file.shown_as.as_deref(), Some("p1@ore"));
+    }
+}
+
+#[test]
+fn a_picture_is_named_for_its_kind() {
+    assert_eq!(picture_name("image/jpeg"), "image.jpeg");
+    assert_eq!(picture_name("image/svg+xml"), "image.svg");
+    assert_eq!(picture_name("application/octet-stream"), "image");
 }

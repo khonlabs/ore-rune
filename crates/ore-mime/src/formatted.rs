@@ -3,16 +3,18 @@
 //! a nested list inside the one it nests in; a quote's lines in a `<blockquote>` set apart by a
 //! grey line, as Gmail sets one; and each run of text in the marks over it, a link outermost,
 //! then its colour, then bold, italic, underline and strikethrough; a picture as an `<img>` of
-//! its Content-ID, in place of the words that name it. Web addresses typed outside
-//! a link are links, as in text sent plain ([`linkify`](crate::linkify)).
+//! its Content-ID, in place of the words that name it. Web addresses typed outside a link are
+//! links, each whole however it is formatted, and spaces stay as typed, as in text sent plain
+//! ([`linkify`](crate::linkify)).
 
 use std::ops::Range;
 
 use ore_core::Formatting;
+use ore_core::document::web_addresses;
 use ore_core::formatting::{Line, Mark, Marked};
 
 use crate::enclosing::QUOTE_STYLE;
-use crate::linkify::{escape_into, to_html};
+use crate::linkify::{escape_into, line_into};
 
 /// `text`, formatted as `formatting` says, as HTML; blank lines at its end left out.
 pub fn html(text: &str, formatting: &Formatting) -> String {
@@ -85,15 +87,17 @@ fn close(list: Option<&str>, html: &mut String) {
 
 /// The run `range` of `text`, one line, in the marks over each part of it.
 fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut String) {
+    let Some(line) = text.get(range.clone()) else { return };
+    let addresses = addresses(line, range.start, formatting);
     let mut cuts = vec![range.start, range.end];
-    for marked in formatting.marks_over(range.clone()) {
-        cuts.extend([marked.range.start, marked.range.end].into_iter().filter(|at| range.contains(at)));
+    let marked = formatting.marks_over(range.clone()).map(|marked| &marked.range);
+    for over in marked.chain(&addresses) {
+        cuts.extend([over.start, over.end].into_iter().filter(|at| range.contains(at) && text.is_char_boundary(*at)));
     }
     cuts.sort_unstable();
     cuts.dedup();
     for run in cuts.windows(2) {
         let run = run[0]..run[1];
-        let Some(words) = text.get(run.clone()) else { continue };
         let over: Vec<&Marked> = formatting.marks_over(run.clone()).collect();
         if let Some(picture) = over.iter().find(|marked| matches!(marked.mark, Mark::Picture(_))) {
             if run.start == picture.range.start
@@ -104,10 +108,15 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
             continue;
         }
         let marks: Vec<&Mark> = over.iter().map(|marked| &marked.mark).collect();
-        let link = marks.iter().find_map(|mark| match mark {
-            Mark::Link(href) => Some(href.as_str()),
-            _ => None,
-        });
+        let typed =
+            || addresses.iter().find(|address| address.contains(&run.start)).map(|address| &text[address.clone()]);
+        let link = marks
+            .iter()
+            .find_map(|mark| match mark {
+                Mark::Link(href) => Some(href.as_str()),
+                _ => None,
+            })
+            .or_else(typed);
         let color = marks.iter().find_map(|mark| match mark {
             Mark::Color(color) => Some(color.as_str()),
             _ => None,
@@ -136,14 +145,21 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
                 closing.push(close);
             }
         }
-        match link {
-            Some(_) => escape_into(words, html),
-            None => html.push_str(&to_html(words)),
-        }
+        line_into(line, run.start - range.start..run.end - range.start, html);
         for close in closing.into_iter().rev() {
             html.push_str(close);
         }
     }
+}
+
+/// Where in the text `line`, which starts at `start`, has web addresses typed out, none of them
+/// under a link the person set, which goes where they said.
+fn addresses(line: &str, start: usize, formatting: &Formatting) -> Vec<Range<usize>> {
+    let is_link = |marked: &Marked| matches!(marked.mark, Mark::Link(_));
+    web_addresses(line)
+        .map(|address| start + address.start..start + address.end)
+        .filter(|address| !formatting.marks_over(address.clone()).any(is_link))
+        .collect()
 }
 
 /// The picture `id` as an `<img>` naming its file, from `named`, the `[image: name]` it is set over.
