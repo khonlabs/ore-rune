@@ -14,6 +14,7 @@ use crate::{
 mod accounts;
 mod apply;
 mod conversations;
+mod copies;
 mod drafts;
 mod filtering;
 mod importance;
@@ -580,21 +581,6 @@ impl MailStore {
                 self.count_unread_conversations(&self.messages_in(scope))
             }
         }
-    }
-
-    /// The conversation `message` belongs to, oldest first. Mail in Trash or Junk stays out of it
-    /// unless it is `message` itself.
-    pub fn conversation(&self, message: MessageId) -> Vec<MessageId> {
-        let Some(m) = self.messages.get(&message) else { return Vec::new() };
-        let mut ids: Vec<MessageId> = self
-            .threads
-            .members(m.thread)
-            .iter()
-            .copied()
-            .filter(|id| *id == message || self.messages.get(id).is_some_and(|other| !self.is_discarded(other)))
-            .collect();
-        ids.sort_by_key(|id| self.messages.get(id).map(|m| (m.received, m.id)));
-        ids
     }
 
     /// The messages of `thread`, in no particular order.

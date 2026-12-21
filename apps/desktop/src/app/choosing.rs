@@ -38,7 +38,7 @@ impl App {
     /// gone.
     pub(crate) fn go_to(&mut self, message: MessageId) {
         let Some(scope) = self.scope_showing(message) else { return };
-        let beside = self.selection.open().is_some_and(|open| self.store.conversation(open).contains(&message));
+        let beside = self.selection.open().is_some_and(|open| self.store.is_in_conversation(message, open));
         if !beside {
             self.open_scope(scope);
         }
@@ -96,15 +96,14 @@ impl App {
         }
     }
 
-    /// Reads what opening `row` shows: its message, or, while the list is by conversation, every
-    /// unread message of the conversation where it lies, as the reader shows it whole.
+    /// Reads what opening `row` shows, as a mark on it goes ([`message_list::marked_together`]): its
+    /// message, every copy of it, or, while the list is by conversation, every unread message of the
+    /// conversation where it lies, as the reader shows it whole.
     fn mark_read(&mut self, row: MessageId) {
-        let shown = match self.choices.group_conversations {
-            true => self.store.conversation_at(row),
-            false => vec![row],
-        };
-        let unread: Vec<MessageId> =
-            shown.into_iter().filter(|id| self.store.message(*id).is_some_and(|m| !m.is_read())).collect();
+        let unread: Vec<MessageId> = message_list::marked_together(self, [row])
+            .into_iter()
+            .filter(|id| self.store.message(*id).is_some_and(|m| !m.is_read()))
+            .collect();
         if !unread.is_empty()
             && let Err(err) = self.store.apply(&MailIntent::new(Action::MarkRead(true), unread), format::now())
         {

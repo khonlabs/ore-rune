@@ -263,7 +263,7 @@ type ServersFound = (u64, usize, Option<Timestamp>);
 pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
     let (store, list, scope) = (host.store(), host.message_list(), host.scope());
     let grouped = host.conversations();
-    let rows = |listed: Vec<MessageId>| if grouped { store.gather(&listed) } else { Gathering::by_message(listed) };
+    let rows = |listed: Vec<MessageId>| if grouped { store.gather(&listed) } else { store.gather_by_message(&listed) };
     match list.search.shown() {
         None => {
             let tab = tabs::filter(host);
@@ -329,8 +329,7 @@ fn listed_for<H: MessageListHost>(host: &H, message: MessageId) -> Vec<MessageId
     if !host.conversations() || store.message(message).is_none_or(|message| store.is_discarded(message)) {
         return Vec::new();
     }
-    let conversation = store.conversation(message);
-    listed.iter().copied().filter(|each| conversation.contains(each)).collect()
+    listed.iter().copied().filter(|&each| store.is_in_conversation(each, message)).collect()
 }
 
 /// The message chosen of what `row` stands for: the row's own, or, while the list is by
@@ -346,16 +345,17 @@ pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<
     chosen().find(|message| store.message(*message).is_some_and(|m| m.thread == thread))
 }
 
-/// The messages `chosen` stand for ([`Gathering::stood_for`]): each its own message, or, while the
-/// host lists by conversation, every message the list shows of the conversation it is of. So
+/// The messages `chosen` stand for ([`Gathering::stood_for`]): each its own message with the
+/// copies of it the list shows, or, while the host lists by conversation, every message the list
+/// shows of the conversation it is of. So
 /// archiving a conversation in the Inbox leaves the person's replies in Sent where they are.
 pub fn stood_for<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
     rows(host).stood_for(host.store(), chosen)
 }
 
 /// The messages a mark on `chosen` (read, important) goes on ([`Gathering::marked_together`]):
-/// while the host lists by conversation, the whole conversation each lies in, as its row reads
-/// unread or important while any of it is.
+/// each message with the copies of it the list shows, or, while the host lists by conversation,
+/// the whole conversation each lies in, as its row reads unread or important while any of it is.
 pub fn marked_together<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
     rows(host).marked_together(host.store(), chosen)
 }

@@ -1,5 +1,5 @@
 use ore_core::document::{Block, Text};
-use ore_core::{Action, Document, MailIntent, MessageId, Scope, Selection, fixture};
+use ore_core::{Action, Document, MailIntent, MessageId, NewMessage, Scope, Selection, fixture};
 use rune::Runtime;
 
 use super::*;
@@ -243,4 +243,40 @@ fn the_subject_carries_the_open_messages_flag() {
     });
     settle(&mut rt);
     assert!(rt.find("reader-flagged").is_some());
+}
+
+#[test]
+fn a_reply_that_came_back_through_a_list_shows_once() {
+    let mut store = fixture::demo();
+    let open = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+    let reply = store.message(store.conversation(open)[1]).unwrap().clone();
+    let again = store
+        .ingest(NewMessage {
+            account: reply.account,
+            mailboxes: vec![fixture::WORK_INBOX],
+            from: reply.from,
+            to: reply.to,
+            cc: reply.cc,
+            bcc: Vec::new(),
+            reply_to: reply.reply_to,
+            subject: reply.subject,
+            preview: reply.preview,
+            received: reply.received + jiff::SignedDuration::from_secs(2),
+            flags: reply.flags,
+            message_id: reply.message_id,
+            in_reply_to: reply.in_reply_to,
+            references: reply.references,
+            thread_hint: reply.thread_hint,
+            size: None,
+            list_id: Some("Design <design.ore.example>".to_owned()),
+            attachments: reply.attachments,
+            category: reply.category,
+        })
+        .unwrap();
+    assert!(store.is_in_conversation(again, open), "the list's copy is of the conversation");
+
+    let rt = reading(store, Scope::Mailbox(fixture::WORK_INBOX), open, Document::default());
+    assert!(rt.find(&format!("reader-message-{}-header", reply.id.0)).is_some(), "the reply as Nok wrote it");
+    assert!(rt.find(&format!("reader-message-{}-header", again.0)).is_none(), "and not again as the list passed it on");
+    assert!(texts(&rt).iter().any(|text| text == "3 messages"));
 }

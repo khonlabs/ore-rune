@@ -75,7 +75,7 @@ fn a_row_acts_on_what_the_list_shows_of_its_conversation_and_leaves_the_persons_
     assert!(everything.stood_for(&store, [newest]).contains(&reply), "All Mail shows the reply too");
     assert!(store.conversation_at(row).contains(&reply), "the row still shows the whole conversation");
 
-    let by_message = Gathering::by_message(store.messages_in(Scope::Mailbox(fixture::WORK_INBOX)).into_owned());
+    let by_message = store.gather_by_message(&store.messages_in(Scope::Mailbox(fixture::WORK_INBOX)));
     assert_eq!(by_message.stood_for(&store, [row, row]), [row], "a message alone, once");
 }
 
@@ -134,5 +134,5 @@ fn marking_a_conversation_read_marks_it_whole_where_its_row_lies_and_a_message_a
     let whole = store.conversation_at(row);
     assert_eq!(gathering.marked_together(&store, [row]), whole, "its row reads for all of it");
     assert!(gathering.stood_for(&store, [row]).len() < whole.len(), "filing stays with what the list shows");
-    assert_eq!(Gathering::by_message(listed).marked_together(&store, [row]), [row]);
+    assert_eq!(store.gather_by_message(&listed).marked_together(&store, [row]), [row]);
 }

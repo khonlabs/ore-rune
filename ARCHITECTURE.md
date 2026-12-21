@@ -560,7 +560,8 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 
 ## Conversation (`reader/conversation`, `reader/card`)
 
-reader แสดงทั้ง conversation ของเมลที่เปิด เก่าสุดก่อน (`MailStore::conversation`: ไม่รวมเมลใน Trash/Junk ยกเว้นตัวที่เปิด)
+reader แสดงทั้ง conversation ของเมลที่เปิด เก่าสุดก่อน (`MailStore::conversation`: ไม่รวมเมลใน Trash/Junk ยกเว้นตัวที่เปิด
+และแต่ละข้อความครั้งเดียว ด้วยสำเนาที่แสดงมัน — ดูสำเนาของข้อความเดียวกันในหัวข้อ list)
 
 - **`Fold`** — แต่ละข้อความเป็น `Open` (ตัวที่เปิด: เต็มเสมอ ไม่มีอะไรยุบมัน) | `OpenedUp` | `Closed` (บรรทัดเดียว:
   ผู้ส่ง วันที่ ต้นข้อความ จุด unread และคลิปเมื่อมีไฟล์); `Reader::fold` ตัดสินจาก `opened: HashMap<MessageId, bool>` (สิ่งที่
@@ -1906,6 +1907,20 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่เมลติด (`MailStore::labels_of`) เป็น chip เงียบ ๆ (ขอบ
   `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์) ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก
   "labelled …"
+- **สำเนาของข้อความเดียวกัน (`store/copies.rs`, `Copies`)** — ข้อความเดียวอาจมีหลายฉบับใน account เดียว: ส่งถึงผู้ใช้และถึง
+  list ที่เขาเป็นสมาชิก (เช่น Google Groups) มันมาตรงจากผู้ส่งหนึ่งฉบับ และมาจาก list อีกฉบับ (Message-ID เดียวกัน, มี `List-Id`,
+  footer ของ list และ `List-Unsubscribe`); ส่งถึงตัวเองใน account แบบ folder มันอยู่ทั้งใน Sent และ Inbox. Gmail เก็บฉบับแรกและทิ้ง
+  ที่เหลือ แต่ server ที่เก็บทุกฉบับ (iCloud) มีครบ และแต่ละฉบับเป็น `Message` ของตัวเองที่นี่เหมือนบน server (file และ mark แยกกัน).
+  สำเนาคือข้อความใน conversation เดียวกัน Message-ID เดียวกัน **และผู้เขียนเดียวกัน** (`same_author`) — Message-ID เป็นคำของผู้ส่งและ
+  เปิดเผย ข้อความที่แค่อ้าง Message-ID จึงไม่ซ่อนข้อความของผู้เขียนอื่น. ผู้เขียนเดียวกันคือ From ตรงกัน หรือฉบับหนึ่งมาทาง list
+  (มี `List-Id`) ที่เขียนชื่อตัวเองทับผู้ส่งเพราะ DMARC (เช่น Google Groups: "X via Group") แล้วใส่ผู้เขียนไว้ใน Reply-To ตรงกับ From
+  ของอีกฉบับ (`passed_on_for`). เทียบกับฉบับที่แสดงเท่านั้น และฉบับที่แสดงไม่ใช่ของ list เมื่อมีฉบับของผู้เขียนเอง ฉบับที่แค่อ้างว่ามา
+  ทาง list จึงซ่อนได้แค่ตัวเอง. list ที่ใส่ผู้เขียนไว้แค่ `X-Original-From` (Reply-To เป็น group) ยังแยกกัน: Ore ยังไม่เก็บ header นั้น.
+  `MailStore::by_copies` จัดกลุ่ม และเลือกฉบับที่แสดง (`Copies::shown`): ฉบับที่ผู้ส่งเขียนก่อนฉบับที่ list ส่งต่อ แล้วฉบับที่มาก่อน.
+  `conversation` แสดงข้อความละครั้ง (ฉบับที่เปิดอยู่แสดงตัวเองแทนฉบับอื่นของมัน), `gathered.count` นับข้อความ ไม่ใช่สำเนา,
+  แถวของ `gather` / `gather_by_message` ใช้ฉบับที่แสดงในบรรดาที่ list แสดง และยืนแทนทุกสำเนาที่ list แสดง; `conversation_at`
+  และ mark รวมทุกสำเนา เปิดแถวจึงอ่านทุกฉบับ (`App::mark_read` ใช้ `message_list::marked_together`). เช็กว่าข้อความอยู่ใน
+  conversation ที่เปิดไหมใช้ `MailStore::is_in_conversation` (นับสำเนาที่ไม่ได้แสดงด้วย). ตัวเลขไม่อ่านแบบนับข้อความยังนับสำเนา.
 - **List แบบ conversation (`MailStore::gather` → `Gathering`, `conversation_at`, `gathered`)** — แบบ Gmail และเปิด
   เป็นค่าเริ่มต้น (Settings › Reading › Group into conversations, `Choices::group_conversations`, pref
   `reading.group-conversations`): `message_list::rows` (cache เป็น `Gathering`) ยุบรายการ (ของ scope หรือผลค้น) เหลือแถวละ

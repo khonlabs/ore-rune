@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use ore_core::{Gathering, MailboxId, MessageId, Scope, SearchQuery};
+use ore_core::{Gathering, MailStore, MailboxId, MessageId, Scope, SearchQuery};
 
 use super::Shown;
 use crate::List;
@@ -8,7 +8,8 @@ use crate::List;
 const INBOX: Scope = Scope::Mailbox(MailboxId(1));
 
 fn rows(ids: &[u64]) -> Rc<Gathering> {
-    Rc::new(Gathering::by_message(ids.iter().copied().map(MessageId).collect()))
+    let listed: Vec<MessageId> = ids.iter().copied().map(MessageId).collect();
+    Rc::new(MailStore::new().gather_by_message(&listed))
 }
 
 fn listing(scope: Scope, ids: &[u64]) -> Shown {
