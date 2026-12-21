@@ -94,6 +94,14 @@ pub(crate) struct Host {
     pub(crate) filters_like: Vec<MessageId>,
 }
 
+impl Host {
+    /// The rows the list shows of the open scope, as the app's list gathers them.
+    fn rows(&self) -> Gathering {
+        let listed = self.store.messages_in(self.scope);
+        if self.conversations { self.store.gather(&listed) } else { self.store.gather_by_message(&listed) }
+    }
+}
+
 impl ReaderHost for Host {
     fn store(&self) -> &MailStore {
         &self.store
@@ -124,15 +132,11 @@ impl ReaderHost for Host {
     }
 
     fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
-        let listed = self.store.messages_in(self.scope).into_owned();
-        let gathering = if self.conversations { self.store.gather(&listed) } else { Gathering::by_message(listed) };
-        gathering.stood_for(&self.store, chosen.iter().copied())
+        self.rows().stood_for(&self.store, chosen.iter().copied())
     }
 
     fn marked_together(&self, chosen: &[MessageId]) -> Vec<MessageId> {
-        let listed = self.store.messages_in(self.scope).into_owned();
-        let gathering = if self.conversations { self.store.gather(&listed) } else { Gathering::by_message(listed) };
-        gathering.marked_together(&self.store, chosen.iter().copied())
+        self.rows().marked_together(&self.store, chosen.iter().copied())
     }
 
     fn text_scale(&self) -> TextScale {

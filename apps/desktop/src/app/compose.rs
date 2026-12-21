@@ -129,7 +129,7 @@ impl App {
         self.shows_pane(Shows::Page)
             && self.store.message(open).is_some()
             && self.store.message(message).is_some()
-            && self.store.conversation(open).contains(&message)
+            && self.store.is_in_conversation(message, open)
     }
 
     /// Whether there is an account to write from.
