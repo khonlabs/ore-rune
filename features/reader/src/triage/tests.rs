@@ -290,6 +290,32 @@ fn label_as_puts_a_label_on_and_takes_it_off_leaving_the_rest() {
     assert!(!wears(&rt).contains(&fixture::DESIGN), "a label every one wears comes off");
 }
 
+/// The row wears a label while any message of it does, so Label as… from it goes on it whole.
+#[test]
+fn by_conversation_label_as_labels_the_whole_conversation_and_takes_a_label_off_all_of_it() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_SENT));
+    let whole = rt.state.store.conversation_at(received);
+    let wearing = |rt: &Runtime<Host>| -> Vec<MessageId> {
+        whole.iter().copied().filter(|id| mailboxes(rt, *id).contains(&fixture::RELEASE)).collect()
+    };
+    let pick = |rt: &mut Runtime<Host>| {
+        assert!(run_now(rt, Command::LabelAs));
+        rt.click(&format!("label-as-{}", fixture::RELEASE.0));
+        settle(rt);
+    };
+    let on = Action::Labels { add: vec![fixture::RELEASE], remove: Vec::new() };
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(on, reply), fixture::DAY0).unwrap();
+    });
+    settle(&mut rt);
+    assert!(whole.len() > 1 && wearing(&rt) == [reply]);
+
+    pick(&mut rt);
+    assert_eq!(wearing(&rt), whole, "worn by some, it goes on them all");
+    pick(&mut rt);
+    assert_eq!(wearing(&rt), [], "worn by all, it comes off them all");
+}
+
 #[test]
 fn mail_in_folders_has_no_label_as() {
     let (mut rt, _) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));

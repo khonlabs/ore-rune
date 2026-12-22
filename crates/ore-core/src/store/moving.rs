@@ -107,19 +107,23 @@ impl MailStore {
     /// What ends a mark ends it on all of a conversation, which shows it while any message of it does,
     /// listed or not. What starts one starts it as Gmail does: unread, on the newest message of each
     /// that is read, of those that came to the person; flagged, on the newest of each that shows none;
-    /// important, on all of it but drafts. Trash and Junk go on all of it too, so a conversation thrown away leaves no row in Sent,
-    /// though Trash leaves a draft of an answer still being written, and Junk whatever the person
-    /// wrote ([`apply`](Self::apply)). What takes it out of the Inbox (archive, move, snooze, mute)
-    /// goes on `messages` and on whatever of it is in an Inbox or to come back to one, so a
-    /// conversation chosen in Sent or under a label leaves the Inbox too, and one the person has
-    /// dealt with doesn't come back; and a move, on whatever is in the mailbox it moves out of. What
-    /// brings it back to the Inbox goes on all of it that lies in Trash or in Junk, as what deletes it
-    /// for good does, and, where mail has labels, on all that is kept too, wherever else it is; out of a
-    /// folder, on `messages`. The person's own stays in Sent. Anything else goes on `messages` alone.
+    /// important, on all of it but drafts. A label is one of these: taken off, it comes off all that
+    /// wears it; put on, it goes on all but drafts.
+    ///
+    /// Trash and Junk go on all of it too, so a conversation thrown away leaves no row in Sent, though
+    /// Trash leaves a draft of an answer still being written, and Junk whatever the person wrote
+    /// ([`apply`](Self::apply)). What takes it out of the Inbox (archive, move, snooze, mute) goes on
+    /// `messages` and on whatever of it is in an Inbox or to come back to one, so a conversation chosen
+    /// in Sent or under a label leaves the Inbox too, and one the person has dealt with doesn't come
+    /// back; and a move, on whatever is in the mailbox it moves out of. What brings it back to the Inbox
+    /// goes on all of it that lies in Trash or in Junk, as what deletes it for good does, and, where
+    /// mail has labels, on all that is kept too, wherever else it is; out of a folder, on `messages`.
+    /// The person's own stays in Sent. What sorts mail into the Inbox's tabs goes on `messages` alone.
     pub fn reach(&self, action: &Action, messages: &[MessageId], conversations: &[Vec<MessageId>]) -> Vec<MessageId> {
         let whole = || conversations.iter().flatten().copied();
         let unread = |id: &MessageId| self.message(*id).is_some_and(|message| !message.is_read());
         let flagged = |id: &MessageId| self.message(*id).is_some_and(Message::is_flagged);
+        let held = |ids: &Vec<MessageId>| ids.iter().filter_map(|id| self.message(*id)).collect::<Vec<_>>();
         let written = |message: &Message| !self.lies_in(message, MailboxRole::Drafts);
         let received = |message: &Message| written(message) && !self.is_theirs(message);
         let with: &dyn Fn(&Message) -> bool = match action {
@@ -134,7 +138,8 @@ impl MailStore {
                 return unflagged.flat_map(|conversation| self.newest_of(conversation, &[&written])).collect();
             }
             Action::MarkImportant(true) => {
-                return conversations.iter().flat_map(|conversation| self.but_drafts(conversation)).collect();
+                let marked = conversations.iter().flat_map(|conversation| self.but_drafts(&held(conversation)));
+                return marked.map(|message| message.id).collect();
             }
             Action::Trash => &written,
             Action::MarkJunk => &|_| true,
@@ -144,7 +149,17 @@ impl MailStore {
             }
             Action::MoveToInbox => &|message| self.is_discarded(message) || self.wears_labels(message),
             Action::DeleteForever => &|message| self.is_discarded(message),
-            Action::Labels { .. } | Action::Sort(_) => return messages.to_vec(),
+            Action::Labels { add, remove } => {
+                let labelled = |conversation: &Vec<MessageId>| {
+                    let messages = held(conversation);
+                    let put_on = if add.is_empty() { Vec::new() } else { self.but_drafts(&messages) };
+                    let wears = |message: &Message| message.mailboxes.iter().any(|label| remove.contains(label));
+                    let goes_on = |message: &&Message| put_on.contains(message) || wears(message);
+                    messages.into_iter().filter(goes_on).map(|message| message.id).collect::<Vec<_>>()
+                };
+                return conversations.iter().flat_map(labelled).collect();
+            }
+            Action::Sort(_) => return messages.to_vec(),
         };
         let mut reach = messages.to_vec();
         for id in whole() {
@@ -207,11 +222,11 @@ impl MailStore {
         newest.map(|at| messages.swap_remove(at).all).unwrap_or_default()
     }
 
-    /// The messages of `conversation` but its drafts, which wear no mark put on it; those too where it
-    /// holds nothing else.
-    fn but_drafts(&self, conversation: &[MessageId]) -> Vec<MessageId> {
-        let is_draft = |id: &MessageId| self.message(*id).is_some_and(|m| self.lies_in(m, MailboxRole::Drafts));
-        let rest: Vec<MessageId> = conversation.iter().copied().filter(|id| !is_draft(id)).collect();
+    /// The messages of `conversation` but its drafts, which take no mark or label put on it; those too
+    /// where it holds nothing else.
+    pub(super) fn but_drafts<'a>(&self, conversation: &[&'a Message]) -> Vec<&'a Message> {
+        let is_draft = |message: &&&Message| self.lies_in(message, MailboxRole::Drafts);
+        let rest: Vec<&Message> = conversation.iter().filter(|message| !is_draft(message)).copied().collect();
         if rest.is_empty() { conversation.to_vec() } else { rest }
     }
 }

@@ -149,7 +149,7 @@ fn offered<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>])
     Offered {
         filing: triage::filing(discarded).len(),
         move_to: !store.move_targets(chosen, rows, format::now()).is_empty(),
-        label_as: !store.labels_for(chosen).is_empty(),
+        label_as: !store.labels_for(rows).is_empty(),
         snooze: discarded.is_none(),
         view: open.is_some(),
         summarize: open.is_some() && assistant,
@@ -214,7 +214,7 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         filing = filing.children(triage::move_menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
     }
     if shows(Tool::LabelAs) {
-        filing = filing.children(labeling::menu(host, &chosen, k).map(|menu| menu.build_trigger(k)));
+        filing = filing.children(labeling::menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
     }
     let mut marking = row().gap(space::XS).center_y();
     for marked in triage::marking(&rows) {
@@ -339,7 +339,7 @@ pub(crate) fn more_overlay<H: ReaderHost>(
                 )
             }
             Tool::LabelAs => (
-                labeling::items::<H>(&store.labels_for(messages), &ids, "more-label-as", k),
+                labeling::items::<H>(&store.labels_for(&rows), &ids, Extent::Rows, "more-label-as", k),
                 MenuItem::new("Label as").key("reader-more-label").icon(&icons::LABEL),
             ),
             _ => (

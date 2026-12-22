@@ -78,15 +78,16 @@ impl Action {
     }
 
     /// Whether the action holds for a conversation only once it is done to every message of it. A
-    /// conversation is in the Inbox, unread, flagged or important while any message of it is, as
-    /// Gmail has it: what ends that goes on them all, those Ore has yet to hear of too
-    /// ([`crate::MailStore::reach_brought`]); what starts it goes on one.
+    /// conversation is in the Inbox, unread, flagged, important or under a label while any message of
+    /// it is, as Gmail has it: what ends that goes on them all, those Ore has yet to hear of too
+    /// ([`crate::MailStore::reach_brought`]); what starts it needs but one.
     pub fn needs_every_message(&self) -> bool {
         match self {
             Self::MarkRead(on) | Self::Mute(on) => *on,
             Self::Flag(on) | Self::MarkImportant(on) => !on,
             Self::Archive | Self::Trash | Self::MarkJunk | Self::Move { .. } | Self::Snooze { .. } => true,
-            Self::MoveToInbox | Self::Labels { .. } | Self::Sort(_) | Self::DeleteForever => false,
+            Self::Labels { remove, .. } => !remove.is_empty(),
+            Self::MoveToInbox | Self::Sort(_) | Self::DeleteForever => false,
         }
     }
 

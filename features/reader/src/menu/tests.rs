@@ -298,6 +298,21 @@ fn a_messages_more_menu_acts_on_that_message_alone() {
     }
 }
 
+#[test]
+fn a_messages_own_menu_labels_that_message_and_ticks_what_it_wears_itself() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    let wears = |rt: &Runtime<Host>, id| mailboxes(rt, id).contains(&fixture::RELEASE);
+    let pick_label = |rt: &mut Runtime<Host>| {
+        pick(rt, &format!("reader-message-{}-more", received.0));
+        pick(rt, "reader-menu-label");
+        pick(rt, &format!("menu-label-as-{}", fixture::RELEASE.0));
+    };
+    pick_label(&mut rt);
+    assert!(wears(&rt, received) && !wears(&rt, reply));
+    pick_label(&mut rt);
+    assert!(!wears(&rt, received), "it wears it whole, whatever the rest of the conversation does");
+}
+
 /// It is conversations that are muted: from a message's own menu too, all of one leaves the Inbox.
 #[test]
 fn muting_from_a_messages_own_menu_mutes_its_conversation_whole() {

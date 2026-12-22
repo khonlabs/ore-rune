@@ -5,7 +5,7 @@ use crate::fixture::{
     WORK_STARRED, WORK_TRASH,
 };
 use crate::store::tests::delete_forever;
-use crate::{Address, Flags, NewMessage};
+use crate::{Address, Flags, Labeled, NewMessage};
 
 /// The newest message `mailbox` lists.
 fn newest(store: &MailStore, mailbox: MailboxId) -> MessageId {
@@ -346,6 +346,42 @@ fn marking_a_conversation_important_leaves_its_drafts_out_unless_it_is_all_draft
     assert_eq!(reach(false, &whole), whole, "taken off wherever it is");
 }
 
+/// A label put on a conversation goes on no draft of it, so one that wears none holds no tick back,
+/// and one that wears a label its row shows has it taken off with the rest.
+#[test]
+fn a_label_goes_on_all_of_a_conversation_but_its_drafts_and_comes_off_all_that_wears_it() {
+    let mut store = fixture::demo();
+    let (received, reply) = answered(&store);
+    let draft = NewMessage { mailboxes: vec![WORK_DRAFTS], ..answering(&store, received, "draft", 90) };
+    let draft = store.ingest(draft).unwrap();
+    let whole = store.conversation_at(received);
+    let label = |store: &mut MailStore, row: &[MessageId], action: Action| -> Vec<MessageId> {
+        let reached = store.reach(&action, &row[..1], &[row.to_vec()]);
+        store.apply(&MailIntent::new(action, reached.clone()), DAY0).unwrap();
+        reached
+    };
+    let ticked = |store: &MailStore, row: &[MessageId]| -> Labeled {
+        let row = row.iter().filter_map(|id| store.message(*id)).collect();
+        store.labels_for(&[row]).into_iter().find(|(label, _)| label.id == RELEASE).unwrap().1
+    };
+    let on = || Action::Labels { add: vec![RELEASE], remove: Vec::new() };
+    let off = || Action::Labels { add: Vec::new(), remove: vec![RELEASE] };
+
+    assert_eq!(ticked(&store, &whole), Labeled::No);
+    let labelled = label(&mut store, &whole, on());
+    assert!(labelled.contains(&received) && labelled.contains(&reply) && !labelled.contains(&draft));
+    assert_eq!(labelled.len(), whole.len() - 1);
+    assert_eq!(ticked(&store, &whole), Labeled::Every, "the draft takes none");
+
+    store.apply(&MailIntent::one(on(), draft), DAY0).unwrap();
+    assert_eq!(label(&mut store, &whole, off()), whole, "the draft's too");
+    assert_eq!(ticked(&store, &whole), Labeled::No);
+
+    assert_eq!(label(&mut store, &[draft], on()), [draft], "a row that is all draft takes it");
+    assert_eq!(ticked(&store, &whole), Labeled::Some, "the draft's alone, as the row shows");
+    assert_eq!(label(&mut store, &whole, off()), [draft], "only what wears it changes");
+}
+
 /// A server's older mail of a conversation goes where the rest of it went, but for what came after
 /// the person sent it there.
 #[test]
@@ -357,6 +393,9 @@ fn what_is_brought_of_a_conversation_goes_where_the_rest_of_it_went_but_for_what
         let inbox = |id: &MessageId| store.message(*id).unwrap().mailboxes.contains(&WORK_INBOX);
         whole.iter().copied().filter(inbox).collect()
     };
+    let mut labelled = store.clone();
+    let on = Action::Labels { add: vec![RELEASE], remove: Vec::new() };
+    labelled.apply(&MailIntent::new(on, whole.clone()), DAY0).unwrap();
     let last = whole.iter().map(|id| store.message(*id).unwrap().received).max().unwrap();
     let before = store.message(whole[0]).unwrap().received;
     let brought = |store: &MailStore, action: Action, at| {
@@ -366,6 +405,9 @@ fn what_is_brought_of_a_conversation_goes_where_the_rest_of_it_went_but_for_what
     assert_eq!(brought(&store, Action::Archive, last), of_the_inbox(&store));
     assert_eq!(brought(&store, Action::MarkRead(true), last), whole);
     assert_eq!(brought(&store, Action::MarkRead(true), before), [whole[0]], "the rest came since");
+    let label = |add: &[_], remove: &[_]| Action::Labels { add: add.to_vec(), remove: remove.to_vec() };
+    assert_eq!(brought(&labelled, label(&[], &[RELEASE]), last), whole, "a label taken off is off all of it");
+    assert!(brought(&store, label(&[RELEASE], &[]), last).is_empty(), "one put on went on what was here");
     for takes_one in [Action::MarkRead(false), Action::Flag(true), Action::MarkImportant(true)] {
         assert!(brought(&store, takes_one.clone(), last).is_empty(), "{takes_one:?}");
     }

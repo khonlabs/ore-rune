@@ -153,7 +153,7 @@ pub(crate) fn offer(
         // A row reads unread while any message of it is: only one read whole can be marked.
         Command::MarkRead(false) => rows.iter().any(|row| row.iter().all(|m| m.is_read())),
         Command::MoveTo => !store.move_targets(messages, rows, format::now()).is_empty(),
-        Command::LabelAs => !store.labels_for(messages).is_empty(),
+        Command::LabelAs => !store.labels_for(rows).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),
         Command::Mute => muting(store, messages).is_some(),
         Command::MarkImportant(important) => {
@@ -248,7 +248,7 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message], marked: &
         Command::MarkImportant(_) => return Outcome::Nothing,
         Command::MoveTo if store.move_targets(messages, marked, format::now()).is_empty() => return Outcome::Nothing,
         Command::MoveTo => return Outcome::Ask(Asking::MoveTo),
-        Command::LabelAs if !store.labels_for(messages).is_empty() => return Outcome::Ask(Asking::LabelAs),
+        Command::LabelAs if !store.labels_for(marked).is_empty() => return Outcome::Ask(Asking::LabelAs),
         Command::LabelAs => return Outcome::Nothing,
         Command::Snooze if discarded.is_none() => return Outcome::Ask(Asking::Snooze),
         Command::Snooze => return Outcome::Nothing,
@@ -463,7 +463,7 @@ pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec
     if let Some(menu) = move_menu(host, &chosen, &rows, k) {
         menu.build_overlay(k, layer);
     }
-    if let Some(menu) = labeling::menu(host, &chosen, k) {
+    if let Some(menu) = labeling::menu(host, &chosen, &rows, k) {
         menu.build_overlay(k, layer);
     }
     if let Some(menu) = snoozing::menu(host, &chosen, k) {

@@ -4,6 +4,8 @@ sources:
   - features/reader/src/toolbar.rs
   - features/reader/src/labeling.rs
   - features/message-list/src/hover.rs
+  - crates/ore-core/src/store/labels.rs
+  - crates/ore-core/src/store/moving.rs
 ---
 
 # จัดการเมล (`reader/triage`)
@@ -42,12 +44,13 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   sidebar; `Action::Move` ไปได้แต่ folder หรือ label ของผู้ใช้ ที่อื่น store ปฏิเสธ (`StoreError::NotMovedInto`). บัญชี label:
   ย้ายออกจาก label ที่เปิดอยู่ด้วย (`Move { from }`) เว้นแต่ Sent และ Drafts ซึ่ง server ไม่เคยเอาออก (`MailboxRole::lets_mail_out`)
 - **Label as… (`reader/labeling`)** — แบบ Gmail (l, ปุ่ม tag บนแถบถัดจาก Move to…, submenu "Label as" ใน context menu, เมนู
-  Message): `MailStore::labels_for(messages)` = label ที่ผู้ใช้สร้าง (`MailboxRole::Custom`) ของ account เดียวที่ใช้ label พร้อม
+  Message): `MailStore::labels_for(conversations)` = label ที่ผู้ใช้สร้าง (`MailboxRole::Custom`) ของ account เดียวที่ใช้ label พร้อม
   `Labeled { Every, Some, No }` — Every มีเครื่องหมายถูก, Some บอก "On some"; เลือกแล้ว `labeling::toggled` เป็น `Action::Labels` เดียว
-  (ทุกอันมีแล้ว → เอาออก ไม่งั้นติดให้ทุกอัน) ไม่ย้ายเมล undo ได้; account แบบ folder ไม่มีเมนูนี้. context menu เปิด submenu ทีละอัน
-  (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่เมลติด (`MailStore::labels_of`) เป็น chip เงียบ ๆ (ขอบ
-  `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์) ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก
-  "labelled …"
+  (ทุกอันมีแล้ว → เอาออก ไม่งั้นติดให้ทุกอัน) ไม่ย้ายเมล undo ได้; account แบบ folder ไม่มีเมนูนี้. เครื่องหมายและผลของแถวเป็นของทั้ง
+  conversation: ติดที่ทุกฉบับยกเว้น draft (draft ที่ไม่มีจึงไม่ทำให้เป็น Some) เอาออกจากทุกฉบับที่ติดอยู่; ของเมนู ⋮ ในข้อความเป็นของฉบับนั้น
+  ฉบับเดียว. context menu เปิด submenu ทีละอัน (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่ฉบับไหนก็ตามของ
+  มันติด (`MailStore::labels_of`, `Gathered::labels`) เป็น chip เงียบ ๆ (ขอบ `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์)
+  ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก "labelled …"
 - **ปุ่มของแถว (`message-list/hover`)** — แบบ Gmail: ชี้ที่แถวแล้ว cluster (`surface::cluster`, ทึบ เพราะทับตัวหนังสือ) โผล่ที่ปลายบรรทัดล่าง
   (`group_opacity` ใต้ `hover_group_pointer` ของแถว) มี Archive / Move to Trash (ใน Junk: Not Junk; ใน Trash: Move to Inbox,
   Delete Forever…) และ Mark as Read/Unread; ธงบนบรรทัดบนกดสลับได้ (ปักแล้วเห็นเสมอเป็นสี `signal`, ยังไม่ปักโผล่เมื่อชี้).

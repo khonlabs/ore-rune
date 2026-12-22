@@ -3,7 +3,7 @@ use std::rc::Rc;
 use ore_core::density::Density;
 use ore_core::search::word_ranges;
 use ore_core::selection::Event as Choice;
-use ore_core::{Gathered, MailStore, Message, MessageId, Scope, Timestamp};
+use ore_core::{Gathered, MailStore, Mailbox, Message, MessageId, Scope, Timestamp};
 use ore_ui::face::{self, Face};
 use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{Color, El, Mods, PointerPress, TextStyle, Tx, col, el, icon, row, text};
@@ -51,7 +51,7 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
     };
-    let mut gist = Gist::shown(host, message, now);
+    let gist = Gist::shown(host, message, now);
     // Ringed while unread: whose mail waits shows down the list before a word of it is read.
     let face_size = face_size(density);
     let face = Face::new(&message.from.initials())
@@ -60,12 +60,6 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
         .size(face_size)
         .ringed(gist.unread)
         .build(scheme);
-    gist.labels = store
-        .labels_of(message)
-        .into_iter()
-        .filter(|label| host.scope() != Scope::Mailbox(label.id))
-        .map(|label| label.title().to_owned())
-        .collect();
     let face = hover::face::<H>(id, face, face_size, look.checked, &scheme.kit);
     let actions = hover::actions(host, message, &gist, density, &scheme.kit);
     let said = Said { message, gist: &gist, found, scheme, now };
@@ -81,7 +75,7 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
 /// What a row says of the message it stands for, or of the conversation: who wrote, how many
 /// messages there are, whether any is unread, flagged, important or carries files, and when one
 /// scheduled goes.
-pub(crate) struct Gist {
+pub(crate) struct Gist<'a> {
     /// Who wrote: the sender, or each who wrote in the conversation, "me" among them.
     pub(crate) sender: String,
     /// How many messages the row stands for.
@@ -94,19 +88,22 @@ pub(crate) struct Gist {
     /// When its server sends what the person scheduled of it, the first to go; `None` where none
     /// waits.
     pub(crate) scheduled: Option<Timestamp>,
-    /// The labels it wears besides the one the list shows, as Gmail's chips before the subject.
-    pub(crate) labels: Vec<String>,
+    /// The labels it, or any message of its conversation, wears but the one the list shows, as Gmail's
+    /// chips before the subject.
+    pub(crate) labels: Vec<&'a Mailbox>,
 }
 
-impl Gist {
+impl<'a> Gist<'a> {
     /// What the row of `message` says: of its conversation, while the list is by conversation.
-    pub(crate) fn shown<H: MessageListHost>(host: &H, message: &Message, now: Timestamp) -> Self {
+    pub(crate) fn shown<H: MessageListHost>(host: &'a H, message: &Message, now: Timestamp) -> Self {
         let store = host.store();
         let gathered = if host.conversations() { store.gathered(message.id, now) } else { None };
-        gathered.map_or_else(|| Self::of(store, message, now), Self::gathered)
+        let gist = gathered.map_or_else(|| Self::of(store, message, now), |gathered| Self::gathered(store, gathered));
+        let labels = gist.labels.into_iter().filter(|label| host.scope() != Scope::Mailbox(label.id)).collect();
+        Self { labels, ..gist }
     }
 
-    fn of(store: &MailStore, m: &Message, now: Timestamp) -> Self {
+    fn of(store: &'a MailStore, m: &Message, now: Timestamp) -> Self {
         let sender = m.from.display_name().to_owned();
         Self {
             sender,
@@ -116,13 +113,14 @@ impl Gist {
             important: store.importance(m),
             files: m.has_files(),
             scheduled: store.scheduled_for(m, now),
-            labels: Vec::new(),
+            labels: store.labels_of(&[m]),
         }
     }
 
-    fn gathered(gathered: Gathered) -> Self {
-        let Gathered { senders, count, unread, flagged, important, files, scheduled } = gathered;
-        Self { sender: senders.join(", "), count, unread, flagged, important, files, scheduled, labels: Vec::new() }
+    fn gathered(store: &'a MailStore, gathered: Gathered) -> Self {
+        let Gathered { senders, count, unread, flagged, important, files, labels, scheduled } = gathered;
+        let labels = labels.into_iter().filter_map(|label| store.mailbox(label)).collect();
+        Self { sender: senders.join(", "), count, unread, flagged, important, files, scheduled, labels }
     }
 }
 
@@ -152,7 +150,7 @@ fn face_size(density: Density) -> f32 {
 /// What a row says of its message, and how it marks what a search found in it.
 struct Said<'a> {
     message: &'a Message,
-    gist: &'a Gist,
+    gist: &'a Gist<'a>,
     found: Option<Found<'a>>,
     scheme: &'a Scheme,
     now: Timestamp,
@@ -266,7 +264,7 @@ impl Said<'_> {
             .labels
             .iter()
             .take(MOST_CHIPS)
-            .fold(row().gap(space::XS).center_y(), |line, label| line.child(chip(label, self.scheme)))
+            .fold(row().gap(space::XS).center_y(), |line, label| line.child(chip(label.title(), self.scheme)))
             .child(self.marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate().shrink().min_w(0.0))
     }
 
@@ -329,7 +327,8 @@ fn frame<H: MessageListHost>(
         name = format!("{name}, scheduled");
     }
     if !gist.labels.is_empty() {
-        name = format!("{name}, labelled {}", gist.labels.join(", "));
+        let labels: Vec<&str> = gist.labels.iter().map(|label| label.title()).collect();
+        name = format!("{name}, labelled {}", labels.join(", "));
     }
     let mut r = row()
         .w_full()

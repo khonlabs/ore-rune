@@ -15,7 +15,7 @@ use std::ops::Deref;
 
 use jiff::Timestamp;
 
-use crate::{Account, Action, Discarded, MailStore, MessageId, ThreadId};
+use crate::{Account, Action, Discarded, MailStore, MailboxId, MessageId, ThreadId};
 
 /// What a list shows, as rows: one a message, or one a conversation, each row standing for the
 /// messages the list shows of it: the copies of its message, or its conversation's.
@@ -149,6 +149,9 @@ pub struct Gathered {
     pub important: Option<bool>,
     /// Whether any of them carries files.
     pub files: bool,
+    /// The labels the person made that any of them wears, in sidebar order
+    /// ([`MailStore::labels_of`]).
+    pub labels: Vec<MailboxId>,
     /// When the first of those its server keeps to send later goes
     /// ([`MailStore::scheduled_for`]); `None` where none waits.
     pub scheduled: Option<Timestamp>,
@@ -277,6 +280,7 @@ impl MailStore {
                 self.importance(first).map(|_| messages.iter().any(|m| self.importance(m) == Some(true)))
             }),
             files: messages.iter().any(|m| m.has_files()),
+            labels: self.labels_of(&messages).iter().map(|label| label.id).collect(),
             scheduled: messages.iter().filter_map(|m| self.scheduled_for(m, now)).min(),
         })
     }
