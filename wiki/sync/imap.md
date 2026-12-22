@@ -88,8 +88,11 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
     ของผู้ใช้ตามชื่อ folder; `\Starred` เป็น flag; Trash/Spam file ใน folder ของมันเอง); label ที่ไม่รู้จัก → LIST ใหม่ครั้งเดียว
     ยังไม่รู้จักก็จำไว้ว่าซ่อนจาก IMAP (`hidden`) ไม่ถามอีก; mailbox → สิ่งที่พูดกับ Gmail (`said`: label, folder Trash/Spam,
     หรือ `Fixed` ที่ Gmail file เองเช่น Sent/Drafts/All Mail/Starred)
-  - cursor (`cursor::AccountCursor`) — `gmail-imap1` แล้วบรรทัดละ folder `<all|trash|spam> <cursor ของ IMAP> <ชื่อ folder>`;
-    folder ที่ชื่อเปลี่ยนหรือ UIDVALIDITY เปลี่ยน → อ่าน folder นั้นใหม่ (ชื่อเก่า vanished) ที่เหลือคงไว้
+  - cursor (`cursor::AccountCursor`) — `gmail-imap2` แล้วบรรทัดละ label ที่ Gmail แสดงตอนที่อ่าน (`label <folder>`) และบรรทัดละ
+    folder `<all|trash|spam> <cursor ของ IMAP> <ชื่อ folder>`; folder ที่ชื่อเปลี่ยนหรือ UIDVALIDITY เปลี่ยน → อ่าน folder นั้นใหม่
+    (ชื่อเก่า vanished) ที่เหลือคงไว้. เมล file ตามชื่อ label และ Gmail ไม่นับว่าเมลเปลี่ยนเมื่อ label ถูกเปลี่ยนชื่อหรือเปิด Show in
+    IMAP กลับ → มี label ที่ไม่เคยเห็น (`see_labels`) = อ่าน flag/label ของทุกฉบับที่มีอีกรอบเดียว ไม่ใช่ reset; cursor `gmail-imap1`
+    ยังอ่านได้ ถือว่าไม่เคยเห็น label ไหน. label ที่เปลี่ยนชื่อเป็น mailbox ใหม่ที่นี่ (LIST ไม่มี id ให้รู้ว่าเป็นอันเดิม)
   - อ่าน (`reading`) — แต่ละ pass SELECT ทุก folder ใหม่ (HIGHESTMODSEQ ของตอนนี้) แล้ว list ครั้งละ folder ละ batch
     (All Mail ก่อน) พร้อม `X-GM-LABELS X-GM-THRID`; `thread_hint` = X-GM-THRID เป็นเลขฐาน 16 (ตัวเดียวกับ `threadId` ของ
     Gmail API); จบ pass ตรวจ label/flag ที่เปลี่ยน (CHANGEDSINCE) → `placements` + `flags`; `older` อ่านย้อน folder แรกที่ยังไม่ถึงต้น;

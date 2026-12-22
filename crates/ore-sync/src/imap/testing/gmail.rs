@@ -43,6 +43,19 @@ impl TestServer {
         self.lock().mailboxes.push(super::Mailbox::new(name, vec!["\\HasNoChildren"], 0, Some(name)));
     }
 
+    /// Renames the person's label `name` to `to`, on every message under it: as Gmail does, none of
+    /// them said to have changed.
+    pub(crate) fn rename_label(&self, name: &str, to: &str) {
+        let mut state = self.lock();
+        for mailbox in &mut state.mailboxes {
+            if mailbox.view.as_deref() == Some(name) {
+                (mailbox.name, mailbox.view) = (to.to_owned(), Some(to.to_owned()));
+            }
+            let labels = mailbox.messages.values_mut().flat_map(|message| &mut message.labels);
+            labels.filter(|label| *label == name).for_each(|label| *label = to.to_owned());
+        }
+    }
+
     /// Files `source` in `mailbox` (All Mail, Trash or Spam) flagged `flags` and labelled `labels`,
     /// as mail arriving or filed elsewhere: its UID.
     pub(crate) fn deliver_labelled(&self, mailbox: &str, source: &str, flags: &[&str], labels: &[&str]) -> u32 {

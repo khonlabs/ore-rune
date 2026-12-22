@@ -4,10 +4,11 @@
 //! Each folder is read as an IMAP session reads a mailbox (see [`super::super::reading`]), by the
 //! UIDs its messages have there; a sync reads the next batch of the first folder with mail still
 //! to list, and only once none has does it read what changed of what Ore holds: the messages gone,
-//! and the flags and labels changed since the pass before the last. A folder read under another name or
-//! UIDVALIDITY than now is read anew, the messages named under the old one gone from Ore. While
-//! Gmail won't open Trash or Spam the rest is read without it, its messages left as Ore holds them;
-//! only All Mail, which holds the rest of the account, stops the sync. Each message is listed with
+//! and the flags and labels changed since the pass before the last, or those of all it holds once
+//! Gmail shows a label it didn't before. A folder read under another name or UIDVALIDITY than now is
+//! read anew, the messages named under the old one gone from Ore. While Gmail won't open Trash or
+//! Spam the rest is read without it, its messages left as Ore holds them; only All Mail, which holds
+//! the rest of the account, stops the sync. Each message is listed with
 //! its labels, which file it in the account's mailboxes, and the conversation Gmail puts it in
 //! (X-GM-THRID).
 
@@ -61,7 +62,7 @@ pub(super) fn sync<D: Dial>(
     state: &SyncState,
 ) -> Result<ChangeSet, ServerError> {
     let mut changes = ChangeSet::new(SyncScope::Account);
-    let read = match state.progress.cursor.as_ref().map(AccountCursor::of) {
+    let mut read = match state.progress.cursor.as_ref().map(AccountCursor::of) {
         // Read in words this session doesn't write: what the account holds is forgotten, and it
         // is read anew.
         Some(None) => {
@@ -71,6 +72,7 @@ pub(super) fn sync<D: Dial>(
         Some(Some(read)) => read,
         None => AccountCursor::default(),
     };
+    read.see_labels(places.labels());
     let mut passes = Vec::new();
     let mut closed = Vec::new();
     for (folder, mailbox) in places.folders() {
@@ -120,7 +122,7 @@ pub(super) fn sync<D: Dial>(
     }
     changes.vanished.sort_unstable();
     changes.reading = Reading::On { more: !listed };
-    let cursor = written(passes, closed);
+    let cursor = AccountCursor { labels: read.labels, folders: folders_read(passes, closed) };
     changes.reached_end = cursor.reached_end();
     changes.cursor = Some(cursor.write());
     Ok(changes)
@@ -279,11 +281,10 @@ struct Rechecked {
 
 /// How far each folder is read, to be written in the account's cursor: those of `passes` now, the
 /// `closed` ones as they were.
-fn written(passes: Vec<Pass>, closed: Vec<Closed>) -> AccountCursor {
+fn folders_read(passes: Vec<Pass>, closed: Vec<Closed>) -> Vec<FolderRead> {
     let read = passes.into_iter().map(|pass| (pass.folder, pass.mailbox, Some(pass.cursor)));
     let folders = read.chain(closed.into_iter().map(|folder| (folder.folder, folder.mailbox, folder.cursor)));
-    let folders = folders.filter_map(|(folder, mailbox, cursor)| Some(FolderRead { folder, mailbox, cursor: cursor? }));
-    AccountCursor { folders: folders.collect() }
+    folders.filter_map(|(folder, mailbox, cursor)| Some(FolderRead { folder, mailbox, cursor: cursor? })).collect()
 }
 
 #[cfg(test)]

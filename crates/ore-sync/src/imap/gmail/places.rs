@@ -9,7 +9,7 @@
 //! folder Ore was shown has the folders listed again, once; one still unlisted is hidden from IMAP,
 //! and is passed over until the folders are listed afresh.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
 
@@ -121,6 +121,11 @@ impl Places {
     /// The account's mailboxes.
     pub fn mailboxes(&self) -> &[RemoteMailbox] {
         &self.mailboxes
+    }
+
+    /// The labels Gmail shows, each by the folder it is.
+    pub fn labels(&self) -> BTreeSet<RemoteMailboxId> {
+        self.mailboxes.iter().map(|mailbox| mailbox.id.clone()).collect()
     }
 
     /// Lists the folders again where any of `labels` names none listed, once: those that still

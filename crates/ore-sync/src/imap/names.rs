@@ -73,6 +73,11 @@ impl ModSeqs {
         *self = Self { read: self.said, said: now };
     }
 
+    /// Has all of the mailbox read again by the next pass, whatever it says changed.
+    pub fn forget(&mut self) {
+        self.read = None;
+    }
+
     /// Those `field` writes: `90/100`, a side none was kept at `-`, or one for both when they are
     /// the same.
     fn of(field: &str) -> Option<Self> {

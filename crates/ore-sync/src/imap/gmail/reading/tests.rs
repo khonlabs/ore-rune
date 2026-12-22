@@ -105,6 +105,62 @@ fn what_gmail_counts_before_it_shows_it_is_read_once_it_does() {
     assert_eq!(held.messages[&in_all_mail(4)].subject, "Note 6");
 }
 
+/// The mailboxes Ore holds the messages `references` names filed in, in turn.
+fn filed<const N: usize>(held: &Held, references: [ore_core::RemoteRef; N]) -> [Vec<RemoteMailboxId>; N] {
+    references.map(|reference| held.messages[&reference].mailboxes.clone())
+}
+
+#[test]
+fn a_label_renamed_elsewhere_files_the_mail_it_is_on() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.rename_label("Work", "Projects");
+    session.mailboxes().unwrap();
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert!(!changes.reset && changes.upserts.is_empty() && changes.vanished.is_empty(), "{changes:?}");
+    let expected = [mailboxes(&["INBOX", "[Gmail]/Important", "Projects"]), mailboxes(&["[Gmail]/Trash", "Projects"])];
+    assert_eq!(filed(&held, [in_all_mail(1), in_trash(1)]), expected);
+
+    server.take_commands();
+    held.sync(&mut session, &SyncScope::Account);
+    assert!(!server.take_commands().iter().any(|command| command.starts_with("UID FETCH")), "read once");
+}
+
+#[test]
+fn a_label_shown_over_imap_again_files_the_mail_it_is_on() {
+    let server = gmail();
+    server.hide("Work");
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(filed(&held, [in_all_mail(1)]), [mailboxes(&["INBOX", "[Gmail]/Important"])]);
+    server.add_label("Work");
+    session.mailboxes().unwrap();
+    held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(filed(&held, [in_all_mail(1)]), [mailboxes(&["INBOX", "[Gmail]/Important", "Work"])]);
+}
+
+#[test]
+fn mail_of_a_folder_closed_as_a_label_was_renamed_is_filed_once_it_opens() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.break_mailbox(TRASH);
+    server.rename_label("Work", "Projects");
+    session.mailboxes().unwrap();
+    held.sync(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.mend_mailbox(TRASH);
+    held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(filed(&held, [in_trash(1)]), [mailboxes(&["[Gmail]/Trash", "Projects"])]);
+}
+
 #[test]
 fn messages_gone_from_their_folder_vanish() {
     let server = gmail();
