@@ -56,9 +56,8 @@ pub fn run() {
     if let Some(copy) = app::this_copy() {
         ore_update::run_if_asked(&copy, app::data_dir);
     }
-    // On Windows a second launch hands its links to the Ore already running and goes. Snapshots
-    // and scripts run beside it.
-    #[cfg(target_os = "windows")]
+    // A second launch hands its links to the Ore already running and goes, before it touches the mail
+    // (`App::new`). Snapshots and scripts run beside it.
     if !rune::is_headless() && !app::only_instance() {
         return;
     }

@@ -117,6 +117,14 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `MailEffect::StartOver(path)` → `Disk::start_over(path, stamp)`: `Database::set_aside` ย้ายไฟล์ + `-wal`/`-shm`/
     `-journal` ไป `Backups/Mail <yyyy-mm-dd hh.mm.ss>[ n]` ข้างไฟล์ (ย้ายครบหรือไม่ย้ายเลย: ย้ายไม่ได้กลางทางก็ย้ายคืน)
     แล้วเปิดไฟล์ใหม่ว่าง ๆ; ย้ายไม่ได้ → กลับ `Unopened` พร้อมเหตุผล ไม่มีอะไรถูกลบ
+- **Ore ตัวเดียวต่อไฟล์** — Ore สองตัวบนไฟล์เดียวกันต่างนับ id ของเมลใหม่ต่อจากที่ตัวเองโหลดมา แล้วเขียนทับแถวของกันและกัน จึงกันสองชั้น:
+  - `only_instance()` (`rune::single_instance`, ทุก platform, demo ใช้ id ของตัวเอง) ใน `run()` ก่อน `App::new()` แตะไฟล์ใด: ตัวที่สองส่งลิงก์ให้
+    ตัวแรกแล้วจบ. มันพลาดได้ (ติดต่อตัวแรกไม่ได้ก็ถือว่าตัวเองเป็นตัวแรก, บน Mac ตัวที่รันนอก bundle ไม่นับกับแอป) จึงไม่ใช่สิ่งที่รักษาไฟล์
+  - `ore_store::holding::Hold` คือสิ่งที่รักษาไฟล์: lock ของระบบบน `Mail.sqlite.lock` ข้าง ๆ ถือไว้ตลอดอายุของ `Database` (และระหว่าง `set_aside`);
+    ระบบปล่อยเองเมื่อ process จบไม่ว่าจบแบบไหน. ไฟล์ lock ไม่ถูกลบ: ลบแล้วสองตัวอาจต่างถือ lock ของคนละไฟล์ชื่อเดียวกัน.
+    ตัวที่มาทีหลังรอ 3 s (`CLOSING`: ตัวเก่ากำลังปิด) แล้ว `Error::InUse` → `Mail::InUse(path)`: "Ore is already open" มีแค่ Try Again
+    ไม่มี Start Over เพราะไฟล์ไม่ได้เสีย
+  - test ที่อยากเห็นไฟล์ขณะ Ore ยังเปิดอยู่อ่านจากสำเนา (`testing::kept_at`)
 - **ค้นหาใน body** — `MailStore::search` ตรวจ header ใน memory และถาม `BodyIndex` เรื่อง body; ความหมายของ
   "body มีคำนี้" นิยามครั้งเดียวที่ `ore-core` (`Folded` + `Reach`: Prefix/Whole ตามขอบคำ, ไทยหาได้ทุกที่ในคำ) และ
   `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(query.body_needles())` → `BodyHits`

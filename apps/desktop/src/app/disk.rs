@@ -27,6 +27,10 @@
 //! over with the mail as the file opens ([`Loaded::chats`]), and written as they change
 //! ([`Disk::keep_chats`]). Chats that can't be read are let go, as calendars are.
 //!
+//! One Ore at a time has the file open, for as long as it runs: two would each write their own mail over
+//! the other's. One that finds it open waits a moment for the other to close it, then says so
+//! ([`Done::InUse`]).
+//!
 //! A file that couldn't be opened is left as it was. The person can have it opened again
 //! ([`Disk::open`]), or set aside, its files moved into a backup, and a new one opened in its
 //! place ([`Disk::start_over`]).
@@ -70,7 +74,7 @@ use super::mail::Unopened;
 use super::random::random_number;
 use super::wake::Wake;
 pub(crate) use opening::Loaded;
-use opening::load;
+use opening::{Unloaded, load};
 
 mod opening;
 
@@ -96,6 +100,8 @@ pub(crate) enum Done {
     Loaded(Box<Loaded>),
     /// The mail file couldn't be opened, and is as it was.
     Unopened(Unopened),
+    /// Another Ore has the mail file at this path open.
+    InUse(PathBuf),
     /// Mail can't be kept at all: why, as a sentence.
     Failed(String),
     /// A save failed, why; it's tried again with the next one, and by the clock. Said once, when
@@ -577,7 +583,8 @@ impl Keeper {
                     // One a quit cut off, after the window has its mail.
                     self.scrub();
                 }
-                Err(why) => self.answer(Done::Unopened(Unopened { path, why })),
+                Err(Unloaded::InUse) => self.answer(Done::InUse(path)),
+                Err(Unloaded::Unreadable(why)) => self.answer(Done::Unopened(Unopened { path, why })),
             },
         }
     }

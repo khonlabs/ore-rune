@@ -131,10 +131,12 @@ pub(crate) fn name_windows() {
     rune::set_app_id(APP_ID);
 }
 
-/// Makes this the only Ore running, before any window opens (Windows, where each link the system
-/// opens with Ore starts a process of its own): false when another already runs, which has then
-/// taken this launch's links, so this one goes. The demo runs beside the person's own Ore.
-#[cfg(target_os = "windows")]
+/// Makes this the only Ore running, before it opens the mail or a window: false when another already
+/// runs, which has then come to the front and taken this launch's links, so this one goes. Windows and
+/// Linux start a process for each launch; a Mac keeps to one itself, but for a copy run outside its
+/// app. An Ore an update starts on Linux waits here for the one it takes the place of to go. Where
+/// this can't tell, the mail file's own lock does ([`Mail::InUse`]). The demo runs beside the
+/// person's own Ore.
 pub(crate) fn only_instance() -> bool {
     if asks_for_demo() {
         return rune::single_instance(DEMO_ID);

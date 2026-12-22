@@ -58,6 +58,10 @@ impl App {
                     self.step_mail(MailEvent::Loaded);
                     true
                 }
+                Done::InUse(path) => {
+                    self.step_mail(MailEvent::InUse(path));
+                    true
+                }
                 Done::Unopened(unopened) => {
                     self.step_mail(MailEvent::Unopened(unopened));
                     true

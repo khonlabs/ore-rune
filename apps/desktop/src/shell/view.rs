@@ -125,6 +125,7 @@ fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, layer: &mut Vec<El>)
         Mail::Failed(why) => {
             widgets::empty_state(k, "Your mail couldn’t be opened", why).key("mail-failed").role("alert")
         }
+        Mail::InUse(_) => unopened::in_use(k).key("mail-in-use").role("alert"),
         Mail::Unopened(unopened) | Mail::ConfirmingStartOver(unopened) => {
             unopened::page(unopened, k).key("mail-failed").role("alert")
         }

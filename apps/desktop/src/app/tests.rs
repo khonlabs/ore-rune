@@ -564,9 +564,11 @@ fn changes_are_written_while_ore_runs() {
     click(&mut rt, &woken, &format!("message-{}", message.0));
     assert!(texts(&rt).iter().any(|text| text == "Noon?"));
 
-    // Another connection to the same file sees them, with Ore still running.
+    let kept = rt.state.store.message(message).cloned();
+    // Cut off before it closes, which would write what is left: the next run finds them.
+    drop(rt);
     let (mut again, woken_again) = on_file(&path);
-    assert_eq!(again.state.store.message(message), rt.state.store.message(message));
+    assert_eq!(again.state.store.message(message), kept.as_ref());
     click(&mut again, &woken_again, &format!("message-{}", message.0));
     assert!(texts(&again).iter().any(|text| text == "Noon?"), "its body too");
 }
@@ -615,6 +617,25 @@ fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
     assert_eq!(role(&rt, "mail-failed"), Some("alert"));
     assert!(texts(&rt).iter().any(|text| text == "Your mail couldn’t be opened"));
     assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
+}
+
+#[test]
+fn a_second_ore_on_the_same_mail_says_so_and_opens_it_once_the_first_is_closed() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut first, _woken) = on_file(&path);
+    let message = add_mail(&mut first.state);
+
+    let (mut second, woken) = window(App::on_file(path.clone(), Outside::memory(Arc::new(FakeWeb::default()), None)));
+    settle(&mut second, &woken);
+    assert_eq!(second.state.mail, Mail::InUse(path));
+    assert!(texts(&second).iter().any(|text| text == "Ore is already open"));
+    assert_eq!(role(&second, "mail-start-over"), None, "nothing is wrong with the file");
+
+    first.update(|app, tx| app.close(tx));
+    click(&mut second, &woken, "mail-try-again");
+    assert_eq!(second.state.mail, Mail::Open);
+    assert!(second.state.store.message(message).is_some(), "with what the first saved as it closed");
 }
 
 /// Ore on a file at `path` that isn't a database, showing why it can't be opened.

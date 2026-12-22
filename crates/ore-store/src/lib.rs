@@ -18,6 +18,8 @@
 //! lists the accounts whose secret the system's credential store may still keep, written with the
 //! rest of the store's changes.
 //!
+//! One Ore at a time has a file open ([`Error::InUse`]).
+//!
 //! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
 //! the app's disk thread, never the UI thread.
 
@@ -31,6 +33,7 @@ mod deeds;
 mod enclosures;
 mod filters;
 mod formattings;
+mod holding;
 mod json;
 mod load;
 mod logos;
@@ -58,42 +61,52 @@ use ore_core::search::{BodyHits, Needle};
 use ore_core::{Body, Changes, MessageId, Saved};
 use rusqlite::Connection;
 
+use holding::Hold;
+
 /// How long a write waits on another program holding the file (a backup, say) before it fails.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The mail database: a file, or memory for a run that keeps nothing.
 pub struct Database {
     connection: Connection,
+    /// What keeps another Ore from the file, let go of once the connection has closed. None in memory.
+    _hold: Option<Hold>,
 }
 
 impl Database {
     /// The database in the file at `path`, made with its folder if there is none, and brought up
-    /// to this version of Ore.
+    /// to this version of Ore. Another Ore that has it open is given a moment to close it.
     pub fn open(path: &Path) -> Result<Self, Error> {
+        Self::open_within(path, holding::CLOSING)
+    }
+
+    /// [`Database::open`], another Ore that has it open given `patience` to close it.
+    fn open_within(path: &Path, patience: Duration) -> Result<Self, Error> {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder).map_err(|err| Error::Folder(err.to_string()))?;
         }
+        let hold = Hold::take(path, patience)?;
         let connection = Connection::open(path)?;
         // Readers never wait on a write, and a write is safe on disk without waiting for it at
         // every commit: a crash loses at most the last commits, never the file.
         connection.pragma_update(None, "journal_mode", "wal")?;
         connection.pragma_update(None, "synchronous", "normal")?;
-        Self::ready(connection)
+        Self::ready(connection, Some(hold))
     }
 
     /// A database in memory, gone with it: for a run that must leave the person's mail alone.
     pub fn in_memory() -> Result<Self, Error> {
-        Self::ready(Connection::open_in_memory()?)
+        Self::ready(Connection::open_in_memory()?, None)
     }
 
-    fn ready(mut connection: Connection) -> Result<Self, Error> {
+    fn ready(mut connection: Connection, hold: Option<Hold>) -> Result<Self, Error> {
         connection.pragma_update(None, "foreign_keys", true)?;
         // What is deleted is zeroed where it was, not left readable in the file until written
         // over: a removed account's mail is gone from this computer ([`Database::scrub`]).
         connection.pragma_update(None, "secure_delete", true)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         schema::migrate(&mut connection)?;
-        Ok(Self { connection })
+        Ok(Self { connection, _hold: hold })
     }
 
     /// Writes `changes`, all or none of them.
@@ -122,14 +135,17 @@ impl Database {
     /// Sets the database at `path` aside, for Ore to start over on a new file while the old one
     /// is kept: its files move into a new folder, `Backups/<name> <stamp>`, beside it, and that
     /// folder is given back; `None` when there was no database there. All of them move, or none.
-    /// The database mustn't be open.
+    /// Nothing moves while it is open.
     pub fn set_aside(path: &Path, stamp: &str) -> Result<Option<PathBuf>, Error> {
         aside::set_aside(path, stamp)
     }
 
-    /// Everything saved but bodies, as a store is restored from.
+    /// Everything saved but bodies, as a store is restored from: all of it as one save left it.
     pub fn load(&self) -> Result<Saved, Error> {
-        load::saved(&self.connection)
+        let tx = self.connection.unchecked_transaction()?;
+        let saved = load::saved(&tx)?;
+        tx.finish()?;
+        Ok(saved)
     }
 
     /// `message`'s body, or `None` when none was saved.
@@ -226,6 +242,10 @@ impl Database {
 pub enum Error {
     /// The folder for the file couldn't be made.
     Folder(String),
+    /// Another Ore has the file open.
+    InUse,
+    /// The system couldn't say whether another Ore has the file open.
+    Hold(std::io::Error),
     /// SQLite refused: a disk full or failing, a file locked or damaged.
     Sqlite(rusqlite::Error),
     /// The file is from a newer Ore, at this schema version.
@@ -249,6 +269,8 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Folder(why) => write!(f, "couldn’t make the folder for the mail database: {why}"),
+            Self::InUse => f.write_str("another Ore has the mail database open"),
+            Self::Hold(err) => write!(f, "couldn’t keep the mail database for this Ore alone: {err}"),
             Self::Sqlite(err) => write!(f, "{err}"),
             Self::Newer(version) => write!(f, "the mail database is from a newer Ore (version {version})"),
             Self::Corrupt(what) => write!(f, "the mail database is damaged: {what}"),

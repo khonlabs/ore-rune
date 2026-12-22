@@ -11,7 +11,6 @@ use ore_core::sync::State;
 use ore_core::{
     Action, Flags, MailIntent, MailStore, MailboxRole, MessageId, RemoteRef, Scope, ServerError, SyncState,
 };
-use ore_store::Database;
 use ore_sync::demo::DemoServer;
 use ore_sync::{Pace, Session};
 use ore_ui::format;
@@ -24,7 +23,7 @@ use crate::App;
 use crate::app::fake_web::FakeWeb;
 use crate::app::outside::Outside;
 use crate::app::stamp;
-use crate::testing::{click, settle, type_text, window};
+use crate::testing::{click, kept_at, settle, type_text, window};
 
 fn offline() -> ServerError {
     ServerError::Unavailable("No connection.".to_owned())
@@ -187,7 +186,7 @@ fn closing_deletes_the_copy_an_upload_on_its_way_leaves_of_a_draft_gone_since() 
 
 /// What the mail file at `path` keeps in the synced account's Drafts.
 fn drafts_kept(path: &Path) -> (MailStore, Vec<MessageId>) {
-    let store = MailStore::restore(Database::open(path).unwrap().load().unwrap()).unwrap();
+    let store = kept_at(path);
     let drafts = store.mailbox_with_role(SYNCED, MailboxRole::Drafts).map(|drafts| drafts.id);
     let kept = drafts.map(|drafts| store.messages_in(Scope::Mailbox(drafts)).into_owned()).unwrap_or_default();
     (store, kept)

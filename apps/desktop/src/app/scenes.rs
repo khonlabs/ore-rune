@@ -147,6 +147,11 @@ pub(crate) const SCENES: &[Scene] = &[
         s.store.replace(MailStore::new());
         s.mail = Mail::ConfirmingStartOver(scene_unopened());
     }),
+    // Another Ore has the mail file open.
+    ("in-use", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::InUse(scene_unopened().path);
+    }),
     // The sidebar as the person arranged it: Flagged first, the work account closed.
     ("arranged", |s: &mut App| {
         let order = ["flagged", "all-inboxes"].map(str::to_owned);
