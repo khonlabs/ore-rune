@@ -86,7 +86,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
             .collect(),
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
-        doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
+        doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), *deletion)).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),

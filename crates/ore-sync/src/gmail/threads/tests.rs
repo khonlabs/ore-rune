@@ -86,7 +86,7 @@ fn the_conversation_gmail_names_is_asked_for_whole_and_what_ore_lacks_of_it_list
 }
 
 #[test]
-fn mail_in_spam_and_trash_and_mail_since_sync_last_read_are_passed_over() {
+fn mail_in_spam_and_trash_is_passed_over_and_mail_since_sync_last_read_is_not() {
     let (gmail, ids) = launch();
     let mut session = testing::account(&gmail).session();
     let (mut known, cursor) = synced(&mut session);
@@ -99,7 +99,7 @@ fn mail_in_spam_and_trash_and_mail_since_sync_last_read_are_passed_over() {
 
     let found = session.search_thread(&asking(Some(&thread), known, Some(cursor))).unwrap();
 
-    assert_eq!(subjects(&found), ["Re: Re: Launch"], "the later answer is sync’s to bring");
+    assert_eq!(subjects(&found), ["Re: Re: Launch", "Re: Launch, later"]);
 }
 
 #[test]

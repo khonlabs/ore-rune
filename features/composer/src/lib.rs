@@ -83,12 +83,13 @@ pub trait ComposerHost: 'static {
     /// Reads the files at `paths` off the UI thread, one after the other, for a composer to
     /// attach; hands each back with [`attach`] as it is read.
     fn read_files(&mut self, batch: FileBatch, paths: Vec<std::path::PathBuf>);
-    /// Keeps `draft` in Drafts as it stands: in place of `taken_from`, the draft written elsewhere
-    /// it was taken up from, while that is there.
-    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>);
-    /// Throws draft `id` away: what is kept of it goes, here and on the server, and so does
-    /// `taken_from`, the draft written elsewhere it was taken up from.
-    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>);
+    /// Keeps `draft` in Drafts as it stands, and gives the message it is filed as there, none when it
+    /// couldn't be: in place of `filed`, the draft written elsewhere it was taken up from, while that
+    /// is there.
+    fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId>;
+    /// Throws draft `id` away: what is kept of it goes, here and on the server, and so does `filed`,
+    /// the draft written elsewhere it was taken up from.
+    fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>);
     /// Sends `draft`, kept in Drafts just before where its account has one: its composer has closed,
     /// and keeping it until it has gone is the host's, or handing it back should it not go
     /// ([`go_on`]).
@@ -208,8 +209,10 @@ pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
     true
 }
 
-/// Keeps each draft due to be kept at `now`. True when one was: the store changed.
+/// Keeps each draft due to be kept at `now`, but for one that left Drafts by other hands
+/// ([`follow_drafts`]). True when one was kept, or a composer began to ask: what shows changed.
 pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
+    let asked = follow_drafts(host);
     let due: Vec<ComposerId> = host
         .dock_mut()
         .composers_mut()
@@ -222,7 +225,7 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     for id in due {
         kept |= save(host, id);
     }
-    kept
+    kept || asked
 }
 
 /// Whether the app may quit with nothing of what is being written lost: a message kept nowhere, or
@@ -270,6 +273,13 @@ pub fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
     following::follow_accounts(host)
 }
 
+/// Has each composer whose draft left Drafts by other hands, sent or deleted on the person's phone
+/// say, ask whether to go on with it, and one whose draft is back there no longer: ask it once mail
+/// may have changed. True when one began to ask or no longer does.
+pub fn follow_drafts<H: ComposerHost>(host: &mut H) -> bool {
+    following::follow_drafts(host)
+}
+
 /// The dock's layers, for the window to lay over its content. The From menu goes into `layer`.
 pub struct Layers {
     /// The composers in the corner, side by side along the window's foot: none while none is
@@ -295,11 +305,7 @@ pub fn inline<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -
 /// its conversation to show again. What the draft says is there, as the person writes it, and in
 /// the message only as it was last kept.
 pub fn written_in<H: ComposerHost>(host: &H, message: MessageId) -> Option<Seat> {
-    let kept_as = host.store().draft(message).map(|draft| &draft.id);
-    let writes = |writing: &Writing| match kept_as {
-        Some(id) => writing.draft.id == *id,
-        None => writing.taken_from == Some(message),
-    };
+    let writes = |writing: &Writing| writing.filed == Some(message);
     let writing = host.dock().composers().iter().find(|composer| composer.writing().is_some_and(writes))?;
     inline::shown_at(host, writing)
 }
@@ -338,8 +344,11 @@ pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
         return false;
     };
     if somewhere {
-        let (draft, taken_from) = (writing.draft.clone(), writing.taken_from);
-        host.save_draft(draft, taken_from);
+        let (draft, filed) = (writing.draft.clone(), writing.filed);
+        let filed = host.save_draft(draft, filed).or(filed);
+        if let Some(writing) = host.dock_mut().writing_mut(id) {
+            writing.filed = filed;
+        }
     } else {
         let waits = writing.saving.step(Event::NowhereToKeep);
         debug_assert_eq!(waits, Effect::None, "there is nothing to do until there is somewhere");

@@ -1,17 +1,29 @@
 //! The person coming to Ore, turning from it and closing it, with an account kept in step with a
 //! demo server.
 
-use std::sync::mpsc::Receiver;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
+use jiff::SignedDuration;
 use ore_core::sync::State;
-use ore_core::{Action, Flags, MailIntent, RemoteRef, ServerError};
-use ore_sync::Pace;
+use ore_core::{
+    Action, Flags, MailIntent, MailStore, MailboxRole, MessageId, RemoteRef, Scope, ServerError, SyncState,
+};
+use ore_store::Database;
 use ore_sync::demo::DemoServer;
+use ore_sync::{Pace, Session};
+use ore_ui::format;
 use rune::Runtime;
 
-use super::super::tests::{SYNCED, named, server, state, synced};
+use super::super::tests::{
+    Errand, Hooked, SYNCED, account, keeping_drafts, named, opened, save_plans, save_plans_at, server, state, synced,
+};
 use crate::App;
-use crate::testing::settle;
+use crate::app::fake_web::FakeWeb;
+use crate::app::outside::Outside;
+use crate::testing::{click, settle, type_text, window};
 
 fn offline() -> ServerError {
     ServerError::Unavailable("No connection.".to_owned())
@@ -26,6 +38,18 @@ fn read_m1(rt: &mut Runtime<App>, woken: &Receiver<()>) {
 
 fn is_read(server: &DemoServer, remote: &str) -> bool {
     server.message(&RemoteRef::new(remote)).unwrap().flags.contains(Flags::SEEN)
+}
+
+/// How many drafts called "Plans" `server` keeps.
+fn plans_on(server: &DemoServer) -> usize {
+    let mut session = server.session();
+    let mailboxes = session.mailboxes().unwrap();
+    let mut plans = 0;
+    for scope in session.scopes(&mailboxes) {
+        let read = session.sync(&scope, &SyncState::default()).unwrap();
+        plans += read.upserts.iter().filter(|header| header.subject == "Plans").count();
+    }
+    plans
 }
 
 #[test]
@@ -78,7 +102,8 @@ fn coming_back_to_ore_tries_a_server_that_was_out_of_reach() {
     assert!(matches!(state(&rt.state), State::Paused { .. }), "{:?}", state(&rt.state));
 
     server.fail_with(None);
-    rt.update(|app, tx| app.focus(true, tx));
+    let later = format::now() + SignedDuration::from_secs(10);
+    rt.update(|app, _| assert_eq!(app.syncs.attend(&mut app.store, true, later), Vec::<String>::new()));
     settle(&mut rt, &woken);
     assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
 
@@ -87,4 +112,96 @@ fn coming_back_to_ore_tries_a_server_that_was_out_of_reach() {
     rt.update(|app, tx| app.focus(true, tx));
     settle(&mut rt, &woken);
     assert_eq!(state(&rt.state), &before);
+}
+
+#[test]
+fn closing_has_the_server_keep_a_draft_just_saved() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = synced(&server);
+    let draft = save_plans_at(&mut rt, format::now());
+    settle(&mut rt, &woken);
+    assert_eq!(plans_on(&server), 0, "held for the rest of what the person writes");
+
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!(plans_on(&server), 1);
+    assert_eq!(rt.state.store.upload(draft), None, "and its answer is kept");
+}
+
+#[test]
+fn turning_from_ore_uploads_a_draft_just_saved() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = synced(&server);
+    save_plans_at(&mut rt, format::now());
+    settle(&mut rt, &woken);
+    assert_eq!(plans_on(&server), 0);
+
+    rt.update(|app, tx| app.focus(false, tx));
+    settle(&mut rt, &woken);
+    assert_eq!(plans_on(&server), 1);
+}
+
+/// The server takes a moment over the draft, thrown away meanwhile: the copy it answers with is a
+/// draft of no one's, which every other device would show.
+#[test]
+fn closing_deletes_the_copy_an_upload_on_its_way_leaves_of_a_draft_gone_since() {
+    let server = keeping_drafts();
+    let (started, uploading) = channel();
+    let (mut rt, _woken) = opened(Hooked::new(&server, move |errand| {
+        if errand == Errand::SaveDraft {
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }));
+    let draft = save_plans(&mut rt);
+    rt.frame(1.0 / 60.0);
+    uploading.recv_timeout(Duration::from_secs(10)).expect("the draft is on its way");
+    rt.state.store.apply(&MailIntent::one(Action::DeleteForever, draft), format::now()).unwrap();
+
+    rt.update(|app, tx| app.close(tx));
+    // Long enough for the server to keep the copy, had closing not waited for it.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(plans_on(&server), 0);
+    assert_eq!(rt.state.store.unsent_changes(SYNCED), 0, "nothing of it is left to delete");
+}
+
+/// What the mail file at `path` keeps in the synced account's Drafts.
+fn drafts_kept(path: &Path) -> (MailStore, Vec<MessageId>) {
+    let store = MailStore::restore(Database::open(path).unwrap().load().unwrap()).unwrap();
+    let drafts = store.mailbox_with_role(SYNCED, MailboxRole::Drafts).map(|drafts| drafts.id);
+    let kept = drafts.map(|drafts| store.messages_in(Scope::Mailbox(drafts)).into_owned()).unwrap_or_default();
+    (store, kept)
+}
+
+/// Whoever forces Ore to quit while it waits for the servers loses nothing they typed.
+#[test]
+fn what_was_typed_last_is_on_disk_before_closing_waits_for_any_server() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (found, waiting) = channel();
+    let file = path.clone();
+    let servers = Hooked::new(&keeping_drafts(), move |errand| {
+        if errand == Errand::SaveDraft {
+            // Closing waits for the server all the while: the draft is written by now, or won't be.
+            let deadline = rune::time::now() + Duration::from_secs(2);
+            let mut is_kept = false;
+            while !is_kept && rune::time::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+                is_kept = !drafts_kept(&file).1.is_empty();
+            }
+            found.send(is_kept).unwrap();
+        }
+    });
+    let outside = Outside::memory(Arc::new(FakeWeb::default()), None);
+    let (mut rt, woken) = window(App::on_file(path.clone(), outside).syncing_with(Box::new(servers)));
+    settle(&mut rt, &woken);
+    rt.update(|app, _| app.store.add_account(account(), Vec::new()).unwrap());
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "new-message");
+    type_text(&mut rt, "ploy@ore.example");
+    assert_eq!(drafts_kept(&path).1, [], "not while typing");
+
+    rt.update(|app, tx| app.close(tx));
+    assert!(waiting.recv_timeout(Duration::from_secs(10)).expect("the draft goes to its server"));
+    let (store, drafts) = drafts_kept(&path);
+    assert!(store.server_copy(drafts[0]).is_some(), "and what its server answered is kept too");
 }

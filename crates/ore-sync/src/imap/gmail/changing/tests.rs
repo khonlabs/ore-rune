@@ -1,4 +1,6 @@
-use ore_core::{AccountId, Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, Stamp, Work};
+use ore_core::{
+    AccountId, Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Stamp, Work,
+};
 use ore_mime::builder::{self, Purpose};
 
 use crate::Session;
@@ -12,6 +14,11 @@ fn mailbox(name: &str) -> RemoteMailboxId {
 
 fn call(work: Work, references: &[RemoteRef]) -> Call {
     Call { account: AccountId(1), work, references: references.to_vec(), tries: 1 }
+}
+
+/// `call`, asked again: what became of the try before isn't known.
+fn again(call: &Call) -> Call {
+    Call { tries: call.tries + 1, ..call.clone() }
 }
 
 /// Puts the mailboxes `add` names on and takes those `remove` names off.
@@ -122,6 +129,108 @@ fn deleting_for_good_goes_through_trash() {
     assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (vec![2], Vec::new()));
 }
 
+/// Note 2 taken out of Trash into Work alone, on a server that hangs up once it has moved it.
+fn restored_as_the_connection_drops() -> (TestServer, Call) {
+    let server = gmail();
+    server.hang_up_after("UID MOVE");
+    (server, call(relabel(&["Work"], &["[Gmail]/Trash"]), &[in_trash(1)]))
+}
+
+#[test]
+fn mail_moved_out_of_trash_as_the_connection_drops_gets_its_labels_on_the_next() {
+    let (server, restore) = restored_as_the_connection_drops();
+    let mut session = server.gmail_session();
+    // A connection kept from before: the call is made again at once, on a new one.
+    session.mailboxes().unwrap();
+    assert_eq!(session.perform(&restore), Ok(vec![(in_trash(1), in_all_mail(2))]));
+    assert_eq!(sorted(server.labels(ALL_MAIL, 2)), ["Receipts", "Work"], "labelled, and out of the Inbox");
+    assert_eq!(server.connections(), 2);
+}
+
+#[test]
+fn mail_moved_out_of_trash_as_the_connection_drops_gets_its_labels_when_asked_again_later() {
+    let (server, restore) = restored_as_the_connection_drops();
+    let mut session = server.gmail_session();
+    let dropped = session.perform(&restore);
+    assert!(matches!(dropped, Err(ServerError::Unavailable(_))), "{dropped:?}");
+    assert_eq!(server.uids(TRASH), Vec::<u32>::new(), "it was moved all the same");
+    server.deliver_labelled(ALL_MAIL, &note(9), &[], &["\\Inbox"]);
+    assert_eq!(session.perform(&again(&restore)), Ok(vec![(in_trash(1), in_all_mail(2))]));
+    assert_eq!(sorted(server.labels(ALL_MAIL, 2)), ["Receipts", "Work"]);
+    assert_eq!(server.labels(ALL_MAIL, 3), ["\\Inbox"], "mail that came meanwhile is left as it is");
+}
+
+#[test]
+fn mail_moved_out_of_trash_before_ore_restarted_is_refused_not_said_to_be_labelled() {
+    let (server, restore) = restored_as_the_connection_drops();
+    server.gmail_session().perform(&restore).unwrap_err();
+    let retried = server.gmail_session().perform(&again(&restore));
+    assert!(matches!(retried, Err(ServerError::Refused(_))), "{retried:?}");
+}
+
+#[test]
+fn a_call_cut_short_in_one_folder_keeps_what_it_did_in_another() {
+    let server = gmail();
+    server.deliver_labelled(TRASH, &note(3), &[], &[]);
+    server.deliver_labelled(SPAM, &note(4), &[], &[]);
+    // Spam is seen to whole, and the connection lost once Trash's message has moved.
+    server.hang_up_after("UID MOVE 2");
+    let restore = call(relabel(&["Work"], &["[Gmail]/Trash", "[Gmail]/Spam"]), &[in_trash(2), in_spam(1)]);
+    let mut session = server.gmail_session();
+    session.perform(&restore).unwrap_err();
+    let renamed = session.perform(&again(&restore)).unwrap();
+    assert_eq!(renamed, [(in_spam(1), in_all_mail(2)), (in_trash(2), in_all_mail(3))]);
+    assert_eq!((server.labels(ALL_MAIL, 2), server.labels(ALL_MAIL, 3)), (vec!["Work".into()], vec!["Work".into()]));
+}
+
+#[test]
+fn mail_still_in_trash_is_restored_beside_what_a_try_before_lost_sight_of() {
+    let server = gmail();
+    server.deliver_labelled(TRASH, &note(3), &[], &[]);
+    server.expunge(TRASH, 1);
+    let restore = call(relabel(&["Work"], &["[Gmail]/Trash"]), &[in_trash(1), in_trash(2)]);
+    let retried = server.gmail_session().perform(&again(&restore));
+    assert!(matches!(retried, Err(ServerError::Refused(_))), "what became of one isn't known: {retried:?}");
+    assert_eq!(server.labels(ALL_MAIL, 2), ["Work"], "the other is restored whole");
+}
+
+#[test]
+fn mail_moved_to_trash_to_be_deleted_as_the_connection_drops_is_deleted_there_on_the_next_try() {
+    let server = gmail();
+    let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
+    server.hang_up_after("UID MOVE");
+    let mut session = server.gmail_session();
+    session.perform(&delete).unwrap_err();
+    assert_eq!(server.uids(TRASH), [1, 2]);
+    assert_eq!(session.perform(&again(&delete)), Ok(Vec::new()));
+    assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (Vec::new(), vec![1]), "it alone, for good");
+}
+
+#[test]
+fn mail_moved_to_trash_to_be_deleted_before_ore_restarted_is_refused_not_said_to_be_deleted() {
+    let server = gmail();
+    let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
+    server.hang_up_after("UID MOVE");
+    server.gmail_session().perform(&delete).unwrap_err();
+    let retried = server.gmail_session().perform(&again(&delete));
+    assert!(matches!(retried, Err(ServerError::Refused(_))), "{retried:?}");
+}
+
+#[test]
+fn a_change_in_a_folder_gmail_wont_open_is_refused_not_taken_as_made() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    session.mailboxes().unwrap();
+    server.break_mailbox(TRASH);
+    for work in [relabel(&["Work"], &["[Gmail]/Trash"]), Work::DeleteForever] {
+        let done = session.perform(&call(work, &[in_trash(1)]));
+        assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
+    }
+    server.hide(TRASH);
+    let done = session.perform(&call(Work::DeleteForever, &[in_trash(1)]));
+    assert_eq!(done, Ok(Vec::new()), "one Gmail lists no more is passed over");
+}
+
 #[test]
 fn messages_named_under_another_folder_or_numbering_are_passed_over() {
     let server = gmail();
@@ -152,4 +261,20 @@ fn a_draft_is_filed_in_drafts_named_in_all_mail_in_place_of_the_copy_it_replaces
     assert_eq!(upload(&mut session, &again), in_all_mail(3));
     assert_eq!(server.uids(ALL_MAIL), [1, 3], "the copy it replaced is gone");
     assert_eq!(server.uids(TRASH), [1], "for good, not left in Trash");
+}
+
+#[test]
+fn a_draft_gmail_kept_before_the_connection_dropped_is_kept_once() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let first = DraftSave { mailbox: mailbox("[Gmail]/Drafts"), ..draft_save(None) };
+    let kept = upload(&mut session, &first);
+    let second = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 8, ..first.stamp }, ..first };
+    server.hang_up_after("APPEND");
+    assert_eq!(upload(&mut session, &second), in_all_mail(3));
+    assert_eq!(server.uids(ALL_MAIL), [1, 3], "once, in place of the copy it replaced");
+
+    let later = DraftSave { replacing: Some(in_all_mail(3)), tries: 2, ..second };
+    assert_eq!(upload(&mut server.gmail_session(), &later), in_all_mail(3));
+    assert_eq!(server.uids(ALL_MAIL), [1, 3]);
 }

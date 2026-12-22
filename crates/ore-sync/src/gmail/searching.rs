@@ -1,9 +1,9 @@
 //! Searching Gmail, by Gmail's own search words: the query in Gmail's terms, the whole account at
 //! once, or one label at a time when the search looks in mailboxes. A page lists at most its limit
 //! of hits new to Ore in each part, newest first; the hits Ore holds come with them, costing
-//! nothing. A hit Ore lacks that changed since sync last read the history may be new mail, sync's
-//! to bring: it is left to sync. Under a cursor this session doesn't write, nothing is listed until
-//! sync reads the account anew.
+//! nothing. What came since sync last read the history is among them: sync says that it came, once
+//! it reads so ([`ChangeSet::came`]). Under a cursor this session doesn't write, nothing is listed
+//! until sync reads the account anew.
 //!
 //! Where the next page starts is written part by part: each with more to give, by the label it
 //! looks under, Gmail's own token for the page of hits it stopped in, and how many of those it
@@ -15,10 +15,10 @@ use ore_core::server_search::SearchArea;
 use ore_core::{ChangeSet, RemoteRef, SearchHits, SearchPage, SearchToken, ServerError, ServerSearch, SyncScope};
 
 use super::api::Api;
+use super::cursor::Cursor;
 use super::labels::Labels;
-use super::messages::{self, Message};
+use super::messages;
 use super::query::words;
-use super::reading::{Cursor, number};
 
 /// How many hits one listing asks Gmail for: room to pass over those Ore holds without asking
 /// again.
@@ -51,12 +51,10 @@ pub(super) fn search(
     search: &ServerSearch,
     found: &mut dyn FnMut(SearchHits),
 ) -> Result<SearchPage, ServerError> {
-    let read_to = match search.cursors.get(&SyncScope::Account).map(Cursor::of) {
+    if search.cursors.get(&SyncScope::Account).is_some_and(|cursor| Cursor::of(cursor).is_none()) {
         // Read in words this session doesn't write: sync reads the account anew first.
-        Some(None) => return Ok(SearchPage::default()),
-        Some(Some(cursor)) => Some(cursor.history),
-        None => None,
-    };
+        return Ok(SearchPage::default());
+    }
     let words = words(&search.query, search.now, &search.tz);
     let parts: Vec<Place> = match &search.after {
         None => first_places(&search.area),
@@ -65,7 +63,7 @@ pub(super) fn search(
     let mut page = SearchPage::default();
     let mut next = Vec::new();
     for place in parts {
-        let part = search_part(api, labels, search, &words, read_to, place)?;
+        let part = search_part(api, labels, search, &words, place)?;
         if !part.hits.hits.is_empty() {
             found(part.hits);
         }
@@ -87,14 +85,12 @@ fn first_places(area: &SearchArea) -> Vec<Place> {
     }
 }
 
-/// A page of the part that goes on from `place`, finding `words`. A hit Ore lacks that changed
-/// after `read_to`, where sync read the history up to, is left to sync.
+/// A page of the part that goes on from `place`, finding `words`.
 fn search_part(
     api: &Api,
     labels: &mut Labels,
     search: &ServerSearch,
     words: &str,
-    read_to: Option<u64>,
     place: Place,
 ) -> Result<Part, ServerError> {
     let known = |id: &str| search.known.contains(&RemoteRef::new(id));
@@ -128,18 +124,9 @@ fn search_part(
             }
         }
     };
-    let (found, _) = messages::fetch(api, &unknown)?;
-    let mut listed: Vec<&Message> = Vec::new();
-    for message in &found {
-        let changed = message.history_id.as_deref().map(number).transpose()?;
-        if read_to.is_some_and(|read_to| changed.is_some_and(|changed| changed > read_to)) {
-            continue;
-        }
-        listed.push(message);
-    }
-    let headers = messages::headers(listed.iter().copied(), labels)?;
-    let listed: HashSet<&str> = listed.iter().map(|message| message.id.as_str()).collect();
-    // Gone between the search and the listing, or new mail left to sync: no hit here.
+    let headers = messages::listed(api, labels, &unknown)?.headers;
+    let listed: HashSet<&str> = headers.iter().map(|header| header.reference.as_str()).collect();
+    // Gone between the search and the listing, or not to be described: no hit here.
     let hits: Vec<RemoteRef> = covered
         .iter()
         .filter(|id| known(id) || listed.contains(id.as_str()))

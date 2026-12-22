@@ -87,6 +87,38 @@ fn without_move_a_move_tried_again_doesnt_copy_what_the_try_before_did() {
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![3], vec![1, 2, 3]));
 }
 
+/// A move to Trash of message 1 of the Inbox and message 1 of Sent.
+fn trash_both() -> (Work, [RemoteRef; 2]) {
+    let work = change(Flags::empty(), Flags::empty(), Some(Refile::To(vec![mailbox("Trash")])));
+    (work, [named("INBOX", 101, 1), named("Sent", 102, 1)])
+}
+
+#[test]
+fn without_move_one_copy_stands_for_one_original_alone_whichever_mailbox_they_were_in() {
+    let server = TestServer::new().without("MOVE");
+    // A note sent to oneself. The try before copied the Inbox's, and broke off before deleting it.
+    for held in ["INBOX", "Sent", "Trash"] {
+        server.deliver(held, &note(1), &[]);
+    }
+    let (work, both) = trash_both();
+    server.session().perform(&call(work, &both, 2)).unwrap();
+    assert_eq!((server.uids("INBOX"), server.uids("Sent")), (Vec::new(), Vec::new()));
+    assert_eq!(server.uids("Trash"), [1, 2], "Sent's is copied before it is deleted");
+}
+
+#[test]
+fn without_move_another_message_of_the_same_id_isnt_taken_for_a_copy() {
+    let server = TestServer::new().without("MOVE");
+    let received = format!("Received: from mx.example.com\r\n{}", note(1));
+    // The try before moved the Inbox's whole, and broke off before it came to Sent's.
+    server.deliver("Trash", &received, &[]);
+    server.deliver("Sent", &note(1), &[]);
+    let (work, both) = trash_both();
+    server.session().perform(&call(work, &both, 2)).unwrap();
+    assert!(server.uids("Sent").is_empty());
+    assert_eq!(server.source("Trash", 2), Some(note(1)), "Sent's is copied before it is deleted");
+}
+
 #[test]
 fn deleting_for_good_takes_only_what_it_names() {
     let server = notes(3);
@@ -104,6 +136,55 @@ fn messages_numbered_afresh_or_in_a_mailbox_gone_are_passed_over() {
     assert_eq!(server.session().perform(&call(read_and_archive(), &stale, 1)), Ok(Vec::new()));
     assert_eq!(server.session().perform(&call(Work::DeleteForever, &stale, 1)), Ok(Vec::new()));
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 2], Vec::new()));
+}
+
+#[test]
+fn a_change_in_a_mailbox_the_server_wont_open_is_refused_not_taken_as_made() {
+    let server = notes(1);
+    server.break_mailbox("INBOX");
+    for work in [read_and_archive(), Work::DeleteForever] {
+        let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1));
+        assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
+    }
+}
+
+#[test]
+fn a_draft_isnt_filed_while_the_copy_it_replaces_cant_be_reached() {
+    let server = TestServer::new();
+    server.add_mailbox("Old Drafts", &[]);
+    server.deliver("Old Drafts", &note(1), &["\\Draft"]);
+    server.break_mailbox("Old Drafts");
+    let replaced = named("Old Drafts", server.validity("Old Drafts"), 1);
+    let save = DraftSave { replacing: Some(replaced), ..draft_save(None) };
+    let kept = upload(&mut server.session(), &save);
+    assert!(matches!(kept, Err(ServerError::Refused(_))), "{kept:?}");
+    assert!(server.uids("Drafts").is_empty(), "it isn't kept twice");
+}
+
+/// `count` messages no two of which are next to one another, so that naming them takes a line as
+/// long as it gets.
+fn far_apart(count: u32) -> Vec<u32> {
+    (0..count).map(|n| 2 * n + 1).collect()
+}
+
+#[test]
+fn a_change_of_thousands_of_messages_goes_in_commands_a_server_reads() {
+    for server in [TestServer::new(), TestServer::new().without("MOVE")] {
+        for n in 1..=4_000 {
+            server.deliver("INBOX", &note(n), &[]);
+        }
+        let named_all: Vec<RemoteRef> = far_apart(2_000).into_iter().map(|uid| named("INBOX", 101, uid)).collect();
+        let mut session = server.session();
+        let renamed = session.perform(&call(read_and_archive(), &named_all, 1)).unwrap();
+        let expected: Vec<(RemoteRef, RemoteRef)> =
+            named_all.into_iter().zip((1..).map(|uid| named("Archive", 104, uid))).collect();
+        assert!(renamed == expected, "each message named as each command filed it: {}", renamed.len());
+        assert_eq!((server.uids("INBOX").len(), server.uids("Archive").len()), (2_000, 2_000));
+
+        let rest: Vec<RemoteRef> = server.uids("INBOX").into_iter().map(|uid| named("INBOX", 101, uid)).collect();
+        session.perform(&call(Work::DeleteForever, &rest, 1)).unwrap();
+        assert!(server.uids("INBOX").is_empty());
+    }
 }
 
 #[test]
@@ -158,4 +239,25 @@ fn a_draft_filed_where_the_server_doesnt_say_is_found_by_its_message_id() {
     let again = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 8, ..first.stamp }, ..first };
     assert_eq!(upload(&mut session, &again), Ok(named("Drafts", 103, 3)));
     assert_eq!(server.uids("Drafts"), [1, 3]);
+}
+
+#[test]
+fn a_draft_kept_before_the_connection_dropped_is_kept_once() {
+    let (server, silent) = (TestServer::new(), TestServer::new().without("UIDPLUS"));
+    for server in [server, silent] {
+        let mut session = server.session();
+        let first = draft_save(None);
+        let kept = upload(&mut session, &first).unwrap();
+
+        // The server took it, and its answer never came: asked again at once, on a new connection.
+        let second = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 8, ..first.stamp }, ..first };
+        server.hang_up_after("APPEND");
+        assert_eq!(upload(&mut session, &second), Ok(named("Drafts", 103, 2)));
+        assert_eq!(server.uids("Drafts"), [2], "once, in place of the copy it replaced");
+
+        // Or by a later try, which sync has told of the copy meanwhile.
+        let later = DraftSave { replacing: Some(named("Drafts", 103, 2)), tries: 2, ..second };
+        assert_eq!(upload(&mut server.session(), &later), Ok(named("Drafts", 103, 2)));
+        assert_eq!(server.uids("Drafts"), [2]);
+    }
 }

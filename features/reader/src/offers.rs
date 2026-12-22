@@ -87,11 +87,9 @@ pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
 pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
     let store = host.store();
     let chosen = crate::chosen(host);
-    let marked_together = crate::marked_together(host, &chosen);
+    let rows = crate::whole_rows(host, &chosen);
     let run = |command| {
-        let marks = matches!(command, Command::MarkRead(_) | Command::MarkImportant(_));
-        let messages = if marks { &marked_together } else { &chosen };
-        let offer = triage::offer(store, command, messages);
+        let offer = triage::offer(store, command, &chosen, &rows);
         Offer { command: Act::Run(offer.command), title: offer.title, keys: offer.keys, enabled: offer.enabled }
     };
     let answerable = answer::answerable(host).is_some();

@@ -10,8 +10,9 @@
 //! between Ore and it can read what goes, and it is never redirected elsewhere or sent through a
 //! proxy. A picture is given up after [`TIMEOUT`] and read up to [`MAX_PICTURE`] bytes. What goes
 //! to an API and what it answers can carry a whole message, which takes a slow connection as long
-//! as it takes: it is given up only once the connection stands still ([`STUCK`], [`QUIET`]), and an
-//! answer read up to [`MAX_ANSWER`]. A request tells the server as little as it can: no cookies, no
+//! as it takes: it is given up only once the connection stands still ([`STUCK`]) or the service has
+//! kept quiet for longer than was asked ([`Request::quiet`]), and an answer read up to
+//! [`MAX_ANSWER`]. A request tells the server as little as it can: no cookies, no
 //! referrer, and the most common user agent rather than Ore and its version.
 
 #![forbid(unsafe_code)]
@@ -20,9 +21,10 @@ mod http;
 mod reaching;
 pub mod stream;
 
-pub use http::{Http, MAX_ANSWER, Method, QUIET, Request, Response, STUCK};
+pub use http::{Http, MAX_ANSWER, Method, QUIET, Request, Response, STUCK, TAKING_IN, THINKING};
 
 use std::fmt;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use ureq::tls::{RootCerts, TlsConfig};
@@ -55,17 +57,24 @@ pub trait Fetch: Send + Sync {
     fn picture(&self, url: &str) -> Result<Vec<u8>, FetchError>;
 }
 
-/// The web, through agents that keep and reuse their connections: one for pictures, one for APIs,
-/// and one for APIs on this computer. Making one does no work: it reads the system's certificates
-/// when it first makes a request.
+/// The web, through agents that keep and reuse their connections, until those are let go
+/// ([`Http::let_go`]). Making one does no work: it reads the system's certificates when it first
+/// makes a request.
 pub struct Web {
-    agent: Agent,
+    agents: RwLock<Agents>,
+}
+
+/// What requests go through: one agent for pictures, one for APIs, and one for APIs on this
+/// computer. Each clone shares their connections.
+#[derive(Clone)]
+struct Agents {
+    pictures: Agent,
     api: Agent,
     local: Agent,
 }
 
-impl Web {
-    pub fn new() -> Self {
+impl Agents {
+    fn new() -> Self {
         let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
         let base = || {
             Agent::config_builder()
@@ -76,14 +85,31 @@ impl Web {
                 .user_agent(USER_AGENT)
         };
         let pictures = base().timeout_global(Some(TIMEOUT)).build();
-        // An API's refusal is an answer to read, not a failure: its body says why.
-        let service =
-            || base().timeout_per_write(Some(STUCK)).timeout_per_read(Some(QUIET)).http_status_as_error(false);
+        // An API's refusal is an answer to read, not a failure: its body says why. How long it may
+        // keep quiet each request says.
+        let service = || base().timeout_per_write(Some(STUCK)).http_status_as_error(false);
         let api = service().build();
         // Plain http, so only to this computer: no redirect may take it elsewhere, and no proxy
         // may carry it.
         let local = service().https_only(false).proxy(None).max_redirects(0).build();
-        Self { agent: reaching::agent(pictures), api: reaching::agent(api), local: reaching::agent(local) }
+        Self { pictures: reaching::agent(pictures), api: reaching::agent(api), local: reaching::agent(local) }
+    }
+}
+
+impl Web {
+    pub fn new() -> Self {
+        Self { agents: RwLock::new(Agents::new()) }
+    }
+
+    /// What a request goes through now.
+    fn agents(&self) -> Agents {
+        self.agents.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Has requests from now on go through agents that hold no connection yet. Those the ones before
+    /// kept go with them, each under way once it is answered.
+    fn renew(&self) {
+        *self.agents.write().unwrap_or_else(PoisonError::into_inner) = Agents::new();
     }
 }
 
@@ -95,7 +121,7 @@ impl Default for Web {
 
 impl Fetch for Web {
     fn picture(&self, url: &str) -> Result<Vec<u8>, FetchError> {
-        let mut response = self.agent.get(url).header("Accept", ACCEPT_PICTURES).call()?;
+        let mut response = self.agents().pictures.get(url).header("Accept", ACCEPT_PICTURES).call()?;
         read_picture(response.body_mut())
     }
 }

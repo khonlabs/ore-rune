@@ -2,7 +2,7 @@ use ore_core::{Document, MailStore, Scope, Selection, fixture};
 use rune::{Key, KeyPlatform, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, command as command_mods, press, reading, settle, texts, type_key};
+use crate::tests::{Host, answered, command as command_mods, press, reading, settle, texts, type_key};
 
 /// The first message `scope` lists, open beside it.
 fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
@@ -79,7 +79,7 @@ fn a_command_reads_for_the_chosen_messages_as_the_toolbar_names_it() {
     let offered = |rt: &Runtime<Host>, command| {
         let store = &rt.state.store;
         let chosen: Vec<&Message> = rt.state.selection.messages().filter_map(|id| store.message(id)).collect();
-        let offer = offer(store, command, &chosen);
+        let offer = offer(store, command, &chosen, &whole_rows(&rt.state, &chosen));
         (offer.title, offer.enabled)
     };
     assert_eq!(offered(&rt, Command::Junk), ("Move to Junk", true));
@@ -387,4 +387,33 @@ fn by_conversation_trash_throws_away_the_persons_replies_too() {
         let store = &rt.state.store;
         assert_eq!(store.discarded(store.message(message).unwrap()), Some(Discarded::Trash));
     }
+}
+
+/// Gmail's star: a conversation shows it while any message of it has one, so taking it off takes it
+/// off them all, listed or not, and putting it on puts it on the newest.
+#[test]
+fn by_conversation_the_flag_is_what_the_row_shows_and_off_every_message_of_it() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(Action::Flag(true), reply), fixture::DAY0).unwrap();
+        for id in host.store.conversation_at(received).into_iter().filter(|id| *id != reply) {
+            host.store.apply(&MailIntent::one(Action::Flag(false), id), fixture::DAY0).unwrap();
+        }
+    });
+    settle(&mut rt);
+    let flagged = |rt: &Runtime<Host>| -> Vec<MessageId> {
+        let store = &rt.state.store;
+        store.conversation_at(received).into_iter().filter(|id| store.message(*id).unwrap().is_flagged()).collect()
+    };
+    let offered = |rt: &Runtime<Host>| crate::offers(&rt.state)[2].iter().map(|o| o.title).collect::<Vec<_>>();
+    assert_eq!(flagged(&rt), [reply], "the reply, in Sent alone, has the flag");
+    assert!(offered(&rt).contains(&"Unflag"), "as its row in the Inbox reads");
+    assert!(rt.find("reader-flagged").is_some(), "and its subject");
+
+    assert!(run_now(&mut rt, Command::ToggleFlag));
+    assert_eq!(flagged(&rt), [], "taken off where it is");
+    assert!(offered(&rt).contains(&"Flag"));
+    assert!(run_now(&mut rt, Command::ToggleFlag));
+    let newest = *rt.state.store.conversation_at(received).last().unwrap();
+    assert_eq!(flagged(&rt), [newest], "and put on the newest alone");
 }

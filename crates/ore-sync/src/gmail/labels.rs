@@ -213,6 +213,13 @@ pub(super) fn change(on: &[String], off: &[String], places: &Places) -> Change<R
     Change { set, clear, refile }
 }
 
+/// What leaves a message flagged as `flags`, all that Gmail says of it, and marked as it was in
+/// what Gmail doesn't keep.
+pub(super) fn flagged(flags: Flags) -> Change<RemoteMailboxId> {
+    let kept = FLAGS.iter().fold(Flags::empty(), |kept, &(flag, ..)| kept.union(flag));
+    Change { set: flags.intersection(kept), clear: kept.difference(flags), refile: None }
+}
+
 /// The labels that set the flags `set` and clear those `clear` mean to Gmail: to put on, and to
 /// take off. Flags Gmail keeps no mark of are left out.
 pub(super) fn flag_labels(set: Flags, clear: Flags) -> (Vec<&'static str>, Vec<&'static str>) {

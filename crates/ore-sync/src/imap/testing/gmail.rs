@@ -96,11 +96,6 @@ impl State {
             None => (mailbox.name.clone(), None),
         })
     }
-
-    fn message_mut(&mut self, mailbox: &str, uid: u32) -> &mut Message {
-        let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
-        mailbox.messages.get_mut(&uid).expect("a message the mailbox has")
-    }
 }
 
 /// The labels on `message` as a FETCH gives them: Gmail's own as atoms, the person's as strings.
@@ -108,7 +103,7 @@ pub(super) fn labels_item(message: &Message) -> String {
     let labels: Vec<String> = message
         .labels
         .iter()
-        .map(|label| if label.starts_with('\\') { label.clone() } else { super::commands::quoted(label) })
+        .map(|label| if label.starts_with('\\') { label.clone() } else { super::structure::quoted(label) })
         .collect();
     format!("X-GM-LABELS ({})", labels.join(" "))
 }

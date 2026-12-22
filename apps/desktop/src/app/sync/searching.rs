@@ -7,8 +7,8 @@
 //! An answer to an earlier search moves no search on, but the mail it lists is kept all the same:
 //! it is the account's mail, whatever search found it.
 //!
-//! The same worker asks the account's server for the rest of a conversation the reader opens
-//! ([`threads`](super::threads)), so that a server is searched over one connection of Ore's.
+//! The same worker asks the account's server for the rest of a conversation the person opens or
+//! files ([`threads`](super::threads)), so that a server is searched over one connection of Ore's.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -262,8 +262,8 @@ impl Syncs {
             match answer {
                 Answer::Page { number, part } => self.searching.hear(number, taken(store, account, part)),
                 Answer::Thread { thread, message, cursors, found } => {
-                    let found = found.ok().and_then(|found| store.take_thread(account, &cursors, found).ok());
-                    self.threads.take(store, thread, message, found);
+                    let said = found.is_ok_and(|found| store.take_thread(account, &cursors, found).is_ok());
+                    self.threads.answered(store, thread, message, said);
                 }
             }
         }

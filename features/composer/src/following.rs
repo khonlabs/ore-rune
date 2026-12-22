@@ -4,11 +4,16 @@
 //! to be read or copied, kept nowhere: closing it asks first, and it goes to the next account
 //! that can keep it, once that account's Drafts is listed. So does one from an account just added,
 //! whose Drafts is yet to be listed: it is kept there once it is.
+//!
+//! The draft it was kept as may go too, by other hands: sent from the person's phone, deleted there
+//! or in Ore's own list, or written over on the server's own page. The composer asks whether to go on
+//! with what it holds, rather than put back what the person was done with, or send it a second time.
+//! Back in Drafts by itself, the person having undone deleting it, it is gone on with unasked.
 
 use ore_core::{Account, AccountId, MailStore, MailboxRole, MessageId};
 
 use crate::answering::Carrying;
-use crate::asking::{Asking, ask};
+use crate::asking::{Asking, ask, stop_asking};
 use crate::autosave::{Effect, Event};
 use crate::dock::{Composer, ComposerId, Opened};
 use crate::{ComposerHost, save, start};
@@ -114,6 +119,45 @@ fn keep_unkept<H: ComposerHost>(host: &mut H) -> bool {
         }
     }
     kept
+}
+
+/// Has each composer whose draft left Drafts by other hands ask whether to go on with it, once it
+/// asks nothing else, unless it holds nothing to go on with; and one whose draft is back there no
+/// longer ask. True when one began to ask or no longer does.
+pub(crate) fn follow_drafts<H: ComposerHost>(host: &mut H) -> bool {
+    let store = host.store();
+    let filed = host.dock().composers().iter().filter_map(|composer| {
+        let writing = composer.writing().filter(|writing| keeps_drafts(store, writing.draft.account))?;
+        Some((composer.id, store.is_draft(writing.filed?)))
+    });
+    let mut changed = false;
+    for (id, there) in filed.collect::<Vec<_>>() {
+        let Some(writing) = host.dock_mut().writing_mut(id) else { continue };
+        if there == writing.has_left() {
+            let effect = writing.saving.step(if there { Event::Back } else { Event::Left });
+            if effect == Effect::Save {
+                save(host, id);
+            }
+        }
+        let Some(composer) = host.dock_mut().composer_mut(id) else { continue };
+        let asks = composer.writing().is_some_and(|writing| writing.has_left() && writing.draft.has_content());
+        match &composer.asking {
+            None if asks => composer.asking = Some(Asking::Left),
+            Some(Asking::Left) if !asks => composer.asking = None,
+            _ => continue,
+        }
+        changed = true;
+    }
+    changed
+}
+
+/// The person goes on with composer `id`'s message though its draft had left Drafts: it is kept
+/// there at once, as a draft of its own.
+pub(crate) fn go_on_anyway<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    stop_asking(host, id);
+    if host.dock_mut().writing_mut(id).map(|writing| writing.saving.step(Event::GoOn)) == Some(Effect::Save) {
+        save(host, id);
+    }
 }
 
 /// Moves each composer on from an account or an address that went. True when one had.

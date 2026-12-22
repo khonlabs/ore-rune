@@ -1,9 +1,10 @@
 use ore_core::{
-    AccountEdit, AccountId, Answer, Draft, MailboxRole, Prefill, RemoteMailbox, RemoteMailboxId, SenderAlias, fixture,
+    AccountEdit, AccountId, Action, Answer, Draft, MailIntent, MailboxRole, Prefill, RemoteMailbox, RemoteMailboxId,
+    SenderAlias, fixture,
 };
 
 use super::*;
-use crate::leaving::close;
+use crate::leaving::{close, let_go, send};
 use crate::start::{Original, Request};
 use crate::tests::{Host, added, message};
 use crate::{leave_all, open, poll};
@@ -246,4 +247,131 @@ fn a_forward_whose_original_goes_with_its_account_waits_for_its_files_no_longer(
     written.edit_mut(crate::Field::To).replace_text("ploy@ore.example".to_owned());
     written.typed(crate::Field::To, 2.0);
     assert!(!host.dock.is_preparing(id) && host.dock.can_send(id), "nothing more is to come");
+}
+
+/// Opens a new message, kept as a draft, which then leaves Drafts: sent or deleted on the person's
+/// phone, say.
+fn kept_and_gone(host: &mut Host) -> ComposerId {
+    let id = writing(host, fixture::PERSONAL, None);
+    save(host, id);
+    let kept = draft(host, id).id.clone();
+    host.store.discard_draft(&kept, None, fixture::DAY0);
+    id
+}
+
+#[test]
+fn a_draft_that_left_drafts_elsewhere_isnt_sent_before_the_person_goes_on_with_it() {
+    let mut host = Host::new();
+    let elsewhere = writing(&mut host, fixture::PERSONAL, None);
+    save(&mut host, elsewhere);
+    assert!(!follow_drafts(&mut host), "it is where it was kept");
+    let id = kept_and_gone(&mut host);
+    send(&mut host, id);
+    assert!(host.sent.is_empty(), "it may have been sent already");
+    assert!(matches!(asked(&host, id), Some(Asking::Left)));
+    send(&mut host, id);
+    assert!(host.sent.is_empty(), "however often they press Send");
+
+    go_on_anyway(&mut host, id);
+    assert!(asked(&host, id).is_none());
+    assert!(host.store.draft_message(&draft(&host, id).id).is_some(), "back in Drafts at once");
+    assert!(!follow_drafts(&mut host), "and there to stay");
+    // It says nothing, which Send asks about in turn.
+    crate::leaving::go(&mut host, id, crate::leaving::Going::Now, crate::leaving::Asked::Anyway);
+    assert_eq!(host.sent.len(), 1);
+}
+
+#[test]
+fn a_draft_that_left_drafts_elsewhere_is_put_back_by_no_clock_and_closes_for_good() {
+    let mut host = Host::new();
+    let id = kept_and_gone(&mut host);
+    let kept = draft(&host, id).id.clone();
+    host.dock.writing_mut(id).unwrap().insert("On my way", 1.0);
+    assert!(poll(&mut host, 60.0), "it asks");
+    assert!(matches!(asked(&host, id), Some(Asking::Left)));
+    assert!(!poll(&mut host, 120.0), "once");
+    assert_eq!((host.saves, host.store.draft_message(&kept)), (1, None), "not put back unasked");
+
+    let_go(&mut host, id);
+    assert!(host.dock.is_empty());
+    assert_eq!(host.store.draft_message(&kept), None);
+}
+
+#[test]
+fn quitting_keeps_what_was_written_since_a_draft_left_and_nothing_else() {
+    let mut host = Host::new();
+    let (unchanged, changed) = (kept_and_gone(&mut host), kept_and_gone(&mut host));
+    assert!(follow_drafts(&mut host));
+    host.dock.writing_mut(changed).unwrap().insert("On my way", 1.0);
+    let [unchanged, changed] = [unchanged, changed].map(|id| draft(&host, id).id.clone());
+    leave_all(&mut host);
+    assert_eq!(host.store.draft_message(&unchanged), None, "it was dealt with where it was sent or deleted");
+    assert!(host.store.draft_message(&changed).is_some(), "what was written here is only here");
+}
+
+#[test]
+fn a_draft_emptied_before_it_left_drafts_has_nothing_to_ask_about() {
+    let mut host = Host::new();
+    let id = kept_and_gone(&mut host);
+    let writing = host.dock.writing_mut(id).unwrap();
+    *writing.edit_mut(crate::writing::Field::To) = rune::TextEdit::new(String::new());
+    writing.typed(crate::writing::Field::To, 1.0);
+    assert!(!draft(&host, id).has_content());
+    assert!(!follow_drafts(&mut host));
+    assert!(asked(&host, id).is_none());
+}
+
+/// Thrown away from the list, a draft being written is asked about too, wherever its account keeps
+/// what is in Trash, and Undo settles the question.
+#[test]
+fn a_draft_thrown_away_here_is_asked_about_and_gone_on_with_once_that_is_undone() {
+    for account in [fixture::PERSONAL, fixture::WORK] {
+        let mut host = Host::new();
+        let id = writing(&mut host, account, None);
+        save(&mut host, id);
+        let kept = host.dock.writing(id).unwrap().filed.unwrap();
+        let undo = host.store.apply(&MailIntent::one(Action::Trash, kept), fixture::DAY0).unwrap();
+        assert!(follow_drafts(&mut host));
+        assert!(matches!(asked(&host, id), Some(Asking::Left)));
+        host.dock.writing_mut(id).unwrap().insert("On my way", 1.0);
+        assert!(!poll(&mut host, 60.0));
+        assert!(!host.store.is_draft(kept), "no clock takes it out of Trash");
+
+        host.store.undo(&undo, fixture::DAY0);
+        assert!(follow_drafts(&mut host));
+        assert!(asked(&host, id).is_none(), "there is nothing to ask any more");
+        let written = host.store.draft(kept).unwrap();
+        assert!(written.plain().contains("On my way"), "what was written meanwhile is kept");
+        assert!(!follow_drafts(&mut host));
+    }
+}
+
+/// Emptied and closed, a composer throws its draft away for good, but not one already in Trash.
+#[test]
+fn closing_an_emptied_message_leaves_its_draft_in_trash_there() {
+    let mut host = Host::new();
+    let id = writing(&mut host, fixture::WORK, None);
+    save(&mut host, id);
+    let kept = host.dock.writing(id).unwrap().filed.unwrap();
+    host.store.apply(&MailIntent::one(Action::Trash, kept), fixture::DAY0).unwrap();
+    let writing = host.dock.writing_mut(id).unwrap();
+    *writing.edit_mut(crate::writing::Field::To) = rune::TextEdit::new(String::new());
+    writing.typed(crate::writing::Field::To, 1.0);
+    assert!(!follow_drafts(&mut host), "nothing to ask about");
+    close(&mut host, id);
+    assert!(host.dock.is_empty());
+    assert!(host.store.message(kept).is_some_and(|message| host.store.is_discarded(message)));
+}
+
+/// One question at a time: the one a composer asks already waits for its answer first.
+#[test]
+fn a_composer_asking_something_asks_about_its_draft_after() {
+    let mut host = Host::new();
+    let id = kept_and_gone(&mut host);
+    ask(&mut host, id, Asking::Discard);
+    assert!(!follow_drafts(&mut host));
+    assert!(matches!(asked(&host, id), Some(Asking::Discard)));
+    crate::asking::stop_asking(&mut host, id);
+    assert!(follow_drafts(&mut host));
+    assert!(matches!(asked(&host, id), Some(Asking::Left)));
 }

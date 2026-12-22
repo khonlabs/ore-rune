@@ -138,7 +138,7 @@ fn a_draft_kept_here_opens_at_once_and_once() {
     assert!(open(&mut host, Request::Edit(kept)));
     let (_, writing, _) = only(&host);
     assert_eq!(writing.unwrap().draft, draft);
-    assert_eq!(writing.unwrap().taken_from, None);
+    assert_eq!(writing.unwrap().filed, Some(kept));
     assert!(host.reads.is_empty());
 
     open(&mut host, Request::Edit(kept));
@@ -156,7 +156,7 @@ fn a_draft_written_elsewhere_is_taken_up_once_read() {
     read(&mut host, id, Original { text: Some("Friday works! 12:00?".to_owned()), ..Original::default() });
     let (_, writing, asking) = only(&host);
     let writing = writing.unwrap();
-    assert_eq!(writing.taken_from, Some(elsewhere));
+    assert_eq!(writing.filed, Some(elsewhere));
     assert_eq!(writing.draft.text, "Friday works! 12:00?");
     assert_eq!(writing.draft.signature, None);
     assert!(asking.is_none());
@@ -237,7 +237,7 @@ fn a_draft_written_elsewhere_that_cant_be_read_starts_a_message_apart_from_it() 
     let id = only(&host).0;
     read(&mut host, id, Original::default());
     let (_, writing, asking) = only(&host);
-    assert_eq!(writing.unwrap().taken_from, None, "saving it leaves the one written elsewhere alone");
+    assert_eq!(writing.unwrap().filed, None, "saving it leaves the one written elsewhere alone");
     assert_eq!(writing.unwrap().draft.account, fixture::PERSONAL);
     assert_eq!(alert_title(asking), Some("Draft Unavailable"));
 }

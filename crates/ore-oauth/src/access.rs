@@ -60,8 +60,16 @@ impl AccessTokens {
     }
 
     /// An access token for a request now: the one held while it lasts, or one traded for the
-    /// refresh token kept.
+    /// refresh token kept. Whatever keeps one from being had stops everything asked for the account
+    /// ([`ServerError::stops_all`]), never the one request alone: that says nothing of what was asked.
     pub fn token(&self) -> Result<Secret, ServerError> {
+        self.held_or_traded().map_err(|error| match error {
+            ServerError::Refused(why) | ServerError::Garbled(why) => ServerError::Unavailable(why),
+            error => error,
+        })
+    }
+
+    fn held_or_traded(&self) -> Result<Secret, ServerError> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let now = (self.clock)();
         if let Some(current) = &held.current

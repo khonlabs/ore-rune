@@ -74,7 +74,12 @@ impl App {
     /// opens as it was: the message it opens, if it opens one. The one open chosen again comes back
     /// into sight, its page put away or not.
     pub(super) fn choose_quietly(&mut self, event: Event) -> Option<MessageId> {
-        let rows = message_list::chosen_rows(self);
+        let rows = match event {
+            // What a change taken back brings back goes by its own name, not by what was chosen of its
+            // conversation meanwhile.
+            Event::These(_) => message_list::rows(self).to_vec(),
+            _ => message_list::chosen_rows(self),
+        };
         let shown = self.selection.open();
         let again = matches!(event, Event::Choose(message) if shown == Some(message));
         match selection::step(&mut self.selection, event, &rows) {
@@ -98,32 +103,18 @@ impl App {
 
     /// Reads what opening `row` shows, as a mark on it goes ([`message_list::marked_together`]): its
     /// message, every copy of it, or, while the list is by conversation, every unread message of the
-    /// conversation where it lies, as the reader shows it whole.
+    /// conversation where it lies, as the reader shows it whole, with what its server has of it that
+    /// Ore lacks once that comes.
     fn mark_read(&mut self, row: MessageId) {
-        let read_together = message_list::marked_together(self, [row]);
-        self.read(read_together);
-    }
-
-    /// Reads those of `found`, mail its server had of a conversation Ore held in part, that are of
-    /// the one open, which its opening read as far as Ore held it. Whether there were any.
-    pub(super) fn read_rest_of(&mut self, found: &[MessageId]) -> bool {
-        let is_read = |app: &Self, id| app.store.message(id).is_some_and(ore_core::Message::is_read);
-        let Some(open) = self.selection.open().filter(|&open| !found.is_empty() && is_read(self, open)) else {
-            return false;
-        };
-        let read_together = message_list::marked_together(self, [open]);
-        self.read(read_together.into_iter().filter(|id| found.contains(id)))
-    }
-
-    /// Marks those of `messages` that are unread read. Whether there were any.
-    fn read(&mut self, messages: impl IntoIterator<Item = MessageId>) -> bool {
-        let is_unread = |id: &MessageId| self.store.message(*id).is_some_and(|m| !m.is_read());
-        let unread: Vec<MessageId> = messages.into_iter().filter(is_unread).collect();
-        let any = !unread.is_empty();
-        if any && let Err(err) = self.store.apply(&MailIntent::new(Action::MarkRead(true), unread), format::now()) {
+        let now = format::now();
+        let read = MailIntent::new(Action::MarkRead(true), message_list::marked_together(self, [row]));
+        if let Err(err) = self.store.apply(&read, now) {
             self.report(err);
         }
-        any
+        // What lies in Trash or Junk shows none of the rest of its conversation.
+        if self.choices.group_conversations && !self.store.message(row).is_some_and(|m| self.store.is_discarded(m)) {
+            self.thread_read(row, now);
+        }
     }
 }
 

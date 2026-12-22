@@ -1,13 +1,13 @@
 //! What each server is yet to be asked or sent, on disk: each synced message's request (a
 //! `request` row and the mailboxes it names), when each was last changed beyond it (`waiting`),
-//! the messages deleted for good that their servers are yet to delete (`doomed`), and where
+//! the messages deleted for good that their servers may have still (`doomed`), and where
 //! uploading each draft written here stands (`upload`, or `refused_draft` once its server refused
 //! it). A message's are written with it, as they now stand; a request and a change that waits go
 //! with its copy on its server, an upload with its draft.
 
 use ore_core::{
-    AccountId, Change, Changes, Flags, MailboxId, MessageId, Refile, RemoteRef, Request, Stage, Stamp, Timestamp,
-    Upload,
+    AccountId, Change, Changes, Deletion, Flags, MailboxId, MessageId, Refile, RemoteRef, Request, Stage, Stamp,
+    Timestamp, Upload,
 };
 use rusqlite::{Connection, Transaction, params};
 
@@ -19,6 +19,8 @@ use crate::load::{place, places};
 const IN: &str = "in";
 /// What a `request_mailbox` row says of a mailbox its request files the message out of.
 const OUT: &str = "out";
+/// The stage in the `doomed` row of a message its server did all it lets Ore do with: `at` is when.
+const TRASHED: &str = "trashed";
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for message in changes.messages() {
@@ -34,8 +36,11 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
         };
         upload(tx, message.id, changes.upload(message.id))?;
     }
-    for (account, reference, stage) in changes.doomed() {
-        let (tag, at, tries) = columns(stage);
+    for (account, reference, deletion) in changes.doomed() {
+        let (tag, at, tries) = match deletion {
+            Deletion::Asked(stage) => columns(stage),
+            Deletion::Trashed { since } => (TRASHED, micros(*since), 0),
+        };
         tx.prepare_cached(
             "INSERT INTO doomed (account, name, stage, at, tries) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (account, name) DO UPDATE SET stage = ?3, at = ?4, tries = ?5",
@@ -180,8 +185,9 @@ pub(crate) fn waiting(connection: &Connection) -> Result<Vec<(MessageId, Timesta
     Ok(waiting)
 }
 
-/// The messages each account's server is yet to delete for good, by their names there.
-pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRef, Stage)>, Error> {
+/// The messages of each account's deleted for good that its server may have still, by their names
+/// there.
+pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRef, Deletion)>, Error> {
     let mut doomed = Vec::new();
     let mut statement =
         connection.prepare("SELECT account, name, stage, at, tries FROM doomed ORDER BY account, name")?;
@@ -189,7 +195,11 @@ pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRe
     while let Some(row) = rows.next()? {
         let account = AccountId(id(row.get(0)?)?);
         let reference = RemoteRef::new(row.get::<_, String>(1)?);
-        doomed.push((account, reference, stage(&row.get::<_, String>(2)?, row.get(3)?, row.get(4)?)?));
+        let deletion = match row.get::<_, String>(2)?.as_str() {
+            TRASHED => Deletion::Trashed { since: timestamp(row.get(3)?)? },
+            tag => Deletion::Asked(stage(tag, row.get(3)?, row.get(4)?)?),
+        };
+        doomed.push((account, reference, deletion));
     }
     Ok(doomed)
 }

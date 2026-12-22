@@ -7,7 +7,7 @@
 //! Trash or Spam, which All Mail leaves out ([`reading`]). Each message is filed in the mailboxes
 //! its labels name, as Gmail's API files it, and archiving takes the Inbox's off ([`places`]). A
 //! change puts labels on and takes them off, and moves mail into Trash and Spam and out
-//! ([`changing`]). A search is Gmail's own, in its search words, and so is the conversation a
+//! ([`changing`], [`moving`]). A search is Gmail's own, in its search words, and so is the conversation a
 //! message is in ([`searching`]). How far each folder is read is kept in one cursor ([`cursor`]).
 //!
 //! Gmail's SMTP server files what it sends in Sent itself ([`GmailImapTransport`]). The account is
@@ -15,6 +15,7 @@
 
 mod changing;
 mod cursor;
+mod moving;
 mod places;
 mod reading;
 mod searching;
@@ -29,6 +30,7 @@ use super::link::{Dial, Link};
 use super::reading::source;
 use crate::smtp::{self, Submission};
 use crate::{SendError, Session, Transport};
+use moving::Underway;
 use places::Places;
 
 /// A session with Gmail's IMAP server, reached through `D`.
@@ -36,12 +38,14 @@ pub struct GmailImapSession<D: Dial> {
     link: Link<D>,
     /// The folders Gmail listed last, listed when first needed and again with the mailboxes.
     places: Option<Places>,
+    /// The messages calls not done yet were moving.
+    underway: Underway,
 }
 
 impl<D: Dial> GmailImapSession<D> {
     /// A session that connects with its first call.
     pub fn new(dial: D) -> Self {
-        Self { link: Link::new(dial), places: None }
+        Self { link: Link::new(dial), places: None, underway: Underway::default() }
     }
 
     /// Does `call` on the connection, as [`Link::call`] does, with the folders Gmail listed: listed
@@ -50,13 +54,22 @@ impl<D: Dial> GmailImapSession<D> {
         &mut self,
         mut call: impl FnMut(&mut Link<D>, &mut Places, bool) -> Result<T, ServerError>,
     ) -> Result<T, ServerError> {
-        let places = &mut self.places;
-        self.link.call(|link, again| {
+        self.change(|link, places, _, again| call(link, places, again))
+    }
+
+    /// Does `call` as [`call`](Self::call) does, with the messages that calls not done yet were
+    /// moving: one that moves some.
+    fn change<T>(
+        &mut self,
+        mut call: impl FnMut(&mut Link<D>, &mut Places, &mut Underway, bool) -> Result<T, ServerError>,
+    ) -> Result<T, ServerError> {
+        let Self { link, places, underway } = self;
+        link.call(|link, again| {
             let places = match places {
                 Some(places) => places,
                 None => places.insert(Places::list(link)?),
             };
-            call(link, places, again)
+            call(link, places, underway, again)
         })
     }
 }
@@ -90,11 +103,15 @@ impl<D: Dial> Session for GmailImapSession<D> {
     }
 
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        self.call(|link, places, again| changing::perform(link, places, call, again || call.tries > 1))
+        self.change(|link, places, underway, again| {
+            changing::perform(link, places, underway, call, again || call.tries > 1)
+        })
     }
 
     fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        self.call(|link, places, _| changing::save_draft(link, places, save, source))
+        self.change(|link, places, underway, again| {
+            changing::save_draft(link, places, underway, save, source, again || save.tries > 1)
+        })
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

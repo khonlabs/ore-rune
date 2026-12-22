@@ -1,6 +1,8 @@
 //! The work an account's worker does for its syncing: one [`Job`] at a time through the account's
 //! session ([`run`]), what came of it handed back as [`Done`] for the store.
 
+use std::mem;
+
 use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SenderAlias, ServerError, SyncScope, SyncState, Work,
 };
@@ -51,8 +53,8 @@ pub struct Performed {
     pub answers: Vec<Answer>,
     /// Every draft, answered, in the order they were handed over.
     pub saves: Vec<SaveAnswer>,
-    /// What stopped the job short: the calls and drafts after it weren't tried, and wait for a
-    /// later try.
+    /// What stopped the job short, or the last thing it asked: any calls and drafts after it weren't
+    /// tried, and wait for a later try.
     pub failure: Option<ServerError>,
 }
 
@@ -171,25 +173,25 @@ fn list(session: &mut dyn Session) -> Result<Listing, ServerError> {
     Ok(Listing { scopes: session.scopes(&mailboxes), mailboxes, senders })
 }
 
-/// Hands `calls` over in turn, then uploads `saves`, until one meets a failure that stops
-/// everything.
+/// Hands `calls` over in turn, then uploads `saves`, for as long as the server is there to take them
+/// ([`Reach`]).
 fn perform(session: &mut dyn Session, calls: Vec<Call>, saves: Vec<DraftSave>) -> Performed {
-    let mut failure = None;
-    let answers = in_turn(calls, &mut failure, || Reply::Later, |call| reply(session, call));
-    let saves = in_turn(saves, &mut failure, || SaveReply::Later, |save| save_reply(session, save));
+    let mut reach = Reach::Held;
+    let answers = in_turn(calls, &mut reach, || Reply::Later, |call| reply(session, call));
+    let saves = in_turn(saves, &mut reach, || SaveReply::Later, |save| save_reply(session, save));
     Performed {
         answers: answers.into_iter().map(|(call, reply)| Answer { call, reply }).collect(),
         saves: saves.into_iter().map(|(save, reply)| SaveAnswer { save, reply }).collect(),
-        failure,
+        failure: reach.failure(),
     }
 }
 
 /// Reads the messages the server calls by `references` again: all together, and each apart when it
 /// won't say of them so, for one it can't say of not to stand in the way of the rest.
 fn reread(session: &mut dyn Session, references: Vec<RemoteRef>) -> Reread {
-    let mut failure = None;
+    let mut reach = Reach::Held;
     let mut ask = |asked: Vec<Vec<RemoteRef>>| {
-        in_turn(asked, &mut failure, || DoubtReply::Later, |references| doubt_reply(session, references))
+        in_turn(asked, &mut reach, || DoubtReply::Later, |references| doubt_reply(session, references))
     };
     let mut answers = ask(vec![references]);
     if let [(references, DoubtReply::Refused)] = answers.as_slice()
@@ -199,28 +201,57 @@ fn reread(session: &mut dyn Session, references: Vec<RemoteRef>) -> Reread {
     }
     Reread {
         answers: answers.into_iter().map(|(references, reply)| DoubtAnswer { references, reply }).collect(),
-        failure,
+        failure: reach.failure(),
     }
 }
 
-/// Each of `items` with how `answer` went for it, tried in turn until a failure that stops
-/// everything, kept in `failure`: each from it on is answered `later`, the rest untried.
+/// Whether the server is there for the rest of what a job hands over.
+enum Reach {
+    /// It answered the last thing asked of it, or was asked nothing yet.
+    Held,
+    /// The last thing asked of it found it unavailable, for this reason: it may be gone, or fail on
+    /// that alone. What comes next tells.
+    InDoubt(ServerError),
+    /// It is gone, or takes nothing more for now, for this reason: the rest isn't tried.
+    Lost(ServerError),
+}
+
+impl Reach {
+    /// How it stands after `answered`, what the server came to being asked one thing.
+    fn after<R>(self, answered: &Result<R, ServerError>) -> Self {
+        match (self, answered) {
+            (Self::Lost(why), _) => Self::Lost(why),
+            (_, Ok(_)) => Self::Held,
+            (Self::Held, Err(why @ ServerError::Unavailable(_))) => Self::InDoubt(why.clone()),
+            (Self::Held | Self::InDoubt(_), Err(why)) => Self::Lost(why.clone()),
+        }
+    }
+
+    /// What stopped the job short, or may have.
+    fn failure(self) -> Option<ServerError> {
+        match self {
+            Self::Held => None,
+            Self::InDoubt(why) | Self::Lost(why) => Some(why),
+        }
+    }
+}
+
+/// Each of `items` with how `answer` went for it, tried in turn while the server is in `reach`:
+/// each that found it failing in a way that stops everything is answered `later`, and so is each
+/// left untried once it is lost.
 fn in_turn<T, R>(
-    items: impl IntoIterator<Item = T>,
-    failure: &mut Option<ServerError>,
+    items: Vec<T>,
+    reach: &mut Reach,
     later: impl Fn() -> R,
     mut answer: impl FnMut(&T) -> Result<R, ServerError>,
 ) -> Vec<(T, R)> {
     let answered = items.into_iter().map(|item| {
-        let reply = if failure.is_some() {
-            later()
-        } else {
-            answer(&item).unwrap_or_else(|error| {
-                *failure = Some(error);
-                later()
-            })
-        };
-        (item, reply)
+        if let Reach::Lost(_) = reach {
+            return (item, later());
+        }
+        let answered = answer(&item);
+        *reach = mem::replace(reach, Reach::Held).after(&answered);
+        (item, answered.unwrap_or_else(|_| later()))
     });
     answered.collect()
 }
@@ -273,4 +304,4 @@ fn read_back(session: &mut dyn Session, references: &[RemoteRef]) -> Result<Read
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

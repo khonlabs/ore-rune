@@ -72,12 +72,13 @@ pub trait Session: Send {
     /// cursors stay where they are.
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError>;
 
-    /// How every message the account holds stands on the server now, asked for whole: what syncs
-    /// say changed is only what their server says of it, so one that says how all of it stands is
-    /// asked now and then, and the messages that differ here are read again
+    /// How every message the account holds stands on the server now, asked for whole, and which of
+    /// them Ore, which holds the account as `state` says, lacks: what syncs say changed is only what
+    /// their server says of it, so one that says how all of it stands is asked now and then, and the
+    /// messages that differ here are read again
     /// ([`MailStore::doubt_unlike`](ore_core::MailStore::doubt_unlike)). None from a server that
     /// doesn't say.
-    fn survey(&mut self) -> Result<Option<Survey>, ServerError> {
+    fn survey(&mut self, _state: &SyncState) -> Result<Option<Survey>, ServerError> {
         Ok(None)
     }
 
@@ -88,15 +89,15 @@ pub trait Session: Send {
 
     /// One page of what the server finds for `search`, newest first, changing nothing there. Each
     /// part of the account the server searches apart goes to `found` as soon as it is read, with
-    /// the headers of the hits Ore lacked ([`ServerSearch::known`]) up to the page's limit; mail
-    /// sync has yet to read that Ore lacks is left to it. A query the server can't search for is
-    /// refused.
+    /// the headers of the hits Ore lacked ([`ServerSearch::known`]) up to the page's limit. New
+    /// mail sync has yet to read is left to it, by a server whose syncs don't say what came
+    /// ([`ChangeSet::came`]). A query the server can't search for is refused.
     fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError>;
 
     /// What the server has of the conversation `thread` describes that Ore lacks, as change sets
     /// with no cursor: they move no scope on, and none of the mail they bring arrived. It looks in
     /// every mailbox but Trash and Junk, by the server's own id for the conversation where it has
-    /// one, else by the Message-IDs it names; mail sync has yet to read is left to sync.
+    /// one, else by the Message-IDs it names. New mail is left to sync as [`Self::search`] leaves it.
     fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError>;
 }
 

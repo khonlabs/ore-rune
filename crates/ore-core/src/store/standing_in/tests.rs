@@ -53,8 +53,12 @@ fn a_servers_copy_takes_its_stand_ins_place_by_the_name_the_server_gave_it() {
     let stand_in = store.delivered(id, &kept(), at(6)).unwrap();
     assert_eq!(filed_in(&store, WORK, "SENT"), [stand_in], "there as it goes");
     assert_eq!(store.message_named(WORK, &reference("sent-1")), Some(stand_in));
+    let wants = |store: &MailStore| store.sync_state(WORK, &SyncScope::Account).wants(&reference("sent-1"));
+    assert!(wants(&store) && wants(&reopened(&store)), "Gmail is yet to describe it");
 
-    let applied = store.apply_changes(WORK, read_to_now(SyncScope::Account, vec![gmails(&["SENT"])])).unwrap();
+    let sized = Header { size: Some(900), ..gmails(&["SENT"]) };
+    let applied = store.apply_changes(WORK, read_to_now(SyncScope::Account, vec![sized])).unwrap();
+    assert!(!wants(&store), "and has");
     let copy = named(&store, WORK, "sent-1");
     assert_eq!(filed_in(&store, WORK, "SENT"), [copy], "once, whatever Message-ID it has");
     assert_eq!(store.message(copy).unwrap().message_id.as_deref(), Some("caabc@mail.gmail.com"), "Gmail's own");

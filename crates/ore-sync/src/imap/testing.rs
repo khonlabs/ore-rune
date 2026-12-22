@@ -10,6 +10,7 @@
 mod commands;
 mod connection;
 pub(crate) mod gmail;
+mod structure;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -57,14 +58,33 @@ struct State {
     /// Every command sent, without its tag, literals and all.
     commands: Vec<String>,
     connections: usize,
-    /// The connection hangs up on the next command, unanswered.
-    hang_up: bool,
+    /// The connection hangs up on a command, unanswered.
+    hang_up: Option<HangUp>,
     /// The mod-sequence of the server's last change.
     modseq: u64,
     /// What happens while connections wait, one each time one starts to.
     idle: VecDeque<Idle>,
     /// Gmail's id for the last message it took in.
     gmail_id: u64,
+}
+
+/// The command a connection hangs up on, unanswered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HangUp {
+    /// The next one, which isn't done.
+    Next,
+    /// The next one that starts so, once it is done.
+    After(&'static str),
+}
+
+impl HangUp {
+    /// Whether the connection hangs up on `command`.
+    fn is_on(self, command: &str) -> bool {
+        match self {
+            Self::Next => true,
+            Self::After(name) => command.starts_with(name),
+        }
+    }
 }
 
 /// What happens on the server as a connection starts to wait (IDLE): what a server tells of
@@ -105,6 +125,8 @@ struct Message {
     labels: Vec<String>,
     gmail_id: u64,
     thread: u64,
+    /// Its structure is described so that no client can read it.
+    unreadable: bool,
 }
 
 impl TestServer {
@@ -157,7 +179,7 @@ impl TestServer {
             mailboxes,
             commands: Vec::new(),
             connections: 0,
-            hang_up: false,
+            hang_up: None,
             modseq: 1,
             idle: VecDeque::new(),
             gmail_id: 1_000,
@@ -219,6 +241,16 @@ impl TestServer {
         self.lock().mailbox_mut(mailbox).unwrap().broken = true;
     }
 
+    /// Has `mailbox`, which refused to be chosen, be chosen again.
+    pub(crate) fn mend_mailbox(&self, mailbox: &str) {
+        self.lock().mailbox_mut(mailbox).unwrap().broken = false;
+    }
+
+    /// Describes the structure of message `uid` of `mailbox` so that no client can read it.
+    pub(crate) fn garble_structure(&self, mailbox: &str, uid: u32) {
+        self.lock().message_mut(mailbox, uid).unreadable = true;
+    }
+
     /// What happens while connections wait: one of `events` each time one starts to, in turn.
     /// Once none is left, the next connection to wait is hung up on.
     pub(crate) fn while_idle(&self, events: impl IntoIterator<Item = Idle>) {
@@ -273,7 +305,13 @@ impl TestServer {
 
     /// Hangs up on the next command, as a server that dropped an idle connection does.
     pub(crate) fn hang_up(&self) {
-        self.lock().hang_up = true;
+        self.lock().hang_up = Some(HangUp::Next);
+    }
+
+    /// Hangs up once it has done the next command that starts with `command`, its answer unsaid: as
+    /// a connection lost on the way back leaves a client not knowing what was done.
+    pub(crate) fn hang_up_after(&self, command: &'static str) {
+        self.lock().hang_up = Some(HangUp::After(command));
     }
 
     /// Takes `password` from now on.
@@ -311,7 +349,8 @@ impl State {
         let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
         let date = date
             .unwrap_or_else(|| Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).expect("a date"));
-        let message = Message { flags, modseq, date, source, labels: Vec::new(), gmail_id, thread: gmail_id };
+        let message =
+            Message { flags, modseq, date, source, labels: Vec::new(), gmail_id, thread: gmail_id, unreadable: false };
         mailbox.add(message)
     }
 
@@ -329,6 +368,11 @@ impl State {
         let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
         mailbox.messages.remove(&uid);
         mailbox.highest_modseq = modseq;
+    }
+
+    fn message_mut(&mut self, mailbox: &str, uid: u32) -> &mut Message {
+        let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
+        mailbox.messages.get_mut(&uid).expect("a message the mailbox has")
     }
 
     fn offers(&self, capability: &str) -> bool {

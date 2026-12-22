@@ -1,7 +1,8 @@
 //! Watching an IMAP account: a connection of its own, one mailbox chosen to look at alone
 //! (EXAMINE), and the server told to say what changes in it (IDLE). Mail arriving or going and
 //! flags changed elsewhere are news of the mailbox's scope. The wait is renewed well before the
-//! server or a router along the way lets go of a connection that has kept quiet.
+//! server or a router along the way lets go of a connection that has kept quiet. The watch's start
+//! is news too: what came since the mailbox was last read is there already, and no wait tells of it.
 //!
 //! An IMAP connection waits on one mailbox. A server of folders is watched in its Inbox, where
 //! mail arrives: what changes in the others waits for the next full pass. Gmail's is watched in
@@ -93,6 +94,7 @@ fn watch_on<S: Private + Wait + Hang>(
     if let Err(error) = client.examine(mailbox.as_str().as_bytes()) {
         return failed(error);
     }
+    news(scope.clone());
     while !handle.is_stopped() {
         match client.idle(RENEW) {
             Ok(heard) if heard.iter().any(is_news) => news(scope.clone()),

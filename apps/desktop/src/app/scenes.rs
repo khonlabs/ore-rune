@@ -5,12 +5,10 @@ use std::sync::Arc;
 
 use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
 use ore_core::chat::{ChatOrder, ConversationView};
-use ore_core::outbox::Failure;
-use ore_core::request::HOLD;
 use ore_core::selection::Event;
 use ore_core::{
-    Account, AccountId, Action, Answer, Directory, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId,
-    Organization, OutboxId, Phase, Prefill, Protocol, Provider, SaveOutcome, Scope, SenderAlias, ServerError, fixture,
+    Account, AccountId, Action, Answer, Directory, MailIntent, MailStore, MailboxId, MailboxRole, MessageId,
+    Organization, Protocol, Provider, Scope, SenderAlias, ServerError, fixture,
 };
 use ore_feature_accounts as accounts;
 use ore_feature_calendar::Kind as CalendarView;
@@ -34,6 +32,7 @@ use super::{App, DemoLinks, DemoUpdates, MAIL_FILE, Mail, Unopened, stamp};
 mod adding;
 mod assistant;
 mod calendar;
+mod composing;
 mod listing;
 mod reconnecting;
 mod workspace;
@@ -42,6 +41,7 @@ use calendar::{
     scene_add_calendar, scene_calendar, scene_calendar_settings, scene_delete_series, scene_details, scene_details_in,
     scene_follow_calendars, scene_read_calendars, scene_search_options,
 };
+use composing::{scene_draft, scene_outbox, scene_unsaved};
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
 pub(crate) type Scene = (&'static str, fn(&mut App));
@@ -295,7 +295,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // What went wrong, and what a change did with the way to take it back.
     ("notices", |s: &mut App| {
-        s.tell("Couldn’t save your changes: disk full. Ore tries again with the next one.".to_owned());
+        s.tell("Couldn’t save your changes: disk full. Ore keeps them and tries again.".to_owned());
         scene_reading(s, fixture::PERSONAL_INBOX);
         if let Some(open) = s.selection.open() {
             s.perform(MailIntent::one(Action::Archive, open));
@@ -332,6 +332,8 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // …its writing assistant open, the keyboard in it.
     ("compose-assist", assistant::writing),
+    // …going on with a draft that has left Drafts since, sent from the person's phone say.
+    ("compose-draft-left", composing::draft_left),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
     // with a notice keeping clear of them.
     ("reply", |s: &mut App| {
@@ -729,68 +731,5 @@ fn scene_account(s: &mut App) {
     s.settings.open();
     if let Some(work) = s.store.account(fixture::WORK) {
         s.settings.open_account(work);
-    }
-}
-
-/// A message from the work account to `to` about `subject`, for a scene.
-fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft> {
-    let id = s.new_draft_id();
-    let account = s.store.account(fixture::WORK)?;
-    let mut draft = Draft::start(id, &Prefill::default(), account);
-    draft.to = to.to_owned();
-    draft.subject = subject.to_owned();
-    draft.text.insert_str(0, "Here it is, as we said.");
-    Some(draft)
-}
-
-/// Three messages sent whose first tries failed: refused, lost on the way, and turned back for
-/// now. Each with whether it may have arrived.
-fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
-    let now = format::now();
-    let tries = [
-        (
-            "Quarterly plan",
-            "pim@ore.example",
-            Failure::Refused("550 5.1.1 pim@ore.example: no such user here.".to_owned()),
-        ),
-        (
-            "สัญญาเช่าออฟฟิศ",
-            "Ploy Srisuk <ploy@ore.example>, anan@example.org",
-            Failure::Uncertain("The connection closed before the server answered.".to_owned()),
-        ),
-        ("Release notes 0.4", "team@ore.example", Failure::Later("The server didn’t answer.".to_owned())),
-    ];
-    let mut sent = Vec::new();
-    for (subject, to, failure) in tries {
-        let Some(draft) = scene_draft(s, subject, to) else { continue };
-        let stamp = stamp(now);
-        match s.store.queue(draft, stamp, now) {
-            Ok(id) => {
-                s.store.send_due(now);
-                s.store.not_delivered(id, failure, now);
-                let maybe_sent =
-                    matches!(s.store.queued(id).map(|q| &q.phase), Some(Phase::Unsent { maybe_sent: true, .. }));
-                sent.push((maybe_sent, id));
-            }
-            Err(err) => s.report(err),
-        }
-    }
-    sent
-}
-
-/// A draft of the demo account's that its server refused to keep, as one too large to keep.
-fn scene_unsaved(s: &mut App) {
-    let now = format::now();
-    let id = s.new_draft_id();
-    let Some(account) = s.store.account(demo::ACCOUNT) else { return };
-    let mut draft = Draft::start(id, &Prefill::default(), account);
-    draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
-    draft.subject = "Site photos, all 214".to_owned();
-    if let Err(err) = s.store.save_draft(draft, None, stamp(now - HOLD)) {
-        return s.report(err);
-    }
-    let why = "552 5.3.4 The message is larger than the server keeps in Drafts.";
-    for save in s.store.claim_saves(demo::ACCOUNT, now) {
-        s.store.answer_save(&save, SaveOutcome::Refused(why.to_owned()), now);
     }
 }

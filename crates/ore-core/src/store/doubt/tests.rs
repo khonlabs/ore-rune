@@ -1,9 +1,9 @@
 use jiff::SignedDuration;
 
-use crate::store::sync::tests::{HOME, at, header, inbox, listed, mailbox, name, named, reference, upserts};
+use crate::store::sync::tests::{HOME, WORK, at, header, inbox, listed, mailbox, name, named, reference, upserts};
 use crate::{
     Action, Category, ChangeSet, Cursors, Flags, Header, MailIntent, MailStore, Outcome, RemoteRef, Standing, Survey,
-    SyncCursor,
+    SyncCursor, SyncScope,
 };
 
 fn cursor(at: &str) -> SyncCursor {
@@ -127,6 +127,25 @@ fn what_a_search_says_of_a_message_here_by_now_is_left() {
     assert!(store.message(named(&store, HOME, "old")).unwrap().is_read());
 }
 
+/// A search asked before the person deleted a message for good answers after Gmail had it in its
+/// Trash: it says how the message stood then.
+#[test]
+fn what_a_search_says_of_a_message_deleted_for_good_since_doesnt_bring_it_back() {
+    let mut store = listed();
+    let mail = || upserts(SyncScope::Account, vec![header("w1", &["INBOX"], 5)]);
+    store.apply_changes(WORK, mail()).unwrap();
+    let deleted = named(&store, WORK, "w1");
+    store.apply(&MailIntent::one(Action::DeleteForever, deleted), at(0)).unwrap();
+    assert_eq!(store.take_thread(WORK, &Cursors::new(), vec![mail()]).unwrap(), [], "yet to be asked");
+    let calls = store.claim(WORK, at(0));
+    store.answer(&calls[0], done(), at(1));
+    assert_eq!(store.take_thread(WORK, &Cursors::new(), vec![mail()]).unwrap(), [], "in Gmail's Trash");
+    assert!(store.message_named(WORK, &reference("w1")).is_none());
+
+    store.apply_changes(WORK, mail()).unwrap();
+    assert!(store.message_named(WORK, &reference("w1")).is_some(), "sync says it was put back");
+}
+
 /// How the message `header` describes stands on its server.
 fn standing(header: &Header) -> (RemoteRef, Standing) {
     let standing = Standing { mailboxes: header.mailboxes.clone(), flags: header.flags, category: header.category };
@@ -144,13 +163,14 @@ fn messages_a_survey_has_otherwise_are_asked_for_again() {
     store.apply(&MailIntent::one(Action::Archive, alike), at(0)).unwrap();
 
     let [alike, read, moved, sorted, _] = mail.try_into().unwrap();
-    let survey = Survey::from([
+    let standings = [
         standing(&Header { flags: Flags::ANSWERED, ..alike }),
         standing(&Header { flags: Flags::SEEN, ..read }),
         standing(&header("moved", &["Archive"], 5)),
         standing(&Header { category: Category::Updates, ..sorted }),
         standing(&header("lacking", &["INBOX"], 5)),
-    ]);
+    ];
+    let survey = Survey { standings: standings.into(), lacking: Vec::new() };
     assert_eq!(moved.mailboxes, [name("INBOX")]);
     assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 4);
     assert_eq!(store.claim_doubtful(HOME, at(1)), ["gone", "moved", "read", "sorted"].map(reference));
@@ -159,11 +179,35 @@ fn messages_a_survey_has_otherwise_are_asked_for_again() {
 }
 
 #[test]
+fn mail_a_survey_finds_ore_lacks_is_asked_for_unless_sync_brings_it_first() {
+    let mut store = listed();
+    let mail = ["deleted", "here"].map(|remote| header(remote, &["INBOX"], 5));
+    store.apply_changes(HOME, upserts(inbox(), mail.into())).unwrap();
+    let deleted = named(&store, HOME, "deleted");
+    store.apply(&MailIntent::one(Action::DeleteForever, deleted), at(0)).unwrap();
+
+    let mail = ["deleted", "here", "missed", "late"].map(|remote| header(remote, &["INBOX"], 5));
+    let survey = Survey {
+        standings: mail.iter().map(standing).collect(),
+        lacking: mail.iter().map(|header| header.reference.clone()).collect(),
+    };
+    assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 2, "one is here, and one was deleted here");
+    let [_, _, missed, late] = mail;
+    store.apply_changes(HOME, upserts(inbox(), vec![late])).unwrap();
+    assert_eq!(store.claim_doubtful(HOME, at(1)), std::slice::from_ref(&missed.reference));
+
+    store.apply_changes(HOME, upserts(inbox(), vec![missed.clone()])).unwrap();
+    store.answer_doubtful(HOME, &[missed.reference], &done(), at(2));
+    assert!(store.message_named(HOME, &reference("missed")).is_some());
+    assert_eq!(store.requests_due(HOME), Some(at(0)), "only the deletion is left to ask");
+}
+
+#[test]
 fn messages_in_doubt_are_asked_for_a_few_at_a_time() {
     let mut store = listed();
     let mail = (0..30).map(|n| header(&format!("{n:02}"), &["INBOX"], n)).collect();
     store.apply_changes(HOME, upserts(inbox(), mail)).unwrap();
-    store.doubt_unlike(HOME, &Survey::new(), at(100));
+    store.doubt_unlike(HOME, &Survey::default(), at(100));
     assert_eq!(store.claim_doubtful(HOME, at(100)).len(), 20);
     let next = at(100) + SignedDuration::from_secs(30);
     store.hurry(HOME, at(101));

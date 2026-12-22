@@ -66,7 +66,7 @@ impl App {
                     true
                 }
                 Done::SaveFailed(why) => {
-                    self.tell(format!("Couldn’t save your changes: {why}. Ore tries again with the next one."));
+                    self.tell(format!("Couldn’t save your changes: {why}. Ore keeps them and tries again."));
                     false
                 }
                 Done::Noted(going) => {

@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use ore_core::{Flags, Header, Progress, Reading, RemoteRef, ServerError, SyncCursor, SyncState, Timestamp};
+use ore_core::{
+    Attachments, Flags, Header, Progress, Reading, RemoteRef, ServerError, SyncCursor, SyncState, Timestamp,
+};
 
 use super::super::names::Name;
 use super::super::testing::{Held, TestServer, named, note, scope};
@@ -178,6 +180,7 @@ fn a_cursor_the_session_didnt_write_has_the_mailbox_read_anew() {
     let state = SyncState {
         progress: Progress { cursor: Some(SyncCursor::new("imap0 7")), reached_end: true, caught_up: true },
         known: HashSet::from([named("INBOX", 101, 1)]),
+        ..SyncState::default()
     };
     let synced = server.session().sync(&scope("INBOX"), &state).unwrap();
     assert!(synced.reset);
@@ -241,6 +244,58 @@ fn a_list_shows_files_and_previews_without_the_whole_message_read() {
     assert_eq!(read_whole, None, "neither a message nor its file is read whole");
 }
 
+/// A note with another message attached, as a bounce carries the one it returns: written to two
+/// people, in two versions.
+fn with_a_message_attached() -> String {
+    "From: Mail System <mailer@example.org>\r\nTo: Me <me@example.com>\r\nSubject: Returned\r\n\
+     Date: Fri, 4 Jan 2030 09:00:00 +0000\r\nMessage-ID: <returned@example.org>\r\nMIME-Version: 1.0\r\n\
+     Content-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n\
+     --b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nIt didn't arrive.\r\n\
+     --b1\r\nContent-Type: message/rfc822\r\n\
+     Content-Disposition: attachment; filename=\"plan.eml\"\r\n\r\n\
+     From: Me <me@example.com>\r\nTo: Anan <anan@example.org>, Ploy <ploy@example.com>\r\n\
+     Subject: Plan\r\nMessage-ID: <plan@example.com>\r\nMIME-Version: 1.0\r\n\
+     Content-Type: multipart/alternative; boundary=\"b2\"\r\n\r\n\
+     --b2\r\nContent-Type: text/plain\r\n\r\nLunch?\r\n\
+     --b2\r\nContent-Type: text/html\r\n\r\n<p>Lunch?</p>\r\n--b2--\r\n\
+     --b1--\r\n"
+        .to_owned()
+}
+
+#[test]
+fn a_message_with_another_attached_is_listed_with_it_as_a_file() {
+    let server = TestServer::new();
+    server.deliver("INBOX", &with_a_message_attached(), &[]);
+    let mut held = Held::default();
+    held.sync_through(&mut server.session(), &scope("INBOX"));
+    let returned = &held.messages[&named("INBOX", 101, 1)];
+    assert_eq!(returned.preview, "It didn't arrive.");
+    let files: Vec<(&str, &str)> =
+        returned.attachments.listed().iter().map(|file| (file.name.as_str(), file.mime_type.as_str())).collect();
+    assert_eq!(files, [("plan.eml", "message/rfc822")]);
+}
+
+#[test]
+fn a_message_whose_structure_cant_be_read_is_listed_from_its_header_and_costs_the_others_nothing() {
+    let server = TestServer::new();
+    server.deliver("INBOX", &note(1), &[]);
+    server.deliver("INBOX", &note(2), &["\\Seen"]);
+    server.deliver("INBOX", &with_file(), &[]);
+    server.deliver("INBOX", &note(4), &[]);
+    server.garble_structure("INBOX", 2);
+    server.garble_structure("INBOX", 3);
+    let mut held = Held::default();
+    held.sync_through(&mut server.session(), &scope("INBOX"));
+
+    assert_eq!(held.subjects(), ["Note 4", "Plan", "Note 2", "Note 1"]);
+    assert_eq!(server.connections(), 1, "the conversation goes on");
+    let listed = |uid| &held.messages[&named("INBOX", 101, uid)];
+    assert_eq!(listed(1).preview, "What note 1 says.");
+    assert_eq!((listed(2).flags, listed(2).size), (Flags::SEEN, Some(note(2).len() as u64)));
+    assert_eq!(listed(2).attachments, Attachments::Unlisted { files: false }, "its header says it is text alone");
+    assert_eq!(listed(3).attachments, Attachments::Unlisted { files: true }, "its header says it carries more");
+}
+
 #[test]
 fn messages_are_read_again_by_name() {
     let (server, _) = read_through(3);
@@ -271,6 +326,15 @@ fn messages_of_a_mailbox_the_server_fails_to_read_dont_vanish() {
     server.break_mailbox("INBOX");
     let refetched = server.session().refetch(&[named("INBOX", 101, 1)]);
     assert!(matches!(refetched, Err(ServerError::Refused(_))), "{refetched:?}");
+}
+
+#[test]
+fn a_message_of_a_mailbox_the_server_fails_to_read_isnt_said_to_be_gone() {
+    let (server, _) = read_through(1);
+    server.break_mailbox("INBOX");
+    let source = server.session().source(&named("INBOX", 101, 1));
+    let Err(ServerError::Refused(why)) = source else { panic!("refused: {source:?}") };
+    assert!(why.contains("Something went wrong with that mailbox"), "{why}");
 }
 
 #[test]

@@ -7,6 +7,7 @@ use super::{
     Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
 };
 use crate::Session;
+use crate::demo::DemoSession;
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
 
 fn call(work: Work, references: &[&str]) -> Call {
@@ -91,13 +92,18 @@ fn a_deletion_the_server_refuses_is_read_back_with_its_mailboxes() {
 fn a_failure_that_stops_everything_leaves_the_calls_and_drafts_after_it_for_later() {
     let server = server();
     server.fail_with(Some(offline()));
-    let calls = vec![call(read(), &["m1"]), call(Work::DeleteForever, &["m2"])];
+    let calls = vec![call(read(), &["m1"]), call(Work::DeleteForever, &["m2"]), call(read(), &["m3"])];
     let saves = vec![draft_save(Some("d1"))];
     let done = run(&mut server.session(), Job::Perform { calls: calls.clone(), saves: saves.clone() });
-    let later: Vec<Answer> = calls.into_iter().map(|call| Answer { call, reply: Reply::Later }).collect();
-    let unsaved = saves.into_iter().map(|save| SaveAnswer { save, reply: SaveReply::Later }).collect();
+    let later: Vec<Answer> = calls.iter().map(|call| Answer { call: call.clone(), reply: Reply::Later }).collect();
+    let unsaved = saves.iter().map(|save| SaveAnswer { save: save.clone(), reply: SaveReply::Later }).collect();
     assert_eq!(done, Done::Performed(Performed { answers: later, saves: unsaved, failure: Some(offline()) }));
-    assert_eq!(server.calls(), 1, "nothing after the first was tried");
+    assert_eq!(server.calls(), 2, "one more tells that it is the server, and nothing after it is tried");
+
+    // One that asks Ore to slow down, or turns it away, says so for all of it.
+    server.fail_with(Some(ServerError::RateLimited("Slow down.".to_owned())));
+    run(&mut server.session(), Job::Perform { calls, saves });
+    assert_eq!(server.calls(), 3);
 }
 
 #[test]
@@ -179,6 +185,71 @@ impl Session for Stubborn {
     fn search_thread(&mut self, _: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
         Err(ServerError::Refused("No.".to_owned()))
     }
+}
+
+/// A session with a demo server that answers all but what is asked of `dropped`, for which no answer
+/// ever comes, as from a server that fails on one message.
+pub(crate) struct Dropping {
+    pub(crate) session: DemoSession,
+    pub(crate) dropped: RemoteRef,
+}
+
+impl Session for Dropping {
+    fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
+        self.session.mailboxes()
+    }
+
+    fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
+        self.session.scopes(mailboxes)
+    }
+
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        self.session.sync(scope, state)
+    }
+
+    fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        self.session.older(scope, state)
+    }
+
+    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        if call.references.contains(&self.dropped) { Err(offline()) } else { self.session.perform(call) }
+    }
+
+    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+        self.session.save_draft(save, source)
+    }
+
+    fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
+        self.session.refetch(references)
+    }
+
+    fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        self.session.source(reference)
+    }
+
+    fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
+        self.session.search(search, found)
+    }
+
+    fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        self.session.search_thread(thread)
+    }
+}
+
+#[test]
+fn a_call_the_server_keeps_dropping_holds_up_none_after_it() {
+    let server = server();
+    let mut session = Dropping { session: server.session(), dropped: reference("m1") };
+    let calls = vec![call(read(), &["m1"]), call(read(), &["m2"]), call(Work::DeleteForever, &["m3"])];
+    let Done::Performed(done) = run(&mut session, perform(calls)) else { panic!() };
+    let replies: Vec<&Reply> = done.answers.iter().map(|answer| &answer.reply).collect();
+    assert_eq!(replies, [&Reply::Later, &Reply::Done(Vec::new()), &Reply::Done(Vec::new())]);
+    assert_eq!(done.failure, None, "the server answered the rest: it is there");
+
+    // On its own, nothing tells it from a server that is gone.
+    let alone = call(read(), &["m1"]);
+    let done = run(&mut session, perform(vec![alone.clone()]));
+    assert_eq!(done, performed(vec![Answer { call: alone, reply: Reply::Later }], Some(offline())));
 }
 
 #[test]

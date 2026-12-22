@@ -1,4 +1,4 @@
-use ore_core::{RemoteMailboxId, SyncScope};
+use ore_core::{Attachments, RemoteMailboxId, ServerError, SyncScope, SyncState};
 
 use crate::Session;
 use crate::imap::testing::gmail::{ALL_MAIL, SPAM, TRASH, in_all_mail, in_spam, in_trash};
@@ -103,6 +103,66 @@ fn a_folder_numbered_afresh_is_read_anew_the_names_it_had_gone() {
     assert_eq!(changes.vanished, [in_trash(1)]);
     let renamed = crate::imap::testing::named(TRASH, server.validity(TRASH), 1);
     assert_eq!(changes.upserts.iter().map(|header| header.reference.clone()).collect::<Vec<_>>(), [renamed]);
+    assert_eq!(held.messages.len(), 5);
+}
+
+#[test]
+fn a_folder_gmail_wont_open_leaves_the_rest_read_and_its_own_mail_as_it_was() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.break_mailbox(TRASH);
+    server.break_mailbox(SPAM);
+    server.deliver_labelled(ALL_MAIL, &note(6), &[], &["\\Inbox"]);
+    server.deliver_labelled(TRASH, &note(7), &[], &[]);
+    server.expunge(ALL_MAIL, 2);
+    let taken = held.sync_through(&mut session, &SyncScope::Account);
+    assert_eq!(taken.last().unwrap().vanished, [in_all_mail(2)], "what Trash and Spam hold isn't known to be gone");
+    let mut subjects = held.subjects();
+    subjects.sort();
+    assert_eq!(subjects, ["Note 1", "Note 3", "Note 4", "Note 5", "Note 6"]);
+
+    server.mend_mailbox(TRASH);
+    server.mend_mailbox(SPAM);
+    let taken = held.sync_through(&mut session, &SyncScope::Account);
+    let listed: Vec<&str> =
+        taken.iter().flat_map(|changes| &changes.upserts).map(|header| header.subject.as_str()).collect();
+    assert_eq!(listed, ["Note 7"], "read on from where it was read to");
+    assert!(taken.iter().all(|changes| changes.vanished.is_empty()));
+}
+
+#[test]
+fn a_folder_never_read_yet_is_read_once_gmail_opens_it() {
+    let server = gmail();
+    server.break_mailbox(SPAM);
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    assert_eq!(held.messages.len(), 4);
+    server.mend_mailbox(SPAM);
+    held.sync_through(&mut session, &SyncScope::Account);
+    assert!(held.messages.contains_key(&in_spam(1)));
+}
+
+#[test]
+fn an_account_whose_all_mail_wont_open_isnt_read() {
+    let server = gmail();
+    server.break_mailbox(ALL_MAIL);
+    let synced = server.gmail_session().sync(&SyncScope::Account, &SyncState::default());
+    assert!(matches!(synced, Err(ServerError::Refused(_))), "{synced:?}");
+}
+
+#[test]
+fn a_message_whose_structure_cant_be_read_is_listed_with_its_labels() {
+    let server = gmail();
+    server.garble_structure(ALL_MAIL, 1);
+    let mut held = Held::default();
+    held.sync_through(&mut server.gmail_session(), &SyncScope::Account);
+    let listed = &held.messages[&in_all_mail(1)];
+    assert_eq!(listed.mailboxes, mailboxes(&["INBOX", "[Gmail]/Important", "Work"]));
+    assert_eq!(listed.thread_hint, Some(format!("{:x}", server.thread(ALL_MAIL, 1))));
+    assert_eq!(listed.attachments, Attachments::Unlisted { files: false });
     assert_eq!(held.messages.len(), 5);
 }
 

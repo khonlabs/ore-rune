@@ -53,14 +53,18 @@ pub(crate) fn close_as_is<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(mut composer) = host.dock_mut().remove(id) else { return };
     let Some(writing) = composer.writing_mut() else { return };
     writing.coming.clear();
+    // What left Drafts by other hands is dealt with: it isn't deleted for good from where it is.
+    let left = writing.has_left();
     let effect = writing.leave();
     let holds_theirs = composer.holds_theirs();
     let Stage::Writing(writing) = composer.stage else { return };
-    let Writing { draft, taken_from, .. } = *writing;
+    let Writing { draft, filed, .. } = *writing;
     if !holds_theirs {
-        host.discard_draft(&draft.id, taken_from);
+        if !left {
+            host.discard_draft(&draft.id, filed);
+        }
     } else if effect == Effect::Save {
-        host.save_draft(draft, taken_from);
+        host.save_draft(draft, filed);
     }
 }
 
@@ -77,8 +81,13 @@ pub(crate) fn ask_to_discard<H: ComposerHost>(host: &mut H, id: ComposerId) {
 /// Closes composer `id` and throws its draft away, here and wherever it was kept.
 pub(crate) fn discard<H: ComposerHost>(host: &mut H, id: ComposerId) {
     if let Some(writing) = take(host, id) {
-        host.discard_draft(&writing.draft.id, writing.taken_from);
+        host.discard_draft(&writing.draft.id, writing.filed);
     }
+}
+
+/// Closes composer `id`, whose draft left Drafts by other hands, and leaves it at that.
+pub(crate) fn let_go<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    take(host, id);
 }
 
 /// When a message is to go.
@@ -125,9 +134,15 @@ pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, as
 /// from, an address its account sends from no more, no one to send it to, or an entry in To, Cc or
 /// Bcc that names no address), or, unless
 /// `asked` already, asking whether to send it as it is, as Gmail asks: with nothing in it, or a file
-/// spoken of but none attached.
+/// spoken of but none attached. One whose draft left Drafts by other hands asks about that first,
+/// however it is sent: it may have gone already, from the person's phone say.
 fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Asked) -> Option<Draft> {
     if !host.dock().can_send(id) {
+        return None;
+    }
+    following::follow_drafts(host);
+    if host.dock().writing(id)?.has_left() {
+        ask(host, id, Asking::Left);
         return None;
     }
     if host.dock_mut().writing_mut(id)?.settle() {
@@ -166,12 +181,12 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
         return None;
     }
     let kept = following::is_kept_somewhere(host, id);
-    let Writing { draft, taken_from, .. } = *take(host, id)?;
+    let Writing { draft, filed, .. } = *take(host, id)?;
     if kept {
-        host.save_draft(draft.clone(), taken_from);
+        host.save_draft(draft.clone(), filed);
     } else {
         // Nowhere to keep it: what it was taken up from goes all the same, as this is that draft.
-        host.discard_draft(&draft.id, taken_from);
+        host.discard_draft(&draft.id, filed);
     }
     Some(draft)
 }

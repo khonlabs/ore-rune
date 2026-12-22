@@ -119,9 +119,9 @@ fn page_key(open: MessageId) -> String {
     format!("reader-{}", open.0)
 }
 
-/// The conversation's subject, flagged and marked important when the open message is, and marked
-/// when it is muted; under it, while it holds more than one message, the faces of who wrote and
-/// how many messages there are, `count`.
+/// The conversation's subject, flagged and marked important while any of it is, as its row in the
+/// list shows it, and marked when it is muted; under it, while it holds more than one message, the
+/// faces of who wrote and how many messages there are, `count`.
 pub(crate) fn header<H: ReaderHost>(host: &H, open: &Message, count: usize, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let subject = text(open.display_subject().to_owned())
@@ -133,23 +133,20 @@ pub(crate) fn header<H: ReaderHost>(host: &H, open: &Message, count: usize, sche
         .min_w(0.0)
         .role("heading");
     let mut subject = row().w_full().gap(space::SM).child(widgets::selectable(k, subject));
-    if open.is_flagged() {
+    let store = host.store();
+    let whole = host.whole_rows(&[open.id]).concat();
+    let any = |is: &dyn Fn(&Message) -> bool| whole.iter().any(|id| store.message(*id).is_some_and(is));
+    if any(&Message::is_flagged) {
         // Level with the subject's first line.
         let flag = icon(&icons::FLAG_FILLED, 16.0).key("reader-flagged").color(scheme.signal).label("Flagged");
         subject = subject.child(el().h(display::title(k).line_height).center().child(flag));
     }
-    // Important while any of the conversation is, as its row in the list shows it.
-    let store = host.store();
-    if host
-        .marked_together(&[open.id])
-        .iter()
-        .any(|id| store.message(*id).and_then(|m| store.importance(m)) == Some(true))
-    {
+    if any(&|message| store.importance(message) == Some(true)) {
         let important =
             icon(&icons::IMPORTANT_FILLED, 16.0).key("reader-important").color(k.c.icon_muted).label("Important");
         subject = subject.child(el().h(display::title(k).line_height).center().child(important));
     }
-    if host.store().is_muted(open.id) {
+    if store.is_muted(open.id) {
         let muted = icon(&icons::MUTE, 16.0).key("reader-muted").color(k.c.icon_muted).label("Muted");
         subject = subject.child(el().h(display::title(k).line_height).center().child(muted));
     }

@@ -71,6 +71,14 @@ impl History {
         self.changes.remove(at).map(|(_, change)| change)
     }
 
+    /// Has taking `change` back take back `more` too, what the same change did to mail that came
+    /// after it. Nothing once the change is let go of.
+    pub(crate) fn join(&mut self, change: ChangeId, more: Undo) {
+        if let Some((_, Change::Mail(undo))) = self.changes.iter_mut().find(|(id, _)| *id == change) {
+            undo.join(more);
+        }
+    }
+
     /// Lets go of every change `gone` says has nothing left to take back. Gives them, for their
     /// notices to close.
     pub(crate) fn forget(&mut self, gone: impl Fn(&Change) -> bool) -> Vec<ChangeId> {
@@ -113,6 +121,7 @@ impl App {
 
     fn take_back_mail(&mut self, change: ChangeId, undo: &Undo, now: f64) {
         self.store.undo(undo, format::now());
+        self.threads_unchanged(change);
         self.notices.withdraw(change, now);
         // What the change took away is back, chosen again where it was, and as it was: being
         // shown again doesn't read it.

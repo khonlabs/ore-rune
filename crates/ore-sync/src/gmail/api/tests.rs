@@ -72,8 +72,8 @@ fn a_batch_asks_many_at_once_and_what_couldnt_be_done_meanwhile_again_once_the_a
     let stopwatch = Stopwatch::new();
     let api = Api::new(google.clone(), tokens(google.clone()), stopwatch.clone());
     let answered = api.batch(&messages(&["a", "b", "c", "d", "e"])).unwrap();
-    let found = |id: &str| Some(format!(r#"{{"id":"{id}"}}"#).into_bytes());
-    assert_eq!(answered, [found("a"), None, found("c"), found("d"), found("e")]);
+    let found = |id: &str| Ok(Some(format!(r#"{{"id":"{id}"}}"#).into_bytes()));
+    assert_eq!(answered, [found("a"), Ok(None), found("c"), found("d"), found("e")]);
     let asked = google.asked();
     assert_eq!(asked[0].url, "https://gmail.googleapis.com/batch/gmail/v1");
     assert!(asked[0].headers.contains(&("Content-Type", "multipart/mixed; boundary==_ore_batch_0".to_owned())));
@@ -116,6 +116,23 @@ fn a_batch_costs_what_its_requests_do_and_waits_for_room_in_the_accounts_quota()
     assert_eq!(answered.len(), 100);
     assert_eq!(google.asked().len(), 5);
     assert_eq!(stopwatch.waits(), [SignedDuration::from_mins(1)], "the fifth waits for the first to leave the minute");
+}
+
+#[test]
+fn what_gmail_fails_on_alone_fails_alone() {
+    let refusal = r#"{"error":{"code":400,"message":"Invalid id value"}}"#;
+    let google = Scripted::answering(vec![
+        batch_answer(&[(200, r#"{"id":"a"}"#), (500, "{}"), (400, refusal)]),
+        batch_answer(&[(500, "{}")]),
+    ]);
+    let stopwatch = Stopwatch::new();
+    let api = Api::new(google.clone(), tokens(google.clone()), stopwatch.clone());
+    let answered = api.batch(&messages(&["a", "b", "c"])).unwrap();
+    assert_eq!(answered[0], Ok(Some(br#"{"id":"a"}"#.to_vec())));
+    assert!(matches!(answered[1], Err(ServerError::Unavailable(_))), "{:?}", answered[1]);
+    assert!(matches!(answered[2], Err(ServerError::Refused(_))), "{:?}", answered[2]);
+    assert_eq!(google.asked().len(), 2, "asked once more");
+    assert_eq!(stopwatch.waits(), [], "and nothing else the account asks waits for it");
 }
 
 #[test]

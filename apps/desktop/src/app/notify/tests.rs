@@ -281,6 +281,35 @@ fn the_buttons_of_a_notification_do_what_they_say_where_ore_is() {
     assert!(rt.state.store.message(m4).is_none() && rt.find("composer-2-panel").is_none(), "nothing is left to do");
 }
 
+/// A notification names one message, and its buttons act on the conversation, as the window's do:
+/// Gmail keeps one in the Inbox, and unread, while any message of it is.
+#[test]
+fn the_buttons_of_a_notification_act_on_the_whole_conversation() {
+    for (button, role) in [("read", None), ("archive", Some(MailboxRole::Archive)), ("trash", Some(MailboxRole::Trash))]
+    {
+        let server = server();
+        let (mut rt, woken, notifier) = allowed(&server);
+        server.put(Header {
+            subject: "Re: About m1".to_owned(),
+            in_reply_to: header("m1").message_id,
+            references: header("m1").message_id.into_iter().collect(),
+            ..header("m2")
+        });
+        rt.update(|app, _| assert!(app.get_mail()));
+        settle(&mut rt, &woken);
+        let both = ["m1", "m2"].map(|remote| named(&rt.state, remote).unwrap());
+        let of = |rt: &Runtime<App>| both.map(|id| rt.state.store.message(id).unwrap().clone());
+        assert_eq!(of(&rt)[0].thread, of(&rt)[1].thread, "one conversation");
+        notifier.take_asked_once(any_post);
+
+        click(&mut rt, &woken, &notifier, &format!("mail.{}", both[1].0), Some(button));
+        match role.map(|role| rt.state.store.mailbox_with_role(SYNCED, role).unwrap().id) {
+            Some(mailbox) => assert!(of(&rt).iter().all(|m| m.is_filed_in(mailbox)), "{button}"),
+            None => assert!(of(&rt).iter().all(|m| m.is_read()), "{button}"),
+        }
+    }
+}
+
 #[test]
 fn mail_that_comes_while_notifications_are_off_is_never_told_of() {
     let server = server();

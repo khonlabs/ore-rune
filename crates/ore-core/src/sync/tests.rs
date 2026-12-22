@@ -1,6 +1,6 @@
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Effect, Event, FULL_PASS_EVERY, Last, ServerError, State, Status, step};
+use super::{Effect, Event, FULL_PASS_EVERY, Last, Order, ServerError, State, Status, step};
 use crate::{RemoteMailboxId, SyncScope};
 
 fn at(seconds: i64) -> Timestamp {
@@ -38,8 +38,14 @@ fn finish(state: &mut State, end: Timestamp) {
     assert_eq!(step(state, Event::Synced { more: false }, end), Effect::Changed);
 }
 
+/// An account paused from 0 to 30.
 fn paused(error: ServerError, failures: u32) -> State {
-    State::Paused { until: at(30), error, failures }
+    paused_from(0, 30, error, failures)
+}
+
+/// An account paused from `since` to `until` by a failure met reading.
+fn paused_from(since: i64, until: i64, error: ServerError, failures: u32) -> State {
+    State::Paused { since: at(since), until: at(until), error, failures, order: Order::HandOverFirst }
 }
 
 #[test]
@@ -198,17 +204,52 @@ fn a_scope_pushed_before_the_listing_or_while_planned_is_read_once() {
 }
 
 #[test]
-fn a_pushed_scope_that_cant_be_read_leaves_the_account_resting_or_paused_as_any_job_does() {
+fn an_account_whose_worker_stopped_reads_first_and_hands_over_last() {
+    let mut state = State::restarted(at(0));
+    assert_eq!(step(&mut state, Event::Refresh, at(0)), Effect::List { hurry: true }, "what waits is due with it");
+    step(&mut state, Event::Due, at(1));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(1)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(2)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, at(3)), Effect::Changed);
+    step(&mut state, Event::Refresh, at(4));
+    step(&mut state, Event::Due, at(4));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(5)), Effect::Perform, "handed over first again");
+}
+
+#[test]
+fn a_pushed_scope_that_cant_be_read_is_told_and_read_again_soon_with_the_rest() {
     let mut state = reading_inbox();
     finish(&mut state, at(10));
-    let resting = state.clone();
     step(&mut state, Event::Pushed(inbox()), at(20));
     assert_eq!(step(&mut state, Event::Failed(refused()), at(21)), Effect::Changed);
-    assert_eq!(state, resting, "the next full pass tells of it");
+    assert_eq!(state.status(), Status::Failed(refused()), "what the server told of isn’t here");
+    assert_eq!(state.synced_at(), Some(at(10)), "the last full pass reached the server as before");
+    assert_eq!(state.next_tick(), Some(at(51)), "the server may never tell of it again");
+    assert_eq!(step(&mut state, Event::Tick, at(51)), Effect::List { hurry: true });
 
+    // A full pass that can't read it either: no reason to hurry the next, whatever the server tells.
+    step(&mut state, Event::Listed(vec![inbox(), archive()]), at(52));
+    step(&mut state, Event::Failed(refused()), at(53));
+    step(&mut state, Event::Synced { more: false }, at(54));
+    assert_eq!(state.next_tick(), Some(at(54) + FULL_PASS_EVERY));
+    step(&mut state, Event::Pushed(inbox()), at(60));
+    step(&mut state, Event::Failed(refused()), at(61));
+    assert_eq!(state.next_tick(), Some(at(54) + FULL_PASS_EVERY));
+    assert_eq!(state.status(), Status::Failed(refused()));
+
+    // Read at last, it is in step again.
+    step(&mut state, Event::Pushed(inbox()), at(70));
+    step(&mut state, Event::Synced { more: false }, at(71));
+    assert_eq!(state.status(), Status::Updated(Some(at(54))));
+}
+
+#[test]
+fn a_pushed_scope_met_by_a_failure_that_stops_everything_pauses_as_any_job_does() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(10));
     step(&mut state, Event::Pushed(inbox()), at(30));
     assert_eq!(step(&mut state, Event::Failed(offline()), at(31)), Effect::Changed);
-    assert_eq!(state, State::Paused { until: at(61), error: offline(), failures: 1 });
+    assert!(matches!(state, State::Paused { until, failures: 1, .. } if until == at(61)), "{state:?}");
 }
 
 #[test]
@@ -338,20 +379,20 @@ fn mailboxes_that_cant_be_listed_fail_the_pass_until_the_next() {
 fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
     let mut state = reading_inbox();
     assert_eq!(step(&mut state, Event::Failed(offline()), at(2)), Effect::Changed);
-    assert_eq!(state, State::Paused { until: at(32), error: offline(), failures: 1 });
+    assert_eq!(state, paused_from(2, 32, offline(), 1));
     assert_eq!(state.next_tick(), Some(at(32)));
 
     assert_eq!(step(&mut state, Event::Tick, at(31)), Effect::None, "not over yet");
     assert_eq!(step(&mut state, Event::Due, at(31)), Effect::None, "nothing is asked while paused");
     assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
     step(&mut state, Event::Failed(offline()), at(33));
-    assert_eq!(state, State::Paused { until: at(93), error: offline(), failures: 2 });
+    assert_eq!(state, paused_from(33, 93, offline(), 2));
 
     // The server answers: the next failure starts again from the first wait.
     step(&mut state, Event::Tick, at(93));
     step(&mut state, Event::Listed(vec![inbox()]), at(94));
     step(&mut state, Event::Failed(offline()), at(95));
-    assert_eq!(state, State::Paused { until: at(125), error: offline(), failures: 1 });
+    assert_eq!(state, paused_from(95, 125, offline(), 1));
 }
 
 #[test]
@@ -360,7 +401,7 @@ fn another_kind_of_failure_starts_its_own_count() {
     let mut state = paused(offline(), 4);
     step(&mut state, Event::Tick, at(30));
     step(&mut state, Event::Failed(busy.clone()), at(31));
-    assert_eq!(state, State::Paused { until: at(31 + 120), error: busy, failures: 1 });
+    assert_eq!(state, paused_from(31, 31 + 120, busy, 1));
 }
 
 #[test]
@@ -391,10 +432,10 @@ fn the_person_ends_any_pause_and_a_reconnect_one_for_want_of_a_connection() {
     assert_eq!(step(&mut state, Event::Reconnect, at(1)), Effect::None);
     assert_eq!(step(&mut state, Event::Refresh, at(1)), Effect::List { hurry: true });
     step(&mut state, Event::Failed(rejected.clone()), at(2));
-    assert_eq!(state, State::Paused { until: at(2 + 30 * 60), error: rejected, failures: 2 }, "still in a row");
+    assert_eq!(state, paused_from(2, 2 + 30 * 60, rejected, 2), "still in a row");
 
     let mut state = paused(offline(), 3);
-    assert_eq!(step(&mut state, Event::Reconnect, at(1)), Effect::List { hurry: true });
+    assert_eq!(step(&mut state, Event::Reconnect, at(10)), Effect::List { hurry: true });
 }
 
 #[test]
@@ -415,7 +456,7 @@ fn requests_that_stop_everything_pause_too() {
     finish(&mut state, at(10));
     step(&mut state, Event::Due, at(20));
     assert_eq!(step(&mut state, Event::Failed(offline()), at(21)), Effect::Changed);
-    assert_eq!(state, State::Paused { until: at(51), error: offline(), failures: 1 });
+    assert!(matches!(state, State::Paused { until, failures: 1, .. } if until == at(51)), "{state:?}");
 }
 
 #[test]
@@ -546,11 +587,135 @@ fn a_server_lost_is_in_reach_again_once_a_full_pass_gets_to_its_end() {
     assert!(state.lost_server(), "signed out");
 }
 
+/// How long `state`, which is to be paused, stays so from `now`.
+fn pause_left(state: &State, now: Timestamp) -> SignedDuration {
+    let State::Paused { until, .. } = state else { panic!("{state:?}") };
+    until.duration_since(now)
+}
+
 #[test]
-fn a_reconnect_while_a_pause_is_being_ended_keeps_the_count_of_its_failures() {
-    let mut state = paused(offline(), 2);
+fn a_reconnect_counts_the_failures_in_a_row_afresh() {
+    // An outage: each try before the way was open again made the next wait longer.
+    let mut state = paused(offline(), 5);
+    assert_eq!(step(&mut state, Event::Reconnect, at(60)), Effect::List { hurry: true });
+    step(&mut state, Event::Failed(offline()), at(61));
+    assert_eq!(pause_left(&state, at(61)), SignedDuration::from_secs(30), "the first wait: the way is another");
+
+    // Coming back to Ore again and again during one no longer lengthens it.
+    for turn in 1..=6 {
+        step(&mut state, Event::Reconnect, at(61 + turn * 10));
+        step(&mut state, Event::Failed(offline()), at(62 + turn * 10));
+        assert!(pause_left(&state, at(62 + turn * 10)) <= SignedDuration::from_secs(30), "{state:?}");
+    }
+}
+
+#[test]
+fn a_server_that_is_down_is_tried_no_more_than_every_few_seconds_however_often_the_way_seems_open() {
+    let mut state = reading_inbox();
+    step(&mut state, Event::Failed(offline()), at(100));
+    let mut tried = Vec::new();
+    for second in 101..=120 {
+        for event in [Event::Reconnect, Event::Tick] {
+            if step(&mut state, event, at(second)) == (Effect::List { hurry: true }) {
+                tried.push(second);
+                step(&mut state, Event::Failed(offline()), at(second));
+            }
+        }
+    }
+    assert_eq!(tried, [105, 110, 115, 120]);
+}
+
+#[test]
+fn a_job_the_way_may_have_closed_under_is_tried_again_soon() {
+    // The listing itself was asked over the way that closed: failing, it says nothing of the new one.
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::None, "it makes the pass asked for");
+    step(&mut state, Event::Failed(offline()), at(40));
+    assert_eq!(pause_left(&state, at(40)), SignedDuration::from_secs(5));
+    assert_eq!(step(&mut state, Event::Tick, at(45)), Effect::List { hurry: true });
+    step(&mut state, Event::Failed(offline()), at(46));
+    assert_eq!(pause_left(&state, at(46)), SignedDuration::from_secs(30), "asked over the new way, and failed");
+
+    // So for any other job, and whatever paused the account before it.
+    let mut state = paused(offline(), 4);
     step(&mut state, Event::Refresh, at(5));
-    step(&mut state, Event::Reconnect, at(6));
-    step(&mut state, Event::Failed(offline()), at(7));
-    assert!(matches!(state, State::Paused { failures: 3, .. }), "{state:?}");
+    step(&mut state, Event::Listed(vec![inbox()]), at(6));
+    step(&mut state, Event::Reconnect, at(7));
+    step(&mut state, Event::Failed(offline()), at(50));
+    assert_eq!(pause_left(&state, at(50)), SignedDuration::from_secs(5));
+
+    // One that goes well leaves the rest of the pass as any other.
+    let mut state = reading_inbox();
+    step(&mut state, Event::Reconnect, at(2));
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Sync(archive()));
+    step(&mut state, Event::Failed(offline()), at(4));
+    assert_eq!(pause_left(&state, at(4)), SignedDuration::from_secs(30));
+
+    // A server that asks Ore to slow down, or turns it away, answered: it is let be as ever.
+    let mut state = reading_inbox();
+    step(&mut state, Event::Reconnect, at(2));
+    step(&mut state, Event::Failed(ServerError::RateLimited("Slow down.".to_owned())), at(3));
+    assert_eq!(pause_left(&state, at(3)), SignedDuration::from_mins(2));
+}
+
+#[test]
+fn a_pass_after_handing_over_stopped_everything_reads_first_and_hands_over_last() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(10));
+    step(&mut state, Event::Due, at(20));
+    step(&mut state, Event::Failed(offline()), at(21));
+
+    // A change the server keeps dropping: new mail comes all the same.
+    for turn in 0..3 {
+        let resumed = at(51 + turn * 100);
+        assert_eq!(step(&mut state, Event::Tick, resumed), Effect::List { hurry: false }, "it keeps its own wait");
+        assert_eq!(step(&mut state, Event::Due, resumed), Effect::None);
+        assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), resumed), Effect::Sync(inbox()));
+        assert_eq!(step(&mut state, Event::Synced { more: false }, resumed), Effect::Sync(archive()));
+        assert_eq!(step(&mut state, Event::Synced { more: false }, resumed), Effect::Perform);
+        step(&mut state, Event::Failed(offline()), resumed);
+        assert_eq!(pause_left(&state, resumed), SignedDuration::from_secs(30), "the server answered all the rest");
+    }
+
+    // The person asks: all of it is tried now, in the same order.
+    assert_eq!(step(&mut state, Event::Refresh, at(400)), Effect::List { hurry: true });
+    step(&mut state, Event::Due, at(400));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(401)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(402)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, at(403)), Effect::Changed);
+
+    // Handed over at last, what changes here goes first again.
+    step(&mut state, Event::Refresh, at(410));
+    step(&mut state, Event::Due, at(410));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(411)), Effect::Perform);
+}
+
+/// Weeks of mail take many reads: what the person does here isn't kept from the server meanwhile.
+#[test]
+fn a_scope_with_much_to_say_keeps_what_is_handed_over_last_waiting_for_a_read_of_it_alone() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(10));
+    step(&mut state, Event::Due, at(20));
+    step(&mut state, Event::Failed(offline()), at(21));
+    step(&mut state, Event::Tick, at(51));
+    step(&mut state, Event::Due, at(51));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(52)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(53)), Effect::Sync(inbox()), "Archive is unread");
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(54)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(55)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, at(56)), Effect::Sync(archive()), "then reads on");
+}
+
+#[test]
+fn a_pass_that_fails_before_it_hands_over_leaves_that_last_for_the_next() {
+    let mut state = reading_inbox();
+    step(&mut state, Event::Due, at(2));
+    step(&mut state, Event::Synced { more: false }, at(3));
+    step(&mut state, Event::Failed(offline()), at(4));
+    step(&mut state, Event::Tick, at(34));
+    step(&mut state, Event::Failed(offline()), at(35));
+    assert_eq!(step(&mut state, Event::Tick, at(95)), Effect::List { hurry: false });
+    step(&mut state, Event::Due, at(95));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(96)), Effect::Sync(inbox()));
 }

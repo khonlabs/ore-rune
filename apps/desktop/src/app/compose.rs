@@ -319,19 +319,19 @@ impl App {
         came
     }
 
-    /// Keeps `draft` in its account's Drafts as it stands, in place of `taken_from`, the draft
-    /// written elsewhere it was taken up from.
-    pub(crate) fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
-        if let Err(err) = self.store.save_draft(draft, taken_from, stamp(format::now())) {
-            self.tell(format!("Couldn’t keep your draft: {err}."));
-        }
+    /// Keeps `draft` in its account's Drafts as it stands, in place of `filed`, the draft written
+    /// elsewhere it was taken up from, and gives the message it is filed as: none when it couldn't
+    /// be, which is said.
+    pub(crate) fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
+        let saved = self.store.save_draft(draft, filed, stamp(format::now()));
+        saved.map_err(|err| self.tell(format!("Couldn’t keep your draft: {err}."))).ok()
     }
 
-    /// Throws draft `id` away, and `taken_from`, the draft written elsewhere it was taken up
-    /// from. What it takes out of the list is no longer chosen, as with any change.
-    pub(crate) fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
+    /// Throws draft `id` away, and `filed`, the draft written elsewhere it was taken up from. What
+    /// it takes out of the list is no longer chosen, as with any change.
+    pub(crate) fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {
         let fallback = self.selection.fallback(&message_list::chosen_rows(self));
-        self.store.discard_draft(id, taken_from, format::now());
+        self.store.discard_draft(id, filed, format::now());
         self.choose(Event::Changed { fallback });
     }
 }

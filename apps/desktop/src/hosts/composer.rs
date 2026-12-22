@@ -37,12 +37,12 @@ impl ComposerHost for App {
         App::read_files(self, batch, paths);
     }
 
-    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
-        App::save_draft(self, draft, taken_from);
+    fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
+        App::save_draft(self, draft, filed)
     }
 
-    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
-        App::discard_draft(self, id, taken_from);
+    fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {
+        App::discard_draft(self, id, filed);
     }
 
     fn send(&mut self, draft: Draft) {

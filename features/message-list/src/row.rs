@@ -10,7 +10,7 @@ use rune::{Color, El, Mods, PointerPress, TextStyle, Tx, col, el, icon, row, tex
 use rune_kit::Kit;
 
 use crate::search::Marks;
-use crate::{MessageListHost, carrying, chosen_in, hover, row_height};
+use crate::{MessageListHost, as_chosen, carrying, chosen_in, hover, row_height};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
@@ -51,10 +51,7 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
     };
-    let mut gist = match host.conversations() {
-        true => store.gathered(id).map_or_else(|| Gist::of(store, message), Gist::gathered),
-        false => Gist::of(store, message),
-    };
+    let mut gist = Gist::shown(host, message);
     // Ringed while unread: whose mail waits shows down the list before a word of it is read.
     let face_size = face_size(density);
     let face = Face::new(&message.from.initials())
@@ -98,6 +95,13 @@ pub(crate) struct Gist {
 }
 
 impl Gist {
+    /// What the row of `message` says: of its conversation, while the list is by conversation.
+    pub(crate) fn shown<H: MessageListHost>(host: &H, message: &Message) -> Self {
+        let store = host.store();
+        let gathered = if host.conversations() { store.gathered(message.id) } else { None };
+        gathered.map_or_else(|| Self::of(store, message), Self::gathered)
+    }
+
     fn of(store: &MailStore, m: &Message) -> Self {
         let sender = m.from.display_name().to_owned();
         Self {
@@ -324,8 +328,8 @@ fn frame<H: MessageListHost>(
         .label(name)
         .child(face)
         .child(lines)
-        .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
-        .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
+        .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(host, id, tx.mods())))
+        .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(as_chosen(host, id), at));
     // What it holds follows its edges as a pane beside it comes, goes or changes width.
     r = k.interactive(r).hover_group_pointer().animate_layout();
     if look.chosen {
@@ -370,15 +374,16 @@ const MENU_OUTLINE: f32 = 2.0;
 /// it only says where the keyboard is.
 const CURSOR_OUTLINE: f32 = 1.0;
 
-/// What a press on row `message` chooses, by the keys held with it: ⇧ runs to it, ⌘ (Ctrl off
-/// a Mac) adds it or takes it out, and a plain press chooses it on its own.
-fn choice(message: MessageId, mods: Mods) -> Choice {
+/// What a press on `row` chooses, by the keys held with it: ⇧ runs to it, ⌘ (Ctrl off a Mac) adds
+/// it or takes it out, both of what is chosen of it ([`as_chosen`]), and a plain press chooses it
+/// on its own.
+fn choice<H: MessageListHost>(host: &H, row: MessageId, mods: Mods) -> Choice {
     if mods.shift {
-        Choice::ExtendTo(message)
+        Choice::ExtendTo(as_chosen(host, row))
     } else if mods.cmd {
-        Choice::Toggle(message)
+        Choice::Toggle(as_chosen(host, row))
     } else {
-        Choice::Choose(message)
+        Choice::Choose(row)
     }
 }
 

@@ -133,3 +133,46 @@ fn a_token_traded_for_a_refresh_token_handed_out_in_its_place_is_from_that() {
     let token = tokens.token().unwrap();
     assert!(!tokens.renewed_since(&token), "the person didn't sign in again");
 }
+
+#[test]
+fn whatever_keeps_a_token_from_being_had_stops_everything() {
+    // A failure of one thing alone would have each change that waits asked, refused and undone.
+    let said = [
+        answer(400, r#"{"error":"invalid_client"}"#),
+        answer(400, r#"{"error":"unauthorized_client"}"#),
+        answer(400, r#"{"error":"invalid_request"}"#),
+        answer(403, "<html>Blocked</html>"),
+        answer(408, ""),
+        answer(200, "<html>Sign in to the network</html>"),
+        answer(200, r#"{"token_type":"Bearer"}"#),
+    ];
+    for answer in said {
+        let (tokens, server, _) = tokens(Server::answering(vec![answer.clone()]), &Store::holding("r1"));
+        let error = tokens.token().unwrap_err();
+        assert!(error.stops_all(), "{answer:?}: {error:?}");
+        server.will_answer(super::super::testing::answer(200, r#"{"access_token":"a1"}"#));
+        assert_eq!(tokens.token(), Ok(Secret::new("a1")), "and is asked again next time");
+    }
+
+    struct Unreadable;
+    impl Keep for Unreadable {
+        fn read(&self) -> Result<Secret, ServerError> {
+            Err(ServerError::Garbled("The credential store answered nonsense.".to_owned()))
+        }
+
+        fn replace(&self, _: &Secret) -> Result<(), ServerError> {
+            Ok(())
+        }
+    }
+    let server = Arc::new(Server::answering(Vec::new()));
+    let tokens = AccessTokens::new(client(), server, Unreadable, clock(&Arc::default()));
+    let why = ServerError::Unavailable("The credential store answered nonsense.".to_owned());
+    assert_eq!(tokens.token(), Err(why));
+}
+
+#[test]
+fn a_trade_that_gets_no_answer_holds_up_the_accounts_requests_for_no_longer_than_a_minute() {
+    let (tokens, server, _) = tokens(Server::answering(Vec::new()), &Store::holding("r1"));
+    tokens.token().unwrap_err();
+    assert!(server.asked()[0].quiet <= std::time::Duration::from_secs(60));
+}

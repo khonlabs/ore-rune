@@ -151,3 +151,30 @@ fn a_snooze_holds_while_its_server_keeps_it_archived_and_ends_once_it_is_put_bac
     assert_eq!(store.snoozed_until(one), None, "back in the inbox already");
     assert!(store.wake_snoozed(until).is_empty(), "so it never comes back again, unread");
 }
+
+#[test]
+fn filing_a_conversation_anew_ends_the_snooze_of_what_lies_set_aside_of_it() {
+    for action in [Action::Archive, Action::Trash, Action::MarkJunk] {
+        let mut store = store();
+        let first = newest(&mut store, WORK_INBOX);
+        snooze(&mut store, first, at(3600));
+        let answered = store.message(first).unwrap().clone();
+        let reply = store
+            .ingest(crate::NewMessage {
+                account: answered.account,
+                mailboxes: vec![WORK_INBOX],
+                from: answered.from.clone(),
+                subject: format!("Re: {}", answered.subject),
+                received: at(60),
+                in_reply_to: answered.message_id.clone(),
+                references: answered.message_id.clone().into_iter().collect(),
+                ..crate::NewMessage::default()
+            })
+            .unwrap();
+        assert!(store.conversation_at(reply).contains(&first), "it answers what is snoozed");
+
+        let reached = store.reach(&action, &[reply], &[store.conversation_at(reply)]);
+        store.apply(&MailIntent::new(action.clone(), reached), at(120)).unwrap();
+        assert!(store.wake_snoozed(at(3600)).is_empty(), "{action:?}: the person has dealt with the conversation");
+    }
+}

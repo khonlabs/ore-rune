@@ -14,9 +14,23 @@ use crate::{FetchError, Web};
 /// that takes some goes on, however slowly: a large message over a slow connection.
 pub const STUCK: Duration = Duration::from_secs(60);
 
-/// The longest an API keeps quiet before it is given up, with nothing more of its answer coming:
-/// one that thinks before it answers, as a model does, is quiet a good while.
-pub const QUIET: Duration = Duration::from_secs(5 * 60);
+/// The longest a service keeps quiet, with nothing more of its answer coming, before it is given up,
+/// unless a request asks for longer ([`Request::quiet`]). An account's service answers in moments:
+/// one quiet for longer is mostly a connection that died unsaid, as the computer slept or its
+/// network changed, and all the account's work waits behind it.
+pub const QUIET: Duration = Duration::from_secs(45);
+
+/// [`QUIET`], for a request whose answer is worth a longer wait: one that takes the service a whole
+/// message in, whose last bytes may still be on their way over a slow connection, or that does more
+/// each time it goes, so that giving up on it leaves in doubt whether it was done.
+pub const TAKING_IN: Duration = Duration::from_secs(2 * 60);
+
+/// [`QUIET`], for a service that thinks before it answers, as a model does.
+pub const THINKING: Duration = Duration::from_secs(5 * 60);
+
+/// The most bytes a request sends for the service to take in at once: with more, it is given
+/// [`TAKING_IN`].
+const LIGHT: usize = 256 * 1024;
 
 /// The most bytes an API's answer has: a message of the largest size mail servers take, written
 /// out as text, with room to spare.
@@ -43,11 +57,14 @@ pub struct Request {
     pub headers: Vec<(&'static str, String)>,
     /// What it sends; empty for none.
     pub body: Vec<u8>,
+    /// The longest the service may keep quiet before the request is given up: until its answer
+    /// starts, and between any two pieces of it.
+    pub quiet: Duration,
 }
 
 impl Request {
     pub fn new(method: Method, url: impl Into<String>) -> Self {
-        Self { method, url: url.into(), headers: Vec::new(), body: Vec::new() }
+        Self { method, url: url.into(), headers: Vec::new(), body: Vec::new(), quiet: QUIET }
     }
 
     pub fn get(url: impl Into<String>) -> Self {
@@ -63,10 +80,16 @@ impl Request {
         self
     }
 
-    /// Sends `body`, of `content_type`.
+    /// Sends `body`, of `content_type`, giving the service the time to take in a large one.
     pub fn body(mut self, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
         self.headers.push(("Content-Type", content_type.to_owned()));
         self.body = body.into();
+        if self.body.len() > LIGHT { self.quiet_for(TAKING_IN) } else { self }
+    }
+
+    /// Lets the service keep quiet for at least `quiet`.
+    pub fn quiet_for(mut self, quiet: Duration) -> Self {
+        self.quiet = self.quiet.max(quiet);
         self
     }
 }
@@ -102,6 +125,11 @@ pub trait Http: Send + Sync {
         hear(&response.body);
         Ok(response.status)
     }
+
+    /// Lets go of the connections kept for the next request, which the way to their services having
+    /// closed may have left dead with nothing to say so. Requests under way go on. A stand-in keeps
+    /// none.
+    fn let_go(&self) {}
 }
 
 impl Http for Web {
@@ -122,6 +150,10 @@ impl Http for Web {
         let status = response.status().as_u16();
         hand_over(response.body_mut().with_config().limit(MAX_ANSWER).reader(), hear)?;
         Ok(status)
+    }
+
+    fn let_go(&self) {
+        self.renew();
     }
 }
 
@@ -150,18 +182,17 @@ impl Web {
             Method::Patch => http::Method::PATCH,
             Method::Delete => http::Method::DELETE,
         };
+        let agents = self.agents();
         let agent = match route(&request.url)? {
-            Route::Secure => &self.api,
-            Route::Local => &self.local,
+            Route::Secure => agents.api,
+            Route::Local => agents.local,
         };
         let mut builder = http::Request::builder().method(method).uri(request.url.as_str());
         for (name, value) in &request.headers {
             builder = builder.header(*name, value.as_str());
         }
-        let built = |body| builder.body(body).map_err(|err| FetchError::Unreachable(err.to_string()));
-        let response =
-            if request.body.is_empty() { agent.run(built(&[][..])?) } else { agent.run(built(&request.body[..])?) }?;
-        Ok(response)
+        let built = builder.body(&request.body[..]).map_err(|err| FetchError::Unreachable(err.to_string()))?;
+        Ok(agent.run(agent.configure_request(built).timeout_per_read(Some(request.quiet)).build())?)
     }
 }
 

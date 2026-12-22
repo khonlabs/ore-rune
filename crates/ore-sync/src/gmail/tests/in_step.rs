@@ -1,9 +1,9 @@
 //! An account kept in step with Gmail while both ends change it, in orders drawn at random: mail
 //! arriving, read, filed and deleted on Gmail's page, the person changing it here, what sync asks
 //! and what is asked beside it, each answer coming whenever it does. Once all has settled, every
-//! message stands here as Gmail has it, and each change of the person's that nothing on Gmail's
-//! page changed after stands at both. A run that ends otherwise says the seed it was drawn from and
-//! what happened in it.
+//! message stands here as Gmail has it, each change of the person's that nothing on Gmail's page
+//! changed after stands at both, and each message that came was told of once. A run that ends
+//! otherwise says the seed it was drawn from and what happened in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
@@ -56,10 +56,12 @@ enum Besides {
     Labels,
     /// Mail arriving many at a time, which takes several reads to list.
     Bursts,
-    /// Conversations looked up beside sync.
+    /// Conversations looked up beside sync, Gmail forgetting its history now and then.
     Threads,
     /// Changes the history never says, which only a survey finds.
     Unsaid,
+    /// Gmail forgetting its history, and failing on a message at a time.
+    Trouble,
 }
 
 impl Besides {
@@ -67,7 +69,7 @@ impl Besides {
     /// at both ends at once, and that some are found beside sync alone.
     fn changing(self) -> usize {
         match self {
-            Self::Labels | Self::Unsaid => usize::MAX,
+            Self::Labels | Self::Unsaid | Self::Trouble => usize::MAX,
             Self::Bursts => 4,
             Self::Threads => 20,
         }
@@ -100,6 +102,10 @@ struct Run {
     /// the message's id and the label, and whether it is on then: but those changed on Gmail's page
     /// since.
     meant: BTreeMap<(String, String), bool>,
+    /// The messages the person deleted for good here.
+    deleted: BTreeSet<String>,
+    /// The messages that came since the account was first read, and how often each was told of.
+    came: BTreeMap<String, usize>,
     /// What happened, in order.
     log: Vec<String>,
     refused: Vec<String>,
@@ -128,6 +134,8 @@ impl Run {
             made: 0,
             labels: vec!["Label_1".to_owned()],
             meant: BTreeMap::new(),
+            deleted: BTreeSet::new(),
+            came: BTreeMap::new(),
             log: Vec::new(),
             refused: Vec::new(),
         };
@@ -136,6 +144,7 @@ impl Run {
             run.arrive(n % CONVERSATIONS, if n % 3 == 0 { &["INBOX", "UNREAD"] } else { &["INBOX"] });
         }
         run.settle();
+        run.came.clear();
         run
     }
 
@@ -151,7 +160,8 @@ impl Run {
             let answers = format!("In-Reply-To: <n{conversation}@example.com>\r\nContent-Type");
             String::from_utf8(source).unwrap().replacen("Content-Type", &answers, 1).into_bytes()
         };
-        self.gmail.put(&source, labels, self.now);
+        let id = self.gmail.put(&source, labels, self.now);
+        self.came.insert(id, 0);
     }
 
     /// Something changes on Gmail's page.
@@ -181,6 +191,18 @@ impl Run {
                 self.gmail.label(&label, &label);
                 self.gmail.relabel(id, &[&label], &[]);
                 self.labels.push(label);
+            }
+            3 if matches!(self.besides, Besides::Trouble | Besides::Threads) => {
+                self.log.push("there: the history forgotten".to_owned());
+                self.gmail.forget_history();
+            }
+            4 if self.besides == Besides::Trouble => {
+                self.log.push(format!("there: trouble with {id}"));
+                self.gmail.fail_on(id);
+            }
+            5 if self.besides == Besides::Trouble => {
+                self.log.push("there: trouble with nothing".to_owned());
+                self.gmail.heal();
             }
             4 if self.besides == Besides::Labels && !self.labels.is_empty() => {
                 let label = self.labels.swap_remove(dice.below(self.labels.len()));
@@ -216,6 +238,7 @@ impl Run {
                 Action::Flag(false),
                 Action::Archive,
                 Action::Trash,
+                Action::DeleteForever,
                 Action::MoveToInbox,
                 Action::MarkImportant(true),
                 Action::MarkImportant(false),
@@ -224,7 +247,13 @@ impl Run {
         let name = self.store.server_copy(message).unwrap().reference.to_string();
         self.log.push(format!("here: {action:?} {name}"));
         let before = self.shown(message);
+        let is_deleted = action == Action::DeleteForever;
         let undo = self.store.apply(&MailIntent::one(action, message), self.now).unwrap();
+        if is_deleted {
+            self.meant.retain(|(id, _), _| *id != name);
+            self.deleted.insert(name);
+            return;
+        }
         if dice.below(7) == 0 {
             self.log.push("here: taken back".to_owned());
             self.store.undo(&undo, self.now);
@@ -282,6 +311,10 @@ impl Run {
                 self.log.push("sync: takes the answer".to_owned());
                 let turn = self.syncing.finished(&mut self.store, done, self.now);
                 self.refused.extend(turn.refused.iter().map(|(call, why)| format!("{call:?} refused: {why}")));
+                for message in &turn.arrived {
+                    let told = self.store.server_copy(*message).unwrap().reference.to_string();
+                    *self.came.entry(told).or_insert(100) += 1;
+                }
                 turn.job.map_or(Worker::Idle, Worker::Asked)
             }
         };
@@ -340,7 +373,7 @@ impl Run {
 
     /// Has Gmail say how all its mail stands, and what differs here read again.
     fn survey(&mut self) {
-        let survey = self.beside.survey().unwrap().unwrap();
+        let survey = self.beside.survey(&self.store.sync_state(ACCOUNT, &SyncScope::Account)).unwrap().unwrap();
         self.store.doubt_unlike(ACCOUNT, &survey, self.now);
         self.settle();
     }
@@ -355,11 +388,17 @@ impl Run {
         for id in &ids {
             let there = self.gmail.labels_of(id).unwrap();
             let Some(message) = self.store.message_named(ACCOUNT, &RemoteRef::new(id.as_str())) else {
-                if self.besides != Besides::Threads {
+                let is_deleted = self.deleted.contains(id) && there.iter().any(|label| label == "TRASH");
+                if self.besides != Besides::Threads && !is_deleted {
                     differ.push(format!("{id} isn't here"));
                 }
                 continue;
             };
+            match self.came.get(id) {
+                None | Some(1) => {}
+                Some(100..) => differ.push(format!("{id} was told of, and was there all along")),
+                Some(told) => differ.push(format!("{id} came and was told of {told} times")),
+            }
             let sorted_here = self.store.message(message).unwrap().category;
             let here = (self.shown(message), sorted_here);
             let there =
@@ -419,8 +458,16 @@ fn play(runs: u64, count: usize, besides: Besides) {
                 _ => run.work(),
             }
         }
+        run.gmail.heal();
         run.settle();
-        if besides == Besides::Unsaid {
+        if besides == Besides::Trouble {
+            // Only what was deleted for good here, and taken out of the Trash while no history said
+            // so, is left to a survey.
+            let mut differ = run.differences();
+            differ.retain(|differs| !run.deleted.iter().any(|id| *differs == format!("{id} isn't here")));
+            assert_eq!(differ, [""; 0], "seed {seed}:\n{}", run.log.join("\n"));
+        }
+        if matches!(besides, Besides::Unsaid | Besides::Trouble) {
             run.survey();
         }
         assert_eq!(run.differences(), [""; 0], "seed {seed}:\n{}", run.log.join("\n"));
@@ -440,6 +487,11 @@ fn mail_that_takes_several_reads_to_list_ends_up_as_gmail_has_it() {
 #[test]
 fn mail_found_beside_sync_ends_up_as_gmail_has_it() {
     play(12, PAST_A_FIRST_READ, Besides::Threads);
+}
+
+#[test]
+fn mail_ends_up_as_gmail_has_it_whatever_trouble_gmail_has_in_between() {
+    play(200, 12, Besides::Trouble);
 }
 
 #[test]

@@ -1,3 +1,9 @@
+use std::io::Write as _;
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+
 use super::*;
 
 #[test]
@@ -96,4 +102,68 @@ fn a_stand_in_hands_its_whole_answer_over_at_once() {
     assert_eq!(status, Ok(200));
     assert_eq!(heard, [b"data: all of it".to_vec()]);
     assert_eq!(Web::new().listen(&Request::get("http://api.invalid/"), &mut |_| true), Err(FetchError::NotSecure));
+}
+
+/// A service on this computer that takes a connection at a time and answers each request on it
+/// with an empty success, keeping it open for the next: where it is, and how many it took.
+fn keeping_connections() -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}/", listener.local_addr().unwrap());
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counted = taken.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            thread::spawn(move || {
+                let mut stream = stream.unwrap();
+                let mut asked = Vec::new();
+                let mut piece = [0; 1024];
+                while let Ok(read @ 1..) = stream.read(&mut piece) {
+                    asked.extend_from_slice(&piece[..read]);
+                    if asked.ends_with(b"\r\n\r\n") {
+                        asked.clear();
+                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+                    }
+                }
+            });
+        }
+    });
+    (at, taken)
+}
+
+#[test]
+fn a_connection_is_kept_for_the_next_request_until_it_is_let_go() {
+    let (at, taken) = keeping_connections();
+    let web = Web::new();
+    for _ in 0..2 {
+        assert!(web.send(&Request::get(&at)).unwrap().is_success());
+    }
+    assert_eq!(taken.load(Ordering::SeqCst), 1, "one connection for both");
+    web.let_go();
+    assert!(web.send(&Request::get(&at)).unwrap().is_success());
+    assert_eq!(taken.load(Ordering::SeqCst), 2, "another: the first may have died with the way it went");
+}
+
+#[test]
+fn a_service_that_keeps_quiet_for_longer_than_a_request_lets_it_is_given_up() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let request = Request {
+        quiet: Duration::from_millis(100),
+        ..Request::get(format!("http://{}/", listener.local_addr().unwrap()))
+    };
+    let (answer, answered) = mpsc::channel();
+    thread::spawn(move || answer.send(Web::new().send(&request)));
+    let answered = answered.recv_timeout(Duration::from_secs(10)).expect("it is given up");
+    assert!(matches!(answered, Err(FetchError::Unanswered(_))), "it may have had the request: {answered:?}");
+}
+
+#[test]
+fn a_request_lets_its_service_keep_quiet_as_long_as_what_it_asks_takes() {
+    let request = Request::post("https://example.com/");
+    assert!(request.quiet <= Duration::from_secs(60), "an account's work waits behind it");
+    assert_eq!(request.clone().body("text/plain", "short").quiet, request.quiet);
+    assert_eq!(request.clone().body("message/rfc822", vec![b'a'; LIGHT + 1]).quiet, TAKING_IN);
+    let patient = request.quiet_for(THINKING);
+    assert_eq!(patient.quiet, Duration::from_secs(5 * 60), "a model thinks before it answers");
+    assert_eq!(patient.body("message/rfc822", vec![b'a'; LIGHT + 1]).quiet, THINKING, "never less than it had");
 }

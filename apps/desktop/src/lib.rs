@@ -29,6 +29,22 @@ fn spec() -> AppSpec<App> {
     AppSpec { poll: Some(App::poll), on_key: Some(shell::on_key), ..AppSpec::new("Ore", SIZE, App::new, shell::view) }
 }
 
+/// `app`, hearing what the system tells of itself and of its window, as Ore's and its tests' do.
+fn hearing(app: rune::App<App>) -> rune::App<App> {
+    app
+        // Back at the front, Ore looks again at what may have changed behind its back.
+        .on_focus(App::focus)
+        // Woken from sleep, Ore reaches each server anew at once.
+        .on_power(App::power)
+        // So it does as its network comes up or changes.
+        .on_network_change(App::network)
+        // A message that would be lost by quitting is asked about first.
+        .on_quit_request(App::may_quit)
+        // Whichever comes first writes what is left to save; the other finds the mail closed.
+        .on_quit(App::close)
+        .on_close(App::close)
+}
+
 /// The icon resource Ore's Windows program carries (`build.rs`), which its windows show.
 #[cfg(target_os = "windows")]
 const ICON_RESOURCE: u16 = 1;
@@ -91,7 +107,8 @@ pub fn run() {
         let quit = app::quit_for_update(app.handle());
         handle.update(move |app, _| app.offer_updates(move |waker| ore_update::start(&copy, quit, waker)));
     }
-    app.chrome(chrome)
+    hearing(app)
+        .chrome(chrome)
         // The window, each time the system makes it, for its icon to count the mail unread.
         .on_window(move |window| {
             let window = window.clone();
@@ -100,16 +117,7 @@ pub fn run() {
         .settle_ready(SETTLE, App::is_settled)
         // A `mailto:` link the system opens with Ore, the one that launched it included.
         .on_open_url(App::open_url)
-        // Back at the front, Ore looks again at what may have changed behind its back.
-        .on_focus(App::focus)
         // Where the window is, for it to open there next time.
         .on_placement(App::placed)
-        // Woken from sleep, Ore tries each server again at once.
-        .on_power(App::power)
-        // A message that would be lost by quitting is asked about first.
-        .on_quit_request(App::may_quit)
-        // Whichever comes first writes what is left to save; the other finds the mail closed.
-        .on_quit(App::close)
-        .on_close(App::close)
         .run();
 }

@@ -2,7 +2,7 @@
 //! people sign in to with the client Ore is at Google ([`crate::google::client`]).
 //!
 //! The account is read whole, as one scope: Gmail numbers every change it keeps a history of, and
-//! the cursor holds how far Ore has read it ([`reading`]). Each label is a mailbox, and a message
+//! the cursor holds how far Ore has read it ([`reading`], [`history`], [`cursor`]). Each label is a mailbox, and a message
 //! is in each it carries ([`labels`]), and under the Inbox's tab Gmail has it under
 //! ([`categories`]); a change puts labels on and takes them off ([`changing`]). Which messages
 //! carry each label says how the whole account stands ([`surveying`]). Gmail keeps drafts and sends
@@ -17,6 +17,8 @@ mod api;
 mod batch;
 mod categories;
 mod changing;
+mod cursor;
+mod history;
 mod labels;
 mod messages;
 pub(crate) mod query;
@@ -41,8 +43,8 @@ use ore_oauth::AccessTokens;
 
 use crate::{SendError, Session, Timer, Transport};
 use api::Api;
+use cursor::Cursor;
 use labels::Labels;
-use reading::Cursor;
 pub use watching::GmailWatch;
 use watching::Heard;
 
@@ -113,7 +115,7 @@ impl Session for GmailSession {
 
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
         whole(scope)?;
-        let changes = reading::sync(&self.api, &mut self.labels, state)?;
+        let changes = reading::sync(&self.api, &mut self.labels, state).inspect_err(|_| self.heard.read_failed())?;
         if let Some(cursor) = changes.cursor.as_ref().and_then(Cursor::of) {
             self.heard.read_to(cursor.history);
         }
@@ -139,8 +141,8 @@ impl Session for GmailSession {
         Ok(vec![reading::refetch(&self.api, &mut self.labels, references)?])
     }
 
-    fn survey(&mut self) -> Result<Option<Survey>, ServerError> {
-        surveying::survey(&self.api, &mut self.labels).map(Some)
+    fn survey(&mut self, state: &SyncState) -> Result<Option<Survey>, ServerError> {
+        surveying::survey(&self.api, &mut self.labels, state).map(Some)
     }
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {

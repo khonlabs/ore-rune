@@ -13,6 +13,7 @@ use ore_core::{
 use super::{Older, Syncing, Turn};
 use crate::demo::DemoServer;
 use crate::demo::tests::{header, listing, name, reference, server};
+use crate::job::tests::Dropping;
 use crate::{Done, DoubtReply, Job, Listing, Session, run};
 
 const ACCOUNT: AccountId = AccountId(1);
@@ -160,7 +161,7 @@ fn an_unreachable_server_pauses_syncing_and_what_waits_goes_once_it_answers() {
     server.fail_with(Some(offline()));
     let job = syncing.wake(&mut store, at(15));
     work(&mut syncing, &mut store, &server, job, at(15));
-    assert_eq!(syncing.state(), &State::Paused { until: at(45), error: offline(), failures: 1 });
+    assert!(matches!(syncing.state(), State::Paused { until, failures: 1, .. } if *until == at(45)));
     assert_eq!(syncing.next_wake(&store), Some(at(45)), "nothing that waits wakes it while paused");
     assert!(store.message(m1).unwrap().is_read(), "it still shows as changed here");
 
@@ -170,6 +171,30 @@ fn an_unreachable_server_pauses_syncing_and_what_waits_goes_once_it_answers() {
     work(&mut syncing, &mut store, &server, job, at(45));
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
     assert!(matches!(syncing.state(), State::Resting { last: Last::Synced { .. }, .. }));
+}
+
+#[test]
+fn new_mail_and_other_changes_go_on_though_the_server_keeps_dropping_one() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let mut session = Dropping { session: server.session(), dropped: reference("m1") };
+    store.apply(&MailIntent::one(Action::MarkRead(true), named(&store, "m1")), at(10)).unwrap();
+    store.apply(&MailIntent::one(Action::Flag(true), named(&store, "m2")), at(10)).unwrap();
+    server.put(header("m4", "INBOX", 9));
+
+    // Ten minutes of the app's clock, each job done as soon as it is given.
+    for second in 15..615 {
+        let mut job = syncing.wake(&mut store, at(second));
+        while let Some(next) = job {
+            job = syncing.finished(&mut store, run(&mut session, next), at(second)).job;
+        }
+        if second == 60 {
+            assert!(store.message_named(ACCOUNT, &reference("m4")).is_some(), "new mail comes: {:?}", syncing.state());
+        }
+    }
+    assert!(server.message(&reference("m2")).unwrap().flags.contains(Flags::FLAGGED), "so does the other change go");
+    let request = store.request(named(&store, "m1")).expect("still to be made");
+    assert!(request.stage.tries() < 12, "it is asked less and less often: {request:?}");
 }
 
 /// A message of the account's that failed to go again and again, last at `now`: due again an hour on.
@@ -240,7 +265,7 @@ fn a_server_that_lists_but_drops_every_read_has_waiting_mail_keep_its_own_time()
         syncing.finished(&mut store, Done::Synced(Err(offline())), now);
         assert!(matches!(syncing.state(), State::Paused { .. }));
         assert_eq!(store.outbox_due(), due, "round {round}");
-        job = syncing.handle(&mut store, Event::Reconnect, now);
+        job = syncing.handle(&mut store, Event::Reconnect, now + SignedDuration::from_secs(10));
     }
 }
 
@@ -333,7 +358,7 @@ fn requests_that_come_due_while_the_account_is_read_go_before_the_next_batch() {
 /// holds unlike the server.
 fn read_unsaid(store: &mut MailStore, server: &DemoServer, remote: &str, now: Timestamp) {
     server.change_unsaid(&reference(remote), &Change { set: Flags::SEEN, clear: Flags::empty(), refile: None });
-    let survey = server.session().survey().unwrap().unwrap();
+    let survey = server.session().survey(&store.sync_state(ACCOUNT, &SyncScope::Account)).unwrap().unwrap();
     assert_eq!(store.doubt_unlike(ACCOUNT, &survey, now), 1);
 }
 
