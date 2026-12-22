@@ -31,11 +31,18 @@ sources:
     unit (`messages.get` แบบ `full`/`raw` = 60, `minimal`/`metadata` = 20, `messages.list` = 5, `history.list` = 2,
     `messages.modify` = 5, `messages.batchModify` = 50, batch = ผลรวมของ request ข้างใน; ตาราง `gmail::api::cost`), Google Calendar 600 request; Ore ใช้ 9/10 (`Budget::under`). ทุก request ของ
     account จากทุก worker หักจาก `Quota` เดียว (`Arc` ใน `Google` ที่ clone ไปทุก session/transport/watch): ไม่มีที่ว่าง → รอบน
-    worker ที่ขอ (`Timer::wait`, app ให้ `WorkerClock`: `format::now` + `thread::sleep`) จนส่วนเก่าพ้นนาที. ถูกปฏิเสธเพราะขอเร็วเกิน
-    (429, 403 `rateLimitExceeded`/`userRateLimitExceeded`…) ทั้งที่คุมแล้ว (copy อื่นของ Ore ใช้ quota เดียวกัน) → ทุก request ของ
-    account รอ 1 วินาที เท่าตัวทุกครั้งที่ติดกัน (สูงสุด 64 วิ + เศษวินาทีตามเวลาที่ถูกปฏิเสธ), request ที่ส่งไปก่อนช่วงรอไม่เพิ่ม
-    มัน, request ที่ส่งหลังจากนั้นแล้วผ่าน → เลิกรอ (state machine `quota::step`: `Standing::Clear` / `Held`); request ที่ถูก
-    ปฏิเสธขออีกครั้งหลังรอ รวมไม่เกิน `TRIES` (6) ครั้ง แล้วจึงเป็น `RateLimited` ให้ account หยุดพัก
+    worker ที่ขอ (`Timer::wait`) จนส่วนเก่าพ้นนาที. `Timer` บอกว่าผ่านไปนานเท่าไร ไม่ใช่กี่โมง (app ให้ `WorkerTimer`: `rune::time::now`):
+    นาฬิกาที่ถูกตั้งย้อนจะทำให้ account รอเป็นชั่วโมง
+    - ผู้ขอบอกว่าทำให้ใคร (`Priority`): ปกติของผู้ใช้; ที่ Ore อ่านเองและยาว (อ่านครั้งแรก, ช่องว่าง, survey, เมลที่สงสัย, history ที่ดึงเกิน batch เดียว)
+      ขอผ่าน `Api::in_background` ซึ่งไปได้เฉพาะเมื่อใช้ไปไม่เกินสองในสาม: เมลที่เปิดและเมลใหม่จึงมีที่ว่างทันทีแม้ Ore กำลังไล่อ่านหลายสัปดาห์.
+      การดึงล่วงหน้านับเป็นของผู้ใช้ เพราะเมลที่ผู้ใช้เปิดต่อจากนั้นรอ worker เดียวกัน (และมีไม่กี่ฉบับ)
+    - ที่รออยู่ไปตามตา: ของผู้ใช้ก่อน แล้วตามลำดับที่ขอ; ที่ขอทีหลังแซงได้เฉพาะเมื่อมีที่ว่างพอสำหรับที่รอก่อนมันด้วย batch ใหญ่จึงไม่ต้องรอ request
+      เล็ก ๆ ที่ลงช่องได้เรื่อย ๆ
+    - ข้อจำกัด: worker ของ sync รอ quota อยู่กลาง batch → สิ่งที่ผู้ใช้ทำตอนนั้นส่งหลัง batch นั้น (ไม่เกินราวหนึ่งนาที)
+    - ถูกปฏิเสธเพราะขอเร็วเกิน (429, 403 `rateLimitExceeded`/`userRateLimitExceeded`…) ทั้งที่คุมแล้ว (copy อื่นของ Ore ใช้ quota เดียวกัน)
+      → ทุก request ของ account รอ 1 วินาที เท่าตัวทุกครั้งที่ติดกัน (สูงสุด 64 วิ + เศษวินาทีตามเวลาที่ถูกปฏิเสธ), request ที่ส่งไปก่อน
+      ช่วงรอไม่เพิ่มมัน, request ที่ส่งหลังจากนั้นแล้วผ่าน → เลิกรอ (state machine `quota::step`: `Standing::Clear` / `Held`); request ที่ถูก
+      ปฏิเสธขออีกครั้งหลังรอ รวมไม่เกิน `TRIES` (6) ครั้ง แล้วจึงเป็น `RateLimited` ให้ account หยุดพัก
   - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
     ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
     label นี้); Unread/Starred/Drafts → flag; category (`CATEGORY_PERSONAL/PROMOTIONS/SOCIAL/UPDATES/FORUMS`) ไม่เป็น mailbox แต่เป็น

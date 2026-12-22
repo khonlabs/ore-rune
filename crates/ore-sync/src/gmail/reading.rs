@@ -29,12 +29,12 @@ use ore_core::{ChangeSet, Header, Reading, RemoteRef, ServerError, SyncScope, Sy
 use serde::Deserialize;
 
 use super::api::{Api, cost, query};
-use super::categories;
 use super::cursor::{Cursor, Failing, Left};
 use super::history::{BATCH, Batch, Fold, Record, history_now, history_since};
 use super::labels::{self, Labels};
 use super::messages::{self, LISTING, Listed};
 use super::surveying::{self, Standings};
+use super::{batch, categories};
 
 /// How many of the account's newest messages a first read lists: a list's worth several times
 /// over. Older ones are read back when asked for.
@@ -85,10 +85,11 @@ pub(super) fn older(api: &Api, labels: &mut Labels, state: &SyncState) -> Result
 }
 
 /// The messages Gmail calls by `references`, read again: each it has as an upsert, each it hasn't
-/// as vanished. One it fails to describe is neither, unless it fails on them all.
+/// as vanished. One it fails to describe is neither, unless it fails on them all. Most are Ore's own
+/// to doubt, and no one waits for them.
 pub(super) fn refetch(api: &Api, labels: &mut Labels, references: &[RemoteRef]) -> Result<ChangeSet, ServerError> {
     let ids: Vec<String> = references.iter().map(|reference| reference.as_str().to_owned()).collect();
-    let listed = messages::listed(api, labels, &ids)?;
+    let listed = messages::listed(&api.in_background(), labels, &ids)?;
     let mut changes = ChangeSet::new(SyncScope::Account);
     changes.upserts = listed.headers;
     changes.vanished = listed.missing.into_iter().map(RemoteRef::new).collect();
@@ -127,7 +128,8 @@ fn read_on_first(
     left: usize,
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
-    let step = read_back(api, labels, state, &cursor, Span { since: None, until: cursor.back }, BATCH.min(left))?;
+    let span = Span { since: None, until: cursor.back };
+    let step = read_back(&api.in_background(), labels, state, &cursor, span, BATCH.min(left))?;
     let left = match left.saturating_sub(step.asked) {
         left if left > 0 && !step.exhausted => Left::First(left),
         _ => Left::Nothing,
@@ -206,11 +208,15 @@ fn read_history(
 
 /// The next batch of the messages `fold` brings since the history's number `start`, and how far the
 /// history is then read, when more is to be listed. Those Gmail no longer has are gone: a batch
-/// with none but such makes way for the next, or the next read would find the same again.
+/// with none but such makes way for the next, or the next read would find the same again. What one
+/// request brings is the person's new mail; more than that is a while's worth, and leaves them room.
 fn list_on(api: &Api, labels: &mut Labels, fold: &mut Fold, start: u64) -> Result<(Listed, Option<u64>), ServerError> {
     loop {
         let Batch { ids, cut_at } = fold.batch(start);
-        let listed = messages::listed(api, labels, &ids)?;
+        let listed = match ids.len() {
+            0..=batch::MOST => messages::listed(api, labels, &ids)?,
+            _ => messages::listed(&api.in_background(), labels, &ids)?,
+        };
         listed.missing.iter().for_each(|id| fold.delete(id));
         if cut_at.is_none() || listed.missing.len() < ids.len() {
             return Ok((listed, cut_at));
@@ -229,7 +235,7 @@ fn catch_up(
     cursor: Cursor,
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
-    let Standings { by_name, .. } = surveying::standings(api, labels)?;
+    let Standings { by_name, .. } = surveying::standings(&api.in_background(), labels)?;
     changes.categories.clear();
     for message in &state.known {
         let Some(standing) = by_name.get(message) else { continue };
@@ -255,7 +261,7 @@ fn read_gap(
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
     let span = Span { since: gap_since(&cursor, state), until: before };
-    let step = read_back(api, labels, state, &cursor, span, BATCH)?;
+    let step = read_back(&api.in_background(), labels, state, &cursor, span, BATCH)?;
     let left = if step.exhausted { Left::Nothing } else { Left::Gap(step.back.or(before)) };
     let failing = failing_on(cursor.failing, &step.listed, |_| false)?;
     changes.came = Some(new_to(state, &step.listed).chain(step.held).collect());

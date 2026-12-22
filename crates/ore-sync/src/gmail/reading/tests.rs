@@ -4,6 +4,8 @@ use ore_core::{Category, Change, Flags, Refile, RemoteMailboxId, SyncCursor, Tim
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message};
+use crate::google::testing::tokens;
+use crate::quota::testing::Stopwatch;
 
 /// What the store holds of the account, as far as reading goes: what it read, and how far.
 #[derive(Default)]
@@ -690,6 +692,21 @@ fn a_message_is_read_whole_from_its_source() {
     let api = api(&gmail);
     assert_eq!(source(&api, &RemoteRef::new(ids[0].as_str())).unwrap(), gmail.source_of(&ids[0]).unwrap());
     assert!(matches!(source(&api, &RemoteRef::new("gone")), Err(ServerError::Refused(_))));
+}
+
+#[test]
+fn a_message_opened_never_waits_for_the_mail_ore_is_reading() {
+    let (gmail, ids) = filled(FIRST_READ);
+    let stopwatch = Stopwatch::new();
+    let api = Api::new(gmail.clone(), tokens(gmail.clone()), stopwatch.clone());
+    let mut held = Held::default();
+    held.sync(&api);
+    let waits = stopwatch.waits().len();
+    assert!(waits > 0, "the first read takes more than a minute's quota");
+    source(&api, &RemoteRef::new(ids[0].as_str())).unwrap();
+    gmail.put(&message("a@example.com", "x", "new@x"), &["INBOX"], at(90_000));
+    held.sync(&api);
+    assert_eq!(stopwatch.waits().len(), waits, "nor does new mail");
 }
 
 #[test]

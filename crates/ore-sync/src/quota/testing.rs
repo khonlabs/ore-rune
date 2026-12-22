@@ -1,44 +1,39 @@
-//! (Tests only.) A clock that moves only when it is waited on or told time passed, and that says
-//! how long each wait was.
+//! (Tests only.) A timer that runs only when it is waited on or told time passed, and that says how
+//! long each wait was.
 
 use std::sync::{Arc, Mutex};
-
-use jiff::{SignedDuration, Timestamp};
+use std::time::Duration;
 
 use super::Timer;
 
+#[derive(Default)]
 pub(crate) struct Stopwatch {
-    now: Mutex<Timestamp>,
-    waits: Mutex<Vec<SignedDuration>>,
+    elapsed: Mutex<Duration>,
+    waits: Mutex<Vec<Duration>>,
 }
 
 impl Stopwatch {
-    /// A stopwatch reading a whole second.
     pub fn new() -> Arc<Self> {
-        Self::reading(Timestamp::from_second(1_800_000_000).unwrap())
-    }
-
-    pub fn reading(now: Timestamp) -> Arc<Self> {
-        Arc::new(Self { now: Mutex::new(now), waits: Mutex::default() })
+        Arc::default()
     }
 
     /// `how_long` passes without anything waiting it out.
-    pub fn pass(&self, how_long: SignedDuration) {
-        *self.now.lock().unwrap() += how_long;
+    pub fn pass(&self, how_long: Duration) {
+        *self.elapsed.lock().unwrap() += how_long;
     }
 
     /// How long each wait was, in order.
-    pub fn waits(&self) -> Vec<SignedDuration> {
+    pub fn waits(&self) -> Vec<Duration> {
         self.waits.lock().unwrap().clone()
     }
 }
 
 impl Timer for Stopwatch {
-    fn now(&self) -> Timestamp {
-        *self.now.lock().unwrap()
+    fn elapsed(&self) -> Duration {
+        *self.elapsed.lock().unwrap()
     }
 
-    fn wait(&self, how_long: SignedDuration) {
+    fn wait(&self, how_long: Duration) {
         self.waits.lock().unwrap().push(how_long);
         self.pass(how_long);
     }
