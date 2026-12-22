@@ -1,6 +1,6 @@
 //! Moving mail to a mailbox the person points at: where messages can go ([`MailStore::move_targets`]),
-//! what picking one of those does ([`MailStore::move_to`]), and what letting go of mail on one does
-//! ([`MailStore::file_into`]). Pointing at a mailbox with a part of its own says what that part
+//! what going there does ([`MailStore::move_to`]), picked in a menu, and what letting go of mail on it
+//! does ([`MailStore::file_into`]). Pointing at a mailbox with a part of its own says what that part
 //! does: in Trash mail is thrown away, in Junk the server's filter learns of it. How far into the
 //! conversations they lie in such a change goes is [`MailStore::reach`]'s, however it is asked for.
 
@@ -25,32 +25,60 @@ pub struct Seen {
 }
 
 impl MailStore {
-    /// The mailboxes `messages` can be moved to together, in sidebar order: their account's that
-    /// take moved mail ([`MailboxRole::takes_moved_mail`]), but not one every message is in
-    /// already. None when they are of more than one account, as each is moved among its own
-    /// account's mailboxes, or when there are none.
-    pub fn move_targets<'a>(&'a self, messages: &[&'a Message]) -> Vec<&'a Mailbox> {
+    /// The mailboxes `messages`, whose rows show `rows` whole, can be moved to together at `now`, in
+    /// sidebar order: their account's that take moved mail ([`MailboxRole::takes_moved_mail`]), but
+    /// not one every message is in already, nor one that would change nothing, as archiving does to
+    /// what the person sent. None when they are of more than one account, as each is moved among its
+    /// own account's mailboxes, or when there are none.
+    pub fn move_targets<'a>(
+        &'a self,
+        messages: &[&Message],
+        rows: &[Vec<&Message>],
+        now: Timestamp,
+    ) -> Vec<&'a Mailbox> {
         let Some(first) = messages.first() else { return Vec::new() };
-        self.mailboxes_of(first.account).filter(|mailbox| takes(mailbox, messages)).collect()
+        let ids = |messages: &[&Message]| -> Vec<MessageId> { messages.iter().map(|message| message.id).collect() };
+        let (moved, conversations) = (ids(messages), rows.iter().map(|row| ids(row)).collect::<Vec<_>>());
+        // Mail always moves into the person's own mailbox it isn't in: only the rest is worked out.
+        let leads_somewhere = |mailbox: &Mailbox| {
+            mailbox.role == MailboxRole::Custom
+                || self.file_into(&moved, mailbox.id, Scope::AllMail, &conversations, now).is_some()
+        };
+        let takes = |mailbox: &&Mailbox| takes(mailbox, messages) && leads_somewhere(mailbox);
+        self.mailboxes_of(first.account).filter(takes).collect()
     }
 
-    /// Moving `messages` to `to` from the `open` scope: where mail has labels, the open mailbox's
-    /// comes off them as they leave that mailbox for the other.
-    pub fn move_to(&self, messages: &[MessageId], to: MailboxId, open: Scope) -> MailIntent {
-        let holds = |mailbox: MailboxId| {
-            messages.iter().filter_map(|id| self.message(*id)).any(|message| message.mailboxes.contains(&mailbox))
+    /// What moving `messages` to mailbox `to` from the `open` scope is: what `to`'s role says is done
+    /// to mail that goes there, as the command of that name does it, and into a folder or label of the
+    /// person's a [`Action::Move`], where mail has labels, out of the open mailbox. `None` where mail
+    /// isn't moved ([`MailboxRole::takes_moved_mail`]).
+    pub fn move_to(&self, messages: &[MessageId], to: MailboxId, open: Scope) -> Option<MailIntent> {
+        let action = match self.mailbox(to)?.role {
+            MailboxRole::Inbox => Action::MoveToInbox,
+            MailboxRole::Archive => Action::Archive,
+            MailboxRole::Junk => Action::MarkJunk,
+            MailboxRole::Trash => Action::Trash,
+            MailboxRole::Custom => Action::Move { to, from: self.moved_out_of(messages, open) },
+            MailboxRole::Flagged
+            | MailboxRole::Important
+            | MailboxRole::Drafts
+            | MailboxRole::Sent
+            | MailboxRole::AllMail => return None,
         };
-        let from = match open {
-            Scope::Mailbox(open) if holds(open) => Some(open),
-            _ => None,
-        };
-        MailIntent::new(Action::Move { to, from }, messages.iter().copied())
+        Some(MailIntent::new(action, messages.iter().copied()))
     }
 
-    /// What letting go of `messages`, carried out of the `open` scope, on mailbox `to` does at `now`: what
-    /// its role says is done to mail that goes there, as the command of that name does it, and to a
-    /// folder or label of the person's, Move to…. `conversations` are what their rows show whole, as
-    /// [`reach`](Self::reach) takes them. `None` where they can't be moved together
+    /// The mailbox moving `messages` from the `open` scope takes them out of: the open one, while any
+    /// of them is in it.
+    fn moved_out_of(&self, messages: &[MessageId], open: Scope) -> Option<MailboxId> {
+        let Scope::Mailbox(open) = open else { return None };
+        let holds = |id: &MessageId| self.message(*id).is_some_and(|message| message.mailboxes.contains(&open));
+        messages.iter().any(holds).then_some(open)
+    }
+
+    /// What letting go of `messages`, carried out of the `open` scope, on mailbox `to` does at `now`:
+    /// moves them there ([`move_to`](Self::move_to)), as far into `conversations`, what their rows show
+    /// whole, as that goes ([`reach`](Self::reach)). `None` where they can't be moved together
     /// ([`move_targets`](Self::move_targets)), or nothing would change.
     pub fn file_into(
         &self,
@@ -66,19 +94,8 @@ impl MailStore {
             return None;
         }
         let ids: Vec<MessageId> = carried.iter().map(|message| message.id).collect();
-        let action = match mailbox.role {
-            MailboxRole::Inbox => Action::MoveToInbox,
-            MailboxRole::Archive => Action::Archive,
-            MailboxRole::Junk => Action::MarkJunk,
-            MailboxRole::Trash => Action::Trash,
-            MailboxRole::Custom => self.move_to(&ids, to, open).action,
-            MailboxRole::Flagged
-            | MailboxRole::Important
-            | MailboxRole::Drafts
-            | MailboxRole::Sent
-            | MailboxRole::AllMail => return None,
-        };
-        let reached = self.reach(&action, &ids, conversations);
+        let MailIntent { action, messages } = self.move_to(&ids, to, open)?;
+        let reached = self.reach(&action, &messages, conversations);
         let intent = MailIntent::new(action, reached);
         self.would_change(&intent, now).then_some(intent)
     }

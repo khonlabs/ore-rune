@@ -85,7 +85,9 @@ pub enum StoreError {
     },
     /// Nothing is filed in All Mail or Flagged: their contents follow from the rest.
     Derived(MailboxId),
-    /// A move was asked into a mailbox mail doesn't move into: Drafts, Sent, Important.
+    /// A move was asked into a mailbox with a part of its own, not a folder or label of the
+    /// person's: Trash, Junk, Archive and the Inbox are gone to by the action of that name, and
+    /// Drafts, Sent and Important by none.
     NotMovedInto {
         mailbox: MailboxId,
         role: MailboxRole,

@@ -14,7 +14,7 @@ use ore_ai::Offer;
 use ore_core::chat::ConversationView;
 use ore_core::{Message, MessageId};
 use ore_ui::surface::{self, LINE};
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, format, icons, space};
 use rune::{El, Tx, el, row};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Loader, Menu, MenuEntry, MenuItem};
 
@@ -139,17 +139,16 @@ pub(crate) fn folding(offered: &Offered, tool: f32, room: f32, kept: Option<Tool
     folded
 }
 
-/// What the toolbar offers for `chosen`, the chosen messages.
-fn offered<H: ReaderHost>(host: &H, chosen: &[&Message]) -> Offered {
+/// What the toolbar offers for `chosen`, the chosen messages, whose rows show `rows` whole.
+fn offered<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>]) -> Offered {
     let store = host.store();
     let discarded = triage::discarded(store, chosen);
     let open = open(host);
     let assistant = host.assistant().offer() != Offer::Off;
-    let marks = triage::importance(store, &whole_rows(host, chosen).concat()).is_some()
-        || triage::muting(store, chosen).is_some();
+    let marks = triage::importance(store, &rows.concat()).is_some() || triage::muting(store, chosen).is_some();
     Offered {
         filing: triage::filing(discarded).len(),
-        move_to: !store.move_targets(chosen).is_empty(),
+        move_to: !store.move_targets(chosen, rows, format::now()).is_empty(),
         label_as: !store.labels_for(chosen).is_empty(),
         snooze: discarded.is_none(),
         view: open.is_some(),
@@ -167,7 +166,8 @@ fn open<H: ReaderHost>(host: &H) -> Option<MessageId> {
 
 /// The tools folded into More as the toolbar was last laid out: none before it first is.
 pub(crate) fn folded<H: ReaderHost>(host: &H) -> Vec<Tool> {
-    folded_for(host, &offered(host, &chosen(host)))
+    let chosen = chosen(host);
+    folded_for(host, &offered(host, &chosen, &whole_rows(host, &chosen)))
 }
 
 fn folded_for<H: ReaderHost>(host: &H, offered: &Offered) -> Vec<Tool> {
@@ -199,7 +199,8 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     if chosen.is_empty() {
         return row();
     }
-    let offered = offered(host, &chosen);
+    let rows = whole_rows(host, &chosen);
+    let offered = offered(host, &chosen, &rows);
     let folded = folded_for(host, &offered);
     let shows = |tool: Tool| offered.has(tool) && !folded.contains(&tool);
     let single_keys = host.single_keys();
@@ -210,13 +211,13 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         filing = filing.child(triage::button::<H>(filed, single_keys, k));
     }
     if shows(Tool::MoveTo) {
-        filing = filing.children(triage::move_menu(host, &chosen, k).map(|menu| menu.build_trigger(k)));
+        filing = filing.children(triage::move_menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
     }
     if shows(Tool::LabelAs) {
         filing = filing.children(labeling::menu(host, &chosen, k).map(|menu| menu.build_trigger(k)));
     }
     let mut marking = row().gap(space::XS).center_y();
-    for marked in triage::marking(&whole_rows(host, &chosen)) {
+    for marked in triage::marking(&rows) {
         marking = marking.child(triage::button::<H>(marked, single_keys, k));
     }
     if shows(Tool::Snooze) {
@@ -321,6 +322,7 @@ pub(crate) fn more_overlay<H: ReaderHost>(
     layer: &mut Vec<El>,
 ) {
     let store = host.store();
+    let rows = whole_rows(host, messages);
     let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
     let folded = folded(host);
     let single_keys = host.single_keys();
@@ -329,10 +331,13 @@ pub(crate) fn more_overlay<H: ReaderHost>(
     let mut filing = Vec::new();
     for tool in [Tool::MoveTo, Tool::LabelAs, Tool::Snooze].into_iter().filter(|&tool| !unfolded(tool)) {
         let (entries, item) = match tool {
-            Tool::MoveTo => (
-                triage::move_items::<H>(&store.move_targets(messages), &ids, Extent::Rows, "more-move-to", k),
-                MenuItem::new("Move to").key("reader-more-move").icon(&icons::FOLDER),
-            ),
+            Tool::MoveTo => {
+                let targets = store.move_targets(messages, &rows, format::now());
+                (
+                    triage::move_items::<H>(&targets, &ids, Extent::Rows, "more-move-to", k),
+                    MenuItem::new("Move to").key("reader-more-move").icon(&icons::FOLDER),
+                )
+            }
             Tool::LabelAs => (
                 labeling::items::<H>(&store.labels_for(messages), &ids, "more-label-as", k),
                 MenuItem::new("Label as").key("reader-more-label").icon(&icons::LABEL),
@@ -348,7 +353,7 @@ pub(crate) fn more_overlay<H: ReaderHost>(
         }
     }
     let mut marks = Vec::new();
-    if let Some(importance) = triage::importance(store, &whole_rows(host, messages).concat()) {
+    if let Some(importance) = triage::importance(store, &rows.concat()) {
         marks.push(menu::item::<H>(importance, &ids, Extent::Rows, single_keys));
     }
     if let Some(mute) = triage::muting(store, messages) {

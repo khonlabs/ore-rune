@@ -294,7 +294,7 @@ impl MailStore {
             }
             Action::Move { to, from } => {
                 let to = self.fileable(*to, message)?;
-                if !to.role.takes_moved_mail() {
+                if to.role != MailboxRole::Custom {
                     return Err(StoreError::NotMovedInto { mailbox: to.id, role: to.role });
                 }
                 if labels {

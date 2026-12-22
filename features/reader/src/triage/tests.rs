@@ -213,6 +213,18 @@ fn move_to_lists_where_the_message_can_go_and_moves_it_there() {
     assert!(rt.find(&item(fixture::TRAVEL_JAPAN)).is_none(), "the menu closed");
 }
 
+/// Picked in the menu, a mailbox does what the button of its name does, and what dropping mail on it
+/// in the sidebar does.
+#[test]
+fn move_to_junk_is_junking_and_leaves_what_the_person_wrote() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    run_now(&mut rt, Command::MoveTo);
+    rt.click(&format!("move-to-{}", fixture::WORK_SPAM.0));
+    settle(&mut rt);
+    assert_eq!(discarded(&rt.state.store, received), Some(Discarded::Junk));
+    assert_eq!(discarded(&rt.state.store, reply), None, "what the person wrote is no junk");
+}
+
 #[test]
 fn moving_out_of_the_open_label_takes_that_label_off() {
     let store = fixture::demo();

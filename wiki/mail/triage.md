@@ -36,9 +36,11 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของสิ่งที่ reader
   แสดง จึงจบเมื่อสิ่งที่เลือกเปลี่ยน — `App::choose` เรียก `Reader::leave`
 - **Move to…** — rune-kit `Menu` ของ mailbox ที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่ All Mail, Flagged,
-  Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ และไม่ใช่ที่ที่ทุกข้อความอยู่แล้ว (`MailStore::move_targets`; ข้าม account
-  ก็ย้ายไม่ได้) เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก
-  label ที่เปิดอยู่ด้วย (`Move { from }`) เว้นแต่ Sent และ Drafts ซึ่ง server ไม่เคยเอาออก (`MailboxRole::lets_mail_out`)
+  Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ (ข้าม account ก็ย้ายไม่ได้) และไปแล้วมีอะไรเปลี่ยน: ไม่ใช่ที่ที่ทุก
+  ข้อความอยู่แล้ว และเมลที่ผู้ใช้ส่งไม่มี Archive หรือ Junk ให้ (`MailStore::move_targets`) เรียงและเยื้องแบบ sidebar. ไปที่ไหน
+  คือทำอะไรมีที่เดียว `MailStore::move_to`: Inbox, Archive, Junk, Trash คือคำสั่งชื่อนั้น จากเมนูจึงได้ผลเดียวกับปุ่ม คีย์ และการลากไป
+  sidebar; `Action::Move` ไปได้แต่ folder หรือ label ของผู้ใช้ ที่อื่น store ปฏิเสธ (`StoreError::NotMovedInto`). บัญชี label:
+  ย้ายออกจาก label ที่เปิดอยู่ด้วย (`Move { from }`) เว้นแต่ Sent และ Drafts ซึ่ง server ไม่เคยเอาออก (`MailboxRole::lets_mail_out`)
 - **Label as… (`reader/labeling`)** — แบบ Gmail (l, ปุ่ม tag บนแถบถัดจาก Move to…, submenu "Label as" ใน context menu, เมนู
   Message): `MailStore::labels_for(messages)` = label ที่ผู้ใช้สร้าง (`MailboxRole::Custom`) ของ account เดียวที่ใช้ label พร้อม
   `Labeled { Every, Some, No }` — Every มีเครื่องหมายถูก, Some บอก "On some"; เลือกแล้ว `labeling::toggled` เป็น `Action::Labels` เดียว

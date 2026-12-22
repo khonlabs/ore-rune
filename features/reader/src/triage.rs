@@ -5,7 +5,7 @@
 
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, on_mac};
-use ore_ui::{Scheme, icons, space, widgets};
+use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
@@ -150,7 +150,7 @@ pub(crate) fn offer(
     };
     let enabled = match command {
         Command::MarkRead(read) => rows.iter().flatten().any(|m| m.is_read() != read),
-        Command::MoveTo => !store.move_targets(messages).is_empty(),
+        Command::MoveTo => !store.move_targets(messages, rows, format::now()).is_empty(),
         Command::LabelAs => !store.labels_for(messages).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),
         Command::Mute => muting(store, messages).is_some(),
@@ -243,8 +243,8 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message], marked: &
         Command::ToggleFlag => Action::Flag(!all_flagged(marked)),
         Command::MarkImportant(important) if marks_importance(store, messages) => Action::MarkImportant(important),
         Command::MarkImportant(_) => return Outcome::Nothing,
-        Command::MoveTo if !store.move_targets(messages).is_empty() => return Outcome::Ask(Asking::MoveTo),
-        Command::MoveTo => return Outcome::Nothing,
+        Command::MoveTo if store.move_targets(messages, marked, format::now()).is_empty() => return Outcome::Nothing,
+        Command::MoveTo => return Outcome::Ask(Asking::MoveTo),
         Command::LabelAs if !store.labels_for(messages).is_empty() => return Outcome::Ask(Asking::LabelAs),
         Command::LabelAs => return Outcome::Nothing,
         Command::Snooze if discarded.is_none() => return Outcome::Ask(Asking::Snooze),
@@ -370,10 +370,10 @@ pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, single
     button.build(k).key(format!("reader-{key}"))
 }
 
-/// Move to…: a button that opens the list of the mailboxes the chosen messages can be moved to,
-/// as the sidebar lists them. `None` when they can go nowhere together.
-pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Menu> {
-    let targets = host.store().move_targets(chosen);
+/// Move to…: a button that opens the list of the mailboxes the chosen messages, whose rows show
+/// `rows` whole, can be moved to, as the sidebar lists them. `None` when they can go nowhere together.
+pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>], k: &Kit) -> Option<Menu> {
+    let targets = host.store().move_targets(chosen, rows, format::now());
     if targets.is_empty() {
         return None;
     }
@@ -438,12 +438,13 @@ fn mailbox_icon(role: MailboxRole) -> &'static Icon {
     }
 }
 
-/// Moves `messages` to `to`, as far into their conversations as `extent` says. Where mail has labels,
-/// the open mailbox's comes off them as they leave that mailbox for the other.
+/// Moves `messages` to `to`, as far into their conversations as `extent` says: what `to` is for is
+/// done to them, as dropping them on it in the sidebar does ([`MailStore::move_to`]).
 fn move_to<H: ReaderHost>(host: &mut H, extent: Extent, messages: &[MessageId], to: MailboxId, tx: &mut Tx) {
     dismiss(host);
-    let intent = host.store().move_to(messages, to, host.scope());
-    extent.apply(host, intent, tx);
+    if let Some(intent) = host.store().move_to(messages, to, host.scope()) {
+        extent.apply(host, intent, tx);
+    }
 }
 
 /// What the reader lays over the window for triage: the Move to…, Label as… and Snooze menus
@@ -451,7 +452,8 @@ fn move_to<H: ReaderHost>(host: &mut H, extent: Extent, messages: &[MessageId], 
 pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let k = &scheme.kit;
     let chosen = chosen(host);
-    if let Some(menu) = move_menu(host, &chosen, k) {
+    let rows = whole_rows(host, &chosen);
+    if let Some(menu) = move_menu(host, &chosen, &rows, k) {
         menu.build_overlay(k, layer);
     }
     if let Some(menu) = labeling::menu(host, &chosen, k) {

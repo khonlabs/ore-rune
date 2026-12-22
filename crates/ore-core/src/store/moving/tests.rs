@@ -45,6 +45,42 @@ fn where_mail_lives_in_folders_each_mailbox_does_what_its_role_says() {
     assert_eq!(let_go(&junked, message, PERSONAL_INBOX, PERSONAL_JUNK), Some(Action::MoveToInbox));
 }
 
+/// A menu that lists mailboxes and a drag onto one mean the same by each.
+#[test]
+fn moving_mail_to_a_mailbox_with_a_part_of_its_own_is_the_command_of_that_name() {
+    let store = fixture::demo();
+    let message = newest(&store, DESIGN);
+    let to = |mailbox| store.move_to(&[message], mailbox, Scope::Mailbox(DESIGN)).map(|intent| intent.action);
+    assert_eq!(to(WORK_INBOX), Some(Action::MoveToInbox));
+    assert_eq!(to(WORK_SPAM), Some(Action::MarkJunk));
+    assert_eq!(to(WORK_TRASH), Some(Action::Trash));
+    assert_eq!(to(RELEASE), Some(Action::Move { to: RELEASE, from: Some(DESIGN) }));
+    for none in [WORK_STARRED, WORK_IMPORTANT, WORK_ALL_MAIL, WORK_SENT, WORK_DRAFTS, MailboxId(999)] {
+        assert_eq!(to(none), None, "{none:?}");
+    }
+    let message = newest(&store, PERSONAL_INBOX);
+    let archived = store.move_to(&[message], PERSONAL_ARCHIVE, Scope::Mailbox(PERSONAL_INBOX)).unwrap();
+    assert_eq!(archived.action, Action::Archive);
+}
+
+#[test]
+fn mail_is_offered_no_mailbox_that_would_leave_it_where_it_is() {
+    let store = fixture::demo();
+    let targets = |rows: &[MessageId], named: &[MessageId]| -> Vec<MailboxId> {
+        let named: Vec<&Message> = named.iter().filter_map(|id| store.message(*id)).collect();
+        let row: Vec<&Message> = rows.iter().filter_map(|id| store.message(*id)).collect();
+        store.move_targets(&named, &[row], DAY0).into_iter().map(|mailbox| mailbox.id).collect()
+    };
+    let sent = newest(&store, PERSONAL_SENT);
+    let offered = targets(&[sent], &[sent]);
+    assert!(offered.contains(&RECEIPTS) && offered.contains(&PERSONAL_TRASH));
+    assert!(!offered.contains(&PERSONAL_ARCHIVE), "what the person sent has no Inbox to leave");
+    assert!(!offered.contains(&PERSONAL_JUNK), "nor is it junk");
+
+    let (received, reply) = answered(&store);
+    assert!(targets(&store.conversation_at(received), &[reply]).contains(&WORK_SPAM), "the rest of it can be");
+}
+
 #[test]
 fn where_mail_has_labels_a_label_takes_the_open_mailboxs_place() {
     let store = fixture::demo();

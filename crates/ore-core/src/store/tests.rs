@@ -142,7 +142,7 @@ fn mail_moves_to_its_own_accounts_mailboxes_it_isnt_in() {
     let labelled = add(&mut store, LABELS, &[L_INBOX, DESIGN], 2);
     let targets = |ids: &[MessageId]| -> Vec<MailboxId> {
         let messages: Vec<&Message> = ids.iter().map(|id| store.message(*id).unwrap()).collect();
-        store.move_targets(&messages).into_iter().map(|m| m.id).collect()
+        store.move_targets(&messages, std::slice::from_ref(&messages), DAY0).into_iter().map(|m| m.id).collect()
     };
     assert_eq!(targets(&[filed]), [ARCHIVE, JUNK, TRASH, PROJECTS], "in sidebar order");
     // Nothing is moved into All Mail or Starred, which follow from the rest, nor into Sent.
@@ -157,7 +157,8 @@ fn several_messages_move_anywhere_not_every_one_of_them_is() {
     let inbox = add(&mut store, FOLDERS, &[INBOX], 1);
     let archived = add(&mut store, FOLDERS, &[ARCHIVE], 2);
     let messages = [store.message(inbox).unwrap(), store.message(archived).unwrap()];
-    let targets: Vec<MailboxId> = store.move_targets(&messages).into_iter().map(|m| m.id).collect();
+    let rows = messages.map(|message| vec![message]);
+    let targets: Vec<MailboxId> = store.move_targets(&messages, &rows, DAY0).into_iter().map(|m| m.id).collect();
     assert_eq!(targets, [INBOX, ARCHIVE, JUNK, TRASH, PROJECTS], "each has somewhere to go in both");
 }
 
@@ -307,6 +308,10 @@ fn nothing_is_filed_where_it_cannot_be() {
         (
             Action::Move { to: L_SENT, from: None },
             StoreError::NotMovedInto { mailbox: L_SENT, role: MailboxRole::Sent },
+        ),
+        (
+            Action::Move { to: L_SPAM, from: None },
+            StoreError::NotMovedInto { mailbox: L_SPAM, role: MailboxRole::Junk },
         ),
         (Action::Move { to: INBOX, from: None }, StoreError::OtherAccount { mailbox: INBOX, message: m }),
         (Action::Move { to: MailboxId(99), from: None }, StoreError::UnknownMailbox(MailboxId(99))),

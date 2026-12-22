@@ -34,8 +34,9 @@ pub enum Action {
     MarkJunk,
     /// Back to the inbox: Not Junk, or out of Trash.
     MoveToInbox,
-    /// Into `to`, out of where it was. With labels, `from` is the mailbox it was moved out of (the
-    /// one being viewed), whose label comes off along with Inbox.
+    /// Into `to`, a folder or label of the person's, out of where it was. With labels, `from` is the
+    /// mailbox it was moved out of (the one being viewed), whose label comes off along with Inbox.
+    /// Where the person points at any mailbox, [`crate::MailStore::move_to`] says which action it is.
     Move {
         to: MailboxId,
         from: Option<MailboxId>,
