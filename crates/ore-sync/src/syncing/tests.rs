@@ -2,12 +2,14 @@
 //! server, with the jobs run in turn as the account's worker would.
 
 use jiff::SignedDuration;
+use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
 use ore_core::sync::{Event, FULL_PASS_EVERY, Last, State};
 use ore_core::{
-    Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, OutboxId,
-    Prefill, Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, Upload, fixture,
+    Account, AccountEdit, AccountId, Action, Address, Change, Draft, DraftId, Flags, Header, MailIntent, MailStore,
+    MailboxRole, MessageId, OutboxId, Prefill, Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage,
+    SyncScope, Timestamp, Upload, fixture,
 };
 
 use super::{Older, Syncing, Turn};
@@ -407,6 +409,60 @@ fn a_message_in_doubt_filed_where_ore_doesnt_know_yet_is_read_again_later() {
     let job = syncing.wake(&mut store, again);
     work(&mut syncing, &mut store, &server, job, again);
     assert!(store.message(m2).unwrap().is_read());
+}
+
+/// The account's server is asked how its mail stands, and what Ore is found to lack is read at
+/// `now`: what came of it.
+fn read_lacking(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, now: Timestamp) -> Turn {
+    let survey = server.session().survey(&store.sync_state(ACCOUNT, &SyncScope::Account)).unwrap().unwrap();
+    store.doubt_unlike(ACCOUNT, &survey, now);
+    let job = syncing.wake(store, now);
+    work(syncing, store, server, job, now)
+}
+
+#[test]
+fn mail_a_server_never_said_came_arrives_as_any_other_once_it_is_found_lacking() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let archived = Actions { skip_inbox: true, ..Actions::default() };
+    let filter = Filter { criteria: Criteria::from("news@example.com"), actions: archived };
+    store.edit_account(ACCOUNT, AccountEdit::Filters(vec![filter])).unwrap();
+    store.apply(&MailIntent::one(Action::Mute(true), named(&store, "m1")), at(1)).unwrap();
+
+    server.put_unsaid(header("plans", "INBOX", 60));
+    server.put_unsaid(Header { from: Address::new("News", "news@example.com"), ..header("news", "INBOX", 61) });
+    server.put_unsaid(Header {
+        subject: "Re: About m1".to_owned(),
+        references: vec!["<m1@example.com>".to_owned()],
+        cc: vec![Address::new("Mika", "mika@example.com")],
+        ..header("muted", "INBOX", 62)
+    });
+    // There when Ore first read the account, and passed over then.
+    server.put_unsaid(Header { flags: Flags::FLAGGED, ..header("old", "INBOX", -60) });
+
+    let turn = read_lacking(&mut syncing, &mut store, &server, at(70));
+    assert_eq!(turn.inserted.len(), 4);
+    assert_eq!(turn.arrived, [named(&store, "plans")]);
+    let is_filed = |remote, role| {
+        let mailbox = store.mailbox_with_role(ACCOUNT, role).unwrap().id;
+        store.message(named(&store, remote)).unwrap().is_filed_in(mailbox)
+    };
+    assert!(is_filed("news", MailboxRole::Archive), "as its filter says");
+    assert!(is_filed("muted", MailboxRole::Archive), "kept out of the Inbox with its conversation");
+    assert!(is_filed("old", MailboxRole::Inbox), "neither filtered nor told of");
+}
+
+#[test]
+fn mail_found_lacking_arrives_once_though_its_server_says_later_that_it_came() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.put_unsaid(header("late", "INBOX", 60));
+    let turn = read_lacking(&mut syncing, &mut store, &server, at(70));
+    assert_eq!(turn.arrived, [named(&store, "late")]);
+
+    server.put(header("late", "INBOX", 60));
+    let job = syncing.handle(&mut store, Event::Refresh, at(80));
+    assert_eq!(work(&mut syncing, &mut store, &server, job, at(80)).arrived, []);
 }
 
 /// A server keeping drafts: [`server`], listing Drafts too.

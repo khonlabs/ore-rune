@@ -24,7 +24,7 @@ sources:
   - เรียงเก่าก่อน; เกิน `BURST` (5) → `Summary` (นับทั้งหมด, 50 ฉบับใหม่สุด, ผู้ส่งต่างกันไม่เกิน 3 ใหม่สุดก่อน + จำนวนผู้ส่ง)
   - `Posted` จำ notification ที่แสดงอยู่ (`Notice::Message(id)` | `Notice::Summary(account)`, 200 อัน) กับเมลที่แต่ละอันบอก;
     `out_of_date(store)` = อันที่ไม่มีเมลไหนรอใน Inbox แล้ว (`waits_in_inbox`) — อ่าน ย้าย ทิ้ง ลบ ที่นี่หรือเครื่องอื่นเหมือนกัน
-- **เมลมาถึงเมื่อไร** — ตาม `caught_up` (สิ่งที่ server มี): อ่านครั้งแรก, reset และ read-back ไม่มีเมลมาถึง; `Line` (app/sync)
+- **เมลมาถึงเมื่อไร** — ตาม `Progress::new_since` ([สิ่งที่ server มี](server-copy.md)): อ่านครั้งแรก, reset และ read-back ไม่มีเมลมาถึง; `Line` (app/sync)
   เก็บ `Turn::arrived` แยกจาก `inserted` (ดึงล่วงหน้า) แล้วส่ง (`Polled::arrived`) เมื่อ pass จบไม่ว่าจบแบบไหน — เมลอยู่ที่นี่แล้ว,
   และเมลหลายฉบับใน pass เดียวรวมเป็น summary ได้
 - **app (`app/notify`)** — `Notifications` บน UI thread; `Notifier` (trait) บน worker ของมันเอง ("ore-notify"; บน Linux call

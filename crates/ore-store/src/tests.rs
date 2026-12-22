@@ -51,6 +51,9 @@ const UNDO: &[&str] = &[
     "DROP TABLE last_message;",
     "ALTER TABLE outbox DROP COLUMN filed_as; ALTER TABLE server_copy DROP COLUMN wording; \
      ALTER TABLE attachment DROP COLUMN given_name;",
+    "ALTER TABLE sync_progress ADD COLUMN caught_up INTEGER NOT NULL DEFAULT 0; \
+     UPDATE sync_progress SET caught_up = new_since IS NOT NULL; \
+     ALTER TABLE sync_progress DROP COLUMN new_since;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -884,7 +887,11 @@ fn what_a_server_no_longer_holds_leaves_nothing_behind() {
 
     let loaded = db.load().unwrap();
     assert!(loaded.messages.is_empty() && loaded.servers.is_empty(), "the folder took its mail along");
-    let account = Progress { cursor: Some(SyncCursor::new("A")), reached_end: true, caught_up: true };
+    let account = Progress {
+        cursor: Some(SyncCursor::new("A")),
+        reached_end: true,
+        new_since: Some(header("1", "INBOX").received),
+    };
     assert_eq!(loaded.progress, vec![(HOME, SyncScope::Account, account)], "the folder is read no more");
     for table in ["server_copy", "server_filed"] {
         assert_eq!(orphans(&db, table, "message"), 0, "{table}");
@@ -924,8 +931,28 @@ fn a_file_from_before_scopes_were_known_read_up_to_the_present_takes_none_as_rea
     assert_eq!(loaded.progress.len(), 2);
     for (_, scope, progress) in &loaded.progress {
         assert!(progress.cursor.is_some(), "{scope:?} read as far as it was");
-        assert!(!progress.caught_up, "{scope:?}: nothing already there passes for new mail");
+        assert!(!progress.has_caught_up(), "{scope:?}: nothing already there passes for new mail");
     }
+}
+
+#[test]
+fn a_file_from_before_ore_kept_since_when_mail_is_new_takes_its_newest_mail_for_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = synced();
+    let on = |date: &str| date.parse::<Timestamp>().unwrap();
+    let kept = Header { received: on("2020-01-01T09:00:00Z"), ..header("1", "INBOX") };
+    let scheduled = Header { received: on("2999-01-01T09:00:00Z"), ..header("2", "INBOX") };
+    store
+        .apply_changes(HOME, ChangeSet { upserts: vec![kept, scheduled], ..ChangeSet::new(SyncScope::Account) })
+        .unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 29);
+
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let new_since: Vec<_> = loaded.progress.iter().map(|(_, scope, read)| (scope, read.new_since)).collect();
+    let account = (&SyncScope::Account, Some(on("2020-01-01T09:00:00Z")));
+    assert_eq!(new_since, [account, (&projects_scope(), None)], "a scope never read to the present stays so");
 }
 
 #[test]

@@ -190,6 +190,13 @@ impl DemoServer {
         self.change_elsewhere(|server| server.put(header, source));
     }
 
+    /// Keeps `header` with no sync ever saying it came, as a server that lost its record of it.
+    pub fn put_unsaid(&self, header: Header) {
+        // No change it tells of has this version.
+        let kept = Kept { source: Arc::default(), version: 0, header };
+        lock(&self.server).messages.insert(kept.header.reference.clone(), kept);
+    }
+
     /// Makes `change` to the message it calls `reference`, as another device does.
     pub fn change(&self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
         self.change_elsewhere(|server| server.change(reference, change));

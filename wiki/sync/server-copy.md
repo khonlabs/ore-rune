@@ -13,8 +13,10 @@ sources:
 (`RemoteRef`, `RemoteMailboxId`, `SyncCursor` เป็น `Arc<str>` clone ถูก)
 
 - **scope** — `SyncScope::Account` (ทั้ง account ทีเดียว: Gmail history, demo) หรือ `Mailbox(ชื่อ)` (IMAP folder);
-  แต่ละ scope มี `Progress { cursor, reached_end, caught_up }` ของตัวเอง — `caught_up`: เคยอ่านถึงปัจจุบันแล้ว สิ่งที่ change
-  set ถัดไปนำมาจึง "มาถึง" หลังจากนั้น; false ตลอดการอ่านครั้งแรก (อ่านของที่มีอยู่แล้ว) และหลัง reset; `reached_end`: อ่าน
+  แต่ละ scope มี `Progress { cursor, reached_end, new_since }` ของตัวเอง — `new_since`: ตั้งแต่เมื่อไรที่สิ่งที่มายัง scope เป็นของใหม่
+  = เวลาที่ฉบับใหม่สุดจากคนอื่นมา ตอนที่ scope ถูกอ่านถึงปัจจุบันครั้งแรก (ไม่นับฉบับของผู้ใช้เอง: ที่ตั้งเวลาส่งไว้บน Gmail ลงวันที่ล่วงหน้า; ไม่มีฉบับไหน
+  = ทุกอย่างที่มาเป็นของใหม่) เป็นเวลาของ server ทั้งคู่ นาฬิกาของเครื่องจึงไม่เกี่ยว; `None` (`has_caught_up` = false) ตลอดการอ่านครั้งแรก
+  (อ่านของที่มีอยู่แล้ว) และหลัง reset; `reached_end`: อ่าน
   ย้อนถึงฉบับแรกของ scope แล้ว ไม่มีเมลเก่ากว่านี้บน server
 - **`ChangeSet::reading`** — change set บอกว่าอ่านมาอย่างไร: `Reading::On { more }` ต่อจากที่ scope อ่านถึง (`more` = server
   ยังมีอีก ให้อ่าน scope เดิมต่อ) หรือ `Reading::Back` ย้อนลงไปใต้ฉบับเก่าสุดที่อ่านแล้ว (`ChangeSet::older(scope)`): เมลเก่าที่ผู้ใช้
@@ -64,12 +66,13 @@ sources:
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
-    `Reading::On { more: false }` → `caught_up` (ถึงปัจจุบันแล้ว อยู่อย่างนั้นตลอด batch ของการอ่านครั้งถัดไปจน reset);
-    `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง) และ `reached_end` — `caught_up` คงเดิม, ไม่ reset
+    `Reading::On { more: false }` ครั้งแรก → `new_since` (คงอยู่จน reset);
+    `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง) และ `reached_end` — `new_since` คงเดิม, ไม่ reset
   - คืน `Applied { inserted, arrived }` — `inserted`: เมลที่เข้ามาทั้งฉบับตามลำดับที่ server ให้ ทั้งที่ใหม่สำหรับ Ore และที่แทนฉบับ
     ชื่อเดิม (ไม่นับที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับที่ใหม่สำหรับ Ore เมื่อ change set อ่าน*ต่อ*จาก scope ที่
-    `caught_up` อยู่แล้วและไม่ reset และ `came` ไม่บอกว่าอยู่มาก่อน — ฉบับที่ Ore ได้มาข้าง ๆ sync (`servers.beside`: เปิด conversation,
-    ค้น) มาถึงเมื่อ sync บอกว่ามันมา ครั้งเดียว; การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และการอ่านย้อน
+    `has_caught_up` อยู่แล้วและไม่ reset และ `came` ไม่บอกว่าอยู่มาก่อน — ฉบับที่ Ore ได้มาข้าง ๆ sync (`servers.beside`: เปิด conversation,
+    ค้น) มาถึงเมื่อ sync บอกว่ามันมา ครั้งเดียว; ฉบับที่ `Lacking` (ข้างล่าง) sync ไม่เคยบอกและจะไม่บอกอีก จึงมาถึงตอนที่ถูกอ่านด้วยชื่อ เมื่อ server
+    ได้รับมันหลัง `new_since` (`Progress::is_new`) — ฉบับเก่าที่ติดดาวหรือที่ตกหล่นจากการอ่านครั้งแรกไม่มาถึง; การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และการอ่านย้อน
     (`Reading::Back`, อยู่บน server มาตลอด) จึงไม่มีเมลมาถึง: สิ่งที่อาจเป็น new mail (`ore_core::new_mail`)
 - **`older_mail(scope)`** — `(account, SyncScope)` ที่ list ของ `scope` แสดงซึ่ง server ยังมีเมลเก่ากว่าที่นี่ (มี cursor และยังไม่
   `reached_end`): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;

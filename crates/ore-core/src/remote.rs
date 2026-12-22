@@ -82,10 +82,24 @@ pub struct Progress {
     pub cursor: Option<SyncCursor>,
     /// Whether reading back in time found the oldest message: there is nothing older to load.
     pub reached_end: bool,
-    /// Whether the scope has been read up to the present: what the change sets after bring came
-    /// since. False through its first read, which reads what was already there, and again once a
-    /// reset forgets how far it was read.
-    pub caught_up: bool,
+    /// Since when what comes to the scope is new to it: when the newest mail others sent it, as Ore
+    /// first read it up to the present, was received. What the change sets after bring came since.
+    /// None through its first read, which reads what was already there, and again once a reset
+    /// forgets how far it was read.
+    pub new_since: Option<Timestamp>,
+}
+
+impl Progress {
+    /// Whether the scope has been read up to the present.
+    pub fn has_caught_up(&self) -> bool {
+        self.new_since.is_some()
+    }
+
+    /// Whether mail Ore lacks that its server received at `received` came since the scope was first
+    /// read up to the present, though nothing says it did: there before, it would have been read.
+    pub fn is_new(&self, received: Timestamp) -> bool {
+        self.new_since.is_some_and(|since| received > since)
+    }
 }
 
 /// What a provider is given to sync a scope with: how far Ore has read it, and the messages it
@@ -342,10 +356,11 @@ pub struct Applied {
     /// place of one that said something else: whose bodies are worth fetching ahead.
     pub inserted: Vec<MessageId>,
     /// The messages new to Ore that arrived: read past where their scope had been read up to the
-    /// present ([`Progress::caught_up`]), not by its first read, a reset or a read-back, and said to
-    /// have come where the server says which did ([`ChangeSet::came`]). One Ore came by beside sync,
-    /// as opening its conversation did, arrives once sync says it came. What may be new mail
-    /// ([`new_mail`](crate::new_mail)).
+    /// present ([`Progress::has_caught_up`]), not by its first read, a reset or a read-back, and said
+    /// to have come where the server says which did ([`ChangeSet::came`]). One Ore came by beside
+    /// sync, as opening its conversation did, arrives once sync says it came; one sync never spoke
+    /// of, once it is found lacking and read, when it is new to its scope ([`Progress::is_new`]).
+    /// What may be new mail ([`new_mail`](crate::new_mail)).
     pub arrived: Vec<MessageId>,
 }
 

@@ -207,6 +207,12 @@ impl MailStore {
         }
     }
 
+    /// Whether `account`'s message its server calls `reference` is one Ore was found to lack, and is
+    /// asking for.
+    pub(super) fn is_lacking(&self, account: AccountId, reference: &RemoteRef) -> bool {
+        matches!(self.servers.doubts.get(&(account, reference.clone())), Some(Doubt::Lacking(_)))
+    }
+
     /// `account`'s messages in doubt, each with where asking for it again stands.
     pub(super) fn doubtful_of(&self, account: AccountId) -> impl Iterator<Item = (&NameKey, &Stage)> {
         let of = self.servers.doubts.iter().filter(move |(key, _)| key.0 == account);

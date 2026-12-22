@@ -64,7 +64,11 @@ pub(crate) fn server() -> DemoServer {
 /// How far a scope was read, and what it holds here.
 fn read(cursor: &str, known: &[&str]) -> SyncState {
     SyncState {
-        progress: Progress { cursor: Some(SyncCursor::new(cursor)), reached_end: true, caught_up: true },
+        progress: Progress {
+            cursor: Some(SyncCursor::new(cursor)),
+            reached_end: true,
+            new_since: Some(Timestamp::UNIX_EPOCH),
+        },
         known: known.iter().map(|remote| reference(remote)).collect(),
         ..SyncState::default()
     }

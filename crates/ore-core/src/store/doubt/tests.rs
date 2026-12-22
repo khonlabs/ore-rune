@@ -203,6 +203,24 @@ fn mail_a_survey_finds_ore_lacks_is_asked_for_unless_sync_brings_it_first() {
 }
 
 #[test]
+fn mail_ore_was_found_to_lack_arrives_when_it_came_since_the_account_was_first_read() {
+    let mut store = listed();
+    let read =
+        |mail| ChangeSet { came: Some(Vec::new()), cursor: Some(cursor("A")), ..upserts(SyncScope::Account, mail) };
+    store.apply_changes(WORK, read(vec![header("newest", &["INBOX"], 5)])).unwrap();
+
+    let missed = [header("before", &["INBOX"], 4), header("since", &["INBOX"], 6)];
+    let survey = Survey {
+        standings: missed.iter().map(standing).collect(),
+        lacking: missed.iter().map(|header| header.reference.clone()).collect(),
+    };
+    store.doubt_unlike(WORK, &survey, at(10));
+    let applied = store.apply_changes(WORK, upserts(SyncScope::Account, missed.into())).unwrap();
+    assert_eq!(applied.inserted.len(), 2);
+    assert_eq!(applied.arrived, [named(&store, WORK, "since")], "the other was there all along");
+}
+
+#[test]
 fn messages_in_doubt_are_asked_for_a_few_at_a_time() {
     let mut store = listed();
     let mail = (0..30).map(|n| header(&format!("{n:02}"), &["INBOX"], n)).collect();

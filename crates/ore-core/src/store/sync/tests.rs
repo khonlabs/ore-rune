@@ -313,15 +313,15 @@ fn a_cursor_moves_with_its_changes_and_stays_where_none_is_given() {
         ..upserts(inbox(), vec![header("1", &["INBOX"], 10)])
     };
     store.apply_changes(HOME, first).unwrap();
-    let progress = Progress { cursor: cursor("A"), reached_end: false, caught_up: false };
+    let progress = Progress { cursor: cursor("A"), reached_end: false, new_since: None };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress);
 
     store.apply_changes(HOME, ChangeSet { reached_end: true, ..ChangeSet::new(inbox()) }).unwrap();
-    let progress = Progress { cursor: cursor("A"), reached_end: true, caught_up: false };
+    let progress = Progress { cursor: cursor("A"), reached_end: true, new_since: None };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "read no further, so not up to the present");
 
     store.apply_changes(HOME, ChangeSet { cursor: cursor("B"), ..ChangeSet::new(inbox()) }).unwrap();
-    let progress = Progress { cursor: cursor("B"), reached_end: true, caught_up: true };
+    let progress = Progress { cursor: cursor("B"), reached_end: true, new_since: Some(at(10)) };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "the oldest message stays found");
     store.take_changes();
 
@@ -352,13 +352,13 @@ fn older_mail_read_back_was_there_all_along_and_leaves_how_far_on_the_scope_was_
     let applied = read_back(&mut store, &["1", "2"], "A-older", false);
     assert_eq!(applied.inserted.len(), 2);
     assert!(applied.arrived.is_empty());
-    let progress = Progress { cursor: cursor("A-older"), reached_end: false, caught_up: false };
+    let progress = Progress { cursor: cursor("A-older"), reached_end: false, new_since: None };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "the first read hasn't reached the present yet");
 
     read_on(&mut store, &["7"], "B", false);
     let applied = read_back(&mut store, &["0"], "B-oldest", true);
     assert!(applied.arrived.is_empty(), "older mail never arrives, however far on its scope was read");
-    let progress = Progress { cursor: cursor("B-oldest"), reached_end: true, caught_up: true };
+    let progress = Progress { cursor: cursor("B-oldest"), reached_end: true, new_since: Some(at(10)) };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress);
     assert_eq!(read_on(&mut store, &["8"], "C", false).arrived.len(), 1, "mail read on still arrives");
 }
@@ -458,6 +458,24 @@ fn only_what_a_server_says_came_arrives_and_what_ore_found_first_once_it_says_so
     assert_eq!(applied, Applied { inserted: vec![], arrived: vec![named(&store, WORK, "found")] });
     let again = store.apply_changes(WORK, read(&["found"], vec![])).unwrap();
     assert!(again.arrived.is_empty(), "it arrives once");
+}
+
+#[test]
+fn what_comes_to_a_scope_is_new_since_the_newest_mail_others_sent_as_it_was_first_read_up_to_the_present() {
+    let mut store = store();
+    let new_since = |store: &MailStore, scope: &SyncScope| store.sync_state(HOME, scope).progress.new_since;
+    // Dated ahead, as mail the person scheduled on their server is until it goes.
+    let scheduled = Header { from: Address::new("Me", "me@home.example"), ..header("2", &["INBOX"], 900) };
+    let first = ChangeSet { cursor: cursor("A"), ..upserts(inbox(), vec![header("1", &["INBOX"], 10), scheduled]) };
+    store.apply_changes(HOME, first).unwrap();
+    assert_eq!(new_since(&store, &inbox()), Some(at(10)));
+    let next = ChangeSet { cursor: cursor("B"), ..upserts(inbox(), vec![header("3", &["INBOX"], 20)]) };
+    store.apply_changes(HOME, next).unwrap();
+    assert_eq!(new_since(&store, &inbox()), Some(at(10)), "from the first time on");
+
+    let archive = SyncScope::Mailbox(name("Archive"));
+    store.apply_changes(HOME, ChangeSet { cursor: cursor("X"), ..ChangeSet::new(archive.clone()) }).unwrap();
+    assert!(store.sync_state(HOME, &archive).progress.is_new(at(0)), "all that comes to an empty one is new");
 }
 
 #[test]

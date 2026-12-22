@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use ore_core::sync::{Effect, Event, State, step};
 use ore_core::{
-    AccountId, Call, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, SaveOutcome, SenderAlias,
-    ServerError, StoreError, SyncScope, Timestamp, Upload,
+    AccountId, Call, ChangeSet, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, SaveOutcome,
+    SenderAlias, ServerError, StoreError, SyncScope, Timestamp, Upload,
 };
 
 use crate::{Answer, Done, DoubtAnswer, DoubtReply, Job, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply};
@@ -40,8 +40,8 @@ pub struct Turn {
     /// The messages new to Ore that came reading on: bodies worth fetching ahead. Older mail read
     /// back isn't.
     pub inserted: Vec<MessageId>,
-    /// Those of them that arrived, read past where their scope had been read up to the present:
-    /// what may be new mail ([`ore_core::new_mail`]).
+    /// The messages that arrived since their scope was first read up to the present: what may be new
+    /// mail ([`ore_core::new_mail`]).
     pub arrived: Vec<MessageId>,
     /// What the server refused, each call with why: what it changed here is undone.
     pub refused: Vec<(Call, ServerError)>,
@@ -195,17 +195,9 @@ impl Syncing {
             },
             Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
             Done::Synced(Ok(changes)) => {
-                let reading = changes.reading;
-                match store.apply_changes(self.account, changes) {
-                    Ok(applied) => {
-                        let applied = store.keep_muted_out(applied, now);
-                        let applied = store.apply_filters(applied, now);
-                        if reading != Reading::Back {
-                            turn.inserted = applied.inserted;
-                        }
-                        turn.arrived = applied.arrived;
-                        Event::Synced { more: reading == (Reading::On { more: true }) }
-                    }
+                let more = changes.more();
+                match self.take(store, changes, &mut turn, now) {
+                    Ok(()) => Event::Synced { more },
                     Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
                     Err(error) => Event::Failed(not_taken(error)),
                 }
@@ -242,7 +234,7 @@ impl Syncing {
                 Reply::Refused { why, read_back } => {
                     store.answer(&call, Outcome::Refused, now);
                     if let Some(read_back) = read_back
-                        && let Err(error) = self.show(store, read_back, &mut turn.inserted)
+                        && let Err(error) = self.show(store, read_back, turn, now)
                     {
                         failure.get_or_insert(not_taken(error));
                     }
@@ -270,7 +262,7 @@ impl Syncing {
     fn take_reread(&self, store: &mut MailStore, reread: Reread, turn: &mut Turn, now: Timestamp) -> Event {
         for DoubtAnswer { references, reply } in reread.answers {
             let outcome = match reply {
-                DoubtReply::Read(read_back) => match self.show(store, read_back, &mut turn.inserted) {
+                DoubtReply::Read(read_back) => match self.show(store, read_back, turn, now) {
                     Ok(()) => Outcome::Done { renamed: Vec::new() },
                     // Filed in a mailbox made since the mailboxes were listed, moments before.
                     Err(_) => Outcome::Later,
@@ -283,17 +275,36 @@ impl Syncing {
         performed_or(reread.failure)
     }
 
-    /// Shows messages read back from the server again, noting those new to Ore in `inserted`.
+    /// Shows messages read again from the server as it now has them, in the mailboxes it now lists.
     fn show(
         &self,
         store: &mut MailStore,
         read_back: ReadBack,
-        inserted: &mut Vec<MessageId>,
+        turn: &mut Turn,
+        now: Timestamp,
     ) -> Result<(), StoreError> {
         store.replace_mailboxes(self.account, read_back.mailboxes)?;
-        for changes in read_back.changes {
-            inserted.extend(store.apply_changes(self.account, changes)?.inserted);
+        read_back.changes.into_iter().try_for_each(|changes| self.take(store, changes, turn, now))
+    }
+
+    /// Takes `changes` into the store at `now`, the one way in for all the server says of its mail,
+    /// whatever it was asked: what comes to a muted conversation is kept out of the Inbox, the
+    /// person's filters run on what arrived, and `turn` notes what is new.
+    fn take(
+        &self,
+        store: &mut MailStore,
+        changes: ChangeSet,
+        turn: &mut Turn,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        let reads_back = changes.reading == Reading::Back;
+        let applied = store.apply_changes(self.account, changes)?;
+        let applied = store.keep_muted_out(applied, now);
+        let applied = store.apply_filters(applied, now);
+        if !reads_back {
+            turn.inserted.extend(applied.inserted);
         }
+        turn.arrived.extend(applied.arrived);
         Ok(())
     }
 }

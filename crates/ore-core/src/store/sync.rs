@@ -17,11 +17,15 @@
 //! ([`Wording`]).
 //!
 //! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
-//! up to the present ([`Progress::caught_up`]): a first read and a reset read what was there
+//! up to the present ([`Progress::has_caught_up`]): a first read and a reset read what was there
 //! already, and a read-back what Ore knew. Where the server says which messages came
-//! ([`ChangeSet::came`]), the rest is old mail filed anew, and none of it arrived.
+//! ([`ChangeSet::came`]), the rest is old mail filed anew, and none of it arrived. One it never said
+//! came, found lacking here ([`doubt`](super::doubt)) and read by its name, arrived when it was
+//! received since the scope was first read up to the present ([`Progress::is_new`]).
 
 use std::collections::{HashMap, HashSet};
+
+use jiff::Timestamp;
 
 use crate::{
     AccountId, Applied, Category, Change, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole,
@@ -59,15 +63,23 @@ impl MailStore {
             },
         };
         let mut state = SyncState { progress, let_go: self.let_go(account), ..SyncState::default() };
-        for (id, copy) in self.servers.of(account) {
-            if filed_in.is_none_or(|mailbox| copy.mailboxes.binary_search(&mailbox).is_ok()) {
-                if self.stands_in(id) {
-                    state.stand_ins.insert(copy.reference.clone());
-                }
-                state.known.insert(copy.reference.clone());
+        for (id, copy) in self.copies_in(account, filed_in) {
+            if self.stands_in(id) {
+                state.stand_ins.insert(copy.reference.clone());
             }
+            state.known.insert(copy.reference.clone());
         }
         state
+    }
+
+    /// `account`'s messages its server files in `mailbox`, all it has for none, each with its copy.
+    fn copies_in(
+        &self,
+        account: AccountId,
+        mailbox: Option<MailboxId>,
+    ) -> impl Iterator<Item = (MessageId, &ServerCopy)> {
+        let copies = self.servers.of(account);
+        copies.filter(move |(_, copy)| mailbox.is_none_or(|mailbox| copy.mailboxes.binary_search(&mailbox).is_ok()))
     }
 
     /// The scopes whose servers may keep mail older than any `scope` shows of them: read at least
@@ -139,7 +151,7 @@ impl MailStore {
         let arrives = changes.cursor.is_some()
             && !changes.reset
             && changes.reading != Reading::Back
-            && self.servers.progress(account, &changes.scope).is_some_and(|read| read.caught_up);
+            && self.servers.progress(account, &changes.scope).is_some_and(Progress::has_caught_up);
         if changes.reset {
             self.forget_scope(account, &changes.scope, scope_mailbox);
         }
@@ -153,6 +165,10 @@ impl MailStore {
                 continue;
             }
             let reference = header.reference.clone();
+            let has_come = match arrives {
+                true => came.as_ref().is_none_or(|came| came.contains(&reference)),
+                false => self.came_unsaid(account, &changes.scope, &header),
+            };
             let Some(Inserted { id, named_anew }) = self.upsert(account, header, mailboxes, &vanished) else {
                 continue;
             };
@@ -160,7 +176,7 @@ impl MailStore {
             if !named_anew {
                 continue;
             }
-            if arrives && came.as_ref().is_none_or(|came| came.contains(&reference)) {
+            if has_come {
                 arrived.push(id);
             } else if beside {
                 self.servers.beside.insert((account, reference));
@@ -194,10 +210,17 @@ impl MailStore {
         if changes.cursor.is_some() && changes.reading == (Reading::On { more: false }) {
             self.relieve_stand_ins(account, &changes.scope);
         }
-        self.advance(account, changes.scope, changes.cursor, changes.reached_end, changes.reading);
+        self.advance(account, changes.scope, scope_mailbox, changes.cursor, changes.reached_end, changes.reading);
         inserted.retain(|id| self.messages.contains_key(id));
         arrived.retain(|id| self.messages.contains_key(id));
         Ok(Applied { inserted, arrived })
+    }
+
+    /// Whether the message `header` describes, read by its name and new here, came to `account`'s
+    /// `scope` though its server never said so.
+    fn came_unsaid(&self, account: AccountId, scope: &SyncScope, header: &Header) -> bool {
+        self.is_lacking(account, &header.reference)
+            && self.servers.progress(account, scope).is_some_and(|progress| progress.is_new(header.received))
     }
 
     /// Takes `header` as the message its server calls by its name, filed in `mailboxes`: in place
@@ -392,12 +415,7 @@ impl MailStore {
     /// whole account's scope takes each of its mailboxes' with it. A draft written here stays,
     /// to find its copy again by the draft's id.
     fn forget_scope(&mut self, account: AccountId, scope: &SyncScope, mailbox: Option<MailboxId>) {
-        let stale: Vec<MessageId> = self
-            .servers
-            .of(account)
-            .filter(|(_, copy)| mailbox.is_none_or(|mailbox| copy.mailboxes.binary_search(&mailbox).is_ok()))
-            .map(|(id, _)| id)
-            .collect();
+        let stale: Vec<MessageId> = self.copies_in(account, mailbox).map(|(id, _)| id).collect();
         for id in stale {
             if self.drafts.contains_key(&id) {
                 self.servers.forget_copy(account, id);
@@ -412,11 +430,12 @@ impl MailStore {
         self.journal.progress.extend(forgotten);
     }
 
-    /// Notes how far `scope` has now been read.
+    /// Notes how far `scope`, `mailbox` where it is one, has now been read.
     fn advance(
         &mut self,
         account: AccountId,
         scope: SyncScope,
+        mailbox: Option<MailboxId>,
         cursor: Option<SyncCursor>,
         reached_end: bool,
         reading: Reading,
@@ -427,8 +446,9 @@ impl MailStore {
             // Read on: up to the present once the server has nothing more to say. Read back: as far
             // toward the present as before.
             Some(cursor) => {
-                let caught_up = was.caught_up || reading == (Reading::On { more: false });
-                Progress { cursor: Some(cursor), reached_end, caught_up }
+                let has_caught_up = reading == (Reading::On { more: false });
+                let new_since = was.new_since.or_else(|| has_caught_up.then(|| self.newest_in(account, mailbox)));
+                Progress { cursor: Some(cursor), reached_end, new_since }
             }
             // Where it was: a read-back, or nothing changed.
             None => Progress { reached_end, ..was.clone() },
@@ -437,6 +457,16 @@ impl MailStore {
             self.servers.set_progress(account, scope.clone(), now);
             self.journal.progress.insert((account, scope));
         }
+    }
+
+    /// When the newest mail others sent `account` came, of what its server files in `mailbox` (all
+    /// it has for none): before any could where there is none. What the person sent says nothing of
+    /// when mail came, and may be dated ahead, scheduled on the server
+    /// ([`scheduled_for`](Self::scheduled_for)).
+    fn newest_in(&self, account: AccountId, mailbox: Option<MailboxId>) -> Timestamp {
+        let from_others = |message: &&Message| self.account(account).is_none_or(|own| !own.owns(&message.from.email));
+        let messages = self.copies_in(account, mailbox).filter_map(|(id, _)| self.messages.get(&id));
+        messages.filter(from_others).map(|message| message.received).max().unwrap_or(Timestamp::UNIX_EPOCH)
     }
 
     /// Takes back message `id`'s copy on its server as it was saved.

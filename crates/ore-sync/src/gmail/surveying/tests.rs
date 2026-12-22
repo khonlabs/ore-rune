@@ -44,7 +44,7 @@ fn a_survey_says_of_every_message_what_reading_it_whole_does() {
 fn read_to(gmail: &Arc<Gmail>, n: i64, known: &[&RemoteRef], reached_end: bool) -> SyncState {
     let back = Timestamp::from_second(1_796_600_000 + n).unwrap().as_millisecond();
     let cursor = Cursor { history: 1, back: Some(back), left: Left::Nothing, sorted: true, failing: Vec::new() };
-    let progress = Progress { cursor: Some(cursor.write()), reached_end, caught_up: true };
+    let progress = Progress { cursor: Some(cursor.write()), reached_end, new_since: Some(Timestamp::UNIX_EPOCH) };
     assert!(!gmail.ids().is_empty());
     SyncState { progress, known: known.iter().map(|message| (*message).clone()).collect(), ..SyncState::default() }
 }
