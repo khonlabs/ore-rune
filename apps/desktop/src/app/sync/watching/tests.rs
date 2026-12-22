@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use ore_core::sync::{Event, Last, State, step};
+use ore_core::sync::{Event, Last, Order, State, step};
 use ore_core::{RemoteMailboxId, ServerError, SyncScope, Timestamp};
 use ore_net::stream::HangUp;
 use ore_sync::{Pace, Unwatched, Watch, WatchHandle};
@@ -29,7 +29,13 @@ fn checking() -> State {
 }
 
 fn paused() -> State {
-    State::Paused { until: at(600), error: ServerError::Unavailable("No connection.".to_owned()), failures: 1 }
+    State::Paused {
+        since: at(570),
+        until: at(600),
+        error: ServerError::Unavailable("No connection.".to_owned()),
+        failures: 1,
+        order: Order::HandOverFirst,
+    }
 }
 
 fn inbox() -> SyncScope {

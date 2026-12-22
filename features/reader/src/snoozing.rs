@@ -3,6 +3,8 @@
 //! unread. Picking one is an [`Action::Snooze`], which ⌘Z takes back. Mail thrown away has none:
 //! Trash and Junk are not set aside for later. The toolbar opens the menu, as `b` does; a row's
 //! own button opens it under the button ([`open_at`]); and the context menu has it as a submenu.
+//! However it is opened, how far into the conversation it goes is settled as a time is picked
+//! ([`Extent`]).
 
 use ore_core::later::Snooze;
 use ore_core::{Action, MailIntent, Message, MessageId};
@@ -10,7 +12,7 @@ use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
-use crate::triage::{self, Command};
+use crate::triage::{self, Command, Extent};
 use crate::{Asking, ReaderHost, newest_first};
 
 /// Snooze: a button that opens the times the chosen messages can be snoozed until. `None` for
@@ -20,13 +22,12 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Opt
         return None;
     }
     let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
-    let open = matches!(&host.reader().asking, Some(Asking::Snooze(asked)) if *asked == ids);
-    let asked = ids.clone();
+    let open = matches!(host.reader().asking, Some(Asking::Snooze));
     let mut trigger = IconButton::new(&icons::CLOCK)
         .variant(IconButtonVariant::GhostMuted)
         .label("Snooze…")
         .help("Snooze…")
-        .on_press(move |host: &mut H| host.reader_mut().asking = Some(Asking::Snooze(asked.clone())));
+        .on_press(|host: &mut H| host.reader_mut().asking = Some(Asking::Snooze));
     if let Some(hint) = triage::keys(Command::Snooze).hint(host.single_keys()) {
         trigger = trigger.shortcut(hint);
     }
@@ -36,7 +37,7 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Opt
         .trigger(trigger.build(k).key("reader-snooze"))
         .open(open)
         .on_close(triage::dismiss::<H>);
-    Some(items::<H>(&ids, "snooze").into_iter().fold(menu, Menu::item))
+    Some(items::<H>(&ids, Extent::Rows, "snooze").into_iter().fold(menu, Menu::item))
 }
 
 /// Opens the times `row`'s messages, what it stands for, can be snoozed until, in a menu at `at`:
@@ -58,12 +59,13 @@ pub(crate) fn overlay<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
         .group_label("Snooze until")
         .on_close(triage::dismiss::<H>);
     let k = &scheme.kit;
-    items::<H>(&ids, "snooze-at").into_iter().fold(menu, Menu::item).build_overlay(k, layer);
+    items::<H>(&ids, Extent::Rows, "snooze-at").into_iter().fold(menu, Menu::item).build_overlay(k, layer);
 }
 
 /// An item for each time `messages` can be snoozed until, from now, keyed `reader-{prefix}-{time}`
-/// and saying when it is: picking one snoozes them until then.
-pub(crate) fn items<H: ReaderHost>(messages: &[MessageId], prefix: &str) -> Vec<MenuItem> {
+/// and saying when it is: picking one snoozes them until then, as far into their conversations as
+/// `extent` says.
+pub(crate) fn items<H: ReaderHost>(messages: &[MessageId], extent: Extent, prefix: &str) -> Vec<MenuItem> {
     let now = format::now();
     Snooze::offered(now, &format::zone())
         .into_iter()
@@ -74,7 +76,7 @@ pub(crate) fn items<H: ReaderHost>(messages: &[MessageId], prefix: &str) -> Vec<
                 .description(format::coming(until, now))
                 .on_select_tx(move |host: &mut H, tx: &mut Tx| {
                     triage::dismiss(host);
-                    host.apply(intent.clone(), tx);
+                    extent.apply(host, intent.clone(), tx);
                 })
         })
         .collect()

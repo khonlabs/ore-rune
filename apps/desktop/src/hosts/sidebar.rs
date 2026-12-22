@@ -51,7 +51,7 @@ impl SidebarHost for App {
 
     fn file(&mut self, carried: &Carried, mailbox: MailboxId) {
         if let Some(intent) = self.filing(carried, mailbox) {
-            self.perform(intent);
+            self.perform_on_rows(intent);
         }
     }
 }

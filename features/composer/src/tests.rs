@@ -84,13 +84,13 @@ impl ComposerHost for Host {
         self.file_reads.push((batch, paths));
     }
 
-    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
+    fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
         self.saves += 1;
-        self.store.save_draft(draft, taken_from, fixture::stamp(fixture::DAY0)).unwrap();
+        Some(self.store.save_draft(draft, filed, fixture::stamp(fixture::DAY0)).unwrap())
     }
 
-    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
-        self.store.discard_draft(id, taken_from, fixture::DAY0);
+    fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {
+        self.store.discard_draft(id, filed, fixture::DAY0);
     }
 
     fn send(&mut self, draft: Draft) {

@@ -121,10 +121,10 @@ pub trait ReaderHost: 'static {
     /// alone, or, while the list is by conversation, every message the list shows of the
     /// conversation each is of. What is done to them is done to all of these.
     fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId>;
-    /// The messages a mark on `chosen` (read or unread, important or not) goes on, each once: each
-    /// message alone, or, while the list is by conversation, the whole conversation each lies in,
-    /// as its row reads.
-    fn marked_together(&self, chosen: &[MessageId]) -> Vec<MessageId>;
+    /// What the rows of `chosen` show, each whole, each message once: each message alone, or, while
+    /// the list is by conversation, the whole conversation each lies in. A row reads unread, flagged
+    /// or important while any message it shows is.
+    fn whole_rows(&self, chosen: &[MessageId]) -> Vec<Vec<MessageId>>;
     /// Whether pictures on the web load before the person asks, as they chose in Settings.
     fn remote_content(&self) -> RemoteContent;
     /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
@@ -138,7 +138,11 @@ pub trait ReaderHost: 'static {
     /// Reads every conversation as `view` from now on, the person having switched to it: the host
     /// keeps the choice between launches.
     fn choose_conversation_view(&mut self, view: ConversationView);
+    /// Carries out `intent` on the messages it names and no others.
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
+    /// Carries out `intent` on the rows its messages stand for: on them, and as far into the
+    /// conversation each lies in as what it does goes ([`MailStore::reach`]).
+    fn apply_to_rows(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;
     /// How far `message`'s body has come, for the reader to show.
@@ -380,12 +384,13 @@ enum Asking {
     OpenFile(FileCheck),
     /// What to do with a file: its context menu is open.
     FileMenu(FileMenu),
-    /// Where to move these messages, the chosen ones: the Move to… menu is open.
-    MoveTo(Vec<MessageId>),
-    /// Which labels these messages, the chosen ones, wear: the Label as… menu is open.
-    LabelAs(Vec<MessageId>),
-    /// Until when to snooze these messages, the chosen ones: the Snooze menu is open.
-    Snooze(Vec<MessageId>),
+    /// Where to move the chosen messages, whichever they are when the person says: the Move to…
+    /// menu is open.
+    MoveTo,
+    /// Which labels the chosen messages wear: the Label as… menu is open.
+    LabelAs,
+    /// Until when to snooze the chosen messages: the Snooze menu is open.
+    Snooze,
     /// Until when to snooze these messages, a row's: its Snooze menu is open, under its button.
     SnoozeAt(Vec<MessageId>, PointerPress),
     /// Whether to delete these messages for good.
@@ -631,11 +636,10 @@ pub(crate) fn stood_for<H: ReaderHost>(host: &H, chosen: impl IntoIterator<Item 
     host.stood_for(&chosen.into_iter().collect::<Vec<_>>())
 }
 
-/// What a mark on `messages` (read, important) goes on ([`ReaderHost::marked_together`]), newest
-/// first.
-pub(crate) fn marked_together<'a, H: ReaderHost>(host: &'a H, messages: &[&Message]) -> Vec<&'a Message> {
+/// What the rows of `messages` show, each whole ([`ReaderHost::whole_rows`]) and newest first.
+pub(crate) fn whole_rows<'a, H: ReaderHost>(host: &'a H, messages: &[&Message]) -> Vec<Vec<&'a Message>> {
     let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
-    newest_first(host.store(), host.marked_together(&ids))
+    host.whole_rows(&ids).into_iter().map(|row| newest_first(host.store(), row)).collect()
 }
 
 /// Those of `messages` still in `store`, newest first, as the list shows them.

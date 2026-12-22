@@ -1,7 +1,7 @@
 use ore_core::{Document, MailboxRole, Scope, fixture};
 use rune::{Mods, Runtime};
 
-use crate::tests::{Host, reading, settle, type_key};
+use crate::tests::{Host, answered, reading, settle, type_key};
 use crate::triage::{Command, run};
 
 /// The first message `scope` lists, open beside it.
@@ -61,4 +61,35 @@ fn mail_thrown_away_is_not_snoozed() {
     let mut ran = true;
     rt.update(|host, tx| ran = run(host, Command::Snooze, tx));
     assert!(!ran);
+}
+
+/// By conversation, Snooze sets aside what is in the Inbox of the conversation too, however it is
+/// opened: `b`, the toolbar's button, the row's own and its menu.
+#[test]
+fn snoozing_a_conversation_from_its_reply_in_sent_takes_it_out_of_the_inbox() {
+    type Open = fn(&mut Runtime<Host>, ore_core::MessageId);
+    let ways: [(&str, Open); 4] = [
+        ("reader-snooze-tomorrow", |rt, _| assert!(type_key(rt, 'b'))),
+        ("reader-snooze-tomorrow", |rt, _| rt.click("reader-snooze")),
+        ("reader-snooze-at-tomorrow", |rt, row| {
+            rt.update(|host, _| crate::open_snooze_menu(host, row, rune::PointerPress { x: 200.0, y: 120.0 }));
+        }),
+        ("reader-menu-snooze-tomorrow", |rt, row| {
+            rt.update(|host, _| crate::open_menu(host, row, rune::PointerPress { x: 200.0, y: 120.0 }));
+            settle(rt);
+            rt.click("reader-menu-snooze");
+        }),
+    ];
+    for (tomorrow, open) in ways {
+        let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_SENT));
+        open(&mut rt, reply);
+        settle(&mut rt);
+        assert!(rt.find(tomorrow).is_some(), "{tomorrow}: the times are offered");
+        rt.click(tomorrow);
+        settle(&mut rt);
+        let store = &rt.state.store;
+        assert!(!store.message(received).unwrap().mailboxes.contains(&fixture::WORK_INBOX), "{tomorrow}");
+        assert!(store.snoozed_until(received).is_some(), "{tomorrow}: until then");
+        assert!(!rt.state.reader.is_asking());
+    }
 }

@@ -4,7 +4,9 @@
 //! comes as it arrives rather than with the next full pass.
 //!
 //! While the account's syncing is paused, or waits for the person to sign in again, its server is
-//! not watched: Ore asks it nothing then. A watch that fails starts again once the next full pass
+//! not watched: Ore asks it nothing then. Once the way to the server may have closed and opened
+//! again, its watch is let go, its connection perhaps dead with nothing to say so, and the full pass
+//! that comes then brings another. A watch that fails starts again once the next full pass
 //! has reached the server, so a server that keeps letting go of it is tried once a pass, never in a
 //! loop. One whose server never says what changes is not started again.
 
@@ -91,6 +93,14 @@ impl Watcher {
                 };
             }
             Self::On(_) | Self::Off { .. } | Self::Never => {}
+        }
+    }
+
+    /// Lets the watch go, when there is one, the account's syncing standing in `state`: another starts
+    /// once the next full pass has reached the server.
+    pub(super) fn let_go(&mut self, state: &State) {
+        if let Self::On(_) = self {
+            *self = Self::Off { after: state.synced_at() };
         }
     }
 

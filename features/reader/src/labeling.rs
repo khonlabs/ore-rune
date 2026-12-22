@@ -31,13 +31,12 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Opt
         return None;
     }
     let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
-    let open = matches!(&host.reader().asking, Some(Asking::LabelAs(asked)) if *asked == ids);
-    let asked = ids.clone();
+    let open = matches!(host.reader().asking, Some(Asking::LabelAs));
     let mut trigger = IconButton::new(&icons::LABEL)
         .variant(IconButtonVariant::GhostMuted)
         .label("Label as…")
         .help("Label as…")
-        .on_press(move |host: &mut H| host.reader_mut().asking = Some(Asking::LabelAs(asked.clone())));
+        .on_press(|host: &mut H| host.reader_mut().asking = Some(Asking::LabelAs));
     if let Some(hint) = triage::keys(Command::LabelAs).hint(host.single_keys()) {
         trigger = trigger.shortcut(hint);
     }

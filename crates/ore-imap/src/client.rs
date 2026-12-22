@@ -36,6 +36,17 @@ pub(crate) struct Answer {
     pub done: State,
 }
 
+impl Answer {
+    /// The codes the server gave, those that came on the way first.
+    pub(crate) fn codes(&self) -> impl Iterator<Item = &Code> {
+        let on_the_way = self.data.iter().filter_map(|item| match item {
+            Data::State(state) => state.code.as_ref(),
+            _ => None,
+        });
+        on_the_way.chain(self.done.code.as_ref())
+    }
+}
+
 /// Where a command's wait ended.
 enum Waited {
     /// The server is ready for the rest of the command.

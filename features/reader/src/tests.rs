@@ -137,8 +137,8 @@ impl ReaderHost for Host {
         self.rows().stood_for(&self.store, chosen.iter().copied())
     }
 
-    fn marked_together(&self, chosen: &[MessageId]) -> Vec<MessageId> {
-        self.rows().marked_together(&self.store, chosen.iter().copied())
+    fn whole_rows(&self, chosen: &[MessageId]) -> Vec<Vec<MessageId>> {
+        self.rows().whole_rows(&self.store, chosen.iter().copied())
     }
 
     fn text_scale(&self) -> TextScale {
@@ -159,6 +159,11 @@ impl ReaderHost for Host {
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
         self.store.apply(&intent, fixture::DAY0).unwrap();
+    }
+
+    fn apply_to_rows(&mut self, intent: MailIntent, tx: &mut Tx) {
+        let reached = self.rows().reach(&self.store, &intent.action, &intent.messages);
+        self.apply(MailIntent::new(intent.action, reached), tx);
     }
 
     fn reader(&self) -> &Reader {
@@ -322,6 +327,22 @@ impl ReaderHost for Host {
     fn set_up_assistant(&mut self) {
         self.set_up += 1;
     }
+}
+
+/// A conversation of the account with labels that the person answered, a row the list shows in
+/// `scope` open beside it: what they were written, in the Inbox, and their reply, in Sent.
+pub(crate) fn answered(scope: Scope) -> (Runtime<Host>, MessageId, MessageId) {
+    let store = fixture::demo();
+    let received = store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
+    let sent = store.messages_in(Scope::Mailbox(fixture::WORK_SENT)).into_owned();
+    let reply = store.conversation_at(received).into_iter().find(|id| sent.contains(id)).expect("they answered it");
+    let listed = store.messages_in(scope).into_owned();
+    let open = if listed.contains(&received) { received } else { reply };
+    assert!(listed.contains(&open), "the list shows the conversation");
+    let mut rt = reading(store, scope, open, Document::default());
+    rt.update(|host, _| host.conversations = true);
+    settle(&mut rt);
+    (rt, received, reply)
 }
 
 /// The reader under its toolbar, and what it lays over them.

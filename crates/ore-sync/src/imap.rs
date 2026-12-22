@@ -89,7 +89,7 @@ impl<D: Dial> Session for ImapSession<D> {
     }
 
     fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        self.link.call(|link, _| changing::save_draft(link, save, source))
+        self.link.call(|link, again| changing::save_draft(link, save, source, again))
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

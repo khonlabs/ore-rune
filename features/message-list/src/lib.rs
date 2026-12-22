@@ -69,7 +69,8 @@ use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
 use ore_core::server_search;
 use ore_core::{
-    Category, Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TabCounts, Tabs, Timestamp,
+    Action, Category, Gathering, MailStore, MailboxRole, Message, MessageId, Scope, SearchQuery, Selection, TabCounts,
+    Tabs, Timestamp,
 };
 use ore_ui::format::Period;
 use ore_ui::{Scheme, format, space, widgets};
@@ -308,7 +309,7 @@ pub fn chosen_rows<H: MessageListHost>(host: &H) -> Vec<MessageId> {
     if !host.conversations() {
         return rows.to_vec();
     }
-    rows.iter().map(|row| chosen_in(host, *row).unwrap_or(*row)).collect()
+    rows.iter().map(|row| as_chosen(host, *row)).collect()
 }
 
 /// Whether the open scope lists `message`, as a row or a message of a conversation's: under
@@ -333,7 +334,8 @@ fn listed_for<H: MessageListHost>(host: &H, message: MessageId) -> Vec<MessageId
 }
 
 /// The message chosen of what `row` stands for: the row's own, or, while the list is by
-/// conversation, any of its conversation's. A chosen row reads so whichever message of it is.
+/// conversation, any of its conversation's. A chosen row reads so whichever message of it is, but
+/// for one thrown away since, by itself, which the row shows no more.
 pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<MessageId> {
     let selection = host.selection();
     let chosen = || selection.messages().chain(selection.closed()).chain(selection.focus());
@@ -341,8 +343,23 @@ pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<
         return chosen().find(|message| *message == row);
     }
     let store = host.store();
-    let thread = store.message(row)?.thread;
-    chosen().find(|message| store.message(*message).is_some_and(|m| m.thread == thread))
+    let shown = store.message(row)?;
+    let lies = |message: &Message| (message.thread, store.discarded(message));
+    chosen().find(|message| store.message(*message).is_some_and(|message| lies(message) == lies(shown)))
+}
+
+/// `row` as what is chosen knows it, for what the pointer does to it: the message chosen of what it
+/// stands for, where one is, so a conversation checked before a reply took its row over is the one
+/// ⌘-click, its face, its menu and a drag take. As the host reads what is chosen
+/// ([`chosen_rows`]).
+pub(crate) fn as_chosen<H: MessageListHost>(host: &H, row: MessageId) -> MessageId {
+    chosen_in(host, row).unwrap_or(row)
+}
+
+/// The row that shows `message`, or what the list shows of the rest of its conversation
+/// ([`Gathering::row_of`]).
+pub fn row_of<H: MessageListHost>(host: &H, message: MessageId) -> Option<MessageId> {
+    rows(host).row_of(host.store(), message)
 }
 
 /// The messages `chosen` stand for ([`Gathering::stood_for`]): each its own message with the
@@ -358,6 +375,17 @@ pub fn stood_for<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = 
 /// the whole conversation each lies in, as its row reads unread or important while any of it is.
 pub fn marked_together<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
     rows(host).marked_together(host.store(), chosen)
+}
+
+/// What the rows of `chosen` show, each whole ([`Gathering::whole_rows`]).
+pub fn whole_rows<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<Vec<MessageId>> {
+    rows(host).whole_rows(host.store(), chosen)
+}
+
+/// The messages `action` on `chosen` goes on: as far into what their rows show as it goes
+/// ([`Gathering::reach`]).
+pub fn reach<H: MessageListHost>(host: &H, action: &Action, chosen: &[MessageId]) -> Vec<MessageId> {
+    rows(host).reach(host.store(), action, chosen)
 }
 
 /// What the bar over the list calls what it shows.

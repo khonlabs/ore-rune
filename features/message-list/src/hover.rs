@@ -14,7 +14,7 @@ use rune::{El, Icon, MotionIntent, PointerPress, Tx, el, icon, row};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use crate::row::Gist;
-use crate::{MessageListHost, row_height};
+use crate::{MessageListHost, as_chosen, row_height};
 
 /// What a row's own buttons do to its message, and to it alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +159,7 @@ pub(crate) fn face<H: MessageListHost>(id: MessageId, face: El, size: f32, check
     shown
         .size(size, size)
         .a11y_hidden()
-        .on_press(move |host: &mut H| host.choose(Choice::Check(id)))
+        .on_press(move |host: &mut H| host.choose(Choice::Check(as_chosen(host, id))))
         .key(format!("message-{}-check", id.0))
 }
 

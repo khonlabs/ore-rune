@@ -1,7 +1,7 @@
 //! Blocking a message's sender, and starting a filter for mail like it, as Gmail's message menu
 //! does: Block sends what comes from them to the account to Junk as it comes; a message from
 //! someone its account blocks says so over what it says, with the way to unblock them and to move
-//! it to Junk.
+//! its conversation to Junk.
 
 use ore_core::{Action, MailIntent, MailboxRole, Message, MessageId};
 use ore_ui::{Scheme, icons, space};
@@ -54,7 +54,7 @@ pub(crate) fn banner<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme
     if !store.lies_in(message, MailboxRole::Junk) {
         let junk = Button::new("Move to Junk")
             .control_size(ControlSize::Small)
-            .on_press(move |host: &mut H, tx: &mut Tx| host.apply(MailIntent::one(Action::MarkJunk, id), tx))
+            .on_press(move |host: &mut H, tx: &mut Tx| host.apply_to_rows(MailIntent::one(Action::MarkJunk, id), tx))
             .build(k)
             .key(format!("reader-blocked-junk-{}", id.0));
         buttons = buttons.child(junk);

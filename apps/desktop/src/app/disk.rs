@@ -35,7 +35,8 @@
 //! cut off in the middle of never goes again as if it hadn't left.
 //!
 //! A save that fails (a disk full or failing) is kept, and tried again with the next save, the
-//! later records standing over its own; until then, a body it holds is read from it. A save that
+//! later records standing over its own, or before it by the clock ([`SAVE_AGAIN`]), and once more
+//! as the file closes; until then, a body it holds is read from it. A save that
 //! removes an account is followed by a scrub of the file ([`Database::scrub`]), so nothing of its
 //! mail can be read back from it. The file says while one is owed: one that fails, or that a quit
 //! cuts off, is tried again when the file closes and when it next opens. Closing
@@ -46,16 +47,16 @@ use std::collections::HashSet;
 use std::io::{self, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use ore_ai::{AskId, ChatChange, KeptChat};
-use ore_calendar::store::{CalendarChanges, CalendarStore};
+use ore_ai::{AskId, ChatChange};
+use ore_calendar::store::CalendarChanges;
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
-use ore_core::{Body, Changes, InlineImage, MailStore, MessageId, OutboxId, OutgoingAttachment};
+use ore_core::{Body, Changes, InlineImage, MessageId, OutboxId, OutgoingAttachment};
 use ore_feature_composer::{ComposerId, Original};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_mime::content_id;
@@ -68,9 +69,17 @@ use super::files::{self, FileRef, TransferId};
 use super::mail::Unopened;
 use super::random::random_number;
 use super::wake::Wake;
+pub(crate) use opening::Loaded;
+use opening::load;
+
+mod opening;
 
 /// The longest closing waits for the last changes to be written.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+/// How long after a save fails it is tried again: what stands in its way (a disk full, a backup
+/// reading the file) may be gone by then, and each change made since is as unkept as those it holds.
+const SAVE_AGAIN: Duration = Duration::from_secs(30);
 
 /// Where the mail is kept.
 pub(crate) enum Source {
@@ -89,8 +98,8 @@ pub(crate) enum Done {
     Unopened(Unopened),
     /// Mail can't be kept at all: why, as a sentence.
     Failed(String),
-    /// A save failed, why; it's tried again with the next one. Said once, when saving starts to
-    /// fail, not again for every save that fails after it.
+    /// A save failed, why; it's tried again with the next one, and by the clock. Said once, when
+    /// saving starts to fail, not again for every save that fails after it.
     SaveFailed(String),
     /// These messages may go to their servers: all sent before is dealt with, that they are on their
     /// way too.
@@ -121,26 +130,10 @@ pub(crate) enum Done {
     Closed,
 }
 
-/// What the file holds, worked out.
-pub(crate) struct Loaded {
-    /// The mail, its conversations and lists.
-    pub(crate) mail: MailStore,
-    /// The calendars, their events and the changes on their way to their services.
-    pub(crate) calendars: CalendarStore,
-    /// Why the calendars kept couldn't be read, when they couldn't, as a sentence: they were let
-    /// go, and `calendars` is empty, for each to be read again from its service.
-    pub(crate) calendars_unread: Option<String>,
-    /// The person's chats with the assistant, in no order of their own.
-    pub(crate) chats: Vec<KeptChat>,
-    /// Why the chats kept couldn't be read, when they couldn't, as a sentence: they were let go,
-    /// and `chats` is empty.
-    pub(crate) chats_unread: Option<String>,
-}
-
 /// The window's side of the disk thread.
 pub(crate) struct Disk {
     /// Where jobs go, until the disk is closed or its thread is found stopped.
-    jobs: Option<Sender<Job>>,
+    jobs: Option<Arc<Sender<Job>>>,
     /// The thread's answers come in here; the disk also answers itself through `answers` when
     /// the thread can't.
     answers: Sender<Done>,
@@ -160,6 +153,8 @@ enum Job {
         stamp: String,
     },
     Save(Box<Changes>, CalendarChanges),
+    /// Write what failed saves left: it is time to try again.
+    SaveAgain,
     /// Say that these messages, on their way in what was saved before, may go.
     Note(Vec<OutboxId>),
     Body(MessageId),
@@ -234,13 +229,20 @@ impl Disk {
     /// Starts the disk thread, opening the mail at `source`. Its answers wake the window
     /// through `wake`.
     pub(crate) fn start(source: Source, wake: Wake) -> Self {
+        Self::trying_again_after(SAVE_AGAIN, source, wake)
+    }
+
+    /// [`Disk::start`], a save that fails tried again after `again`.
+    fn trying_again_after(again: Duration, source: Source, wake: Wake) -> Self {
         let (jobs, inbox) = mpsc::channel();
+        let jobs = Arc::new(jobs);
         let (answers, finished) = mpsc::channel();
         let finds = Arc::new(AtomicU64::new(0));
         let mut keeper = Keeper {
             database: None,
             unsaved: Changes::default(),
             unsaved_calendars: CalendarChanges::default(),
+            again: SaveAgain { jobs: Arc::downgrade(&jobs), after: again, is_set: false },
             answers: answers.clone(),
             wake,
             finds: finds.clone(),
@@ -457,10 +459,36 @@ struct Keeper {
     database: Option<Database>,
     unsaved: Changes,
     unsaved_calendars: CalendarChanges,
+    again: SaveAgain,
     answers: Sender<Done>,
     wake: Wake,
     /// How many finds the window has asked for.
     finds: Arc<AtomicU64>,
+}
+
+/// Has the thread try a failed save again by the clock, while the window's side is there.
+struct SaveAgain {
+    jobs: Weak<Sender<Job>>,
+    after: Duration,
+    /// Whether a try is on its way already.
+    is_set: bool,
+}
+
+impl SaveAgain {
+    fn set(&mut self) {
+        if self.is_set {
+            return;
+        }
+        let jobs = self.jobs.clone();
+        let due = move || {
+            if let Some(jobs) = jobs.upgrade() {
+                // The thread is gone only once nothing is left to save.
+                jobs.send(Job::SaveAgain).ok();
+            }
+        };
+        // Without a timer it is tried with the next save, and as Ore closes.
+        self.is_set = rune::task::spawn_after("ore-save-again", self.after, due).is_ok();
+    }
 }
 
 impl Keeper {
@@ -469,6 +497,10 @@ impl Keeper {
             Job::Open(source) => self.open(source),
             Job::StartOver { path, stamp } => self.start_over(path, &stamp),
             Job::Save(mail, calendars) => self.save(*mail, calendars),
+            Job::SaveAgain => {
+                self.again.is_set = false;
+                self.save_unsaved();
+            }
             Job::Note(going) => self.answer(Done::Noted(going)),
             Job::Body(message) => {
                 let body = self.body(message);
@@ -521,6 +553,7 @@ impl Keeper {
             Job::ClearLogos => self.clear_logos(),
             Job::Chats(changes) => self.keep_chats(&changes),
             Job::Close => {
+                self.save_unsaved();
                 self.scrub();
                 // Closing the connection folds its write-ahead log back into the file.
                 self.database = None;
@@ -587,9 +620,19 @@ impl Keeper {
         }
         match failed {
             None if removing => self.scrub(),
-            Some(err) if !failing => self.answer(Done::SaveFailed(err.to_string())),
-            _ => {}
+            None => {}
+            Some(err) => {
+                self.again.set();
+                if !failing {
+                    self.answer(Done::SaveFailed(err.to_string()));
+                }
+            }
         }
+    }
+
+    /// Writes what failed saves left, when they left anything.
+    fn save_unsaved(&mut self) {
+        self.save(Changes::default(), CalendarChanges::default());
     }
 
     /// Scrubs the file when it is owed a scrub ([`Database::scrub_due`]). One that fails stays
@@ -724,49 +767,6 @@ impl Keeper {
             self.wake.wake();
         }
     }
-}
-
-/// Opens the file at `path` and restores the stores it holds.
-fn load(path: &Path) -> Result<(Database, Loaded), String> {
-    // Opening changes nothing that isn't Ore's own (a newer Ore's file, another program's), and
-    // saying so spares the person a worry.
-    let couldnt = |why: &dyn std::fmt::Display| {
-        format!("Ore couldn’t open {}: {why}. Ore left the file as it was.", path.display())
-    };
-    let mut database = Database::open(path).map_err(|err| couldnt(&err))?;
-    let saved = database.load().map_err(|err| couldnt(&err))?;
-    let mail = MailStore::restore(saved).map_err(|err| couldnt(&format!("it holds mail that can’t be: {err}")))?;
-    let (calendars, calendars_unread) = match database.load_calendars() {
-        Ok(saved) => (CalendarStore::load(saved), None),
-        Err(err) => (CalendarStore::new(), Some(let_calendars_go(&mut database, &err))),
-    };
-    let (chats, chats_unread) = match database.chats() {
-        Ok(chats) => (chats, None),
-        Err(err) => (Vec::new(), Some(let_chats_go(&mut database, &err))),
-    };
-    Ok((database, Loaded { mail, calendars, calendars_unread, chats, chats_unread }))
-}
-
-/// Lets go of the chats with the assistant `database` keeps, which can't be read, `err` saying
-/// why. What to tell the person of it.
-fn let_chats_go(database: &mut Database, err: &ore_store::Error) -> String {
-    // Should they stay, the next run finds them as unreadable and lets them go then.
-    database.clear_chats().ok();
-    format!(
-        "Ore couldn’t read the chats with the assistant it kept ({err}), so it let them go. Your mail is as it was."
-    )
-}
-
-/// Lets go of the calendars `database` keeps, which can't be read, `err` saying why, for each to
-/// be read again from its service. What to tell the person of it.
-fn let_calendars_go(database: &mut Database, err: &ore_store::Error) -> String {
-    // Should they stay, the next run finds them as unreadable and tries again; until then, what
-    // is read again stands over them.
-    database.clear_calendars().ok();
-    format!(
-        "Ore couldn’t read the calendars it kept ({err}), so it reads them again from their services. \
-         Any change to an event not yet sent to them is lost."
-    )
 }
 
 #[cfg(test)]

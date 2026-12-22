@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use ore_calendar::store::{CalendarList, EventPage};
+use ore_ai::KeptChat;
+use ore_calendar::store::{CalendarList, CalendarStore, EventPage};
 use ore_calendar::{Calendar, CalendarId, Event, EventId, EventTime, Palette, Swatch};
 use ore_core::{
-    Account, AccountId, Address, Body, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, Scope, fixture,
+    Account, AccountId, Address, Body, MailStore, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, Scope, fixture,
 };
 
 use super::*;
@@ -16,7 +17,7 @@ const INBOX: MailboxId = MailboxId(1);
 /// What a disk [held up](Disk::hold_up) was sent meanwhile, and its thread.
 pub(in crate::app) struct HeldUp {
     queued: Receiver<Job>,
-    thread: Sender<Job>,
+    thread: Arc<Sender<Job>>,
 }
 
 impl Disk {
@@ -24,7 +25,7 @@ impl Disk {
     /// [let go](Self::let_go).
     pub(in crate::app) fn hold_up(&mut self) -> HeldUp {
         let (jobs, queued) = mpsc::channel();
-        HeldUp { queued, thread: self.jobs.replace(jobs).expect("an open disk") }
+        HeldUp { queued, thread: self.jobs.replace(Arc::new(jobs)).expect("an open disk") }
     }
 
     /// Does what the disk was sent while `held` up, and what comes after.
@@ -148,6 +149,55 @@ fn a_failed_save_is_kept_and_written_with_the_next() {
     let (mut disk, loaded) = reopen(&path);
     assert_eq!(loaded.message(message), store.message(message));
     assert_eq!(body(&mut disk, message), Some(Body::text("Noon?")));
+}
+
+/// A demo whose first save the file at `path` refuses, as a full disk would, until it is
+/// [freed](free): kept by a disk that tries again after `again`.
+fn refused_a_save(path: &Path, again: Duration) -> (Disk, MailStore) {
+    let mut disk = Disk::trying_again_after(again, Source::File(path.to_owned()), Wake::default());
+    assert!(matches!(next(&disk), Done::Loaded(_)));
+    let full = "CREATE TRIGGER full BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    rusqlite::Connection::open(path).unwrap().execute_batch(full).unwrap();
+    let mut store = fixture::demo();
+    save(&mut disk, store.take_changes());
+    assert!(matches!(next(&disk), Done::SaveFailed(_)));
+    (disk, store)
+}
+
+/// The file at `path` takes what is saved to it again.
+fn free(path: &Path) {
+    rusqlite::Connection::open(path).unwrap().execute_batch("DROP TRIGGER full").unwrap();
+}
+
+#[test]
+fn closing_writes_what_a_failed_save_left_though_nothing_changed_since() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, store) = refused_a_save(&path, Duration::from_secs(3600));
+    free(&path);
+    close(&mut disk);
+
+    let (_, loaded) = reopen(&path);
+    assert_eq!(loaded.messages_in(Scope::AllMail), store.messages_in(Scope::AllMail));
+}
+
+#[test]
+fn a_failed_save_is_tried_again_by_the_clock_until_it_is_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (disk, store) = refused_a_save(&path, Duration::from_millis(20));
+    // Tries that fail like the first are told no more.
+    assert!(disk.finished.recv_timeout(Duration::from_millis(100)).is_err());
+    free(&path);
+
+    let written = || Database::open(&path).unwrap().load().unwrap();
+    let deadline = rune::time::now() + Duration::from_secs(10);
+    while MailStore::restore(written()).unwrap().accounts().is_empty() {
+        assert!(rune::time::now() < deadline, "it is written with nothing else to save");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (_, loaded) = reopen(&path);
+    assert_eq!(loaded.messages_in(Scope::AllMail), store.messages_in(Scope::AllMail));
 }
 
 #[test]

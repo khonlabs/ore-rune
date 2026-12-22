@@ -6,7 +6,9 @@
 //! conversation opens in a tab of its own from there.
 //!
 //! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and so has each message
-//! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either has
+//! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either files
+//! and marks that message alone, where a row's menu and the toolbar's go on its conversation whole
+//! ([`Extent`]). Either has
 //! Summarize Message and Translate under the ways to answer it, while the person has an assistant;
 //! and ends with Copy, on a bubble: what the message says itself, as plain text; then Print and
 //! Download Message, its source as
@@ -29,7 +31,7 @@ use ore_ui::{Scheme, icons};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem};
 
-use crate::triage::{self, Command, Filing};
+use crate::triage::{self, Command, Extent, Filing};
 use crate::{
     Asking, ReaderHost, answer, blocking, body, labeling, newest_first, snoozing, sorting, summary, toolbar,
     translation,
@@ -67,6 +69,16 @@ enum Opened {
     More,
     /// The toolbar's More button, on the chosen messages.
     Toolbar,
+}
+
+impl Opened {
+    /// How far into their conversations what the menu does goes.
+    fn extent(self) -> Extent {
+        match self {
+            Self::Rows | Self::Toolbar => Extent::Rows,
+            Self::Bubble | Self::More => Extent::Messages,
+        }
+    }
 }
 
 impl MessagesMenu {
@@ -175,12 +187,14 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         menu = menu.item(open_in_tab::<H>(messages[0].id)).separator();
     }
     let single_keys = host.single_keys();
+    let extent = open.on.extent();
     for &filing in triage::filing(triage::discarded(store, messages)) {
-        menu = menu.item(item::<H>(filing, &ids, single_keys));
+        menu = menu.item(item::<H>(filing, &ids, extent, single_keys));
     }
     let targets = store.move_targets(messages);
     if !targets.is_empty() {
-        let entries = triage::move_items::<H>(&targets, &ids, "menu-move-to", k).into_iter().map(MenuEntry::item);
+        let entries =
+            triage::move_items::<H>(&targets, &ids, extent, "menu-move-to", k).into_iter().map(MenuEntry::item);
         let move_to = MenuItem::new("Move to").key("reader-menu-move").icon(&icons::FOLDER);
         menu = menu.item(submenu::<H>(move_to, Submenu::MoveTo, entries.collect(), open.submenu));
     }
@@ -197,19 +211,20 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         menu = menu.item(submenu::<H>(move_to_tab, Submenu::MoveToTab, entries, open.submenu));
     }
     if triage::discarded(store, messages).is_none() {
-        let entries = snoozing::items::<H>(&ids, "menu-snooze").into_iter().map(MenuEntry::item);
+        let entries = snoozing::items::<H>(&ids, extent, "menu-snooze").into_iter().map(MenuEntry::item);
         let snooze = MenuItem::new("Snooze").key("reader-menu-snooze").icon(&icons::CLOCK);
         menu = menu.item(submenu::<H>(snooze, Submenu::Snooze, entries.collect(), open.submenu));
     }
     if let Some(mute) = triage::muting(store, messages) {
-        menu = menu.item(item::<H>(mute, &ids, single_keys));
+        menu = menu.item(item::<H>(mute, &ids, extent, single_keys));
     }
     menu = menu.separator();
-    for filing in triage::marking(messages, &crate::marked_together(host, messages)) {
-        menu = menu.item(item::<H>(filing, &ids, single_keys));
+    let marked = extent.marked(host, messages);
+    for filing in triage::marking(&marked) {
+        menu = menu.item(item::<H>(filing, &ids, extent, single_keys));
     }
-    if let Some(importance) = triage::importance(store, &crate::marked_together(host, messages)) {
-        menu = menu.item(item::<H>(importance, &ids, single_keys));
+    if let Some(importance) = triage::importance(store, &marked.concat()) {
+        menu = menu.item(item::<H>(importance, &ids, extent, single_keys));
     }
     if host.assistant().offer() != Offer::Off {
         menu = menu.separator().item(add_to_assistant::<H>(&ids));
@@ -297,10 +312,12 @@ fn copy<H: ReaderHost>(message: MessageId, window: ColorScheme) -> MenuItem {
     )
 }
 
-/// The item that runs `command` on `messages`, with the key that runs it on the chosen ones.
+/// The item that runs `command` on `messages`, as far into their conversations as `extent` says, with
+/// the key that runs it on the chosen ones.
 pub(crate) fn item<H: ReaderHost>(
     (key, glyph, label, command): Filing,
     messages: &[MessageId],
+    extent: Extent,
     single_keys: bool,
 ) -> MenuItem {
     let messages = messages.to_vec();
@@ -310,7 +327,7 @@ pub(crate) fn item<H: ReaderHost>(
         .danger(command == Command::DeleteForever)
         .on_select_tx(move |host: &mut H, tx: &mut Tx| {
             triage::dismiss(host);
-            triage::run_on(host, command, &messages, tx);
+            triage::run_within(host, extent, command, &messages, tx);
         });
     match triage::keys(command).hint(single_keys) {
         Some(hint) => item.shortcut(hint),

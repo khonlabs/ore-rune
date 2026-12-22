@@ -1,10 +1,12 @@
 //! Accounts kept up to date with their servers in a window, a demo server standing in for each.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use jiff::SignedDuration;
 use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
@@ -21,7 +23,7 @@ use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, Session, Transport, Watch};
 use ore_ui::format;
-use rune::{Key, PowerEvent, Runtime};
+use rune::{Key, Runtime};
 
 use super::watching::Watcher;
 use super::{Providers, Revoker, Servers, demo, unkept};
@@ -153,7 +155,7 @@ pub(super) fn server() -> DemoServer {
 }
 
 /// [`server`], keeping drafts in a Drafts of its own.
-fn keeping_drafts() -> DemoServer {
+pub(super) fn keeping_drafts() -> DemoServer {
     let server = server();
     let drafts = RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts");
     server.list(folders().into_iter().chain([drafts]).collect());
@@ -161,11 +163,16 @@ fn keeping_drafts() -> DemoServer {
 }
 
 /// The synced account's draft "Plans", saved a hold ago so that its upload is due now.
-fn save_plans(rt: &mut Runtime<App>) -> MessageId {
+pub(super) fn save_plans(rt: &mut Runtime<App>) -> MessageId {
+    save_plans_at(rt, format::now() - HOLD)
+}
+
+/// The synced account's draft "Plans", saved `at` then.
+pub(super) fn save_plans_at(rt: &mut Runtime<App>, at: Timestamp) -> MessageId {
     let store = &mut rt.state.store;
     let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(SYNCED).unwrap());
     draft.subject = "Plans".to_owned();
-    store.save_draft(draft, None, stamp(format::now() - HOLD)).unwrap()
+    store.save_draft(draft, None, stamp(at)).unwrap()
 }
 
 /// A message the server calls `remote`, in its Trash: mail no one fetches ahead.
@@ -195,10 +202,15 @@ fn open_in(rt: &mut Runtime<App>, woken: &Receiver<()>, (account, role): (Accoun
     settle(rt, woken);
 }
 
+/// The account the tests keep up to date.
+pub(super) fn account() -> Account {
+    Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me")
+}
+
 /// The demo with a third account, which Ore reaches through `servers`, in a window.
-fn opened(servers: impl Servers + 'static) -> (Runtime<App>, Receiver<()>) {
+pub(super) fn opened(servers: impl Servers + 'static) -> (Runtime<App>, Receiver<()>) {
     let mut app = demo().syncing_with(Box::new(servers));
-    app.store.add_account(Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me"), Vec::new()).unwrap();
+    app.store.add_account(account(), Vec::new()).unwrap();
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     (rt, woken)
@@ -226,12 +238,12 @@ pub(super) fn state(app: &App) -> &State {
 }
 
 /// Whether the synced account's server is watched.
-fn watcher(app: &App) -> &Watcher {
+pub(super) fn watcher(app: &App) -> &Watcher {
     &app.syncs.lines[&SYNCED].watcher
 }
 
 /// Lets the window take in what its servers tell it unasked, until `done` holds of it.
-fn until(rt: &mut Runtime<App>, woken: &Receiver<()>, done: impl Fn(&App) -> bool) {
+pub(super) fn until(rt: &mut Runtime<App>, woken: &Receiver<()>, done: impl Fn(&App) -> bool) {
     settle(rt, woken);
     while !done(&rt.state) {
         woken.recv_timeout(Duration::from_secs(10)).expect("what a server tells wakes the window");
@@ -280,6 +292,8 @@ fn accounts_ore_cant_reach_are_kept_here_alone() {
 struct Services {
     /// Every address asked, in order.
     asked: Mutex<Vec<String>>,
+    /// How many times the connections kept to them were let go of.
+    let_go: AtomicUsize,
 }
 
 impl Services {
@@ -304,6 +318,10 @@ impl Http for Services {
             (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#)
         };
         Ok(Response { status, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
+    }
+
+    fn let_go(&self) {
+        self.let_go.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -379,6 +397,16 @@ fn a_gmail_or_outlook_accounts_sessions_transport_and_watch_carry_one_access_tok
         assert!(providers.watch(account).is_some());
         assert_eq!(services.trades(&client), 1, "one token for every request: {:?}", services.asked());
     }
+}
+
+#[test]
+fn connections_kept_to_the_services_are_let_go_as_ore_reaches_them_anew() {
+    let google = Arc::new(Services::default());
+    let clients = Clients { google: Some(self::google()), microsoft: None };
+    let (mut rt, woken) = opened(Providers::reaching(Arc::new(MemoryKeychain::new()), clients, google.clone()));
+    rt.update(|app, _| app.reconnect(format::now()));
+    settle(&mut rt, &woken);
+    assert_eq!(google.let_go.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -533,6 +561,32 @@ fn a_draft_the_server_wont_keep_stays_here_and_is_told() {
     assert_eq!(told_texts(&rt), vec![refused]);
 }
 
+/// Sent from the person's phone while Ore has it open: Ore asks whether to go on with it, rather
+/// than put it back in Drafts at the next word typed, or send it a second time.
+#[test]
+fn a_draft_open_here_that_its_server_let_go_is_asked_about_and_put_back_only_if_gone_on_with() {
+    for (answer, kept) in [("composer-1-left-confirm", false), ("composer-1-left-cancel", true)] {
+        let server = keeping_drafts();
+        let (mut rt, woken) = synced(&server);
+        let draft = save_plans(&mut rt);
+        settle(&mut rt, &woken);
+        rt.update(|app, _| assert!(composer::open(app, composer::Request::Edit(draft))));
+        settle(&mut rt, &woken);
+
+        let sent = rt.state.store.server_copy(draft).expect("on the server").reference.clone();
+        server.delete(&sent);
+        assert!(rt.update_if(|app, _| app.get_mail()));
+        settle(&mut rt, &woken);
+        assert!(shows(&rt, "This draft is no longer in Drafts"));
+        rt.frame(60.0);
+        let in_drafts = |app: &App| app.store.draft_message(&DraftId::new("D-1")).is_some();
+        assert!(!in_drafts(&rt.state), "no clock puts it back");
+
+        click(&mut rt, &woken, answer);
+        assert_eq!((in_drafts(&rt.state), rt.find("composer-1-page").is_some()), (kept, kept));
+    }
+}
+
 #[test]
 fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
     let why = ServerError::Refused("It’s full.".to_owned());
@@ -573,7 +627,7 @@ fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wake
 
     server.fail_with(None);
     server.put(header("m3", 2));
-    rt.update(|app, tx| app.power(PowerEvent::DidWake { user: true }, tx));
+    rt.update(|app, _| app.reconnect(format::now() + SignedDuration::from_secs(10)));
     settle(&mut rt, &woken);
     assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
     assert!(named(&rt.state, "m3").is_some());
@@ -637,6 +691,149 @@ fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
     assert!(rt.state.syncs.stopped.is_empty(), "started again");
     settle(&mut rt, &woken);
     assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
+}
+
+/// The demo servers, `before` running in an account's worker as it is about to have its server
+/// change something.
+pub(super) struct Hooked {
+    servers: Providers,
+    before: Before,
+}
+
+type Before = Arc<dyn Fn(Errand) + Send + Sync>;
+
+/// What a worker is about to have its server do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Errand {
+    Change,
+    SaveDraft,
+}
+
+impl Hooked {
+    /// `server` as the synced account's.
+    pub(super) fn new(server: &DemoServer, before: impl Fn(Errand) + Send + Sync + 'static) -> Self {
+        Self { servers: Providers::default().serving(SYNCED, server), before: Arc::new(before) }
+    }
+
+    /// `server` as the synced account's, the first `falls` changes asked of it meeting a bug that
+    /// takes the worker down.
+    fn stumbling(server: &DemoServer, falls: usize) -> Self {
+        let left = AtomicUsize::new(falls);
+        Self::new(server, move |errand| {
+            let falls = |left: usize| left.checked_sub(1).filter(|_| errand == Errand::Change);
+            let fell = left.try_update(Ordering::SeqCst, Ordering::SeqCst, falls).is_ok();
+            assert!(!fell, "a bug in the session");
+        })
+    }
+}
+
+impl Servers for Hooked {
+    fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
+        let session = self.servers.session(account)?;
+        Some(Box::new(HookedSession { session, before: self.before.clone() }))
+    }
+
+    fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>> {
+        self.servers.transport(account)
+    }
+
+    fn watch(&mut self, account: &Account) -> Option<Box<dyn Watch>> {
+        self.servers.watch(account)
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
+}
+
+struct HookedSession {
+    session: Box<dyn Session>,
+    before: Before,
+}
+
+impl Session for HookedSession {
+    fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
+        self.session.mailboxes()
+    }
+
+    fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
+        self.session.scopes(mailboxes)
+    }
+
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        self.session.sync(scope, state)
+    }
+
+    fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        self.session.older(scope, state)
+    }
+
+    fn perform(&mut self, call: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        (self.before)(Errand::Change);
+        self.session.perform(call)
+    }
+
+    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+        (self.before)(Errand::SaveDraft);
+        self.session.save_draft(save, source)
+    }
+
+    fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
+        self.session.refetch(references)
+    }
+
+    fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        self.session.source(reference)
+    }
+
+    fn search(
+        &mut self,
+        search: &ore_core::ServerSearch,
+        found: &mut dyn FnMut(ore_core::SearchHits),
+    ) -> Result<ore_core::SearchPage, ServerError> {
+        self.session.search(search, found)
+    }
+
+    fn search_thread(&mut self, thread: &ore_core::ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        self.session.search_thread(thread)
+    }
+}
+
+#[test]
+fn a_change_whose_worker_stopped_before_its_answer_came_is_asked_again_with_get_mail() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = opened(Hooked::stumbling(&server, 1));
+    let m1 = named(&rt.state, "m1").unwrap();
+    rt.state.store.apply(&MailIntent::one(Action::MarkRead(true), m1), format::now() - HOLD).unwrap();
+    let draft = save_plans(&mut rt);
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED), "its worker went, and the answers with it");
+
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(server.message(&RemoteRef::new("m1")).unwrap().flags.contains(Flags::SEEN));
+    assert_eq!(rt.state.store.unsent_changes(SYNCED), 0);
+    assert!(rt.state.store.server_copy(draft).is_some(), "and so is the draft on its way with it");
+}
+
+#[test]
+fn a_change_that_stops_its_worker_each_time_keeps_no_new_mail_away() {
+    let server = server();
+    let (mut rt, woken) = opened(Hooked::stumbling(&server, usize::MAX));
+    let m1 = named(&rt.state, "m1").unwrap();
+    rt.state.store.apply(&MailIntent::one(Action::MarkRead(true), m1), format::now() - HOLD).unwrap();
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+
+    server.put(header("m3", 30));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED), "asked again, it stopped the worker again");
+    assert!(named(&rt.state, "m3").is_some(), "once the mail was read");
 }
 
 #[test]

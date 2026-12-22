@@ -19,8 +19,11 @@ use super::labels::{self, Labels, Places};
 /// How deep a message's MIME tree is read for its list: deeper than mail nests its text and files.
 /// A part nested deeper still is read once the message is read whole.
 const DEPTH: usize = 6;
-/// How many messages a listing of all of them asks for a page: the most Gmail gives at once.
-const LISTING: &str = "500";
+/// How many messages a page of a listing holds: the most Gmail gives at once, for what a page of any
+/// size takes of the quota.
+pub(super) const LISTING: &str = "500";
+/// How many messages asked for at once and all failed on are Gmail failing, and not the messages.
+const MANY: usize = 5;
 
 /// A message as Gmail describes it: as much as the request asked for of it.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -31,9 +34,6 @@ pub(super) struct Message {
     pub thread_id: Option<String>,
     #[serde(default)]
     pub label_ids: Vec<String>,
-    /// The last change in the history that touched it, written as a number in a string.
-    #[serde(default)]
-    pub history_id: Option<String>,
     #[serde(default)]
     pub snippet: String,
     /// When Gmail took it in, in milliseconds since 1970, written as a number in a string.
@@ -63,14 +63,25 @@ pub(super) fn list(api: &Api, pairs: &[(&str, &str)]) -> Result<Listing, ServerE
         .ok_or_else(|| ServerError::Garbled("Gmail has no list of messages.".to_owned()))
 }
 
-/// The id of every message Gmail has under `label`, or of every one at all for none, Spam and Trash
-/// included.
+/// The id of every message Gmail has under `label`, newest first, or of every one at all for none,
+/// Spam and Trash included.
 pub(super) fn under(api: &Api, label: Option<&str>) -> Result<Vec<String>, ServerError> {
+    every(api, label.map(|label| ("labelIds", label)))
+}
+
+/// The id of every message Gmail has that came at `second` since 1970 or after, newest first, Spam
+/// and Trash included.
+pub(super) fn since(api: &Api, second: i64) -> Result<Vec<String>, ServerError> {
+    every(api, Some(("q", &format!("after:{second}"))))
+}
+
+/// The id of every message the query `picks`, page after page.
+fn every(api: &Api, picks: Option<(&str, &str)>) -> Result<Vec<String>, ServerError> {
     let mut ids = Vec::new();
     let mut page_token: Option<String> = None;
     loop {
         let mut pairs = vec![("includeSpamTrash", "true"), ("maxResults", LISTING)];
-        pairs.extend(label.map(|label| ("labelIds", label)));
+        pairs.extend(picks);
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
         let listing = list(api, &pairs)?;
         ids.extend(listing.messages.into_iter().map(|listed| listed.id));
@@ -81,9 +92,41 @@ pub(super) fn under(api: &Api, label: Option<&str>) -> Result<Vec<String>, Serve
     }
 }
 
-/// The messages `ids` names that Gmail has, described as far as Ore lists them, many at a time in
-/// batches; and the ids of those it hasn't.
-pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<String>), ServerError> {
+/// What Gmail says of the messages asked for by their ids.
+#[derive(Debug, Default)]
+pub(super) struct Listed {
+    /// The headers Ore lists those it has by, in the order asked.
+    pub headers: Vec<Header>,
+    /// The ids of those it hasn't.
+    pub missing: Vec<String>,
+    /// The ids of those it has and failed to describe, each with why. One message it can't describe
+    /// is no reason to leave the others unread.
+    pub failed: Vec<(String, ServerError)>,
+}
+
+impl Listed {
+    /// What was listed, unless every one of many failed: that is Gmail failing, to be asked later.
+    fn or_failed(self) -> Result<Self, ServerError> {
+        let answered = !self.headers.is_empty() || !self.missing.is_empty();
+        match self.failed.first() {
+            Some((_, why)) if !answered && self.failed.len() >= MANY => Err(why.clone()),
+            _ => Ok(self),
+        }
+    }
+}
+
+/// The messages `ids` names as Ore lists them, filed under those of `labels` that are places. Fails
+/// when Gmail fails on every one of many.
+pub(super) fn listed(api: &Api, labels: &mut Labels, ids: &[String]) -> Result<Listed, ServerError> {
+    listed_alone(api, labels, ids)?.or_failed()
+}
+
+/// [`listed`], for messages Gmail failed on before: that it fails on them all again says nothing of
+/// Gmail.
+pub(super) fn listed_alone(api: &Api, labels: &mut Labels, ids: &[String]) -> Result<Listed, ServerError> {
+    if ids.is_empty() {
+        return Ok(Listed::default());
+    }
     let fields = header_fields();
     let items: Vec<Item> = ids
         .iter()
@@ -92,18 +135,22 @@ pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<Stri
             Item::get(path, cost::MESSAGE)
         })
         .collect();
-    let (mut found, mut missing) = (Vec::new(), Vec::new());
+    let (mut found, mut listed) = (Vec::new(), Listed::default());
     for (id, answer) in ids.iter().zip(api.batch(&items)?) {
-        match answer {
-            Some(body) => found.push(read::<Message>(&body)?),
-            None => missing.push(id.clone()),
+        match answer.and_then(|body| body.as_deref().map(read::<Message>).transpose()) {
+            Ok(Some(message)) => found.push(message),
+            Ok(None) => listed.missing.push(id.clone()),
+            Err(why) => listed.failed.push((id.clone(), why)),
         }
     }
-    Ok((found, missing))
+    let (headers, unreadable) = headers(&found, labels)?;
+    listed.headers = headers;
+    listed.failed.extend(unreadable);
+    Ok(listed)
 }
 
-/// Which of `messages` Gmail still has, in the order named: each asked for by its id alone, many at
-/// a time in batches.
+/// Which of `messages` Gmail still has, in the order named: each asked for by its id alone, many at a
+/// time in batches. Fails when it can't say of one.
 pub(super) fn held(api: &Api, messages: &[RemoteRef]) -> Result<Vec<RemoteRef>, ServerError> {
     let items: Vec<Item> = messages
         .iter()
@@ -112,8 +159,13 @@ pub(super) fn held(api: &Api, messages: &[RemoteRef]) -> Result<Vec<RemoteRef>, 
             Item::get(path, cost::MESSAGE_MINIMAL)
         })
         .collect();
-    let answers = api.batch(&items)?;
-    Ok(messages.iter().zip(answers).filter_map(|(message, answer)| answer.map(|_| message.clone())).collect())
+    let mut held = Vec::new();
+    for (message, answer) in messages.iter().zip(api.batch(&items)?) {
+        if answer?.is_some() {
+            held.push(message.clone());
+        }
+    }
+    Ok(held)
 }
 
 /// One part of a message's MIME tree, without its body.
@@ -158,19 +210,29 @@ pub(super) fn header_fields() -> String {
     for _ in 0..DEPTH {
         part = format!("mimeType,filename,headers,body/size,parts({part})");
     }
-    format!("id,threadId,labelIds,historyId,snippet,internalDate,sizeEstimate,payload({part})")
+    format!("id,threadId,labelIds,snippet,internalDate,sizeEstimate,payload({part})")
 }
 
 /// The headers Ore lists `messages` by, in the same order, filed under those of `labels` that are
-/// places.
-pub(super) fn headers<'a, I>(messages: I, labels: &mut Labels) -> Result<Vec<Header>, ServerError>
+/// places; and the id of each it can't list, with why.
+pub(super) fn headers<'a, I>(messages: I, labels: &mut Labels) -> Result<(Vec<Header>, Unlisted), ServerError>
 where
     I: IntoIterator<Item = &'a Message, IntoIter: Clone>,
 {
     let messages = messages.into_iter();
     let places = labels.placing(messages.clone().flat_map(|message| &message.label_ids))?;
-    messages.map(|message| header(message, places)).collect()
+    let (mut headers, mut unlisted) = (Vec::new(), Unlisted::new());
+    for message in messages {
+        match header(message, places) {
+            Ok(header) => headers.push(header),
+            Err(why) => unlisted.push((message.id.clone(), why)),
+        }
+    }
+    Ok((headers, unlisted))
 }
+
+/// Messages Gmail described in a way Ore can't list, by their ids, each with what was wrong.
+type Unlisted = Vec<(String, ServerError)>;
 
 /// The header Ore lists `message` by, filed under the labels that are `places`.
 fn header(message: &Message, places: &Places) -> Result<Header, ServerError> {

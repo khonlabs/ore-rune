@@ -53,6 +53,12 @@ impl MailboxRole {
         }
     }
 
+    /// Whether mail moved out of the mailbox leaves it where mail has labels. What the person wrote
+    /// stays in Drafts and Sent whatever else it wears: Gmail never takes either off.
+    pub fn lets_mail_out(self) -> bool {
+        !matches!(self, Self::Drafts | Self::Sent)
+    }
+
     /// Whether mail filed here is out of the person's way: it stays out of All Mail, the unified
     /// scopes and conversations.
     pub fn is_discarded(self) -> bool {

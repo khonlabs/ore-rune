@@ -13,7 +13,12 @@
 //! is read back the same way, a batch at a time, before the pass's other scopes. A failure of one
 //! thing (a scope the server won't read) lets the pass go on.
 //! A failure that stops everything (no connection, too many requests, a sign-in turned down) pauses
-//! the account, longer each time it happens again in a row.
+//! the account, longer each time it happens again in a row. The way to the server opening again
+//! starts that count afresh ([`Event::Reconnect`]), so an outage behind it no longer holds it up.
+//!
+//! Handing over goes before reading, so that the server has what changed here before it says how the
+//! mail stands. Where handing over is what stopped everything, the pass after reads first and hands
+//! over last ([`Order`]): one change a server keeps dropping never keeps new mail away.
 
 use std::collections::VecDeque;
 use std::{fmt, iter, mem};
@@ -24,6 +29,15 @@ use crate::SyncScope;
 
 /// How long after a full pass ends the next one starts, unless something brings it sooner.
 pub const FULL_PASS_EVERY: SignedDuration = SignedDuration::from_mins(5);
+
+/// How long after a failure a server is tried again when the way to it may have opened meanwhile:
+/// time for the network to come up, and the most often a server that is down is tried however often
+/// the way seems to open.
+const TRY_AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(5);
+
+/// How soon a full pass comes after a scope the server said changed couldn't be read: the server
+/// may never say so again.
+const READ_AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(30);
 
 /// Why talking to an account's server failed, each with what to tell the person, as a sentence.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,9 +116,10 @@ pub enum State {
     Resting { next: Timestamp, last: Last },
     /// A pass is under way.
     Working(Pass),
-    /// Failures that stop everything paused syncing until `until`: `error` is the `failures`th
-    /// like it in a row.
-    Paused { until: Timestamp, error: ServerError, failures: u32 },
+    /// Failures that stop everything paused syncing from `since` until `until`: `error` is the
+    /// `failures`th like it in a row, none of them counting once the way to the server may have
+    /// opened again. The pass after it goes in `order`.
+    Paused { since: Timestamp, until: Timestamp, error: ServerError, failures: u32, order: Order },
     /// Ore has no credentials for the account. Nothing is tried until the person gives some.
     SignedOut,
 }
@@ -113,6 +128,14 @@ impl State {
     /// An account not yet synced since Ore opened: its first full pass is due at `now`.
     pub fn new(now: Timestamp) -> Self {
         Self::Resting { next: now, last: Last::Never }
+    }
+
+    /// An account whose worker stopped, as another starts at `now`. Handing over a change may be
+    /// what stopped it, so the full pass due reads first: one that does so each time never keeps new
+    /// mail away.
+    pub fn restarted(now: Timestamp) -> Self {
+        let error = ServerError::Unavailable("Ore’s worker for this account stopped.".to_owned());
+        Self::Paused { since: now, until: now, error, failures: 0, order: Order::ReadFirst }
     }
 
     /// Where it stands, as the person is shown it. Handing over requests between full passes, it
@@ -185,6 +208,12 @@ impl State {
         }
     }
 
+    /// Whether the server is being asked what changed here, or for mail in doubt again: what came of
+    /// it isn't known here yet, and may be for a message gone since.
+    pub fn is_asking(&self) -> bool {
+        matches!(self, Self::Working(pass) if pass.job == Job::Perform)
+    }
+
     /// Whether the server was lost, and no full pass has got to its end since: it wasn't reached
     /// yet since Ore opened, a failure stopped everything, or the way to it may have closed for a
     /// while ([`Event::Reconnect`]). Once one has, mail that waits for a later try is worth trying
@@ -211,6 +240,30 @@ pub enum Last {
 }
 
 impl Last {
+    /// Notes the scopes a pass between full passes `skipped`, each with why: whether the last full
+    /// pass had read any of them.
+    fn skip(&mut self, skipped: Vec<(SyncScope, ServerError)>) -> bool {
+        let Self::Synced { skipped: unread, .. } = self else { return false };
+        let mut had_read = false;
+        for (scope, why) in skipped {
+            match unread.iter_mut().find(|(known, _)| *known == scope) {
+                Some((_, known)) => *known = why,
+                None => {
+                    unread.push((scope, why));
+                    had_read = true;
+                }
+            }
+        }
+        had_read
+    }
+
+    /// Notes that `scope` was read since, up to the present.
+    fn read(&mut self, scope: &SyncScope) {
+        if let Self::Synced { skipped, .. } = self {
+            skipped.retain(|(unread, _)| unread != scope);
+        }
+    }
+
     fn status(&self) -> Status {
         match self {
             Self::Never => Status::Updated(None),
@@ -267,7 +320,8 @@ pub struct Pass {
     /// The jobs after it, in order.
     plan: VecDeque<Job>,
     kind: Kind,
-    /// Requests came due during the job: they are handed over before the next job.
+    order: Order,
+    /// Requests came due during the job: they are handed over in their turn (`order`).
     due: bool,
     /// A full pass this one doesn't make was asked for: it starts once this one ends.
     again: bool,
@@ -287,6 +341,16 @@ enum Kind {
     Between { next: Timestamp, last: Last },
 }
 
+/// When a pass hands over the requests that came due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// Before its next job: the server has what changed here before it says how the mail stands.
+    HandOverFirst,
+    /// Once it has read every scope, or the last of them has said some of what it has to: handing
+    /// over is what stopped the pass before.
+    ReadFirst,
+}
+
 /// Whether the server is in reach, as far as a pass knows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Reach {
@@ -296,6 +360,10 @@ enum Reach {
     /// failures that paused the account before the pass, while none of its jobs has gone well: one
     /// more like them pauses it for longer.
     Lost { streak: Option<Streak> },
+    /// The way to it may have closed and opened again since the job under way was asked, perhaps
+    /// over the way that closed: should that job find no server, it says nothing of the way there is
+    /// now, which is tried soon ([`TRY_AGAIN_AFTER`]).
+    Reopened,
 }
 
 /// Failures of one kind in a row.
@@ -308,8 +376,9 @@ struct Streak {
 /// One job of a pass, which the account's worker does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Job {
-    /// Listing the mailboxes, to read the scopes the server gives for them.
-    List,
+    /// Listing the mailboxes, to read the scopes the server gives for them, what waits for a later
+    /// try due at once first when in a `hurry`.
+    List { hurry: bool },
     /// Listing the mailboxes again, for a change set of the read that named one the store didn't
     /// know, before reading again.
     Relist(Read),
@@ -332,7 +401,7 @@ impl Job {
     /// What starting it asks.
     fn effect(&self) -> Effect {
         match self {
-            Self::List => Effect::List { hurry: true },
+            Self::List { hurry } => Effect::List { hurry: *hurry },
             Self::Relist(_) => Effect::List { hurry: false },
             Self::Perform => Effect::Perform,
             Self::Read { read: Read::On(scope), .. } => Effect::Sync(scope.clone()),
@@ -354,7 +423,7 @@ impl Job {
 impl Pass {
     /// A full pass, the server standing as `reach` says.
     fn full(reach: Reach) -> Self {
-        Self::new(Job::List, Kind::Full, reach)
+        Self::new(Job::List { hurry: true }, Kind::Full, reach)
     }
 
     /// A pass between full passes that starts with `job`: handing over requests, reading a scope
@@ -365,7 +434,23 @@ impl Pass {
     }
 
     fn new(job: Job, kind: Kind, reach: Reach) -> Self {
-        Self { job, plan: VecDeque::new(), kind, due: false, again: false, reach, skipped: Vec::new() }
+        Self {
+            job,
+            plan: VecDeque::new(),
+            kind,
+            order: Order::HandOverFirst,
+            due: false,
+            again: false,
+            reach,
+            skipped: Vec::new(),
+        }
+    }
+
+    /// The full pass after a pause, in `order`. What waits for a later try is due at once in a
+    /// `hurry`: always, but where a request is what stopped everything, which then keeps its own wait.
+    fn resumed(reach: Reach, order: Order, hurry: bool) -> Self {
+        let hurry = hurry || order == Order::HandOverFirst;
+        Self { job: Job::List { hurry }, order, ..Self::full(reach) }
     }
 
     /// Whether it lists the mailboxes and reads every scope, rather than only handing over requests.
@@ -375,22 +460,39 @@ impl Pass {
 
     /// Whether it makes the full pass asked for now: a full pass that has yet to list the mailboxes.
     fn covers_full_pass(&self) -> bool {
-        self.job == Job::List
+        matches!(self.job, Job::List { .. })
     }
 
-    /// The way to the server may have closed and opened again.
-    fn lose_server(&mut self) {
-        if self.reach == Reach::Held {
-            self.reach = Reach::Lost { streak: None };
+    /// `scope` was read up to the present: whatever kept it from being read before is over.
+    fn has_read(&mut self, scope: &SyncScope) {
+        self.skipped.retain(|(unread, _)| unread != scope);
+        if let Kind::Between { last, .. } = &mut self.kind {
+            last.read(scope);
         }
     }
 
-    /// The failures that paused the account before it, while none of its jobs has gone well.
-    fn streak(&self) -> Option<&Streak> {
-        match &self.reach {
-            Reach::Held => None,
-            Reach::Lost { streak } => streak.as_ref(),
+    /// Where `error`, a failure that stops everything, leaves the account at `now`.
+    fn stopped(&self, error: ServerError, now: Timestamp) -> State {
+        if error == ServerError::NoCredentials {
+            return State::SignedOut;
         }
+        let failures = match &self.reach {
+            Reach::Reopened if matches!(error, ServerError::Unavailable(_)) => 0,
+            Reach::Lost { streak: Some(streak) } if streak.error.is_like(&error) => streak.failures + 1,
+            Reach::Held | Reach::Lost { .. } | Reach::Reopened => 1,
+        };
+        let pause = if failures == 0 { TRY_AGAIN_AFTER } else { error.pause_after(failures) };
+        let order = if self.job == Job::Perform { Order::ReadFirst } else { self.order };
+        State::Paused { since: now, until: now + pause, error, failures, order }
+    }
+
+    /// The job after the one done, taken from the plan: none when the pass is at its end.
+    fn next_job(&mut self) -> Option<Job> {
+        if self.due && (self.order == Order::HandOverFirst || self.plan.is_empty()) {
+            self.due = false;
+            return Some(Job::Perform);
+        }
+        self.plan.pop_front()
     }
 
     /// Reads `scope` once the jobs planned are done, as the server said it changed: unless this
@@ -418,7 +520,7 @@ impl Pass {
     /// Takes how its job went, short of a failure that stops everything.
     fn took(&mut self, result: Event) -> Took {
         let failure = match (&self.job, result) {
-            (Job::List, Event::Listed(scopes)) => {
+            (Job::List { .. }, Event::Listed(scopes)) => {
                 self.plan.extend(scopes.into_iter().map(Job::sync));
                 None
             }
@@ -426,11 +528,20 @@ impl Pass {
                 self.plan.push_front(Job::Read { read: read.clone(), relisted: true });
                 None
             }
+            (Job::Read { read: Read::On(scope), .. }, Event::Synced { more: false }) => {
+                let scope = scope.clone();
+                self.has_read(&scope);
+                None
+            }
             (Job::Perform, Event::Performed)
-            | (Job::Read { read: Read::On(_), .. }, Event::Synced { more: false })
             // One batch of older mail at a time: the person asks again for more.
             | (Job::Read { read: Read::Back(_), .. }, Event::Synced { .. }) => None,
             (Job::Read { read: Read::On(scope), relisted }, Event::Synced { more: true }) => {
+                // Each scope has given its newest: however much this one has left to say, what is to
+                // be handed over waits for it no longer.
+                if self.plan.is_empty() {
+                    self.order = Order::HandOverFirst;
+                }
                 self.plan.push_front(Job::Read { read: Read::On(scope.clone()), relisted: *relisted });
                 None
             }
@@ -450,12 +561,12 @@ impl Pass {
             (Job::Read { read: Read::Back(_), .. } | Job::Relist(Read::Back(_)), Event::Unlisted | Event::Failed(_)) => {
                 None
             }
-            (Job::List | Job::Perform, Event::Failed(error)) => Some(error),
+            (Job::List { .. } | Job::Perform, Event::Failed(error)) => Some(error),
             _ => return Took::Ignored,
         };
         // The server answered: whatever paused the account is over.
-        if let Reach::Lost { streak } = &mut self.reach {
-            *streak = None;
+        if self.reach != Reach::Held {
+            self.reach = Reach::Lost { streak: None };
         }
         match failure {
             None => Took::Went,
@@ -464,7 +575,9 @@ impl Pass {
     }
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in
-    /// another full pass when one was asked for or came due, resting otherwise.
+    /// another full pass when one was asked for or came due, resting otherwise. A scope the last full
+    /// pass read, and this one couldn't, brings the next one sooner; one that couldn't either doesn't,
+    /// so a scope that can't be read is tried at the pace of full passes.
     fn end(self, now: Timestamp, failure: Option<ServerError>) -> State {
         let due = matches!(&self.kind, Kind::Between { next, .. } if *next <= now);
         if self.again || due {
@@ -473,7 +586,10 @@ impl Pass {
         }
         let (next, last) = match self.kind {
             Kind::Full => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }),
-            Kind::Between { next, last } => (next, last),
+            Kind::Between { next, mut last } => {
+                let soon = last.skip(self.skipped);
+                (if soon { next.min(now + READ_AGAIN_AFTER) } else { next }, last)
+            }
         };
         State::Resting { next, last: failure.map_or(last, Last::Failed) }
     }
@@ -498,7 +614,8 @@ pub enum Event {
     Due,
     /// The person asked for mail now (Get Mail), or gave the account credentials.
     Refresh,
-    /// The way to servers may have opened again: the network changed, the computer woke.
+    /// The way to servers may have opened again: the network changed, the computer woke. A pause for
+    /// want of a connection ends, and what failed before it says nothing of the way there is now.
     Reconnect,
     /// The server said, unasked, that something changed in this scope: mail came or went, or a
     /// message's flags changed elsewhere (IMAP IDLE).
@@ -585,7 +702,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::Reconnect => {
                 pass.again |= !pass.covers_full_pass();
-                pass.lose_server();
+                pass.reach = Reach::Reopened;
                 Effect::None
             }
             Event::Pushed(scope) => {
@@ -597,7 +714,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 Effect::None
             }
             Event::Failed(error) if error.stops_all() => {
-                let stopped = stopped(pass.streak(), error, now);
+                let stopped = pass.stopped(error, now);
                 enter(state, stopped)
             }
             result => match pass.took(result) {
@@ -609,18 +726,23 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 }
             },
         },
-        State::Paused { until, error, failures } => {
-            let resume = match event {
-                Event::Tick => *until <= now,
-                Event::Refresh => true,
-                Event::Reconnect => matches!(error, ServerError::Unavailable(_)),
-                _ => false,
+        State::Paused { since, until, error, failures, order } => {
+            let in_a_row = || Reach::Lost { streak: Some(Streak { error: error.clone(), failures: *failures }) };
+            let pass = match event {
+                Event::Tick if *until <= now => Pass::resumed(in_a_row(), *order, false),
+                Event::Refresh => Pass::resumed(in_a_row(), *order, true),
+                Event::Reconnect if matches!(error, ServerError::Unavailable(_)) => {
+                    let soonest = *since + TRY_AGAIN_AFTER;
+                    if now < soonest {
+                        *failures = 0;
+                        *until = soonest.min(*until);
+                        return Effect::Changed;
+                    }
+                    Pass::resumed(Reach::Lost { streak: None }, *order, true)
+                }
+                _ => return Effect::None,
             };
-            if !resume {
-                return Effect::None;
-            }
-            let streak = Streak { error: error.clone(), failures: *failures };
-            enter(state, State::Working(Pass::full(Reach::Lost { streak: Some(streak) })))
+            enter(state, State::Working(pass))
         }
         State::SignedOut => match event {
             Event::Refresh => enter(state, State::Working(Pass::full(Reach::Lost { streak: None }))),
@@ -641,8 +763,7 @@ fn enter(state: &mut State, new: State) -> Effect {
 /// Starts the next job of the pass in `state`, or ends the pass at `now` when none is left.
 fn next(state: &mut State, now: Timestamp) -> Effect {
     let State::Working(pass) = state else { return Effect::None };
-    let job = if mem::take(&mut pass.due) { Some(Job::Perform) } else { pass.plan.pop_front() };
-    match job {
+    match pass.next_job() {
         Some(job) => {
             pass.job = job;
             pass.job.effect()
@@ -652,18 +773,6 @@ fn next(state: &mut State, now: Timestamp) -> Effect {
             enter(state, ended)
         }
     }
-}
-
-/// Where a failure that stops everything leaves the account at `now`, after `streak`.
-fn stopped(streak: Option<&Streak>, error: ServerError, now: Timestamp) -> State {
-    if error == ServerError::NoCredentials {
-        return State::SignedOut;
-    }
-    let failures = match streak {
-        Some(streak) if streak.error.is_like(&error) => streak.failures + 1,
-        _ => 1,
-    };
-    State::Paused { until: now + error.pause_after(failures), error, failures }
 }
 
 #[cfg(test)]

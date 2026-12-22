@@ -85,6 +85,10 @@ const UPLOAD: &str = "/upload/gmail/v1/users/me";
 /// Where a batch of requests goes.
 const BATCH: &str = "/batch/gmail/v1";
 
+/// What Gmail answered one request of a batch: what it has there, none when it has nothing, or why
+/// it failed on that one alone.
+pub(super) type Answered = Result<Option<Vec<u8>>, ServerError>;
+
 /// The way to an account's mailbox on Gmail. Each clone asks with the same access token, and
 /// spends from the same allowance of the account's quota.
 #[derive(Clone)]
@@ -152,8 +156,9 @@ impl Api {
     }
 
     /// What Gmail answers each of `items`, asked in batches, in the order asked: none for each it
-    /// has nothing of. Any other refusal fails them all.
-    pub fn batch(&self, items: &[Item]) -> Result<Vec<Option<Vec<u8>>>, ServerError> {
+    /// has nothing of, and why for each it failed on alone. What turns the account away, or tells
+    /// Ore to slow down, fails them all.
+    pub fn batch(&self, items: &[Item]) -> Result<Vec<Answered>, ServerError> {
         let mut answered = Vec::with_capacity(items.len());
         for batch in items.chunks(batch::MOST) {
             answered.extend(self.batch_of(batch)?);
@@ -161,30 +166,41 @@ impl Api {
         Ok(answered)
     }
 
-    /// What Gmail answers each of `items`, one batch of them. Those Gmail couldn't do while the
-    /// batch ran are asked again, in a batch of their own, once the account may, up to [`TRIES`]
-    /// times in all; one whose access token ran out meanwhile on its own, which trades it.
-    fn batch_of(&self, items: &[Item]) -> Result<Vec<Option<Vec<u8>>>, ServerError> {
-        let mut answered = vec![None; items.len()];
+    /// What Gmail answers each of `items`, one batch of them. Those it turned down for asking too much
+    /// while the batch ran are asked again, in a batch of their own, once the account may, up to
+    /// [`TRIES`] times in all; those it failed on, once more. Failing on one message says nothing of
+    /// how much the account asks, and holds back nothing else it does. One whose access token ran
+    /// out meanwhile is asked again on its own, which trades it.
+    fn batch_of(&self, items: &[Item]) -> Result<Vec<Answered>, ServerError> {
+        let mut answered = vec![Ok(None); items.len()];
         let mut asking: Vec<usize> = (0..items.len()).collect();
         for round in 1..=TRIES {
             let (answers, sent) = self.ask_batch(&asking.iter().map(|&index| &items[index]).collect::<Vec<_>>())?;
             let mut again = Vec::new();
+            let mut throttled = false;
             for (index, Answer { status, body }) in asking.into_iter().zip(answers) {
+                let slow_down = is_throttled(status, &body);
+                throttled |= slow_down;
                 answered[index] = match status {
-                    401 => self.single(&items[index])?,
-                    _ if round < TRIES && (is_throttled(status, &body) || status >= 500) => {
+                    401 => Ok(self.single(&items[index])?),
+                    _ if (slow_down && round < TRIES) || (!slow_down && status >= 500 && round == 1) => {
                         again.push(index);
                         continue;
                     }
-                    _ => self.google.found(Response { status, content_type: None, body })?,
+                    _ => match self.google.found(Response { status, content_type: None, body }) {
+                        Err(error @ (ServerError::Unavailable(_) | ServerError::Refused(_))) => Err(error),
+                        found => Ok(found?),
+                    },
                 };
             }
-            if again.is_empty() {
+            if throttled {
+                self.google.throttled(sent);
+            } else {
                 self.google.taken(sent);
+            }
+            if again.is_empty() {
                 break;
             }
-            self.google.throttled(sent);
             asking = again;
         }
         Ok(answered)

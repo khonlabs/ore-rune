@@ -4,6 +4,7 @@ use crate::fixture::{
     PERSONAL_TRASH, RECEIPTS, RELEASE, WORK_ALL_MAIL, WORK_DRAFTS, WORK_IMPORTANT, WORK_INBOX, WORK_SENT, WORK_SPAM,
     WORK_STARRED, WORK_TRASH,
 };
+use crate::{Address, Flags, NewMessage};
 
 /// The newest message `mailbox` lists.
 fn newest(store: &MailStore, mailbox: MailboxId) -> MessageId {
@@ -12,7 +13,7 @@ fn newest(store: &MailStore, mailbox: MailboxId) -> MessageId {
 
 /// What letting go of `message` alone on `to`, carried out of `open`, does.
 fn let_go(store: &MailStore, message: MessageId, to: MailboxId, open: MailboxId) -> Option<Action> {
-    let intent = store.file_into(&[message], to, Scope::Mailbox(open), &[message])?;
+    let intent = store.file_into(&[message], to, Scope::Mailbox(open), &[vec![message]])?;
     assert_eq!(intent.messages, [message]);
     Some(intent.action)
 }
@@ -64,7 +65,7 @@ fn where_mail_has_labels_a_label_takes_the_open_mailboxs_place() {
 fn mail_carried_out_of_a_view_across_accounts_leaves_no_label_behind_it() {
     let store = fixture::demo();
     let message = newest(&store, WORK_INBOX);
-    let intent = store.file_into(&[message], RELEASE, Scope::AllInboxes, &[message]).unwrap();
+    let intent = store.file_into(&[message], RELEASE, Scope::AllInboxes, &[vec![message]]).unwrap();
     assert_eq!(intent.action, Action::Move { to: RELEASE, from: None });
     assert!(!filed(&store, message, intent.action).contains(&WORK_INBOX), "it leaves the Inbox as it moves");
 }
@@ -75,11 +76,11 @@ fn a_mailbox_takes_no_mail_of_another_account_even_among_its_own() {
     let (home, work) = (newest(&store, PERSONAL_INBOX), newest(&store, WORK_INBOX));
     for carried in [vec![work], vec![home, work]] {
         for to in [RECEIPTS, PERSONAL_TRASH, PERSONAL_ARCHIVE] {
-            assert_eq!(store.file_into(&carried, to, Scope::AllInboxes, &carried), None);
+            assert_eq!(store.file_into(&carried, to, Scope::AllInboxes, std::slice::from_ref(&carried)), None);
         }
     }
     assert_eq!(store.file_into(&[], RECEIPTS, Scope::AllInboxes, &[]), None, "nothing is carried");
-    assert_eq!(store.file_into(&[home], MailboxId(999), Scope::AllInboxes, &[home]), None, "no such mailbox");
+    assert_eq!(store.file_into(&[home], MailboxId(999), Scope::AllInboxes, &[vec![home]]), None, "no such mailbox");
 }
 
 #[test]
@@ -91,12 +92,12 @@ fn what_nothing_would_come_of_is_not_taken() {
     // One already there among others that aren't goes along.
     let pair = [newest(&store, PERSONAL_INBOX), store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[1]];
     store.apply(&MailIntent::one(Action::Trash, pair[0]), DAY0).unwrap();
-    let intent = store.file_into(&pair, PERSONAL_TRASH, Scope::AllMail, &pair).unwrap();
+    let intent = store.file_into(&pair, PERSONAL_TRASH, Scope::AllMail, &[pair.to_vec()]).unwrap();
     assert_eq!((intent.action, intent.messages), (Action::Trash, pair.to_vec()));
 }
 
 #[test]
-fn trash_takes_the_whole_conversation_and_a_folder_only_what_is_carried() {
+fn trash_takes_the_whole_conversation_and_a_folder_leaves_what_was_never_in_the_inbox() {
     let store = fixture::demo();
     let sent = store
         .messages_in(Scope::Mailbox(WORK_SENT))
@@ -106,11 +107,159 @@ fn trash_takes_the_whole_conversation_and_a_folder_only_what_is_carried() {
         .expect("the person answered a conversation");
     let conversation = store.conversation_at(sent);
     let carried: Vec<MessageId> = conversation.iter().copied().filter(|id| *id != sent).collect();
-    let into = |to| store.file_into(&carried, to, Scope::Mailbox(WORK_INBOX), &conversation).unwrap().messages;
+    let whole = [conversation.clone()];
+    let into = |to| store.file_into(&carried, to, Scope::Mailbox(WORK_INBOX), &whole).unwrap().messages;
     let mut thrown = into(WORK_TRASH);
     thrown.sort_unstable();
-    let mut whole = conversation.clone();
-    whole.sort_unstable();
-    assert_eq!(thrown, whole, "the person’s replies go with it");
+    let mut all = conversation.clone();
+    all.sort_unstable();
+    assert_eq!(thrown, all, "the person’s replies go with it");
     assert_eq!(into(RELEASE), carried);
+}
+
+/// A conversation the person answered: what they were written, in the Inbox, and their reply, in
+/// Sent.
+fn answered(store: &MailStore) -> (MessageId, MessageId) {
+    let received = newest(store, WORK_IMPORTANT);
+    let conversation = store.conversation_at(received);
+    let sent = store.messages_in(Scope::Mailbox(WORK_SENT)).into_owned();
+    let reply = conversation.into_iter().find(|id| sent.contains(id)).expect("the person answered it");
+    assert!(store.message(received).unwrap().mailboxes.contains(&WORK_INBOX));
+    (received, reply)
+}
+
+#[test]
+fn moving_or_junking_a_conversation_from_its_reply_in_sent_takes_it_out_of_the_inbox() {
+    let (received, reply) = answered(&fixture::demo());
+    for action in [Action::MarkJunk, Action::Move { to: RELEASE, from: None }] {
+        let mut store = fixture::demo();
+        let reached = store.reach(&action, &[reply], &[store.conversation_at(reply)]);
+        store.apply(&MailIntent::new(action.clone(), reached), DAY0).unwrap();
+        let filed = |id| store.message(id).unwrap().mailboxes.clone();
+        assert!(!filed(received).contains(&WORK_INBOX), "{action:?} leaves none of it in the Inbox");
+        assert!(!filed(reply).contains(&WORK_SPAM), "{action:?}: what the person wrote is no junk");
+        assert!(filed(reply).contains(&WORK_SENT));
+    }
+}
+
+#[test]
+fn where_mail_has_labels_moving_it_out_of_sent_or_drafts_leaves_it_there_too() {
+    let store = fixture::demo();
+    for own in [WORK_SENT, WORK_DRAFTS] {
+        let message = newest(&store, own);
+        let moved = let_go(&store, message, RELEASE, own).unwrap();
+        let filed = filed(&store, message, moved);
+        assert!(filed.contains(&RELEASE) && filed.contains(&own), "Gmail never takes {own:?} off: {filed:?}");
+    }
+}
+
+/// Under a label, a conversation shows by any message that wears it: moved out of it, all of it is.
+#[test]
+fn a_move_out_of_a_mailbox_takes_all_that_is_in_it() {
+    let mut store = fixture::demo();
+    let (received, reply) = answered(&store);
+    let whole = [store.conversation_at(received)];
+    let label = Action::Labels { add: vec![DESIGN], remove: Vec::new() };
+    store.apply(&MailIntent::new(label, [received, reply]), DAY0).unwrap();
+    let reached = store.reach(&Action::Move { to: RELEASE, from: Some(DESIGN) }, &[received], &whole);
+    assert!(reached.contains(&reply), "{reached:?}");
+}
+
+#[test]
+fn a_flag_goes_on_the_newest_message_of_what_shows_none_and_comes_off_all_that_have_one() {
+    let mut store = fixture::demo();
+    let (received, _) = answered(&store);
+    let whole = store.conversation_at(received);
+    let (oldest, newest) = (whole[0], *whole.last().unwrap());
+    store.apply(&MailIntent::new(Action::Flag(false), whole.clone()), DAY0).unwrap();
+    let reach = |store: &MailStore, on| store.reach(&Action::Flag(on), &[received], std::slice::from_ref(&whole));
+    assert_eq!(reach(&store, true), [newest]);
+    assert!(reach(&store, false).is_empty());
+
+    store.apply(&MailIntent::one(Action::Flag(true), oldest), DAY0).unwrap();
+    assert!(reach(&store, true).is_empty(), "the conversation shows one already");
+    assert_eq!(reach(&store, false), [oldest]);
+}
+
+/// A server's older mail of a conversation goes where the rest of it went, but for what came after
+/// the person sent it there.
+#[test]
+fn what_is_brought_of_a_conversation_goes_where_the_rest_of_it_went_but_for_what_came_since() {
+    let store = fixture::demo();
+    let (received, _) = answered(&store);
+    let whole = store.conversation_at(received);
+    let of_the_inbox = |store: &MailStore| -> Vec<MessageId> {
+        let inbox = |id: &MessageId| store.message(*id).unwrap().mailboxes.contains(&WORK_INBOX);
+        whole.iter().copied().filter(inbox).collect()
+    };
+    let last = whole.iter().map(|id| store.message(*id).unwrap().received).max().unwrap();
+    let before = store.message(whole[0]).unwrap().received;
+    let brought = |store: &MailStore, action: Action, at| {
+        store.reach_brought(&action, &whole, &Seen { at, newest: Some(at), held: BTreeSet::new() })
+    };
+
+    assert_eq!(brought(&store, Action::Archive, last), of_the_inbox(&store));
+    assert_eq!(brought(&store, Action::MarkRead(true), last), whole);
+    assert_eq!(brought(&store, Action::MarkRead(true), before), [whole[0]], "the rest came since");
+    for takes_one in [Action::MarkRead(false), Action::Flag(true), Action::MarkImportant(true)] {
+        assert!(brought(&store, takes_one.clone(), last).is_empty(), "{takes_one:?}");
+    }
+
+    assert!(brought(&store, Action::MoveToInbox, last).is_empty(), "one message in the Inbox keeps it there");
+}
+
+/// A message `remote` answering `answered`, from someone else and unread, that comes `after` seconds
+/// after it.
+fn answering(store: &MailStore, answered: MessageId, remote: &str, after: i64) -> NewMessage {
+    let answered = store.message(answered).unwrap().clone();
+    NewMessage {
+        from: Address::email("ploy@elsewhere.example"),
+        received: Timestamp::from_second(answered.received.as_second() + after).unwrap(),
+        flags: Flags::empty(),
+        in_reply_to: answered.message_id.clone(),
+        message_id: Some(format!("<{remote}@example.com>")),
+        ..answered.into()
+    }
+}
+
+/// An answer that had come but wasn't here yet when the person filed the conversation is still news
+/// to them, unless they read it elsewhere, whatever they wrote in it themselves meanwhile.
+#[test]
+fn an_answer_on_its_way_when_a_conversation_was_filed_isnt_filed_unseen() {
+    let mut store = fixture::demo();
+    let first = newest(&store, WORK_INBOX);
+    let first = store.ingest(answering(&store, first, "first", 10)).unwrap();
+    let theirs = store.message(first).unwrap().clone();
+    let second = |after| Timestamp::from_second(theirs.received.as_second() + after).unwrap();
+    let own = Address::email(&store.account(theirs.account).unwrap().email);
+    let draft = NewMessage { from: own, ..answering(&store, first, "own", 40) };
+    store.ingest(draft).unwrap();
+
+    let seen = store.seen_of(theirs.thread, second(60));
+    assert_eq!((seen.at, seen.newest), (second(60), Some(theirs.received)), "the newest from someone else");
+    let answer = store.ingest(answering(&store, first, "on-its-way", 30)).unwrap();
+    assert_eq!(store.message(answer).unwrap().thread, theirs.thread);
+    assert_eq!(store.reach_brought(&Action::Archive, &[answer], &seen), []);
+    assert_eq!(store.reach_brought(&Action::MarkRead(true), &[answer], &seen), [], "nor read unseen");
+    store.apply(&MailIntent::one(Action::MarkRead(true), answer), DAY0).unwrap();
+    assert_eq!(store.reach_brought(&Action::Archive, &[answer], &seen), [answer], "read elsewhere");
+    let before = Seen { at: second(10), ..seen };
+    assert_eq!(store.reach_brought(&Action::Archive, &[answer], &before), [], "it came after");
+}
+
+/// A server that names a message anew as it is moved brings it back as another: what was done to it
+/// here isn't done again where the person has moved it since.
+#[test]
+fn a_message_filed_and_moved_back_elsewhere_isnt_filed_again() {
+    let mut store = fixture::demo();
+    let first = newest(&store, WORK_INBOX);
+    let moved = store.ingest(answering(&store, first, "moved", 10)).unwrap();
+    let theirs = store.message(moved).unwrap();
+    let seen = store.seen_of(theirs.thread, theirs.received);
+    let anew = answering(&store, first, "moved", 10);
+    store.apply(&MailIntent::one(Action::DeleteForever, moved), DAY0).unwrap();
+    let anew = store.ingest(anew).unwrap();
+    assert_eq!(store.reach_brought(&Action::Archive, &[anew], &seen), []);
+    let lacked = store.ingest(answering(&store, first, "lacked", 5)).unwrap();
+    assert_eq!(store.reach_brought(&Action::Archive, &[lacked], &seen), [lacked]);
 }

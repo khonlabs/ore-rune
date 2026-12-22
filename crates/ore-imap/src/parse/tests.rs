@@ -76,6 +76,13 @@ fn values_are_passed_over_whole() {
 }
 
 #[test]
+fn values_run_together_in_a_list_are_passed_over_whole() {
+    let mut cursor = Cursor::new(b"((NIL \"a\")(NIL \"b\") \"MIXED\" (1)(2)) END");
+    cursor.skip_value().unwrap();
+    assert_eq!(cursor.rest(), " END");
+}
+
+#[test]
 fn lists_nested_too_deeply_are_garbled() {
     let deep = format!("{}{}", "(".repeat(40), ")".repeat(40));
     assert!(matches!(Cursor::new(deep.as_bytes()).skip_value(), Err(Error::Garbled(_))));

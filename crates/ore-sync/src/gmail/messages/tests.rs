@@ -121,7 +121,7 @@ fn a_message_lists_the_same_as_it_does_read_whole() {
 fn a_list_asks_for_everything_but_the_bodies() {
     let fields = header_fields();
     assert!(fields.starts_with(
-        "id,threadId,labelIds,historyId,snippet,internalDate,sizeEstimate,payload(mimeType,filename,headers,body/size,parts("
+        "id,threadId,labelIds,snippet,internalDate,sizeEstimate,payload(mimeType,filename,headers,body/size,parts("
     ));
     assert_eq!(fields.matches("parts(").count(), DEPTH);
     assert!(!fields.contains("data"));

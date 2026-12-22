@@ -9,22 +9,23 @@
 //!
 //! A draft written here is the one to keep while its upload waits ([`uploads`](super::uploads)),
 //! and its server's copy, known by the draft's id, is no more than that: it changes how the draft
-//! is filed and flagged, never what it says. Another copy of it in Drafts is one an upload in doubt
-//! left there, and goes from the server. Once its server has its latest save, the draft goes when
-//! its copy does, deleted or sent elsewhere.
+//! is filed and flagged, never what it says. Another copy of it in Drafts is one an upload whose
+//! answer never came left there, and goes from the server; where every upload was answered, it was
+//! written elsewhere, by Ore on another computer or on the server's own page, and is a draft of its
+//! own ([`DraftsCopy`]). Once its server has its latest save, the draft goes when its copy does,
+//! deleted, sent or written over elsewhere.
 //!
 //! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
 //! up to the present ([`Progress::caught_up`]): a first read and a reset read what was there
-//! already, and a read-back what Ore knew.
+//! already, and a read-back what Ore knew. Where the server says which messages came
+//! ([`ChangeSet::came`]), the rest is old mail filed anew, and none of it arrived.
 
 use std::collections::{HashMap, HashSet};
 
-use jiff::Timestamp;
-
 use crate::{
-    AccountId, Applied, Category, Change, ChangeSet, DraftId, Header, MailStore, Mailbox, MailboxId, MailboxRole,
+    AccountId, Applied, Category, Change, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole,
     Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
-    StoreError, SyncCursor, SyncScope, SyncState,
+    StoreError, SyncCursor, SyncScope, SyncState, Upload,
 };
 
 use super::{filing, message_id};
@@ -53,16 +54,19 @@ impl MailStore {
             SyncScope::Account => None,
             SyncScope::Mailbox(remote) => match self.mailbox_named(account, remote) {
                 Some(mailbox) => Some(mailbox.id),
-                None => return SyncState { progress, known: HashSet::new() },
+                None => return SyncState { progress, ..SyncState::default() },
             },
         };
-        let known = self
-            .servers
-            .of(account)
-            .filter(|(_, copy)| filed_in.is_none_or(|mailbox| copy.mailboxes.binary_search(&mailbox).is_ok()))
-            .map(|(_, copy)| copy.reference.clone())
-            .collect();
-        SyncState { progress, known }
+        let mut state = SyncState { progress, let_go: self.let_go(account), ..SyncState::default() };
+        for (id, copy) in self.servers.of(account) {
+            if filed_in.is_none_or(|mailbox| copy.mailboxes.binary_search(&mailbox).is_ok()) {
+                if self.stands_in(id) {
+                    state.stand_ins.insert(copy.reference.clone());
+                }
+                state.known.insert(copy.reference.clone());
+            }
+        }
+        state
     }
 
     /// The scopes whose servers may keep mail older than any `scope` shows of them: read at least
@@ -138,16 +142,34 @@ impl MailStore {
         if changes.reset {
             self.forget_scope(account, &changes.scope, scope_mailbox);
         }
+        let beside = changes.cursor.is_none() && changes.reading != Reading::Back;
+        let came: Option<HashSet<&RemoteRef>> = changes.came.as_ref().map(|came| came.iter().collect());
+        let vanished: HashSet<&RemoteRef> = changes.vanished.iter().collect();
         let mut inserted = Vec::new();
         let mut arrived = Vec::new();
         for (mailboxes, header) in upserts {
-            if self.is_doomed(account, &header.reference) {
+            if self.stays_deleted(account, &header.reference, &mailboxes) {
                 continue;
             }
-            let Some(Inserted { id, named_anew }) = self.upsert(account, header, mailboxes) else { continue };
+            let reference = header.reference.clone();
+            let Some(Inserted { id, named_anew }) = self.upsert(account, header, mailboxes, &vanished) else {
+                continue;
+            };
             inserted.push(id);
-            if arrives && named_anew {
+            if !named_anew {
+                continue;
+            }
+            if arrives && came.as_ref().is_none_or(|came| came.contains(&reference)) {
                 arrived.push(id);
+            } else if beside {
+                self.servers.beside.insert((account, reference));
+            }
+        }
+        if arrives {
+            for reference in changes.came.iter().flatten() {
+                if self.servers.beside.remove(&(account, reference.clone())) {
+                    arrived.extend(self.servers.named(account, reference));
+                }
             }
         }
         for (reference, mailboxes) in placements {
@@ -179,14 +201,35 @@ impl MailStore {
 
     /// Takes `header` as the message its server calls by its name, filed in `mailboxes`: in place
     /// of the message of that name here, or of the stand-in it is the server's copy of, or as the
-    /// copy of a draft written here. Gives the message when it came in whole, with an id of its own.
-    fn upsert(&mut self, account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Option<Inserted> {
+    /// copy of a draft written here. `vanished` are the messages the server says are gone along with
+    /// it. Gives the message when it came in whole, with an id of its own.
+    fn upsert(
+        &mut self,
+        account: AccountId,
+        header: Header,
+        mailboxes: Vec<MailboxId>,
+        vanished: &HashSet<&RemoteRef>,
+    ) -> Option<Inserted> {
         let copy =
             ServerCopy { reference: header.reference.clone(), mailboxes: mailboxes.clone(), flags: header.flags };
-        let known = self.servers.named(account, &copy.reference);
-        if self.is_drafts_copy(account, known, &copy, header.draft_id.as_ref(), header.received) {
-            return None;
+        match self.drafts_copy(account, &header, &mailboxes, vanished) {
+            DraftsCopy::Of(id) => {
+                if self.servers.copy(id).is_none() {
+                    self.keep_copy(account, id, copy);
+                    self.changed_here(id, header.received);
+                } else {
+                    self.show_server_state(account, id, copy);
+                }
+                return None;
+            }
+            DraftsCopy::Stray => {
+                // Due at once: it was there to delete from the moment the server had it.
+                self.doom_named(account, copy.reference, header.received);
+                return None;
+            }
+            DraftsCopy::Apart => {}
         }
+        let known = self.servers.named(account, &copy.reference);
         let new = arriving(account, header, mailboxes);
         match known.and_then(|id| self.messages.get(&id)) {
             Some(message) if says_the_same(message, &new) => {
@@ -204,57 +247,73 @@ impl MailStore {
                 if said != *message {
                     self.put(said);
                 }
-                self.show_server_state(account, id, copy);
+                let unsaid = self.account(account).map_or(Flags::empty(), |account| account.provider.flags_unsaid());
+                let marked = self.servers.copy(id).map_or(Flags::empty(), |copy| copy.flags.intersection(unsaid));
+                self.show_server_state(account, id, ServerCopy { flags: copy.flags.union(marked), ..copy });
             }
             _ => {
                 // The message of that name changed beyond what changes on a server, or is the
                 // stand-in for this one, named or not: either gives way to the server's.
-                if let Some(stale) = known.or_else(|| self.stand_in_for(account, &new)) {
-                    self.remove(stale);
-                }
+                let inheritance = match known.or_else(|| self.stand_in_for(account, &new)) {
+                    // A draft with a save the server lacks goes on without the copy that was its own.
+                    Some(draft) if self.is_uploading(draft) => {
+                        self.servers.forget_copy(account, draft);
+                        self.journal.messages.insert(draft);
+                        None
+                    }
+                    Some(stale) => self.give_way(stale),
+                    None => None,
+                };
                 let id = MessageId(self.last_message + 1);
                 self.insert_checked(id, new);
                 self.keep_copy(account, id, copy);
+                if let Some(inheritance) = inheritance {
+                    self.inherit(id, inheritance);
+                }
                 return Some(Inserted { id, named_anew: known.is_none() });
             }
         }
         None
     }
 
-    /// Whether `copy`, named `draft` (its draft id) by the server, which got it at `received`, is
-    /// a copy of a draft written here, and takes it as one: the draft's own, kept as its copy
-    /// while the draft says what it says, or another in Drafts, an upload in doubt left there,
-    /// which goes from the server. So does one of a draft that has left the account since: sent, it
-    /// would otherwise come back as a draft to send. `known` is the message of its name here.
-    fn is_drafts_copy(
-        &mut self,
+    /// What the message `header` describes, filed in `mailboxes`, is to the drafts written here, by
+    /// its name and by the draft's id its copies carry. `vanished` are the messages the server says
+    /// are gone along with it.
+    fn drafts_copy(
+        &self,
         account: AccountId,
-        known: Option<MessageId>,
-        copy: &ServerCopy,
-        draft: Option<&DraftId>,
-        received: Timestamp,
-    ) -> bool {
-        if let Some(id) = known {
-            let own = self.drafts.get(&id).is_some_and(|own| draft == Some(&own.id) || self.is_uploading(id));
-            if own {
-                self.show_server_state(account, id, copy.clone());
-            }
-            return own;
-        }
+        header: &Header,
+        mailboxes: &[MailboxId],
+        vanished: &HashSet<&RemoteRef>,
+    ) -> DraftsCopy {
         let drafts = self.mailbox_with_role(account, MailboxRole::Drafts).map(|drafts| drafts.id);
-        let in_drafts = drafts.is_some_and(|drafts| copy.mailboxes.binary_search(&drafts).is_ok());
-        let Some(draft) = draft.filter(|_| in_drafts) else { return false };
-        let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
-        match own {
-            Some(id) if self.servers.copy(id).is_none() => {
-                self.keep_copy(account, id, copy.clone());
-                self.changed_here(id, received);
-            }
-            None if !self.servers.departed.contains(&(account, draft.clone())) => return false,
-            // Due at once: it was there to delete from the moment the server had it.
-            Some(_) | None => self.doom_named(account, copy.reference.clone(), received),
+        let in_drafts = drafts.is_some_and(|drafts| mailboxes.contains(&drafts));
+        if let Some(id) = self.servers.named(account, &header.reference) {
+            let Some(own) = self.drafts.get(&id) else { return DraftsCopy::Apart };
+            // Sent on the server's own page, it may keep its name and is a draft no more.
+            let is_draft = in_drafts || header.flags.contains(Flags::DRAFT);
+            let is_its_own = header.draft_id.as_ref() == Some(&own.id) || self.is_uploading(id);
+            return if is_draft && is_its_own { DraftsCopy::Of(id) } else { DraftsCopy::Apart };
         }
-        true
+        let Some(draft) = header.draft_id.as_ref().filter(|_| in_drafts) else { return DraftsCopy::Apart };
+        let in_doubt = self.servers.strays.contains(&(account, draft.clone()));
+        let stray = if in_doubt { DraftsCopy::Stray } else { DraftsCopy::Apart };
+        let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
+        let Some(id) = own else { return stray };
+        let copy = self.servers.copy(id);
+        if copy.is_some_and(|copy| !vanished.contains(&copy.reference)) {
+            return stray;
+        }
+        match self.servers.uploads.get(&id) {
+            // An upload yet to be answered, or that never was, got there.
+            Some(Upload::Going { stage, .. }) if in_doubt || stage.tries() > 0 => DraftsCopy::Of(id),
+            // Saved here since, it is uploaded beside the one written elsewhere: neither is lost.
+            Some(_) => DraftsCopy::Apart,
+            // Written over elsewhere, it goes with the copy that was its own.
+            None if copy.is_some() => DraftsCopy::Apart,
+            // Its copy's name went stale, and this is its new one.
+            None => DraftsCopy::Of(id),
+        }
     }
 
     /// The server no longer has message `id`'s copy: the message goes, or, a draft written here
@@ -386,6 +445,17 @@ impl MailStore {
         self.servers.set_progress(account, scope, progress);
         Ok(())
     }
+}
+
+/// What a message a server lists is to the drafts written here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DraftsCopy {
+    /// The copy of the draft filed as this message.
+    Of(MessageId),
+    /// One an upload whose answer never came left there, which goes from the server.
+    Stray,
+    /// None of theirs: a message of its own, a draft written elsewhere among them.
+    Apart,
 }
 
 /// A message a change set brought whole, its body yet to come.

@@ -4,6 +4,11 @@
 
 use std::fmt;
 
+/// How many ranges one command names at most. Each takes up to 22 characters, and a server reads no
+/// line of a command much longer than 8,000 (RFC 7162 §4): this leaves room for the command's name
+/// and what else it says.
+const RANGES_PER_COMMAND: usize = 300;
+
 /// UIDs from `first` to `last`, both included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UidRange {
@@ -57,6 +62,12 @@ impl UidSet {
 
     pub fn ranges(&self) -> &[UidRange] {
         &self.ranges
+    }
+
+    /// The set in as many as it takes for a command to name each on a line a server reads, in
+    /// order: none for an empty one.
+    pub fn per_command(&self) -> impl Iterator<Item = Self> + '_ {
+        self.ranges.chunks(RANGES_PER_COMMAND).map(|ranges| Self { ranges: ranges.to_vec() })
     }
 
     /// Each UID, range by range: only for a set of messages that exist, as COPYUID names.

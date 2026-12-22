@@ -75,12 +75,8 @@ impl<S: Read + Write> Client<S> {
             Data::Exists(count) => Some(*count),
             _ => None,
         });
-        let codes = answer.data.iter().filter_map(|item| match item {
-            Data::State(state) => state.code.as_ref(),
-            _ => None,
-        });
         let (mut uid_validity, mut uid_next, mut highest_modseq) = (None, None, None);
-        for code in codes.chain(answer.done.code.as_ref()) {
+        for code in answer.codes() {
             match *code {
                 Code::UidValidity(validity) => uid_validity = Some(validity),
                 // UIDs start at 1: a UIDNEXT of 0 says nothing.

@@ -1,9 +1,9 @@
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, Applied, Attachment, Attachments, Call, ChangeSet, Draft, DraftId, Flags, Header,
-    MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress, Provider, Reading, RemoteMailbox,
-    RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope, Work,
+    Account, AccountId, Address, Applied, Attachment, Attachments, Call, Change, ChangeSet, Draft, DraftId, Flags,
+    Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress, Provider, Reading,
+    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope, Work,
 };
 
 use crate::fixture;
@@ -159,6 +159,22 @@ fn a_message_already_here_keeps_its_place_while_its_flags_filing_and_preview_cha
     assert_eq!(message.preview, "A better start");
     let copy = store.server_copy(id).unwrap();
     assert_eq!((copy.mailboxes.as_slice(), copy.flags), (&[archive][..], Flags::SEEN | Flags::FLAGGED));
+}
+
+#[test]
+fn what_gmail_keeps_no_mark_of_stays_marked_when_a_message_is_listed_again() {
+    let mut store = store();
+    let changed = |change| ChangeSet { changed: vec![(reference("1"), change)], ..ChangeSet::new(SyncScope::Account) };
+    let listed = || Header { flags: Flags::FLAGGED, ..header("1", &["INBOX"], 10) };
+    for account in [HOME, WORK] {
+        store.apply_changes(account, upserts(SyncScope::Account, vec![header("1", &["INBOX"], 10)])).unwrap();
+        let answered = Change { set: Flags::ANSWERED | Flags::SEEN, clear: Flags::empty(), refile: None };
+        store.apply_changes(account, changed(answered)).unwrap();
+        store.apply_changes(account, upserts(SyncScope::Account, vec![listed()])).unwrap();
+    }
+    let flags = |account| store.message(named(&store, account, "1")).unwrap().flags;
+    assert_eq!(flags(WORK), Flags::FLAGGED | Flags::ANSWERED, "Gmail doesn't say, and has the rest its way");
+    assert_eq!(flags(HOME), Flags::FLAGGED, "IMAP does, and it isn't");
 }
 
 #[test]
@@ -419,6 +435,29 @@ fn neither_a_reset_nor_a_read_back_brings_arrivals() {
     assert_eq!(applied.inserted.len(), 1);
     assert!(applied.arrived.is_empty(), "a reset reads its scope anew");
     assert_eq!(read_on(&mut store, &["4"], "Y", false).arrived.len(), 1, "read up to the present again");
+}
+
+#[test]
+fn only_what_a_server_says_came_arrives_and_what_ore_found_first_once_it_says_so() {
+    let mut store = store();
+    let read = |came: &[&str], headers: Vec<Header>| ChangeSet {
+        came: Some(came.iter().map(|remote| reference(remote)).collect()),
+        cursor: cursor("A"),
+        ..upserts(SyncScope::Account, headers)
+    };
+    let mail = |remote| header(remote, &["INBOX"], 5);
+    store.apply_changes(WORK, read(&[], vec![])).unwrap();
+
+    let applied = store.apply_changes(WORK, read(&["new"], vec![mail("new"), mail("put back")])).unwrap();
+    assert_eq!(applied.inserted.len(), 2);
+    assert_eq!(applied.arrived, [named(&store, WORK, "new")], "old mail put back in the Inbox elsewhere didn't come");
+
+    // Opening its conversation brought one before sync read that it came.
+    store.apply_changes(WORK, upserts(SyncScope::Account, vec![mail("found")])).unwrap();
+    let applied = store.apply_changes(WORK, read(&["found", "new"], vec![])).unwrap();
+    assert_eq!(applied, Applied { inserted: vec![], arrived: vec![named(&store, WORK, "found")] });
+    let again = store.apply_changes(WORK, read(&["found"], vec![])).unwrap();
+    assert!(again.arrived.is_empty(), "it arrives once");
 }
 
 #[test]

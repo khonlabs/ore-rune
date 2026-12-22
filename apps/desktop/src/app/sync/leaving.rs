@@ -3,10 +3,10 @@
 //! Someone who comes back to Ore looks for what they did elsewhere: mail read on their phone, or
 //! archived on Gmail's page. So each server that has to be asked is asked at once, and closely from
 //! then on ([`Pace`]), and one that was out of reach is tried again. Someone who turns from Ore may
-//! look elsewhere for what they did here, and isn't about to take it back: what they changed goes
-//! to its server at once, its hold ended ([`MailStore::end_hold`]). Closing Ore, it goes before Ore
-//! does, or it would wait until Ore opens again, maybe days later, mail read here staying unread
-//! everywhere else.
+//! look elsewhere for what they did here, and isn't about to take it back: what they changed or
+//! wrote goes to its server at once, its hold ended ([`MailStore::end_hold`]). Closing Ore, it goes
+//! before Ore does, or it would wait until Ore opens again, maybe days later, mail read here staying
+//! unread everywhere else.
 
 use std::time::{Duration, Instant};
 
@@ -27,19 +27,22 @@ impl Syncs {
     /// The person came to Ore's window at `now` (`here`), or turned from it. What to tell them.
     fn attend(&mut self, store: &mut MailStore, here: bool, now: Timestamp) -> Vec<String> {
         self.pace = if here { Pace::CLOSE } else { Pace::EASY };
+        let paused = |line: &Line| matches!(line.syncing.state(), State::Paused { .. });
+        if here && self.lines.values().any(paused) {
+            self.servers.let_go();
+        }
         let mut stopped = Vec::new();
         for (&account, line) in &mut self.lines {
             line.watcher.set_pace(self.pace);
-            let paused = matches!(line.syncing.state(), State::Paused { .. });
-            if here && paused && line.handle(store, Event::Reconnect, now).is_err() {
+            if here && paused(line) && line.handle(store, Event::Reconnect, now).is_err() {
                 stopped.push(account);
             }
         }
-        self.stop(store, stopped)
+        self.stop(store, stopped, now)
     }
 
-    /// Has each account's server asked for what changed here, and waits for their answers, until
-    /// `deadline`.
+    /// Has each account's server take what changed and was written here, and waits for their
+    /// answers, until `deadline`.
     fn finish_changes(&mut self, store: &mut MailStore, deadline: Instant) {
         let now = format::now();
         store.end_hold(now);
@@ -59,9 +62,11 @@ impl Line {
     }
 
     /// Takes in what the worker finishes until the account's server has answered for all that
-    /// changed here, can't for now, or `deadline` has come.
+    /// changed and was written here, can't for now, or `deadline` has come. What it is being asked
+    /// is waited for even when nothing here is left waiting on it: the copy it keeps of a draft sent
+    /// or thrown away since has to go from it again.
     fn finish_changes(&mut self, store: &mut MailStore, deadline: Instant) {
-        while store.unsent_changes(self.syncing.account()) > 0 && matches!(self.syncing.state(), State::Working(_)) {
+        while self.is_owed_an_answer(store) {
             let left = deadline.saturating_duration_since(rune::time::now());
             let Ok(done) = self.done.recv_timeout(left) else { return };
             let now = format::now();
@@ -72,6 +77,14 @@ impl Line {
                 return;
             }
         }
+    }
+
+    /// Whether what its worker is at brings the server's answer for something done here, now or
+    /// later in the pass under way.
+    fn is_owed_an_answer(&self, store: &MailStore) -> bool {
+        let state = self.syncing.state();
+        let at_work = matches!(state, State::Working(_));
+        state.is_asking() || at_work && store.has_unsent(self.syncing.account())
     }
 }
 

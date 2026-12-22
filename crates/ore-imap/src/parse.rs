@@ -178,13 +178,11 @@ impl<'a> Cursor<'a> {
             Some(b'{') => self.literal().map(drop),
             Some(b'(') => {
                 self.at += 1;
-                let mut first = true;
                 while !self.eat(b')') {
-                    if !first {
-                        self.space()?;
-                    }
-                    first = false;
                     self.skip_nested(depth + 1)?;
+                    // Not every list has a space between its values: an envelope's addresses and a
+                    // multipart's parts run together (RFC 3501 §9).
+                    self.eat(b' ');
                 }
                 Ok(())
             }

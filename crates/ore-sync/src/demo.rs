@@ -29,7 +29,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
     Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, Standing, Survey, SyncScope, SyncState, ThreadSearch,
+    RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
     Timestamp, Work, same_email,
 };
 use ore_mime::builder::{Built, adding_bcc};
@@ -426,14 +426,8 @@ impl Session for DemoSession {
         Ok(vec![changes])
     }
 
-    fn survey(&mut self) -> Result<Option<Survey>, ServerError> {
-        let server = self.call()?;
-        let standing = |header: &Header| Standing {
-            mailboxes: header.mailboxes.clone(),
-            flags: header.flags,
-            category: header.category,
-        };
-        Ok(Some(server.messages.iter().map(|(name, kept)| (name.clone(), standing(&kept.header))).collect()))
+    fn survey(&mut self, state: &SyncState) -> Result<Option<Survey>, ServerError> {
+        self.call()?.survey(state).map(Some)
     }
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {

@@ -1,14 +1,14 @@
-use super::{Disposition, Single, Structure};
+use super::{Disposition, Single, Structure, structure};
 use crate::Error;
+use crate::parse::Cursor;
 use crate::response::{Data, Response, parse};
 
-/// The structure a FETCH of `structure` gives.
-fn read(structure: &str) -> Result<Structure, Error> {
-    let line = format!("* 1 FETCH (UID 7 BODYSTRUCTURE {structure})\r\n");
-    match parse(line.as_bytes())? {
-        Response::Untagged(Data::Fetch(fetch)) => Ok(fetch.structure().cloned().expect("a structure")),
-        other => panic!("a FETCH, not {other:?}"),
-    }
+/// What `written` describes, read to its end.
+fn read(written: &str) -> Result<Structure, Error> {
+    let mut cursor = Cursor::new(written.as_bytes());
+    let structure = structure(&mut cursor)?;
+    assert!(cursor.at_end(), "read whole: {written}");
+    Ok(structure)
 }
 
 fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -88,6 +88,22 @@ fn an_attached_message_is_a_file_whose_insides_are_passed_over() {
     let attached = single(&parts[1]);
     assert_eq!((attached.mime_type.as_str(), attached.size), ("message/rfc822", 500));
     assert_eq!(attached.disposition, Some(Disposition { value: "inline".to_owned(), params: Vec::new() }));
+}
+
+#[test]
+fn an_attached_message_to_several_people_in_several_versions_is_passed_over_too() {
+    // Two addresses, and two parts, with no space between them, as RFC 3501 writes them.
+    let structure = read(concat!(
+        r#"("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 900"#,
+        r#" (NIL "Hi" (("Ann" NIL "ann" "x.example")) NIL NIL"#,
+        r#" ((NIL NIL "bo" "x.example")(NIL NIL "cy" "x.example")) NIL NIL NIL "<m@x>")"#,
+        r#" (("TEXT" "PLAIN" NIL NIL NIL "7BIT" 20 2)("TEXT" "HTML" NIL NIL NIL "7BIT" 40 2) "ALTERNATIVE") 12"#,
+        r#" NIL ("ATTACHMENT" ("FILENAME" "hi.eml")) NIL)"#,
+    ))
+    .unwrap();
+    let attached = single(&structure);
+    assert_eq!((attached.mime_type.as_str(), attached.size), ("message/rfc822", 900));
+    assert_eq!(attached.disposition.as_ref().unwrap().params, pairs(&[("FILENAME", "hi.eml")]));
 }
 
 #[test]

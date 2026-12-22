@@ -26,7 +26,7 @@ fn listed(owner: &Account) -> (DemoServer, Vec<Header>) {
             return (server, headers);
         }
         let progress = Progress { cursor: read.cursor.clone(), ..Progress::default() };
-        read = session.older(&SyncScope::Account, &SyncState { progress, known: HashSet::new() }).unwrap();
+        read = session.older(&SyncScope::Account, &SyncState { progress, ..SyncState::default() }).unwrap();
     }
 }
 

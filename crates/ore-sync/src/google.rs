@@ -17,6 +17,11 @@
 //! asked again once the account may, a few times, before the account stops for a while
 //! ([`ServerError::RateLimited`]).
 //!
+//! A failure that says nothing of the request itself stops everything, and only what the API says of
+//! the request refuses it: each change refused is undone here, so taking a proxy's page, or an
+//! administrator's no, for the API refusing it would undo all the person did. A page is no answer of
+//! an API's, whatever its status, and nothing it was given in place of was done.
+//!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
 //! more, and their failure is the API unavailable for now ([`Google::send`]). A request that does
 //! more each time it goes says so instead ([`Google::ask`]).
@@ -24,7 +29,7 @@
 use std::sync::Arc;
 
 use ore_core::{Secret, ServerError};
-use ore_net::{FetchError, Http, Request, Response};
+use ore_net::{FetchError, Http, Request, Response, TAKING_IN};
 use ore_oauth::{AccessTokens, Client};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
@@ -63,6 +68,10 @@ const THROTTLED: [&str; 4] = ["rateLimitExceeded", "userRateLimitExceeded", "dai
 
 /// Why Google turns down a request the person didn't allow Ore when they signed in.
 const NOT_ALLOWED: [&str; 2] = ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"];
+
+/// Why Google turns down all a client asks of an account, whatever it is: the account's
+/// administrator lets no such app in, or the client isn't one of the API's.
+const SHUT_OUT: [&str; 3] = ["domainPolicy", "accessNotConfigured", "SERVICE_DISABLED"];
 
 /// The client Ore is at Google, registered there as a desktop app with `id`, and the `secret`
 /// Google gave it, when it gave one.
@@ -115,15 +124,21 @@ impl Google {
     /// `request`, costing `units` of the quota, sent with the account's access token, for a request
     /// asked again as safely as once.
     pub fn send(&self, request: Request, units: Units) -> Result<Response, ServerError> {
-        self.ask(request, units).map_err(asked_again)
+        self.answer(request, units).map_err(asked_again)
     }
 
     /// `request`, costing `units` of the quota, sent with the account's access token once the
     /// quota has room for it. One the API turns down in a way a new token may not be is sent once
     /// more with a new one ([`Self::outgrown`]); one it turns down for asking too much, again once
     /// the account may, up to [`TRIES`] times in all. Either was turned down, so wasn't done: sent
-    /// again, it is done at most once.
+    /// again, it is done at most once. It waits longer for its answer than one asked again as safely
+    /// ([`TAKING_IN`]): given up on, whether it was done would be in doubt.
     pub fn ask(&self, request: Request, units: Units) -> Result<Response, SendError> {
+        self.answer(request.quiet_for(TAKING_IN), units)
+    }
+
+    /// What the API answers `request`, costing `units` of the quota, as [`Self::ask`] says.
+    fn answer(&self, request: Request, units: Units) -> Result<Response, SendError> {
         let (response, sent) = self.ask_when(request, units)?;
         if !is_throttled(response.status, &response.body) {
             self.quota.taken(sent);
@@ -182,10 +197,16 @@ impl Google {
     }
 
     /// `request` sent once the quota has room for `units`, the quota told if the API turned it
-    /// down for asking too much.
+    /// down for asking too much. A page in the API's place is no answer: it wasn't asked.
     fn spend(&self, request: &Request, units: Units) -> Result<(Response, Sent), SendError> {
         let sent = self.quota.spend(units);
         let response = self.http.send(request).map_err(|error| self.unanswered(error))?;
+        if is_page(&response) {
+            return Err(SendError::TurnedBack(ServerError::Unavailable(format!(
+                "Something on the way to {} answered in its place: your network may want you to sign in to it.",
+                self.service.name
+            ))));
+        }
         if is_throttled(response.status, &response.body) {
             self.quota.throttled(sent);
         }
@@ -217,7 +238,9 @@ impl Google {
         }
     }
 
-    /// What the API turning a request down with `status` and `body` means for the account.
+    /// What the API turning a request down with `status` and `body` means for the account: the
+    /// request refused only where the API says so of it, in words Ore reads, or where it is too
+    /// large to ever be taken.
     pub fn refusal(&self, status: u16, body: &[u8]) -> ServerError {
         let name = self.service.name;
         let said = reasons(body);
@@ -236,8 +259,13 @@ impl Google {
                 "Google didn’t let Ore {}: sign in again, and allow it.",
                 self.service.allows
             )),
-            500.. => ServerError::Unavailable(why(format!("{name} isn’t answering right now ({status})."))),
-            _ => ServerError::Refused(why(format!("{name} answered {status}."))),
+            403 if said.as_ref().is_some_and(|said| said.has_any(&SHUT_OUT)) => {
+                ServerError::SignInRefused(why(format!("{name} doesn’t let Ore in to this account.")))
+            }
+            413 => ServerError::Refused(why(format!("{name} takes nothing so large."))),
+            408 | 500.. => ServerError::Unavailable(why(format!("{name} isn’t answering right now ({status})."))),
+            _ if said.is_some() => ServerError::Refused(why(format!("{name} answered {status}."))),
+            _ => ServerError::Unavailable(format!("{name} answered {status}, and didn’t say why.")),
         }
     }
 
@@ -292,6 +320,20 @@ pub(crate) fn is_not_allowed(body: &[u8]) -> bool {
 /// too fast.
 pub(crate) fn is_throttled(status: u16, body: &[u8]) -> bool {
     status == 429 || status == 403 && reasons(body).is_some_and(|said| said.has_any(&THROTTLED))
+}
+
+/// Whether `response` is a page for a person to look at, which none of Google's APIs answers with: a
+/// proxy's, or one of a network that wants signing in to. The pages Google's own servers put before
+/// the APIs do give, down, busy, or given more than they take (5xx, 429, 413), mean what they say.
+/// What says it is JSON is the API's, whether or not Ore can read it.
+fn is_page(response: &Response) -> bool {
+    if matches!(response.status, 413 | 429 | 500..) {
+        return false;
+    }
+    match &response.content_type {
+        Some(kind) => kind.trim_start().to_ascii_lowercase().starts_with("text/html"),
+        None => response.body.trim_ascii_start().starts_with(b"<"),
+    }
 }
 
 /// Why Google turned a request down, by what `body` says; none when it said nothing Ore reads.

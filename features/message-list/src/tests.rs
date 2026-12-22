@@ -72,7 +72,7 @@ impl MessageListHost for Host {
     }
 
     fn choose(&mut self, event: Choice) {
-        let rows = rows(self);
+        let rows = chosen_rows(self);
         // No reader beside the list here to follow it.
         let _effect = selection::step(&mut self.selection, event, &rows);
     }
@@ -559,7 +559,7 @@ fn a_search_keeps_several_chosen_rows_to_those_it_shows() {
     assert_eq!(kept, expected, "the chosen rows the search shows, and none it doesn't");
 }
 
-fn right_click_row(rt: &mut Runtime<Host>, message: MessageId) {
+pub(crate) fn right_click_row(rt: &mut Runtime<Host>, message: MessageId) {
     let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&row::key(message))).unwrap().rect;
     rt.secondary_down(x + w / 2.0, y + h / 2.0);
     rt.secondary_up(x + w / 2.0, y + h / 2.0);

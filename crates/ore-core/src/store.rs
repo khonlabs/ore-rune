@@ -6,9 +6,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Attachment, Attachments, Body, Discarded, Draft, Labeled, Mailbox, MailboxId, MailboxRole,
-    Message, MessageId, NewMessage, Organization, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request,
-    Scope, SentCopy, ServerCopy, Stage, SyncScope, ThreadId, Unsendable, Upload,
+    Account, AccountId, Attachment, Attachments, Body, Deletion, Discarded, Draft, Labeled, Mailbox, MailboxId,
+    MailboxRole, Message, MessageId, NewMessage, Organization, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef,
+    Request, Scope, SentCopy, ServerCopy, SyncScope, ThreadId, Unsendable, Upload,
 };
 
 mod accounts;
@@ -22,6 +22,7 @@ mod importance;
 mod index;
 mod journal;
 mod listing;
+mod lost;
 mod moving;
 mod muting;
 mod outbox;
@@ -32,6 +33,7 @@ mod servers;
 mod snoozing;
 mod sorting;
 mod standing_in;
+mod succession;
 mod sync;
 mod threading;
 mod uploads;
@@ -43,6 +45,7 @@ pub use accounts::PendingWork;
 pub use apply::Undo;
 pub use conversations::{Gathered, Gathering};
 pub use journal::{AccountRecord, Changes};
+pub use moving::Seen;
 pub use sorting::TabCounts;
 pub use threading::{base_subject, normalize_message_id};
 
@@ -204,9 +207,8 @@ pub struct Saved {
     pub requests: Vec<(MessageId, Request)>,
     /// When each synced message was last changed here beyond what its server had been asked.
     pub waiting: Vec<(MessageId, Timestamp)>,
-    /// The messages deleted for good here that their servers were yet to delete, by their names
-    /// there.
-    pub doomed: Vec<(AccountId, RemoteRef, Stage)>,
+    /// The messages deleted for good here that their servers may have still, by their names there.
+    pub doomed: Vec<(AccountId, RemoteRef, Deletion)>,
     /// Where uploading each draft written here stood whose latest save its server lacked.
     pub uploads: Vec<(MessageId, Upload)>,
     /// The accounts not here whose secret the system's credential store was yet to forget.
@@ -227,7 +229,7 @@ impl MailStore {
     /// A store holding what was `saved`, its conversations and lists worked out again as each
     /// message first came, in the order they came. A message that was on its way out may have
     /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)); what a
-    /// server was being asked is asked again ([`Stage::reopened`]). Having come from where it was
+    /// server was being asked is asked again ([`Stage::reopened`](crate::Stage::reopened)). Having come from where it was
     /// saved, none of it is a change to save, but for a draft that came with fewer files than it was
     /// saved with ([`list_files_left`](Self::list_files_left)).
     pub fn restore(saved: Saved) -> Result<Self, StoreError> {
@@ -267,8 +269,8 @@ impl MailStore {
         for (id, since) in saved.waiting {
             store.restore_waiting(id, since)?;
         }
-        for (account, reference, stage) in saved.doomed {
-            store.restore_doom(account, reference, stage)?;
+        for (account, reference, deletion) in saved.doomed {
+            store.restore_doom(account, reference, deletion)?;
         }
         for (id, upload) in saved.uploads {
             store.restore_upload(id, upload)?;
@@ -349,13 +351,23 @@ impl MailStore {
             changes.record_progress(key, progress);
         }
         for key in journal.doomed {
-            let stage = self.servers.doomed.get(&key).copied();
-            changes.record_doom(key, stage);
+            let deletion = self.servers.doomed.get(&key).copied();
+            changes.record_doom(key, deletion);
         }
         for id in journal.secrets_to_forget {
             changes.record_secret(id, self.secrets_to_forget.contains(&id));
         }
         changes
+    }
+
+    /// The message that came here last: whatever comes from now on has an id after its.
+    pub fn last_in(&self) -> MessageId {
+        MessageId(self.last_message)
+    }
+
+    /// The messages that came here after `last` and are here still, in the order they came.
+    pub fn came_after(&self, last: MessageId) -> impl Iterator<Item = &Message> {
+        (last.0 + 1..=self.last_message).filter_map(|id| self.messages.get(&MessageId(id)))
     }
 
     /// Stores a message that arrived, filing it and putting it in its conversation.

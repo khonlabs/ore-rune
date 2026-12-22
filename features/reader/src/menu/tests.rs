@@ -1,10 +1,10 @@
 use ore_core::selection::{self, Event};
-use ore_core::{Action, Document, MailIntent, MessageId, Scope, Selection, fixture};
+use ore_core::{Action, Document, MailIntent, MailStore, MessageId, Scope, Selection, fixture};
 use ore_ui::keys::single_chord;
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, reading, settle, texts};
+use crate::tests::{Host, answered, reading, settle, texts};
 
 /// The personal Inbox, its first message open beside it, and its rows.
 fn inbox() -> (Runtime<Host>, Vec<MessageId>) {
@@ -261,4 +261,45 @@ fn a_messages_more_button_opens_its_menu_to_answer_print_and_download_it() {
     pick(&mut rt, "reader-menu-print");
     assert_eq!(rt.state.printed, [vec![rows[0]]], "that message alone");
     assert!(rt.find("reader-menu-print").is_none());
+}
+
+/// Gmail's ⋮ is one message's own menu: what it does, it does to that message and no other.
+#[test]
+fn a_messages_more_menu_acts_on_that_message_alone() {
+    type Done = fn(&MailStore, MessageId) -> bool;
+    let items: [(&str, Done); 4] = [
+        ("reader-menu-trash", |store, id| store.is_discarded(store.message(id).unwrap())),
+        ("reader-menu-archive", |store, id| !store.message(id).unwrap().mailboxes.contains(&fixture::WORK_INBOX)),
+        ("reader-menu-read", |store, id| !store.message(id).unwrap().is_read()),
+        ("reader-menu-flag", |store, id| store.message(id).unwrap().is_flagged()),
+    ];
+    for (item, done) in items {
+        let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+        // All of it read, in the Inbox and without a flag: what the menu does shows on what it did it to.
+        let conversation = rt.state.store.conversation_at(received);
+        rt.update(|host, _| {
+            for action in [Action::MarkRead(true), Action::Flag(false), Action::MoveToInbox] {
+                host.store.apply(&MailIntent::new(action, conversation.iter().copied()), fixture::DAY0).unwrap();
+            }
+        });
+        settle(&mut rt);
+        assert!(conversation.contains(&reply) && !conversation.iter().any(|id| done(&rt.state.store, *id)));
+
+        pick(&mut rt, &format!("reader-message-{}-more", received.0));
+        pick(&mut rt, item);
+        let changed: Vec<MessageId> = conversation.iter().copied().filter(|id| done(&rt.state.store, *id)).collect();
+        assert_eq!(changed, [received], "{item}");
+    }
+}
+
+/// It is conversations that are muted: from a message's own menu too, all of one leaves the Inbox.
+#[test]
+fn muting_from_a_messages_own_menu_mutes_its_conversation_whole() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    apply(&mut rt, Action::MoveToInbox, reply);
+    pick(&mut rt, &format!("reader-message-{}-more", received.0));
+    pick(&mut rt, "reader-menu-mute");
+    for id in [received, reply] {
+        assert!(!mailboxes(&rt, id).contains(&fixture::WORK_INBOX), "{id:?}");
+    }
 }

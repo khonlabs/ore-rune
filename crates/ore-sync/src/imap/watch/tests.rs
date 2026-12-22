@@ -9,7 +9,7 @@ fn watching(server: &TestServer) -> ImapWatch<TestDial> {
     ImapWatch::new(server.dial(keeping(Some(PASSWORD))))
 }
 
-/// What a watch of `server` heard until it ended, and why it ended.
+/// What a watch of `server` heard until it ended, its start first, and why it ended.
 fn watch(server: &TestServer) -> (Vec<SyncScope>, Unwatched) {
     let mut heard = Vec::new();
     let ended = watching(server).watch(&WatchHandle::new(Pace::EASY), &mut |scope| heard.push(scope));
@@ -28,11 +28,20 @@ fn hung_up(ended: &Unwatched) -> bool {
 }
 
 #[test]
+fn what_came_before_the_watch_began_is_news_as_it_begins() {
+    let server = TestServer::new();
+    // Between the pass that read the Inbox and the watch: nothing in IDLE will tell of it.
+    server.deliver("INBOX", &note(1), &[]);
+    server.while_idle([Idle::Quiet]);
+    assert_eq!(watch(&server).0, [scope("INBOX")]);
+}
+
+#[test]
 fn mail_arriving_in_the_inbox_is_news_of_its_scope() {
     let server = TestServer::new();
     server.while_idle([Idle::Deliver { mailbox: "INBOX", source: note(1) }]);
     let (heard, ended) = watch(&server);
-    assert_eq!(heard, [scope("INBOX")]);
+    assert_eq!(heard, [scope("INBOX"), scope("INBOX")]);
     assert!(hung_up(&ended), "{ended:?}");
     assert_eq!(asked(&server), ["AUTHENTICATE", "CAPABILITY", "LIST", "EXAMINE", "IDLE", "DONE", "IDLE"]);
 }
@@ -47,7 +56,7 @@ fn flags_changed_and_mail_deleted_elsewhere_are_news_too() {
         Idle::Expunge { mailbox: "INBOX", uid: 2 },
     ]);
     let (heard, _) = watch(&server);
-    assert_eq!(heard, [scope("INBOX"), scope("INBOX")]);
+    assert_eq!(heard, [scope("INBOX"), scope("INBOX"), scope("INBOX")]);
 }
 
 #[test]
@@ -55,7 +64,7 @@ fn a_quiet_inbox_is_waited_on_afresh_without_news() {
     let server = TestServer::new();
     server.while_idle([Idle::Quiet, Idle::Quiet]);
     let (heard, ended) = watch(&server);
-    assert_eq!(heard, []);
+    assert_eq!(heard, [scope("INBOX")], "its start alone");
     assert!(hung_up(&ended), "{ended:?}");
     let asked = asked(&server);
     assert_eq!(asked[asked.len() - 5..], ["IDLE", "DONE", "IDLE", "DONE", "IDLE"]);
@@ -65,7 +74,7 @@ fn a_quiet_inbox_is_waited_on_afresh_without_news() {
 fn mail_arriving_elsewhere_is_no_news_of_the_inbox() {
     let server = TestServer::new();
     server.while_idle([Idle::Deliver { mailbox: "Archive", source: note(1) }]);
-    assert_eq!(watch(&server).0, []);
+    assert_eq!(watch(&server).0, [scope("INBOX")], "its start alone");
 }
 
 #[test]
@@ -87,9 +96,11 @@ fn stopping_ends_the_watch_once_its_wait_is_over() {
     let mut heard = Vec::new();
     let ended = watching(&server).watch(&handle, &mut |scope| {
         heard.push(scope);
-        handle.stop();
+        if heard.len() == 2 {
+            handle.stop();
+        }
     });
-    assert_eq!((heard.len(), ended), (1, Unwatched::Stopped));
+    assert_eq!((heard.len(), ended), (2, Unwatched::Stopped));
     assert_eq!(asked(&server).last().map(String::as_str), Some("DONE"), "no wait starts once stopped");
 }
 
@@ -139,7 +150,7 @@ fn gmail_is_watched_in_all_mail_and_its_news_is_of_the_whole_account() {
         ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&WatchHandle::new(Pace::EASY), &mut |scope| {
             heard.push(scope);
         });
-    assert_eq!(heard, [SyncScope::Account], "what reaches Trash alone waits for the next pass");
+    assert_eq!(heard, [SyncScope::Account, SyncScope::Account], "what reaches Trash alone waits for the next pass");
     assert!(hung_up(&ended), "{ended:?}");
     let commands = server.take_commands();
     assert!(commands.iter().any(|command| command.starts_with("EXAMINE \"[Gmail]/All Mail\"")), "{commands:?}");

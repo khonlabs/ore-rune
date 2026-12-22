@@ -1,7 +1,7 @@
 //! Filing and marking the chosen messages, one or several: the toolbar's buttons and the keys
 //! that do the same ([`Command`]), the Move to… menu, and the question before messages are
 //! deleted for good. Each ends as one [`MailIntent`] for all of them, handed to
-//! [`ReaderHost::apply`].
+//! [`ReaderHost::apply_to_rows`]; one message's own menu, to [`ReaderHost::apply`] ([`Extent`]).
 
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, on_mac};
@@ -9,7 +9,7 @@ use ore_ui::{Scheme, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
-use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing};
+use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing, whole_rows};
 
 /// What the person can do with the chosen messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +60,34 @@ impl Command {
     }
 }
 
+/// How far into their conversations what is done to messages goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Extent {
+    /// As far as what is done goes on a conversation whole: they stand for rows of the list.
+    Rows,
+    /// No further than the messages: one message's own menu acts on it alone, as Gmail's ⋮ does.
+    Messages,
+}
+
+impl Extent {
+    /// What `messages` are marked as, together: each of these unread, flagged or important while
+    /// any of its messages is.
+    pub(crate) fn marked<'a, H: ReaderHost>(self, host: &'a H, messages: &[&'a Message]) -> Vec<Vec<&'a Message>> {
+        match self {
+            Self::Rows => whole_rows(host, messages),
+            Self::Messages => messages.iter().map(|message| vec![*message]).collect(),
+        }
+    }
+
+    /// Has the host carry out `intent`, this far.
+    pub(crate) fn apply<H: ReaderHost>(self, host: &mut H, intent: MailIntent, tx: &mut Tx) {
+        match self {
+            Self::Rows => host.apply_to_rows(intent, tx),
+            Self::Messages => host.apply(intent, tx),
+        }
+    }
+}
+
 /// The keys that run each command on the chosen messages, in the order Settings lists them:
 /// Gmail's single keys, so habits carry over, and Apple Mail's chords, which work whether or not
 /// single keys are on: ⌃⌘A archives and ⌃⌘I moves to the Inbox on a Mac alone ([`on_mac`]), and
@@ -100,28 +128,34 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
     KEYS.iter().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect()
 }
 
-/// `command` as a menu offers it for `messages`, the chosen ones, in any order: what it reads for
-/// them, as the toolbar names it (Not Junk for mail all in Junk, Delete Forever… for mail all in
-/// Trash, Unflag once all are flagged), its keys, and whether it would do anything to them.
-pub(crate) fn offer(store: &MailStore, command: Command, messages: &[&Message]) -> Offer<Command> {
+/// `command` as a menu offers it for `messages`, the chosen ones, in any order, whose rows show
+/// `rows` whole: what it reads for them, as the toolbar names it (Not Junk for mail all in Junk,
+/// Delete Forever… for mail all in Trash, Unflag once all rows are flagged), its keys, and whether it
+/// would do anything to them.
+pub(crate) fn offer(
+    store: &MailStore,
+    command: Command,
+    messages: &[&Message],
+    rows: &[Vec<&Message>],
+) -> Offer<Command> {
     let lie = || discarded(store, messages);
     let title = match command {
         Command::Junk if lie() == Some(Discarded::Junk) => "Not Junk",
         Command::Trash if lie() == Some(Discarded::Trash) => "Delete Forever…",
-        Command::ToggleFlag if !messages.is_empty() && all_flagged(messages) => "Unflag",
+        Command::ToggleFlag if !rows.is_empty() && all_flagged(rows) => "Unflag",
         Command::ToggleFlag => "Flag",
         Command::Mute if all_muted(store, messages) => "Unmute",
         Command::Mute => "Mute",
         command => command.title(),
     };
     let enabled = match command {
-        Command::MarkRead(read) => messages.iter().any(|m| m.is_read() != read),
+        Command::MarkRead(read) => rows.iter().flatten().any(|m| m.is_read() != read),
         Command::MoveTo => !store.move_targets(messages).is_empty(),
         Command::LabelAs => !store.labels_for(messages).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),
         Command::Mute => muting(store, messages).is_some(),
         Command::MarkImportant(important) => {
-            marks_importance(store, messages) && messages.iter().any(|m| store.importance(m) != Some(important))
+            marks_importance(store, messages) && rows.iter().flatten().any(|m| store.importance(m) != Some(important))
         }
         Command::DeleteForever => lie().is_some(),
         _ => !messages.is_empty(),
@@ -136,15 +170,28 @@ pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
     run_on(host, command, &chosen, tx)
 }
 
-/// Runs `command` on `messages`, chosen or not: what a context menu opened on them does, and a
-/// row's own buttons in the list. False
-/// when none is in the store, or the command has nothing to do with them.
+/// Runs `command` on `messages`, chosen or not, which stand for rows of the list: what a context menu
+/// opened on them does, and a row's own buttons. It goes as far into the conversation each lies in as
+/// what it does goes ([`MailStore::reach`]). False when none is in the store, or the command has
+/// nothing to do with them.
 pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
-    let messages = reach(host, command, messages);
-    let store = host.store();
-    match outcome(store, command, &newest_first(store, messages)) {
+    run_within(host, Extent::Rows, command, messages, tx)
+}
+
+/// Runs `command` on `messages`, as far into their conversations as `extent` says: Mute always on
+/// them whole, as it is conversations that are muted. As [`run_on`] otherwise.
+pub(crate) fn run_within<H: ReaderHost>(
+    host: &mut H,
+    extent: Extent,
+    command: Command,
+    messages: &[MessageId],
+    tx: &mut Tx,
+) -> bool {
+    let extent = if command == Command::Mute { Extent::Rows } else { extent };
+    let messages = newest_first(host.store(), messages.iter().copied());
+    match outcome(host.store(), command, &messages, &extent.marked(host, &messages)) {
         Outcome::Apply(intent) => {
-            host.apply(intent, tx);
+            extent.apply(host, intent, tx);
             true
         }
         Outcome::Ask(asking) => {
@@ -155,25 +202,14 @@ pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[Message
     }
 }
 
-/// The messages `command` on `messages` goes on, as Gmail's go on a conversation whole: as far into
-/// the conversation each lies in as what it does to them goes ([`MailStore::reach`]).
-fn reach<H: ReaderHost>(host: &H, command: Command, messages: &[MessageId]) -> Vec<MessageId> {
-    let action = match command {
-        Command::MarkRead(read) => Action::MarkRead(read),
-        Command::MarkImportant(important) => Action::MarkImportant(important),
-        Command::Trash => Action::Trash,
-        // Snoozing and muting take mail out of the Inbox as Archive does.
-        Command::Archive | Command::Snooze | Command::Mute => Action::Archive,
-        _ => return messages.to_vec(),
-    };
-    host.store().reach(&action, messages, &host.marked_together(messages))
-}
-
 /// Opens what `command` asks the person before it acts on the chosen messages (the Move to…
 /// menu, the question before deleting for good) and nothing else: a command that acts at once is
 /// left undone. False when it asks nothing.
 pub fn ask<H: ReaderHost>(host: &mut H, command: Command) -> bool {
-    let Outcome::Ask(asking) = outcome(host.store(), command, &chosen(host)) else { return false };
+    let chosen = chosen(host);
+    let Outcome::Ask(asking) = outcome(host.store(), command, &chosen, &whole_rows(host, &chosen)) else {
+        return false;
+    };
     host.reader_mut().asking = Some(asking);
     true
 }
@@ -185,8 +221,8 @@ enum Outcome {
     Nothing,
 }
 
-/// `messages` are in the store, newest first.
-fn outcome(store: &MailStore, command: Command, messages: &[&Message]) -> Outcome {
+/// `messages` are in the store, newest first; `marked` is what they are marked as ([`Extent::marked`]).
+fn outcome(store: &MailStore, command: Command, messages: &[&Message], marked: &[Vec<&Message>]) -> Outcome {
     if messages.is_empty() {
         return Outcome::Nothing;
     }
@@ -204,14 +240,14 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message]) -> Outcom
         Command::Trash => Action::Trash,
         Command::MoveToInbox => Action::MoveToInbox,
         Command::MarkRead(read) => Action::MarkRead(read),
-        Command::ToggleFlag => Action::Flag(!all_flagged(messages)),
+        Command::ToggleFlag => Action::Flag(!all_flagged(marked)),
         Command::MarkImportant(important) if marks_importance(store, messages) => Action::MarkImportant(important),
         Command::MarkImportant(_) => return Outcome::Nothing,
-        Command::MoveTo if !store.move_targets(messages).is_empty() => return Outcome::Ask(Asking::MoveTo(ids)),
+        Command::MoveTo if !store.move_targets(messages).is_empty() => return Outcome::Ask(Asking::MoveTo),
         Command::MoveTo => return Outcome::Nothing,
-        Command::LabelAs if !store.labels_for(messages).is_empty() => return Outcome::Ask(Asking::LabelAs(ids)),
+        Command::LabelAs if !store.labels_for(messages).is_empty() => return Outcome::Ask(Asking::LabelAs),
         Command::LabelAs => return Outcome::Nothing,
-        Command::Snooze if discarded.is_none() => return Outcome::Ask(Asking::Snooze(ids)),
+        Command::Snooze if discarded.is_none() => return Outcome::Ask(Asking::Snooze),
         Command::Snooze => return Outcome::Nothing,
         Command::Mute if all_muted(store, messages) => Action::Mute(false),
         Command::Mute if discarded.is_none() => Action::Mute(true),
@@ -229,8 +265,9 @@ pub(crate) fn discarded(store: &MailStore, messages: &[&Message]) -> Option<Disc
     rest.iter().all(|m| store.discarded(m) == Some(lie)).then_some(lie)
 }
 
-fn all_flagged(messages: &[&Message]) -> bool {
-    messages.iter().all(|m| m.is_flagged())
+/// Whether each of `marked` has a flag: a conversation, while any message of it does.
+fn all_flagged(marked: &[Vec<&Message>]) -> bool {
+    marked.iter().all(|messages| messages.iter().any(|m| m.is_flagged()))
 }
 
 /// Whether every account of `messages` marks importance.
@@ -268,10 +305,6 @@ pub(crate) fn muting(store: &MailStore, messages: &[&Message]) -> Option<Filing>
     }
 }
 
-fn any_unread(messages: &[&Message]) -> bool {
-    messages.iter().any(|m| !m.is_read())
-}
-
 pub(crate) fn dismiss<H: ReaderHost>(host: &mut H) {
     host.reader_mut().stop_asking();
 }
@@ -307,17 +340,16 @@ static IN_TRASH: [Filing; 2] = [
     ("delete", &icons::DELETE_FOREVER, "Delete Forever…", Command::DeleteForever),
 ];
 
-/// How the chosen messages are marked, as the buttons that change it: read while any is unread,
-/// unread once all are read, of what marking them reads `marked_together` (their whole
-/// conversations, while the list is by conversation); flagged while any of `messages` isn't,
-/// unflagged once all are.
-pub(crate) fn marking(messages: &[&Message], marked_together: &[&Message]) -> [Filing; 2] {
-    let read = if any_unread(marked_together) {
+/// How messages are `marked` ([`Extent::marked`]), as the buttons that change it: read while any is
+/// unread, unread once all are read; flagged while any row, or message, of them isn't, unflagged once
+/// all are.
+pub(crate) fn marking(marked: &[Vec<&Message>]) -> [Filing; 2] {
+    let read = if marked.iter().flatten().any(|m| !m.is_read()) {
         ("read", &icons::UNREAD, "Mark as Read", Command::MarkRead(true))
     } else {
         ("read", &icons::UNREAD, "Mark as Unread", Command::MarkRead(false))
     };
-    let flag = if all_flagged(messages) {
+    let flag = if all_flagged(marked) {
         ("flag", &icons::FLAG_FILLED, "Unflag", Command::ToggleFlag)
     } else {
         ("flag", &icons::FLAG, "Flag", Command::ToggleFlag)
@@ -346,13 +378,12 @@ pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -
         return None;
     }
     let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
-    let open = matches!(&host.reader().asking, Some(Asking::MoveTo(asked)) if *asked == ids);
-    let asked = ids.clone();
+    let open = matches!(host.reader().asking, Some(Asking::MoveTo));
     let mut trigger = IconButton::new(&icons::FOLDER)
         .variant(IconButtonVariant::GhostMuted)
         .label("Move to…")
         .help("Move to…")
-        .on_press(move |host: &mut H| host.reader_mut().asking = Some(Asking::MoveTo(asked.clone())));
+        .on_press(|host: &mut H| host.reader_mut().asking = Some(Asking::MoveTo));
     if let Some(hint) = keys(Command::MoveTo).hint(host.single_keys()) {
         trigger = trigger.shortcut(hint);
     }
@@ -361,14 +392,15 @@ pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -
         .trigger(trigger.build(k).key("reader-move"))
         .open(open)
         .on_close(dismiss::<H>);
-    Some(move_items::<H>(&targets, &ids, "move-to", k).into_iter().fold(menu, Menu::item))
+    Some(move_items::<H>(&targets, &ids, Extent::Rows, "move-to", k).into_iter().fold(menu, Menu::item))
 }
 
 /// An item for each mailbox in `targets`, as the sidebar lists it, keyed `{prefix}-{mailbox}`:
-/// picking one moves `messages` there.
+/// picking one moves `messages` there, as far into their conversations as `extent` says.
 pub(crate) fn move_items<H: ReaderHost>(
     targets: &[&Mailbox],
     messages: &[MessageId],
+    extent: Extent,
     prefix: &str,
     k: &Kit,
 ) -> Vec<MenuItem> {
@@ -379,7 +411,7 @@ pub(crate) fn move_items<H: ReaderHost>(
             MenuItem::new(target.title())
                 .key(format!("{prefix}-{}", to.0))
                 .lead(mailbox_lead(target, k))
-                .on_select_tx(move |host: &mut H, tx: &mut Tx| move_to(host, &moved, to, tx))
+                .on_select_tx(move |host: &mut H, tx: &mut Tx| move_to(host, extent, &moved, to, tx))
         })
         .collect()
 }
@@ -406,12 +438,12 @@ fn mailbox_icon(role: MailboxRole) -> &'static Icon {
     }
 }
 
-/// Moves `messages` to `to`. Where mail has labels, the open mailbox's comes off them as they
-/// leave that mailbox for the other.
-fn move_to<H: ReaderHost>(host: &mut H, messages: &[MessageId], to: MailboxId, tx: &mut Tx) {
+/// Moves `messages` to `to`, as far into their conversations as `extent` says. Where mail has labels,
+/// the open mailbox's comes off them as they leave that mailbox for the other.
+fn move_to<H: ReaderHost>(host: &mut H, extent: Extent, messages: &[MessageId], to: MailboxId, tx: &mut Tx) {
     dismiss(host);
     let intent = host.store().move_to(messages, to, host.scope());
-    host.apply(intent, tx);
+    extent.apply(host, intent, tx);
 }
 
 /// What the reader lays over the window for triage: the Move to…, Label as… and Snooze menus

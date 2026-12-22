@@ -1,9 +1,9 @@
 //! The message list by conversation, as Gmail lists mail: one row a conversation, by its newest
 //! message the list shows. What is done to the row is done to every message of its conversation
 //! the list shows ([`Gathering`]), so archiving a conversation in the Inbox takes what is in the
-//! Inbox out of it and leaves the person's own replies in Sent where they are; the reader takes a
-//! mark, Trash and leaving the Inbox to the rest of the conversation too. What the row says
-//! of it, and what opening it reads, is the whole conversation where it lies
+//! Inbox out of it and leaves the person's own replies in Sent where they are; a mark, throwing it
+//! away and leaving the Inbox go on the rest of the conversation too ([`Gathering::reach`]). What
+//! the row says of it, and what opening it reads, is the whole conversation where it lies
 //! ([`MailStore::conversation_at`]).
 //!
 //! A message held more than once ([`copies`](super::copies)) is one message to all of it: one row
@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 
-use crate::{Account, MailStore, MessageId, ThreadId};
+use crate::{Account, Action, MailStore, MessageId, ThreadId};
 
 /// What a list shows, as rows: one a message, or one a conversation, each row standing for the
 /// messages the list shows of it: the copies of its message, or its conversation's.
@@ -48,23 +48,43 @@ impl Gathering {
         &self.rows
     }
 
-    /// The messages a mark on `chosen` (read or unread, important or not) goes on, each once: while
-    /// the list is by conversation, the whole conversation each lies in where its row does
-    /// ([`MailStore::conversation_at`]), as its row reads unread or important while any of that
-    /// is; else each message with the copies of it the list shows.
-    pub fn marked_together(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
-        if self.each == Row::Message {
-            return self.stood_for(store, chosen);
-        }
+    /// What the rows of `chosen` show, each whole and oldest first, each message once: while the
+    /// list is by conversation, the conversation each lies in where its row does
+    /// ([`MailStore::conversation_at`]), as its row reads unread, flagged or important while any of
+    /// that is; else each message with the copies of it the list shows. A message the list doesn't
+    /// show, as a notification names one, goes by where it lies itself.
+    pub fn whole_rows(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<Vec<MessageId>> {
         let mut seen = HashSet::new();
-        chosen
-            .into_iter()
-            .flat_map(|id| {
-                let row = self.under.get(&id).or_else(|| store.message(id).and_then(|m| self.threads.get(&m.thread)));
-                store.conversation_at(row.map_or(id, |&row| self.rows[row]))
-            })
-            .filter(|id| seen.insert(*id))
-            .collect()
+        let mut whole = Vec::new();
+        for id in chosen {
+            let mut shown = match self.each {
+                Row::Message => self.stood_for(store, [id]),
+                Row::Conversation => store.conversation_at(self.lying_with(store, id)),
+            };
+            shown.retain(|id| seen.insert(*id));
+            if !shown.is_empty() {
+                whole.push(shown);
+            }
+        }
+        whole
+    }
+
+    /// The messages a mark on `chosen` (read or unread, important or not) goes on, each once: what
+    /// their rows show whole ([`whole_rows`](Self::whole_rows)).
+    pub fn marked_together(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+        self.whole_rows(store, chosen).concat()
+    }
+
+    /// The messages `action` on `chosen` goes on: as far into what their rows show as it goes
+    /// ([`MailStore::reach`]).
+    pub fn reach(&self, store: &MailStore, action: &Action, chosen: &[MessageId]) -> Vec<MessageId> {
+        store.reach(action, chosen, &self.whole_rows(store, chosen.iter().copied()))
+    }
+
+    /// The row that shows `message` of `store`, or the rest of its conversation where the list is by
+    /// conversation and doesn't show that one. None where it shows neither.
+    pub fn row_of(&self, store: &MailStore, message: MessageId) -> Option<MessageId> {
+        self.place_of(store, message).map(|row| self.rows[row])
     }
 
     /// Whether the list shows `message`: as a row, or under one, as a copy of its message or as a
@@ -78,18 +98,28 @@ impl Gathering {
     /// rows, or one opened from it, as one cited) for every message the list shows of it, oldest
     /// first; any other, for itself.
     pub fn stood_for(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
-        let row = |id: MessageId| {
-            self.under.get(&id).or_else(|| store.message(id).and_then(|message| self.threads.get(&message.thread)))
-        };
         let mut seen = HashSet::new();
         chosen
             .into_iter()
-            .flat_map(|id| match row(id) {
-                Some(&row) => self.members[row].clone(),
+            .flat_map(|id| match self.place_of(store, id) {
+                Some(row) => self.members[row].clone(),
                 None => vec![id],
             })
             .filter(|id| seen.insert(*id))
             .collect()
+    }
+
+    /// The message that says which of its conversation `id` goes with ([`MailStore::conversation_at`]):
+    /// its row; itself where that is what was thrown away of the conversation, and it wasn't.
+    fn lying_with(&self, store: &MailStore, id: MessageId) -> MessageId {
+        let thrown = |id: MessageId| store.message(id).is_some_and(|message| store.is_discarded(message));
+        self.row_of(store, id).filter(|&row| thrown(id) || !thrown(row)).unwrap_or(id)
+    }
+
+    /// The row message `id` lies under, or its conversation does, by its place in `rows`.
+    fn place_of(&self, store: &MailStore, id: MessageId) -> Option<usize> {
+        let under = self.under.get(&id);
+        under.or_else(|| store.message(id).and_then(|message| self.threads.get(&message.thread))).copied()
     }
 }
 

@@ -11,14 +11,23 @@
 //! of it twice does no more than once, and a message Gmail no longer has is passed over: when Gmail
 //! turns a call down, it is asked which of the messages it still has, and the call asked again of
 //! those. A label deleted on Gmail since is on none of them any more, so taking it off is done
-//! already, while putting it on can't be: that turns the call down. Deleting for good puts a
-//! message in Trash, out of Spam, and Gmail empties Trash after 30 days: Ore isn't let delete mail
-//! itself (see [`SCOPES`](super::SCOPES)).
+//! already, while putting it on can't be: that turns the call down.
 //!
-//! A draft is kept in Gmail's own drafts, and the copy it replaces deleted. A reply, drafted or
-//! sent, joins the conversation of the message it answers, which Gmail finds by its Message-ID.
+//! Deleting for good deletes a draft at once, as Gmail's own page discards one. Any other message
+//! goes to Trash, out of Spam and the Inbox, and Gmail empties Trash after 30 days: Ore isn't let
+//! delete mail itself (see [`SCOPES`](super::SCOPES)).
+//!
+//! A draft is kept in Gmail's own drafts, and the copy it replaces deleted. Gmail stars none it is
+//! given: a star is put on it after, as on any message
+//! ([`Provider::flags_kept`](ore_core::Provider::flags_kept)). A reply, drafted or sent, joins the
+//! conversation of the message it answers, which Gmail finds by its Message-ID, or else of an
+//! earlier one it names.
 //! Gmail files what it sends in Sent itself, Bcc recipients named, under a Message-ID of its own in
 //! place of the one the message came with: its copy is known by the name its answer gives.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::slice;
 
 use ore_core::{Call, DraftSave, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_mime::builder::{Built, adding_bcc};
@@ -27,7 +36,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::api::{Api, asked_again, cost, query, read};
-use super::labels::{self, Label, Labels, SPAM, TRASH};
+use super::labels::{self, INBOX, Label, Labels, SPAM, TRASH};
 use super::messages::{self, Message};
 use crate::SendError;
 
@@ -37,11 +46,19 @@ const DRAFTS_PAGE: &str = "500";
 /// The most messages one request changes: the most `batchModify` takes.
 const MOST_AT_ONCE: usize = 1000;
 
+/// How many of the messages a reply names besides the one it answers its conversation is looked for
+/// by: the last ones, which its conversation is likeliest to have.
+const EARLIER: usize = 20;
+
 /// Does what `call` asks of each message it names. `labels` are the account's: a message moved is
 /// taken out of every one of them it isn't moved to.
 pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Result<(), ServerError> {
+    let messages = match &call.work {
+        Work::Change(_) => Cow::Borrowed(&call.references),
+        Work::DeleteForever => Cow::Owned(delete_drafts(api, &call.references)?),
+    };
     let relabel = Relabel::of(&call.work, labels.listed()?);
-    let refused = match relabel.make(api, &call.references) {
+    let refused = match relabel.make(api, &messages) {
         Err(refused @ ServerError::Refused(_)) => refused,
         made => return made,
     };
@@ -50,7 +67,7 @@ pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Result<(),
     if still_there == relabel || still_there.add != relabel.add {
         return Err(refused);
     }
-    still_there.make(api, &call.references)
+    still_there.make(api, &messages)
 }
 
 /// What a call comes to at Gmail: the labels put on each message it names, and those taken off.
@@ -63,7 +80,9 @@ struct Relabel {
 impl Relabel {
     fn of(work: &Work, labels: &[Label]) -> Self {
         let change = match work {
-            Work::DeleteForever => return Self { add: vec![TRASH.to_owned()], remove: vec![SPAM.to_owned()] },
+            Work::DeleteForever => {
+                return Self { add: vec![TRASH.to_owned()], remove: vec![SPAM.to_owned(), INBOX.to_owned()] };
+            }
             Work::Change(change) => change,
         };
         let (flags_on, flags_off) = labels::flag_labels(change.set, change.clear);
@@ -150,14 +169,24 @@ pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<R
     let answer = api.upload("/drafts", &json!({ "message": message }), source, cost::NEW_DRAFT).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
     if let Some(replaced) = &save.replacing {
-        delete_draft(api, replaced)?;
+        delete_drafts(api, slice::from_ref(replaced))?;
     }
     Ok(RemoteRef::new(draft.message.id))
 }
 
-/// Deletes the draft whose message Gmail calls `message`, unless Gmail no longer has it. Gmail
-/// deletes a draft by its own id, found among the drafts it lists.
-fn delete_draft(api: &Api, message: &RemoteRef) -> Result<(), ServerError> {
+/// Deletes for good those of `messages` that are drafts, in Trash or not. Gives the rest: other
+/// mail, and what Gmail has no more.
+fn delete_drafts(api: &Api, messages: &[RemoteRef]) -> Result<Vec<RemoteRef>, ServerError> {
+    let drafts = drafts(api, messages)?;
+    for draft in drafts.values() {
+        api.delete(&format!("/drafts/{draft}"), cost::DELETE_DRAFT)?;
+    }
+    Ok(messages.iter().filter(|message| !drafts.contains_key(message)).cloned().collect())
+}
+
+/// The id of the draft each of `messages` is the message of, for those that are: Gmail deletes a
+/// draft by its own id, found among the drafts it lists.
+fn drafts(api: &Api, messages: &[RemoteRef]) -> Result<HashMap<RemoteRef, String>, ServerError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Drafts {
@@ -171,20 +200,19 @@ fn delete_draft(api: &Api, message: &RemoteRef) -> Result<(), ServerError> {
         id: String,
         message: Message,
     }
+    let mut found = HashMap::new();
     let mut page_token: Option<String> = None;
     loop {
-        let mut pairs = vec![("maxResults", DRAFTS_PAGE)];
+        let mut pairs = vec![("includeSpamTrash", "true"), ("maxResults", DRAFTS_PAGE)];
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
         let page: Drafts = api
             .get(&format!("/drafts{}", query(&pairs)), cost::DRAFTS)?
             .ok_or_else(|| ServerError::Garbled("Gmail has no list of drafts.".to_owned()))?;
-        if let Some(draft) = page.drafts.iter().find(|draft| draft.message.id == message.as_str()) {
-            api.delete(&format!("/drafts/{}", draft.id), cost::DELETE_DRAFT)?;
-            return Ok(());
-        }
+        let named = page.drafts.into_iter().map(|draft| (RemoteRef::new(draft.message.id), draft.id));
+        found.extend(named.filter(|(message, _)| messages.contains(message)));
         match page.next_page_token {
-            Some(token) => page_token = Some(token),
-            None => return Ok(()),
+            Some(token) if found.len() < messages.len() => page_token = Some(token),
+            _ => return Ok(found),
         }
     }
 }
@@ -201,14 +229,27 @@ pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, Send
     Ok(kept.map(|kept| RemoteRef::new(kept.id)))
 }
 
-/// The conversation of the message `source` answers, when Gmail has that message: found by the
-/// Message-ID its In-Reply-To names, else the last its References do.
+/// The conversation of the message `source` answers, found by the Message-ID its In-Reply-To names,
+/// else the last its References do; or, where Gmail doesn't have that message, of the newest it has
+/// of the others its References name.
 fn thread_of(api: &Api, source: &[u8]) -> Result<Option<String>, ServerError> {
     let summary = HeaderSummary::of_message(source);
     let Some(answered) = summary.in_reply_to.or_else(|| summary.references.last().cloned()) else {
         return Ok(None);
     };
-    let search = format!("rfc822msgid:{answered}");
+    if let Some(thread) = conversation_of(api, slice::from_ref(&answered))? {
+        return Ok(Some(thread));
+    }
+    let earlier: Vec<String> =
+        summary.references.into_iter().rev().filter(|id| *id != answered).take(EARLIER).collect();
+    if earlier.is_empty() { Ok(None) } else { conversation_of(api, &earlier) }
+}
+
+/// The conversation of the newest message Gmail has of those whose Message-IDs are `ids`.
+fn conversation_of(api: &Api, ids: &[String]) -> Result<Option<String>, ServerError> {
+    let named: Vec<String> = ids.iter().map(|id| format!("rfc822msgid:{id}")).collect();
+    // Any of the words in braces will do.
+    let search = format!("{{{}}}", named.join(" "));
     let listing = messages::list(api, &[("q", &search), ("includeSpamTrash", "true"), ("maxResults", "1")])?;
     Ok(listing.messages.into_iter().find_map(|message| message.thread_id))
 }

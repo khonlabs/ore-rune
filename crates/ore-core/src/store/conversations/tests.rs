@@ -136,3 +136,19 @@ fn marking_a_conversation_read_marks_it_whole_where_its_row_lies_and_a_message_a
     assert!(gathering.stood_for(&store, [row]).len() < whole.len(), "filing stays with what the list shows");
     assert_eq!(store.gather_by_message(&listed).marked_together(&store, [row]), [row]);
 }
+
+/// A notification names a message the list may not show, or show only what was thrown away of its
+/// conversation: it goes with the kept rest of it all the same.
+#[test]
+fn a_kept_message_goes_with_the_kept_rest_of_its_conversation_whatever_the_list_shows() {
+    let (mut store, _, row) = inbox_with_a_conversation();
+    let members = store.conversation_at(row);
+    let thrown = members[0];
+    store.apply(&MailIntent::one(Action::Trash, thrown), Timestamp::from_second(1).unwrap()).unwrap();
+    let kept = store.conversation_at(row);
+    let trash = store.gather(&[thrown]);
+    assert_eq!(trash.marked_together(&store, [row]), kept, "from Trash, open in the window");
+    assert_eq!(trash.marked_together(&store, [thrown]), [thrown], "Trash's own row stays in Trash");
+    let listed = store.gather(&kept);
+    assert_eq!(listed.marked_together(&store, [thrown]), kept, "a row chosen by a message thrown away since");
+}

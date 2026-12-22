@@ -1,7 +1,7 @@
 use ore_core::{
-    Account, AccountId, Action, Call, ChangeSet, Draft, DraftId, MailIntent, MailStore, MailboxRole, MessageId,
-    Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, Stage, SyncScope, Timestamp,
-    Upload, Work, fixture,
+    Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, MailIntent, MailStore, MailboxRole,
+    MessageId, Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, Stage, SyncScope,
+    Timestamp, Upload, Work, fixture,
 };
 
 use crate::tests::{HOME, as_left_by, header, remote, saved, synced};
@@ -41,12 +41,18 @@ fn act(store: &mut MailStore, action: Action, message: MessageId, seconds: i64) 
 /// [`synced`] with its server asked to move "1" into the folder and to delete "2" for good.
 fn asking() -> MailStore {
     let mut store = synced();
-    let projects = store.mailbox_named(HOME, &remote("Work/Projects")).unwrap().id;
-    let (one, two) = (named(&store, HOME, "1"), named(&store, HOME, "2"));
-    act(&mut store, Action::Move { to: projects, from: None }, one, 0);
-    act(&mut store, Action::DeleteForever, two, 0);
-    store.claim(HOME, at(5));
+    ask(&mut store);
     store
+}
+
+/// Has the server of [`synced`] mail in `store` asked to move "1" into the folder and to delete "2"
+/// for good.
+fn ask(store: &mut MailStore) {
+    let projects = store.mailbox_named(HOME, &remote("Work/Projects")).unwrap().id;
+    let (one, two) = (named(store, HOME, "1"), named(store, HOME, "2"));
+    act(store, Action::Move { to: projects, from: None }, one, 0);
+    act(store, Action::DeleteForever, two, 0);
+    store.claim(HOME, at(5));
 }
 
 /// [`synced`] with Drafts on the server, and two drafts written here: "D-1" on its way to it,
@@ -126,6 +132,20 @@ fn what_a_server_has_done_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
+    let mut store = with_labels();
+    let w1 = named(&store, WORK, "w1");
+    act(&mut store, Action::DeleteForever, w1, 0);
+    store.claim(WORK, at(0));
+    let deleted = Call { account: WORK, work: Work::DeleteForever, references: vec![RemoteRef::new("w1")], tries: 1 };
+    store.answer(&deleted, Outcome::Done { renamed: Vec::new() }, at(1));
+
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().doomed, vec![(WORK, RemoteRef::new("w1"), Deletion::Trashed { since: at(1) })]);
+}
+
+#[test]
 fn a_file_from_before_requests_were_kept_takes_them_once_opened() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
@@ -139,7 +159,7 @@ fn a_file_from_before_requests_were_kept_takes_them_once_opened() {
     let two = named(&store, HOME, "2");
     act(&mut store, Action::DeleteForever, two, 0);
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().doomed, vec![(HOME, RemoteRef::new("2"), Stage::first(at(0)))]);
+    assert_eq!(db.load().unwrap().doomed, vec![(HOME, RemoteRef::new("2"), Deletion::first(at(0)))]);
 }
 
 #[test]
@@ -223,15 +243,17 @@ fn a_request_no_ore_writes_is_refused() {
         "UPDATE request_mailbox SET side = 'up'",
         "DELETE FROM request_mailbox",
         "UPDATE doomed SET stage = 'gone'",
-        "UPDATE doomed SET name = '1'",
         "UPDATE upload SET stage = 'sent'",
         "UPDATE upload SET stamp = 'abc'",
     ];
+    let (mut store, ..) = uploading();
+    ask(&mut store);
+    let changes = store.take_changes();
     for corruption in corruptions {
         let mut db = Database::in_memory().unwrap();
-        db.save(&asking().take_changes()).unwrap();
-        db.save(&uploading().0.take_changes()).unwrap();
-        db.connection.execute(corruption, []).unwrap();
+        db.save(&changes).unwrap();
+        assert!(MailStore::restore(db.load().unwrap()).is_ok(), "as Ore writes it");
+        assert!(db.connection.execute(corruption, []).unwrap() > 0, "{corruption} changes nothing");
         let refused = match db.load() {
             Err(Error::Corrupt(_)) => true,
             Ok(saved) => MailStore::restore(saved).is_err(),
@@ -239,4 +261,17 @@ fn a_request_no_ore_writes_is_refused() {
         };
         assert!(refused, "{corruption}");
     }
+}
+
+/// Saved as deleted and as here all the same, a message is here: opened, Ore asks its server to
+/// delete nothing it shows.
+#[test]
+fn a_message_saved_as_deleted_and_here_is_here() {
+    let mut store = asking();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    db.connection.execute("UPDATE doomed SET name = '1'", []).unwrap();
+    let mut restored = MailStore::restore(db.load().unwrap()).unwrap();
+    assert!(restored.message_named(HOME, &RemoteRef::new("1")).is_some());
+    assert!(restored.claim(HOME, at(60)).iter().all(|call| call.work != Work::DeleteForever));
 }

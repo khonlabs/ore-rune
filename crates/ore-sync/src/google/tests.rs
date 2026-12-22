@@ -150,7 +150,67 @@ fn refusals_say_what_they_mean_for_the_account_in_the_apis_words() {
         refusal(403, r#"{"error":{"code":403,"message":" Delegation denied. "}}"#),
         ServerError::Refused("Delegation denied.".to_owned())
     );
-    assert_eq!(refusal(409, ""), ServerError::Refused("Tasks answered 409.".to_owned()));
+    assert_eq!(refusal(409, r#"{"error":{"code":409}}"#), ServerError::Refused("Tasks answered 409.".to_owned()));
+}
+
+#[test]
+fn only_what_the_api_says_of_the_request_itself_refuses_it() {
+    let google = google(&Scripted::answering(Vec::new()));
+    let refusal = |status, body: &str| google.refusal(status, body.as_bytes());
+    let policy = r#"{"error":{"code":403,"message":"The domain administrators have disabled Tasks apps.",
+        "errors":[{"reason":"domainPolicy"}]}}"#;
+    assert_eq!(
+        refusal(403, policy),
+        ServerError::SignInRefused("The domain administrators have disabled Tasks apps.".to_owned()),
+        "none of the account's changes would be made"
+    );
+    let disabled =
+        r#"{"error":{"code":403,"message":"Tasks API has not been used.","details":[{"reason":"SERVICE_DISABLED"}]}}"#;
+    assert!(refusal(403, disabled).stops_all());
+
+    let timeout = r#"{"error":{"code":408,"message":"Request timed out."}}"#;
+    assert_eq!(refusal(408, timeout), ServerError::Unavailable("Request timed out.".to_owned()));
+    for (status, said) in [(400, "<html>Blocked</html>"), (403, ""), (407, "Proxy"), (409, "{}"), (451, "{")] {
+        assert!(matches!(refusal(status, said), ServerError::Unavailable(_)), "{status} {said:?} says nothing of it");
+    }
+    assert!(matches!(refusal(413, "<html>Too large</html>"), ServerError::Refused(_)), "it never fits");
+}
+
+#[test]
+fn a_page_in_the_apis_place_is_no_answer_of_its() {
+    let page = |status| Response {
+        status,
+        content_type: Some("text/html; charset=utf-8".to_owned()),
+        body: b"<!DOCTYPE html><title>Sign in to the network</title>".to_vec(),
+    };
+    let untold = |status| Response { content_type: None, ..page(status) };
+    for page in [page(200), untold(200), page(404), page(403), page(401), untold(400)] {
+        let api = Scripted::answering(vec![page.clone(), answer(200, "{}")]);
+        let google = google(&api);
+        let failed = google.send(get(), 1);
+        assert!(matches!(failed, Err(ServerError::Unavailable(_))), "nothing was done: {page:?} is {failed:?}");
+        google.send(get(), 1).unwrap();
+        assert_eq!((api.asked().len(), api.trades()), (2, 1), "and nothing was said of the token: {page:?}");
+    }
+
+    let api = Scripted::answering(vec![page(200), page(502), answer(204, "")]);
+    let google = google(&api);
+    assert!(
+        matches!(google.ask(get(), 1), Err(SendError::TurnedBack(ServerError::Unavailable(_)))),
+        "it never got there"
+    );
+    assert_eq!(google.ask(get(), 1).unwrap().status, 502, "Google's own pages say it is down");
+    assert_eq!(google.ask(get(), 1).unwrap().status, 204, "nothing to say is an answer");
+}
+
+#[test]
+fn what_may_be_done_twice_waits_longer_for_its_answer() {
+    let api = Scripted::answering(vec![answer(200, "{}"), answer(200, "{}")]);
+    let google = google(&api);
+    google.send(get(), 1).unwrap();
+    google.ask(get(), 1).unwrap();
+    let waits: Vec<_> = api.asked().iter().map(|request| request.quiet).collect();
+    assert_eq!(waits, [ore_net::QUIET, ore_net::TAKING_IN], "given up on, a message sent would be in doubt");
 }
 
 #[test]

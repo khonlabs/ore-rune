@@ -46,6 +46,11 @@ impl AccountCursor {
     pub fn get(&self, folder: Folder, mailbox: &RemoteMailboxId) -> Option<&Cursor> {
         self.folders.iter().find(|read| read.folder == folder && read.mailbox == *mailbox).map(|read| &read.cursor)
     }
+
+    /// Whether every folder read so far is read back to its oldest message.
+    pub fn reached_end(&self) -> bool {
+        self.folders.iter().all(|read| read.cursor.reached_end())
+    }
 }
 
 impl FolderRead {

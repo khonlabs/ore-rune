@@ -62,10 +62,27 @@ fn a_refusal_says_whether_signing_in_again_would_help() {
     assert!(matches!(read(429, ""), ServerError::RateLimited(_)));
     assert_eq!(read(503, "<html>"), ServerError::Unavailable("The sign-in server answered 503.".to_owned()));
     assert!(matches!(read(400, r#"{"error":"temporarily_unavailable"}"#), ServerError::Unavailable(_)));
-    assert_eq!(read(400, r#"{"error":"invalid_client"}"#), ServerError::Refused("invalid_client".to_owned()));
-    assert!(matches!(read(200, r#"{"token_type":"Bearer"}"#), ServerError::Garbled(_)));
     let silent = refresh(&Server::answering(Vec::new()), &client(), &Secret::new("1//0g")).unwrap_err();
     assert!(matches!(silent, ServerError::Unavailable(_)));
+}
+
+#[test]
+fn a_refusal_that_isnt_the_accounts_is_the_sign_in_server_unavailable_for_now() {
+    let read = |status, said| super::read(&answer(status, said)).unwrap_err();
+    // The client Ore is there was turned down, whoever signed in.
+    for status in [400, 401] {
+        let turned_down = read(status, r#"{"error":"invalid_client","error_description":"Unauthorized"}"#);
+        assert_eq!(turned_down, ServerError::Unavailable("Unauthorized".to_owned()));
+    }
+    assert_eq!(
+        read(400, r#"{"error":"unauthorized_client"}"#),
+        ServerError::Unavailable("unauthorized_client".to_owned())
+    );
+    // Nothing of the server's: a proxy's, or a network's that wants signing in to.
+    for (status, said) in [(200, "<html>Sign in</html>"), (401, "<html>"), (403, ""), (408, ""), (404, "{}")] {
+        assert!(matches!(read(status, said), ServerError::Unavailable(_)), "{status} {said:?}");
+    }
+    assert!(matches!(read(200, r#"{"token_type":"Bearer"}"#), ServerError::Unavailable(_)), "no token in it");
 }
 
 #[test]

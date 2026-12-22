@@ -9,8 +9,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, RemoteRef, Request,
-    SentCopy, ServerCopy, Stage, SyncScope, Upload,
+    Account, AccountId, Body, Deletion, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, RemoteRef,
+    Request, SentCopy, ServerCopy, SyncScope, Upload,
 };
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
@@ -24,7 +24,7 @@ pub(super) struct Journal {
     pub files: BTreeMap<FileKey, Arc<[u8]>>,
     /// The scopes whose progress changed: read further, or forgotten.
     pub progress: BTreeSet<ScopeKey>,
-    /// The messages to delete for good whose deleting moved on, or is over.
+    /// The messages deleted for good whose deleting moved on, or is over.
     pub doomed: BTreeSet<NameKey>,
     /// The accounts whose secret was listed to forget, or is listed no more.
     pub secrets_to_forget: BTreeSet<AccountId>,
@@ -94,7 +94,7 @@ pub struct Changes {
     bodies: BTreeMap<MessageId, Body>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
     progress: BTreeMap<ScopeKey, Option<Progress>>,
-    doomed: BTreeMap<NameKey, Option<Stage>>,
+    doomed: BTreeMap<NameKey, Option<Deletion>>,
     /// Whether each account's secret is now listed to forget.
     secrets_to_forget: BTreeMap<AccountId, bool>,
     /// The last id a message was given, where messages are among them.
@@ -234,16 +234,16 @@ impl Changes {
         self.progress.iter().filter(|(_, progress)| progress.is_none()).map(|((account, scope), _)| (*account, scope))
     }
 
-    /// Messages to delete for good from their servers, by their names there, each with where its
-    /// deleting stands.
-    pub fn doomed(&self) -> impl Iterator<Item = (AccountId, &RemoteRef, &Stage)> {
-        self.doomed.iter().filter_map(|((account, reference), stage)| Some((*account, reference, stage.as_ref()?)))
+    /// Messages deleted for good here, by their names on their servers, each with where deleting it
+    /// there stands.
+    pub fn doomed(&self) -> impl Iterator<Item = (AccountId, &RemoteRef, &Deletion)> {
+        self.doomed.iter().filter_map(|((account, name), deletion)| Some((*account, name, deletion.as_ref()?)))
     }
 
-    /// Messages no longer to delete: their servers deleted them or refused to, or their account
-    /// is gone.
+    /// Messages no longer remembered as deleted for good: their servers have none of that name any
+    /// more, refused to delete them, or had them put back elsewhere, or their account is gone.
     pub fn undoomed(&self) -> impl Iterator<Item = (AccountId, &RemoteRef)> {
-        self.doomed.iter().filter(|(_, stage)| stage.is_none()).map(|((account, reference), _)| (*account, reference))
+        self.doomed.iter().filter(|(_, deletion)| deletion.is_none()).map(|((account, name), _)| (*account, name))
     }
 
     /// Accounts not here whose secret the system's credential store may still keep, newly listed
@@ -310,8 +310,8 @@ impl Changes {
         self.progress.insert(scope, progress);
     }
 
-    pub(super) fn record_doom(&mut self, doom: NameKey, stage: Option<Stage>) {
-        self.doomed.insert(doom, stage);
+    pub(super) fn record_doom(&mut self, doom: NameKey, deletion: Option<Deletion>) {
+        self.doomed.insert(doom, deletion);
     }
 
     pub(super) fn record_secret(&mut self, account: AccountId, listed: bool) {

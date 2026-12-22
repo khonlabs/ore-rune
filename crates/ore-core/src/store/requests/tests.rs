@@ -1,7 +1,7 @@
 use crate::request::HOLD;
 use crate::{
-    AccountId, Action, Call, Change, ChangeSet, Flags, MailIntent, MailStore, MailboxId, MessageId, Outcome, Refile,
-    RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope, Work,
+    AccountId, Action, Call, Change, ChangeSet, Deletion, Flags, MailIntent, MailStore, MailboxId, MessageId, Outcome,
+    Refile, RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope, Work,
 };
 
 use crate::store::sync::tests::{
@@ -293,6 +293,50 @@ fn a_message_deleted_for_good_is_deleted_from_its_server_and_stays_gone() {
 }
 
 #[test]
+fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_of_there() {
+    let mut store = synced();
+    let w1 = named(&store, WORK, "w1");
+    act(&mut store, Action::DeleteForever, &[w1], 0);
+    let calls = store.claim(WORK, at(0));
+    store.answer(&calls[0], done(), at(1));
+    assert_eq!((store.requests_due(WORK), store.pending_work(WORK).changes), (None, 0), "nothing more to ask");
+
+    let trashed = || upserts(SyncScope::Account, vec![header("w1", &["TRASH"], 40)]);
+    store.apply_changes(WORK, trashed()).unwrap();
+    assert_eq!(store.message_named(WORK, &reference("w1")), None, "deleted for good, as the person asked");
+    let mut store = MailStore::restore(saved(&{
+        let mut all = unsaved().take_changes();
+        all.merge(store.take_changes());
+        all
+    }))
+    .unwrap();
+    store.apply_changes(WORK, trashed()).unwrap();
+    assert_eq!(store.message_named(WORK, &reference("w1")), None, "opened again, too");
+
+    store.apply_changes(WORK, upserts(SyncScope::Account, vec![header("w1", &["INBOX"], 40)])).unwrap();
+    let back = named(&store, WORK, "w1");
+    assert_eq!(shown_in(&store, back), [mailbox(&store, WORK, "INBOX")], "put back elsewhere, it is wanted");
+    act(&mut store, Action::DeleteForever, &[back], 10);
+    assert_eq!(store.claim(WORK, at(10)), [call(WORK, Work::DeleteForever, &["w1"], 1)], "and can go again");
+}
+
+#[test]
+fn a_message_deleted_for_good_is_remembered_no_longer_than_gmail_keeps_it() {
+    let mut store = synced();
+    let w1 = named(&store, WORK, "w1");
+    act(&mut store, Action::DeleteForever, &[w1], 0);
+    let calls = store.claim(WORK, at(0));
+    store.answer(&calls[0], done(), at(1));
+    store.take_changes();
+
+    let day = 24 * 60 * 60;
+    store.claim(WORK, at(31 * day));
+    assert!(store.take_changes().is_empty(), "its Trash may hold it still");
+    store.claim(WORK, at(46 * day));
+    assert_eq!(store.take_changes().undoomed().collect::<Vec<_>>(), [(WORK, &reference("w1"))]);
+}
+
+#[test]
 fn a_message_gone_from_its_server_needs_deleting_no_more() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
@@ -348,6 +392,24 @@ fn a_change_naming_a_mailbox_no_longer_listed_is_dropped() {
     store.replace_mailboxes(WORK, work).unwrap();
     assert_eq!(store.request(w1), None);
     assert_eq!(shown_in(&store, w1), [mailbox(&store, WORK, "INBOX"), mailbox(&store, WORK, "Label_1")]);
+}
+
+#[test]
+fn what_a_change_does_besides_taking_off_a_label_no_longer_listed_is_still_made() {
+    let mut store = synced();
+    let w1 = named(&store, WORK, "w1");
+    let design = mailbox(&store, WORK, "Label_1");
+    act(&mut store, Action::Labels { add: Vec::new(), remove: vec![design] }, &[w1], 0);
+    act(&mut store, Action::Flag(true), &[w1], 0);
+    store.claim(WORK, at(5));
+    act(&mut store, Action::Archive, &[w1], 6);
+
+    let work: Vec<_> = work_listing().into_iter().filter(|m| m.id != name("Label_1")).collect();
+    store.replace_mailboxes(WORK, work).unwrap();
+    assert!(store.message(w1).unwrap().is_flagged() && shown_in(&store, w1).is_empty(), "as the person left it");
+    let refile = Refile::Labels { add: Vec::new(), remove: vec![name("INBOX")] };
+    let left = Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: Some(refile) };
+    assert_eq!(store.claim(WORK, at(11)), [call(WORK, Work::Change(left), &["w1"], 1)]);
 }
 
 #[test]
@@ -411,7 +473,7 @@ fn what_a_server_was_being_asked_is_asked_again_when_ore_opens() {
 fn a_saved_request_must_be_for_a_synced_message_in_its_own_mailboxes() {
     let mut store = unsaved();
     let one = named(&store, HOME, "1");
-    let mut written = saved(&store.take_changes());
+    let written = saved(&store.take_changes());
     let request = |mailbox| Request {
         change: Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(Refile::To(vec![mailbox])) },
         stage: Stage::first(at(0)),
@@ -422,13 +484,17 @@ fn a_saved_request_must_be_for_a_synced_message_in_its_own_mailboxes() {
     assert_eq!(MailStore::restore(unknown).err(), Some(StoreError::UnknownMessage(MessageId(99))));
 
     let other = mailbox(&store, WORK, "Label_1");
-    let mut elsewhere = written.clone();
+    let mut elsewhere = written;
     elsewhere.requests = vec![(one, request(other))];
     assert_eq!(MailStore::restore(elsewhere).err(), Some(StoreError::UnknownMailbox(other)));
+}
 
-    written.doomed = vec![(HOME, reference("1"), Stage::first(at(0)))];
-    assert_eq!(
-        MailStore::restore(written).err(),
-        Some(StoreError::DuplicateRemoteRef { account: HOME, reference: reference("1") })
-    );
+/// Mail that opens as it was saved is worth more than a deletion that contradicts it.
+#[test]
+fn a_message_saved_both_here_and_as_deleted_is_here_and_isnt_deleted_from_its_server() {
+    let mut written = saved(&unsaved().take_changes());
+    written.doomed = vec![(HOME, reference("1"), Deletion::first(at(0)))];
+    let mut store = MailStore::restore(written).unwrap();
+    assert!(store.message_named(HOME, &reference("1")).is_some());
+    assert_eq!(store.claim(HOME, at(10)), []);
 }

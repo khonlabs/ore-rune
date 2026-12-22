@@ -20,9 +20,9 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Loader, Menu, MenuEntry, Menu
 
 use crate::menu::{self, Submenu};
 use crate::translation::Whole;
+use crate::triage::Extent;
 use crate::{
-    Asking, ReaderHost, chosen, conversation, labeling, marked_together, snoozing, summary, transcript, translation,
-    triage,
+    Asking, ReaderHost, chosen, conversation, labeling, snoozing, summary, transcript, translation, triage, whole_rows,
 };
 
 /// The toolbar's key: the room it is laid out in is the room it has.
@@ -145,8 +145,8 @@ fn offered<H: ReaderHost>(host: &H, chosen: &[&Message]) -> Offered {
     let discarded = triage::discarded(store, chosen);
     let open = open(host);
     let assistant = host.assistant().offer() != Offer::Off;
-    let marks =
-        triage::importance(store, &marked_together(host, chosen)).is_some() || triage::muting(store, chosen).is_some();
+    let marks = triage::importance(store, &whole_rows(host, chosen).concat()).is_some()
+        || triage::muting(store, chosen).is_some();
     Offered {
         filing: triage::filing(discarded).len(),
         move_to: !store.move_targets(chosen).is_empty(),
@@ -183,9 +183,9 @@ fn folded_for<H: ReaderHost>(host: &H, offered: &Offered) -> Vec<Tool> {
 /// was folded, its button comes back for it to open under.
 fn kept<H: ReaderHost>(host: &H) -> Option<Tool> {
     match host.reader().asking {
-        Some(Asking::MoveTo(_)) => Some(Tool::MoveTo),
-        Some(Asking::LabelAs(_)) => Some(Tool::LabelAs),
-        Some(Asking::Snooze(_)) => Some(Tool::Snooze),
+        Some(Asking::MoveTo) => Some(Tool::MoveTo),
+        Some(Asking::LabelAs) => Some(Tool::LabelAs),
+        Some(Asking::Snooze) => Some(Tool::Snooze),
         _ => None,
     }
 }
@@ -216,7 +216,7 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         filing = filing.children(labeling::menu(host, &chosen, k).map(|menu| menu.build_trigger(k)));
     }
     let mut marking = row().gap(space::XS).center_y();
-    for marked in triage::marking(&chosen, &marked_together(host, &chosen)) {
+    for marked in triage::marking(&whole_rows(host, &chosen)) {
         marking = marking.child(triage::button::<H>(marked, single_keys, k));
     }
     if shows(Tool::Snooze) {
@@ -330,7 +330,7 @@ pub(crate) fn more_overlay<H: ReaderHost>(
     for tool in [Tool::MoveTo, Tool::LabelAs, Tool::Snooze].into_iter().filter(|&tool| !unfolded(tool)) {
         let (entries, item) = match tool {
             Tool::MoveTo => (
-                triage::move_items::<H>(&store.move_targets(messages), &ids, "more-move-to", k),
+                triage::move_items::<H>(&store.move_targets(messages), &ids, Extent::Rows, "more-move-to", k),
                 MenuItem::new("Move to").key("reader-more-move").icon(&icons::FOLDER),
             ),
             Tool::LabelAs => (
@@ -338,7 +338,7 @@ pub(crate) fn more_overlay<H: ReaderHost>(
                 MenuItem::new("Label as").key("reader-more-label").icon(&icons::LABEL),
             ),
             _ => (
-                snoozing::items::<H>(&ids, "more-snooze"),
+                snoozing::items::<H>(&ids, Extent::Rows, "more-snooze"),
                 MenuItem::new("Snooze").key("reader-more-snooze").icon(&icons::CLOCK),
             ),
         };
@@ -348,11 +348,11 @@ pub(crate) fn more_overlay<H: ReaderHost>(
         }
     }
     let mut marks = Vec::new();
-    if let Some(importance) = triage::importance(store, &marked_together(host, messages)) {
-        marks.push(menu::item::<H>(importance, &ids, single_keys));
+    if let Some(importance) = triage::importance(store, &whole_rows(host, messages).concat()) {
+        marks.push(menu::item::<H>(importance, &ids, Extent::Rows, single_keys));
     }
     if let Some(mute) = triage::muting(store, messages) {
-        marks.push(menu::item::<H>(mute, &ids, single_keys));
+        marks.push(menu::item::<H>(mute, &ids, Extent::Rows, single_keys));
     }
     let mut sections = vec![filing, marks];
     if let Some(open) = open(host) {
