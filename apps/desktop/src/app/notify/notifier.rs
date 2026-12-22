@@ -12,6 +12,8 @@ use rune_notify::{Click, Notification, Permission};
 pub(crate) type OnClick = Box<dyn Fn(Click) + Send + Sync>;
 /// What hears whether the system lets Ore notify, on whichever thread the system answers from.
 pub(crate) type Answer = Box<dyn FnOnce(Permission) + Send>;
+/// What hears the names of Ore's notifications showing, on whichever thread the system answers from.
+pub(crate) type Names = Box<dyn FnOnce(Vec<String>) + Send>;
 
 /// The system's notifications. All but [`bring_to_front`](Notifier::bring_to_front) may wait on
 /// the system (on Linux the first call connects, for up to a few seconds), so the window leaves
@@ -27,6 +29,9 @@ pub(crate) trait Notifier: Send + Sync {
     fn post(&self, notification: &Notification);
     /// Takes the notifications posted under `names` out of the system's list.
     fn remove(&self, names: &[String]);
+    /// Lists the notifications of Ore's in the system's list, an earlier run's too, but on Linux,
+    /// where the system says nothing of those.
+    fn showing(&self, names: Names);
     /// Brings Ore's window forward and focuses it. On the window's thread.
     fn bring_to_front(&self);
 }
@@ -57,6 +62,10 @@ impl Notifier for SystemNotifier {
         rune_notify::remove(&names);
     }
 
+    fn showing(&self, names: Names) {
+        rune_notify::delivered(|showing| names(showing.into_iter().map(|notification| notification.id).collect()));
+    }
+
     fn bring_to_front(&self) {
         rune_notify::bring_to_front();
     }
@@ -76,10 +85,11 @@ pub(crate) enum Asked {
     Ask,
     Post(Box<Notification>),
     Remove(Vec<String>),
+    Showing,
     BringToFront,
 }
 
-/// Notifications in memory: what Ore asked of them, and the click to hand on. The person, asked,
+/// Notifications in memory: what Ore asked of them, those left showing, and the click to hand on. The person, asked,
 /// lets Ore notify.
 #[derive(Clone)]
 pub(crate) struct MemoryNotifier(Arc<Shared>);
@@ -93,6 +103,8 @@ struct Shared {
 struct Memory {
     permission: Permission,
     asked: Vec<Asked>,
+    /// The names of those an earlier run left showing.
+    left: Vec<String>,
     click: Option<Arc<dyn Fn(Click) + Send + Sync>>,
 }
 
@@ -104,7 +116,7 @@ impl MemoryNotifier {
 
     /// Notifications the system answers about with `permission` until the person is asked.
     pub(crate) fn allowing(permission: Permission) -> Self {
-        let memory = Mutex::new(Memory { permission, asked: Vec::new(), click: None });
+        let memory = Mutex::new(Memory { permission, asked: Vec::new(), left: Vec::new(), click: None });
         Self(Arc::new(Shared { memory, asked: Condvar::new() }))
     }
 
@@ -128,6 +140,12 @@ impl MemoryNotifier {
     #[cfg(test)]
     pub(crate) fn set_permission(&self, permission: Permission) {
         self.lock().permission = permission;
+    }
+
+    /// An earlier run left the notifications posted under `names` showing.
+    #[cfg(test)]
+    pub(crate) fn leave_showing(&self, names: Vec<String>) {
+        self.lock().left = names;
     }
 
     /// The person clicks: on the notification posted under `name`, or on its button `action`.
@@ -189,6 +207,15 @@ impl Notifier for MemoryNotifier {
 
     fn remove(&self, names: &[String]) {
         self.note(&mut self.lock(), Asked::Remove(names.to_vec()));
+    }
+
+    fn showing(&self, names: Names) {
+        let showing = {
+            let mut memory = self.lock();
+            self.note(&mut memory, Asked::Showing);
+            memory.left.clone()
+        };
+        names(showing);
     }
 
     fn bring_to_front(&self) {

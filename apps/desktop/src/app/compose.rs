@@ -12,13 +12,12 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::selection::Event;
+use ore_core::selection::Cause;
 use ore_core::{
     AccountId, Answer, Draft, DraftId, Message, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk,
 };
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Quit, Request, Unattached};
-use ore_feature_message_list as message_list;
 use ore_feature_workspace::Shows;
 use ore_mime::{content_id, mailto};
 use ore_ui::format;
@@ -328,11 +327,12 @@ impl App {
     }
 
     /// Throws draft `id` away, and `filed`, the draft written elsewhere it was taken up from. What
-    /// it takes out of the list is no longer chosen, as with any change.
+    /// it takes out of the list is no longer chosen, and nothing opens in its place: the person was
+    /// in the composer.
     pub(crate) fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         self.store.discard_draft(id, filed, format::now());
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 }
 

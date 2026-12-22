@@ -15,13 +15,14 @@
 //!
 //! A notice is out of date once none of the messages it tells of still waits to be read in an Inbox
 //! — read, filed, trashed or deleted, here or on another device — and is then taken back
-//! ([`Posted`]).
+//! ([`Posted`]). One an earlier run of Ore left showing is taken up by the name it was posted under
+//! ([`Posted::take_up`]), and goes out of date as this run's do.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::{AccountId, Category, Flags, MailStore, MailboxRole, Message, MessageId, Tabs, ThreadId};
+use crate::{AccountId, Category, Flags, MailStore, MailboxRole, Message, MessageId, Scope, Tabs, ThreadId};
 
 /// More messages than this at once are told of as one summary.
 pub const BURST: usize = 5;
@@ -199,6 +200,14 @@ pub fn waits_in_inbox(store: &MailStore, message: &Message) -> bool {
     in_inbox
 }
 
+/// The newest of `account`'s mail in `store` that waits in its Inbox, as many as a summary names.
+fn waiting(store: &MailStore, account: AccountId) -> Vec<MessageId> {
+    let Some(inbox) = store.mailbox_with_role(account, MailboxRole::Inbox) else { return Vec::new() };
+    let listed = store.messages_in(Scope::Mailbox(inbox.id));
+    let waits = |id: &MessageId| store.message(*id).is_some_and(|message| waits_in_inbox(store, message));
+    listed.iter().copied().filter(waits).take(SUMMARY_MESSAGES).collect()
+}
+
 /// Whether a message dated `received` is recent enough at `now` to be new mail. A date in the
 /// future, by a sender's clock, counts as now: neither held against the message nor letting it pass
 /// for newer than the mail that just came.
@@ -281,7 +290,7 @@ fn known(message: &Message) -> Known {
 }
 
 /// The notices showing, each with the messages it tells of, until they go out of date. Keeps the
-/// last [`POSTED`]; a notice telling of nothing could never go out of date, and isn't kept.
+/// last [`POSTED`].
 #[derive(Debug, Default)]
 pub struct Posted {
     notices: BTreeMap<Notice, Showing>,
@@ -312,10 +321,21 @@ impl Posted {
         }
     }
 
-    fn keep(&mut self, notice: Notice, messages: Vec<MessageId>) {
-        if messages.is_empty() {
+    /// Keeps `notice`, which an earlier run left showing, unless this one posted it anew. What a
+    /// summary told of isn't known any more: it stands for the mail of its account that waits in an
+    /// Inbox of `store` now.
+    pub fn take_up(&mut self, notice: Notice, store: &MailStore) {
+        if self.notices.contains_key(&notice) {
             return;
         }
+        let messages = match notice {
+            Notice::Message(message) => vec![message],
+            Notice::Summary(account) => waiting(store, account),
+        };
+        self.keep(notice, messages);
+    }
+
+    fn keep(&mut self, notice: Notice, messages: Vec<MessageId>) {
         self.kept += 1;
         self.notices.insert(notice, Showing { messages, order: self.kept });
         if self.notices.len() > POSTED {

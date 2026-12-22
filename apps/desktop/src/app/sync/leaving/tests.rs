@@ -106,8 +106,10 @@ fn closing_waits_for_all_servers_at_once() {
     beside.put(arriving("b1"));
     let (release, released) = channel::<()>();
     let released = Mutex::new(released);
-    let before = move |_| {
-        released.lock().unwrap().recv().ok();
+    let before = move |errand| {
+        if errand == Errand::Change {
+            released.lock().unwrap().recv().ok();
+        }
     };
     let (mut rt, woken) = opened(Hooked::new(&silent, before).beside(BESIDE, &beside));
     let account = Account::new(BESIDE, Provider::Demo, "me@beside.example", "Me");

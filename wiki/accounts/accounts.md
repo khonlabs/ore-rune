@@ -38,10 +38,10 @@ sources:
   myapps.microsoft.com) → + Remove and Open App Permissions (ลบแบบ `Here` แล้ว `SettingsHost::open_link(page)`: "Ore keeps
   its access to … until you remove Ore from that account’s app permissions, …"); ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
   แสดงรายการ
-- **app** — `App::remove_account(id, removal, now)`: จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → `composer::account_removed`
+- **app** — `App::remove_account(id, removal, now)`: จำที่ที่ list จะอยู่ต่อ (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → `composer::account_removed`
   (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดู [Composer](../writing/composer.md)) ก่อนลบจาก store → `CalendarStore::remove_account`
   ทันที (ปฏิทินออกจากไฟล์ใน save เดียวกับเมล และ save นั้นทำให้ disk thread `scrub`) → ลืม secret (`Revoking` →
   `Keys::forget_and_revoke`, ดู [รหัสผ่าน](passwords.md); id อยู่ในรายการ secret ที่ต้องลืมแล้วตั้งแต่ store ลบ) → logo ทั้งหมด → `History::forget`
   การเปลี่ยนที่ไม่เหลืออะไรให้เอาคืน แล้วปิด notice ของมัน → `Arrangement::forget` (ว่า account เคยปิดไว้) → refresh Outbox →
-  scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้น `Event::Changed { fallback }`; body ที่ cache ไว้และผลของเมลที่กำลังส่ง
+  scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้นข้อความของมันที่เปิดอยู่ปิด โดยไม่เปิดอะไรแทน (`Cause::Elsewhere`); body ที่ cache ไว้และผลของเมลที่กำลังส่ง
   ไม่ต้องทำอะไร: id ของเมลและ outbox ไม่เคยใช้ซ้ำ store จึงข้ามผลของ id ที่ไม่รู้จัก

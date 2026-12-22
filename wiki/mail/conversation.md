@@ -2,6 +2,8 @@
 sources:
   - features/reader/src/conversation.rs
   - features/reader/src/card.rs
+  - crates/ore-core/src/open_conversation.rs
+  - apps/desktop/src/app/choosing.rs
 ---
 
 # Conversation (`reader/conversation`, `reader/card`)
@@ -14,7 +16,17 @@ conversation ของมันอยู่โดยไม่มีใครเ�
 
 - **`Fold`** — แต่ละข้อความเป็น `Open` (ตัวที่เปิด: เต็มเสมอ ไม่มีอะไรยุบมัน) | `OpenedUp` | `Closed` (บรรทัดเดียว:
   ผู้ส่ง วันที่ ต้นข้อความ จุด unread และคลิปเมื่อมีไฟล์); `Reader::fold` ตัดสินจาก `opened: HashMap<MessageId, bool>` (สิ่งที่
-  คนเลือกเอง) ไม่งั้นตาม unread; `reader::shown` (ข้อความที่ไม่ `Closed`) คือ body ที่ app ไปอ่านมา
+  คนเลือกเอง) ไม่งั้นเปิดเฉพาะที่ใหม่สำหรับผู้ใช้ (ข้อถัดไป); `reader::shown` (ข้อความที่ไม่ `Closed`) คือ body ที่ app ไปอ่านมา
+- **ใหม่สำหรับผู้ใช้ (`OpenConversation`)** — ถามจาก flag อ่านไม่ได้: การเปิด conversation อ่านมันทั้งหมดในทันที, อ่านจากมือถือก็เปลี่ยน flag
+  และ Mark as Unread แปลว่าจะกลับมาอ่าน ไม่ใช่ว่ายังไม่เคยเห็น. reader จึงจำว่าแต่ละสำเนาเป็นอะไรสำหรับผู้ใช้ครั้งแรกที่พบ (`Standing`):
+  `Known` (อ่านแล้วตอนเปิด) | `New` (ไม่อ่านตอนเปิด หรือเข้ามาแล้วได้เห็น) | `Unseen` (เข้ามาแล้วยังไม่ได้เห็น); `New` กับ `Unseen` แสดงเต็ม และมีจุดใน
+  Chat จนออกจาก conversation ไม่ว่า flag จะเปลี่ยนอย่างไร. `step`: `Opened` (เปิด หรือเลือกฉบับที่เปิดอยู่ซ้ำ — อ่านอีกครั้ง) และ
+  `Holds { held, seen }` ที่ `App::follow_conversation` ส่งทุก poll หลัง sync
+- **เมลที่เข้ามาใน conversation ที่เปิดอยู่** — `Unseen` ถูก mark read เมื่อผู้ใช้เห็น (`App::sees_page`: หน้าต่างมี focus, pane ของหน้าแสดงอยู่,
+  ไม่มี Settings, sheet หรือคำถามทับ) ไม่ใช่ก่อนนั้น; เข้ามาตอนไม่อยู่ก็คงไม่อ่านทุกเครื่องจนกลับมา. อ่านเท่าที่การเปิดแถวจะอ่าน
+  (`marked_together`) — ใน list แบบรายข้อความ ฉบับที่เข้ามามีแถวของตัวเอง จึงรอให้เปิดแถวนั้น. ที่เคยเห็นแล้วไม่ถูกอ่านซ้ำ
+  Mark as Unread จึงอยู่จนผู้ใช้เลือกมันอีกครั้ง; ฉบับเก่าที่ server ให้มาทีหลังอ่านตามกติกาของมันเอง
+  (ดู [conversation ที่เหลือจาก server](../sync/rest-of-conversation.md)) ก่อนถึงตรงนี้
 - **เปิด/ยุบ** — กด header ของข้อความ (pointer) หรือ chevron ของมัน (`IconButton` ที่ keyboard และ assistive technology ถึง,
   มี `expanded`; ลูกศรหมุนกลับหัวแทนการเปลี่ยนไอคอน); Expand All / Collapse All ใน More (⋯) ของ toolbar และคีย์ `;` / `:` แบบ Gmail
   (`reader::on_key` → `expand_all`, false เมื่อไม่มีอะไรเปลี่ยน)
@@ -39,7 +51,9 @@ conversation ของมันอยู่โดยไม่มีใครเ�
   (`Scheme::tint_of(email)`: คนเดิมสีเดิมทุกที่ จึงจำผู้ส่งได้ก่อนอ่านชื่อ), ชื่อ, `<address>`, วันที่, แล้ว
   To / Cc / Bcc (รู้เฉพาะเมลที่ส่งจากที่นี่) / Reply-To (เมื่อไม่ใช่ผู้ส่ง) ครบทุก address และเลือก copy ได้
 - **เริ่มใหม่ทุกครั้ง** — เมื่อเมลที่เปิดเปลี่ยน app เรียก `Reader::open(arrival)` (หรือ `Reader::leave` เมื่อไม่เหลือเมลเปิด):
-  จบคำถามที่ค้าง ลืมการเปิด/ยุบ (consent รูปจากเว็บยังอยู่); scroll viewport ใช้ key ตามเมลที่เปิด (`reader-{id}`)
+  จบคำถามที่ค้าง ลืมการเปิด/ยุบและสิ่งที่ใหม่ (consent รูปจากเว็บยังอยู่) แล้วพบทุกข้อความใหม่; กลับมาที่แท็บหรือเปิด Ore ใหม่ไม่ใช่การเปิด:
+  `Place::conversation` (และ `TabKept::met` ใน preferences) ให้ reader รับต่อจากที่ทิ้งไว้ (`Reader::take_up`) ที่เข้ามาระหว่างนั้นเป็น `Unseen`;
+  scroll viewport ใช้ key ตามเมลที่เปิด (`reader-{id}`)
   เมลใหม่จึงเป็นหน้าใหม่ที่เริ่มบนสุดเสมอ
 - **มาจากด้านที่ list ถือไว้** — `Arrival::between(shown, next, rows)`: เมลที่อยู่ต่ำกว่าเมลที่ reader แสดงก่อนใน list
   (`FromBelow`) ขึ้นมาจากข้างล่างหนึ่งก้าว (`motion::STEP` = `space::XL`) พร้อมจางเข้า, ที่อยู่สูงกว่า (`FromAbove`) ลงมาจาก

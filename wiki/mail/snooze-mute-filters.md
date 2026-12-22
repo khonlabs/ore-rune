@@ -23,9 +23,9 @@ sources:
   (`is_own_outside_inbox`); Undo / ⌘Z คืนทั้งที่และเวลา
   (`Undo::snoozes`; เมลที่ย้ายไปที่อื่นแล้วอยู่ที่เดิม และเวลาก็คงอยู่). เมลที่ snooze อยู่ใน
   `Scope::Snoozed` (sidebar: Snoozed ใต้ Flagged). ถึงเวลา `App::poll_snoozes` (wake `SNOOZE_DUE`) เรียก
-  `MailStore::wake_snoozed`: กลับ Inbox โดยฉบับใหม่สุดของ conversation ที่กลับมาฉบับเดียวเป็นยังไม่อ่าน; ปิด Ore ไว้ก็กลับทันทีที่เปิด.
-  คนอื่นเขียนมาใน conversation ที่ snooze (มาถึงใน Inbox: `ore_sync` เรียก `wake_answered` หลัง mute และ filter) → ที่เหลือกลับมาทันที
-  อย่างที่ผู้ใช้ทิ้งไว้ อ่านแล้วก็ยังอ่านแล้ว. Trash/Junk ไม่มี Snooze
+  `MailStore::wake_snoozed`: กลับ Inbox โดยฉบับใหม่สุดของ conversation ที่กลับมาฉบับเดียวเป็นยังไม่อ่าน (เปิดอยู่ใน Snoozed ก็ปิด
+  ไม่เปิดฉบับถัดไปแทน); ปิด Ore ไว้ก็กลับทันทีที่เปิด. คนอื่นเขียนมาใน conversation ที่ snooze (มาถึงใน Inbox: `ore_sync` เรียก
+  `wake_answered` หลัง mute และ filter) → ที่เหลือกลับมาทันทีอย่างที่ผู้ใช้ทิ้งไว้ อ่านแล้วก็ยังอ่านแล้ว. Trash/Junk ไม่มี Snooze
 - **Important (`Action::MarkImportant`, `store/importance`, `triage::Command::MarkImportant`)** — แบบ Gmail: เมล important
   เมื่อมี label ที่ role เป็น `MailboxRole::Important` ของ account (`MailStore::importance` → `None` เมื่อ account ไม่มี เช่น IMAP folder);
   แถวในรายการมีตัวบอก (`message-{id}-important`, filled เมื่อ important, โผล่ตอนชี้เมื่อไม่) กดสลับได้ (`RowAct::ToggleImportant`:

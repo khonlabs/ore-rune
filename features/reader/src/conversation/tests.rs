@@ -4,7 +4,7 @@ use rune::Runtime;
 
 use super::*;
 use crate::shown;
-use crate::tests::{Host, reading, settle, texts, type_key};
+use crate::tests::{Host, mark_read, open_anew, reading, settle, texts, type_key};
 use crate::toolbar::tests::pick_from_more;
 
 /// The newest message of the design conversation open: Ploy's second answer, unread, after her
@@ -74,16 +74,27 @@ fn a_draft_being_written_shows_where_it_is_written_and_here_only_when_it_is_open
 #[test]
 fn an_unread_message_starts_open_until_it_is_closed() {
     let (mut rt, open, [first, _]) = design();
-    rt.update(|host, _| {
-        host.store.apply(&MailIntent::one(Action::MarkRead(false), first), fixture::DAY0).unwrap();
-    });
-    settle(&mut rt);
+    mark_read(&mut rt, first, false);
+    open_anew(&mut rt);
     assert_eq!(shown(&rt.state), [first, open]);
     assert_eq!(expanded(&rt, &turn_key(first)), Some(true));
 
     click(&mut rt, &turn_key(first));
     assert_eq!(shown(&rt.state), [open]);
     assert!(rt.find(&format!("reader-message-{}-unread", first.0)).is_some(), "closed, it still says it is unread");
+}
+
+#[test]
+fn marked_read_or_unread_as_the_person_reads_nothing_folds_or_opens_up() {
+    let (mut rt, open, [first, reply]) = design();
+    mark_read(&mut rt, first, false);
+    open_anew(&mut rt);
+    mark_read(&mut rt, first, true);
+    assert_eq!(shown(&rt.state), [first, open], "read by being opened, or on their phone, it stays as they read it");
+    for message in [first, reply, open] {
+        mark_read(&mut rt, message, false);
+    }
+    assert_eq!(shown(&rt.state), [first, open], "marked unread to come back to, no more of it opens up");
 }
 
 #[test]

@@ -5,7 +5,8 @@ use std::time::Duration;
 use ore_core::document::{
     Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
 };
-use ore_core::{Gathering, MailStore, Scope, Selection, Unsubscribe, fixture};
+use ore_core::open_conversation::Held;
+use ore_core::{Action, Gathering, MailStore, Scope, Selection, Unsubscribe, fixture};
 use ore_ui::{Contrast, PaneStyle, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
@@ -483,6 +484,24 @@ pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0);
 }
 
+/// Opens the conversation shown anew, as the host does when the person chooses it: what of it is
+/// unread is new to them.
+pub(crate) fn open_anew(rt: &mut Runtime<Host>) {
+    rt.update(|host, _| {
+        let open = host.selection.open().expect("a message is open");
+        let held = Held::with(&host.store, open);
+        assert_eq!(host.reader.follow(Event::Opened(held)), Effect::None);
+    });
+    settle(rt);
+}
+
+/// Marks `message` read, or not, as the person does here or on another device.
+pub(crate) fn mark_read(rt: &mut Runtime<Host>, message: MessageId, read: bool) {
+    let intent = MailIntent::one(Action::MarkRead(read), message);
+    rt.update(|host, _| drop(host.store.apply(&intent, fixture::DAY0).unwrap()));
+    settle(rt);
+}
+
 /// Presses `key` with `mods` as the window hands it to the reader, with no single key: a chord,
 /// ⌫. True when the reader did something with it.
 pub(crate) fn press(rt: &mut Runtime<Host>, key: Key, mods: Mods) -> bool {
@@ -803,14 +822,19 @@ fn a_picture_shown_twice_is_two_pictures() {
 
 #[test]
 fn a_message_comes_in_from_the_side_the_list_holds_it_on_beside_the_one_shown_before() {
-    let rows = [MessageId(4), MessageId(7), MessageId(2)];
+    let rows = Rows::from(vec![MessageId(4), MessageId(7), MessageId(2)]);
     assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(2), &rows), Arrival::FromBelow);
     assert_eq!(Arrival::between(Some(MessageId(2)), MessageId(7), &rows), Arrival::FromAbove);
+
+    // Read since, 5 is no longer among those found unread: its row was between those of 4 and 7.
+    let rows = Rows::new(vec![MessageId(4), MessageId(7)], Some(1));
+    assert_eq!(Arrival::between(Some(MessageId(5)), MessageId(7), &rows), Arrival::FromBelow);
+    assert_eq!(Arrival::between(Some(MessageId(5)), MessageId(4), &rows), Arrival::FromAbove);
 }
 
 #[test]
 fn a_message_shows_in_place_with_nothing_beside_it_in_the_list() {
-    let rows = [MessageId(4), MessageId(7)];
+    let rows = Rows::from(vec![MessageId(4), MessageId(7)]);
     assert_eq!(Arrival::between(None, MessageId(7), &rows), Arrival::InPlace, "nothing shown before");
     assert_eq!(Arrival::between(Some(MessageId(9)), MessageId(7), &rows), Arrival::InPlace, "that one filed away");
     assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(9), &rows), Arrival::InPlace, "this one not listed");

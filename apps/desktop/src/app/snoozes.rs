@@ -2,8 +2,7 @@
 //! ([`MailStore::wake_snoozed`](ore_core::MailStore::wake_snoozed)), and the window wakes for the
 //! next one.
 
-use ore_core::selection::Event;
-use ore_feature_message_list as message_list;
+use ore_core::selection::Cause;
 use ore_ui::format;
 use rune::{Tx, WakeKey};
 
@@ -18,10 +17,10 @@ impl App {
     pub(crate) fn poll_snoozes(&mut self, now: f64, tx: &mut Tx) -> bool {
         let at = format::now();
         let woken = self.store.snooze_due().is_some_and(|due| due <= at) && {
-            let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+            let stood = self.stood();
             let woken = !self.store.wake_snoozed(at).is_empty();
             // Back in the inbox, it is out of Snoozed.
-            self.choose(Event::Changed { fallback });
+            self.follow_change(stood, Cause::Elsewhere);
             woken
         };
         match self.store.snooze_due() {

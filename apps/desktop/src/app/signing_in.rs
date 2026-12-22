@@ -389,7 +389,8 @@ impl App {
     fn reconnected(&mut self, account: AccountId) {
         self.account_signed_in(account);
         let store = &self.store;
-        self.bodies.forget_failed(|message| store.message(message).is_some_and(|message| message.account == account));
+        let its_own = |message| store.message(message).is_some_and(|message| message.account == account);
+        self.bodies.forget_failed(|message, _, _| its_own(message));
     }
 
     /// Adds the account `taken` signed in to, under `account`; or says why it couldn't be, what

@@ -28,12 +28,13 @@ sources:
 - **บอกเมื่อไร** — `Syncing` เก็บที่มาไว้ (`Came`) จนชุดของมันมาครบ แล้วให้ไปใน `Turn::arrived` / `inserted` ทีเดียว: เมลที่มาพร้อมกันอ่านได้หลาย
   batch แต่เป็น summary เดียว. ครบเมื่อที่เหลือให้อ่านไม่มีเมลใหม่แล้ว (`ChangeSet::leaves_new_mail`: อ่านถึงปัจจุบัน หรือ server บอกใน
   `all_since` ว่าที่เหลือเก่ากว่า `RECENT` ซึ่งไม่มีวันถูกบอกอยู่ดี) — เมลใหม่จึงไม่รอเมลหลายสัปดาห์ที่กำลังไล่อ่าน หรือ scope อื่นของ pass; ที่เก็บไว้
-  มีแต่เมลเก่ารอ pass จบ. pass จบไม่ว่าจบแบบไหนก็ให้ทั้งหมด — เมลอยู่ที่นี่แล้ว
+  มีแต่เมลเก่ารอ pass จบ. pass จบไม่ว่าจบแบบไหนก็ให้ `arrived` ทั้งหมด — เมลอยู่ที่นี่แล้ว;
+  `inserted` ของ pass ที่จบสั้นรอ pass ถัดไปที่ไปถึง server ([ดาวน์โหลด](in-the-app.md))
 - **app (`app/notify`)** — `Notifications` บน UI thread; `Notifier` (trait) บน worker ของมันเอง ("ore-notify"; บน Linux call
   แรกต่อ D-Bus นานได้ถึง ~2.5 s)
   - `SystemNotifier` = rune-notify (`register` identity ใน `run()` ก่อนเปิดหน้าต่าง ยกเว้น headless); `MemoryNotifier` (demo,
     scene, test) จำสิ่งที่ถูกขอ (`Asked`) และตอบแบบระบบ — ถูกถามแล้วอนุญาต; test รอ worker ด้วย `take_asked_once` (`Condvar`)
-  - job: `Read` | `Ask` | `Post` | `Remove`; คำตอบ permission และ click (จาก thread ไหนก็ได้) เข้า channel แล้วปลุกหน้าต่าง
+  - job: `Read` | `Ask` | `Post` | `Remove` | `Showing`; คำตอบและ click (จาก thread ไหนก็ได้) เข้า channel แล้วปลุกหน้าต่าง
     (`Teller`); `bring_to_front` บน UI thread
   - ชื่อ: `mail.<id>` (บอกซ้ำแทนอันเดิม), `summary.<account>` (burst ใหม่แทนอันเก่าของ account); เมล: title = ผู้ส่ง, body =
     หัวเรื่อง (`display_subject`) + preview, เสียง, ปุ่ม Mark as Read / Archive / Move to Trash / Reply; summary: "N New
@@ -53,12 +54,14 @@ sources:
     เปลี่ยนนับเป็นสิ่งที่หน้าต่างแสดงเปลี่ยน (Settings)
   - click: เมล → ปิด Settings, เปิดเมลที่ list แสดงอยู่ ไม่งั้นใน All Inboxes (ยังรอใน Inbox) หรือ mailbox ที่มัน file แล้ว
     `bring_to_front`; summary → Inbox ของ account นั้น (All Inboxes ถ้าไม่มี); Mark as Read / Archive / Move to Trash ทำที่ Ore
-    อยู่กับทั้ง conversation แบบเดียวกับแถวของมัน (`perform_on_rows`; undo ได้, ไม่ดึงหน้าต่างขึ้นมา); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
+    อยู่กับทั้ง conversation แบบเดียวกับแถวของมัน (`perform_on_rows_unseen`; undo ได้, ไม่ดึงหน้าต่างขึ้นมา, ไม่เปิดอะไรแทนในหน้าต่าง); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
 - **Settings › General › Notifications (`settings/notifications`)** — Notify about new mail เลือก Off / Primary / All
   (`Choice::NotifyNewMail(Notify)`, เก็บเป็น `notifications.new-mail` = `Notify::name`; bool ของ Ore รุ่นก่อนอ่านเป็น Primary
   หรือ Off); ขณะไม่ใช่ Off: ระบบปิดของ Ore (`NotificationAccess::Denied`) → แถวเตือน + Open System
   Settings (Mac: `x-apple.systempreferences:…Notifications-Settings.extension?id=<APP_ID>`) / Open Settings (Windows:
   `ms-settings:notifications`), Linux ไม่มีหน้าให้เปิด; ระบบแสดงของ Ore ไม่ได้ (`Unavailable`) → เหตุผลของ platform (Mac นอก
   .app, Windows ไม่รับ registration, Linux ไม่มี notification service); `NotDetermined` นับเป็น Allowed (Ore ถามเมื่อมีเมลให้บอก)
-- **ข้อจำกัด** — notification ที่ค้างจากการเปิด Ore ครั้งก่อนเก็บคืนไม่ได้: rune-notify ไม่บอกว่าส่งอะไรไปแล้วบ้าง และ `Posted` อยู่แค่ใน
-  memory
+- **ที่ค้างจากการเปิด Ore ครั้งก่อน** — เมื่อไฟล์เมลเปิดแล้ว (ชื่อ notification คือ id ใน store) Ore ถามระบบว่าอะไรแสดงอยู่ (`look_back`,
+  `rune_notify::delivered`) แล้ว `Posted::take_up` รับต่อจากชื่อ: ที่เมลถูกอ่าน เก็บ หรือหายไประหว่างที่ปิดอยู่ถูกเก็บคืนทันที ที่เหลือเก็บคืนเหมือน
+  ของครั้งนี้. summary ไม่รู้แล้วว่าบอกฉบับไหน จึงอยู่จนไม่มีเมลไหนของ account รอใน Inbox. ข้อจำกัด: Linux ไม่บอกของครั้งก่อน
+  (ทั้ง `org.freedesktop.Notifications` และ portal ไม่มีทางถาม) จึงยังค้างที่นั่น

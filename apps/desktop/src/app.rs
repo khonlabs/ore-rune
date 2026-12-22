@@ -48,7 +48,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_calendar::store::CalendarStore;
-use ore_core::selection::Event;
+use ore_core::selection::Cause;
 use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, Timestamp, Undo, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
@@ -260,6 +260,8 @@ pub struct App {
     pub(crate) sidebar: PaneState,
     /// The sidebar while the window has no room to dock it: folded away, or over the content.
     pub(crate) floating_sidebar: PaneState,
+    /// Whether the window has focus: Ore in front, the person at it.
+    focused: bool,
     /// How wide the window was as last laid out, in points, for the keys and the menu bar to show
     /// and hide the sidebar it has room for; unbounded before its first layout.
     pub(crate) window_width: f32,
@@ -403,6 +405,7 @@ impl App {
             notices: Notices::default(),
             sidebar: kept.layout.sidebar(),
             floating_sidebar: kept.layout.sidebar().collapsed(),
+            focused: false,
             window_width: f32::INFINITY,
             arrangement: kept.arrangement,
             preferences,
@@ -450,8 +453,9 @@ impl App {
         self.take_keys();
         self.take_calls();
         let clicked = self.hear_notifications(tx);
-        let synced = self.poll_sync(now, tx);
-        let mailed = self.start_due(now) | mailed;
+        let synced = self.poll_sync(tx);
+        let mailed = self.follow_conversation() | self.start_due(now) | mailed;
+        self.wake_for_sync(now, tx);
         self.wake_for_outbox(now, tx);
         self.follow_notifications();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
@@ -561,15 +565,17 @@ impl App {
     }
 
     /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while it
-    /// is there, and the accounts' servers hear of what changed here, and Ore of what changed
-    /// there, as the person comes and goes ([`App::attend`]); back, Ore looks again at what may
-    /// have changed behind its back: the time zone (the poll after this moves the dates and the
-    /// calendar on with it), what the system lets it notify, which app opens email links, the
-    /// accent the person chose, and the calendars while they show.
+    /// is there, and what comes into the open conversation is read ([`App::sees_page`]); the
+    /// accounts' servers hear of what changed here, and Ore of what changed there, as the person
+    /// comes and goes ([`App::attend`]). Back, Ore looks again at what may have changed behind its
+    /// back: the time zone (the poll after this moves the dates and the calendar on with it), what
+    /// the system lets it notify, which app opens email links, the accent the person chose, and the
+    /// calendars while they show.
     pub(crate) fn focus(&mut self, focused: bool, _: &mut Tx) {
-        self.notifications.focus(focused);
+        self.focused = focused;
         self.attend(focused);
         if focused {
+            self.notifications.returned();
             format::reread_zone();
             self.returned_to_mail_app();
             self.ask_accent();
@@ -680,18 +686,20 @@ impl App {
         changed
     }
 
-    /// Carries out `intent` on the messages it names and no others ([`App::change_mail`]).
+    /// Carries out `intent`, the person's in the window, on the messages it names and no others
+    /// ([`App::change_mail`]).
     pub(crate) fn perform(&mut self, intent: MailIntent) {
-        self.change_mail(intent);
+        let cause = self.cause_of(&intent.action, &intent.messages);
+        self.change_mail(intent, cause);
     }
 
-    /// Carries out `intent`, keeping what takes it back, and says what it did when that is not
-    /// plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
-    /// chosen, and when nothing chosen is left, the row that slides into their place opens, as in
-    /// every mail app: the same conversation's, while the list shows some of it still. The change
-    /// kept, where it changed any mail that can be taken back.
-    fn change_mail(&mut self, intent: MailIntent) -> Option<ChangeId> {
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+    /// Carries out `intent`, `cause`'s, keeping what takes it back, and says what it did when that is
+    /// not plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
+    /// chosen, and once the person is done with the message they had open, the row that slides into
+    /// its place opens, as in every mail app ([`App::follow_change`]). The change kept, where it
+    /// changed any mail that can be taken back.
+    fn change_mail(&mut self, intent: MailIntent, cause: Cause) -> Option<ChangeId> {
+        let stood = self.stood();
         let undo = match self.store.apply(&intent, format::now()) {
             Ok(undo) => undo,
             Err(err) => {
@@ -707,8 +715,7 @@ impl App {
             }
             change
         });
-        let left = self.selection.open().and_then(|open| message_list::row_of(self, open));
-        self.choose(Event::Changed { fallback: left.or(fallback) });
+        self.follow_change(stood, cause);
         change
     }
 

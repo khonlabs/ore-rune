@@ -24,7 +24,7 @@ pub struct Syncing {
     /// The person's asks for older mail, by scope: each until it is read, or once it failed until
     /// they ask again.
     older: BTreeMap<SyncScope, Older>,
-    /// What came in the pass under way, and is yet to be told of.
+    /// What came and is yet to be told of.
     came: Came,
     /// Whether the job under way hands the server what the person did or wrote.
     handing_over: bool,
@@ -52,7 +52,8 @@ pub struct Turn {
     /// The job for the account's worker, when one starts.
     pub job: Option<Job>,
     /// The messages new to Ore that came reading on: bodies worth fetching ahead. Older mail read
-    /// back isn't, nor is any of a pass its server ended short, which would give none of it either.
+    /// back isn't. What came in a pass its server ended short waits for one it doesn't, as it would
+    /// give none of it now either.
     pub inserted: Vec<MessageId>,
     /// The messages that arrived since their scope was first read up to the present: what may be new
     /// mail ([`ore_core::new_mail`]). What came together is here together, however many jobs it took
@@ -258,7 +259,8 @@ impl Syncing {
         turn
     }
 
-    /// What came and is to be told of at `now`: all of it, once the pass has ended, however it did.
+    /// What came and is to be told of at `now`: all of it, once the pass has ended, and what arrived
+    /// even where its server ended it short.
     /// While older mail is still being read, or other scopes are, new mail doesn't wait for them:
     /// only for what `more_may_come` of its own burst.
     fn tell(&mut self, store: &MailStore, more_may_come: bool, now: Timestamp) -> Came {
@@ -266,7 +268,9 @@ impl Syncing {
         match self.state {
             State::Working(_) if more_may_come || !self.came.arrived.iter().any(is_new) => Came::default(),
             State::Working(_) | State::Resting { .. } => mem::take(&mut self.came),
-            State::Paused { .. } | State::SignedOut => Came { inserted: Vec::new(), ..mem::take(&mut self.came) },
+            State::Paused { .. } | State::SignedOut => {
+                Came { arrived: mem::take(&mut self.came.arrived), ..Came::default() }
+            }
         }
     }
 

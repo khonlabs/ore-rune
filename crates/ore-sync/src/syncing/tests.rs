@@ -556,7 +556,7 @@ fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
 }
 
 #[test]
-fn what_came_before_a_pass_ended_short_is_told_of_and_not_fetched() {
+fn what_came_before_a_pass_ended_short_is_told_of_at_once_and_fetched_once_its_server_is_back() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
     syncing.handle(&mut store, Event::Pushed(SyncScope::Account), at(70));
@@ -564,7 +564,12 @@ fn what_came_before_a_pass_ended_short_is_told_of_and_not_fetched() {
     assert_eq!((turn.inserted, turn.arrived), (Vec::new(), Vec::new()));
     let turn = syncing.finished(&mut store, Done::Synced(Err(offline())), at(70));
     assert!(matches!(syncing.state(), State::Paused { .. }));
-    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), vec![named(&store, "a")]));
+    let a = named(&store, "a");
+    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), vec![a]));
+
+    let job = syncing.handle(&mut store, Event::Refresh, at(80));
+    let turn = work(&mut syncing, &mut store, &server, job, at(80));
+    assert_eq!((turn.inserted, turn.arrived), (vec![a], Vec::new()), "told of once");
 }
 
 /// A server keeping drafts: [`server`], listing Drafts too.
