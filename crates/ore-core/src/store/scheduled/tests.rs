@@ -1,7 +1,7 @@
 use jiff::SignedDuration;
 
 use crate::fixture::{self, DAY0};
-use crate::{Address, MailStore, MailboxId, MessageId, NewMessage, Scope, Timestamp};
+use crate::{Action, Address, MailIntent, MailStore, MailboxId, MessageId, NewMessage, Scope, Timestamp};
 
 /// A moment `hours` after the fixtures' day began.
 fn at(hours: i64) -> Timestamp {
@@ -80,4 +80,20 @@ fn a_conversations_row_says_when_what_waits_in_it_goes() {
     let row = answered(&store);
     assert_eq!(store.gathered(row, at(0)).unwrap().scheduled, Some(at(8)));
     assert_eq!(store.gathered(row, at(8)).unwrap().scheduled, None);
+}
+
+/// Junk is what others send: the person's answer still goes where they scheduled it to.
+#[test]
+fn junking_a_conversation_leaves_what_the_person_scheduled_in_it_to_go() {
+    let (mut store, id) = holding(8, |_| {});
+    let received = answered(&store);
+    let junked = MailIntent::new(Action::MarkJunk, store.conversation_at(received));
+    assert!(junked.messages.contains(&id), "the answer is of the conversation");
+    store.apply(&junked, at(0)).unwrap();
+    assert!(store.is_junk(store.message(received).unwrap()));
+    assert_eq!(goes(&store, id, 0), Some(at(8)));
+
+    // Once Gmail has sent it, it is in Sent; one it never sent is mail like any other.
+    store.apply(&MailIntent::one(Action::MarkJunk, id), at(9)).unwrap();
+    assert!(store.is_junk(store.message(id).unwrap()));
 }

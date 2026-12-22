@@ -47,7 +47,7 @@ impl MailStore {
         MailIntent::new(Action::Move { to, from }, messages.iter().copied())
     }
 
-    /// What letting go of `messages`, carried out of the `open` scope, on mailbox `to` does: what
+    /// What letting go of `messages`, carried out of the `open` scope, on mailbox `to` does at `now`: what
     /// its role says is done to mail that goes there, as the command of that name does it, and to a
     /// folder or label of the person's, Move to…. `conversations` are what their rows show whole, as
     /// [`reach`](Self::reach) takes them. `None` where they can't be moved together
@@ -58,6 +58,7 @@ impl MailStore {
         to: MailboxId,
         open: Scope,
         conversations: &[Vec<MessageId>],
+        now: Timestamp,
     ) -> Option<MailIntent> {
         let mailbox = self.mailbox(to)?;
         let carried: Vec<&Message> = messages.iter().filter_map(|id| self.message(*id)).collect();
@@ -79,7 +80,7 @@ impl MailStore {
         };
         let reached = self.reach(&action, &ids, conversations);
         let intent = MailIntent::new(action, reached);
-        self.would_change(&intent).then_some(intent)
+        self.would_change(&intent, now).then_some(intent)
     }
 
     /// The messages `action` on `messages` goes on, as Gmail's go on a conversation whole, each

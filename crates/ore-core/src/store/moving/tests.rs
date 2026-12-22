@@ -13,7 +13,7 @@ fn newest(store: &MailStore, mailbox: MailboxId) -> MessageId {
 
 /// What letting go of `message` alone on `to`, carried out of `open`, does.
 fn let_go(store: &MailStore, message: MessageId, to: MailboxId, open: MailboxId) -> Option<Action> {
-    let intent = store.file_into(&[message], to, Scope::Mailbox(open), &[vec![message]])?;
+    let intent = store.file_into(&[message], to, Scope::Mailbox(open), &[vec![message]], DAY0)?;
     assert_eq!(intent.messages, [message]);
     Some(intent.action)
 }
@@ -65,7 +65,7 @@ fn where_mail_has_labels_a_label_takes_the_open_mailboxs_place() {
 fn mail_carried_out_of_a_view_across_accounts_leaves_no_label_behind_it() {
     let store = fixture::demo();
     let message = newest(&store, WORK_INBOX);
-    let intent = store.file_into(&[message], RELEASE, Scope::AllInboxes, &[vec![message]]).unwrap();
+    let intent = store.file_into(&[message], RELEASE, Scope::AllInboxes, &[vec![message]], DAY0).unwrap();
     assert_eq!(intent.action, Action::Move { to: RELEASE, from: None });
     assert!(!filed(&store, message, intent.action).contains(&WORK_INBOX), "it leaves the Inbox as it moves");
 }
@@ -76,11 +76,15 @@ fn a_mailbox_takes_no_mail_of_another_account_even_among_its_own() {
     let (home, work) = (newest(&store, PERSONAL_INBOX), newest(&store, WORK_INBOX));
     for carried in [vec![work], vec![home, work]] {
         for to in [RECEIPTS, PERSONAL_TRASH, PERSONAL_ARCHIVE] {
-            assert_eq!(store.file_into(&carried, to, Scope::AllInboxes, std::slice::from_ref(&carried)), None);
+            assert_eq!(store.file_into(&carried, to, Scope::AllInboxes, std::slice::from_ref(&carried), DAY0), None);
         }
     }
-    assert_eq!(store.file_into(&[], RECEIPTS, Scope::AllInboxes, &[]), None, "nothing is carried");
-    assert_eq!(store.file_into(&[home], MailboxId(999), Scope::AllInboxes, &[vec![home]]), None, "no such mailbox");
+    assert_eq!(store.file_into(&[], RECEIPTS, Scope::AllInboxes, &[], DAY0), None, "nothing is carried");
+    assert_eq!(
+        store.file_into(&[home], MailboxId(999), Scope::AllInboxes, &[vec![home]], DAY0),
+        None,
+        "no such mailbox"
+    );
 }
 
 #[test]
@@ -92,7 +96,7 @@ fn what_nothing_would_come_of_is_not_taken() {
     // One already there among others that aren't goes along.
     let pair = [newest(&store, PERSONAL_INBOX), store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[1]];
     store.apply(&MailIntent::one(Action::Trash, pair[0]), DAY0).unwrap();
-    let intent = store.file_into(&pair, PERSONAL_TRASH, Scope::AllMail, &[pair.to_vec()]).unwrap();
+    let intent = store.file_into(&pair, PERSONAL_TRASH, Scope::AllMail, &[pair.to_vec()], DAY0).unwrap();
     assert_eq!((intent.action, intent.messages), (Action::Trash, pair.to_vec()));
 }
 
@@ -108,7 +112,7 @@ fn trash_takes_the_whole_conversation_and_a_folder_leaves_what_was_never_in_the_
     let conversation = store.conversation_at(sent);
     let carried: Vec<MessageId> = conversation.iter().copied().filter(|id| *id != sent).collect();
     let whole = [conversation.clone()];
-    let into = |to| store.file_into(&carried, to, Scope::Mailbox(WORK_INBOX), &whole).unwrap().messages;
+    let into = |to| store.file_into(&carried, to, Scope::Mailbox(WORK_INBOX), &whole, DAY0).unwrap().messages;
     let mut thrown = into(WORK_TRASH);
     thrown.sort_unstable();
     let mut all = conversation.clone();
