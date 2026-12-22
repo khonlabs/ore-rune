@@ -192,11 +192,7 @@ impl<'s> Fold<'s> {
             }
         }
         for deleted in &record.messages_deleted {
-            let id = &deleted.message.id;
-            self.came.retain(|came| came != id);
-            self.list.remove(id);
-            self.relabeled.remove(id);
-            self.deleted.insert(id.clone());
+            self.delete(&deleted.message.id);
         }
         for changed in &record.labels_added {
             self.relabel(changed, true, number, places);
@@ -210,6 +206,15 @@ impl<'s> Fold<'s> {
             }
         }
         Ok(())
+    }
+
+    /// Message `id` is gone, as a record says, or as Gmail hasn't it when asked: nothing else that
+    /// happened to it counts.
+    pub fn delete(&mut self, id: &str) {
+        self.came.retain(|came| came != id);
+        self.list.remove(id);
+        self.relabeled.remove(id);
+        self.deleted.insert(id.to_owned());
     }
 
     /// `changed`, by the record numbered `record`, had its labels put `on`, or taken off. That is
@@ -298,7 +303,7 @@ impl<'s> Fold<'s> {
         self.came.iter().any(|came| came == id)
     }
 
-    /// Whether message `id` was deleted.
+    /// Whether message `id` is gone.
     pub fn is_gone(&self, id: &str) -> bool {
         self.deleted.contains(id)
     }

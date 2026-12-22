@@ -31,7 +31,7 @@ use serde::Deserialize;
 use super::api::{Api, cost, query};
 use super::categories;
 use super::cursor::{Cursor, Failing, Left};
-use super::history::{BATCH, Fold, Record, history_now, history_since};
+use super::history::{BATCH, Batch, Fold, Record, history_now, history_since};
 use super::labels::{self, Labels};
 use super::messages::{self, LISTING, Listed};
 use super::surveying::{self, Standings};
@@ -167,21 +167,20 @@ fn read_history(
     for record in &records {
         fold.take(record, places)?;
     }
-    let batch = fold.batch(cursor.history);
     changes.changed = fold.changes(places);
-    let awaited = cursor.failing.iter().filter(|failing| failing.came).map(|failing| &failing.id);
-    let mut came: Vec<RemoteRef> = fold.came().chain(awaited).map(|id| RemoteRef::new(id.as_str())).collect();
-
-    let mut listed = messages::listed(api, labels, &batch.ids)?;
+    let (mut listed, cut_at) = list_on(api, labels, &mut fold, cursor.history)?;
     let mut failing: Vec<Failing> =
         cursor.failing.iter().filter(|failing| !fold.is_gone(&failing.id)).cloned().collect();
-    if batch.cut_at.is_none() {
+    if cut_at.is_none() {
         let ids: Vec<String> = failing.iter().map(|failing| failing.id.clone()).collect();
         let again = messages::listed_alone(api, labels, &ids)?;
         failing.retain(|failing| again.failed.iter().any(|(failed, _)| *failed == failing.id));
+        again.missing.iter().for_each(|id| fold.delete(id));
         listed.headers.extend(again.headers);
-        listed.missing.extend(again.missing);
     }
+    let awaited = cursor.failing.iter().filter(|failing| failing.came).map(|failing| &failing.id);
+    let awaited = awaited.filter(|id| !fold.is_gone(id));
+    let mut came: Vec<RemoteRef> = fold.came().chain(awaited).map(|id| RemoteRef::new(id.as_str())).collect();
     for message in new_to(state, &listed) {
         if !came.contains(&message) {
             came.push(message);
@@ -194,12 +193,25 @@ fn read_history(
     let whole: HashSet<&RemoteRef> = listed.headers.iter().map(|header| &header.reference).collect();
     changes.changed.retain(|(message, _)| !whole.contains(message));
     changes.categories.retain(|(message, _)| !whole.contains(message));
-    let missing = listed.missing.iter().map(|id| RemoteRef::new(id.as_str()));
-    changes.vanished = fold.gone().chain(missing.filter(|message| !state.lacks(message))).collect();
+    changes.vanished = fold.gone().collect();
     changes.upserts = listed.headers;
-    changes.reading = Reading::On { more: batch.cut_at.is_some() || cursor.left != Left::Nothing };
-    changes.cursor = Some(Cursor { history: batch.cut_at.unwrap_or(now), failing, ..cursor }.write());
+    changes.reading = Reading::On { more: cut_at.is_some() || cursor.left != Left::Nothing };
+    changes.cursor = Some(Cursor { history: cut_at.unwrap_or(now), failing, ..cursor }.write());
     Ok(changes)
+}
+
+/// The next batch of the messages `fold` brings since the history's number `start`, and how far the
+/// history is then read, when more is to be listed. Those Gmail no longer has are gone: a batch
+/// with none but such makes way for the next, or the next read would find the same again.
+fn list_on(api: &Api, labels: &mut Labels, fold: &mut Fold, start: u64) -> Result<(Listed, Option<u64>), ServerError> {
+    loop {
+        let Batch { ids, cut_at } = fold.batch(start);
+        let listed = messages::listed(api, labels, &ids)?;
+        listed.missing.iter().for_each(|id| fold.delete(id));
+        if cut_at.is_none() || listed.missing.len() < ids.len() {
+            return Ok((listed, cut_at));
+        }
+    }
 }
 
 /// How everything Ore holds stands now, Gmail no longer keeping the history from where Ore had read

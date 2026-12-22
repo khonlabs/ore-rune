@@ -166,6 +166,27 @@ fn chats_are_no_mail() {
     assert_eq!(again.vanished.len(), 1, "one Ore took for mail goes");
 }
 
+/// Gmail names in its history more new messages than one batch lists, and has none of the newest.
+#[test]
+fn new_mail_gone_before_it_is_read_keeps_nothing_else_waiting() {
+    let (gmail, ids) = filled(3);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    let put = |n: usize| {
+        let source = message("ploy@example.com", "Late", &format!("late-{n}@example.com"));
+        gmail.put(&source, &["INBOX"], at(60 * i64::try_from(n).unwrap()))
+    };
+    let kept = put(100);
+    let gone: Vec<String> = (101..101 + 2 * BATCH).map(put).collect();
+    gmail.unsaid(|gmail| gone.iter().for_each(|id| gmail.delete(id)));
+    let read = held.sync(&api);
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert_eq!((references(&read[0]), read[0].vanished.len()), (vec![kept.as_str()], 0));
+    assert_eq!(read[0].came.as_deref(), Some(&[RemoteRef::new(kept.as_str())][..]));
+    assert_eq!(held.state.known.len(), ids.len() + 1);
+}
+
 #[test]
 fn mail_that_came_in_one_second_is_read_back_whole() {
     let gmail = Gmail::new();
