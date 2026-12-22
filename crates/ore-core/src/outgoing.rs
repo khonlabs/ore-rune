@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{AccountId, Address, Formatting, InlineImage, MessageId};
+use crate::picture::{picture_type, shows_in_mail};
+use crate::{AccountId, Address, Formatting, InlineImage, MessageId, file_risk};
 
 /// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
 /// recipients, subject and quote ([`compose`](crate::compose)).
@@ -156,6 +157,24 @@ pub struct OutgoingAttachment {
     pub name: String,
     pub mime_type: String,
     pub data: Arc<[u8]>,
+}
+
+/// The type of bytes of no kind Ore knows, which the other end offers to save.
+const UNKNOWN: &str = "application/octet-stream";
+
+impl OutgoingAttachment {
+    /// The file `name` holding `data`, read for the person to send, under the type its name's extension gives it.
+    /// A picture goes under the one its bytes are instead, the name being what someone called it: a photograph in
+    /// HEIC is often called `.jpg`, which no program of the recipient's could show under that type.
+    pub fn read(name: String, data: Arc<[u8]>) -> Self {
+        let named = file_risk::mime_type(&name);
+        let mime_type = match picture_type(&data) {
+            Some(shown) if named.starts_with("image/") || named == UNKNOWN => shown,
+            None if shows_in_mail(named) => UNKNOWN,
+            _ => named,
+        };
+        Self { name, mime_type: mime_type.to_owned(), data }
+    }
 }
 
 /// What makes one build of a message its own, kept with it from the moment it is sent so every try

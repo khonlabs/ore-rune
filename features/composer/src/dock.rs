@@ -10,6 +10,7 @@ use rune_kit::DateTimeFieldState;
 
 use crate::answering::Carrying;
 use crate::asking::{Asking, Questions};
+use crate::files::FileBatch;
 use crate::preparing::Preparing;
 use crate::writing::{Field, Writing};
 
@@ -273,6 +274,14 @@ impl Dock {
             .iter()
             .filter_map(|composer| Some((composer.id, composer.writing()?)))
             .flat_map(|(id, writing)| writing.draft.pictures.iter().map(move |picture| (id, picture)))
+    }
+
+    /// The most bytes file `index` of `batch` may have to go in its message, for the host to read it no
+    /// further ([`ComposerHost::read_files`](crate::ComposerHost::read_files)): what is left of what any
+    /// message carries. None once it isn't waited for: the person stopped it, or its composer closed.
+    pub fn takes(&self, batch: FileBatch, index: usize) -> Option<u64> {
+        let writing = self.writing(batch.composer)?;
+        writing.coming.awaits(batch.attempt, index).then(|| writing.room())
     }
 
     pub(crate) fn composers(&self) -> &[Composer] {

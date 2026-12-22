@@ -118,7 +118,6 @@ mod pasting {
         settle(&mut rt);
         let [(_, paths)] = rt.state.file_reads.as_slice() else { panic!("one batch read") };
         assert_eq!(paths, &[PathBuf::from("/tmp/cat.png")]);
-        assert_eq!(only(&rt).coming[0].into, crate::writing::Place::Text);
         assert!(!only(&rt).draft.text.contains("cat.png"), "not its name as words");
     }
 

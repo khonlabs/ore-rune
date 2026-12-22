@@ -1,12 +1,13 @@
 ---
 sources:
   - crates/ore-core/src/weight.rs
+  - crates/ore-core/src/picture.rs
   - features/composer/src/files.rs
   - features/composer/src/pictures.rs
   - apps/desktop/src/app/compose.rs
 ---
 
-# ไฟล์และรูปในข้อความ (`ore_core::weight`, `composer/{files,pictures}`, `app/compose`)
+# ไฟล์และรูปในข้อความ (`ore_core::{weight, picture}`, `composer/{files,pictures}`, `app/compose`)
 
 เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [Composer](composer.md), [ส่งเมล](sending.md), [ไฟล์แนบที่ได้รับ](../mail/attachments.md)
 
@@ -25,15 +26,22 @@ sources:
 
   - ข้อความที่เกินถูกถามก่อนส่ง (`Doubt::TooLarge`) และ draft ที่เกินไม่ถูก upload ซ้ำ ๆ ([Drafts](drafts.md)). ผู้ดูแล Google Workspace บางแผน
     อนุญาตถึง 50 MB; Ore ไม่รู้ว่า API ให้ตามนั้นไหม จึงถือขีดปกติและให้ Send Anyway
-- **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทีละไฟล์บน worker
-  ของ batch นั้น (`Attaching`) แล้ว `composer::attach(batch, index, read)` ทันทีที่แต่ละไฟล์อ่านเสร็จ; ระหว่างนั้น chip แสดงชื่อ
-  และ × (`coming-{attempt}-{index}-stop`) ให้หยุดไฟล์ที่ช้า (`Writing::stop`: ไม่รอแล้ว มาทีหลังก็ทิ้ง) และส่งรอจนไฟล์ที่ยังรออยู่
-  มาครบ (`Coming { files, unattached }`); ที่แนบไม่ได้ (`Unattached`) เก็บไว้บอกรวมในประโยคเดียวเมื่อไฟล์สุดท้ายของ batch มาหรือ
-  ถูกหยุด: อ่านไม่ได้ (รวม folder, pipe, device — ดู metadata ก่อนเปิด เพราะ pipe
-  ไม่มีวันจบและจะค้างทั้ง batch) | ใหญ่เกิน `OutgoingMessage::MOST_FILES` (150 MB, อ่านไม่เกินนั้นแม้ไฟล์โตระหว่างอ่าน)
+- **ไฟล์ที่กำลังมา** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `files::expect` → `ComposerHost::read_files` → app อ่านบน worker
+  (`compose/attaching.rs`) แล้วส่งกลับทีละไฟล์ (`composer::attach`). ระหว่างนั้นไฟล์อยู่ใน `Writing::coming` (`files/coming.rs`), แสดงชื่อพร้อม ×
+  และการส่งรอมัน
+  - ไฟล์ที่เลือกพร้อมกันอ่าน **ทีละไฟล์** คนละ batch อ่านขนานกัน. ก่อนอ่านแต่ละไฟล์ app ถาม `Dock::takes(batch, index)`: อ่านได้กี่ byte (ที่เหลือจาก
+    `MOST_FILES` 150 MB ของ **ทั้งข้อความ** ไม่ใช่ต่อไฟล์ memory จึงมีเพดาน) หรือไม่มีใครรอมันแล้ว
+  - การอ่านที่ค้าง (server ที่เงียบไป) เรียกคืนไม่ได้: พอกด × หรือปิด composer คิวตกเป็นของไฟล์ถัดไป และสิ่งที่มันอ่านได้ทีหลังถูกทิ้ง
+  - ที่แนบไม่ได้ (`Unattached`: อ่านไม่ได้, เป็น folder, เกินขนาด) บอกรวมครั้งเดียวเมื่อไฟล์สุดท้ายของ batch มาหรือถูกหยุด. metadata ถูกดูก่อนเปิด เพราะ pipe
+    หรือ device ไม่มีวันจบ. Mac เก็บเอกสารบางชนิด (`.pages`, `.rtfd`, `.app`) เป็น folder จึงบอกทางไปต่อ (บีบเป็น .zip) แทนที่จะบอกว่าอ่านไม่ได้
+  - ชนิดที่ส่งไปมาจากนามสกุล ยกเว้นรูป ซึ่งดูจาก byte แรก (`OutgoingAttachment::read`, `picture::picture_type`): HEIC ที่ชื่อ `.jpg` ไปเป็น
+    `image/heic` และแนบเป็นไฟล์ ไม่ใช่รูปในข้อความที่ผู้รับเปิดไม่ได้
 - **รูปในเนื้อความ (`Draft::pictures`, `Mark::Picture`, `composer/pictures.rs`, `app/bodies/drafted.rs`)** — แบบ Gmail:
   ปุ่ม Insert Photo (`composer-{n}-insert-photo`, dialog เลือกรูป) และไฟล์ที่ลากลงบนข้อความ (`Place::Text`) ที่เป็นรูปที่เมล
-  แสดงได้ (png, jpeg, gif, webp) ถูกวางตรง caret, ไฟล์อื่นแนบตามปกติ; ลากลงที่อื่นของ composer = แนบ (`Place::Files`)
+  แสดงได้ (`picture::shows_in_mail`: png, jpeg, gif, webp) ถูกวางตรง caret, ไฟล์อื่นแนบตามปกติ; ลากลงที่อื่นของ composer = แนบ (`Place::Files`)
+  - รูปที่ลากมาลง **ตรงที่ caret อยู่ตอนวาง** แม้จะมาถึงทีหลัง: ตำแหน่งนั้นถูกเลื่อนตามที่ผู้ใช้เขียนระหว่างรอ (`Coming::follow`) สิ่งที่เลือกไว้และ caret ไม่ขยับจากคำเดิม
+    และหลายรูปเรียงตามที่เลือก. รูปที่ ⌘V แทนสิ่งที่เลือก เพราะเกิดตอนที่ผู้ใช้สั่ง. ระหว่างผู้ช่วยเขียนทับข้อความ หรือ input method ยังประกอบคำอยู่ รูปรอใน `coming`
+    (`Writing::take_in`): ข้อความที่เปลี่ยนระหว่างนั้นทำให้คำตอบของผู้ช่วยถูกทิ้ง
   - ⌘V (`pictures::pasted`, `on_input_paste` ของข้อความ): รูปอย่างเดียวบน clipboard (เช่น screenshot) วางตรง caret ชื่อ `image.png`
     แบบ Gmail, ไฟล์ที่ copy มาไปทาง `Place::Text`; รูปที่มากับคำ (เช่นตารางที่ copy มา) วางเป็นคำตามปกติ.
     คำที่ copy หรือ cut จาก composer หนึ่งไปวางในอีกอันพารูปของมันไปด้วย (`pictures::bring_along`: จาก composer ที่ยังเปิดอยู่ หรือ

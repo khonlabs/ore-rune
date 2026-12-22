@@ -8,8 +8,9 @@ use rune::{El, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, State};
 
 use crate::dock::ComposerId;
+use crate::files::Place;
 use crate::leaving::{ask_to_discard, send};
-use crate::writing::{Place, Writing};
+use crate::writing::Writing;
 use crate::{ComposerHost, assist, enclosed, fields, files, formatting, keys, scheduling};
 
 /// `head` over the message, `rows` lines at the least and growing with what is written, and what

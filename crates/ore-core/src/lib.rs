@@ -32,6 +32,7 @@ pub mod newer;
 pub mod outbox;
 mod outgoing;
 pub mod people;
+pub mod picture;
 mod platform;
 mod remote;
 pub mod request;

@@ -10,7 +10,8 @@ use ore_ui::space;
 use rune::{ClipboardContent, InlineImage};
 
 use crate::dock::ComposerId;
-use crate::writing::{Place, Writing};
+use crate::files::Place;
+use crate::writing::Writing;
 use crate::{ComposerHost, files};
 
 /// What a picture pasted on its own is called, as Gmail calls one.
@@ -49,7 +50,7 @@ pub(crate) fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, content: &Cl
     let Some(writing) = host.dock_mut().writing_mut(id) else { return false };
     let picture =
         OutgoingAttachment { name: PASTED.to_owned(), mime_type: "image/png".to_owned(), data: Arc::from(image.png()) };
-    writing.set_picture(picture, now);
+    writing.paste_picture(picture, now);
     true
 }
 

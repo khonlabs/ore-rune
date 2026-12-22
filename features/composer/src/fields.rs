@@ -9,7 +9,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, St
 
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
-use crate::writing::{Field, Place, Writing};
+use crate::files::Place;
+use crate::writing::{Field, Writing};
 use crate::{ComposerHost, files, formatting, pictures, recipients, suggestions};
 
 /// The labels' column, wide enough for "Subject".

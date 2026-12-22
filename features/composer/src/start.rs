@@ -339,13 +339,18 @@ pub(crate) fn forward_incomplete(text_missing: bool, missing: &[String]) -> Opti
     Some(Alert::new("Forward Incomplete", format!("{said} Check your connection, then forward it again.")))
 }
 
-/// `names`, each in quotes, as a sentence lists them: “a”, “b” and “c”.
+/// The most names a sentence lists: more would hide what it has to say.
+const LISTED: usize = 5;
+
+/// `names`, each in quotes, as a sentence lists them: “a”, “b” and “c”, or, of many, the first and how
+/// many more.
 pub(crate) fn listed(names: &[String]) -> String {
-    let quoted: Vec<String> = names.iter().map(|name| format!("“{name}”")).collect();
-    match quoted.split_last() {
-        None => String::new(),
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    let quoted = |names: &[String]| names.iter().map(|name| format!("“{name}”")).collect::<Vec<_>>().join(", ");
+    match names {
+        [] => String::new(),
+        [name] => quoted(std::slice::from_ref(name)),
+        [rest @ .., last] if names.len() <= LISTED => format!("{} and “{last}”", quoted(rest)),
+        _ => format!("{} and {} more", quoted(&names[..LISTED - 1]), names.len() - (LISTED - 1)),
     }
 }
 

@@ -2,7 +2,7 @@ use ore_core::{Draft, DraftId, Prefill, fixture};
 
 use super::*;
 use crate::autosave::{Effect, Event, PAUSE};
-use crate::writing::Place;
+use crate::files::Place;
 
 fn writing(id: &str) -> Stage {
     let store = fixture::demo();
@@ -58,7 +58,7 @@ fn sending_waits_for_someone_to_send_to_and_for_every_file_on_its_way() {
 
     let attempt = dock.writing_mut(id).unwrap().expect(vec!["film.mov".to_owned()], Place::Files);
     assert!(!dock.can_send(id), "one the person attached");
-    dock.writing_mut(id).unwrap().stop(attempt, 0);
+    dock.writing_mut(id).unwrap().stop(attempt, 0, 1.0);
     assert!(dock.can_send(id));
 
     dock.composer_mut(id).unwrap().carrying = Carrying::Asked;
@@ -171,7 +171,7 @@ fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
     dock.start(answer, *started);
     assert!(dock.is_settled());
 
-    let attempt = dock.writing_mut(answer).unwrap().expect(vec!["notes.pdf".to_owned()], crate::writing::Place::Files);
+    let attempt = dock.writing_mut(answer).unwrap().expect(vec!["notes.pdf".to_owned()], Place::Files);
     assert!(!dock.is_settled(), "a file is on its way");
     let unreadable = Err(crate::Unattached::Unreadable("notes.pdf".to_owned()));
     assert_eq!(dock.writing_mut(answer).unwrap().came(attempt, 0, unreadable, 1.0).len(), 1);
