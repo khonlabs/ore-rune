@@ -62,7 +62,8 @@ enum Besides {
     Untold,
     /// Changes the history never says, which only a survey finds.
     Unsaid,
-    /// Gmail forgetting its history, and failing on a message at a time.
+    /// Gmail forgetting its history, failing on a message at a time, and leaving one out of its
+    /// lists.
     Trouble,
 }
 
@@ -217,6 +218,10 @@ impl Run {
             4 if self.besides == Besides::Trouble => {
                 self.log.push(format!("there: trouble with {id}"));
                 self.gmail.fail_on(id);
+            }
+            6 if self.besides == Besides::Trouble => {
+                self.log.push(format!("there: {id} passed over"));
+                self.gmail.pass_over(id);
             }
             5 if self.besides == Besides::Trouble => {
                 self.log.push("there: trouble with nothing".to_owned());

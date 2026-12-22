@@ -203,8 +203,8 @@ fn read_history(
 }
 
 /// How everything Ore holds stands now, Gmail no longer keeping the history from where Ore had read
-/// it up to: each message is filed, flagged and sorted as Gmail has it, and those it hasn't are
-/// gone. The history is read on from `cursor`, where it stood before all this was asked, and what
+/// it up to: each message is filed, flagged and sorted as Gmail has it, and one it doesn't list,
+/// gone or passed over, is to be asked for by its name. The history is read on from `cursor`, where it stood before all this was asked, and what
 /// came meanwhile listed beside it ([`read_gap`]).
 fn catch_up(
     api: &Api,
@@ -221,13 +221,10 @@ fn catch_up(
         changes.changed.push((message.clone(), labels::flagged(standing.flags)));
         changes.categories.push((message.clone(), standing.category));
     }
-    let held = state.known.iter().chain(&state.let_go);
-    changes.vanished = held.filter(|message| !by_name.contains_key(*message)).cloned().collect();
+    changes.left_out = state.known.iter().filter(|message| !by_name.contains_key(*message)).cloned().collect();
     changes.came = Some(Vec::new());
     changes.reading = Reading::On { more: true };
-    let mut failing = cursor.failing;
-    failing.retain(|failing| by_name.contains_key(&RemoteRef::new(failing.id.as_str())));
-    changes.cursor = Some(Cursor { left: Left::Gap(None), failing, ..cursor }.write());
+    changes.cursor = Some(Cursor { left: Left::Gap(None), ..cursor }.write());
     Ok(changes)
 }
 

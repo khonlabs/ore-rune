@@ -32,7 +32,8 @@ sources:
   - scope ของ mailbox ที่หายไปถูกลืม (`Changes::removed_progress`)
 - **`MailStore::apply_changes(account, ChangeSet)`** — ทั้งชุดหรือไม่เลย: หา mailbox ทุกชื่อก่อนเปลี่ยนอะไร ชื่อที่ server
   ยังไม่ list → `StoreError::UnknownRemoteMailbox` (coordinator list ใหม่แล้วขอใหม่). ทำตามลำดับ field: `reset` →
-  `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `came` → cursor
+  `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `left_out` → `came` → cursor
+  - `left_out` — ฉบับที่นี่ซึ่งรายการของทั้ง scope ไม่มี: หายไป หรือแค่ถูกข้ามขณะเมลย้ายระหว่างหน้า → สงสัย (`Beside` ที่ไม่มี `as_of`) แล้วถามด้วยชื่อ ไม่ลบเอง
   - `came` — server ที่แยกเมลที่เพิ่งมาออกจากเมลเก่าที่ถูก file ใหม่ได้ (Gmail) บอกชื่อที่มา: ในฉบับที่ใหม่ต่อ Ore มีแค่นั้นที่ "มาถึง";
     `None` = ไม่บอก ถือว่ามาทั้งหมด
   - `changed` — `Change` ของแต่ละเมล (flag และ label ที่เพิ่ม/ออก) สำหรับ server ที่บอกแค่ว่าอะไรเปลี่ยน ไม่บอกว่าเมลเป็นอย่างไร
@@ -92,7 +93,7 @@ sync รู้แค่สิ่งที่ server บอกว่าเปล�
 
 - **`Beside { scope, as_of }`** — เมลที่การค้น/conversation นำมา *ข้าง ๆ* sync (`take_found`) ขณะ scope อ่านถึง `as_of`: sync
   ที่กำลังเดินทางไม่รู้ว่า Ore มีฉบับนี้ จึงทิ้งการเปลี่ยนของมัน. การอ่านต่อครั้งถัดไป (`read_on(account, scope, now)`, สิ่งที่
-  `Effect::Sync` เริ่มจาก) เป็นครั้งแรกที่ sync รู้จักมัน: เริ่มจาก `as_of` พอดี → ไม่พลาดอะไร จบ; เริ่มจากที่อื่น → `Due`.
+  `Effect::Sync` เริ่มจาก) เป็นครั้งแรกที่ sync รู้จักมัน: เริ่มจาก `as_of` พอดี → ไม่พลาดอะไร จบ; เริ่มจากที่อื่น หรือไม่มี `as_of` → `Due` (ทีละชุดแบบเดียวกับ survey).
   คำค้นที่มาถึงช้ากว่า sync ไม่ทับเมลที่ sync นำมาแล้ว และไม่พาฉบับที่ลบถาวรที่นี่ระหว่างที่มันเดินทางกลับมา (`take_found` เก็บเฉพาะฉบับที่
   ยังไม่มีและไม่อยู่ใน `doomed`)
 - **`doubt_unlike(account, &Survey, now)`** — `Survey { standings, lacking }` (`RemoteRef` → `Standing { mailboxes, flags, category }`

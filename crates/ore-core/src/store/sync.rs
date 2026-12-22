@@ -207,6 +207,7 @@ impl MailStore {
             }
             self.undoom(account, reference);
         }
+        self.doubt_left_out(account, &changes.scope, changes.left_out);
         if changes.cursor.is_some() && changes.reading == (Reading::On { more: false }) {
             self.relieve_stand_ins(account, &changes.scope);
         }

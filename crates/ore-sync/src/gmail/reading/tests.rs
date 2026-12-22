@@ -20,7 +20,7 @@ impl Held {
             self.state = SyncState::default();
         }
         self.state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
-        for gone in &changes.vanished {
+        for gone in changes.vanished.iter().chain(&changes.left_out) {
             self.state.known.remove(gone);
         }
         if let Some(cursor) = &changes.cursor {
@@ -446,7 +446,8 @@ fn a_history_gmail_no_longer_keeps_leaves_what_ore_holds_and_reads_what_came_sin
     // What Ore holds first: each message as it stands, and none forgotten.
     let caught = &read[0];
     assert!(caught.upserts.is_empty() && caught.more());
-    assert_eq!(caught.vanished, [RemoteRef::new(ids[100].as_str())]);
+    assert_eq!(caught.left_out, [RemoteRef::new(ids[100].as_str())], "gone, or passed over");
+    assert!(caught.vanished.is_empty());
     assert_eq!(caught.placements.len(), 249);
     let first = RemoteRef::new(ids[50].as_str());
     assert!(caught.placements.contains(&(first.clone(), Vec::new())));

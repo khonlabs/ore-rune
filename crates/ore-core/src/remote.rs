@@ -242,6 +242,9 @@ pub struct ChangeSet {
     pub categories: Vec<(RemoteRef, Category)>,
     /// Messages the server no longer has.
     pub vanished: Vec<RemoteRef>,
+    /// Messages here that a list of all the server has left out: gone, or passed over as the mail
+    /// moved while it was read, page after page. Each is read again by its name, which says.
+    pub left_out: Vec<RemoteRef>,
     /// The messages that came to the server since the scope was last read, from a server that tells
     /// them from those filed anew: of what is new to Ore, only these arrived. `None` when it
     /// doesn't: all of it did.
@@ -278,6 +281,7 @@ impl ChangeSet {
             changed: Vec::new(),
             categories: Vec::new(),
             vanished: Vec::new(),
+            left_out: Vec::new(),
             came: None,
             cursor: None,
             reached_end: false,

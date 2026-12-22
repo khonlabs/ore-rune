@@ -9,7 +9,8 @@
 //! message a search brings is therefore watched over ([`Doubt::Beside`]) until its scope is next
 //! read on, which is the first time sync goes knowing it. Read on from where the search was asked,
 //! sync brings whatever changed since, and nothing was missed. Read on from anywhere else, something
-//! may have been, and the message is in doubt.
+//! may have been, and the message is in doubt. So is one here that a list of all its scope holds
+//! left out ([`ChangeSet::left_out`]), which may be gone, or have moved while the list was read.
 //!
 //! Now and then a server is asked how all its mail stands ([`Survey`]), for what went astray in any
 //! way no one thought of: each message it has otherwise than here is in doubt too, and so is each
@@ -19,6 +20,8 @@
 //! A message in doubt is read again in its turn with sync, once its server has been asked and sent
 //! all that is due ([`requests`](super::requests)), and stands here as the server then says.
 //! Doubts are kept in memory alone: most are settled in moments, and a survey finds any lost.
+
+use std::iter;
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -43,8 +46,9 @@ const SURVEYED: Flags = Flags::SEEN.union(Flags::FLAGGED);
 /// Why a message may stand otherwise on its server than here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Doubt {
-    /// A search brought it, asked while `scope` was read up to `as_of` (none while it hadn't been
-    /// read at all), and the scope hasn't been read on since it came.
+    /// What a list or a search said of it, beside what sync read of `scope` up to `as_of`: none
+    /// where that says nothing of how the message stood, the scope yet to be read, or the message
+    /// left out of a list of all it holds. The scope hasn't been read on since.
     Beside { scope: SyncScope, as_of: Option<SyncCursor> },
     /// Something may have changed of it unseen: its server is asked for it again.
     Due(Stage),
@@ -106,15 +110,35 @@ impl MailStore {
     /// are due to be read again.
     pub fn read_on(&mut self, account: AccountId, scope: &SyncScope, now: Timestamp) -> SyncState {
         let state = self.sync_state(account, scope);
+        let mut turns = turns(now);
         self.servers.doubts.retain(|(of, _), doubt| match doubt {
             Doubt::Beside { scope: beside, as_of } if *of == account && beside == scope => {
                 let nothing_missed = as_of.is_some() && *as_of == state.progress.cursor;
-                *doubt = Doubt::Due(Stage::first(now));
+                if !nothing_missed && let Some(turn) = turns.next() {
+                    *doubt = Doubt::Due(Stage::first(turn));
+                }
                 !nothing_missed
             }
             _ => true,
         });
         state
+    }
+
+    /// Doubts `account`'s messages `left_out` of a list of all `scope` holds
+    /// ([`ChangeSet::left_out`]): each is due once the scope is next read on.
+    pub(super) fn doubt_left_out(&mut self, account: AccountId, scope: &SyncScope, left_out: Vec<RemoteRef>) {
+        for reference in left_out {
+            self.doubt(account, reference, Doubt::Beside { scope: scope.clone(), as_of: None });
+        }
+    }
+
+    /// Doubts `account`'s message its server calls `reference` as `doubt` says, unless its server is
+    /// to be asked for it, or being asked, already.
+    fn doubt(&mut self, account: AccountId, reference: RemoteRef, doubt: Doubt) {
+        let was = self.servers.doubts.entry((account, reference)).or_insert_with(|| doubt.clone());
+        if let Doubt::Beside { .. } = was {
+            *was = doubt;
+        }
     }
 
     /// Doubts each of `account`'s messages that stands otherwise in `survey` than here, or isn't in
@@ -146,14 +170,8 @@ impl MailStore {
         let count = lacking.len() + unlike.len();
         let lacking = lacking.into_iter().map(|reference| (reference, Doubt::Lacking as fn(Stage) -> Doubt));
         let unlike = unlike.into_iter().map(|reference| (reference, Doubt::Due as fn(Stage) -> Doubt));
-        let turns = std::iter::successors(Some(now), |turn| Some(*turn + APART));
-        let turns = turns.flat_map(|turn| std::iter::repeat_n(turn, AT_ONCE));
-        for ((reference, doubted), turn) in lacking.chain(unlike).zip(turns) {
-            let doubt = doubted(Stage::first(turn));
-            let was = self.servers.doubts.entry((account, reference)).or_insert_with(|| doubt.clone());
-            if let Doubt::Beside { .. } = was {
-                *was = doubt;
-            }
+        for ((reference, doubted), turn) in lacking.chain(unlike).zip(turns(now)) {
+            self.doubt(account, reference, doubted(Stage::first(turn)));
         }
         count
     }
@@ -232,6 +250,13 @@ impl MailStore {
             }
         }
     }
+}
+
+/// When each of a number of messages in doubt is read again, from `now` on: as many at once as are
+/// asked for at once, the next as long after them as leaves the person room.
+fn turns(now: Timestamp) -> impl Iterator<Item = Timestamp> {
+    let turns = iter::successors(Some(now), |turn| Some(*turn + APART));
+    turns.flat_map(|turn| iter::repeat_n(turn, AT_ONCE))
 }
 
 #[cfg(test)]

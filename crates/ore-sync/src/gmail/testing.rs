@@ -80,6 +80,8 @@ struct State {
     failure: Option<Failure>,
     /// The messages Gmail fails to describe, by their ids.
     undescribed: BTreeSet<String>,
+    /// The messages Gmail's lists pass over, by their ids.
+    passed_over: BTreeSet<String>,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -155,6 +157,7 @@ impl Gmail {
             asked: Vec::new(),
             failure: None,
             undescribed: BTreeSet::new(),
+            passed_over: BTreeSet::new(),
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -300,11 +303,18 @@ impl Gmail {
         self.lock().undescribed.insert(id.to_owned());
     }
 
+    /// Leaves message `id` out of every list from now on, until [`heal`](Self::heal), as Gmail does
+    /// one that moves from a page to the next while they are read.
+    pub fn pass_over(&self, id: &str) {
+        self.lock().passed_over.insert(id.to_owned());
+    }
+
     /// Answers every request as it should again.
     pub fn heal(&self) {
         let mut state = self.lock();
         state.failure = None;
         state.undescribed.clear();
+        state.passed_over.clear();
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

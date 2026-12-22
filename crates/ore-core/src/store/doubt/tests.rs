@@ -91,6 +91,28 @@ fn a_message_found_before_its_mailbox_was_ever_read_is_asked_for_again() {
 }
 
 #[test]
+fn messages_a_list_of_all_the_account_holds_left_out_are_asked_for_by_their_names() {
+    let mut store = listed();
+    let mail = ["here", "left out", "gone"].map(|remote| header(remote, &["INBOX"], 5));
+    let read = |changes| ChangeSet { cursor: Some(cursor("A")), ..changes };
+    store.apply_changes(WORK, read(upserts(SyncScope::Account, mail.into()))).unwrap();
+    let left_out = ["gone", "left out"].map(reference);
+    let listed = ChangeSet { left_out: left_out.to_vec(), ..ChangeSet::new(SyncScope::Account) };
+    store.apply_changes(WORK, read(listed)).unwrap();
+    assert!(store.message_named(WORK, &left_out[0]).is_some(), "neither is taken for gone");
+
+    store.read_on(WORK, &SyncScope::Account, at(10));
+    assert_eq!(store.claim_doubtful(WORK, at(10)), left_out);
+    store
+        .apply_changes(WORK, ChangeSet { vanished: left_out[..1].into(), ..ChangeSet::new(SyncScope::Account) })
+        .unwrap();
+    store.answer_doubtful(WORK, &left_out, &done(), at(11));
+    assert!(store.message_named(WORK, &left_out[0]).is_none(), "its server hasn't got it");
+    assert!(store.message_named(WORK, &left_out[1]).is_some());
+    assert_eq!(store.requests_due(WORK), None);
+}
+
+#[test]
 fn a_message_the_server_cant_say_of_is_asked_for_later_and_one_it_wont_is_let_be() {
     let mut store = listed();
     store.take_thread(HOME, &Cursors::new(), found()).unwrap();
