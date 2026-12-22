@@ -94,7 +94,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - `Draft::take_up` — draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) เป็น draft ของ Ore ที่ไม่มี signature
     ให้ย้าย. รูปในเนื้อความของมันมาเป็นไฟล์แนบ (`start::taken_up`) และ composer บอก: Ore เขียนต่อเป็นคำ รูปจึงไม่มีที่ยืน แต่ไม่หาย
 - **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
-  conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม (flag ยังอยู่); draft
+  conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม และสิ่งที่ผู้ใช้ทำกับมันแล้ว
+  ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; label ไปถึงสำเนาใหม่บน
+  server เป็นการเปลี่ยนตามหลัง upload เพราะ server file สำเนาใหม่ไว้ใน Drafts อย่างเดียว); draft
   ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)
   ไม่เขียนซ้ำ; `discard_draft(id, taken_from, now)` ลบเมลที่ draft file ไว้ (หรือเมลต้นทางเมื่อยังไม่เคย save)
   - `save_draft(draft, taken_from, stamp)` — `Stamp` (เวลา + Message-ID) ของ save นั้นมาจาก app (`app::stamp`, unique สุ่ม)

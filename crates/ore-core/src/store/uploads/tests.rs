@@ -5,8 +5,8 @@ use crate::store::sync::tests::{
 use crate::store::tests::saved;
 use crate::{
     Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
-    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider, RemoteMailbox,
-    SaveOutcome, ServerCopy, Stage, Stamp, SyncScope, Upload, Work,
+    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider, Refile,
+    RemoteMailbox, SaveOutcome, ServerCopy, Stage, Stamp, SyncScope, Upload, Work,
 };
 
 fn draft(store: &MailStore, text: &str) -> Draft {
@@ -600,6 +600,34 @@ fn a_star_on_a_draft_gmail_was_given_is_asked_of_its_copy_after_it() {
     let star = Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: None };
     let asked = Call { account: WORK, work: Work::Change(star), references: vec![reference("m1")], tries: 1 };
     assert_eq!(store.claim(WORK, at(11)), [asked], "Gmail keeps no star given with a draft");
+}
+
+#[test]
+fn the_labels_a_draft_wears_stay_on_it_and_are_put_on_its_new_copy() {
+    let mut store = store();
+    let mut listing = work_listing();
+    listing.push(RemoteMailbox::new(name("DRAFT"), MailboxRole::Drafts, "DRAFT"));
+    store.replace_mailboxes(WORK, listing).unwrap();
+    let mut draft = Draft::start(DraftId::new("D-2"), &Prefill::default(), store.account(WORK).unwrap());
+    let id = store.save_draft(draft.clone(), None, stamp(0)).unwrap();
+    let first = store.claim_saves(WORK, at(5)).remove(0);
+    store.answer_save(&first, SaveOutcome::Saved(reference("m1")), at(6));
+    let design = mailbox(&store, WORK, "Label_1");
+    store.apply(&MailIntent::new(Action::Labels { add: vec![design], remove: Vec::new() }, [id]), at(7)).unwrap();
+    for call in store.claim(WORK, at(12)) {
+        store.answer(&call, Outcome::Done { renamed: Vec::new() }, at(13));
+    }
+
+    draft.text = "Friday at noon?".to_owned();
+    store.save_draft(draft, None, stamp(20)).unwrap();
+    assert!(store.message(id).unwrap().is_filed_in(design), "as it was");
+    let again = store.claim_saves(WORK, at(25)).remove(0);
+    store.answer_save(&again, SaveOutcome::Saved(reference("m2")), at(26));
+    assert!(store.message(id).unwrap().is_filed_in(design));
+    let on = Refile::Labels { add: vec![name("Label_1")], remove: Vec::new() };
+    let labels = Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(on) };
+    let asked = Call { account: WORK, work: Work::Change(labels), references: vec![reference("m2")], tries: 1 };
+    assert!(store.claim(WORK, at(31)).contains(&asked), "its server files a new copy in Drafts alone");
 }
 
 /// Whether its server had heard it was thrown away or not, the save that takes it out of Trash

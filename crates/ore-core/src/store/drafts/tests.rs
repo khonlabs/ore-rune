@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK_DRAFTS};
+use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK, WORK_DRAFTS};
 use crate::{
     Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Saved, Scope,
 };
@@ -86,6 +86,23 @@ fn a_draft_the_person_flagged_stays_flagged() {
     store.apply(&MailIntent::new(Action::Flag(true), [id]), fixture::DAY0).unwrap();
     store.save_draft(written, None, fixture::stamp(at(120))).unwrap();
     assert!(store.message(id).unwrap().is_flagged());
+}
+
+#[test]
+fn a_draft_snoozed_and_muted_is_so_still_once_saved_again() {
+    let mut store = store();
+    let written = draft(&store, "D-1");
+    let id = store.save_draft(written.clone(), None, fixture::stamp(at(60))).unwrap();
+    for action in [Action::Mute(true), Action::MoveToInbox, Action::Snooze { until: at(9_000) }] {
+        store.apply(&MailIntent::new(action, [id]), at(70)).unwrap();
+    }
+    store.save_draft(written.clone(), None, fixture::stamp(at(120))).unwrap();
+    assert_eq!((store.snoozed_until(id), store.is_muted(id)), (Some(at(9_000)), true));
+
+    let mut moved = written;
+    moved.send_from(store.account(WORK).unwrap(), "nok@ore.example");
+    store.save_draft(moved, None, fixture::stamp(at(180))).unwrap();
+    assert_eq!((store.snoozed_until(id), store.is_muted(id)), (None, false), "in another account, it is another");
 }
 
 #[test]
