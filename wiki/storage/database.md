@@ -33,6 +33,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `message` และใน `chat`. V27 ไม่ทำอะไรแล้ว (เคยสร้างตาราง `note` ของ feature ที่เอาออก) แต่เลขยังอยู่ เพราะไฟล์ที่ผ่านมันมาแล้วมีอยู่จริง
   - `MailboxId` ก็เช่นกัน: ตาราง `last_mailbox` (V30) เก็บ id ล่าสุดที่เคยให้ เพราะ filter อ้าง label ด้วย id และอยู่ได้นานกว่า label;
     ถ้าใช้ซ้ำ filter ของ label ที่ลบไปแล้วจะไปติด label ที่สร้างใหม่. ไฟล์จากก่อน V30 เริ่มนับต่อจาก id สูงสุดใน `mailbox` และใน filter
+  - สิ่งที่ทำกับทั้ง conversation ที่ยังทำไม่ครบ: ตาราง `deed` (V31, `deeds.rs`; action เป็น JSON) — ดู [conversation ที่เหลือ](../sync/rest-of-conversation.md)
   - รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22, `pictures.rs`)
   - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
     ทีละตัว) — ไม่มีรูปแบบคือ NULL

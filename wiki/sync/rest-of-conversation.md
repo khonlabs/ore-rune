@@ -1,6 +1,7 @@
 ---
 sources:
   - crates/ore-core/src/thread_search.rs
+  - crates/ore-core/src/store/deeds.rs
   - apps/desktop/src/app/sync/threads.rs
 ---
 
@@ -31,8 +32,20 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
     กฎเดียวกับการค้น); ทั้งการค้นและ conversation ให้ change set ต่อ folder (`reading::by_folder`): sync ของ Outlook อ่านทีละ folder
     เมลที่เจอจึงต้องอยู่ใน scope ที่ sync จะอ่านต่อจริง (`Doubt::Beside`)
   - demo: เมลที่ Ore ไม่มี, ไม่ใช่เมลใหม่, อยู่นอก Trash/Junk ซึ่ง `related` กับ conversation, เก่าก่อน
-- **app (`app/sync/threads`)** — `Threads { around, lookups, turns, paced, last, brought }`: แต่ละ conversation มี `Lookup` ของตัวเอง
-  ขยับด้วย `step(&mut Lookup, Event)`: `Unasked` | `Waiting(ask, turn)` | `Asking(ask)` | `Failed(ask, at)` | `Answered`.
+- **สิ่งที่ทำกับทั้ง conversation (`Deed`, `store/deeds`)** — archive ในเครื่องแล้วแต่ฉบับที่ Ore ไม่มียังอยู่ใน Inbox บน server คือ
+  conversation ที่ยังอยู่ใน Inbox ของทุกเครื่องอื่น จึงต้องจำไว้จนทำครบ และจำข้ามการเปิด Ore: ปิดก่อนถึงตาถามหรือตอน offline งานยังอยู่
+  - `note_deed(message, action, at)` เก็บ `Deed { account, message, action, seen }` ใต้ `DeedId` ที่นับขึ้น (ลำดับที่ทำ) ใน `MailStore`
+    ไปดิสก์กับ journal (`Changes::deeds` / `deeds_over` → ตาราง `deed`, V31). `Seen` (`seen_of`) = เวลาที่ทำ, เวลาของฉบับใหม่สุด*จากคนอื่น*ที่อยู่
+    ที่นี่ตอนนั้น, Message-ID ของฉบับที่อยู่ที่นี่. `ThreadId` คำนวณใหม่ทุกครั้งที่เปิดจึงไม่เก็บ: `done_to(id)` หา conversation จากเมลที่ทำ หรือฉบับอื่นใน `Seen::held`
+  - `do_deeds(ids, brought, now)` ทำกับฉบับที่มา ตามลำดับที่ทำ เท่าที่แต่ละอันไปถึง (`reach_brought`): ฉบับที่มาหลังทำ หรือมาก่อนแต่ใหม่กว่าทุกฉบับจาก
+    คนอื่นที่เห็นและยังไม่อ่าน (reply ที่กำลังเดินทางมา) ยังเป็นเมลใหม่ของผู้ใช้ ไม่โดน archive หรืออ่านโดยไม่เคยเห็น; ฉบับที่ Message-ID เคยอยู่ที่นี่แล้ว
+    คือฉบับที่ถูกย้ายบนเครื่องอื่นหลังจากนั้น (IMAP ตั้งชื่อใหม่ทุกครั้งที่ย้าย) จึงอยู่ที่ผู้ใช้ย้ายไป; Move to Inbox ล้างการ file ก่อนหน้า;
+    snooze ที่หมดเวลาแล้วไม่เหลืออะไรให้ทำ. คืน `Undo` ของแต่ละอัน
+  - จบ (`forget_deed`) เมื่อ server ตอบแล้ว, ไม่มีอะไรให้ถาม (server ไม่มีเมลเก่ากว่าที่อ่าน หรือไม่เหลือฉบับไหนให้หา), ผู้ใช้ undo, ทำซ้ำอีกครั้ง (เปิดซ้ำ
+    ๆ ตอน offline ไม่สะสม) หรือ account ถูกลบ — ล้มกี่ครั้งก็ไม่ทิ้ง
+- **app (`app/sync/threads`)** — `Threads` ถือแค่จังหวะการถาม (`lookups`, `turns`, `paced`, `unreached`) และว่า deed ไหนเป็นของ
+  `ChangeId` ไหน; ไฟล์เปิดแล้ว `resume` ตั้ง lookup ให้ deed ที่ค้างจากครั้งก่อน. แต่ละ conversation มี `Lookup` ของตัวเอง
+  ขยับด้วย `step(&mut Lookup, Event)`: `Unasked` | `Waiting(ask, turn)` | `Asking(ask)` | `Failed(ask, until)` | `Answered`.
   ทุก poll (`App::look_up_threads`) ส่งอันถัดไปของแต่ละ account: `thread_search` → `Job::Thread` ให้ worker ค้นของ account
   (`Searching::hand`, worker เดียวกับหน้าของการค้นบน server: `Job` = `Page` | `Thread`, `Answer` = `Page` | `Thread`, `working`
   นับทั้งสองแบบ); ไม่ถาม account ที่ Ore ไม่ sync หรือที่รอ sign in ใหม่ (server จะปฏิเสธรหัสเดิมอีก): มันรออยู่ใน `Waiting`
@@ -41,19 +54,17 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
   - **ทีละอันต่อ account** — ที่เปิดล่าสุดก่อน (`Turn::Opened`) แล้วที่ทำไว้ตามลำดับ (`Turn::ActedOn`) ซึ่งเว้นจากที่
     ถามครั้งก่อนอย่างน้อย `APART` (5 วินาทีตามนาฬิกาของหน้าต่าง, `LOOKUP_DUE` ปลุก): archive ทีละร้อยแถวจึงไม่ถล่ม server และไม่
     กินโควตาต่อนาทีของ account (`threads.get` ของ Gmail แพงสุด) ไปจาก sync และสิ่งที่ผู้ใช้ทำ
-  - **จำสิ่งที่ทำ** — `Ask::done`: ทุกอย่างที่ทำกับทั้ง conversation ก่อนคำตอบมา (การเปิดคือ `MarkRead(true)`) พร้อม `ChangeId` และ
-    `ore_core::Seen` (`MailStore::seen_of`: เวลาที่ทำ, เวลาของฉบับใหม่สุด*จากคนอื่น*ที่อยู่ที่นี่ตอนนั้น, Message-ID ของฉบับที่อยู่ที่นี่). เมลของ conversation มาได้หลายทางก่อนถึงตาถาม
-    (Load Older, history, การค้น, survey) จึงไม่ผูกกับคำตอบ: `Threads::follow_mail` ดูทุกฉบับที่เข้า store หลังจากดูครั้งก่อน
-    (`last_in` / `came_after`) หลังทุก poll ของ sync และก่อนคำตอบปิด lookup → `App::finish_threads` ทำซ้ำตามลำดับกับฉบับพวกนั้น
-    (`MailStore::reach_brought`) เฉพาะที่ผู้ใช้ทำกับมันจริง: ฉบับที่มาหลังทำ หรือมาก่อนแต่ใหม่กว่าทุกฉบับจากคนอื่นที่เห็นและยังไม่อ่าน
-    (reply ที่กำลังเดินทางมา) ยังเป็นเมลใหม่ของผู้ใช้ ไม่โดน archive หรืออ่านโดยไม่เคยเห็น; ฉบับที่ Message-ID เคยอยู่ที่นี่แล้วคือฉบับที่ถูกย้าย
-    บนเครื่องอื่นหลังจากนั้น (IMAP ตั้งชื่อใหม่ทุกครั้งที่ย้าย) จึงอยู่ที่ผู้ใช้ย้ายไป; ฉบับที่มาอยู่ใน Trash/Junk แล้วไปอยู่ที่นั่นด้วยเรื่องของมันเอง; Move to Inbox
-    ล้างการ file ก่อนหน้า (`Done::standing`): ฉบับที่ยังไม่เคยถูก file อยู่ที่เดิม. conversation ที่เมลใหม่รวมเข้าด้วยกันเก็บ lookup ของตัวเอง
-    (`by_conversation`) สิ่งที่ทำหลังจากนั้นลงทุกอัน; ฉบับที่ใช้ถามหายไป → ถามด้วยฉบับอื่นของ conversation (`found_by`). แล้วรวม `Undo` เข้ากับการเปลี่ยนเดิม (`History::join`) — ⌘Z ครั้งเดียวคืนทั้งหมด; undo ก่อนคำตอบมา → ลืมมัน
-    (`Event::Undone`) และเลิกถามถ้าไม่เหลืออะไรให้ทำ. ไม่เก็บข้ามการเปิด Ore
+  - **ทำกับสิ่งที่มา** — ทุกอย่างที่ทำกับทั้ง conversation ก่อนคำตอบมา (การเปิดคือ `MarkRead(true)`) เป็น deed ใน `Ask::deeds`. เมลของ conversation
+    มาได้หลายทางก่อนถึงตาถาม (Load Older, history, การค้น, survey) จึงไม่ผูกกับคำตอบ: `Threads::follow_mail` ดูทุกฉบับที่เข้า store หลังจากดู
+    ครั้งก่อน (`last_in` / `came_after`) แล้ว `do_deeds` — ฉบับที่มาอยู่ใน Trash/Junk แล้วไปอยู่ที่นั่นด้วยเรื่องของมันเอง. `App::finish_threads` เรียกมันหลัง
+    ทุก poll ของ sync และหลังรอ server ตอนปิด *ก่อน* save เสมอ: ครั้งหน้าที่เปิดถือว่าเมลที่อยู่ในไฟล์ถูกทำไปแล้ว. มันรวม `Undo` เข้ากับการเปลี่ยนเดิม
+    (`History::join`) — ⌘Z ครั้งเดียวคืนทั้งหมด; undo ก่อนคำตอบมา → `Event::Forgotten` และเลิกถามถ้าไม่เหลืออะไรให้ทำ.
+    conversation ที่เมลใหม่รวมเข้าด้วยกันเก็บ lookup ของตัวเอง (`by_conversation`) สิ่งที่ทำหลังจากนั้นลงทุกอัน และจบเมื่อทุกอันจบ;
+    ฉบับที่ใช้ถามหายไป → ถามด้วยฉบับอื่นของ conversation (`found_by`)
   - ตอบสำเร็จ → `take_thread` แล้ว `Answered` ทั้ง conversation ที่ถามและ conversation ที่ฉบับนั้นอยู่ตอนนี้ (เมลที่มาอาจรวมมันเข้ากับ
-    conversation อื่น; อันที่รอถามของตัวเองอยู่ยังรอต่อ); ล้ม (หรือเก็บไม่ได้, worker หยุด) → ไม่มีอะไรค้างให้ทำก็ลืม เปิดครั้งหน้าถามใหม่ มีก็ `Failed`: ถามใหม่เมื่อ sync
-    ถึง server อีกครั้งหลังจากนั้น (`synced_at`) ไม่เกิน `TRIES` (3) ครั้ง หรือทันทีที่เปิดมัน ระหว่างนั้นอันที่ทำไว้อื่น ๆ ของ account รอด้วย;
+    conversation อื่น; อันที่รอถามของตัวเองอยู่ยังรอต่อ); ล้ม (หรือเก็บไม่ได้, worker หยุด) → ไม่มีอะไรค้างให้ทำก็ลืม เปิดครั้งหน้าถามใหม่ มีก็ `Failed`: ถามใหม่ทันทีที่เปิดมัน
+    หรือเมื่อ sync ถึง server อีกครั้งหลังจากนั้น (`unreached` เทียบ `synced_at`) และรอครบ `retry::wait_after` ของจำนวนครั้งที่ล้ม (15 วินาที เท่าตัวไปจนชั่วโมงละครั้ง):
+    conversation ที่ server ตอบไม่ได้เสมอไม่กันอันอื่นของ account และไม่ถูกถามถี่;
     reader แสดงสิ่งที่ Ore มีเงียบ ๆ (ไม่มีใครรอ); account ถูกลบ → `follow` ลืม
   - change set ของคำตอบเข้า store บน UI thread ตามลำดับเดียวกับของ sync; สิ่งที่เปลี่ยนระหว่างคำตอบเดินทางกับ pass ที่กำลังอ่าน
     เป็นเรื่องของ `Doubt::Beside`

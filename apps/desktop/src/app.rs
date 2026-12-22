@@ -546,6 +546,7 @@ impl App {
         self.finish_sending();
         self.save_changes();
         self.finish_changes();
+        self.finish_threads();
         // The last passwords forgotten first, so the file lists only those still kept.
         self.keys.close();
         self.take_keys();

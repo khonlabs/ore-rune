@@ -15,6 +15,7 @@ mod accounts;
 mod apply;
 mod conversations;
 mod copies;
+mod deeds;
 mod doubt;
 mod drafts;
 mod filtering;
@@ -46,12 +47,14 @@ mod tests;
 pub use accounts::PendingWork;
 pub use apply::Undo;
 pub use conversations::{Gathered, Gathering};
+pub use deeds::{Deed, DeedId};
 pub use journal::{AccountRecord, Changes};
 pub use moving::Seen;
 pub use saving::Saved;
 pub use sorting::TabCounts;
 pub use threading::{base_subject, normalize_message_id};
 
+use deeds::Deeds;
 use index::Index;
 use journal::Journal;
 use servers::Servers;
@@ -176,6 +179,8 @@ pub struct MailStore {
     snoozes: BTreeMap<MessageId, Timestamp>,
     /// The messages muted with their conversations.
     mutes: BTreeSet<MessageId>,
+    /// What was done to conversations whole, to be done to what of them Ore lacks.
+    deeds: Deeds,
     index: Index,
     threads: Threads,
     journal: Journal,

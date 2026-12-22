@@ -27,6 +27,7 @@ mod aside;
 mod calendar;
 mod chats;
 mod codec;
+mod deeds;
 mod enclosures;
 mod filters;
 mod formattings;

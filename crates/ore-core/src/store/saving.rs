@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use super::MailStore;
 use super::journal::{AccountRecord, Changes, Journal, MessageRecord, OutboxRecord};
 use crate::{
-    Account, AccountId, Deletion, Draft, Mailbox, MailboxId, MessageId, NewMessage, Progress, Queued, RemoteRef,
-    Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
+    Account, AccountId, Deed, DeedId, Deletion, Draft, Mailbox, MailboxId, MessageId, NewMessage, Progress, Queued,
+    RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
 };
 
 /// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
@@ -42,6 +42,8 @@ pub struct Saved {
     pub snoozes: Vec<(MessageId, Timestamp)>,
     /// The messages muted with their conversations.
     pub mutes: Vec<MessageId>,
+    /// What was done to conversations whole, to be done to what of them Ore lacked.
+    pub deeds: Vec<(DeedId, Deed)>,
     /// The last id a mailbox was given, one gone since among them.
     pub last_mailbox: Option<MailboxId>,
     /// The last id a message was given, one gone since among them.
@@ -106,6 +108,9 @@ impl MailStore {
         }
         for id in saved.mutes {
             store.restore_mute(id)?;
+        }
+        for (id, deed) in saved.deeds {
+            store.restore_deed(id, deed)?;
         }
         store.last_mailbox = store.last_mailbox.max(saved.last_mailbox.map_or(0, |id| id.0));
         store.last_message = store.last_message.max(saved.last_message.map_or(0, |id| id.0));
@@ -180,6 +185,9 @@ impl MailStore {
         for key in journal.doomed {
             let deletion = self.servers.doomed.get(&key).copied();
             changes.record_doom(key, deletion);
+        }
+        for id in journal.deeds {
+            changes.record_deed(id, self.deeds.kept.get(&id).cloned());
         }
         for id in journal.secrets_to_forget {
             changes.record_secret(id, self.secrets_to_forget.contains(&id));

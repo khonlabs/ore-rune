@@ -9,8 +9,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Body, Deletion, Draft, Mailbox, MailboxId, Message, MessageId, OutboxId, Progress, Queued,
-    RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload,
+    Account, AccountId, Body, Deed, DeedId, Deletion, Draft, Mailbox, MailboxId, Message, MessageId, OutboxId,
+    Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload,
 };
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
@@ -26,6 +26,8 @@ pub(super) struct Journal {
     pub progress: BTreeSet<ScopeKey>,
     /// The messages deleted for good whose deleting moved on, or is over.
     pub doomed: BTreeSet<NameKey>,
+    /// The deeds noted or over.
+    pub deeds: BTreeSet<DeedId>,
     /// The accounts whose secret was listed to forget, or is listed no more.
     pub secrets_to_forget: BTreeSet<AccountId>,
 }
@@ -82,10 +84,11 @@ pub(super) enum OutboxRecord {
 /// yet to be asked or sent of it, a message gone for good, a message in the outbox, its copy for
 /// Sent yet to be filed or nothing left of it, a body or a file that came, how far a scope of a
 /// server has been read or that it is read no more, a message to delete for good from a server or
-/// one deleted, and an account not here whose secret is still to forget or is forgotten. An
-/// account gone has each of its messages, outbox messages, scopes and messages to delete gone
-/// among them too, and its secret listed to forget. Applying them in any order leaves a copy as the
-/// store is, but for one rule: a record's account comes before it.
+/// one deleted, what was done to a conversation whole or that it is over, and an account not here
+/// whose secret is still to forget or is forgotten. An account gone has each of its messages, outbox
+/// messages, scopes, messages to delete and deeds gone among them too, and its secret listed to
+/// forget. Applying them in any order leaves a copy as the store is, but for one rule: a record's
+/// account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
@@ -95,6 +98,7 @@ pub struct Changes {
     files: BTreeMap<FileKey, Arc<[u8]>>,
     progress: BTreeMap<ScopeKey, Option<Progress>>,
     doomed: BTreeMap<NameKey, Option<Deletion>>,
+    deeds: BTreeMap<DeedId, Option<Deed>>,
     /// Whether each account's secret is now listed to forget.
     secrets_to_forget: BTreeMap<AccountId, bool>,
     /// The last id a mailbox was given, where accounts are among them.
@@ -112,6 +116,7 @@ impl Changes {
             && self.files.is_empty()
             && self.progress.is_empty()
             && self.doomed.is_empty()
+            && self.deeds.is_empty()
             && self.secrets_to_forget.is_empty()
     }
 
@@ -254,6 +259,16 @@ impl Changes {
         self.doomed.iter().filter(|(_, deletion)| deletion.is_none()).map(|((account, name), _)| (*account, name))
     }
 
+    /// What was done to conversations whole, newly kept for what is to come of each.
+    pub fn deeds(&self) -> impl Iterator<Item = (DeedId, &Deed)> {
+        self.deeds.iter().filter_map(|(id, deed)| Some((*id, deed.as_ref()?)))
+    }
+
+    /// Deeds over: done to all their servers have, or taken back, or their account is gone.
+    pub fn deeds_over(&self) -> impl Iterator<Item = DeedId> + '_ {
+        self.deeds.iter().filter(|(_, deed)| deed.is_none()).map(|(id, _)| *id)
+    }
+
     /// Accounts not here whose secret the system's credential store may still keep, newly listed
     /// to forget.
     pub fn secrets_to_forget(&self) -> impl Iterator<Item = AccountId> + '_ {
@@ -282,6 +297,7 @@ impl Changes {
         self.files.extend(later.files);
         self.progress.extend(later.progress);
         self.doomed.extend(later.doomed);
+        self.deeds.extend(later.deeds);
         self.secrets_to_forget.extend(later.secrets_to_forget);
         self.last_mailbox = self.last_mailbox.max(later.last_mailbox);
         self.last_message = self.last_message.max(later.last_message);
@@ -325,6 +341,10 @@ impl Changes {
 
     pub(super) fn record_doom(&mut self, doom: NameKey, deletion: Option<Deletion>) {
         self.doomed.insert(doom, deletion);
+    }
+
+    pub(super) fn record_deed(&mut self, id: DeedId, deed: Option<Deed>) {
+        self.deeds.insert(id, deed);
     }
 
     pub(super) fn record_secret(&mut self, account: AccountId, listed: bool) {

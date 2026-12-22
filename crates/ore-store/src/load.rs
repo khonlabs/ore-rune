@@ -17,7 +17,7 @@ use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of, tagged, timestamp};
 use crate::enclosures::{self, Pictures};
 use crate::pictures::{self, Holder};
-use crate::{Error, mutes, outbox, requests, secrets, snoozes};
+use crate::{Error, deeds, mutes, outbox, requests, secrets, snoozes};
 use crate::{filters, formattings, sorted};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
@@ -37,6 +37,7 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         secrets_to_forget: secrets::load(connection)?,
         snoozes: snoozes::load(connection)?,
         mutes: mutes::load(connection)?,
+        deeds: deeds::load(connection)?,
         last_mailbox: last_given(connection, "last_mailbox")?.map(MailboxId),
         last_message: last_given(connection, "last_message")?.map(MessageId),
     })
