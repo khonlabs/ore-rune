@@ -62,10 +62,12 @@ impl MailStore {
     /// Ends message `id`'s snooze and puts it back in its inbox at `now`. False for one thrown away
     /// meanwhile, which stays where it is.
     fn bring_back(&mut self, id: MessageId, now: Timestamp) -> bool {
-        self.set_snooze(id, None);
         let is_kept = self.message(id).is_some_and(|message| !self.is_discarded(message));
-        // Its account has an inbox and the message is its own: nothing else refuses it.
-        is_kept && self.apply(&MailIntent::one(Action::MoveToInbox, id), now).is_ok()
+        // Its account has an inbox and the message is its own: nothing else refuses it. The snooze
+        // ends after: it is why the person's own mail comes back too.
+        let is_back = is_kept && self.apply(&MailIntent::one(Action::MoveToInbox, id), now).is_ok();
+        self.set_snooze(id, None);
+        is_back
     }
 
     /// The snoozed messages, newest first.

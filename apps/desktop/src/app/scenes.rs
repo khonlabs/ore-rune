@@ -325,8 +325,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("message-gone", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
         let Some(open) = s.selection.open() else { return };
-        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open), format::now()) {
-            s.report(err);
+        for action in [Action::Trash, Action::DeleteForever] {
+            if let Err(err) = s.store.apply(&MailIntent::one(action, open), format::now()) {
+                s.report(err);
+            }
         }
     }),
     // The question before a message in Trash is deleted for good.

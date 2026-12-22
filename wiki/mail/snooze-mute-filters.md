@@ -19,7 +19,8 @@ sources:
   (`MessageListHost::open_snooze_menu` → `reader::open_snooze_menu`, เมนูเปิดใต้ปุ่ม). Snooze = Archive บน server + เวลาในเครื่อง
   (`MailStore::snoozes`); triage อื่นล้างเวลานั้น และ server บอกว่ามันกลับเข้า Inbox หรือถูกทิ้งแล้ว (ทำจากที่อื่น) ก็ล้างเช่นกัน
   (`end_snooze_if_filed` ใน `show_server_state`; ปลุกไปก่อนที่ server จะบอก → [ถูกทิ้งที่อื่น](../sync/requests.md) ไม่พากลับมา);
-  Archive/Snooze ไม่แตะเมลของผู้ใช้ใน Sent/Drafts; Undo / ⌘Z คืนทั้งที่และเวลา
+  Archive/Snooze ไม่แตะเมลของผู้ใช้ใน Sent/Drafts เว้นแต่มันอยู่ใน Inbox ด้วยหรือ snooze ออกมาจากที่นั่น เช่นที่ส่งถึงตัวเอง
+  (`is_own_outside_inbox`); Undo / ⌘Z คืนทั้งที่และเวลา
   (`Undo::snoozes`; เมลที่ย้ายไปที่อื่นแล้วอยู่ที่เดิม และเวลาก็คงอยู่). เมลที่ snooze อยู่ใน
   `Scope::Snoozed` (sidebar: Snoozed ใต้ Flagged). ถึงเวลา `App::poll_snoozes` (wake `SNOOZE_DUE`) เรียก
   `MailStore::wake_snoozed`: กลับ Inbox โดยฉบับใหม่สุดของ conversation ที่กลับมาฉบับเดียวเป็นยังไม่อ่าน; ปิด Ore ไว้ก็กลับทันทีที่เปิด.

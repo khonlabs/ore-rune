@@ -837,6 +837,7 @@ pub(crate) fn synced() -> MailStore {
     store.add_account(account(HOME), Vec::new()).unwrap();
     let listing = vec![
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("Trash"), MailboxRole::Trash, "Trash"),
         RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]),
     ];
     store.replace_mailboxes(HOME, listing).unwrap();
@@ -854,6 +855,13 @@ pub(crate) fn synced() -> MailStore {
     };
     store.apply_changes(HOME, folder).unwrap();
     store
+}
+
+/// Deletes `message` for good at `now`, thrown away first, as only what lies in Trash or Junk is.
+pub(crate) fn delete_forever(store: &mut MailStore, message: MessageId, now: Timestamp) {
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&MailIntent::one(action, message), now).unwrap();
+    }
 }
 
 pub(crate) fn projects_scope() -> SyncScope {

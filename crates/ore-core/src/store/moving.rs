@@ -1,6 +1,6 @@
 //! Moving mail to a mailbox the person points at: where messages can go ([`MailStore::move_targets`]),
-//! what picking one of those does ([`MailStore::move_to`]), and what letting go of mail on one does
-//! ([`MailStore::file_into`]). Pointing at a mailbox with a part of its own says what that part
+//! what going there does ([`MailStore::move_to`]), picked in a menu, and what letting go of mail on it
+//! does ([`MailStore::file_into`]). Pointing at a mailbox with a part of its own says what that part
 //! does: in Trash mail is thrown away, in Junk the server's filter learns of it. How far into the
 //! conversations they lie in such a change goes is [`MailStore::reach`]'s, however it is asked for.
 
@@ -25,32 +25,60 @@ pub struct Seen {
 }
 
 impl MailStore {
-    /// The mailboxes `messages` can be moved to together, in sidebar order: their account's that
-    /// take moved mail ([`MailboxRole::takes_moved_mail`]), but not one every message is in
-    /// already. None when they are of more than one account, as each is moved among its own
-    /// account's mailboxes, or when there are none.
-    pub fn move_targets<'a>(&'a self, messages: &[&'a Message]) -> Vec<&'a Mailbox> {
+    /// The mailboxes `messages`, whose rows show `rows` whole, can be moved to together at `now`, in
+    /// sidebar order: their account's that take moved mail ([`MailboxRole::takes_moved_mail`]), but
+    /// not one every message is in already, nor one that would change nothing, as archiving does to
+    /// what the person sent. None when they are of more than one account, as each is moved among its
+    /// own account's mailboxes, or when there are none.
+    pub fn move_targets<'a>(
+        &'a self,
+        messages: &[&Message],
+        rows: &[Vec<&Message>],
+        now: Timestamp,
+    ) -> Vec<&'a Mailbox> {
         let Some(first) = messages.first() else { return Vec::new() };
-        self.mailboxes_of(first.account).filter(|mailbox| takes(mailbox, messages)).collect()
+        let ids = |messages: &[&Message]| -> Vec<MessageId> { messages.iter().map(|message| message.id).collect() };
+        let (moved, conversations) = (ids(messages), rows.iter().map(|row| ids(row)).collect::<Vec<_>>());
+        // Mail always moves into the person's own mailbox it isn't in: only the rest is worked out.
+        let leads_somewhere = |mailbox: &Mailbox| {
+            mailbox.role == MailboxRole::Custom
+                || self.file_into(&moved, mailbox.id, Scope::AllMail, &conversations, now).is_some()
+        };
+        let takes = |mailbox: &&Mailbox| takes(mailbox, messages) && leads_somewhere(mailbox);
+        self.mailboxes_of(first.account).filter(takes).collect()
     }
 
-    /// Moving `messages` to `to` from the `open` scope: where mail has labels, the open mailbox's
-    /// comes off them as they leave that mailbox for the other.
-    pub fn move_to(&self, messages: &[MessageId], to: MailboxId, open: Scope) -> MailIntent {
-        let holds = |mailbox: MailboxId| {
-            messages.iter().filter_map(|id| self.message(*id)).any(|message| message.mailboxes.contains(&mailbox))
+    /// What moving `messages` to mailbox `to` from the `open` scope is: what `to`'s role says is done
+    /// to mail that goes there, as the command of that name does it, and into a folder or label of the
+    /// person's a [`Action::Move`], where mail has labels, out of the open mailbox. `None` where mail
+    /// isn't moved ([`MailboxRole::takes_moved_mail`]).
+    pub fn move_to(&self, messages: &[MessageId], to: MailboxId, open: Scope) -> Option<MailIntent> {
+        let action = match self.mailbox(to)?.role {
+            MailboxRole::Inbox => Action::MoveToInbox,
+            MailboxRole::Archive => Action::Archive,
+            MailboxRole::Junk => Action::MarkJunk,
+            MailboxRole::Trash => Action::Trash,
+            MailboxRole::Custom => Action::Move { to, from: self.moved_out_of(messages, open) },
+            MailboxRole::Flagged
+            | MailboxRole::Important
+            | MailboxRole::Drafts
+            | MailboxRole::Sent
+            | MailboxRole::AllMail => return None,
         };
-        let from = match open {
-            Scope::Mailbox(open) if holds(open) => Some(open),
-            _ => None,
-        };
-        MailIntent::new(Action::Move { to, from }, messages.iter().copied())
+        Some(MailIntent::new(action, messages.iter().copied()))
     }
 
-    /// What letting go of `messages`, carried out of the `open` scope, on mailbox `to` does: what
-    /// its role says is done to mail that goes there, as the command of that name does it, and to a
-    /// folder or label of the person's, Move to…. `conversations` are what their rows show whole, as
-    /// [`reach`](Self::reach) takes them. `None` where they can't be moved together
+    /// The mailbox moving `messages` from the `open` scope takes them out of: the open one, while any
+    /// of them is in it.
+    fn moved_out_of(&self, messages: &[MessageId], open: Scope) -> Option<MailboxId> {
+        let Scope::Mailbox(open) = open else { return None };
+        let holds = |id: &MessageId| self.message(*id).is_some_and(|message| message.mailboxes.contains(&open));
+        messages.iter().any(holds).then_some(open)
+    }
+
+    /// What letting go of `messages`, carried out of the `open` scope, on mailbox `to` does at `now`:
+    /// moves them there ([`move_to`](Self::move_to)), as far into `conversations`, what their rows show
+    /// whole, as that goes ([`reach`](Self::reach)). `None` where they can't be moved together
     /// ([`move_targets`](Self::move_targets)), or nothing would change.
     pub fn file_into(
         &self,
@@ -58,6 +86,7 @@ impl MailStore {
         to: MailboxId,
         open: Scope,
         conversations: &[Vec<MessageId>],
+        now: Timestamp,
     ) -> Option<MailIntent> {
         let mailbox = self.mailbox(to)?;
         let carried: Vec<&Message> = messages.iter().filter_map(|id| self.message(*id)).collect();
@@ -65,55 +94,72 @@ impl MailStore {
             return None;
         }
         let ids: Vec<MessageId> = carried.iter().map(|message| message.id).collect();
-        let action = match mailbox.role {
-            MailboxRole::Inbox => Action::MoveToInbox,
-            MailboxRole::Archive => Action::Archive,
-            MailboxRole::Junk => Action::MarkJunk,
-            MailboxRole::Trash => Action::Trash,
-            MailboxRole::Custom => self.move_to(&ids, to, open).action,
-            MailboxRole::Flagged
-            | MailboxRole::Important
-            | MailboxRole::Drafts
-            | MailboxRole::Sent
-            | MailboxRole::AllMail => return None,
-        };
-        let reached = self.reach(&action, &ids, conversations);
+        let MailIntent { action, messages } = self.move_to(&ids, to, open)?;
+        let reached = self.reach(&action, &messages, conversations);
         let intent = MailIntent::new(action, reached);
-        self.would_change(&intent).then_some(intent)
+        self.would_change(&intent, now).then_some(intent)
     }
 
     /// The messages `action` on `messages` goes on, as Gmail's go on a conversation whole, each
     /// once. `conversations` are what the rows of `messages` show, each whole
     /// ([`Gathering::whole_rows`](crate::Gathering::whole_rows)).
     ///
-    /// A mark (read, important) goes on all of a conversation, and a flag as Gmail's star: on, on
-    /// the newest message of each that shows none; off, off every message that has one, listed or
-    /// not. Trash and Junk go on all of it too, so a conversation thrown away leaves no row in Sent,
-    /// though Trash leaves a draft of an answer still being written, and Junk whatever the person
-    /// wrote ([`apply`](Self::apply)). What takes it out of the Inbox (archive, move, snooze, mute)
-    /// goes on `messages` and on whatever of it is in an Inbox or to come back to one, so a
-    /// conversation chosen in Sent or under a label leaves the Inbox too, and one the person has
-    /// dealt with doesn't come back; and a move, on whatever is in the mailbox it moves out of.
-    /// Anything else goes on `messages` alone.
+    /// What ends a mark ends it on all of a conversation, which shows it while any message of it does,
+    /// listed or not. What starts one starts it as Gmail does: unread, on the newest message of each
+    /// that is read, of those that came to the person; flagged, on the newest of each that shows none;
+    /// important, on all of it but drafts. A label is one of these: taken off, it comes off all that
+    /// wears it; put on, it goes on all but drafts.
+    ///
+    /// Trash and Junk go on all of it too, so a conversation thrown away leaves no row in Sent, though
+    /// Trash leaves a draft of an answer still being written, and Junk whatever the person wrote
+    /// ([`apply`](Self::apply)). What takes it out of the Inbox (archive, move, snooze, mute) goes on
+    /// `messages` and on whatever of it is in an Inbox or to come back to one, so a conversation chosen
+    /// in Sent or under a label leaves the Inbox too, and one the person has dealt with doesn't come
+    /// back; and a move, on whatever is in the mailbox it moves out of. What brings it back to the Inbox
+    /// goes on all of it that lies in Trash or in Junk, as what deletes it for good does, and, where
+    /// mail has labels, on all that is kept too, wherever else it is; out of a folder, on `messages`.
+    /// The person's own stays in Sent. What sorts mail into the Inbox's tabs goes on `messages` alone.
     pub fn reach(&self, action: &Action, messages: &[MessageId], conversations: &[Vec<MessageId>]) -> Vec<MessageId> {
         let whole = || conversations.iter().flatten().copied();
+        let unread = |id: &MessageId| self.message(*id).is_some_and(|message| !message.is_read());
         let flagged = |id: &MessageId| self.message(*id).is_some_and(Message::is_flagged);
+        let held = |ids: &Vec<MessageId>| ids.iter().filter_map(|id| self.message(*id)).collect::<Vec<_>>();
+        let written = |message: &Message| !self.lies_in(message, MailboxRole::Drafts);
+        let received = |message: &Message| written(message) && !self.is_theirs(message);
         let with: &dyn Fn(&Message) -> bool = match action {
-            Action::MarkRead(_) | Action::MarkImportant(_) => return whole().collect(),
+            Action::MarkRead(true) | Action::MarkImportant(false) => return whole().collect(),
+            Action::MarkRead(false) => {
+                let read = conversations.iter().filter(|conversation| !conversation.iter().any(unread));
+                return read.flat_map(|conversation| self.newest_of(conversation, &[&received, &written])).collect();
+            }
             Action::Flag(false) => return whole().filter(flagged).collect(),
             Action::Flag(true) => {
                 let unflagged = conversations.iter().filter(|conversation| !conversation.iter().any(flagged));
-                return unflagged.flat_map(|conversation| self.newest_of(conversation)).collect();
+                return unflagged.flat_map(|conversation| self.newest_of(conversation, &[&written])).collect();
             }
-            Action::Trash => &|message| !self.lies_in(message, MailboxRole::Drafts),
+            Action::MarkImportant(true) => {
+                let marked = conversations.iter().flat_map(|conversation| self.but_drafts(&held(conversation)));
+                return marked.map(|message| message.id).collect();
+            }
+            Action::Trash => &written,
             Action::MarkJunk => &|_| true,
             Action::Archive | Action::Snooze { .. } | Action::Mute(_) => &|message| self.is_for_the_inbox(message),
             Action::Move { from, .. } => {
                 &|message| self.is_for_the_inbox(message) || from.is_some_and(|from| message.mailboxes.contains(&from))
             }
-            Action::MoveToInbox | Action::Labels { .. } | Action::Sort(_) | Action::DeleteForever => {
-                return messages.to_vec();
+            Action::MoveToInbox => &|message| self.is_discarded(message) || self.wears_labels(message),
+            Action::DeleteForever => &|message| self.is_discarded(message),
+            Action::Labels { add, remove } => {
+                let labelled = |conversation: &Vec<MessageId>| {
+                    let messages = held(conversation);
+                    let put_on = if add.is_empty() { Vec::new() } else { self.but_drafts(&messages) };
+                    let wears = |message: &Message| message.mailboxes.iter().any(|label| remove.contains(label));
+                    let goes_on = |message: &&Message| put_on.contains(message) || wears(message);
+                    messages.into_iter().filter(goes_on).map(|message| message.id).collect::<Vec<_>>()
+                };
+                return conversations.iter().flat_map(labelled).collect();
             }
+            Action::Sort(_) => return messages.to_vec(),
         };
         let mut reach = messages.to_vec();
         for id in whole() {
@@ -160,18 +206,28 @@ impl MailStore {
     }
 
     /// Whether `message` is in an Inbox, or snoozed, to come back to one.
-    fn is_for_the_inbox(&self, message: &Message) -> bool {
+    pub(super) fn is_for_the_inbox(&self, message: &Message) -> bool {
         self.lies_in(message, MailboxRole::Inbox) || self.snoozed_until(message.id).is_some()
     }
 
-    /// The newest message of `conversation`, oldest first, by every copy of it: a draft only where it
-    /// holds nothing else.
-    fn newest_of(&self, conversation: &[MessageId]) -> Vec<MessageId> {
-        let is_draft = |id: &MessageId| self.message(*id).is_some_and(|m| self.lies_in(m, MailboxRole::Drafts));
+    /// The newest message of `conversation`, oldest first, by every copy of it, of those that are as
+    /// `sought` first asks; where none is, as it asks next, and in the end whatever it is.
+    fn newest_of(&self, conversation: &[MessageId], sought: &[&dyn Fn(&Message) -> bool]) -> Vec<MessageId> {
         let mut messages = self.by_copies(conversation);
-        let newest = messages.iter().rposition(|copies| !copies.all.iter().any(is_draft));
-        let newest = newest.or(messages.len().checked_sub(1));
+        let newest_that = |is: &&dyn Fn(&Message) -> bool| {
+            let is = |id: &MessageId| self.message(*id).is_some_and(is);
+            messages.iter().rposition(|copies| copies.all.iter().all(is))
+        };
+        let newest = sought.iter().find_map(newest_that).or(messages.len().checked_sub(1));
         newest.map(|at| messages.swap_remove(at).all).unwrap_or_default()
+    }
+
+    /// The messages of `conversation` but its drafts, which take no mark or label put on it; those too
+    /// where it holds nothing else.
+    pub(super) fn but_drafts<'a>(&self, conversation: &[&'a Message]) -> Vec<&'a Message> {
+        let is_draft = |message: &&&Message| self.lies_in(message, MailboxRole::Drafts);
+        let rest: Vec<&Message> = conversation.iter().filter(|message| !is_draft(message)).copied().collect();
+        if rest.is_empty() { conversation.to_vec() } else { rest }
     }
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::sync::tests::{HOME, WORK, at, header, inbox, listed, named, store, upserts};
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 use crate::{Flags, Header, MailboxRole};
 
 /// A message of HOME's inbox, read, which came `seconds` in and answers `answers`.
@@ -82,9 +82,9 @@ fn a_conversation_whose_message_went_is_found_by_what_is_left_of_it() {
     let (one, two) = (come(&mut store, "one", 10, &[]), come(&mut store, "two", 20, &["one"]));
     let deed = store.note_deed(two, Action::Archive, at(30)).unwrap();
     assert_eq!(store.done_to(deed), Some(two));
-    store.apply(&MailIntent::one(Action::DeleteForever, two), at(31)).unwrap();
+    delete_forever(&mut store, &[two], at(31));
     assert_eq!(store.done_to(deed), Some(one));
-    store.apply(&MailIntent::one(Action::DeleteForever, one), at(31)).unwrap();
+    delete_forever(&mut store, &[one], at(31));
     assert_eq!(store.done_to(deed), None);
 }
 

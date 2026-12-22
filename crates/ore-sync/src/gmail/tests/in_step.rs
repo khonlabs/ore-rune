@@ -266,6 +266,10 @@ impl Run {
         self.log.push(format!("here: {action:?} {name}"));
         let before = self.shown(message);
         let is_deleted = action == Action::DeleteForever;
+        if is_deleted {
+            // Only what lies in Trash is deleted for good: it is thrown away first.
+            self.store.apply(&MailIntent::one(Action::Trash, message), self.now).unwrap();
+        }
         let undo = self.store.apply(&MailIntent::one(action, message), self.now).unwrap();
         if is_deleted {
             self.meant.retain(|(id, _), _| *id != name);

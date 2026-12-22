@@ -42,7 +42,7 @@ impl App {
     /// or nothing would change.
     pub(crate) fn filing(&self, carried: &Carried, mailbox: MailboxId) -> Option<MailIntent> {
         let conversations = message_list::whole_rows(self, carried.0.iter().copied());
-        self.store.file_into(&carried.0, mailbox, self.scope, &conversations)
+        self.store.file_into(&carried.0, mailbox, self.scope, &conversations, format::now())
     }
 }
 

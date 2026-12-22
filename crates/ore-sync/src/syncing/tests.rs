@@ -347,7 +347,10 @@ fn a_message_the_server_wont_delete_comes_back() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
     server.protect(reference("m1"));
-    store.apply(&MailIntent::one(Action::DeleteForever, named(&store, "m1")), at(10)).unwrap();
+    let m1 = named(&store, "m1");
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&MailIntent::one(action, m1), at(10)).unwrap();
+    }
     assert_eq!(store.message_named(ACCOUNT, &reference("m1")), None);
 
     let job = syncing.wake(&mut store, at(10));

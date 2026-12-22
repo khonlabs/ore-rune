@@ -207,7 +207,9 @@ fn closing_deletes_the_copy_an_upload_on_its_way_leaves_of_a_draft_gone_since() 
     let draft = save_plans(&mut rt);
     rt.frame(1.0 / 60.0);
     uploading.recv_timeout(Duration::from_secs(10)).expect("the draft is on its way");
-    rt.state.store.apply(&MailIntent::one(Action::DeleteForever, draft), format::now()).unwrap();
+    for action in [Action::Trash, Action::DeleteForever] {
+        rt.state.store.apply(&MailIntent::one(action, draft), format::now()).unwrap();
+    }
 
     rt.update(|app, tx| app.close(tx));
     // Long enough for the server to keep the copy, had closing not waited for it.

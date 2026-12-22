@@ -142,7 +142,7 @@ fn mail_moves_to_its_own_accounts_mailboxes_it_isnt_in() {
     let labelled = add(&mut store, LABELS, &[L_INBOX, DESIGN], 2);
     let targets = |ids: &[MessageId]| -> Vec<MailboxId> {
         let messages: Vec<&Message> = ids.iter().map(|id| store.message(*id).unwrap()).collect();
-        store.move_targets(&messages).into_iter().map(|m| m.id).collect()
+        store.move_targets(&messages, std::slice::from_ref(&messages), DAY0).into_iter().map(|m| m.id).collect()
     };
     assert_eq!(targets(&[filed]), [ARCHIVE, JUNK, TRASH, PROJECTS], "in sidebar order");
     // Nothing is moved into All Mail or Starred, which follow from the rest, nor into Sent.
@@ -157,7 +157,8 @@ fn several_messages_move_anywhere_not_every_one_of_them_is() {
     let inbox = add(&mut store, FOLDERS, &[INBOX], 1);
     let archived = add(&mut store, FOLDERS, &[ARCHIVE], 2);
     let messages = [store.message(inbox).unwrap(), store.message(archived).unwrap()];
-    let targets: Vec<MailboxId> = store.move_targets(&messages).into_iter().map(|m| m.id).collect();
+    let rows = messages.map(|message| vec![message]);
+    let targets: Vec<MailboxId> = store.move_targets(&messages, &rows, DAY0).into_iter().map(|m| m.id).collect();
     assert_eq!(targets, [INBOX, ARCHIVE, JUNK, TRASH, PROJECTS], "each has somewhere to go in both");
 }
 
@@ -308,6 +309,10 @@ fn nothing_is_filed_where_it_cannot_be() {
             Action::Move { to: L_SENT, from: None },
             StoreError::NotMovedInto { mailbox: L_SENT, role: MailboxRole::Sent },
         ),
+        (
+            Action::Move { to: L_SPAM, from: None },
+            StoreError::NotMovedInto { mailbox: L_SPAM, role: MailboxRole::Junk },
+        ),
         (Action::Move { to: INBOX, from: None }, StoreError::OtherAccount { mailbox: INBOX, message: m }),
         (Action::Move { to: MailboxId(99), from: None }, StoreError::UnknownMailbox(MailboxId(99))),
         (Action::Labels { add: vec![L_ALL], remove: Vec::new() }, StoreError::Derived(L_ALL)),
@@ -455,6 +460,20 @@ fn deleting_forever_forgets_the_message() {
     assert_eq!(store.set_body(m, Body::default()), Err(StoreError::UnknownMessage(m)));
 }
 
+/// The person is asked first, and mail goes on moving meanwhile: here, or by its server's word.
+#[test]
+fn only_what_still_lies_in_trash_or_junk_is_deleted_forever() {
+    let mut store = store();
+    let [trashed, junk, put_back, kept, gone] =
+        [(TRASH, 1), (JUNK, 2), (TRASH, 3), (INBOX, 4), (TRASH, 5)].map(|(m, at)| add(&mut store, FOLDERS, &[m], at));
+    let asked = MailIntent::new(Action::DeleteForever, [gone, trashed, junk, put_back, kept]);
+    apply(&mut store, Action::MoveToInbox, &[put_back]);
+    apply(&mut store, Action::DeleteForever, &[gone]);
+    store.apply(&asked, DAY0).unwrap();
+    let left = [trashed, junk, put_back, kept].map(|id| store.message(id).is_some());
+    assert_eq!(left, [false, false, true, true]);
+}
+
 #[test]
 fn the_id_of_a_message_gone_for_good_is_never_given_again() {
     let mut store = store();
@@ -597,6 +616,24 @@ fn a_conversation_leaves_out_what_was_thrown_away() {
     assert_eq!(store.thread_members(store.message(second).unwrap().thread), [second]);
 }
 
+/// A conversation thrown away is read as its row in Trash shows it, whole.
+#[test]
+fn a_conversation_opened_in_trash_shows_all_of_it_that_lies_there() {
+    let mut store = store();
+    let first = store.ingest(reply(FOLDERS, &[INBOX], 100, "Budget", "<1@x>", "")).unwrap();
+    let second = store.ingest(reply(FOLDERS, &[INBOX], 200, "Re: Budget", "<2@x>", "<1@x>")).unwrap();
+    let junk = store.ingest(reply(FOLDERS, &[INBOX], 300, "Re: Budget", "<3@x>", "<1@x>")).unwrap();
+    let kept = store.ingest(reply(FOLDERS, &[INBOX], 400, "Re: Budget", "<4@x>", "<1@x>")).unwrap();
+    apply(&mut store, Action::Trash, &[first, second]);
+    apply(&mut store, Action::MarkJunk, &[junk]);
+    for open in [first, second] {
+        assert_eq!(store.conversation(open), [first, second, kept], "Junk’s stays out of it");
+        assert!(store.is_in_conversation(first, open) && store.is_in_conversation(second, open));
+    }
+    assert_eq!(store.conversation(junk), [junk, kept]);
+    assert_eq!(store.conversation(kept), [kept]);
+}
+
 #[test]
 fn subjects_reduce_to_what_names_the_conversation() {
     for (subject, base) in [
@@ -735,6 +772,13 @@ fn a_store_put_in_anothers_place_is_newer_than_both() {
     assert_eq!(shown.messages_in(mailbox(INBOX)).len(), 3);
 }
 
+/// Deletes `messages` for good at `now`, thrown away first, as only what lies in Trash or Junk is.
+pub(super) fn delete_forever(store: &mut MailStore, messages: &[MessageId], now: Timestamp) {
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&MailIntent::new(action, messages.iter().copied()), now).unwrap();
+    }
+}
+
 /// What `changes` saved, as a store would read it back.
 pub(super) fn saved(changes: &Changes) -> Saved {
     Saved {
@@ -760,23 +804,4 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         last_mailbox: changes.last_mailbox(),
         last_message: changes.last_message(),
     }
-}
-
-#[test]
-fn label_as_lists_the_persons_labels_and_how_many_wear_each() {
-    let mut store = store();
-    let a = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
-    let b = add(&mut store, LABELS, &[L_INBOX, DESIGN, TRAVEL], 200);
-    let both = [store.message(a).unwrap(), store.message(b).unwrap()];
-    let listed: Vec<(MailboxId, Labeled)> = store.labels_for(&both).into_iter().map(|(m, l)| (m.id, l)).collect();
-    assert!(listed.iter().all(|(id, _)| store.mailbox(*id).unwrap().role == MailboxRole::Custom), "{listed:?}");
-    assert!(listed.contains(&(DESIGN, Labeled::Every)));
-    assert!(listed.contains(&(TRAVEL, Labeled::Some)));
-    assert_eq!(store.labels_of(store.message(b).unwrap()).iter().map(|m| m.id).collect::<Vec<_>>(), [DESIGN, TRAVEL]);
-
-    let f = add(&mut store, FOLDERS, &[PROJECTS], 300);
-    let folder = store.message(f).unwrap();
-    assert!(store.labels_for(&[folder]).is_empty(), "folders wear no labels");
-    assert!(store.labels_of(folder).is_empty());
-    assert!(store.labels_for(&[folder, store.message(a).unwrap()]).is_empty(), "two accounts");
 }

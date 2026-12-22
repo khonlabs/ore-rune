@@ -896,3 +896,28 @@ fn a_row_names_the_labels_it_wears_but_the_one_the_list_shows() {
     let rt = window(Scope::Mailbox(fixture::DESIGN));
     assert!(!named(&rt, design).contains("labelled"), "the list shows Design: no chip says so again");
 }
+
+/// Gmail's chips are a conversation's: a label on one message of it, its reply in Sent even, shows.
+#[test]
+fn by_conversation_a_row_names_the_labels_of_every_message_of_it() {
+    let mut rt = window(Scope::Mailbox(fixture::WORK_INBOX));
+    let received = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
+    let sent = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_SENT)).into_owned();
+    let conversation = rt.state.store.conversation_at(received);
+    let reply = *conversation.iter().find(|id| sent.contains(id)).expect("the person answered it");
+    let on = Action::Labels { add: vec![fixture::RELEASE], remove: Vec::new() };
+    rt.update(|s, _| {
+        s.store.apply(&MailIntent::one(on, reply), Timestamp::UNIX_EPOCH).unwrap();
+    });
+    let named = |rt: &mut Runtime<Host>, conversations| {
+        rt.update(|s, _| s.conversations = conversations);
+        rt.frame(1.0 / 60.0);
+        let keys: Vec<String> = conversation.iter().map(|id| format!("message-{}", id.0)).collect();
+        let rows = rt.elements().into_iter().filter(|e| e.key.as_ref().is_some_and(|key| keys.contains(key)));
+        let names: Vec<String> = rows.filter_map(|row| row.label).collect();
+        assert!(!names.is_empty(), "the Inbox lists it");
+        names.iter().any(|name| name.contains("labelled") && name.contains("Release"))
+    };
+    assert!(!named(&mut rt, false), "a message's row names its own");
+    assert!(named(&mut rt, true));
+}

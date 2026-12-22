@@ -63,7 +63,7 @@ impl MailStore {
             // An account that mail was kept out of the inbox of has one: nothing else refuses it.
             if as_kept_out
                 && self.snoozed_until(id).is_none()
-                && let Ok(in_inbox) = self.placement_after(&Action::MoveToInbox, message, account)
+                && let Ok(in_inbox) = self.placement_after(&Action::MoveToInbox, message, account, now)
             {
                 self.place(id, &in_inbox, now);
             }

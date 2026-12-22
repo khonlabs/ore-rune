@@ -7,7 +7,7 @@ use crate::{
 use crate::store::sync::tests::{
     HOME, WORK, at, header, home_listing, inbox, listed, mailbox, name, named, reference, upserts, work_listing,
 };
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 
 /// Both accounts with their servers' mail: HOME's server holds "1", "2" and "3" in its Inbox,
 /// and WORK's holds "w1" with the Design label in its Inbox. Its changes not yet taken, they save
@@ -346,7 +346,7 @@ fn the_servers_word_on_a_moved_message_may_have_come_before_its_answer() {
 fn a_message_deleted_for_good_is_deleted_from_its_server_and_stays_gone() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::DeleteForever, &[one], 0);
+    delete_forever(&mut store, &[one], at(0));
     assert_eq!(store.message(one), None);
     assert_eq!(store.requests_due(HOME), Some(at(0)), "with no hold: it can't be taken back");
 
@@ -364,7 +364,7 @@ fn a_message_deleted_for_good_is_deleted_from_its_server_and_stays_gone() {
 fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_of_there() {
     let mut store = synced();
     let w1 = named(&store, WORK, "w1");
-    act(&mut store, Action::DeleteForever, &[w1], 0);
+    delete_forever(&mut store, &[w1], at(0));
     let calls = store.claim(WORK, at(0));
     store.answer(&calls[0], done(), at(1));
     assert_eq!((store.requests_due(WORK), store.pending_work(WORK).changes), (None, 0), "nothing more to ask");
@@ -384,7 +384,7 @@ fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_o
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![header("w1", &["INBOX"], 40)])).unwrap();
     let back = named(&store, WORK, "w1");
     assert_eq!(shown_in(&store, back), [mailbox(&store, WORK, "INBOX")], "put back elsewhere, it is wanted");
-    act(&mut store, Action::DeleteForever, &[back], 10);
+    delete_forever(&mut store, &[back], at(10));
     assert_eq!(store.claim(WORK, at(10)), [call(WORK, Work::DeleteForever, &["w1"], 1)], "and can go again");
 }
 
@@ -392,7 +392,7 @@ fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_o
 fn a_message_deleted_for_good_is_remembered_no_longer_than_gmail_keeps_it() {
     let mut store = synced();
     let w1 = named(&store, WORK, "w1");
-    act(&mut store, Action::DeleteForever, &[w1], 0);
+    delete_forever(&mut store, &[w1], at(0));
     let calls = store.claim(WORK, at(0));
     store.answer(&calls[0], done(), at(1));
     store.take_changes();
@@ -408,7 +408,7 @@ fn a_message_deleted_for_good_is_remembered_no_longer_than_gmail_keeps_it() {
 fn a_message_gone_from_its_server_needs_deleting_no_more() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::DeleteForever, &[one], 0);
+    delete_forever(&mut store, &[one], at(0));
     store.claim(HOME, at(0));
     store.answer(&call(HOME, Work::DeleteForever, &["1"], 1), Outcome::Later, at(1));
 
@@ -423,7 +423,7 @@ fn a_message_deleted_while_its_move_was_asked_is_deleted_under_the_name_the_move
     let one = named(&store, HOME, "1");
     act(&mut store, Action::Archive, &[one], 0);
     let calls = store.claim(HOME, at(5));
-    act(&mut store, Action::DeleteForever, &[one], 6);
+    delete_forever(&mut store, &[one], at(6));
 
     store.answer(&calls[0], Outcome::Done { renamed: vec![(reference("1"), reference("Archive/7"))] }, at(7));
     assert_eq!(store.claim(HOME, at(7)), [call(HOME, Work::DeleteForever, &["Archive/7"], 1)]);
@@ -433,7 +433,7 @@ fn a_message_deleted_while_its_move_was_asked_is_deleted_under_the_name_the_move
 fn a_server_that_refuses_to_delete_a_message_keeps_it() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::DeleteForever, &[one], 0);
+    delete_forever(&mut store, &[one], at(0));
     let calls = store.claim(HOME, at(0));
     store.answer(&calls[0], Outcome::Refused, at(1));
 
@@ -502,7 +502,7 @@ fn what_an_account_has_yet_to_ask_its_server_counts_as_lost_with_it() {
     act(&mut store, Action::Archive, &[one], 0);
     store.claim(HOME, at(5));
     act(&mut store, Action::Flag(true), &[one], 6);
-    act(&mut store, Action::DeleteForever, &[two], 6);
+    delete_forever(&mut store, &[two], at(6));
     assert_eq!(store.pending_work(HOME).changes, 2, "one message changed, one deleted");
     assert_eq!(store.pending_work(WORK).changes, 0);
 
@@ -519,7 +519,7 @@ fn what_a_server_was_being_asked_is_asked_again_when_ore_opens() {
     act(&mut store, Action::Archive, &[one], 0);
     store.claim(HOME, at(5));
     act(&mut store, Action::Flag(true), &[two], 6);
-    act(&mut store, Action::DeleteForever, &[three], 6);
+    delete_forever(&mut store, &[three], at(6));
     let changes = store.take_changes();
     assert_eq!(changes.request(one), store.request(one));
     assert_eq!(changes.waiting(two), Some(at(6)));

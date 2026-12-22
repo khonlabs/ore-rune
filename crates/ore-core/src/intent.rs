@@ -34,8 +34,9 @@ pub enum Action {
     MarkJunk,
     /// Back to the inbox: Not Junk, or out of Trash.
     MoveToInbox,
-    /// Into `to`, out of where it was. With labels, `from` is the mailbox it was moved out of (the
-    /// one being viewed), whose label comes off along with Inbox.
+    /// Into `to`, a folder or label of the person's, out of where it was. With labels, `from` is the
+    /// mailbox it was moved out of (the one being viewed), whose label comes off along with Inbox.
+    /// Where the person points at any mailbox, [`crate::MailStore::move_to`] says which action it is.
     Move {
         to: MailboxId,
         from: Option<MailboxId>,
@@ -56,7 +57,7 @@ pub enum Action {
     /// Into a tab of the Inbox, with all the mail of their senders, that comes and that is here,
     /// left where it is filed ([`crate::Account::sorted`]). Ore's alone: no server hears of it.
     Sort(Category),
-    /// Gone for good. Can't be undone.
+    /// Gone for good, out of Trash or Junk: mail kept is thrown away first. Can't be undone.
     DeleteForever,
 }
 
@@ -77,15 +78,16 @@ impl Action {
     }
 
     /// Whether the action holds for a conversation only once it is done to every message of it. A
-    /// conversation is in the Inbox, unread, flagged or important while any message of it is, as
-    /// Gmail has it: what ends that goes on them all, those Ore has yet to hear of too
-    /// ([`crate::MailStore::reach_brought`]); what starts it goes on one.
+    /// conversation is in the Inbox, unread, flagged, important or under a label while any message of
+    /// it is, as Gmail has it: what ends that goes on them all, those Ore has yet to hear of too
+    /// ([`crate::MailStore::reach_brought`]); what starts it needs but one.
     pub fn needs_every_message(&self) -> bool {
         match self {
             Self::MarkRead(on) | Self::Mute(on) => *on,
             Self::Flag(on) | Self::MarkImportant(on) => !on,
             Self::Archive | Self::Trash | Self::MarkJunk | Self::Move { .. } | Self::Snooze { .. } => true,
-            Self::MoveToInbox | Self::Labels { .. } | Self::Sort(_) | Self::DeleteForever => false,
+            Self::Labels { remove, .. } => !remove.is_empty(),
+            Self::MoveToInbox | Self::Sort(_) | Self::DeleteForever => false,
         }
     }
 

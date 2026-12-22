@@ -1,6 +1,7 @@
 use jiff::SignedDuration;
 
 use crate::store::sync::tests::{HOME, WORK, at, header, inbox, listed, mailbox, name, named, reference, upserts};
+use crate::store::tests::delete_forever;
 use crate::{
     Action, Category, ChangeSet, Cursors, Flags, Header, MailIntent, MailStore, Outcome, RemoteRef, Standing, Survey,
     SyncCursor, SyncScope,
@@ -157,7 +158,7 @@ fn what_a_search_says_of_a_message_deleted_for_good_since_doesnt_bring_it_back()
     let mail = || upserts(SyncScope::Account, vec![header("w1", &["INBOX"], 5)]);
     store.apply_changes(WORK, mail()).unwrap();
     let deleted = named(&store, WORK, "w1");
-    store.apply(&MailIntent::one(Action::DeleteForever, deleted), at(0)).unwrap();
+    delete_forever(&mut store, &[deleted], at(0));
     assert_eq!(store.take_thread(WORK, &Cursors::new(), vec![mail()]).unwrap(), [], "yet to be asked");
     let calls = store.claim(WORK, at(0));
     store.answer(&calls[0], done(), at(1));
@@ -207,7 +208,7 @@ fn mail_a_survey_finds_ore_lacks_is_asked_for_unless_sync_brings_it_first() {
     let mail = ["deleted", "here"].map(|remote| header(remote, &["INBOX"], 5));
     store.apply_changes(HOME, upserts(inbox(), mail.into())).unwrap();
     let deleted = named(&store, HOME, "deleted");
-    store.apply(&MailIntent::one(Action::DeleteForever, deleted), at(0)).unwrap();
+    delete_forever(&mut store, &[deleted], at(0));
 
     let mail = ["deleted", "here", "missed", "late"].map(|remote| header(remote, &["INBOX"], 5));
     let survey = Survey {
@@ -232,7 +233,8 @@ fn a_survey_only_points_out_a_message_deleted_for_good_and_reading_it_decides() 
     let mail = |mailbox| vec![header("w1", &[mailbox], 5)];
     store.apply_changes(WORK, ChangeSet { cursor: Some(cursor("A")), ..ChangeSet::new(SyncScope::Account) }).unwrap();
     store.apply_changes(WORK, upserts(SyncScope::Account, mail("INBOX"))).unwrap();
-    store.apply(&MailIntent::one(Action::DeleteForever, named(&store, WORK, "w1")), at(0)).unwrap();
+    let w1 = named(&store, WORK, "w1");
+    delete_forever(&mut store, &[w1], at(0));
     let calls = store.claim(WORK, at(0));
     store.answer(&calls[0], done(), at(1));
 

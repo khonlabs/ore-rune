@@ -22,7 +22,8 @@ sources:
   outbox ของ Ore. Gmail ไม่มีเครื่องหมายของมันในเอกสารของ API หรือ IMAP จึงดูจากสิ่งที่เอกสารบอก: วันที่ของเมลคือเวลาที่มันจะไป
   และ Gmail ติด Sent ให้ทุกฉบับที่ส่งแล้ว, Drafts ให้ draft — `MailStore::scheduled_for(message, now)` = เมลจาก address ที่ account
   ส่งได้ ลงวันที่ข้างหน้า และไม่อยู่ใน Sent, Drafts, Inbox, Trash, Junk; เฉพาะ account ที่ใช้ label (ใน folder เมลที่ส่งแล้วย้ายไปไหนก็ได้).
-  ไม่เก็บลง disk เพราะตามจากเมลเอง. reader บอก "Scheduled for …" แทนวันที่ (การ์ดและ bubble) และเมื่อเปิดขยายบอกว่ายังไม่ได้ส่ง
+  ไม่เก็บลง disk เพราะตามจากเมลเอง. มันเป็นเมลของผู้ใช้เองเหมือนที่อยู่ใน Sent และ Drafts (`is_own_outside_inbox`): Junk ทั้ง
+  conversation ไม่แตะมัน จึงยังไปตามเวลา. reader บอก "Scheduled for …" แทนวันที่ (การ์ดและ bubble) และเมื่อเปิดขยายบอกว่ายังไม่ได้ส่ง
   และให้ไปแก้หรือยกเลิกใน Gmail (API ไม่มีทางยกเลิก); แถวใน list มีนาฬิกา (`message-{id}-scheduled`,
   `Gathered::scheduled` = ฉบับแรกที่จะไป). `App::follow_scheduled` ปลุกหน้าต่างตอนถึงเวลา (`next_scheduled` อ่านแค่หัวของ
   list เรียงใหม่สุดก่อนของแต่ละ account); ส่งแล้วเป็นอย่างไรมากับ sync ถัดไป

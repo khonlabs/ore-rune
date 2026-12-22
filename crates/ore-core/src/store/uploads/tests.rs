@@ -2,7 +2,7 @@ use crate::fixture::{self, PERSONAL};
 use crate::store::sync::tests::{
     HOME, WORK, at, header, home_listing, listed, mailbox, name, named, reference, store, upserts, work_listing,
 };
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 use crate::{
     Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
     MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider, Refile,
@@ -832,9 +832,7 @@ fn a_draft_deleted_for_good_never_comes_back_from_an_upload_in_doubt() {
     let id = save(&mut store, "Friday?", 0);
     let unanswered = claim(&mut store, 5);
     store.answer_save(&unanswered, SaveOutcome::Later, at(6));
-    for action in [Action::Trash, Action::DeleteForever] {
-        store.apply(&MailIntent { action, messages: vec![id] }, at(7)).unwrap();
-    }
+    delete_forever(&mut store, &[id], at(7));
 
     let drafts = SyncScope::Mailbox(name("Drafts"));
     store.apply_changes(HOME, upserts(drafts, vec![copy_in_drafts("D1", Some("D-1"), 5)])).unwrap();

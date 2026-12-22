@@ -1,7 +1,7 @@
 use super::*;
 use crate::fixture::{self, PERSONAL_ARCHIVE, PERSONAL_INBOX, WORK_INBOX};
 use crate::store::sync::tests::{self as server, HOME, WORK, inbox, listed, mailbox, name, named, reference, upserts};
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 use crate::{Address, ChangeSet, Flags, Header, Outcome, Scope, SyncScope, Undo};
 
 fn at(seconds: i64) -> Timestamp {
@@ -101,7 +101,7 @@ fn snoozes_are_saved_and_go_with_their_message() {
     let mut restored = MailStore::restore(saved(&whole.take_changes())).unwrap();
     assert_eq!(restored.snoozed_until(id), Some(at(3600)));
 
-    restored.apply(&MailIntent::one(Action::DeleteForever, id), at(5)).unwrap();
+    delete_forever(&mut restored, &[id], at(5));
     assert_eq!(restored.snooze_due(), None, "gone with it");
 }
 
@@ -122,6 +122,21 @@ fn the_persons_own_sent_mail_and_drafts_stay_where_they_are_neither_archived_nor
     assert_eq!((store.snoozed_until(sent), store.snoozed_until(draft)), (None, None));
     assert_eq!(mailboxes(inbox), [PERSONAL_ARCHIVE]);
     assert_eq!(store.snoozed_until(inbox), Some(at(3_600)), "what is in the Inbox is snoozed");
+}
+
+/// Gmail lets the person put what they sent in their Inbox: set aside from there, it comes back there.
+#[test]
+fn the_persons_own_mail_snoozed_from_the_inbox_comes_back_to_it() {
+    let mut store = store();
+    let sent = in_scope(&store, Scope::Mailbox(fixture::WORK_SENT))[0];
+    let in_inbox = Action::Labels { add: vec![WORK_INBOX], remove: Vec::new() };
+    store.apply(&MailIntent::one(in_inbox, sent), at(0)).unwrap();
+    snooze(&mut store, sent, at(3600));
+    snooze(&mut store, sent, at(7200));
+    assert_eq!(store.snoozed_until(sent), Some(at(7200)), "put off again");
+    assert_eq!(store.wake_snoozed(at(7200)), [sent]);
+    assert!(in_scope(&store, Scope::Mailbox(WORK_INBOX)).contains(&sent));
+    assert_eq!(store.snoozed_until(sent), None);
 }
 
 #[test]

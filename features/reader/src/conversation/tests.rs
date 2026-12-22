@@ -250,7 +250,9 @@ fn the_wheel_over_a_message_scrolls_the_whole_conversation() {
 fn a_message_gone_from_the_store_while_open_says_so() {
     let (mut rt, open, _) = design();
     rt.update(|host, _| {
-        host.store.apply(&MailIntent::one(Action::DeleteForever, open), fixture::DAY0).unwrap();
+        for action in [Action::Trash, Action::DeleteForever] {
+            host.store.apply(&MailIntent::one(action, open), fixture::DAY0).unwrap();
+        }
     });
     settle(&mut rt);
     let shown = texts(&rt);
