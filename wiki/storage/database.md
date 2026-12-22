@@ -82,7 +82,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
   - secret ที่ต้องลืม (V15): `secret_to_forget` (account id, ไม่มี foreign key: account ไปแล้ว) — `Changes::secrets_to_forget()`
     / `secrets_forgotten()`, save ใน transaction เดียวกับการลบ account
-  - `scrub()` — ร่องรอยที่ `secure_delete` ไม่ถึง: FTS5 `optimize` ของ `search_words` และ `search_thai` (index เก็บคำของแถวที่ลบ
+  - `scrub()` (ไม่ใช้ `VACUUM`: มันต้องการที่ว่างเท่าไฟล์และถือ write ไว้นาน) — ร่องรอยที่ `secure_delete` ไม่ถึง: FTS5 `optimize` ของ `search_words` และ `search_thai` (index เก็บคำของแถวที่ลบ
     ไว้จนรวม segment) แล้ว `wal_checkpoint(TRUNCATE)` (WAL เก็บภาพของ page ก่อนลบ); มีโปรแกรมอื่นอ่านไฟล์อยู่ (checkpoint ไม่ครบ)
     → `SQLITE_BUSY` ไม่ใช่สำเร็จแบบเงียบ ๆ. scrub ที่ค้างอยู่ในไฟล์ (V15 `scrub_due`, แถวเดียวหรือไม่มี): save ที่ลบ account เขียน
     ใน transaction เดียวกัน, scrub ที่จบเอาออก — ล้มหรือถูกปิด Ore ตัดกลางทางก็ยังค้างเมื่อเปิดไฟล์ครั้งหน้า (`scrub_due()`)

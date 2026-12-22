@@ -25,6 +25,8 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 - **ตรงกับปฏิทิน** — `standing` คำนวณตอนแสดงและใหม่ทุกครั้งที่ `calendars.revision()` เปลี่ยน (ไม่มีการรอแล้วดูซ้ำ: ตอบไปแล้ว,
   sync เอาสำเนามา หรือ event ที่ทับเปลี่ยน การ์ดก็ตามเอง); คำเชิญให้มาที่ปฏิทินยังไม่มี ทำให้ account ของมันถูก "รอ" ครั้งเดียว
   (`take_awaited` → `App::await_invitation` → `Event::Invited` ของ worker ปฏิทิน: full pass ทันที)
+- **ข้อจำกัด** — account ที่ไม่มีปฏิทินใน Ore (IMAP, iCloud, Outlook) ตอบจากการ์ดไม่ได้: `Invitation::reply` เขียน iTIP REPLY ได้แล้ว
+  แต่ยังไม่มีใครส่งมันเป็นเมล
 - **ปล่อย** — เมลที่ reader ไม่แสดงและ `Bodies` ไม่เก็บ body แล้วถูกลืม; zone ของครึ่งปฏิทินเปลี่ยน = อ่านใหม่ทั้งหมดใน zone ใหม่
 - demo: เมล "Invitation: Sprint review" ของ account demo (`demo::SPRINT_REVIEW`, `SPRINT_REVIEW_AT`) มีสำเนาที่ยังไม่ตอบบน
   ปฏิทินของ account; scene `reading-invitation`

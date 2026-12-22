@@ -13,6 +13,9 @@ Rust 2024 · [Rune](https://github.com/anomalyco/rune) (GPU UI, pin `dev` rev) �
 โครงสร้างเอาแบบ progressive disclosure ของ [`opencode-rune`](https://github.com/anomalyco/opencode-rune):
 เริ่มจากชั้นบนสุด ลงไปชั้นล่างเฉพาะตอนที่ feature ต้องการ
 
+Ore นี้มาแทน [Ore ตัวเดิม](https://github.com/khonlabs/Ore) (SwiftUI, macOS) ซึ่งหน้าอื่นเรียกว่า "ของเดิม" หรือ "ต้นฉบับ". การย้ายเสร็จแล้ว;
+แผนและสิ่งที่ตั้งใจให้ต่างจากเดิมทีละข้ออยู่ใน `git show 19eaed7:docs/MIGRATION.md`
+
 ## หลักการ
 
 1. **Local-first** — UI อ่านเมลจาก `MailStore` ใน memory เท่านั้น ไม่เรียก network หรือ disk ตรง; disk เป็นสำเนาที่

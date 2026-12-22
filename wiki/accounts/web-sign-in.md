@@ -12,6 +12,8 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   ขอ (desktop client ของ Google: ทุกสำเนาของ Ore มีมัน จึงไม่ใช่ความลับ — สิ่งที่พิสูจน์ว่า Ore ตัวที่ขอคือตัวที่แลกคือ PKCE);
   Microsoft (`ore_sync::graph::client`) เป็น public client: ไม่มี secret และไม่มี endpoint ให้ revoke, authority `common`
   (account ส่วนตัวและของที่ทำงาน), scope `openid offline_access User.Read Mail.ReadWrite Mail.Send`
+  - app registration ใน Microsoft Entra ต้องตรงกับนี้: account ทุกชนิด, redirect URI `http://127.0.0.1` ใต้ Mobile and desktop
+    applications (Microsoft ไม่ดู port ของ loopback), delegated permission ตาม scope ข้างบน
 - **`Authorization`** — หน้า sign in: `client_id`, `redirect_uri`, `response_type=code`, scope, `code_challenge` (S256 ของ `Pkce`
   verifier 32 byte สุ่ม), `state` (32 byte สุ่ม), `login_hint` เมื่อรู้ address; `code(query)`: `error=access_denied` →
   `Declined`, error อื่น → `Refused(เหตุผล)`, state ไม่ตรง → `Mismatched`, ไม่มี code → `Refused`

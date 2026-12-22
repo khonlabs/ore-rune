@@ -58,3 +58,5 @@ sources:
   Settings (Mac: `x-apple.systempreferences:…Notifications-Settings.extension?id=<APP_ID>`) / Open Settings (Windows:
   `ms-settings:notifications`), Linux ไม่มีหน้าให้เปิด; ระบบแสดงของ Ore ไม่ได้ (`Unavailable`) → เหตุผลของ platform (Mac นอก
   .app, Windows ไม่รับ registration, Linux ไม่มี notification service); `NotDetermined` นับเป็น Allowed (Ore ถามเมื่อมีเมลให้บอก)
+- **ข้อจำกัด** — notification ที่ค้างจากการเปิด Ore ครั้งก่อนเก็บคืนไม่ได้: rune-notify ไม่บอกว่าส่งอะไรไปแล้วบ้าง และ `Posted` อยู่แค่ใน
+  memory
