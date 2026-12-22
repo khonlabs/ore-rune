@@ -2,7 +2,8 @@
 //!
 //! A body is read from the disk when its message is shown; one that isn't there downloads from its
 //! server ([`App::body_missing`](super::App::body_missing)), and when its server can't give it, the
-//! reader says why until the person tries again or it is no longer shown. One up to
+//! reader says why until the person tries again, its server is reached again
+//! ([`App::ask_again`](super::App::ask_again)) or it is no longer shown. One up to
 //! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a millisecond's
 //! work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image
 //! workers, within [`PICTURE_LIMITS`]. Those on the web are fetched only once the person allows
@@ -321,18 +322,12 @@ impl Bodies {
         self.loader.fetcher.drop_waiting(|job| job.of == Of::Message(message));
     }
 
-    /// Forgets each body its server couldn't give of the messages `of` picks, as
-    /// [`forget`](Self::forget) does: their account signed in again.
-    pub(crate) fn forget_failed(&mut self, of: impl Fn(MessageId) -> bool) {
-        let failed: Vec<MessageId> = self
-            .kept
-            .iter()
-            .filter(|(message, kept)| matches!(kept.stage, Stage::Failed(_)) && of(**message))
-            .map(|(message, _)| *message)
-            .collect();
-        for message in failed {
-            self.forget(message);
-        }
+    /// Forgets each body its server couldn't give that `of` picks, by its message and why, as
+    /// [`forget`](Self::forget) does. True when there was any.
+    pub(crate) fn forget_failed(&mut self, of: impl Fn(MessageId, &ServerError) -> bool) -> bool {
+        let before = self.kept.len();
+        self.kept.retain(|&message, kept| !matches!(&kept.stage, Stage::Failed(why) if of(message, why)));
+        self.kept.len() != before
     }
 
     /// Whether `message`'s body is kept, at a stage `at` accepts.

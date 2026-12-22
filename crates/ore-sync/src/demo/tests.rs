@@ -256,6 +256,29 @@ fn anan() -> Address {
     Address::new("Anan", "anan@example.org")
 }
 
+#[test]
+fn a_source_held_back_comes_once_it_is_let_go_and_holds_up_no_other_session() {
+    let server = server();
+    server.put_whole(header("m4", "INBOX", 9), *b"Hello.");
+    let hold = server.hold(reference("m4"));
+    let waiting = std::thread::spawn({
+        let mut session = server.session();
+        move || session.source(&reference("m4"))
+    });
+    assert_eq!(server.session().source(&reference("m1")).unwrap(), b"");
+    drop(hold);
+    assert_eq!(waiting.join().unwrap().unwrap(), b"Hello.");
+
+    let _hold = server.hold(reference("m4"));
+    let lost = ServerError::Unavailable("No connection.".to_owned());
+    let waiting = std::thread::spawn({
+        let mut session = server.session();
+        move || session.source(&reference("m4"))
+    });
+    server.fail_with(Some(lost.clone()));
+    assert_eq!(waiting.join().unwrap(), Err(lost));
+}
+
 /// The one message the server files in `mailbox`, as a sync from the start gives it, and its source.
 fn only_in(server: &DemoServer, mailbox: &str) -> (Header, Vec<u8>) {
     let mut session = server.session();

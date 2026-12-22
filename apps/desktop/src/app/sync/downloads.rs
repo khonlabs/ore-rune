@@ -1,26 +1,38 @@
 //! Downloading whole messages from an account's server, beside its syncing: the bodies the reader
-//! shows and the messages composers answer, and those of new mail fetched ahead. An account's
-//! downloads have a worker and a session of their own, so a message opened never waits behind a
-//! long sync. The worker downloads one message at a time, those wanted now before those fetched
-//! ahead, and reads each into what the store keeps of it, off the window's thread. Each message
-//! asked for comes back downloaded, or with why it couldn't be, so nothing waits for it forever.
+//! shows and the messages composers answer, those an earlier Ore read, read again, and new mail
+//! fetched ahead. A worker with a session of its own downloads them, so a message opened never
+//! waits behind a long sync: one at a time, in the order of [`queue`], each read into what the
+//! store keeps of it off the window's thread. Each message someone waits for comes back downloaded,
+//! or with why it couldn't be, so nothing waits for it forever; one no one waits for that couldn't
+//! be had is asked for again as it is next shown.
 //!
-//! A message's source, as its server keeps it, downloads the same way, before any body: for the
-//! person to save it, or forward it as a file ([`Sourced`]). It is handed back as it came, never
-//! kept.
+//! A message's source, as its server keeps it, downloads the same way: for the person to save it,
+//! or forward it as a file ([`Sourced`]). It is handed back as it came, never kept.
+//!
+//! A [long](LONG) message would hold up all that came after it for as long as it takes. So while
+//! the worker is at one, what the person waits for passes it, through a second worker
+//! ([`Passing`]). That one is there no longer than there is something to pass, as it holds a
+//! connection more, and servers let an account have few at once. Where the server lets no more in,
+//! what waits goes after the long message.
 
-use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
-use ore_core::{Attachments, Body, MailStore, MailboxRole, Message, MessageId, RemoteRef, ServerError, StoreError};
+use ore_core::{
+    Account, AccountId, Attachments, Body, MailStore, MailboxRole, Message, MessageId, RemoteRef, ServerError,
+    StoreError,
+};
 use ore_mime::message::{Content, File, ParsedMessage};
 use ore_sync::Session;
 
 use super::Stopped;
 use crate::app::serving::serve;
 use crate::app::wake::Wake;
+pub(crate) use queue::Wanted;
+use queue::{Ask, Queue};
+
+mod queue;
 
 /// How many messages new in a pass are fetched ahead at most: the rest download when shown.
 const AHEAD: usize = 15;
@@ -28,54 +40,55 @@ const AHEAD: usize = 15;
 /// Why a message waiting to download wasn't: it went from its server, or from here, meanwhile.
 const GONE: &str = "It’s no longer on its server.";
 
-/// The most bytes of files a message fetched ahead comes with: a larger one downloads when shown.
-const AHEAD_FILES: u64 = 2 * 1024 * 1024;
+/// The most bytes a message has, as it was sent, for others to wait while it downloads: a longer
+/// one takes more than a few seconds over a slow connection. It is passed by what the person waits
+/// for, and never fetched ahead.
+const LONG: u64 = 3 * 1024 * 1024;
 
-/// Who wants a message downloaded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Wanted {
-    /// The reader, which shows it now, or a composer, which answers it.
-    Now,
-    /// No one yet: new mail, fetched ahead so that it opens at once, and offline.
-    Ahead,
-}
-
-/// One account's downloads: the worker, and the messages waiting their turn.
+/// One account's downloads: the messages waiting their turn, and the workers downloading.
 pub(super) struct Downloads {
+    account: AccountId,
+    queue: Queue,
+    /// What downloads everything, in turn.
+    main: Lane,
+    /// What passes a long message the main lane is at.
+    passing: Passing,
+    wake: Wake,
+}
+
+/// A worker with a session of its own, which downloads one message at a time.
+struct Lane {
     jobs: Sender<Download>,
-    done: Receiver<Read>,
-    /// The message the worker is downloading, and whether whole or its source.
-    busy: Option<(MessageId, Kind)>,
-    /// The sources waiting, which the person waits for: before any body.
-    sources: VecDeque<MessageId>,
-    /// Waiting for the reader, the latest asked first.
-    now: VecDeque<MessageId>,
-    /// Then those fetched ahead, in the order they were given.
-    ahead: VecDeque<MessageId>,
+    done: Receiver<Came>,
+    /// The message it is downloading.
+    at: Option<Ask>,
 }
 
-/// What of a message the worker downloads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    /// The message whole, read into what the store keeps.
-    Whole,
-    /// Its source, as its server keeps it, handed back as it came.
-    Source,
+/// The second lane, for what the person waits for while the main one is at a long message.
+enum Passing {
+    /// There is nothing to pass, or nothing that may.
+    Closed,
+    Open(Lane),
+    /// The server didn't let it in: what waits goes after the long message.
+    TurnedAway,
 }
 
-/// A message for the worker to download: Ore's id for it, its server's name for it, and what of it.
+/// A message for a worker to download: its server's name for it, and what of it.
 struct Download {
-    message: MessageId,
     reference: RemoteRef,
-    kind: Kind,
+    wanted: Wanted,
 }
 
-/// What came of downloading a message: what it says, read, or its source; or why its server
-/// didn't give it.
+/// A message as a worker hands it back.
 enum Read {
-    Whole { message: MessageId, content: Result<Content, ServerError> },
-    Source { message: MessageId, source: Result<Vec<u8>, ServerError> },
+    /// What it says, read.
+    Whole(Content),
+    /// Its source, as it came.
+    Source(Vec<u8>),
 }
+
+/// What came of downloading a message: the message, or why its server didn't give it.
+type Came = Result<Read, ServerError>;
 
 /// A message's source downloaded: its bytes, or why they couldn't be had.
 #[derive(Debug)]
@@ -99,114 +112,220 @@ pub(crate) struct Downloaded {
 }
 
 impl Downloads {
-    /// Downloads through `session`, held by a worker of their own, which wakes the window through
-    /// `wake` each time it is done with a message, and as it ends.
-    pub(super) fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
-        let (jobs, done) = serve("ore-download", session, wake, |session, wanted| download(session, wanted))?;
-        let (now, ahead, sources) = (VecDeque::new(), VecDeque::new(), VecDeque::new());
-        Ok(Self { jobs, done, busy: None, sources, now, ahead })
+    /// `account`'s downloads through `session`, held by a worker of their own, which wakes the
+    /// window through `wake` each time it is done with a message, and as it ends.
+    pub(super) fn start(account: AccountId, session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
+        let main = Lane::start(session, wake)?;
+        Ok(Self { account, queue: Queue::default(), main, passing: Passing::Closed, wake: wake.clone() })
     }
 
     /// Whether nothing is downloading or waiting to.
     pub(super) fn is_idle(&self) -> bool {
-        self.busy.is_none() && self.sources.is_empty() && self.now.is_empty() && self.ahead.is_empty()
+        self.main.at.is_none() && self.passing.at().is_none() && self.queue.is_empty()
     }
 
-    /// Downloads `message`'s source, before any body. It starts at the next [`poll`](Self::poll).
-    pub(super) fn want_source(&mut self, message: MessageId) {
-        if self.busy != Some((message, Kind::Source)) && !self.sources.contains(&message) {
-            self.sources.push_back(message);
-        }
+    /// Whether any message shown already waits to be read again.
+    pub(super) fn reads_again(&self) -> bool {
+        self.queue.has(|ask| ask.wanted == Wanted::Again)
     }
 
-    /// Downloads `message` as `wanted`: for the reader before any fetched ahead, and before those
-    /// it asked for earlier. It starts at the next [`poll`](Self::poll).
+    /// Of the messages waiting to be read again, only the `shown` go on waiting: each of the others
+    /// is asked for as it is next shown.
+    pub(super) fn read_again_only(&mut self, shown: &[MessageId]) {
+        self.queue.take_all(|ask| ask.wanted == Wanted::Again && !shown.contains(&ask.message));
+    }
+
+    /// Downloads `message` as `wanted`. It starts at the next [`poll`](Self::poll).
     pub(super) fn want(&mut self, message: MessageId, wanted: Wanted) {
-        if self.busy == Some((message, Kind::Whole)) {
-            return;
-        }
-        match wanted {
-            Wanted::Now => {
-                self.now.retain(|waiting| *waiting != message);
-                self.ahead.retain(|waiting| *waiting != message);
-                self.now.push_front(message);
-            }
-            Wanted::Ahead if !self.now.contains(&message) && !self.ahead.contains(&message) => {
-                self.ahead.push_back(message);
-            }
-            Wanted::Ahead => {}
+        let ask = Ask { message, wanted };
+        let under_way = self.main.at.iter_mut().chain(self.passing.at_mut());
+        match under_way.into_iter().find(|at| at.is_met_by(ask)) {
+            Some(at) => at.wanted = at.wanted.min(wanted),
+            None => self.queue.add(ask),
         }
     }
 
-    /// Takes in what the worker downloaded into `finished`, keeping each body in `store`, and hands
-    /// it the next message. For each message downloaded: its body or its source, or why it couldn't
-    /// be had. Once the worker has stopped, [`left`](Self::left) says what it leaves undone.
-    pub(super) fn poll(&mut self, store: &mut MailStore, finished: &mut Finished) -> Result<(), Stopped> {
-        loop {
-            match self.done.try_recv() {
-                Ok(Read::Whole { message, content }) => {
-                    self.busy = None;
-                    finished.downloaded.push(keep(store, message, content));
-                }
-                Ok(Read::Source { message, source }) => {
-                    self.busy = None;
-                    let source = source.map(Arc::from).map_err(|why| why.to_string());
-                    finished.sourced.push(Sourced { message, source });
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Err(Stopped),
+    /// Takes in what the workers downloaded into `finished`, keeping each body in `store`, and
+    /// hands them the next messages, opening the second lane through a `session` more when it is
+    /// needed. Once a worker has stopped, [`left`](Self::left) says what it leaves undone.
+    pub(super) fn poll(
+        &mut self,
+        store: &mut MailStore,
+        session: impl FnOnce(&Account) -> Option<Box<dyn Session>>,
+        finished: &mut Finished,
+    ) -> Result<(), Stopped> {
+        if let Some((ask, came)) = self.main.take()? {
+            if let Err(why) = &came
+                && why.stops_all()
+            {
+                self.give_up(why, finished);
+            }
+            finished.take(store, ask, came);
+        }
+        if let Passing::Open(lane) = &mut self.passing
+            && let Some((ask, came)) = lane.take()?
+        {
+            if came.as_ref().is_err_and(ServerError::stops_all) {
+                // Not its last word: it may only let no more in than are in already. The message
+                // is tried again in the main lane, which is.
+                self.queue.add(ask);
+                self.passing = Passing::TurnedAway;
+            } else {
+                finished.take(store, ask, came);
             }
         }
-        self.hand_over(store, finished)
+        self.go_on(store, finished)?;
+        self.pass(store, session, finished)
     }
 
-    /// What the reader, a composer or the person is left waiting for once the worker has stopped,
-    /// each said in `finished` with `why`.
-    pub(super) fn left(self, why: &ServerError, finished: &mut Finished) {
-        let mut sources: Vec<MessageId> = self.sources.into();
-        let mut bodies: Vec<MessageId> = self.now.into();
-        match self.busy {
-            Some((message, Kind::Source)) => sources.push(message),
-            Some((message, Kind::Whole)) => bodies.push(message),
-            None => {}
+    /// Each message someone is left waiting for once a worker has stopped, said in `finished` with
+    /// `why`.
+    pub(super) fn left(mut self, why: &ServerError, finished: &mut Finished) {
+        let under_way = self.main.at.into_iter().chain(self.passing.at());
+        for ask in under_way.chain(self.queue.take_all(|_| true)) {
+            finished.fail(ask, why);
         }
-        finished.sourced.extend(sources.into_iter().map(|message| Sourced { message, source: Err(why.to_string()) }));
-        finished.downloaded.extend(bodies.into_iter().map(|message| Downloaded { message, body: Err(why.clone()) }));
     }
 
-    /// Hands the worker the next message waiting, when it is free: one its server still has. Those
-    /// gone from it since, or from here, go to `finished`, with nothing to download.
-    fn hand_over(&mut self, store: &MailStore, finished: &mut Finished) -> Result<(), Stopped> {
-        while self.busy.is_none() {
-            let (message, kind) = match self.sources.pop_front() {
-                Some(message) => (message, Kind::Source),
-                None => match self.now.pop_front().or_else(|| self.ahead.pop_front()) {
-                    Some(message) => (message, Kind::Whole),
-                    None => break,
-                },
+    /// The server gives nothing for now, for `why`: what no one waits for waits no longer. What
+    /// someone waits for is still tried, each in its turn, when one connection failed; a server
+    /// that turned Ore away would turn away each alike, and hold it against the account.
+    fn give_up(&mut self, why: &ServerError, finished: &mut Finished) {
+        let tries_on = matches!(why, ServerError::Unavailable(_));
+        for ask in self.queue.take_all(|ask| !(tries_on && ask.wanted.is_waited_for())) {
+            finished.fail(ask, why);
+        }
+    }
+
+    /// Hands the main lane the next message waiting, when it is free.
+    fn go_on(&mut self, store: &MailStore, finished: &mut Finished) -> Result<(), Stopped> {
+        if self.main.at.is_some() {
+            return Ok(());
+        }
+        match next(&mut self.queue, store, |_| true, finished) {
+            Some((ask, reference)) => self.main.give(ask, reference),
+            None => Ok(()),
+        }
+    }
+
+    /// While the main lane is at a long message, hands the second lane what may pass it: what the
+    /// person waits for that isn't long itself, or is when no one waits for the message it passes.
+    /// The lane opens for the first of them, and closes once there is nothing to pass.
+    fn pass(
+        &mut self,
+        store: &MailStore,
+        session: impl FnOnce(&Account) -> Option<Box<dyn Session>>,
+        finished: &mut Finished,
+    ) -> Result<(), Stopped> {
+        if self.passing.at().is_some() {
+            return Ok(());
+        }
+        let Some(passed) = self.main.at.filter(|ask| is_long(store, ask.message)) else {
+            self.passing = Passing::Closed;
+            return Ok(());
+        };
+        let may_pass =
+            |ask: &Ask| ask.wanted.is_waited_for() && (!passed.wanted.is_waited_for() || !is_long(store, ask.message));
+        if matches!(self.passing, Passing::Closed) && self.queue.has(may_pass) {
+            let lane = store.account(self.account).and_then(session).map(|session| Lane::start(session, &self.wake));
+            self.passing = match lane {
+                Some(Ok(lane)) => Passing::Open(lane),
+                Some(Err(_)) | None => Passing::TurnedAway,
             };
-            let Some(copy) = store.server_copy(message) else {
-                match kind {
-                    Kind::Whole => finished
-                        .downloaded
-                        .push(Downloaded { message, body: Err(ServerError::Refused(GONE.to_owned())) }),
-                    Kind::Source => finished.sourced.push(Sourced { message, source: Err(GONE.to_owned()) }),
-                }
-                continue;
-            };
-            self.busy = Some((message, kind));
-            if self.jobs.send(Download { message, reference: copy.reference.clone(), kind }).is_err() {
-                return Err(Stopped);
-            }
         }
-        Ok(())
+        let Passing::Open(lane) = &mut self.passing else { return Ok(()) };
+        match next(&mut self.queue, store, may_pass, finished) {
+            Some((ask, reference)) => lane.give(ask, reference),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The next of `queue` that `may` go, and its server's name for it. Those gone from their server
+/// since they were asked for, or from here, go to `finished`, with nothing to download.
+fn next(
+    queue: &mut Queue,
+    store: &MailStore,
+    may: impl Fn(&Ask) -> bool,
+    finished: &mut Finished,
+) -> Option<(Ask, RemoteRef)> {
+    loop {
+        let ask = queue.take(&may)?;
+        match store.server_copy(ask.message) {
+            Some(copy) => return Some((ask, copy.reference.clone())),
+            None => finished.fail(ask, &ServerError::Refused(GONE.to_owned())),
+        }
+    }
+}
+
+impl Lane {
+    fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
+        let (jobs, done) = serve("ore-download", session, wake, |session, job| download(session, &job))?;
+        Ok(Self { jobs, done, at: None })
+    }
+
+    /// The message it was at and what came of it, once it is done.
+    fn take(&mut self) -> Result<Option<(Ask, Came)>, Stopped> {
+        match self.done.try_recv() {
+            Ok(came) => Ok(self.at.take().map(|ask| (ask, came))),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(Stopped),
+        }
+    }
+
+    /// Hands it `ask`, which its server calls `reference`, being free.
+    fn give(&mut self, ask: Ask, reference: RemoteRef) -> Result<(), Stopped> {
+        self.at = Some(ask);
+        self.jobs.send(Download { reference, wanted: ask.wanted }).map_err(|_| Stopped)
+    }
+}
+
+impl Passing {
+    /// The message it is downloading.
+    fn at(&self) -> Option<Ask> {
+        match self {
+            Self::Open(lane) => lane.at,
+            Self::Closed | Self::TurnedAway => None,
+        }
+    }
+
+    fn at_mut(&mut self) -> Option<&mut Ask> {
+        match self {
+            Self::Open(lane) => lane.at.as_mut(),
+            Self::Closed | Self::TurnedAway => None,
+        }
+    }
+}
+
+impl Finished {
+    /// Takes in what came of `ask`: a body is kept in `store`.
+    fn take(&mut self, store: &mut MailStore, ask: Ask, came: Came) {
+        let message = ask.message;
+        match came {
+            Ok(Read::Whole(content)) => match keep(store, message, content) {
+                Ok(body) => self.downloaded.push(Downloaded { message, body: Ok(body) }),
+                Err(why) => self.fail(ask, &why),
+            },
+            Ok(Read::Source(source)) => self.sourced.push(Sourced { message, source: Ok(source.into()) }),
+            Err(why) => self.fail(ask, &why),
+        }
+    }
+
+    /// `ask` couldn't be had, for `why`: said when someone waits for it. One no one waits for may
+    /// be here already, read by an earlier Ore, and is shown so.
+    fn fail(&mut self, ask: Ask, why: &ServerError) {
+        let message = ask.message;
+        match ask.wanted {
+            Wanted::Source => self.sourced.push(Sourced { message, source: Err(why.to_string()) }),
+            Wanted::Now => self.downloaded.push(Downloaded { message, body: Err(why.clone()) }),
+            Wanted::Again | Wanted::Ahead => {}
+        }
     }
 }
 
 /// Of `arrived`, the mail new to Ore in a pass, what to fetch ahead: at most [`AHEAD`], those in an
-/// Inbox first, newest first, then the rest; none thrown away, nor any whose files are large, or of
-/// a size its server didn't say.
+/// Inbox first, newest first, then the rest; none thrown away, nor any that is long, or whose files
+/// are of a size its server didn't say.
 pub(super) fn worth_fetching(store: &MailStore, arrived: &[MessageId]) -> Vec<MessageId> {
     let in_inbox = |message: &Message| {
         message.mailboxes.iter().any(|&id| store.mailbox(id).is_some_and(|mailbox| mailbox.role == MailboxRole::Inbox))
@@ -221,38 +340,40 @@ pub(super) fn worth_fetching(store: &MailStore, arrived: &[MessageId]) -> Vec<Me
     worth.into_iter().take(AHEAD).map(|(_, message)| message.id).collect()
 }
 
-/// Whether `message` may be fetched ahead of being shown: its files, of a size its server said, come
-/// to [`AHEAD_FILES`] at most. A larger one downloads when shown.
+/// Whether `message` may be fetched ahead of being shown: it isn't [long](LONG). A longer one
+/// downloads when shown.
 pub(super) fn fetches_ahead(message: &Message) -> bool {
-    match &message.attachments {
-        Attachments::Listed(listed) | Attachments::Read(listed) => {
-            listed.iter().map(|file| file.size).sum::<u64>() <= AHEAD_FILES
+    match (message.size, &message.attachments) {
+        (Some(size), _) => size <= LONG,
+        (None, Attachments::Listed(listed) | Attachments::Read(listed)) => {
+            let files: u64 = listed.iter().map(|file| file.size).sum();
+            // As they are sent, four bytes for each three.
+            files.saturating_add(files / 3) <= LONG
         }
-        Attachments::Unlisted { files } => !files,
+        // It says it carries files, of any size.
+        (None, Attachments::Unlisted { files }) => !files,
     }
 }
 
+/// Whether the store's `message` is [long](LONG), or may be: its server didn't say.
+fn is_long(store: &MailStore, message: MessageId) -> bool {
+    store.message(message).is_some_and(|message| !fetches_ahead(message))
+}
+
 /// Downloads a message through `session`: whole, read; or its source.
-fn download(session: &mut dyn Session, job: Download) -> Read {
-    let source = session.source(&job.reference);
-    match job.kind {
-        Kind::Whole => {
-            Read::Whole { message: job.message, content: source.map(|source| ParsedMessage::parse(&source).content()) }
-        }
-        Kind::Source => Read::Source { message: job.message, source },
-    }
+fn download(session: &mut dyn Session, job: &Download) -> Came {
+    let source = session.source(&job.reference)?;
+    Ok(match job.wanted {
+        Wanted::Source => Read::Source(source),
+        Wanted::Now | Wanted::Again | Wanted::Ahead => Read::Whole(ParsedMessage::parse(&source).content()),
+    })
 }
 
 /// Keeps what `message`'s `content` says in `store`: the body for whoever waits for it, or why
 /// there is none.
-fn keep(store: &mut MailStore, message: MessageId, content: Result<Content, ServerError>) -> Downloaded {
-    let body = match content {
-        // Kept only while the message is still here: gone meanwhile, most likely, when it isn't.
-        Ok(content) => take_whole(store, message, content)
-            .map_err(|err| ServerError::Garbled(format!("Ore couldn’t keep it: {err}."))),
-        Err(why) => Err(why),
-    };
-    Downloaded { message, body }
+fn keep(store: &mut MailStore, message: MessageId, content: Content) -> Result<Body, ServerError> {
+    // Kept only while the message is still here: gone meanwhile, most likely, when it isn't.
+    take_whole(store, message, content).map_err(|err| ServerError::Garbled(format!("Ore couldn’t keep it: {err}.")))
 }
 
 /// Keeps `message`'s `content`, read whole: its body, the files it carries, and the bytes of each.

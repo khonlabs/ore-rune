@@ -389,8 +389,7 @@ impl App {
     fn reconnected(&mut self, account: AccountId) {
         self.refresh_account(account);
         self.refresh_calendars(account);
-        let store = &self.store;
-        self.bodies.forget_failed(|message| store.message(message).is_some_and(|message| message.account == account));
+        self.ask_again(account);
     }
 
     /// Adds the account `taken` signed in to, under `account`; or says why it couldn't be, what

@@ -117,6 +117,8 @@ struct Polled {
     sourced: Vec<Sourced>,
     /// The mail that arrived in each account whose pass has ended, to tell of.
     arrived: Vec<(AccountId, Vec<MessageId>)>,
+    /// The accounts whose server a full pass has just reached.
+    reached: Vec<AccountId>,
 }
 
 /// What came of asking for a message's body from its server.
@@ -216,6 +218,7 @@ impl Syncs {
         let mut ahead = Vec::new();
         for (&account, line) in &mut self.lines {
             let mut refused = Refused::default();
+            let before = line.syncing.state().synced_at();
             match line.poll(store, now, &mut refused) {
                 Ok(moved) => {
                     polled.changed |= moved;
@@ -223,6 +226,10 @@ impl Syncs {
                     line.watcher.follow(line.syncing.state(), watch, self.pace, &self.wake);
                 }
                 Err(Stopped) => stopped.push(account),
+            }
+            let synced = line.syncing.state().synced_at();
+            if synced.is_some() && synced != before {
+                polled.reached.push(account);
             }
             polled.problems.extend(refused.told(title(store, account)));
             ahead.extend(line.take_ahead(store));
@@ -236,29 +243,21 @@ impl Syncs {
         for message in ahead {
             self.download(store, message, Wanted::Ahead);
         }
+        let before = store.revision();
         let finished = self.take_downloads(store);
+        // What a message carries is learned as it is read whole.
+        polled.changed |= store.revision() != before;
         (polled.downloaded, polled.sourced) = (finished.downloaded, finished.sourced);
         polled.changed |= self.take_search_answers(store);
         self.ask_surveys(store, now);
         polled
     }
 
-    /// Asks `message`'s server for its body, as `wanted`.
+    /// Asks `message`'s server for it, as `wanted`.
     fn download(&mut self, store: &MailStore, message: MessageId, wanted: Wanted) -> Asked {
         match self.downloads_of(store, message) {
             Ok(downloads) => {
                 downloads.want(message, wanted);
-                Asked::Downloading
-            }
-            Err(asked) => asked,
-        }
-    }
-
-    /// Asks `message`'s server for its source, for the person to save or forward.
-    fn source(&mut self, store: &MailStore, message: MessageId) -> Asked {
-        match self.downloads_of(store, message) {
-            Ok(downloads) => {
-                downloads.want_source(message);
                 Asked::Downloading
             }
             Err(asked) => asked,
@@ -287,7 +286,7 @@ impl Syncs {
                 let Some(session) = store.account(account).and_then(|account| self.servers.session(account)) else {
                     return Err(Asked::Nowhere);
                 };
-                match Downloads::start(session, &self.wake) {
+                match Downloads::start(account, session, &self.wake) {
                     Ok(downloads) => Ok(unstarted.insert(downloads)),
                     Err(err) => Err(Asked::Failed(ServerError::Unavailable(format!(
                         "Ore couldn’t start downloading it: {err}."
@@ -297,13 +296,24 @@ impl Syncs {
         }
     }
 
+    /// Whether any message shown already waits to be read again.
+    fn reads_again(&self) -> bool {
+        self.downloads.values().any(Downloads::reads_again)
+    }
+
+    /// Of the messages waiting to be read again, only the `shown` go on waiting.
+    fn read_again_only(&mut self, shown: &[MessageId]) {
+        for downloads in self.downloads.values_mut() {
+            downloads.read_again_only(shown);
+        }
+    }
+
     /// Takes in what each account's downloads finished, keeping it in `store`, and starts the next.
-    /// For each message downloaded or left undone: its body or its source, or why it couldn't be had.
     fn take_downloads(&mut self, store: &mut MailStore) -> Finished {
         let mut finished = Finished::default();
         let mut stopped = Vec::new();
         for (&account, downloads) in &mut self.downloads {
-            if downloads.poll(store, &mut finished).is_err() {
+            if downloads.poll(store, |account| self.servers.session(account), &mut finished).is_err() {
                 stopped.push(account);
             }
         }
@@ -594,6 +604,9 @@ impl App {
     /// window's clock. True when what the window shows changed.
     pub(crate) fn poll_sync(&mut self, now: f64, tx: &mut Tx) -> bool {
         let at = format::now();
+        if self.syncs.reads_again() {
+            self.syncs.read_again_only(&reader::shown(self));
+        }
         let polled = self.syncs.poll(&mut self.store, at);
         for problem in polled.problems {
             self.tell(problem);
@@ -615,6 +628,9 @@ impl App {
         for sourced in polled.sourced {
             changed |= self.sourced(sourced, tx);
         }
+        for account in polled.reached {
+            changed |= self.ask_again(account);
+        }
         self.tell_new_mail(polled.arrived, at);
         changed
     }
@@ -625,9 +641,18 @@ impl App {
     pub(crate) fn body_here(&mut self, message: MessageId, body: Body) -> bool {
         if self.store.may_read_more(message) && reader::shown(self).contains(&message) {
             // It is read already: one that can't be had now is asked for as it is next opened.
-            self.syncs.download(&self.store, message, Wanted::Now);
+            self.syncs.download(&self.store, message, Wanted::Again);
         }
         self.bodies.arrived(message, Some(body))
+    }
+
+    /// `account`'s server lets Ore in again: each body it couldn't give while it was out of reach
+    /// or turned Ore away is asked for again as it shows, with no Try Again to press. One it
+    /// refused, it still would. True when what the reader shows changed.
+    pub(crate) fn ask_again(&mut self, account: AccountId) -> bool {
+        let store = &self.store;
+        let of_account = |id| store.message(id).is_some_and(|message| message.account == account);
+        self.bodies.forget_failed(|message, why| why.stops_all() && of_account(message))
     }
 
     /// `message` has no body here: asks its server for it, or shows that it can't be had. True when
@@ -642,7 +667,7 @@ impl App {
 
     /// Asks `message`'s server for its source, for the person to save or forward.
     pub(crate) fn download_source(&mut self, message: MessageId) -> Asked {
-        self.syncs.source(&self.store, message)
+        self.syncs.download(&self.store, message, Wanted::Source)
     }
 
     /// Asks `message`'s server for it whole, for a composer that answers it or takes it up: whether
@@ -687,5 +712,7 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod opening_tests;
 #[cfg(test)]
 mod tests;
