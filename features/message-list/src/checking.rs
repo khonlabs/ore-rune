@@ -4,6 +4,7 @@
 
 use ore_core::MessageId;
 use ore_core::selection::Event as Choice;
+use ore_ui::format;
 
 use crate::row::Gist;
 use crate::{MessageListHost, as_chosen, choose, rows};
@@ -66,8 +67,9 @@ pub fn open<H: MessageListHost>(host: &mut H) -> bool {
 /// Checks the rows of kind `pick` the list shows, and no others: * with a letter. Returns whether
 /// what is chosen changed.
 pub fn pick<H: MessageListHost>(host: &mut H, pick: Pick) -> bool {
-    let store = host.store();
-    let of_kind = |row: &MessageId| store.message(*row).is_some_and(|message| pick.takes(&Gist::shown(host, message)));
+    let (store, now) = (host.store(), format::now());
+    let of_kind =
+        |row: &MessageId| store.message(*row).is_some_and(|message| pick.takes(&Gist::shown(host, message, now)));
     let picked = rows(host).iter().copied().filter(of_kind).map(|row| as_chosen(host, row)).collect();
     choose(host, Choice::Pick(picked))
 }

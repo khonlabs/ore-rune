@@ -12,8 +12,8 @@ use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
 use crate::{
-    Fold, ReaderHost, Reading, answer, blocking, body, conversation, files, invitation, menu, summary, translation,
-    unsubscribing,
+    Fold, ReaderHost, Reading, answer, blocking, body, conversation, files, invitation, menu, scheduled, summary,
+    translation, unsubscribing,
 };
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
@@ -77,10 +77,11 @@ const NAME_ROOM: f32 = 15.0 * space::GRID;
 /// once the address has gone.
 const ADDRESS_YIELDS: f32 = 100.0;
 
-/// The sender's name and address, then when it came, the button that answers it (or goes on with
-/// it, a draft) and its More button while it shows in full, and the chevron. Closed, it also marks
-/// a message still unread, and one that has files. Whatever else is done with it alone (answering
-/// everyone, forwarding it, summing it up, translating it) is under More.
+/// The sender's name and address, then when it came, or goes while it is scheduled, the button that
+/// answers it (or goes on with it, a draft) and its More button while it shows in full, and the
+/// chevron. Closed, it also marks a message still unread, and one that has files. Whatever else is
+/// done with it alone (answering everyone, forwarding it, summing it up, translating it) is under
+/// More.
 ///
 /// Nothing goes past a header [`NAME_ROOM`] wide or wider, as every reader Ore draws is: the name
 /// and address take the room the rest leaves them, at least `NAME_ROOM`; with less, when it came
@@ -91,7 +92,17 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     let c = &k.c;
     let id = message.id;
     let from = &message.from;
-    let date = format::long_date(message.received);
+    let (date, when) = match scheduled::time(host, message) {
+        Some(at) => {
+            let goes = format!("Scheduled for {}", format::coming(at, format::now()));
+            let mark = scheduled::mark(goes.clone(), k).key(format!("reader-message-{}-scheduled", id.0));
+            (goes, mark)
+        }
+        None => {
+            let came = format::long_date(message.received);
+            (came.clone(), text(came).font(k.ty.small).color(c.text_muted))
+        }
+    };
 
     // At least NAME_ROOM, which is what it takes on a line beside the rest: Rune's `grow` starts
     // it from nothing (CSS `flex: 1`), so a width of its own would not hold.
@@ -119,7 +130,7 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     if fold == Fold::Closed && message.has_files() {
         rest = rest.child(icon(&icons::PAPERCLIP, 14.0).color(c.icon_muted).label("Has files"));
     }
-    rest = rest.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
+    rest = rest.child(when);
     if fold != Fold::Closed {
         rest = rest
             .children(answer::first::<H>(host, id, from.display_name(), k))
@@ -202,12 +213,13 @@ fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
         .child(widgets::selectable(k, people))
 }
 
-/// What `message` says and the files it came with, under its header, the invitation it carries
-/// above them.
+/// What `message` says and the files it came with, under its header, that it waits to be sent and
+/// the invitation it carries above them.
 fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     let id = message.id;
     let mut content = col().w_full().px(space::SM).pt(space::SM).pb(space::SM).gap(space::MD);
-    content = content.children(blocking::banner(host, message, scheme));
+    content =
+        content.children(scheduled::banner(host, message, scheme)).children(blocking::banner(host, message, scheme));
     if let Some(invited) = host.invitation(id) {
         content = content.child(invitation::card::<H>(id, invited, scheme));
     }

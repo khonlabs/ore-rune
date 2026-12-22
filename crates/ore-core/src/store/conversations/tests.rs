@@ -28,7 +28,7 @@ fn a_row_stands_for_its_conversation_where_it_lies_and_gathers_it() {
     let (mut store, _, row) = inbox_with_a_conversation();
     let members = store.conversation_at(row);
     assert!(members.contains(&row) && members.len() > 1);
-    let gathered = store.gathered(row).unwrap();
+    let gathered = store.gathered(row, fixture::DAY0).unwrap();
     assert_eq!(gathered.count, members.len());
     assert!(!gathered.senders.is_empty());
 
@@ -48,7 +48,7 @@ fn the_person_is_me_among_those_who_wrote() {
         store.accounts().iter().any(|account| account.can_send_from(from))
     });
     let row = *mine.expect("a message the person sent");
-    assert!(store.gathered(row).unwrap().senders.iter().any(|name| name == ME));
+    assert!(store.gathered(row, fixture::DAY0).unwrap().senders.iter().any(|name| name == ME));
 }
 
 /// The message of `store` whose Message-ID is `id`.

@@ -13,6 +13,8 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 
+use jiff::Timestamp;
+
 use crate::{Account, Action, MailStore, MessageId, ThreadId};
 
 /// What a list shows, as rows: one a message, or one a conversation, each row standing for the
@@ -147,6 +149,9 @@ pub struct Gathered {
     pub important: Option<bool>,
     /// Whether any of them carries files.
     pub files: bool,
+    /// When the first of those its server keeps to send later goes
+    /// ([`MailStore::scheduled_for`]); `None` where none waits.
+    pub scheduled: Option<Timestamp>,
 }
 
 /// What a list calls the person among those who wrote.
@@ -241,8 +246,9 @@ impl MailStore {
         ids
     }
 
-    /// What row `row` shows of the conversation it stands for. `None` once it is gone.
-    pub fn gathered(&self, row: MessageId) -> Option<Gathered> {
+    /// What row `row` shows of the conversation it stands for, seen from `now`. `None` once it is
+    /// gone.
+    pub fn gathered(&self, row: MessageId, now: Timestamp) -> Option<Gathered> {
         self.message(row)?;
         let held = self.conversation_at(row);
         let messages: Vec<_> = held.iter().filter_map(|&id| self.message(id)).collect();
@@ -268,6 +274,7 @@ impl MailStore {
                 self.importance(first).map(|_| messages.iter().any(|m| self.importance(m) == Some(true)))
             }),
             files: messages.iter().any(|m| m.has_files()),
+            scheduled: messages.iter().filter_map(|m| self.scheduled_for(m, now)).min(),
         })
     }
 }

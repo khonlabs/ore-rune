@@ -24,15 +24,16 @@ pub fn reread_zone() {
 /// A received time as a list row shows it, in the person's time zone, counted in days on the
 /// calendar rather than spans of 24 hours: the time for today (`09:41`), `Yesterday`, the short
 /// weekday for the five days before (`Fri`), the day and month earlier this year (`3 Dec`), and
-/// the full date before that (`3 Dec 2025`). A time still to come, on a clock set wrong, shows its
-/// date.
+/// the full date before that (`3 Dec 2025`). A time still to come, as of mail scheduled or on a
+/// clock set wrong, shows the time for today and its date after.
 pub fn short_date(at: Timestamp, now: Timestamp) -> String {
     short_date_in(at, now, &zone())
 }
 
 /// A day as a chat's separator names it, counted on the calendar where the person is: `Today`,
 /// `Yesterday`, the day and month earlier this year (`3 Dec`), and the full date before that
-/// (`3 Dec 2025`). A day still to come, on a clock set wrong, shows its date.
+/// (`3 Dec 2025`). A day still to come, as of mail scheduled or on a clock set wrong, shows its
+/// date.
 pub fn day(day: Date, now: Timestamp) -> String {
     day_in(day, now, &zone())
 }
@@ -42,7 +43,8 @@ pub fn day(day: Date, now: Timestamp) -> String {
 /// so, those under `Previous 7 Days` their weekday, and the rest their date, a month at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Period {
-    /// The day it is, and any time still to come on a clock set wrong, which lists first.
+    /// The day it is, and any time still to come, of mail scheduled or on a clock set wrong, which
+    /// lists first.
     Today,
     Yesterday,
     /// The five days before yesterday.

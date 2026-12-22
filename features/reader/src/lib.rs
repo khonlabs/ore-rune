@@ -51,6 +51,7 @@ mod labeling;
 mod links;
 mod menu;
 mod offers;
+mod scheduled;
 mod several;
 mod snoozing;
 mod sorting;
