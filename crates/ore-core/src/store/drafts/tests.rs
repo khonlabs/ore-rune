@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX};
+use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK_DRAFTS};
 use crate::{
     Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Saved, Scope,
 };
@@ -197,6 +197,11 @@ fn a_draft_is_what_is_filed_in_drafts_written_here_or_elsewhere() {
 
     store.apply(&MailIntent::one(Action::Trash, here), fixture::DAY0).unwrap();
     assert!(!store.is_draft(here), "thrown away, it is no longer gone on with");
+
+    let labeled = store.messages_in(Scope::Mailbox(WORK_DRAFTS))[0];
+    assert!(store.is_draft(labeled));
+    store.apply(&MailIntent::one(Action::Trash, labeled), fixture::DAY0).unwrap();
+    assert!(!store.is_draft(labeled), "though Gmail keeps it a draft there");
 }
 
 #[test]

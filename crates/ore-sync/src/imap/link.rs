@@ -6,6 +6,8 @@
 use ore_core::{RemoteMailboxId, ServerError};
 use ore_imap::{Client, Code, Error, Private, Selected};
 
+use super::folders;
+
 /// How a session reaches its server: what makes a connection, private and signed in.
 pub trait Dial: Send {
     type Connection: Private + Send;
@@ -72,6 +74,21 @@ impl<D: Dial> Link<D> {
         let selected = self.run(|client| client.select(mailbox.as_str().as_bytes()))?;
         self.selected = Some((mailbox.clone(), selected.clone()));
         Ok(selected)
+    }
+
+    /// Chooses `mailbox`, which messages are named in, as [`select`](Self::select) does: none when
+    /// it is gone, so that it holds none of them. A server may refuse a mailbox it still has, busy
+    /// or broken for a while: only one it no longer lists is gone. The rest stay refused, since
+    /// what they hold can't be told.
+    pub fn open(&mut self, mailbox: &RemoteMailboxId, choose: Choose) -> Result<Option<Selected>, ServerError> {
+        match self.select(mailbox, choose) {
+            Err(ServerError::Refused(why)) => {
+                let listed = folders::mailboxes(self.run(|client| client.list())?)?;
+                let has_it = listed.iter().any(|listed| listed.id == *mailbox);
+                if has_it { Err(ServerError::Refused(why)) } else { Ok(None) }
+            }
+            selected => selected.map(Some),
+        }
     }
 
     /// Whether the server offers `capability`.

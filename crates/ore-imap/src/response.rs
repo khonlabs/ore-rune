@@ -120,6 +120,12 @@ pub struct Fetch {
 }
 
 impl Fetch {
+    /// Whether the response holds more of the message than Ore could read
+    /// ([`FetchItem::Unreadable`]).
+    pub fn is_cut_short(&self) -> bool {
+        self.items.contains(&FetchItem::Unreadable)
+    }
+
     pub fn uid(&self) -> Option<u32> {
         self.items.iter().rev().find_map(|item| match item {
             FetchItem::Uid(uid) => Some(*uid),
@@ -225,6 +231,10 @@ pub enum FetchItem {
     GmailMessage(u64),
     /// An item Ore didn't ask for, named.
     Other(String),
+    /// A MIME tree Ore can't read, the last item of its response: where it ends can't be told, so
+    /// what follows it goes unread too. It costs this message alone, not the conversation: the
+    /// response was read off the connection whole.
+    Unreadable,
 }
 
 /// Reads `bytes`, one whole response as the reader read it.
@@ -423,7 +433,13 @@ fn fetch_items(cursor: &mut Cursor<'_>) -> Result<Vec<FetchItem>, Error> {
         if !items.is_empty() {
             cursor.space()?;
         }
-        items.push(fetch_item(cursor)?);
+        let item = fetch_item(cursor)?;
+        let unreadable = item == FetchItem::Unreadable;
+        items.push(item);
+        if unreadable {
+            cursor.rest();
+            break;
+        }
     }
     Ok(items)
 }
@@ -445,7 +461,9 @@ fn fetch_item(cursor: &mut Cursor<'_>) -> Result<FetchItem, Error> {
             let date = cursor.string()?;
             FetchItem::InternalDate(internal_date(&date).ok_or_else(|| cursor.garbled("a date and time"))?)
         }
-        ("BODYSTRUCTURE" | "BODY", None) => FetchItem::Structure(structure::structure(cursor)?),
+        ("BODYSTRUCTURE" | "BODY", None) => {
+            structure::structure(cursor).map_or(FetchItem::Unreadable, FetchItem::Structure)
+        }
         ("MODSEQ", None) => {
             cursor.expect(b'(')?;
             let modseq = cursor.number()?;

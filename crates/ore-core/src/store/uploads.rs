@@ -10,8 +10,8 @@ use jiff::Timestamp;
 
 use crate::request::{Effect, Event, step};
 use crate::{
-    AccountId, DraftSave, MailStore, MailboxRole, MessageId, RefusedDraft, RemoteMailboxId, RemoteRef, SaveOutcome,
-    ServerCopy, Stage, Stamp, StoreError, Upload,
+    AccountId, Deletion, DraftSave, MailStore, MailboxRole, MessageId, RefusedDraft, RemoteMailboxId, RemoteRef,
+    SaveOutcome, ServerCopy, Stage, Stamp, StoreError, Upload,
 };
 
 impl MailStore {
@@ -46,6 +46,9 @@ impl MailStore {
     /// saved for a draft that moved to another account, whose own upload is another server's to
     /// answer.
     pub fn answer_save(&mut self, save: &DraftSave, outcome: SaveOutcome, now: Timestamp) {
+        if let (SaveOutcome::Later, Some(draft)) = (&outcome, &save.copy.draft) {
+            self.servers.strays.insert((save.account, draft.clone()));
+        }
         let stayed = self.messages.get(&save.message).is_some_and(|message| message.account == save.account);
         let asked = match self.servers.uploads.get(&save.message).filter(|_| stayed) {
             Some(&Upload::Going { stamp, stage: stage @ Stage::Asked { tries, .. } }) if tries == save.tries => {
@@ -55,7 +58,7 @@ impl MailStore {
         };
         match (asked, outcome) {
             (Some((stamp, _)), SaveOutcome::Saved(reference)) => self.saved(save, stamp, reference, now),
-            (None, SaveOutcome::Saved(reference)) => self.doom_named(save.account, reference, now),
+            (None, SaveOutcome::Saved(reference)) => self.let_go_of_copy(save.account, reference, now),
             (Some((stamp, mut stage)), SaveOutcome::Later) => {
                 step(&mut stage, Event::Later(now));
                 self.set_upload(save.message, Upload::Going { stamp, stage });
@@ -73,13 +76,8 @@ impl MailStore {
     /// Drafts, newest first: kept here as saved, for the person to open or let go. One the person
     /// moved out of Drafts, to Trash say, they have let go already.
     pub fn refused_drafts(&self) -> Vec<RefusedDraft<'_>> {
-        let in_drafts = |message: MessageId| {
-            let message = self.messages.get(&message);
-            let drafts = message.and_then(|message| self.mailbox_with_role(message.account, MailboxRole::Drafts));
-            message.zip(drafts).is_some_and(|(message, drafts)| message.is_filed_in(drafts.id))
-        };
         let mut refused: Vec<RefusedDraft<'_>> = (self.servers.uploads.iter())
-            .filter(|&(&message, _)| in_drafts(message))
+            .filter(|&(&message, _)| self.is_draft(message))
             .filter_map(|(&message, upload)| match upload {
                 Upload::Refused { why } => Some(RefusedDraft { message, draft: self.drafts.get(&message)?, why }),
                 Upload::Going { .. } => None,
@@ -100,19 +98,15 @@ impl MailStore {
         self.set_upload(id, Upload::Going { stamp, stage });
     }
 
-    /// How many of `account`'s drafts are on their way to its server, their latest saves here alone
-    /// until it has them. One it refused isn't: it waits for the person.
-    pub fn unsent_drafts(&self, account: AccountId) -> usize {
-        self.uploads_of(account).filter(|(_, upload)| upload.stage().is_some()).count()
-    }
-
-    /// Has each draft whose upload waits out the hold after its latest save go at `now`. One that
-    /// failed keeps to its next try.
-    pub(super) fn end_hold_of_uploads(&mut self, now: Timestamp) {
-        for (&id, upload) in &mut self.servers.uploads {
-            let Upload::Going { stage, .. } = upload else { continue };
-            if stage.tries() == 0 && step(stage, Event::Hurry(now)) != Effect::None {
-                self.journal.messages.insert(id);
+    /// Has each draft whose upload waits out its hold uploaded from `now` on. One that waits for a
+    /// later try keeps its wait: its server is no nearer.
+    pub(super) fn release_uploads(&mut self, now: Timestamp) {
+        for (id, upload) in &mut self.servers.uploads {
+            if let Upload::Going { stage, .. } = upload
+                && stage.tries() == 0
+                && step(stage, Event::Hurry(now)) != Effect::None
+            {
+                self.journal.messages.insert(*id);
             }
         }
     }
@@ -135,11 +129,21 @@ impl MailStore {
         self.mailbox_with_role(account, MailboxRole::Drafts)?.remote.clone()
     }
 
+    /// Has the copy `account`'s server calls `reference`, of a draft that no longer is one there,
+    /// deleted from the server at `now`, and from here where it was listed meanwhile.
+    fn let_go_of_copy(&mut self, account: AccountId, reference: RemoteRef, now: Timestamp) {
+        let listed = self.servers.named(account, &reference);
+        if let Some(listed) = listed.filter(|listed| !self.drafts.contains_key(listed)) {
+            self.remove(listed);
+        }
+        self.doom_named(account, reference, now);
+    }
+
     /// Notes that the copy `account`'s server calls `reference`, which no message here is, is to
     /// be deleted from the server from `at` on.
     pub(super) fn doom_named(&mut self, account: AccountId, reference: RemoteRef, at: Timestamp) {
         let key = (account, reference);
-        self.servers.doomed.insert(key.clone(), Stage::first(at));
+        self.servers.doomed.insert(key.clone(), Deletion::first(at));
         self.journal.doomed.insert(key);
     }
 
@@ -149,7 +153,14 @@ impl MailStore {
             return Err(StoreError::UnknownMessage(id));
         }
         let upload = match upload {
-            Upload::Going { stamp, stage } => Upload::Going { stamp, stage: stage.reopened() },
+            Upload::Going { stamp, stage } => {
+                if stage.tries() > 0
+                    && let (Some(message), Some(draft)) = (self.messages.get(&id), self.drafts.get(&id))
+                {
+                    self.servers.strays.insert((message.account, draft.id.clone()));
+                }
+                Upload::Going { stamp, stage: stage.reopened() }
+            }
             refused @ Upload::Refused { .. } => refused,
         };
         self.servers.uploads.insert(id, upload);
@@ -190,7 +201,7 @@ impl MailStore {
         let (account, id) = (save.account, save.message);
         let Some(mailbox) = self.mailbox_named(account, &save.mailbox).map(|mailbox| mailbox.id) else {
             // Drafts is gone from the server's list: the copy is in no mailbox known here.
-            self.doom_named(account, reference, now);
+            self.let_go_of_copy(account, reference, now);
             self.drop_upload(id);
             return;
         };
@@ -199,11 +210,14 @@ impl MailStore {
         if let Some(had) = had.filter(|had| *had != reference && Some(had) != save.replacing.as_ref()) {
             self.doom_named(account, had, now);
         }
-        self.keep_copy(
-            account,
-            id,
-            ServerCopy { reference, mailboxes: vec![mailbox], flags: save.flags, wording: None },
-        );
+        // Listed before its upload was answered, it was taken for a draft written elsewhere.
+        if let Some(listed) = self.servers.named(account, &reference) {
+            self.remove(listed);
+        }
+        // Or, an upload before it never having been answered, for a copy that one left there.
+        self.undoom(account, &reference);
+        let flags = self.account(account).map_or(save.flags, |account| account.provider.flags_kept(save.flags));
+        self.keep_copy(account, id, ServerCopy { reference, mailboxes: vec![mailbox], flags, wording: None });
         if stamp == save.stamp {
             self.drop_upload(id);
         } else {

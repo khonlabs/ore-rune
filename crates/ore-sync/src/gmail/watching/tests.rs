@@ -58,6 +58,25 @@ fn a_change_past_what_the_sessions_read_is_news_of_the_account_once() {
 }
 
 #[test]
+fn what_a_session_fails_to_read_is_news_again() {
+    let gmail = Gmail::new();
+    let account = testing::account(&gmail);
+    read(&account);
+    let (handle, news, ended) = watching(&account, Duration::from_millis(1));
+    arrive(&gmail, "New");
+    assert_eq!(news.recv_timeout(PATIENCE), Ok(SyncScope::Account));
+
+    gmail.fail_with(503, "{}");
+    assert!(account.session().sync(&SyncScope::Account, &SyncState::default()).is_err());
+    gmail.heal();
+    assert_eq!(news.recv_timeout(PATIENCE), Ok(SyncScope::Account), "it is still to be read");
+    assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout), "told of once");
+
+    handle.stop();
+    assert_eq!(ended.join().unwrap(), Unwatched::Stopped);
+}
+
+#[test]
 fn a_watch_stopped_while_it_waits_ends_at_once() {
     let account = testing::account(&Gmail::new());
     let (handle, _news, ended) = watching(&account, Duration::from_secs(3600));

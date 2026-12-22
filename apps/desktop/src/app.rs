@@ -77,8 +77,8 @@ use compose::{Attaching, Originals};
 use disk::{Disk, Source};
 use files::Files;
 pub(crate) use files::Folders;
-use history::Change;
 pub(crate) use history::History;
+use history::{Change, ChangeId};
 use icon::Icon;
 use invitations::{Invitations, Wanted};
 use keys::{Keys, Said};
@@ -112,6 +112,8 @@ use crate::shell::{self, MenuBar};
 
 /// Ore's id among the system's apps: where its files are kept is named after it.
 const APP_ID: &str = "com.khonlabs.ore";
+/// The demo as the system knows it: its own app, beside the person's Ore.
+const DEMO_ID: &str = "com.khonlabs.ore.demo";
 
 /// The file in Ore's data folder that holds the person's mail.
 const MAIL_FILE: &str = "Mail.sqlite";
@@ -134,7 +136,7 @@ pub(crate) fn name_windows() {
 #[cfg(target_os = "windows")]
 pub(crate) fn only_instance() -> bool {
     if asks_for_demo() {
-        return rune::single_instance(&format!("{APP_ID}.demo"));
+        return rune::single_instance(DEMO_ID);
     }
     rune::single_instance(APP_ID)
 }
@@ -271,18 +273,18 @@ impl App {
     /// or changes the person's.
     pub fn new() -> Self {
         let web = Arc::new(Web::new());
-        let dirs = AppDirs::new(APP_ID);
-        let folders = dirs.as_ref().map(Folders::of);
-        // Snapshots leave the demo account out: each scene that shows it adds it.
-        if rune::is_headless() {
-            return Self::demo(web, folders);
-        }
-        if asks_for_demo() {
-            let mut app = Self::demo(web, folders);
-            app.add_demo_account();
+        if rune::is_headless() || asks_for_demo() {
+            // Starting empties the folders files open from: the demo's are its own, for the files
+            // the person has open from their mail to stay.
+            let mut app = Self::demo(web, AppDirs::new(DEMO_ID).as_ref().map(Folders::of));
+            // Snapshots leave the demo account out: each scene that shows it adds it.
+            if !rune::is_headless() {
+                app.add_demo_account();
+            }
             return app;
         }
-        let outside = Outside::own(web, folders);
+        let dirs = AppDirs::new(APP_ID);
+        let outside = Outside::own(web, dirs.as_ref().map(Folders::of));
         match dirs {
             Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), outside),
             None => Self::start(
@@ -492,7 +494,7 @@ impl App {
         self.follow_quit(tx);
         let assisted = self.poll_assistant(now);
         self.look_nearby();
-        self.look_up_thread();
+        self.look_up_threads(now, tx);
         self.move_list(list, tx);
         read | self.refresh_invitations()
             | faces
@@ -524,16 +526,19 @@ impl App {
         }
     }
 
-    /// Keeps every draft being written as it stands, sends what is held for the person to take
-    /// back, has the servers take what changed here, saves what is left to save and closes the mail
-    /// file, keeps how the window is laid out and puts in place an update downloaded, waiting for
-    /// that: the window is going, or the app quitting.
+    /// Keeps every draft being written as it stands, saved at once, sends what is held for the
+    /// person to take back, has the servers take what changed and was written here, saves what came
+    /// of it and closes the mail file, waiting for that, keeps how the window is laid out and puts in
+    /// place an update downloaded: the window is going, or the app quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
         // What Settings has written, first: the composers then follow it as they are left.
         self.close_settings();
         composer::leave_all(self);
-        // Before the mail is saved, for what came of it to be kept.
+        // Before each wait for the servers, so that whoever forces Ore to quit meanwhile loses
+        // nothing typed, nor what a server said of a message sent.
+        self.save_changes();
         self.finish_sending();
+        self.save_changes();
         self.finish_changes();
         // The last passwords forgotten first, so the file lists only those still kept.
         self.keys.close();
@@ -666,24 +671,36 @@ impl App {
         changed
     }
 
+    /// Carries out `intent` on the messages it names and no others ([`App::change_mail`]).
+    pub(crate) fn perform(&mut self, intent: MailIntent) {
+        self.change_mail(intent);
+    }
+
     /// Carries out `intent`, keeping what takes it back, and says what it did when that is not
     /// plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
     /// chosen, and when nothing chosen is left, the row that slides into their place opens, as in
-    /// every mail app.
-    pub(crate) fn perform(&mut self, intent: MailIntent) {
+    /// every mail app: the same conversation's, while the list shows some of it still. The change
+    /// kept, where it changed any mail that can be taken back.
+    fn change_mail(&mut self, intent: MailIntent) -> Option<ChangeId> {
         let fallback = self.selection.fallback(&message_list::chosen_rows(self));
         let undo = match self.store.apply(&intent, format::now()) {
             Ok(undo) => undo,
-            Err(err) => return self.report(err),
+            Err(err) => {
+                self.report(err);
+                return None;
+            }
         };
-        if !undo.is_empty() {
+        let change = (!undo.is_empty()).then(|| {
             let what = notices::what_changed(&self.store, &intent.action, self.counted(&undo));
             let change = self.history.record(Change::Mail(undo));
             if let Some(what) = what {
                 self.notices.say(Notice::Changed { what, change });
             }
-        }
-        self.choose(Event::Changed { fallback });
+            change
+        });
+        let left = self.selection.open().and_then(|open| message_list::row_of(self, open));
+        self.choose(Event::Changed { fallback: left.or(fallback) });
+        change
     }
 
     /// What `undo`'s change counts in its notice: its messages, or their conversations while the

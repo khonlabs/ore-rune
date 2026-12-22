@@ -144,9 +144,10 @@ pub(crate) struct Writing {
     /// Whom the person had added to the reply this was before they made it a forward, for them to
     /// get the reply it may be made again.
     added_to_reply: Added,
-    /// The draft written elsewhere this one was taken up from: its first save takes its place, and
-    /// throwing this one away deletes it.
-    pub(crate) taken_from: Option<MessageId>,
+    /// The message it is filed as in Drafts: the one it was last kept as, or, not kept yet, the
+    /// draft written elsewhere it was taken up from, whose place its first save takes. None while it
+    /// is in no Drafts.
+    pub(crate) filed: Option<MessageId>,
     to: TextEdit,
     cc: TextEdit,
     bcc: TextEdit,
@@ -182,7 +183,7 @@ pub(crate) struct Writing {
 impl Writing {
     /// Writing `draft`, its fields as it holds them. The keyboard, once given to it, goes to To
     /// while that is empty, and else to the end of the person's own text.
-    pub(crate) fn new(draft: Draft, taken_from: Option<MessageId>) -> Self {
+    pub(crate) fn new(draft: Draft, filed: Option<MessageId>) -> Self {
         let mut body = formatting::edit(&draft.text, &draft.formatting);
         body.set_caret(draft.own_text_end());
         let resume = if draft.to.trim().is_empty() { Field::To } else { Field::Body };
@@ -197,7 +198,7 @@ impl Writing {
             subject: TextEdit::new(draft.subject.clone()),
             body,
             draft,
-            taken_from,
+            filed,
             resume,
             asked_for_bcc: false,
             saving: Saving::Saved,
@@ -346,28 +347,44 @@ impl Writing {
         self.saving.step(Event::Tick { now })
     }
 
-    /// Takes all its fields show into the draft, for it to go as the person sees it: a word an input
-    /// method still composes, which is no field's text until it is finished, and each address a
+    /// Takes all its fields show into the draft, for it to go as the person sees it, each address a
     /// chip. The person is done with them. True when that changed it.
     pub(crate) fn settle(&mut self) -> bool {
+        let mut changed = self.take_unfinished();
+        for field in Field::ALL.into_iter().filter(|field| field.takes_people()) {
+            changed |= recipients::chip(self.edit_mut(field), true) && self.take(field);
+        }
+        changed
+    }
+
+    /// Takes into the draft what the person did that it has yet to hear of: the formatting they gave
+    /// it, and a word an input method still composes, which is no field's text until it is finished.
+    /// True when that changed it.
+    fn take_unfinished(&mut self) -> bool {
         let mut changed = self.take_formatting();
         for field in Field::ALL {
-            let edit = self.edit_mut(field);
-            let finished = edit.finish_composition();
-            let chipped = field.takes_people() && recipients::chip(edit, true);
-            changed |= (finished || chipped) && self.take(field);
+            changed |= self.edit_mut(field).finish_composition() && self.take(field);
         }
         changed
     }
 
     /// Its composer is leaving it, closing or the window quitting: whether to keep the draft first.
-    /// Files still on their way, and what the assistant writes, are waited for no longer.
+    /// Files still on their way, and what the assistant writes, are waited for no longer. An address
+    /// settled as it is left is worth keeping, but not putting back in Drafts what left.
     pub(crate) fn leave(&mut self) -> Effect {
         self.coming.clear();
         self.assist = Assist::default();
-        let settled = self.settle();
+        // What they did last is their own, and here alone even where the draft has left Drafts.
+        let did = if self.take_unfinished() { self.saving.step(Event::Changed) } else { Effect::None };
+        let settled = self.settle() && !self.has_left();
         let effect = self.saving.step(Event::Leave);
-        if settled { Effect::Save } else { effect }
+        if settled || did == Effect::Save { Effect::Save } else { effect }
+    }
+
+    /// Whether what was kept of it left Drafts by other hands, and the person is yet to say whether to
+    /// go on with it.
+    pub(crate) fn has_left(&self) -> bool {
+        matches!(self.saving, Saving::Left { .. })
     }
 
     /// Takes up what the person typed ahead of its start in `ahead`: it goes on in `field`, where they

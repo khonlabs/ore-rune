@@ -78,6 +78,8 @@ struct State {
     asked: Vec<Request>,
     /// What requests to Gmail meet instead of their answers, when set.
     failure: Option<Failure>,
+    /// The messages Gmail fails to describe, by their ids.
+    undescribed: BTreeSet<String>,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -150,6 +152,7 @@ impl Gmail {
             next: 1,
             asked: Vec::new(),
             failure: None,
+            undescribed: BTreeSet::new(),
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -218,6 +221,13 @@ impl Gmail {
         state.history.clear();
     }
 
+    /// Forgets the history so far, and where it stands now with it: a read from there is answered
+    /// 404 too, until something more changes.
+    pub fn lose_history(&self) {
+        self.forget_history();
+        self.lock().forgotten += 1;
+    }
+
     pub fn labels_of(&self, id: &str) -> Option<Vec<String>> {
         self.lock().messages.get(id).map(|kept| kept.labels.clone())
     }
@@ -272,9 +282,17 @@ impl Gmail {
         self.lock().failure = Some(Failure { meets: Meets::Uploads, answer: Err(error) });
     }
 
+    /// Fails each request for message `id` alone from now on, until [`heal`](Self::heal), as Gmail
+    /// does over a message it has trouble with.
+    pub fn fail_on(&self, id: &str) {
+        self.lock().undescribed.insert(id.to_owned());
+    }
+
     /// Answers every request as it should again.
     pub fn heal(&self) {
-        self.lock().failure = None;
+        let mut state = self.lock();
+        state.failure = None;
+        state.undescribed.clear();
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -373,6 +391,11 @@ impl State {
         kept.changed = self.history_id;
         let record = Record { id: self.history_id, kind, message: id.to_owned(), thread: kept.thread.clone() };
         self.history.push(record);
+    }
+
+    /// Whether Gmail has message `id` and fails to describe it.
+    fn fails_on(&self, id: &str) -> bool {
+        self.undescribed.contains(id) && self.messages.contains_key(id)
     }
 
     /// Message `id` as Gmail describes it in `format`.

@@ -99,7 +99,8 @@ struct Answer {
     error_description: Option<String>,
 }
 
-/// The tokens in a token server's `response`, or what its refusal means.
+/// The tokens in a token server's `response`, or what its refusal means. An answer with no token in
+/// it is none of the server's, or none Ore can use: no token for now.
 pub(crate) fn read(response: &Response) -> Result<Tokens, ServerError> {
     let answer = serde_json::from_slice::<Answer>(&response.body).ok();
     let answer = match answer {
@@ -107,7 +108,7 @@ pub(crate) fn read(response: &Response) -> Result<Tokens, ServerError> {
         refused => return Err(refusal(response.status, refused.as_ref())),
     };
     let Some(access) = answer.access_token else {
-        return Err(ServerError::Garbled("The sign-in server handed out no access token.".to_owned()));
+        return Err(ServerError::Unavailable("The sign-in server handed out no access token.".to_owned()));
     };
     let claims = answer.id_token.as_deref().map(Claims::of).unwrap_or_default();
     Ok(Tokens {
@@ -119,7 +120,10 @@ pub(crate) fn read(response: &Response) -> Result<Tokens, ServerError> {
     })
 }
 
-/// What a token server's refusal means for the account.
+/// What a token server's refusal means for the account. Without a token nothing can be asked for it,
+/// so each stops everything ([`ServerError::stops_all`]): for the person to sign in again where the
+/// server turned the account down, and for now where it turned down anything else, or what answered
+/// wasn't it at all (a proxy, a network that wants signing in to).
 fn refusal(status: u16, answer: Option<&Answer>) -> ServerError {
     let error = answer.and_then(|answer| answer.error.as_deref());
     let why = answer
@@ -127,14 +131,16 @@ fn refusal(status: u16, answer: Option<&Answer>) -> ServerError {
         .or(error)
         .map_or_else(|| format!("The sign-in server answered {status}."), str::to_owned);
     match (status, error) {
+        // The client Ore is there was turned down, whoever signed in.
+        (_, Some("invalid_client" | "unauthorized_client")) => ServerError::Unavailable(why),
         // The grant ended (revoked, expired, a password changed), or the service wants the person
         // back on its page (another factor, new consent): only signing in again moves on.
-        (_, Some("invalid_grant" | "interaction_required" | "consent_required" | "login_required")) | (401, _) => {
+        (_, Some("invalid_grant" | "interaction_required" | "consent_required" | "login_required")) => {
             ServerError::SignInRefused(why)
         }
+        (401, _) if answer.is_some() => ServerError::SignInRefused(why),
         (429, _) => ServerError::RateLimited(why),
-        (500.., _) | (_, Some("temporarily_unavailable")) => ServerError::Unavailable(why),
-        _ => ServerError::Refused(why),
+        _ => ServerError::Unavailable(why),
     }
 }
 

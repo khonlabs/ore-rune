@@ -301,25 +301,17 @@ impl MessageListHost for App {
 
     fn act(&mut self, row: MessageId, act: RowAct, tx: &mut Tx) {
         let messages = message_list::stood_for(self, [row]);
-        let (command, messages) = match act {
-            RowAct::Archive => (reader::Command::Archive, messages),
-            RowAct::Trash => (reader::Command::Trash, messages),
-            RowAct::MoveToInbox => (reader::Command::MoveToInbox, messages),
-            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), messages),
-            // A conversation's flag, as Gmail's star: on, it flags the newest message; off, it
-            // takes every flag in it off.
-            RowAct::ToggleFlag => {
-                let flagged: Vec<MessageId> =
-                    messages.into_iter().filter(|id| self.store.message(*id).is_some_and(|m| m.is_flagged())).collect();
-                (reader::Command::ToggleFlag, if flagged.is_empty() { vec![row] } else { flagged })
-            }
+        let command = match act {
+            RowAct::Archive => reader::Command::Archive,
+            RowAct::Trash => reader::Command::Trash,
+            RowAct::MoveToInbox => reader::Command::MoveToInbox,
+            RowAct::MarkRead(read) => reader::Command::MarkRead(read),
+            RowAct::ToggleFlag => reader::Command::ToggleFlag,
             // A conversation is important while any message of it is, as Gmail marks it whole.
             RowAct::ToggleImportant => {
-                let whole = message_list::marked_together(self, [row]);
                 let store = &self.store;
-                let important =
-                    whole.iter().any(|id| store.message(*id).and_then(|m| store.importance(m)) == Some(true));
-                (reader::Command::MarkImportant(!important), whole)
+                let important = |id: &MessageId| store.message(*id).and_then(|m| store.importance(m)) == Some(true);
+                reader::Command::MarkImportant(!message_list::marked_together(self, [row]).iter().any(important))
             }
         };
         reader::run_on(self, command, &messages, tx);
@@ -449,8 +441,8 @@ impl ReaderHost for App {
         message_list::stood_for(self, chosen.iter().copied())
     }
 
-    fn marked_together(&self, chosen: &[MessageId]) -> Vec<MessageId> {
-        message_list::marked_together(self, chosen.iter().copied())
+    fn whole_rows(&self, chosen: &[MessageId]) -> Vec<Vec<MessageId>> {
+        message_list::whole_rows(self, chosen.iter().copied())
     }
 
     fn text_scale(&self) -> TextScale {
@@ -471,6 +463,10 @@ impl ReaderHost for App {
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
         self.perform(intent);
+    }
+
+    fn apply_to_rows(&mut self, intent: MailIntent, _: &mut Tx) {
+        self.perform_on_rows(intent);
     }
 
     fn reader(&self) -> &Reader {

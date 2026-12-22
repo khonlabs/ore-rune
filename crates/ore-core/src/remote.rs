@@ -96,6 +96,26 @@ pub struct SyncState {
     /// The messages the scope holds here: the whole account's, or those the server last said are
     /// filed in the mailbox.
     pub known: HashSet<RemoteRef>,
+    /// The account's messages deleted for good here that its server may have still, which stay gone
+    /// here while they are in its Trash: not to be listed as mail Ore lacks.
+    pub let_go: HashSet<RemoteRef>,
+    /// Those of `known` Ore filed itself as they were sent, which their server has yet to describe:
+    /// it may have sent them otherwise, as Gmail does under a Message-ID of its own.
+    pub stand_ins: HashSet<RemoteRef>,
+}
+
+impl SyncState {
+    /// Whether the message the server calls `reference` is one Ore hasn't got: not here, and not
+    /// deleted for good here.
+    pub fn lacks(&self, reference: &RemoteRef) -> bool {
+        !self.known.contains(reference) && !self.let_go.contains(reference)
+    }
+
+    /// Whether the message the server calls `reference` is to be listed when it comes up: Ore lacks
+    /// it, or has only the one it filed itself as it was sent.
+    pub fn wants(&self, reference: &RemoteRef) -> bool {
+        self.lacks(reference) || self.stand_ins.contains(reference)
+    }
 }
 
 /// A mailbox as its server lists it.
@@ -170,9 +190,17 @@ pub struct Standing {
     pub category: Category,
 }
 
-/// How every message an account's server holds stands, by its name there. Read a list at a time
-/// while the mail goes on changing, it may be a little out of date in places, each its own.
-pub type Survey = HashMap<RemoteRef, Standing>;
+/// How all the mail an account's server holds stands. Read a list at a time while the mail goes on
+/// changing, it may be a little out of date in places, each its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Survey {
+    /// How each message stands, by its name.
+    pub standings: HashMap<RemoteRef, Standing>,
+    /// Those of them Ore lacked as it asked and should have, newest first: what came since the
+    /// oldest message it read the account back to, and what is flagged, which Flagged shows however
+    /// old it is.
+    pub lacking: Vec<RemoteRef>,
+}
 
 /// What changed in one scope on the server since its cursor, to be applied whole: the messages
 /// and the cursor past them are kept together or not at all, so a sync cut short starts again
@@ -200,6 +228,10 @@ pub struct ChangeSet {
     pub categories: Vec<(RemoteRef, Category)>,
     /// Messages the server no longer has.
     pub vanished: Vec<RemoteRef>,
+    /// The messages that came to the server since the scope was last read, from a server that tells
+    /// them from those filed anew: of what is new to Ore, only these arrived. `None` when it
+    /// doesn't: all of it did.
+    pub came: Option<Vec<RemoteRef>>,
     /// Where the next sync of the scope starts; `None` keeps the cursor there is.
     pub cursor: Option<SyncCursor>,
     /// Reading back in time found the oldest message. Once found, it stays found until a reset.
@@ -232,6 +264,7 @@ impl ChangeSet {
             changed: Vec::new(),
             categories: Vec::new(),
             vanished: Vec::new(),
+            came: None,
             cursor: None,
             reached_end: false,
             reading: Reading::On { more: false },
@@ -308,9 +341,11 @@ pub struct Applied {
     /// The messages that came in whole, in the order the server gave them, new to Ore or in the
     /// place of one that said something else: whose bodies are worth fetching ahead.
     pub inserted: Vec<MessageId>,
-    /// Those of them new to Ore that arrived: read past where their scope had been read up to the present
-    /// ([`Progress::caught_up`]), not by its first read, a reset or a read-back. What may be new
-    /// mail ([`new_mail`](crate::new_mail)).
+    /// The messages new to Ore that arrived: read past where their scope had been read up to the
+    /// present ([`Progress::caught_up`]), not by its first read, a reset or a read-back, and said to
+    /// have come where the server says which did ([`ChangeSet::came`]). One Ore came by beside sync,
+    /// as opening its conversation did, arrives once sync says it came. What may be new mail
+    /// ([`new_mail`](crate::new_mail)).
     pub arrived: Vec<MessageId>,
 }
 

@@ -7,10 +7,13 @@
 //! mod-sequences), and the messages gone. Older mail is read back a batch at a time, from below
 //! the oldest UID read so far, when the person asks for it. A message is listed from its header
 //! fields, its MIME tree and the start of the part its preview comes from, never its whole body.
+//! One whose MIME tree the server describes in words Ore can't read is listed from its header alone.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ore_core::{ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp};
+use ore_core::{
+    Attachments, ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp,
+};
 use ore_imap::{Fetch, FetchItem, Selected, Structure, UidSet};
 use ore_mime::headers::{Headers, Params};
 use ore_mime::layout::{Layout, Outline};
@@ -18,7 +21,6 @@ use ore_mime::listing;
 use ore_mime::message::HeaderSummary;
 use ore_mime::transfer::TransferEncoding;
 
-use super::folders;
 use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, Name};
 use super::outline;
@@ -28,9 +30,6 @@ use super::outline;
 const FIRST_READ: usize = 200;
 /// How many messages one change set lists at most.
 pub(super) const BATCH: usize = 50;
-/// How many UIDs one command names at most, so that no command's line grows past what a server
-/// reads.
-const UIDS_PER_COMMAND: usize = 1_000;
 /// How much of a text part a preview is read from: enough for a full preview in any script and
 /// any transfer encoding; HTML more, for the markup before its first words.
 const PREVIEW_TEXT: usize = 4 * 1024;
@@ -159,7 +158,7 @@ fn recheck<D: Dial>(
         }
     }
     let reread = Reread::of(cursor, selected);
-    let gone = recheck_held(link, &mut held, "(UID FLAGS)", reread, |fetch| {
+    let gone = recheck_held(link, &UidSet::of(held), "(UID FLAGS)", reread, |fetch| {
         if let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags()) {
             changes.flags.push((Name::new(mailbox, validity, uid).reference(), outline::flags(flags)));
         }
@@ -173,18 +172,16 @@ fn recheck<D: Dial>(
 /// and `items` of each of the rest that changed as `reread` says, to `changed`.
 pub(super) fn recheck_held<D: Dial>(
     link: &mut Link<D>,
-    held: &mut [u32],
+    held: &UidSet,
     items: &str,
     reread: Reread,
     mut changed: impl FnMut(&Fetch),
 ) -> Result<Vec<u32>, ServerError> {
-    held.sort_unstable();
     let mut gone = Vec::new();
-    for chunk in held.chunks(UIDS_PER_COMMAND) {
-        let set = UidSet::of(chunk.iter().copied());
+    for set in held.per_command() {
         let present: HashSet<u32> =
             link.run(|client| client.uid_search(&format!("UID {set}")))?.uids.into_iter().collect();
-        gone.extend(chunk.iter().copied().filter(|uid| !present.contains(uid)));
+        gone.extend(set.uids().filter(|uid| !present.contains(uid)));
         let since = match reread {
             Reread::Nothing => continue,
             Reread::ChangedSince(since) => Some(since),
@@ -237,12 +234,7 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
     let mut sets = Vec::new();
     for (mailbox, names) in by_mailbox {
         let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
-        let validity = match link.select(&mailbox, Choose::Afresh) {
-            Ok(selected) => Some(selected.uid_validity),
-            // A mailbox that is gone holds none of them.
-            Err(ServerError::Refused(_)) if !is_listed(link, &mailbox)? => None,
-            Err(error) => return Err(error),
-        };
+        let validity = link.open(&mailbox, Choose::Afresh)?.map(|selected| selected.uid_validity);
         let uids: Vec<u32> = names.iter().filter(|name| Some(name.validity) == validity).map(|name| name.uid).collect();
         if let Some(validity) = validity {
             changes.upserts = list(link, &mailbox, validity, &uids)?;
@@ -259,20 +251,11 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
     Ok(sets)
 }
 
-/// Whether the server lists `mailbox` now.
-fn is_listed<D: Dial>(link: &mut Link<D>, mailbox: &RemoteMailboxId) -> Result<bool, ServerError> {
-    let listed = folders::mailboxes(link.run(|client| client.list())?)?;
-    Ok(listed.iter().any(|listed| listed.id == *mailbox))
-}
-
 /// The whole of the message `reference` names, as its RFC 5322 source.
 pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
     let gone = || ServerError::Refused("The server no longer has that message.".to_owned());
     let name = Name::of(reference).ok_or_else(gone)?;
-    let selected = match link.select(&name.mailbox, Choose::AsItWas) {
-        Err(ServerError::Refused(_)) => return Err(gone()),
-        selected => selected?,
-    };
+    let selected = link.open(&name.mailbox, Choose::AsItWas)?.ok_or_else(gone)?;
     if selected.uid_validity != name.validity {
         return Err(gone());
     }
@@ -306,20 +289,39 @@ pub(super) fn list_with<D: Dial, T>(
     if uids.is_empty() {
         return Ok(Vec::new());
     }
-    let set = UidSet::of(uids.iter().copied());
-    let items =
-        format!("(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE{extra} BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})])");
-    let fetched = link.run(|client| client.uid_fetch(&set, &items, None))?;
+    let fetched = described(link, uids, extra)?;
     let found: Vec<Found<'_>> = fetched.iter().filter_map(Found::of).collect();
     let mut previews = previews(link, &found)?;
     let headers = found.into_iter().map(|found| {
         let preview = previews.remove(&found.uid).unwrap_or_default();
         let reference = Name::new(mailbox, validity, found.uid).reference();
-        let listed = listing::listed(found.header, &found.outline, preview, reference, found.received);
+        let listed = found.listed(preview, reference);
         let flags = outline::flags(found.fetch.flags().unwrap_or_default());
         (Header { mailboxes: Vec::new(), flags, size: found.fetch.size(), ..listed }, read(found.fetch))
     });
     Ok(headers.collect())
+}
+
+/// What the server says of each message `uids` names that a list row is made from, with the `extra`
+/// items. One whose MIME tree Ore can't read has the rest of its answer lost behind it, and may not
+/// even be named: each message not read is asked about again without its tree.
+fn described<D: Dial>(link: &mut Link<D>, uids: &[u32], extra: &str) -> Result<Vec<Fetch>, ServerError> {
+    let items = |structure: &str, field: &str| {
+        format!(
+            "(UID FLAGS INTERNALDATE RFC822.SIZE{structure}{extra} BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS}{field})])"
+        )
+    };
+    let set = UidSet::of(uids.iter().copied());
+    let mut fetched = link.run(|client| client.uid_fetch(&set, &items(" BODYSTRUCTURE", ""), None))?;
+    let asked = fetched.len();
+    fetched.retain(|fetch| !fetch.is_cut_short());
+    if fetched.len() < asked {
+        let read: HashSet<u32> = fetched.iter().filter_map(Fetch::uid).collect();
+        let unread = UidSet::of(set.uids().filter(|uid| !read.contains(uid)));
+        // The type its header gives stands in for the tree: whether it carries files.
+        fetched.extend(link.run(|client| client.uid_fetch(&unread, &items("", " CONTENT-TYPE"), None))?);
+    }
+    Ok(fetched)
 }
 
 /// The header block a FETCH of header fields gave, however the server wrote the section's name.
@@ -337,7 +339,8 @@ struct Found<'f> {
     fetch: &'f Fetch,
     uid: u32,
     header: &'f [u8],
-    outline: Outline,
+    /// Its MIME tree; none when the server described it in words Ore can't read.
+    outline: Option<Outline>,
     received: Timestamp,
     preview: Option<PreviewPart>,
 }
@@ -356,11 +359,27 @@ impl<'f> Found<'f> {
     fn of(fetch: &'f Fetch) -> Option<Self> {
         let uid = fetch.uid()?;
         let header = header_block(fetch)?;
-        let structure = fetch.structure()?;
         let received = fetch.internal_date().or_else(|| HeaderSummary::new(&Headers::parse(header)).date)?;
-        let outline = outline::outline(structure);
-        let preview = Layout::new(&outline).preview_part().and_then(|leaf| preview_part(structure, &leaf.part_id));
+        let structure = fetch.structure();
+        let outline = structure.map(outline::outline);
+        let preview = structure.zip(outline.as_ref()).and_then(|(structure, outline)| {
+            Layout::new(outline).preview_part().and_then(|leaf| preview_part(structure, &leaf.part_id))
+        });
         Some(Self { fetch, uid, header, outline, received, preview })
+    }
+
+    /// The message as a list shows it, `reference` its name and `preview` the start of what it says.
+    /// Without its MIME tree its files are unlisted until it is read whole.
+    fn listed(&self, preview: String, reference: RemoteRef) -> Header {
+        if let Some(outline) = &self.outline {
+            return listing::listed(self.header, outline, preview, reference, self.received);
+        }
+        let nothing = Outline::Multipart { subtype: "mixed".to_owned(), start: None, parts: Vec::new() };
+        let files = HeaderSummary::new(&Headers::parse(self.header)).likely_has_attachments;
+        Header {
+            attachments: Attachments::Unlisted { files },
+            ..listing::listed(self.header, &nothing, preview, reference, self.received)
+        }
     }
 }
 

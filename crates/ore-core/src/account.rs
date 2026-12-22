@@ -1,6 +1,6 @@
 use crate::address::{is_envelope_path, same_email};
 use crate::server::Servers;
-use crate::{AccountId, Address, Category, Filter};
+use crate::{AccountId, Address, Category, Filter, Flags};
 
 /// Where an account's mail lives, and what it takes to reach it. The UI shows the provider's name
 /// and mark; behaviour keys off [`Organization`] and mailbox roles, never off which provider it is.
@@ -106,6 +106,30 @@ impl Provider {
     /// do, so that only what it says tells. Any other server names each save of a draft anew.
     pub fn changes_drafts_in_place(&self) -> bool {
         matches!(self, Self::Microsoft(_))
+    }
+
+    /// How the account's server flags a draft uploaded flagged as `flags`: Gmail takes no flags with
+    /// one, and has it read and unstarred.
+    pub fn flags_kept(&self, flags: Flags) -> Flags {
+        match self {
+            Self::Gmail => flags.union(Flags::SEEN).difference(Flags::FLAGGED),
+            Self::Demo | Self::GmailImap(_) | Self::Microsoft(_) | Self::Icloud(_) | Self::Imap(_) => flags,
+        }
+    }
+
+    /// The flags the account's server has no word for, and so never says of a message: Gmail keeps
+    /// no mark of one answered or forwarded. They stay here as Ore has them.
+    pub fn flags_unsaid(&self) -> Flags {
+        match self {
+            Self::Gmail => Flags::ANSWERED.union(Flags::FORWARDED),
+            Self::Demo | Self::GmailImap(_) | Self::Microsoft(_) | Self::Icloud(_) | Self::Imap(_) => Flags::empty(),
+        }
+    }
+
+    /// Whether the account's server keeps in its Trash what Ore asks it to delete for good, until
+    /// it empties that itself, as Gmail does: Ore isn't let to delete a message there at once.
+    pub fn keeps_deleted(&self) -> bool {
+        matches!(self, Self::Gmail)
     }
 
     /// Whether the account's server sorts mail into the Inbox's categories and marks what matters

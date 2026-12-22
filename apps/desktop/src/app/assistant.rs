@@ -35,7 +35,7 @@ use ore_feature_composer as composer;
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page, Unlearned};
 use ore_keychain::Vault;
-use ore_net::{FetchError, Http, Request, Response};
+use ore_net::{FetchError, Http, Request, Response, THINKING};
 
 use super::App;
 use super::prefs::Preference;
@@ -317,7 +317,7 @@ fn request(call: Call) -> Request {
         Method::Get => ore_net::Method::Get,
         Method::Post => ore_net::Method::Post,
     };
-    Request { method, url: call.url, headers: call.headers, body: call.body }
+    Request { method, url: call.url, headers: call.headers, body: call.body, quiet: THINKING }
 }
 
 fn unreached(err: FetchError) -> Failure {

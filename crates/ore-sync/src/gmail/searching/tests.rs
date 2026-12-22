@@ -159,18 +159,18 @@ fn a_search_in_mailboxes_looks_under_each_label_apart() {
 }
 
 #[test]
-fn new_mail_ore_lacks_is_left_to_sync() {
+fn mail_since_sync_last_read_is_listed_with_the_rest() {
     let (gmail, ids) = invoices(2);
     let mut session = testing::account(&gmail).session();
     let (mut known, cursor) = synced(&mut session);
     let arrived = gmail.put(&message("ploy@example.com", "Invoice 9", "invoice-9@example.com"), &["INBOX"], at(9_000));
-    // One Ore holds still found, changed since or not; one it lacks from before still listed.
+    // One Ore holds is found, changed since or not, and what it lacks listed.
     gmail.relabel(&ids[1], &["STARRED"], &[]);
     known.remove(&RemoteRef::new(ids[0].as_str()));
 
     let (parts, _) = search(&mut session, &asking("invoice", SearchArea::AllMail, Some((&known, &cursor))));
-    assert_eq!(parts[0].hits, references(&[&ids[1], &ids[0]]), "{arrived} left to sync");
-    assert_eq!(listed(&parts[0]), ["Invoice 0"]);
+    assert_eq!(parts[0].hits, references(&[&arrived, &ids[1], &ids[0]]));
+    assert_eq!(listed(&parts[0]), ["Invoice 9", "Invoice 0"]);
 }
 
 #[test]

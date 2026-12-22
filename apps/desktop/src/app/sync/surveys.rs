@@ -3,7 +3,8 @@
 //! good: a message read on Gmail's page unread here, one archived there still in the Inbox. So a
 //! server that can say how all its mail stands ([`Session::survey`](ore_sync::Session::survey)) is
 //! asked once Ore has caught up with it, and once a day from then on, and each message it has
-//! otherwise than here is read again in its turn with sync ([`MailStore::doubt_unlike`]).
+//! otherwise than here, or that Ore lacks and should have, is read again in its turn with sync
+//! ([`MailStore::doubt_unlike`]).
 //!
 //! It is asked beside the account's syncing, by a worker that ends with its answer, quietly: no one
 //! waits for it. Get Mail has it asked again, as someone who sees mail stand wrong here would.
@@ -13,7 +14,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use jiff::SignedDuration;
 use ore_core::sync::State;
-use ore_core::{AccountId, MailStore, ServerError, Survey, Timestamp};
+use ore_core::{AccountId, MailStore, ServerError, Survey, SyncScope, Timestamp};
 
 use super::Syncs;
 use crate::app::serving::serve;
@@ -72,8 +73,8 @@ impl Surveying {
 }
 
 impl Syncs {
-    /// Takes in what the servers said by `now` of how their mail stands: before the accounts' own
-    /// turns, which read again at once what stands otherwise here.
+    /// Takes in what the servers said by `now` of how their mail stands: what stands otherwise here
+    /// is due to be read again at once.
     pub(super) fn take_surveys(&mut self, store: &mut MailStore, now: Timestamp) {
         for (&account, surveying) in &mut self.surveys.0 {
             let Surveying::Asking(answer) = surveying else { continue };
@@ -89,8 +90,7 @@ impl Syncs {
         }
     }
 
-    /// Asks the servers whose turn it is by `now` how their mail stands: after the accounts' own
-    /// turns, so one that has just caught up is asked at once.
+    /// Asks the servers whose turn it is by `now` how their mail stands.
     pub(super) fn ask_surveys(&mut self, store: &MailStore, now: Timestamp) {
         for (&account, line) in &self.lines {
             let caught_up =
@@ -103,8 +103,10 @@ impl Syncs {
                 continue;
             };
             // The worker's one job: with nowhere for more to come from, it ends once that is done.
-            let started = serve("ore-survey", session, &self.wake, |session, ()| session.survey());
-            let asking = started.ok().and_then(|(jobs, answer)| jobs.send(()).ok().map(|()| Surveying::Asking(answer)));
+            let started = serve("ore-survey", session, &self.wake, |session, state| session.survey(&state));
+            let state = store.sync_state(account, &SyncScope::Account);
+            let asking =
+                started.ok().and_then(|(jobs, answer)| jobs.send(state).ok().map(|()| Surveying::Asking(answer)));
             self.surveys.0.insert(account, asking.unwrap_or(Surveying::Asked { since: now, after: SOONEST }));
         }
     }

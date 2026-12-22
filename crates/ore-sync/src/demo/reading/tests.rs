@@ -95,6 +95,7 @@ fn a_place_the_server_never_gave_reads_the_window_anew_and_nothing_back() {
     let stale = SyncState {
         progress: Progress { cursor: Some(ore_core::SyncCursor::new("99")), ..Progress::default() },
         known: [reference("gone")].into(),
+        ..SyncState::default()
     };
     let first = server.session().sync(&SyncScope::Account, &stale).unwrap();
     assert!(first.reset);

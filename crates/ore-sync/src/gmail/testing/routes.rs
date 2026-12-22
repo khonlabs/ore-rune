@@ -96,6 +96,7 @@ fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &
             ok(json!({ "labels": labels }))
         }
         (Method::Get, ["messages"]) => list(state, query),
+        (Method::Get, ["messages", id]) if state.fails_on(id) => refused(500, "Backend Error"),
         (Method::Get, ["messages", id]) => {
             state.describe(id, query.get("format").unwrap_or("full")).map_or_else(not_found, ok)
         }
@@ -241,20 +242,28 @@ fn written(record: &Record) -> Value {
     written
 }
 
+/// The drafts, a page at a time: those in Spam and Trash only when asked.
 fn drafts(state: &State, query: &Query) -> Reply {
-    let (from, size) = (query.number("pageToken").unwrap_or(0), query.number("maxResults").unwrap_or(100));
-    let drafts: Vec<Value> = state
+    let spam_and_trash = query.get("includeSpamTrash") == Some("true");
+    let listed: Vec<(&String, &String)> = state
         .drafts
+        .iter()
+        .filter(|(_, message)| {
+            spam_and_trash || !state.messages[*message].labels.iter().any(|label| label == SPAM || label == TRASH)
+        })
+        .collect();
+    let (from, size) = (query.number("pageToken").unwrap_or(0), query.number("maxResults").unwrap_or(100));
+    let drafts: Vec<Value> = listed
         .iter()
         .skip(from)
         .take(size)
-        .map(|(draft, message)| json!({ "id": draft, "message": { "id": message, "threadId": state.messages[message].thread } }))
+        .map(|&(draft, message)| json!({ "id": draft, "message": { "id": message, "threadId": state.messages[message].thread } }))
         .collect();
-    let mut answer = json!({ "resultSizeEstimate": state.drafts.len() });
+    let mut answer = json!({ "resultSizeEstimate": listed.len() });
     if !drafts.is_empty() {
         answer["drafts"] = json!(drafts);
     }
-    if from + size < state.drafts.len() {
+    if from + size < listed.len() {
         answer["nextPageToken"] = json!((from + size).to_string());
     }
     ok(answer)

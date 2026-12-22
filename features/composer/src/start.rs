@@ -84,7 +84,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
         }
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => {
-                add_writing(host, Opened::Edit(message), Writing::new(draft, None), None);
+                add_writing(host, Opened::Edit(message), Writing::new(draft, Some(message)), None);
                 // Its address may be one its account sent from when it was written, and no more.
                 following::follow_accounts(host);
             }

@@ -78,7 +78,7 @@ impl MailStore {
         let id = earlier.unwrap_or(MessageId(self.last_message + 1));
         if let Some(earlier) = earlier {
             if !goes_on {
-                self.depart(earlier, stamp.date);
+                self.doom(earlier, stamp.date);
             }
             self.remove(earlier);
         }
@@ -143,28 +143,25 @@ impl MailStore {
     pub fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>, now: Timestamp) {
         let elsewhere = taken_from.filter(|&message| self.is_written_elsewhere(message));
         if let Some(message) = self.draft_message(id).or(elsewhere) {
-            self.depart(message, now);
+            self.doom(message, now);
             self.remove(message);
         }
     }
 
-    /// Has `message` leave its account's server at `now`, as it leaves the account here for good:
-    /// its copy there, any that an upload in doubt left of a draft, and, of a message sent, the one
-    /// Ore was yet to file in Sent.
+    /// Has `message` leave its account's server at `now`, as it leaves the account here for good: its
+    /// copy there, and, of a message sent, the one Ore was yet to file in Sent.
     pub(super) fn depart(&mut self, message: MessageId, now: Timestamp) {
         self.doom(message, now);
         self.leave_unfiled(message);
-        if let (Some(draft), Some(filed)) = (self.drafts.get(&message), self.messages.get(&message)) {
-            self.servers.departed.insert((filed.account, draft.id.clone()));
-        }
     }
 
-    /// Whether `message` is a draft, written here or elsewhere: filed in its account's Drafts.
-    /// One is gone on with, not answered.
+    /// Whether `message` is a draft, written here or elsewhere: filed in its account's Drafts, and
+    /// not thrown away, as Gmail keeps the one in its Trash a draft of its kind. One is gone on
+    /// with, not answered.
     pub fn is_draft(&self, message: MessageId) -> bool {
         let Some(found) = self.messages.get(&message) else { return false };
         let drafts = self.mailbox_with_role(found.account, MailboxRole::Drafts);
-        drafts.is_some_and(|drafts| found.is_filed_in(drafts.id))
+        drafts.is_some_and(|drafts| found.is_filed_in(drafts.id)) && !self.is_discarded(found)
     }
 
     /// Whether `message` is a draft written elsewhere: filed in its account's Drafts, with no

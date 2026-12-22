@@ -68,7 +68,7 @@ impl SidebarHost for Host {
     }
 
     fn takes(&self, carried: &Carried, mailbox: MailboxId) -> bool {
-        self.store.file_into(&carried.0, mailbox, self.scope, &carried.0).is_some()
+        self.store.file_into(&carried.0, mailbox, self.scope, std::slice::from_ref(&carried.0)).is_some()
     }
 
     fn file(&mut self, carried: &Carried, mailbox: MailboxId) {

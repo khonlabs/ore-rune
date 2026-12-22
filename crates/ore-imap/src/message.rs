@@ -1,6 +1,9 @@
 //! The messages of the chosen mailbox, named by UID: finding them, reading them, flagging,
-//! moving and deleting them, and filing new ones.
+//! moving and deleting them, and filing new ones. A set of UIDs too long for a line a server reads
+//! goes in as many commands as it takes ([`UidSet::per_command`]).
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::io::{Read, Write};
 
 use jiff::Timestamp;
@@ -60,24 +63,30 @@ impl<S: Read + Write> Client<S> {
     /// `items` (`(UID FLAGS)`, `(UID BODY.PEEK[])`) of each message `uids` names, those changed
     /// since `changed_since` only when given (CONDSTORE). Each message comes once, in the order
     /// the server first spoke of it; what the server said of other messages on the way is
-    /// passed over.
+    /// passed over. One [cut short](Fetch::is_cut_short) before its UID comes too: whose it is
+    /// can't be told, only that a message asked about went unread.
     pub fn uid_fetch(&mut self, uids: &UidSet, items: &str, changed_since: Option<u64>) -> Result<Vec<Fetch>, Error> {
-        if uids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut command = Command::new("UID FETCH").arg(&uids.to_string()).arg(items);
-        if let Some(modseq) = changed_since {
-            command = command.arg(&format!("(CHANGEDSINCE {modseq})"));
-        }
-        let answer = self.run(&command)?;
         let mut fetched: Vec<Fetch> = Vec::new();
-        for item in answer.data {
-            let Data::Fetch(fetch) = item else { continue };
-            let Some(uid) = fetch.uid().filter(|&uid| uids.contains(uid)) else { continue };
-            // A server may say what it has of one message in more than one response.
-            match fetched.iter_mut().find(|earlier| earlier.uid() == Some(uid)) {
-                Some(earlier) => earlier.items.extend(fetch.items),
-                None => fetched.push(fetch),
+        let mut places: HashMap<u32, usize> = HashMap::new();
+        for set in uids.per_command() {
+            let mut command = Command::new("UID FETCH").arg(&set.to_string()).arg(items);
+            if let Some(modseq) = changed_since {
+                command = command.arg(&format!("(CHANGEDSINCE {modseq})"));
+            }
+            for item in self.run(&command)?.data {
+                let Data::Fetch(fetch) = item else { continue };
+                match fetch.uid() {
+                    None if fetch.is_cut_short() => fetched.push(fetch),
+                    Some(uid) if set.contains(uid) => match places.entry(uid) {
+                        // A server may say what it has of one message in more than one response.
+                        Entry::Occupied(place) => fetched[*place.get()].items.extend(fetch.items),
+                        Entry::Vacant(place) => {
+                            place.insert(fetched.len());
+                            fetched.push(fetch);
+                        }
+                    },
+                    _ => {}
+                }
             }
         }
         Ok(fetched)
@@ -85,52 +94,50 @@ impl<S: Read + Write> Client<S> {
 
     /// Adds `flags` (`\Seen`, `$Junk`) to each message `uids` names, or takes them away.
     pub fn uid_store(&mut self, uids: &UidSet, store: Store, flags: &[&str]) -> Result<(), Error> {
-        if uids.is_empty() || flags.is_empty() {
+        if flags.is_empty() {
             return Ok(());
         }
         let change = match store {
             Store::Add => "+FLAGS.SILENT",
             Store::Remove => "-FLAGS.SILENT",
         };
-        let command =
-            Command::new("UID STORE").arg(&uids.to_string()).arg(change).arg(&format!("({})", flags.join(" ")));
-        self.run(&command).map(drop)
+        let flags = format!("({})", flags.join(" "));
+        self.run_on(uids, |set| Command::new("UID STORE").arg(set).arg(change).arg(&flags))
     }
 
     /// Adds Gmail's `labels` to each message `uids` names, or takes them away (X-GM-EXT-1): its
     /// own (`\\Inbox`, `\\Important`) as Gmail writes them, the person's as their mailboxes are
     /// named on the wire.
     pub fn uid_store_labels(&mut self, uids: &UidSet, store: Store, labels: &[&[u8]]) -> Result<(), Error> {
-        if uids.is_empty() || labels.is_empty() {
+        if labels.is_empty() {
             return Ok(());
         }
         let change = match store {
             Store::Add => "+X-GM-LABELS.SILENT",
             Store::Remove => "-X-GM-LABELS.SILENT",
         };
-        let command = Command::new("UID STORE").arg(&uids.to_string()).arg(change).labels(labels);
-        self.run(&command).map(drop)
+        self.run_on(uids, |set| Command::new("UID STORE").arg(set).arg(change).labels(labels))
     }
 
-    /// Moves each message `uids` names to `mailbox`, named as the server lists it: in one
-    /// command where the server moves (MOVE), else by copying, then deleting.
-    pub fn uid_move(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Option<Moved>, Error> {
+    /// Moves each message `uids` names to `mailbox`, named as the server lists it: in one step
+    /// where the server moves (MOVE), else by copying, then deleting. Each time the server says
+    /// where some of them went, in order: none when it doesn't say.
+    pub fn uid_move(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
         if uids.is_empty() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         self.capabilities()?;
-        let set = uids.to_string();
-        if self.offers("MOVE") {
-            let answer = self.run(&Command::new("UID MOVE").arg(&set).string(mailbox))?;
-            let codes = answer.data.iter().filter_map(|item| match item {
-                Data::State(state) => state.code.as_ref(),
-                _ => None,
-            });
-            return Ok(codes.chain(answer.done.code.as_ref()).find_map(moved));
+        let moves = self.offers("MOVE");
+        let verb = if moves { "UID MOVE" } else { "UID COPY" };
+        let mut went = Vec::new();
+        for set in uids.per_command() {
+            let answer = self.run(&Command::new(verb).arg(&set.to_string()).string(mailbox))?;
+            if !moves {
+                self.uid_expunge(&set)?;
+            }
+            went.extend(answer.codes().filter_map(moved));
         }
-        let answer = self.run(&Command::new("UID COPY").arg(&set).string(mailbox))?;
-        self.uid_expunge(uids)?;
-        Ok(answer.done.code.as_ref().and_then(moved))
+        Ok(went)
     }
 
     /// Deletes each message `uids` names for good. Where the server can't expunge by UID
@@ -142,12 +149,16 @@ impl<S: Read + Write> Client<S> {
         }
         self.uid_store(uids, Store::Add, &["\\Deleted"])?;
         self.capabilities()?;
-        let command = if self.offers("UIDPLUS") {
-            Command::new("UID EXPUNGE").arg(&uids.to_string())
+        if self.offers("UIDPLUS") {
+            self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(set))
         } else {
-            Command::new("EXPUNGE")
-        };
-        self.run(&command).map(drop)
+            self.run(&Command::new("EXPUNGE")).map(drop)
+        }
+    }
+
+    /// Runs what `command` writes for each part of `uids` one command names, in turn.
+    fn run_on(&mut self, uids: &UidSet, command: impl Fn(&str) -> Command) -> Result<(), Error> {
+        uids.per_command().try_for_each(|set| self.run(&command(&set.to_string())).map(drop))
     }
 
     /// Files `message`, its RFC 5322 source, in `mailbox` flagged `flags`, dated `date` when

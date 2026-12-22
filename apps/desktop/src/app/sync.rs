@@ -11,9 +11,9 @@
 //!
 //! Older mail than the store holds is read back from the servers that hold it as the person asks
 //! ([`older`]), and a search asks the servers for what they find, each account's beside its
-//! syncing ([`searching`]); so is the rest of a conversation the reader opens ([`threads`]). Now
-//! and then a server is asked how all its mail stands, and what differs here is read again
-//! ([`surveys`]).
+//! syncing ([`searching`]); so is the rest of a conversation the person opens or files
+//! ([`threads`]). Now and then a server is asked how all its mail stands, and what differs here is
+//! read again ([`surveys`]).
 //!
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
@@ -25,6 +25,8 @@
 //! for it in the system's credential store, and a Gmail or Outlook account through Google's or
 //! Microsoft's API, with the refresh token kept for it there ([`providers`]). A demo account keeps
 //! in step with a server in Ore's memory ([`demo`]).
+//!
+//! As the computer wakes or its network changes, each server is reached anew ([`reconnecting`]).
 //!
 //! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
 //! the person is told, and Get Mail starts another.
@@ -40,7 +42,7 @@ use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Server
 use ore_feature_composer as composer;
 use ore_sync::{Done, Job, Pace, Session, Syncing, Transport};
 use ore_ui::format;
-use rune::{PowerEvent, Tx, WakeKey};
+use rune::{Tx, WakeKey};
 
 use super::serving::serve;
 use super::wake::Wake;
@@ -60,6 +62,7 @@ mod leaving;
 pub(crate) mod nearby;
 mod older;
 mod providers;
+mod reconnecting;
 mod searching;
 mod surveys;
 mod threads;
@@ -206,6 +209,7 @@ impl Syncs {
     fn poll(&mut self, store: &mut MailStore, now: Timestamp) -> Polled {
         let mut polled = Polled::default();
         self.follow(store, now, &mut polled.problems);
+        // Before each account's syncing moves on: it reads again what a survey found in doubt.
         self.take_surveys(store, now);
         let mut stopped = Vec::new();
         let mut ahead = Vec::new();
@@ -227,7 +231,7 @@ impl Syncs {
             }
         }
         polled.changed |= !stopped.is_empty();
-        polled.problems.extend(self.stop(store, stopped));
+        polled.problems.extend(self.stop(store, stopped, now));
         for message in ahead {
             self.download(store, message, Wanted::Ahead);
         }
@@ -327,20 +331,27 @@ impl Syncs {
             if self.lines.contains_key(&id) || self.unreached.contains(&id) || self.stopped.contains(&id) {
                 continue;
             }
-            let Some(session) = self.servers.session(account) else {
-                self.unreached.insert(id);
-                continue;
-            };
-            match Line::start(id, session, now, &self.wake) {
-                Ok(line) => {
-                    self.lines.insert(id, line);
-                }
-                Err(err) => {
-                    self.stopped.insert(id);
-                    let title = account.title();
-                    let why = format!("Ore couldn’t start keeping {title} up to date: {err}. Get Mail tries again.");
-                    problems.push(why);
-                }
+            problems.extend(self.start(account, Syncing::new(id, now)));
+        }
+    }
+
+    /// Keeps `account` up to date from where `syncing` stands, by a worker of its own, when Ore
+    /// reaches its server. What to tell the person when the worker couldn't start.
+    fn start(&mut self, account: &Account, syncing: Syncing) -> Option<String> {
+        let id = account.id;
+        let Some(session) = self.servers.session(account) else {
+            self.unreached.insert(id);
+            return None;
+        };
+        match Line::start(syncing, session, &self.wake) {
+            Ok(line) => {
+                self.lines.insert(id, line);
+                None
+            }
+            Err(err) => {
+                self.stopped.insert(id);
+                let title = account.title();
+                Some(format!("Ore couldn’t start keeping {title} up to date: {err}. Get Mail tries again."))
             }
         }
     }
@@ -367,20 +378,17 @@ impl Syncs {
         problems
     }
 
-    /// Get Mail: asks every account's server and calendar service what changed, now. Accounts whose
-    /// workers stopped start again from the next poll.
+    /// Get Mail: asks every account's server and calendar service what changed, now, another worker
+    /// taking the place of each that stopped.
     fn refresh(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
-        self.stopped.clear();
+        let mut problems = Vec::new();
+        for id in std::mem::take(&mut self.stopped) {
+            let Some(account) = store.account(id) else { continue };
+            problems.extend(self.start(account, Syncing::restarted(id, now)));
+        }
         self.surveys.hurry(now);
-        let mut problems = self.tell_all(store, Event::Refresh, now);
+        problems.extend(self.tell_all(store, Event::Refresh, now));
         problems.extend(self.calendars.refresh(store, calendars, now));
-        problems
-    }
-
-    /// The way to each server and calendar service may be open again: the machine woke from sleep.
-    fn reconnect(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
-        let mut problems = self.tell_all(store, Event::Reconnect, now);
-        problems.extend(self.calendars.tell_all(store, calendars, &ore_calendar::sync::Event::Reconnect, now));
         problems
     }
 
@@ -390,7 +398,7 @@ impl Syncs {
         let Some(line) = self.lines.get_mut(&account) else { return Vec::new() };
         match line.handle(store, Event::Refresh, now) {
             Ok(()) => Vec::new(),
-            Err(Stopped) => self.stop(store, vec![account]),
+            Err(Stopped) => self.stop(store, vec![account], now),
         }
     }
 
@@ -402,13 +410,15 @@ impl Syncs {
                 stopped.push(account);
             }
         }
-        self.stop(store, stopped)
+        self.stop(store, stopped, now)
     }
 
-    /// Keeps `accounts`, whose workers stopped, here alone until Get Mail: what to tell the person.
-    fn stop(&mut self, store: &MailStore, accounts: Vec<AccountId>) -> Vec<String> {
+    /// Keeps `accounts`, whose workers stopped at `now`, here alone until Get Mail: what they were
+    /// asking their servers for waits to be asked again. What to tell the person.
+    fn stop(&mut self, store: &mut MailStore, accounts: Vec<AccountId>, now: Timestamp) -> Vec<String> {
         let mut problems = Vec::with_capacity(accounts.len());
         for account in accounts {
+            store.lose_answers(account, now);
             self.lines.remove(&account);
             self.stopped.insert(account);
             let title = title(store, account);
@@ -440,12 +450,11 @@ struct Line {
 struct Stopped;
 
 impl Line {
-    /// `account` kept up to date from `now` through `session`, held by a worker of its own, which
-    /// wakes the window through `wake` each time it is done with a job, and as it ends.
-    fn start(account: AccountId, session: Box<dyn Session>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
+    /// An account kept up to date from where `syncing` stands through `session`, held by a worker of
+    /// its own, which wakes the window through `wake` each time it is done with a job, and as it ends.
+    fn start(syncing: Syncing, session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
         #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
         let (jobs, done) = serve("ore-sync", session, wake, |session, job| ore_sync::run(session, job))?;
-        let syncing = Syncing::new(account, now);
         Ok(Self { syncing, jobs, done, inserted: Vec::new(), arrived: Vec::new(), watcher: Watcher::new() })
     }
 
@@ -588,14 +597,15 @@ impl App {
         for problem in polled.problems {
             self.tell(problem);
         }
-        let read = self.read_rest_of_thread();
+        let read = self.finish_threads();
         let calendared = self.poll_calendars(at);
         match self.syncs.next_wake(&self.store, &self.calendars) {
             Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
             None => tx.cancel_wake(SYNC_DUE),
         }
-        // A server's list of the addresses an account sends from may have taken away a composer's.
-        let followed = polled.changed && composer::follow_accounts(self);
+        // A server's list of the addresses an account sends from may have taken away a composer's,
+        // and what it says of its Drafts the draft one writes.
+        let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
         let mut changed = polled.changed | read | calendared | followed;
         for Downloaded { message, body } in polled.downloaded {
             changed |= self.original_downloaded(message, body.is_ok());
@@ -662,15 +672,6 @@ impl App {
             self.tell(problem);
         }
         true
-    }
-
-    /// The machine woke from sleep: the way to each server and calendar service may be open again.
-    pub(crate) fn power(&mut self, event: PowerEvent, _: &mut Tx) {
-        if let PowerEvent::DidWake { .. } = event {
-            for problem in self.syncs.reconnect(&mut self.store, &mut self.calendars, format::now()) {
-                self.tell(problem);
-            }
-        }
     }
 }
 

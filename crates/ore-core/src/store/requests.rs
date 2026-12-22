@@ -5,14 +5,14 @@
 //! A draft on its way to its server goes whole, flags and all: what changed of it waits for its
 //! upload ([`uploads`](super::uploads)).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use jiff::Timestamp;
 
 use crate::request::{Effect, Event, HOLD, step};
 use crate::{
-    AccountId, Call, Change, MailStore, MessageId, Outcome, Placement, RemoteRef, Request, ServerCopy, Stage,
-    StoreError, Upload, Work,
+    AccountId, Call, Change, Deletion, MailStore, MailboxId, MailboxRole, MessageId, Outcome, Placement, RemoteRef,
+    Request, ServerCopy, Stage, StoreError, Upload, Work,
 };
 
 use super::journal::NameKey;
@@ -34,7 +34,7 @@ impl MailStore {
     /// all there is awaits an answer or a request or an upload ahead of it.
     pub fn requests_due(&self, account: AccountId) -> Option<Timestamp> {
         let requests = self.requests_of(account).filter_map(|(_, request)| request.stage.due());
-        let doomed = self.doomed_of(account).filter_map(|(_, stage)| stage.due());
+        let doomed = self.doomed_of(account).filter_map(|(_, deletion)| deletion.stage()?.due());
         let waiting = self.releasable(account).map(|(_, since)| since + HOLD);
         let uploads = self.uploads_of(account).filter_map(|(_, upload)| upload.stage()?.due());
         let doubtful = self.doubtful_of(account).filter_map(|(_, stage)| stage.due());
@@ -70,7 +70,12 @@ impl MailStore {
         }
         let doomed: Vec<NameKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
         for key in doomed {
-            let Some(stage) = self.servers.doomed.get_mut(&key) else { continue };
+            let Some(deletion) = self.servers.doomed.get_mut(&key) else { continue };
+            if deletion.is_over(now) {
+                self.undoom(account, &key.1);
+                continue;
+            }
+            let Some(stage) = deletion.stage_mut() else { continue };
             if step(stage, Event::Tick(now)) == Effect::Ask {
                 let tries = stage.tries();
                 self.journal.doomed.insert(key.clone());
@@ -108,7 +113,7 @@ impl MailStore {
         }
         let doomed: Vec<NameKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
         for key in doomed {
-            let Some(stage) = self.servers.doomed.get_mut(&key) else { continue };
+            let Some(stage) = self.servers.doomed.get_mut(&key).and_then(Deletion::stage_mut) else { continue };
             if step(stage, Event::Hurry(now)) != Effect::None {
                 self.journal.doomed.insert(key);
             }
@@ -127,7 +132,13 @@ impl MailStore {
     pub fn unsent_changes(&self, account: AccountId) -> usize {
         let requested = self.requests_of(account).map(|(id, _)| id);
         let changed: BTreeSet<MessageId> = requested.chain(self.waiting_of(account).map(|(id, _)| id)).collect();
-        changed.len() + self.doomed_of(account).count()
+        changed.len() + self.doomed_of(account).filter(|(_, deletion)| deletion.stage().is_some()).count()
+    }
+
+    /// Whether `account`'s server lacks anything done here that it could yet take: a message changed
+    /// or deleted, or a draft's latest save. A draft it refused waits for the person.
+    pub fn has_unsent(&self, account: AccountId) -> bool {
+        self.unsent_changes(account) > 0 || self.uploads_of(account).any(|(_, upload)| upload.stage().is_some())
     }
 
     /// Notes that message `id` was shown otherwise at `now`: when it is synced, it now waits for
@@ -150,14 +161,26 @@ impl MailStore {
         self.doom_named(account, reference, now);
     }
 
-    /// Whether `account`'s message its server calls `reference` was deleted for good here, its
-    /// server yet to delete it.
-    pub(super) fn is_doomed(&self, account: AccountId, reference: &RemoteRef) -> bool {
-        self.servers.doomed.contains_key(&(account, reference.clone()))
+    /// Whether `account`'s message its server calls `reference`, and says is filed in `mailboxes`,
+    /// was deleted for good here and is to stay gone: its server is yet to delete it, or has it in
+    /// its Trash still. One put back elsewhere since is wanted again, and forgotten as deleted.
+    pub(super) fn stays_deleted(&mut self, account: AccountId, reference: &RemoteRef, mailboxes: &[MailboxId]) -> bool {
+        match self.servers.doomed.get(&(account, reference.clone())) {
+            None => false,
+            Some(Deletion::Asked(_)) => true,
+            Some(Deletion::Trashed { .. }) => {
+                let trash = self.mailbox_with_role(account, MailboxRole::Trash).map(|trash| trash.id);
+                let trashed = trash.is_some_and(|trash| mailboxes.contains(&trash));
+                if !trashed {
+                    self.undoom(account, reference);
+                }
+                trashed
+            }
+        }
     }
 
-    /// Forgets that `account`'s message its server calls `reference` is to be deleted: the server
-    /// has none of that name.
+    /// Forgets that `account`'s message its server calls `reference` was deleted for good: the
+    /// server has none of that name any more, or it is wanted again.
     pub(super) fn undoom(&mut self, account: AccountId, reference: &RemoteRef) {
         let key = (account, reference.clone());
         if self.servers.doomed.remove(&key).is_some() {
@@ -223,20 +246,20 @@ impl MailStore {
         Ok(())
     }
 
-    /// Takes back a message `account`'s server was to delete for good, as it was saved.
+    /// Takes back a message of `account`'s deleted for good, as it was saved. One that is here all
+    /// the same is wanted, and its deletion forgotten: its server isn't asked to delete it.
     pub(super) fn restore_doom(
         &mut self,
         account: AccountId,
         reference: RemoteRef,
-        stage: Stage,
+        deletion: Deletion,
     ) -> Result<(), StoreError> {
         if self.account(account).is_none() {
             return Err(StoreError::UnknownAccount(account));
         }
-        if self.servers.named(account, &reference).is_some() {
-            return Err(StoreError::DuplicateRemoteRef { account, reference });
+        if self.servers.named(account, &reference).is_none() {
+            self.servers.doomed.insert((account, reference), deletion.reopened());
         }
-        self.servers.doomed.insert((account, reference), stage.reopened());
         Ok(())
     }
 
@@ -248,16 +271,15 @@ impl MailStore {
         }
     }
 
-    /// Ends the hold on every change made here and every draft saved, at `now`: the person has
-    /// turned from Ore, so each goes to its server at once, where they may look next. One behind a
-    /// request or an upload goes once that is answered. A change can still be taken back: its
-    /// server is asked to.
+    /// Ends the hold on every change and draft made here, at `now`: the person has turned from Ore,
+    /// so each goes to its server at once, where they may look next. One behind a request or an
+    /// upload goes once that is answered. A change can still be taken back: its server is asked to.
     pub fn end_hold(&mut self, now: Timestamp) {
         let accounts: Vec<AccountId> = self.accounts().iter().map(|account| account.id).collect();
         for account in accounts {
             self.release_waiting(account, now, |_| true);
         }
-        self.end_hold_of_uploads(now);
+        self.release_uploads(now);
     }
 
     /// Asks for each change of `account`'s made at a time that is `over`, its hold done, and that
@@ -345,7 +367,9 @@ impl MailStore {
     /// The server's answer, at `now`, to deleting for good the message it calls `reference`.
     fn answer_doom(&mut self, call: &Call, reference: &RemoteRef, outcome: &Outcome, now: Timestamp) {
         let key = (call.account, reference.clone());
-        let Some(stage) = self.servers.doomed.get_mut(&key) else { return };
+        let keeps_deleted = self.account(call.account).is_some_and(|account| account.provider.keeps_deleted());
+        let Some(deletion) = self.servers.doomed.get_mut(&key) else { return };
+        let Some(stage) = deletion.stage_mut() else { return };
         if !matches!(*stage, Stage::Asked { tries, .. } if tries == call.tries) {
             return;
         }
@@ -353,6 +377,7 @@ impl MailStore {
             Outcome::Later => {
                 step(stage, Event::Later(now));
             }
+            Outcome::Done { .. } if keeps_deleted => *deletion = Deletion::Trashed { since: now },
             Outcome::Done { .. } | Outcome::Refused => {
                 self.servers.doomed.remove(&key);
             }
@@ -364,9 +389,9 @@ impl MailStore {
     /// change gave it.
     fn rename_doom(&mut self, account: AccountId, old: &RemoteRef, new: &RemoteRef) {
         let old = (account, old.clone());
-        let Some(stage) = self.servers.doomed.remove(&old) else { return };
+        let Some(deletion) = self.servers.doomed.remove(&old) else { return };
         let new = (account, new.clone());
-        self.servers.doomed.insert(new.clone(), stage);
+        self.servers.doomed.insert(new.clone(), deletion);
         self.journal.doomed.extend([old, new]);
     }
 
@@ -385,7 +410,12 @@ impl MailStore {
         self.servers.waiting.iter().filter(move |(id, _)| of(id)).map(|(id, since)| (*id, *since))
     }
 
-    fn doomed_of(&self, account: AccountId) -> impl Iterator<Item = (&NameKey, &Stage)> {
+    /// The names of `account`'s messages deleted for good here that its server may have still.
+    pub(super) fn let_go(&self, account: AccountId) -> HashSet<RemoteRef> {
+        self.doomed_of(account).map(|(key, _)| key.1.clone()).collect()
+    }
+
+    fn doomed_of(&self, account: AccountId) -> impl Iterator<Item = (&NameKey, &Deletion)> {
         self.servers.doomed.iter().filter(move |(key, _)| key.0 == account)
     }
 }

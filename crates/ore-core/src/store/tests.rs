@@ -392,6 +392,43 @@ fn undo_leaves_a_message_moved_again_where_it_is() {
 }
 
 #[test]
+fn undo_puts_labels_back_whatever_other_label_changed_since() {
+    let mut store = store();
+    let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
+    let snoozed = apply(&mut store, Action::Snooze { until: at(9_000) }, &[m]);
+    apply(&mut store, Action::Labels { add: vec![TRAVEL], remove: vec![DESIGN] }, &[m]);
+    store.undo(&snoozed, DAY0);
+    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX, TRAVEL], "back in the Inbox, as it is labelled now");
+    assert_eq!(store.snoozed_until(m), None);
+}
+
+#[test]
+fn undo_leaves_labelled_mail_thrown_away_since_in_trash() {
+    let mut store = store();
+    let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
+    let archived = apply(&mut store, Action::Archive, &[m]);
+    apply(&mut store, Action::Trash, &[m]);
+    let thrown = store.message(m).unwrap().mailboxes.clone();
+    store.undo(&archived, DAY0);
+    assert_eq!(store.message(m).unwrap().mailboxes, thrown);
+}
+
+/// The snooze is part of where the message was put: it ends only when that is taken back.
+#[test]
+fn undo_of_a_snooze_keeps_it_where_the_message_isnt_put_back() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    let snoozed = apply(&mut store, Action::Snooze { until: at(9_000) }, &[m]);
+    // Moved from elsewhere, as its server tells.
+    let mut moved = store.message(m).unwrap().clone();
+    moved.mailboxes = vec![PROJECTS];
+    store.put(moved);
+    store.undo(&snoozed, DAY0);
+    assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
+    assert_eq!(store.snoozed_until(m), Some(at(9_000)));
+}
+
+#[test]
 fn undo_of_a_batch_restores_each_message() {
     let mut store = store();
     let a = add(&mut store, FOLDERS, &[INBOX], 100);
@@ -678,7 +715,7 @@ pub(super) fn saved(changes: &Changes) -> Saved {
             .collect(),
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
-        doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
+        doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), *deletion)).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),

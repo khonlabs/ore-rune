@@ -12,8 +12,9 @@
 //! may have been, and the message is in doubt.
 //!
 //! Now and then a server is asked how all its mail stands ([`Survey`]), for what went astray in any
-//! way no one thought of: each message it has otherwise than here is in doubt too. A survey is read
-//! while the mail goes on changing, so it settles nothing itself.
+//! way no one thought of: each message it has otherwise than here is in doubt too, and so is each
+//! that Ore lacks and should have ([`Doubt::Lacking`]). A survey is read while the mail goes on
+//! changing, so it settles nothing itself.
 //!
 //! A message in doubt is read again in its turn with sync, once its server has been asked and sent
 //! all that is due ([`requests`](super::requests)), and stands here as the server then says.
@@ -47,12 +48,33 @@ pub(super) enum Doubt {
     Beside { scope: SyncScope, as_of: Option<SyncCursor> },
     /// Something may have changed of it unseen: its server is asked for it again.
     Due(Stage),
+    /// Ore hasn't got it, though its server has: the server is asked for it, unless sync brings it
+    /// first.
+    Lacking(Stage),
+}
+
+impl Doubt {
+    /// Where asking for it again stands; none while nothing says to.
+    fn stage(&self) -> Option<&Stage> {
+        match self {
+            Self::Beside { .. } => None,
+            Self::Due(stage) | Self::Lacking(stage) => Some(stage),
+        }
+    }
+
+    pub(super) fn stage_mut(&mut self) -> Option<&mut Stage> {
+        match self {
+            Self::Beside { .. } => None,
+            Self::Due(stage) | Self::Lacking(stage) => Some(stage),
+        }
+    }
 }
 
 impl MailStore {
     /// Keeps what a search of `account`'s server found that Ore lacks, asked while sync had read
     /// each scope up to `cursors`: the messages new here. What came here meanwhile stays as it is,
-    /// sync's word on it being the later one. A change set naming a mailbox the server hasn't listed
+    /// sync's word on it being the later one, and what was deleted for good stays gone: the search
+    /// may have found it before it went, and sync says if it was put back. A change set naming a mailbox the server hasn't listed
     /// is refused, as a sync's is: the ones before it stay kept.
     pub(super) fn take_found(
         &mut self,
@@ -62,7 +84,10 @@ impl MailStore {
     ) -> Result<Vec<MessageId>, StoreError> {
         let mut inserted = Vec::new();
         for mut changes in found {
-            changes.upserts.retain(|header| self.servers.named(account, &header.reference).is_none());
+            changes.upserts.retain(|header| {
+                let deleted = self.servers.doomed.contains_key(&(account, header.reference.clone()));
+                !deleted && self.servers.named(account, &header.reference).is_none()
+            });
             let references: Vec<RemoteRef> = changes.upserts.iter().map(|header| header.reference.clone()).collect();
             let beside = Doubt::Beside { as_of: cursors.get(&changes.scope).cloned(), scope: changes.scope.clone() };
             inserted.extend(self.apply_changes(account, changes)?.inserted);
@@ -93,25 +118,40 @@ impl MailStore {
     }
 
     /// Doubts each of `account`'s messages that stands otherwise in `survey` than here, or isn't in
-    /// it, at `now`: how many. Mail the server has that Ore lacks is left to sync and to reading
-    /// back: some was deleted for good here, and is in the server's Trash.
+    /// it, and each it says Ore lacks, at `now`: how many. One deleted for good here isn't lacked
+    /// while it is in the server's Trash.
     pub fn doubt_unlike(&mut self, account: AccountId, survey: &Survey, now: Timestamp) -> usize {
         let names = Names::of(self, account);
+        let lacking: Vec<RemoteRef> = survey
+            .lacking
+            .iter()
+            .filter(|reference| {
+                let there = survey.standings.get(reference).and_then(|there| names.filing(&there.mailboxes).ok());
+                self.servers.named(account, reference).is_none()
+                    && !self.stays_deleted(account, reference, &there.unwrap_or_default())
+            })
+            .cloned()
+            .collect();
         let unlike: Vec<RemoteRef> = self
             .servers
             .of(account)
             .filter(|(id, copy)| {
-                let alike = survey.get(&copy.reference).is_some_and(|there| self.stands_as(*id, copy, there, &names));
+                let there = survey.standings.get(&copy.reference);
+                let alike = there.is_some_and(|there| self.stands_as(*id, copy, there, &names));
                 !alike && !self.is_uploading(*id)
             })
             .map(|(_, copy)| copy.reference.clone())
             .collect();
-        let count = unlike.len();
+        let count = lacking.len() + unlike.len();
+        let lacking = lacking.into_iter().map(|reference| (reference, Doubt::Lacking as fn(Stage) -> Doubt));
+        let unlike = unlike.into_iter().map(|reference| (reference, Doubt::Due as fn(Stage) -> Doubt));
         let turns = std::iter::successors(Some(now), |turn| Some(*turn + APART));
-        for (reference, turn) in unlike.into_iter().zip(turns.flat_map(|turn| std::iter::repeat_n(turn, AT_ONCE))) {
-            let doubt = self.servers.doubts.entry((account, reference)).or_insert(Doubt::Due(Stage::first(turn)));
-            if let Doubt::Beside { .. } = doubt {
-                *doubt = Doubt::Due(Stage::first(turn));
+        let turns = turns.flat_map(|turn| std::iter::repeat_n(turn, AT_ONCE));
+        for ((reference, doubted), turn) in lacking.chain(unlike).zip(turns) {
+            let doubt = doubted(Stage::first(turn));
+            let was = self.servers.doubts.entry((account, reference)).or_insert_with(|| doubt.clone());
+            if let Doubt::Beside { .. } = was {
+                *was = doubt;
             }
         }
         count
@@ -134,10 +174,13 @@ impl MailStore {
         let keys: Vec<NameKey> = self.doubtful_of(account).map(|(key, _)| key.clone()).collect();
         let mut claimed = Vec::new();
         for key in keys {
-            if self.servers.named(account, &key.1).is_none() {
+            let is_here = self.servers.named(account, &key.1).is_some();
+            let Some(doubt) = self.servers.doubts.get_mut(&key) else { continue };
+            if is_here == matches!(doubt, Doubt::Lacking(_)) {
+                // Gone meanwhile, or brought by sync.
                 self.servers.doubts.remove(&key);
             } else if claimed.len() < AT_ONCE
-                && let Some(Doubt::Due(stage)) = self.servers.doubts.get_mut(&key)
+                && let Some(stage) = doubt.stage_mut()
                 && step(stage, Event::Tick(now)) == Effect::Ask
             {
                 claimed.push(key.1);
@@ -152,7 +195,7 @@ impl MailStore {
     pub fn answer_doubtful(&mut self, account: AccountId, references: &[RemoteRef], outcome: &Outcome, now: Timestamp) {
         for reference in references {
             let key = (account, reference.clone());
-            let Some(Doubt::Due(stage)) = self.servers.doubts.get_mut(&key) else { continue };
+            let Some(stage) = self.servers.doubts.get_mut(&key).and_then(Doubt::stage_mut) else { continue };
             match outcome {
                 Outcome::Later => {
                     step(stage, Event::Later(now));
@@ -166,18 +209,16 @@ impl MailStore {
 
     /// `account`'s messages in doubt, each with where asking for it again stands.
     pub(super) fn doubtful_of(&self, account: AccountId) -> impl Iterator<Item = (&NameKey, &Stage)> {
-        self.servers.doubts.iter().filter(move |(key, _)| key.0 == account).filter_map(|(key, doubt)| match doubt {
-            Doubt::Beside { .. } => None,
-            Doubt::Due(stage) => Some((key, stage)),
-        })
+        let of = self.servers.doubts.iter().filter(move |(key, _)| key.0 == account);
+        of.filter_map(|(key, doubt)| Some((key, doubt.stage()?)))
     }
 
     /// Has `account`'s messages in doubt that wait for a later try asked for at `now`. Those yet to
     /// be asked for keep their turn.
     pub(super) fn hurry_doubtful(&mut self, account: AccountId, now: Timestamp) {
         for ((of, _), doubt) in &mut self.servers.doubts {
-            if let Doubt::Due(stage) = doubt
-                && *of == account
+            if *of == account
+                && let Some(stage) = doubt.stage_mut()
                 && stage.tries() > 0
             {
                 step(stage, Event::Hurry(now));

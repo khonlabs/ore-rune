@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use ore_core::{
     AccountId, Address, Attachments, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header, MailboxRole,
     MessageId, OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp,
@@ -68,6 +66,7 @@ fn read(cursor: &str, known: &[&str]) -> SyncState {
     SyncState {
         progress: Progress { cursor: Some(SyncCursor::new(cursor)), reached_end: true, caught_up: true },
         known: known.iter().map(|remote| reference(remote)).collect(),
+        ..SyncState::default()
     }
 }
 
@@ -214,7 +213,7 @@ fn a_message_put_again_under_its_name_takes_the_old_ones_place() {
     let synced = session.sync(&SyncScope::Account, &read("3", &["m1", "m2", "m3"])).unwrap();
     assert_eq!(names(&synced), ["m1"]);
     assert_eq!(synced.upserts[0].subject, "Another");
-    let all = session.sync(&SyncScope::Account, &SyncState { progress: Progress::default(), known: HashSet::new() });
+    let all = session.sync(&SyncScope::Account, &SyncState::default());
     assert_eq!(names(&all.unwrap()), ["m2", "m3", "m1"], "oldest change first");
 }
 

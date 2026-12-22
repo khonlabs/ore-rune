@@ -54,6 +54,10 @@ pub(crate) trait Servers {
     /// ([`Revocation::OnRequest`]). Making it does no work. None for any other account, and in a
     /// run that reaches no provider.
     fn revoker(&self, account: &Account) -> Option<Revoker>;
+
+    /// Lets go of the connections kept for the next request of any account, which may be dead: the
+    /// way to the servers closed and opened again. Those in use go on.
+    fn let_go(&self) {}
 }
 
 /// Each account's own server, by its provider: a demo account's in Ore's memory, an iCloud or other
@@ -272,5 +276,12 @@ impl Servers for Providers {
         let service = self.service(&account.provider)?;
         let (client, http) = (service.client.clone(), service.http.clone());
         Some(Box::new(move |secret: &Secret| ore_oauth::revoke(&*http, &client, secret)))
+    }
+
+    /// A session over IMAP holds a connection of its own, and finds out for itself.
+    fn let_go(&self) {
+        for service in self.google.iter().chain(&self.microsoft) {
+            service.http.let_go();
+        }
     }
 }

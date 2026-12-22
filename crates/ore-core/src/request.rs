@@ -69,6 +69,57 @@ impl Stage {
     }
 }
 
+/// How long a message a server keeps in its Trash is remembered as deleted for good here: past the
+/// 30 days Gmail keeps it, by when it is gone from there.
+const TRASH_KEPT: SignedDuration = SignedDuration::from_hours(45 * 24);
+
+/// Where a message deleted for good here stands on its server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deletion {
+    /// The server is to be asked to delete it, or is being asked.
+    Asked(Stage),
+    /// The server did all it lets Ore do at `since`, and keeps the message in its Trash until it
+    /// empties that ([`Provider::keeps_deleted`](crate::Provider::keeps_deleted)). It stays gone
+    /// here while it is there: the person deleted it.
+    Trashed { since: Timestamp },
+}
+
+impl Deletion {
+    /// To be asked from `at` on.
+    pub fn first(at: Timestamp) -> Self {
+        Self::Asked(Stage::first(at))
+    }
+
+    /// Where asking the server for it stands; none once it did what it lets Ore do.
+    pub fn stage(&self) -> Option<&Stage> {
+        match self {
+            Self::Asked(stage) => Some(stage),
+            Self::Trashed { .. } => None,
+        }
+    }
+
+    pub(crate) fn stage_mut(&mut self) -> Option<&mut Stage> {
+        match self {
+            Self::Asked(stage) => Some(stage),
+            Self::Trashed { .. } => None,
+        }
+    }
+
+    /// Whether there is nothing more to remember of it at `now`: the server has emptied its Trash
+    /// of it.
+    pub(crate) fn is_over(&self, now: Timestamp) -> bool {
+        matches!(self, Self::Trashed { since } if *since + TRASH_KEPT <= now)
+    }
+
+    /// The one saved as this when Ore opens again ([`Stage::reopened`]).
+    pub(crate) fn reopened(self) -> Self {
+        match self {
+            Self::Asked(stage) => Self::Asked(stage.reopened()),
+            trashed @ Self::Trashed { .. } => trashed,
+        }
+    }
+}
+
 /// What happens to a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {

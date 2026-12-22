@@ -9,10 +9,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ore_imap::Private;
-use ore_net::stream::{Hang, HangUp, Wait};
+use ore_net::stream::{self, Hang, Wait};
 
-use super::State;
 use super::commands;
+use super::{HangUp, State};
+
+/// The longest line of a command the server reads, its literals aside: what RFC 7162 §4 has every
+/// server read, and many read no more than.
+const LONGEST_LINE: usize = 8_192;
 
 /// One connection, and the mailbox chosen on it.
 pub(crate) struct Connection {
@@ -68,16 +72,27 @@ impl Connection {
                 self.idling = None;
                 continue;
             }
-            let Some((tokens, length)) = command(&self.sent, &mut self.answers) else { return };
+            let Some(Sent { tokens, length, longest_line }) = command(&self.sent, &mut self.answers) else { return };
             self.sent.drain(..length);
             let state = self.state.clone();
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.commands.push(written(tokens.get(1..).unwrap_or_default()));
-            if std::mem::take(&mut state.hang_up) {
+            let sent = written(tokens.get(1..).unwrap_or_default());
+            state.commands.push(sent.clone());
+            let hang_up = state.hang_up.take_if(|hang_up| hang_up.is_on(&sent));
+            if hang_up == Some(HangUp::Next) {
                 self.close();
                 return;
             }
-            let answer = commands::answer(&mut state, self, &tokens);
+            let answer = if longest_line > LONGEST_LINE {
+                let tag = tokens.first().map(Token::text).unwrap_or_default();
+                format!("{tag} BAD Command line too long\r\n").into_bytes()
+            } else {
+                commands::answer(&mut state, self, &tokens)
+            };
+            if hang_up.is_some() {
+                self.close();
+                return;
+            }
             self.answers.extend(answer);
         }
     }
@@ -134,23 +149,32 @@ impl Wait for Connection {
 }
 
 impl Hang for Connection {
-    fn hang_up_handle(&self) -> io::Result<HangUp> {
+    fn hang_up_handle(&self) -> io::Result<stream::HangUp> {
         let closed = self.closed.clone();
-        Ok(HangUp::new(move || closed.store(true, Ordering::SeqCst)))
+        Ok(stream::HangUp::new(move || closed.store(true, Ordering::SeqCst)))
     }
 }
 
-/// The first whole command in `sent`, read into tokens, and how many bytes it took; none while
-/// it isn't whole. A literal the client waits to be told to send (`{n}`) is told to go ahead in
-/// `answers`.
-fn command(sent: &[u8], answers: &mut VecDeque<u8>) -> Option<(Vec<Token>, usize)> {
+/// A whole command the client sent.
+struct Sent {
+    tokens: Vec<Token>,
+    /// How many bytes it took.
+    length: usize,
+    longest_line: usize,
+}
+
+/// The first whole command in `sent`; none while it isn't whole. A literal the client waits to be
+/// told to send (`{n}`) is told to go ahead in `answers`.
+fn command(sent: &[u8], answers: &mut VecDeque<u8>) -> Option<Sent> {
     let mut at = 0;
+    let mut longest_line = 0;
     loop {
         let end = at + sent[at..].windows(2).position(|pair| pair == b"\r\n")?;
         let line = &sent[at..end];
+        longest_line = longest_line.max(line.len());
         let Some(open) = line.iter().rposition(|&byte| byte == b'{').filter(|_| line.ends_with(b"}")) else {
             let mut cursor = Tokens { bytes: &sent[..end], at: 0 };
-            return Some((cursor.all(), end + 2));
+            return Some(Sent { tokens: cursor.all(), length: end + 2, longest_line });
         };
         let length = String::from_utf8_lossy(&line[open + 1..line.len() - 1]);
         let waits = !length.ends_with('+');

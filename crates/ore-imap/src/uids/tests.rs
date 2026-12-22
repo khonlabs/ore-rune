@@ -25,6 +25,17 @@ fn ranges_a_server_writes_backwards_run_upwards() {
 }
 
 #[test]
+fn a_set_goes_in_as_many_commands_as_keep_each_line_short() {
+    let set = UidSet::of((0..1_000).map(|n| u32::MAX - 2 * n));
+    let parts: Vec<UidSet> = set.per_command().collect();
+    assert!(parts.len() > 1 && parts.iter().all(|part| part.to_string().len() < 8_000));
+    assert_eq!(parts.iter().flat_map(UidSet::uids).collect::<Vec<_>>(), set.uids().collect::<Vec<_>>());
+
+    assert_eq!(UidSet::starting_at(1).per_command().count(), 1, "however many messages a range takes in");
+    assert_eq!(UidSet::default().per_command().count(), 0);
+}
+
+#[test]
 fn a_set_holds_what_its_ranges_take_in() {
     let set = UidSet::of([2, 3, 10]);
     assert!(set.contains(2) && set.contains(3) && set.contains(10));

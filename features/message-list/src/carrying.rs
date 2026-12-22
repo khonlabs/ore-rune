@@ -12,7 +12,7 @@ use ore_core::{Carried, MailStore, MessageId};
 use ore_ui::{Scheme, icons, space};
 use rune::{DragPayload, El, PayloadDragOutcome, Tx, icon, row, text};
 
-use crate::{MessageListHost, stood_for};
+use crate::{MessageListHost, as_chosen, stood_for};
 
 /// How faint a carried row stays in its place.
 pub(crate) const HELD: f32 = 0.4;
@@ -43,7 +43,7 @@ pub(crate) fn source<H: MessageListHost>(row: El, id: MessageId, scheme: &Rc<Sch
 /// What a press on `row` that travels carries: the messages the rows it lifts stand for
 /// ([`stood_for`]).
 pub(crate) fn carried<H: MessageListHost>(host: &H, row: MessageId) -> Carried {
-    Carried(stood_for(host, host.selection().carried(row).0))
+    Carried(stood_for(host, host.selection().carried(as_chosen(host, row)).0))
 }
 
 /// What is carried, as the card under the pointer says it: one message by its subject, several

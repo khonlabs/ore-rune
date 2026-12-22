@@ -167,7 +167,7 @@ fn the_key_for_a_folded_menu_brings_its_button_back_to_open_under() {
     let (mut rt, _) = design_at(width);
     assert!(rect(&rt, "reader-move").is_none(), "Move to… folded");
     assert!(type_key(&mut rt, 'v'));
-    assert!(matches!(rt.state.reader.asking, Some(Asking::MoveTo(_))));
+    assert!(matches!(rt.state.reader.asking, Some(Asking::MoveTo)));
     let [x, _, w, _] = rect(&rt, "reader-move").expect("its button came back");
     assert!(x + w <= width + 0.5, "within the toolbar");
     let targets = rt.elements().into_iter().filter(|e| e.key.as_ref().is_some_and(|k| k.starts_with("move-to-")));
@@ -182,7 +182,7 @@ fn the_key_for_a_folded_menu_brings_its_button_back_to_open_under() {
 fn the_key_for_a_menu_on_the_toolbar_opens_it_there() {
     let (mut rt, _) = design_at(900.0);
     assert!(type_key(&mut rt, 'v'));
-    assert!(matches!(rt.state.reader.asking, Some(Asking::MoveTo(_))));
+    assert!(matches!(rt.state.reader.asking, Some(Asking::MoveTo)));
     assert!(!menu::toolbar_open(&rt.state));
 }
 

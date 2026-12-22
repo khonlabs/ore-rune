@@ -53,7 +53,7 @@ impl Syncs {
                 stopped.push(account);
             }
         }
-        self.stop(store, stopped)
+        self.stop(store, stopped, now)
     }
 
     /// Forgets the asks for older mail that failed, as the person turns to other mail.

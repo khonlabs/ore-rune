@@ -6,6 +6,7 @@
 use jiff::Timestamp;
 
 use super::sorting::Resort;
+use crate::change::Change as Reversal;
 use crate::{
     Account, Action, Flags, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Organization,
     Placement, StoreError,
@@ -26,11 +27,13 @@ struct Resnooze {
     after: Option<Timestamp>,
 }
 
-/// A message muted by an intent (`muted`), or its muting ended by it.
+/// A message muted by an intent (`muted`), or its muting ended by it, and whether its conversation
+/// was muted before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Remute {
     message: MessageId,
     muted: bool,
+    before: bool,
 }
 
 /// What it takes to put an applied intent back: each message's placement before and after it,
@@ -61,6 +64,16 @@ impl Undo {
             }
         }
         messages.into_iter()
+    }
+
+    /// Takes in `more`, what takes back the same change where it went on mail that came later
+    /// ([`MailStore::reach_brought`]): the two are taken back together.
+    pub fn join(&mut self, more: Self) {
+        let Self { changes, snoozes, mutes, sorts } = more;
+        self.changes.extend(changes);
+        self.snoozes.extend(snoozes);
+        self.mutes.extend(mutes);
+        self.sorts.extend(sorts);
     }
 }
 
@@ -149,7 +162,7 @@ impl MailStore {
             Action::Mute(true) => {
                 for &message in messages {
                     if !self.mutes.contains(&message) && !mutes.iter().any(|m| m.message == message) {
-                        mutes.push(Remute { message, muted: true });
+                        mutes.push(Remute { message, muted: true, before: self.is_muted(message) });
                     }
                 }
             }
@@ -157,7 +170,7 @@ impl MailStore {
                 for message in messages.iter().filter_map(|id| self.message(*id)) {
                     for &member in self.threads.members(message.thread).iter().chain([&message.id]) {
                         if self.mutes.contains(&member) && !mutes.iter().any(|m| m.message == member) {
-                            mutes.push(Remute { message: member, muted: false });
+                            mutes.push(Remute { message: member, muted: false, before: true });
                         }
                     }
                 }
@@ -168,26 +181,27 @@ impl MailStore {
     }
 
     /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
-    /// again since stays where it is now, and one deleted since stays gone. Taken back before its
-    /// server was asked, a change never reaches it; after, the server is asked to change it back.
+    /// again since stays where it is now, its snooze with it, and one deleted since stays gone.
+    /// Taken back before its server was asked, a change never reaches it; after, the server is asked
+    /// to change it back.
     pub fn undo(&mut self, undo: &Undo, now: Timestamp) {
+        let mut moved_again = Vec::new();
         for change in &undo.changes {
             let Some(message) = self.message(change.message) else { continue };
-            let mut placement = Placement::of(message);
-            if placement.mailboxes == change.after.mailboxes {
-                placement.mailboxes = change.before.mailboxes.clone();
+            let Some(account) = self.account(message.account) else { continue };
+            let Some(mut back) = Reversal::between(&change.after, &change.before, account.organization) else {
+                continue;
+            };
+            if back.refile.is_some() && !self.lies_as_left(message, &change.after, account) {
+                back.refile = None;
+                moved_again.push(change.message);
             }
-            for flag in [Flags::SEEN, Flags::FLAGGED, Flags::ANSWERED, Flags::FORWARDED, Flags::DRAFT] {
-                let (was, became) = (change.before.flags.contains(flag), change.after.flags.contains(flag));
-                if was != became && placement.flags.contains(flag) == became {
-                    placement.flags = placement.flags.with(flag, was);
-                }
-            }
-            if placement != Placement::of(message) {
+            let (stands, placement) = (Placement::of(message), back.applied_to(&Placement::of(message)));
+            if placement != stands {
                 self.place(change.message, &placement, now);
             }
         }
-        for snooze in &undo.snoozes {
+        for snooze in undo.snoozes.iter().filter(|snooze| !moved_again.contains(&snooze.message)) {
             if self.message(snooze.message).is_some() && self.snoozed_until(snooze.message) == snooze.after {
                 self.set_snooze(snooze.message, snooze.before);
             }
@@ -197,10 +211,27 @@ impl MailStore {
                 self.set_muted(mute.message, !mute.muted);
             }
         }
+        for mute in undo.mutes.iter().filter(|mute| !mute.before) {
+            self.let_muted_in(mute.message, now);
+        }
         for sort in &undo.sorts {
             let account = self.account(sort.account);
             if account.and_then(|account| account.sorts(&sort.email)) == Some(sort.after) {
                 self.set_sorted(sort.account, &sort.email, sort.before);
+            }
+        }
+    }
+
+    /// Whether `message` lies where a change that left it filed as `after` put it, for the change to
+    /// be taken back. In folders, that is the one it is in. A label put on or taken off since is a
+    /// change of its own, which leaves this one standing, unless the message was thrown away.
+    fn lies_as_left(&self, message: &Message, after: &Placement, account: &Account) -> bool {
+        match account.organization {
+            Organization::Folders => message.mailboxes == after.mailboxes,
+            Organization::Labels => {
+                let thrown =
+                    [MailboxRole::Trash, MailboxRole::Junk].map(|role| self.mailbox_with_role(account.id, role));
+                thrown.into_iter().flatten().all(|m| after.mailboxes.contains(&m.id) || !message.is_filed_in(m.id))
             }
         }
     }
@@ -215,7 +246,13 @@ impl MailStore {
         self.changed_here(id, now);
     }
 
-    fn placement_after(&self, action: &Action, message: &Message, account: &Account) -> Result<Placement, StoreError> {
+    /// Where `action` files and how it flags `message`, of `account`.
+    pub(super) fn placement_after(
+        &self,
+        action: &Action,
+        message: &Message,
+        account: &Account,
+    ) -> Result<Placement, StoreError> {
         let mut after = Placement::of(message);
         let labels = account.organization == Organization::Labels;
         let role = |role: MailboxRole| self.role_mailbox(account, role);
@@ -229,10 +266,12 @@ impl MailStore {
                     after.mailboxes.push(label);
                 }
             }
-            // The person's own mail out of the Inbox, sent or being written, has no inbox to leave.
             // Sorting leaves mail where it is filed.
             Action::Mute(false) | Action::Sort(_) => {}
-            Action::Archive | Action::Snooze { .. } | Action::Mute(true) if self.is_own_outside_inbox(message) => {}
+            // The person's own mail out of the Inbox, sent or being written, has no inbox to leave,
+            // and is no junk.
+            Action::Archive | Action::Snooze { .. } | Action::Mute(true) | Action::MarkJunk
+                if self.is_own_outside_inbox(message) => {}
             Action::Archive | Action::Snooze { .. } | Action::Mute(true) if labels => {
                 if let Some(inbox) = self.mailbox_with_role(account.id, MailboxRole::Inbox) {
                     after.mailboxes.retain(|m| *m != inbox.id);
@@ -259,7 +298,8 @@ impl MailStore {
                 }
                 if labels {
                     let out = [MailboxRole::Inbox, MailboxRole::Trash, MailboxRole::Junk];
-                    after.mailboxes.retain(|m| !self.is_role(*m, &out) && Some(*m) != *from);
+                    let from = from.filter(|from| self.role(*from).is_some_and(MailboxRole::lets_mail_out));
+                    after.mailboxes.retain(|m| !self.is_role(*m, &out) && Some(*m) != from);
                     after.mailboxes.push(to.id);
                 } else {
                     after.mailboxes = vec![to.id];
@@ -316,8 +356,8 @@ impl MailStore {
     }
 
     /// Whether `message` is the person's own, in Sent or Drafts, and not in the Inbox too: Archive,
-    /// Snooze and Mute leave it where it is, as Gmail's do, so taking a conversation out of the Inbox
-    /// never moves the person's replies or drafts of it.
+    /// Snooze, Mute and Junk leave it where it is, as Gmail's do, so taking a conversation out of the
+    /// Inbox never moves the person's replies or drafts of it.
     fn is_own_outside_inbox(&self, message: &Message) -> bool {
         message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Sent, MailboxRole::Drafts]))
             && !self.lies_in(message, MailboxRole::Inbox)

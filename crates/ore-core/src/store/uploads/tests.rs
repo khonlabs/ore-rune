@@ -1,12 +1,12 @@
 use crate::fixture::{self, PERSONAL};
 use crate::store::sync::tests::{
-    HOME, at, header, home_listing, listed, mailbox, name, named, reference, store, upserts,
+    HOME, WORK, at, header, home_listing, listed, mailbox, name, named, reference, store, upserts, work_listing,
 };
 use crate::store::tests::saved;
 use crate::{
     Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
-    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Prefill, Provider, SaveOutcome, ServerCopy,
-    Stage, Stamp, SyncScope, Upload, Work,
+    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider, RemoteMailbox,
+    SaveOutcome, ServerCopy, Stage, Stamp, SyncScope, Upload, Work,
 };
 
 fn draft(store: &MailStore, text: &str) -> Draft {
@@ -161,24 +161,6 @@ fn a_draft_saved_again_while_its_upload_is_on_its_way_is_uploaded_again_once_ans
 }
 
 #[test]
-fn once_the_person_turns_from_ore_a_draft_goes_without_waiting_out_its_hold() {
-    let mut store = store();
-    save(&mut store, "Friday?", 0);
-    assert_eq!(store.unsent_drafts(HOME), 1);
-    store.end_hold(at(1));
-    let first = claim(&mut store, 1);
-
-    store.answer_save(&first, SaveOutcome::Later, at(2));
-    let next_try = store.requests_due(HOME);
-    store.end_hold(at(3));
-    assert_eq!(store.requests_due(HOME), next_try, "a server out of reach isn't asked any sooner");
-
-    let again = claim(&mut store, 60);
-    refused(&mut store, &again, 61);
-    assert_eq!(store.unsent_drafts(HOME), 0, "one refused goes nowhere");
-}
-
-#[test]
 fn an_upload_that_fails_for_a_reason_that_passes_is_made_again_later() {
     let mut store = store();
     let id = save(&mut store, "Friday?", 0);
@@ -296,23 +278,142 @@ fn a_draft_that_goes_here_takes_its_upload_and_its_copy_with_it() {
 #[test]
 fn a_copy_in_drafts_an_upload_in_doubt_left_there_goes_from_the_server() {
     let mut store = store();
-    let id = uploaded(&mut store);
+    let id = save(&mut store, "Friday?", 0);
+    let unanswered = claim(&mut store, 5);
+    store.answer_save(&unanswered, SaveOutcome::Later, at(6));
+    let again = claim(&mut store, 4_000);
+    saved_as(&mut store, &again, "D1", 4_001);
     let changes = account_changes(vec![copy_in_drafts("D0", Some("D-1"), 5)], vec![]);
     assert_eq!(store.apply_changes(HOME, changes).unwrap().inserted, []);
     assert_eq!(store.message_named(HOME, &reference("D0")), None, "no message of its own");
     assert_eq!(named(&store, HOME, "D1"), id);
-    assert_eq!(store.claim(HOME, at(10)), [delete(&["D0"])]);
+    assert_eq!(store.claim(HOME, at(4_002)), [delete(&["D0"])]);
+}
+
+/// Found by a search while its upload was out, a copy reads as one an earlier upload left there: its
+/// server saying it is the draft's, it is, and isn't deleted.
+#[test]
+fn a_copy_taken_for_one_to_delete_before_its_upload_is_answered_is_the_drafts_and_stays() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    save(&mut store, "Saturday?", 10);
+    let unanswered = claim(&mut store, 15);
+    store.answer_save(&unanswered, SaveOutcome::Later, at(16));
+    let again = claim(&mut store, 4_000);
+    store.apply_changes(HOME, account_changes(vec![copy_in_drafts("D2", Some("D-1"), 5)], vec![])).unwrap();
+    assert_eq!(store.message_named(HOME, &reference("D2")), None, "D1 is the draft's copy yet");
+    saved_as(&mut store, &again, "D2", 4_001);
+    assert_eq!(named(&store, HOME, "D2"), id);
+    assert_eq!(store.claim(HOME, at(4_002)), [], "the draft's only copy");
 }
 
 #[test]
-fn a_copy_of_a_draft_found_by_its_id_is_the_copy_of_a_draft_without_one() {
+fn a_draft_written_elsewhere_beside_the_copy_of_one_here_is_a_draft_of_its_own() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    // Every upload was answered: only Ore on another computer, or the server's page, wrote it.
+    store.apply_changes(HOME, account_changes(vec![copy_in_drafts("E1", Some("D-1"), 30)], vec![])).unwrap();
+    let elsewhere = named(&store, HOME, "E1");
+    assert_eq!((store.draft(elsewhere), store.message(id).is_some()), (None, true), "both are here");
+    assert_eq!(store.claim(HOME, at(60)), [], "and neither goes from the server");
+
+    // The copy it was written over goes in a change set after it.
+    store.apply_changes(HOME, account_changes(vec![], vec!["D1"])).unwrap();
+    assert_eq!((store.message(id), store.message(elsewhere).is_some()), (None, true), "the latest word stands");
+}
+
+#[test]
+fn a_draft_written_over_elsewhere_under_a_new_name_gives_way_to_what_it_says_there() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    let changes = account_changes(vec![copy_in_drafts("E1", Some("D-1"), 30)], vec!["D1"]);
+    store.apply_changes(HOME, changes).unwrap();
+    let elsewhere = named(&store, HOME, "E1");
+    assert_eq!(store.message(elsewhere).unwrap().subject, "What the server says");
+    assert_eq!(store.message(id), None);
+    assert_eq!(store.claim(HOME, at(60)), [], "nothing goes from the server");
+}
+
+#[test]
+fn a_draft_saved_here_and_written_over_elsewhere_is_kept_as_both() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    save(&mut store, "Friday at noon?", 20);
+    let changes = account_changes(vec![copy_in_drafts("E1", Some("D-1"), 21)], vec!["D1"]);
+    store.apply_changes(HOME, changes).unwrap();
+    assert!(store.message_named(HOME, &reference("E1")).is_some_and(|elsewhere| elsewhere != id));
+    assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Friday at noon?"));
+    assert_eq!(claim(&mut store, 25).replacing, None, "uploaded beside the other");
+    assert_eq!(store.claim(HOME, at(60)), []);
+}
+
+#[test]
+fn a_draft_whose_unanswered_save_took_the_copys_place_is_kept_once() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    save(&mut store, "Friday at noon?", 20);
+    let unanswered = claim(&mut store, 25);
+    store.answer_save(&unanswered, SaveOutcome::Later, at(26));
+    let changes = account_changes(vec![copy_in_drafts("D2", Some("D-1"), 25)], vec!["D1"]);
+    assert_eq!(store.apply_changes(HOME, changes).unwrap().inserted, []);
+    assert_eq!(named(&store, HOME, "D2"), id, "it got there");
+    assert_eq!(claim(&mut store, 4_000).replacing, Some(reference("D2")));
+}
+
+#[test]
+fn a_draft_sent_on_the_servers_own_page_is_mail_sent_and_no_draft_here() {
+    let sent = || Header { flags: Flags::SEEN, ..header("D1", &["Sent"], 30) };
+    let mut store = store();
+    let mut listing = crate::store::sync::tests::home_listing();
+    listing.push(RemoteMailbox::new(name("Sent"), MailboxRole::Sent, "Sent"));
+    store.replace_mailboxes(HOME, listing).unwrap();
+    let id = uploaded(&mut store);
+    let mut saved_since = store.clone();
+
+    store.apply_changes(HOME, account_changes(vec![sent()], vec![])).unwrap();
+    let went = named(&store, HOME, "D1");
+    assert_eq!((store.message(id), store.draft(went)), (None, None), "there is nothing left to send");
+
+    // Saved here since, what was written isn't lost with it.
+    save(&mut saved_since, "Friday at noon?", 20);
+    saved_since.apply_changes(HOME, account_changes(vec![sent()], vec![])).unwrap();
+    assert_ne!(named(&saved_since, HOME, "D1"), id);
+    assert_eq!(saved_since.draft(id).map(|draft| draft.text.as_str()), Some("Friday at noon?"));
+    assert_eq!(claim(&mut saved_since, 25).replacing, None);
+}
+
+#[test]
+fn a_copy_listed_before_its_upload_is_answered_is_the_drafts_once_it_is() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    save(&mut store, "Friday at noon?", 20);
+    let going = claim(&mut store, 25);
+    store.apply_changes(HOME, account_changes(vec![copy_in_drafts("D2", Some("D-1"), 25)], vec![])).unwrap();
+    saved_as(&mut store, &going, "D2", 26);
+    assert_eq!(named(&store, HOME, "D2"), id);
+    assert_eq!(store.messages_in(crate::Scope::Mailbox(mailbox(&store, HOME, "Drafts"))).as_ref(), &[id]);
+
+    // Thrown away before the answer, it goes from here and from the server.
+    save(&mut store, "Saturday?", 40);
+    let going = claim(&mut store, 45);
+    store.apply_changes(HOME, account_changes(vec![copy_in_drafts("D3", Some("D-1"), 45)], vec!["D2"])).unwrap();
+    store.discard_draft(&DraftId::new("D-1"), None, at(46));
+    saved_as(&mut store, &going, "D3", 47);
+    assert_eq!(store.message_named(HOME, &reference("D3")), None);
+    assert!(store.claim(HOME, at(48)).contains(&delete(&["D3"])));
+}
+
+#[test]
+fn a_copy_of_a_draft_found_by_its_id_is_the_copy_of_a_draft_whose_upload_was_never_answered() {
     let mut store = store();
     let id = save(&mut store, "Friday?", 0);
+    let unanswered = claim(&mut store, 5);
+    store.answer_save(&unanswered, SaveOutcome::Later, at(6));
     let changes = account_changes(vec![copy_in_drafts("D1", Some("D-1"), 1)], vec![]);
     assert_eq!(store.apply_changes(HOME, changes).unwrap().inserted, [], "not new mail");
     assert_eq!(named(&store, HOME, "D1"), id);
     assert_eq!(store.message(id).unwrap().subject, "Lunch", "it says what the draft says");
-    assert_eq!(claim(&mut store, 5).replacing, Some(reference("D1")), "the latest save replaces it");
+    assert_eq!(claim(&mut store, 4_000).replacing, Some(reference("D1")), "the latest save replaces it");
 }
 
 #[test]
@@ -388,6 +489,28 @@ fn a_draft_written_over_elsewhere_in_place_gives_way() {
 }
 
 #[test]
+fn a_draft_written_over_elsewhere_in_its_text_alone_gives_way_too() {
+    let mut store = outlook();
+    let id = uploaded(&mut store);
+    let filed = store.message(id).unwrap().clone();
+    // Its server says all else of it as it is here.
+    let as_uploaded = Header {
+        from: filed.from,
+        to: filed.to,
+        subject: filed.subject,
+        received: filed.received,
+        message_id: filed.message_id,
+        ..copy_in_drafts("D1", Some("D-1"), 6)
+    };
+    let written_over = Header { preview: "Saturday instead?".to_owned(), ..as_uploaded.clone() };
+    store.apply_changes(HOME, account_changes(vec![as_uploaded], vec![])).unwrap();
+    assert_eq!(named(&store, HOME, "D1"), id);
+    store.apply_changes(HOME, account_changes(vec![written_over], vec![])).unwrap();
+    let other = named(&store, HOME, "D1");
+    assert_eq!((store.draft(other), store.message(id)), (None, None), "what it said here is no more");
+}
+
+#[test]
 fn a_draft_sent_elsewhere_in_place_is_the_message_sent() {
     let mut store = outlook();
     let id = uploaded(&mut store);
@@ -459,6 +582,73 @@ fn a_draft_moved_to_another_account_goes_from_the_first_ones_server() {
     assert_eq!(store.server_copy(id), None);
     assert_eq!(store.upload(id), None, "kept here alone, as that account keeps its drafts");
     assert_eq!(store.claim(HOME, at(20)), [delete(&["D1"])]);
+}
+
+#[test]
+fn a_star_on_a_draft_gmail_was_given_is_asked_of_its_copy_after_it() {
+    let mut store = store();
+    let mut listing = work_listing();
+    listing.push(RemoteMailbox::new(name("DRAFT"), MailboxRole::Drafts, "DRAFT"));
+    store.replace_mailboxes(WORK, listing).unwrap();
+    let draft = Draft::start(DraftId::new("D-2"), &Prefill::default(), store.account(WORK).unwrap());
+    let id = store.save_draft(draft, None, stamp(0)).unwrap();
+    store.apply(&MailIntent::new(Action::Flag(true), [id]), at(1)).unwrap();
+    let saves = store.claim_saves(WORK, at(5));
+    store.answer_save(&saves[0], SaveOutcome::Saved(reference("m1")), at(6));
+
+    assert!(store.message(id).unwrap().is_flagged(), "starred here all along");
+    let star = Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: None };
+    let asked = Call { account: WORK, work: Work::Change(star), references: vec![reference("m1")], tries: 1 };
+    assert_eq!(store.claim(WORK, at(11)), [asked], "Gmail keeps no star given with a draft");
+}
+
+/// Whether its server had heard it was thrown away or not, the save that takes it out of Trash
+/// puts it in Drafts there, and nothing more is asked of it.
+#[test]
+fn a_draft_thrown_away_and_gone_on_with_is_a_draft_on_its_server_again() {
+    for heard in [false, true] {
+        let mut store = store();
+        let mut listing = work_listing();
+        listing.push(RemoteMailbox::new(name("DRAFT"), MailboxRole::Drafts, "DRAFT"));
+        store.replace_mailboxes(WORK, listing).unwrap();
+        let draft = Draft::start(DraftId::new("D-2"), &Prefill::default(), store.account(WORK).unwrap());
+        let id = store.save_draft(draft.clone(), None, stamp(0)).unwrap();
+        let first = store.claim_saves(WORK, at(5)).remove(0);
+        store.answer_save(&first, SaveOutcome::Saved(reference("m1")), at(6));
+        store.apply(&MailIntent::new(Action::Trash, [id]), at(10)).unwrap();
+        if heard {
+            for call in store.claim(WORK, at(20)) {
+                store.answer(&call, Outcome::Done { renamed: Vec::new() }, at(21));
+            }
+        }
+        assert!(!store.is_draft(id));
+
+        assert_eq!(store.save_draft(draft, Some(id), stamp(30)), Ok(id));
+        assert!(store.is_draft(id), "out of Trash");
+        assert_eq!(store.claim(WORK, at(35)), [], "its upload says it all");
+        let again = store.claim_saves(WORK, at(35)).remove(0);
+        assert_eq!(again.replacing, Some(reference("m1")));
+        store.answer_save(&again, SaveOutcome::Saved(reference("m2")), at(36));
+        assert_eq!(store.claim(WORK, at(60)), [], "heard: {heard}");
+        assert!(store.is_draft(id));
+    }
+}
+
+/// Gmail keeps a draft in its Trash a draft of its kind: thrown away, one it refused is let go all
+/// the same.
+#[test]
+fn a_refused_draft_thrown_away_where_mail_has_labels_is_let_go() {
+    let mut store = store();
+    let mut listing = work_listing();
+    listing.push(RemoteMailbox::new(name("DRAFT"), MailboxRole::Drafts, "DRAFT"));
+    store.replace_mailboxes(WORK, listing).unwrap();
+    let draft = Draft::start(DraftId::new("D-2"), &Prefill::default(), store.account(WORK).unwrap());
+    let id = store.save_draft(draft, None, stamp(0)).unwrap();
+    let save = store.claim_saves(WORK, at(5)).remove(0);
+    refused(&mut store, &save, 6);
+    assert_eq!(store.refused_drafts().len(), 1);
+    store.apply(&MailIntent::new(Action::Trash, [id]), at(9)).unwrap();
+    assert_eq!(store.refused_drafts(), []);
 }
 
 #[test]
@@ -555,4 +745,36 @@ fn a_draft_deleted_for_good_never_comes_back_from_an_upload_in_doubt() {
     store.apply_changes(HOME, upserts(drafts, vec![copy_in_drafts("D1", Some("D-1"), 5)])).unwrap();
     assert_eq!(store.message_named(HOME, &reference("D1")), None);
     assert_eq!(store.claim(HOME, at(8)), [delete(&["D1"])]);
+}
+
+#[test]
+fn a_draft_goes_at_once_when_the_hold_ends_early_and_one_tried_already_keeps_its_wait() {
+    let mut store = store();
+    save(&mut store, "Friday?", 0);
+    store.end_hold(at(1));
+    let save = claim(&mut store, 1);
+    store.end_hold(at(1));
+    assert_eq!(store.requests_due(HOME), None, "on its way already");
+
+    store.answer_save(&save, SaveOutcome::Later, at(2));
+    let again = store.requests_due(HOME).unwrap();
+    store.end_hold(at(3));
+    assert_eq!(store.requests_due(HOME), Some(again), "the server is no nearer for the person's turning away");
+}
+
+#[test]
+fn a_draft_on_its_way_is_unsent_until_its_server_has_it_or_refuses_it() {
+    let mut store = store();
+    assert!(!store.has_unsent(HOME));
+    save(&mut store, "Friday?", 0);
+    assert!(store.has_unsent(HOME));
+    let first = claim(&mut store, 5);
+    assert!(store.has_unsent(HOME));
+    refused(&mut store, &first, 6);
+    assert!(!store.has_unsent(HOME), "it waits for the person");
+
+    save(&mut store, "Saturday?", 10);
+    let second = claim(&mut store, 15);
+    saved_as(&mut store, &second, "D1", 16);
+    assert!(!store.has_unsent(HOME));
 }

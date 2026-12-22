@@ -1,7 +1,7 @@
 use ore_core::{Document, MailboxRole, MessageId, Scope, fixture};
 use rune::Runtime;
 
-use crate::tests::{Host, reading, settle, texts};
+use crate::tests::{Host, answered, reading, settle, texts};
 
 /// The personal Inbox, its first message open beside it, and that message.
 fn inbox() -> (Runtime<Host>, MessageId) {
@@ -87,4 +87,26 @@ fn the_persons_own_mail_offers_no_block() {
     more(&mut rt, sent);
     assert!(rt.find("reader-menu-print").is_some());
     assert!(rt.find("reader-menu-block").is_none() && rt.find("reader-menu-filter").is_none());
+}
+
+#[test]
+fn a_blocked_senders_conversation_goes_to_junk_whole_but_for_what_the_person_wrote() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_SENT));
+    let (account, _, email) = sender(&rt, received);
+    rt.update(move |host, _| crate::ReaderHost::block_sender(host, account, &email, true));
+    settle(&mut rt);
+    let others: Vec<MessageId> =
+        rt.state.store.conversation_at(received).into_iter().filter(|id| *id != reply).collect();
+    assert!(others.len() > 1, "more than the message whose sender is blocked");
+    let banner = format!("reader-blocked-junk-{}", received.0);
+    if rt.find(&banner).is_none() {
+        rt.update(|host, _| {
+            crate::expand_all(host, true);
+        });
+        settle(&mut rt);
+    }
+    pick(&mut rt, &banner);
+    let store = &rt.state.store;
+    assert!(others.iter().all(|id| store.is_junk(store.message(*id).unwrap())), "all they were written");
+    assert!(!store.is_junk(store.message(reply).unwrap()), "what they wrote is no junk");
 }

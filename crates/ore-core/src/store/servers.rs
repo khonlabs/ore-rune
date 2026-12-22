@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::Timestamp;
 
-use crate::{AccountId, DraftId, MessageId, Progress, RemoteRef, Request, ServerCopy, Stage, SyncScope, Upload};
+use crate::{AccountId, Deletion, DraftId, MessageId, Progress, RemoteRef, Request, ServerCopy, SyncScope, Upload};
 
 use super::doubt::Doubt;
 use super::journal::{NameKey, ScopeKey};
@@ -24,17 +24,20 @@ pub(super) struct Servers {
     /// ahead of it answered.
     pub(super) waiting: BTreeMap<MessageId, Timestamp>,
     /// The messages deleted for good here, by their names on their servers, until each server
-    /// has deleted them too.
-    pub(super) doomed: BTreeMap<NameKey, Stage>,
+    /// has none of that name either.
+    pub(super) doomed: BTreeMap<NameKey, Deletion>,
     /// The drafts written here whose latest save their servers lack, by the message each is
     /// filed as.
     pub(super) uploads: BTreeMap<MessageId, Upload>,
     /// The messages that may stand otherwise on their servers than here, by their names there.
     pub(super) doubts: BTreeMap<NameKey, Doubt>,
-    /// The drafts written here that left an account while Ore has been open: sent, thrown away, or
-    /// moved to another. An upload whose answer never came may have left a copy of one there,
-    /// which goes once it is listed.
-    pub(super) departed: HashSet<(AccountId, DraftId)>,
+    /// The drafts written here with an upload whose answer never came: it may have left a copy on
+    /// the account's server that no one here was told of, which goes once it is listed. Kept in
+    /// memory alone, and for a draft that has left the account since, sent or thrown away, too.
+    pub(super) strays: HashSet<(AccountId, DraftId)>,
+    /// The messages that came here beside sync, found by a search or asked for again, by their names
+    /// on their servers: each arrives once sync says it came ([`ChangeSet::came`](crate::ChangeSet::came)).
+    pub(super) beside: HashSet<NameKey>,
 }
 
 impl Servers {
@@ -88,10 +91,12 @@ impl Servers {
     }
 
     /// Forgets all `account`'s server held and was to be asked or sent of its `messages`: the
-    /// account is gone. Gives the scopes it forgot and the messages it no longer has to delete.
+    /// account is gone. Gives the scopes it forgot and the messages deleted for good it forgot.
     pub fn forget_account(&mut self, account: AccountId, messages: &[MessageId]) -> (Vec<ScopeKey>, Vec<NameKey>) {
         self.named.remove(&account);
         self.doubts.retain(|(of, _), _| *of != account);
+        self.strays.retain(|(of, _)| *of != account);
+        self.beside.retain(|(of, _)| *of != account);
         for id in messages {
             self.copies.remove(id);
             self.requests.remove(id);

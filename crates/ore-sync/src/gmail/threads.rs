@@ -1,15 +1,16 @@
 //! The rest of a conversation on Gmail, which names its conversations itself: the one the
 //! conversation's messages carry (`threadId`) is asked for whole. Gmail gives its messages in Spam
-//! and Trash too, which are passed over, as a search of All Mail passes them; so is what changed
-//! since sync last read the history, which may be new mail, sync's to bring.
+//! and Trash too, which are passed over, as a search of All Mail passes them. What came since sync
+//! last read the history is among it: sync says that it came, once it reads so
+//! ([`ChangeSet::came`]).
 
 use ore_core::{ChangeSet, RemoteRef, ServerError, SyncScope, ThreadSearch};
 use serde::Deserialize;
 
 use super::api::{Api, cost, query};
+use super::cursor::Cursor;
 use super::labels::{Labels, SPAM, TRASH};
 use super::messages::{self, Message};
-use super::reading::{Cursor, number};
 
 /// A conversation as Gmail describes it: as much as the request asked for of its messages.
 #[derive(Debug, Default, Deserialize)]
@@ -28,12 +29,10 @@ pub(super) fn search_thread(
     let Some(id) = thread.hint.as_deref() else {
         return Ok(Vec::new());
     };
-    let read_to = match thread.cursors.get(&SyncScope::Account).map(Cursor::of) {
+    if thread.cursors.get(&SyncScope::Account).is_some_and(|cursor| Cursor::of(cursor).is_none()) {
         // Read in words this session doesn't write: sync reads the account anew first.
-        Some(None) => return Ok(Vec::new()),
-        Some(Some(cursor)) => Some(cursor.history),
-        None => None,
-    };
+        return Ok(Vec::new());
+    }
     let fields = format!("messages({})", messages::header_fields());
     // Gone since it was read: there is no more of it to find.
     let Some(found) = api
@@ -41,17 +40,11 @@ pub(super) fn search_thread(
     else {
         return Ok(Vec::new());
     };
-    let mut lacking = Vec::new();
-    for message in &found.messages {
+    let lacking = found.messages.iter().filter(|message| {
         let discarded = message.label_ids.iter().any(|label| label == SPAM || label == TRASH);
-        let changed = message.history_id.as_deref().map(number).transpose()?;
-        let unread = read_to.is_some_and(|read_to| changed.is_some_and(|changed| changed > read_to));
-        if discarded || unread || thread.known.contains(&RemoteRef::new(message.id.as_str())) {
-            continue;
-        }
-        lacking.push(message);
-    }
-    let upserts = messages::headers(lacking.iter().copied(), labels)?;
+        !discarded && !thread.known.contains(&RemoteRef::new(message.id.as_str()))
+    });
+    let (upserts, _) = messages::headers(lacking, labels)?;
     Ok(if upserts.is_empty() { Vec::new() } else { vec![ChangeSet { upserts, ..ChangeSet::new(SyncScope::Account) }] })
 }
 

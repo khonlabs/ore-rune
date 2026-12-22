@@ -6,7 +6,9 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use ore_core::{ChangeSet, Reading, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState};
+use ore_core::{
+    ChangeSet, Flags, Header, Reading, RemoteRef, ServerError, Standing, Survey, SyncCursor, SyncScope, SyncState,
+};
 
 use super::{Kept, Server};
 
@@ -123,6 +125,29 @@ impl Server {
         changes.reached_end = back_to.is_none();
         changes.cursor = Some(Place { version: place.version, back_to }.write());
         Ok(changes)
+    }
+
+    /// How every message stands, and which of them `state` says Ore lacks and should have.
+    pub(super) fn survey(&self, state: &SyncState) -> Result<Survey, ServerError> {
+        let standing = |header: &Header| Standing {
+            mailboxes: header.mailboxes.clone(),
+            flags: header.flags,
+            category: header.category,
+        };
+        let standings = self.messages.iter().map(|(name, kept)| (name.clone(), standing(&kept.header))).collect();
+        let place = state.progress.cursor.as_ref().map(Place::of).transpose()?;
+        let Some(place) = place.filter(|place| place.version <= self.version) else {
+            // Yet to be read, or to be read anew: what Ore lacks is on its way.
+            return Ok(Survey { standings, lacking: Vec::new() });
+        };
+        let is_lacking = |kept: &&Kept| {
+            let header = &kept.header;
+            let shown = !place.holds_back(kept) || header.flags.contains(Flags::FLAGGED);
+            shown && !state.known.contains(&header.reference)
+        };
+        let mut lacking: Vec<&Kept> = self.messages.values().filter(is_lacking).collect();
+        lacking.sort_unstable_by_key(|kept| Reverse(Age::of(kept)));
+        Ok(Survey { standings, lacking: lacking.into_iter().map(|kept| kept.header.reference.clone()).collect() })
     }
 
     /// The server read for the first time, or anew after a `reset`: everything, from the first

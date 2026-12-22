@@ -6,8 +6,8 @@
 //! account of folders where none does, to the Inbox.
 
 use crate::{
-    AccountId, Change, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Organization, Placement, RemoteMailbox,
-    RemoteMailboxId, ServerCopy, StoreError, SyncScope,
+    AccountId, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Organization, Placement, RemoteMailbox,
+    RemoteMailboxId, Request, ServerCopy, Stage, StoreError, SyncScope,
 };
 
 use super::filing;
@@ -120,13 +120,12 @@ impl MailStore {
     /// Files message `id`, out of every list, under its account's new mailboxes; `successors` names
     /// each mailbox mail can no longer be filed in, with the one mail known here alone moves to.
     /// A synced message the server held only in such folders is forgotten, as the server takes a
-    /// folder's mail along; a change of one that names such a mailbox can no longer be asked, and
-    /// is dropped. Mail known here alone that would be left in no folder goes to the Inbox, which
-    /// every listing has.
+    /// folder's mail along; of a change that names such a mailbox, what can still be made goes on
+    /// ([`Change::without`]). Mail known here alone that would be left in no folder goes to the
+    /// Inbox, which every listing has.
     fn settle(&mut self, organization: Organization, id: MessageId, successors: &[(MailboxId, Option<MailboxId>)]) {
         let Some((account, shown)) = self.messages.get(&id).map(|m| (m.account, Placement::of(m))) else { return };
         let is_unfiled = |mailbox: &MailboxId| successors.iter().any(|(unfiled, _)| unfiled == mailbox);
-        let names_unfiled = |change: &Change| change.mailboxes().any(is_unfiled);
         let placement = match self.servers.copy(id).cloned() {
             Some(copy) => {
                 let held_only_there = !copy.mailboxes.is_empty() && copy.mailboxes.iter().all(is_unfiled);
@@ -134,18 +133,27 @@ impl MailStore {
                     self.forget(id);
                     return;
                 }
-                let waiting = self.waiting_change(id).filter(|change| !names_unfiled(change));
-                if self.servers.requests.get(&id).is_some_and(|request| names_unfiled(&request.change)) {
+                let waiting = self.waiting_change(id).and_then(|change| change.without(is_unfiled));
+                let mut since = self.waiting_since(id);
+                // A request that names one, which the server won't make or has by now, waits again as
+                // what is left of it.
+                let names_unfiled = |request: &Request| request.change.mailboxes().any(is_unfiled);
+                let withdrawn = self.servers.requests.get(&id).filter(|request| names_unfiled(request)).cloned();
+                let asked = withdrawn.and_then(|Request { change, stage }| {
                     self.servers.requests.remove(&id);
-                }
+                    let (Stage::Due { at, .. } | Stage::Asked { since: at, .. }) = stage;
+                    since = since.or(Some(at));
+                    change.without(is_unfiled)
+                });
                 let server = copy.mailboxes.iter().copied().filter(|m| !is_unfiled(m)).collect();
                 self.keep_copy(account, id, ServerCopy { mailboxes: server, ..copy });
                 self.journal.messages.insert(id);
                 let base = self.base(id).unwrap_or_else(|| shown.clone());
-                let now = waiting.map_or_else(|| base.clone(), |change| change.applied_to(&base));
-                if now == base {
-                    self.servers.waiting.remove(&id);
-                }
+                let now = asked.iter().chain(&waiting).fold(base.clone(), |now, change| change.applied_to(&now));
+                match since.filter(|_| now != base) {
+                    Some(since) => self.servers.waiting.insert(id, since),
+                    None => self.servers.waiting.remove(&id),
+                };
                 now
             }
             None => {

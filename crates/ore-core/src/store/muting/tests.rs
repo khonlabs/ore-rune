@@ -98,6 +98,43 @@ fn undo_takes_back_the_mute_and_the_archive() {
     assert!(in_inbox(&store, one) && !store.is_muted(one));
 }
 
+/// Taken back, a mute lets in what it kept out meanwhile, but for what the person dealt with.
+#[test]
+fn undoing_a_mute_lets_in_what_came_to_the_conversation_meanwhile() {
+    let mut store = store();
+    arrive(&mut store, vec![written("1", None, 10)]);
+    let one = named(&store, HOME, "1");
+    let undo = mute(&mut store, &[one], true);
+    arrive(&mut store, vec![written("2", Some("1"), 20), written("3", Some("1"), 21)]);
+    let (two, three) = (named(&store, HOME, "2"), named(&store, HOME, "3"));
+    assert!(!in_inbox(&store, two) && !in_inbox(&store, three));
+    store.apply(&MailIntent::one(Action::Trash, three), at(55)).unwrap();
+
+    store.undo(&undo, at(60));
+    assert!(!store.is_muted(one), "no message of it is muted any more");
+    assert!(in_inbox(&store, one) && in_inbox(&store, two));
+    assert!(!in_inbox(&store, three), "thrown away since");
+    let applied = arrive(&mut store, vec![written("4", Some("2"), 30)]);
+    assert_eq!(applied.arrived, [named(&store, HOME, "4")], "and what comes next arrives");
+}
+
+/// A conversation muted before stays so when muting more of it is taken back.
+#[test]
+fn undoing_a_mute_of_a_conversation_muted_before_leaves_it_muted() {
+    let mut store = store();
+    arrive(&mut store, vec![written("1", None, 10)]);
+    let one = named(&store, HOME, "1");
+    mute(&mut store, &[one], true);
+    let mut alone = written("2", Some("1"), 20);
+    alone.cc.clear();
+    arrive(&mut store, vec![alone]);
+    let two = named(&store, HOME, "2");
+    let undo = mute(&mut store, &[two], true);
+    store.undo(&undo, at(60));
+    assert!(in_inbox(&store, two), "back where it was");
+    assert!(store.is_muted(one) && !in_inbox(&store, one));
+}
+
 #[test]
 fn mutes_are_saved_and_go_with_their_message() {
     let mut store = store();

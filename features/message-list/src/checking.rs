@@ -2,10 +2,11 @@
 //! and k move the keyboard among rows while several are checked, o opens the row it is on, and *
 //! with a letter checks a kind of row ([`Pick`]).
 
+use ore_core::MessageId;
 use ore_core::selection::Event as Choice;
-use ore_core::{Message, MessageId};
 
-use crate::{MessageListHost, choose, rows};
+use crate::row::Gist;
+use crate::{MessageListHost, as_chosen, choose, rows};
 
 /// The rows * with a letter checks, of those the list shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,15 +26,15 @@ pub enum Pick {
 }
 
 impl Pick {
-    /// Whether `message` is of the kind.
-    fn takes(self, message: &Message) -> bool {
+    /// Whether a row is of the kind, by what it shows.
+    fn takes(self, shown: &Gist) -> bool {
         match self {
             Self::All => true,
             Self::None => false,
-            Self::Read => message.is_read(),
-            Self::Unread => !message.is_read(),
-            Self::Flagged => message.is_flagged(),
-            Self::Unflagged => !message.is_flagged(),
+            Self::Read => !shown.unread,
+            Self::Unread => shown.unread,
+            Self::Flagged => shown.flagged,
+            Self::Unflagged => !shown.flagged,
         }
     }
 }
@@ -66,7 +67,10 @@ pub fn open<H: MessageListHost>(host: &mut H) -> bool {
 /// what is chosen changed.
 pub fn pick<H: MessageListHost>(host: &mut H, pick: Pick) -> bool {
     let store = host.store();
-    let picked: Vec<MessageId> =
-        rows(host).iter().copied().filter(|id| store.message(*id).is_some_and(|message| pick.takes(message))).collect();
+    let of_kind = |row: &MessageId| store.message(*row).is_some_and(|message| pick.takes(&Gist::shown(host, message)));
+    let picked = rows(host).iter().copied().filter(of_kind).map(|row| as_chosen(host, row)).collect();
     choose(host, Choice::Pick(picked))
 }
+
+#[cfg(test)]
+mod tests;

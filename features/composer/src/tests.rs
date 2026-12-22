@@ -84,13 +84,13 @@ impl ComposerHost for Host {
         self.file_reads.push((batch, paths));
     }
 
-    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
+    fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
         self.saves += 1;
-        self.store.save_draft(draft, taken_from, fixture::stamp(fixture::DAY0)).unwrap();
+        Some(self.store.save_draft(draft, filed, fixture::stamp(fixture::DAY0)).unwrap())
     }
 
-    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
-        self.store.discard_draft(id, taken_from, fixture::DAY0);
+    fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {
+        self.store.discard_draft(id, filed, fixture::DAY0);
     }
 
     fn send(&mut self, draft: Draft) {
@@ -418,6 +418,21 @@ fn a_word_still_being_composed_is_kept_as_the_window_goes() {
     compose(&mut rt, "にほん");
     rt.update(|host, _| leave_all(host));
     let kept = rt.state.store.draft_message(&DraftId::new("D-1")).unwrap();
+    assert!(rt.state.store.draft(kept).unwrap().text.starts_with("Hi にほん"));
+}
+
+#[test]
+fn a_word_still_being_composed_as_its_draft_left_drafts_is_kept_as_the_window_goes() {
+    let mut rt = saying_hi();
+    rt.update(|host, _| leave_all(host));
+    compose(&mut rt, "にほん");
+    rt.update(|host, _| {
+        // Deleted on the person's phone, say.
+        host.store.discard_draft(&DraftId::new("D-1"), None, fixture::DAY0);
+        assert!(follow_drafts(host));
+        leave_all(host);
+    });
+    let kept = rt.state.store.draft_message(&DraftId::new("D-1")).expect("the word is only here");
     assert!(rt.state.store.draft(kept).unwrap().text.starts_with("Hi にほん"));
 }
 

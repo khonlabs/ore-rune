@@ -1,0 +1,85 @@
+//! Messages being written and on their way: drafts, and what the Outbox lists.
+
+use ore_core::outbox::Failure;
+use ore_core::request::HOLD;
+use ore_core::{Draft, OutboxId, Phase, Prefill, SaveOutcome, fixture};
+use ore_feature_composer::{self as composer, Request};
+use ore_ui::format;
+
+use super::scene_reading;
+use crate::app::sync::demo;
+use crate::app::{App, stamp};
+
+/// A draft open in its composer that has left Drafts since, sent from the person's phone say: the
+/// composer asks whether to go on with it.
+pub(super) fn draft_left(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
+    let id = draft.id.clone();
+    let Some(kept) = s.save_draft(draft, None) else { return };
+    composer::open(s, Request::Edit(kept));
+    s.store.discard_draft(&id, None, format::now());
+}
+
+/// A message from the work account to `to` about `subject`, for a scene.
+pub(super) fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft> {
+    let id = s.new_draft_id();
+    let account = s.store.account(fixture::WORK)?;
+    let mut draft = Draft::start(id, &Prefill::default(), account);
+    draft.to = to.to_owned();
+    draft.subject = subject.to_owned();
+    draft.text.insert_str(0, "Here it is, as we said.");
+    Some(draft)
+}
+
+/// Three messages sent whose first tries failed: refused, lost on the way, and turned back for
+/// now. Each with whether it may have arrived.
+pub(super) fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
+    let now = format::now();
+    let tries = [
+        (
+            "Quarterly plan",
+            "pim@ore.example",
+            Failure::Refused("550 5.1.1 pim@ore.example: no such user here.".to_owned()),
+        ),
+        (
+            "สัญญาเช่าออฟฟิศ",
+            "Ploy Srisuk <ploy@ore.example>, anan@example.org",
+            Failure::Uncertain("The connection closed before the server answered.".to_owned()),
+        ),
+        ("Release notes 0.4", "team@ore.example", Failure::Later("The server didn’t answer.".to_owned())),
+    ];
+    let mut sent = Vec::new();
+    for (subject, to, failure) in tries {
+        let Some(draft) = scene_draft(s, subject, to) else { continue };
+        let stamp = stamp(now);
+        match s.store.queue(draft, stamp, now) {
+            Ok(id) => {
+                s.store.send_due(now);
+                s.store.not_delivered(id, failure, now);
+                let maybe_sent =
+                    matches!(s.store.queued(id).map(|q| &q.phase), Some(Phase::Unsent { maybe_sent: true, .. }));
+                sent.push((maybe_sent, id));
+            }
+            Err(err) => s.report(err),
+        }
+    }
+    sent
+}
+
+/// A draft of the demo account's that its server refused to keep, as one too large to keep.
+pub(super) fn scene_unsaved(s: &mut App) {
+    let now = format::now();
+    let id = s.new_draft_id();
+    let Some(account) = s.store.account(demo::ACCOUNT) else { return };
+    let mut draft = Draft::start(id, &Prefill::default(), account);
+    draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+    draft.subject = "Site photos, all 214".to_owned();
+    if let Err(err) = s.store.save_draft(draft, None, stamp(now - HOLD)) {
+        return s.report(err);
+    }
+    let why = "552 5.3.4 The message is larger than the server keeps in Drafts.";
+    for save in s.store.claim_saves(demo::ACCOUNT, now) {
+        s.store.answer_save(&save, SaveOutcome::Refused(why.to_owned()), now);
+    }
+}

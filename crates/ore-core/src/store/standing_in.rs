@@ -3,7 +3,9 @@
 //! server's copy before the server's answer is taken in, and no stand-in is filed then.
 //!
 //! The server's copy is known by the name the server said it keeps it under
-//! ([`Receipt::kept_as`]): the stand-in has that name from the first. Where the server says none,
+//! ([`Receipt::kept_as`]): the stand-in has that name from the first, and its server is to describe
+//! the message all the same ([`SyncState::stand_ins`](crate::SyncState)), as it may have sent it
+//! otherwise. Where the server says none,
 //! the copy is known by its Message-ID, which a server may change as it sends the message. So a
 //! stand-in left from an earlier run, which nothing told from the server's copy, gives way once
 //! its account has been read up to the present since: whatever a server that keeps what it sends
@@ -15,8 +17,8 @@ use jiff::Timestamp;
 
 use super::drafts::{attachments, part};
 use crate::{
-    AccountId, Body, Category, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage, Placement, Queued,
-    Receipt, ServerCopy, SyncScope,
+    AccountId, Body, Category, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage, Queued, Receipt,
+    ServerCopy, SyncScope,
 };
 
 impl MailStore {
@@ -82,10 +84,13 @@ impl MailStore {
         Some(id)
     }
 
-    /// Where a stand-in of `account` is filed, and how it is flagged, as it goes.
-    pub(super) fn stand_in_placement(&self, account: AccountId) -> Option<Placement> {
-        let sent = self.mailbox_with_role(account, MailboxRole::Sent)?.id;
-        Some(Placement { mailboxes: vec![sent], flags: Flags::SEEN })
+    /// Whether message `id` is a stand-in: filed in Sent, and of no size, which a server says of each
+    /// message it describes.
+    pub(super) fn stands_in(&self, id: MessageId) -> bool {
+        self.messages.get(&id).is_some_and(|message| {
+            let sent = self.mailbox_with_role(message.account, MailboxRole::Sent);
+            message.size.is_none() && sent.is_some_and(|sent| message.mailboxes.contains(&sent.id))
+        })
     }
 
     /// The stand-in of `account` that `new`, whose name is new here, is the server's copy of: it has
@@ -133,7 +138,7 @@ impl MailStore {
     }
 
     /// `account`'s messages whose Message-ID is `raw`, whatever conversation each is in.
-    pub(super) fn identified(&self, account: AccountId, raw: &str) -> impl Iterator<Item = &Message> {
+    pub fn identified(&self, account: AccountId, raw: &str) -> impl Iterator<Item = &Message> {
         self.threads.carriers(account, raw).iter().filter_map(|id| self.messages.get(id))
     }
 }

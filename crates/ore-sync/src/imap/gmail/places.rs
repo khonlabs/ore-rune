@@ -69,6 +69,18 @@ impl Folder {
             Self::Spam => MailboxRole::Junk,
         }
     }
+
+    /// What Gmail not showing it over IMAP comes to.
+    pub fn unshown(self) -> ServerError {
+        let name = match self {
+            Self::All => "All Mail",
+            Self::Trash => "Trash",
+            Self::Spam => "Spam",
+        };
+        ServerError::Refused(format!(
+            "Gmail doesn’t show Ore {name}. In Gmail’s settings, under Labels, turn on “Show in IMAP” for {name}."
+        ))
+    }
 }
 
 /// How a change says a mailbox to Gmail.
@@ -101,11 +113,7 @@ impl Places {
         let listed = link.run(|client| client.list())?;
         let mailboxes = folders::marked(listed, &GMAIL_MARKS)?;
         if !mailboxes.iter().any(|mailbox| mailbox.role == MailboxRole::AllMail) {
-            return Err(ServerError::Refused(
-                "Gmail doesn’t show Ore All Mail. In Gmail’s settings, under Labels, turn on “Show in IMAP” for \
-                 All Mail."
-                    .to_owned(),
-            ));
+            return Err(Folder::All.unshown());
         }
         Ok(Self { mailboxes, hidden: HashSet::new() })
     }

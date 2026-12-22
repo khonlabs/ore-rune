@@ -219,6 +219,18 @@ fn fetch_items_ore_didnt_ask_for_are_passed_over() {
 }
 
 #[test]
+fn a_structure_ore_cant_read_ends_what_is_read_of_its_message_alone() {
+    let fetch = fetched(
+        "* 5 FETCH (UID 2 FLAGS () BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"NAME\" \"a \"b\" c\") NIL NIL \"7BIT\" 3 1) \
+         BODY[HEADER] {15}\r\nSubject: Hi\r\n\r\n)\r\n",
+    );
+    assert!(fetch.is_cut_short());
+    assert_eq!((fetch.uid(), fetch.flags()), (Some(2), Some(&[][..])), "what came before it is kept");
+    assert_eq!((fetch.structure(), fetch.body("HEADER")), (None, None));
+    assert!(!fetched("* 5 FETCH (UID 2)\r\n").is_cut_short());
+}
+
+#[test]
 fn gmails_labels_and_ids_are_read() {
     let fetch = fetched(
         "* 7 FETCH (X-GM-THRID 1278455344230334865 X-GM-MSGID 1278455344230334866 \

@@ -60,7 +60,7 @@ fn trash_and_spam_are_labels_like_any_other() {
     assert_eq!(labels(&["TRASH"], &["INBOX"]), Relabel { add: strings(&["TRASH"]), remove: strings(&["INBOX"]) });
     assert_eq!(labels(&["INBOX"], &["TRASH"]), Relabel { add: strings(&["INBOX"]), remove: strings(&["TRASH"]) });
     let deleted = Relabel::of(&Work::DeleteForever, &listed());
-    assert_eq!(deleted, Relabel { add: strings(&["TRASH"]), remove: strings(&["SPAM"]) });
+    assert_eq!(deleted, Relabel { add: strings(&["TRASH"]), remove: strings(&["SPAM", "INBOX"]) });
 }
 
 #[test]
@@ -173,12 +173,33 @@ fn messages_gmail_no_longer_has_are_passed_over() {
 }
 
 #[test]
-fn deleting_for_good_puts_mail_in_trash_out_of_spam() {
+fn deleting_for_good_puts_mail_in_trash_out_of_spam_and_the_inbox() {
     let gmail = Gmail::new();
-    let id = put(&gmail, 1, &["SPAM"]);
+    let spam = put(&gmail, 1, &["SPAM"]);
+    // Trashed and deleted here before Gmail heard of either.
+    let inbox = put(&gmail, 2, &["INBOX"]);
     let mut session = testing::account(&gmail).session();
-    session.perform(&call(Work::DeleteForever, &[&id])).unwrap();
-    assert_eq!(gmail.labels_of(&id).unwrap(), ["TRASH"]);
+    session.perform(&call(Work::DeleteForever, &[&spam, &inbox])).unwrap();
+    assert_eq!([&spam, &inbox].map(|id| gmail.labels_of(id).unwrap()), [["TRASH"], ["TRASH"]]);
+}
+
+#[test]
+fn a_draft_deleted_for_good_is_gone_from_gmail_wherever_it_is() {
+    let gmail = Gmail::new();
+    let mut session = testing::account(&gmail).session();
+    let mut save = || {
+        let (save, source) = draft(None, None);
+        session.save_draft(&save, &source).unwrap()
+    };
+    let (sent, thrown_away, kept) = (save(), save(), save());
+    gmail.relabel(thrown_away.as_str(), &["TRASH"], &[]);
+    let letter = put(&gmail, 1, &["TRASH"]);
+
+    let deleted = [sent.as_str(), "gone", &letter, thrown_away.as_str()];
+    assert_eq!(session.perform(&call(Work::DeleteForever, &deleted)), Ok(Vec::new()));
+    assert_eq!([&sent, &thrown_away].map(|id| gmail.labels_of(id.as_str())), [None, None]);
+    assert_eq!(gmail.labels_of(&letter).unwrap(), ["TRASH"], "Gmail empties its Trash of it later");
+    assert_eq!(gmail.drafts().iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(), [kept.as_str()]);
 }
 
 #[test]
@@ -337,7 +358,14 @@ fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
     let sent = gmail.ids().into_iter().find(|id| gmail.labels_of(id).unwrap() == ["SENT"]).unwrap();
     assert_eq!(gmail.thread_of(&sent), conversation);
 
-    // One answering mail Gmail doesn't have starts a conversation of its own.
+    // One answering mail Gmail doesn't have joins the conversation by an earlier message of it.
+    let (mut later, _) = draft(Some("elsewhere@example.com"), None);
+    later.copy.references = vec!["note-1@example.com".to_owned(), "elsewhere@example.com".to_owned()];
+    let source = builder::build(&later.copy, Purpose::Draft, later.stamp).bytes;
+    let joined = account.session().save_draft(&later, &source).unwrap();
+    assert_eq!(gmail.thread_of(joined.as_str()), conversation);
+
+    // One whose conversation Gmail has nothing of starts one of its own.
     let (stray, source) = draft(Some("elsewhere@example.com"), None);
     let alone = account.session().save_draft(&stray, &source).unwrap();
     assert_ne!(gmail.thread_of(alone.as_str()), conversation);

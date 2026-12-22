@@ -2,10 +2,11 @@
 //! extensions it offers say.
 
 use jiff::tz::TimeZone;
-use ore_mime::part::{self, Part};
+use ore_mime::part;
 use ore_mime::transfer::decode_base64;
 
 use super::connection::{Connection, Token};
+use super::structure::{UNREADABLE, structure};
 use super::{Idle, Message, State, gmail};
 
 /// The answer to `tokens`, a whole command, tag first.
@@ -348,6 +349,7 @@ fn fetch_item(uid: u32, message: &Message, item: &str) -> Vec<u8> {
             format!("INTERNALDATE \"{date}\"").into_bytes()
         }
         "RFC822.SIZE" => format!("RFC822.SIZE {}", message.source.len()).into_bytes(),
+        "BODYSTRUCTURE" if message.unreadable => format!("BODYSTRUCTURE {UNREADABLE}").into_bytes(),
         "BODYSTRUCTURE" => format!("BODYSTRUCTURE {}", structure(&part::parse(&message.source))).into_bytes(),
         "X-GM-LABELS" => gmail::labels_item(message).into_bytes(),
         "X-GM-MSGID" => format!("X-GM-MSGID {}", message.gmail_id).into_bytes(),
@@ -413,52 +415,6 @@ fn header_fields(source: &[u8], names: &[&str]) -> Vec<u8> {
         }
     }
     kept.into_bytes()
-}
-
-/// `part` as BODYSTRUCTURE describes it.
-fn structure(part: &Part<'_>) -> String {
-    if part.is_multipart() {
-        let parts: String = part.children.iter().map(structure).collect();
-        let subtype = part.mime_type().trim_start_matches("multipart/");
-        let params =
-            parameters(&[("BOUNDARY", part.content_type.get("boundary")), ("START", part.content_type.get("start"))]);
-        return format!("({parts} {} {params})", quoted(subtype));
-    }
-    let (kind, subtype) = part.mime_type().split_once('/').unwrap_or(("text", "plain"));
-    let params = parameters(&[("CHARSET", part.charset()), ("NAME", part.content_type.get("name"))]);
-    let id = part.headers.get("Content-ID").map_or_else(|| "NIL".to_owned(), quoted);
-    let encoding = part.headers.get("Content-Transfer-Encoding").unwrap_or("7BIT");
-    let mut fields =
-        format!("{} {} {params} {id} NIL {} {}", quoted(kind), quoted(subtype), quoted(encoding), part.body.len());
-    if kind == "text" {
-        fields += &format!(" {}", part.body.iter().filter(|&&byte| byte == b'\n').count());
-    } else if part.mime_type() == "message/rfc822" {
-        fields += " NIL (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 0 0) 0";
-    }
-    let disposition = part.disposition.as_ref().map_or_else(
-        || "NIL".to_owned(),
-        |disposition| {
-            format!("({} {})", quoted(&disposition.value), parameters(&[("FILENAME", disposition.get("filename"))]))
-        },
-    );
-    format!("({fields} NIL {disposition} NIL NIL)")
-}
-
-fn parameters(params: &[(&str, Option<&str>)]) -> String {
-    let written: Vec<String> = params
-        .iter()
-        .filter_map(|(name, value)| Some(format!("{} {}", quoted(name), quoted(value.as_ref()?))))
-        .collect();
-    if written.is_empty() { "NIL".to_owned() } else { format!("({})", written.join(" ")) }
-}
-
-/// `text` as an IMAP string: quoted, or a literal when it isn't plain ASCII.
-pub(super) fn quoted(text: &str) -> String {
-    if text.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
-        format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        format!("{{{}}}\r\n{text}", text.len())
-    }
 }
 
 fn store(state: &mut State, connection: &Connection, args: &[Token]) -> Done {

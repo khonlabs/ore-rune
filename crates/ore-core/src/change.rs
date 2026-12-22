@@ -88,6 +88,22 @@ impl<M> Change<M> {
         first.iter().chain(second)
     }
 
+    /// What of it can still be made once the mailboxes `gone` picks are no more: all but filing in
+    /// one of them, which leaves a message filed as it was. Taking a message out of one is done.
+    /// None when nothing is left.
+    pub fn without(self, gone: impl Fn(&M) -> bool) -> Option<Self> {
+        let refile = match self.refile {
+            Some(Refile::To(to)) if !to.iter().any(&gone) => Some(Refile::To(to)),
+            Some(Refile::Labels { add, mut remove }) if !add.iter().any(&gone) => {
+                remove.retain(|mailbox| !gone(mailbox));
+                (!add.is_empty() || !remove.is_empty()).then_some(Refile::Labels { add, remove })
+            }
+            _ => None,
+        };
+        let left = Change { refile, ..self };
+        (!left.is_empty()).then_some(left)
+    }
+
     /// The same change with each mailbox called by `name`; none when one has no name there.
     pub fn named<N>(&self, mut name: impl FnMut(&M) -> Option<N>) -> Option<Change<N>> {
         let mut all = |mailboxes: &[M]| mailboxes.iter().map(&mut name).collect::<Option<Vec<N>>>();
