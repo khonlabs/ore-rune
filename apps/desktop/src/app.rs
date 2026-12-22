@@ -521,15 +521,16 @@ impl App {
     }
 
     /// Keeps every draft being written as it stands, sends what is held for the person to take
-    /// back, saves what is left to save and closes the mail file, keeps how the window is laid out
-    /// and puts in place an update downloaded, waiting for that: the window is going, or the app
-    /// quitting.
+    /// back, has the servers take what changed here, saves what is left to save and closes the mail
+    /// file, keeps how the window is laid out and puts in place an update downloaded, waiting for
+    /// that: the window is going, or the app quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
         // What Settings has written, first: the composers then follow it as they are left.
         self.close_settings();
         composer::leave_all(self);
         // Before the mail is saved, for what came of it to be kept.
         self.finish_sending();
+        self.finish_changes();
         // The last passwords forgotten first, so the file lists only those still kept.
         self.keys.close();
         self.take_keys();
@@ -541,13 +542,15 @@ impl App {
         self.install_on_quit();
     }
 
-    /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while
-    /// it is there; back, Ore looks again at what may have changed behind its back: the time zone
-    /// (the poll after this moves the dates and the calendar on with it), what the system lets it
-    /// notify, which app opens email links, the accent the person chose, and the calendars while
-    /// they show.
+    /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while it
+    /// is there, and the accounts' servers hear of what changed here, and Ore of what changed
+    /// there, as the person comes and goes ([`App::attend`]); back, Ore looks again at what may
+    /// have changed behind its back: the time zone (the poll after this moves the dates and the
+    /// calendar on with it), what the system lets it notify, which app opens email links, the
+    /// accent the person chose, and the calendars while they show.
     pub(crate) fn focus(&mut self, focused: bool, _: &mut Tx) {
         self.notifications.focus(focused);
+        self.attend(focused);
         if focused {
             format::reread_zone();
             self.returned_to_mail_app();

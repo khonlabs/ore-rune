@@ -70,6 +70,8 @@ struct State {
     history_id: u64,
     /// History up to here is gone: a read from before it is answered 404.
     forgotten: u64,
+    /// Whether the first page of a history with anything in it comes empty, naming the next.
+    first_page_empty: bool,
     /// The number the next message, thread or draft is named by.
     next: u64,
     /// Every request to Gmail itself, batches whole.
@@ -113,14 +115,13 @@ struct Kept {
     changed: u64,
 }
 
-/// One change in the history: what happened to `message`, in `thread`, leaving it with `labels`.
+/// One change in the history: what happened to `message`, in `thread`.
 #[derive(Clone)]
 struct Record {
     id: u64,
     kind: Kind,
     message: String,
     thread: String,
-    labels: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -145,6 +146,7 @@ impl Gmail {
             history: Vec::new(),
             history_id: 100,
             forgotten: 0,
+            first_page_empty: false,
             next: 1,
             asked: Vec::new(),
             failure: None,
@@ -156,6 +158,16 @@ impl Gmail {
     /// A label of the person's, `name` nested by `/`.
     pub fn label(&self, id: &str, name: &str) {
         self.lock().labels.push((id.to_owned(), name.to_owned(), "user"));
+    }
+
+    /// Removes the person's label `id`, as they do on Gmail's page: it comes off every message
+    /// carrying it, which no record of the history says.
+    pub fn remove_label(&self, id: &str) {
+        let mut state = self.lock();
+        state.labels.retain(|(label, _, _)| label != id);
+        for kept in state.messages.values_mut() {
+            kept.labels.retain(|label| label != id);
+        }
     }
 
     /// Takes `source` in at `received` under `labels`, as mail arriving: its id. A reply to a
@@ -178,9 +190,24 @@ impl Gmail {
         self.lock().relabel(id, &strings(add), &strings(remove));
     }
 
+    /// Puts `add` on message `id` and takes `remove` off it with no record of the history to say
+    /// so, as if Gmail had lost it.
+    pub fn relabel_unsaid(&self, id: &str, add: &[&str], remove: &[&str]) {
+        let mut state = self.lock();
+        let Some(kept) = state.messages.get_mut(id) else { return };
+        kept.labels.retain(|label| !remove.contains(&label.as_str()));
+        kept.labels.extend(add.iter().map(|label| (*label).to_owned()));
+    }
+
     /// Deletes message `id` for good, as another device does.
     pub fn delete(&self, id: &str) {
         self.lock().delete(id);
+    }
+
+    /// Has the first page of the history hold nothing but the token of the next, as a page of any
+    /// of Gmail's lists may.
+    pub fn leave_first_history_page_empty(&self) {
+        self.lock().first_page_empty = true;
     }
 
     /// Forgets the history so far, as Gmail does after a while: a read from before now is
@@ -344,13 +371,7 @@ impl State {
         self.history_id += 1;
         let Some(kept) = self.messages.get_mut(id) else { return };
         kept.changed = self.history_id;
-        let record = Record {
-            id: self.history_id,
-            kind,
-            message: id.to_owned(),
-            thread: kept.thread.clone(),
-            labels: kept.labels.clone(),
-        };
+        let record = Record { id: self.history_id, kind, message: id.to_owned(), thread: kept.thread.clone() };
         self.history.push(record);
     }
 

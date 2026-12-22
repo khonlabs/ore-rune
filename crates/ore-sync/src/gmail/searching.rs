@@ -15,8 +15,8 @@ use ore_core::server_search::SearchArea;
 use ore_core::{ChangeSet, RemoteRef, SearchHits, SearchPage, SearchToken, ServerError, ServerSearch, SyncScope};
 
 use super::api::Api;
-use super::labels::Places;
-use super::messages;
+use super::labels::Labels;
+use super::messages::{self, Message};
 use super::query::words;
 use super::reading::{Cursor, number};
 
@@ -44,10 +44,10 @@ struct Part {
 }
 
 /// One page of what Gmail finds for `search`, each part's hits to `found` as soon as they are
-/// read. A message is filed under the labels that are `places`.
+/// read. A message is filed under those of `labels` that are places.
 pub(super) fn search(
     api: &Api,
-    places: &Places,
+    labels: &mut Labels,
     search: &ServerSearch,
     found: &mut dyn FnMut(SearchHits),
 ) -> Result<SearchPage, ServerError> {
@@ -65,7 +65,7 @@ pub(super) fn search(
     let mut page = SearchPage::default();
     let mut next = Vec::new();
     for place in parts {
-        let part = search_part(api, places, search, &words, read_to, place)?;
+        let part = search_part(api, labels, search, &words, read_to, place)?;
         if !part.hits.hits.is_empty() {
             found(part.hits);
         }
@@ -91,7 +91,7 @@ fn first_places(area: &SearchArea) -> Vec<Place> {
 /// after `read_to`, where sync read the history up to, is left to sync.
 fn search_part(
     api: &Api,
-    places: &Places,
+    labels: &mut Labels,
     search: &ServerSearch,
     words: &str,
     read_to: Option<u64>,
@@ -129,19 +129,22 @@ fn search_part(
         }
     };
     let (found, _) = messages::fetch(api, &unknown)?;
-    let mut listed: HashSet<String> = HashSet::new();
-    let mut headers = Vec::new();
+    let mut listed: Vec<&Message> = Vec::new();
     for message in &found {
         let changed = message.history_id.as_deref().map(number).transpose()?;
         if read_to.is_some_and(|read_to| changed.is_some_and(|changed| changed > read_to)) {
             continue;
         }
-        listed.insert(message.id.clone());
-        headers.push(messages::header(message, places)?);
+        listed.push(message);
     }
+    let headers = messages::headers(listed.iter().copied(), labels)?;
+    let listed: HashSet<&str> = listed.iter().map(|message| message.id.as_str()).collect();
     // Gone between the search and the listing, or new mail left to sync: no hit here.
-    let hits: Vec<RemoteRef> =
-        covered.iter().filter(|id| known(id) || listed.contains(*id)).map(|id| RemoteRef::new(id.as_str())).collect();
+    let hits: Vec<RemoteRef> = covered
+        .iter()
+        .filter(|id| known(id) || listed.contains(id.as_str()))
+        .map(|id| RemoteRef::new(id.as_str()))
+        .collect();
     let more = more.map(|place| {
         let oldest = hits.last().cloned().unwrap_or_else(|| RemoteRef::new(covered.last().map_or("", String::as_str)));
         (place, oldest)

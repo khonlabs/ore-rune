@@ -8,7 +8,7 @@ use ore_core::SyncScope;
 use ore_net::stream::HangUp;
 
 use super::{Server, lock};
-use crate::{Stop, Unwatched, Watch};
+use crate::{Unwatched, Watch, WatchHandle};
 
 /// A watch of a [`DemoServer`](super::DemoServer).
 pub struct DemoWatch {
@@ -27,10 +27,10 @@ impl DemoWatch {
 }
 
 impl Watch for DemoWatch {
-    fn watch(&mut self, stop: &Stop, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
+    fn watch(&mut self, handle: &WatchHandle, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
         // Woken while it holds the server, so that it is told even between looking and waiting.
         let (server, changed) = (self.server.clone(), self.changed.clone());
-        stop.hang_up_with(HangUp::new(move || {
+        handle.hang_up_with(HangUp::new(move || {
             let _held = lock(&server);
             changed.notify_all();
         }));
@@ -39,7 +39,7 @@ impl Watch for DemoWatch {
             return Unwatched::Unsupported;
         }
         loop {
-            if stop.is_stopped() {
+            if handle.is_stopped() {
                 return Unwatched::Stopped;
             }
             // What changed before the server failed is news all the same.

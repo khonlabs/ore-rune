@@ -7,7 +7,7 @@ use ore_core::{ChangeSet, RemoteRef, ServerError, SyncScope, ThreadSearch};
 use serde::Deserialize;
 
 use super::api::{Api, cost, query};
-use super::labels::{Places, SPAM, TRASH};
+use super::labels::{Labels, SPAM, TRASH};
 use super::messages::{self, Message};
 use super::reading::{Cursor, number};
 
@@ -18,9 +18,13 @@ struct Thread {
     messages: Vec<Message>,
 }
 
-/// What Gmail has of `thread` that Ore lacks, filed under the labels that are `places`: one change
-/// set of the account, or none.
-pub(super) fn search_thread(api: &Api, places: &Places, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+/// What Gmail has of `thread` that Ore lacks, filed under those of `labels` that are places: one
+/// change set of the account, or none.
+pub(super) fn search_thread(
+    api: &Api,
+    labels: &mut Labels,
+    thread: &ThreadSearch,
+) -> Result<Vec<ChangeSet>, ServerError> {
     let Some(id) = thread.hint.as_deref() else {
         return Ok(Vec::new());
     };
@@ -37,7 +41,7 @@ pub(super) fn search_thread(api: &Api, places: &Places, thread: &ThreadSearch) -
     else {
         return Ok(Vec::new());
     };
-    let mut upserts = Vec::new();
+    let mut lacking = Vec::new();
     for message in &found.messages {
         let discarded = message.label_ids.iter().any(|label| label == SPAM || label == TRASH);
         let changed = message.history_id.as_deref().map(number).transpose()?;
@@ -45,8 +49,9 @@ pub(super) fn search_thread(api: &Api, places: &Places, thread: &ThreadSearch) -
         if discarded || unread || thread.known.contains(&RemoteRef::new(message.id.as_str())) {
             continue;
         }
-        upserts.push(messages::header(message, places)?);
+        lacking.push(message);
     }
+    let upserts = messages::headers(lacking.iter().copied(), labels)?;
     Ok(if upserts.is_empty() { Vec::new() } else { vec![ChangeSet { upserts, ..ChangeSet::new(SyncScope::Account) }] })
 }
 

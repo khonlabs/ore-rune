@@ -30,6 +30,11 @@ impl Flags {
         Self(self.0 & !other.0)
     }
 
+    /// Those of these flags that are `other`'s too.
+    pub const fn intersection(self, other: Flags) -> Self {
+        Self(self.0 & other.0)
+    }
+
     pub const fn union(self, other: Flags) -> Self {
         Self(self.0 | other.0)
     }

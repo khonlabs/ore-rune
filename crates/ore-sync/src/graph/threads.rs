@@ -4,18 +4,18 @@
 //! of All Mail passes them; so is mail Ore lacks among what sync has read of its folder, which came
 //! since: new mail, sync's to bring.
 
-use ore_core::{ChangeSet, MailboxRole, RemoteRef, ServerError, SyncScope, ThreadSearch};
+use ore_core::{ChangeSet, MailboxRole, RemoteRef, ServerError, ThreadSearch};
 
 use super::api::{Api, Got, Page, literal, query};
 use super::folders::Folders;
 use super::messages::{self, Message};
-use super::reading::is_new;
+use super::reading::{by_folder, is_new};
 
 /// How many messages one page of the listing holds: more than most conversations.
 const LISTING: &str = "100";
 
-/// What Outlook has of `thread` that Ore lacks, in the `folders` Ore shows: one change set of the
-/// account, or none.
+/// What Outlook has of `thread` that Ore lacks, in the `folders` Ore shows: a change set for each
+/// folder it is filed in.
 pub(super) fn search_thread(
     api: &Api,
     folders: &Folders,
@@ -30,18 +30,18 @@ pub(super) fn search_thread(
     let mut pairs = vec![("$filter", filter.as_str()), ("$top", LISTING)];
     pairs.extend(fields.iter().map(|(name, value)| (*name, value.as_str())));
     let mut next = Some(format!("/me/messages{}", query(&pairs)));
-    let mut upserts = Vec::new();
+    let mut lacked = Vec::new();
     while let Some(at) = next.take() {
         let page: Page<Message> = match api.read(&at, None)? {
             Got::Found(page) => page,
             Got::Missing | Got::Expired => break,
         };
         for message in page.value.iter().filter(|message| is_lacked(message, folders, thread)) {
-            upserts.push(messages::header(message)?);
+            lacked.push(messages::header(message)?);
         }
         next = page.next_link;
     }
-    Ok(if upserts.is_empty() { Vec::new() } else { vec![ChangeSet { upserts, ..ChangeSet::new(SyncScope::Account) }] })
+    Ok(by_folder(lacked))
 }
 
 /// Whether `message` is one of the conversation's Ore lacks and is to list: in a folder it shows

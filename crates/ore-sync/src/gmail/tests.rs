@@ -9,6 +9,8 @@ use ore_mime::builder::{self, Purpose};
 use crate::gmail::testing::{self, Gmail, message};
 use crate::{Session, Transport};
 
+mod in_step;
+
 fn label_reads(gmail: &Gmail) -> usize {
     gmail.asked().iter().filter(|request| request.url.ends_with("/gmail/v1/users/me/labels")).count()
 }

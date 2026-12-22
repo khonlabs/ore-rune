@@ -20,7 +20,7 @@
 //! round Graph no longer knows (it forgets them after a while) starts the first round again:
 //! Graph's ids never go stale, so nothing here is forgotten.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ore_core::{
     ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState, Timestamp,
@@ -152,6 +152,18 @@ pub(super) fn refetch(api: &Api, folders: &Folders, references: &[RemoteRef]) ->
     changes.upserts = headers;
     changes.vanished = gone;
     Ok(changes)
+}
+
+/// `headers`, found outside sync, as change sets of the folders they are filed in: sync reads each
+/// folder by itself, and is to take them over with it.
+pub(super) fn by_folder(headers: Vec<Header>) -> Vec<ChangeSet> {
+    let mut folders: BTreeMap<SyncScope, Vec<Header>> = BTreeMap::new();
+    for header in headers {
+        // Outlook files a message in one folder.
+        let folder = header.mailboxes.first().cloned().map_or(SyncScope::Account, SyncScope::Mailbox);
+        folders.entry(folder).or_default().push(header);
+    }
+    folders.into_iter().map(|(folder, upserts)| ChangeSet { upserts, ..ChangeSet::new(folder) }).collect()
 }
 
 /// Whether `message`, filed in `folder`, came within the mail sync has read of the folder by

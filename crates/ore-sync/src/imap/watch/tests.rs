@@ -2,7 +2,7 @@ use ore_core::{ServerError, SyncScope};
 
 use super::ImapWatch;
 use crate::imap::testing::{Idle, PASSWORD, TestDial, TestServer, keeping, note, scope};
-use crate::{Stop, Unwatched, Watch};
+use crate::{Pace, Unwatched, Watch, WatchHandle};
 
 /// A watch of `server`'s Inbox, signed in with the account's password.
 fn watching(server: &TestServer) -> ImapWatch<TestDial> {
@@ -12,7 +12,7 @@ fn watching(server: &TestServer) -> ImapWatch<TestDial> {
 /// What a watch of `server` heard until it ended, and why it ended.
 fn watch(server: &TestServer) -> (Vec<SyncScope>, Unwatched) {
     let mut heard = Vec::new();
-    let ended = watching(server).watch(&Stop::new(), &mut |scope| heard.push(scope));
+    let ended = watching(server).watch(&WatchHandle::new(Pace::EASY), &mut |scope| heard.push(scope));
     (heard, ended)
 }
 
@@ -83,11 +83,11 @@ fn the_inbox_is_watched_by_the_name_the_server_lists_it_under() {
 fn stopping_ends_the_watch_once_its_wait_is_over() {
     let server = TestServer::new();
     server.while_idle([Idle::Deliver { mailbox: "INBOX", source: note(1) }, Idle::Quiet]);
-    let stop = Stop::new();
+    let handle = WatchHandle::new(Pace::EASY);
     let mut heard = Vec::new();
-    let ended = watching(&server).watch(&stop, &mut |scope| {
+    let ended = watching(&server).watch(&handle, &mut |scope| {
         heard.push(scope);
-        stop.stop();
+        handle.stop();
     });
     assert_eq!((heard.len(), ended), (1, Unwatched::Stopped));
     assert_eq!(asked(&server).last().map(String::as_str), Some("DONE"), "no wait starts once stopped");
@@ -96,9 +96,9 @@ fn stopping_ends_the_watch_once_its_wait_is_over() {
 #[test]
 fn a_watch_stopped_before_it_starts_reaches_no_one() {
     let server = TestServer::new();
-    let stop = Stop::new();
-    stop.stop();
-    assert_eq!(watching(&server).watch(&stop, &mut |_| {}), Unwatched::Stopped);
+    let handle = WatchHandle::new(Pace::EASY);
+    handle.stop();
+    assert_eq!(watching(&server).watch(&handle, &mut |_| {}), Unwatched::Stopped);
     assert_eq!(server.connections(), 0);
 }
 
@@ -113,7 +113,7 @@ fn a_server_that_doesnt_say_when_mail_comes_is_unsupported() {
 fn a_password_turned_down_fails_the_watch() {
     let server = TestServer::new();
     let mut watch = ImapWatch::new(server.dial(keeping(Some("a wrong password"))));
-    let ended = watch.watch(&Stop::new(), &mut |_| {});
+    let ended = watch.watch(&WatchHandle::new(Pace::EASY), &mut |_| {});
     assert!(matches!(ended, Unwatched::Failed(ServerError::SignInRefused(_))), "{ended:?}");
 }
 
@@ -135,9 +135,10 @@ fn gmail_is_watched_in_all_mail_and_its_news_is_of_the_whole_account() {
     ]);
     server.take_commands();
     let mut heard = Vec::new();
-    let ended = ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&Stop::new(), &mut |scope| {
-        heard.push(scope);
-    });
+    let ended =
+        ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&WatchHandle::new(Pace::EASY), &mut |scope| {
+            heard.push(scope);
+        });
     assert_eq!(heard, [SyncScope::Account], "what reaches Trash alone waits for the next pass");
     assert!(hung_up(&ended), "{ended:?}");
     let commands = server.take_commands();
@@ -148,7 +149,8 @@ fn gmail_is_watched_in_all_mail_and_its_news_is_of_the_whole_account() {
 fn a_gmail_account_whose_all_mail_isn_t_shown_can_t_be_watched() {
     let server = TestServer::gmail();
     server.hide(crate::imap::testing::gmail::ALL_MAIL);
-    let ended = ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&Stop::new(), &mut |_| {});
+    let ended =
+        ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&WatchHandle::new(Pace::EASY), &mut |_| {});
     assert!(matches!(ended, Unwatched::Failed(_)), "{ended:?}");
     assert!(!asked(&server).contains(&"IDLE".to_owned()));
 }

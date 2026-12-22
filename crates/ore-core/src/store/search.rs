@@ -5,7 +5,7 @@
 //! ([`thread_search`](crate::thread_search)), and what it has kept here too.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -14,8 +14,8 @@ use crate::search::{self, BodyIndex};
 use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits, ServerSearch};
 use crate::thread_search::ThreadSearch;
 use crate::{
-    AccountId, Categories, ChangeSet, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox, RemoteRef,
-    Scope, SearchQuery, SearchToken, StoreError, SyncCursor, SyncScope, ThreadId, normalize_message_id,
+    AccountId, Categories, ChangeSet, Cursors, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox,
+    RemoteRef, Scope, SearchQuery, SearchToken, StoreError, ThreadId, normalize_message_id,
 };
 
 impl MailStore {
@@ -172,14 +172,18 @@ impl MailStore {
         })
     }
 
-    /// Takes in a part of `account`'s search on its server: keeps the headers of the hits Ore
-    /// lacked, and gives every hit kept here, in the order the server gave them. A change set
-    /// naming a mailbox the server hasn't listed is refused, as a sync's is: the ones before it
-    /// stay kept.
-    pub fn take_hits(&mut self, account: AccountId, found: SearchHits) -> Result<Vec<MessageId>, StoreError> {
-        for changes in found.changes {
-            self.apply_changes(account, changes)?;
-        }
+    /// Takes in a part of `account`'s search on its server, asked while sync had read its scopes up
+    /// to `cursors` ([`ServerSearch::cursors`]): keeps the headers of the hits Ore lacks
+    /// ([`doubt`](super::doubt)), and gives every hit kept here, in the order the server gave
+    /// them. A change set naming a mailbox the server hasn't listed is refused, as a sync's is: the
+    /// ones before it stay kept.
+    pub fn take_hits(
+        &mut self,
+        account: AccountId,
+        cursors: &Cursors,
+        found: SearchHits,
+    ) -> Result<Vec<MessageId>, StoreError> {
+        self.take_found(account, cursors, found.changes)?;
         Ok(found.hits.iter().filter_map(|reference| self.message_named(account, reference)).collect())
     }
 
@@ -219,15 +223,16 @@ impl MailStore {
         Some((account, opened.thread, search))
     }
 
-    /// Takes in what `account`'s server has of a conversation that Ore lacked (`found`): keeps
-    /// each change set as a sync's, refusing one that names a mailbox the server hasn't listed. The
-    /// messages new to Ore.
-    pub fn take_thread(&mut self, account: AccountId, found: Vec<ChangeSet>) -> Result<Vec<MessageId>, StoreError> {
-        let mut inserted = Vec::new();
-        for changes in found {
-            inserted.extend(self.apply_changes(account, changes)?.inserted);
-        }
-        Ok(inserted)
+    /// Takes in what `account`'s server has of a conversation that Ore lacked (`found`), asked while
+    /// sync had read its scopes up to `cursors` ([`ThreadSearch::cursors`]), as
+    /// [`take_hits`](Self::take_hits) takes hits. The messages new to Ore.
+    pub fn take_thread(
+        &mut self,
+        account: AccountId,
+        cursors: &Cursors,
+        found: Vec<ChangeSet>,
+    ) -> Result<Vec<MessageId>, StoreError> {
+        self.take_found(account, cursors, found)
     }
 
     /// `account`'s mailboxes as its server lists them, for a search on it.
@@ -241,7 +246,7 @@ impl MailStore {
     }
 
     /// How far sync has read each of `account`'s scopes that it has read.
-    fn cursors(&self, account: AccountId) -> HashMap<SyncScope, SyncCursor> {
+    fn cursors(&self, account: AccountId) -> Cursors {
         self.servers
             .every_progress()
             .filter(|((of, _), _)| *of == account)

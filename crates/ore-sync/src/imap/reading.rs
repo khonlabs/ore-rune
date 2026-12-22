@@ -18,6 +18,7 @@ use ore_mime::listing;
 use ore_mime::message::HeaderSummary;
 use ore_mime::transfer::TransferEncoding;
 
+use super::folders;
 use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, Name};
 use super::outline;
@@ -222,7 +223,8 @@ impl Reread {
 
 /// The messages `references` names, read again: for each mailbox, a change set with each one the
 /// server has as an upsert and each one it hasn't as vanished. A name this session never wrote
-/// names nothing on the server.
+/// names nothing on the server. A mailbox it lists and won't have chosen refuses it all: whether it
+/// holds them can't be told.
 pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
     let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
     let mut unnamed = ChangeSet::new(SyncScope::Account);
@@ -237,8 +239,8 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
         let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
         let validity = match link.select(&mailbox, Choose::Afresh) {
             Ok(selected) => Some(selected.uid_validity),
-            // A mailbox that can't be chosen holds none of them.
-            Err(ServerError::Refused(_)) => None,
+            // A mailbox that is gone holds none of them.
+            Err(ServerError::Refused(_)) if !is_listed(link, &mailbox)? => None,
             Err(error) => return Err(error),
         };
         let uids: Vec<u32> = names.iter().filter(|name| Some(name.validity) == validity).map(|name| name.uid).collect();
@@ -255,6 +257,12 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
         sets.push(unnamed);
     }
     Ok(sets)
+}
+
+/// Whether the server lists `mailbox` now.
+fn is_listed<D: Dial>(link: &mut Link<D>, mailbox: &RemoteMailboxId) -> Result<bool, ServerError> {
+    let listed = folders::mailboxes(link.run(|client| client.list())?)?;
+    Ok(listed.iter().any(|listed| listed.id == *mailbox))
 }
 
 /// The whole of the message `reference` names, as its RFC 5322 source.

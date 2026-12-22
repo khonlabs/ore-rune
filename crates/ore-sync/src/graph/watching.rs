@@ -1,26 +1,20 @@
 //! Hearing that an Outlook account changed. Graph tells of changes only by calling a web address,
-//! which a desktop app has none of, so the watch asks instead: every [`ASK_EVERY`] it reads how
+//! which a desktop app has none of, so the watch asks instead ([`ask_on`]): each time it reads how
 //! many messages each folder Ore shows holds, and how many of them are unread, and tells of each
 //! folder whose counts moved since it last asked. A few small questions, in one batch for every
 //! twenty folders, are all a quiet account costs. A folder gone since they were listed has them
 //! listed again on the next question.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
 
 use ore_core::{RemoteMailboxId, ServerError, SyncScope};
-use ore_net::stream::HangUp;
 use serde::Deserialize;
 
 use super::api::{Api, found, query, read, segment};
 use super::batch::Item;
 use super::folders;
-use crate::{Stop, Unwatched, Watch};
-
-/// How long a watch waits between questions: new mail comes within it, at the cost of a few small
-/// requests each time.
-const ASK_EVERY: Duration = Duration::from_secs(45);
+use crate::watch::ask_on;
+use crate::{Unwatched, Watch, WatchHandle};
 
 /// How many messages a folder holds, and how many of them are unread: what moves when mail comes,
 /// goes or is read anywhere.
@@ -36,8 +30,6 @@ struct Counts {
 /// A watch of an Outlook account.
 pub struct GraphWatch {
     api: Api,
-    /// How long it waits between questions.
-    every: Duration,
     /// The folders it asks about, as last listed: none until they are listed, or after one went.
     folders: Option<Vec<RemoteMailboxId>>,
     /// Each folder's counts when last asked.
@@ -46,12 +38,12 @@ pub struct GraphWatch {
 
 impl GraphWatch {
     pub(super) fn new(api: Api) -> Self {
-        Self { api, every: ASK_EVERY, folders: None, counts: HashMap::new() }
+        Self { api, folders: None, counts: HashMap::new() }
     }
 
     /// The folders whose counts moved since the last question; none the first time a folder is
     /// asked about.
-    fn look(&mut self) -> Result<Vec<RemoteMailboxId>, ServerError> {
+    fn look(&mut self) -> Result<Vec<SyncScope>, ServerError> {
         let watched = match self.folders.take() {
             Some(watched) => watched,
             None => folders::list(&self.api)?.mailboxes.into_iter().map(|mailbox| mailbox.id).collect(),
@@ -72,7 +64,7 @@ impl GraphWatch {
             };
             let counts: Counts = read(&body)?;
             if self.counts.insert(folder.clone(), counts).is_some_and(|before| before != counts) {
-                moved.push(folder.clone());
+                moved.push(SyncScope::Mailbox(folder.clone()));
             }
         }
         if all_there {
@@ -83,23 +75,10 @@ impl GraphWatch {
 }
 
 impl Watch for GraphWatch {
-    fn watch(&mut self, stop: &Stop, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
-        let (hang_up, hung_up) = mpsc::channel();
-        // Sending fails only once the watch has ended: nothing waits to be hung up then.
-        stop.hang_up_with(HangUp::new(move || hang_up.send(()).unwrap_or_default()));
+    fn watch(&mut self, handle: &WatchHandle, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
         // The first question is asked at once: what the counts are when the watch starts.
-        let mut wait = Duration::ZERO;
-        loop {
-            match hung_up.recv_timeout(wait) {
-                Err(RecvTimeoutError::Timeout) => {}
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => return Unwatched::Stopped,
-            }
-            match self.look() {
-                Ok(moved) => moved.into_iter().for_each(|folder| news(SyncScope::Mailbox(folder))),
-                Err(err) => return Unwatched::Failed(err),
-            }
-            wait = self.every;
-        }
+        handle.want();
+        ask_on(handle, news, || self.look())
     }
 }
 

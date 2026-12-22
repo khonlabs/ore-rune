@@ -13,7 +13,7 @@ use ore_core::{
 use super::{Older, Syncing, Turn};
 use crate::demo::DemoServer;
 use crate::demo::tests::{header, listing, name, reference, server};
-use crate::{Done, Job, Listing, run};
+use crate::{Done, DoubtReply, Job, Listing, Session, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 
@@ -329,6 +329,61 @@ fn requests_that_come_due_while_the_account_is_read_go_before_the_next_batch() {
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
 }
 
+/// Has message `remote` read on the server without a word of it to sync, and the store doubt what it
+/// holds unlike the server.
+fn read_unsaid(store: &mut MailStore, server: &DemoServer, remote: &str, now: Timestamp) {
+    server.change_unsaid(&reference(remote), &Change { set: Flags::SEEN, clear: Flags::empty(), refile: None });
+    let survey = server.session().survey().unwrap().unwrap();
+    assert_eq!(store.doubt_unlike(ACCOUNT, &survey, now), 1);
+}
+
+#[test]
+fn what_the_person_changes_is_answered_before_anything_in_doubt_is_read_again() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let (m1, m2) = (named(&store, "m1"), named(&store, "m2"));
+    store.apply(&MailIntent::one(Action::MarkRead(true), m1), at(10)).unwrap();
+    read_unsaid(&mut store, &server, "m2", at(15));
+
+    let mut session = server.session();
+    let job = syncing.wake(&mut store, at(15)).unwrap();
+    assert!(matches!(&job, Job::Perform { calls, .. } if calls.len() == 1), "{job:?}");
+    let turn = syncing.finished(&mut store, run(&mut session, job), at(15));
+    assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
+    assert_eq!(store.waiting_since(m1), None, "answered, with m2 still in doubt");
+    assert!(!store.message(m2).unwrap().is_read());
+
+    assert_eq!(turn.job, Some(Job::Reread(vec![reference("m2")])));
+    work(&mut syncing, &mut store, &server, turn.job, at(15));
+    assert!(store.message(m2).unwrap().is_read());
+    assert_eq!(syncing.next_wake(&store), Some(at(0) + FULL_PASS_EVERY), "nothing is in doubt any longer");
+}
+
+#[test]
+fn a_message_in_doubt_filed_where_ore_doesnt_know_yet_is_read_again_later() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let m2 = named(&store, "m2");
+    read_unsaid(&mut store, &server, "m2", at(15));
+    let job = syncing.wake(&mut store, at(15));
+    assert_eq!(job, Some(Job::Reread(vec![reference("m2")])));
+    let mut session = server.session();
+    let Done::Reread(mut reread) = run(&mut session, job.unwrap()) else { panic!("read again") };
+    // Filed in a mailbox made after the server listed them, before it said how the message stands.
+    let DoubtReply::Read(read_back) = &mut reread.answers[0].reply else { panic!("the server has it") };
+    read_back.changes[0].upserts[0].mailboxes = vec![name("Made since")];
+
+    let turn = syncing.finished(&mut store, Done::Reread(reread), at(15));
+    assert_eq!(turn.job, None);
+    assert!(matches!(syncing.state(), State::Resting { .. }), "the account goes on: {:?}", syncing.state());
+    assert!(!store.message(m2).unwrap().is_read());
+    let again = syncing.next_wake(&store).unwrap();
+    assert!(again < at(0) + FULL_PASS_EVERY, "still in doubt");
+    let job = syncing.wake(&mut store, again);
+    work(&mut syncing, &mut store, &server, job, again);
+    assert!(store.message(m2).unwrap().is_read());
+}
+
 /// A server keeping drafts: [`server`], listing Drafts too.
 fn keeping_drafts() -> DemoServer {
     let server = server();
@@ -360,7 +415,7 @@ fn a_draft_saved_here_reaches_the_servers_drafts_and_each_save_takes_the_last_on
     assert_eq!(syncing.wake(&mut store, at(12)), None, "held for the next keystrokes");
 
     let job = syncing.wake(&mut store, at(15));
-    assert!(matches!(&job, Some(Job::Perform { calls, saves }) if calls.is_empty() && saves.len() == 1), "{job:?}");
+    assert!(matches!(&job, Some(Job::Perform { calls, saves, .. }) if calls.is_empty() && saves.len() == 1), "{job:?}");
     work(&mut syncing, &mut store, &server, job, at(15));
     let first = copy_of(&store, id);
     let copy = server.message(&first).unwrap();

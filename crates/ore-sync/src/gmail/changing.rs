@@ -8,10 +8,12 @@
 //! Requests run side by side each find the others' messages still carrying the label, so a
 //! conversation all of whose messages were archived stays in Gmail's Inbox, which lists
 //! conversations. Gmail alone files messages in Sent and Drafts, so those are left out. Doing any
-//! of it twice does no more than once, and a message Gmail no longer has is passed over: when
-//! Gmail turns a call down, it is asked which of the messages it still has, and the call asked
-//! again of those. Deleting for good puts a message in Trash, out of Spam, and Gmail empties Trash
-//! after 30 days: Ore isn't let delete mail itself (see [`SCOPES`](super::SCOPES)).
+//! of it twice does no more than once, and a message Gmail no longer has is passed over: when Gmail
+//! turns a call down, it is asked which of the messages it still has, and the call asked again of
+//! those. A label deleted on Gmail since is on none of them any more, so taking it off is done
+//! already, while putting it on can't be: that turns the call down. Deleting for good puts a
+//! message in Trash, out of Spam, and Gmail empties Trash after 30 days: Ore isn't let delete mail
+//! itself (see [`SCOPES`](super::SCOPES)).
 //!
 //! A draft is kept in Gmail's own drafts, and the copy it replaces deleted. A reply, drafted or
 //! sent, joins the conversation of the message it answers, which Gmail finds by its Message-ID.
@@ -25,7 +27,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::api::{Api, asked_again, cost, query, read};
-use super::labels::{self, Label, SPAM, TRASH};
+use super::labels::{self, Label, Labels, SPAM, TRASH};
 use super::messages::{self, Message};
 use crate::SendError;
 
@@ -35,21 +37,24 @@ const DRAFTS_PAGE: &str = "500";
 /// The most messages one request changes: the most `batchModify` takes.
 const MOST_AT_ONCE: usize = 1000;
 
-/// Does what `call` asks of each message it names. `labels` are those Gmail lists for the
-/// account: a message moved is taken out of every one of them it isn't moved to.
-pub(super) fn perform(api: &Api, labels: &[Label], call: &Call) -> Result<(), ServerError> {
-    let relabel = Relabel::of(&call.work, labels);
-    if relabel.is_empty() {
-        return Ok(());
+/// Does what `call` asks of each message it names. `labels` are the account's: a message moved is
+/// taken out of every one of them it isn't moved to.
+pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Result<(), ServerError> {
+    let relabel = Relabel::of(&call.work, labels.listed()?);
+    let refused = match relabel.make(api, &call.references) {
+        Err(refused @ ServerError::Refused(_)) => refused,
+        made => return made,
+    };
+    // Gmail turns down a request that names a label deleted since, whatever else it asks.
+    let still_there = relabel.clone().without_gone(labels.list()?);
+    if still_there == relabel || still_there.add != relabel.add {
+        return Err(refused);
     }
-    for messages in call.references.chunks(MOST_AT_ONCE) {
-        relabel.ask(api, messages)?;
-    }
-    Ok(())
+    still_there.make(api, &call.references)
 }
 
 /// What a call comes to at Gmail: the labels put on each message it names, and those taken off.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Relabel {
     add: Vec<String>,
     remove: Vec<String>,
@@ -87,6 +92,22 @@ impl Relabel {
 
     fn is_empty(&self) -> bool {
         self.add.is_empty() && self.remove.is_empty()
+    }
+
+    /// It without the labels `listed`, all that Gmail has now, lacks.
+    fn without_gone(mut self, listed: &[Label]) -> Self {
+        for labels in [&mut self.add, &mut self.remove] {
+            labels.retain(|label| listed.iter().any(|there| there.id == *label));
+        }
+        self
+    }
+
+    /// Makes it on those of `messages` Gmail still has, in as few requests as it takes.
+    fn make(&self, api: &Api, messages: &[RemoteRef]) -> Result<(), ServerError> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        messages.chunks(MOST_AT_ONCE).try_for_each(|messages| self.ask(api, messages))
     }
 
     /// Makes it on those of `messages` Gmail still has, in one request. A message Gmail no longer

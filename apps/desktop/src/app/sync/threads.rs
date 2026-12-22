@@ -9,8 +9,9 @@
 //! account waiting for the person to sign in again isn't asked: a try wouldn't change that.
 
 use std::collections::HashMap;
+use std::mem;
 
-use ore_core::{AccountId, ChangeSet, MailStore, MessageId, ServerError, ThreadId};
+use ore_core::{AccountId, MailStore, MessageId, ThreadId};
 
 use super::Syncs;
 use super::searching::Job;
@@ -24,6 +25,9 @@ pub(super) struct Threads {
     around: Option<MessageId>,
     /// Each conversation asked about, by its id when asked.
     asked: HashMap<ThreadId, Lookup>,
+    /// The messages servers had of the conversations asked about, not yet taken
+    /// ([`Threads::take_found`]).
+    found: Vec<MessageId>,
 }
 
 /// Where asking about a conversation stands.
@@ -46,25 +50,31 @@ impl Threads {
         open
     }
 
-    /// Keeps in `store` what `account`'s server has of conversation `thread`, opened at `message`.
-    /// Neither it nor the one `message` is in now, which the mail that came may have joined to
-    /// another, is asked about again; a conversation whose asking failed is, when next opened.
+    /// Notes that `found`, what a server has of conversation `thread`, opened at `message`, was
+    /// kept in `store`: none when it couldn't say. Neither the conversation nor the one `message`
+    /// is in now, which the mail that came may have joined to another, is asked about again; one
+    /// whose asking failed is, when next opened.
     pub(super) fn take(
         &mut self,
-        store: &mut MailStore,
-        account: AccountId,
+        store: &MailStore,
         thread: ThreadId,
         message: MessageId,
-        found: Result<Vec<ChangeSet>, ServerError>,
+        found: Option<Vec<MessageId>>,
     ) {
-        if !found.is_ok_and(|found| store.take_thread(account, found).is_ok()) {
+        let Some(found) = found else {
             self.asked.remove(&thread);
             return;
-        }
+        };
+        self.found.extend(found);
         self.asked.insert(thread, Lookup::Answered);
         if let Some(joined) = store.message(message).map(|message| message.thread) {
             self.asked.insert(joined, Lookup::Answered);
         }
+    }
+
+    /// The messages that came of asking since they were last taken.
+    pub(super) fn take_found(&mut self) -> Vec<MessageId> {
+        mem::take(&mut self.found)
     }
 
     /// `account`'s search worker stopped: what it was asking about is asked again when next
@@ -105,6 +115,13 @@ impl App {
     /// open changes; what comes is kept as it comes.
     pub(crate) fn look_up_thread(&mut self) {
         self.syncs.look_up_thread(&self.store, self.selection.open());
+    }
+
+    /// Reads what came of asking for the rest of the conversation open: the reader shows it with
+    /// what opening it read. Whether there was any unread.
+    pub(crate) fn read_rest_of_thread(&mut self) -> bool {
+        let found = self.syncs.threads.take_found();
+        self.read_rest_of(&found)
     }
 }
 

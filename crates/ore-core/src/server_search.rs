@@ -12,14 +12,14 @@
 //! reached may still have hits there, and showing it would let the next page land among rows
 //! already shown.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::{
-    AccountId, ChangeSet, MessageId, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, SearchQuery, SearchToken,
-    ServerError, SyncCursor, SyncScope,
+    AccountId, ChangeSet, Cursors, MessageId, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, SearchQuery,
+    SearchToken, ServerError,
 };
 
 #[cfg(test)]
@@ -49,7 +49,7 @@ pub struct ServerSearch {
     pub mailboxes: Vec<RemoteMailbox>,
     /// How far sync has read each of the account's scopes. Mail on the server past that is new
     /// mail, sync's to bring: a search leaves what of it Ore lacks.
-    pub cursors: HashMap<SyncScope, SyncCursor>,
+    pub cursors: Cursors,
     /// The messages Ore holds of the account: a hit among them is shown as it is, and only the rest
     /// are listed.
     pub known: HashSet<RemoteRef>,

@@ -14,11 +14,13 @@ use serde::Deserialize;
 use super::api::{Api, MAILBOX, cost, query, read};
 use super::batch::Item;
 use super::categories;
-use super::labels::{self, Places};
+use super::labels::{self, Labels, Places};
 
 /// How deep a message's MIME tree is read for its list: deeper than mail nests its text and files.
 /// A part nested deeper still is read once the message is read whole.
 const DEPTH: usize = 6;
+/// How many messages a listing of all of them asks for a page: the most Gmail gives at once.
+const LISTING: &str = "500";
 
 /// A message as Gmail describes it: as much as the request asked for of it.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -59,6 +61,24 @@ pub(super) struct Listing {
 pub(super) fn list(api: &Api, pairs: &[(&str, &str)]) -> Result<Listing, ServerError> {
     api.get(&format!("/messages{}", query(pairs)), cost::LIST)?
         .ok_or_else(|| ServerError::Garbled("Gmail has no list of messages.".to_owned()))
+}
+
+/// The id of every message Gmail has under `label`, or of every one at all for none, Spam and Trash
+/// included.
+pub(super) fn under(api: &Api, label: Option<&str>) -> Result<Vec<String>, ServerError> {
+    let mut ids = Vec::new();
+    let mut page_token: Option<String> = None;
+    loop {
+        let mut pairs = vec![("includeSpamTrash", "true"), ("maxResults", LISTING)];
+        pairs.extend(label.map(|label| ("labelIds", label)));
+        pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
+        let listing = list(api, &pairs)?;
+        ids.extend(listing.messages.into_iter().map(|listed| listed.id));
+        page_token = listing.next_page_token;
+        if page_token.is_none() {
+            return Ok(ids);
+        }
+    }
 }
 
 /// The messages `ids` names that Gmail has, described as far as Ore lists them, many at a time in
@@ -141,8 +161,19 @@ pub(super) fn header_fields() -> String {
     format!("id,threadId,labelIds,historyId,snippet,internalDate,sizeEstimate,payload({part})")
 }
 
+/// The headers Ore lists `messages` by, in the same order, filed under those of `labels` that are
+/// places.
+pub(super) fn headers<'a, I>(messages: I, labels: &mut Labels) -> Result<Vec<Header>, ServerError>
+where
+    I: IntoIterator<Item = &'a Message, IntoIter: Clone>,
+{
+    let messages = messages.into_iter();
+    let places = labels.placing(messages.clone().flat_map(|message| &message.label_ids))?;
+    messages.map(|message| header(message, places)).collect()
+}
+
 /// The header Ore lists `message` by, filed under the labels that are `places`.
-pub(super) fn header(message: &Message, places: &Places) -> Result<Header, ServerError> {
+fn header(message: &Message, places: &Places) -> Result<Header, ServerError> {
     let received = message
         .internal_date
         .as_deref()

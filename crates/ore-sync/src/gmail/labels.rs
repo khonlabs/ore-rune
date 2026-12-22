@@ -5,12 +5,15 @@
 //! Other labels are marks, not places. Unread and Starred are a message's flags; Starred is also
 //! the account's Flagged, which follows the flag. Gmail's categories (the Inbox's tabs) are read
 //! apart ([`categories`](super::categories)); chats and its other marks (superstars) are left out.
-//! Gmail has no label for All Mail, every message outside Spam and Trash: its mailbox is made here, by an id no label has, and never named to
-//! Gmail.
+//! Gmail has no label for All Mail, every message outside Spam and Trash: its mailbox is made here,
+//! by an id no label has, and never named to Gmail.
+//!
+//! The labels come and go while Ore reads the mail that carries them, so each read is made against
+//! the labels Gmail lists by then ([`Labels`]).
 
 use std::collections::HashSet;
 
-use ore_core::{Flags, MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
+use ore_core::{Change, Flags, MailboxRole, Refile, RemoteMailbox, RemoteMailboxId, ServerError};
 use serde::Deserialize;
 
 use super::api::{Api, cost};
@@ -36,13 +39,6 @@ const PLACES: [(&str, MailboxRole); 6] = [
     (TRASH, MailboxRole::Trash),
 ];
 
-/// The labels Gmail lists (`labels.list`).
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct Labels {
-    #[serde(default)]
-    pub labels: Vec<Label>,
-}
-
 /// A label as Gmail lists it: `system` for Gmail's own, `user` for one the person made.
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct Label {
@@ -58,11 +54,70 @@ impl Label {
     }
 }
 
-/// The labels Gmail lists for the account now.
-pub(super) fn list(api: &Api) -> Result<Vec<Label>, ServerError> {
-    let listed: Labels =
-        api.get("/labels", cost::LABELS)?.ok_or_else(|| ServerError::Garbled("Gmail has no labels.".to_owned()))?;
-    Ok(listed.labels)
+/// The account's labels, as Gmail listed them last: asked for when first needed, and again when
+/// mail names one never heard of, made since the list was.
+pub(super) struct Labels {
+    api: Api,
+    listing: Option<Listing>,
+    /// Every label Gmail was asked for: those it listed ever, and those mail named. One the last
+    /// listing lacks is gone, and isn't asked for again.
+    heard: HashSet<String>,
+}
+
+/// The labels Gmail listed, and which of them are places.
+struct Listing {
+    labels: Vec<Label>,
+    places: Places,
+}
+
+impl Labels {
+    pub fn new(api: Api) -> Self {
+        Self { api, listing: None, heard: HashSet::new() }
+    }
+
+    /// The labels Gmail listed last.
+    pub fn listed(&mut self) -> Result<&[Label], ServerError> {
+        Ok(&self.listing()?.labels)
+    }
+
+    /// The labels Gmail lists now.
+    pub fn list(&mut self) -> Result<&[Label], ServerError> {
+        Ok(&self.list_anew()?.labels)
+    }
+
+    /// Which labels file a message, for mail that names each of `named`: listed again first when
+    /// one was never heard of. One Gmail doesn't list even so is gone, and files nothing. One it
+    /// does may be new to the store, which then has the mailboxes listed again.
+    pub fn placing<'a>(&mut self, named: impl IntoIterator<Item = &'a String>) -> Result<&Places, ServerError> {
+        self.listing()?;
+        let unheard: Vec<String> = named.into_iter().filter(|label| !self.heard.contains(*label)).cloned().collect();
+        if !unheard.is_empty() {
+            self.list_anew()?;
+            self.heard.extend(unheard);
+        }
+        Ok(&self.listing()?.places)
+    }
+
+    fn listing(&mut self) -> Result<&Listing, ServerError> {
+        match self.listing.take() {
+            Some(listing) => Ok(self.listing.insert(listing)),
+            None => self.list_anew(),
+        }
+    }
+
+    fn list_anew(&mut self) -> Result<&Listing, ServerError> {
+        #[derive(Deserialize)]
+        struct Listed {
+            #[serde(default)]
+            labels: Vec<Label>,
+        }
+        let Listed { labels } = self
+            .api
+            .get("/labels", cost::LABELS)?
+            .ok_or_else(|| ServerError::Garbled("Gmail has no labels.".to_owned()))?;
+        self.heard.extend(labels.iter().map(|label| label.id.clone()));
+        Ok(self.listing.insert(Listing { places: Places::of(&labels), labels }))
+    }
 }
 
 /// The account's mailboxes, from the labels Gmail lists: its places, Flagged, the person's labels
@@ -92,34 +147,22 @@ pub(super) fn mailboxes(labels: &[Label]) -> Result<Vec<RemoteMailbox>, ServerEr
     Ok(mailboxes)
 }
 
-/// Which labels on a message are places it is filed in: every label but the marks. Gmail's own
-/// marks are known by the labels it lists, and those of every account by their ids, so a label
-/// unknown when the labels were read is taken for a place: the store, not knowing it either, has
-/// the mailboxes listed again, and the marks read again with them.
+/// Which labels on a message are places it is filed in: of those Gmail lists, its own places and the
+/// person's labels. The rest are marks (superstars and the like).
 #[derive(Debug, Default)]
 pub(super) struct Places {
-    /// Gmail's labels that are neither places nor flags (superstars and the like).
-    marks: HashSet<String>,
+    filing: HashSet<String>,
 }
 
 impl Places {
     pub fn of(labels: &[Label]) -> Self {
-        let marks = labels
-            .iter()
-            .filter(|label| !label.is_the_persons() && place(&label.id).is_none())
-            .map(|label| label.id.clone())
-            .collect();
-        Self { marks }
+        Self { filing: filing(labels).map(str::to_owned).collect() }
     }
 
     /// The mailboxes `labels` file a message in.
     pub fn filed(&self, labels: &[String]) -> Vec<RemoteMailboxId> {
-        labels.iter().filter(|label| self.is_place(label)).map(|label| RemoteMailboxId::new(label.as_str())).collect()
-    }
-
-    fn is_place(&self, label: &str) -> bool {
-        let mark = matches!(label, UNREAD | STARRED | "CHAT") || label.starts_with("CATEGORY_");
-        !mark && !self.marks.contains(label)
+        let places = labels.iter().filter(|label| self.filing.contains(*label));
+        places.map(|label| RemoteMailboxId::new(label.as_str())).collect()
     }
 }
 
@@ -140,26 +183,48 @@ fn place(label: &str) -> Option<MailboxRole> {
     PLACES.iter().find(|(id, _)| *id == label).map(|&(_, role)| role)
 }
 
-/// The flags `labels` give a message: read unless Unread, flagged when Starred, a draft in Drafts.
-/// Gmail keeps no mark of a message answered or forwarded.
+/// The flags Gmail keeps as labels, and whether carrying the label sets the flag or clears it: a
+/// message is read unless Unread, flagged when Starred, a draft in Drafts. Gmail keeps no mark of a
+/// message answered or forwarded.
+const FLAGS: [(Flags, &str, bool); 3] =
+    [(Flags::SEEN, UNREAD, false), (Flags::FLAGGED, STARRED, true), (Flags::DRAFT, DRAFT, true)];
+
+/// The labels that are flags.
+pub(super) fn flagging() -> impl Iterator<Item = &'static str> {
+    FLAGS.iter().map(|(_, label, _)| *label)
+}
+
+/// The flags `labels`, all that a message carries, give it.
 pub(super) fn flags(labels: &[String]) -> Flags {
-    let has = |label: &str| labels.iter().any(|on| on == label);
-    Flags::empty().with(Flags::SEEN, !has(UNREAD)).with(Flags::FLAGGED, has(STARRED)).with(Flags::DRAFT, has(DRAFT))
+    FLAGS.iter().fold(Flags::empty(), |flags, &(flag, label, sets)| flags.with(flag, carried(labels, label) == sets))
+}
+
+/// What a message changes by, `on` having been put on it and `off` taken off, whatever else it
+/// carries: its flags, and where it is filed among `places`.
+pub(super) fn change(on: &[String], off: &[String], places: &Places) -> Change<RemoteMailboxId> {
+    let (mut set, mut clear) = (Flags::empty(), Flags::empty());
+    for (flag, label, sets) in FLAGS {
+        let (when_on, when_off) = if sets { (&mut set, &mut clear) } else { (&mut clear, &mut set) };
+        *when_on = when_on.with(flag, carried(on, label));
+        *when_off = when_off.with(flag, carried(off, label));
+    }
+    let (add, remove) = (places.filed(on), places.filed(off));
+    let refile = (!add.is_empty() || !remove.is_empty()).then_some(Refile::Labels { add, remove });
+    Change { set, clear, refile }
 }
 
 /// The labels that set the flags `set` and clear those `clear` mean to Gmail: to put on, and to
 /// take off. Flags Gmail keeps no mark of are left out.
 pub(super) fn flag_labels(set: Flags, clear: Flags) -> (Vec<&'static str>, Vec<&'static str>) {
-    let (mut add, mut remove) = (Vec::new(), Vec::new());
-    for (flag, label, set_adds) in [(Flags::SEEN, UNREAD, false), (Flags::FLAGGED, STARRED, true)] {
-        if set.contains(flag) {
-            if set_adds { add.push(label) } else { remove.push(label) }
-        }
-        if clear.contains(flag) {
-            if set_adds { remove.push(label) } else { add.push(label) }
-        }
-    }
-    (add, remove)
+    let labels = |set: Flags, clear: Flags| {
+        let put = FLAGS.into_iter().filter(move |&(flag, _, sets)| if sets { set } else { clear }.contains(flag));
+        put.map(|(_, label, _)| label).collect()
+    };
+    (labels(set, clear), labels(clear, set))
+}
+
+fn carried(labels: &[String], label: &str) -> bool {
+    labels.iter().any(|on| on == label)
 }
 
 #[cfg(test)]

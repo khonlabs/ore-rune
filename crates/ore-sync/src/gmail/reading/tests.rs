@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ore_core::{Category, Flags, RemoteMailboxId, Timestamp};
+use ore_core::{Category, Flags, Refile, Timestamp};
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message};
@@ -29,9 +29,10 @@ impl Held {
 
     /// Reads on until Gmail has no more to say: each change set read.
     fn sync(&mut self, api: &Api) -> Vec<ChangeSet> {
+        let mut labels = labels(api);
         let mut read = Vec::new();
         loop {
-            let changes = sync(api, &Places::default(), &self.state).unwrap();
+            let changes = sync(api, &mut labels, &self.state).unwrap();
             self.take(&changes);
             let more = changes.more();
             read.push(changes);
@@ -68,6 +69,11 @@ fn filled(count: usize) -> (Arc<Gmail>, Vec<String>) {
 
 fn api(gmail: &Arc<Gmail>) -> Api {
     testing::account(gmail).api
+}
+
+/// The account's labels, not listed yet.
+fn labels(api: &Api) -> Labels {
+    Labels::new(api.clone())
 }
 
 fn references(changes: &ChangeSet) -> Vec<&str> {
@@ -115,13 +121,13 @@ fn a_first_read_stops_at_its_size_and_older_mail_is_read_back_after() {
     assert!(!held.state.progress.reached_end);
     assert!(held.holds(&ids[60]) && !held.holds(&ids[59]));
 
-    let older = older(&api, &Places::default(), &held.state).unwrap();
+    let older = older(&api, &mut labels(&api), &held.state).unwrap();
     assert_eq!(older.reading, Reading::Back);
     assert_eq!(references(&older)[..2], [ids[59].as_str(), ids[58].as_str()]);
     assert_eq!(older.upserts.len(), 50);
     assert!(!older.reached_end);
     held.take(&older);
-    let last = super::older(&api, &Places::default(), &held.state).unwrap();
+    let last = super::older(&api, &mut labels(&api), &held.state).unwrap();
     assert_eq!(last.upserts.len(), 10);
     assert!(last.reached_end);
     held.take(&last);
@@ -151,7 +157,7 @@ fn an_empty_account_is_read_to_its_end_at_once() {
     let read = held.sync(&api);
     assert_eq!(read.len(), 1);
     assert!(read[0].upserts.is_empty() && read[0].reached_end);
-    assert!(older(&api, &Places::default(), &held.state).unwrap().reached_end);
+    assert!(older(&api, &mut labels(&api), &held.state).unwrap().reached_end);
 }
 
 #[test]
@@ -168,16 +174,77 @@ fn the_history_brings_mail_that_came_labels_changed_and_messages_deleted() {
     let [changes] = read.as_slice() else { panic!("{}", read.len()) };
     assert_eq!(references(changes), [new.as_str()]);
     let first = RemoteRef::new(ids[0].as_str());
-    assert_eq!(changes.flags, [(first.clone(), Flags::SEEN.union(Flags::FLAGGED))]);
-    assert_eq!(changes.placements, [(first.clone(), vec![])]);
-    assert_eq!(changes.categories, [(first, Category::Primary)]);
+    let refile = Refile::Labels { add: vec![], remove: vec![RemoteMailboxId::new("INBOX")] };
+    let read_starred_and_archived =
+        Change { set: Flags::SEEN | Flags::FLAGGED, clear: Flags::empty(), refile: Some(refile) };
+    assert_eq!(changes.changed, [(first, read_starred_and_archived)]);
     assert_eq!(changes.vanished, [RemoteRef::new(ids[1].as_str())]);
     assert!(!changes.reset && !changes.more());
     assert_eq!(held.cursor().history, gmail_history(&gmail));
 
     // Read up to the present, the history has nothing to say.
-    let quiet = sync(&api, &Places::default(), &held.state).unwrap();
-    assert!(quiet.upserts.is_empty() && quiet.flags.is_empty() && quiet.vanished.is_empty());
+    let quiet = sync(&api, &mut labels(&api), &held.state).unwrap();
+    assert!(quiet.upserts.is_empty() && quiet.changed.is_empty() && quiet.vanished.is_empty());
+}
+
+#[test]
+fn labels_put_on_and_taken_off_again_change_a_message_by_what_they_left() {
+    let (gmail, ids) = filled(2);
+    gmail.label("Label_1", "Travel");
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+
+    gmail.relabel(&ids[0], &["Label_1", "TRASH"], &["INBOX"]);
+    gmail.relabel(&ids[0], &["INBOX"], &["TRASH", "UNREAD"]);
+    gmail.relabel(&ids[0], &["UNREAD"], &[]);
+    let read = held.sync(&api);
+    let mailboxes = |labels: &[&str]| labels.iter().map(|label| RemoteMailboxId::new(*label)).collect();
+    let refile = Refile::Labels { add: mailboxes(&["INBOX", "Label_1"]), remove: mailboxes(&["TRASH"]) };
+    let change = Change { set: Flags::empty(), clear: Flags::SEEN, refile: Some(refile) };
+    assert_eq!(read[0].changed, [(RemoteRef::new(ids[0].as_str()), change)]);
+}
+
+#[test]
+fn a_label_deleted_since_files_nothing_and_one_made_since_does() {
+    let (gmail, ids) = filled(2);
+    gmail.label("Label_1", "Travel");
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    let mut labels = labels(&api);
+    labels.list().unwrap();
+
+    gmail.relabel(&ids[0], &["Label_1", "STARRED"], &[]);
+    gmail.remove_label("Label_1");
+    gmail.label("Label_2", "Taxes");
+    gmail.relabel(&ids[1], &["Label_2"], &[]);
+    let changes = sync(&api, &mut labels, &held.state).unwrap();
+    let starred = Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: None };
+    let filed = Refile::Labels { add: vec![RemoteMailboxId::new("Label_2")], remove: vec![] };
+    let labelled = Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(filed) };
+    let [first, second] = [&ids[0], &ids[1]].map(|id| RemoteRef::new(id.as_str()));
+    assert_eq!(changes.changed, [(first, starred), (second, labelled)]);
+
+    // Asked for the labels again once, Gmail isn't for the one it no longer lists.
+    let listed = |gmail: &Gmail| gmail.asked().iter().filter(|request| request.url.ends_with("/labels")).count();
+    let before = listed(&gmail);
+    sync(&api, &mut labels, &held.state).unwrap();
+    assert_eq!(listed(&gmail), before);
+}
+
+#[test]
+fn a_page_of_the_history_with_nothing_in_it_is_read_past() {
+    let (gmail, ids) = filled(1);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    gmail.relabel(&ids[0], &["STARRED"], &[]);
+    gmail.leave_first_history_page_empty();
+    let read = held.sync(&api);
+    let [changes] = read.as_slice() else { panic!("{}", read.len()) };
+    assert_eq!(changes.changed.len(), 1);
+    assert_eq!(held.cursor().history, gmail_history(&gmail));
 }
 
 /// The history's number at Gmail now.
@@ -226,6 +293,34 @@ fn a_long_history_is_read_a_batch_at_a_time() {
 }
 
 #[test]
+fn a_message_never_changes_to_what_a_long_history_only_passed_through() {
+    let (gmail, ids) = filled(2);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    // Snoozed on Gmail's page, and back days later: Ore, closed meanwhile, reads it all at once.
+    gmail.relabel(&ids[0], &[], &["INBOX"]);
+    gmail.relabel(&ids[1], &["STARRED"], &[]);
+    for n in 0..BATCH + 10 {
+        gmail.put(&message("ploy@example.com", "Hi", &format!("late{n}@example.com")), &["INBOX"], at(9_000));
+    }
+    gmail.relabel(&ids[0], &["INBOX"], &[]);
+
+    let read = held.sync(&api);
+    let listed: Vec<usize> = read.iter().map(|changes| changes.upserts.len()).collect();
+    assert_eq!(listed, [BATCH, 10], "mail that came is listed a batch at a time");
+    let back = Refile::Labels { add: vec![RemoteMailboxId::new("INBOX")], remove: vec![] };
+    let left = Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(back) };
+    for changes in &read {
+        let mut to_first = changes.changed.iter().filter(|(message, _)| message.as_str() == ids[0]);
+        assert!(to_first.all(|(_, change)| *change == left), "{:?}", changes.changed);
+    }
+    let starred = |changes: &ChangeSet| changes.changed.iter().any(|(message, _)| message.as_str() == ids[1]);
+    assert!(starred(&read[0]), "what did change does with the first of it");
+    assert_eq!(held.cursor().history, gmail_history(&gmail));
+}
+
+#[test]
 fn a_history_gmail_no_longer_keeps_reads_the_account_anew() {
     let (gmail, ids) = filled(2);
     let api = api(&gmail);
@@ -250,7 +345,7 @@ fn a_cursor_this_session_didnt_write_reads_the_account_anew() {
     // Nor is mail read back under it.
     let mut stale = SyncState::default();
     stale.progress.cursor = Some(SyncCursor::new("imap1:9:9"));
-    assert_eq!(older(&api(&gmail), &Places::default(), &stale).unwrap(), ChangeSet::older(SyncScope::Account));
+    assert_eq!(older(&api(&gmail), &mut labels(&api(&gmail)), &stale).unwrap(), ChangeSet::older(SyncScope::Account));
 }
 
 #[test]
@@ -259,7 +354,7 @@ fn messages_are_read_again_and_those_gone_vanish() {
     gmail.relabel(&ids[0], &["STARRED"], &[]);
     gmail.delete(&ids[1]);
     let references = [RemoteRef::new(ids[0].as_str()), RemoteRef::new(ids[1].as_str())];
-    let changes = refetch(&api(&gmail), &Places::default(), &references).unwrap();
+    let changes = refetch(&api(&gmail), &mut labels(&api(&gmail)), &references).unwrap();
     assert_eq!(changes.upserts.len(), 1);
     assert!(changes.upserts[0].flags.contains(Flags::FLAGGED));
     assert_eq!(changes.vanished, [references[1].clone()]);
@@ -282,9 +377,10 @@ fn headers_are_read_in_batches() {
     let urls: Vec<String> = gmail.asked().iter().map(|request| request.url.clone()).collect();
     assert!(urls[0].ends_with("/profile?fields=historyId"));
     assert!(urls[1].contains("/messages?includeSpamTrash=true&maxResults=100"));
-    // 45 headers, at most 20 a batch.
+    // 45 headers, at most 20 a batch; then the labels, to file them by.
     assert_eq!(urls[2..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
-    assert_eq!(urls.len(), 5);
+    assert!(urls[5].ends_with("/labels"));
+    assert_eq!(urls.len(), 6);
 }
 
 #[test]
@@ -299,8 +395,9 @@ fn mail_gmail_sorts_again_is_sorted_again_here() {
     gmail.relabel(&ids[1], &["CATEGORY_PROMOTIONS"], &["CATEGORY_PERSONAL"]);
     let read = held.sync(&api);
     let [changes] = read.as_slice() else { panic!("{}", read.len()) };
-    let [first, second] = [&ids[0], &ids[1]].map(|id| RemoteRef::new(id.as_str()));
-    assert_eq!(changes.categories, [(first, Category::Primary), (second, Category::Promotions)]);
+    let sorted: Vec<_> = changes.upserts.iter().map(|header| (header.reference.as_str(), header.category)).collect();
+    assert_eq!(sorted, [(ids[0].as_str(), Category::Primary), (ids[1].as_str(), Category::Promotions)]);
+    assert!(changes.changed.is_empty(), "each is read whole");
 }
 
 #[test]
@@ -313,7 +410,7 @@ fn mail_read_before_ore_read_categories_is_sorted_once_along_with_what_is_new() 
     held.state.progress.cursor = Some(Cursor { sorted: false, ..held.cursor() }.write());
 
     // Older mail read back in between leaves it for the next sync.
-    let back = older(&api, &Places::default(), &held.state).unwrap();
+    let back = older(&api, &mut labels(&api), &held.state).unwrap();
     held.take(&back);
     assert!(!held.cursor().sorted);
 

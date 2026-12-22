@@ -49,6 +49,8 @@ ore-rune/
 │           │               sync/older: เมลเก่ากว่าที่นี่จาก server ที่มี ตามที่ list ขอ (Load Older);
 │           │               sync/searching: ค้นบน server ของทุก account (worker ค้นต่อ account, ทีละ part ที่ได้);
 │           │               sync/threads: conversation ที่เปิด ถาม server ของมันครั้งเดียวว่ามีอะไรอีก (บน worker ค้น);
+│           │               sync/leaving: ผู้ใช้กลับมาที่ Ore, หันไปจากมัน และปิดมัน (จังหวะของ watch, ส่งสิ่งที่เปลี่ยนก่อนปิด);
+│           │               sync/surveys: ถาม server ว่าเมลทั้งหมดของมันเป็นอย่างไร วันละครั้ง แล้วอ่านฉบับที่ต่างใหม่;
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง,
 │           │               service ปฏิทินพร้อม event รอบสัปดาห์นี้)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
@@ -268,7 +270,7 @@ ore-rune/
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
 │   │                       Sent), `imap::GmailImapSession` + `GmailImapTransport` (Gmail ผ่าน IMAP ด้วย app password:
 │   │                       label ด้วย X-GM-EXT-1), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
-│   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox หรือ All
+│   │                       `Watch` + `WatchHandle` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox หรือ All
 │   │                       Mail ของ Gmail),
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `demo::DemoCalendar` (service
 │   │                       ของปฏิทินใน memory), `google` (client ของ Ore ที่
@@ -776,7 +778,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - scope ของ mailbox ที่หายไปถูกลืม (`Changes::removed_progress`)
 - **`MailStore::apply_changes(account, ChangeSet)`** — ทั้งชุดหรือไม่เลย: หา mailbox ทุกชื่อก่อนเปลี่ยนอะไร ชื่อที่ server
   ยังไม่ list → `StoreError::UnknownRemoteMailbox` (coordinator list ใหม่แล้วขอใหม่). ทำตามลำดับ field: `reset` →
-  `upserts` → `placements` → `flags` → `vanished` → cursor
+  `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → cursor
+  - `changed` — `Change` ของแต่ละเมล (flag และ label ที่เพิ่ม/ออก) สำหรับ server ที่บอกแค่ว่าอะไรเปลี่ยน ไม่บอกว่าเมลเป็นอย่างไร
+    ตอนนี้ (history ของ Gmail); วางทับ copy ที่นี่ ส่วนที่ไม่ได้เอ่ยถึงคงเดิม
   - `reset` — ชื่อใน scope หมดอายุ (IMAP UIDVALIDITY): ลืมเมลที่ scope ถือและ progress ของมัน (scope ทั้ง account ลืม
     ทุก scope ของ account); provider ที่ชื่อไม่เคยหมดอายุไม่ตั้ง
   - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`says_the_same`: ทุกอย่างยกเว้นที่ file, flag, preview; ไฟล์ที่ list ที่นี่แล้ว
@@ -811,6 +815,23 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server
 - เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นตัวแทนใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)
 
+### เมลที่อาจไม่ตรงกับ server (`store/doubt.rs`)
+
+sync รู้แค่สิ่งที่ server บอกว่าเปลี่ยนตั้งแต่อ่านครั้งก่อน: สิ่งที่พลาดไปครั้งหนึ่งไม่มีใครบอกอีก. เมลที่อาจพลาดจึงถูกจดเป็น `Doubt`
+(ใน memory อย่างเดียว ไม่มีใน database) แล้วอ่านใหม่จาก server ทั้งฉบับ ในคิวเดียวกับ request ของ account
+
+- **`Beside { scope, as_of }`** — เมลที่การค้น/conversation นำมา *ข้าง ๆ* sync (`take_found`) ขณะ scope อ่านถึง `as_of`: sync
+  ที่กำลังเดินทางไม่รู้ว่า Ore มีฉบับนี้ จึงทิ้งการเปลี่ยนของมัน. การอ่านต่อครั้งถัดไป (`read_on(account, scope, now)`, สิ่งที่
+  `Effect::Sync` เริ่มจาก) เป็นครั้งแรกที่ sync รู้จักมัน: เริ่มจาก `as_of` พอดี → ไม่พลาดอะไร จบ; เริ่มจากที่อื่น → `Due`.
+  คำค้นที่มาถึงช้ากว่า sync ไม่ทับเมลที่ sync นำมาแล้ว (`take_found` เก็บเฉพาะฉบับที่ยังไม่มี)
+- **`doubt_unlike(account, &Survey, now)`** — `Survey` (`RemoteRef` → `Standing { mailboxes, flags, category }`) คือ server บอกว่าเมล
+  ทั้งหมดของมันเป็นอย่างไร; ฉบับที่ต่างจาก `ServerCopy` (ไม่ใช่จากที่แสดง: สิ่งที่ผู้ใช้เปลี่ยนแล้วรอขออยู่ไม่ใช่ความต่าง) หรือไม่อยู่ในนั้น
+  → `Due`. survey อ่านทีละหน้าขณะเมลยังเปลี่ยนอยู่ จึงไม่ถูกเชื่อให้เปลี่ยนหรือลบอะไรเอง แค่ชี้ว่าฉบับไหนต้องอ่านใหม่; เมลที่ server มี
+  แต่ที่นี่ไม่มีไม่นับ (เป็นเรื่องของ sync และ Load Older)
+- **`Due(Stage)`** — `claim_doubtful` แจกครั้งละไม่เกิน 20 ฉบับเป็น `Job::Reread` ของมันเอง (`requests_due` นับด้วย) เมื่อไม่มีอะไร
+  ของผู้ใช้รอขออยู่: สิ่งที่ผู้ใช้ทำได้คำตอบก่อนเสมอ และปิดแอปไม่ต้องรอการอ่านใหม่. ที่เกินรอชุดละ 30 วินาที ให้ quota ของ server เหลือ
+  สำหรับสิ่งที่ผู้ใช้ทำ; `answer_doubtful`: อ่านแล้ว/ปฏิเสธ → หายสงสัย, `Later` → ลองใหม่แบบ request อื่น
+
 ## สิ่งที่ขอ server (`ore_core::{change, request}`, `store/requests.rs`)
 
 ทำที่นี่แล้วเห็นทันที (local-first); server รู้ทีหลัง. `MailStore::apply(&intent, now)` / `undo(&undo, now)` เปลี่ยนสิ่งที่
@@ -826,7 +847,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **server เปลี่ยนข้างใต้** (`apply_changes`, คำตอบ, การปฏิเสธ, listing) — คำนวณการเปลี่ยนที่รอจากฐานเดิมก่อน แล้ววางทับ
   ฐานใหม่ (`show_over`): flag ที่ตั้งที่นี่คงอยู่ไม่ว่า server เปลี่ยนตัวอื่นอย่างไร; ปฏิเสธ → ทิ้ง request เมลกลับไปแสดงตาม server
   พร้อมสิ่งที่รอวางทับ (rollback อัตโนมัติ ไม่ต้องเก็บ snapshot)
-- **`HOLD` (5 s)** — การเปลี่ยนรอก่อนขอ server พอให้กด Undo ทัน; DeleteForever ไม่รอ (undo ไม่ได้)
+- **`HOLD` (5 s)** — การเปลี่ยนรอก่อนขอ server พอให้กด Undo ทัน; DeleteForever ไม่รอ (undo ไม่ได้); `end_hold(now)` จบการรอของ
+  ทุกการเปลี่ยน เมื่อผู้ใช้หันไปจาก Ore หรือปิดมัน
 - **`claim(account, now) -> Vec<Call>`** — สิ่งที่ถึงเวลา: การเปลี่ยนที่พ้น hold และไม่มี request นำหน้า กลายเป็น request;
   request/การลบที่ถึงรอบ; รวมเมลที่ขออย่างเดียวกันที่ try เดียวกันเป็น `Call { account, work, references, tries }` เดียว
   (`Work::Change(Change<RemoteMailboxId>)` หรือ `DeleteForever`). แจกครั้งเดียวจนกว่าจะ `answer`
@@ -884,7 +906,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
   `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `older(scope, state)` → batch ใหม่สุดของเมลที่เก่ากว่า
   ฉบับเก่าสุดที่อ่านถึง (`Reading::Back`; ชื่อที่ server เปลี่ยนชุดแล้วหรือ cursor ที่อ่านไม่ออก → ชุดว่าง: sync ถัดไปอ่านใหม่),
-  `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
+  `perform(call)` → ชื่อใหม่, `refetch(refs)` → เมลตามชื่อ อ่านใหม่ (`vanished` เฉพาะที่ server บอกว่าไม่มีแล้ว; server ที่ไม่ยอมบอก
+  → `Refused` ไม่ใช่หายไป), `survey()` → `Survey` ว่าเมลทั้งหมดบน server เป็นอย่างไรตอนนี้ (`None` = server
+  แบบนี้ไม่บอก: ค่า default; Gmail และ demo บอก), `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
   ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts),
   `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู ค้นบน server), `search_thread(thread)` → สิ่งที่ server
@@ -898,14 +922,15 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `Failure::Later`, `Refused`/`Garbled` → `Refused`, `Uncertain` → `Uncertain`; `wants_sign_in()` เมื่อ server ไม่รับ
   credentials (หรือไม่มี: `ServerError::wants_sign_in`)
 - **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes, senders }` (`list`: senders ที่อ่านไม่ได้ด้วยเหตุที่
-  ไม่หยุดทุกอย่างเป็น `None` ให้ alias ที่มีอยู่คงไว้; ที่หยุดทุกอย่างทำให้ list ล้ม); `Perform { calls, saves }` ส่งทีละ call แล้ว
-  upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเจอความล้มเหลวที่หยุดทุกอย่าง (ที่เหลือ
-  เป็น `Later` โดยไม่ได้ลอง); draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธถูกอ่านกลับ
+  ไม่หยุดทุกอย่างเป็น `None` ให้ alias ที่มีอยู่คงไว้; ที่หยุดทุกอย่างทำให้ list ล้ม); `Perform { calls, saves }` ส่งทีละ
+  call แล้ว upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเจอความล้มเหลวที่หยุดทุกอย่าง
+  (ที่เหลือเป็น `Later` โดยไม่ได้ลอง); draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธถูกอ่านกลับ
   (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จักที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อย
-  อ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ
+  อ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ; `Reread(refs)` อ่านเมลที่สงสัยใหม่พร้อมกันทีเดียว ถูกปฏิเสธ → ทีละฉบับ ให้ฉบับที่ server
+  ไม่ยอมบอกไม่ขวางฉบับอื่น (`Reread { answers: Vec<DoubtAnswer>, failure }`: `Read(ReadBack)` | `Later` | `Refused`)
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
-  `claim` + `claim_saves` — ว่างทั้งคู่ก็ `Performed` ทันที, `sync_state`), `finished(store, done, now) -> Turn` (เอาผลเข้า store:
-  `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
+  `claim` + `claim_saves` → `Perform`, ว่างทั้งคู่ → `claim_doubtful` → `Reread`, ว่างอีกก็ `Performed` ทันที, `read_on`),
+  `finished(store, done, now) -> Turn` (เอาผลเข้า store: `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
   `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
   (ที่มาถึง: อาจเป็น new mail) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล — เฉพาะเมื่อ store รับการปฏิเสธนั้น: save
@@ -916,18 +941,22 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     `load_older(store, scope, now)` → `Loading` จนอ่านแล้ว (หายไป) หรือ `Failed` เมื่อ step ที่จบมันล้ม หรือ account หยุดพัก /
     `SignedOut` (ขอระหว่างนั้น → ล้มทันทีด้วยเหตุผลนั้น); `retry_older` = ขออีกครั้งหลังล้ม: จบการหยุดพัก / รอ sign in ก่อน
     (`Refresh`) แบบที่ Get Mail ทำ; `forget_failed_older()` เมื่อผู้ใช้หันไปดูเมลอื่น
-- **`Watch`** — รอให้ server บอกเองว่าอะไรเปลี่ยน บน connection และ thread ของมันเอง: `watch(&Stop, news: FnMut(SyncScope))
+- **`Watch`** — รอให้ server บอกเองว่าอะไรเปลี่ยน บน connection และ thread ของมันเอง: `watch(&WatchHandle, news: FnMut(SyncScope))
   -> Unwatched` บอก scope ของทุกการเปลี่ยนจนกว่าจะถูกหยุด หรือ server/connection ล้ม; `Unwatched`: `Stopped` |
   `Unsupported` (server ไม่บอกอะไรเลย — watch ใหม่ก็ไม่ดีกว่า) | `Failed(ServerError)` (watch ทีหลังอาจดีกว่า)
-  - `Stop` — หยุด watch จาก thread ไหนก็ได้ (clone = watch เดียวกัน): `Going` | `Waiting(HangUp)` | `Stopped`; watch ลงทะเบียน
-    สิ่งที่มันรอ (`hang_up_with`), `stop()` วางสายสิ่งนั้น *หลัง* ปล่อย lock ของตัวเอง (hang-up ที่ต้องรอ lock ของ watch จึงไม่
-    deadlock กับ watch ที่กำลังดู `is_stopped`) — watch จบทันทีไม่ต้องรอ server พูดครั้งหน้า; หยุดก่อนลงทะเบียน → วางสายทันทีที่ลงทะเบียน
+  - `WatchHandle` — ถือ watch จาก thread ไหนก็ได้ (clone = watch เดียวกัน): `Phase` = `Going` | `Wanted` (ถามทันที) |
+    `Waiting(HangUp)` | `Stopped`; watch ลงทะเบียนสิ่งที่มันรอ (`hang_up_with`), `stop()` วางสายสิ่งนั้น *หลัง* ปล่อย lock ของตัวเอง
+    (hang-up ที่ต้องรอ lock ของ watch จึงไม่ deadlock กับ watch ที่กำลังดู `is_stopped`) — watch จบทันทีไม่ต้องรอ server พูดครั้งหน้า;
+    หยุดก่อนลงทะเบียน → วางสายทันทีที่ลงทะเบียน
+  - server ที่ไม่เคยบอกเอง (Gmail, Outlook) ถูกถามด้วย `ask_on(handle, news, look)`: รอบน `Condvar` ของ handle ตาม `Pace`
+    (`CLOSE` 15 s ขณะผู้ใช้อยู่ที่ Ore, `EASY` 45 s ขณะไม่อยู่; `set_pace` ที่ถี่ขึ้นถามทันที); ถามไม่ถึง (`Unavailable`) → ปล่อยผ่าน
+    แล้วถามใหม่ตามรอบ, ความล้มเหลวอื่น → `Failed`
 - **`demo::DemoServer`** — mail server ใน memory: อ่านเป็น scope เดียว (ทั้ง account), ทุกการเปลี่ยนได้ version ถัดไป,
   cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
   cursor ที่ server ไม่เคยให้ → reset (ไม่บอก vanished: ลืมของเดิมอยู่แล้ว). `window(n)` = server ที่อ่านครั้งแรก list แค่ n ฉบับใหม่สุด
   (ตามเวลาที่มา แล้วชื่อ): cursor `<version> <วินาที> <ชื่อ>` จำฉบับเก่าสุดที่อ่านถึง, อ่านต่อข้ามเมลที่ไม่รู้จักซึ่งเก่ากว่านั้น,
   `older` ให้ batch ใหม่สุดที่เก่ากว่านั้น จนถึงฉบับแรก (`reached_end`). เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
-  (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
+  (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`; `change_unsaid` = เปลี่ยนโดยไม่มี sync ไหนบอก), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
   ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
   ที่ไม่เคยมีใคร) และเมลที่ส่งถึงตัวเอง (`receiving_at(address)`) เข้า Inbox อีกฉบับ (ไม่มี Bcc, ยังไม่อ่าน); ไม่มี Sent หรือ
   ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน; `file_sent` file สำเนาแบบเดียวกันเมื่อ Sent ยังไม่มี Message-ID
@@ -962,17 +991,26 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
     ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
     label นี้); Unread/Starred/Drafts → flag; category (`CATEGORY_PERSONAL/PROMOTIONS/SOCIAL/UPDATES/FORUMS`) ไม่เป็น mailbox แต่เป็น
-    `Header::category` ของเมลแทนที่ Ore เดา (`categories::of`; ไม่มี label หมวด = Primary, ไม่เดา); chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:
-    label ที่ไม่รู้จักนับเป็น place → store ขอ list ใหม่). session อ่าน label ครั้งแรกที่ต้องใช้ แล้วอ่านใหม่ทุก `mailboxes`
+    `Header::category` ของเมลแทนที่ Ore เดา (`categories::of`; ไม่มี label หมวด = Primary, ไม่เดา); chat และ mark อื่นของ Gmail ไม่นับ. `Labels` ถือรายการ
+    label ของ session: อ่านครั้งแรกที่ต้องใช้, ใหม่ทุก `mailboxes` และเมื่อเมลเอ่ยถึง label ที่ไม่เคยได้ยิน (`placing` → `Places`); ที่ยังไม่
+    อยู่ในรายการหลังถามแล้ว = ถูกลบไปแล้ว: ไม่ file อะไร และไม่ถามถึงอีก (Gmail ยังเอ่ยชื่อ label ที่ลบแล้วใน history)
   - อ่าน (`reading`) — scope เดียว `SyncScope::Account`, cursor `gmail2:<history>:<ms ของฉบับเก่าสุด|->:<ที่อ่านครั้งแรกเหลือ>`:
     ครั้งแรกจด history id ของ profile ก่อน แล้ว list ใหม่สุดทีละ 50 (`includeSpamTrash`) จนครบ 200 (`Reading::On { more }`);
-    ต่อจากนั้นอ่าน history ทีละหน้า (ตัดเมื่อมีเมลต้องดึงครบ 50): `messagesAdded` → ดึง, `messagesDeleted` → `vanished`, label
-    เปลี่ยนของเมลที่มี → placement + flag + หมวด (`ChangeSet::categories`) จาก label ตอนนี้, ของเมลที่ไม่มี → ดึงเมื่อถูก file ใหม่หรือออกจาก Spam/Trash;
+    ต่อจากนั้นอ่าน history ทุกหน้าตั้งแต่ cursor แล้วพับรวมเป็นผลสุดท้ายทีเดียว (`Fold`) — เมลไม่เคยแสดงสถานะที่ history แค่ผ่านไป ซึ่งจะ
+    ทิ้งการเปลี่ยนที่ผู้ใช้รอขออยู่หรือจบ snooze. เมลที่ต้องดึงเกิน 50 → ดึงชุดแรก ตัด cursor ที่ขอบ record แล้วอ่านต่อ (`more`) ส่วนการเปลี่ยน
+    ของเมลที่มีลงทั้งหมดทันที; cursor ที่อ่านครบ = เลข history จากหน้าแรก:
+    `messagesAdded` → ดึง, `messagesDeleted` → `vanished`, `labelsAdded`/`labelsRemoved` ของเมลที่มี → `ChangeSet::changed` จาก
+    `labelIds` ของ record นั้น (label ที่เพิ่ม/ออก; record สุดท้ายของแต่ละ label ชนะ — `Fold`), หมวดเปลี่ยน → ดึงทั้งฉบับ (หมวดมาจาก
+    label ทั้งหมดของเมล), ของเมลที่ไม่มี → ดึงเมื่อถูก file ใหม่หรือออกจาก Spam/Trash. Google รับประกันแค่ id ของเมลใน record
+    กับ `labelIds` ที่เปลี่ยน ไม่รับประกัน label ทั้งหมดของเมล (`message.labelIds`) จึงขอเฉพาะ field ที่รับประกัน (`HISTORY_FIELDS`);
     history ที่ Gmail ไม่เก็บแล้ว (404) หรือ cursor ที่ session นี้ไม่ได้เขียน → reset แล้วอ่านใหม่; `older` = list `before:` วินาที
     ของฉบับเก่าสุด (+1, ข้ามที่มีแล้ว) ทีละ 50; header จาก `format=full` ที่ขอเฉพาะ field ที่ list ใช้ (`messages`: payload ไม่มี
     body → `listing::listed` แบบเดียวกับเมลที่อ่านทั้งฉบับ); `source` = `format=raw`; cursor `gmail1:` (จากก่อน Ore อ่านหมวดของ
     Gmail) → sync ครั้งถัดไปถามหมวดของเมลที่มีทั้งหมดครั้งเดียว (`categories::sorted`: list ทีละหมวดด้วย `labelIds`, ที่ไม่อยู่ใน
     หมวดไหน = Primary) ไปพร้อม history แล้วเขียน `gmail2:`
+  - ทั้ง account เป็นอย่างไร (`surveying`) — id ของทุกเมล แล้ว id ใต้ label ที่บอกอะไร (place, flag, หมวด) ทีละ label
+    (`messages::under`: `messages.list` + `labelIds`, 500 ต่อหน้า, 5 unit) ประกอบเป็น label ของแต่ละฉบับ → `Survey`; ไม่อ่านเมลสักฉบับ:
+    10,000 ฉบับใช้ไม่กี่ร้อย unit
   - เปลี่ยน (`changing`) — `Call` หนึ่งเป็น `Relabel { add, remove }` (flag เป็น Unread/Starred, ที่เหลือ file เมล รวม Spam
     และ Trash ที่เป็น label ธรรมดา), Sent/Drafts/All Mail ไม่ส่ง (Gmail file เอง), `Refile::To` เอาออกจากทุก label ที่ file เมล
     นอกจากที่ย้ายไป, `DeleteForever` → เข้า Trash ออกจาก Spam (scope `gmail.modify` ลบถาวรไม่ได้, Gmail ลบเองหลัง 30 วัน);
@@ -981,7 +1019,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ที่มีมันเสียมันไป, request ที่ทำพร้อมกันแต่ละฉบับเห็นฉบับอื่นยังมี label อยู่ conversation จึงค้างใน Inbox ของ Gmail (ที่แสดง
     เป็น conversation) ทั้งที่ไม่มีเมลไหนอยู่ใน Inbox แล้ว; ทำซ้ำไม่เกินครั้งเดียว, Gmail ไม่เปลี่ยนชื่อเมล; เมลที่หาย: `modify`
     ได้ 404 → ข้าม, `batchModify` ถูกปฏิเสธ (404 / `Refused`) → ถามว่ายังมีฉบับไหน (`messages::held`, GET `minimal` ใน batch)
-    แล้วขอใหม่กับฉบับที่ยังมี (ชุดเล็กลงทุกรอบ), ทุกฉบับยังอยู่ → คำปฏิเสธนั้น; draft = upload `/drafts` แล้วลบ draft ที่มันแทน
+    แล้วขอใหม่กับฉบับที่ยังมี (ชุดเล็กลงทุกรอบ), ทุกฉบับยังอยู่ → คำปฏิเสธนั้น; ถูกปฏิเสธเพราะ label ที่ถูกลบไปแล้ว → list label ใหม่
+    ตัดที่หายออกจาก `remove` แล้วขออีกครั้ง (label ที่จะ *ใส่* หายไป → ปฏิเสธตามเดิม); draft = upload `/drafts` แล้วลบ draft ที่มันแทน
     (หา id ของ draft จาก `drafts.list`);
     reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To หรือ References ท้ายสุด)
   - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address
@@ -998,15 +1037,15 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ค้นทีละ label (`labelIds`) เป็น part ของตัวเอง; ต่อ part ไม่เกิน limit ฉบับที่ไม่มีที่นี่ (ที่มีแล้วไม่นับ), token บอก label +
     page token ของ Gmail + จำนวนที่ครอบไปในหน้านั้น; ฉบับที่ไม่มีที่นี่ซึ่งเปลี่ยนหลัง history ที่ sync อ่านถึงปล่อยให้ sync
   - `GmailWatch` (`watching`) — Gmail บอกการเปลี่ยนผ่าน Pub/Sub เท่านั้น (desktop app ไม่มี address ให้มันส่งมา) จึงถามเอง:
-    ทุก 45 s อ่าน history id ของ profile (`fields=historyId`, request เล็กเดียว) ถ้าเลยที่ session อ่านถึงหรือที่บอกไปแล้ว
+    ตาม `Pace` (`ask_on`) อ่าน history id ของ profile (`fields=historyId`, request เล็กเดียว) ถ้าเลยที่ session อ่านถึงหรือที่บอกไปแล้ว
     → ข่าวของ `SyncScope::Account` ครั้งเดียว (`Heard`: `AtomicU64` ที่ session กับ watch ของ account เดียวกันใช้ร่วม,
-    session ขยับเมื่อ `sync` ได้ cursor ใหม่); รอด้วย `recv_timeout` บน channel ที่ hang-up ของ `Stop` ส่งเข้า จึงหยุดทันที;
-    ถามไม่ได้ → `Failed` (เริ่มใหม่หลัง full pass ถัดไปเหมือน IMAP)
+    session ขยับเมื่อ `sync` ได้ cursor ใหม่)
   - `testing::Gmail` (test เท่านั้น) — Gmail ใน memory หลัง `Http`: label, เมล (source, label, thread, เวลา), label ของแต่ละ
     conversation (`thread_labels`: ติดเมื่อเมลใดได้ label, ออกเมื่อเมลฉบับสุดท้ายที่มีเสียมันไป), history, draft, `modify`,
     `batchModify` (ฉบับใดไม่มี → 404 ทั้ง request), batch (แต่ละ request เห็นเมลอื่นอย่างก่อน batch: แบบที่แย่สุดของการทำ
     พร้อมกัน), คำค้น (`finding`), send-as (`send_as`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`,
-    `forget_history`), `fail_with`, `cut_off`, `cut_off_uploads` (ตัดเฉพาะ upload); `note(from)` = เมลที่ส่งได้จาก address นั้น
+    `forget_history`, `remove_label` และ `relabel_unsaid` ที่ history ไม่บอก, `leave_first_history_page_empty`), `fail_with`,
+    `cut_off`, `cut_off_uploads` (ตัดเฉพาะ upload); history ให้เฉพาะสิ่งที่ Google รับประกัน; `note(from)` = เมลที่ส่งได้จาก address นั้น
 - **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens)` →
   `session()` + `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token และขอ id ที่ไม่เปลี่ยนเมื่อ
   เมลย้าย (`Prefer: IdType="ImmutableId"`), 401 → แลก token ใหม่แล้วขออีกครั้ง (`api`); request หลายฉบับเป็น JSON batch
@@ -1047,10 +1086,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     Anywhere รวม, Mailboxes ทีละ folder เป็น part ของตัวเอง; เมลใน folder ที่ไม่แสดงไม่ใช่ hit; hit ที่ไม่มีที่นี่ใน range ที่ sync
     อ่าน folder แล้ว (หรือใต้ cursor ที่ session นี้ไม่ได้เขียน) = เมลใหม่ ปล่อยให้ sync; token `graph-search1:` + JSON ของ folder +
     link ของหน้า + จำนวนที่ครอบไปในหน้านั้น
-  - `GraphWatch` (`watching`) — Graph บอกการเปลี่ยนด้วยการเรียก address (desktop app ไม่มี) จึงถามเอง: ตอนเริ่มและทุก 45 s อ่าน
+  - `GraphWatch` (`watching`) — Graph บอกการเปลี่ยนด้วยการเรียก address (desktop app ไม่มี) จึงถามเอง: ตอนเริ่มและตาม `Pace` (`ask_on`) อ่าน
     `totalItemCount`/`unreadItemCount` ของทุก folder ที่แสดง (batch ละ 20) → ข่าวของแต่ละ folder ที่ตัวเลขขยับ
-    (`SyncScope::Mailbox`); folder ที่หายทำให้ list folder ใหม่ในการถามครั้งถัดไป; หยุดทันทีด้วย hang-up ของ `Stop` (หยุดก่อนเริ่ม →
-    ไม่ถามอะไร); ถามไม่ได้ → `Failed`
+    (`SyncScope::Mailbox`); folder ที่หายทำให้ list folder ใหม่ในการถามครั้งถัดไป; หยุดก่อนเริ่ม → ไม่ถามอะไร
   - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http`: folder (well-known `f-<name>`), เมล (source, folder, เวลา,
     อ่าน, flag, draft, ไฟล์), delta (`listing`), KQL (`finding`), batch (ไม่รักษาลำดับ, ปัดเมื่อ `busy`), upload session, `sendMail` /
     `send`, token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `set_read`, `set_flagged`, `move_to`, `delete`, `remove_folder`,
@@ -1176,8 +1214,17 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - ทุก poll: ข่าว → `Event::Pushed(scope)` (เมลใหม่มาทันทีโดย full pass ถัดไปยังถึงเวลาเดิม); account หยุดพักหรือ `SignedOut`
     → หยุด watch (`Off { after: None }`: ระหว่างนั้น Ore ไม่ถาม server อะไร); watch ล้ม/panic → `Off { after: synced_at }` เริ่มใหม่
     หลัง full pass *ถัดไป* — server ที่ตัด watch ซ้ำ ๆ ถูกลองครั้งละ pass ไม่วน; `Unsupported` / ไม่มี watch → `Never`
-  - `Watching` drop (account ถูกลบ, worker หยุด, หยุดพัก) → `Stop::stop` วางสายทันที; watch ที่ถูกหยุดไม่บอกอะไรอีก (channel ปิดแล้ว);
+  - `Watching` drop (account ถูกลบ, worker หยุด, หยุดพัก) → `WatchHandle::stop` วางสายทันที; watch ที่ถูกหยุดไม่บอกอะไรอีก (channel ปิดแล้ว);
     watch ไม่นับใน `is_settled` (มันรอเสมอ) — test ที่ต้องการข่าวรอด้วย `until(...)`, test ที่ต้องไม่มีข่าวใช้ `DemoServer::silent()`
+- **ผู้ใช้มา หันไป และปิด (`app/sync/leaving`)** — `App::focus` → `attend(here)`: กลับมา → ทุก watch เป็น `Pace::CLOSE` (ถามทันที:
+  สิ่งที่เพิ่งทำบนมือถือหรือหน้า Gmail เห็นที่นี่เลย) และ account ที่หยุดพักได้ `Reconnect`; หันไป → `Pace::EASY` และ `end_hold`:
+  สิ่งที่เปลี่ยนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น
+  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_sending`) — `end_hold`, เริ่ม request ของทุก account แล้วรอคำตอบรวมไม่เกิน
+    `CLOSE_WAIT` (3 s); ที่ยังไม่ถูกรับอยู่ใน database และไปเมื่อเปิดครั้งหน้า
+- **เทียบทั้ง account (`app/sync/surveys`)** — `Surveys` ต่อ account: `Asking(Receiver)` | `Asked { since, after }` | `Unsaid`; เมื่อ full
+  pass ของ account ไปถึง server แล้ว (พัก และ `synced_at`) ถาม `Session::survey` บน worker ของมันเอง ("ore-survey", session ใหม่, งานเดียว
+  แล้วจบ) ครั้งแรกหลังเปิด Ore แล้ววันละครั้ง (`EVERY`); ถามไม่ได้ → อีก 10 นาที (`SOONEST`); Get Mail (`hurry`) ถามใหม่ถ้าถามไปเกิน 10 นาที
+  แล้ว. คำตอบ → `store.doubt_unlike`: สถานะที่ผิดอยู่ใน database แล้ว ไม่ว่าเพราะอะไร จึงหายเองโดยไม่ต้อง sync ใหม่ทั้ง account
 - **เครื่องหมายใน sidebar (`features/sidebar/src/status.rs`)** — ท้าย header ของ account (`SidebarSection::action`,
   key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
   (`enter_delay(widgets::CHECK_SHOWS_AFTER)` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
@@ -1230,7 +1277,8 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   importance เฉพาะ server แบบนั้นที่มี mailbox Important, ไม่ส่ง muted; hit ที่ได้มา store ตัดสินซ้ำด้วย query เต็ม (`stands`). None ด้วยเมื่อ
   ไม่มี server ไหนมีของที่ตรง (`is:muted`, `in:snoozed`, `is:important` ใน account ที่ไม่ทำเครื่องหมาย) หรือตัดแล้วไม่เหลืออะไรให้ถาม
   (`category:` ล้วนกับ IMAP/Outlook); `list:` เป็น Gmail `list:`, IMAP `HEADER LIST-ID`, Outlook ค้นไม่ได้ → `Refused`;
-  `server_search(…)` ประกอบ `ServerSearch`; `take_hits(account, hits)` เก็บ header (change set ที่ชื่อ mailbox ไม่รู้จักถูกปฏิเสธ
+  `server_search(…)` ประกอบ `ServerSearch`; `take_hits(account, cursors, hits)` เก็บ header ของฉบับที่ยังไม่มี (`take_found`, ดู
+  เมลที่อาจไม่ตรงกับ server; `cursors` = ที่ sync อ่านถึงตอนถาม) (change set ที่ชื่อ mailbox ไม่รู้จักถูกปฏิเสธ
   แบบ sync) คืน id ตามลำดับที่ server ให้; `search_frontier` = เวลาของ hit ใหม่สุดใน frontier ของหน้า;
   `search(…, ServerHits { hits, frontier })` รวม hit ของ server ที่ยังอยู่ในที่ที่ค้นและผ่านสิ่งที่ store ตัดสินเองได้
   (`Matcher::admits`: ยังไม่อ่าน, flag, ไฟล์, วันที่ — คำเป็นเรื่องของ server) กับผลของมันเอง ไม่เอาที่เก่ากว่า frontier
@@ -1277,7 +1325,7 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
   header field หา text ข้างใน จึงเจอเมลที่แค่อ้าง id ในข้อความได้)
 - **store** — `thread_search(message)` → `(account, thread, ThreadSearch)` หรือ None เมื่อไม่มีอะไรให้ถาม: เมลไม่อยู่, server ของ
   account ไม่มีเมลเก่ากว่าที่ sync อ่านนอก Trash/Junk (`older_mail(AllMail)`), หรือ conversation ไม่มีอะไรให้หา; `take_thread(account,
-  found)` เก็บแต่ละ change set แบบของ sync (ชื่อ mailbox ที่ server ไม่ list → ปฏิเสธทั้งชุด) คืนเมลที่ใหม่ต่อ Ore
+  cursors, found)` เก็บแต่ละ change set แบบ `take_hits` (ชื่อ mailbox ที่ server ไม่ list → ปฏิเสธทั้งชุด) คืนเมลที่ใหม่ต่อ Ore
 - **`Session::search_thread(thread)`** — change set ที่ไม่มี cursor (ไม่ขยับ scope ไหน และไม่มีเมลไหน "มาถึง"), ไม่ดูใน Trash/Junk,
   ไม่เปลี่ยนอะไรบน server; เมลที่ sync ยังไม่อ่าน (เมลใหม่) ปล่อยให้ sync; IMAP ให้ชุดละ mailbox ที่เหลือให้ทั้ง account ชุดเดียว
   - IMAP (`threads`): ไม่มี id ของ conversation จึงหาด้วย Message-ID ของฉบับแรกกับสามฉบับท้าย (`SEARCHED_IDS` = 4) ใน
@@ -1288,9 +1336,10 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
     Spam/Trash, ที่ Ore มี และที่ `historyId` เลย history ที่ sync อ่านถึง; ไม่มี hint หรือ cursor ที่ session นี้ไม่ได้เขียน → ไม่ถาม
   - Graph (`threads`): `/me/messages?$filter=conversationId eq '<hint>'` (`$top=100`, ไม่มี `$orderby`: Graph ไม่ยอมเรียงคู่กับ
     filter นี้) ตามหน้า `@odata.nextLink`; ข้าม folder ที่ไม่แสดง, Junk/Deleted Items, ที่ Ore มี และเมลใหม่ (`reading::is_new`,
-    กฎเดียวกับการค้น)
+    กฎเดียวกับการค้น); ทั้งการค้นและ conversation ให้ change set ต่อ folder (`reading::by_folder`): sync ของ Outlook อ่านทีละ folder
+    เมลที่เจอจึงต้องอยู่ใน scope ที่ sync จะอ่านต่อจริง (`Doubt::Beside`)
   - demo: เมลที่ Ore ไม่มี, ไม่ใช่เมลใหม่, อยู่นอก Trash/Junk ซึ่ง `related` กับ conversation, เก่าก่อน
-- **app (`app/sync/threads`)** — `Threads { around, asked }`: ทุก poll (`App::look_up_thread`) เมื่อฉบับที่เปิดเปลี่ยน (`moved`)
+- **app (`app/sync/threads`)** — `Threads { around, asked, found }`: ทุก poll (`App::look_up_thread`) เมื่อฉบับที่เปิดเปลี่ยน (`moved`)
   → `thread_search` → ส่ง `Job::Thread` ให้ worker ค้นของ account (`Searching::hand`, worker เดียวกับหน้าของการค้นบน server:
   `Job` = `Page` | `Thread`, `Answer` = `Page` | `Thread`, `working` นับทั้งสองแบบ); ไม่ถาม account ที่ Ore ไม่ sync หรือที่รอ
   sign in ใหม่ (server จะปฏิเสธรหัสเดิมอีก) และไม่ถาม conversation ที่ถามแล้ว/กำลังถาม
@@ -1298,7 +1347,9 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
     conversation ที่ถามและ conversation ที่ฉบับนั้นอยู่ตอนนี้ (เมลที่มาอาจรวมมันเข้ากับ conversation อื่น); ล้ม (หรือเก็บไม่ได้) →
     ลืม: เปิดครั้งหน้าถามใหม่ ระหว่างนั้น reader แสดงสิ่งที่ Ore มีเงียบ ๆ (ไม่มีใครรอ); worker หยุด → ลืมที่ account นั้นกำลังถาม;
     account ถูกลบ → `follow` ลืมเช่นกัน
-  - change set ของคำตอบเข้า store บน UI thread ตามลำดับเดียวกับของ sync จึงไม่ชนกับ pass ที่กำลังอ่าน
+  - change set ของคำตอบเข้า store บน UI thread ตามลำดับเดียวกับของ sync; สิ่งที่เปลี่ยนระหว่างคำตอบเดินทางกับ pass ที่กำลังอ่าน
+    เป็นเรื่องของ `Doubt::Beside`
+  - ฉบับที่มาของ conversation ที่เปิดอยู่ถูกอ่านด้วย (`read_rest_of_thread`) แบบเดียวกับฉบับที่อยู่ตอนเปิด
 
 ## เมลใหม่ (`ore_core::new_mail`, `app/notify`, `settings/notifications`)
 
@@ -1541,6 +1592,8 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มี>` (ไม่เกิน 1000 UID ต่อ command) อันที่ไม่อยู่ → vanished, flag:
   CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ mod-sequence ของ pass ก่อน (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน), ไม่มี
   CONDSTORE อ่านทั้งหมด
+- **อ่านใหม่ (`refetch`)** — SELECT ที่ถูกปฏิเสธแปลว่าเมลหายไปเฉพาะเมื่อ LIST ไม่มี mailbox นั้นแล้ว; ยังมีอยู่ → `Refused` ให้เมลที่นี่
+  คงไว้
 - **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST
   LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED` ที่บอกหมวดของเมล) → `ore_mime::listing::listed`
   (ไฟล์แนบจาก BODYSTRUCTURE, ขนาด base64 นับแบบที่ decode แล้ว); preview จาก `BODY.PEEK[<part>]<0.4096>` (HTML 16384)
@@ -1567,7 +1620,7 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   `file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
   (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND สำเนา `adding_bcc` พร้อม `\Seen` ลงวันที่จาก Date
 - **watch (`ImapWatch<D: Dial>`)** — connection ของตัวเอง (dial เมื่อเริ่ม บน thread ของ watch), ลงทะเบียน `HangUp` กับ
-  `Stop`, ไม่มี IDLE → `Unsupported`; หา Inbox ด้วย `LIST "" INBOX` (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) →
+  `WatchHandle`, ไม่มี IDLE → `Unsupported`; หา Inbox ด้วย `LIST "" INBOX` (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) →
   EXAMINE → `idle(9 นาที)` วนจนถูกหยุด (ต่ออายุก่อน 30 นาทีที่ server รอ และก่อน router ลืม connection ที่เงียบ); EXISTS/EXPUNGE/
   FETCH = ข่าวของ `SyncScope::Mailbox(INBOX)`; error → `Failed(failure(error))`; ถูกหยุดระหว่างรอ → `Stopped` ไม่ใช่ error ของ
   connection ที่ถูกวางสาย. watch แค่ Inbox: connection หนึ่งรอได้ mailbox เดียว และเมลมาที่นั่น — ที่อื่นรอ full pass

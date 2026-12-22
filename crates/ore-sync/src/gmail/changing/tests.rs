@@ -196,6 +196,30 @@ fn a_call_gmail_refuses_fails_whole() {
 }
 
 #[test]
+fn a_label_deleted_since_is_as_good_as_taken_off() {
+    let gmail = Gmail::new();
+    gmail.label("Label_1", "Travel");
+    let first = put(&gmail, 1, &["INBOX", "UNREAD", "Label_1"]);
+    let second = put(&gmail, 2, &["INBOX", "UNREAD", "Label_1"]);
+    let mut session = testing::account(&gmail).session();
+    session.mailboxes().unwrap();
+    gmail.remove_label("Label_1");
+
+    // Reading it and taking the label off is one call; that the label is gone doesn't undo the rest.
+    let refile = Refile::Labels { add: vec![], remove: ids(&["Label_1"]) };
+    let asked = change(Flags::SEEN, Flags::empty(), Some(refile));
+    assert_eq!(session.perform(&call(asked.clone(), &[&first])), Ok(Vec::new()));
+    assert_eq!(session.perform(&call(asked, &[&first, &second])), Ok(Vec::new()));
+    assert_eq!([&first, &second].map(|id| gmail.labels_of(id).unwrap()), [["INBOX"], ["INBOX"]]);
+
+    // Moving to it can't be done, so nothing is.
+    let refile = Refile::Labels { add: ids(&["Label_1"]), remove: ids(&["INBOX"]) };
+    let moved = session.perform(&call(change(Flags::empty(), Flags::empty(), Some(refile)), &[&first]));
+    assert_eq!(moved, Err(ServerError::Refused("Invalid label: Label_1".to_owned())));
+    assert_eq!(gmail.labels_of(&first).unwrap(), ["INBOX"]);
+}
+
+#[test]
 fn archiving_a_whole_conversation_takes_it_out_of_gmails_inbox() {
     let gmail = Gmail::new();
     let (thread, messages) = conversation(&gmail);

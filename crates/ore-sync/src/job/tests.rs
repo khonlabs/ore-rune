@@ -3,7 +3,9 @@ use ore_core::{
     SearchPage, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch, Work,
 };
 
-use super::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
+use super::{
+    Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
+};
 use crate::Session;
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
 
@@ -123,9 +125,17 @@ fn drafts_are_uploaded_after_the_calls_each_as_its_copy_and_in_place_of_the_one_
     assert_eq!(server.message(&reference("d1")), None, "the copy it replaced is gone");
 }
 
-/// A server that refuses every call, and reads nothing back.
+/// A server that refuses every call, and reads nothing back but `reads`.
 struct Stubborn {
     refetch: ServerError,
+    reads: Vec<RemoteRef>,
+}
+
+impl Stubborn {
+    /// One that reads nothing back, for this reason.
+    fn new(refetch: ServerError) -> Self {
+        Self { refetch, reads: Vec::new() }
+    }
 }
 
 impl Session for Stubborn {
@@ -153,8 +163,9 @@ impl Session for Stubborn {
         Err(ServerError::Refused("No.".to_owned()))
     }
 
-    fn refetch(&mut self, _: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
-        Err(self.refetch.clone())
+    fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
+        let reads = references.iter().all(|reference| self.reads.contains(reference));
+        if reads { Ok(Vec::new()) } else { Err(self.refetch.clone()) }
     }
 
     fn source(&mut self, _: &RemoteRef) -> Result<Vec<u8>, ServerError> {
@@ -173,12 +184,12 @@ impl Session for Stubborn {
 #[test]
 fn a_refused_deletion_that_cant_be_read_back_is_asked_again_later() {
     let deletion = call(Work::DeleteForever, &["m1"]);
-    let mut stubborn = Stubborn { refetch: ServerError::Garbled("What?".to_owned()) };
+    let mut stubborn = Stubborn::new(ServerError::Garbled("What?".to_owned()));
     let done = run(&mut stubborn, perform(vec![deletion.clone()]));
     let later = Answer { call: deletion.clone(), reply: Reply::Later };
     assert_eq!(done, performed(vec![later.clone()], None));
 
-    let mut stubborn = Stubborn { refetch: offline() };
+    let mut stubborn = Stubborn::new(offline());
     let done = run(&mut stubborn, perform(vec![deletion]));
     assert_eq!(done, performed(vec![later], Some(offline())));
 }
@@ -198,9 +209,46 @@ fn a_job_no_worker_could_do_fails_and_leaves_its_calls_and_drafts_for_later() {
 }
 
 #[test]
+fn messages_in_doubt_are_read_again_together() {
+    let server = server();
+    let doubtful = vec![reference("m1"), reference("gone")];
+    let Done::Reread(reread) = run(&mut server.session(), Job::Reread(doubtful.clone())) else { panic!() };
+    let [DoubtAnswer { references, reply: DoubtReply::Read(read_back) }] = reread.answers.as_slice() else {
+        panic!("{:?}", reread.answers)
+    };
+    assert_eq!((references, reread.failure), (&doubtful, None));
+    let [changes] = read_back.changes.as_slice() else { panic!("{:?}", read_back.changes) };
+    assert_eq!(changes.upserts, [server.message(&reference("m1")).unwrap()]);
+    assert_eq!(changes.vanished, [reference("gone")]);
+
+    let later = Done::Reread(Reread {
+        answers: vec![DoubtAnswer { references: doubtful.clone(), reply: DoubtReply::Later }],
+        failure: Some(offline()),
+    });
+    assert_eq!(run(&mut Stubborn::new(offline()), Job::Reread(doubtful.clone())), later);
+    assert_eq!(Job::Reread(doubtful).failed(offline()), later);
+}
+
+#[test]
+fn a_message_the_server_wont_say_of_leaves_the_rest_read_again() {
+    let refused = ServerError::Refused("No.".to_owned());
+    let mut session = Stubborn { refetch: refused, reads: ["m1", "m3"].map(reference).into() };
+    let Done::Reread(reread) = run(&mut session, Job::Reread(["m1", "m2", "m3"].map(reference).into())) else {
+        panic!()
+    };
+    let read: Vec<(&str, bool)> = reread
+        .answers
+        .iter()
+        .map(|answer| (answer.references[0].as_str(), matches!(answer.reply, DoubtReply::Read(_))))
+        .collect();
+    assert_eq!(read, [("m1", true), ("m2", false), ("m3", true)]);
+    assert_eq!(reread.failure, None);
+}
+
+#[test]
 fn a_draft_the_server_refuses_is_answered_so_and_the_job_goes_on() {
     let saves = vec![draft_save(None), draft_save(Some("d1"))];
-    let mut stubborn = Stubborn { refetch: offline() };
+    let mut stubborn = Stubborn::new(offline());
     let Done::Performed(performed) = run(&mut stubborn, Job::Perform { calls: Vec::new(), saves }) else { panic!() };
     let replies: Vec<&SaveReply> = performed.saves.iter().map(|answer| &answer.reply).collect();
     let no = SaveReply::Refused(ServerError::Refused("No.".to_owned()));

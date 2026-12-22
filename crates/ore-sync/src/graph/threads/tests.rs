@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::{RemoteMailboxId, SyncCursor, SyncState, Timestamp};
+use ore_core::{RemoteMailboxId, SyncCursor, SyncScope, SyncState, Timestamp};
 
 use super::*;
 use crate::Session;
@@ -78,10 +78,12 @@ fn the_conversation_outlook_names_is_listed_from_every_folder_ore_shows_but_junk
     let found = session.search_thread(&asking(Some(ROOT), known, cursors)).unwrap();
 
     assert_eq!(subjects(&found), ["Re: Launch (archived)", "Re: Launch (mine)"], "the Inbox’s start is held");
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].scope, SyncScope::Account);
-    assert!(found[0].cursor.is_none() && !found[0].reset, "no folder moves on");
-    assert!(found[0].upserts.iter().all(|header| header.thread_hint.as_deref() == Some(ROOT)));
+    let folders: Vec<&SyncScope> = found.iter().map(|changes| &changes.scope).collect();
+    let folder = |id: &str| SyncScope::Mailbox(RemoteMailboxId::new(id));
+    assert_eq!(folders, [&folder("f-archive"), &folder("f-sentitems")], "each read on by sync apart");
+    assert!(found.iter().all(|changes| changes.cursor.is_none() && !changes.reset), "no folder moves on");
+    let mut headers = found.iter().flat_map(|changes| &changes.upserts);
+    assert!(headers.all(|header| header.thread_hint.as_deref() == Some(ROOT)));
     let asked = graph.asked();
     let url = &asked.last().unwrap().url;
     assert!(url.contains("/me/messages?$filter=conversationId%20eq%20%27conv%3Alaunch%40example.com%27"), "{url}");

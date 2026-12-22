@@ -3,28 +3,27 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use ore_core::{RemoteMailboxId, ServerError, SyncScope};
+use ore_core::{RemoteMailboxId, SyncScope};
 use ore_net::FetchError;
 
-use super::GraphWatch;
 use crate::graph::GraphAccount;
 use crate::graph::testing::{Graph, account, at, message};
-use crate::{Stop, Unwatched, Watch};
+use crate::{Pace, Unwatched, Watch, WatchHandle};
 
 /// Long enough for a watch asking every millisecond to have asked many times.
 const QUIET: Duration = Duration::from_millis(50);
 /// Longer than a watch asking every millisecond could take to tell of a change.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// `account`'s watch, asking every `every`, on a thread of its own: what stops it, its news as it
+/// `account`'s watch, asking every `every`, on a thread of its own: what holds it, its news as it
 /// hears it, and why it ends.
-fn watching(account: &GraphAccount, every: Duration) -> (Stop, Receiver<SyncScope>, JoinHandle<Unwatched>) {
-    let mut watch = GraphWatch { every, ..account.watch() };
-    let stop = Stop::new();
-    let stopping = stop.clone();
+fn watching(account: &GraphAccount, every: Duration) -> (WatchHandle, Receiver<SyncScope>, JoinHandle<Unwatched>) {
+    let mut watch = account.watch();
+    let handle = WatchHandle::new(Pace::every(every));
+    let held = handle.clone();
     let (tell, news) = mpsc::channel();
-    let ended = thread::spawn(move || watch.watch(&stopping, &mut |scope| _ = tell.send(scope)));
-    (stop, news, ended)
+    let ended = thread::spawn(move || watch.watch(&held, &mut |scope| _ = tell.send(scope)));
+    (handle, news, ended)
 }
 
 fn arrive(graph: &Arc<Graph>, folder: &str, subject: &str) -> String {
@@ -53,7 +52,7 @@ fn counted(graph: &Arc<Graph>, id: &str, before: usize) {
 fn a_folder_whose_mail_came_or_was_read_is_news_once() {
     let graph = Graph::new();
     let before = arrive(&graph, "f-inbox", "Before");
-    let (stop, news, ended) = watching(&account(&graph), Duration::from_millis(1));
+    let (handle, news, ended) = watching(&account(&graph), Duration::from_millis(1));
     counted(&graph, "f-inbox", 0);
     assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout), "mail there already is no news");
 
@@ -68,20 +67,20 @@ fn a_folder_whose_mail_came_or_was_read_is_news_once() {
     moved.sort_by_key(|scope| format!("{scope:?}"));
     assert_eq!(moved, [folder("f-archive"), folder("f-inbox")], "mail moved: both folders");
 
-    stop.stop();
+    handle.stop();
     assert_eq!(ended.join().unwrap(), Unwatched::Stopped);
 }
 
 #[test]
 fn mail_in_folders_ore_doesnt_show_is_no_news() {
     let graph = Graph::new();
-    let (stop, news, ended) = watching(&account(&graph), Duration::from_millis(1));
+    let (handle, news, ended) = watching(&account(&graph), Duration::from_millis(1));
     counted(&graph, "f-inbox", 0);
 
     arrive(&graph, "f-outbox", "Going");
     assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout));
 
-    stop.stop();
+    handle.stop();
     ended.join().unwrap();
 }
 
@@ -89,7 +88,7 @@ fn mail_in_folders_ore_doesnt_show_is_no_news() {
 fn a_folder_gone_has_the_folders_listed_again() {
     let graph = Graph::new();
     graph.folder("f-paid", "Paid", "f-inbox");
-    let (stop, news, ended) = watching(&account(&graph), Duration::from_millis(1));
+    let (handle, news, ended) = watching(&account(&graph), Duration::from_millis(1));
     counted(&graph, "f-inbox", 0);
 
     graph.remove_folder("f-paid");
@@ -98,7 +97,7 @@ fn a_folder_gone_has_the_folders_listed_again() {
     arrive(&graph, "f-trips", "Tickets");
     assert_eq!(news.recv_timeout(PATIENCE), Ok(folder("f-trips")), "a folder listed since is watched");
 
-    stop.stop();
+    handle.stop();
     ended.join().unwrap();
 }
 
@@ -106,26 +105,31 @@ fn a_folder_gone_has_the_folders_listed_again() {
 fn a_watch_stopped_while_it_waits_ends_at_once() {
     let graph = Graph::new();
     let account = account(&graph);
-    let (stop, _news, ended) = watching(&account, Duration::from_secs(3600));
+    let (handle, _news, ended) = watching(&account, Duration::from_secs(3600));
     counted(&graph, "f-inbox", 0);
-    stop.stop();
+    handle.stop();
     assert_eq!(ended.join().unwrap(), Unwatched::Stopped);
 
     let asked = graph.asked().len();
-    let stop = Stop::new();
-    stop.stop();
-    let mut watch = GraphWatch { every: Duration::from_secs(3600), ..account.watch() };
-    assert_eq!(watch.watch(&stop, &mut |_| panic!("no news")), Unwatched::Stopped, "stopped before it started");
+    let handle = WatchHandle::new(Pace::EASY);
+    handle.stop();
+    let mut watch = account.watch();
+    assert_eq!(watch.watch(&handle, &mut |_| panic!("no news")), Unwatched::Stopped, "stopped before it started");
     assert_eq!(graph.asked().len(), asked, "nothing asked");
 }
 
 #[test]
-fn outlook_out_of_reach_ends_the_watch() {
+fn a_change_made_while_outlook_was_out_of_reach_is_news_once_it_is_back() {
     let graph = Graph::new();
+    let (handle, news, ended) = watching(&account(&graph), Duration::from_millis(1));
+    counted(&graph, "f-inbox", 0);
     graph.cut_off(FetchError::Unreachable("no route to host".to_owned()));
-    let mut watch = GraphWatch { every: Duration::from_millis(1), ..account(&graph).watch() };
+    arrive(&graph, "f-inbox", "Meanwhile");
+    assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout));
 
-    let ended = watch.watch(&Stop::new(), &mut |_| panic!("no news"));
+    graph.heal();
+    assert_eq!(news.recv_timeout(PATIENCE), Ok(folder("f-inbox")));
 
-    assert!(matches!(ended, Unwatched::Failed(ServerError::Unavailable(_))), "{ended:?}");
+    handle.stop();
+    assert_eq!(ended.join().unwrap(), Unwatched::Stopped);
 }

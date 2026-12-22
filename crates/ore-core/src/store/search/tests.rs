@@ -8,8 +8,8 @@ use crate::store::sync::tests::{
     HOME, WORK, at, header, home_listing, inbox, mailbox, name, named, reference, store, upserts, work_listing,
 };
 use crate::{
-    Action, Address, Category, ChangeSet, Flags, Header, MailIntent, MailStore, MailboxRole, MessageId, Reading,
-    RemoteMailbox, Scope, SearchQuery, SearchToken, SyncCursor, SyncScope,
+    Action, Address, Category, ChangeSet, Cursors, Flags, Header, MailIntent, MailStore, MailboxRole, MessageId,
+    Reading, RemoteMailbox, Scope, SearchQuery, SearchToken, SyncCursor, SyncScope,
 };
 
 fn query(input: &str) -> SearchQuery {
@@ -108,7 +108,7 @@ fn hits_a_server_found_are_kept_without_moving_sync_on_and_none_arrived() {
         hits: vec![reference("in-2"), reference("old-1")],
         changes: vec![upserts(inbox(), vec![header("old-1", &["INBOX"], 5)])],
     };
-    let hits = store.take_hits(HOME, found).unwrap();
+    let hits = store.take_hits(HOME, &Cursors::new(), found).unwrap();
 
     assert_eq!(hits, vec![named(&store, HOME, "in-2"), named(&store, HOME, "old-1")]);
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "sync reads on from where it was");
@@ -123,7 +123,7 @@ fn hits_naming_a_mailbox_the_server_hasnt_listed_are_refused() {
         hits: vec![reference("odd-1")],
         changes: vec![upserts(SyncScope::Mailbox(name("Nowhere")), vec![header("odd-1", &["Nowhere"], 5)])],
     };
-    assert!(store.take_hits(HOME, found).is_err());
+    assert!(store.take_hits(HOME, &Cursors::new(), found).is_err());
     assert_eq!(store.message_named(HOME, &reference("odd-1")), None);
 }
 
@@ -258,14 +258,17 @@ fn what_a_server_has_of_a_conversation_joins_it_here() {
     let mut store = answered();
     let three = named(&store, HOME, "3");
     let found = vec![upserts(SyncScope::Mailbox(name("Archive")), vec![about_budget("1", "Archive", 10, &[])])];
-    let inserted = store.take_thread(HOME, found).unwrap();
+    let inserted = store.take_thread(HOME, &Cursors::new(), found).unwrap();
     let one = named(&store, HOME, "1");
     assert_eq!(inserted, [one]);
     assert_eq!(store.conversation(three), [one, named(&store, HOME, "2"), three]);
-    assert_eq!(store.take_thread(HOME, Vec::new()).unwrap(), [], "nothing found, nothing new");
+    assert_eq!(store.take_thread(HOME, &Cursors::new(), Vec::new()).unwrap(), [], "nothing found, nothing new");
 
     let unlisted = vec![upserts(SyncScope::Mailbox(name("Elsewhere")), vec![header("4", &["Elsewhere"], 40)])];
-    assert!(store.take_thread(HOME, unlisted).is_err(), "a mailbox the server hasn't listed is refused");
+    assert!(
+        store.take_thread(HOME, &Cursors::new(), unlisted).is_err(),
+        "a mailbox the server hasn't listed is refused"
+    );
 }
 
 #[test]

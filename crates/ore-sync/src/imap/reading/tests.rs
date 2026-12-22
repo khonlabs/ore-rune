@@ -266,6 +266,14 @@ fn messages_are_read_again_by_name() {
 }
 
 #[test]
+fn messages_of_a_mailbox_the_server_fails_to_read_dont_vanish() {
+    let (server, _) = read_through(3);
+    server.break_mailbox("INBOX");
+    let refetched = server.session().refetch(&[named("INBOX", 101, 1)]);
+    assert!(matches!(refetched, Err(ServerError::Refused(_))), "{refetched:?}");
+}
+
+#[test]
 fn a_message_is_read_whole_by_name() {
     let (server, _) = read_through(3);
     let mut session = server.session();

@@ -72,8 +72,8 @@ pub use outbox::{Phase, Queued, Receipt, SentCopy};
 pub use outgoing::{DraftId, Enclosed, Enclosure, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
 pub use platform::Platform;
 pub use remote::{
-    Applied, ChangeSet, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchToken, ServerCopy,
-    SyncCursor, SyncScope, SyncState,
+    Applied, ChangeSet, Cursors, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchToken,
+    ServerCopy, Standing, Survey, SyncCursor, SyncScope, SyncState,
 };
 pub use request::{Call, Outcome, Request, Stage, Work};
 pub use scope::Scope;

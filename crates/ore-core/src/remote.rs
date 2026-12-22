@@ -4,13 +4,13 @@
 //! reports what changed on the server as [`ChangeSet`]s, which the store applies one at a time,
 //! each one whole with its bookmark ([`MailStore::apply_changes`](crate::MailStore::apply_changes)).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{Address, Attachments, Category, DraftId, Flags, MailboxId, MailboxRole, MessageId};
+use crate::{Address, Attachments, Category, Change, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement};
 
 macro_rules! name {
     ($(#[$doc:meta])* $name:ident) => {
@@ -70,6 +70,9 @@ pub enum SyncScope {
     Account,
     Mailbox(RemoteMailboxId),
 }
+
+/// How far sync has read each scope of an account that it has read: what a search is asked under.
+pub type Cursors = HashMap<SyncScope, SyncCursor>;
 
 /// How far Ore has read one scope.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -158,6 +161,19 @@ pub struct Header {
     pub category: Category,
 }
 
+/// How a message stands on its server: all that changes of one while it stays itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// Where it is filed; as [`Header::mailboxes`].
+    pub mailboxes: Vec<RemoteMailboxId>,
+    pub flags: Flags,
+    pub category: Category,
+}
+
+/// How every message an account's server holds stands, by its name there. Read a list at a time
+/// while the mail goes on changing, it may be a little out of date in places, each its own.
+pub type Survey = HashMap<RemoteRef, Standing>;
+
 /// What changed in one scope on the server since its cursor, to be applied whole: the messages
 /// and the cursor past them are kept together or not at all, so a sync cut short starts again
 /// from the last change set kept and never skips one. The store takes the parts in the order they
@@ -177,6 +193,9 @@ pub struct ChangeSet {
     pub flags: Vec<(RemoteRef, Flags)>,
     /// Messages filed elsewhere on the server, each with every mailbox it is in now.
     pub placements: Vec<(RemoteRef, Vec<RemoteMailboxId>)>,
+    /// What messages already here changed by, from a server that says what changed of a message and
+    /// not where that leaves it (Gmail's history): made over what the server last said of each.
+    pub changed: Vec<(RemoteRef, Change<RemoteMailboxId>)>,
     /// Messages a server that sorts mail itself has in another category now, or may have.
     pub categories: Vec<(RemoteRef, Category)>,
     /// Messages the server no longer has.
@@ -210,6 +229,7 @@ impl ChangeSet {
             upserts: Vec::new(),
             flags: Vec::new(),
             placements: Vec::new(),
+            changed: Vec::new(),
             categories: Vec::new(),
             vanished: Vec::new(),
             cursor: None,
@@ -239,6 +259,19 @@ pub struct ServerCopy {
     /// Sorted, without repeats, as a message's own mailboxes are.
     pub mailboxes: Vec<MailboxId>,
     pub flags: Flags,
+}
+
+impl ServerCopy {
+    /// Where the server has the message filed, and how flagged.
+    pub fn placement(&self) -> Placement {
+        Placement { mailboxes: self.mailboxes.clone(), flags: self.flags }
+    }
+
+    /// The copy once the server has made `change` to it.
+    pub fn changed_by(&self, change: &Change) -> Self {
+        let Placement { mailboxes, flags } = change.applied_to(&self.placement());
+        Self { reference: self.reference.clone(), mailboxes, flags }
+    }
 }
 
 /// What applying a change set did that the app acts on.

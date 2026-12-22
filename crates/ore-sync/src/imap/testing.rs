@@ -91,6 +91,8 @@ struct Mailbox {
     next_uid: u32,
     highest_modseq: u64,
     messages: BTreeMap<u32, Message>,
+    /// It is listed, and won't be chosen for now.
+    broken: bool,
 }
 
 #[derive(Clone)]
@@ -209,6 +211,12 @@ impl TestServer {
     /// Deletes message `uid` of `mailbox` for good, as another device does.
     pub(crate) fn expunge(&self, mailbox: &str, uid: u32) {
         self.lock().expunge(mailbox, uid);
+    }
+
+    /// Has `mailbox` refuse to be chosen from now on, listed still, as one the server fails to
+    /// read.
+    pub(crate) fn break_mailbox(&self, mailbox: &str) {
+        self.lock().mailbox_mut(mailbox).unwrap().broken = true;
     }
 
     /// What happens while connections wait: one of `events` each time one starts to, in turn.
@@ -346,6 +354,7 @@ impl Mailbox {
             next_uid: 1,
             highest_modseq: 1,
             messages: BTreeMap::new(),
+            broken: false,
         }
     }
 

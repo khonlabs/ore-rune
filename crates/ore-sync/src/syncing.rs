@@ -11,7 +11,7 @@ use ore_core::{
     ServerError, StoreError, SyncScope, Timestamp, Upload,
 };
 
-use crate::{Answer, Done, Job, Performed, ReadBack, Reply, SaveAnswer, SaveReply};
+use crate::{Answer, Done, DoubtAnswer, DoubtReply, Job, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply};
 
 /// One account's syncing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,13 +154,19 @@ impl Syncing {
                     let calls = store.claim(self.account, now);
                     let saves = store.claim_saves(self.account, now);
                     if !calls.is_empty() || !saves.is_empty() {
+                        // What the person did is answered before anything in doubt is asked for,
+                        // which comes due again at once.
                         return Some(Job::Perform { calls, saves });
+                    }
+                    let doubtful = store.claim_doubtful(self.account, now);
+                    if !doubtful.is_empty() {
+                        return Some(Job::Reread(doubtful));
                     }
                     // Nothing came due after all: done at once.
                     event = Event::Performed;
                 }
                 Effect::Sync(scope) => {
-                    let state = store.sync_state(self.account, &scope);
+                    let state = store.read_on(self.account, &scope, now);
                     return Some(Job::Sync { scope, state });
                 }
                 Effect::Older(scope) => {
@@ -199,6 +205,7 @@ impl Syncing {
                 }
             }
             Done::Performed(performed) => self.take_answers(store, performed, &mut turn, now),
+            Done::Reread(reread) => self.take_reread(store, reread, &mut turn, now),
         };
         let failure = match &event {
             Event::Failed(error) => Some(error.clone()),
@@ -250,10 +257,24 @@ impl Syncing {
                 }
             }
         }
-        match failure {
-            Some(error) => Event::Failed(error),
-            None => Event::Performed,
+        performed_or(failure)
+    }
+
+    /// Takes what the server says of the messages in doubt: how the job went.
+    fn take_reread(&self, store: &mut MailStore, reread: Reread, turn: &mut Turn, now: Timestamp) -> Event {
+        for DoubtAnswer { references, reply } in reread.answers {
+            let outcome = match reply {
+                DoubtReply::Read(read_back) => match self.show(store, read_back, &mut turn.inserted) {
+                    Ok(()) => Outcome::Done { renamed: Vec::new() },
+                    // Filed in a mailbox made since the mailboxes were listed, moments before.
+                    Err(_) => Outcome::Later,
+                },
+                DoubtReply::Later => Outcome::Later,
+                DoubtReply::Refused => Outcome::Refused,
+            };
+            store.answer_doubtful(self.account, &references, &outcome, now);
         }
+        performed_or(reread.failure)
     }
 
     /// Shows messages read back from the server again, noting those new to Ore in `inserted`.
@@ -269,6 +290,11 @@ impl Syncing {
         }
         Ok(())
     }
+}
+
+/// How a job that asked the server something went: done, or stopped short by `failure`.
+fn performed_or(failure: Option<ServerError>) -> Event {
+    failure.map_or(Event::Performed, Event::Failed)
 }
 
 /// Takes the `mailboxes` `account`'s server lists into `store`, and the `senders`, when it says.

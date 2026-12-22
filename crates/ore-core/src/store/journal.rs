@@ -25,7 +25,7 @@ pub(super) struct Journal {
     /// The scopes whose progress changed: read further, or forgotten.
     pub progress: BTreeSet<ScopeKey>,
     /// The messages to delete for good whose deleting moved on, or is over.
-    pub doomed: BTreeSet<DoomKey>,
+    pub doomed: BTreeSet<NameKey>,
     /// The accounts whose secret was listed to forget, or is listed no more.
     pub secrets_to_forget: BTreeSet<AccountId>,
 }
@@ -33,8 +33,8 @@ pub(super) struct Journal {
 /// One scope of one account's server.
 pub(super) type ScopeKey = (AccountId, SyncScope);
 
-/// A message deleted for good here: its account, and its name on the server.
-pub(super) type DoomKey = (AccountId, RemoteRef);
+/// A message by what its account's server calls it, here or not.
+pub(super) type NameKey = (AccountId, RemoteRef);
 
 /// One of a message's files: the message, and the file's part in it.
 pub(super) type FileKey = (MessageId, String);
@@ -94,7 +94,7 @@ pub struct Changes {
     bodies: BTreeMap<MessageId, Body>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
     progress: BTreeMap<ScopeKey, Option<Progress>>,
-    doomed: BTreeMap<DoomKey, Option<Stage>>,
+    doomed: BTreeMap<NameKey, Option<Stage>>,
     /// Whether each account's secret is now listed to forget.
     secrets_to_forget: BTreeMap<AccountId, bool>,
     /// The last id a message was given, where messages are among them.
@@ -310,7 +310,7 @@ impl Changes {
         self.progress.insert(scope, progress);
     }
 
-    pub(super) fn record_doom(&mut self, doom: DoomKey, stage: Option<Stage>) {
+    pub(super) fn record_doom(&mut self, doom: NameKey, stage: Option<Stage>) {
         self.doomed.insert(doom, stage);
     }
 

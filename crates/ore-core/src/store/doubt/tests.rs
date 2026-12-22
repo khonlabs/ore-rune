@@ -1,0 +1,172 @@
+use jiff::SignedDuration;
+
+use crate::store::sync::tests::{HOME, at, header, inbox, listed, mailbox, name, named, reference, upserts};
+use crate::{
+    Action, Category, ChangeSet, Cursors, Flags, Header, MailIntent, MailStore, Outcome, RemoteRef, Standing, Survey,
+    SyncCursor,
+};
+
+fn cursor(at: &str) -> SyncCursor {
+    SyncCursor::new(at)
+}
+
+/// Where a search asked with the Inbox read up to `at` stood.
+fn asked_at(at: &str) -> Cursors {
+    Cursors::from([(inbox(), cursor(at))])
+}
+
+/// The Inbox read on up to `at`, with nothing in it that Ore holds.
+fn read_to(store: &mut MailStore, at: &str) {
+    store.apply_changes(HOME, ChangeSet { cursor: Some(cursor(at)), ..ChangeSet::new(inbox()) }).unwrap();
+}
+
+/// "old", which sync never read, as a search of the Inbox finds it: unread.
+fn found() -> Vec<ChangeSet> {
+    vec![upserts(inbox(), vec![header("old", &["INBOX"], 5)])]
+}
+
+fn done() -> Outcome {
+    Outcome::Done { renamed: Vec::new() }
+}
+
+fn old() -> Vec<RemoteRef> {
+    vec![reference("old")]
+}
+
+#[test]
+fn a_message_found_where_sync_reads_on_from_is_syncs_from_then_on() {
+    let mut store = listed();
+    read_to(&mut store, "A");
+    store.take_thread(HOME, &asked_at("A"), found()).unwrap();
+    assert_eq!(store.requests_due(HOME), None, "nothing is known to be missed yet");
+
+    let state = store.read_on(HOME, &inbox(), at(10));
+    assert!(state.known.contains(&reference("old")), "sync goes knowing it");
+    assert_eq!(store.requests_due(HOME), None);
+    read_to(&mut store, "B");
+    store.read_on(HOME, &inbox(), at(20));
+    assert_eq!(store.requests_due(HOME), None, "nor doubted later");
+}
+
+/// Sync read on from "A" without "old" while the search was out: whatever changed of it then, sync
+/// passed over.
+#[test]
+fn a_message_sync_may_have_passed_over_is_asked_for_again() {
+    let mut store = listed();
+    read_to(&mut store, "A");
+    read_to(&mut store, "B");
+    store.take_thread(HOME, &asked_at("A"), found()).unwrap();
+    store.read_on(HOME, &inbox(), at(10));
+    assert_eq!(store.requests_due(HOME), Some(at(10)));
+    assert_eq!(store.claim_doubtful(HOME, at(10)), old());
+    assert_eq!(store.claim_doubtful(HOME, at(10)), [], "handed out once");
+
+    let read = Header { flags: Flags::SEEN, ..header("old", &["Archive"], 5) };
+    store.apply_changes(HOME, upserts(inbox(), vec![read])).unwrap();
+    store.answer_doubtful(HOME, &old(), &done(), at(11));
+    let message = store.message(named(&store, HOME, "old")).unwrap();
+    assert!(message.is_read() && message.mailboxes == [mailbox(&store, HOME, "Archive")], "{message:?}");
+    assert_eq!(store.requests_due(HOME), None);
+}
+
+/// The sync under way when the search's answer came had gone without knowing the message, though
+/// neither had read on by then.
+#[test]
+fn a_message_that_came_while_sync_was_reading_on_is_asked_for_again() {
+    let mut store = listed();
+    read_to(&mut store, "A");
+    assert!(!store.read_on(HOME, &inbox(), at(10)).known.contains(&reference("old")));
+    store.take_thread(HOME, &asked_at("A"), found()).unwrap();
+    read_to(&mut store, "B");
+    store.read_on(HOME, &inbox(), at(12));
+    assert_eq!(store.claim_doubtful(HOME, at(12)), old());
+}
+
+#[test]
+fn a_message_found_before_its_mailbox_was_ever_read_is_asked_for_again() {
+    let mut store = listed();
+    store.take_thread(HOME, &Cursors::new(), found()).unwrap();
+    store.read_on(HOME, &inbox(), at(10));
+    assert_eq!(store.claim_doubtful(HOME, at(10)), old());
+}
+
+#[test]
+fn a_message_the_server_cant_say_of_is_asked_for_later_and_one_it_wont_is_let_be() {
+    let mut store = listed();
+    store.take_thread(HOME, &Cursors::new(), found()).unwrap();
+    store.read_on(HOME, &inbox(), at(0));
+    store.claim_doubtful(HOME, at(0));
+    store.answer_doubtful(HOME, &old(), &Outcome::Later, at(1));
+    assert!(store.requests_due(HOME).is_some_and(|due| due > at(1)));
+    assert_eq!(store.claim_doubtful(HOME, at(1)), []);
+
+    store.hurry(HOME, at(2));
+    assert_eq!(store.claim_doubtful(HOME, at(2)), old(), "the way to the server opened again");
+    store.answer_doubtful(HOME, &old(), &Outcome::Refused, at(3));
+    assert_eq!(store.requests_due(HOME), None);
+}
+
+#[test]
+fn a_message_gone_meanwhile_is_asked_for_no_more() {
+    let mut store = listed();
+    store.take_thread(HOME, &Cursors::new(), found()).unwrap();
+    store.read_on(HOME, &inbox(), at(0));
+    store.apply_changes(HOME, ChangeSet { vanished: old(), ..ChangeSet::new(inbox()) }).unwrap();
+    assert_eq!(store.claim_doubtful(HOME, at(0)), []);
+    assert_eq!(store.requests_due(HOME), None);
+}
+
+/// A search asked before the message came here says how it stood then.
+#[test]
+fn what_a_search_says_of_a_message_here_by_now_is_left() {
+    let mut store = listed();
+    read_to(&mut store, "A");
+    let read = Header { flags: Flags::SEEN, ..header("old", &["INBOX"], 5) };
+    store.apply_changes(HOME, upserts(inbox(), vec![read])).unwrap();
+    assert_eq!(store.take_thread(HOME, &asked_at("A"), found()).unwrap(), []);
+    assert!(store.message(named(&store, HOME, "old")).unwrap().is_read());
+}
+
+/// How the message `header` describes stands on its server.
+fn standing(header: &Header) -> (RemoteRef, Standing) {
+    let standing = Standing { mailboxes: header.mailboxes.clone(), flags: header.flags, category: header.category };
+    (header.reference.clone(), standing)
+}
+
+#[test]
+fn messages_a_survey_has_otherwise_are_asked_for_again() {
+    let mut store = listed();
+    let mail: Vec<Header> =
+        ["alike", "read", "moved", "sorted", "gone"].map(|remote| header(remote, &["INBOX"], 5)).into();
+    store.apply_changes(HOME, upserts(inbox(), mail.clone())).unwrap();
+    // What the person changed here and its server is yet to be asked is no doubt of the server's.
+    let alike = named(&store, HOME, "alike");
+    store.apply(&MailIntent::one(Action::Archive, alike), at(0)).unwrap();
+
+    let [alike, read, moved, sorted, _] = mail.try_into().unwrap();
+    let survey = Survey::from([
+        standing(&Header { flags: Flags::ANSWERED, ..alike }),
+        standing(&Header { flags: Flags::SEEN, ..read }),
+        standing(&header("moved", &["Archive"], 5)),
+        standing(&Header { category: Category::Updates, ..sorted }),
+        standing(&header("lacking", &["INBOX"], 5)),
+    ]);
+    assert_eq!(moved.mailboxes, [name("INBOX")]);
+    assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 4);
+    assert_eq!(store.claim_doubtful(HOME, at(1)), ["gone", "moved", "read", "sorted"].map(reference));
+    assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 4);
+    assert_eq!(store.claim_doubtful(HOME, at(1)), [], "those asked for already aren't again");
+}
+
+#[test]
+fn messages_in_doubt_are_asked_for_a_few_at_a_time() {
+    let mut store = listed();
+    let mail = (0..30).map(|n| header(&format!("{n:02}"), &["INBOX"], n)).collect();
+    store.apply_changes(HOME, upserts(inbox(), mail)).unwrap();
+    store.doubt_unlike(HOME, &Survey::new(), at(100));
+    assert_eq!(store.claim_doubtful(HOME, at(100)).len(), 20);
+    let next = at(100) + SignedDuration::from_secs(30);
+    store.hurry(HOME, at(101));
+    assert_eq!(store.requests_due(HOME), Some(next), "the rest in their turn");
+    assert_eq!(store.claim_doubtful(HOME, next).len(), 10);
+}

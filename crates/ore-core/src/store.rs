@@ -15,6 +15,7 @@ mod accounts;
 mod apply;
 mod conversations;
 mod copies;
+mod doubt;
 mod drafts;
 mod filtering;
 mod importance;
