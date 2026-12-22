@@ -42,6 +42,19 @@ fn what_is_not_a_word_stays_as_written() {
     }
 }
 
+/// A name is one value, held together by its quotes, whatever spaces its sender left in a word.
+#[test]
+fn a_word_in_a_parameter_may_hold_spaces() {
+    assert_eq!(decode_parameter("=?UTF-8?Q?my file.pdf?="), "my file.pdf");
+    assert_eq!(decode_parameter("=?UTF-8?B?4Lij4Liy4Lii 4LiH4Liy4LiZ?=.pdf"), "รายงาน.pdf");
+    assert_eq!(decode_parameter("=?UTF-8?Q?a?= =?UTF-8?Q?b c?="), "ab c");
+    // One never closed ends where the next begins, and base64's padding begins none.
+    assert_eq!(decode_parameter("=?UTF-8?Q?a b =?UTF-8?Q?c?="), "=?UTF-8?Q?a b c");
+    assert_eq!(decode_parameter("=?UTF-8?B?QQ==?= (1).pdf"), "A (1).pdf");
+    let hostile = "=?a?q?x ".repeat(20_000);
+    assert_eq!(decode_parameter(&hostile), hostile);
+}
+
 #[test]
 fn many_unclosed_words_decode_in_one_pass() {
     // Each "=?" used to scan to the end of the value for "?=": quadratic in its length.

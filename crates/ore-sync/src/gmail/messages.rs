@@ -8,6 +8,7 @@ use ore_core::{Header, RemoteRef, ServerError, Timestamp};
 use ore_mime::content_id;
 use ore_mime::headers::Params;
 use ore_mime::layout::{Leaf, Outline};
+use ore_mime::part::sent_filename;
 use ore_mime::{listing, text};
 use serde::Deserialize;
 
@@ -265,14 +266,14 @@ fn header(message: &Message, places: &Places) -> Result<Header, ServerError> {
 /// them, the root of a message of one part being "1". Only a multipart holds parts: a message
 /// attached whole is a file.
 fn node(payload: &Payload, id: &str) -> Outline {
-    let content_type = payload.field("Content-Type").map(Params::parse);
+    let content_type = payload.field("Content-Type").map(Params::parse).unwrap_or_default();
     let mime_type = payload.mime_type.to_ascii_lowercase();
     let Some(subtype) = mime_type.strip_prefix("multipart/") else {
-        return Outline::Leaf(leaf(payload, if id.is_empty() { "1" } else { id }, content_type.as_ref()));
+        return Outline::Leaf(leaf(payload, if id.is_empty() { "1" } else { id }, &content_type));
     };
     Outline::Multipart {
         subtype: subtype.to_owned(),
-        start: content_type.as_ref().and_then(|params| params.get("start")).map(str::to_owned),
+        start: content_type.get("start").map(str::to_owned),
         parts: payload
             .parts
             .iter()
@@ -285,12 +286,11 @@ fn node(payload: &Payload, id: &str) -> Outline {
     }
 }
 
-fn leaf(payload: &Payload, part_id: &str, content_type: Option<&Params>) -> Leaf {
+fn leaf(payload: &Payload, part_id: &str, content_type: &Params) -> Leaf {
     let disposition = payload.field("Content-Disposition").map(Params::parse);
     let filename = Some(payload.filename.as_str())
         .filter(|name| !name.is_empty())
-        .or_else(|| disposition.as_ref().and_then(|d| d.get("filename")))
-        .or_else(|| content_type.and_then(|t| t.get("name")));
+        .or_else(|| sent_filename(disposition.as_ref(), content_type));
     let content_id = payload.field("Content-ID").map(content_id::bare);
     let disposition = disposition.as_ref().map(|d| d.value.as_str());
     Leaf::new(part_id, &payload.mime_type, disposition, filename, content_id, payload.body.size)

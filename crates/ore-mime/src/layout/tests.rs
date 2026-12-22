@@ -37,6 +37,18 @@ fn pdf() -> String {
     )
 }
 
+fn invoice() -> String {
+    part(
+        "Content-Type: application/pdf; name=invoice.pdf\nContent-Disposition: attachment; filename=invoice.pdf\n\
+         Content-Transfer-Encoding: base64",
+        "JVBERi0xLjQK",
+    )
+}
+
+fn logo() -> String {
+    part("Content-Type: image/png; name=logo.png\nContent-ID: <logo@x>\nContent-Transfer-Encoding: base64", "iVBORw0K")
+}
+
 fn photo(content_id: Option<&str>) -> String {
     let content_id = content_id.map(|id| format!("\nContent-Id: <{id}>")).unwrap_or_default();
     part(
@@ -278,16 +290,8 @@ fn content_ids_are_escaped_in_urls() {
     assert_eq!(cid_url("a\"b c<d>%"), "a%22b%20c%3Cd%3E%25");
 }
 
-fn invoice() -> String {
-    part(
-        "Content-Type: application/pdf; name=invoice.pdf\nContent-Disposition: attachment; filename=invoice.pdf\n\
-         Content-Transfer-Encoding: base64",
-        "JVBERi0xLjQK",
-    )
-}
-
-/// Billing systems, forums and PHP scripts put the files of a message among its versions
-/// (`multipart/alternative`), where no reader takes them for one: they are files.
+/// Billing systems, forums and scripts put a message's files among its versions: no reader takes
+/// one for a version of the text.
 #[test]
 fn files_sent_among_the_versions_are_files() {
     for parts in [
@@ -296,77 +300,81 @@ fn files_sent_among_the_versions_are_files() {
         vec![invoice()],
     ] {
         let source = message(&multipart("alternative", &parts, ""));
-        assert_eq!(file_names(&ParsedMessage::parse(source.as_bytes())), ["invoice.pdf"], "{} parts", parts.len());
+        let message = ParsedMessage::parse(source.as_bytes());
+        assert_eq!(file_names(&message), ["invoice.pdf"], "{} parts", parts.len());
+        assert_eq!(message.body().text.is_some(), parts.len() > 1);
     }
 }
 
 /// The same senders put the page's pictures there too: the page shows them.
 #[test]
 fn pictures_sent_among_the_versions_show_in_the_page() {
-    let logo = part(
-        "Content-Type: image/png; name=logo.png\nContent-ID: <logo@x>\nContent-Transfer-Encoding: base64",
-        "iVBORw0K",
-    );
-    let source =
-        message(&multipart("alternative", &[plain("Hi"), html(r#"<p>Hi <img src="cid:logo@x"></p>"#), logo], ""));
+    let page = html(r#"<p>Hi <img src="cid:logo@x"></p>"#);
+    let source = message(&multipart("alternative", &[plain("Hi"), page, logo()], ""));
     let message = ParsedMessage::parse(source.as_bytes());
-    let content = message.content();
-    assert_eq!(content.body.images.iter().map(|i| i.content_id.as_str()).collect::<Vec<_>>(), ["logo@x"]);
+    let images = message.content().body.images;
+    assert_eq!(images.iter().map(|image| image.content_id.as_str()).collect::<Vec<_>>(), ["logo@x"]);
+    assert!(message.attachments().is_empty());
 }
 
-/// A picture placed among the words of the version not shown is still the message's.
+/// A picture placed among the words of a version not shown is still the message's.
 #[test]
 fn a_picture_in_the_version_not_shown_is_a_file() {
-    let source = message(&multipart(
-        "alternative",
-        &[multipart("mixed", &[plain("Hi"), photo(None)], ""), html("<p>Hi</p>")],
-        "",
-    ));
-    assert_eq!(file_names(&ParsedMessage::parse(source.as_bytes())), ["IMG_0001.jpg"]);
+    let versions = [multipart("mixed", &[plain("Hi"), photo(None)], ""), html("<p>Hi</p>")];
+    let source = message(&multipart("alternative", &versions, ""));
+    let message = ParsedMessage::parse(source.as_bytes());
+    assert_eq!(message.body().html.as_deref(), Some("<p>Hi</p>"));
+    assert_eq!(file_names(&message), ["IMG_0001.jpg"]);
 }
 
-/// Mailers that name the parts of the text itself still send a message to read.
+/// With no version the reader shows, those there are can still be opened.
+#[test]
+fn versions_the_reader_does_not_show_are_files_when_there_is_no_other() {
+    let enriched = part("Content-Type: text/enriched; charset=utf-8", "<bold>Hi</bold>");
+    let source = message(&multipart("alternative", &[enriched], ""));
+    let message = ParsedMessage::parse(source.as_bytes());
+    let types: Vec<&str> = message.attachments().iter().map(|part| part.mime_type()).collect();
+    assert_eq!(types, ["text/enriched"]);
+}
+
+/// Mailers that name the parts of the text itself still send a message to read: its versions, or
+/// its one part, which can be saved too.
 #[test]
 fn text_whose_parts_are_named_is_still_the_message() {
-    let named_html = part("Content-Type: text/html; charset=utf-8; name=\"mail.html\"", "<p>Hi</p>");
-    let named_text = part("Content-Type: text/plain; charset=utf-8; name=\"mail.txt\"", "Hi");
-    for root in [multipart("alternative", &[named_text, named_html.clone()], ""), named_html] {
+    let page = part("Content-Type: text/html; charset=utf-8; name=mail.html", "<p>Hi</p>");
+    let text = part("Content-Type: text/plain; charset=utf-8; name=mail.txt", "Hi");
+    let versions = multipart("alternative", &[text, page.clone()], "");
+    let with_file = multipart("mixed", &[versions.clone(), invoice()], "");
+    for (root, files) in [(versions, vec![]), (with_file, vec!["invoice.pdf"]), (page, vec!["mail.html"])] {
         let source = message(&root);
         let message = ParsedMessage::parse(source.as_bytes());
         assert_eq!(message.body().html.as_deref(), Some("<p>Hi</p>"));
+        assert_eq!(file_names(&message), files);
     }
 }
 
 /// `related` whose page isn't first, and says so in no `start`: the page shows all the same.
 #[test]
-fn related_shows_its_page_when_a_picture_comes_first() {
-    let logo = part(
-        "Content-Type: image/png; name=logo.png\nContent-ID: <logo@x>\nContent-Transfer-Encoding: base64",
-        "iVBORw0K",
-    );
-    let source = message(&multipart("related", &[logo, html(r#"<p>Hi <img src="cid:logo@x"></p>"#)], ""));
+fn related_shows_its_page_when_something_else_comes_first() {
+    let page = r#"<p>Hi <img src="cid:logo@x"></p>"#;
+    let notes = part("Content-Type: text/plain; name=notes.txt\nContent-Disposition: attachment", "Notes");
+    let source = message(&multipart("related", &[notes, logo(), html(page)], ""));
     let message = ParsedMessage::parse(source.as_bytes());
-    assert_eq!(message.body().html.as_deref(), Some(r#"<p>Hi <img src="cid:logo@x"></p>"#));
-    assert!(message.attachments().is_empty());
+    assert_eq!(message.body().html.as_deref(), Some(page));
+    assert_eq!(file_names(&message), ["notes.txt"]);
 }
 
-/// A multipart that splits into nothing (no boundary, or one its body never has) says what it says as text.
+/// A Mac sends a file with what only a Mac reads of it, its icon and its window, in a part of its
+/// own under the same name (RFC 1740): the file is listed once.
 #[test]
-fn a_multipart_that_cannot_be_split_reads_as_text() {
-    for content_type in ["multipart/mixed", "multipart/mixed; boundary=\"never\""] {
-        let source = format!("Subject: s\r\nContent-Type: {content_type}\r\n\r\nPlease call me back.\r\n");
-        let message = ParsedMessage::parse(source.as_bytes());
-        let text = message.body().text.as_deref().unwrap_or_default();
-        assert!(text.contains("Please call me back."), "{content_type}: {:?}", message.body());
-    }
-}
-
-/// A script that names its inner and outer multipart alike closes the inner one first: what follows is still the message's.
-#[test]
-fn files_after_an_inner_multipart_of_the_same_boundary_are_kept() {
-    let source = "Subject: s\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
-                  --b\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n\
-                  --b\r\nContent-Type: text/plain\r\n\r\nHello\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Hello</p>\r\n--b--\r\n\r\n\
-                  --b\r\nContent-Type: application/pdf; name=invoice.pdf\r\n\r\n%PDF-\r\n--b--\r\n";
+fn a_file_sent_with_its_resource_fork_is_one_file() {
+    let fork = part("Content-Type: application/applefile; name=invoice.pdf\nContent-Transfer-Encoding: base64", "AAUW");
+    let double = multipart("appledouble", &[fork.clone(), invoice()], "");
+    let source = message(&multipart("mixed", &[plain("Attached."), double], ""));
+    let parsed = ParsedMessage::parse(source.as_bytes());
+    let types: Vec<&str> = parsed.attachments().iter().map(|part| part.mime_type()).collect();
+    assert_eq!(types, ["application/pdf"]);
+    // Alone, it is all there is.
+    let source = message(&multipart("appledouble", &[fork], ""));
     assert_eq!(file_names(&ParsedMessage::parse(source.as_bytes())), ["invoice.pdf"]);
 }

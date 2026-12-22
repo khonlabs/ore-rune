@@ -7,6 +7,7 @@ use ore_imap::{Single, Structure};
 use ore_mime::content_id;
 use ore_mime::headers::Params;
 use ore_mime::layout::{Leaf, Outline};
+use ore_mime::part::sent_filename;
 use ore_mime::transfer::TransferEncoding;
 
 /// The IMAP flag each of the store's flags is kept as.
@@ -83,7 +84,7 @@ fn leaf(single: &Single, part_id: &str) -> Leaf {
         .disposition
         .as_ref()
         .map(|disposition| Params::from_attributes(disposition.value.clone(), disposition.params.clone()));
-    let filename = disposition.as_ref().and_then(|d| d.get("filename")).or_else(|| content_type.get("name"));
+    let filename = sent_filename(disposition.as_ref(), &content_type);
     let content_id = single.id.as_deref().map(content_id::bare);
     let disposition = disposition.as_ref().map(|d| d.value.as_str());
     Leaf::new(part_id, &single.mime_type, disposition, filename, content_id, decoded_size(single))

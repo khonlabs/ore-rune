@@ -68,17 +68,20 @@ pub fn mime_type(name: &str) -> &'static str {
         .unwrap_or("application/octet-stream")
 }
 
-/// `name` with the extension that opens a file declared as `declared` (a MIME type), when it has none of its own:
-/// what follows its last dot may be the rest of a sentence or a number ("Invoice No. 12", "Statement 12.2026").
+/// `name` with the extension that opens a file declared as `declared` (a MIME type) in the right
+/// app, when it has none of its own. What follows a name's last dot may be the rest of a number
+/// ("Statement 12.2026") or of a sentence ("Invoice No. 12", "บจก.สยาม"): an extension is ASCII
+/// without spaces, a letter among it.
 pub fn with_extension(name: &str, declared: &str) -> String {
-    let is_one =
-        |extension: String| extension.chars().any(char::is_alphabetic) && !extension.contains(char::is_whitespace);
+    let is_one = |extension: String| {
+        extension.bytes().all(|b| b.is_ascii_graphic()) && extension.bytes().any(|b| b.is_ascii_alphabetic())
+    };
     if extension(name).is_some_and(is_one) {
         return name.to_owned();
     }
     let declared = known_type(declared);
     let extension = match declared.as_str() {
-        // Text no kind of its own names, as a bounce's parts are.
+        // Text, as the parts of a bounce are, that no kind of its own names.
         "message/delivery-status" | "message/disposition-notification" | "text/rfc822-headers" => Some("txt"),
         _ => KINDS.iter().find(|kind| kind.mime_type == Some(declared.as_str())).map(|kind| kind.extension),
     };
@@ -104,14 +107,14 @@ const fn program(extension: &'static str, words: &'static str) -> Kind {
 
 /// `declared`'s kind and the extension's, in words, when they differ enough to mislead: only
 /// when Ore knows both, since a type it has never heard of (`application/ics`) says nothing.
-/// Different kinds within one medium (a PNG sent as a JPEG), and plain text sent as anything (a
-/// CSV sent as a spreadsheet), open harmlessly, and pass.
+/// Different kinds within one medium (a PNG sent as a JPEG), plain text sent as anything (a CSV
+/// sent as a spreadsheet) and anything sent as plain text (an XML file) open harmlessly, and pass.
 fn mislabeled(extension: &str, declared: &str) -> Option<(&'static str, &'static str)> {
     let actual = KINDS.iter().find(|kind| kind.extension == extension)?;
     let actual_type = actual.mime_type?;
     let declared = known_type(declared);
     let sent_as = KINDS.iter().find(|kind| kind.mime_type == Some(declared.as_str()))?;
-    // Plain text is what mailers call a file they don't know (RFC 2045 §5.2), as `application/octet-stream` is.
+    // Plain text is also what mailers call a file they know nothing of (RFC 2045 §5.2's default).
     let says_nothing = PLAIN_TEXT.contains(&actual_type) || PLAIN_TEXT.contains(&declared.as_str());
     if says_nothing || medium(actual_type) == medium(&declared) {
         return None;
@@ -130,8 +133,8 @@ fn essence(mime_type: &str) -> String {
     mime_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase()
 }
 
-/// What kind of thing a type is: its top level, `image` of `image/png`. Sound and film share their files (`.mp4`,
-/// `.m4a`), and are one.
+/// What kind of thing a type is: its top level, `image` of `image/png`. Sound and film share their
+/// files (`.mp4`, `.m4a`), and are one.
 fn medium(mime_type: &str) -> &str {
     match mime_type.split('/').next().unwrap_or_default() {
         "audio" => "video",

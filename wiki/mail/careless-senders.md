@@ -1,0 +1,69 @@
+---
+sources:
+  - crates/ore-mime/src/layout.rs
+  - crates/ore-mime/src/part.rs
+  - crates/ore-mime/src/headers.rs
+  - crates/ore-mime/src/encoded_word.rs
+  - crates/ore-mime/src/transfer.rs
+  - crates/ore-mime/src/charset.rs
+---
+
+# เมลที่ผู้ส่งเขียนผิด
+
+เกี่ยวข้อง: [Mail format](format.md), [ไฟล์แนบ](attachments.md)
+
+เมลจริงจำนวนมากไม่ตรง RFC: ระบบออกใบแจ้งหนี้, script, เครื่องสแกน, gateway ที่แก้เมลกลางทาง และ mailer ไทยรุ่นเก่า. หลักของ
+Ore คือ **ไม่มี part ไหนหายไปโดยไม่มีอะไรบอก** — สิ่งที่แสดงเป็นเนื้อหาไม่ได้ต้องเป็นไฟล์ — และอ่านตามที่ผู้ส่งตั้งใจเมื่อเดาได้ทางเดียว.
+หน้านี้จดว่าใครส่งอะไรผิด และทำไมจึงอ่านอย่างนั้น
+
+## ไฟล์อยู่ผิดที่
+
+- **ไฟล์ใน `multipart/alternative`** — Discourse ถึงมีนาคม 2020
+  ([รายงาน](https://meta.discourse.org/t/email-notifications-incorrectly-assign-attachments-into-multipart-alternative/141844)),
+  ระบบใบแจ้งหนี้ที่ Thunderbird ซ่อน PDF กับ XML ของมัน ([bug 1781943](https://bugzilla.mozilla.org/show_bug.cgi?id=1781943)) และ
+  script จำนวนมาก. "version" จึงเป็นคุณสมบัติของ part ไม่ใช่ของที่ที่มันอยู่: มีแต่ `text/*` ที่ไม่มีชื่อและไม่ได้ส่งมาเป็น attachment
+  ที่เป็น version ของข้อความ นอกนั้นเป็นไฟล์ (หรือรูปที่หน้าแสดงด้วย `cid:`) ทุกอย่าง. รูปในคำของ version ที่ไม่ได้แสดงก็เป็นไฟล์
+- **`multipart/related` ที่รูปมาก่อนหน้า** — RFC 2387 ว่า part แรกคือ root ถ้าไม่มี `start` แต่ root ที่เป็นหน้าไม่ได้ไม่มีประโยชน์
+  จึงใช้ part แรกที่เป็นหน้าได้
+- **ของใน `related` ที่ไม่มี Content-ID** — HTML อ้างถึงไม่ได้ จึงเป็นไฟล์ตั้งแต่ตอน list ไม่ต้องรออ่าน HTML
+- **รูปของหน้าที่ส่งเป็น `attachment`** — nodemailer 6 ทำอย่างนี้กับทุกรูปที่ฝัง. ก่อนอ่าน HTML มันเป็นไฟล์ อ่านแล้วจึงรู้ว่าหน้าแสดงมัน
+  และไม่ list ([`Attachments::Read`](../storage/database.md))
+- **`multipart/appledouble`** (Mac, RFC 1740) — ไฟล์เดียวในสองครึ่งชื่อเดียวกัน ครึ่ง `application/applefile` เปิดที่ไหนไม่ได้นอกจาก Mac
+  รุ่นเก่า จึงไม่ list
+- **text ที่ทุก part มีชื่อ** — โค้ดที่ตั้งชื่อให้ทุก part (`setFileName` ของ JavaMail). text ที่มีชื่อคือไฟล์ เว้นแต่ทั้งเมลไม่มีข้อความอื่น: อ่านทั้ง
+  tree อีกรอบเดียวโดยไม่สนชื่อ ไม่ตัดสินทีละชั้น ซึ่งจะเป็น exponential ในความลึก
+
+## multipart ที่แยกไม่ออก
+
+- **ไม่มี `boundary` หรือ body ไม่เคยมีมัน** (header ถูกตัด, gateway เขียน body ใหม่) — อ่าน body เป็น `text/plain` ซึ่งเป็น default ของ
+  RFC 2045 §5.2: รก แต่อ่านได้ ดีกว่าหน้าเปล่า. `boundary` ที่ลงท้ายด้วยช่องว่างถูกตัดช่องว่าง เพราะ RFC 2046 §5.1.1 ห้ามอยู่แล้ว
+- **ชั้นในกับชั้นนอกใช้ boundary เดียวกัน** (script เขียนเอง) — `--b--` แรกปิดชั้นใน ของหลังจากนั้นยังเป็นของชั้นนอก จึงอ่านต่อเมื่อเจอ
+  `--b` อีก. epilogue จริงไม่มี `--b` อีก จึงยังถูกทิ้ง
+
+## ชื่อไฟล์
+
+- **Encoded word ใน parameter** — RFC 2047 §5 ห้าม แต่แทบทุก mailer ทำ รวมถึงตัด word กลางคำลง `filename*0`/`filename*1`,
+  ห่อ word ไว้ใน `filename*=` ([Mozilla bug 193439](https://bugzilla.mozilla.org/show_bug.cgi?id=193439)) และเว้นวรรคใน word
+  (`=?UTF-8?Q?my file.pdf?=`). จึงประกอบค่าให้ครบก่อนแล้วจึง decode ครั้งเดียว และในค่าของ parameter ช่องว่างไม่จบ word (ใน
+  Subject ยังจบ: ข้อความธรรมดาที่มี `=?` จะถูกกิน)
+- **เครื่องหมายคำพูดไม่ปิด, มีอะไรต่อท้ายคำพูดที่ปิดแล้ว, ลืม `;`** — ชื่อจบที่คำพูดปิด ไม่งั้นที่ `;` ถัดไป
+- **path ของ Windows** (`filename="C:\scans\a.pdf"` ไม่ escape) — `\` escape ได้แค่ `"` กับ `\` และชื่อคือส่วนสุดท้ายของ path
+- **ชื่ออยู่ผิด header** — `filename` → `name` → `name` ใน Content-Disposition → `filename` ใน Content-Type
+  (`part::sent_filename` ที่ทั้ง source, IMAP และ Gmail ใช้)
+- **ไม่มีนามสกุล** ("invoice" เป็น `application/pdf`) — ระบบเลือก app จากนามสกุล จึงเติมของ type ให้
+  (`file_risk::with_extension`). จุดในชื่อไทยมักเป็นคำย่อ ("บจก.สยาม") และในตัวเลขเป็นวันที่ ("12.2026") จึงนับเป็นนามสกุลเฉพาะ
+  ASCII ที่มีตัวอักษร; นามสกุลที่ Ore ไม่รู้จักถูกปล่อยไว้
+
+## ข้อความและ bytes
+
+- **charset ผิดหรือไม่บอก** — `us-ascii` ในเมลแปลว่า "ไม่มีใครบอก"; ข้อความ 8 บิตที่ไม่ใช่ UTF-8 เป็นไทย (windows-874) เมื่อ bytes
+  วางอย่างที่อักษรไทยวาง ไม่งั้น windows-1252. ขีด, คำพูดโค้ง และ "…" ที่ Word ใส่เองอยู่ที่ byte เดียวกันในทั้งสอง จึงไม่นับว่าเป็นหลักฐาน. `cp874`,
+  `MS874`, `x-windows-874` (Java) และ `tis620` ไม่อยู่ใน WHATWG แต่เป็นไทย
+- **`Content-Transfer-Encoding: base64;`** หรือมีคำพูดหรือ comment — อ่านคำแรก
+- **ข้อความใต้ base64** — scanner และ mailing list ต่อท้ายใต้ไฟล์. หลัง `=` แรก บรรทัดที่ไม่ใช่ base64 ล้วนจบไฟล์. base64 ที่ไม่มี
+  padding แยกจากคำต่อท้ายไม่ได้
+
+## ที่ยังไม่อ่าน
+
+- uuencode ในข้อความ (`begin 644 …`) แสดงเป็นข้อความ
+- `smime.p7s` และ `signature.asc` ยังเป็นไฟล์: เป็นสิ่งเดียวที่บอกว่าเมล sign มา Ore ยังไม่ตรวจลายเซ็น

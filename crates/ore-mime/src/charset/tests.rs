@@ -93,7 +93,8 @@ fn text_cut_short_leaves_out_the_character_it_halved() {
     assert_eq!(decode_start(b"", Some("utf-8")), "");
 }
 
-/// windows-874 has the curly quotes, dashes and "…" of windows-1252 at the same bytes, and Word types them into Thai.
+/// windows-874 has the curly quotes, dashes and "…" of windows-1252 at the same bytes, and Word
+/// types them into Thai.
 #[test]
 fn thai_with_typographic_marks_reads_as_thai() {
     // รายงาน – สรุป…

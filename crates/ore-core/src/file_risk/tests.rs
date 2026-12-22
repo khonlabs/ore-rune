@@ -1,4 +1,4 @@
-use super::{FileRisk, assess, extension, kind, mime_type};
+use super::{FileRisk, assess, extension, kind, mime_type, with_extension};
 use crate::Platform;
 
 const ALL: [Platform; 3] = [Platform::Mac, Platform::Windows, Platform::Linux];
@@ -76,57 +76,27 @@ fn a_file_goes_out_as_its_kind_or_as_bytes_of_none() {
     assert_eq!(mime_type("README"), "application/octet-stream");
 }
 
+/// The kinds of file attacks come in today, and those Outlook blocks.
 #[test]
 fn files_that_take_over_a_computer_are_told() {
-    let missed = |platform, extensions: &[&'static str]| {
-        extensions
-            .iter()
-            .copied()
-            .filter(|extension| {
-                assess(&format!("a.{extension}"), "application/octet-stream", platform) != Some(FileRisk::RunsCode)
-            })
-            .collect::<Vec<_>>()
-    };
-    let windows = [
-        "rdp",
-        "wsb",
-        "jnlp",
-        "sct",
-        "vsto",
-        "wll",
-        "ppkg",
-        "theme",
-        "themepack",
-        "deskthemepack",
-        "appcontent-ms",
-        "udl",
-        "webpnp",
-        "printerexport",
-        "adp",
-        "mda",
-        "accda",
-        "mam",
-        "maf",
-        "ins",
-        "isp",
-        "msh",
-        "pyc",
-        "pyzw",
-        "pssc",
-        "xnk",
-        "diagcfg",
-        "diagpkg",
-        "osd",
-        "csh",
-        "ksh",
-        "pl",
+    let told = [
+        (
+            Platform::Windows,
+            "rdp wsb jnlp sct vsto wll ppkg theme themepack deskthemepack appcontent-ms udl webpnp printerexport adp mda \
+             accda mam maf ins isp msh pyc pyzw pssc xnk diagcfg diagpkg osd csh ksh pl",
+        ),
+        (Platform::Mac, "rdp jnlp"),
+        (Platform::Linux, "exe msi bat tcsh jnlp rdp"),
     ];
-    assert_eq!(missed(Platform::Windows, &windows), [""; 0], "Windows");
-    assert_eq!(missed(Platform::Mac, &["rdp", "jnlp"]), [""; 0], "Mac");
-    assert_eq!(missed(Platform::Linux, &["exe", "msi", "bat", "tcsh", "jnlp", "rdp"]), [""; 0], "Linux");
+    for (platform, extensions) in told {
+        for extension in extensions.split_ascii_whitespace() {
+            let risk = assess(&format!("a.{extension}"), "application/octet-stream", platform);
+            assert_eq!(risk, Some(FileRisk::RunsCode), "{extension} on {platform:?}");
+        }
+    }
 }
 
-/// Scripts and servers label whatever they send as text; the person is told nothing is amiss.
+/// Scripts and servers label whatever they send as text: nothing is amiss with it.
 #[test]
 fn ordinary_files_labelled_carelessly_pass() {
     for (name, declared) in [
@@ -142,4 +112,19 @@ fn ordinary_files_labelled_carelessly_pass() {
             assert_eq!(assess(name, declared, platform), None, "{name} as {declared}");
         }
     }
+}
+
+/// The system picks the app that opens a file by its extension.
+#[test]
+fn a_name_without_an_extension_gets_that_of_its_type() {
+    for name in ["invoice", "Invoice No. 123", "Statement 12.2026", "ใบเสนอราคา บจก.สยามการค้า"]
+    {
+        assert_eq!(with_extension(name, "application/pdf"), format!("{name}.pdf"));
+    }
+    for name in ["plan.pdf", "build.log", "report.v2", "Archive.7z"] {
+        assert_eq!(with_extension(name, "application/pdf"), name, "it has one of its own");
+    }
+    assert_eq!(with_extension("photo", "image/pjpeg; name=photo"), "photo.jpg");
+    assert_eq!(with_extension("delivery-status", "message/delivery-status"), "delivery-status.txt");
+    assert_eq!(with_extension("data", "application/octet-stream"), "data", "its type names no kind");
 }

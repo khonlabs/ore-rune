@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use memchr::memmem;
+
 use crate::charset;
 use crate::content_id;
 use crate::flowed;
@@ -56,8 +58,8 @@ impl Role {
     }
 }
 
-/// The name `disposition` and `content_type` give a part: `filename`, else `name`, else either where the other
-/// belongs. An empty one, or one with nothing left once cleaned, names nothing.
+/// The name a part's `disposition` and `content_type` give it: `filename`, else `name`, else either
+/// where the other belongs. One with nothing left once cleaned names nothing.
 pub fn sent_filename<'p>(disposition: Option<&'p Params>, content_type: &'p Params) -> Option<&'p str> {
     let of_disposition = |name| disposition.and_then(|d| d.get(name));
     [of_disposition("filename"), content_type.get("name"), of_disposition("name"), content_type.get("filename")]
@@ -176,15 +178,20 @@ fn parse_part<'a>(bytes: &'a [u8], id: String, depth: usize, budget: &mut usize)
     *budget = budget.saturating_sub(1);
     let (header_end, body_start) = header_boundary(bytes);
     let headers = Headers::parse(&bytes[..header_end]);
-    let content_type =
-        headers.get("Content-Type").map(Params::parse).unwrap_or_else(|| Params::parse("text/plain; charset=us-ascii"));
+    let default_type = || Params::parse("text/plain; charset=us-ascii");
+    let content_type = headers.get("Content-Type").map_or_else(default_type, Params::parse);
     let disposition = headers.get("Content-Disposition").map(Params::parse);
     let body = &bytes[body_start..];
     if !content_type.value.starts_with("multipart/") {
         return Part { id, headers, content_type, disposition, body, children: Vec::new() };
     }
     let mut children = Vec::new();
-    if let Some(boundary) = content_type.get("boundary").filter(|_| depth < MAX_DEPTH) {
+    if depth < MAX_DEPTH {
+        let boundary = content_type.get("boundary").map(str::trim_end);
+        let Some(boundary) = boundary.filter(|boundary| has_delimiter(body, boundary)) else {
+            // Nothing says where its parts are: what it says is still there to read.
+            return Part { id, headers, content_type: default_type(), disposition, body, children };
+        };
         for (index, child) in split_multipart(body, boundary, *budget).into_iter().enumerate() {
             if *budget == 0 {
                 break;
@@ -193,13 +200,13 @@ fn parse_part<'a>(bytes: &'a [u8], id: String, depth: usize, budget: &mut usize)
             children.push(parse_part(child, child_id, depth + 1, budget));
         }
     }
-    if children.is_empty() && depth < MAX_DEPTH && *budget > 0 {
-        // Nothing to split it at: what it says is read as text (RFC 2045 §5.2's default).
-        let content_type = Params::parse("text/plain; charset=us-ascii");
-        return Part { id, headers, content_type, disposition, body, children };
-    }
     // A container keeps no body: only leaves are decoded.
     Part { id, headers, content_type, disposition, body: &[], children }
+}
+
+/// Whether anything in a multipart's `body` may be a delimiter of its `boundary`.
+fn has_delimiter(body: &[u8], boundary: &str) -> bool {
+    memmem::find(body, format!("--{boundary}").as_bytes()).is_some()
 }
 
 /// Where a part's header block ends and its body starts, around the first empty line (CRLF CRLF or
@@ -225,7 +232,9 @@ pub fn header_boundary(bytes: &[u8]) -> (usize, usize) {
 
 /// A multipart body split at its `--boundary` delimiter lines (RFC 2046 §5.1.1), at most `limit`
 /// parts. The line break before a delimiter belongs to the delimiter; a missing close delimiter
-/// keeps what came after the last one. The preamble and epilogue are dropped.
+/// keeps what came after the last one. The preamble is dropped, and so is what follows a close
+/// delimiter up to another delimiter: a script that gives an inner multipart its outer one's
+/// boundary goes on after closing the inner one.
 pub fn split_multipart<'a>(body: &'a [u8], boundary: &str, limit: usize) -> Vec<&'a [u8]> {
     let delimiter = format!("--{boundary}");
     let mut parts = Vec::new();
@@ -243,8 +252,6 @@ pub fn split_multipart<'a>(body: &'a [u8], boundary: &str, limit: usize) -> Vec<
                     let end = body[..end].strip_suffix(b"\r").map_or(end, <[u8]>::len);
                     parts.push(&body[start..end.max(start)]);
                 }
-                // Only another delimiter opens a part past the close: a script that gives an inner multipart its
-                // outer one's boundary goes on after closing the inner one.
                 current = (!closes).then_some((line_end + 1).min(body.len()));
             }
         }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use ore_core::{Address, Header, InlineImage, RemoteRef, Traits, single_line};
+use ore_core::{Address, Header, InlineImage, RemoteRef, Traits, file_risk, filename, single_line};
 
 use crate::address;
 use crate::content_id;
@@ -171,7 +171,7 @@ pub fn stored_attachment(attachment: &Attachment) -> ore_core::Attachment {
     let name = file_name(leaf);
     ore_core::Attachment {
         part: leaf.part_id.clone(),
-        sent_as: leaf.filename.as_deref().and_then(|raw| ore_core::filename::sent_as(raw, &name)),
+        sent_as: leaf.filename.as_deref().and_then(|raw| filename::sent_as(raw, &name)),
         name,
         mime_type: leaf.mime_type.clone(),
         size: u64::try_from(leaf.size).unwrap_or(u64::MAX),
@@ -180,13 +180,11 @@ pub fn stored_attachment(attachment: &Attachment) -> ore_core::Attachment {
     }
 }
 
-/// The name the sender gave the part, cleaned; or, when it gave none that is left after cleaning,
-/// one that says what it is, with an extension that opens it in the right app once saved.
+/// The name a part is kept under: its sender's, cleaned, or one that says what the part is where
+/// nothing is left of that; with an extension, which opens it in the right app once saved.
 fn file_name(leaf: &Leaf) -> String {
-    if let Some(name) = leaf.filename.as_deref().and_then(ore_core::filename::sanitized) {
-        return ore_core::file_risk::with_extension(&name, &leaf.mime_type);
-    }
-    let name = match leaf.mime_type.as_str() {
+    let name = leaf.filename.as_deref().and_then(filename::sanitized);
+    let name = name.as_deref().unwrap_or(match leaf.mime_type.as_str() {
         "text/calendar" => "invite",
         "message/rfc822" => "message",
         "message/delivery-status" => "delivery-status",
@@ -194,8 +192,8 @@ fn file_name(leaf: &Leaf) -> String {
         "text/rfc822-headers" => "headers",
         mime_type if mime_type.starts_with("image/") => "image",
         _ => "attachment",
-    };
-    ore_core::file_risk::with_extension(name, &leaf.mime_type)
+    });
+    file_risk::with_extension(name, &leaf.mime_type)
 }
 
 /// What `headers` say of how their message was sent (RFC 2369's list fields, RFC 3834's

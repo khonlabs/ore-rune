@@ -6,7 +6,7 @@ use encoding_rs::{Encoding, UTF_8, WINDOWS_874, WINDOWS_1252};
 /// said": 8-bit text labeled ASCII is read as unlabeled text, so raw Thai stays Thai.
 const ASCII_LABELS: [&str; 4] = ["us-ascii", "ascii", "ansi_x3.4-1968", "iso646-us"];
 
-/// Labels Java, Windows and older mailers give Thai that browsers don't know.
+/// Labels Java, Windows and older mailers give Thai that browsers know nothing of.
 const THAI_LABELS: [&str; 6] = ["cp874", "ms874", "x-windows-874", "tis620", "x-iso-8859-11", "874"];
 
 /// `bytes` as text in the `charset` they are labeled with. Labels are read as browsers read them
@@ -95,8 +95,9 @@ fn ends_in_cut_character(bytes: &[u8]) -> bool {
     false
 }
 
-/// Whether 8-bit text spells Thai in TIS-620. Every byte above ASCII has to be one TIS-620 assigns,
-/// and almost all of them have to sit where Thai writing puts them:
+/// Whether 8-bit text spells Thai in TIS-620. Every byte that tells it from Western text
+/// ([`is_letter`]) has to be one TIS-620 assigns, and almost all of them have to sit where Thai
+/// writing puts them:
 /// - above and below vowels and tone marks follow a consonant or another mark ("กี้");
 /// - a leading vowel comes before a consonant ("เธอ");
 /// - every run of them holds a consonant, and a run of consonants alone doesn't touch a Latin letter.
@@ -132,8 +133,8 @@ pub(crate) fn looks_thai(bytes: &[u8]) -> bool {
     letters > 0 && misplaced * 8 <= letters
 }
 
-/// Whether `byte` tells one legacy charset from another: not ASCII, nor the euro sign, "…", quotes, bullet, dashes and
-/// no-break space, which windows-874 and windows-1252 have at the same bytes.
+/// Whether `byte` tells windows-874 from windows-1252. ASCII doesn't, nor the euro sign, "…", the
+/// curly quotes, bullet, dashes and no-break space, which both have at the same bytes.
 fn is_letter(byte: u8) -> bool {
     !matches!(byte, 0x00..=0x7F | 0x80 | 0x85 | 0x91..=0x97 | 0xA0)
 }

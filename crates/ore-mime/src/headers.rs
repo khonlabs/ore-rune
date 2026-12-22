@@ -95,8 +95,8 @@ pub struct Params {
 
 impl Params {
     pub fn parse(raw: &str) -> Self {
-        // The value is one word: what follows it without its `;` is a parameter all the same.
         let raw = raw.trim_start();
+        // The value is one word: what follows it is parameters, even where their `;` is left out.
         let end = raw.find([';', ' ', '\t']).unwrap_or(raw.len());
         Self::from_attributes(raw[..end].to_lowercase(), attributes(&raw[end..]))
     }
@@ -148,9 +148,10 @@ impl Params {
             let charset = charset.or_else(|| extended.get(&name).and_then(Option::as_deref)).unwrap_or("utf-8");
             params.insert(name, charset::decode(&bytes, Some(charset)));
         }
-        // Some mailers put encoded-words where RFC 2231 has its own encoding: read once a value is whole.
+        // Many mailers write encoded-words where RFC 2231 has its own encoding, and cut them anywhere
+        // between continuations: they are read once each value is whole.
         for value in params.values_mut().filter(|value| encoded_word::looks_encoded(value)) {
-            *value = encoded_word::decode(value).into_owned();
+            *value = encoded_word::decode_parameter(value).into_owned();
         }
         Self { value, params }
     }
@@ -161,41 +162,37 @@ impl Params {
     }
 }
 
-/// The `name=value` pairs of `raw`, separated by `;`. A quoted value ends at its closing quote, whatever follows
-/// it up to the next `;`; one never closed ends at the next `;`.
+/// The `name=value` pairs of `raw`, separated by `;`. A quoted value ends at its closing quote,
+/// whatever follows it up to the next `;`; one never closed ends at that `;` too.
 fn attributes(raw: &str) -> Vec<(String, String)> {
     let mut attributes = Vec::new();
     let mut rest = raw;
-    loop {
-        rest = rest.trim_start_matches([';', ' ', '\t']);
-        let Some(end) = rest.find(['=', ';']) else { return attributes };
-        let name = rest[..end].trim();
-        let is_pair = rest.as_bytes()[end] == b'=';
-        rest = rest[end + 1..].trim_start();
-        if !is_pair {
+    while let Some(end) = rest.find(['=', ';']) {
+        let (name, after) = (rest[..end].trim(), &rest[end + 1..]);
+        if rest.as_bytes()[end] == b';' {
+            rest = after;
             continue;
         }
-        let (value, after) = match rest.strip_prefix('"').and_then(quoted) {
-            Some(quoted) => quoted,
-            None => {
-                let end = rest.find(';').unwrap_or(rest.len());
-                (rest[..end].trim().trim_start_matches('"').to_owned(), &rest[end..])
-            }
-        };
+        let after = after.trim_start();
+        let (value, after) = after.strip_prefix('"').and_then(quoted).unwrap_or_else(|| {
+            let end = after.find(';').unwrap_or(after.len());
+            (after[..end].trim().trim_start_matches('"').to_owned(), &after[end..])
+        });
         attributes.push((name.to_owned(), value));
-        rest = after.find(';').map_or("", |next| &after[next..]);
+        rest = after.find(';').map_or("", |next| &after[next + 1..]);
     }
+    attributes
 }
 
-/// The quoted-string `text` starts inside, and what follows its closing quote. `\\"` and `\\` are the characters they
-/// escape; any other `\\` is itself, as a sender's path (`C:\\scans\\a.pdf`) has it.
+/// The quoted string `text` starts inside, and what follows its closing quote. A `\` escapes only a
+/// quote or another `\`: any other is itself, as in a path a sender on Windows wrote.
 fn quoted(text: &str) -> Option<(String, &str)> {
     let mut value = String::new();
     let mut chars = text.char_indices().peekable();
     while let Some((index, c)) = chars.next() {
         match c {
             '"' => return Some((value, &text[index + 1..])),
-            '\\' => value.push(chars.next_if(|(_, next)| matches!(next, '"' | '\\')).map_or('\\', |(_, next)| next)),
+            '\\' => value.push(chars.next_if(|(_, next)| matches!(next, '"' | '\\')).map_or(c, |(_, next)| next)),
             _ => value.push(c),
         }
     }
