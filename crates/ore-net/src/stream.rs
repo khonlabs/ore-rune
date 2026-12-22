@@ -117,7 +117,8 @@ pub fn connect(host: &str, port: u16) -> Result<Plain, ConnectError> {
                 tcp.set_read_timeout(Some(TIMEOUT)).map_err(unreachable)?;
                 tcp.set_write_timeout(Some(TIMEOUT)).map_err(unreachable)?;
                 tcp.set_nodelay(true).map_err(unreachable)?;
-                SockRef::from(&tcp).set_tcp_keepalive(&KEEPALIVE).map_err(unreachable)?;
+                // A system that won't ask leaves the connection as good as it was.
+                SockRef::from(&tcp).set_tcp_keepalive(&KEEPALIVE).unwrap_or(());
                 return Ok(Plain { tcp, host: host.to_owned() });
             }
             Err(error) => last = error,

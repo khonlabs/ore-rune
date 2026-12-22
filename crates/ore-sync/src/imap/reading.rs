@@ -52,7 +52,8 @@ pub(super) fn sync<D: Dial>(
     state: &SyncState,
 ) -> Result<ChangeSet, ServerError> {
     let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
-    // Deleted since the mailboxes were listed: listing them again takes it and its mail away.
+    // Yet to be made, it has no mail. Deleted since the mailboxes were listed, listing them again
+    // takes it and its mail away.
     let Some(selected) = link.open(mailbox, Choose::Afresh)? else { return Ok(changes) };
     let read =
         state.progress.cursor.as_ref().map(|cursor| Cursor::of(cursor).filter(|c| c.validity == selected.uid_validity));

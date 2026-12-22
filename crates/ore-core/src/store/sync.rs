@@ -202,8 +202,9 @@ impl MailStore {
 
     /// Takes `header` as the message its server calls by its name, filed in `mailboxes`: in place
     /// of the message of that name here, or as the one that had another until now, or in place of
-    /// the stand-in it is the server's copy of, or as the copy of a draft written here. `vanished` are the messages the server says are gone along with
-    /// it. Gives the message when it came in whole, with an id of its own.
+    /// the stand-in it is the server's copy of, or as the copy of a draft written here. `vanished`
+    /// are the messages the server says are gone along with it. Gives the message when it came in
+    /// whole, with an id of its own.
     fn upsert(
         &mut self,
         account: AccountId,
