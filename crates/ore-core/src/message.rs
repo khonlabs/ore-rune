@@ -105,9 +105,13 @@ impl Attachment {
 /// What is known of a message's files and inline images.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Attachments {
-    /// Each part of its MIME tree the reader shows as a file or in the body, under the part id it
-    /// has once read whole: its server described the tree (IMAP, Gmail), or it was read whole.
+    /// Each part the reader shows as a file or in the body, as the tree its server describes
+    /// (IMAP, Gmail) tells them, or as Ore wrote them. A server doesn't say which pictures the
+    /// page shows, nor what a part really holds: only the message read whole does.
     Listed(Vec<Attachment>),
+    /// Each part as the message itself has it, read whole: nothing a server says of them later is
+    /// better.
+    Read(Vec<Attachment>),
     /// Its server describes no message's MIME tree (Microsoft Graph), only whether it carries
     /// files: they are listed once it is read whole.
     Unlisted { files: bool },
@@ -117,7 +121,7 @@ impl Attachments {
     /// Those listed: none until they are.
     pub fn listed(&self) -> &[Attachment] {
         match self {
-            Self::Listed(listed) => listed,
+            Self::Listed(listed) | Self::Read(listed) => listed,
             Self::Unlisted { .. } => &[],
         }
     }
@@ -125,7 +129,7 @@ impl Attachments {
     /// Whether it carries files a person would save, listed or not.
     pub fn has_files(&self) -> bool {
         match self {
-            Self::Listed(listed) => listed.iter().any(|attachment| !attachment.inline),
+            Self::Listed(listed) | Self::Read(listed) => listed.iter().any(|attachment| !attachment.inline),
             Self::Unlisted { files } => *files,
         }
     }
@@ -138,10 +142,13 @@ impl Attachments {
         invitations().find(|attachment| attachment.mime_type == "text/calendar").or_else(|| invitations().next())
     }
 
-    /// Whether `self`, what is known here, agrees with `new`, what its server says now: the same,
-    /// or what was listed here of files the server doesn't list.
-    pub fn agrees_with(&self, new: &Self) -> bool {
-        matches!((self, new), (Self::Listed(_), Self::Unlisted { .. })) || self == new
+    /// What is known of them once the message's server says `new`: that, unless the message was
+    /// read whole, or the server lists none and Ore has a list.
+    pub fn told(&self, new: Self) -> Self {
+        match (self, &new) {
+            (Self::Read(_), _) | (Self::Listed(_), Self::Unlisted { .. }) => self.clone(),
+            _ => new,
+        }
     }
 }
 

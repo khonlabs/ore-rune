@@ -1,9 +1,13 @@
 //! What new mail is fetched ahead, and what the store keeps of a message downloaded whole.
 
-use ore_core::{Attachment, Attachments, Body, MailStore, MailboxRole, Message, MessageId, NewMessage, Scope, fixture};
+use ore_core::{
+    Attachment, Attachments, Body, Draft, DraftId, MailStore, MailboxRole, Message, MessageId, NewMessage, Prefill,
+    Scope, Timestamp, fixture,
+};
 use ore_mime::message::ParsedMessage;
 
 use super::{AHEAD, take_whole, worth_fetching};
+use crate::app::random::stamp;
 
 /// Every message of the demo, thrown away or kept.
 fn every_message(store: &MailStore) -> Vec<MessageId> {
@@ -101,36 +105,40 @@ a,b\r\n\
 --b--\r\n";
 
 #[test]
-fn a_message_downloaded_whole_keeps_its_body_and_the_files_its_server_lists() {
+fn a_message_downloaded_whole_keeps_its_body_and_every_file_it_carries_whatever_its_server_listed() {
     let mut store = fixture::demo();
-    let message = every_message(&store)
+    let listed_with_one = every_message(&store)
         .into_iter()
         .find(|&id| store.message(id).unwrap().files().map(|file| file.part.as_str()).eq(["2"]))
         .expect("a message listed with one file");
-    store.take_changes();
+    for message in [listed_with_one, unlisted(&mut store, true)] {
+        store.take_changes();
 
-    let body = take_whole(&mut store, message, ParsedMessage::parse(WHOLE).content()).unwrap();
-    assert_eq!(body, Body::text("Hello from the server."));
-    let changes = store.take_changes();
-    assert_eq!(changes.body(message), Some(&body), "on its way to the disk");
-    assert_eq!(changes.file(message, "2").map(|data| &data[..]), Some(b"%PDF-".as_slice()));
-    assert_eq!(changes.file(message, "3"), None, "a file its server doesn't list never shows, so isn't kept");
+        let body = take_whole(&mut store, message, ParsedMessage::parse(WHOLE).content()).unwrap();
+        assert_eq!(body, Body::text("Hello from the server."));
+        let names: Vec<&str> = store.message(message).unwrap().files().map(|file| file.name.as_str()).collect();
+        assert_eq!(names, ["notes.pdf", "extra.csv"]);
+        let changes = store.take_changes();
+        assert_eq!(changes.body(message), Some(&body), "on its way to the disk");
+        let saved = changes.messages().find(|saved| saved.id == message).expect("its files on their way there");
+        assert_eq!(saved.files().count(), 2);
+        assert_eq!(changes.file(message, "2").map(|data| &data[..]), Some(b"%PDF-".as_slice()));
+        assert_eq!(changes.file(message, "3").map(|data| &data[..]), Some(b"a,b".as_slice()));
+    }
 }
 
 #[test]
-fn a_message_whose_server_didnt_list_its_files_downloaded_whole_keeps_every_file_it_carries() {
+fn a_draft_gone_on_with_here_while_it_downloaded_stays_as_it_is_here() {
     let mut store = fixture::demo();
-    let message = unlisted(&mut store, true);
+    let account = store.accounts()[0].clone();
+    let draft =
+        Draft { subject: "Plan".to_owned(), ..Draft::start(DraftId::new("d@x"), &Prefill::default(), &account) };
+    let message = store.save_draft(draft, None, stamp(Timestamp::UNIX_EPOCH)).unwrap();
     store.take_changes();
 
     take_whole(&mut store, message, ParsedMessage::parse(WHOLE).content()).unwrap();
-    let names: Vec<&str> = store.message(message).unwrap().files().map(|file| file.name.as_str()).collect();
-    assert_eq!(names, ["notes.pdf", "extra.csv"], "listed now");
-    let changes = store.take_changes();
-    let saved = changes.messages().find(|saved| saved.id == message).expect("its listing on its way to the disk");
-    assert_eq!(saved.files().count(), 2);
-    assert_eq!(changes.file(message, "2").map(|data| &data[..]), Some(b"%PDF-".as_slice()));
-    assert_eq!(changes.file(message, "3").map(|data| &data[..]), Some(b"a,b".as_slice()));
+    assert_eq!(store.message(message).unwrap().files().count(), 0);
+    assert!(store.take_changes().is_empty());
 }
 
 #[test]

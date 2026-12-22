@@ -732,8 +732,13 @@ fn an_account_removed_takes_what_its_server_held_with_it() {
     );
 }
 
+/// A file `name` as part `part` of a message.
+fn attached(part: &str, name: &str) -> Attachment {
+    Attachment { part: part.to_owned(), name: name.to_owned(), size: 9, ..Attachment::default() }
+}
+
 #[test]
-fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_listed() {
+fn files_a_server_doesnt_list_are_known_once_the_message_reads_whole_and_stay_so() {
     let mut store = store();
     let mut unlisted = header("1", &["INBOX"], 10);
     unlisted.attachments = Attachments::Unlisted { files: true };
@@ -744,8 +749,10 @@ fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_l
     assert!(store.attachment(id, "2").is_err(), "nothing to keep the bytes of");
     store.take_changes();
 
-    let plan = Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), size: 9, ..Attachment::default() };
-    store.list_files(id, vec![plan.clone()]).unwrap();
+    let plan = attached("2", "plan.pdf");
+    assert!(store.may_read_more(id));
+    store.read_files(id, vec![plan.clone()]).unwrap();
+    assert!(!store.may_read_more(id), "the message says no more than it said");
     assert_eq!(store.message(id).unwrap().files().collect::<Vec<_>>(), [&plan]);
     assert_eq!(store.take_changes().messages().map(|m| m.id).collect::<Vec<_>>(), [id], "to be kept on disk");
 
@@ -754,9 +761,43 @@ fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_l
     store.apply_changes(HOME, upserts(inbox(), vec![unlisted])).unwrap();
     assert_eq!(named(&store, HOME, "1"), id);
     assert!(store.message(id).is_some_and(|message| message.is_read() && message.files().count() == 1));
+}
 
-    store.list_files(id, Vec::new()).unwrap();
-    assert_eq!(store.message(id).unwrap().files().count(), 1, "listed once, as it is");
+/// A server lists files by the structure of the message, which can't say all the message does: the
+/// logo here is one its page shows, and the scan one it leaves out.
+#[test]
+fn what_a_message_read_whole_says_of_its_files_goes_before_its_servers_list() {
+    let mut store = store();
+    let logo = attached("2", "logo.png");
+    let scan = Attachment { inline: true, ..attached("3", "scan.jpg") };
+    let mut listed = header("1", &["INBOX"], 10);
+    listed.attachments = vec![logo.clone(), scan.clone()].into();
+    store.apply_changes(HOME, upserts(inbox(), vec![listed.clone()])).unwrap();
+    let id = named(&store, HOME, "1");
+
+    let files = vec![Attachment { inline: true, ..logo }, Attachment { inline: false, ..scan }];
+    store.read_files(id, files).unwrap();
+    let shown = |store: &MailStore| store.message(id).unwrap().files().map(|f| f.name.clone()).collect::<Vec<_>>();
+    assert_eq!(shown(&store), ["scan.jpg"]);
+
+    store.apply_changes(HOME, upserts(inbox(), vec![listed])).unwrap();
+    assert_eq!(named(&store, HOME, "1"), id, "the same message");
+    assert_eq!(shown(&store), ["scan.jpg"]);
+}
+
+/// A later Ore makes more of what a server says of a message than the one that listed it first: the
+/// message is the same, its files under better names.
+#[test]
+fn a_message_whose_files_are_listed_better_is_the_same_message() {
+    let mut store = store();
+    let listed = |name: &str| Header { attachments: vec![attached("2", name)].into(), ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![listed("attachment")])).unwrap();
+    let id = named(&store, HOME, "1");
+    store.set_body(id, crate::Body::text("Here it is.")).unwrap();
+
+    store.apply_changes(HOME, upserts(inbox(), vec![listed("invoice.pdf")])).unwrap();
+    assert_eq!(named(&store, HOME, "1"), id, "with its body, and whatever the person did with it");
+    assert_eq!(store.message(id).unwrap().files().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["invoice.pdf"]);
 }
 
 #[test]

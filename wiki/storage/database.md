@@ -66,7 +66,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
   - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู [Avatars](../mail/avatars.md))
   - ไฟล์ที่ server ยังไม่ list (V12): `message.unlisted_files` — NULL = list แล้ว (แถว `attachment` คือไฟล์ทั้งหมด),
-    0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`
+    0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`. `message.files_read` (V30): 1 = ไฟล์ตามที่เมลเอง
+    บอก (`Read`), 0 = ตามที่ server บอก — เมลที่เก็บก่อน V30 เป็น 0 ทั้งหมด จึงถูกอ่านใหม่เมื่อเปิด
+    ([ดาวน์โหลด](../sync/in-the-app.md))
   - ปฏิทิน (V13, `ore_store::calendar`): `calendar_account` (สี, ค่าตั้ง, kind ที่ service ไม่รับ, token ของรายชื่อ),
     `calendar` (+ ระยะที่อ่าน: `unread` / `glimpsed` / `read` + token / `rereading` + since), `calendar_event` (สำเนาของ
     service ทีละแถว คีย์ = ปฏิทิน + id ของ event + instance เป็นข้อความ `day:<วัน>` / `at:<เวลา>` / `''`), `calendar_request`

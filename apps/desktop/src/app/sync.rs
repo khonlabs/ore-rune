@@ -38,8 +38,9 @@ use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, State, Status};
-use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, ServerError, Timestamp, Work};
+use ore_core::{Account, AccountId, Body, Call, DraftSave, MailStore, MessageId, ServerError, Timestamp, Work};
 use ore_feature_composer as composer;
+use ore_feature_reader as reader;
 use ore_sync::{Done, Job, Pace, Session, Syncing, Transport};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
@@ -616,6 +617,17 @@ impl App {
         }
         self.tell_new_mail(polled.arrived, at);
         changed
+    }
+
+    /// `message`'s body is here: shown at once. One the reader shows that Ore only knows from what
+    /// its server or an earlier Ore made of it is asked for again beside it, for its files and its
+    /// page to be as the message has them. True when what the reader shows changed.
+    pub(crate) fn body_here(&mut self, message: MessageId, body: Body) -> bool {
+        if self.store.may_read_more(message) && reader::shown(self).contains(&message) {
+            // It is read already: one that can't be had now is asked for as it is next opened.
+            self.syncs.download(&self.store, message, Wanted::Now);
+        }
+        self.bodies.arrived(message, Some(body))
     }
 
     /// `message` has no body here: asks its server for it, or shows that it can't be had. True when

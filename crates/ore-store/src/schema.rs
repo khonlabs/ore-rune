@@ -44,6 +44,7 @@ const STEPS: &[Step] = &[
     |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
     |c| Ok(c.execute_batch(V29)?),
+    |c| Ok(c.execute_batch(V30)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -631,6 +632,12 @@ ALTER TABLE outbox ADD COLUMN filed_as INTEGER;
 ALTER TABLE server_copy ADD COLUMN wording TEXT;
 ALTER TABLE attachment ADD COLUMN given_name TEXT;
 ";
+
+/// Whether each message's files are as the message itself has them (ore_core's `Attachments::Read`).
+/// None is of those kept before, which came as their servers listed them, or as an Ore read them that
+/// lost some: each is read again as it is next opened. A later step that sets it back to 0 has every
+/// message read again by an Ore that makes more of them.
+const V30: &str = "ALTER TABLE message ADD COLUMN files_read INTEGER NOT NULL DEFAULT 0;";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

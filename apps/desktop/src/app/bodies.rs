@@ -19,12 +19,14 @@
 //! The pictures the person sets among the words of what a composer writes decode the same way
 //! ([`drafted`]), and are let go once no composer holds them.
 //!
-//! A message kept keeps its HTML too, and each picture's bytes as they came, for the web page that
+//! A message kept keeps its body too, and each picture's bytes as they came, for the web page that
 //! shows it as its sender laid it out ([`super::web_pages`]); the pictures only that page names
 //! load with the rest once it names them ([`Bodies::name_pictures`]).
 //!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
-//! read only once while it is kept.
+//! read only once while it is kept. One kept by an earlier Ore is shown so, while its server is
+//! asked for the message again ([`App::body_here`](super::App::body_here)): what this Ore reads in
+//! it takes its place where that says otherwise.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -92,15 +94,12 @@ struct ReadBody {
 /// What is kept of one message's body.
 struct Kept {
     stage: Stage,
-    /// The body's HTML, once it came and has one: what its web page is made from.
-    html: Option<Arc<str>>,
-    /// The pictures the message carries for its page to show, once its body came.
-    images: Vec<InlineImage>,
+    /// The body, once it came: its HTML is what its web page is made from, and it has the pictures
+    /// the message carries for its page to show.
+    body: Option<Arc<Body>>,
     /// The pictures its web page names past those of its document, their ids after the
     /// document's.
     extra: Vec<ImageSource>,
-    /// How to leave the list the message came from, once its body came and names one.
-    unsubscribe: Option<Unsubscribe>,
     /// Each picture asked for so far.
     pictures: HashMap<SourceId, Slot>,
 }
@@ -192,7 +191,7 @@ impl Bodies {
 
     /// How to leave the list `message` came from, once its body came and names one.
     pub(crate) fn unsubscribe(&self, message: MessageId) -> Option<&Unsubscribe> {
-        self.kept.get(&message)?.unsubscribe.as_ref()
+        self.kept.get(&message)?.body.as_ref()?.unsubscribe.as_ref()
     }
 
     /// How far picture `source` of `message` has come.
@@ -205,11 +204,13 @@ impl Bodies {
         self.kept.contains_key(&message)
     }
 
-    /// `message`'s HTML and its document, once its body is read and has HTML: what its web page
-    /// is made from.
-    pub(crate) fn page(&self, message: MessageId) -> Option<(&Arc<str>, &Document)> {
+    /// `message`'s body and its document, once it is read and has HTML: what its web page is made
+    /// from.
+    pub(crate) fn page(&self, message: MessageId) -> Option<(&Arc<Body>, &Document)> {
         match self.kept.get(&message)? {
-            Kept { stage: Stage::Read(document), html: Some(html), .. } => Some((html, document)),
+            Kept { stage: Stage::Read(document), body: Some(body), .. } if body.html.is_some() => {
+                Some((body, document))
+            }
             _ => None,
         }
     }
@@ -272,14 +273,7 @@ impl Bodies {
     fn ask(&mut self, disk: &mut Disk, message: MessageId) {
         if let Entry::Vacant(unasked) = self.kept.entry(message) {
             disk.body(message);
-            unasked.insert(Kept {
-                stage: Stage::Fetching,
-                html: None,
-                images: Vec::new(),
-                extra: Vec::new(),
-                unsubscribe: None,
-                pictures: HashMap::new(),
-            });
+            unasked.insert(Kept::new(Stage::Fetching, None));
         }
     }
 
@@ -307,17 +301,16 @@ impl Bodies {
     /// reader draws.
     pub(crate) fn downloaded(&mut self, message: MessageId, body: Result<Body, ServerError>) -> bool {
         // Not shown since, or downloaded ahead of being shown.
-        if !self.is_at(message, |stage| matches!(stage, Stage::Fetching | Stage::Downloading)) {
-            return false;
-        }
-        match body {
-            Ok(body) => self.settle(message, Some(body)),
-            Err(why) => {
-                if let Some(kept) = self.kept.get_mut(&message) {
-                    kept.stage = Stage::Failed(why);
-                }
+        let Some(kept) = self.kept.get_mut(&message) else { return false };
+        match (&kept.stage, body) {
+            (Stage::Fetching | Stage::Downloading, Ok(body)) => self.settle(message, Some(body)),
+            (Stage::Fetching | Stage::Downloading, Err(why)) => {
+                kept.stage = Stage::Failed(why);
                 true
             }
+            // Read again, as an earlier Ore made something else of it.
+            (Stage::Read(_), Ok(body)) if kept.body.as_deref() != Some(&body) => self.settle(message, Some(body)),
+            _ => false,
         }
     }
 
@@ -350,18 +343,11 @@ impl Bodies {
     /// Takes `body`, `message`'s body come at last (`None` when it has none to be had): read here
     /// when short, else on a worker. True when that changed what the reader draws.
     fn settle(&mut self, message: MessageId, body: Option<Body>) -> bool {
-        let (stage, html, images, unsubscribe) = match body {
-            Some(mut body) => {
-                let images = std::mem::take(&mut body.images);
-                let unsubscribe = body.unsubscribe.take();
-                let html = body.html.as_deref().map(Arc::from);
-                (self.read(message, body), html, images, unsubscribe)
-            }
-            None => (Stage::Unavailable, None, Vec::new(), None),
-        };
+        let body = body.map(Arc::new);
+        let stage = body.as_ref().map_or(Stage::Unavailable, |body| self.read(message, body));
         let shows = !matches!(stage, Stage::Parsing);
         if let Some(kept) = self.kept.get_mut(&message) {
-            *kept = Kept { stage, html, images, extra: Vec::new(), unsubscribe, pictures: HashMap::new() };
+            *kept = Kept::new(stage, body);
         }
         shows
     }
@@ -402,13 +388,12 @@ impl Bodies {
     }
 
     /// Turns `body` into its document: here when it is short, else on a worker.
-    fn read(&self, message: MessageId, body: Body) -> Stage {
-        let body = Arc::new(body);
+    fn read(&self, message: MessageId, body: &Arc<Body>) -> Stage {
         if body.content().len() > READ_AT_ONCE && self.read_on_worker(Of::Message(message), body.clone(), of_body) {
             return Stage::Parsing;
         }
         // Short, or with no thread to read it on: read here rather than not at all.
-        Stage::Read(of_body(&body))
+        Stage::Read(of_body(body))
     }
 
     /// Reads `source` into page `of`'s document with `reading` on a worker, sending it back;
@@ -433,10 +418,10 @@ impl Bodies {
     /// the web only when `allows_web`, and notes those that finished decoding. True when one
     /// changed how it is drawn.
     fn load_pictures(&mut self, message: MessageId, allows_web: bool) -> bool {
-        let Some(Kept { stage: Stage::Read(document), images, extra, pictures, .. }) = self.kept.get_mut(&message)
-        else {
+        let Some(Kept { stage: Stage::Read(document), body, extra, pictures }) = self.kept.get_mut(&message) else {
             return false;
         };
+        let images = body.as_ref().map_or(&[][..], |body| &body.images);
         let mut changed = false;
         for (id, source) in (0..).map(SourceId).zip(document.sources().iter().chain(extra.iter())) {
             let slot = match pictures.entry(id) {
@@ -477,6 +462,13 @@ impl Bodies {
             }
             keep
         });
+    }
+}
+
+impl Kept {
+    /// `body` come so far as `stage` says, none of its pictures asked for yet.
+    fn new(stage: Stage, body: Option<Arc<Body>>) -> Self {
+        Self { stage, body, extra: Vec::new(), pictures: HashMap::new() }
     }
 }
 

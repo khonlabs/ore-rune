@@ -142,7 +142,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     let mut messages = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id, account, subject, preview, received, flags, message_id, in_reply_to, refs, thread_hint,
-             unlisted_files, size, category, list_id
+             unlisted_files, size, category, list_id, files_read
          FROM message ORDER BY id",
     )?;
     let mut rows = statement.query([])?;
@@ -160,9 +160,10 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
             size: row.get::<_, Option<i64>>(11)?.and_then(|size| u64::try_from(size).ok()),
             category: tagged(&row.get::<_, String>(12)?)?,
             list_id: row.get(13)?,
-            attachments: match row.get(10)? {
-                Some(files) => Attachments::Unlisted { files },
-                None => Attachments::Listed(Vec::new()),
+            attachments: match (row.get(10)?, row.get(14)?) {
+                (Some(files), _) => Attachments::Unlisted { files },
+                (None, true) => Attachments::Read(Vec::new()),
+                (None, false) => Attachments::Listed(Vec::new()),
             },
             ..NewMessage::default()
         };
@@ -200,7 +201,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let place = place(&places, MessageId(id(row.get(0)?)?), "an attachment")?;
-        let Attachments::Listed(listed) = &mut messages[place].1.attachments else {
+        let (Attachments::Listed(listed) | Attachments::Read(listed)) = &mut messages[place].1.attachments else {
             return Err(Error::Corrupt("an attachment of a message whose files aren’t listed".into()));
         };
         let attachment = Attachment {

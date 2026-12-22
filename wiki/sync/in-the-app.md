@@ -69,12 +69,17 @@ sources:
     `Sourced` (bytes หรือเหตุผล) ไม่เก็บลง store — สำหรับ Download Message และ Forward as Attachment (`app/sources.rs`)
   - ทุกฉบับที่ขอได้ `Downloaded` กลับเสมอ (body หรือเหตุผล): เก็บไม่ได้, หายจาก server หรือจากที่นี่ระหว่างรอคิว (`GONE`),
     worker หยุด (`DOWNLOADS_STOPPED`) — reader และ composer ที่รอจึงไม่ค้าง
-  - เก็บ: `set_body` + `set_file` เฉพาะไฟล์ที่ header ของ server บอก — header ของ server คือความจริงของแถวและไฟล์
-    (`says_the_same` เทียบ attachments: ถ้าเอาของเมลทั้งฉบับมาแทน upsert ครั้งหน้าจะกลายเป็นเมลอื่นและ body หาย)
-  - server ที่อธิบาย MIME tree ไม่ได้ (Microsoft Graph) ให้ header ที่ไฟล์ยังไม่ list (`Attachments::Unlisted { files }`:
-    รู้แค่ว่ามีไฟล์ไหม — แถวยังแสดงคลิปได้); เมลทั้งฉบับ list ไฟล์ให้ครั้งเดียว (`MailStore::list_files` → `Listed`
-    แล้วเก็บ bytes ทุกไฟล์) และ upsert ครั้งหน้าที่ยัง `Unlisted` ไม่ลบ listing นั้น (`agrees_with`). ดึงล่วงหน้าข้ามเมลที่มีไฟล์
-    แต่ไม่รู้ขนาด (`Unlisted { files: true }`) เหมือนเมลที่ไฟล์ใหญ่
+  - เก็บ: `set_body` + `read_files` + `set_file` ทุกไฟล์ — **เมลที่อ่านทั้งฉบับคือความจริงของไฟล์** ไม่ใช่ header: โครงที่ server
+    บอกไม่รู้ว่าหน้าเมลแสดงรูปไหน (logo ที่หน้าแสดงจะค้างเป็นไฟล์ รูปที่หน้าไม่แสดงจะหายไป) และ part ที่ติดป้ายผิดเป็นอะไรแน่.
+    draft ที่ผู้ใช้เขียนต่อที่นี่ระหว่างดาวน์โหลดไม่ถูกทับ
+  - `Attachments` จึงบอกว่ารู้จากไหน: `Unlisted { files }` (Graph ไม่อธิบาย MIME tree รู้แค่ว่ามีไฟล์ไหม แถวยังแสดงคลิปได้) →
+    `Listed` (โครงจาก server) → `Read` (เมลเอง). สิ่งที่ server บอกทีหลังแทนได้เฉพาะที่รู้น้อยกว่า (`Attachments::told`) และ
+    ไฟล์ไม่นับในตัวตนของเมล (`says_the_same`): เป็นสิ่งที่ Ore **ตีความ** จากที่ server บอก ถ้านับ Ore รุ่นที่ตีความดีขึ้นจะเห็นเมลเดิม
+    เป็นเมลอื่น แล้วเปลี่ยน id และทิ้ง body ทั้งกล่อง
+  - เปิดเมลที่มี body ที่นี่แล้วแต่ยังไม่ `Read` (`MailStore::may_read_more`: Ore รุ่นก่อนอ่านไว้) → แสดงของเดิมทันทีแล้วดาวน์โหลดใหม่ข้าง ๆ
+    ครั้งเดียว (`App::body_here`); ได้มาแล้วหน้าเมลเปลี่ยนเฉพาะเมื่ออ่านได้ต่างจากเดิม, ไม่ได้ก็แสดงของเดิมต่อโดยไม่บ่น. จะให้เมลเก่าทั้งหมด
+    ถูกอ่านใหม่อีกเมื่อ ore-mime อ่านดีขึ้น ให้ schema step ใหม่ตั้ง `message.files_read` เป็น 0
+  - ดึงล่วงหน้าข้ามเมลที่มีไฟล์แต่ไม่รู้ขนาด (`Unlisted { files: true }`) เหมือนเมลที่ไฟล์ใหญ่
   - ไม่ลองเลยระหว่างที่ account รอผู้ใช้ sign in ใหม่ (`State::waits_for_sign_in`: `SignedOut`, หยุดพักเพราะ `SignInRefused`)
     — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed(STOPPED)`;
     account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`

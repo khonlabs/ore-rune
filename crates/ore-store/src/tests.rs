@@ -51,6 +51,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE last_message;",
     "ALTER TABLE outbox DROP COLUMN filed_as; ALTER TABLE server_copy DROP COLUMN wording; \
      ALTER TABLE attachment DROP COLUMN given_name;",
+    "ALTER TABLE message DROP COLUMN files_read;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -438,7 +439,7 @@ fn a_file_keeps_the_mail_between_runs() {
 }
 
 #[test]
-fn files_a_server_didnt_list_read_back_unlisted_until_they_are() {
+fn what_is_known_of_a_messages_files_reads_back_as_it_was() {
     let mut store = store();
     let m = store
         .ingest(NewMessage {
@@ -453,9 +454,24 @@ fn files_a_server_didnt_list_read_back_unlisted_until_they_are() {
     assert_eq!(db.load().unwrap().messages[0].1.attachments, Attachments::Unlisted { files: true });
 
     let file = Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), ..Attachment::default() };
-    store.list_files(m, vec![file.clone()]).unwrap();
+    store.read_files(m, vec![file.clone()]).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().messages[0].1.attachments, Attachments::Listed(vec![file]));
+    assert_eq!(db.load().unwrap().messages[0].1.attachments, Attachments::Read(vec![file]));
+}
+
+#[test]
+fn the_files_an_earlier_ore_read_are_known_only_as_listed() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    let m = add(&mut store, &[INBOX], "Plan");
+    let listed = store.message(m).unwrap().attachments.listed().to_vec();
+    store.read_files(m, listed.clone()).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 29);
+
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    assert_eq!(loaded.messages[0].1.attachments, Attachments::Listed(listed), "to be read again");
 }
 
 #[test]

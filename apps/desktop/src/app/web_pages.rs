@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::MessageId;
 use ore_core::document::{ColorScheme, Href, ImageSource, SourceId};
+use ore_core::{Body, MessageId};
 use ore_feature_reader::{self as reader, OriginalPlace, OriginalView};
 use ore_webview::{Answer, Error, Look, Page, PageEvent, Pictures, WebPage};
 use rune::{NativeView, PointerPress, Tx};
@@ -99,16 +99,19 @@ pub(crate) struct WebPages<S: Views = System> {
 
 /// One message's page: its host, where it is, and how far it has come.
 struct Kept<V> {
+    /// The body it is made from: its message read again may say otherwise.
+    body: Arc<Body>,
     host: NativeView,
     room: Room,
     state: State<V>,
 }
 
-/// A page to make safe: `message`'s `html` with its document's pictures, `sources`, read so.
+/// A page to make safe: the HTML of `message`'s `body` with its document's pictures, `sources`,
+/// read so.
 struct Job {
     message: MessageId,
     reading: Reading,
-    html: Arc<str>,
+    body: Arc<Body>,
     sources: Vec<ImageSource>,
 }
 
@@ -116,6 +119,8 @@ struct Job {
 struct Prepared {
     message: MessageId,
     reading: Reading,
+    /// What it was made from.
+    body: Arc<Body>,
     page: Page,
     sources: Vec<ImageSource>,
 }
@@ -224,7 +229,10 @@ impl<S: Views> WebPages<S> {
             changed |= self.want(bodies, message, reading, room, &mut heard);
         }
         let prepared: Vec<Prepared> = self.preparer.finished().collect();
-        for Prepared { message, reading, page, sources } in prepared {
+        for Prepared { message, reading, body, page, sources } in prepared {
+            if !self.is_made_from(message, &body) {
+                continue;
+            }
             bodies.name_pictures(message, &sources);
             changed |= self.step(bodies, message, Event::Prepared { reading, page, sources }, &mut heard);
         }
@@ -246,13 +254,15 @@ impl<S: Views> WebPages<S> {
         room: Room,
         heard: &mut Vec<Heard>,
     ) -> bool {
+        let body = bodies.page(message).map(|(body, _)| body);
+        if body.is_some_and(|body| !self.is_made_from(message, body)) {
+            self.pages.remove(&message);
+        }
         let Some(kept) = self.pages.get_mut(&message) else {
             // Made once its body is read.
-            if bodies.page(message).is_none() {
-                return false;
-            }
+            let Some(body) = body.cloned() else { return false };
             let (state, effects) = State::new(reading);
-            self.pages.insert(message, Kept { host: NativeView::new(), room, state });
+            self.pages.insert(message, Kept { body, host: NativeView::new(), room, state });
             return self.apply(bodies, message, effects, heard);
         };
         let moved = kept.room != room;
@@ -260,6 +270,11 @@ impl<S: Views> WebPages<S> {
         let mut changed = moved && self.step(bodies, message, Event::Moved, heard);
         changed |= self.step(bodies, message, Event::Wanted(reading), heard);
         changed
+    }
+
+    /// Whether `message`'s page is there, made from `body`.
+    fn is_made_from(&self, message: MessageId, body: &Arc<Body>) -> bool {
+        self.pages.get(&message).is_some_and(|kept| Arc::ptr_eq(&kept.body, body))
     }
 
     /// Opens each page ready whose host the window took in. True when what the reader shows
@@ -323,10 +338,10 @@ impl<S: Views> WebPages<S> {
     /// Has a worker make `message`'s page safe for `reading`; with none to, its drawing shows for
     /// good instead. True when what the reader shows changed.
     fn prepare(&mut self, bodies: &Bodies, message: MessageId, reading: Reading, heard: &mut Vec<Heard>) -> bool {
-        let job = bodies.page(message).map(|(html, document)| Job {
+        let job = bodies.page(message).map(|(body, document)| Job {
             message,
             reading,
-            html: html.clone(),
+            body: body.clone(),
             sources: document.sources().to_vec(),
         });
         match job.map(|job| self.preparer.ask(job)) {
@@ -372,11 +387,12 @@ impl<S: Views> WebPages<S> {
 
 /// `job`'s page made safe, as its worker makes it.
 fn prepare(job: Job) -> Prepared {
-    let Job { message, reading, html, sources } = job;
+    let Job { message, reading, body, sources } = job;
     let scheme = reading.look.scheme;
-    let original = ore_mime::document::original(&html, scheme, &sources, ore_webview::picture_address);
+    let html = body.html.as_deref().unwrap_or_default();
+    let original = ore_mime::document::original(html, scheme, &sources, ore_webview::picture_address);
     let page = Page::new(&original, &reading.look);
-    Prepared { message, reading, page, sources: original.sources }
+    Prepared { message, reading, body, page, sources: original.sources }
 }
 
 impl App {

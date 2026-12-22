@@ -463,16 +463,24 @@ impl MailStore {
         Ok(())
     }
 
-    /// Lists `message`'s files as it reads whole, `listed`, where its server didn't list them
-    /// ([`Attachments::Unlisted`]): its files can then be kept, opened and saved. Files listed
-    /// already stay as they are.
-    pub fn list_files(&mut self, message: MessageId, listed: Vec<Attachment>) -> Result<(), StoreError> {
+    /// Takes `files` as `message`'s own, as it reads whole, in place of whatever was known of them
+    /// from its server: they can then be kept, opened and saved.
+    pub fn read_files(&mut self, message: MessageId, files: Vec<Attachment>) -> Result<(), StoreError> {
         let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
-        if let Attachments::Unlisted { .. } = known.attachments {
-            let message = Message { attachments: Attachments::Listed(listed), ..known.clone() };
-            self.put(message);
+        let read = Attachments::Read(files);
+        if known.attachments != read {
+            self.put(Message { attachments: read, ..known.clone() });
         }
         Ok(())
+    }
+
+    /// Whether what is known of `message`'s files falls short of what the message itself says of
+    /// them, and its server has it to be read whole. What is written here says them itself.
+    pub fn may_read_more(&self, message: MessageId) -> bool {
+        let read = |message: &Message| matches!(message.attachments, Attachments::Read(_));
+        self.messages.get(&message).is_some_and(|message| !read(message))
+            && self.server_copy(message).is_some()
+            && self.draft(message).is_none()
     }
 
     /// Takes `data` as the bytes of `message`'s file `part`, passing them on to whatever keeps

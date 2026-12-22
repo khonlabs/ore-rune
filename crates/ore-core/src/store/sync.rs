@@ -243,13 +243,15 @@ impl MailStore {
                 let id = message.id;
                 // A server may say a message anew, and sorts it again where it sorts mail itself. Its
                 // size, its list and its Message-ID as written it says each time it lists it: one
-                // Ore kept before it kept those learns them so.
+                // Ore kept before it kept those learns them so. What files it has is Ore's reading
+                // of what the server says, which a later Ore reads better.
                 let said = Message {
                     message_id: message_id(new.message_id),
                     preview: new.preview,
                     size: new.size.or(message.size),
                     list_id: new.list_id.or_else(|| message.list_id.clone()),
                     category: new.category,
+                    attachments: message.attachments.told(new.attachments),
                     ..message.clone()
                 };
                 if said != *message {
@@ -566,7 +568,7 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
 
 /// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags,
 /// preview and size (said by one server, not another) may differ, as they change on a server while
-/// the message stays itself, and a server that lists no files leaves those listed here as they are.
+/// the message stays itself, and so may its files, which are what Ore made of what it was told.
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
     message.from == new.from
         && message.to == new.to
@@ -582,7 +584,6 @@ fn says_the_same(message: &Message, new: &NewMessage) -> bool {
         && message.in_reply_to == new.in_reply_to
         && message.references == new.references
         && message.thread_hint == new.thread_hint
-        && message.attachments.agrees_with(&new.attachments)
 }
 
 #[cfg(test)]

@@ -225,7 +225,9 @@ pub(super) fn worth_fetching(store: &MailStore, arrived: &[MessageId]) -> Vec<Me
 /// to [`AHEAD_FILES`] at most. A larger one downloads when shown.
 pub(super) fn fetches_ahead(message: &Message) -> bool {
     match &message.attachments {
-        Attachments::Listed(listed) => listed.iter().map(|file| file.size).sum::<u64>() <= AHEAD_FILES,
+        Attachments::Listed(listed) | Attachments::Read(listed) => {
+            listed.iter().map(|file| file.size).sum::<u64>() <= AHEAD_FILES
+        }
         Attachments::Unlisted { files } => !files,
     }
 }
@@ -253,17 +255,19 @@ fn keep(store: &mut MailStore, message: MessageId, content: Result<Content, Serv
     Downloaded { message, body }
 }
 
-/// Keeps `message`'s `content`, read whole: its body, the files it carries where its server didn't
-/// list them, and the bytes of each file listed (only those show). Its body.
+/// Keeps `message`'s `content`, read whole: its body, the files it carries, and the bytes of each.
+/// Its body. A draft the person went on with here meanwhile says more than its server's copy, and
+/// stays as it is.
 fn take_whole(store: &mut MailStore, message: MessageId, content: Content) -> Result<Body, StoreError> {
-    store.set_body(message, content.body.clone())?;
-    store.list_files(message, content.attachments)?;
-    let listed: Vec<File> =
-        content.files.into_iter().filter(|file| store.attachment(message, &file.part).is_ok()).collect();
-    for file in listed {
-        store.set_file(message, &file.part, file.data)?;
+    let Content { body, attachments, files, preview: _ } = content;
+    if store.draft(message).is_none() {
+        store.set_body(message, body.clone())?;
+        store.read_files(message, attachments)?;
+        for File { part, data } in files {
+            store.set_file(message, &part, data)?;
+        }
     }
-    Ok(content.body)
+    Ok(body)
 }
 
 #[cfg(test)]

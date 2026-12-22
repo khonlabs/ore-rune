@@ -73,7 +73,7 @@ impl App {
                     self.hand_over(going);
                     false
                 }
-                Done::Body(message, Ok(Some(body))) => self.bodies.arrived(message, Some(body)),
+                Done::Body(message, Ok(Some(body))) => self.body_here(message, body),
                 Done::Body(message, Ok(None)) => self.body_missing(message),
                 Done::Body(message, Err(why)) => {
                     self.tell(format!("Couldn’t read the message: {why}."));
