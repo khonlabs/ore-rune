@@ -7,7 +7,7 @@
 //! ([`Extent`]).
 
 use ore_core::later::Snooze;
-use ore_core::{Action, MailIntent, Message, MessageId};
+use ore_core::{Action, MailIntent, MailStore, Message, MessageId};
 use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem};
@@ -15,10 +15,15 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 use crate::triage::{self, Command, Extent};
 use crate::{Asking, ReaderHost, newest_first};
 
-/// Snooze: a button that opens the times the chosen messages can be snoozed until. `None` for
-/// mail thrown away.
+/// Whether the `chosen` messages can be snoozed: mail thrown away can't.
+pub(crate) fn is_offered(store: &MailStore, chosen: &[&Message]) -> bool {
+    !chosen.is_empty() && triage::discarded(store, chosen).is_none()
+}
+
+/// Snooze: a button that opens the times the chosen messages can be snoozed until, where they can
+/// be.
 pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Menu> {
-    if chosen.is_empty() || triage::discarded(host.store(), chosen).is_some() {
+    if !is_offered(host.store(), chosen) {
         return None;
     }
     let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();

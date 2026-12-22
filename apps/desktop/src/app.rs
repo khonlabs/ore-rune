@@ -491,6 +491,8 @@ impl App {
             | reader::poll_translations(self);
         // After all that moved what the panes show.
         self.follow_calendar_pane();
+        // What the reader asks about mail gone meanwhile goes with it: the window's keys wait on it.
+        let closed = reader::follow_store(self);
         // An answer written under a conversation the reader no longer shows moves on from it.
         let answers_followed = composer::follow_reader(self);
         if composer::comes_up(self) {
@@ -506,6 +508,7 @@ impl App {
             | scheduled
             | changed
             | kept
+            | closed
             | answers_followed
             | mailed
             | signed

@@ -1,5 +1,6 @@
 ---
 sources:
+  - features/reader/src/asking.rs
   - features/reader/src/triage.rs
   - features/reader/src/toolbar.rs
   - features/reader/src/labeling.rs
@@ -30,11 +31,12 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   `delete-forever` ไม่มี `Tx`)
 - **แถบ** — เมลปกติ: Archive · Junk · Trash · Move to…; ใน Junk: Not Junk · Trash · Delete Forever…; ใน Trash:
   Move to Inbox · Delete Forever…; แล้วตามด้วย Read/Unread · Flag
-- **`Asking`** — สิ่งที่ reader รอคำตอบ: `OpenLink` | `OpenFile` | `FileMenu` | `MoveTo` | `LabelAs` | `Snooze` | `DeleteForever(ids)` |
-  `Menu` ทีละอย่าง overlay จึงไม่ซ้อนกัน; เมนู Move to…, Label as… และ Snooze ของแถบไม่ถือ id: มันเป็นของสิ่งที่เลือกอยู่ และขยายไปทั้ง
+- **`Asking`** (`reader/asking.rs`) — สิ่งที่ reader รอคำตอบ คำถามหรือเมนู ทีละอย่าง overlay จึงไม่ซ้อนกัน; เมนู Move to…, Label as… และ Snooze ของแถบไม่ถือ id: มันเป็นของสิ่งที่เลือกอยู่ และขยายไปทั้ง
   conversation เมื่อเลือกคำตอบแล้ว;
   ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของสิ่งที่ reader
-  แสดง จึงจบเมื่อสิ่งที่เลือกเปลี่ยน — `App::choose` เรียก `Reader::leave`
+  แสดง จึงจบเมื่อสิ่งที่เลือกเปลี่ยน — `App::choose` เรียก `Reader::leave` — และเมื่อสิ่งที่มันถามถึงหายไปจาก store (ลบจากมือถือ, account
+  ถูกลบ, ไฟล์ที่ฉบับเต็มไม่มี): `reader::follow_store` ใน `App::poll` ถาม `Asking::stands` ซึ่งทุก variant ต้องตอบ ไม่อย่างนั้น dialog หายแต่คีย์ของ
+  หน้าต่างยังรอคำตอบที่ไม่มีใครเห็น
 - **Move to…** — rune-kit `Menu` ของ mailbox ที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่ All Mail, Flagged,
   Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ และไม่ใช่ที่ที่ทุกข้อความอยู่แล้ว (`MailStore::move_targets`; ข้าม account
   ก็ย้ายไม่ได้) เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก

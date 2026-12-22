@@ -3,7 +3,7 @@
 //! has the assistant read it, once the person has set one up.
 
 use ore_ai::{GivenFile, Offer};
-use ore_core::MessageId;
+use ore_core::{MailStore, MessageId};
 use ore_ui::{Scheme, icons};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{Menu, MenuItem};
@@ -17,6 +17,13 @@ pub(crate) struct FileMenu {
     message: MessageId,
     part: String,
     at: PointerPress,
+}
+
+impl FileMenu {
+    /// Whether its message still has the file it is on.
+    pub(crate) fn is_held(&self, store: &MailStore) -> bool {
+        store.attachment(self.message, &self.part).is_ok()
+    }
 }
 
 /// Opens the menu of `message`'s file `part` where the person pressed it, `at`.

@@ -19,7 +19,7 @@ pub fn press<H: ReaderHost>(host: &mut H, message: MessageId, window: ColorSchem
     let shown = document.map(|document| document.link_texts(href)).unwrap_or_default();
     match LinkCheck::of(href, shown) {
         None => host.open_link(href, tx),
-        Some(check) => host.reader_mut().asking = Some(Asking::OpenLink(check)),
+        Some(check) => host.reader_mut().asking = Some(Asking::OpenLink(message, check)),
     }
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn dialog<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
 }
 
 fn open<H: ReaderHost>(host: &mut H, tx: &mut Tx) {
-    if let Some(Asking::OpenLink(check)) = host.reader_mut().asking.take() {
+    if let Some(Asking::OpenLink(_, check)) = host.reader_mut().asking.take() {
         host.open_link(check.href(), tx);
     }
 }

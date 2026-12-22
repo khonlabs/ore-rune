@@ -39,6 +39,7 @@
 #![forbid(unsafe_code)]
 
 mod answer;
+mod asking;
 mod blocking;
 mod body;
 mod bubble;
@@ -81,18 +82,18 @@ use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, widgets};
-use rune::{Edge, El, Image, NativeView, PointerPress, Tx, col};
+use rune::{Edge, El, Image, NativeView, Tx, col};
 
 pub use ore_page::Picture;
 
+use asking::Asking;
 use chat::Chat;
-use files::{FileCheck, FileMenu};
-use menu::MessagesMenu;
 use summary::Summary;
 use transcript::Transcript;
 use translation::Translations;
 
 pub use answer::answer;
+pub use asking::follow_store;
 pub use conversation::expand_all;
 pub use files::{FileState, ask_before_opening};
 pub use links::press as follow_link;
@@ -381,37 +382,11 @@ impl Arrival {
     }
 }
 
-/// What the reader asks of the person, one thing at a time.
-#[derive(Clone, Debug, PartialEq)]
-enum Asking {
-    /// Whether to open a link that could mislead them.
-    OpenLink(LinkCheck),
-    /// Whether to open a file that could harm them.
-    OpenFile(FileCheck),
-    /// What to do with a file: its context menu is open.
-    FileMenu(FileMenu),
-    /// Where to move the chosen messages, whichever they are when the person says: the Move to…
-    /// menu is open.
-    MoveTo,
-    /// Which labels the chosen messages wear: the Label as… menu is open.
-    LabelAs,
-    /// Until when to snooze the chosen messages: the Snooze menu is open.
-    Snooze,
-    /// Until when to snooze these messages, a row's: its Snooze menu is open, under its button.
-    SnoozeAt(Vec<MessageId>, PointerPress),
-    /// Whether to delete these messages for good.
-    DeleteForever(Vec<MessageId>),
-    /// What to do with messages in the list: their context menu is open.
-    Menu(MessagesMenu),
-    /// Whether to leave the list this message came from.
-    Unsubscribe(MessageId),
-}
-
 impl Reader {
     /// The link waiting for the person's word, if one is.
     pub fn link_check(&self) -> Option<&LinkCheck> {
         match &self.asking {
-            Some(Asking::OpenLink(check)) => Some(check),
+            Some(Asking::OpenLink(_, check)) => Some(check),
             _ => None,
         }
     }

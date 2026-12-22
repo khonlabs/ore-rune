@@ -82,6 +82,11 @@ impl Opened {
 }
 
 impl MessagesMenu {
+    /// The messages it acts on.
+    pub(crate) fn messages(&self) -> &[MessageId] {
+        &self.messages
+    }
+
     /// The messages whose rows the list outlines while the menu is open: none for the toolbar's,
     /// which is on the chosen rows, outlined as chosen already.
     pub(crate) fn outlined(&self) -> &[MessageId] {
