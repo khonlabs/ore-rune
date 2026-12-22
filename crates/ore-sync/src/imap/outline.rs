@@ -3,8 +3,8 @@
 //! before its body is read. And IMAP's flags in the store's terms.
 
 use ore_core::Flags;
+use ore_core::charset::decode_unlabeled;
 use ore_imap::{Single, Structure};
-use ore_mime::charset::decode_unlabeled;
 use ore_mime::content_id;
 use ore_mime::headers::Params;
 use ore_mime::layout::{Leaf, Outline};

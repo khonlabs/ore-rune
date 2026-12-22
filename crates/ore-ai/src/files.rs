@@ -15,6 +15,7 @@ use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use ore_core::charset::decode_unlabeled;
 use ore_core::{Attachment, MailStore, MessageId};
 
 use crate::Source;
@@ -221,7 +222,7 @@ impl ReadFile {
     /// The file written out for a model, under its name; none for one given whole.
     pub(crate) fn written(&self) -> Option<String> {
         (self.kind == Kind::Text).then(|| {
-            let written = fenced("file", &fit(&decoded(&self.data), MOST_OF_A_FILE));
+            let written = fenced("file", &fit(&decode_unlabeled(&self.data), MOST_OF_A_FILE));
             // The name goes into the tag that opens it, without what would close the tag early.
             let name: String = self.name.chars().filter(|c| !matches!(c, '"' | '<' | '>')).collect();
             written.replacen("<file>", &format!("<file name=\"{}\">", single_line(&name)), 1)
@@ -312,21 +313,6 @@ pub(crate) fn given(store: &MailStore, sources: &[Source]) -> Vec<GivenFile> {
 /// them.
 fn is_text(data: &[u8]) -> bool {
     matches!(data, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]) || !data.iter().take(LOOKED_AT).any(|&byte| byte == 0)
-}
-
-/// The text `data` is: UTF-16 where its mark says so, else UTF-8, what isn't either shown as
-/// unreadable.
-fn decoded(data: &[u8]) -> String {
-    let utf16 = |data: &[u8], unit: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|&pair| unit(pair)).collect();
-        String::from_utf16_lossy(&units)
-    };
-    match data {
-        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        data => String::from_utf8_lossy(data).into_owned(),
-    }
 }
 
 #[cfg(test)]

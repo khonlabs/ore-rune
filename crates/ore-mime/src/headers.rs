@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use ore_core::charset::decode_unlabeled;
+
 use crate::transfer::hex_pair;
 use crate::{charset, encoded_word};
 
@@ -83,7 +85,7 @@ fn block_text(block: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(block) {
         Ok(text) => Cow::Borrowed(text),
         Err(_) => {
-            let lines: Vec<String> = block.split(|&b| b == b'\n').map(charset::decode_unlabeled).collect();
+            let lines: Vec<String> = block.split(|&b| b == b'\n').map(decode_unlabeled).collect();
             Cow::Owned(lines.join("\n"))
         }
     }

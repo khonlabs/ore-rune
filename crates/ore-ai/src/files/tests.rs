@@ -139,6 +139,14 @@ fn text_with_a_mark_is_read_as_the_mark_says() {
     assert_eq!(utf16.written().unwrap(), "<file name=\"b.csv\">\nยอดรวม\n</file>");
 }
 
+/// Excel on a Thai Windows saves a CSV in windows-874, one byte a character.
+#[test]
+fn a_thai_csv_saved_by_excel_is_read_as_what_it_says() {
+    let saved: &[u8] = &[0xAA, 0xD7, 0xE8, 0xCD, b',', 0xC2, 0xCD, 0xB4, b'\n']; // ชื่อ,ยอด
+    let read = ReadFile::read(&given("ยอดขาย.csv", Kind::Text), saved.into()).unwrap();
+    assert_eq!(read.written().unwrap(), "<file name=\"ยอดขาย.csv\">\nชื่อ,ยอด\n</file>");
+}
+
 #[test]
 fn bytes_show_how_many_they_are_and_go_out_as_base64() {
     let bytes = Bytes::from(b"%PDF-1.7".to_vec());
