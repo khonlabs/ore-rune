@@ -101,3 +101,17 @@ fn a_copy_left_by_an_upload_whose_answer_was_lost_goes_with_its_draft() {
         [(&Work::DeleteForever, [reference("d1")].as_slice())]
     );
 }
+
+#[test]
+fn a_copy_left_of_a_draft_gone_before_its_answer_was_lost_goes_too() {
+    let mut store = store();
+    save_draft(&mut store);
+    assert_eq!(store.claim_saves(HOME, at(5)).len(), 1);
+    store.discard_draft(&DraftId::new("D-1"), None, at(6));
+    store.lose_answers(HOME, at(7));
+    store.settle_strays(HOME, &SyncScope::Account, at(8));
+
+    let copy = Header { draft_id: Some(DraftId::new("D-1")), ..header("d1", &["Drafts"], 5) };
+    store.apply_changes(HOME, upserts(SyncScope::Mailbox(name("Drafts")), vec![copy])).unwrap();
+    assert_eq!(store.message_named(HOME, &reference("d1")), None);
+}

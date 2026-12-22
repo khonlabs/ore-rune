@@ -180,6 +180,35 @@ fn where_uploading_each_draft_stands_reads_back_as_it_was_saved() {
 }
 
 #[test]
+fn a_draft_whose_upload_may_have_left_a_copy_is_remembered_until_none_may_have() {
+    let (mut store, _, _) = uploading();
+    store.discard_draft(&DraftId::new("D-1"), None, at(11));
+    let mut db = Database::in_memory().unwrap();
+    let changes = store.take_changes();
+    db.save(&changes).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))], "gone since, its answer is yet to come");
+    assert_eq!(loaded, saved(&changes));
+
+    let mut store = MailStore::restore(loaded).unwrap();
+    store.settle_strays(HOME, &SyncScope::Account, at(4_000));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "stray"), 0);
+}
+
+/// Only a try yet to be answered is known to have been in doubt.
+#[test]
+fn a_file_from_before_strays_were_kept_takes_those_its_uploads_may_have_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, _, _) = uploading();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 29);
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))]);
+}
+
+#[test]
 fn a_draft_its_server_refused_reads_back_refused_until_it_is_saved_again_or_let_go() {
     let (mut store, one, two) = uploading();
     let mut db = Database::in_memory().unwrap();

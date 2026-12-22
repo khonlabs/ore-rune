@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     AccountId, Applied, Category, Change, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole,
     Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
-    StoreError, SyncCursor, SyncScope, SyncState, Upload, Wording,
+    StoreError, SyncCursor, SyncScope, SyncState, Wording,
 };
 
 use super::{filing, message_id, same_message_id};
@@ -320,7 +320,7 @@ impl MailStore {
             return if is_draft && is_its_own { DraftsCopy::Of(id) } else { DraftsCopy::Apart };
         }
         let Some(draft) = header.draft_id.as_ref().filter(|_| in_drafts) else { return DraftsCopy::Apart };
-        let in_doubt = self.servers.strays.contains(&(account, draft.clone()));
+        let in_doubt = self.may_have_strayed(account, draft);
         let stray = if in_doubt { DraftsCopy::Stray } else { DraftsCopy::Apart };
         let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
         let Some(id) = own else { return stray };
@@ -330,7 +330,7 @@ impl MailStore {
         }
         match self.servers.uploads.get(&id) {
             // An upload yet to be answered, or that never was, got there.
-            Some(Upload::Going { stage, .. }) if in_doubt || stage.tries() > 0 => DraftsCopy::Of(id),
+            Some(_) if in_doubt => DraftsCopy::Of(id),
             // Saved here since, it is uploaded beside the one written elsewhere: neither is lost.
             Some(_) => DraftsCopy::Apart,
             // Written over elsewhere, it goes with the copy that was its own.

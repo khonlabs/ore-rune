@@ -44,6 +44,7 @@ const STEPS: &[Step] = &[
     |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
     |c| Ok(c.execute_batch(V29)?),
+    |c| Ok(c.execute_batch(V30)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -630,6 +631,24 @@ const V29: &str = "
 ALTER TABLE outbox ADD COLUMN filed_as INTEGER;
 ALTER TABLE server_copy ADD COLUMN wording TEXT;
 ALTER TABLE attachment ADD COLUMN given_name TEXT;
+";
+
+/// The drafts written here whose uploads may have left a copy on their server that Ore wasn't told
+/// of, kept until its server's Drafts has surely been read since. Of those before, only an upload
+/// tried and yet to be answered is known to.
+const V30: &str = "
+CREATE TABLE stray (
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- The draft's id, which its copies carry (ore_core::DraftId).
+    draft TEXT NOT NULL,
+    -- When the last upload of it that may have left one went.
+    since INTEGER NOT NULL,
+    PRIMARY KEY (account, draft)
+) STRICT, WITHOUT ROWID;
+INSERT INTO stray (account, draft, since)
+SELECT message.account, draft.id, upload.at
+FROM upload JOIN draft ON draft.message = upload.message JOIN message ON message.id = upload.message
+WHERE upload.tries > 0;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

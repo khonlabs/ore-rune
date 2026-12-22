@@ -56,6 +56,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
   - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
     `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
+  - draft ที่ upload อาจทิ้งสำเนาไว้บน server โดย Ore ไม่รู้ชื่อ (V30): `stray` (account + draft id → เมื่อไร) ห้อยกับ account ไม่ใช่ `draft` เพราะ
+    ต้องอยู่ต่อหลัง draft ถูกส่งหรือทิ้ง; `Changes::strays()` / `no_strays()` ([ลืมเมื่อไร](../sync/server-copy.md))
   - draft ที่ server ไม่ยอมเก็บ (V14): `refused_draft` (เหตุผลที่ server ให้) ห้อยกับ `draft` เหมือน `upload` และไม่อยู่พร้อมกัน
     ในเมลเดียว (`Upload::Going` เขียน `upload` ลบ `refused_draft`, `Refused` กลับกัน, ไม่มีทั้งสองลบทั้งสอง): ปิด Ore แล้วเปิด
     draft ก็ยังรอใน Outbox

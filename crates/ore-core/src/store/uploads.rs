@@ -46,8 +46,11 @@ impl MailStore {
     /// saved for a draft that moved to another account, whose own upload is another server's to
     /// answer.
     pub fn answer_save(&mut self, save: &DraftSave, outcome: SaveOutcome, now: Timestamp) {
-        if let (SaveOutcome::Later, Some(draft)) = (&outcome, &save.copy.draft) {
-            self.servers.strays.insert((save.account, draft.clone()));
+        if let Some(draft) = save.copy.draft.clone() {
+            match &outcome {
+                SaveOutcome::Saved(_) | SaveOutcome::Refused(_) => self.upload_answered((save.account, draft)),
+                SaveOutcome::Later => self.upload_lost((save.account, draft), now),
+            }
         }
         let stayed = self.messages.get(&save.message).is_some_and(|message| message.account == save.account);
         let asked = match self.servers.uploads.get(&save.message).filter(|_| stayed) {
@@ -153,14 +156,7 @@ impl MailStore {
             return Err(StoreError::UnknownMessage(id));
         }
         let upload = match upload {
-            Upload::Going { stamp, stage } => {
-                if stage.tries() > 0
-                    && let (Some(message), Some(draft)) = (self.messages.get(&id), self.drafts.get(&id))
-                {
-                    self.servers.strays.insert((message.account, draft.id.clone()));
-                }
-                Upload::Going { stamp, stage: stage.reopened() }
-            }
+            Upload::Going { stamp, stage } => Upload::Going { stamp, stage: stage.reopened() },
             refused @ Upload::Refused { .. } => refused,
         };
         self.servers.uploads.insert(id, upload);
@@ -191,6 +187,8 @@ impl MailStore {
             replacing: self.servers.copy(id).map(|copy| copy.reference.clone()),
             tries: stage.tries(),
         };
+        let key = (account, draft.id.clone());
+        self.await_upload(key, now);
         self.set_upload(id, Upload::Going { stamp, stage });
         Some(save)
     }

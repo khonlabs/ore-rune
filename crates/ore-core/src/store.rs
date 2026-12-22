@@ -6,9 +6,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Attachment, Attachments, Body, Deletion, Discarded, Draft, Labeled, Mailbox, MailboxId,
-    MailboxRole, Message, MessageId, NewMessage, Organization, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef,
-    Request, Scope, SentCopy, ServerCopy, SyncScope, ThreadId, Unsendable, Upload,
+    Account, AccountId, Attachment, Attachments, Body, Deletion, Discarded, Draft, DraftId, Labeled, Mailbox,
+    MailboxId, MailboxRole, Message, MessageId, NewMessage, Organization, OutboxId, Progress, Queued, RemoteMailboxId,
+    RemoteRef, Request, Scope, SentCopy, ServerCopy, SyncScope, ThreadId, Unsendable, Upload,
 };
 
 mod accounts;
@@ -34,6 +34,7 @@ mod servers;
 mod snoozing;
 mod sorting;
 mod standing_in;
+mod strays;
 mod succession;
 mod sync;
 mod threading;
@@ -213,6 +214,9 @@ pub struct Saved {
     pub doomed: Vec<(AccountId, RemoteRef, Deletion)>,
     /// Where uploading each draft written here stood whose latest save its server lacked.
     pub uploads: Vec<(MessageId, Upload)>,
+    /// The drafts an upload of may have left a copy on their account's server that no one here was
+    /// told of, each with when the last went.
+    pub strays: Vec<(AccountId, DraftId, Timestamp)>,
     /// The accounts not here whose secret the system's credential store was yet to forget.
     pub secrets_to_forget: Vec<AccountId>,
     /// When each snoozed message was to come back to its inbox.
@@ -276,6 +280,9 @@ impl MailStore {
         }
         for (id, upload) in saved.uploads {
             store.restore_upload(id, upload)?;
+        }
+        for (account, draft, since) in saved.strays {
+            store.restore_stray(account, draft, since)?;
         }
         for id in saved.secrets_to_forget {
             store.list_secret_to_forget(id);
@@ -355,6 +362,10 @@ impl MailStore {
         for key in journal.doomed {
             let deletion = self.servers.doomed.get(&key).copied();
             changes.record_doom(key, deletion);
+        }
+        for key in journal.strays {
+            let since = self.servers.strays.get(&key).map(|stray| stray.since());
+            changes.record_stray(key, since);
         }
         for id in journal.secrets_to_forget {
             changes.record_secret(id, self.secrets_to_forget.contains(&id));

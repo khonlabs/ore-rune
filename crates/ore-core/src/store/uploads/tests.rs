@@ -694,6 +694,57 @@ fn a_copy_an_upload_in_doubt_left_of_a_draft_gone_since_never_comes_back_as_a_dr
     assert_eq!(named(&store, HOME, "D2"), id);
 }
 
+/// Ore closed before the answer came, the draft sent or thrown away moments before.
+#[test]
+fn a_copy_left_of_a_draft_gone_since_never_comes_back_once_ore_opens_again() {
+    for answered_later in [false, true] {
+        let mut store = listed();
+        save(&mut store, "Friday?", 0);
+        let unanswered = claim(&mut store, 5);
+        store.discard_draft(&DraftId::new("D-1"), None, at(6));
+        if answered_later {
+            store.answer_save(&unanswered, SaveOutcome::Later, at(7));
+        }
+
+        let mut store = MailStore::restore(saved(&store.take_changes())).unwrap();
+        store.apply_changes(HOME, account_changes(vec![copy_in_drafts("D1", Some("D-1"), 5)], vec![])).unwrap();
+        assert_eq!(store.message_named(HOME, &reference("D1")), None, "answered: {answered_later}");
+        assert_eq!(store.claim(HOME, at(60)), [delete(&["D1"])], "answered: {answered_later}");
+    }
+}
+
+#[test]
+fn a_draft_whose_upload_was_answered_leaves_nothing_in_doubt() {
+    let mut store = store();
+    save(&mut store, "Friday?", 0);
+    let first = claim(&mut store, 5);
+    assert_eq!(store.take_changes().strays().count(), 1, "from the moment it is handed out");
+    saved_as(&mut store, &first, "D1", 6);
+    let changes = store.take_changes();
+    assert_eq!((changes.strays().count(), changes.no_strays().count()), (0, 1), "its answer names its copy");
+
+    save(&mut store, "Friday at noon?", 20);
+    let second = claim(&mut store, 25);
+    refused(&mut store, &second, 26);
+    assert_eq!(store.take_changes().no_strays().count(), 1, "nor did one refused leave any");
+}
+
+#[test]
+fn every_copy_the_tries_in_doubt_left_goes_whatever_the_last_was_answered() {
+    let mut store = store();
+    let id = save(&mut store, "Friday?", 0);
+    for seconds in [5, 4_000] {
+        let unanswered = claim(&mut store, seconds);
+        store.answer_save(&unanswered, SaveOutcome::Later, at(seconds + 1));
+    }
+    let last = claim(&mut store, 9_000);
+    saved_as(&mut store, &last, "D3", 9_001);
+    let left = vec![copy_in_drafts("D1", Some("D-1"), 5), copy_in_drafts("D2", Some("D-1"), 4_000)];
+    assert_eq!(store.apply_changes(HOME, account_changes(left, vec![])).unwrap().inserted, []);
+    assert_eq!(named(&store, HOME, "D3"), id);
+    assert_eq!(store.claim(HOME, at(9_002)), [delete(&["D1", "D2"])]);
+}
+
 #[test]
 fn names_gone_stale_leave_a_draft_written_here_to_find_its_copy_again() {
     let mut store = store();

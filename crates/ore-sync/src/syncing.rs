@@ -195,9 +195,12 @@ impl Syncing {
             },
             Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
             Done::Synced(Ok(changes)) => {
-                let reading = changes.reading;
+                let (scope, reading) = (changes.scope.clone(), changes.reading);
                 match store.apply_changes(self.account, changes) {
                     Ok(applied) => {
+                        if reading == (Reading::On { more: false }) {
+                            store.settle_strays(self.account, &scope, now);
+                        }
                         let applied = store.keep_muted_out(applied, now);
                         let applied = store.apply_filters(applied, now);
                         if reading != Reading::Back {
