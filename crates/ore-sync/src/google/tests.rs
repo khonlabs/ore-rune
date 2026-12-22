@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ore_net::{FetchError, Method};
 use serde::Deserialize;
 
@@ -11,7 +13,7 @@ static TASKS: Service = Service {
     name: "Tasks",
     reaches: "tasks",
     allows: "keep this account’s tasks",
-    budget: Budget { units: 100, window: jiff::SignedDuration::from_mins(1) },
+    budget: Budget { units: 100, window: Duration::from_secs(60) },
 };
 
 fn google(api: &Arc<Scripted>) -> Google {
@@ -77,14 +79,14 @@ fn a_request_turned_down_for_asking_too_much_is_asked_again_once_the_account_may
     let (google, stopwatch) = timed(&api);
     assert_eq!(google.send(get(), 1).unwrap().status, 200);
     assert_eq!(api.asked().len(), 3);
-    assert_eq!(stopwatch.waits(), [1, 2].map(jiff::SignedDuration::from_secs), "twice as long the second time");
+    assert_eq!(stopwatch.waits(), [1, 2].map(Duration::from_secs), "twice as long the second time");
 
     // Taken since: the next refusal holds the account back as briefly as the first.
     let api = Scripted::answering(vec![answer(200, "{}"), answer(429, "{}"), answer(200, "{}")]);
     let (google, stopwatch) = timed(&api);
     google.send(get(), 1).unwrap();
     google.send(get(), 1).unwrap();
-    assert_eq!(stopwatch.waits(), [jiff::SignedDuration::from_secs(1)]);
+    assert_eq!(stopwatch.waits(), [Duration::from_secs(1)]);
 }
 
 #[test]
@@ -108,7 +110,7 @@ fn every_way_to_the_api_for_an_account_spends_from_one_allowance_of_its_quota() 
     google.clone().send(get(), 30).unwrap();
     assert!(stopwatch.waits().is_empty(), "90 of the 100 units a minute");
     google.clone().send(get(), 30).unwrap();
-    assert_eq!(stopwatch.waits(), [jiff::SignedDuration::from_mins(1)], "room once the first 60 left the minute");
+    assert_eq!(stopwatch.waits(), [Duration::from_secs(60)], "room once the first 60 left the minute");
 }
 
 #[test]

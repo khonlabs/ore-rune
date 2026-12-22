@@ -41,7 +41,7 @@ pub(super) fn sorted(api: &Api, known: &HashSet<RemoteRef>) -> Result<Vec<(Remot
     }
     let mut categories: HashMap<RemoteRef, Category> = HashMap::new();
     for (label, category) in LABELS {
-        for id in messages::under(api, Some(label))? {
+        for id in messages::under(api, label)? {
             categories.entry(RemoteRef::new(id)).or_insert(category);
         }
     }

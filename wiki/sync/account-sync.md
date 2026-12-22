@@ -82,9 +82,10 @@ sources:
   ไม่ยอมบอกไม่ขวางฉบับอื่น (`Reread { answers: Vec<DoubtAnswer>, failure }`: `Read(ReadBack)` | `Later` | `Refused`)
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
   `claim` + `claim_saves` → `Perform`, ว่างทั้งคู่ → `claim_doubtful` → `Reread`, ว่างอีกก็ `Performed` ทันที, `read_on`),
-  `finished(store, done, now) -> Turn` (เอาผลเข้า store: `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
-  `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
-  (ที่มาถึง: อาจเป็น new mail) + `refused` (call ที่
+  `finished(store, done, now) -> Turn` (เอาผลเข้า store: `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `answer`, `answer_save`; ทุก change set ไม่ว่าจากการอ่านต่อ
+  อ่านกลับ หรืออ่านที่สงสัยใหม่ เข้าทางเดียว (`Syncing::take`: `apply_changes` → `keep_muted_out` → `apply_filters`) — `UnknownRemoteMailbox` ของการอ่าน scope คือ
+  `Unlisted`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
+  (ที่มาถึง: อาจเป็น new mail; ทั้งคู่ให้ทีละชุดที่มาด้วยกัน: [บอกเมื่อไร](new-mail.md)) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล — เฉพาะเมื่อ store รับการปฏิเสธนั้น: save
   ใหม่ระหว่างทางไปต่อแทน ไม่มีอะไรต้องบอก);
   `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`); เมลที่อ่านย้อนไม่อยู่ใน
@@ -108,7 +109,7 @@ sources:
   cursor ที่ server ไม่เคยให้ → reset (ไม่บอก vanished: ลืมของเดิมอยู่แล้ว). `window(n)` = server ที่อ่านครั้งแรก list แค่ n ฉบับใหม่สุด
   (ตามเวลาที่มา แล้วชื่อ): cursor `<version> <วินาที> <ชื่อ>` จำฉบับเก่าสุดที่อ่านถึง, อ่านต่อข้ามเมลที่ไม่รู้จักซึ่งเก่ากว่านั้น,
   `older` ให้ batch ใหม่สุดที่เก่ากว่านั้น จนถึงฉบับแรก (`reached_end`). เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
-  (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`; `change_unsaid` = เปลี่ยนโดยไม่มี sync ไหนบอก), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
+  (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`; `change_unsaid`, `put_unsaid` = เปลี่ยนหรือมาโดยไม่มี sync ไหนบอก), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
   ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
   ที่ไม่เคยมีใคร) และเมลที่ส่งถึงตัวเอง (`receiving_at(address)`) เข้า Inbox อีกฉบับ (ไม่มี Bcc, ยังไม่อ่าน); ไม่มี Sent หรือ
   ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน; `file_sent` file สำเนาแบบเดียวกันเมื่อ Sent ยังไม่มี Message-ID

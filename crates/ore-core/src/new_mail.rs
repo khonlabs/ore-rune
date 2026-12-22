@@ -202,7 +202,7 @@ pub fn waits_in_inbox(store: &MailStore, message: &Message) -> bool {
 /// Whether a message dated `received` is recent enough at `now` to be new mail. A date in the
 /// future, by a sender's clock, counts as now: neither held against the message nor letting it pass
 /// for newer than the mail that just came.
-fn is_recent(received: Timestamp, now: Timestamp) -> bool {
+pub fn is_recent(received: Timestamp, now: Timestamp) -> bool {
     now.duration_since(received).max(SignedDuration::ZERO) <= RECENT
 }
 

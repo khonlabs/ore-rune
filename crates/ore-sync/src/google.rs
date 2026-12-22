@@ -36,7 +36,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::SendError;
-use crate::quota::{Budget, Quota, Sent, TRIES, Timer, Units};
+use crate::quota::{Budget, Priority, Quota, Sent, TRIES, Timer, Units};
 
 /// Google's page people sign in on.
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -107,6 +107,8 @@ pub(crate) struct Google {
     tokens: Arc<AccessTokens>,
     service: &'static Service,
     quota: Quota,
+    /// Whom what is asked through it is for.
+    priority: Priority,
 }
 
 impl Google {
@@ -118,7 +120,13 @@ impl Google {
         service: &'static Service,
         timer: Arc<dyn Timer>,
     ) -> Self {
-        Self { http, tokens, service, quota: Quota::new(service.budget, timer) }
+        Self { http, tokens, service, quota: Quota::new(service.budget, timer), priority: Priority::Person }
+    }
+
+    /// The same way, for what Ore reads on its own: it leaves the person room, and goes after what
+    /// they ask.
+    pub fn in_background(&self) -> Self {
+        Self { priority: Priority::Background, ..self.clone() }
     }
 
     /// `request`, costing `units` of the quota, sent with the account's access token, for a request
@@ -199,7 +207,7 @@ impl Google {
     /// `request` sent once the quota has room for `units`, the quota told if the API turned it
     /// down for asking too much. A page in the API's place is no answer: it wasn't asked.
     fn spend(&self, request: &Request, units: Units) -> Result<(Response, Sent), SendError> {
-        let sent = self.quota.spend(units);
+        let sent = self.quota.spend(units, self.priority);
         let response = self.http.send(request).map_err(|error| self.unanswered(error))?;
         if is_page(&response) {
             return Err(SendError::TurnedBack(ServerError::Unavailable(format!(

@@ -140,6 +140,7 @@ fn list(state: &State, query: &Query) -> Reply {
         .filter(|(_, kept)| spam_and_trash || !kept.labels.iter().any(|label| label == SPAM || label == TRASH))
         .filter(|(_, kept)| label.is_none_or(|label| kept.labels.iter().any(|on| on == label)))
         .filter(|(_, kept)| finds(search, kept))
+        .filter(|(id, _)| !state.passed_over.contains(*id))
         .collect();
     hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
     let (from, size) = (query.number("pageToken").unwrap_or(0), query.number("maxResults").unwrap_or(100));
@@ -238,6 +239,7 @@ fn written(record: &Record) -> Value {
         Kind::Deleted => written["messagesDeleted"] = json!([{ "message": message }]),
         Kind::LabelsAdded(labels) => written["labelsAdded"] = json!([{ "message": message, "labelIds": labels }]),
         Kind::LabelsRemoved(labels) => written["labelsRemoved"] = json!([{ "message": message, "labelIds": labels }]),
+        Kind::Untold => {}
     }
     written
 }

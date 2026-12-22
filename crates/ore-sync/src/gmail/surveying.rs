@@ -17,8 +17,9 @@ use super::{categories, messages};
 
 /// How the account's mail stands, and what of it Ore, which holds it as `state` says, lacks and
 /// should have. While mail is yet to be listed before the history is read on, nothing is said to
-/// lack: it is on its way.
+/// lack: it is on its way. No one waits for it.
 pub(super) fn survey(api: &Api, labels: &mut Labels, state: &SyncState) -> Result<Survey, ServerError> {
+    let api = &api.in_background();
     let Standings { every, by_name: standings } = standings(api, labels)?;
     let caught_up = state.progress.cursor.as_ref().and_then(Cursor::of).filter(|cursor| cursor.left == Left::Nothing);
     let Some(cursor) = caught_up else { return Ok(Survey { standings, lacking: Vec::new() }) };
@@ -52,10 +53,10 @@ pub(super) fn standings(api: &Api, labels: &mut Labels) -> Result<Standings, Ser
     for mark in labels::flagging().chain(categories::labels()) {
         telling.insert(mark);
     }
-    let every = messages::under(api, None)?;
+    let every = messages::mail(api)?;
     let mut carried: HashMap<String, Vec<String>> = every.iter().map(|id| (id.clone(), Vec::new())).collect();
     for label in telling {
-        for id in messages::under(api, Some(label))? {
+        for id in messages::under(api, label)? {
             // One not among them came since they were listed: the history says so.
             if let Some(labels) = carried.get_mut(&id) {
                 labels.push(label.to_owned());

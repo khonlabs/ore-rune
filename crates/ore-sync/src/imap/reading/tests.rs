@@ -178,7 +178,11 @@ fn a_cursor_the_session_didnt_write_has_the_mailbox_read_anew() {
     let server = TestServer::new();
     server.deliver("INBOX", &note(1), &[]);
     let state = SyncState {
-        progress: Progress { cursor: Some(SyncCursor::new("imap0 7")), reached_end: true, caught_up: true },
+        progress: Progress {
+            cursor: Some(SyncCursor::new("imap0 7")),
+            reached_end: true,
+            new_since: Some(Timestamp::UNIX_EPOCH),
+        },
         known: HashSet::from([named("INBOX", 101, 1)]),
         ..SyncState::default()
     };

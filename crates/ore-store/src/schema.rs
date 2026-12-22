@@ -44,6 +44,7 @@ const STEPS: &[Step] = &[
     |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
     |c| Ok(c.execute_batch(V29)?),
+    |c| Ok(c.execute_batch(V30)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -630,6 +631,20 @@ const V29: &str = "
 ALTER TABLE outbox ADD COLUMN filed_as INTEGER;
 ALTER TABLE server_copy ADD COLUMN wording TEXT;
 ALTER TABLE attachment ADD COLUMN given_name TEXT;
+";
+
+/// Since when what comes to each scope is new to it (ore_core's `Progress::new_since`), in place of
+/// whether it had been read up to the present: NULL while it hasn't. One that had was so by the
+/// newest mail kept, but for what is dated ahead, scheduled on its server: no mail before that,
+/// found lacking, passes for new.
+const V30: &str = "
+ALTER TABLE sync_progress ADD COLUMN new_since INTEGER;
+UPDATE sync_progress SET new_since = coalesce(
+    (SELECT max(received) FROM message
+     WHERE message.account = sync_progress.account AND received <= unixepoch() * 1000000),
+    0
+) WHERE caught_up;
+ALTER TABLE sync_progress DROP COLUMN caught_up;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

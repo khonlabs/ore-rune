@@ -114,7 +114,7 @@ struct Polled {
     downloaded: Vec<Downloaded>,
     /// The sources downloaded, each with its bytes or why they couldn't be had.
     sourced: Vec<Sourced>,
-    /// The mail that arrived in each account whose pass has ended, to tell of.
+    /// The mail that arrived in each account, to tell of.
     arrived: Vec<(AccountId, Vec<MessageId>)>,
 }
 
@@ -214,8 +214,8 @@ impl Syncs {
         let mut stopped = Vec::new();
         let mut ahead = Vec::new();
         for (&account, line) in &mut self.lines {
-            let mut refused = Refused::default();
-            match line.poll(store, now, &mut refused) {
+            let mut taken = Taken::default();
+            match line.poll(store, now, &mut taken) {
                 Ok(moved) => {
                     polled.changed |= moved;
                     let watch = || store.account(account).and_then(|account| self.servers.watch(account));
@@ -223,11 +223,10 @@ impl Syncs {
                 }
                 Err(Stopped) => stopped.push(account),
             }
-            polled.problems.extend(refused.told(title(store, account)));
-            ahead.extend(line.take_ahead(store));
-            let arrived = line.take_arrived();
-            if !arrived.is_empty() {
-                polled.arrived.push((account, arrived));
+            polled.problems.extend(taken.told(title(store, account)));
+            ahead.extend(worth_fetching(store, &taken.inserted));
+            if !taken.arrived.is_empty() {
+                polled.arrived.push((account, taken.arrived));
             }
         }
         polled.changed |= !stopped.is_empty();
@@ -437,10 +436,6 @@ struct Line {
     jobs: Sender<Job>,
     /// What came of them.
     done: Receiver<Done>,
-    /// The mail new to Ore in the pass under way, some fetched ahead once it ends.
-    inserted: Vec<MessageId>,
-    /// The mail that arrived in the pass under way, told of once it ends.
-    arrived: Vec<MessageId>,
     /// Whether its server is watched, beside the worker.
     watcher: Watcher,
 }
@@ -455,13 +450,13 @@ impl Line {
     fn start(syncing: Syncing, session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
         #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
         let (jobs, done) = serve("ore-sync", session, wake, |session, job| ore_sync::run(session, job))?;
-        Ok(Self { syncing, jobs, done, inserted: Vec::new(), arrived: Vec::new(), watcher: Watcher::new() })
+        Ok(Self { syncing, jobs, done, watcher: Watcher::new() })
     }
 
-    /// Takes in what the worker finished, gathering what the server refused in `refused`, then what
+    /// Takes in what the worker finished, gathering in `taken` what the app is to act on, then what
     /// came due by `now` and what the server told of unasked, handing the worker its next job.
     /// Whether the syncing moved.
-    fn poll(&mut self, store: &mut MailStore, now: Timestamp, refused: &mut Refused) -> Result<bool, Stopped> {
+    fn poll(&mut self, store: &mut MailStore, now: Timestamp, taken: &mut Taken) -> Result<bool, Stopped> {
         let mut moved = false;
         loop {
             let done = match self.done.try_recv() {
@@ -471,10 +466,10 @@ impl Line {
             };
             moved = true;
             let turn = self.syncing.finished(store, done, now);
-            refused.calls.extend(turn.refused);
-            refused.drafts.extend(turn.unsaved);
-            self.inserted.extend(turn.inserted);
-            self.arrived.extend(turn.arrived);
+            taken.refused.extend(turn.refused);
+            taken.unsaved.extend(turn.unsaved);
+            taken.inserted.extend(turn.inserted);
+            taken.arrived.extend(turn.arrived);
             self.hand_over(store, turn.job, now)?;
         }
         let job = self.syncing.wake(store, now);
@@ -484,28 +479,6 @@ impl Line {
             self.handle(store, Event::Pushed(scope), now)?;
         }
         Ok(moved)
-    }
-
-    /// Once a pass has ended, the mail new to Ore in it worth fetching ahead: none when it ended
-    /// short, as its server would give none of it either.
-    fn take_ahead(&mut self, store: &MailStore) -> Vec<MessageId> {
-        match self.syncing.state() {
-            State::Working(_) => Vec::new(),
-            State::Resting { .. } => worth_fetching(store, &std::mem::take(&mut self.inserted)),
-            State::Paused { .. } | State::SignedOut => {
-                self.inserted.clear();
-                Vec::new()
-            }
-        }
-    }
-
-    /// Once a pass has ended, however it ended, the mail that arrived in it: here now, whatever
-    /// came of the rest.
-    fn take_arrived(&mut self) -> Vec<MessageId> {
-        match self.syncing.state() {
-            State::Working(_) => Vec::new(),
-            State::Resting { .. } | State::Paused { .. } | State::SignedOut => std::mem::take(&mut self.arrived),
-        }
     }
 
     /// Moves the syncing on by `event` at `now`, handing the worker the job it starts.
@@ -530,20 +503,20 @@ fn title(store: &MailStore, account: AccountId) -> &str {
     store.account(account).map_or("an account", Account::title)
 }
 
-/// What an account's server refused in the jobs taken in.
+/// What came of the jobs taken in for the app to act on, each as [`Turn`](ore_sync::Turn) has it.
 #[derive(Debug, Default)]
-struct Refused {
-    /// The calls, each with why: what they did is undone here.
-    calls: Vec<(Call, ServerError)>,
-    /// The drafts it wouldn't keep, each with why: they wait in the Outbox.
-    drafts: Vec<(DraftSave, ServerError)>,
+struct Taken {
+    inserted: Vec<MessageId>,
+    arrived: Vec<MessageId>,
+    refused: Vec<(Call, ServerError)>,
+    unsaved: Vec<(DraftSave, ServerError)>,
 }
 
-impl Refused {
-    /// What to tell the person of it, `account` being the account's name: none when the server
-    /// refused nothing.
+impl Taken {
+    /// What to tell the person of what the server refused, `account` being the account's name: none
+    /// when it refused nothing.
     fn told(&self, account: &str) -> impl Iterator<Item = String> + use<> {
-        refusal(account, &self.calls).into_iter().chain(unkept(account, &self.drafts))
+        refusal(account, &self.refused).into_iter().chain(unkept(account, &self.unsaved))
     }
 }
 

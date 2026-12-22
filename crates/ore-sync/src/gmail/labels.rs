@@ -4,9 +4,10 @@
 //!
 //! Other labels are marks, not places. Unread and Starred are a message's flags; Starred is also
 //! the account's Flagged, which follows the flag. Gmail's categories (the Inbox's tabs) are read
-//! apart ([`categories`](super::categories)); chats and its other marks (superstars) are left out.
-//! Gmail has no label for All Mail, every message outside Spam and Trash: its mailbox is made here,
-//! by an id no label has, and never named to Gmail.
+//! apart ([`categories`](super::categories)); its other marks (superstars) are left out. What
+//! carries its label for chats is a message of Google's old chat, and no mail: Ore passes it over
+//! wherever Gmail lists it. Gmail has no label for All Mail, every message outside Spam and Trash:
+//! its mailbox is made here, by an id no label has, and never named to Gmail.
 //!
 //! The labels come and go while Ore reads the mail that carries them, so each read is made against
 //! the labels Gmail lists by then ([`Labels`]).
@@ -25,6 +26,7 @@ pub(super) const SPAM: &str = "SPAM";
 pub(super) const TRASH: &str = "TRASH";
 pub(super) const UNREAD: &str = "UNREAD";
 pub(super) const STARRED: &str = "STARRED";
+pub(super) const CHAT: &str = "CHAT";
 
 /// All Mail's id: Ore's own, since Gmail has no label for it.
 pub(super) const ALL_MAIL: &str = "ore:all-mail";

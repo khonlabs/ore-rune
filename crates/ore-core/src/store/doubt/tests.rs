@@ -91,6 +91,28 @@ fn a_message_found_before_its_mailbox_was_ever_read_is_asked_for_again() {
 }
 
 #[test]
+fn messages_a_list_of_all_the_account_holds_left_out_are_asked_for_by_their_names() {
+    let mut store = listed();
+    let mail = ["here", "left out", "gone"].map(|remote| header(remote, &["INBOX"], 5));
+    let read = |changes| ChangeSet { cursor: Some(cursor("A")), ..changes };
+    store.apply_changes(WORK, read(upserts(SyncScope::Account, mail.into()))).unwrap();
+    let left_out = ["gone", "left out"].map(reference);
+    let listed = ChangeSet { left_out: left_out.to_vec(), ..ChangeSet::new(SyncScope::Account) };
+    store.apply_changes(WORK, read(listed)).unwrap();
+    assert!(store.message_named(WORK, &left_out[0]).is_some(), "neither is taken for gone");
+
+    store.read_on(WORK, &SyncScope::Account, at(10));
+    assert_eq!(store.claim_doubtful(WORK, at(10)), left_out);
+    store
+        .apply_changes(WORK, ChangeSet { vanished: left_out[..1].into(), ..ChangeSet::new(SyncScope::Account) })
+        .unwrap();
+    store.answer_doubtful(WORK, &left_out, &done(), at(11));
+    assert!(store.message_named(WORK, &left_out[0]).is_none(), "its server hasn't got it");
+    assert!(store.message_named(WORK, &left_out[1]).is_some());
+    assert_eq!(store.requests_due(WORK), None);
+}
+
+#[test]
 fn a_message_the_server_cant_say_of_is_asked_for_later_and_one_it_wont_is_let_be() {
     let mut store = listed();
     store.take_thread(HOME, &Cursors::new(), found()).unwrap();
@@ -200,6 +222,52 @@ fn mail_a_survey_finds_ore_lacks_is_asked_for_unless_sync_brings_it_first() {
     store.answer_doubtful(HOME, &[missed.reference], &done(), at(2));
     assert!(store.message_named(HOME, &reference("missed")).is_some());
     assert_eq!(store.requests_due(HOME), Some(at(0)), "only the deletion is left to ask");
+}
+
+/// A survey reads one label after another, so a message moving meanwhile may be in none it read.
+#[test]
+fn a_survey_only_points_out_a_message_deleted_for_good_and_reading_it_decides() {
+    let mut store = listed();
+    let mail = |mailbox| vec![header("w1", &[mailbox], 5)];
+    store.apply_changes(WORK, ChangeSet { cursor: Some(cursor("A")), ..ChangeSet::new(SyncScope::Account) }).unwrap();
+    store.apply_changes(WORK, upserts(SyncScope::Account, mail("INBOX"))).unwrap();
+    store.apply(&MailIntent::one(Action::DeleteForever, named(&store, WORK, "w1")), at(0)).unwrap();
+    let calls = store.claim(WORK, at(0));
+    store.answer(&calls[0], done(), at(1));
+
+    let nowhere = standing(&Header { mailboxes: Vec::new(), ..header("w1", &[], 5) });
+    let survey = Survey { standings: [nowhere].into(), lacking: vec![reference("w1")] };
+    assert_eq!(store.doubt_unlike(WORK, &survey, at(2)), 1);
+    let is_let_go = |store: &MailStore| store.sync_state(WORK, &SyncScope::Account).let_go.contains(&reference("w1"));
+    assert!(is_let_go(&store), "nothing is decided yet");
+
+    let asked = store.claim_doubtful(WORK, at(2));
+    store.apply_changes(WORK, upserts(SyncScope::Account, mail("TRASH"))).unwrap();
+    store.answer_doubtful(WORK, &asked, &done(), at(3));
+    assert!(is_let_go(&store) && store.message_named(WORK, &reference("w1")).is_none(), "in the Trash, it stays gone");
+
+    store.doubt_unlike(WORK, &survey, at(4));
+    let applied = store.apply_changes(WORK, upserts(SyncScope::Account, mail("INBOX"))).unwrap();
+    assert!(!is_let_go(&store) && store.message_named(WORK, &reference("w1")).is_some(), "put back, it is wanted");
+    assert!(applied.arrived.is_empty(), "as mail that had come before");
+}
+
+#[test]
+fn mail_ore_was_found_to_lack_arrives_when_it_came_since_the_account_was_first_read() {
+    let mut store = listed();
+    let read =
+        |mail| ChangeSet { came: Some(Vec::new()), cursor: Some(cursor("A")), ..upserts(SyncScope::Account, mail) };
+    store.apply_changes(WORK, read(vec![header("newest", &["INBOX"], 5)])).unwrap();
+
+    let missed = [header("before", &["INBOX"], 4), header("since", &["INBOX"], 6)];
+    let survey = Survey {
+        standings: missed.iter().map(standing).collect(),
+        lacking: missed.iter().map(|header| header.reference.clone()).collect(),
+    };
+    store.doubt_unlike(WORK, &survey, at(10));
+    let applied = store.apply_changes(WORK, upserts(SyncScope::Account, missed.into())).unwrap();
+    assert_eq!(applied.inserted.len(), 2);
+    assert_eq!(applied.arrived, [named(&store, WORK, "since")], "the other was there all along");
 }
 
 #[test]

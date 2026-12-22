@@ -13,12 +13,14 @@ sources:
 (`RemoteRef`, `RemoteMailboxId`, `SyncCursor` เป็น `Arc<str>` clone ถูก)
 
 - **scope** — `SyncScope::Account` (ทั้ง account ทีเดียว: Gmail history, demo) หรือ `Mailbox(ชื่อ)` (IMAP folder);
-  แต่ละ scope มี `Progress { cursor, reached_end, caught_up }` ของตัวเอง — `caught_up`: เคยอ่านถึงปัจจุบันแล้ว สิ่งที่ change
-  set ถัดไปนำมาจึง "มาถึง" หลังจากนั้น; false ตลอดการอ่านครั้งแรก (อ่านของที่มีอยู่แล้ว) และหลัง reset; `reached_end`: อ่าน
+  แต่ละ scope มี `Progress { cursor, reached_end, new_since }` ของตัวเอง — `new_since`: ตั้งแต่เมื่อไรที่สิ่งที่มายัง scope เป็นของใหม่
+  = เวลาที่ฉบับใหม่สุดจากคนอื่นมา ตอนที่ scope ถูกอ่านถึงปัจจุบันครั้งแรก (ไม่นับฉบับของผู้ใช้เอง: ที่ตั้งเวลาส่งไว้บน Gmail ลงวันที่ล่วงหน้า; ไม่มีฉบับไหน
+  = ทุกอย่างที่มาเป็นของใหม่) เป็นเวลาของ server ทั้งคู่ นาฬิกาของเครื่องจึงไม่เกี่ยว; `None` (`has_caught_up` = false) ตลอดการอ่านครั้งแรก
+  (อ่านของที่มีอยู่แล้ว) และหลัง reset; `reached_end`: อ่าน
   ย้อนถึงฉบับแรกของ scope แล้ว ไม่มีเมลเก่ากว่านี้บน server
 - **`ChangeSet::reading`** — change set บอกว่าอ่านมาอย่างไร: `Reading::On { more }` ต่อจากที่ scope อ่านถึง (`more` = server
   ยังมีอีก ให้อ่าน scope เดิมต่อ) หรือ `Reading::Back` ย้อนลงไปใต้ฉบับเก่าสุดที่อ่านแล้ว (`ChangeSet::older(scope)`): เมลเก่าที่ผู้ใช้
-  ขอ (Load Older)
+  ขอ (Load Older). ที่ยังมีอีกบอกได้ใน `all_since` ว่าเมลที่มาตั้งแต่เมื่อไรครบแล้ว (ที่เหลือเก่ากว่านั้น): เมลใหม่ถูก[บอก](new-mail.md)โดยไม่รอที่เหลือ
 - **`MailStore::replace_mailboxes(account, Vec<RemoteMailbox>)`** — รายการจาก server คือ mailbox ของ account ตอนนี้: จับคู่ด้วย
   ชื่อบน server (เปลี่ยนชื่อ/ย้าย/เปลี่ยน role ได้ `MailboxId` เดิม), ที่ใหม่ได้ id ใหม่, ที่ไม่อยู่ในรายการหายไป
   - ปฏิเสธรายการที่ไม่มี Inbox หรือมีชื่อซ้ำ; รายการเดิมซ้ำ (ลำดับใดก็ได้) ไม่เปลี่ยนอะไร — ไม่มี revision ไม่มี journal
@@ -30,7 +32,8 @@ sources:
   - scope ของ mailbox ที่หายไปถูกลืม (`Changes::removed_progress`)
 - **`MailStore::apply_changes(account, ChangeSet)`** — ทั้งชุดหรือไม่เลย: หา mailbox ทุกชื่อก่อนเปลี่ยนอะไร ชื่อที่ server
   ยังไม่ list → `StoreError::UnknownRemoteMailbox` (coordinator list ใหม่แล้วขอใหม่). ทำตามลำดับ field: `reset` →
-  `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `came` → cursor
+  `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `left_out` → `came` → cursor
+  - `left_out` — ฉบับที่นี่ซึ่งรายการของทั้ง scope ไม่มี: หายไป หรือแค่ถูกข้ามขณะเมลย้ายระหว่างหน้า → สงสัย (`Beside` ที่ไม่มี `as_of`) แล้วถามด้วยชื่อ ไม่ลบเอง
   - `came` — server ที่แยกเมลที่เพิ่งมาออกจากเมลเก่าที่ถูก file ใหม่ได้ (Gmail) บอกชื่อที่มา: ในฉบับที่ใหม่ต่อ Ore มีแค่นั้นที่ "มาถึง";
     `None` = ไม่บอก ถือว่ามาทั้งหมด
   - `changed` — `Change` ของแต่ละเมล (flag และ label ที่เพิ่ม/ออก) สำหรับ server ที่บอกแค่ว่าอะไรเปลี่ยน ไม่บอกว่าเมลเป็นอย่างไร
@@ -64,12 +67,13 @@ sources:
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
-    `Reading::On { more: false }` → `caught_up` (ถึงปัจจุบันแล้ว อยู่อย่างนั้นตลอด batch ของการอ่านครั้งถัดไปจน reset);
-    `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง) และ `reached_end` — `caught_up` คงเดิม, ไม่ reset
+    `Reading::On { more: false }` ครั้งแรก → `new_since` (คงอยู่จน reset);
+    `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง) และ `reached_end` — `new_since` คงเดิม, ไม่ reset
   - คืน `Applied { inserted, arrived }` — `inserted`: เมลที่เข้ามาทั้งฉบับตามลำดับที่ server ให้ ทั้งที่ใหม่สำหรับ Ore และที่แทนฉบับ
     ชื่อเดิม (ไม่นับที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับที่ใหม่สำหรับ Ore เมื่อ change set อ่าน*ต่อ*จาก scope ที่
-    `caught_up` อยู่แล้วและไม่ reset และ `came` ไม่บอกว่าอยู่มาก่อน — ฉบับที่ Ore ได้มาข้าง ๆ sync (`servers.beside`: เปิด conversation,
-    ค้น) มาถึงเมื่อ sync บอกว่ามันมา ครั้งเดียว; การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และการอ่านย้อน
+    `has_caught_up` อยู่แล้วและไม่ reset และ `came` ไม่บอกว่าอยู่มาก่อน — ฉบับที่ Ore ได้มาข้าง ๆ sync (`servers.beside`: เปิด conversation,
+    ค้น) มาถึงเมื่อ sync บอกว่ามันมา ครั้งเดียว; ฉบับที่ `Lacking` (ข้างล่าง) sync ไม่เคยบอกและจะไม่บอกอีก จึงมาถึงตอนที่ถูกอ่านด้วยชื่อ เมื่อ server
+    ได้รับมันหลัง `new_since` (`Progress::is_new`) — ฉบับเก่าที่ติดดาวหรือที่ตกหล่นจากการอ่านครั้งแรกไม่มาถึง; การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และการอ่านย้อน
     (`Reading::Back`, อยู่บน server มาตลอด) จึงไม่มีเมลมาถึง: สิ่งที่อาจเป็น new mail (`ore_core::new_mail`)
 - **`older_mail(scope)`** — `(account, SyncScope)` ที่ list ของ `scope` แสดงซึ่ง server ยังมีเมลเก่ากว่าที่นี่ (มี cursor และยังไม่
   `reached_end`): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;
@@ -89,13 +93,14 @@ sync รู้แค่สิ่งที่ server บอกว่าเปล�
 
 - **`Beside { scope, as_of }`** — เมลที่การค้น/conversation นำมา *ข้าง ๆ* sync (`take_found`) ขณะ scope อ่านถึง `as_of`: sync
   ที่กำลังเดินทางไม่รู้ว่า Ore มีฉบับนี้ จึงทิ้งการเปลี่ยนของมัน. การอ่านต่อครั้งถัดไป (`read_on(account, scope, now)`, สิ่งที่
-  `Effect::Sync` เริ่มจาก) เป็นครั้งแรกที่ sync รู้จักมัน: เริ่มจาก `as_of` พอดี → ไม่พลาดอะไร จบ; เริ่มจากที่อื่น → `Due`.
+  `Effect::Sync` เริ่มจาก) เป็นครั้งแรกที่ sync รู้จักมัน: เริ่มจาก `as_of` พอดี → ไม่พลาดอะไร จบ; เริ่มจากที่อื่น หรือไม่มี `as_of` → `Due` (ทีละชุดแบบเดียวกับ survey).
   คำค้นที่มาถึงช้ากว่า sync ไม่ทับเมลที่ sync นำมาแล้ว และไม่พาฉบับที่ลบถาวรที่นี่ระหว่างที่มันเดินทางกลับมา (`take_found` เก็บเฉพาะฉบับที่
   ยังไม่มีและไม่อยู่ใน `doomed`)
 - **`doubt_unlike(account, &Survey, now)`** — `Survey { standings, lacking }` (`RemoteRef` → `Standing { mailboxes, flags, category }`
   และชื่อที่ Ore ขาดทั้งที่ควรมี) คือ server บอกว่าเมลทั้งหมดของมันเป็นอย่างไร; ฉบับที่ต่างจาก `ServerCopy` (ไม่ใช่จากที่แสดง: สิ่งที่ผู้ใช้เปลี่ยนแล้วรอขออยู่ไม่ใช่ความต่าง) หรือไม่อยู่ในนั้น
   → `Due`. survey อ่านทีละหน้าขณะเมลยังเปลี่ยนอยู่ จึงไม่ถูกเชื่อให้เปลี่ยนหรือลบอะไรเอง แค่ชี้ว่าฉบับไหนต้องอ่านใหม่; `lacking` (ใหม่กว่า
-  ฉบับเก่าสุดที่อ่านย้อนถึง หรือติดดาว: Flagged แสดงทุกฉบับไม่ว่าเก่าแค่ไหน) → `Lacking`; ที่เก่ากว่านั้นเป็นเรื่องของ Load Older
+  ฉบับเก่าสุดที่อ่านย้อนถึง หรือติดดาว: Flagged แสดงทุกฉบับไม่ว่าเก่าแค่ไหน) → `Lacking`; ที่เก่ากว่านั้นเป็นเรื่องของ Load Older;
+  ฉบับที่ลบถาวรที่นี่แต่ survey ไม่เห็นใน Trash (อาจแค่ย้ายระหว่างหน้า) ก็แค่ถูกถาม (`is_doomed`) — ฉบับที่อ่านใหม่เป็นตัวตัดสินว่าถูกเอากลับมาจริงหรือไม่ (`stays_deleted`)
 - **`Due(Stage)` / `Lacking(Stage)`** — มีที่นี่แล้วอาจไม่ตรง / ไม่มีที่นี่ (sync นำมาก่อน → หายสงสัย); `claim_doubtful` แจกครั้งละไม่เกิน 20 ฉบับเป็น `Job::Reread` ของมันเอง (`requests_due` นับด้วย) เมื่อไม่มีอะไร
   ของผู้ใช้รอขออยู่: สิ่งที่ผู้ใช้ทำได้คำตอบก่อนเสมอ และปิดแอปไม่ต้องรอการอ่านใหม่. ที่เกินรอชุดละ 30 วินาที ให้ quota ของ server เหลือ
   สำหรับสิ่งที่ผู้ใช้ทำ; `answer_doubtful`: อ่านแล้ว/ปฏิเสธ → หายสงสัย, `Later` → ลองใหม่แบบ request อื่น
