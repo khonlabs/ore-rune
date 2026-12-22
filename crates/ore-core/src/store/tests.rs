@@ -527,6 +527,41 @@ fn the_providers_conversation_id_wins() {
     assert_eq!(store.conversation(c), [c]);
 }
 
+/// Two conversations about "Plans" that Gmail keeps apart, as it does once one is long: "<a@x>" in
+/// the older, "<b@x>" and "<c@x>" in the newer, which names the older's message too.
+fn split_by_the_provider(store: &mut MailStore) -> [MessageId; 3] {
+    let mut hinted = |seconds, id: &str, parent: &str, hint: &str| {
+        let message = reply(LABELS, &[L_INBOX], seconds, "Plans", id, parent);
+        store.ingest(NewMessage { thread_hint: Some(hint.to_owned()), ..message }).unwrap()
+    };
+    [hinted(100, "<a@x>", "", "t1"), hinted(200, "<b@x>", "<a@x>", "t2"), hinted(300, "<c@x>", "<b@x>", "t2")]
+}
+
+#[test]
+fn an_answer_joins_the_conversation_it_answers_and_no_other_the_provider_keeps_apart() {
+    let mut store = store();
+    let [a, b, c] = split_by_the_provider(&mut store);
+    let ancestors = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+
+    // Written here, it has no conversation id of the provider's yet.
+    let answer = NewMessage {
+        references: ancestors(&["<a@x>", "<b@x>", "<c@x>"]),
+        ..reply(LABELS, &[L_INBOX], 400, "Re: Plans", "<d@x>", "<c@x>")
+    };
+    let answer = store.ingest(answer).unwrap();
+    assert_eq!(store.conversation(a), [a]);
+    assert_eq!(store.conversation(c), [b, c, answer]);
+
+    // Its parent isn't here, so the nearest of its ancestors that is decides.
+    let orphan = NewMessage {
+        references: ancestors(&["<a@x>", "<b@x>", "<gone@x>"]),
+        ..reply(LABELS, &[L_INBOX], 500, "Re: Plans", "<e@x>", "<gone@x>")
+    };
+    let orphan = store.ingest(orphan).unwrap();
+    assert_eq!(store.conversation(a), [a]);
+    assert_eq!(store.conversation(orphan), [b, c, answer, orphan]);
+}
+
 #[test]
 fn junk_cannot_slip_into_a_conversation_by_its_references() {
     let mut store = store();

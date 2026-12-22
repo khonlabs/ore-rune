@@ -199,6 +199,21 @@ impl Selection {
         Carried(self.menu_targets(row))
     }
 
+    /// The same choice with each message called as `now` calls it: one that gave way to another goes
+    /// on chosen, and open, as that one ([`MailStore::goes_on_as`](crate::MailStore::goes_on_as)).
+    pub fn renamed(&self, now: impl Fn(MessageId) -> MessageId) -> Self {
+        match self {
+            Self::None => Self::None,
+            Self::Closed(message) => Self::Closed(now(*message)),
+            Self::One(message) => Self::One(now(*message)),
+            Self::Several(Several { messages, anchor, focus }) => Self::Several(Several {
+                messages: messages.iter().copied().map(&now).collect(),
+                anchor: now(*anchor),
+                focus: now(*focus),
+            }),
+        }
+    }
+
     /// Whether the same messages are chosen in both, wherever a run starts and ends.
     fn chooses_as(&self, other: &Self) -> bool {
         match (self, other) {

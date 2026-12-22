@@ -28,9 +28,9 @@ sources:
   - ทางไป server อาจเปิดอีกครั้ง (`app/sync/reconnecting`): เครื่องตื่นจาก sleep (`on_power`), network กลับมาหรือเปลี่ยน
     (`on_network_change` ขณะ online) → connection จากก่อนนั้นอาจตายแล้วโดยไม่มีอะไรบอก: `Servers::let_go` ทิ้งที่เก็บไว้ใช้ซ้ำ,
     ทุก watch ถูกปล่อย (`Watcher::let_go`) แล้ว `Reconnect` ทุก account และปฏิทิน
-  - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`Refused::told`): call ("… refused your change to a message, so it’s undone. …")
-    และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); หยุดพักเงียบ ๆ (สถานะของ account
-    บอกเอง)
+  - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`sync/refused.rs`, `Refused::told`): call ("… refused your change to a message, so it’s
+    undone. …") และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); ที่เลิกเพราะไม่เคยได้คำตอบที่อ่านออกบอกแยกกัน
+    ("Ore couldn’t tell whether … took your change …"): server อาจทำไปแล้ว ไม่ได้ปฏิเสธ; หยุดพักเงียบ ๆ (สถานะของ account บอกเอง)
   - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
     `stopped` จน Get Mail เริ่ม worker ใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`), สิ่งที่
     ถามไปแล้วไม่มีคำตอบ → `store.lose_answers`; worker ใหม่เริ่มจาก `Syncing::restarted` (อ่านก่อน ส่ง request ทีหลัง): การเปลี่ยนที่

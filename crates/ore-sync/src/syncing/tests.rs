@@ -285,6 +285,35 @@ fn a_full_pass_with_a_server_in_reach_leaves_mail_waiting_its_turn() {
 }
 
 #[test]
+fn an_answer_that_arrives_brings_back_the_conversation_snoozed_even_one_a_filter_reads() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let inbox = store.mailbox_named(ACCOUNT, &name("INBOX")).unwrap().id;
+    let criteria = Criteria::from("ploy@example.com");
+    let filter = Filter { criteria, actions: Actions { mark_read: true, ..Actions::default() } };
+    for (remote, filters, seconds) in [("m1", Vec::new(), 10), ("m2", vec![filter], 40)] {
+        store.edit_account(ACCOUNT, AccountEdit::Filters(filters)).unwrap();
+        let snoozed = named(&store, remote);
+        store.apply(&MailIntent::one(Action::Snooze { until: at(9_000) }, snoozed), at(seconds)).unwrap();
+        let job = syncing.wake(&mut store, at(seconds + 5));
+        work(&mut syncing, &mut store, &server, job, at(seconds + 5));
+        assert!(!store.message(snoozed).unwrap().is_filed_in(inbox));
+
+        let answered = server.message(&reference(remote)).unwrap();
+        let answer = Header {
+            subject: answered.subject.clone(),
+            in_reply_to: answered.message_id,
+            ..header(&format!("answer to {remote}"), "INBOX", 60)
+        };
+        server.put(answer);
+        let job = syncing.handle(&mut store, Event::Refresh, at(seconds + 10));
+        work(&mut syncing, &mut store, &server, job, at(seconds + 10));
+        assert!(store.message(snoozed).unwrap().is_filed_in(inbox), "{remote}");
+        assert_eq!(store.snoozed_until(snoozed), None, "{remote}");
+    }
+}
+
+#[test]
 fn a_change_the_server_refuses_is_undone_here_and_told() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
@@ -296,6 +325,21 @@ fn a_change_the_server_refuses_is_undone_here_and_told() {
     assert!(!store.message(m1).unwrap().is_read(), "back as the server has it");
     assert_eq!(turn.refused.len(), 1);
     assert!(matches!(turn.refused[0].1, ServerError::Refused(_)));
+}
+
+#[test]
+fn a_message_the_server_wont_change_undoes_nothing_of_what_was_done_to_the_rest_with_it() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.protect(reference("m2"));
+    let all = ["m1", "m2", "m3"].map(|remote| named(&store, remote));
+    store.apply(&MailIntent::new(Action::MarkRead(true), all), at(10)).unwrap();
+    let job = syncing.wake(&mut store, at(15));
+    let turn = work(&mut syncing, &mut store, &server, job, at(15));
+    assert_eq!(all.map(|id| store.message(id).unwrap().is_read()), [true, false, true]);
+    assert_eq!(turn.refused.len(), 1);
+    assert_eq!(turn.refused[0].0.references, [reference("m2")]);
+    assert_eq!(store.pending_work(ACCOUNT).changes, 0);
 }
 
 #[test]

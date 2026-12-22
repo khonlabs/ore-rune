@@ -181,38 +181,43 @@ impl MailStore {
     }
 
     /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
-    /// again since stays where it is now, its snooze with it, and one deleted since stays gone.
-    /// Taken back before its server was asked, a change never reaches it; after, the server is asked
-    /// to change it back.
+    /// again since stays where it is now, its snooze with it, and one deleted since stays gone. What
+    /// was done to a message that gave way to another since is taken back of that one. A mailbox gone
+    /// since is left out, and a message whose folder is gone stays where it is. Taken back before its
+    /// server was asked, a change never reaches it; after, the server is asked to change it back.
     pub fn undo(&mut self, undo: &Undo, now: Timestamp) {
-        let mut moved_again = Vec::new();
+        let mut stays = Vec::new();
         for change in &undo.changes {
-            let Some(message) = self.message(change.message) else { continue };
+            let id = self.goes_on_as(change.message);
+            let Some(message) = self.message(id) else { continue };
             let Some(account) = self.account(message.account) else { continue };
-            let Some(mut back) = Reversal::between(&change.after, &change.before, account.organization) else {
-                continue;
-            };
-            if back.refile.is_some() && !self.lies_as_left(message, &change.after, account) {
-                back.refile = None;
-                moved_again.push(change.message);
+            let Some(back) = Reversal::between(&change.after, &change.before, account.organization) else { continue };
+            let as_left = self.lies_as_left(message, &change.after, account);
+            let refiles = back.refile.is_some();
+            let back = back.within(|mailbox| as_left && self.check_filing(account.id, &[*mailbox]).is_ok());
+            if refiles && back.as_ref().is_none_or(|back| back.refile.is_none()) {
+                stays.push(id);
             }
-            let (stands, placement) = (Placement::of(message), back.applied_to(&Placement::of(message)));
-            if placement != stands {
-                self.place(change.message, &placement, now);
+            let stands = Placement::of(message);
+            if let Some(placement) = back.map(|back| back.applied_to(&stands)).filter(|placement| *placement != stands)
+            {
+                self.place(id, &placement, now);
             }
         }
-        for snooze in undo.snoozes.iter().filter(|snooze| !moved_again.contains(&snooze.message)) {
-            if self.message(snooze.message).is_some() && self.snoozed_until(snooze.message) == snooze.after {
-                self.set_snooze(snooze.message, snooze.before);
+        for snooze in &undo.snoozes {
+            let id = self.goes_on_as(snooze.message);
+            if !stays.contains(&id) && self.message(id).is_some() && self.snoozed_until(id) == snooze.after {
+                self.set_snooze(id, snooze.before);
             }
         }
         for mute in &undo.mutes {
-            if self.message(mute.message).is_some() && self.mutes.contains(&mute.message) == mute.muted {
-                self.set_muted(mute.message, !mute.muted);
+            let id = self.goes_on_as(mute.message);
+            if self.message(id).is_some() && self.mutes.contains(&id) == mute.muted {
+                self.set_muted(id, !mute.muted);
             }
         }
         for mute in undo.mutes.iter().filter(|mute| !mute.before) {
-            self.let_muted_in(mute.message, now);
+            self.let_muted_in(self.goes_on_as(mute.message), now);
         }
         for sort in &undo.sorts {
             let account = self.account(sort.account);
@@ -236,11 +241,17 @@ impl MailStore {
         }
     }
 
-    /// Shows message `id` filed and flagged as `placement` says, changed so at `now`.
+    /// Shows message `id` filed and flagged as `placement` says, changed so at `now`. Mail is only
+    /// ever filed in its own account's mailboxes: whoever places it sees to that, and a placement
+    /// that names any other would leave mail no list shows and no disk takes, so it moves nothing.
     pub(super) fn place(&mut self, id: MessageId, placement: &Placement, now: Timestamp) {
         let Some(message) = self.message(id) else { return };
         let mut message = message.clone();
-        message.mailboxes = placement.mailboxes.clone();
+        let filing = self.check_filing(message.account, &placement.mailboxes);
+        debug_assert_eq!(filing, Ok(()), "mail is filed in mailboxes that are there");
+        if filing.is_ok() {
+            message.mailboxes = placement.mailboxes.clone();
+        }
         message.flags = placement.flags;
         self.put(message);
         self.changed_here(id, now);

@@ -3,6 +3,7 @@ sources:
   - crates/ore-core/src/change.rs
   - crates/ore-core/src/request.rs
   - crates/ore-core/src/store/requests.rs
+  - crates/ore-core/src/store/thrown_away.rs
 ---
 
 # สิ่งที่ขอ server (`ore_core::{change, request}`, `store/requests.rs`)
@@ -21,7 +22,12 @@ sources:
   หลายการเปลี่ยนต่อเมลเดียว → ขอครั้งเดียว; server เปลี่ยนเองตรงกับที่รอ → ไม่ต้องขอ
 - **server เปลี่ยนข้างใต้** (`apply_changes`, คำตอบ, การปฏิเสธ, listing) — คำนวณการเปลี่ยนที่รอจากฐานเดิมก่อน แล้ววางทับ
   ฐานใหม่ (`show_over`): flag ที่ตั้งที่นี่คงอยู่ไม่ว่า server เปลี่ยนตัวอื่นอย่างไร; ปฏิเสธ → ทิ้ง request เมลกลับไปแสดงตาม server
-  พร้อมสิ่งที่รอวางทับ (rollback อัตโนมัติ ไม่ต้องเก็บ snapshot)
+  พร้อมสิ่งที่รอวางทับ (rollback อัตโนมัติ ไม่ต้องเก็บ snapshot); archive ที่ถูกปฏิเสธพาเมลกลับมาใน Inbox จึงจบ snooze และการปิดเสียงที่มากับมัน
+  ด้วย (`drop_request`)
+- **ถูกทิ้งที่อื่น** (`store/thrown_away.rs`) — server บอกว่าเมลเพิ่งไปอยู่ใน Trash/Junk ขณะที่การเปลี่ยนที่นี่ยังไม่ถูกขอ (รออยู่ หรือเป็น request ที่
+  ยัง `Due`): ส่วนที่ file มันตามที่ที่มันเคยอยู่ถูกทิ้ง (label: INBOX ที่จะติด; folder: การย้าย) เมลจึงอยู่ในที่ทิ้ง ไม่ถูกพากลับมา —
+  snooze ที่ถึงเวลาตอนเปิด Ore ปลุกเมลก่อนที่ server จะได้บอก; flag และ label อื่นยังไป และการเปลี่ยนที่เอ่ยถึง Trash/Junk เอง (ทิ้งที่นี่,
+  เอาออกที่นี่) ยืนตามเดิม
 - **`HOLD` (5 s)** — การเปลี่ยนรอก่อนขอ server พอให้กด Undo ทัน; DeleteForever ไม่รอ (undo ไม่ได้); `end_hold(now)` จบการรอของ
   ทุกการเปลี่ยนและทุก draft ที่รอ upload เมื่อผู้ใช้หันไปจาก Ore หรือปิดมัน (ที่รอลองใหม่รอต่อ)
 - **`claim(account, now) -> Vec<Call>`** — สิ่งที่ถึงเวลา: การเปลี่ยนที่พ้น hold และไม่มี request นำหน้า กลายเป็น request;
@@ -43,5 +49,7 @@ sources:
   Gmail) → `Trashed { since }`: ยังหายไปจากที่นี่ตราบที่มันอยู่ใน Trash (`stays_deleted`; ไม่งั้น sync ถัดไปเอามันกลับมาใน Trash), ถูกหยิบออกจาก
   Trash ที่อื่น → กลับมา, ลืมหลัง `TRASH_KEPT` (45 วัน: Gmail ลบเองที่ 30)
 - เมลหายจาก server หรือถูกแทน → สิ่งที่ขออยู่ไปด้วย; mailbox ที่หาย/กลายเป็น role ที่ไม่ file อะไร → request หรือการเปลี่ยนที่รอ
-  เสียเฉพาะส่วนที่เอ่ยถึงมัน (`Change::without`; flag และ label อื่นยังไป); `requests_due(account)` บอกเวลาที่ควรมา claim ครั้งถัดไป; `pending_work` นับสิ่งที่ยังไม่ถึง server
+  เสียเฉพาะส่วนที่เอ่ยถึงมัน (`Change::without`; flag และ label อื่นยังไป); undo หลัง mailbox หายคืนเท่าที่ยังคืนได้ (`Change::within`:
+  label ที่หายไม่ถูกติดกลับ, folder ที่หาย → เมลอยู่ที่เดิมพร้อม snooze ของมัน) และ `place` ไม่ file เมลใน mailbox ที่ไม่มีอยู่: disk ไม่รับ
+  ทั้งชุดที่ save ด้วยกัน; `requests_due(account)` บอกเวลาที่ควรมา claim ครั้งถัดไป; `pending_work` นับสิ่งที่ยังไม่ถึง server
   (Settings ถามก่อนลบ account)

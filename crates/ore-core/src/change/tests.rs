@@ -79,3 +79,18 @@ fn a_change_names_its_mailboxes_as_the_server_does_or_not_at_all() {
     let unnamed = Change { refile: Some(Refile::To(vec![TRAVEL])), ..change };
     assert_eq!(unnamed.named(remote), None);
 }
+
+#[test]
+fn a_change_taken_back_keeps_each_part_the_mailboxes_left_allow() {
+    let labels = |add: &[MailboxId], remove: &[MailboxId]| Change {
+        set: Flags::empty(),
+        clear: Flags::empty(),
+        refile: Some(Refile::Labels { add: add.to_vec(), remove: remove.to_vec() }),
+    };
+    let there = |mailbox: &MailboxId| *mailbox != TRAVEL;
+    assert_eq!(labels(&[INBOX, TRAVEL], &[DESIGN]).within(there), Some(labels(&[INBOX], &[DESIGN])));
+    assert_eq!(labels(&[TRAVEL], &[]).within(there), None);
+
+    let moved = Change { set: Flags::SEEN, clear: Flags::empty(), refile: Some(Refile::To(vec![TRAVEL])) };
+    assert_eq!(moved.clone().within(there), Some(Change { refile: None, ..moved }), "read, and where it is");
+}

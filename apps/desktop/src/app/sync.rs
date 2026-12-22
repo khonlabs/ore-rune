@@ -38,7 +38,7 @@ use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, State, Status};
-use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, ServerError, Timestamp, Work};
+use ore_core::{Account, AccountId, MailStore, MessageId, ServerError, Timestamp};
 use ore_feature_composer as composer;
 use ore_sync::{Done, Job, Pace, Session, Syncing, Transport};
 use ore_ui::format;
@@ -50,6 +50,7 @@ use crate::App;
 use calendars::CalendarSyncs;
 pub(crate) use downloads::Sourced;
 use downloads::{Downloaded, Downloads, Finished, Wanted, worth_fetching};
+use refused::Refused;
 use searching::Searching;
 use surveys::Surveys;
 use threads::Threads;
@@ -63,6 +64,7 @@ pub(crate) mod nearby;
 mod older;
 mod providers;
 mod reconnecting;
+mod refused;
 mod searching;
 mod surveys;
 mod threads;
@@ -223,7 +225,7 @@ impl Syncs {
                 }
                 Err(Stopped) => stopped.push(account),
             }
-            polled.problems.extend(taken.told(title(store, account)));
+            polled.problems.extend(taken.refused.told(title(store, account)));
             ahead.extend(worth_fetching(store, &taken.inserted));
             if !taken.arrived.is_empty() {
                 polled.arrived.push((account, taken.arrived));
@@ -490,8 +492,8 @@ impl Line {
             };
             finished = true;
             let turn = self.syncing.finished(store, done, now);
-            taken.refused.extend(turn.refused);
-            taken.unsaved.extend(turn.unsaved);
+            taken.refused.calls.extend(turn.refused);
+            taken.refused.drafts.extend(turn.unsaved);
             taken.inserted.extend(turn.inserted);
             taken.arrived.extend(turn.arrived);
             self.hand_over(store, turn.job, now)?;
@@ -533,41 +535,7 @@ fn title(store: &MailStore, account: AccountId) -> &str {
 struct Taken {
     inserted: Vec<MessageId>,
     arrived: Vec<MessageId>,
-    refused: Vec<(Call, ServerError)>,
-    unsaved: Vec<(DraftSave, ServerError)>,
-}
-
-impl Taken {
-    /// What to tell the person of what the server refused, `account` being the account's name: none
-    /// when it refused nothing.
-    fn told(&self, account: &str) -> impl Iterator<Item = String> + use<> {
-        refusal(account, &self.refused).into_iter().chain(unkept(account, &self.unsaved))
-    }
-}
-
-/// What to tell the person when `account`'s server refused the calls in `refused`, each with why:
-/// what they did is undone here. None when it refused nothing.
-fn refusal(account: &str, refused: &[(Call, ServerError)]) -> Option<String> {
-    let (_, why) = refused.first()?;
-    let count: usize = refused.iter().map(|(call, _)| call.references.len()).sum();
-    let deleting = refused.iter().all(|(call, _)| call.work == Work::DeleteForever);
-    Some(match (deleting, count) {
-        (true, 1) => format!("{account} refused to delete a message for good, so it’s back. {why}"),
-        (true, count) => format!("{account} refused to delete {count} messages for good, so they’re back. {why}"),
-        (false, 1) => format!("{account} refused your change to a message, so it’s undone. {why}"),
-        (false, count) => format!("{account} refused your changes to {count} messages, so they’re undone. {why}"),
-    })
-}
-
-/// What to tell the person when `account`'s server refused to keep the drafts in `unkept`, each
-/// with why: they wait in the Outbox, kept on this computer. None when it kept every one.
-fn unkept(account: &str, unkept: &[(DraftSave, ServerError)]) -> Option<String> {
-    let (save, why) = unkept.first()?;
-    Some(match (unkept.len(), save.copy.subject.trim()) {
-        (1, "") => format!("{account} refused to keep your draft, so it waits in the Outbox. {why}"),
-        (1, subject) => format!("{account} refused to keep your draft “{subject}”, so it waits in the Outbox. {why}"),
-        (count, _) => format!("{account} refused to keep {count} of your drafts, so they wait in the Outbox. {why}"),
-    })
+    refused: Refused,
 }
 
 impl App {
@@ -596,6 +564,9 @@ impl App {
             self.tell(problem);
         }
         let read = self.finish_threads();
+        if polled.changed || read {
+            self.follow_successors();
+        }
         let calendared = self.poll_calendars(at);
         match self.syncs.next_wake(&self.store, &self.calendars) {
             Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),

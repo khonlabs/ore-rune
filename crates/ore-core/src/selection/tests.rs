@@ -337,3 +337,15 @@ fn checking_the_open_message_leaves_it_and_picking_one_does_too() {
     let mut selection = Selection::None;
     assert_eq!(step(&mut selection, Event::Pick(vec![m(2)]), &rows()), Effect::Left);
 }
+
+#[test]
+fn what_is_chosen_goes_on_as_the_messages_that_took_its_place() {
+    let now = |message: MessageId| if message == m(2) { m(9) } else { message };
+    assert_eq!(after([Event::Choose(m(2))]).renamed(now), Selection::One(m(9)));
+    assert_eq!(after([Event::Choose(m(2)), Event::Close]).renamed(now), Selection::Closed(m(9)));
+
+    let run = after([Event::Choose(m(2)), Event::ExtendTo(m(4))]).renamed(now);
+    assert_eq!(chosen(&run), [3, 4, 9]);
+    let listed = [m(1), m(9), m(3), m(4), m(5)];
+    assert_eq!(chosen(&on(run, Event::ExtendTo(m(5)), &listed)), [3, 4, 5, 9], "a run still starts from it");
+}

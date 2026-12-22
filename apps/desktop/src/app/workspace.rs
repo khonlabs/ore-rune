@@ -127,6 +127,7 @@ impl App {
         } else {
             message_list::search_for(self, &search);
         }
+        let selection = selection.renamed(|message| self.store.goes_on_as(message));
         if selection.messages().all(|message| self.store.message(message).is_some()) {
             self.selection = selection;
         }

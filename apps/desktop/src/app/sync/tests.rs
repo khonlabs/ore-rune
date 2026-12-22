@@ -11,8 +11,8 @@ use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
     Account, AccountId, Action, Address, Attachments, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
-    MailIntent, MailboxId, MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_composer as composer;
 use ore_feature_settings::Removal;
@@ -26,7 +26,7 @@ use ore_ui::format;
 use rune::{Key, Runtime};
 
 use super::watching::Watcher;
-use super::{Providers, Revoker, Servers, demo, unkept};
+use super::{Providers, Revoker, Servers, demo};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
@@ -589,30 +589,6 @@ fn a_draft_open_here_that_its_server_let_go_is_asked_about_and_put_back_only_if_
 }
 
 #[test]
-fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
-    let why = ServerError::Refused("It’s full.".to_owned());
-    let unkept_titled = |subjects: &[&str]| -> Vec<(DraftSave, ServerError)> {
-        let save = |subject: &&str| DraftSave {
-            account: SYNCED,
-            message: MessageId(1),
-            copy: OutgoingMessage { subject: (*subject).to_owned(), ..OutgoingMessage::default() },
-            stamp: stamp(format::now()),
-            mailbox: name("Drafts"),
-            flags: Flags::DRAFT,
-            tries: 1,
-        };
-        subjects.iter().map(|subject| (save(subject), why.clone())).collect()
-    };
-    assert_eq!(unkept("Home", &[]), None);
-    let told = |subjects: &[&str]| unkept("Home", &unkept_titled(subjects)).unwrap();
-    assert_eq!(told(&[" "]), "Home refused to keep your draft, so it waits in the Outbox. It’s full.");
-    assert_eq!(
-        told(&["Plans", "Lunch"]),
-        "Home refused to keep 2 of your drafts, so they wait in the Outbox. It’s full."
-    );
-}
-
-#[test]
 fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wakes() {
     let server = server();
     let (mut rt, woken) = synced(&server);
@@ -906,6 +882,33 @@ fn new_mail_is_downloaded_ahead_so_that_it_opens_without_its_server() {
     open(&mut rt, &woken, MailboxRole::Inbox, "m1");
     assert!(shows(&rt, "Lunch at noon?"));
     assert_eq!(server.calls(), after_the_pass, "downloaded with the pass that brought it");
+}
+
+#[test]
+fn the_message_open_stays_open_as_its_server_says_it_anew_and_what_was_done_to_it_can_be_taken_back() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let before = open(&mut rt, &woken, MailboxRole::Inbox, "m1");
+    server.put_whole(Header { subject: "Said anew".to_owned(), ..header("m1", 1) }, saying("In other words."));
+    rt.update(|app, _| assert!(app.get_mail()));
+    settle(&mut rt, &woken);
+
+    let m1 = named(&rt.state, "m1").unwrap();
+    assert_ne!(m1, before);
+    assert_eq!(rt.state.selection.open(), Some(m1));
+    assert!(shows(&rt, "In other words."), "in place of what it said");
+
+    rt.update(|app, _| app.perform(MailIntent::one(Action::Archive, m1)));
+    server.put_whole(Header { subject: "Said once more".to_owned(), ..header("m1", 1) }, saying("At last."));
+    rt.update(|app, _| assert!(app.get_mail()));
+    settle(&mut rt, &woken);
+    let last = named(&rt.state, "m1").unwrap();
+    assert_ne!(last, m1);
+    rt.update(|app, _| assert!(app.undo(0.0)));
+    settle(&mut rt, &woken);
+    let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
+    assert_eq!(rt.state.store.message(last).unwrap().mailboxes, [inbox]);
+    assert_eq!(rt.state.selection.open(), Some(last), "back, and open where it was");
 }
 
 #[test]

@@ -139,6 +139,42 @@ fn a_change_taken_back_once_asked_asks_the_server_to_change_it_back() {
 }
 
 #[test]
+fn a_move_taken_back_leaves_out_the_label_gone_from_the_server_meanwhile() {
+    let mut store = synced();
+    let w1 = named(&store, WORK, "w1");
+    let (inbox, travel) = (mailbox(&store, WORK, "INBOX"), mailbox(&store, WORK, "Label_2"));
+    let design = mailbox(&store, WORK, "Label_1");
+    let moved = MailIntent::one(Action::Move { to: travel, from: Some(design) }, w1);
+    let undo = store.apply(&moved, at(0)).unwrap();
+    let calls = store.claim(WORK, at(5));
+    store.answer(&calls[0], done(), at(6));
+
+    let left: Vec<_> = work_listing().into_iter().filter(|m| m.id != name("Label_1")).collect();
+    store.replace_mailboxes(WORK, left).unwrap();
+    store.undo(&undo, at(7));
+    assert_eq!(shown_in(&store, w1), [inbox], "back in the Inbox, without the label that is no more");
+    assert_eq!(store.claim(WORK, at(12)), [call(WORK, labels(&["INBOX"], &["Label_2"]), &["w1"], 1)]);
+}
+
+#[test]
+fn mail_moved_out_of_a_folder_gone_meanwhile_stays_where_it_was_moved() {
+    let mut store = synced();
+    let one = named(&store, HOME, "1");
+    let filed = ChangeSet { placements: vec![(reference("1"), vec![name("Projects")])], ..ChangeSet::new(inbox()) };
+    store.apply_changes(HOME, filed).unwrap();
+    let undo = store.apply(&MailIntent::one(Action::Snooze { until: at(100) }, one), at(0)).unwrap();
+    let calls = store.claim(HOME, at(5));
+    store.answer(&calls[0], done(), at(6));
+
+    let left: Vec<_> = home_listing().into_iter().filter(|m| m.id != name("Projects")).collect();
+    store.replace_mailboxes(HOME, left).unwrap();
+    store.undo(&undo, at(7));
+    assert_eq!(shown_in(&store, one), [mailbox(&store, HOME, "Archive")], "the folder it was in is no more");
+    assert_eq!(store.snoozed_until(one), Some(at(100)), "and it comes back to the Inbox as it was to");
+    assert_eq!(store.claim(HOME, at(12)), []);
+}
+
+#[test]
 fn what_changes_while_a_request_is_asked_waits_behind_it_as_one_change() {
     let mut store = synced();
     let w1 = named(&store, WORK, "w1");
@@ -218,6 +254,38 @@ fn a_refused_change_shows_again_what_the_server_has_with_what_waits_over_it() {
     let message = store.message(w1).unwrap();
     assert_eq!((message.mailboxes.clone(), message.flags), (vec![inbox, design], Flags::FLAGGED));
     assert_eq!(store.claim(WORK, at(11)), [call(WORK, flags(Flags::FLAGGED), &["w1"], 1)]);
+}
+
+#[test]
+fn a_message_its_server_wont_archive_is_neither_snoozed_nor_muted() {
+    let mut store = synced();
+    let (one, two, three) = (named(&store, HOME, "1"), named(&store, HOME, "2"), named(&store, HOME, "3"));
+    act(&mut store, Action::Snooze { until: at(9_000) }, &[one, three], 0);
+    act(&mut store, Action::Mute(true), &[two], 0);
+    let calls = store.claim(HOME, at(5));
+    assert_eq!(calls, [call(HOME, move_to("Archive"), &["1", "2", "3"], 1)]);
+    let projects = mailbox(&store, HOME, "Projects");
+    act(&mut store, Action::Move { to: projects, from: None }, &[three], 6);
+
+    store.answer(&calls[0], Outcome::Refused, at(7));
+    let inbox = mailbox(&store, HOME, "INBOX");
+    assert_eq!((shown_in(&store, one), store.snoozed_until(one)), (vec![inbox], None), "in the Inbox all along");
+    assert_eq!((shown_in(&store, two), store.is_muted(two)), (vec![inbox], false));
+    assert!(store.wake_snoozed(at(9_000)).is_empty(), "so nothing marks it unread at its time");
+    assert_eq!(shown_in(&store, three), [projects], "where the person moved it since");
+}
+
+#[test]
+fn a_refused_mark_leaves_a_muted_conversation_muted() {
+    let mut store = synced();
+    let one = named(&store, HOME, "1");
+    act(&mut store, Action::Mute(true), &[one], 0);
+    act(&mut store, Action::MoveToInbox, &[one], 1);
+    act(&mut store, Action::Flag(true), &[one], 1);
+    let calls = store.claim(HOME, at(6));
+    assert_eq!(calls, [call(HOME, flags(Flags::FLAGGED), &["1"], 1)]);
+    store.answer(&calls[0], Outcome::Refused, at(7));
+    assert!(store.is_muted(one), "the person put it back in the Inbox, muted as it is");
 }
 
 #[test]

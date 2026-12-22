@@ -2,6 +2,7 @@
 sources:
   - crates/ore-core/src/remote.rs
   - crates/ore-core/src/store/sync.rs
+  - crates/ore-core/src/store/threading.rs
   - crates/ore-core/src/store/doubt.rs
   - crates/ore-core/src/store/strays.rs
 ---
@@ -51,6 +52,8 @@ sources:
     Ore ไม่มี Message-ID จึงไม่ถูกแทน; เมลที่มีชื่อบน server แล้วไม่ถูกแทนด้วยชื่ออื่น (ส่งถึงตัวเอง = สองฉบับ)
   - ฉบับที่ให้ที่แก่อีกฉบับซึ่งเป็นเมลเดียวกันสำหรับผู้ใช้ (`store/succession.rs`: ตัวแทน → สำเนาของ server, ชื่อเดิมที่พูดอย่างอื่นแล้ว)
     ทิ้งมรดกไว้ให้ (`give_way` → `inherit`): request ที่ขออยู่, การเปลี่ยนที่รอ, snooze, การปิดเสียง — สิ่งที่ผู้ใช้ทำกับมันจึงไม่หายไปกับ id เก่า
+    และ store จำไว้เท่าที่ Ore เปิดอยู่ว่า id เก่าไปต่อเป็น id ไหน (`goes_on_as`; รวมฉบับที่มาซ้ำแล้วออกเมื่อคำตอบของการย้ายมาถึง): undo
+    เอาคืนจากฉบับที่แทน และข้อความที่เปิดหรือเลือกอยู่ในทุก tab ตามไป (`Selection::renamed`) reader จึงแสดงต่อที่เดิม
   - flag ที่ server ของ account ไม่มีคำให้ (`Provider::flags_unsaid`: ตอบแล้ว/ส่งต่อแล้ว บน Gmail) คงอยู่ตามที่ Ore มีเมื่อเมลถูก list ซ้ำ
   - สำเนาของ draft ที่เขียนที่นี่ (`Header::draft_id` จาก `X-Ore-Draft-ID`, `drafts_copy` → `DraftsCopy`) — ชื่อใหม่ใน Drafts ที่ draft id
     ตรงกับ draft ของ account นี้: `Of` = เป็นสำเนาของมัน (draft ยังไม่มีสำเนา หรือสำเนาหายในชุดเดียวกัน ขณะ upload ที่ไม่รู้ผลเดินทางอยู่),
@@ -65,6 +68,9 @@ sources:
     server บอก) กับที่ list ครั้งแรกหลัง upload; แก้เฉพาะท้ายข้อความยาว ๆ จึงยังมองไม่เห็นจากการ list
   - Message-ID เก็บและส่งกลับ (In-Reply-To, References) ตามตัวอักษรที่ผู้ส่งเขียน เทียบกันแบบไม่สนตัวเล็กใหญ่ (`same_message_id`):
     บาง client จับ conversation ด้วยตัวอักษรตรงกันเท่านั้น; เมลที่เก็บไว้ก่อนนี้เรียนตัวเขียนจริงเมื่อ server list มันอีกครั้ง
+  - conversation (`store/threading.rs`) — ตาม id ของ provider ก่อน (`thread_hint`) ไม่มีก็ตาม In-Reply-To แล้ว References จากฉบับใกล้สุด
+    ขึ้นไป ใต้หัวเรื่องเดียวกัน. เมลที่ยังไม่มี id ของ provider (draft, ตัวแทนของเมลที่ส่ง) เอ่ยถึงเมลของสอง conversation ที่ provider แยกไว้ได้
+    (Gmail ตัด conversation ที่ยาว): มันเข้า conversation แรกที่ยอมรับมัน แล้วถือ id ของ conversation นั้นกับที่เหลือ จึงไม่รวมสองอันเข้าด้วยกัน
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ

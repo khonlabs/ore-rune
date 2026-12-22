@@ -4,11 +4,12 @@ use ore_core::{
 };
 
 use super::{
-    Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
+    Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, PARTS, Performed, ReadBack, Reply, Reread, SaveAnswer,
+    SaveReply, TRIES_UNREAD, run,
 };
 use crate::Session;
-use crate::demo::DemoSession;
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
+use crate::demo::{DemoServer, DemoSession};
 
 fn call(work: Work, references: &[&str]) -> Call {
     Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
@@ -67,6 +68,62 @@ fn calls_are_answered_in_turn_each_as_the_server_answers_it() {
     let answered: Vec<&Call> = performed.answers.iter().map(|answer| &answer.call).collect();
     assert_eq!(answered, calls.iter().collect::<Vec<_>>(), "in the order handed over");
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
+}
+
+/// A demo server that holds `count` messages, `m0` on, in INBOX, and won't change `protected`.
+fn holding(count: usize, protected: &[usize]) -> (DemoServer, Vec<RemoteRef>) {
+    let server = DemoServer::new(listing());
+    let names: Vec<RemoteRef> = (0..count).map(|n| reference(&format!("m{n}"))).collect();
+    for (seconds, name) in (0..).zip(&names) {
+        server.put(header(name.as_str(), "INBOX", seconds));
+    }
+    for n in protected {
+        server.protect(names[*n].clone());
+    }
+    (server, names)
+}
+
+/// The messages of `answers` refused, and those done, each in order.
+fn refused_and_done(answers: &[Answer]) -> (Vec<&RemoteRef>, Vec<&RemoteRef>) {
+    let named = |refused: bool| {
+        let of = answers.iter().filter(move |answer| matches!(answer.reply, Reply::Refused { .. }) == refused);
+        of.flat_map(|answer| &answer.call.references).collect()
+    };
+    (named(true), named(false))
+}
+
+#[test]
+fn a_message_the_server_wont_change_leaves_the_rest_of_its_call_done() {
+    let (server, names) = holding(4, &[1]);
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
+    let (refused, changed) = refused_and_done(&done.answers);
+    assert_eq!((refused, changed), (vec![&names[1]], vec![&names[0], &names[2], &names[3]]));
+    assert!(done.answers.iter().all(|answer| (&answer.call.work, answer.call.tries) == (&asked.work, 1)));
+    assert_eq!(server.message(&names[3]).unwrap().flags, Flags::SEEN);
+    assert_eq!((server.calls(), done.failure), (5, None), "asked together, then each on its own");
+
+    let deletion = Call { work: Work::DeleteForever, ..asked };
+    let Done::Performed(done) = run(&mut server.session(), perform(vec![deletion])) else { panic!() };
+    let (refused, deleted) = refused_and_done(&done.answers);
+    assert_eq!((refused, deleted.len()), (vec![&names[1]], 3));
+    assert_eq!(server.message(&names[0]), None);
+}
+
+#[test]
+fn one_message_among_a_thousand_is_found_in_a_few_asks_and_a_change_refused_of_all_in_fewer() {
+    let (server, names) = holding(1_000, &[700]);
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
+    let (refused, changed) = refused_and_done(&done.answers);
+    assert_eq!((refused, changed.len()), (vec![&names[700]], 999));
+    assert!(server.calls() < 40, "{} asks", server.calls());
+
+    let mut stubborn = Stubborn::new(offline());
+    let Done::Performed(done) = run(&mut stubborn, perform(vec![asked.clone()])) else { panic!() };
+    let no = Reply::Refused { why: ServerError::Refused("No.".to_owned()), read_back: None };
+    assert_eq!(done.answers, [Answer { call: asked, reply: no }]);
+    assert_eq!(stubborn.performed, 1 + PARTS);
 }
 
 #[test]
@@ -129,16 +186,19 @@ fn drafts_are_uploaded_after_the_calls_each_as_its_copy() {
     assert_eq!((copy.subject, copy.draft_id), (first.copy.subject, first.copy.draft), "built as its copy");
 }
 
-/// A server that refuses every call, and reads nothing back but `reads`.
+/// A server that takes no call, for `why`, and reads nothing back but `reads`.
 struct Stubborn {
+    why: ServerError,
     refetch: ServerError,
     reads: Vec<RemoteRef>,
+    /// How many calls it was asked.
+    performed: usize,
 }
 
 impl Stubborn {
-    /// One that reads nothing back, for this reason.
+    /// One that refuses every call, and reads nothing back, for this reason.
     fn new(refetch: ServerError) -> Self {
-        Self { refetch, reads: Vec::new() }
+        Self { why: ServerError::Refused("No.".to_owned()), refetch, reads: Vec::new(), performed: 0 }
     }
 }
 
@@ -160,11 +220,12 @@ impl Session for Stubborn {
     }
 
     fn perform(&mut self, _: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        Err(ServerError::Refused("No.".to_owned()))
+        self.performed += 1;
+        Err(self.why.clone())
     }
 
     fn save_draft(&mut self, _: &DraftSave, _: &[u8]) -> Result<RemoteRef, ServerError> {
-        Err(ServerError::Refused("No.".to_owned()))
+        Err(self.why.clone())
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
@@ -301,7 +362,7 @@ fn messages_in_doubt_are_read_again_together() {
 #[test]
 fn a_message_the_server_wont_say_of_leaves_the_rest_read_again() {
     let refused = ServerError::Refused("No.".to_owned());
-    let mut session = Stubborn { refetch: refused, reads: ["m1", "m3"].map(reference).into() };
+    let mut session = Stubborn { reads: ["m1", "m3"].map(reference).into(), ..Stubborn::new(refused) };
     let Done::Reread(reread) = run(&mut session, Job::Reread(["m1", "m2", "m3"].map(reference).into())) else {
         panic!()
     };
@@ -322,4 +383,22 @@ fn a_draft_the_server_refuses_is_answered_so_and_the_job_goes_on() {
     let replies: Vec<&SaveReply> = performed.saves.iter().map(|answer| &answer.reply).collect();
     let no = SaveReply::Refused(ServerError::Refused("No.".to_owned()));
     assert_eq!((replies, performed.failure), (vec![&no, &no], None));
+}
+
+#[test]
+fn an_answer_ore_cant_read_is_no_refusal_until_it_has_come_time_after_time() {
+    let garbled = ServerError::Garbled("What?".to_owned());
+    let mut server = Stubborn { why: garbled.clone(), ..Stubborn::new(offline()) };
+    let mut tried = |tries| {
+        let calls = vec![Call { tries, ..call(read(), &["m1"]) }];
+        let saves = vec![DraftSave { tries, ..draft_save() }];
+        let Done::Performed(mut done) = run(&mut server, Job::Perform { calls, saves }) else { panic!() };
+        assert_eq!(done.failure, None, "the server goes on serving the rest");
+        (done.answers.remove(0).reply, done.saves.remove(0).reply)
+    };
+    for tries in 1..TRIES_UNREAD {
+        assert_eq!(tried(tries), (Reply::Later, SaveReply::Later), "try {tries}");
+    }
+    let given_up = Reply::Refused { why: garbled.clone(), read_back: None };
+    assert_eq!(tried(TRIES_UNREAD), (given_up, SaveReply::Refused(garbled)));
 }
