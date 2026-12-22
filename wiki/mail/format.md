@@ -1,0 +1,31 @@
+# Mail format (`ore-mime`)
+
+เมลที่เข้ามาเป็นข้อมูลจากใครก็ได้ที่ส่งเมลได้ ทุก reader จึง lenient (อ่านเมลพัง ๆ ในโลกจริงได้) และ **linear ใน
+ขนาด input เสมอ** ไม่ว่าจะถูกประดิษฐ์มาอย่างไร (encoded words ที่ไม่ปิด, tag ที่ไม่ปิด, multipart นับแสน part,
+grapheme ที่มี combining mark นับแสน) — test ของแต่ละ module มี input แบบนี้ขนาด 1 MB
+
+- **อ่าน:** `ParsedMessage::parse(&bytes)` → `part::parse` (tree ที่ยืม body จาก bytes ไม่ copy; จำกัด
+  `MAX_DEPTH` 24 ชั้น, `MAX_PARTS` 1,000 node) → `Layout` ตัดสินจาก `Outline` (tree ที่ไม่มี body) ว่าแสดงอะไรและ
+  อะไรเป็นไฟล์ → `content()` คืน `ore_core::Body` + preview + `Attachment` ที่ชื่อไฟล์ถูก sanitize แล้ว
+  - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes
+  - `HeaderSummary::of_message` อ่านแค่ header block (sync ไม่ต้อง parse ไฟล์แนบ); `traits` คือส่งมาอย่างไร
+    (`ore_core::Traits`: `List-Post` → discussion, `List-Id` / `List-Unsubscribe` / `Precedence: bulk|list|junk` → bulk,
+    `Auto-Submitted` ที่ไม่ใช่ `no` → automated) ที่ `listed` ใช้เดาหมวดของเมล (ดู แท็บของ Inbox)
+  - `listed(reference, received)` → `Header` แบบที่ server list เมลฉบับนั้น (preview และ attachments ตรงกับที่
+    `content()` ให้เมื่อดาวน์โหลด); ที่ file, flag และ conversation id เป็นของ server — ผู้เรียกเติมเอง
+- **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
+  จึงไม่อ่านนาฬิกาหรือสุ่มเอง (bytes เดิมทุกครั้งสำหรับ stamp เดิม); ทุกค่าที่มาจากเมลขาเข้า (ชื่อ, id, ชื่อไฟล์)
+  ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets
+  - ชื่อไฟล์ไปแบบ NFC (macOS แยกสระและวรรณยุกต์ออกจากกัน Windows แสดงมันแยกอย่างนั้น) และไฟล์ข้อความที่เป็น UTF-8 นอก ASCII บอก
+    `charset=utf-8` เพราะที่ไม่บอกถูกอ่านเป็น ASCII (RFC 2046 §4.1.2)
+  - address ใน header และ envelope ผ่าน `address::mailbox` = `addr_spec` + `ore_core::ascii_domain`: โดเมนนอก ASCII
+    เป็น A-label (`ploy@ตัวอย่าง.ไทย` → `ploy@xn--72c1a1bt4awk9o.xn--o3cw4h`) จึงส่งได้แม้ server ไม่มี SMTPUTF8 —
+    เหลือแค่ local part นอก ASCII ที่ต้องใช้ SMTPUTF8. `ore-core/src/address/idna.rs` ทำ UTS #46 ToASCII แบบที่ browser ทำ
+    (non-transitional, `CheckHyphens` `CheckBidi` `CheckJoiners` `UseSTD3ASCIIRules` `VerifyDnsLength`): map + NFC และ
+    status ของ IDNA mapping table จาก `icu_normalizer::uts46`, mark/bidi/joining type จาก `icu_properties`, กฎ joiner
+    RFC 5892 Appendix A, bidi rule RFC 5893 §2, A-label ที่พิมพ์มาถูก decode แล้วตรวจแบบเดียวกัน, Punycode RFC 3492
+    (`idna/punycode.rs`). โดเมนนอก ASCII ที่ไม่ผ่าน = `is_envelope_path` false → draft ไม่ส่ง (`Unsendable::Unreadable`),
+    ไม่เป็นคนใน people; ฝั่งอ่านไม่แปลง `xn--` กลับ (กัน homograph) และ `same_email` ถือว่ารูป U-label กับ A-label
+    เป็นที่อยู่เดียวกัน
+- **`mailto:`** อ่านได้แค่ to/cc/bcc/subject/body: link มาจากเว็บไหนก็ได้ จึงทำได้แค่เติม composer
+- **Document:** `document::of_body(&Body)` อ่าน HTML (หรือ text เมื่อไม่มี HTML) เป็น `ore_core::Document` — ดูหัวข้อถัดไป

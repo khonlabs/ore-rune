@@ -1,0 +1,50 @@
+# Outlook ผ่าน Microsoft Graph (`ore_sync::graph`)
+
+- **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens)` →
+  `session()` + `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token และขอ id ที่ไม่เปลี่ยนเมื่อ
+  เมลย้าย (`Prefer: IdType="ImmutableId"`), 401 → แลก token ใหม่แล้วขออีกครั้ง (`api`); request หลายฉบับเป็น JSON batch
+  (`$batch`) ทีละ 20 จับคู่คำตอบด้วย id, ฉบับที่ Outlook ปัดไปก่อน (429 ใน batch) ขอใน batch ถัดไปตราบที่แต่ละ batch ได้งาน
+  อย่างน้อยหนึ่งฉบับ (`batch`); 404 = ไม่มี, 401 และ 403 ที่ปฏิเสธสิทธิ์ (request เดี่ยว) → `SignInRefused`, mailbox ที่ Graph
+  ไปไม่ถึง → `Refused`, 413 → `Refused` (ใหญ่เกิน), 429 → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความ
+  ของ Microsoft; request ที่สร้างของ (ส่ง, draft, ไฟล์) แล้วไม่มีคำตอบ → `Uncertain` (`Api::create`)
+  - folder (`folders`) — แต่ละ folder เป็น mailbox ตาม id: role จาก well-known name (inbox, sentitems, drafts, deleteditems,
+    junkemail, archive) ที่ขอใน batch เดียวกับ folder ชั้นแรก, ชั้นถัดไปขอจากทุก folder ที่มีลูกทีละชั้น; Outbox และ Sync Issues
+    กับที่อยู่ใต้มันไม่นับ; เมลใน folder ที่ไม่ได้ list ไม่ใช่เมลที่ Ore แสดง (`Folders::shows`) จนกว่าจะ list ใหม่ (`mailboxes`)
+  - เมล (`messages`) — header จาก field ของ Graph (ผู้ส่ง ผู้รับ subject preview, `isRead`/`flag`/`isDraft` → SEEN/FLAGGED/DRAFT)
+    + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน (และ `List-Unsubscribe`, `0x1045`, ที่บอกว่าเป็นเมล
+    bulk ให้เดาหมวด); Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
+    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ
+  - อ่าน (`reading`) — ทีละ folder (`SyncScope::Mailbox`; `Account` → `Refused`), cursor `graph1:` + JSON (`back` = เวลาของฉบับ
+    เก่าสุดที่อ่าน, phase `Listing`/`FirstRound`/`Sweeping`/`Rounds`): ครั้งแรก list ใหม่สุดทีละ 50 จนครบ 200 แล้ว delta รอบแรก
+    (ทุกฉบับใน folder: เอาที่มาระหว่าง list เข้า, ตั้ง flag ของที่มี) ตามด้วย sweep ทีละ 100 หาฉบับที่ออกจาก folder ไปโดยไม่เห็น;
+    จากนั้น delta ทีละรอบ ทีละหน้า (500): ฉบับที่มีอ่าน flag ใหม่ (draft อ่านทั้งฉบับ: Graph แก้ draft ในที่), ฉบับที่ไม่มีและมาใน
+    range ของ folder → list, เก่ากว่า → ปล่อยให้ Load Older, ที่หายจาก folder → หาตาม id: อยู่ folder อื่น (placement; ที่ออกจาก Drafts
+    อ่านใหม่ทั้งฉบับ เพราะถูกส่งจากที่อื่นแล้วไม่ใช่ draft) หรือหายไป (`vanished`); รอบที่ Graph ลืมแล้ว (410) → เริ่มรอบแรกใหม่ (id ไม่เคย stale จึงไม่ต้องลืมอะไร); `older` = list ก่อน `back`
+    ทีละ 50; `refetch` ตาม id; `source` = `$value`
+  - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → คู่ชื่อใหม่);
+    `Refile::To` ต้องมี folder เดียว, label → `Refused`; `DeleteForever` → `permanentDelete`; เมลที่หายข้ามไป, ซ้ำได้ไม่เกินครั้ง
+    เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag จึง PATCH เฉพาะ
+    เมื่อต่างจากนั้น) แล้วลบสำเนาที่มันแทน; ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
+  - `GraphTransport` — ส่ง source พร้อม Bcc ของ envelope (`adding_bcc`) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี
+    อะไรต้องทำ); request หนึ่งรับไม่เกิน `MOST_INLINE` (3 MB, base64 แล้วราว 4 MB): ข้อความที่ใหญ่กว่า → ลบ draft ที่การลองครั้งก่อน
+    ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จาก source ที่ไม่มีไฟล์ (`ore_mime::builder::detach_files`: byte เท่ากับข้อความ
+    เดียวกันที่สร้างโดยไม่มีไฟล์) และถ้ายังใหญ่เกินก็ไม่มีรูปที่ HTML แสดง (`detach_pictures`, `cid:` ใน HTML คงเดิม), เพิ่มรูป
+    แล้วไฟล์ทีละชิ้น (`attaching::Part`: รูปไปพร้อม `isInline` + `contentId`; ไม่เกิน 3 MB ใน request เดียว, ใหญ่กว่า → upload
+    session ทีละ 3.75 MiB ไป address ของมันโดยไม่มี token ของ account; ระหว่าง 3 MB กับ `LEAST_UPLOAD` 3 MiB ซึ่งเอกสารของ Outlook
+    ไม่บอกว่านับหน่วยไหน session ถูกปฏิเสธ → ส่งใน request เดียว) แล้ว `send` draft นั้น; ไปไม่ครบ → ลบ draft
+    (`TurnedBack`), `send` ไม่มีคำตอบ → `Uncertain`, ไม่มีทั้งไฟล์และรูปแล้วยังใหญ่เกิน → `Refused` โดยไม่ถาม Outlook; ไปแล้ว
+    คืน id ของ draft นั้น (immutable id: คงเดิมเมื่อ Outlook ย้ายมันไป Sent) เป็นชื่อสำเนา. draft ที่ save ไปทางเดียวกัน
+  - ค้น (`searching`) — `SearchQuery` เป็น KQL ใน `$search` (Outlook เรียงใหม่สุดก่อน ไม่เกิน 1,000 ฉบับ): field เป็น property
+    (`from:`, `subject:`, `attachment:` …), กลุ่ม OR ในวงเล็บ, ที่ไม่เอาต่อท้ายด้วย `NOT` (ไม่เอาอย่างเดียว → `Refused`), ค่าที่มี
+    syntax ของ KQL ใส่ quote (คำในภาษาใดก็ได้ไม่ต้อง); วันที่ขยายข้างละวัน (KQL เป็นวันเต็ม) แล้วตรวจถึงวินาทีที่แต่ละ hit, อ่าน/flag
+    ค้นไม่ได้จึงตรวจที่ hit, query ที่มีแค่สองอย่างนั้น → `$filter` + `$orderby`; AllMail ทั้ง account ไม่รวม Junk/Deleted Items,
+    Anywhere รวม, Mailboxes ทีละ folder เป็น part ของตัวเอง; เมลใน folder ที่ไม่แสดงไม่ใช่ hit; hit ที่ไม่มีที่นี่ใน range ที่ sync
+    อ่าน folder แล้ว (หรือใต้ cursor ที่ session นี้ไม่ได้เขียน) = เมลใหม่ ปล่อยให้ sync; token `graph-search1:` + JSON ของ folder +
+    link ของหน้า + จำนวนที่ครอบไปในหน้านั้น
+  - `GraphWatch` (`watching`) — Graph บอกการเปลี่ยนด้วยการเรียก address (desktop app ไม่มี) จึงถามเอง: ตอนเริ่มและตาม `Pace` (`ask_on`) อ่าน
+    `totalItemCount`/`unreadItemCount` ของทุก folder ที่แสดง (batch ละ 20) → ข่าวของแต่ละ folder ที่ตัวเลขขยับ
+    (`SyncScope::Mailbox`); folder ที่หายทำให้ list folder ใหม่ในการถามครั้งถัดไป; หยุดก่อนเริ่ม → ไม่ถามอะไร
+  - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http`: folder (well-known `f-<name>`), เมล (source, folder, เวลา,
+    อ่าน, flag, draft, ไฟล์), delta (`listing`), KQL (`finding`), batch (ไม่รักษาลำดับ, ปัดเมื่อ `busy`), upload session, `sendMail` /
+    `send`, token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `set_read`, `set_flagged`, `move_to`, `delete`, `remove_folder`,
+    `forget_rounds`), `fail_with`, `fail_at`, `cut_off`, `cut_off_at`, `heal`; `note(files)` = เมลที่ส่งได้

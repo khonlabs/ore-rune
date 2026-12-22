@@ -1,0 +1,47 @@
+# Google Calendar (`ore_sync::google_calendar`)
+
+- **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
+  ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
+  - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
+    `calendar.calendarlist` (รายชื่อ สี การซ่อน การแจ้งเตือนของปฏิทิน), `calendar.settings.readonly` (ความยาว event ตั้งต้น
+    ฯลฯ), `calendar.events.freebusy` (เวลาไม่ว่างของคนที่เชิญ บนปฏิทินที่ account เห็นได้) — แคบกว่า `calendar` ที่แชร์และลบ
+    ปฏิทินได้. account ที่ sign in ก่อนมี scope เหล่านี้ (หรือผู้ใช้ไม่ติ๊ก) ได้ 403 ที่ไม่
+    อนุญาต: รายชื่อหรือ event → `SignInRefused` ("Google didn’t let Ore see and change this account’s calendars: sign in
+    again, and allow it.") ปฏิทินของ account นั้นหยุดรอ sign in ขณะเมลทำงานต่อ (`calendar::Syncing` แยกจากของเมล);
+    settings แค่เสริม → `Refused` ที่ไม่หยุดอะไร (`unless_refused`: ปฏิทินใช้ค่าเดิม). sign in ใหม่ → access token ที่ถืออยู่
+    ถูกปล่อยเมื่อถูกปฏิเสธครั้งถัดไปและขออีกครั้งทันที (ด้านบน) + app `refresh_calendars(account)`
+  - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
+    event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
+    `Matching(words)` ส่ง `q=words` (Google ค้นชื่อ ที่ รายละเอียด และคน) ไม่จำกัดเวลา;
+    `Between`/`Past`/`Matching` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`
+    (token หมดอายุ = `Expired`) จาก 404 (ปฏิทินหายจาก Google = `Refused`): ปฏิทินที่หายถูกข้ามพร้อมเหตุผล ไม่ถูกอ่านใหม่
+    ทั้งหมด
+  - แปล (`mapping`) — event เดี่ยวหรือ series ที่ยกเลิก = `Removed(id)`, instance ที่ยกเลิก = แถวที่ยกเลิก เวลาจาก
+    `originalStartTime`; id, เวลา หรือ `updated` ที่ขาดหรืออ่านไม่ได้ = `Garbled` (ไม่ลบหรือข้ามเงียบ ๆ; store ใช้ `updated`
+    เรียงสำเนา) ส่วนค่า enum ที่ไม่รู้จักเป็นค่าปกติ (kind, การมองเห็น, คำตอบ …); reminder แบบ sms ไม่นับ, ไฟล์แนบต้องมี
+    `fileUrl`
+  - เขียน (`body`) — event ใหม่เป็น body เต็มพร้อม id ของ Ore และขอ Google Meet (`createRequest`) เมื่อ call ยัง Pending;
+    การแก้เป็น patch เฉพาะ field ที่เปลี่ยน (`null` = เอาออก: เวลาเขียน `date`/`dateTime` พร้อม null ของอีกแบบ, สีกลับเป็นของ
+    ปฏิทิน = `colorId: null`, instance ไม่ส่งการซ้ำ); kind พิเศษเขียน property ของมัน (working location บังคับ public +
+    transparent)
+  - ทำคำขอ (`performing`) — ทุกการเขียนส่ง `sendUpdates=all|none` ตาม `notify`, `conferenceDataVersion=1` และ
+    `supportsAttachments=true`:
+    - create — เมื่อ `reached` อ่าน id ของ Ore ก่อน; 409 (id ถูกใช้โดยครั้งที่คำตอบหาย) → อ่าน event นั้น; ที่ถูกลบที่อื่นแล้ว
+      = `Gone`
+    - update — patch ตรง ๆ; การแก้แขกอ่านฉบับล่าสุด → `GuestChanges::applied_to` รายชื่อนั้น → patch พร้อม `If-Match: etag`,
+      412 → ทำใหม่บนฉบับใหม่ (ไม่เกิน 3 ครั้ง แล้ว `Trouble`); รายชื่อไม่ครบ (`attendeesOmitted`) = `Refused`
+    - instance ที่ยังไม่มี id ที่นี่หาจาก `instances?originalStart=…&showDeleted=true` (ไม่เดา id)
+    - respond — patch `attendeesOmitted: true` กับแขกที่เป็นปฏิทินนี้คนเดียว: คำตอบของคนอื่นไม่ถูกเขียนทับ
+    - move — `move?destination=`; เมื่อ `reached` ค้นที่ปลายทางก่อน; คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
+    - split — patch การซ้ำของ series ตามแถวของ call, ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`), สร้าง series ที่ต่อ
+    - restore = patch `status: confirmed`; delete: 410 = `Gone`; เปลี่ยนรายชื่อ = patch `calendarList` (`colorRgbFormat=true`)
+  - เพิ่มปฏิทิน (`subscribe`) — `POST users/me/calendarList` ด้วย `{ id, selected: true, hidden: false }` (Google เพิ่มแบบไม่แสดง
+    event ถ้าไม่บอก); 409 = อยู่ในรายชื่อแล้ว (อาจซ่อนอยู่) → patch ให้แสดงอีกครั้ง; 404 = `Refused(NOT_FOUND)`. อยู่ใน scope
+    `calendar.calendarlist` ที่ขออยู่แล้ว
+  - เวลาว่าง (`busy`) — `POST freeBusy` ด้วย `timeMin`/`timeMax` + `items` ทีละ 50 คน (`BUSY_PER_QUERY`, ที่ Google ตอบได้ต่อ
+    ครั้ง); `mapping::busy` อ่านคำตอบตาม id ที่ถาม (ไม่สนตัวพิมพ์): มี `errors` หรือไม่มีในคำตอบ = `Unknown`, เวลาที่อ่านไม่ได้ =
+    `Garbled`. 403 ที่ไม่อนุญาต (sign in ก่อนมี scope) = `Refused("Google didn’t let Ore see when people are busy: sign in
+    again, and allow it.")`: หยุดแค่คำถามนี้ ปฏิทินทำงานต่อ
+  - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http`: รายชื่อ, event ต่อปฏิทิน, เลขการ
+    เปลี่ยนเป็น sync token (`forget_tokens`), instance ที่ series สร้าง (`<series>_<start>`), patch แบบ merge + etag, move,
+    `page_by`, `fail_next(method, …)`, `lose_next_answer`
