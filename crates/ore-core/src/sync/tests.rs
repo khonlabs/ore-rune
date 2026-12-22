@@ -719,3 +719,40 @@ fn a_pass_that_fails_before_it_hands_over_leaves_that_last_for_the_next() {
     step(&mut state, Event::Due, at(95));
     assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(96)), Effect::Sync(inbox()));
 }
+
+#[test]
+fn credentials_renewed_while_a_job_with_the_old_ones_is_under_way_are_tried_at_once_when_it_is_turned_down() {
+    for turned_down in [ServerError::SignInRefused("Wrong password.".to_owned()), ServerError::NoCredentials] {
+        let mut state = State::new(at(0));
+        step(&mut state, Event::Tick, at(0));
+        assert_eq!(step(&mut state, Event::SignedIn, at(1)), Effect::None, "the job under way is waited for");
+        // The network changed too: that says nothing of the credentials.
+        step(&mut state, Event::Reconnect, at(1));
+        assert_eq!(step(&mut state, Event::Failed(turned_down.clone()), at(2)), Effect::List { hurry: true });
+
+        assert_eq!(step(&mut state, Event::Failed(turned_down.clone()), at(3)), Effect::Changed, "the new ones");
+        assert_eq!(state.waits_for_sign_in(), Some(turned_down));
+    }
+}
+
+#[test]
+fn signing_in_again_ends_any_pause_and_counts_the_failures_in_a_row_afresh() {
+    let turned_down = ServerError::SignInRefused("Wrong password.".to_owned());
+    for error in [turned_down.clone(), offline()] {
+        let mut state = paused(error, 4);
+        assert_eq!(step(&mut state, Event::SignedIn, at(1)), Effect::List { hurry: true });
+        step(&mut state, Event::Failed(turned_down.clone()), at(2));
+        assert_eq!(pause_left(&state, at(2)), turned_down.pause_after(1));
+    }
+    let mut state = State::SignedOut;
+    assert_eq!(step(&mut state, Event::SignedIn, at(1)), Effect::List { hurry: true });
+}
+
+#[test]
+fn signing_in_again_between_passes_has_the_server_reached_afresh() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(1));
+    assert!(!state.lost_server());
+    assert_eq!(step(&mut state, Event::SignedIn, at(2)), Effect::List { hurry: true });
+    assert!(state.lost_server(), "mail it was turned away with waits to be tried once it answers");
+}

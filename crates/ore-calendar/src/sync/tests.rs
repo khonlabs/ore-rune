@@ -200,7 +200,7 @@ fn asking_during_a_pass_that_listed_already_makes_another_after_it() {
     assert_eq!(step(&mut state, Event::Refresh, at(2)), Effect::None);
     assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(4)), Effect::List { hurry: true });
-    assert_eq!(state, State::Working(super::Pass::full(None)));
+    assert_eq!(state, State::Working(super::Pass::full(super::Standing::Answered)));
 
     // One that has yet to read the list is the pass asked for.
     let mut state = State::new(at(0));
@@ -276,6 +276,19 @@ fn a_sign_in_turned_down_waits_for_the_person() {
     assert_eq!(state.next_tick(), None);
     assert_eq!(step(&mut state, Event::Tick, at(1_000)), Effect::None);
     assert_eq!(step(&mut state, Event::Refresh, at(1_001)), Effect::List { hurry: true });
+}
+
+#[test]
+fn credentials_renewed_while_a_job_with_the_old_ones_is_under_way_are_tried_at_once_when_it_is_turned_down() {
+    for turned_down in [ServerError::SignInRefused("Wrong password.".to_owned()), ServerError::NoCredentials] {
+        let mut state = reading_work();
+        step(&mut state, Event::SignedIn, at(3));
+        assert_eq!(step(&mut state, Event::Failed(turned_down.clone()), at(4)), Effect::List { hurry: true });
+        assert_eq!(step(&mut state, Event::Failed(turned_down.clone()), at(5)), Effect::Changed, "the new ones");
+        assert_eq!(state.waits_for_sign_in(), Some(turned_down));
+
+        assert_eq!(step(&mut state, Event::SignedIn, at(6)), Effect::List { hurry: true }, "it ends the wait");
+    }
 }
 
 #[test]

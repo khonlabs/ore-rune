@@ -14,7 +14,8 @@
 //! here go to the service as they come due: before the next job of a pass, or in a short pass of
 //! their own between full passes. A calendar that can't be read lets the pass go on; a failure
 //! that stops everything (no connection, too many requests, a sign-in turned down) pauses the
-//! account's calendars, longer each time it happens again in a row.
+//! account's calendars, longer each time it happens again in a row, until the person signs in to it
+//! again ([`Event::SignedIn`]).
 //!
 //! Events are kept in step from [`HORIZON`] back on. When the person goes further back, the
 //! calendars they see are read for that stretch ([`Event::LookBack`]): between passes, or after
@@ -269,9 +270,7 @@ pub struct Pass {
     due: bool,
     /// A full pass this one doesn't make was asked for: it starts once this one ends.
     again: bool,
-    /// The failures that paused the account before this pass, while none of its jobs has gone
-    /// well: one more like them pauses it for longer.
-    streak: Option<Streak>,
+    standing: Standing,
     /// The calendars this pass couldn't read, each with why.
     skipped: Vec<(CalendarId, ServerError)>,
 }
@@ -284,6 +283,20 @@ enum Kind {
     /// Between full passes, handing over requests that came due, then resting as before: until
     /// `next`, the last full pass having ended as `last` says.
     Between { next: Timestamp, last: Last },
+}
+
+/// What a failure that stops everything would come after, as far as a pass knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Standing {
+    /// An answer of the service's, or nothing yet.
+    Answered,
+    /// The failures that paused the account before the pass, none of its jobs having gone well since:
+    /// one more like them pauses it for longer.
+    Failing(Streak),
+    /// The person signing in again since the job under way was asked, perhaps with the credentials
+    /// there were: should that job be turned down for those, it says nothing of the new ones, which
+    /// are tried at once.
+    Renewed,
 }
 
 /// Failures of one kind in a row.
@@ -355,18 +368,18 @@ impl Job {
 }
 
 impl Pass {
-    /// A full pass, after `streak` when failures paused the account.
-    fn full(streak: Option<Streak>) -> Self {
-        Self::new(Job::List, Kind::Full, streak)
+    /// A full pass, the account standing as `standing` says.
+    fn full(standing: Standing) -> Self {
+        Self::new(Job::List, Kind::Full, standing)
     }
 
     /// A pass between full passes that hands over the requests due.
     fn between(next: Timestamp, last: Last) -> Self {
-        Self::new(Job::Perform, Kind::Between { next, last }, None)
+        Self::new(Job::Perform, Kind::Between { next, last }, Standing::Answered)
     }
 
-    fn new(job: Job, kind: Kind, streak: Option<Streak>) -> Self {
-        Self { job, plan: VecDeque::new(), kind, due: false, again: false, streak, skipped: Vec::new() }
+    fn new(job: Job, kind: Kind, standing: Standing) -> Self {
+        Self { job, plan: VecDeque::new(), kind, due: false, again: false, standing, skipped: Vec::new() }
     }
 
     pub fn is_full(&self) -> bool {
@@ -435,11 +448,27 @@ impl Pass {
             _ => return Took::Ignored,
         };
         // The service answered: whatever paused the account is over.
-        self.streak = None;
+        self.standing = Standing::Answered;
         match failure {
             None => Took::Went,
             Some(error) => Took::Failed(error),
         }
+    }
+
+    /// Where `error`, a failure that stops everything, leaves the account at `now`.
+    fn stopped(mut self, error: ServerError, now: Timestamp) -> State {
+        if self.standing == Standing::Renewed && error.wants_sign_in() {
+            self.again = true;
+            return self.end(now, None);
+        }
+        if error == ServerError::NoCredentials {
+            return State::SignedOut;
+        }
+        let failures = match self.standing {
+            Standing::Failing(streak) if streak.error.is_like(&error) => streak.failures + 1,
+            Standing::Answered | Standing::Failing(_) | Standing::Renewed => 1,
+        };
+        State::Paused { until: now + error.pause_after(failures), error, failures }
     }
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in
@@ -449,7 +478,7 @@ impl Pass {
         let asked = self.plan.into_iter().filter(Job::is_asked);
         let due = matches!(&self.kind, Kind::Between { next, .. } if *next <= now);
         if self.again || due {
-            let mut full = Pass::full(None);
+            let mut full = Pass::full(Standing::Answered);
             full.plan.extend(asked);
             return State::Working(full);
         }
@@ -471,7 +500,7 @@ impl Pass {
     /// `next`, the last full pass having ended as `last` says. None when there are none.
     fn asked(next: Timestamp, last: &Last, jobs: impl IntoIterator<Item = Job>) -> Option<Self> {
         let mut jobs = jobs.into_iter();
-        let mut pass = Self::new(jobs.next()?, Kind::Between { next, last: last.clone() }, None);
+        let mut pass = Self::new(jobs.next()?, Kind::Between { next, last: last.clone() }, Standing::Answered);
         pass.plan.extend(jobs);
         Some(pass)
     }
@@ -495,8 +524,11 @@ pub enum Event {
     /// The account's calendars have requests due
     /// ([`CalendarStore::requests_due`](crate::CalendarStore::requests_due)).
     Due,
-    /// The person asked for their calendars now, or gave the account credentials.
+    /// The person asked for their calendars now.
     Refresh,
+    /// The person signed in to the account again. Whatever paused it is over, and what failed for
+    /// the credentials it had says nothing of those it has now.
+    SignedIn,
     /// The way to services may have opened again: the network changed, the computer woke.
     Reconnect,
     /// Mail brought an invitation the account's calendars don't show yet: a full pass now, as
@@ -578,9 +610,13 @@ pub enum Effect {
 pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
     match state {
         State::Resting { next, last } => match event {
-            Event::Tick if *next <= now => enter(state, State::Working(Pass::full(None))),
-            Event::Look if last.older_than(LOOKED_AFTER, now) => enter(state, State::Working(Pass::full(None))),
-            Event::Refresh | Event::Reconnect | Event::Invited => enter(state, State::Working(Pass::full(None))),
+            Event::Tick if *next <= now => enter(state, State::Working(Pass::full(Standing::Answered))),
+            Event::Look if last.older_than(LOOKED_AFTER, now) => {
+                enter(state, State::Working(Pass::full(Standing::Answered)))
+            }
+            Event::Refresh | Event::SignedIn | Event::Reconnect | Event::Invited => {
+                enter(state, State::Working(Pass::full(Standing::Answered)))
+            }
             Event::Due => {
                 let pass = Pass::between(*next, last.clone());
                 enter(state, State::Working(pass))
@@ -637,15 +673,20 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 pass.again |= !pass.covers_full_pass();
                 Effect::None
             }
+            Event::SignedIn => {
+                pass.again |= !pass.covers_full_pass();
+                pass.standing = Standing::Renewed;
+                Effect::None
+            }
             Event::Failed(error) if error.stops_all() => {
-                let stopped = stopped(pass.streak.take(), error, now);
-                enter(state, stopped)
+                let pass = mem::replace(pass, Pass::full(Standing::Answered));
+                enter(state, pass.stopped(error, now))
             }
             result => match pass.took(result) {
                 Took::Ignored => Effect::None,
                 Took::Went => next(state, now),
                 Took::Failed(error) => {
-                    let ended = mem::replace(pass, Pass::full(None)).end(now, Some(error));
+                    let ended = mem::replace(pass, Pass::full(Standing::Answered)).end(now, Some(error));
                     enter(state, ended)
                 }
             },
@@ -653,21 +694,24 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
         State::Paused { until, error, failures } => {
             let resume = match &event {
                 Event::Tick => *until <= now,
-                Event::Refresh | Event::Subscribe(_) => true,
+                Event::Refresh | Event::SignedIn | Event::Subscribe(_) => true,
                 Event::Reconnect => matches!(error, ServerError::Unavailable(_)),
                 _ => false,
             };
             if !resume {
                 return Effect::None;
             }
-            let mut pass = Pass::full(Some(Streak { error: error.clone(), failures: *failures }));
+            let mut pass = Pass::full(match &event {
+                Event::SignedIn => Standing::Answered,
+                _ => Standing::Failing(Streak { error: error.clone(), failures: *failures }),
+            });
             if let Event::Subscribe(remote) = event {
                 pass.first(Job::Subscribe(remote));
             }
             enter(state, State::Working(pass))
         }
         State::SignedOut => match event {
-            Event::Refresh => enter(state, State::Working(Pass::full(None))),
+            Event::Refresh | Event::SignedIn => enter(state, State::Working(Pass::full(Standing::Answered))),
             _ => Effect::None,
         },
     }
@@ -702,22 +746,10 @@ fn next(state: &mut State, now: Timestamp) -> Effect {
             pass.job.effect()
         }
         None => {
-            let ended = mem::replace(pass, Pass::full(None)).end(now, None);
+            let ended = mem::replace(pass, Pass::full(Standing::Answered)).end(now, None);
             enter(state, ended)
         }
     }
-}
-
-/// Where a failure that stops everything leaves the account at `now`, after `streak`.
-fn stopped(streak: Option<Streak>, error: ServerError, now: Timestamp) -> State {
-    if error == ServerError::NoCredentials {
-        return State::SignedOut;
-    }
-    let failures = match streak {
-        Some(streak) if streak.error.is_like(&error) => streak.failures + 1,
-        _ => 1,
-    };
-    State::Paused { until: now + error.pause_after(failures), error, failures }
 }
 
 #[cfg(test)]

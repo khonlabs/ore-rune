@@ -387,8 +387,7 @@ impl App {
     /// `account` signed in again: its mail and calendars are asked for at once, and each body its
     /// server couldn't give is asked for again as it shows, with no Try Again to press.
     fn reconnected(&mut self, account: AccountId) {
-        self.refresh_account(account);
-        self.refresh_calendars(account);
+        self.account_signed_in(account);
         let store = &self.store;
         self.bodies.forget_failed(|message| store.message(message).is_some_and(|message| message.account == account));
     }

@@ -693,6 +693,16 @@ fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
     assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
 }
 
+#[test]
+fn signing_in_to_an_account_again_starts_another_worker_for_one_that_stopped() {
+    let (mut rt, _woken) = opened(Broken);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+    rt.update(|app, _| {
+        app.account_signed_in(SYNCED);
+        assert!(app.syncs.stopped.is_empty() && app.syncs.lines.contains_key(&SYNCED));
+    });
+}
+
 /// The demo servers, `before` running in an account's worker as it is about to have its server
 /// change something.
 pub(super) struct Hooked {

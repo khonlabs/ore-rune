@@ -14,18 +14,23 @@
 //! thing (a scope the server won't read) lets the pass go on.
 //! A failure that stops everything (no connection, too many requests, a sign-in turned down) pauses
 //! the account, longer each time it happens again in a row. The way to the server opening again
-//! starts that count afresh ([`Event::Reconnect`]), so an outage behind it no longer holds it up.
+//! starts that count afresh ([`Event::Reconnect`]), so an outage behind it no longer holds it up, as
+//! does the person signing in again ([`Event::SignedIn`]).
 //!
 //! Handing over goes before reading, so that the server has what changed here before it says how the
 //! mail stands. Where handing over is what stopped everything, the pass after reads first and hands
 //! over last ([`Order`]): one change a server keeps dropping never keeps new mail away.
 
 use std::collections::VecDeque;
-use std::{fmt, iter, mem};
+use std::{iter, mem};
 
 use jiff::{SignedDuration, Timestamp};
 
 use crate::SyncScope;
+
+pub use server_error::ServerError;
+
+mod server_error;
 
 /// How long after a full pass ends the next one starts, unless something brings it sooner.
 pub const FULL_PASS_EVERY: SignedDuration = SignedDuration::from_mins(5);
@@ -38,76 +43,6 @@ const TRY_AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(5);
 /// How soon a full pass comes after a scope the server said changed couldn't be read: the server
 /// may never say so again.
 const READ_AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(30);
-
-/// Why talking to an account's server failed, each with what to tell the person, as a sentence.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ServerError {
-    /// The server couldn't be reached or couldn't serve Ore for now: no connection, no answer in
-    /// time, a server down or too busy. Stops everything until the way is open again.
-    Unavailable(String),
-    /// The server asked Ore to slow down. Stops everything for a while.
-    RateLimited(String),
-    /// The server turned down the account's credentials, or they no longer let Ore in. Stops
-    /// everything for longer: the person may have to sign in again.
-    SignInRefused(String),
-    /// Ore has no credentials for the account. Nothing is tried until the person gives some.
-    NoCredentials,
-    /// The server won't do what was asked, ever. Only that fails.
-    Refused(String),
-    /// The server answered in a way Ore couldn't make sense of. Only what was asked fails.
-    Garbled(String),
-}
-
-impl ServerError {
-    /// Whether it stops everything asked of the server, not only what failed.
-    pub fn stops_all(&self) -> bool {
-        !matches!(self, Self::Refused(_) | Self::Garbled(_))
-    }
-
-    /// Whether the server didn't let Ore in: the account's credentials were turned down, or there
-    /// are none. Only the person signing in again moves it on.
-    pub fn wants_sign_in(&self) -> bool {
-        matches!(self, Self::SignInRefused(_) | Self::NoCredentials)
-    }
-
-    /// A change set named a mailbox the server doesn't list, even once listed again.
-    pub fn unlisted() -> Self {
-        Self::Garbled("The server sent mail filed in a mailbox it doesn’t list.".to_owned())
-    }
-
-    /// Whether it is the same kind of failure as `other`, whatever each says.
-    pub fn is_like(&self, other: &Self) -> bool {
-        mem::discriminant(self) == mem::discriminant(other)
-    }
-
-    /// How long syncing pauses after the `failures`th failure like this one in a row: from the
-    /// first wait, doubling with each, up to the longest.
-    pub fn pause_after(&self, failures: u32) -> SignedDuration {
-        let (first, longest) = match self {
-            Self::RateLimited(_) => (SignedDuration::from_mins(2), SignedDuration::from_mins(30)),
-            Self::SignInRefused(_) => (SignedDuration::from_mins(15), SignedDuration::from_hours(6)),
-            _ => (SignedDuration::from_secs(30), SignedDuration::from_mins(10)),
-        };
-        // Ten doublings take every first wait past its longest.
-        let doublings = failures.saturating_sub(1).min(10);
-        (first * (1_i32 << doublings)).min(longest)
-    }
-}
-
-impl fmt::Display for ServerError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable(why)
-            | Self::RateLimited(why)
-            | Self::SignInRefused(why)
-            | Self::Refused(why)
-            | Self::Garbled(why) => f.write_str(why),
-            Self::NoCredentials => f.write_str("Ore isn’t signed in to this account."),
-        }
-    }
-}
-
-impl std::error::Error for ServerError {}
 
 /// Where keeping one account in step with its server stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,8 +150,9 @@ impl State {
     }
 
     /// Whether the server was lost, and no full pass has got to its end since: it wasn't reached
-    /// yet since Ore opened, a failure stopped everything, or the way to it may have closed for a
-    /// while ([`Event::Reconnect`]). Once one has, mail that waits for a later try is worth trying
+    /// yet since Ore opened, a failure stopped everything, the way to it may have closed for a while
+    /// ([`Event::Reconnect`]), or it may have turned Ore away until the person signed in again
+    /// ([`Event::SignedIn`]). Once one has, mail that waits for a later try is worth trying
     /// at once ([`MailStore::hurry_outbox`](crate::MailStore::hurry_outbox)). An answer alone
     /// doesn't say so: a server may answer and be gone again, over and over.
     pub fn lost_server(&self) -> bool {
@@ -364,6 +300,10 @@ enum Reach {
     /// over the way that closed: should that job find no server, it says nothing of the way there is
     /// now, which is tried soon ([`TRY_AGAIN_AFTER`]).
     Reopened,
+    /// The person signed in again since the job under way was asked, perhaps with the credentials
+    /// there were: should that job be turned down for those, it says nothing of the new ones, which
+    /// are tried at once. Nor does it of the way there is, as when that [reopened](Self::Reopened).
+    Renewed,
 }
 
 /// Failures of one kind in a row.
@@ -473,13 +413,16 @@ impl Pass {
 
     /// Where `error`, a failure that stops everything, leaves the account at `now`.
     fn stopped(&self, error: ServerError, now: Timestamp) -> State {
+        if self.reach == Reach::Renewed && error.wants_sign_in() {
+            return State::Working(Self::full(Reach::Lost { streak: None }));
+        }
         if error == ServerError::NoCredentials {
             return State::SignedOut;
         }
         let failures = match &self.reach {
-            Reach::Reopened if matches!(error, ServerError::Unavailable(_)) => 0,
+            Reach::Reopened | Reach::Renewed if matches!(error, ServerError::Unavailable(_)) => 0,
             Reach::Lost { streak: Some(streak) } if streak.error.is_like(&error) => streak.failures + 1,
-            Reach::Held | Reach::Lost { .. } | Reach::Reopened => 1,
+            Reach::Held | Reach::Lost { .. } | Reach::Reopened | Reach::Renewed => 1,
         };
         let pause = if failures == 0 { TRY_AGAIN_AFTER } else { error.pause_after(failures) };
         let order = if self.job == Job::Perform { Order::ReadFirst } else { self.order };
@@ -612,8 +555,11 @@ pub enum Event {
     Tick,
     /// The account's server has requests due ([`MailStore::requests_due`](crate::MailStore::requests_due)).
     Due,
-    /// The person asked for mail now (Get Mail), or gave the account credentials.
+    /// The person asked for mail now (Get Mail).
     Refresh,
+    /// The person signed in to the account again. Whatever paused it is over, and what failed for
+    /// the credentials it had says nothing of those it has now.
+    SignedIn,
     /// The way to servers may have opened again: the network changed, the computer woke. A pause for
     /// want of a connection ends, and what failed before it says nothing of the way there is now.
     Reconnect,
@@ -669,7 +615,9 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 let pass = Pass::full(last.reach());
                 enter(state, State::Working(pass))
             }
-            Event::Reconnect => enter(state, State::Working(Pass::full(Reach::Lost { streak: None }))),
+            Event::Reconnect | Event::SignedIn => {
+                enter(state, State::Working(Pass::full(Reach::Lost { streak: None })))
+            }
             Event::Due => {
                 let pass = Pass::between(Job::Perform, *next, last.clone());
                 enter(state, State::Working(pass))
@@ -702,7 +650,14 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::Reconnect => {
                 pass.again |= !pass.covers_full_pass();
-                pass.reach = Reach::Reopened;
+                if pass.reach != Reach::Renewed {
+                    pass.reach = Reach::Reopened;
+                }
+                Effect::None
+            }
+            Event::SignedIn => {
+                pass.again |= !pass.covers_full_pass();
+                pass.reach = Reach::Renewed;
                 Effect::None
             }
             Event::Pushed(scope) => {
@@ -731,6 +686,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             let pass = match event {
                 Event::Tick if *until <= now => Pass::resumed(in_a_row(), *order, false),
                 Event::Refresh => Pass::resumed(in_a_row(), *order, true),
+                Event::SignedIn => Pass::resumed(Reach::Lost { streak: None }, *order, true),
                 Event::Reconnect if matches!(error, ServerError::Unavailable(_)) => {
                     let soonest = *since + TRY_AGAIN_AFTER;
                     if now < soonest {
@@ -745,7 +701,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             enter(state, State::Working(pass))
         }
         State::SignedOut => match event {
-            Event::Refresh => enter(state, State::Working(Pass::full(Reach::Lost { streak: None }))),
+            Event::Refresh | Event::SignedIn => enter(state, State::Working(Pass::full(Reach::Lost { streak: None }))),
             _ => Effect::None,
         },
     }

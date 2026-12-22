@@ -382,9 +382,8 @@ impl Syncs {
     /// taking the place of each that stopped.
     fn refresh(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
         let mut problems = Vec::new();
-        for id in std::mem::take(&mut self.stopped) {
-            let Some(account) = store.account(id) else { continue };
-            problems.extend(self.start(account, Syncing::restarted(id, now)));
+        for account in std::mem::take(&mut self.stopped) {
+            problems.extend(self.restart(store, account, now));
         }
         self.surveys.hurry(now);
         problems.extend(self.tell_all(store, Event::Refresh, now));
@@ -392,11 +391,25 @@ impl Syncs {
         problems
     }
 
-    /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
-    /// account's credentials, which its syncing checks.
-    fn refresh_account(&mut self, store: &mut MailStore, account: AccountId, now: Timestamp) -> Vec<String> {
+    /// Has another worker take the place of `account`'s, which stopped. What to tell the person when
+    /// it couldn't start.
+    fn restart(&mut self, store: &MailStore, account: AccountId, now: Timestamp) -> Option<String> {
+        self.start(store.account(account)?, Syncing::restarted(account, now))
+    }
+
+    /// The person signed in to `account` again: its server is asked what changed, now, another worker
+    /// taking the place of one that stopped.
+    fn signed_in(&mut self, store: &mut MailStore, account: AccountId, now: Timestamp) -> Vec<String> {
+        if self.stopped.remove(&account) {
+            return self.restart(store, account, now).into_iter().collect();
+        }
+        self.tell(store, account, Event::SignedIn, now)
+    }
+
+    /// Moves `account`'s syncing on by `event` at `now`.
+    fn tell(&mut self, store: &mut MailStore, account: AccountId, event: Event, now: Timestamp) -> Vec<String> {
         let Some(line) = self.lines.get_mut(&account) else { return Vec::new() };
-        match line.handle(store, Event::Refresh, now) {
+        match line.handle(store, event, now) {
             Ok(()) => Vec::new(),
             Err(Stopped) => self.stop(store, vec![account], now),
         }
@@ -640,9 +653,20 @@ impl App {
     }
 
     /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
-    /// account's credentials.
+    /// account's credentials, which its syncing checks.
     pub(crate) fn refresh_account(&mut self, account: AccountId) {
-        for problem in self.syncs.refresh_account(&mut self.store, account, format::now()) {
+        for problem in self.syncs.tell(&mut self.store, account, Event::Refresh, format::now()) {
+            self.tell(problem);
+        }
+    }
+
+    /// The person signed in to `account` again: its mail and its calendars are asked for now, with
+    /// what it signs in with from now on.
+    pub(crate) fn account_signed_in(&mut self, account: AccountId) {
+        let now = format::now();
+        let mut problems = self.syncs.signed_in(&mut self.store, account, now);
+        problems.extend(self.syncs.calendars.signed_in(&self.store, &mut self.calendars, account, now));
+        for problem in problems {
             self.tell(problem);
         }
     }
