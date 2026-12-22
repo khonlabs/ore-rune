@@ -37,8 +37,9 @@ const PREVIEW_HTML: usize = 16 * 1024;
 /// The header fields a message is listed from: who wrote it to whom, about what, in which
 /// conversation, and how it was sent (through a list, to many, by a program), which its category
 /// is guessed from.
-const HEADER_FIELDS: &str = "FROM TO CC BCC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES X-ORE-DRAFT-ID \
-                             LIST-ID LIST-POST LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED";
+const HEADER_FIELDS: &str = "FROM TO CC BCC REPLY-TO SUBJECT DATE MESSAGE-ID X-GOOGLE-ORIGINAL-MESSAGE-ID \
+                             IN-REPLY-TO REFERENCES X-ORE-DRAFT-ID LIST-ID LIST-POST LIST-UNSUBSCRIBE PRECEDENCE \
+                             AUTO-SUBMITTED";
 
 /// What changed in `mailbox` since `state`, as one change set: see the module's description.
 pub(super) fn sync<D: Dial>(

@@ -34,6 +34,7 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         waiting: requests::waiting(connection)?,
         doomed: requests::doomed(connection)?,
         uploads: requests::uploads(connection)?,
+        strays: requests::strays(connection)?,
         secrets_to_forget: secrets::load(connection)?,
         snoozes: snoozes::load(connection)?,
         mutes: mutes::load(connection)?,

@@ -188,7 +188,7 @@ fn a_draft_deleted_for_good_is_gone_from_gmail_wherever_it_is() {
     let gmail = Gmail::new();
     let mut session = testing::account(&gmail).session();
     let mut save = || {
-        let (save, source) = draft(None, None);
+        let (save, source) = draft(None);
         session.save_draft(&save, &source).unwrap()
     };
     let (sent, thrown_away, kept) = (save(), save(), save());
@@ -277,7 +277,7 @@ fn changes_run_side_by_side_would_keep_the_conversation_in_gmails_inbox() {
 }
 
 /// The draft "Plans" to Ploy, answering `answering` when it names a message, as a save uploads it.
-fn draft(answering: Option<&str>, replacing: Option<&RemoteRef>) -> (DraftSave, Vec<u8>) {
+fn draft(answering: Option<&str>) -> (DraftSave, Vec<u8>) {
     let copy = OutgoingMessage {
         draft: Some(DraftId::new("6f1c2e0a-5d3b-4c1a-9e2f-0a1b2c3d4e5f")),
         from: Address::new("Me", "me@gmail.com"),
@@ -297,38 +297,32 @@ fn draft(answering: Option<&str>, replacing: Option<&RemoteRef>) -> (DraftSave, 
         stamp,
         mailbox: RemoteMailboxId::new("DRAFT"),
         flags: Flags::SEEN.union(Flags::DRAFT),
-        replacing: replacing.cloned(),
         tries: 1,
     };
     (save, source)
 }
 
 #[test]
-fn a_draft_is_kept_in_gmails_drafts_in_place_of_the_copy_it_replaces() {
+fn a_draft_is_kept_in_gmails_drafts_each_save_as_one_of_its_own() {
     let gmail = Gmail::new();
     let mut session = testing::account(&gmail).session();
-    let (first, source) = draft(None, None);
-    let kept = session.save_draft(&first, &source).unwrap();
-    assert_eq!(gmail.drafts().iter().map(|(_, message)| message.as_str()).collect::<Vec<_>>(), [kept.as_str()]);
+    let (save, source) = draft(None);
+    let kept = session.save_draft(&save, &source).unwrap();
+    let named = |gmail: &Gmail| gmail.drafts().into_iter().map(|(_, message)| message).collect::<Vec<_>>();
+    assert_eq!(named(&gmail), [kept.as_str()]);
     assert_eq!(gmail.labels_of(kept.as_str()).unwrap(), ["DRAFT"]);
     assert_eq!(gmail.source_of(kept.as_str()).unwrap(), source);
 
-    let (again, source) = draft(None, Some(&kept));
-    let replaced = session.save_draft(&again, &source).unwrap();
-    assert_eq!(gmail.drafts().iter().map(|(_, message)| message.as_str()).collect::<Vec<_>>(), [replaced.as_str()]);
-    assert_eq!(gmail.labels_of(kept.as_str()), None, "the copy it replaced is gone");
-
-    let (gone_already, source) = draft(None, Some(&kept));
-    let third = session.save_draft(&gone_already, &source).unwrap();
-    assert_eq!(gmail.drafts().len(), 2, "one gone already is passed over");
-    assert_ne!(third, replaced);
+    let again = session.save_draft(&save, &source).unwrap();
+    assert_eq!(named(&gmail).len(), 2, "the one before goes as a deletion of its own");
+    assert_ne!(again, kept);
 }
 
 #[test]
 fn a_draft_sent_or_discarded_is_deleted_and_leaves_no_copy_in_trash() {
     let gmail = Gmail::new();
     let mut session = testing::account(&gmail).session();
-    let (save, source) = draft(None, None);
+    let (save, source) = draft(None);
     let discarded = session.save_draft(&save, &source).unwrap();
     let kept = session.save_draft(&save, &source).unwrap();
     let mail = put(&gmail, 1, &["INBOX"]);
@@ -349,7 +343,7 @@ fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
     let conversation = gmail.thread_of(&original);
     let account = testing::account(&gmail);
 
-    let (save, source) = draft(Some("note-1@example.com"), None);
+    let (save, source) = draft(Some("note-1@example.com"));
     let kept = account.session().save_draft(&save, &source).unwrap();
     assert_eq!(gmail.thread_of(kept.as_str()), conversation);
 
@@ -359,14 +353,14 @@ fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
     assert_eq!(gmail.thread_of(&sent), conversation);
 
     // One answering mail Gmail doesn't have joins the conversation by an earlier message of it.
-    let (mut later, _) = draft(Some("elsewhere@example.com"), None);
+    let (mut later, _) = draft(Some("elsewhere@example.com"));
     later.copy.references = vec!["note-1@example.com".to_owned(), "elsewhere@example.com".to_owned()];
     let source = builder::build(&later.copy, Purpose::Draft, later.stamp).bytes;
     let joined = account.session().save_draft(&later, &source).unwrap();
     assert_eq!(gmail.thread_of(joined.as_str()), conversation);
 
     // One whose conversation Gmail has nothing of starts one of its own.
-    let (stray, source) = draft(Some("elsewhere@example.com"), None);
+    let (stray, source) = draft(Some("elsewhere@example.com"));
     let alone = account.session().save_draft(&stray, &source).unwrap();
     assert_ne!(gmail.thread_of(alone.as_str()), conversation);
 }
@@ -424,7 +418,7 @@ fn a_message_gmail_failed_on_may_have_gone_but_one_it_was_too_busy_for_didnt() {
 fn a_draft_gmail_failed_on_is_saved_again_later() {
     let gmail = Gmail::new();
     let mut session = testing::account(&gmail).session();
-    let (save, source) = draft(None, None);
+    let (save, source) = draft(None);
     gmail.fail_with(500, "");
     assert!(matches!(session.save_draft(&save, &source), Err(ServerError::Unavailable(_))));
 }
@@ -441,7 +435,7 @@ fn a_message_gmail_took_went_though_its_answer_cant_be_read() {
 fn a_draft_whose_answer_never_came_is_saved_again_later() {
     let gmail: Arc<Gmail> = Gmail::new();
     let mut session = testing::account(&gmail).session();
-    let (save, source) = draft(None, None);
+    let (save, source) = draft(None);
     gmail.cut_off(FetchError::Unanswered("connection reset".to_owned()));
     assert!(matches!(session.save_draft(&save, &source), Err(ServerError::Unavailable(_))));
 }

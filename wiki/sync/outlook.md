@@ -30,8 +30,8 @@ sources:
     ทีละ 50; `refetch` ตาม id; `source` = `$value`
   - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → คู่ชื่อใหม่);
     `Refile::To` ต้องมี folder เดียว, label → `Refused`; `DeleteForever` → `permanentDelete`; เมลที่หายข้ามไป, ซ้ำได้ไม่เกินครั้ง
-    เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag จึง PATCH เฉพาะ
-    เมื่อต่างจากนั้น) แล้วลบสำเนาที่มันแทน; ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
+    เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
+    (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
   - `GraphTransport` — ส่ง source พร้อม Bcc ของ envelope (`adding_bcc`) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี
     อะไรต้องทำ); request หนึ่งรับไม่เกิน `MOST_INLINE` (3 MB, base64 แล้วราว 4 MB): ข้อความที่ใหญ่กว่า → ลบ draft ที่การลองครั้งก่อน
     ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จาก source ที่ไม่มีไฟล์ (`ore_mime::builder::detach_files`: byte เท่ากับข้อความ

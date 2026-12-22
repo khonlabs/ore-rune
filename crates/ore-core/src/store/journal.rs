@@ -9,9 +9,11 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Body, Deed, DeedId, Deletion, Draft, Mailbox, MailboxId, Message, MessageId, OutboxId,
+    Account, AccountId, Body, Deed, DeedId, Deletion, Draft, DraftId, Mailbox, MailboxId, Message, MessageId, OutboxId,
     Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload,
 };
+
+use super::strays::DraftKey;
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
 /// meanwhile: the store keeps neither itself, so each waits here until it is taken.
@@ -28,6 +30,8 @@ pub(super) struct Journal {
     pub doomed: BTreeSet<NameKey>,
     /// The deeds noted or over.
     pub deeds: BTreeSet<DeedId>,
+    /// The drafts whose uploads may have left a copy on their server, or no longer may.
+    pub strays: BTreeSet<DraftKey>,
     /// The accounts whose secret was listed to forget, or is listed no more.
     pub secrets_to_forget: BTreeSet<AccountId>,
 }
@@ -84,11 +88,12 @@ pub(super) enum OutboxRecord {
 /// yet to be asked or sent of it, a message gone for good, a message in the outbox, its copy for
 /// Sent yet to be filed or nothing left of it, a body or a file that came, how far a scope of a
 /// server has been read or that it is read no more, a message to delete for good from a server or
-/// one deleted, what was done to a conversation whole or that it is over, and an account not here
-/// whose secret is still to forget or is forgotten. An account gone has each of its messages, outbox
-/// messages, scopes, messages to delete and deeds gone among them too, and its secret listed to
-/// forget. Applying them in any order leaves a copy as the store is, but for one rule: a record's
-/// account comes before it.
+/// one deleted, a draft whose uploads may have left a copy on its server or no longer may, what was
+/// done to a conversation whole or that it is over, and an account not here whose secret is still to
+/// forget or is forgotten. An account gone has each of its messages, outbox messages, scopes,
+/// messages to delete, such drafts and deeds gone among them too, and its secret listed to forget.
+/// Applying them in any order leaves a copy as the store is, but for one rule: a record's account
+/// comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
@@ -99,6 +104,8 @@ pub struct Changes {
     progress: BTreeMap<ScopeKey, Option<Progress>>,
     doomed: BTreeMap<NameKey, Option<Deletion>>,
     deeds: BTreeMap<DeedId, Option<Deed>>,
+    /// When the last upload of each went that may have left a copy; none once none may have.
+    strays: BTreeMap<DraftKey, Option<Timestamp>>,
     /// Whether each account's secret is now listed to forget.
     secrets_to_forget: BTreeMap<AccountId, bool>,
     /// The last id a mailbox was given, where accounts are among them.
@@ -117,6 +124,7 @@ impl Changes {
             && self.progress.is_empty()
             && self.doomed.is_empty()
             && self.deeds.is_empty()
+            && self.strays.is_empty()
             && self.secrets_to_forget.is_empty()
     }
 
@@ -269,6 +277,18 @@ impl Changes {
         self.deeds.iter().filter(|(_, deed)| deed.is_none()).map(|(id, _)| *id)
     }
 
+    /// Drafts written here whose uploads may have left a copy on their account's server that no one
+    /// here was told of, each with when the last went.
+    pub fn strays(&self) -> impl Iterator<Item = (AccountId, &DraftId, Timestamp)> {
+        self.strays.iter().filter_map(|((account, draft), since)| Some((*account, draft, (*since)?)))
+    }
+
+    /// Drafts whose uploads left no such copy, or none that is there any more, or whose account is
+    /// gone.
+    pub fn no_strays(&self) -> impl Iterator<Item = (AccountId, &DraftId)> {
+        self.strays.iter().filter(|(_, since)| since.is_none()).map(|((account, draft), _)| (*account, draft))
+    }
+
     /// Accounts not here whose secret the system's credential store may still keep, newly listed
     /// to forget.
     pub fn secrets_to_forget(&self) -> impl Iterator<Item = AccountId> + '_ {
@@ -298,6 +318,7 @@ impl Changes {
         self.progress.extend(later.progress);
         self.doomed.extend(later.doomed);
         self.deeds.extend(later.deeds);
+        self.strays.extend(later.strays);
         self.secrets_to_forget.extend(later.secrets_to_forget);
         self.last_mailbox = self.last_mailbox.max(later.last_mailbox);
         self.last_message = self.last_message.max(later.last_message);
@@ -345,6 +366,10 @@ impl Changes {
 
     pub(super) fn record_deed(&mut self, id: DeedId, deed: Option<Deed>) {
         self.deeds.insert(id, deed);
+    }
+
+    pub(super) fn record_stray(&mut self, stray: DraftKey, since: Option<Timestamp>) {
+        self.strays.insert(stray, since);
     }
 
     pub(super) fn record_secret(&mut self, account: AccountId, listed: bool) {

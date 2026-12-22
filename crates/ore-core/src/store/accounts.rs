@@ -123,7 +123,7 @@ impl MailStore {
         self.drafts.retain(|_, draft| draft.account != id);
         self.snoozes.retain(|message, _| !messages.contains(message));
         self.mutes.retain(|message| !messages.contains(message));
-        let (scopes, doomed) = self.servers.forget_account(id, &messages);
+        let forgotten = self.servers.forget_account(id, &messages);
         self.journal.deeds.extend(self.deeds.forget_account(id));
         self.index.forget(id, &mailboxes);
         self.threads.forget(id);
@@ -137,8 +137,9 @@ impl MailStore {
         self.journal.accounts.extend(self.accounts[position..].iter().map(|a| a.id));
         self.journal.messages.extend(messages);
         self.journal.outbox.extend(queued);
-        self.journal.progress.extend(scopes);
-        self.journal.doomed.extend(doomed);
+        self.journal.progress.extend(forgotten.scopes);
+        self.journal.doomed.extend(forgotten.doomed);
+        self.journal.strays.extend(forgotten.strays);
         self.journal.secrets_to_forget.insert(id);
         let messages = &self.messages;
         self.journal.bodies.retain(|message, _| messages.contains_key(message));

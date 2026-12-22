@@ -64,7 +64,6 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   ข้ามจน sync อ่านใหม่; mailbox ที่ server ไม่ยอมค้นข้ามไป เว้นแต่ไม่ยอมเลยสักที่ (→ `Refused`); token = `imap-search1` แล้ว
   บรรทัดละ mailbox ที่ยังมีอีก `<validity> <below> <mailbox>`
 - **draft** — APPEND ลง Drafts พร้อม flag + `\Draft` ลงวันที่ที่ save; ชื่อจาก APPENDUID, ไม่มี → เมลใหม่สุดที่ Message-ID ตรงกัน;
-  แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้าม; mailbox ของสำเนานั้น server ไม่ยอมเปิด → `Refused` ก่อน APPEND ไม่ให้มีสองฉบับ);
   ลองซ้ำ (connection หลุดหลัง APPEND หรือ `tries > 1`) → หาด้วย Message-ID ใน Drafts ก่อน: เก็บไว้แล้วก็ไม่ APPEND อีก
 - **ส่งเมล (`ImapTransport<S: Submission, D: Dial>`)** — `send` ผ่าน SMTP (`smtp::submit`): connection ใหม่ต่อฉบับ (Ore ส่งไม่
   บ่อย, connection ที่เก็บไว้มีแต่จะเจอ server ที่ตัดทิ้ง) TLS หรือ STARTTLS ตาม `Servers.smtp` (`SmtpServer`), sign in ด้วย
@@ -110,7 +109,7 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
     ปลายทางไว้ตั้งแต่ก่อนย้ายจน call เสร็จ ลองซ้ำจึงหาเมลเจอที่ปลายทางแล้วทำต่อจนจบ. ที่ไม่เจอบอกเหตุ (`Astray`): `Unseen` (ย้ายแล้ว
     ยังไม่เคยเห็นที่นั่น) → `Unavailable` ให้ลองใหม่จนครบ `LOOKS` (5) ครั้งแล้วจึง `Refused`; `Left` (เคยเห็นแล้วหายไป) → ลบถาวรคือเสร็จ;
     `Unknown` (เปิด Ore ใหม่ ไม่มีอะไรให้จำ และชื่อเดิมไม่บอกอะไรแล้ว) → `Refused` ไม่ใช่ "ทำแล้ว" ให้ sync ถัดไปบอกว่าเมลอยู่ไหน
-  - draft (`filing`) — APPEND ลง Drafts แล้วหาชื่อใน All Mail จาก UIDNEXT เดิมด้วย Message-ID, ลบสำเนาที่มันแทนถาวร; ยังไม่เห็น →
+  - draft (`filing`) — APPEND ลง Drafts แล้วหาชื่อใน All Mail จาก UIDNEXT เดิมด้วย Message-ID; ยังไม่เห็น →
     `Unavailable` และ session จำว่า Gmail รับไปแล้ว (`Filing::Taken`) ครั้งหน้าจึงหาอย่างเดียวไม่ APPEND ซ้ำ; ไม่รู้ว่าถึง Gmail ไหม
     (`Asked`) → หาก่อน ไม่เจอจึง APPEND อีก; session ใหม่มีแต่ SEARCH ของ Gmail ซึ่ง index ตามหลัง
   - ค้น (`searching`) — `X-GM-RAW` ด้วยคำค้นแบบ Gmail API (`gmail::query::words`) ใน All Mail (+ Trash/Spam เมื่อค้นทุกที่),

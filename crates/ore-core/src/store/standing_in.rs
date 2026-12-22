@@ -5,11 +5,11 @@
 //! The server's copy is known by the name the server said it keeps it under
 //! ([`Receipt::kept_as`]): the stand-in has that name from the first, and its server is to describe
 //! the message all the same ([`SyncState::stand_ins`](crate::SyncState)), as it may have sent it
-//! otherwise. Where the server says none,
-//! the copy is known by its Message-ID, which a server may change as it sends the message. So a
-//! stand-in left from an earlier run, which nothing told from the server's copy, gives way once
-//! its account has been read up to the present since: whatever a server that keeps what it sends
-//! has of the message is here by then.
+//! otherwise. Where the server says none, the copy is known by the Message-ID the message was handed
+//! over with, which a server may change as it sends the message, and may not say it did
+//! ([`Header::message_ids`]). So a stand-in left from an earlier run, which nothing told from the
+//! server's copy, gives way once its account has been read up to the present since: whatever a
+//! server that keeps what it sends has of the message is here by then.
 
 use std::sync::Arc;
 
@@ -17,22 +17,16 @@ use jiff::Timestamp;
 
 use super::drafts::{attachments, part};
 use crate::{
-    AccountId, Body, Category, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage, Queued, Receipt,
-    ServerCopy, SyncScope,
+    AccountId, Body, Category, Flags, Header, MailStore, MailboxId, MailboxRole, Message, MessageId, NewMessage,
+    Queued, Receipt, ServerCopy, SyncScope,
 };
 
 impl MailStore {
     /// The copy `account`'s server keeps in Sent of the message it took as `receipt` says, when a
-    /// sync has brought it. One brought before it went, a draft yet, isn't that.
+    /// sync has brought it under a Message-ID that didn't tell. One brought before it went, a draft
+    /// yet, isn't that.
     pub(super) fn kept_copy(&self, account: AccountId, receipt: &Receipt) -> Option<MessageId> {
-        if let Some(name) = &receipt.kept_as {
-            return self.servers.named(account, name).filter(|&id| !self.is_draft(id));
-        }
-        let sent = self.mailbox_with_role(account, MailboxRole::Sent)?.id;
-        self.identified(account, &receipt.message_id).map(|message| message.id).find(|&id| {
-            // Sent to oneself, it may be in the Inbox as well: that one is another copy.
-            self.servers.copy(id).is_some_and(|copy| copy.mailboxes.binary_search(&sent).is_ok())
-        })
+        self.servers.named(account, receipt.kept_as.as_ref()?).filter(|&id| !self.is_draft(id))
     }
 
     /// Files the stand-in for `queued`, which its server took at `at` as `receipt` says: from, to
@@ -93,14 +87,20 @@ impl MailStore {
         })
     }
 
-    /// The stand-in of `account` that `new`, whose name is new here, is the server's copy of: it has
-    /// `new`'s Message-ID and is here alone, with no copy on a server, and `new` is filed in Sent.
-    /// The one that came to the Inbox, of a message to oneself, is another copy. A draft of Ore's
-    /// has no Message-ID, so it is never one.
-    pub(super) fn stand_in_for(&self, account: AccountId, new: &NewMessage) -> Option<MessageId> {
+    /// The stand-in of `account` that the message `header` describes, filed in `mailboxes`, is the
+    /// server's copy of, by a name new here: it has a Message-ID that one went by and is here alone,
+    /// with no copy on a server, and that one is filed in Sent. The one that came to the Inbox, of a
+    /// message to oneself, is another copy. A draft of Ore's has no Message-ID, so it is never one.
+    pub(super) fn stand_in_for(
+        &self,
+        account: AccountId,
+        header: &Header,
+        mailboxes: &[MailboxId],
+    ) -> Option<MessageId> {
         let sent = self.mailbox_with_role(account, MailboxRole::Sent)?.id;
-        let message_id = new.message_id.as_deref().filter(|_| new.mailboxes.contains(&sent))?;
-        self.identified(account, message_id).map(|message| message.id).find(|&id| self.servers.copy(id).is_none())
+        let mut ids = header.message_ids().filter(|_| mailboxes.contains(&sent));
+        ids.find_map(|raw| self.identified(account, raw).find(|message| self.servers.copy(message.id).is_none()))
+            .map(|message| message.id)
     }
 
     /// Notes the stand-ins among the messages restored: each sent in an earlier run from an account
@@ -144,4 +144,4 @@ impl MailStore {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

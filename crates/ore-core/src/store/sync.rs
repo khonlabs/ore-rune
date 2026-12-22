@@ -30,7 +30,7 @@ use jiff::Timestamp;
 use crate::{
     AccountId, Applied, Category, Change, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole,
     Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
-    StoreError, SyncCursor, SyncScope, SyncState, Upload, Wording,
+    StoreError, SyncCursor, SyncScope, SyncState, Wording,
 };
 
 use super::{filing, message_id, same_message_id};
@@ -166,6 +166,7 @@ impl MailStore {
                 true => came.as_ref().is_none_or(|came| came.contains(&reference)),
                 false => self.came_unsaid(account, &changes.scope, &header),
             };
+            self.found_in_sent(account, &header, &mailboxes);
             if self.stays_deleted(account, &reference, &mailboxes) {
                 continue;
             }
@@ -261,6 +262,7 @@ impl MailStore {
             DraftsCopy::Apart => {}
         }
         let known = self.servers.named(account, &copy.reference);
+        let stand_in = self.stand_in_for(account, &header, &mailboxes);
         let new = arriving(account, header, mailboxes);
         match known.and_then(|id| self.messages.get(&id)) {
             // Filed as a draft written here, it is that draft's copy no more, whatever it says.
@@ -287,7 +289,7 @@ impl MailStore {
             _ => {
                 // The message of that name changed beyond what changes on a server, or is the
                 // stand-in for this one, named or not: either gives way to the server's.
-                let inheritance = match known.or_else(|| self.stand_in_for(account, &new)) {
+                let inheritance = match known.or(stand_in) {
                     // A draft with a save the server lacks goes on without the copy that was its own.
                     Some(draft) if self.is_uploading(draft) => {
                         self.servers.forget_copy(account, draft);
@@ -345,7 +347,7 @@ impl MailStore {
             return if is_draft && is_its_own { DraftsCopy::Of(id) } else { DraftsCopy::Apart };
         }
         let Some(draft) = header.draft_id.as_ref().filter(|_| in_drafts) else { return DraftsCopy::Apart };
-        let in_doubt = self.servers.strays.contains(&(account, draft.clone()));
+        let in_doubt = self.may_have_strayed(account, draft);
         let stray = if in_doubt { DraftsCopy::Stray } else { DraftsCopy::Apart };
         let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
         let Some(id) = own else { return stray };
@@ -355,7 +357,7 @@ impl MailStore {
         }
         match self.servers.uploads.get(&id) {
             // An upload yet to be answered, or that never was, got there.
-            Some(Upload::Going { stage, .. }) if in_doubt || stage.tries() > 0 => DraftsCopy::Of(id),
+            Some(_) if in_doubt => DraftsCopy::Of(id),
             // Saved here since, it is uploaded beside the one written elsewhere: neither is lost.
             Some(_) => DraftsCopy::Apart,
             // Written over elsewhere, it goes with the copy that was its own.

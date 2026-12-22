@@ -45,6 +45,7 @@ fn header(remote: &str) -> Header {
         received: format::now() - SignedDuration::from_mins(1),
         flags: Flags::empty(),
         message_id: Some(format!("<{remote}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,

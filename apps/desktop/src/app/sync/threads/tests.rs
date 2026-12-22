@@ -617,6 +617,7 @@ fn header(remote: &str, subject: &str, minutes: i64, filed: &str) -> Header {
         received: Timestamp::from_second(1_796_428_800 + minutes * 60).unwrap(),
         flags: Flags::SEEN,
         message_id: Some(message_id(remote)),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,

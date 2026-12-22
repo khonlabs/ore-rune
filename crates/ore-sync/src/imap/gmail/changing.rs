@@ -11,8 +11,8 @@
 //! message Gmail moved and doesn't show there yet. One that can't tell where that is refuses the
 //! call, rather than say it was done.
 //!
-//! A draft is filed in Gmail's Drafts ([`filing`](super::filing)), and the copy it replaces deleted
-//! for good.
+//! A draft is filed in Gmail's Drafts ([`filing`](super::filing)), which files it in All Mail too,
+//! where it is named.
 
 use std::collections::BTreeMap;
 
@@ -200,9 +200,9 @@ fn delete_through_trash<D: Dial>(
     Ok(carried)
 }
 
-/// Files `source`, the draft `save` uploads, in Gmail's Drafts, then deletes the copy it replaces for
-/// good: the name it is kept under, in All Mail. One a try before may have filed (`again`) is filed
-/// only if it wasn't.
+/// Files `source`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft: the name it is
+/// kept under, in All Mail. One a try before may have filed (`again`) is filed only if it isn't
+/// there.
 pub(super) fn save_draft<D: Dial>(
     link: &mut Link<D>,
     places: &Places,
@@ -213,33 +213,7 @@ pub(super) fn save_draft<D: Dial>(
 ) -> Result<RemoteRef, ServerError> {
     let all_mail = places.of_folder(Folder::All).ok_or_else(|| Folder::All.unshown())?;
     let kept = underway.drafts.file(link, all_mail, save, source, again)?;
-    // Sync may have found the copy a try before left, and named it as the one to replace.
-    let replaced = save.replacing.as_ref().and_then(Name::of).filter(|replaced| *replaced != kept);
-    if let Some(replaced) = replaced {
-        delete_named(link, places, underway, &replaced)?;
-    }
     Ok(kept.reference())
-}
-
-/// Deletes the message `name` names for good, passing over one Gmail no longer has.
-fn delete_named<D: Dial>(
-    link: &mut Link<D>,
-    places: &Places,
-    underway: &mut Underway,
-    name: &Name,
-) -> Result<(), ServerError> {
-    let Some(folder) = places.folder(&name.mailbox) else { return Ok(()) };
-    let selected = link.open(&name.mailbox, Choose::AsItWas)?;
-    if selected.is_none_or(|selected| selected.uid_validity != name.validity) {
-        return Ok(());
-    }
-    let from = Held { mailbox: &name.mailbox, validity: name.validity, set: UidSet::of([name.uid]) };
-    if folder == Folder::All {
-        delete_through_trash(link, places, underway, &from)?;
-        underway.done(&[name.reference()]);
-        return Ok(());
-    }
-    link.run(|client| client.uid_expunge(&from.set))
 }
 
 #[cfg(test)]

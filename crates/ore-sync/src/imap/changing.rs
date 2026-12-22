@@ -1,6 +1,6 @@
 //! Changing what an IMAP server keeps: flags set and cleared, messages moved to another mailbox
-//! (which gives them new names there) or deleted for good, drafts filed in place of the copy they
-//! replace, and the copy of each message sent filed in Sent.
+//! (which gives them new names there) or deleted for good, drafts filed in Drafts, and the copy of
+//! each message sent filed in Sent.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -184,32 +184,20 @@ fn with_message_id<D: Dial>(link: &mut Link<D>, message_id: &str) -> Result<Vec<
     Ok(same)
 }
 
-/// Files `source`, the draft `save` uploads, in the server's Drafts, flagged as a draft, then
-/// deletes the copy it replaces, passing over one the server no longer has: the name it is kept
-/// under. Where that copy can't be reached it isn't filed at all, rather than kept twice; nor is it
-/// where a try before this one, on this connection (`again`) or an earlier one, filed it and never
-/// heard so.
+/// Files `source`, the draft `save` uploads, in the server's Drafts, flagged as a draft: the name it
+/// is kept under. It isn't filed again where a try before this one, on this connection (`again`) or
+/// an earlier one, filed it and never heard so.
 pub(super) fn save_draft<D: Dial>(
     link: &mut Link<D>,
     save: &DraftSave,
     source: &[u8],
     again: bool,
 ) -> Result<RemoteRef, ServerError> {
-    let mut replaced = save.replacing.as_ref().and_then(Name::of);
-    if let Some(name) = &replaced {
-        let there = link.open(&name.mailbox, Choose::AsItWas)?;
-        replaced = replaced.filter(|name| there.is_some_and(|there| there.uid_validity == name.validity));
-    }
     let filed_before = if again || save.tries > 1 { filed(link, &save.mailbox, source)? } else { None };
     let kept = match filed_before {
         Some(kept) => kept,
         None => file_draft(link, save, source)?,
     };
-    // Sync may have found the copy a try before left, and named it as the one to replace.
-    if let Some(replaced) = replaced.filter(|replaced| *replaced != kept) {
-        link.select(&replaced.mailbox, Choose::AsItWas)?;
-        link.run(|client| client.uid_expunge(&UidSet::of([replaced.uid])))?;
-    }
     Ok(kept.reference())
 }
 

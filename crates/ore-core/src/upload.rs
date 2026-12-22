@@ -1,7 +1,9 @@
 //! Drafts written here on their way to their account's server, so the person finds them in Drafts
-//! on every device. Each save of a draft is uploaded whole, in place of the copy the server had:
-//! a moment after the save ([`HOLD`](crate::request::HOLD)), so a run of saves goes as one, and
-//! only once the server has the save before it, so a draft is on its way at most once at a time.
+//! on every device. Each save of a draft is uploaded whole: a moment after the save
+//! ([`HOLD`](crate::request::HOLD)), so a run of saves goes as one, and only once the server has the
+//! save before it, so a draft is on its way at most once at a time. Once the server has it, the copy
+//! it takes the place of is deleted from the server as any message deleted for good is, asked again
+//! until the server makes it: a save is done when its copy is kept, whatever comes of the old one.
 //! Whoever talks to the server takes what is due as [`DraftSave`]s and answers each with a
 //! [`SaveOutcome`] ([`MailStore::claim_saves`](crate::MailStore::claim_saves),
 //! [`MailStore::answer_save`](crate::MailStore::answer_save)).
@@ -43,7 +45,7 @@ pub struct RefusedDraft<'a> {
     pub why: &'a str,
 }
 
-/// One save of a draft to upload to its account's server, in place of the copy there.
+/// One save of a draft to upload to its account's server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DraftSave {
     pub account: AccountId,
@@ -57,8 +59,6 @@ pub struct DraftSave {
     pub mailbox: RemoteMailboxId,
     /// How the copy is flagged: as the draft shows here.
     pub flags: Flags,
-    /// The draft's copy on the server, which the server deletes once it has this one.
-    pub replacing: Option<RemoteRef>,
     /// Which try this is. Past the first, an earlier one may have left a copy on the server: sync
     /// finds it by the draft's id and deletes it.
     pub tries: u32,
@@ -67,7 +67,7 @@ pub struct DraftSave {
 /// How the server answered a [`DraftSave`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveOutcome {
-    /// It keeps the copy under this name, and the copy it replaced is gone.
+    /// It keeps the copy under this name.
     Saved(RemoteRef),
     /// It didn't, for a reason that passes: uploaded again, later each time.
     Later,

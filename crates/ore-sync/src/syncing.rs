@@ -221,11 +221,15 @@ impl Syncing {
             },
             Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
             Done::Synced(Ok(changes)) => {
-                let (more, leaves_new_mail) = (changes.more(), changes.leaves_new_mail(now));
+                let (scope, reading) = (changes.scope.clone(), changes.reading);
+                let leaves_new_mail = changes.leaves_new_mail(now);
                 match self.take(store, changes, now) {
                     Ok(()) => {
+                        if reading == (Reading::On { more: false }) {
+                            store.settle_strays(self.account, &scope, now);
+                        }
                         more_may_come = leaves_new_mail;
-                        Event::Synced { more }
+                        Event::Synced { more: reading == (Reading::On { more: true }) }
                     }
                     Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
                     Err(error) => Event::Failed(not_taken(error)),

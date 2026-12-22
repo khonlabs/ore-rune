@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use super::MailStore;
 use super::journal::{AccountRecord, Changes, Journal, MessageRecord, OutboxRecord};
 use crate::{
-    Account, AccountId, Deed, DeedId, Deletion, Draft, Mailbox, MailboxId, MessageId, NewMessage, Progress, Queued,
-    RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
+    Account, AccountId, Deed, DeedId, Deletion, Draft, DraftId, Mailbox, MailboxId, MessageId, NewMessage, Progress,
+    Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
 };
 
 /// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
@@ -36,6 +36,9 @@ pub struct Saved {
     pub doomed: Vec<(AccountId, RemoteRef, Deletion)>,
     /// Where uploading each draft written here stood whose latest save its server lacked.
     pub uploads: Vec<(MessageId, Upload)>,
+    /// The drafts an upload of may have left a copy on their account's server that no one here was
+    /// told of, each with when the last went.
+    pub strays: Vec<(AccountId, DraftId, Timestamp)>,
     /// The accounts not here whose secret the system's credential store was yet to forget.
     pub secrets_to_forget: Vec<AccountId>,
     /// When each snoozed message was to come back to its inbox.
@@ -99,6 +102,9 @@ impl MailStore {
         }
         for (id, upload) in saved.uploads {
             store.restore_upload(id, upload)?;
+        }
+        for (account, draft, since) in saved.strays {
+            store.restore_stray(account, draft, since)?;
         }
         for id in saved.secrets_to_forget {
             store.list_secret_to_forget(id);
@@ -185,6 +191,10 @@ impl MailStore {
         for key in journal.doomed {
             let deletion = self.servers.doomed.get(&key).copied();
             changes.record_doom(key, deletion);
+        }
+        for key in journal.strays {
+            let since = self.servers.strays.get(&key).map(|stray| stray.since());
+            changes.record_stray(key, since);
         }
         for id in journal.deeds {
             changes.record_deed(id, self.deeds.kept.get(&id).cloned());

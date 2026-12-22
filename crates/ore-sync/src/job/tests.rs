@@ -93,7 +93,7 @@ fn a_failure_that_stops_everything_leaves_the_calls_and_drafts_after_it_for_late
     let server = server();
     server.fail_with(Some(offline()));
     let calls = vec![call(read(), &["m1"]), call(Work::DeleteForever, &["m2"]), call(read(), &["m3"])];
-    let saves = vec![draft_save(Some("d1"))];
+    let saves = vec![draft_save()];
     let done = run(&mut server.session(), Job::Perform { calls: calls.clone(), saves: saves.clone() });
     let later: Vec<Answer> = calls.iter().map(|call| Answer { call: call.clone(), reply: Reply::Later }).collect();
     let unsaved = saves.iter().map(|save| SaveAnswer { save: save.clone(), reply: SaveReply::Later }).collect();
@@ -107,14 +107,13 @@ fn a_failure_that_stops_everything_leaves_the_calls_and_drafts_after_it_for_late
 }
 
 #[test]
-fn drafts_are_uploaded_after_the_calls_each_as_its_copy_and_in_place_of_the_one_before() {
+fn drafts_are_uploaded_after_the_calls_each_as_its_copy() {
     let server = server();
     let mut folders = listing();
     folders.push(RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts"));
     server.list(folders);
-    server.put(header("d1", "Drafts", 9));
-    let first = draft_save(Some("d1"));
-    let nowhere = DraftSave { mailbox: name("Notes"), ..draft_save(None) };
+    let first = draft_save();
+    let nowhere = DraftSave { mailbox: name("Notes"), ..draft_save() };
     let job = Job::Perform { calls: vec![call(read(), &["m1"])], saves: vec![first.clone(), nowhere] };
     let Done::Performed(performed) = run(&mut server.session(), job) else { panic!() };
 
@@ -128,7 +127,6 @@ fn drafts_are_uploaded_after_the_calls_each_as_its_copy_and_in_place_of_the_one_
     let copy = server.message(kept).unwrap();
     assert_eq!((copy.mailboxes, copy.flags), (vec![name("Drafts")], first.flags));
     assert_eq!((copy.subject, copy.draft_id), (first.copy.subject, first.copy.draft), "built as its copy");
-    assert_eq!(server.message(&reference("d1")), None, "the copy it replaced is gone");
 }
 
 /// A server that refuses every call, and reads nothing back but `reads`.
@@ -272,7 +270,7 @@ fn a_job_no_worker_could_do_fails_and_leaves_its_calls_and_drafts_for_later() {
     assert_eq!(sync.failed(offline()), Done::Synced(Err(offline())));
 
     let calls = vec![call(read(), &["m1"]), call(Work::DeleteForever, &["m2"])];
-    let saves = vec![draft_save(None)];
+    let saves = vec![draft_save()];
     let answers = calls.iter().map(|call| Answer { call: call.clone(), reply: Reply::Later }).collect();
     let unsaved = saves.iter().map(|save| SaveAnswer { save: save.clone(), reply: SaveReply::Later }).collect();
     let failed = Job::Perform { calls, saves }.failed(offline());
@@ -318,7 +316,7 @@ fn a_message_the_server_wont_say_of_leaves_the_rest_read_again() {
 
 #[test]
 fn a_draft_the_server_refuses_is_answered_so_and_the_job_goes_on() {
-    let saves = vec![draft_save(None), draft_save(Some("d1"))];
+    let saves = vec![draft_save(), draft_save()];
     let mut stubborn = Stubborn::new(offline());
     let Done::Performed(performed) = run(&mut stubborn, Job::Perform { calls: Vec::new(), saves }) else { panic!() };
     let replies: Vec<&SaveReply> = performed.saves.iter().map(|answer| &answer.reply).collect();

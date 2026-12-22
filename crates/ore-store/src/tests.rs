@@ -57,6 +57,7 @@ const UNDO: &[&str] = &[
      ALTER TABLE sync_progress DROP COLUMN new_since;",
     "DROP TABLE last_mailbox;",
     "DROP TABLE deed;",
+    "DROP TABLE stray;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -96,6 +97,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
         doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), *deletion)).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
+        strays: changes.strays().map(|(account, draft, since)| (account, draft.clone(), since)).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
         mutes: changes.messages().filter(|m| changes.muted(m.id)).map(|m| m.id).collect(),
@@ -815,6 +817,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         received: Timestamp::from_second(1_796_428_800).unwrap(),
         flags: Flags::SEEN,
         message_id: Some(format!("<{name}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{AccountId, Address, Formatting, InlineImage, MessageId};
+use crate::{AccountId, Address, Formatting, InlineImage, MessageId, addr_spec, ascii_domain};
 
 /// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
 /// recipients, subject and quote ([`compose`](crate::compose)).
@@ -172,6 +172,24 @@ impl OutgoingAttachment {
 pub struct Stamp {
     pub date: Timestamp,
     pub unique: u128,
+}
+
+impl Stamp {
+    /// The Message-ID a message stamped so goes with when it goes from `from`, without angle
+    /// brackets: at that address's domain.
+    pub fn message_id(self, from: &str) -> String {
+        format!("{:032x}@{}", self.unique, id_domain(&ascii_domain(&addr_spec(from))))
+    }
+}
+
+/// The domain of a Message-ID: the sender's, when it is a plain ASCII host name.
+fn id_domain(from: &str) -> &str {
+    from.rsplit_once('@')
+        .map(|(_, domain)| domain)
+        .filter(|domain| {
+            !domain.is_empty() && domain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        })
+        .unwrap_or("localhost")
 }
 
 /// Who a message goes from and to as its transport sees it (SMTP's `MAIL FROM` and `RCPT TO`):

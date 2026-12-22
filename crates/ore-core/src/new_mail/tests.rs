@@ -69,6 +69,7 @@ fn header(remote: &str, mailboxes: &[&str], from: Address, ago: SignedDuration) 
         received: now() - ago,
         flags: Flags::empty(),
         message_id: Some(format!("<{remote}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
