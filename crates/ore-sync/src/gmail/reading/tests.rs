@@ -9,6 +9,8 @@ use crate::gmail::testing::{self, Gmail, message};
 #[derive(Default)]
 struct Held {
     state: SyncState,
+    /// When the newest message it was ever given was received.
+    newest: Timestamp,
 }
 
 impl Held {
@@ -25,6 +27,10 @@ impl Held {
             self.state.progress.cursor = Some(cursor.clone());
         }
         self.state.progress.reached_end |= changes.reached_end;
+        self.newest = changes.upserts.iter().map(|header| header.received).fold(self.newest, Timestamp::max);
+        if !changes.more() {
+            self.state.progress.new_since.get_or_insert(self.newest);
+        }
     }
 
     /// Reads on until Gmail has no more to say: each change set read.
@@ -195,6 +201,29 @@ fn labels_put_on_and_taken_off_again_change_a_message_by_what_they_left() {
     let refile = Refile::Labels { add: mailboxes(&["INBOX", "Label_1"]), remove: mailboxes(&["TRASH"]) };
     let change = Change { set: Flags::empty(), clear: Flags::SEEN, refile: Some(refile) };
     assert_eq!(read[0].changed, [(RemoteRef::new(ids[0].as_str()), change)]);
+}
+
+/// Some of the history's records name a message, and say nothing of what happened to it.
+#[test]
+fn a_message_the_history_only_names_is_read_whole_and_came_when_it_is_new() {
+    let (gmail, ids) = filled(210);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    let new = gmail.untold(|gmail| {
+        gmail.relabel(&ids[209], &["STARRED"], &["INBOX"]);
+        gmail.delete(&ids[208]);
+        gmail.relabel(&ids[0], &["STARRED"], &[]);
+        gmail.put(&message("a@example.com", "x", "new@y"), &["INBOX"], at(90_000))
+    });
+
+    let read = held.sync(&api);
+    let [changes] = &read[..] else { panic!("one read: {read:?}") };
+    let starred = &changes.upserts[0];
+    assert_eq!(references(changes), [ids[209].as_str(), ids[0].as_str(), new.as_str()]);
+    assert!(starred.flags.contains(Flags::FLAGGED) && starred.mailboxes.is_empty(), "as it is now: {starred:?}");
+    assert_eq!(changes.vanished, [RemoteRef::new(ids[208].as_str())]);
+    assert_eq!(changes.came, Some(vec![RemoteRef::new(new)]), "the first was there before Ore read the account");
 }
 
 #[test]

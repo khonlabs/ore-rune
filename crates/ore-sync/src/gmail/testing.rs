@@ -132,6 +132,8 @@ enum Kind {
     Deleted,
     LabelsAdded(Vec<String>),
     LabelsRemoved(Vec<String>),
+    /// It says nothing of what happened.
+    Untold,
 }
 
 impl Gmail {
@@ -193,13 +195,23 @@ impl Gmail {
         self.lock().relabel(id, &strings(add), &strings(remove));
     }
 
-    /// Puts `add` on message `id` and takes `remove` off it with no record of the history to say
-    /// so, as if Gmail had lost it.
-    pub fn relabel_unsaid(&self, id: &str, add: &[&str], remove: &[&str]) {
-        let mut state = self.lock();
-        let Some(kept) = state.messages.get_mut(id) else { return };
-        kept.labels.retain(|label| !remove.contains(&label.as_str()));
-        kept.labels.extend(add.iter().map(|label| (*label).to_owned()));
+    /// Does `change`, the history naming the messages it touches without a word of what happened to
+    /// them, as Gmail's records now and then do.
+    pub fn untold<T>(&self, change: impl FnOnce(&Self) -> T) -> T {
+        let before = self.lock().history_id;
+        let done = change(self);
+        for record in self.lock().history.iter_mut().filter(|record| record.id > before) {
+            record.kind = Kind::Untold;
+        }
+        done
+    }
+
+    /// Does `change` with no record of the history to say so, as if Gmail had lost it.
+    pub fn unsaid<T>(&self, change: impl FnOnce(&Self) -> T) -> T {
+        let before = self.lock().history_id;
+        let done = change(self);
+        self.lock().history.retain(|record| record.id <= before);
+        done
     }
 
     /// Deletes message `id` for good, as another device does.

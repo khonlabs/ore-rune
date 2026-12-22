@@ -182,14 +182,12 @@ fn read_history(
         listed.headers.extend(again.headers);
         listed.missing.extend(again.missing);
     }
-    // Changed since, what came in the gap is listed for that before its turn there: it is new, by
-    // when it came, or as far as is known where Gmail failed to describe it.
-    let in_gap = |message: &RemoteRef| cursor.left != Left::Nothing && !state.let_go.contains(message);
-    let since = gap_since(&cursor, state);
-    let recent = |header: &&Header| since.is_none_or(|since| header.received.as_millisecond() >= since);
-    let new = listed.headers.iter().filter(|header| in_gap(&header.reference)).filter(recent);
-    came.extend(new.map(|header| header.reference.clone()));
-    let failing = failing_on(failing, &listed, |id| fold.has_come(id) || in_gap(&RemoteRef::new(id)))?;
+    for message in new_to(state, &listed) {
+        if !came.contains(&message) {
+            came.push(message);
+        }
+    }
+    let failing = failing_on(failing, &listed, |id| fold.has_come(id))?;
     changes.came = Some(came);
 
     // What is read whole is as it is now, later than anything else that says so.
@@ -246,12 +244,20 @@ fn read_gap(
     let span = Span { since: gap_since(&cursor, state), until: before };
     let step = read_back(api, labels, state, &cursor, span, BATCH)?;
     let left = if step.exhausted { Left::Nothing } else { Left::Gap(step.back.or(before)) };
-    let failing = failing_on(cursor.failing, &step.listed, |_| true)?;
-    changes.came = Some(step.seen);
+    let failing = failing_on(cursor.failing, &step.listed, |_| false)?;
+    changes.came = Some(new_to(state, &step.listed).chain(step.held).collect());
     changes.reading = Reading::On { more: true };
     changes.cursor = Some(Cursor { left, failing, ..cursor }.write());
     changes.upserts = step.listed.headers;
     Ok(changes)
+}
+
+/// Those of `listed` that came, by when Gmail received them, whether or not its history says so:
+/// it may have lost the record of it, or left out what it was. What was deleted for good here is
+/// old mail put back.
+fn new_to<'a>(state: &'a SyncState, listed: &'a Listed) -> impl Iterator<Item = RemoteRef> + 'a {
+    let headers = listed.headers.iter().filter(|header| !state.let_go.contains(&header.reference));
+    headers.filter(|header| state.progress.is_new(header.received)).map(|header| header.reference.clone())
 }
 
 /// Since when what Ore lacks came while Gmail kept no history of it, in milliseconds since 1970: the
@@ -298,8 +304,9 @@ impl Span {
 /// What one step back in time read.
 struct Step {
     listed: Listed,
-    /// Every message on the pages it went through, those Ore holds included.
-    seen: Vec<RemoteRef>,
+    /// The messages Ore holds on the pages it went through: one that came to it beside sync came
+    /// here too.
+    held: Vec<RemoteRef>,
     /// How many messages Ore lacked it asked Gmail to describe.
     asked: usize,
     /// When the oldest of them came; none when it read none.
@@ -319,7 +326,7 @@ fn read_back(
     wanted: usize,
 ) -> Result<Step, ServerError> {
     let span = span.query();
-    let (mut ids, mut seen): (Vec<String>, Vec<RemoteRef>) = (Vec::new(), Vec::new());
+    let (mut ids, mut held): (Vec<String>, Vec<RemoteRef>) = (Vec::new(), Vec::new());
     let mut page_token: Option<String> = None;
     let exhausted = loop {
         let mut pairs = vec![("includeSpamTrash", "true"), ("maxResults", LISTING)];
@@ -335,8 +342,9 @@ fn read_back(
                     break;
                 }
                 ids.push(id);
+            } else if state.known.contains(&message) {
+                held.push(message);
             }
-            seen.push(message);
         }
         if left_over || ids.len() == wanted || page.next_page_token.is_none() {
             // The last message is seen once the last page is, all of it.
@@ -346,7 +354,7 @@ fn read_back(
     };
     let listed = messages::listed(api, labels, &ids)?;
     let back = listed.headers.iter().map(|header: &Header| header.received.as_millisecond()).min();
-    Ok(Step { listed, seen, asked: ids.len(), back, exhausted })
+    Ok(Step { listed, held, asked: ids.len(), back, exhausted })
 }
 
 #[cfg(test)]

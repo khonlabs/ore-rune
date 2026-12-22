@@ -35,7 +35,7 @@ pub(super) struct Cursor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Failing {
     pub id: String,
-    /// It came since Ore last read, and wasn't there all along.
+    /// The history says it came, whenever it turns out to have been received.
     pub came: bool,
 }
 

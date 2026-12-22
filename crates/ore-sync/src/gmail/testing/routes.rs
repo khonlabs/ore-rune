@@ -238,6 +238,7 @@ fn written(record: &Record) -> Value {
         Kind::Deleted => written["messagesDeleted"] = json!([{ "message": message }]),
         Kind::LabelsAdded(labels) => written["labelsAdded"] = json!([{ "message": message, "labelIds": labels }]),
         Kind::LabelsRemoved(labels) => written["labelsRemoved"] = json!([{ "message": message, "labelIds": labels }]),
+        Kind::Untold => {}
     }
     written
 }
