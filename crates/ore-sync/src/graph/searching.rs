@@ -11,15 +11,15 @@
 use ore_core::search::{DateBound, Field, Term};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    ChangeSet, Flags, MailboxRole, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
-    ServerSearch, SyncScope, TimeZone, Timestamp,
+    Flags, MailboxRole, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch,
+    TimeZone, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
 use super::api::{Api, Got, Page, query, segment};
 use super::folders::Folders;
 use super::messages::{self, Message};
-use super::reading::is_new;
+use super::reading::{by_folder, is_new};
 
 /// How many hits one page of a listing holds: room to pass over those Ore holds.
 const LISTING: &str = "100";
@@ -152,11 +152,7 @@ fn search_part(
         let oldest = hits.last().cloned().unwrap_or_else(|| RemoteRef::new(walked.unwrap_or_default()));
         (place, oldest)
     });
-    let mut changes = Vec::new();
-    if !headers.is_empty() {
-        changes.push(ChangeSet { upserts: headers, ..ChangeSet::new(SyncScope::Account) });
-    }
-    Ok(Part { hits: SearchHits { hits, changes }, more })
+    Ok(Part { hits: SearchHits { hits, changes: by_folder(headers) }, more })
 }
 
 /// The first page of a part looking in `folder` (the whole account, for none).

@@ -94,6 +94,9 @@ fn sign_in(state: &State, username: &str, password: &str) -> Done {
 fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out) -> Result<(), String> {
     connection.selected = None;
     let mailbox = state.mailbox(name).ok_or("NO [NONEXISTENT] No such mailbox")?;
+    if mailbox.broken {
+        return Err("NO [SERVERBUG] Something went wrong with that mailbox".to_owned());
+    }
     let unselectable = mailbox.attributes.iter().any(|attribute| attribute.eq_ignore_ascii_case("\\Noselect"));
     if unselectable || mailbox.view.is_some() {
         return Err("NO [CANNOT] Ore’s test server doesn’t open that folder".to_owned());

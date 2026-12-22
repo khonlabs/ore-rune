@@ -22,9 +22,9 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use crate::{
-    AccountId, Applied, Category, ChangeSet, DraftId, Header, MailStore, Mailbox, MailboxId, MailboxRole, Message,
-    MessageId, NewMessage, Progress, Reading, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor,
-    SyncScope, SyncState,
+    AccountId, Applied, Category, Change, ChangeSet, DraftId, Header, MailStore, Mailbox, MailboxId, MailboxRole,
+    Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
+    StoreError, SyncCursor, SyncScope, SyncState,
 };
 
 use super::{filing, message_id};
@@ -124,6 +124,11 @@ impl MailStore {
             .into_iter()
             .map(|(reference, mailboxes)| Ok((reference, names.filing(&mailboxes)?)))
             .collect::<Result<_, StoreError>>()?;
+        let changed: Vec<(RemoteRef, Change)> = changes
+            .changed
+            .into_iter()
+            .map(|(reference, change)| Ok((reference, names.changing(change)?)))
+            .collect::<Result<_, StoreError>>()?;
 
         // Every mailbox named is known: nothing refuses from here on.
         let arrives = changes.cursor.is_some()
@@ -150,6 +155,9 @@ impl MailStore {
         }
         for (reference, flags) in changes.flags {
             self.restate(account, &reference, |copy| copy.flags = flags);
+        }
+        for (reference, change) in changed {
+            self.restate(account, &reference, |copy| *copy = copy.changed_by(&change));
         }
         for (reference, category) in changes.categories {
             self.recategorize(account, &reference, category);
@@ -389,13 +397,13 @@ struct Inserted {
 }
 
 /// An account's mailboxes by their names on its server.
-struct Names {
+pub(super) struct Names {
     account: AccountId,
     mailboxes: HashMap<RemoteMailboxId, (MailboxId, bool)>,
 }
 
 impl Names {
-    fn of(store: &MailStore, account: AccountId) -> Self {
+    pub(super) fn of(store: &MailStore, account: AccountId) -> Self {
         let mailboxes = store
             .mailboxes_of(account)
             .filter_map(|m| Some((m.remote.clone()?, (m.id, m.role.is_derived()))))
@@ -413,7 +421,7 @@ impl Names {
 
     /// Where a message the server files in `remote` is filed here. A mailbox whose contents
     /// follow from the rest is left out: nothing is filed there.
-    fn filing(&self, remote: &[RemoteMailboxId]) -> Result<Vec<MailboxId>, StoreError> {
+    pub(super) fn filing(&self, remote: &[RemoteMailboxId]) -> Result<Vec<MailboxId>, StoreError> {
         let mut mailboxes = Vec::with_capacity(remote.len());
         for name in remote {
             let (mailbox, derived) = self.mailbox(name)?;
@@ -422,6 +430,19 @@ impl Names {
             }
         }
         Ok(filing(mailboxes))
+    }
+
+    /// `change` as it changes a message here, its mailboxes found as [`filing`](Self::filing)
+    /// finds them.
+    fn changing(&self, change: Change<RemoteMailboxId>) -> Result<Change, StoreError> {
+        let refile = match &change.refile {
+            None => None,
+            Some(Refile::To(to)) => Some(Refile::To(self.filing(to)?)),
+            Some(Refile::Labels { add, remove }) => {
+                Some(Refile::Labels { add: self.filing(add)?, remove: self.filing(remove)? })
+            }
+        };
+        Ok(Change { set: change.set, clear: change.clear, refile })
     }
 }
 

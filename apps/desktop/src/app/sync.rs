@@ -11,7 +11,9 @@
 //!
 //! Older mail than the store holds is read back from the servers that hold it as the person asks
 //! ([`older`]), and a search asks the servers for what they find, each account's beside its
-//! syncing ([`searching`]); so is the rest of a conversation the reader opens ([`threads`]).
+//! syncing ([`searching`]); so is the rest of a conversation the reader opens ([`threads`]). Now
+//! and then a server is asked how all its mail stands, and what differs here is read again
+//! ([`surveys`]).
 //!
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
@@ -36,7 +38,7 @@ use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, ServerError, Timestamp, Work};
 use ore_feature_composer as composer;
-use ore_sync::{Done, Job, Session, Syncing, Transport};
+use ore_sync::{Done, Job, Pace, Session, Syncing, Transport};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
@@ -47,16 +49,19 @@ use calendars::CalendarSyncs;
 pub(crate) use downloads::Sourced;
 use downloads::{Downloaded, Downloads, Finished, Wanted, worth_fetching};
 use searching::Searching;
+use surveys::Surveys;
 use threads::Threads;
 use watching::Watcher;
 
 mod calendars;
 pub(crate) mod demo;
 mod downloads;
+mod leaving;
 pub(crate) mod nearby;
 mod older;
 mod providers;
 mod searching;
+mod surveys;
 mod threads;
 mod watching;
 
@@ -86,8 +91,12 @@ pub(crate) struct Syncs {
     searching: Searching,
     /// The conversations whose servers were asked for the rest of them.
     threads: Threads,
+    /// Asking each account's server how all its mail stands.
+    surveys: Surveys,
     /// Each account's calendars kept up to date with its calendar service.
     calendars: CalendarSyncs,
+    /// How often a watch that has to ask its server does.
+    pace: Pace,
     wake: Wake,
 }
 
@@ -126,7 +135,9 @@ impl Syncs {
             downloads: BTreeMap::new(),
             searching: Searching::default(),
             threads: Threads::default(),
+            surveys: Surveys::default(),
             calendars: CalendarSyncs::default(),
+            pace: Pace::EASY,
             wake,
         }
     }
@@ -174,11 +185,12 @@ impl Syncs {
     }
 
     /// Whether no account's worker is at a job, nor any message downloading, nor any server
-    /// searching, nor any calendar service read.
+    /// searching or saying how its mail stands, nor any calendar service read.
     pub(crate) fn is_idle(&self) -> bool {
         self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
             && self.downloads.values().all(Downloads::is_idle)
             && self.searching.is_idle()
+            && self.surveys.is_idle()
             && self.calendars.is_idle()
     }
 
@@ -202,7 +214,7 @@ impl Syncs {
                 Ok(moved) => {
                     polled.changed |= moved;
                     let watch = || store.account(account).and_then(|account| self.servers.watch(account));
-                    line.watcher.follow(line.syncing.state(), watch, &self.wake);
+                    line.watcher.follow(line.syncing.state(), watch, self.pace, &self.wake);
                 }
                 Err(Stopped) => stopped.push(account),
             }
@@ -221,6 +233,7 @@ impl Syncs {
         let finished = self.take_downloads(store);
         (polled.downloaded, polled.sourced) = (finished.downloaded, finished.sourced);
         polled.changed |= self.take_search_answers(store);
+        self.poll_surveys(store, now);
         polled
     }
 
@@ -305,6 +318,7 @@ impl Syncs {
         self.downloads.retain(|account, _| kept(account));
         self.searching.follow(kept);
         self.threads.follow(kept);
+        self.surveys.follow(kept);
         self.unreached.retain(kept);
         self.stopped.retain(kept);
         for account in store.accounts() {
@@ -356,6 +370,7 @@ impl Syncs {
     /// workers stopped start again from the next poll.
     fn refresh(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
         self.stopped.clear();
+        self.surveys.hurry(now);
         let mut problems = self.tell_all(store, Event::Refresh, now);
         problems.extend(self.calendars.refresh(store, calendars, now));
         problems
@@ -564,14 +579,15 @@ impl App {
     }
 
     /// Moves each account's syncing on, its mail's and its calendars': takes in what its workers
-    /// finished and starts what came due, then wakes the window when the next is due. `now` is the window's clock. True when what the
-    /// window shows changed.
+    /// finished and starts what came due, then wakes the window when the next is due. `now` is the
+    /// window's clock. True when what the window shows changed.
     pub(crate) fn poll_sync(&mut self, now: f64, tx: &mut Tx) -> bool {
         let at = format::now();
         let polled = self.syncs.poll(&mut self.store, at);
         for problem in polled.problems {
             self.tell(problem);
         }
+        let read = self.read_rest_of_thread();
         let calendared = self.poll_calendars(at);
         match self.syncs.next_wake(&self.store, &self.calendars) {
             Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
@@ -579,7 +595,7 @@ impl App {
         }
         // A server's list of the addresses an account sends from may have taken away a composer's.
         let followed = polled.changed && composer::follow_accounts(self);
-        let mut changed = polled.changed | calendared | followed;
+        let mut changed = polled.changed | read | calendared | followed;
         for Downloaded { message, body } in polled.downloaded {
             changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);

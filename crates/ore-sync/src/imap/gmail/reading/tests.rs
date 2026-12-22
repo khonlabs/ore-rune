@@ -165,3 +165,13 @@ fn messages_read_again_are_listed_with_their_labels_or_vanish() {
     vanished.sort();
     assert_eq!(vanished, [in_spam(1), ore_core::RemoteRef::new("garbled")]);
 }
+
+#[test]
+fn messages_of_a_folder_gmail_fails_to_read_dont_vanish() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    session.mailboxes().unwrap();
+    server.break_mailbox(ALL_MAIL);
+    let refetched = session.refetch(&[in_all_mail(3)]);
+    assert!(matches!(refetched, Err(ore_core::ServerError::Refused(_))), "{refetched:?}");
+}

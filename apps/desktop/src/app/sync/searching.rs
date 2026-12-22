@@ -17,8 +17,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ore_core::server_search::{self, Ask, Event, Search};
 use ore_core::{
-    AccountId, ChangeSet, MailStore, MessageId, Scope, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
-    ServerSearch, ThreadId, ThreadSearch, Timestamp,
+    AccountId, ChangeSet, Cursors, MailStore, MessageId, Scope, SearchHits, SearchPage, SearchQuery, SearchToken,
+    ServerError, ServerSearch, ThreadId, ThreadSearch, Timestamp,
 };
 use ore_sync::Session;
 use ore_ui::format;
@@ -62,14 +62,15 @@ pub(super) enum Job {
 pub(super) enum Answer {
     /// What came of a page of search `number`.
     Page { number: u64, part: Part },
-    /// What the server has of conversation `thread`, opened at `message`, or why it couldn't say.
-    Thread { thread: ThreadId, message: MessageId, found: Result<Vec<ChangeSet>, ServerError> },
+    /// What the server has of conversation `thread`, opened at `message`, asked while sync had read
+    /// its account up to `cursors`, or why it couldn't say.
+    Thread { thread: ThreadId, message: MessageId, cursors: Cursors, found: Result<Vec<ChangeSet>, ServerError> },
 }
 
 /// What came of a page, a piece at a time.
 pub(super) enum Part {
-    /// A part of it.
-    Found(SearchHits),
+    /// A part of it, asked while sync had read its account up to `cursors`.
+    Found { cursors: Cursors, hits: SearchHits },
     /// It ended, or couldn't be read.
     Ended(Result<SearchPage, ServerError>),
 }
@@ -129,11 +130,13 @@ impl Searcher {
 fn work(session: &mut dyn Session, job: Job, tell: &mut dyn FnMut(Answer)) {
     match job {
         Job::Page { number, page } => {
-            let ended = session.search(&page, &mut |hits| tell(Answer::Page { number, part: Part::Found(hits) }));
+            let found = |hits| Part::Found { cursors: page.cursors.clone(), hits };
+            let ended = session.search(&page, &mut |hits| tell(Answer::Page { number, part: found(hits) }));
             tell(Answer::Page { number, part: Part::Ended(ended) });
         }
         Job::Thread { thread, message, search } => {
-            tell(Answer::Thread { thread, message, found: session.search_thread(&search) });
+            let found = session.search_thread(&search);
+            tell(Answer::Thread { thread, message, cursors: search.cursors, found });
         }
     }
 }
@@ -258,7 +261,10 @@ impl Syncs {
         for (account, answer) in answers {
             match answer {
                 Answer::Page { number, part } => self.searching.hear(number, taken(store, account, part)),
-                Answer::Thread { thread, message, found } => self.threads.take(store, account, thread, message, found),
+                Answer::Thread { thread, message, cursors, found } => {
+                    let found = found.ok().and_then(|found| store.take_thread(account, &cursors, found).ok());
+                    self.threads.take(store, thread, message, found);
+                }
             }
         }
         for account in stopped {
@@ -271,7 +277,7 @@ impl Syncs {
 /// Keeps in `store` the mail `account`'s `part` of a page lists: what that moves its search on by.
 fn taken(store: &mut MailStore, account: AccountId, part: Part) -> Event {
     match part {
-        Part::Found(hits) => match store.take_hits(account, hits) {
+        Part::Found { cursors, hits } => match store.take_hits(account, &cursors, hits) {
             Ok(hits) => Event::Found { account, hits },
             Err(err) => Event::Failed { account, why: ServerError::Garbled(err.to_string()) },
         },

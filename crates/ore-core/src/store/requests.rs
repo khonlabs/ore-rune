@@ -15,7 +15,7 @@ use crate::{
     StoreError, Upload, Work,
 };
 
-use super::journal::DoomKey;
+use super::journal::NameKey;
 
 impl MailStore {
     /// The change message `id`'s server is being asked to make, when there is one.
@@ -29,14 +29,16 @@ impl MailStore {
         self.servers.waiting.get(&id).copied()
     }
 
-    /// When `account`'s server next has something to be asked or sent: none while there is
-    /// nothing, or all there is awaits an answer or a request or an upload ahead of it.
+    /// When `account`'s server next has something to be asked or sent, a message in doubt asked for
+    /// again among it ([`claim_doubtful`](Self::claim_doubtful)): none while there is nothing, or
+    /// all there is awaits an answer or a request or an upload ahead of it.
     pub fn requests_due(&self, account: AccountId) -> Option<Timestamp> {
         let requests = self.requests_of(account).filter_map(|(_, request)| request.stage.due());
         let doomed = self.doomed_of(account).filter_map(|(_, stage)| stage.due());
         let waiting = self.releasable(account).map(|(_, since)| since + HOLD);
         let uploads = self.uploads_of(account).filter_map(|(_, upload)| upload.stage()?.due());
-        requests.chain(doomed).chain(waiting).chain(uploads).min()
+        let doubtful = self.doubtful_of(account).filter_map(|(_, stage)| stage.due());
+        requests.chain(doomed).chain(waiting).chain(uploads).chain(doubtful).min()
     }
 
     /// Hands out what `account`'s server is to be asked at `now`, as calls: each change whose hold
@@ -47,7 +49,7 @@ impl MailStore {
         if self.account(account).is_none() {
             return Vec::new();
         }
-        self.release_waiting(account, now);
+        self.release_waiting(account, now, |since| since + HOLD <= now);
         let mut calls = Vec::new();
         let requested: Vec<MessageId> = self.requests_of(account).map(|(id, _)| id).collect();
         for id in requested {
@@ -66,7 +68,7 @@ impl MailStore {
                 None => self.drop_request(id),
             }
         }
-        let doomed: Vec<DoomKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
+        let doomed: Vec<NameKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
         for key in doomed {
             let Some(stage) = self.servers.doomed.get_mut(&key) else { continue };
             if step(stage, Event::Tick(now)) == Effect::Ask {
@@ -104,7 +106,7 @@ impl MailStore {
                 self.journal.messages.insert(id);
             }
         }
-        let doomed: Vec<DoomKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
+        let doomed: Vec<NameKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
         for key in doomed {
             let Some(stage) = self.servers.doomed.get_mut(&key) else { continue };
             if step(stage, Event::Hurry(now)) != Effect::None {
@@ -118,10 +120,11 @@ impl MailStore {
                 self.journal.messages.insert(id);
             }
         }
+        self.hurry_doubtful(account, now);
     }
 
     /// How many of `account`'s messages changed or deleted here its server doesn't have so yet.
-    pub(super) fn unsent_changes(&self, account: AccountId) -> usize {
+    pub fn unsent_changes(&self, account: AccountId) -> usize {
         let requested = self.requests_of(account).map(|(id, _)| id);
         let changed: BTreeSet<MessageId> = requested.chain(self.waiting_of(account).map(|(id, _)| id)).collect();
         changed.len() + self.doomed_of(account).count()
@@ -171,7 +174,7 @@ impl MailStore {
 
     /// Where message `id` stands on a server holding `copy`, once the change being asked is made.
     pub(super) fn base_on(&self, id: MessageId, copy: &ServerCopy) -> Placement {
-        let server = Placement { mailboxes: copy.mailboxes.clone(), flags: copy.flags };
+        let server = copy.placement();
         match self.servers.requests.get(&id) {
             Some(request) => request.change.applied_to(&server),
             None => server,
@@ -245,11 +248,21 @@ impl MailStore {
         }
     }
 
-    /// Asks for each change of `account`'s whose hold was over by `now` and that no request or
-    /// upload is ahead of: it becomes the message's request, due at once.
-    fn release_waiting(&mut self, account: AccountId, now: Timestamp) {
+    /// Ends the hold on every change made here, at `now`: the person has turned from Ore, so each
+    /// goes to its server at once, where they may look next. One behind a request or an upload
+    /// goes once that is answered. A change can still be taken back: its server is asked to.
+    pub fn end_hold(&mut self, now: Timestamp) {
+        let accounts: Vec<AccountId> = self.accounts().iter().map(|account| account.id).collect();
+        for account in accounts {
+            self.release_waiting(account, now, |_| true);
+        }
+    }
+
+    /// Asks for each change of `account`'s made at a time that is `over`, its hold done, and that
+    /// no request or upload is ahead of: it becomes the message's request, due at `now`.
+    fn release_waiting(&mut self, account: AccountId, now: Timestamp, over: impl Fn(Timestamp) -> bool) {
         let released: Vec<MessageId> =
-            self.releasable(account).filter(|(_, since)| *since + HOLD <= now).map(|(id, _)| id).collect();
+            self.releasable(account).filter(|(_, since)| over(*since)).map(|(id, _)| id).collect();
         for id in released {
             let change = self.waiting_change(id);
             self.servers.waiting.remove(&id);
@@ -370,7 +383,7 @@ impl MailStore {
         self.servers.waiting.iter().filter(move |(id, _)| of(id)).map(|(id, since)| (*id, *since))
     }
 
-    fn doomed_of(&self, account: AccountId) -> impl Iterator<Item = (&DoomKey, &Stage)> {
+    fn doomed_of(&self, account: AccountId) -> impl Iterator<Item = (&NameKey, &Stage)> {
         self.servers.doomed.iter().filter(move |(key, _)| key.0 == account)
     }
 }

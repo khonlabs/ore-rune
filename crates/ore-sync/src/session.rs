@@ -4,7 +4,7 @@
 
 use ore_core::{
     Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias,
-    ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch,
+    ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 
 /// The order a server's mailboxes are read in, where each is read by itself: what the person looks
@@ -68,8 +68,18 @@ pub trait Session: Send {
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
     /// change set with each one the server has as an upsert, and each one it hasn't as vanished.
-    /// Their scopes' cursors stay where they are.
+    /// Refused when the server won't say: only one it says is gone is vanished. Their scopes'
+    /// cursors stay where they are.
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError>;
+
+    /// How every message the account holds stands on the server now, asked for whole: what syncs
+    /// say changed is only what their server says of it, so one that says how all of it stands is
+    /// asked now and then, and the messages that differ here are read again
+    /// ([`MailStore::doubt_unlike`](ore_core::MailStore::doubt_unlike)). None from a server that
+    /// doesn't say.
+    fn survey(&mut self) -> Result<Option<Survey>, ServerError> {
+        Ok(None)
+    }
 
     /// The whole of the message the server calls `reference`, as its RFC 5322 source: what it
     /// says, and the files it came with. A message the server no longer has is refused: the next

@@ -8,7 +8,8 @@ use jiff::Timestamp;
 
 use crate::{AccountId, MessageId, Progress, RemoteRef, Request, ServerCopy, Stage, SyncScope, Upload};
 
-use super::journal::{DoomKey, ScopeKey};
+use super::doubt::Doubt;
+use super::journal::{NameKey, ScopeKey};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Servers {
@@ -24,10 +25,12 @@ pub(super) struct Servers {
     pub(super) waiting: BTreeMap<MessageId, Timestamp>,
     /// The messages deleted for good here, by their names on their servers, until each server
     /// has deleted them too.
-    pub(super) doomed: BTreeMap<DoomKey, Stage>,
+    pub(super) doomed: BTreeMap<NameKey, Stage>,
     /// The drafts written here whose latest save their servers lack, by the message each is
     /// filed as.
     pub(super) uploads: BTreeMap<MessageId, Upload>,
+    /// The messages that may stand otherwise on their servers than here, by their names there.
+    pub(super) doubts: BTreeMap<NameKey, Doubt>,
 }
 
 impl Servers {
@@ -82,15 +85,16 @@ impl Servers {
 
     /// Forgets all `account`'s server held and was to be asked or sent of its `messages`: the
     /// account is gone. Gives the scopes it forgot and the messages it no longer has to delete.
-    pub fn forget_account(&mut self, account: AccountId, messages: &[MessageId]) -> (Vec<ScopeKey>, Vec<DoomKey>) {
+    pub fn forget_account(&mut self, account: AccountId, messages: &[MessageId]) -> (Vec<ScopeKey>, Vec<NameKey>) {
         self.named.remove(&account);
+        self.doubts.retain(|(of, _), _| *of != account);
         for id in messages {
             self.copies.remove(id);
             self.requests.remove(id);
             self.waiting.remove(id);
             self.uploads.remove(id);
         }
-        let doomed: Vec<DoomKey> = self.doomed.keys().filter(|key| key.0 == account).cloned().collect();
+        let doomed: Vec<NameKey> = self.doomed.keys().filter(|key| key.0 == account).cloned().collect();
         for key in &doomed {
             self.doomed.remove(key);
         }

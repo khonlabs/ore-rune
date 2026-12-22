@@ -14,7 +14,7 @@ use ore_imap::{Client, Data, Error, Private, Wait};
 use ore_net::stream::{self, Hang};
 
 use super::link::{Dial, failure};
-use crate::{Stop, Unwatched, Watch};
+use crate::{Unwatched, Watch, WatchHandle};
 
 /// How long a quiet wait lasts before it is renewed: well inside the 30 minutes a server waits on
 /// a client that says nothing, and short enough for the routers that forget a quiet connection.
@@ -51,16 +51,16 @@ impl<D: Dial> Watch for ImapWatch<D>
 where
     D::Connection: Wait + Hang,
 {
-    fn watch(&mut self, stop: &Stop, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
-        if stop.is_stopped() {
+    fn watch(&mut self, handle: &WatchHandle, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
+        if handle.is_stopped() {
             return Unwatched::Stopped;
         }
         let ended = match self.dial.dial() {
-            Ok(client) => watch_on(client, self.watched, stop, news),
+            Ok(client) => watch_on(client, self.watched, handle, news),
             Err(error) => Unwatched::Failed(error),
         };
         // A watch hung up on fails at what it waited on: it was stopped all the same.
-        if stop.is_stopped() { Unwatched::Stopped } else { ended }
+        if handle.is_stopped() { Unwatched::Stopped } else { ended }
     }
 }
 
@@ -68,11 +68,11 @@ where
 fn watch_on<S: Private + Wait + Hang>(
     mut client: Client<S>,
     watched: Watched,
-    stop: &Stop,
+    handle: &WatchHandle,
     news: &mut dyn FnMut(SyncScope),
 ) -> Unwatched {
     match client.connection().hang_up_handle() {
-        Ok(hang_up) => stop.hang_up_with(hang_up),
+        Ok(hang_up) => handle.hang_up_with(hang_up),
         Err(error) => return Unwatched::Failed(ServerError::Unavailable(stream::broke(&error))),
     }
     let failed = |error: Error| Unwatched::Failed(failure(error));
@@ -93,7 +93,7 @@ fn watch_on<S: Private + Wait + Hang>(
     if let Err(error) = client.examine(mailbox.as_str().as_bytes()) {
         return failed(error);
     }
-    while !stop.is_stopped() {
+    while !handle.is_stopped() {
         match client.idle(RENEW) {
             Ok(heard) if heard.iter().any(is_news) => news(scope.clone()),
             Ok(_) => {}

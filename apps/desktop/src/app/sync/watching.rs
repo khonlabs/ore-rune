@@ -13,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use ore_core::sync::State;
 use ore_core::{SyncScope, Timestamp};
-use ore_sync::{Stop, Unwatched, Watch};
+use ore_sync::{Pace, Unwatched, Watch, WatchHandle};
 
 use crate::app::serving::Waking;
 use crate::app::wake::Wake;
@@ -31,7 +31,7 @@ pub(super) enum Watcher {
 
 /// A watch running on a thread of its own. Dropping it stops the watch.
 pub(super) struct Watching {
-    stop: Stop,
+    handle: WatchHandle,
     heard: Receiver<Heard>,
 }
 
@@ -68,8 +68,15 @@ impl Watcher {
     }
 
     /// Starts or stops watching as the account's syncing in `state` allows: `watch` makes a watch
-    /// of its server, which wakes the window through `wake` each time it tells something.
-    pub(super) fn follow(&mut self, state: &State, watch: impl FnOnce() -> Option<Box<dyn Watch>>, wake: &Wake) {
+    /// of its server, which asks at `pace` where it has to, and wakes the window through `wake` each
+    /// time it tells something.
+    pub(super) fn follow(
+        &mut self,
+        state: &State,
+        watch: impl FnOnce() -> Option<Box<dyn Watch>>,
+        pace: Pace,
+        wake: &Wake,
+    ) {
         match self {
             Self::On(_) if matches!(state, State::Paused { .. } | State::SignedOut) => {
                 *self = Self::Off { after: None };
@@ -79,28 +86,35 @@ impl Watcher {
                     None => Self::Never,
                     // With no thread to give, the account is read a pass at a time, as one unwatched.
                     Some(watch) => {
-                        Watching::start(watch, wake).map_or(Self::Off { after: state.synced_at() }, Self::On)
+                        Watching::start(watch, pace, wake).map_or(Self::Off { after: state.synced_at() }, Self::On)
                     }
                 };
             }
             Self::On(_) | Self::Off { .. } | Self::Never => {}
         }
     }
+
+    /// Has the watch, when there is one, ask at `pace` from now on.
+    pub(super) fn set_pace(&self, pace: Pace) {
+        if let Self::On(watching) = self {
+            watching.handle.set_pace(pace);
+        }
+    }
 }
 
 impl Watching {
-    /// Runs `watch` on a thread of its own, which wakes the window through `wake` each time it
+    /// Runs `watch` at `pace` on a thread of its own, which wakes the window through `wake` each time it
     /// tells something.
-    fn start(mut watch: Box<dyn Watch>, wake: &Wake) -> io::Result<Self> {
-        let stop = Stop::new();
+    fn start(mut watch: Box<dyn Watch>, pace: Pace, wake: &Wake) -> io::Result<Self> {
+        let handle = WatchHandle::new(pace);
         let (tell, heard) = mpsc::channel();
         let teller = Teller { tell, wake: Waking(wake.clone()) };
-        let stopping = stop.clone();
+        let held = handle.clone();
         rune::task::spawn("ore-watch", move || {
-            let ended = watch.watch(&stopping, &mut |scope| teller.tell(Heard::News(scope)));
+            let ended = watch.watch(&held, &mut |scope| teller.tell(Heard::News(scope)));
             teller.tell(Heard::Ended(ended));
         })?;
-        Ok(Self { stop, heard })
+        Ok(Self { handle, heard })
     }
 }
 
@@ -123,7 +137,7 @@ impl Teller {
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        self.stop.stop();
+        self.handle.stop();
     }
 }
 

@@ -209,7 +209,10 @@ fn history(state: &State, query: &Query) -> Reply {
         return not_found();
     }
     let records: Vec<&Record> = state.history.iter().filter(|record| record.id > start).collect();
-    let (from, size) = (query.number("pageToken").unwrap_or(0), query.number("maxResults").unwrap_or(100));
+    let (from, size) = match query.number("pageToken") {
+        None if state.first_page_empty => (0, 0),
+        from => (from.unwrap_or(0), query.number("maxResults").unwrap_or(100)),
+    };
     let page: Vec<Value> = records.iter().skip(from).take(size).map(|record| written(record)).collect();
     let mut answer = json!({ "historyId": state.history_id.to_string() });
     if !page.is_empty() {
@@ -221,9 +224,10 @@ fn history(state: &State, query: &Query) -> Reply {
     ok(answer)
 }
 
-/// `record` as Gmail writes a history record.
+/// `record` as Gmail writes a history record: of the message, only its names are promised
+/// (<https://developers.google.com/workspace/gmail/api/guides/sync>).
 fn written(record: &Record) -> Value {
-    let message = json!({ "id": record.message, "threadId": record.thread, "labelIds": record.labels });
+    let message = json!({ "id": record.message, "threadId": record.thread });
     let mut written = json!({
         "id": record.id.to_string(),
         "messages": [{ "id": record.message, "threadId": record.thread }],

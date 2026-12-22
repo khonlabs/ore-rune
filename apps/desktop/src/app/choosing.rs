@@ -100,15 +100,30 @@ impl App {
     /// message, every copy of it, or, while the list is by conversation, every unread message of the
     /// conversation where it lies, as the reader shows it whole.
     fn mark_read(&mut self, row: MessageId) {
-        let unread: Vec<MessageId> = message_list::marked_together(self, [row])
-            .into_iter()
-            .filter(|id| self.store.message(*id).is_some_and(|m| !m.is_read()))
-            .collect();
-        if !unread.is_empty()
-            && let Err(err) = self.store.apply(&MailIntent::new(Action::MarkRead(true), unread), format::now())
-        {
+        let read_together = message_list::marked_together(self, [row]);
+        self.read(read_together);
+    }
+
+    /// Reads those of `found`, mail its server had of a conversation Ore held in part, that are of
+    /// the one open, which its opening read as far as Ore held it. Whether there were any.
+    pub(super) fn read_rest_of(&mut self, found: &[MessageId]) -> bool {
+        let is_read = |app: &Self, id| app.store.message(id).is_some_and(ore_core::Message::is_read);
+        let Some(open) = self.selection.open().filter(|&open| !found.is_empty() && is_read(self, open)) else {
+            return false;
+        };
+        let read_together = message_list::marked_together(self, [open]);
+        self.read(read_together.into_iter().filter(|id| found.contains(id)))
+    }
+
+    /// Marks those of `messages` that are unread read. Whether there were any.
+    fn read(&mut self, messages: impl IntoIterator<Item = MessageId>) -> bool {
+        let is_unread = |id: &MessageId| self.store.message(*id).is_some_and(|m| !m.is_read());
+        let unread: Vec<MessageId> = messages.into_iter().filter(is_unread).collect();
+        let any = !unread.is_empty();
+        if any && let Err(err) = self.store.apply(&MailIntent::new(Action::MarkRead(true), unread), format::now()) {
             self.report(err);
         }
+        any
     }
 }
 

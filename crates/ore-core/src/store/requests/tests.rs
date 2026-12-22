@@ -62,6 +62,23 @@ fn shown_in(store: &MailStore, id: MessageId) -> Vec<MailboxId> {
 }
 
 #[test]
+fn a_change_goes_at_once_when_the_hold_ends_early_and_one_behind_a_request_after_it() {
+    let mut store = synced();
+    let (one, two) = (named(&store, HOME, "1"), named(&store, HOME, "2"));
+    act(&mut store, Action::MarkRead(true), &[one], 0);
+    store.end_hold(at(1));
+    let read = call(HOME, flags(Flags::SEEN), &["1"], 1);
+    assert_eq!(store.claim(HOME, at(1)), std::slice::from_ref(&read));
+
+    act(&mut store, Action::Flag(true), &[one, two], 2);
+    store.end_hold(at(3));
+    assert_eq!(store.claim(HOME, at(3)), [call(HOME, flags(Flags::FLAGGED), &["2"], 1)], "the first is asked still");
+    store.answer(&read, done(), at(3));
+    store.end_hold(at(3));
+    assert_eq!(store.claim(HOME, at(3)), [call(HOME, flags(Flags::FLAGGED), &["1"], 1)]);
+}
+
+#[test]
 fn a_change_waits_out_its_hold_then_goes_to_the_server() {
     let mut store = synced();
     let one = named(&store, HOME, "1");

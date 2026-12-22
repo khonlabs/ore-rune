@@ -5,7 +5,7 @@ use std::time::Duration;
 use ore_core::sync::{Event, Last, State, step};
 use ore_core::{RemoteMailboxId, ServerError, SyncScope, Timestamp};
 use ore_net::stream::HangUp;
-use ore_sync::{Stop, Unwatched, Watch};
+use ore_sync::{Pace, Unwatched, Watch, WatchHandle};
 
 use super::Watcher;
 use crate::app::wake::Wake;
@@ -53,7 +53,7 @@ struct Scripted {
 }
 
 impl Watch for Scripted {
-    fn watch(&mut self, stop: &Stop, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
+    fn watch(&mut self, handle: &WatchHandle, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
         for scope in self.news.drain(..) {
             news(scope);
         }
@@ -61,7 +61,7 @@ impl Watch for Scripted {
             return ending;
         }
         let (hung_up, hanging) = mpsc::channel();
-        stop.hang_up_with(HangUp::new(move || _ = hung_up.send(())));
+        handle.hang_up_with(HangUp::new(move || _ = hung_up.send(())));
         hanging.recv().unwrap();
         if let Some(stopped) = &self.stopped {
             stopped.send(()).unwrap();
@@ -101,14 +101,14 @@ fn a_server_is_watched_once_a_full_pass_has_reached_it_and_told_news_is_taken() 
     let (wake, woken) = waking();
     let (stopped, was_stopped) = mpsc::channel();
     let mut watcher = Watcher::new();
-    watcher.follow(&State::new(at(0)), unwanted, &wake);
+    watcher.follow(&State::new(at(0)), unwanted, Pace::EASY, &wake);
     assert!(matches!(watcher, Watcher::Off { after: None }), "not before a pass");
 
-    watcher.follow(&rested(10), waiting(vec![inbox(), SyncScope::Account], &stopped), &wake);
+    watcher.follow(&rested(10), waiting(vec![inbox(), SyncScope::Account], &stopped), Pace::EASY, &wake);
     assert!(matches!(watcher, Watcher::On(_)));
     assert_eq!(hear(&mut watcher, &rested(10), &woken, 2), [inbox(), SyncScope::Account]);
     assert!(matches!(watcher, Watcher::On(_)), "still watching");
-    watcher.follow(&rested(20), unwanted, &wake);
+    watcher.follow(&rested(20), unwanted, Pace::EASY, &wake);
 
     drop(watcher);
     was_stopped.recv_timeout(WAIT).expect("a watcher let go of stops its watch");
@@ -118,15 +118,15 @@ fn a_server_is_watched_once_a_full_pass_has_reached_it_and_told_news_is_taken() 
 fn a_server_ore_cant_watch_or_that_never_says_is_never_watched() {
     let (wake, woken) = waking();
     let mut unwatchable = Watcher::new();
-    unwatchable.follow(&rested(10), || None, &wake);
+    unwatchable.follow(&rested(10), || None, Pace::EASY, &wake);
     assert!(matches!(unwatchable, Watcher::Never));
-    unwatchable.follow(&rested(20), unwanted, &wake);
+    unwatchable.follow(&rested(20), unwanted, Pace::EASY, &wake);
 
     let mut silent = Watcher::new();
-    silent.follow(&rested(10), ending(Vec::new(), Unwatched::Unsupported), &wake);
+    silent.follow(&rested(10), ending(Vec::new(), Unwatched::Unsupported), Pace::EASY, &wake);
     assert_eq!(hear(&mut silent, &rested(10), &woken, 1), []);
     assert!(matches!(silent, Watcher::Never));
-    silent.follow(&rested(20), unwanted, &wake);
+    silent.follow(&rested(20), unwanted, Pace::EASY, &wake);
     assert!(matches!(silent, Watcher::Never));
 }
 
@@ -136,13 +136,13 @@ fn a_watch_that_fails_starts_again_once_the_next_full_pass_has_reached_the_serve
     let (stopped, _) = mpsc::channel();
     let mut watcher = Watcher::new();
     let failed = Unwatched::Failed(ServerError::Unavailable("The connection broke.".to_owned()));
-    watcher.follow(&rested(10), ending(vec![inbox()], failed), &wake);
+    watcher.follow(&rested(10), ending(vec![inbox()], failed), Pace::EASY, &wake);
     assert_eq!(hear(&mut watcher, &rested(10), &woken, 2), [inbox()], "what it told before it failed counts");
 
     assert!(matches!(watcher, Watcher::Off { after: Some(after) } if after == at(10)));
-    watcher.follow(&rested(10), unwanted, &wake);
-    watcher.follow(&checking(), unwanted, &wake);
-    watcher.follow(&rested(20), waiting(Vec::new(), &stopped), &wake);
+    watcher.follow(&rested(10), unwanted, Pace::EASY, &wake);
+    watcher.follow(&checking(), unwanted, Pace::EASY, &wake);
+    watcher.follow(&rested(20), waiting(Vec::new(), &stopped), Pace::EASY, &wake);
     assert!(matches!(watcher, Watcher::On(_)), "watched again");
 }
 
@@ -151,16 +151,16 @@ fn an_account_paused_or_signed_out_is_not_watched_until_a_full_pass_reaches_its_
     let (wake, _woken) = waking();
     let (stopped, was_stopped) = mpsc::channel();
     let mut watcher = Watcher::new();
-    watcher.follow(&rested(10), waiting(Vec::new(), &stopped), &wake);
+    watcher.follow(&rested(10), waiting(Vec::new(), &stopped), Pace::EASY, &wake);
 
-    watcher.follow(&paused(), unwanted, &wake);
+    watcher.follow(&paused(), unwanted, Pace::EASY, &wake);
     assert!(matches!(watcher, Watcher::Off { after: None }));
     was_stopped.recv_timeout(WAIT).expect("its watch is stopped");
-    watcher.follow(&paused(), unwanted, &wake);
+    watcher.follow(&paused(), unwanted, Pace::EASY, &wake);
 
-    watcher.follow(&rested(20), waiting(Vec::new(), &stopped), &wake);
+    watcher.follow(&rested(20), waiting(Vec::new(), &stopped), Pace::EASY, &wake);
     assert!(matches!(watcher, Watcher::On(_)), "watched again once a pass reached the server");
-    watcher.follow(&State::SignedOut, unwanted, &wake);
+    watcher.follow(&State::SignedOut, unwanted, Pace::EASY, &wake);
     assert!(matches!(watcher, Watcher::Off { after: None }));
     was_stopped.recv_timeout(WAIT).expect("its watch is stopped");
 }
@@ -169,13 +169,13 @@ fn an_account_paused_or_signed_out_is_not_watched_until_a_full_pass_reaches_its_
 fn a_watch_that_panics_is_off_until_the_next_full_pass() {
     struct Panics;
     impl Watch for Panics {
-        fn watch(&mut self, _: &Stop, _: &mut dyn FnMut(SyncScope)) -> Unwatched {
+        fn watch(&mut self, _: &WatchHandle, _: &mut dyn FnMut(SyncScope)) -> Unwatched {
             panic!("a bug in the watch")
         }
     }
     let (wake, woken) = waking();
     let mut watcher = Watcher::new();
-    watcher.follow(&rested(10), || Some(Box::new(Panics) as Box<dyn Watch>), &wake);
+    watcher.follow(&rested(10), || Some(Box::new(Panics) as Box<dyn Watch>), Pace::EASY, &wake);
     let mut news = Vec::new();
     while matches!(watcher, Watcher::On(_)) {
         woken.recv_timeout(WAIT).expect("its thread wakes the window as it goes, however it goes");

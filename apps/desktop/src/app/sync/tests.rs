@@ -30,7 +30,7 @@ use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
 
 /// The account the tests keep up to date, beside the demo's own.
-const SYNCED: AccountId = AccountId(3);
+pub(super) const SYNCED: AccountId = AccountId(3);
 
 /// A server for the account kept up to date, whose every job panics as a bug in a session would.
 struct Broken;
@@ -145,7 +145,7 @@ fn folders() -> Vec<RemoteMailbox> {
 }
 
 /// A server with [`folders`], m1 and m2 in its Inbox.
-fn server() -> DemoServer {
+pub(super) fn server() -> DemoServer {
     let server = DemoServer::new(folders());
     server.put(header("m1", 0));
     server.put(header("m2", 1));
@@ -205,7 +205,7 @@ fn opened(servers: impl Servers + 'static) -> (Runtime<App>, Receiver<()>) {
 }
 
 /// The demo with a third account kept up to date with `server`, its first pass done.
-fn synced(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
+pub(super) fn synced(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
     opened(Providers::default().serving(SYNCED, server))
 }
 
@@ -217,11 +217,11 @@ fn titled(app: &App, subject: &str) -> MessageId {
     messages.into_iter().find(|id| app.store.message(*id).is_some_and(|message| message.subject == subject)).unwrap()
 }
 
-fn named(app: &App, remote: &str) -> Option<MessageId> {
+pub(super) fn named(app: &App, remote: &str) -> Option<MessageId> {
     app.store.message_named(SYNCED, &RemoteRef::new(remote))
 }
 
-fn state(app: &App) -> &State {
+pub(super) fn state(app: &App) -> &State {
     app.syncs.lines[&SYNCED].syncing.state()
 }
 

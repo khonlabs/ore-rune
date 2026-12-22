@@ -10,9 +10,9 @@
 //! read is left to sync. A server searched by Message-IDs may find more than the conversation (a
 //! header field is searched for text within it): only the mail [`related`] to it is listed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use crate::{Header, RemoteMailbox, RemoteRef, SyncCursor, SyncScope, normalize_message_id};
+use crate::{Cursors, Header, RemoteMailbox, RemoteRef, normalize_message_id};
 
 #[cfg(test)]
 mod tests;
@@ -29,7 +29,7 @@ pub struct ThreadSearch {
     pub mailboxes: Vec<RemoteMailbox>,
     /// How far sync has read each of the account's scopes. Mail on the server past that is new
     /// mail, sync's to bring: the search leaves what of it Ore lacks.
-    pub cursors: HashMap<SyncScope, SyncCursor>,
+    pub cursors: Cursors,
     /// The messages Ore holds of the account: none of them is listed again.
     pub known: HashSet<RemoteRef>,
 }

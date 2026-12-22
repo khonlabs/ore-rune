@@ -29,8 +29,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
     Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch, Timestamp, Work,
-    same_email,
+    RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, Standing, Survey, SyncScope, SyncState, ThreadSearch,
+    Timestamp, Work, same_email,
 };
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::ParsedMessage;
@@ -94,10 +94,21 @@ struct Server {
 }
 
 /// A message, whole, and the version it last changed at.
+#[derive(Clone)]
 struct Kept {
     header: Header,
     source: Arc<[u8]>,
     version: u64,
+}
+
+impl Kept {
+    fn change(&mut self, change: &Change<RemoteMailboxId>) {
+        let mut mailboxes = std::mem::take(&mut self.header.mailboxes);
+        mailboxes.sort_unstable();
+        let placement = change.applied_to(&Placement { mailboxes, flags: self.header.flags });
+        self.header.mailboxes = placement.mailboxes;
+        self.header.flags = placement.flags;
+    }
 }
 
 impl DemoServer {
@@ -184,6 +195,15 @@ impl DemoServer {
         self.change_elsewhere(|server| server.change(reference, change));
     }
 
+    /// Makes `change` to the message it calls `reference` with no sync ever saying so, as a server
+    /// that lost its record of it.
+    pub fn change_unsaid(&self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
+        let mut server = lock(&self.server);
+        if let Some(kept) = server.messages.get_mut(reference) {
+            kept.change(change);
+        }
+    }
+
     /// Deletes the message it calls `reference`, as another device does.
     pub fn delete(&self, reference: &RemoteRef) {
         self.change_elsewhere(|server| server.delete(reference));
@@ -241,15 +261,9 @@ impl Server {
     }
 
     fn change(&mut self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
-        let Some(kept) = self.messages.get(reference) else { return };
-        let mut header = kept.header.clone();
-        let mut mailboxes = header.mailboxes.clone();
-        mailboxes.sort_unstable();
-        let placement = change.applied_to(&Placement { mailboxes, flags: header.flags });
-        header.mailboxes = placement.mailboxes;
-        header.flags = placement.flags;
-        let source = kept.source.clone();
-        self.put(header, source);
+        let Some(mut kept) = self.messages.get(reference).cloned() else { return };
+        kept.change(change);
+        self.put(kept.header, kept.source);
     }
 
     /// Takes `message` to deliver: the copy its sender keeps goes in Sent, Bcc and all, and it
@@ -412,6 +426,16 @@ impl Session for DemoSession {
         Ok(vec![changes])
     }
 
+    fn survey(&mut self) -> Result<Option<Survey>, ServerError> {
+        let server = self.call()?;
+        let standing = |header: &Header| Standing {
+            mailboxes: header.mailboxes.clone(),
+            flags: header.flags,
+            category: header.category,
+        };
+        Ok(Some(server.messages.iter().map(|(name, kept)| (name.clone(), standing(&kept.header))).collect()))
+    }
+
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
         let server = self.call()?;
         match server.messages.get(reference) {
@@ -419,6 +443,7 @@ impl Session for DemoSession {
             None => Err(ServerError::Refused("The server no longer has that message.".to_owned())),
         }
     }
+
     fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
         let (hits, page) = self.call()?.search(search)?;
         if !hits.hits.is_empty() {

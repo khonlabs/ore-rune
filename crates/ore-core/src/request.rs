@@ -18,7 +18,8 @@ use crate::retry::wait_after;
 use crate::{AccountId, Change, RemoteMailboxId, RemoteRef};
 
 /// How long a change made here waits before its server is asked: long enough to take it back
-/// with Undo at once, and for a run of changes to one message to go as one.
+/// with Undo at once, and for a run of changes to one message to go as one. The person turning from
+/// Ore ends it early ([`MailStore::end_hold`](crate::MailStore::end_hold)).
 pub const HOLD: SignedDuration = SignedDuration::from_secs(5);
 
 /// A change a synced message's server is asked to make, and where the asking stands.

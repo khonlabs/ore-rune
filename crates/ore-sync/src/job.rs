@@ -16,6 +16,8 @@ pub enum Job {
     List,
     /// Hand these calls over, then upload these drafts, as the store claimed them.
     Perform { calls: Vec<Call>, saves: Vec<DraftSave> },
+    /// Read these messages in doubt again, as the store claimed them.
+    Reread(Vec<RemoteRef>),
     /// Read what changed in `scope` since `state`.
     Sync { scope: SyncScope, state: SyncState },
     /// Read a batch of the mail in `scope` older than `state` was read back to.
@@ -27,6 +29,7 @@ pub enum Job {
 pub enum Done {
     Listed(Result<Listing, ServerError>),
     Performed(Performed),
+    Reread(Reread),
     /// A scope read on, or back for older mail.
     Synced(Result<ChangeSet, ServerError>),
 }
@@ -50,6 +53,16 @@ pub struct Performed {
     pub saves: Vec<SaveAnswer>,
     /// What stopped the job short: the calls and drafts after it weren't tried, and wait for a
     /// later try.
+    pub failure: Option<ServerError>,
+}
+
+/// How the server answered being asked for messages in doubt again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reread {
+    /// Every message, answered: together, or each apart.
+    pub answers: Vec<DoubtAnswer>,
+    /// What stopped the job short: the messages after it weren't asked for, and wait for a later
+    /// try.
     pub failure: Option<ServerError>,
 }
 
@@ -90,6 +103,23 @@ pub enum SaveReply {
     Refused(ServerError),
 }
 
+/// Messages asked for again, and how the server answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoubtAnswer {
+    pub references: Vec<RemoteRef>,
+    pub reply: DoubtReply,
+}
+
+/// How the server answered being asked for messages again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DoubtReply {
+    Read(ReadBack),
+    /// Not read, for a reason that passes: asked again later.
+    Later,
+    /// It won't say, ever: they stay as they are here.
+    Refused,
+}
+
 /// Messages read back from the server, with its mailboxes as they are now, so wherever it files
 /// them is known.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,14 +129,18 @@ pub struct ReadBack {
 }
 
 impl Job {
-    /// What came of this job when no worker could do it, for `error`: the calls and drafts it
-    /// hands over are tried again later.
+    /// What came of this job when no worker could do it, for `error`: all it hands over is tried
+    /// again later.
     pub fn failed(self, error: ServerError) -> Done {
         match self {
             Self::List => Done::Listed(Err(error)),
             Self::Perform { calls, saves } => Done::Performed(Performed {
                 answers: calls.into_iter().map(|call| Answer { call, reply: Reply::Later }).collect(),
                 saves: saves.into_iter().map(|save| SaveAnswer { save, reply: SaveReply::Later }).collect(),
+                failure: Some(error),
+            }),
+            Self::Reread(references) => Done::Reread(Reread {
+                answers: vec![DoubtAnswer { references, reply: DoubtReply::Later }],
                 failure: Some(error),
             }),
             Self::Sync { .. } | Self::Older { .. } => Done::Synced(Err(error)),
@@ -119,6 +153,7 @@ pub fn run(session: &mut dyn Session, job: Job) -> Done {
     match job {
         Job::List => Done::Listed(list(session)),
         Job::Perform { calls, saves } => Done::Performed(perform(session, calls, saves)),
+        Job::Reread(references) => Done::Reread(reread(session, references)),
         Job::Sync { scope, state } => Done::Synced(session.sync(&scope, &state)),
         Job::Older { scope, state } => Done::Synced(session.older(&scope, &state)),
     }
@@ -149,16 +184,34 @@ fn perform(session: &mut dyn Session, calls: Vec<Call>, saves: Vec<DraftSave>) -
     }
 }
 
+/// Reads the messages the server calls by `references` again: all together, and each apart when it
+/// won't say of them so, for one it can't say of not to stand in the way of the rest.
+fn reread(session: &mut dyn Session, references: Vec<RemoteRef>) -> Reread {
+    let mut failure = None;
+    let mut ask = |asked: Vec<Vec<RemoteRef>>| {
+        in_turn(asked, &mut failure, || DoubtReply::Later, |references| doubt_reply(session, references))
+    };
+    let mut answers = ask(vec![references]);
+    if let [(references, DoubtReply::Refused)] = answers.as_slice()
+        && references.len() > 1
+    {
+        answers = ask(references.iter().map(|reference| vec![reference.clone()]).collect());
+    }
+    Reread {
+        answers: answers.into_iter().map(|(references, reply)| DoubtAnswer { references, reply }).collect(),
+        failure,
+    }
+}
+
 /// Each of `items` with how `answer` went for it, tried in turn until a failure that stops
 /// everything, kept in `failure`: each from it on is answered `later`, the rest untried.
 fn in_turn<T, R>(
-    items: Vec<T>,
+    items: impl IntoIterator<Item = T>,
     failure: &mut Option<ServerError>,
     later: impl Fn() -> R,
     mut answer: impl FnMut(&T) -> Result<R, ServerError>,
 ) -> Vec<(T, R)> {
-    let mut answered = Vec::with_capacity(items.len());
-    for item in items {
+    let answered = items.into_iter().map(|item| {
         let reply = if failure.is_some() {
             later()
         } else {
@@ -167,9 +220,9 @@ fn in_turn<T, R>(
                 later()
             })
         };
-        answered.push((item, reply));
-    }
-    answered
+        (item, reply)
+    });
+    answered.collect()
 }
 
 /// How the server answers the upload of `save`, built here as its copy; a failure only when it
@@ -199,6 +252,16 @@ fn reply(session: &mut dyn Session, call: &Call) -> Result<Reply, ServerError> {
         Ok(read_back) => Ok(Reply::Refused { why, read_back: Some(read_back) }),
         Err(error) if error.stops_all() => Err(error),
         Err(_) => Ok(Reply::Later),
+    }
+}
+
+/// What the server says of the messages it calls by `references`, asked for again; a failure only
+/// when it stops everything.
+fn doubt_reply(session: &mut dyn Session, references: &[RemoteRef]) -> Result<DoubtReply, ServerError> {
+    match read_back(session, references) {
+        Ok(read_back) => Ok(DoubtReply::Read(read_back)),
+        Err(error) if error.stops_all() => Err(error),
+        Err(_) => Ok(DoubtReply::Refused),
     }
 }
 

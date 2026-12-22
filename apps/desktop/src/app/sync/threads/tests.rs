@@ -46,12 +46,12 @@ fn a_conversation_is_looked_up_each_time_another_message_opens() {
 #[test]
 fn what_a_stopped_or_removed_account_was_asking_about_is_asked_again() {
     let mut threads = Threads {
-        around: None,
         asked: HashMap::from([
             (ThreadId(1), Lookup::Asking(ONE)),
             (ThreadId(2), Lookup::Asking(TWO)),
             (ThreadId(3), Lookup::Answered),
         ]),
+        ..Threads::default()
     };
     threads.stopped(ONE);
     assert_eq!(asked(&threads), BTreeSet::from([ThreadId(2), ThreadId(3)]));
@@ -62,9 +62,8 @@ fn what_a_stopped_or_removed_account_was_asking_about_is_asked_again() {
 
 #[test]
 fn a_conversation_whose_server_failed_to_answer_is_asked_about_again() {
-    let mut threads = Threads { around: None, asked: HashMap::from([(ThreadId(1), Lookup::Asking(ONE))]) };
-    let failed = Err(ServerError::Unavailable("No connection.".to_owned()));
-    threads.take(&mut MailStore::new(), ONE, ThreadId(1), MessageId(1), failed);
+    let mut threads = Threads { asked: HashMap::from([(ThreadId(1), Lookup::Asking(ONE))]), ..Threads::default() };
+    threads.take(&MailStore::new(), ThreadId(1), MessageId(1), None);
     assert!(threads.asked.is_empty());
 }
 
@@ -82,6 +81,7 @@ fn opening_a_conversation_brings_the_rest_of_it_from_its_server_once() {
     let thread = |message| rt.state.store.message(message).map(|message| message.thread);
     assert_eq!(thread(notes), thread(answer), "in the conversation the reader shows");
     assert!(shows(&rt, "2 messages"), "the reader shows both");
+    assert!(rt.state.store.message(notes).unwrap().is_read(), "read with the rest of what opening it shows");
 
     let other = titled(&rt.state, MailboxRole::Inbox, "About 1").unwrap();
     open_in(&mut rt, &woken, MailboxRole::Inbox, other);
@@ -125,13 +125,13 @@ fn an_account_waiting_for_sign_in_is_not_asked() {
     assert_eq!(server.calls(), before, "not one more sign-in for the server to turn down");
 }
 
-/// A server whose first read lists its newest [`FIRST_READ`] messages: an answer to notes filed in
-/// its Archive before them, and enough other mail in its Inbox that the list doesn't come near
+/// A server whose first read lists its newest [`FIRST_READ`] messages: an answer to notes, unread,
+/// filed in its Archive before them, and enough other mail in its Inbox that the list doesn't come near
 /// its end and ask for older mail.
 fn server() -> DemoServer {
     let server = DemoServer::new(mailboxes()).window(FIRST_READ);
     server.put_whole(
-        header("notes", NOTES, 0, ARCHIVE),
+        Header { flags: Flags::empty(), ..header("notes", NOTES, 0, ARCHIVE) },
         whole(NOTES, "notes", None, "We ship the reader first, then search."),
     );
     for n in 1..FIRST_READ {

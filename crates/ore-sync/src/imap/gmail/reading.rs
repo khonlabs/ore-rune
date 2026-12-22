@@ -137,7 +137,8 @@ pub(super) fn older<D: Dial>(
 
 /// The messages `references` names, read again, as one change set: each one Gmail has as an
 /// upsert, each one it hasn't as vanished. A name this session never wrote, or of a folder
-/// messages aren't read from, names nothing on the server.
+/// messages aren't read from, names nothing on the server. A folder they are that won't be chosen
+/// refuses it all: whether it holds them can't be told.
 pub(super) fn refetch<D: Dial>(
     link: &mut Link<D>,
     places: &mut Places,
@@ -152,17 +153,9 @@ pub(super) fn refetch<D: Dial>(
         }
     }
     for (mailbox, names) in by_mailbox {
-        let validity = match places.folder(&mailbox) {
-            Some(_) => match link.select(&mailbox, Choose::Afresh) {
-                Ok(selected) => Some(selected.uid_validity),
-                // A folder that can't be chosen holds none of them.
-                Err(ServerError::Refused(_)) => None,
-                Err(error) => return Err(error),
-            },
-            None => None,
-        };
         let mut listed = Vec::new();
-        if let (Some(validity), Some(folder)) = (validity, places.folder(&mailbox)) {
+        if let Some(folder) = places.folder(&mailbox) {
+            let validity = link.select(&mailbox, Choose::Afresh)?.uid_validity;
             let uids: Vec<u32> = names.iter().filter(|name| name.validity == validity).map(|name| name.uid).collect();
             listed = list(link, places, folder, &mailbox, validity, &uids)?;
         }

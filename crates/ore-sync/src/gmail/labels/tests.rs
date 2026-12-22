@@ -1,4 +1,5 @@
 use super::*;
+use crate::gmail::testing::{self, Gmail};
 
 fn label(id: &str, name: &str, kind: &str) -> Label {
     Label { id: id.to_owned(), name: name.to_owned(), kind: kind.to_owned() }
@@ -65,14 +66,34 @@ fn a_message_is_filed_under_its_places_and_none_of_its_marks() {
 }
 
 #[test]
-fn a_label_unknown_when_the_labels_were_read_is_taken_for_a_place() {
+fn labels_mail_names_that_the_list_lacks_are_asked_for_once() {
+    let gmail = Gmail::new();
+    gmail.label("Label_1", "Ore");
+    let mut labels = Labels::new(testing::account(&gmail).api);
+    let asked = || gmail.asked().len();
+    let on = ids(&["INBOX", "UNREAD", "Label_1"]);
+    assert_eq!(labels.placing(&on).unwrap().filed(&on), ["INBOX", "Label_1"].map(RemoteMailboxId::new));
+    assert_eq!(asked(), 1, "listed when first needed");
+
+    // One made since is found; one Gmail doesn't list even so is gone, and files nothing.
+    gmail.label("Label_2", "Ore/Release");
+    let on = ids(&["Label_2", "Label_9"]);
+    assert_eq!(labels.placing(&on).unwrap().filed(&on), [RemoteMailboxId::new("Label_2")]);
+    assert_eq!(asked(), 2);
+    labels.placing(&on).unwrap();
+    assert_eq!(asked(), 2, "a label known to be gone isn't asked about again");
+}
+
+#[test]
+fn labels_put_on_and_taken_off_change_the_flags_and_the_places_they_mean() {
     let places = Places::of(&listed());
-    assert_eq!(places.filed(&ids(&["Label_9", "UNREAD"])), [RemoteMailboxId::new("Label_9")]);
-    // Before any labels are read, only the marks every account has are known.
-    assert_eq!(
-        Places::default().filed(&ids(&["YELLOW_STAR", "CATEGORY_SOCIAL"])),
-        [RemoteMailboxId::new("YELLOW_STAR")]
-    );
+    let changed = change(&ids(&["STARRED", "Label_1", "YELLOW_STAR"]), &ids(&["UNREAD", "INBOX"]), &places);
+    let refile =
+        Refile::Labels { add: vec![RemoteMailboxId::new("Label_1")], remove: vec![RemoteMailboxId::new("INBOX")] };
+    assert_eq!(changed, Change { set: Flags::SEEN | Flags::FLAGGED, clear: Flags::empty(), refile: Some(refile) });
+    let back = change(&ids(&["UNREAD"]), &ids(&["STARRED"]), &places);
+    assert_eq!(back, Change { set: Flags::empty(), clear: Flags::SEEN | Flags::FLAGGED, refile: None });
+    assert!(change(&ids(&["YELLOW_STAR"]), &[], &places).is_empty());
 }
 
 #[test]

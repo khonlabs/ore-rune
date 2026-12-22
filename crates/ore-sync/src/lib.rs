@@ -34,13 +34,15 @@ mod watch;
 
 pub use calendar::{CalendarSession, CallError, EventsRead, Next};
 pub use credentials::{Credentials, RefreshToken};
-pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
+pub use job::{
+    Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
+};
 pub use quota::Timer;
 pub use session::Session;
 pub use sign_in::sign_in;
 pub use syncing::{Older, Syncing, Turn};
 pub use transport::{SendError, Transport};
-pub use watch::{Stop, Unwatched, Watch};
+pub use watch::{Pace, Unwatched, Watch, WatchHandle};
 
 use ore_core::ServerError;
 use ore_net::stream::ConnectError;
