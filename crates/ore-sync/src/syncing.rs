@@ -21,6 +21,8 @@ pub struct Syncing {
     /// The person's asks for older mail, by scope: each until it is read, or once it failed until
     /// they ask again.
     older: BTreeMap<SyncScope, Older>,
+    /// Whether the job under way hands the server what the person did or wrote.
+    handing_over: bool,
 }
 
 /// How the person's ask for older mail in one scope stands.
@@ -53,7 +55,7 @@ pub struct Turn {
 impl Syncing {
     /// `account`'s syncing as Ore opens, its first full pass due at `now`.
     pub fn new(account: AccountId, now: Timestamp) -> Self {
-        Self { account, state: State::new(now), older: BTreeMap::new() }
+        Self { account, state: State::new(now), older: BTreeMap::new(), handing_over: false }
     }
 
     /// `account`'s syncing as another worker takes the place of one that stopped, its full pass due
@@ -68,6 +70,13 @@ impl Syncing {
 
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Whether the server is being asked to take what the person did or wrote: what came of it isn't
+    /// known here yet, and may be for a message gone since. Asked for mail in doubt again, it isn't:
+    /// that can wait for another time.
+    pub fn is_handing_over(&self) -> bool {
+        self.handing_over
     }
 
     /// How the person's last ask for older mail in `scope` stands: none once it was read.
@@ -159,7 +168,8 @@ impl Syncing {
                 Effect::Perform => {
                     let calls = store.claim(self.account, now);
                     let saves = store.claim_saves(self.account, now);
-                    if !calls.is_empty() || !saves.is_empty() {
+                    self.handing_over = !calls.is_empty() || !saves.is_empty();
+                    if self.handing_over {
                         // What the person did is answered before anything in doubt is asked for,
                         // which comes due again at once.
                         return Some(Job::Perform { calls, saves });
@@ -188,6 +198,7 @@ impl Syncing {
     /// server was out of reach, the account's mail waiting to be tried again is due at once.
     pub fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn {
         let mut turn = Turn::default();
+        self.handing_over = false;
         let event = match done {
             Done::Listed(Ok(listing)) => match take_listing(store, self.account, listing.mailboxes, listing.senders) {
                 Ok(()) => Event::Listed(listing.scopes),

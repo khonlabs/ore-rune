@@ -143,12 +143,6 @@ impl State {
         }
     }
 
-    /// Whether the server is being asked what changed here, or for mail in doubt again: what came of
-    /// it isn't known here yet, and may be for a message gone since.
-    pub fn is_asking(&self) -> bool {
-        matches!(self, Self::Working(pass) if pass.job == Job::Perform)
-    }
-
     /// Whether the server was lost, and no full pass has got to its end since: it wasn't reached
     /// yet since Ore opened, a failure stopped everything, the way to it may have closed for a while
     /// ([`Event::Reconnect`]), or it may have turned Ore away until the person signed in again

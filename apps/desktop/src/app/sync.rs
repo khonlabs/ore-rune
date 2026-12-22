@@ -475,14 +475,25 @@ impl Line {
     /// came due by `now` and what the server told of unasked, handing the worker its next job.
     /// Whether the syncing moved.
     fn poll(&mut self, store: &mut MailStore, now: Timestamp, refused: &mut Refused) -> Result<bool, Stopped> {
-        let mut moved = false;
+        let mut moved = self.take_finished(store, now, refused)?;
+        moved |= self.start_due(store, now)?;
+        for scope in self.watcher.take_news(self.syncing.state()) {
+            self.handle(store, Event::Pushed(scope), now)?;
+        }
+        Ok(moved)
+    }
+
+    /// Takes in what the worker finished by `now`, gathering what the server refused in `refused`,
+    /// and hands it the job after. Whether it finished anything.
+    fn take_finished(&mut self, store: &mut MailStore, now: Timestamp, refused: &mut Refused) -> Result<bool, Stopped> {
+        let mut finished = false;
         loop {
             let done = match self.done.try_recv() {
                 Ok(done) => done,
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => return Ok(finished),
                 Err(TryRecvError::Disconnected) => return Err(Stopped),
             };
-            moved = true;
+            finished = true;
             let turn = self.syncing.finished(store, done, now);
             refused.calls.extend(turn.refused);
             refused.drafts.extend(turn.unsaved);
@@ -490,13 +501,14 @@ impl Line {
             self.arrived.extend(turn.arrived);
             self.hand_over(store, turn.job, now)?;
         }
+    }
+
+    /// Hands the worker what came due by `now`. Whether anything did.
+    fn start_due(&mut self, store: &mut MailStore, now: Timestamp) -> Result<bool, Stopped> {
         let job = self.syncing.wake(store, now);
-        moved |= job.is_some();
+        let is_due = job.is_some();
         self.hand_over(store, job, now)?;
-        for scope in self.watcher.take_news(self.syncing.state()) {
-            self.handle(store, Event::Pushed(scope), now)?;
-        }
-        Ok(moved)
+        Ok(is_due)
     }
 
     /// Once a pass has ended, the mail new to Ore in it worth fetching ahead: none when it ended

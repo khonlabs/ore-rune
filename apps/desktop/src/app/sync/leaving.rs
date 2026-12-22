@@ -7,6 +7,9 @@
 //! wrote goes to its server at once, its hold ended ([`MailStore::end_hold`]). Closing Ore, it goes
 //! before Ore does, or it would wait until Ore opens again, maybe days later, mail read here staying
 //! unread everywhere else.
+//!
+//! What a server refuses as Ore closes, no one is left to be told: it is undone here and saved like
+//! any other, and a draft refused waits in the Outbox with why.
 
 use std::time::{Duration, Instant};
 
@@ -15,7 +18,7 @@ use ore_core::{MailStore, Timestamp};
 use ore_sync::Pace;
 use ore_ui::format;
 
-use super::{Line, Stopped, Syncs};
+use super::{Line, Refused, Stopped, Syncs};
 use crate::App;
 
 /// How long closing waits for the servers to take what changed here: long enough for one in reach,
@@ -41,50 +44,40 @@ impl Syncs {
         self.stop(store, stopped, now)
     }
 
-    /// Has each account's server take what changed and was written here, and waits for their
-    /// answers, until `deadline`.
+    /// Has each account's server take what changed and was written here, and takes in what their
+    /// workers finish until each has answered for all of it, can't for now, or `deadline` has come.
+    /// They are waited for together, so one that says nothing keeps no other's from being asked.
     fn finish_changes(&mut self, store: &mut MailStore, deadline: Instant) {
-        let now = format::now();
-        store.end_hold(now);
-        // Each is asked before any is waited for.
-        self.lines.retain(|_, line| line.start_due(store, now).is_ok());
-        for line in self.lines.values_mut() {
-            line.finish_changes(store, deadline);
+        loop {
+            // Counted before the look, so that what finishes during it is looked at next.
+            let calls = self.wake.calls();
+            let now = format::now();
+            self.lines.retain(|_, line| line.finish_changes(store, now).is_ok());
+            let is_owed = self.lines.values().any(|line| line.is_owed_an_answer(store));
+            if !is_owed || !self.wake.wait_past(calls, deadline) {
+                return;
+            }
         }
     }
 }
 
 impl Line {
-    /// Starts what came due by `now`.
-    fn start_due(&mut self, store: &mut MailStore, now: Timestamp) -> Result<(), Stopped> {
-        let job = self.syncing.wake(store, now);
-        self.hand_over(store, job, now)
-    }
-
-    /// Takes in what the worker finishes until the account's server has answered for all that
-    /// changed and was written here, can't for now, or `deadline` has come. What it is being asked
-    /// is waited for even when nothing here is left waiting on it: the copy it keeps of a draft sent
-    /// or thrown away since has to go from it again.
-    fn finish_changes(&mut self, store: &mut MailStore, deadline: Instant) {
-        while self.is_owed_an_answer(store) {
-            let left = deadline.saturating_duration_since(rune::time::now());
-            let Ok(done) = self.done.recv_timeout(left) else { return };
-            let now = format::now();
-            let turn = self.syncing.finished(store, done, now);
-            // What changed again while its server was being asked waited behind that.
-            store.end_hold(now);
-            if self.hand_over(store, turn.job, now).and_then(|()| self.start_due(store, now)).is_err() {
-                return;
-            }
-        }
+    /// Takes in what the worker finished by `now`, then hands it what changed or was written here,
+    /// none of it held any longer.
+    fn finish_changes(&mut self, store: &mut MailStore, now: Timestamp) -> Result<(), Stopped> {
+        self.take_finished(store, now, &mut Refused::default())?;
+        // After it, for what changed again while its server was being asked waited behind that.
+        store.end_hold(now);
+        self.start_due(store, now).map(drop)
     }
 
     /// Whether what its worker is at brings the server's answer for something done here, now or
-    /// later in the pass under way.
+    /// later in the pass under way. What is being handed over is waited for even when nothing here
+    /// is left waiting on it: the copy the server keeps of a draft sent or thrown away since has to go
+    /// from it again.
     fn is_owed_an_answer(&self, store: &MailStore) -> bool {
-        let state = self.syncing.state();
-        let at_work = matches!(state, State::Working(_));
-        state.is_asking() || at_work && store.has_unsent(self.syncing.account())
+        let at_work = matches!(self.syncing.state(), State::Working(_));
+        self.syncing.is_handing_over() || at_work && store.has_unsent(self.syncing.account())
     }
 }
 
