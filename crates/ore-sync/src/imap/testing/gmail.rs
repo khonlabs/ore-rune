@@ -74,11 +74,7 @@ impl TestServer {
 
     /// Gives message `uid` of `mailbox` these labels, as another device does.
     pub(crate) fn set_labels(&self, mailbox: &str, uid: u32, labels: &[&str]) {
-        let mut state = self.lock();
-        let modseq = state.next_modseq();
-        state.message_mut(mailbox, uid).labels = labels.iter().map(|label| (*label).to_owned()).collect();
-        state.message_mut(mailbox, uid).modseq = modseq;
-        state.mailbox_mut(mailbox).expect("a mailbox the server has").highest_modseq = modseq;
+        self.lock().set_labels(mailbox, uid, labels);
     }
 
     /// Puts message `uid` of `mailbox` in the conversation of message `with` of `mailbox`.
@@ -100,6 +96,14 @@ impl TestServer {
 }
 
 impl State {
+    pub(super) fn set_labels(&mut self, mailbox: &str, uid: u32, labels: &[&str]) {
+        let modseq = self.next_modseq();
+        let message = self.message_mut(mailbox, uid);
+        message.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+        message.modseq = modseq;
+        self.mailbox_mut(mailbox).expect("a mailbox the server has").highest_modseq = modseq;
+    }
+
     /// The mailbox what is filed in the one named `name` is held in, and the label it is filed
     /// under there: a label's folder files in All Mail.
     pub(super) fn filed_in(&self, name: &str) -> Option<(String, Option<String>)> {

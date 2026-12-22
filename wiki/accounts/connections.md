@@ -42,10 +42,13 @@ sources:
     §4) ทุก command ที่เอ่ยถึง UID; `uid_fetch` เก็บเฉพาะ UID ที่ขอ (ข่าวของเมลอื่นที่มาระหว่างทางข้ามไป) และรวม FETCH หลายก้อนของเมลเดียว;
     `uid_move` = MOVE หรือ COPY → `\Deleted` → UID EXPUNGE (ไม่มี UIDPLUS → EXPUNGE ทั้ง mailbox อย่าง client อื่น) คืน `Moved`
     ทุกก้อนที่ server บอก
-  - **IDLE** (`client/idle`, RFC 2177) — `idle(renew)`: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data
-    ใด ๆ หรือความเงียบ `renew` (ดูด้วย `fill_buf` ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged
+  - **IDLE** (`client/idle`, RFC 2177) — `idle(renew)` หรือ `idle_while(stretch)` ที่รอทีละช่วงและถามก่อนแต่ละช่วงว่าจะ
+    รอต่อไหม: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data ใด ๆ หรือความเงียบจนครบเวลา (ดูด้วย `fill_buf` ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged
     OK; คืน data ที่ได้ยิน (capability ที่มาระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผล
-    ทันที (server ปล่อยแล้ว ไม่ส่ง DONE); `list_matching(pattern)`, `examine` (SELECT แบบดูอย่างเดียว)
+    ทันที (server ปล่อยแล้ว ไม่ส่ง DONE)
+  - **mailbox** (`mailbox`) — `list_matching(pattern)`, `select`, `examine` (SELECT แบบดูอย่างเดียว), `status` = STATUS ของ mailbox
+    ที่ไม่ได้เลือกอยู่ (จำนวนเมล, UIDNEXT, และ HIGHESTMODSEQ ถ้ามี CONDSTORE); ของที่เลือกอยู่ถามด้วยการเลือกใหม่ (`Selected::status`)
+    เพราะ RFC 3501 ไม่ให้หวังข่าวจาก STATUS ของมัน
   - **Gmail (X-GM-EXT-1)** — FETCH `X-GM-LABELS` (list ของ astring: label ของ Gmail เองเป็น atom เช่น `\Inbox` `\Important`
     `\Sent` `\Draft` `\Trash` `\Spam` `\Starred`, ของผู้ใช้เป็นชื่อ folder ตามที่ server เขียน), `X-GM-THRID`, `X-GM-MSGID` →
     `Fetch::gmail_labels/gmail_thread/gmail_message`; `uid_store_labels(set, ±, labels)` = `UID STORE ±X-GM-LABELS.SILENT (…)`

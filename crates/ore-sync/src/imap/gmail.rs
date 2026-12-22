@@ -13,7 +13,7 @@
 //! was told ([`surveying`]).
 //!
 //! Gmail's SMTP server files what it sends in Sent itself ([`GmailImapTransport`]). The account is
-//! watched in All Mail ([`ImapWatch::all_mail`](super::ImapWatch::all_mail)).
+//! watched in All Mail, and asked how its folders stand ([`GmailImapWatch`]).
 
 mod changing;
 mod cursor;
@@ -23,6 +23,7 @@ mod places;
 mod reading;
 mod searching;
 mod surveying;
+mod watching;
 
 use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
@@ -36,6 +37,7 @@ use crate::smtp::{self, Submission};
 use crate::{SendError, Session, Transport};
 use moving::Underway;
 use places::Places;
+pub use watching::GmailImapWatch;
 
 /// A session with Gmail's IMAP server, reached through `D`.
 pub struct GmailImapSession<D: Dial> {

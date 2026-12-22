@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 
-use super::{Code, Condition, Data, Fetch, FetchItem, ListItem, Response, State, parse};
+use super::{Code, Condition, Data, Fetch, FetchItem, ListItem, Response, State, Status, parse};
 use crate::{Error, UidSet};
 
 fn untagged(line: &str) -> Data {
@@ -170,8 +170,22 @@ fn searches_give_their_numbers_and_modseq() {
 }
 
 #[test]
+fn a_status_says_what_a_mailbox_holds_as_far_as_it_was_asked() {
+    assert_eq!(
+        untagged("* STATUS \"[Gmail]/All Mail\" (MESSAGES 231 UIDNEXT 44292 HIGHESTMODSEQ 7011231777)\r\n"),
+        Data::Status(Status { messages: Some(231), uid_next: Some(44_292), highest_modseq: Some(7_011_231_777) })
+    );
+    assert_eq!(
+        untagged("* STATUS [Gmail]/Trash (UNSEEN 3 UIDNEXT 9) \r\n"),
+        Data::Status(Status { uid_next: Some(9), ..Status::default() }),
+        "what Ore doesn’t read of it is passed over"
+    );
+    assert_eq!(untagged("* STATUS Archive ()\r\n"), Data::Status(Status::default()));
+}
+
+#[test]
 fn data_ore_doesnt_read_is_named() {
-    assert_eq!(untagged("* STATUS blurdybloop (MESSAGES 231 UIDNEXT 44292)\r\n"), Data::Other("STATUS".into()));
+    assert_eq!(untagged("* LSUB () \".\" INBOX\r\n"), Data::Other("LSUB".into()));
     assert_eq!(untagged("* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n"), Data::Other("NAMESPACE".into()));
 }
 

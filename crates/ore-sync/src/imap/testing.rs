@@ -107,6 +107,8 @@ pub(crate) enum Idle {
     Flag { mailbox: &'static str, uid: u32, flags: &'static [&'static str] },
     /// Message `uid` of `mailbox` is deleted for good elsewhere.
     Expunge { mailbox: &'static str, uid: u32 },
+    /// Message `uid` of Gmail's All Mail is given these labels elsewhere, which Gmail says nothing of.
+    Label { uid: u32, labels: &'static [&'static str] },
     /// The server lets the connection go, saying so.
     Bye,
 }

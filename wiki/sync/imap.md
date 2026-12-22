@@ -96,7 +96,8 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   - อ่าน (`reading`) — แต่ละ pass SELECT ทุก folder ใหม่ (HIGHESTMODSEQ ของตอนนี้) แล้ว list ครั้งละ folder ละ batch
     (All Mail ก่อน) พร้อม `X-GM-LABELS X-GM-THRID`; `thread_hint` = X-GM-THRID เป็นเลขฐาน 16 (ตัวเดียวกับ `threadId` ของ
     Gmail API); จบ pass ตรวจ label/flag ที่เปลี่ยน (CHANGEDSINCE) → `placements` + `flags`; `older` อ่านย้อน folder แรกที่ยังไม่ถึงต้น;
-    Trash/Spam ที่ Gmail ไม่ยอมเปิดหรือเปิดไม่ได้ตอนนี้ทั้งที่ connection ยังอยู่ (`Closed`) → อ่านที่เหลือต่อ cursor ของมันคงเดิมและเมลของมันไม่ vanished; All Mail เปิดไม่ได้ = sync ล้ม
+    Trash/Spam ที่ Gmail ไม่ยอมเปิดหรือเปิดไม่ได้ตอนนี้ทั้งที่ connection ยังอยู่ (`Closed`) → อ่านที่เหลือต่อ cursor ของมันคงเดิมและ
+    เมลของมันไม่ vanished; All Mail เปิดไม่ได้ = sync ล้ม
   - ทั้ง account เป็นอย่างไร (`surveying`) — FETCH `(UID FLAGS X-GM-LABELS)` ของแต่ละ folder เฉพาะที่ Ore อ่านย้อนถึง (`oldest`
     ถึง `next` ครั้งละ 5,000 UID) + ฉบับเก่ากว่านั้นที่มีอยู่แล้วหรือติดดาว: ราวร้อยกว่า byte ต่อฉบับ ไม่ใช่ทั้ง account; `lacking` =
     ที่ควรมีแต่ไม่มี นอกจากที่เจอแล้วรอ list; Gmail ไม่บอกหมวดผ่าน IMAP (`category: None` ไม่ใช่ความต่าง); เปิดทุก folder ให้ได้ก่อน
@@ -114,15 +115,21 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
     (`Asked`) → หาก่อน ไม่เจอจึง APPEND อีก; session ใหม่มีแต่ SEARCH ของ Gmail ซึ่ง index ตามหลัง
   - ค้น (`searching`) — `X-GM-RAW` ด้วยคำค้นแบบ Gmail API (`gmail::query::words`) ใน All Mail (+ Trash/Spam เมื่อค้นทุกที่),
     mailbox ที่เลือก = `X-GM-LABELS` ของมันใน All Mail; conversation = `X-GM-THRID` จาก hint (ไม่มี → Message-ID)
-  - `GmailImapTransport` — ส่งผ่าน `smtp.gmail.com` ซึ่ง file ใน Sent เอง (`keeps_sent`, `file_sent` ไม่ทำอะไร);
-    `ImapWatch::all_mail` — IDLE บน All Mail (`\All`) ซึ่งมีทั้งเมลที่เข้าและที่ส่ง → ข่าวของ `SyncScope::Account`
+  - `GmailImapTransport` — ส่งผ่าน `smtp.gmail.com` ซึ่ง file ใน Sent เอง (`keeps_sent`, `file_sent` ไม่ทำอะไร)
+  - watch (`watching`, `GmailImapWatch`) — IDLE บน All Mail (เมลที่เข้าและที่ส่ง) ได้ข่าวทันที แต่ที่นั่น Gmail ไม่บอกถึงเมลที่ลง
+    Trash/Spam และบางครั้งไม่บอก flag/label ที่เปลี่ยนที่อื่น จึงถามด้วยบน connection เดียวกันตาม `Pace`: STATUS ของ Trash และ Spam
+    แล้ว EXAMINE All Mail ใหม่ (จำนวนเมล, UIDNEXT, HIGHESTMODSEQ) อะไรขยับ = ข่าวของ `SyncScope::Account`; รอทีละช่วง 1 s เพื่อให้
+    `set_pace` ที่ถี่ขึ้นถามได้เลยโดยไม่ต่อใหม่. สิ่งที่ IDLE บอกแล้วเป็นข่าวอีกครั้งตอนถาม (ตั้งใจ: อ่านรอบสองเก็บสิ่งที่ Gmail นับ
+    ก่อนแสดง); Trash/Spam ที่ปิด Show in IMAP หรือไม่ยอมตอบถูกข้าม, บอกว่าถามถี่ไป (`RateLimited`) = watch จบ รอ full pass ถัดไป
 - **test** — `testing::TestServer`: IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
   ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection ที่ command ถัดไปหรือหลังทำ command
-  ที่ระบุเสร็จ (`hang_up_after`), ปฏิเสธ command ที่ระบุด้วยคำที่ให้ รวม BYE (`turn_down`), ให้ mailbox นับการเปลี่ยนก่อนที่จะเห็น (`fall_behind`/`catch_up`), ไม่ยอมเปิด mailbox, ปฏิเสธบรรทัดที่ยาวเกิน 8 KB, เขียน BODYSTRUCTURE ซ้อนจริงรวมเมลที่แนบมา
-  หรือแบบที่อ่านไม่ออก (`garble_structure`), เปลี่ยนรหัสผ่าน, ให้เลขใหม่,
+  ที่ระบุเสร็จ (`hang_up_after`), ปฏิเสธ command ที่ระบุด้วยคำที่ให้ รวม BYE (`turn_down`), ให้ mailbox นับการเปลี่ยนก่อนที่จะแสดง
+  (`fall_behind`/`catch_up`), ไม่ยอมเปิด mailbox, ปฏิเสธบรรทัดที่ยาวเกิน 8 KB, เขียน BODYSTRUCTURE ซ้อนจริงรวมเมลที่แนบมาหรือแบบที่
+  อ่านไม่ออก (`garble_structure`), เปลี่ยนรหัสผ่าน, ให้เลขใหม่,
   `TestServer::gmail()` เป็นของ Gmail (All Mail/Trash/Spam เก็บเมลพร้อม label, folder ของ label แสดง All Mail ใต้ label
-  นั้น และสิ่งที่ย้ายหรือ APPEND เข้าไปลง All Mail พร้อม label; FETCH/STORE/SEARCH ของ X-GM-EXT-1);
-  สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย);
+  นั้น และสิ่งที่ย้ายหรือ APPEND เข้าไปลง All Mail พร้อม label; FETCH/STORE/SEARCH ของ X-GM-EXT-1; `rename_label` ไม่ขยับ
+  mod-sequence อย่าง Gmail);
+  สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Label/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย);
   มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว);
   `smtp::testing::TestSmtp`: SMTP server ใน memory (AUTH PLAIN, MAIL/RCPT/DATA, เก็บสิ่งที่รับ, ตอบขั้นไหนก็ได้แทนครั้งเดียว,
   วางสายหลังข้อความ) พูดกับ `ore_smtp::Client` ตัวจริง

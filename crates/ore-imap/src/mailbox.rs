@@ -1,9 +1,10 @@
-//! The account's mailboxes: listing them, and choosing the one the message commands act in.
+//! The account's mailboxes: listing them, choosing the one the message commands act in, and asking
+//! how the others stand.
 
 use std::io::{Read, Write};
 
 use crate::command::Command;
-use crate::response::{Code, Data, ListItem};
+use crate::response::{Code, Data, ListItem, Status};
 use crate::{Client, Error};
 
 /// What choosing a mailbox told of it.
@@ -20,6 +21,13 @@ pub struct Selected {
     pub highest_modseq: Option<u64>,
     /// Whether it can't be changed through this connection.
     pub read_only: bool,
+}
+
+impl Selected {
+    /// How the mailbox stood as it was chosen, as [`Client::status`] says it of one that isn't.
+    pub fn status(&self) -> Status {
+        Status { messages: Some(self.exists), uid_next: self.uid_next, highest_modseq: self.highest_modseq }
+    }
 }
 
 impl<S: Read + Write> Client<S> {
@@ -60,6 +68,20 @@ impl<S: Read + Write> Client<S> {
     /// done through this connection changes it, nor marks its mail seen.
     pub fn examine(&mut self, mailbox: &[u8]) -> Result<Selected, Error> {
         self.choose("EXAMINE", mailbox)
+    }
+
+    /// How `mailbox`, named as the server lists it, stands, without choosing it: with its latest
+    /// change where the server keeps mod-sequences. Not for the mailbox chosen, whose own news a
+    /// server needn't say here.
+    pub fn status(&mut self, mailbox: &[u8]) -> Result<Status, Error> {
+        self.capabilities()?;
+        let asked = if self.offers("CONDSTORE") { "(MESSAGES UIDNEXT HIGHESTMODSEQ)" } else { "(MESSAGES UIDNEXT)" };
+        let answer = self.run(&Command::new("STATUS").string(mailbox).arg(asked))?;
+        let said = answer.data.into_iter().rev().find_map(|item| match item {
+            Data::Status(status) => Some(status),
+            _ => None,
+        });
+        said.ok_or_else(|| Error::Garbled("The server didn’t say how the mailbox stands.".to_owned()))
     }
 
     /// Chooses `mailbox` with `verb`, SELECT or EXAMINE.

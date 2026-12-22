@@ -20,6 +20,14 @@ impl<S: Read + Write + Wait> Client<S> {
     /// what it said, in order, once the wait is over; none when it kept quiet throughout. A
     /// server that doesn't wait so is [unsupported](Error::Unsupported).
     pub fn idle(&mut self, renew: Duration) -> Result<Vec<Data>, Error> {
+        let mut renew = Some(renew);
+        self.idle_while(|| renew.take())
+    }
+
+    /// Waits as [`idle`](Self::idle) does, a stretch at a time, for a wait that may have to end
+    /// sooner than it seemed as it began: `stretch` says how long to go on each time the last one
+    /// passed in quiet, and none to end the wait.
+    pub fn idle_while(&mut self, stretch: impl FnMut() -> Option<Duration>) -> Result<Vec<Data>, Error> {
         self.capabilities()?;
         if !self.offers("IDLE") {
             return Err(Error::Unsupported("The server doesn’t say when mail comes.".to_owned()));
@@ -32,7 +40,7 @@ impl<S: Read + Write + Wait> Client<S> {
             return self.finish(done, data).map(|answer| answer.data);
         }
         // What came before the server was ready to wait is news already.
-        if data.is_empty() && self.heard_within(renew)? {
+        if data.is_empty() && self.heard_while(stretch)? {
             match self.read()? {
                 Response::Untagged(item) => {
                     self.learn(&item);
@@ -58,6 +66,17 @@ impl<S: Read + Write + Wait> Client<S> {
             Waited::Done(done) => self.finish(done, data).map(|answer| answer.data),
             Waited::GoAhead => Err(Error::Garbled("The server asked for more once it stopped waiting.".to_owned())),
         }
+    }
+
+    /// Waits for the server to say something, reading none of it, for as long as `stretch` goes on:
+    /// false when it kept quiet throughout.
+    fn heard_while(&mut self, mut stretch: impl FnMut() -> Option<Duration>) -> Result<bool, Error> {
+        while let Some(limit) = stretch() {
+            if self.heard_within(limit)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Waits up to `limit` for the server to say something, reading none of it: false when it kept

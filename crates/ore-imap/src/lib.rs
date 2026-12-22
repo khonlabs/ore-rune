@@ -30,7 +30,7 @@ pub use client::Client;
 pub use mailbox::Selected;
 pub use message::{Appended, Moved, Searched, Store};
 pub use ore_net::stream::{Private, Wait};
-pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State};
+pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State, Status};
 pub use search::SearchKey;
 pub use structure::{Disposition, Single, Structure};
 pub use uids::{UidRange, UidSet};

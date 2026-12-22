@@ -27,6 +27,23 @@ fn a_server_that_keeps_quiet_ends_the_wait_once_it_is_to_be_renewed() {
 }
 
 #[test]
+fn a_wait_goes_on_a_stretch_at_a_time_until_the_server_speaks_or_it_is_to_end() {
+    let stretch = Duration::from_secs(1);
+    let mut quiet = client("IDLE", &format!("+ idling\r\n{QUIET}{QUIET}a1 OK IDLE terminated\r\n"));
+    let mut left = 2;
+    let heard = quiet.idle_while(|| {
+        left -= 1;
+        (left >= 0).then_some(stretch)
+    });
+    assert_eq!(heard, Ok(vec![]));
+    assert_eq!(sent(&quiet), "a1 IDLE\r\nDONE\r\n", "one wait, however many stretches");
+    assert_eq!(quiet.connection().waits(), [Some(stretch), None, Some(stretch), None]);
+
+    let mut spoken = client("IDLE", &format!("+ idling\r\n{QUIET}* 4 EXISTS\r\na1 OK IDLE terminated\r\n"));
+    assert_eq!(spoken.idle_while(|| Some(stretch)), Ok(vec![Data::Exists(4)]));
+}
+
+#[test]
 fn what_came_before_the_server_was_ready_to_wait_ends_the_wait_at_once() {
     let mut client = client("IDLE", "* 2 EXPUNGE\r\n+ idling\r\na1 OK IDLE terminated\r\n");
     assert_eq!(client.idle(RENEW), Ok(vec![Data::Expunge(2)]));
