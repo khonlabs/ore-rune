@@ -2143,6 +2143,14 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   Send Now) store ลงวันที่ stamp ใหม่เป็นเวลาที่ส่งจริง. notice "Scheduled for …" มี Undo / ⌘Z (`TakeBack` ได้ทั้ง Held และ
   Scheduled — `Phase::can_take_back`); `App::forget_sent` ปล่อย `Change::Send` ของเมลที่เลยจุดเอาคืนแล้วทุกทาง. Outbox แสดง
   "N Scheduled Messages" ท้ายสุด เรียงเวลาใกล้สุดก่อน พร้อม Sends …, Send Now, Edit, Discard…
+- **เมลที่ตั้งเวลาส่งไว้บน server (`store/scheduled`, `reader/scheduled`, `app/scheduled`)** — ตั้งจากหน้า Gmail เอง ไม่ได้อยู่ใน
+  outbox ของ Ore. Gmail ไม่มีเครื่องหมายของมันในเอกสารของ API หรือ IMAP จึงดูจากสิ่งที่เอกสารบอก: วันที่ของเมลคือเวลาที่มันจะไป
+  และ Gmail ติด Sent ให้ทุกฉบับที่ส่งแล้ว, Drafts ให้ draft — `MailStore::scheduled_for(message, now)` = เมลจาก address ที่ account
+  ส่งได้ ลงวันที่ข้างหน้า และไม่อยู่ใน Sent, Drafts, Inbox, Trash, Junk; เฉพาะ account ที่ใช้ label (ใน folder เมลที่ส่งแล้วย้ายไปไหนก็ได้).
+  ไม่เก็บลง disk เพราะตามจากเมลเอง. reader บอก "Scheduled for …" แทนวันที่ (การ์ดและ bubble) และเมื่อเปิดขยายบอกว่ายังไม่ได้ส่ง
+  และให้ไปแก้หรือยกเลิกใน Gmail (API ไม่มีทางยกเลิก); แถวใน list มีนาฬิกา (`message-{id}-scheduled`,
+  `Gathered::scheduled` = ฉบับแรกที่จะไป). `App::follow_scheduled` ปลุกหน้าต่างตอนถึงเวลา (`next_scheduled` อ่านแค่หัวของ
+  list เรียงใหม่สุดก่อนของแต่ละ account); ส่งแล้วเป็นอย่างไรมากับ sync ถัดไป
 - **Snooze (`reader/snoozing`, `Action::Snooze`, `store/snoozing`)** — แบบ Gmail: เมนู Later today (18:00, เมื่ออีก ≥ 1 ชม.) /
   Tomorrow (08:00) / This weekend (เสาร์ 08:00, ไม่แสดงวันเสาร์-อาทิตย์) / Next week (จันทร์ 08:00) จาก `later::Snooze::offered`
   แต่ละอันบอกเวลา. เปิดได้จากปุ่มนาฬิกาบนแถบของ reader, คีย์ `b`, submenu ใน context menu และปุ่มนาฬิกาของแถว

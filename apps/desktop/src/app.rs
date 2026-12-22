@@ -30,6 +30,7 @@ mod phone;
 mod prefs;
 mod random;
 mod scenes;
+mod scheduled;
 mod serving;
 mod signing_in;
 mod snoozes;
@@ -48,7 +49,7 @@ use std::sync::Arc;
 
 use ore_calendar::store::CalendarStore;
 use ore_core::selection::Event;
-use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, Undo, fixture};
+use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, Timestamp, Undo, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, MessageList};
@@ -239,6 +240,8 @@ pub struct App {
     window_appearance: Option<Appearance>,
     /// Ore's icon, counting the mail unread.
     pub(crate) icon: Icon,
+    /// When the next message scheduled on a server goes, as the window last looked.
+    next_scheduled: Option<Timestamp>,
     /// The menu bar, offering what the keys do.
     pub(crate) menu_bar: MenuBar,
     /// Which app opens email links, where the system says and lets Ore become it.
@@ -381,6 +384,7 @@ impl App {
             text_scale: kept.text_scale,
             window_appearance: None,
             icon: Icon::default(),
+            next_scheduled: None,
             menu_bar: MenuBar::default(),
             mail_app: None,
             updating: None,
@@ -460,6 +464,7 @@ impl App {
         if let Some(due) = message_list::dates_due(self, now) {
             tx.wake_at_key(DATES_DUE, due);
         }
+        let scheduled = self.follow_scheduled(now, tx);
         if let Some(why) = self.preferences.failure() {
             self.tell(why);
         }
@@ -498,6 +503,7 @@ impl App {
         self.move_list(list, tx);
         read | self.refresh_invitations()
             | faces
+            | scheduled
             | changed
             | kept
             | answers_followed

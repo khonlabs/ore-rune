@@ -28,6 +28,7 @@ mod muting;
 mod outbox;
 mod people;
 mod requests;
+mod scheduled;
 mod search;
 mod servers;
 mod snoozing;

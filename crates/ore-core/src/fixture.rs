@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Address, Attachment, Body, Category, Enclosed, Enclosure, Flags, InlineImage, MailStore,
-    Mailbox, MailboxId, MailboxRole, NewMessage, Organization, Provider, Security, Server, Servers, Stamp, filename,
+    Mailbox, MailboxId, MailboxRole, Message, NewMessage, Organization, Provider, Security, Server, Servers, Stamp,
+    filename,
 };
 
 /// Servers for an IMAP account in tests and scenes, which no test connects to.
@@ -69,6 +70,24 @@ pub fn quote(attribution: &str, said: &str) -> Enclosure {
 /// A forward of `said`, plain text alone, under `block`.
 pub fn forward(block: &str, said: &str) -> Enclosure {
     Enclosure { kind: Enclosed::Forward, ..quote(block, said) }
+}
+
+/// The person's answer to `answered`, mail of the work account, scheduled on Gmail's own page to go
+/// at `at`: Gmail files it nowhere until it has gone.
+pub fn scheduled(answered: &Message, at: Timestamp) -> NewMessage {
+    let (name, email) = ME_WORK;
+    NewMessage {
+        account: WORK,
+        from: Address::new(name, email),
+        to: vec![answered.from.clone()],
+        subject: answered.subject.clone(),
+        preview: "Thank you, this looks right to me. Let’s go through it together then.".to_owned(),
+        received: at,
+        flags: Flags::SEEN,
+        in_reply_to: answered.message_id.clone(),
+        references: answered.message_id.iter().cloned().collect(),
+        ..NewMessage::default()
+    }
 }
 
 /// The demo store. Its data is consistent by construction (the tests build it), so building it

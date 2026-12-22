@@ -1,6 +1,7 @@
 //! One message of a chat: a bubble of what it says itself, the person's own on the right and
 //! everyone else's on the left beside their sender's face. The first of a run of one sender's
-//! carries their name; each carries when it was sent, and marks one unread or flagged.
+//! carries their name; each carries when it was sent, or goes while it is scheduled, and marks one
+//! unread or flagged.
 //!
 //! Brief, it shows what its sender wrote ([`ore_core::document::fresh`]), its first blocks only
 //! when long, under Show More. Once all of that shows, three dots stand where it trims the history
@@ -20,7 +21,7 @@ use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::chat::{self, Unfold};
-use crate::{ReaderHost, Reading, answer, body, card, files, invitation, menu, summary, translation};
+use crate::{ReaderHost, Reading, answer, body, card, files, invitation, menu, scheduled, summary, translation};
 
 /// How many characters a brief bubble shows before Show More, in whole blocks.
 const BRIEF: usize = 1_200;
@@ -47,9 +48,10 @@ pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, sch
         inside = inside.child(sender::<H>(host, message, outgoing, unfold, k));
     }
     if unfold == Some(Unfold::Whole) {
-        inside = inside.children(card::addresses(message, k));
+        inside = inside.children(card::addresses(message, k)).children(scheduled::banner(host, message, scheme));
     }
-    inside = inside.child(content(host, message, unfold, scheme)).child(footer::<H>(message, outgoing, unfold, scheme));
+    inside =
+        inside.child(content(host, message, unfold, scheme)).child(footer(host, message, outgoing, unfold, scheme));
 
     let balloon = col()
         .key(format!("reader-bubble-{}-balloon", id.0))
@@ -74,8 +76,12 @@ pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, sch
         line.child(face).child(balloon).child(gutter)
     };
     let name = if outgoing { "you" } else { message.from.display_name() };
+    let when = match scheduled::time(host, message) {
+        Some(at) => format!("scheduled for {}", format::coming(at, format::now())),
+        None => format::long_date(message.received),
+    };
     line.role("article")
-        .label(format!("Message from {name}, {}", format::long_date(message.received)))
+        .label(format!("Message from {name}, {when}"))
         .focusable(true)
         .keyboard_focus_only()
         .on_key(move |host: &mut H, key: &KeyEvent, tx: &mut Tx| on_key(host, open, id, key, tx))
@@ -170,9 +176,9 @@ fn show_more<H: ReaderHost>(message: MessageId, k: &Kit) -> El {
         .key(format!("reader-bubble-{}-more", message.0))
 }
 
-/// When `message` was sent, whether it is unread or flagged (its files show above), and the chevron that opens it whole
-/// or brief again.
-fn footer<H: ReaderHost>(message: &Message, outgoing: bool, unfold: Option<Unfold>, scheme: &Scheme) -> El {
+/// When `message` was sent, or goes while it is scheduled, whether it is unread or flagged (its
+/// files show above), and the chevron that opens it whole or brief again.
+fn footer<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Option<Unfold>, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let id = message.id;
     let mut line = row().w_full().gap(space::SM).center_y();
@@ -186,14 +192,13 @@ fn footer<H: ReaderHost>(message: &Message, outgoing: bool, unfold: Option<Unfol
     if message.is_flagged() {
         line = line.child(icon(&icons::FLAG_FILLED, 12.0).color(scheme.signal).label("Flagged"));
     }
-    line = line
-        .child(
-            text(format::time_of_day(message.received))
-                .key(format!("reader-bubble-{}-time", id.0))
-                .font(k.ty.small)
-                .color(k.c.text_muted),
-        )
-        .child(chevron::<H>(id, unfold == Some(Unfold::Whole), k));
+    // The day it goes heads it, as any bubble's day does.
+    let when = match scheduled::time(host, message) {
+        Some(at) => scheduled::mark(format!("Scheduled for {}", format::time_of_day(at)), k),
+        None => text(format::time_of_day(message.received)).font(k.ty.small).color(k.c.text_muted),
+    };
+    let when = when.key(format!("reader-bubble-{}-time", id.0));
+    line = line.child(when).child(chevron::<H>(id, unfold == Some(Unfold::Whole), k));
     if !outgoing {
         line = line.child(el().grow(1.0));
     }

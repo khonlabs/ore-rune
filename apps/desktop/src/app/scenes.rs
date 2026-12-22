@@ -35,6 +35,7 @@ mod calendar;
 mod composing;
 mod listing;
 mod reconnecting;
+mod scheduled;
 mod workspace;
 
 use calendar::{
@@ -109,6 +110,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("settings-joined", workspace::settings_joined),
     ("side-by-side-joined", workspace::side_by_side_joined),
     ("minimized", workspace::minimized),
+    // An answer the person scheduled on Gmail, in its conversation: it waits to be sent there.
+    ("reading-scheduled", scheduled::reading),
+    ("reading-scheduled-chat", scheduled::reading_as_chat),
     // A message carried out of the list, held over the folder it is filed in when let go: the card
     // under the pointer is the pointer's own, so a snapshot has none.
     ("filing", |s: &mut App| {

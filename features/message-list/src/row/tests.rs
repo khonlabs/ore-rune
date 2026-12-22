@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use ore_core::density::Density;
-use ore_core::{MessageId, Scope};
-use ore_ui::face;
+use ore_core::{MessageId, Scope, fixture};
+use ore_ui::{face, format};
 use rune::Runtime;
 
 use crate::tests::{Host, rect, texts, window};
@@ -87,6 +89,29 @@ fn a_row_shows_its_flag_and_importance_only_while_it_has_them() {
         let important = crate::tests::has(&rt, &format!("message-{}-marked-important", id.0));
         assert_eq!(important, store.importance(message) == Some(true), "{id:?} important as it is");
     }
+}
+
+#[test]
+fn a_row_shows_a_clock_that_says_when_what_waits_in_it_goes() {
+    let mut rt = window(Scope::Mailbox(fixture::WORK_INBOX));
+    let id = rows(&rt.state)[0];
+    let clock = format!("message-{}-scheduled", id.0);
+    rt.update(|host, _| host.conversations = true);
+    rt.settle_all();
+    assert!(!crate::tests::has(&rt, &clock), "nothing waits in it");
+
+    let at = format::now() + Duration::from_secs(24 * 3600);
+    rt.update(|host, _| {
+        let answer = fixture::scheduled(host.store.message(id).unwrap(), at);
+        host.store.ingest(answer).unwrap();
+    });
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let shown = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(clock.as_str()));
+    let said = format!("Scheduled for {}", format::coming(at, format::now()));
+    assert_eq!(shown.expect("a clock").label.as_deref(), Some(said.as_str()));
+    let row = rt.elements().into_iter().find(|element| element.key == Some(row::key(id))).unwrap();
+    assert!(row.label.is_some_and(|name| name.contains(", scheduled")), "its name says so");
 }
 
 #[test]

@@ -41,7 +41,7 @@ fn a_message_that_came_twice_reads_once_by_the_copy_as_its_sender_wrote_it() {
     assert_eq!(store.conversation(plans), [plans, direct], "the list's copy, its footer under it, stays out");
     assert_eq!(store.conversation(direct), [plans, direct]);
     assert_eq!(store.conversation(listed), [plans, listed], "opened, the list's copy shows itself");
-    assert_eq!(store.gathered(plans).unwrap().count, 2, "two messages, however many copies");
+    assert_eq!(store.gathered(plans, fixture::DAY0).unwrap().count, 2, "two messages, however many copies");
     assert!(store.is_in_conversation(listed, direct), "the other copy is of the conversation still");
 }
 
@@ -57,7 +57,7 @@ fn its_row_shows_the_copy_as_its_sender_wrote_it_and_reading_it_reads_every_copy
 
     let marked = rows.marked_together(&store, [direct]);
     store.apply(&MailIntent::new(Action::MarkRead(true), marked), fixture::DAY0).unwrap();
-    assert!(!store.gathered(direct).unwrap().unread, "the list's copy is read with the rest");
+    assert!(!store.gathered(direct, fixture::DAY0).unwrap().unread, "the list's copy is read with the rest");
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn a_list_that_wrote_its_name_over_the_authors_still_passed_on_their_copy() {
     let (store, plans, direct) = answered_then(vec![under_the_lists_name("listed", 12, "ploy@example.com")]);
     let listed = named(&store, HOME, "listed");
     assert_eq!(store.conversation(plans), [plans, direct], "the copy Ploy wrote, under her own name");
-    assert_eq!(store.gathered(plans).unwrap().count, 2);
+    assert_eq!(store.gathered(plans, fixture::DAY0).unwrap().count, 2);
     assert_eq!(store.gather(&inbox_listed(&store)).stood_for(&store, [direct]), [plans, direct, listed]);
 }
 

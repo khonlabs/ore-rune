@@ -44,6 +44,17 @@ impl Index {
         self.merge(messages, &lists)
     }
 
+    /// `account`'s messages outside Trash and Junk dated after `at`, newest first.
+    pub fn kept_after<'a>(
+        &'a self,
+        messages: &'a Messages,
+        account: AccountId,
+        at: Timestamp,
+    ) -> impl Iterator<Item = &'a Message> {
+        let kept = self.kept.get(&account).into_iter().flatten();
+        kept.filter_map(|id| messages.get(id)).take_while(move |message| message.received > at)
+    }
+
     /// Lists that are each newest first, as one list newest first.
     pub fn merge(&self, messages: &Messages, lists: &[&[MessageId]]) -> Vec<MessageId> {
         let mut merged: Vec<MessageId> = Vec::new();

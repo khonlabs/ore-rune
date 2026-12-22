@@ -51,7 +51,7 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
     };
-    let mut gist = Gist::shown(host, message);
+    let mut gist = Gist::shown(host, message, now);
     // Ringed while unread: whose mail waits shows down the list before a word of it is read.
     let face_size = face_size(density);
     let face = Face::new(&message.from.initials())
@@ -79,7 +79,8 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
 }
 
 /// What a row says of the message it stands for, or of the conversation: who wrote, how many
-/// messages there are, and whether any is unread, flagged, important or carries files.
+/// messages there are, whether any is unread, flagged, important or carries files, and when one
+/// scheduled goes.
 pub(crate) struct Gist {
     /// Who wrote: the sender, or each who wrote in the conversation, "me" among them.
     pub(crate) sender: String,
@@ -90,19 +91,22 @@ pub(crate) struct Gist {
     /// Whether it is marked important; `None` where its account marks no importance.
     pub(crate) important: Option<bool>,
     pub(crate) files: bool,
+    /// When its server sends what the person scheduled of it, the first to go; `None` where none
+    /// waits.
+    pub(crate) scheduled: Option<Timestamp>,
     /// The labels it wears besides the one the list shows, as Gmail's chips before the subject.
     pub(crate) labels: Vec<String>,
 }
 
 impl Gist {
     /// What the row of `message` says: of its conversation, while the list is by conversation.
-    pub(crate) fn shown<H: MessageListHost>(host: &H, message: &Message) -> Self {
+    pub(crate) fn shown<H: MessageListHost>(host: &H, message: &Message, now: Timestamp) -> Self {
         let store = host.store();
-        let gathered = if host.conversations() { store.gathered(message.id) } else { None };
-        gathered.map_or_else(|| Self::of(store, message), Self::gathered)
+        let gathered = if host.conversations() { store.gathered(message.id, now) } else { None };
+        gathered.map_or_else(|| Self::of(store, message, now), Self::gathered)
     }
 
-    fn of(store: &MailStore, m: &Message) -> Self {
+    fn of(store: &MailStore, m: &Message, now: Timestamp) -> Self {
         let sender = m.from.display_name().to_owned();
         Self {
             sender,
@@ -111,13 +115,14 @@ impl Gist {
             flagged: m.is_flagged(),
             important: store.importance(m),
             files: m.has_files(),
+            scheduled: store.scheduled_for(m, now),
             labels: Vec::new(),
         }
     }
 
     fn gathered(gathered: Gathered) -> Self {
-        let Gathered { senders, count, unread, flagged, important, files } = gathered;
-        Self { sender: senders.join(", "), count, unread, flagged, important, files, labels: Vec::new() }
+        let Gathered { senders, count, unread, flagged, important, files, scheduled } = gathered;
+        Self { sender: senders.join(", "), count, unread, flagged, important, files, scheduled, labels: Vec::new() }
     }
 }
 
@@ -200,10 +205,18 @@ impl Said<'_> {
         self.marked(|marks| &marks.body, body).font(k.ty.small).color(k.c.text_faint).truncate()
     }
 
-    /// What closes the row's first line: a paperclip while it carries files, what it is marked
-    /// as, and when it came.
+    /// What closes the row's first line: a clock while any of it is scheduled, a paperclip while it
+    /// carries files, what it is marked as, and when it came.
     fn ends(&self) -> impl Iterator<Item = El> {
-        self.files().into_iter().chain(self.marks()).chain([self.date()])
+        self.scheduled().into_iter().chain(self.files()).chain(self.marks()).chain([self.date()])
+    }
+
+    /// A clock while its server keeps any of it to send later, which says when under the pointer.
+    /// Keyed `message-{id}-scheduled`.
+    fn scheduled(&self) -> Option<El> {
+        let said = format!("Scheduled for {}", format::coming(self.gist.scheduled?, self.now));
+        let clock = icon(&icons::CLOCK, MARK).color(self.scheme.kit.c.icon_muted).label(said.clone()).help(said);
+        Some(clock.key(format!("message-{}-scheduled", self.message.id.0)))
     }
 
     /// What it is marked as, only while it is, as Apple Mail and Notion Mail show it at the
@@ -311,6 +324,9 @@ fn frame<H: MessageListHost>(
     }
     if gist.flagged {
         name = format!("{name}, flagged");
+    }
+    if gist.scheduled.is_some() {
+        name = format!("{name}, scheduled");
     }
     if !gist.labels.is_empty() {
         name = format!("{name}, labelled {}", gist.labels.join(", "));
