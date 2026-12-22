@@ -4,10 +4,14 @@ use ore_mime::transfer::encode_base64_lines;
 
 use super::*;
 
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, Vec<u8>)> {
+    list.iter().map(|(name, value)| ((*name).to_owned(), value.as_bytes().to_vec())).collect()
+}
+
 fn single(mime_type: &str, params: &[(&str, &str)], encoding: &str, size: u64) -> Single {
     Single {
         mime_type: mime_type.to_owned(),
-        params: params.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+        params: pairs(params),
         id: None,
         encoding: encoding.to_owned(),
         size,
@@ -40,11 +44,11 @@ fn a_structure_outlines_as_the_message_read_whole_does() {
     let encoded = (file.len() + 2) as u64;
     let structure = Structure::Multipart {
         subtype: "mixed".to_owned(),
-        params: vec![("BOUNDARY".to_owned(), "b".to_owned())],
+        params: pairs(&[("BOUNDARY", "b")]),
         parts: vec![
             Structure::Multipart {
                 subtype: "related".to_owned(),
-                params: vec![("boundary".to_owned(), "r".to_owned()), ("start".to_owned(), "<page@x>".to_owned())],
+                params: pairs(&[("boundary", "r"), ("start", "<page@x>")]),
                 parts: vec![
                     Structure::Single(Single {
                         id: Some("<page@x>".to_owned()),
@@ -59,7 +63,7 @@ fn a_structure_outlines_as_the_message_read_whole_does() {
             Structure::Single(Single {
                 disposition: Some(Disposition {
                     value: "attachment".to_owned(),
-                    params: vec![("FILENAME*".to_owned(), "utf-8''%E0%B8%81.pdf".to_owned())],
+                    params: pairs(&[("FILENAME*", "utf-8''%E0%B8%81.pdf")]),
                 }),
                 ..single("application/pdf", &[("NAME", "=?UTF-8?B?4Lij4Liy4Lii4LiH4Liy4LiZ?=.pdf")], "base64", encoded)
             }),
@@ -67,6 +71,21 @@ fn a_structure_outlines_as_the_message_read_whole_does() {
     };
     let whole = ParsedMessage::parse(source.as_bytes()).root().outline();
     assert_eq!(without_sizes(outline(&structure)), without_sizes(whole));
+}
+
+/// Older Thai mail names its files in raw TIS-620, neither an encoded word nor RFC 2231.
+#[test]
+fn a_file_named_in_raw_thai_is_listed_under_its_name() {
+    let name = b"\xE3\xBA\xE0\xCA\xB9\xCD\xC3\xD2\xA4\xD2.pdf".to_vec();
+    let named = |single: Single| {
+        let Outline::Leaf(leaf) = outline(&Structure::Single(single)) else { panic!("one part") };
+        leaf.filename
+    };
+    let file = single("application/pdf", &[], "base64", 100);
+    let by_type = Single { params: vec![("NAME".to_owned(), name.clone())], ..file.clone() };
+    assert_eq!(named(by_type).as_deref(), Some("ใบเสนอราคา.pdf"));
+    let disposition = Disposition { value: "attachment".to_owned(), params: vec![("FILENAME".to_owned(), name)] };
+    assert_eq!(named(Single { disposition: Some(disposition), ..file }).as_deref(), Some("ใบเสนอราคา.pdf"));
 }
 
 #[test]

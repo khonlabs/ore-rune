@@ -15,7 +15,7 @@ use ore_core::{
     Attachments, ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp,
 };
 use ore_imap::{Fetch, FetchItem, Selected, Structure, UidSet};
-use ore_mime::headers::{Headers, Params};
+use ore_mime::headers::Headers;
 use ore_mime::layout::{Layout, Outline};
 use ore_mime::listing;
 use ore_mime::message::HeaderSummary;
@@ -385,11 +385,10 @@ impl<'f> Found<'f> {
 
 fn preview_part(structure: &Structure, part_id: &str) -> Option<PreviewPart> {
     let single = outline::part(structure, part_id)?;
-    let content_type = Params::from_attributes(single.mime_type.clone(), single.params.clone());
     Some(PreviewPart {
         section: part_id.to_owned(),
         encoding: outline::encoding(single),
-        charset: content_type.get("charset").map(str::to_owned),
+        charset: outline::content_type(single).get("charset").map(str::to_owned),
         html: single.mime_type == "text/html",
     })
 }

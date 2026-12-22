@@ -64,6 +64,8 @@ server ไม่มองเข้าไปข้างใน ก่อนเป
   ห่อ word ไว้ใน `filename*=` ([Mozilla bug 193439](https://bugzilla.mozilla.org/show_bug.cgi?id=193439)) และเว้นวรรคใน word
   (`=?UTF-8?Q?my file.pdf?=`). จึงประกอบค่าให้ครบก่อนแล้วจึง decode ครั้งเดียว และในค่าของ parameter ช่องว่างไม่จบ word (ใน
   Subject ยังจบ: ข้อความธรรมดาที่มี `=?` จะถูกกิน)
+- **ชื่อเป็น bytes ดิบใน TIS-620** (PHP, ระบบสำนักงาน, เครื่องสแกนไทยรุ่นเก่า) — ไม่มีอะไรบอก charset จึงเดาแบบข้อความที่ไม่มี label
+  (ข้างล่าง). IMAP server ส่ง bytes ต่อมาใน BODYSTRUCTURE ตามเดิม `ore-imap` จึงเก็บค่าของ parameter เป็น bytes และ `imap/outline.rs` เป็นที่ decode
 - **เครื่องหมายคำพูดไม่ปิด, มีอะไรต่อท้ายคำพูดที่ปิดแล้ว, ลืม `;`** — ชื่อจบที่คำพูดปิด ไม่งั้นที่ `;` ถัดไป
 - **path ของ Windows** (`filename="C:\scans\a.pdf"` ไม่ escape) — `\` escape ได้แค่ `"` กับ `\` และชื่อคือส่วนสุดท้ายของ path
 - **ชื่ออยู่ผิด header** — `filename` → `name` → `name` ใน Content-Disposition → `filename` ใน Content-Type
