@@ -38,8 +38,8 @@ impl<S: Read + Write + Wait> Client<S> {
                     self.learn(&item);
                     data.push(item);
                     // A server that says goodbye has let go: nothing more is said to it.
-                    if let Some(why) = said_bye(&data) {
-                        return Err(Error::Closed(why));
+                    if let Some(bye) = said_bye(&data) {
+                        return Err(Error::LetGo(bye));
                     }
                 }
                 Response::Tagged { tag: answered, state } if answered == tag => {

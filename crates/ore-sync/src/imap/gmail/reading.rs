@@ -79,7 +79,10 @@ pub(super) fn sync<D: Dial>(
             Ok(Some(selected)) => selected,
             Ok(None) if folder == Folder::All => return Err(folder.unshown()),
             Ok(None) => continue,
-            Err(ServerError::Refused(_)) if folder != Folder::All => {
+            // While Gmail still talks to Ore, it is that folder alone that it won't open.
+            Err(ServerError::Refused(_) | ServerError::Unavailable(_))
+                if folder != Folder::All && link.is_connected() =>
+            {
                 closed.push(Closed { folder, cursor: before.cloned(), mailbox });
                 continue;
             }

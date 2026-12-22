@@ -22,7 +22,8 @@ sources:
   - **อ่าน** (`reader`) — ทีละ response ทั้งก้อน: บรรทัด + literal ทุกตัวที่บรรทัดประกาศ (`{n}`) ก่อน parse จึงไม่มีวันรอ
     connection กลาง parse; บรรทัดไม่เกิน 8 MiB, literal ไม่เกิน 256 MiB (เกิน = `TooLarge` ก่อนอ่าน)
   - **parse** (`parse::Cursor`, `response`) — `Response`: Continue | Tagged | Untagged(`Data`); `Code` ที่ Ore ใช้มี type
-    (UIDVALIDITY, HIGHESTMODSEQ, APPENDUID, COPYUID …, RFC 5530 → `SignInRefused`/`Unavailable`/`NonExistent`/`OverQuota`);
+    (UIDVALIDITY, HIGHESTMODSEQ, APPENDUID, COPYUID …, RFC 5530 → `SignInRefused`/`Unavailable`/`NonExistent`/`OverQuota`/`ServerBug`,
+    ของ Gmail เอง `Throttled`);
     ที่ไม่รู้จักข้ามทั้งก้อน (list ซ้อนไม่เกิน 32 ชั้น, ค่าใน list ติดกันได้ไม่ต้องมีช่องว่าง: address ใน envelope และ part ของ
     multipart เขียนแบบนั้น); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
     `decode_name` (modified UTF-7) ไว้แสดงเท่านั้น; BODYSTRUCTURE → `Structure` (`structure`: Multipart | Single — ชนิด,
@@ -34,6 +35,8 @@ sources:
   - **ปลอดภัย** — greeting PREAUTH ไม่รับ (วิธีลอก STARTTLS); STARTTLS แล้วยังมี byte ค้างใน buffer = ผิด (ใครก็แทรกได้ก่อน
     เข้ารหัส); `sign_in` มีแค่บน `S: Private` (AUTHENTICATE PLAIN, SASL-IR ถ้ามี, ไม่งั้น LOGIN; LOGINDISABLED → Unsupported);
     `Command` ไม่มี `Debug` เพราะอาจมี password; capability ทิ้งแล้วถามใหม่หลัง STARTTLS และหลัง sign in (เว้นแต่ server บอกมา)
+  - **BYE** — server ลาก่อนปิด connection, ใน greeting หรือก่อนผล NO/BAD ของ command → `Error::LetGo(State)` ที่เก็บ code และคำของ
+    BYE ไว้ (คำใน NO หลังมันไม่บอกอะไร เช่น Gmail `* BYE Temporary System Error` → `NO System Error`) เว้นแต่ผลนั้นบอกว่าไม่รับรหัส
   - **UID** — `UidSet` เป็น range ขึ้นเสมอ; "ตั้งแต่ n" เขียน `n:4294967295` ไม่ใช่ `n:*` (ที่ได้เมลใหม่สุดแม้เก่ากว่า n);
     ชุดที่ยาวถูกแบ่งที่เดียว (`UidSet::per_command`: ไม่เกิน 300 range ต่อ command ให้บรรทัดไม่เกิน 8 KB ที่ทุก server อ่าน — RFC 7162
     §4) ทุก command ที่เอ่ยถึง UID; `uid_fetch` เก็บเฉพาะ UID ที่ขอ (ข่าวของเมลอื่นที่มาระหว่างทางข้ามไป) และรวม FETCH หลายก้อนของเมลเดียว;
@@ -41,14 +44,14 @@ sources:
     ทุกก้อนที่ server บอก
   - **IDLE** (`client/idle`, RFC 2177) — `idle(renew)`: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data
     ใด ๆ หรือความเงียบ `renew` (ดูด้วย `fill_buf` ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged
-    OK; คืน data ที่ได้ยิน (capability ที่มาระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → Closed พร้อมเหตุผล
+    OK; คืน data ที่ได้ยิน (capability ที่มาระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผล
     ทันที (server ปล่อยแล้ว ไม่ส่ง DONE); `list_matching(pattern)`, `examine` (SELECT แบบดูอย่างเดียว)
   - **Gmail (X-GM-EXT-1)** — FETCH `X-GM-LABELS` (list ของ astring: label ของ Gmail เองเป็น atom เช่น `\Inbox` `\Important`
     `\Sent` `\Draft` `\Trash` `\Spam` `\Starred`, ของผู้ใช้เป็นชื่อ folder ตามที่ server เขียน), `X-GM-THRID`, `X-GM-MSGID` →
     `Fetch::gmail_labels/gmail_thread/gmail_message`; `uid_store_labels(set, ±, labels)` = `UID STORE ±X-GM-LABELS.SILENT (…)`
     (label ของ Gmail เองส่งเป็น atom, อื่นเป็น string; ชุดว่างหรือไม่มี label = ไม่ส่ง); `SearchKey::GmailRaw` (คำค้นของ Gmail:
     `X-GM-RAW`, ต้อง UTF-8 เมื่อมีอักษรนอก ASCII), `GmailThread`, `GmailMessage`, `GmailLabel`
-  - **`Error`** — Closed (หลุด/เงียบนาน/BYE พร้อมเหตุผล) | Refused (NO) | Rejected (BAD) | Unsupported | Garbled | TooLarge
+  - **`Error`** — Closed (หลุด/เงียบนาน) | LetGo (BYE พร้อมเหตุผล) | Refused (NO) | Rejected (BAD) | Unsupported | Garbled | TooLarge
 - **`ore-smtp`** — `Client<S>` ส่งทีละ command รอ reply (`250-…` จนถึง `250 …`, บรรทัดไม่เกิน 4 KiB, ไม่เกิน 256 บรรทัด);
   EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
   EHLO ใหม่หลัง TLS); `sign_in` เฉพาะ `S: Private` (AUTH PLAIN ไม่งั้น AUTH LOGIN)

@@ -14,7 +14,8 @@ use ore_core::{RemoteMailboxId, ServerError, SyncScope};
 use ore_imap::{Client, Data, Error, Private, Wait};
 use ore_net::stream::{self, Hang};
 
-use super::link::{Dial, failure};
+use super::failure::failure;
+use super::link::Dial;
 use crate::{Unwatched, Watch, WatchHandle};
 
 /// How long a quiet wait lasts before it is renewed: well inside the 30 minutes a server waits on

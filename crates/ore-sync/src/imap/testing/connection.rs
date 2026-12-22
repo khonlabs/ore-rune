@@ -12,7 +12,7 @@ use ore_imap::Private;
 use ore_net::stream::{self, Hang, Wait};
 
 use super::commands;
-use super::{HangUp, State};
+use super::{HangUp, State, TurnDown};
 
 /// The longest line of a command the server reads, its literals aside: what RFC 7162 §4 has every
 /// server read, and many read no more than.
@@ -83,9 +83,12 @@ impl Connection {
                 self.close();
                 return;
             }
+            let tag = || tokens.first().map(Token::text).unwrap_or_default();
+            let turned_down = state.turn_down.take_if(|turn_down| sent.starts_with(turn_down.command));
             let answer = if longest_line > LONGEST_LINE {
-                let tag = tokens.first().map(Token::text).unwrap_or_default();
-                format!("{tag} BAD Command line too long\r\n").into_bytes()
+                format!("{} BAD Command line too long\r\n", tag()).into_bytes()
+            } else if let Some(TurnDown { said, .. }) = turned_down {
+                self.turn_down(&tag(), said)
             } else {
                 commands::answer(&mut state, self, &tokens)
             };
@@ -95,6 +98,17 @@ impl Connection {
             }
             self.answers.extend(answer);
         }
+    }
+
+    /// The answer that turns the command under `tag` down saying `said`, its last line the
+    /// command's outcome: the connection let go of once it is read, when the server says goodbye.
+    fn turn_down(&mut self, tag: &str, said: &[&str]) -> Vec<u8> {
+        if said.iter().any(|line| line.starts_with("* BYE")) {
+            self.close();
+        }
+        let (outcome, before) = said.split_last().expect("a command's outcome");
+        let before: String = before.iter().map(|line| format!("{line}\r\n")).collect();
+        format!("{before}{tag} {outcome}\r\n").into_bytes()
     }
 
     pub(super) fn close(&mut self) {

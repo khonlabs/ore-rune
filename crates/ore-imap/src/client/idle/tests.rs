@@ -58,10 +58,8 @@ fn a_server_that_wont_wait_now_says_why() {
 #[test]
 fn a_server_that_lets_go_while_ore_waits_says_why_it_closed() {
     let mut farewell = client("IDLE", &format!("+ idling\r\n{LATER}* BYE Autologout; idle for too long\r\n"));
-    assert_eq!(
-        farewell.idle(RENEW),
-        Err(Error::Closed("The server closed the connection: Autologout; idle for too long".to_owned()))
-    );
+    let Err(Error::LetGo(state)) = farewell.idle(RENEW) else { panic!("let go") };
+    assert_eq!((state.condition, state.text.as_str()), (Condition::Bye, "Autologout; idle for too long"));
     assert_eq!(sent(&farewell), "a1 IDLE\r\n", "nothing more is said to a server that let go");
 
     let mut dropped = client("IDLE", "+ idling\r\n");

@@ -133,6 +133,25 @@ fn a_folder_gmail_wont_open_leaves_the_rest_read_and_its_own_mail_as_it_was() {
 }
 
 #[test]
+fn a_folder_gmail_can_t_open_for_now_leaves_the_rest_read_too() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.deliver_labelled(ALL_MAIL, &note(6), &[], &["\\Inbox"]);
+    server.turn_down("SELECT \"[Gmail]/Trash\"", &["NO System Error (Failure)"]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(changes.upserts.iter().map(|header| header.subject.as_str()).collect::<Vec<_>>(), ["Note 6"]);
+    assert!(changes.vanished.is_empty(), "what Trash holds isn't known to be gone");
+
+    server.turn_down("SELECT \"[Gmail]/Trash\"", &["* BYE Temporary System Error", "NO System Error (Failure)"]);
+    server.deliver_labelled(ALL_MAIL, &note(7), &[], &["\\Inbox"]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(changes.upserts.len(), 1, "read on a new connection, the one that said goodbye gone");
+    assert_eq!(server.connections(), 2);
+}
+
+#[test]
 fn a_folder_never_read_yet_is_read_once_gmail_opens_it() {
     let server = gmail();
     server.break_mailbox(SPAM);

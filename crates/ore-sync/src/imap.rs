@@ -20,6 +20,7 @@
 
 mod changing;
 mod dial;
+mod failure;
 mod folders;
 mod gmail;
 mod link;

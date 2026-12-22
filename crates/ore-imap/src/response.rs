@@ -73,8 +73,12 @@ pub enum Code {
     Unavailable,
     /// What was named doesn't exist (NONEXISTENT, TRYCREATE).
     NonExistent,
-    /// The account is out of space (OVERQUOTA).
+    /// The account is out of space (OVERQUOTA), or, as Gmail says it, of what it lets one ask.
     OverQuota,
+    /// The server asks to be asked less (THROTTLED, Gmail's own).
+    Throttled,
+    /// The server failed at a bug of its own (SERVERBUG).
+    ServerBug,
     /// Any other code, its name in capitals.
     Other(String),
 }
@@ -356,6 +360,8 @@ fn code(cursor: &mut Cursor<'_>) -> Result<Code, Error> {
         "UNAVAILABLE" | "INUSE" | "LIMIT" => Code::Unavailable,
         "NONEXISTENT" | "TRYCREATE" => Code::NonExistent,
         "OVERQUOTA" => Code::OverQuota,
+        "THROTTLED" => Code::Throttled,
+        "SERVERBUG" => Code::ServerBug,
         _ => Code::Other(name),
     };
     // Whatever else the code carries, Ore doesn't read.
