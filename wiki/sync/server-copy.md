@@ -2,6 +2,7 @@
 sources:
   - crates/ore-core/src/remote.rs
   - crates/ore-core/src/store/sync.rs
+  - crates/ore-core/src/store/threading.rs
   - crates/ore-core/src/store/doubt.rs
 ---
 
@@ -61,6 +62,9 @@ sources:
     server บอก) กับที่ list ครั้งแรกหลัง upload; แก้เฉพาะท้ายข้อความยาว ๆ จึงยังมองไม่เห็นจากการ list
   - Message-ID เก็บและส่งกลับ (In-Reply-To, References) ตามตัวอักษรที่ผู้ส่งเขียน เทียบกันแบบไม่สนตัวเล็กใหญ่ (`same_message_id`):
     บาง client จับ conversation ด้วยตัวอักษรตรงกันเท่านั้น; เมลที่เก็บไว้ก่อนนี้เรียนตัวเขียนจริงเมื่อ server list มันอีกครั้ง
+  - conversation (`store/threading.rs`) — ตาม id ของ provider ก่อน (`thread_hint`) ไม่มีก็ตาม In-Reply-To แล้ว References จากฉบับใกล้สุด
+    ขึ้นไป ใต้หัวเรื่องเดียวกัน. เมลที่ยังไม่มี id ของ provider (draft, ตัวแทนของเมลที่ส่ง) เอ่ยถึงเมลของสอง conversation ที่ provider แยกไว้ได้
+    (Gmail ตัด conversation ที่ยาว): มันเข้า conversation แรกที่ยอมรับมัน แล้วถือ id ของ conversation นั้นกับที่เหลือ จึงไม่รวมสองอันเข้าด้วยกัน
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
