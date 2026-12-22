@@ -22,6 +22,12 @@ pub(in crate::store) fn unnamed(message_id: &str) -> Receipt {
     Receipt { message_id: message_id.to_owned(), kept_as: None }
 }
 
+/// The Message-ID message `id` of `store` is handed over with.
+pub(in crate::store) fn message_id(store: &MailStore, id: OutboxId) -> String {
+    let queued = store.queued(id).unwrap();
+    queued.message_id(store.account(queued.account()).unwrap())
+}
+
 fn store() -> MailStore {
     let mut store = fixture::demo();
     store.take_changes();
@@ -197,6 +203,85 @@ fn a_message_not_on_its_way_isnt_delivered() {
     assert_eq!(store.delivered(id, &unnamed("abc@ore.example"), at(6)), None);
     assert_eq!(phase(&store, id), Phase::Held { until: at(5) });
     assert_eq!(store.delivered(OutboxId(99), &unnamed("abc@ore.example"), at(6)), None);
+}
+
+/// A message of WORK's answering one in HOME's Inbox, on its way; and the one it answers.
+fn answering() -> (MailStore, OutboxId, MessageId) {
+    let mut store = filing();
+    let inbox = SyncScope::Mailbox(crate::RemoteMailboxId::new("INBOX"));
+    store.apply_changes(HOME, upserts(inbox, vec![header("1", &["INBOX"], 0)])).unwrap();
+    let asked = named(&store, HOME, "1");
+    let prefill = Prefill { in_reply_to: store.message(asked).unwrap().message_id.clone(), ..Prefill::default() };
+    let mut draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(WORK).unwrap());
+    draft.to = "ploy@ore.example".to_owned();
+    let id = store.queue(draft, stamp(), at(0)).unwrap();
+    assert_eq!(store.send_due(at(5)), [id]);
+    (store, id, asked)
+}
+
+fn lost(store: &mut MailStore, id: OutboxId) {
+    assert!(store.not_delivered(id, Failure::Uncertain("The connection was lost.".to_owned()), at(6)));
+}
+
+/// WORK's server lists `header` as well.
+fn lists(store: &mut MailStore, header: Header) {
+    store.apply_changes(WORK, upserts(SyncScope::Account, vec![header])).unwrap();
+}
+
+#[test]
+fn a_message_that_may_have_gone_went_once_its_server_lists_its_copy() {
+    // Under the Message-ID it was handed over with, or, as Gmail sends some, under one of the
+    // server's own that says which that was.
+    for renamed in [false, true] {
+        let (mut store, id, asked) = answering();
+        let ours = message_id(&store, id);
+        lost(&mut store, id);
+        store.take_changes();
+
+        let copy = header("sent-1", &["SENT"], 6);
+        let copy = if renamed {
+            Header { original_message_id: Some(ours), ..copy }
+        } else {
+            Header { message_id: Some(format!("<{ours}>")), ..copy }
+        };
+        lists(&mut store, copy);
+        assert_eq!(store.outbox().count(), 0, "renamed: {renamed}");
+        assert_eq!(store.messages_in(Scope::AllSent).into_owned(), [named(&store, WORK, "sent-1")], "there once");
+        assert!(store.message(asked).unwrap().flags.contains(Flags::ANSWERED));
+        assert_eq!(store.outbox_due(), None, "nothing is left to send or to file");
+        assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id], "nor kept on the disk");
+    }
+}
+
+#[test]
+fn a_message_that_may_have_gone_is_known_by_its_message_id_in_sent_alone() {
+    let (mut store, id, _) = answering();
+    let ours = message_id(&store, id);
+    lost(&mut store, id);
+    let subject = store.queued(id).unwrap().draft.subject.clone();
+    lists(&mut store, Header { subject, ..header("sent-1", &["SENT"], 6) });
+    lists(&mut store, Header { message_id: Some(ours), ..header("inbox-1", &["INBOX"], 6) });
+    assert!(phase(&store, id).maybe_sent(), "neither is the copy its server kept of it");
+}
+
+#[test]
+fn a_try_under_way_as_the_copy_is_listed_changes_nothing_whatever_comes_of_it() {
+    let refused = Failure::Refused("Mailbox full.".to_owned());
+    for taken in [false, true] {
+        let (mut store, id, _) = answering();
+        let ours = message_id(&store, id);
+        lost(&mut store, id);
+        assert!(store.send_now(id, at(7)), "the person sends it again");
+        lists(&mut store, Header { message_id: Some(ours.clone()), ..header("sent-1", &["SENT"], 6) });
+        assert_eq!(store.queued(id), None);
+
+        if taken {
+            assert_eq!(store.delivered(id, &unnamed(&ours), at(8)), None, "no stand-in beside the copy");
+        } else {
+            assert!(!store.not_delivered(id, refused.clone(), at(8)), "nothing to tell the person of");
+        }
+        assert_eq!((store.outbox().count(), store.messages_in(Scope::AllSent).len()), (0, 1), "taken: {taken}");
+    }
 }
 
 #[test]

@@ -164,6 +164,9 @@ pub struct Header {
     pub received: Timestamp,
     pub flags: Flags,
     pub message_id: Option<String>,
+    /// The Message-ID it was handed over with, where its server sent it under one of its own and
+    /// says so (Gmail's `X-Google-Original-Message-ID`).
+    pub original_message_id: Option<String>,
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
     /// The server's own conversation id, when it has one (Gmail's `threadId`).
@@ -179,6 +182,13 @@ pub struct Header {
     /// The tab of the Inbox it belongs in: the server's word where it sorts mail itself (Gmail's
     /// categories), else Ore's guess from its header block ([`Category::guess`]).
     pub category: Category,
+}
+
+impl Header {
+    /// The Message-IDs it has gone by: the one it has, and the one it was handed over with.
+    pub fn message_ids(&self) -> impl Iterator<Item = &str> {
+        self.message_id.iter().chain(&self.original_message_id).map(String::as_str)
+    }
 }
 
 /// How a message stands on its server: all that changes of one while it stays itself.

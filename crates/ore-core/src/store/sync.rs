@@ -149,6 +149,7 @@ impl MailStore {
         let mut inserted = Vec::new();
         let mut arrived = Vec::new();
         for (mailboxes, header) in upserts {
+            self.found_in_sent(account, &header, &mailboxes);
             if self.stays_deleted(account, &header.reference, &mailboxes) {
                 continue;
             }
@@ -236,6 +237,7 @@ impl MailStore {
             DraftsCopy::Apart => {}
         }
         let known = self.servers.named(account, &copy.reference);
+        let stand_in = self.stand_in_for(account, &header, &mailboxes);
         let new = arriving(account, header, mailboxes);
         match known.and_then(|id| self.messages.get(&id)) {
             // Filed as a draft written here, it is that draft's copy no more, whatever it says.
@@ -262,7 +264,7 @@ impl MailStore {
             _ => {
                 // The message of that name changed beyond what changes on a server, or is the
                 // stand-in for this one, named or not: either gives way to the server's.
-                let inheritance = match known.or_else(|| self.stand_in_for(account, &new)) {
+                let inheritance = match known.or(stand_in) {
                     // A draft with a save the server lacks goes on without the copy that was its own.
                     Some(draft) if self.is_uploading(draft) => {
                         self.servers.forget_copy(account, draft);

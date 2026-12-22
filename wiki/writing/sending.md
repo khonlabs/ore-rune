@@ -23,7 +23,8 @@ sources:
     หรือทันทีที่ sync ของ account กลับมาอ่าน server ได้จนจบ (`Hurry`, ดู `Reach` ใน [Sync ต่อ account](../sync/account-sync.md));
     `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent`; `Uncertain` (คำตอบของ server ไม่มา อาจถึงแล้ว) →
     `Unsent { maybe_sent: true }` — สองอย่างหลังไม่ลองเองจนกว่าผู้ใช้สั่ง
-  - event: `Tick(now)` · `Sent` · `Failed(failure, now)` · `TakeBack` (เฉพาะ Held) · `SendNow` (Retrying/Unsent) · `Withdraw`
+  - event: `Tick(now)` · `Sent` · `Found` (Sending/Retrying/Unsent: server list สำเนาของมันใน Sent แล้ว = ไปแล้ว ไม่ว่า try ไหนเคยได้คำตอบอะไร
+    หรือไม่ได้เลย) · `Failed(failure, now)` · `TakeBack` (เฉพาะ Held) · `SendNow` (Retrying/Unsent) · `Withdraw`
     (Retrying/Unsent: เอาไปแก้หรือทิ้ง) · `Hurry(now)` (เฉพาะ Retrying: ถึงเวลาเลย, `tries` คงเดิม) · `Closing` (เฉพาะ Held: Ore กำลังปิด ไม่มีใคร undo ได้แล้ว จึงไปเลย ไม่รอเปิดครั้งหน้า);
     event ที่ไม่มีความหมายใน phase นั้นเป็น `Effect::None`
   - `Phase::reopened` — เปิด Ore ใหม่ ฉบับที่กำลังส่งตอนปิดอาจถึง server แล้ว จึงเป็น `Unsent { maybe_sent: true }` รอผู้ใช้
@@ -34,13 +35,19 @@ sources:
   ตอนส่ง ทุก try จึงเป็น bytes เดิม และสำเนาที่ file คือเมลที่ไปจริง
   - `delivered` ทำเครื่องหมาย Answered ให้เมลที่ฉบับนี้ตอบ (`mark_answered`: ตอนไปถึง server ไม่ใช่ตอนกด Send, forward ไม่นับ)
     ไปถึง server ของเมลนั้นแบบ flag อื่น เมื่อ server เก็บได้ (IMAP `\Answered`)
+  - `found_in_sent` (จาก `apply_changes`) — เมลที่ server list ใน Sent ด้วย Message-ID ที่ฉบับใน outbox ถูกส่งไป (`Queued::message_id`;
+    ผู้สร้างเมลใช้ตัวเดียวกัน: `Stamp::message_id`) คือสำเนาของฉบับนั้น → `Found`: ออกจาก outbox เหมือน server ตอบ, ทำเครื่องหมาย Answered,
+    ไม่ file ตัวแทนและไม่ file สำเนา. ฉบับที่ "อาจถึงแล้ว" จึงคลายเองเมื่อ sync ถัดไปเห็นสำเนา ไม่ชวนให้ส่งซ้ำ. เทียบ Message-ID ที่มันมีอยู่กับที่มันถูก
+    ส่งมา (`Header::message_ids`: Gmail เปลี่ยน Message-ID แล้วเก็บของเดิมไว้ใน `X-Google-Original-Message-ID`) ไม่เดาจากหัวเรื่อง และไม่นับฉบับใน
+    Inbox. try ที่ยังเดินทางอยู่ตอนนั้นหยุดไม่ได้ แต่คำตอบของมันไม่พบฉบับใน outbox แล้ว จึงไม่เปลี่ยนอะไร
   - ตัวแทน (stand-in, `store/standing_in.rs`): `delivered(id, &Receipt, at)` file สำเนาใน Sent ทันทีให้เห็น (ข้อความเต็มตามที่ไป
     รวม quote: `Draft::plain`) จนสำเนาของ server มาแทน —
     เมลหนึ่งฉบับอยู่ที่นี่ครั้งเดียวเสมอ. `Receipt { message_id, kept_as }` คือสิ่งที่ server ตอบตอนรับเมล: `kept_as` ชื่อที่ server
     เก็บสำเนาไว้ ตัวแทนถือเป็น `ServerCopy` ตั้งแต่แรก (อยู่บน disk ด้วย) สำเนาที่ sync มาชื่อเดียวกันจึงเข้าแทน. **Message-ID ใช้แทน
     ชื่อไม่ได้เมื่อ server บอกชื่อ**: Gmail API ส่งเมลด้วย Message-ID ของตัวเอง (`CA…@mail.gmail.com`) แทนของ Ore. ไม่บอกชื่อ (SMTP,
-    Outlook, demo) → รู้จักกันด้วย Message-ID
-    - sync เอาสำเนามาก่อนคำตอบของการส่งถูกรับเข้า (`kept_copy`: ชื่อ หรือ Message-ID ของฉบับใน Sent) → ไม่ file ตัวแทน
+    Outlook, demo) → รู้จักกันด้วย Message-ID ที่ส่งไป (`Header::message_ids`)
+    - sync เอาสำเนามาก่อนคำตอบของการส่งถูกรับเข้า → ไม่ file ตัวแทน: Message-ID บอกได้ → ออกจาก outbox ไปแล้ว (`found_in_sent`), บอกไม่ได้ →
+      รู้จักด้วยชื่อในคำตอบ (`kept_copy`)
     - ตัวแทนไม่มีชื่อที่ค้างจากการเปิดครั้งก่อน ของ account ที่ server เก็บสำเนาเอง (`stand_ins_left`, หาตอน `restore`) ออกเมื่อ scope ของมัน
       ถูกอ่านถึงปัจจุบัน (`relieve_stand_ins`: มี cursor และ `On { more: false }`) เพราะสำเนาของ server อยู่ที่นี่แล้ว — เก็บกวาดฉบับซ้ำที่ Ore
       รุ่นก่อนทิ้งไว้ และกรณี server เปลี่ยน Message-ID โดยไม่บอกชื่อ; account ที่ server ไม่เก็บสำเนาไม่เกี่ยว (ฉบับที่นี่อาจเป็นฉบับเดียว)

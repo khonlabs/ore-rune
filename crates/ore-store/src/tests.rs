@@ -809,6 +809,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         received: Timestamp::from_second(1_796_428_800).unwrap(),
         flags: Flags::SEEN,
         message_id: Some(format!("<{name}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,

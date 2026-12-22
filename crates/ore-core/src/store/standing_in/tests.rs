@@ -1,4 +1,4 @@
-use crate::store::outbox::tests::{filing, sending_from, unnamed};
+use crate::store::outbox::tests::{filing, message_id, sending_from, unnamed};
 use crate::store::sync::tests::{
     HOME, WORK, at, cursor, header, inbox, mailbox, name, named, reference, upserts, work_listing,
 };
@@ -8,7 +8,7 @@ use crate::{
     MessageId, Prefill, Reading, Receipt, RemoteMailbox, Scope, ServerError, Stamp, SyncScope, fixture,
 };
 
-/// The Message-ID Ore gives the message [`sending_from`] puts on its way.
+/// The Message-ID a server is said to have taken the message [`sending_from`] puts on its way under.
 const OURS: &str = "abc@work.example";
 
 /// What Gmail says as it takes that message: it keeps its copy as `sent-1`.
@@ -115,13 +115,15 @@ fn no_stand_in_is_filed_for_a_copy_a_sync_brought_first() {
     assert_eq!(filed_in(&store, WORK, "SENT"), [copy]);
     assert_eq!(store.outbox().count(), 0, "gone all the same");
 
-    // A server that says no name keeps the Message-ID, and the copy is known by it.
+    // Told by its Message-ID, the message went before the server's answer is taken in.
     let mut store = filing();
     let id = sending_from(&mut store, WORK);
-    let same = Header { message_id: Some(format!("<{OURS}>")), ..gmails(&["SENT"]) };
+    let ours = message_id(&store, id);
+    let same = Header { message_id: Some(ours.clone()), ..gmails(&["SENT"]) };
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![same])).unwrap();
-    assert_eq!(store.delivered(id, &unnamed(OURS), at(6)), Some(named(&store, WORK, "sent-1")));
-    assert_eq!(filed_in(&store, WORK, "SENT").len(), 1);
+    assert_eq!(store.outbox().count(), 0);
+    assert_eq!(store.delivered(id, &unnamed(&ours), at(6)), None);
+    assert_eq!(filed_in(&store, WORK, "SENT"), [named(&store, WORK, "sent-1")]);
 }
 
 #[test]
@@ -224,9 +226,12 @@ fn flagged_and_trashed(store: &mut MailStore, id: MessageId) {
 
 #[test]
 fn what_the_person_did_to_a_stand_in_is_done_to_its_servers_copy() {
-    // Known by the name its server gave it, or by its Message-ID.
+    // Known by the name its server gave it, by its Message-ID, or by the one it was handed over
+    // with, where the server says that.
     let unnamed_copy = Header { message_id: Some(format!("<{OURS}>")), ..gmails(&["SENT"]) };
-    for (receipt, copy) in [(kept(), gmails(&["SENT"])), (unnamed(OURS), unnamed_copy)] {
+    let renamed_copy = Header { original_message_id: Some(OURS.to_owned()), ..gmails(&["SENT"]) };
+    let known = [(kept(), gmails(&["SENT"])), (unnamed(OURS), unnamed_copy), (unnamed(OURS), renamed_copy)];
+    for (receipt, copy) in known {
         let mut store = filing();
         let id = sending_from(&mut store, WORK);
         let stand_in = store.delivered(id, &receipt, at(6)).unwrap();

@@ -89,6 +89,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         received: at(seconds),
         flags: Flags::empty(),
         message_id: Some(format!("<{remote}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,

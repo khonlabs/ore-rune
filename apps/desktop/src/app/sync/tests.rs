@@ -126,6 +126,7 @@ fn header(remote: &str, minutes: i64) -> Header {
         received: Timestamp::from_second(1_796_428_800 + minutes * 60).unwrap(),
         flags: Flags::empty(),
         message_id: Some(format!("<{remote}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,

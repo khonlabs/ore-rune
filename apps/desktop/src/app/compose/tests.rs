@@ -443,6 +443,7 @@ fn plans() -> Header {
         received: Timestamp::from_second(1_796_428_800).unwrap(),
         flags: Flags::empty(),
         message_id: Some("<plans@example.com>".to_owned()),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,

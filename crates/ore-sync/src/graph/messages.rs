@@ -200,6 +200,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         received,
         flags: message.flags(),
         message_id: first_id(message.internet_message_id.as_deref()),
+        original_message_id: None,
         in_reply_to: first_id(message.property(property::IN_REPLY_TO)),
         references: message.property(property::REFERENCES).map(message_ids).map(trim_references).unwrap_or_default(),
         thread_hint: message.conversation_id.clone(),
