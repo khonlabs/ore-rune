@@ -722,6 +722,19 @@ fn a_message_whose_server_keeps_no_copy_has_its_copy_filed_in_sent_there() {
 }
 
 #[test]
+fn closing_files_the_copy_of_what_it_sends_before_ore_goes() {
+    let server = Server::default();
+    let (mut rt, woken) = sending_from_personal(&server);
+    rt.state.choices.undo_send = Duration::from_secs(60);
+    send_from_personal(&mut rt, &woken, "Sent and quit");
+    assert!(server.taken().is_empty(), "held");
+
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!((server.taken().len(), server.filed().len()), (1, 1), "in Sent on their phone too, not days later");
+    assert!(copies(&rt.state).is_empty(), "and its answer is kept");
+}
+
+#[test]
 fn a_copy_that_cant_be_filed_for_now_is_filed_later_quietly() {
     let server = Server::default();
     server.refuse_next_copy(ServerError::Unavailable("No connection.".to_owned()));

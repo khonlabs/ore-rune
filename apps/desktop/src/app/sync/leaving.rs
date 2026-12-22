@@ -3,10 +3,10 @@
 //! Someone who comes back to Ore looks for what they did elsewhere: mail read on their phone, or
 //! archived on Gmail's page. So each server that has to be asked is asked at once, and closely from
 //! then on ([`Pace`]), and one that was out of reach is tried again. Someone who turns from Ore may
-//! look elsewhere for what they did here, and isn't about to take it back: what they changed goes
-//! to its server at once, its hold ended ([`MailStore::end_hold`]). Closing Ore, it goes before Ore
-//! does, or it would wait until Ore opens again, maybe days later, mail read here staying unread
-//! everywhere else.
+//! look elsewhere for what they did here, and isn't about to take it back: what they changed and
+//! the drafts they wrote go to their servers at once, their hold ended ([`MailStore::end_hold`]).
+//! Closing Ore, they go before Ore does, or they would wait until Ore opens again, maybe days
+//! later, mail read here staying unread everywhere else, and a draft there as it was before.
 
 use std::time::{Duration, Instant};
 
@@ -59,9 +59,12 @@ impl Line {
     }
 
     /// Takes in what the worker finishes until the account's server has answered for all that
-    /// changed here, can't for now, or `deadline` has come.
+    /// changed here and every draft saved, can't for now, or `deadline` has come.
     fn finish_changes(&mut self, store: &mut MailStore, deadline: Instant) {
-        while store.unsent_changes(self.syncing.account()) > 0 && matches!(self.syncing.state(), State::Working(_)) {
+        let account = self.syncing.account();
+        while store.unsent_changes(account) + store.unsent_drafts(account) > 0
+            && matches!(self.syncing.state(), State::Working(_))
+        {
             let left = deadline.saturating_duration_since(rune::time::now());
             let Ok(done) = self.done.recv_timeout(left) else { return };
             let now = format::now();

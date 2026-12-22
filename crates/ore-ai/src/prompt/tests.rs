@@ -164,3 +164,32 @@ fn what_is_asked_is_the_persons_last_turn() {
     assert_eq!(prompt.asked(), "Second");
     assert_eq!(Prompt::once("s", "only").turns, vec![Turn::person("only")]);
 }
+
+#[test]
+fn a_model_reads_all_it_replaces_or_isnt_asked() {
+    let rewrite = |text: String| Task::Rewrite { text, how: Rewrite::Proofread, context: Context::default() };
+    assert!(rewrite("ก".repeat(MOST_READ)).reads_all_it_replaces(), "counted in characters");
+    assert!(!rewrite("a".repeat(MOST_READ + 1)).reads_all_it_replaces(), "the middle would be lost");
+
+    let write = |draft: String| Task::Write {
+        instructions: String::new(),
+        context: Context { draft, quoted: "a".repeat(MOST_READ * 2), ..Context::default() },
+    };
+    assert!(write("a".repeat(MOST_READ / 4)).reads_all_it_replaces(), "what it answers stays as it is");
+    assert!(!write("a".repeat(MOST_READ / 4 + 1)).reads_all_it_replaces());
+    assert!(Task::Translate { text: "a".repeat(MOST_READ * 2), to: Language::Thai }.reads_all_it_replaces());
+}
+
+#[test]
+fn a_model_is_told_to_keep_the_links_and_pictures_where_there_are_any() {
+    let told = |text: &str| {
+        let text = text.to_owned();
+        let context = Context { draft: text.clone(), ..Context::default() };
+        let rewrite = Task::Rewrite { text, how: Rewrite::Improve, context: Context::default() };
+        let write = Task::Write { instructions: String::new(), context };
+        [rewrite, write].map(|task| task.prompt().system.contains("Keep each of them"))
+    };
+    assert_eq!(told("see [the plan](https://ore.example)"), [true, true]);
+    assert_eq!(told("look: [image: cat.png]"), [true, true]);
+    assert_eq!(told("see you [maybe] friday"), [false, false]);
+}

@@ -82,6 +82,7 @@ pub(crate) fn switch<H: ComposerHost>(host: &mut H, id: ComposerId, answer: Answ
     let carried = std::mem::replace(&mut composer.carrying, if forwards { Carrying::Asked } else { Carrying::Nothing });
     if let Some(writing) = composer.writing_mut() {
         writing.answer_as(&switched, &carried, now);
+        writing.comes_up = true;
     }
     if forwards {
         host.read_message(id, message, true);

@@ -73,22 +73,21 @@ pub fn lines(text: &str) -> String {
     html
 }
 
-/// `document`, a message's HTML, as it goes inside another message: its style sheets in a `<style>`,
-/// then its page, kept to itself ([`document::enclosed`]), its pictures named as Ore sends them
-/// ([`content_id::plain`]). Without the pictures Ore placed in it for `files`, the normalized
-/// Content-IDs of the message's files, which go as files or not at all. `None` when only the plain
-/// text goes: for a page too deep to be read whole, and one that holds nothing.
+/// `document`, a message's HTML, as it goes inside another message: its style sheets, each in a
+/// `<style>` of its own as its sender set them (Gmail drops one past some 8 KB whole, so as one they
+/// would all go), then its page, kept to itself ([`document::enclosed`]), its pictures named as Ore
+/// sends them ([`content_id::plain`]). Without the pictures Ore placed in it for `files`, the
+/// normalized Content-IDs of the message's files, which go as files or not at all. `None` when only
+/// the plain text goes: for a page too deep to be read whole, and one that holds nothing.
 pub fn enclosable(document: &str, files: &HashSet<String>) -> Option<String> {
     let picture = |id: &str| Some(format!("cid:{}", content_id::plain(id)));
     let enclosed = document::enclosed(document, &scope(document), files, picture)?;
     if enclosed.page.trim().is_empty() {
         return None;
     }
-    Some(if enclosed.styles.is_empty() {
-        enclosed.page
-    } else {
-        format!("<style>\n{}</style>{}", enclosed.styles, enclosed.page)
-    })
+    let mut html: String = enclosed.sheets.iter().map(|sheet| format!("<style>\n{sheet}</style>")).collect();
+    html.push_str(&enclosed.page);
+    Some(html)
 }
 
 /// The class of the element a page is set in, but for its number.

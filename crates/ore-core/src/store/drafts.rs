@@ -148,10 +148,12 @@ impl MailStore {
         }
     }
 
-    /// Has the draft filed as `message` leave its account's server at `now`, as it leaves the
-    /// account here: its copy there, and any an upload in doubt left.
-    fn depart(&mut self, message: MessageId, now: Timestamp) {
+    /// Has `message` leave its account's server at `now`, as it leaves the account here for good:
+    /// its copy there, any that an upload in doubt left of a draft, and, of a message sent, the one
+    /// Ore was yet to file in Sent.
+    pub(super) fn depart(&mut self, message: MessageId, now: Timestamp) {
         self.doom(message, now);
+        self.leave_unfiled(message);
         if let (Some(draft), Some(filed)) = (self.drafts.get(&message), self.messages.get(&message)) {
             self.servers.departed.insert((filed.account, draft.id.clone()));
         }

@@ -146,15 +146,30 @@ fn way_key(composer: &Composer) -> &'static str {
 /// answers has come above it, which moves it down. A card that shows what it encloses may be
 /// longer than the page is tall: the message, under its fields, comes into view then, not the end
 /// of what is under it.
+///
+/// The page glides there, and on as the answer starts, so the answer comes up from under what it
+/// answers rather than being there all at once in place of it.
 fn reveal<H: ComposerHost>(host: &H, composer: &Composer) -> El {
     let id = composer.id;
     let encloses = composer.writing().is_some_and(|writing| writing.shows_enclosure);
     let shown = id.key(if encloses { "body" } else { "inline" });
     let stage = composer.writing().map_or("preparing", |_| way_key(composer));
     let under = if composer.answers().is_some_and(|message| host.awaits_text_of(message)) { "awaited" } else { "read" };
-    el().key(id.key(&format!("reveal-{stage}-{under}"))).on_mount(move |_: &mut H, tx: &mut Tx| {
-        tx.live_only();
-        tx.scroll_into_view(shown.as_str());
+    el().key(id.key(&format!("reveal-{stage}-{under}"))).on_mount(move |host: &mut H, tx: &mut Tx| {
+        if let Some(writing) = host.dock_mut().writing_mut(id) {
+            writing.comes_up = false;
+        }
+        tx.animated();
+        tx.scroll_center(shown.as_str());
+    })
+}
+
+/// Whether an answer starts, or is switched to another way, where the reader shows it, in this
+/// change: what the person asked for goes on coming up, however long what it starts from took to
+/// read.
+pub(crate) fn comes_up<H: ComposerHost>(host: &H) -> bool {
+    host.dock().composers().iter().any(|composer| {
+        composer.writing().is_some_and(|writing| writing.comes_up) && shown_at(host, composer) == Some(Seat::Inline)
     })
 }
 

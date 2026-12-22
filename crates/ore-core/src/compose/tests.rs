@@ -314,3 +314,15 @@ fn dates_read_in_the_persons_zone() {
 fn quoted(prefill: &Prefill) -> String {
     prefill.enclosure.as_ref().map(Enclosure::text).unwrap_or_default()
 }
+
+#[test]
+fn a_reply_names_the_message_it_answers_as_its_sender_wrote_it() {
+    let new = NewMessage {
+        message_id: Some("<CAF+Xy9Z@mail.gmail.com>".to_owned()),
+        references: vec!["caf+xy9z@mail.gmail.com".to_owned(), "Root@Example.com".to_owned()],
+        ..received()
+    };
+    let reply = answered(&mut store(), new, "", Answer::Reply);
+    assert_eq!(reply.in_reply_to.as_deref(), Some("CAF+Xy9Z@mail.gmail.com"), "ids are compared case and all");
+    assert_eq!(reply.references, ["Root@Example.com", "CAF+Xy9Z@mail.gmail.com"], "each once, the one answered last");
+}

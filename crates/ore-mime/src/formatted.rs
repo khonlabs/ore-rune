@@ -62,18 +62,15 @@ pub fn html(text: &str, formatting: &Formatting) -> String {
             None => ("<div>", "</div>"),
         };
         html.push_str(open);
-        if range.is_empty() {
-            html.push_str("<br>");
-        } else {
-            inline(text, range, formatting, &mut html);
-        }
+        let mut blank = range.is_empty();
+        inline(text, range, formatting, &mut html);
         while let Some((range, _)) = lines.next_if(|(_, next)| list.is_some() && *next == Line::Continued) {
             html.push_str("<br>");
-            // A break at the end of an item shows no line after it, so a blank one takes another.
-            let ends = range.is_empty() && lines.peek().is_none_or(|(_, next)| *next != Line::Continued);
-            html.push_str(if ends { "<br>" } else { "" });
+            blank = range.is_empty();
             inline(text, range, formatting, &mut html);
         }
+        // A break at the end shows no line after it, so a blank last line takes one of its own.
+        html.push_str(if blank { "<br>" } else { "" });
         html.push_str(end);
     }
     while let Some(tag) = lists.pop() {
@@ -107,14 +104,6 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
     for run in cuts.windows(2) {
         let run = run[0]..run[1];
         let over: Vec<&Marked> = formatting.marks_over(run.clone()).collect();
-        if let Some(picture) = over.iter().find(|marked| matches!(marked.mark, Mark::Picture(_))) {
-            if run.start == picture.range.start
-                && let (Mark::Picture(id), Some(named)) = (&picture.mark, text.get(picture.range.clone()))
-            {
-                picture_into(id, named, html);
-            }
-            continue;
-        }
         let marks: Vec<&Mark> = over.iter().map(|marked| &marked.mark).collect();
         let typed =
             || addresses.iter().find(|address| address.contains(&run.start)).map(|address| &text[address.clone()]);
@@ -125,17 +114,23 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
                 _ => None,
             })
             .or_else(typed);
+        if let Some(picture) = over.iter().find(|marked| matches!(marked.mark, Mark::Picture(_))) {
+            if run.start == picture.range.start
+                && let (Mark::Picture(id), Some(named)) = (&picture.mark, text.get(picture.range.clone()))
+            {
+                link_into(link, html);
+                picture_into(id, named, html);
+                html.push_str(if link.is_some() { "</a>" } else { "" });
+            }
+            continue;
+        }
         let color = marks.iter().find_map(|mark| match mark {
             Mark::Color(color) => Some(color.as_str()),
             _ => None,
         });
         let mut closing: Vec<&str> = Vec::new();
-        if let Some(href) = link {
-            html.push_str("<a href=\"");
-            escape_into(href, html);
-            html.push_str("\">");
-            closing.push("</a>");
-        }
+        link_into(link, html);
+        closing.extend(link.map(|_| "</a>"));
         if let Some(color) = color {
             html.push_str("<font color=\"");
             escape_into(color, html);
@@ -168,6 +163,15 @@ fn addresses(line: &str, start: usize, formatting: &Formatting) -> Vec<Range<usi
         .map(|address| start + address.start..start + address.end)
         .filter(|address| !formatting.marks_over(address.clone()).any(is_link))
         .collect()
+}
+
+/// The start of what is under `link`, when it is under one.
+fn link_into(link: Option<&str>, html: &mut String) {
+    if let Some(href) = link {
+        html.push_str("<a href=\"");
+        escape_into(href, html);
+        html.push_str("\">");
+    }
 }
 
 /// The picture `id` as an `<img>` naming its file, from `named`, the `[image: name]` it is set over.

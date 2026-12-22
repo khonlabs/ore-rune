@@ -88,6 +88,22 @@ fn a_picture_goes_as_an_image_of_its_content_id_in_place_of_its_name() {
 }
 
 #[test]
+fn a_picture_under_a_link_opens_it() {
+    let text = "[image: logo.png] Ore";
+    let link = Mark::Link("https://ore.example/?a=1&b=2".to_owned());
+    let formatting = Formatting {
+        marks: vec![marked(0..17, Mark::Picture("ore_1_d1".to_owned())), marked(0..21, link)],
+        lines: Vec::new(),
+    };
+    assert_eq!(
+        html(text, &formatting),
+        "<div><a href=\"https://ore.example/?a=1&amp;b=2\">\
+         <img src=\"cid:ore_1_d1\" alt=\"logo.png\" style=\"max-width:100%\"></a>\
+         <a href=\"https://ore.example/?a=1&amp;b=2\"> Ore</a></div>"
+    );
+}
+
+#[test]
 fn spaces_stay_as_typed_across_what_is_formatted_and_a_line_of_them_alone_stays_a_line() {
     let formatting = Formatting { marks: vec![marked(4..6, Mark::Bold)], lines: Vec::new() };
     assert_eq!(html("  a  b\n  \nc", &formatting), "<div>&nbsp; a&nbsp;<b> b</b></div><div>&nbsp; </div><div>c</div>");
@@ -112,6 +128,8 @@ fn a_line_break_in_an_item_stays_in_it() {
         html("Design\nof the page\n\nType\n", &formatting),
         "<ul><li>Design<br><b>of the</b> page<br><br></li><li>Type<br><br></li></ul>"
     );
+    let blank_first = Formatting { marks: Vec::new(), lines: vec![Line::Bullet(0), Line::Continued] };
+    assert_eq!(html("\nType", &blank_first), "<ul><li><br>Type</li></ul>", "two lines, as it was written");
     let stray = Formatting { marks: Vec::new(), lines: vec![Line::Continued] };
     assert_eq!(html("Hi", &stray), "<div>Hi</div>", "with no item before it, it is a line of its own");
 }

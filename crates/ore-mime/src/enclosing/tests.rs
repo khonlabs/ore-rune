@@ -54,8 +54,8 @@ fn what_encloses_is_the_page_with_its_styles_kept_to_it_and_nothing_that_runs() 
                 <p>One</p><script src=x></script><p onclick=evil()>Two</p><Script>evil()</SCRIPT ></body></html>";
     assert_eq!(
         enclosed(page),
-        "<style>\n.ore-enclosed-1 p { color: red }\n.ore-enclosed-1 > div { margin: 0 }\n\
-         .ore-enclosed-1 td { color: blue }\n</style><div class=\"ore-enclosed-1\">\
+        "<style>\n.ore-enclosed-1 p { color: red }\n.ore-enclosed-1 > div { margin: 0 }\n</style>\
+         <style>\n.ore-enclosed-1 td { color: blue }\n</style><div class=\"ore-enclosed-1\">\
          <div class=\"a\" style=\"background-color: rgb(255, 238, 221)\"><p>One</p><p>Two</p></div></div>"
     );
 }
@@ -113,8 +113,10 @@ fn a_sheet_for_some_screens_or_for_paper_stays_theirs() {
                 <style media=\" \">p{margin:0}</style><p>Hi</p>";
     assert_eq!(
         parted(&enclosed(page)).0,
-        "<style>\n@media screen and (max-width:480px) {\n.ore-enclosed-1 .wide { display: none }\n}\n\
-         @media PRINT {\n.ore-enclosed-1 p { color: red }\n}\n.ore-enclosed-1 p { margin: 0 }\n</style>"
+        "<style>\n@media screen and (max-width:480px) {\n.ore-enclosed-1 .wide { display: none }\n}\n</style>\
+         <style>\n@media PRINT {\n.ore-enclosed-1 p { color: red }\n}\n</style>\
+         <style>\n.ore-enclosed-1 p { margin: 0 }\n</style>",
+        "each on its own: Gmail drops a sheet it finds too long, with all that is in it"
     );
 }
 

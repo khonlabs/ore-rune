@@ -37,7 +37,7 @@ mod wire;
 pub use asking::{AskId, Asking, Event as AskingEvent};
 pub use chat::{Question, Starter};
 pub use endpoint::{Endpoint, EndpointProblem};
-pub use failure::Failure;
+pub use failure::{Failure, as_far_as_it_goes};
 pub use files::{Enclosure, FilesRead, GivenFile, ReadFile};
 pub use history::{ChatChange, KeptChat, KeptExchange};
 pub use language::{Language, Script};

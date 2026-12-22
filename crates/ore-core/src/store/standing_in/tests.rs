@@ -4,8 +4,8 @@ use crate::store::sync::tests::{
 };
 use crate::store::tests::saved;
 use crate::{
-    AccountId, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MailboxRole, MessageId, Prefill, Reading,
-    Receipt, RemoteMailbox, Scope, ServerError, Stamp, SyncScope, fixture,
+    AccountId, Action, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailIntent, MailStore, MailboxRole,
+    MessageId, Prefill, Reading, Receipt, RemoteMailbox, Scope, ServerError, Stamp, SyncScope, fixture,
 };
 
 /// The Message-ID Ore gives the message [`sending_from`] puts on its way.
@@ -57,7 +57,7 @@ fn a_servers_copy_takes_its_stand_ins_place_by_the_name_the_server_gave_it() {
     let applied = store.apply_changes(WORK, read_to_now(SyncScope::Account, vec![gmails(&["SENT"])])).unwrap();
     let copy = named(&store, WORK, "sent-1");
     assert_eq!(filed_in(&store, WORK, "SENT"), [copy], "once, whatever Message-ID it has");
-    assert_eq!(store.message(copy).unwrap().message_id.as_deref(), Some("caabc@mail.gmail.com"), "Gmail's own");
+    assert_eq!(store.message(copy).unwrap().message_id.as_deref(), Some("CAabc@mail.gmail.com"), "Gmail's own");
     assert!(store.message(stand_in).is_none());
     assert_eq!(applied, Applied { inserted: vec![copy], arrived: Vec::new() }, "its body is to come from Gmail");
 }
@@ -209,4 +209,42 @@ fn the_only_copy_there_is_never_gives_way() {
     store.apply_changes(HOME, read_to_now(SyncScope::Mailbox(name("Sent")), Vec::new())).unwrap();
     store.apply_changes(HOME, read_to_now(SyncScope::Account, Vec::new())).unwrap();
     assert_eq!(filed_in(&store, HOME, "Sent"), [only]);
+}
+
+/// Flags the stand-in `id`, then trashes it, as the person does before its server's copy comes.
+fn flagged_and_trashed(store: &mut MailStore, id: MessageId) {
+    for (action, seconds) in [(Action::Flag(true), 7), (Action::Trash, 8)] {
+        store.apply(&MailIntent { action, messages: vec![id] }, at(seconds)).unwrap();
+    }
+}
+
+#[test]
+fn what_the_person_did_to_a_stand_in_is_done_to_its_servers_copy() {
+    // Known by the name its server gave it, or by its Message-ID.
+    let unnamed_copy = Header { message_id: Some(format!("<{OURS}>")), ..gmails(&["SENT"]) };
+    for (receipt, copy) in [(kept(), gmails(&["SENT"])), (unnamed(OURS), unnamed_copy)] {
+        let mut store = filing();
+        let id = sending_from(&mut store, WORK);
+        let stand_in = store.delivered(id, &receipt, at(6)).unwrap();
+        flagged_and_trashed(&mut store, stand_in);
+
+        store.apply_changes(WORK, upserts(SyncScope::Account, vec![copy])).unwrap();
+        let copy = store.message(named(&store, WORK, "sent-1")).unwrap();
+        assert!(copy.is_flagged() && copy.is_read(), "as the person left it");
+        assert!(copy.is_filed_in(mailbox(&store, WORK, "TRASH")));
+        let calls = store.claim(WORK, at(60));
+        let named: Vec<_> = calls.iter().flat_map(|call| call.references.clone()).collect();
+        assert_eq!(named, [reference("sent-1")], "and its server is asked: {calls:?}");
+    }
+}
+
+#[test]
+fn a_stand_in_deleted_for_good_is_filed_on_no_server() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    let stand_in = store.delivered(id, &unnamed(OURS), at(6)).unwrap();
+    assert!(store.sent_copy(id).is_some(), "its server keeps none itself");
+    store.apply(&MailIntent { action: Action::DeleteForever, messages: vec![stand_in] }, at(7)).unwrap();
+    assert_eq!(store.sent_copy(id), None);
+    assert_eq!(store.outbox_due(), None);
 }

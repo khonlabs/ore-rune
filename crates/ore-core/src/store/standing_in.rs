@@ -14,10 +14,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use super::drafts::{attachments, part};
-use super::message_id;
 use crate::{
-    AccountId, Body, Category, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage, Queued, Receipt,
-    ServerCopy, SyncScope,
+    AccountId, Body, Category, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage, Placement, Queued,
+    Receipt, ServerCopy, SyncScope,
 };
 
 impl MailStore {
@@ -77,9 +76,16 @@ impl MailStore {
         self.journal.bodies.insert(id, Body::text(draft.plain()));
         self.text_revision += 1;
         if let Some(reference) = receipt.kept_as.clone() {
-            self.keep_copy(queued.account(), id, ServerCopy { reference, mailboxes: vec![sent], flags: Flags::SEEN });
+            let copy = ServerCopy { reference, mailboxes: vec![sent], flags: Flags::SEEN, wording: None };
+            self.keep_copy(queued.account(), id, copy);
         }
         Some(id)
+    }
+
+    /// Where a stand-in of `account` is filed, and how it is flagged, as it goes.
+    pub(super) fn stand_in_placement(&self, account: AccountId) -> Option<Placement> {
+        let sent = self.mailbox_with_role(account, MailboxRole::Sent)?.id;
+        Some(Placement { mailboxes: vec![sent], flags: Flags::SEEN })
     }
 
     /// The stand-in of `account` that `new`, whose name is new here, is the server's copy of: it has
@@ -126,11 +132,9 @@ impl MailStore {
         }
     }
 
-    /// `account`'s messages whose Message-ID is `raw`, found in the conversation that names it.
+    /// `account`'s messages whose Message-ID is `raw`, whatever conversation each is in.
     pub(super) fn identified(&self, account: AccountId, raw: &str) -> impl Iterator<Item = &Message> {
-        let wanted = message_id(Some(raw.to_owned()));
-        let members = wanted.as_deref().map(|id| self.threads.conversation_naming(account, id)).unwrap_or_default();
-        members.iter().filter_map(|id| self.messages.get(id)).filter(move |message| message.message_id == wanted)
+        self.threads.carriers(account, raw).iter().filter_map(|id| self.messages.get(id))
     }
 }
 

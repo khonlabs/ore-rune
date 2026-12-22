@@ -25,7 +25,10 @@ mod reads;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ore_ai::{AskId, Call, Change, Endpoint, Failure, Language, Listening, Method, Provider, Ready, Setup, Task};
+use ore_ai::{
+    AskId, Call, Change, Endpoint, Failure, Language, Listening, Method, Provider, Ready, Setup, Task,
+    as_far_as_it_goes,
+};
 use ore_core::{AccountId, MessageId, Secret};
 use ore_feature_assistant::{self as chat, Asked};
 use ore_feature_composer as composer;
@@ -419,16 +422,16 @@ impl App {
                         self.change_ai(Change::Key(provider, false));
                     }
                     match purpose {
-                        Purpose::Summary => reader::summarized(self, ask, answer),
-                        Purpose::Translation => reader::translated(self, ask, answer),
+                        Purpose::Summary => reader::summarized(self, ask, as_far_as_it_goes(answer)),
+                        Purpose::Translation => reader::translated(self, ask, as_far_as_it_goes(answer)),
                         Purpose::Writing => composer::assisted(self, ask, answer, now),
                         Purpose::Chat => {
                             self.assistant.coming.remove(&ask);
-                            chat::answered(self, ask, answer)
+                            chat::answered(self, ask, as_far_as_it_goes(answer))
                         }
                         Purpose::Style => {
                             self.assistant.coming.remove(&ask);
-                            settings::style_learned(self, ask, answer.map_err(Unlearned::Failed))
+                            settings::style_learned(self, ask, as_far_as_it_goes(answer).map_err(Unlearned::Failed))
                         }
                     }
                 }

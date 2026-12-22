@@ -8,7 +8,8 @@
 use std::sync::Arc;
 
 use ore_core::{
-    AccountId, Changes, Draft, DraftId, OutboxId, OutgoingAttachment, Phase, Queued, SentCopy, Stage, Stamp, Timestamp,
+    AccountId, Changes, Draft, DraftId, MessageId, OutboxId, OutgoingAttachment, Phase, Queued, SentCopy, Stage, Stamp,
+    Timestamp,
 };
 use rusqlite::{Connection, Row, Transaction, params};
 
@@ -24,7 +25,7 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
         message(tx, queued.id, &queued.draft, queued.stamp, &Columns::of(&queued.phase))?;
     }
     for copy in changes.sent_copies() {
-        message(tx, copy.id, &copy.draft, copy.stamp, &Columns::of_copy(copy.stage))?;
+        message(tx, copy.id, &copy.draft, copy.stamp, &Columns::of_copy(copy)?)?;
     }
     for gone in changes.unqueued() {
         tx.prepare_cached("DELETE FROM outbox WHERE id = ?1")?.execute([key(gone.0)?])?;
@@ -52,9 +53,11 @@ fn message(
     tx.prepare_cached(
         "INSERT INTO outbox (id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
              in_reply_to, refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent,
-             enclosure, formatting)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
-         ON CONFLICT (id) DO UPDATE SET sent = ?14, stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20",
+             enclosure, formatting, filed_as)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+             ?23)
+         ON CONFLICT (id) DO UPDATE SET sent = ?14, stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20,
+             filed_as = ?23",
     )?
     .execute(params![
         id,
@@ -79,6 +82,7 @@ fn message(
         columns.maybe_sent,
         enclosures::column(draft.enclosure.as_ref()),
         formattings::column(&draft.formatting),
+        columns.filed_as,
     ])?;
     enclosures::save_pictures(tx, Pictures::Outbox, id, draft.enclosure.as_ref())?;
     pictures::save(tx, Holder::Outbox, id, draft)?;
@@ -99,7 +103,7 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
     let mut statement = connection.prepare(
         "SELECT id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text, in_reply_to,
              refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent, enclosure,
-             formatting
+             formatting, filed_as
          FROM outbox ORDER BY id",
     )?;
     let mut query = statement.query([])?;
@@ -132,7 +136,9 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
     for (id, draft, stamp, standing) in rows {
         match standing {
             Standing::Queued(phase) => loaded.outbox.push(Queued { id, draft, stamp, phase }),
-            Standing::Copy(stage) => loaded.sent_copies.push(SentCopy { id, draft, stamp, stage }),
+            Standing::Copy { stage, filed_as } => {
+                loaded.sent_copies.push(SentCopy { id, draft, stamp, filed_as, stage });
+            }
         }
     }
     Ok(loaded)
@@ -165,6 +171,7 @@ fn read(row: &Row<'_>) -> Result<(OutboxId, Draft, Stamp, Standing), Error> {
         tries,
         error: row.get(18)?,
         maybe_sent: row.get(19)?,
+        filed_as: row.get(22)?,
     };
     Ok((OutboxId(id(row.get(0)?)?), draft, stamp, columns.standing()?))
 }
@@ -173,21 +180,23 @@ fn read(row: &Row<'_>) -> Result<(OutboxId, Draft, Stamp, Standing), Error> {
 /// filed on its server.
 enum Standing {
     Queued(Phase),
-    Copy(Stage),
+    Copy { stage: Stage, filed_as: Option<MessageId> },
 }
 
 /// Where a message stands as its columns hold it: a tag, and what each place carries, the rest
-/// left empty. A copy for Sent is due from `due`, or was asked for at `due`.
+/// left empty. A copy for Sent is due from `due`, or was asked for at `due`, and stands here
+/// meanwhile as the message `filed_as`.
 struct Columns<T> {
     tag: T,
     due: Option<Timestamp>,
     tries: u32,
     error: Option<String>,
     maybe_sent: bool,
+    filed_as: Option<i64>,
 }
 
 impl Columns<&'static str> {
-    const EMPTY: Self = Columns { tag: "", due: None, tries: 0, error: None, maybe_sent: false };
+    const EMPTY: Self = Columns { tag: "", due: None, tries: 0, error: None, maybe_sent: false, filed_as: None };
 
     fn of(phase: &Phase) -> Self {
         match phase {
@@ -202,6 +211,7 @@ impl Columns<&'static str> {
                 tries: *tries,
                 error: Some(error.clone()),
                 maybe_sent: *maybe_sent,
+                ..Self::EMPTY
             },
             Phase::Unsent { tries, error, maybe_sent } => Columns {
                 tag: "unsent",
@@ -213,11 +223,13 @@ impl Columns<&'static str> {
         }
     }
 
-    fn of_copy(stage: Stage) -> Self {
-        match stage {
-            Stage::Due { at, tries } => Columns { tag: "copy-due", due: Some(at), tries, ..Self::EMPTY },
-            Stage::Asked { since, tries } => Columns { tag: "copy-asked", due: Some(since), tries, ..Self::EMPTY },
-        }
+    fn of_copy(copy: &SentCopy) -> Result<Self, Error> {
+        let (tag, due, tries) = match copy.stage {
+            Stage::Due { at, tries } => ("copy-due", at, tries),
+            Stage::Asked { since, tries } => ("copy-asked", since, tries),
+        };
+        let filed_as = copy.filed_as.map(|message| key(message.0)).transpose()?;
+        Ok(Columns { tag, due: Some(due), tries, filed_as, ..Self::EMPTY })
     }
 }
 
@@ -225,15 +237,18 @@ impl Columns<String> {
     /// Where these columns say the message stands; a tag no Ore writes, or a place missing what it
     /// carries, is corrupt.
     fn standing(self) -> Result<Standing, Error> {
-        let Columns { tag, due, tries, error, maybe_sent } = self;
+        let Columns { tag, due, tries, error, maybe_sent, filed_as } = self;
+        let filed_as = filed_as.map(|message| id(message).map(MessageId)).transpose()?;
         Ok(match (tag.as_str(), due, error) {
             ("held", Some(until), None) => Standing::Queued(Phase::Held { until }),
             ("scheduled", Some(at), None) => Standing::Queued(Phase::Scheduled { at }),
             ("sending", None, None) => Standing::Queued(Phase::Sending { tries, maybe_sent }),
             ("retrying", Some(at), Some(error)) => Standing::Queued(Phase::Retrying { at, tries, error, maybe_sent }),
             ("unsent", None, Some(error)) => Standing::Queued(Phase::Unsent { tries, error, maybe_sent }),
-            ("copy-due", Some(at), None) if !maybe_sent => Standing::Copy(Stage::Due { at, tries }),
-            ("copy-asked", Some(since), None) if !maybe_sent => Standing::Copy(Stage::Asked { since, tries }),
+            ("copy-due", Some(at), None) if !maybe_sent => Standing::Copy { stage: Stage::Due { at, tries }, filed_as },
+            ("copy-asked", Some(since), None) if !maybe_sent => {
+                Standing::Copy { stage: Stage::Asked { since, tries }, filed_as }
+            }
             _ => return Err(Error::Corrupt(format!("a message in the outbox at an unknown stage “{tag}”"))),
         })
     }

@@ -304,6 +304,24 @@ fn a_draft_is_kept_in_gmails_drafts_in_place_of_the_copy_it_replaces() {
 }
 
 #[test]
+fn a_draft_sent_or_discarded_is_deleted_and_leaves_no_copy_in_trash() {
+    let gmail = Gmail::new();
+    let mut session = testing::account(&gmail).session();
+    let (save, source) = draft(None, None);
+    let discarded = session.save_draft(&save, &source).unwrap();
+    let kept = session.save_draft(&save, &source).unwrap();
+    let mail = put(&gmail, 1, &["INBOX"]);
+
+    session.perform(&call(Work::DeleteForever, &[discarded.as_str(), &mail])).unwrap();
+    assert_eq!(gmail.drafts().iter().map(|(_, message)| message.as_str()).collect::<Vec<_>>(), [kept.as_str()]);
+    assert!(gmail.labels_of(discarded.as_str()).is_none(), "gone, not in Trash among what the person threw away");
+    assert!(carries(&gmail.labels_of(&mail).unwrap(), "TRASH"), "mail beside it goes to Trash, as ever");
+
+    session.perform(&call(Work::DeleteForever, &[discarded.as_str()])).unwrap();
+    assert_eq!(gmail.drafts().len(), 1, "one gone already is passed over");
+}
+
+#[test]
 fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
     let gmail = Gmail::new();
     let original = put(&gmail, 1, &["INBOX"]);

@@ -435,7 +435,7 @@ impl App {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
             None => tx.cancel_wake(DRAFT_DUE),
         }
-        let mailed = self.poll_outbox(now) | self.poll_snoozes(now, tx) | self.poll_unsubscribing();
+        let mailed = self.take_handed() | self.poll_snoozes(now, tx) | self.poll_unsubscribing();
         // Before syncing moves on, so an account just added starts at once, and what a click on a
         // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in(tx);
@@ -443,6 +443,7 @@ impl App {
         self.take_calls();
         let clicked = self.hear_notifications(tx);
         let synced = self.poll_sync(now, tx);
+        let mailed = self.start_due(now) | mailed;
         self.wake_for_outbox(now, tx);
         self.follow_notifications();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
@@ -485,6 +486,9 @@ impl App {
         self.follow_calendar_pane();
         // An answer written under a conversation the reader no longer shows moves on from it.
         let answers_followed = composer::follow_reader(self);
+        if composer::comes_up(self) {
+            tx.animated();
+        }
         self.follow_quit(tx);
         let assisted = self.poll_assistant(now);
         self.look_nearby();

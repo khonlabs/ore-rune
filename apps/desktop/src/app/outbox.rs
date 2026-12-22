@@ -1,9 +1,10 @@
 //! Sending mail. A message sent waits in the store's outbox, held a moment for the person to take
 //! it back ([`App::send`]), or until the time the person scheduled it for ([`App::schedule`]);
 //! once due, it is built and handed to its account's server through the account's transport on the
-//! account's worker, one message at a time, in the order they were sent ([`Mailer`]). What the server answered moves it on in the outbox: gone and filed in Sent, tried
-//! again later or once the server is reached again, or waiting for the person, who sends it again, changes it or throws it away from
-//! the Outbox. Once one went, its account's server is asked what changed: the copy it keeps in Sent
+//! account's worker, one message at a time, in the order they were sent ([`Mailer`]). What the
+//! server answered moves it on in the outbox: gone and filed in Sent, tried again later or once the
+//! server is reached again, or waiting for the person, who sends it again, changes it or throws it
+//! away from the Outbox. Once one went, its account's server is asked what changed: the copy it keeps in Sent
 //! takes the place of the stand-in filed here. A server that keeps no copy of what it sends, as SMTP
 //! keeps none, has the copy filed in its Sent by the same worker, tried again later while what
 //! stops it passes, and given up, with a word to the person, when the server won't take it.
@@ -224,8 +225,9 @@ impl App {
     /// Ore is closing, and no one is left to take back what is held: it goes now, rather than when
     /// Ore opens again, maybe days later. Closing waits up to [`CLOSE_WAIT`] for what is on its
     /// way, so what came of it is kept: a message the server took is in Sent when Ore opens again,
-    /// not said to have maybe been sent. One that hasn't come back by then waits for the person,
-    /// as one Ore closed in the middle of always does.
+    /// not said to have maybe been sent, and in Sent on its server, where Ore files the copy. One
+    /// that hasn't come back by then waits for the person, as one Ore closed in the middle of
+    /// always does, and a copy not filed by then is filed when Ore opens again.
     pub(crate) fn finish_sending(&mut self) {
         self.finish_sending_by(rune::time::now() + CLOSE_WAIT);
     }
@@ -236,16 +238,28 @@ impl App {
         self.start_on_their_way(held);
         let noted = self.disk.noted_by(deadline);
         self.hand_over(noted);
+        self.take_in_by(deadline);
+        self.file_due_copies(format::now());
+        self.take_in_by(deadline);
+    }
+
+    /// Takes in what comes of every job handed over until `deadline`. Their servers are asked what
+    /// changed when Ore opens again.
+    fn take_in_by(&mut self, deadline: Instant) {
         for handed in self.mailer.finish(deadline) {
-            // Its server is asked what changed when Ore opens again.
             self.take_in(handed, format::now());
         }
     }
 
-    /// Takes in what came of the jobs handed over, then starts the messages due on their way and
-    /// the copies due to be filed. `now` is the window's clock. True when the outbox changed, or
-    /// what came of a job did.
-    pub(crate) fn poll_outbox(&mut self, now: f64) -> bool {
+    /// Hands over each copy due at `at` to be filed in Sent.
+    fn file_due_copies(&mut self, at: Timestamp) {
+        for id in self.store.file_due(at) {
+            self.file_copy(id, at);
+        }
+    }
+
+    /// Takes in what came of the jobs handed over. True when something did.
+    pub(crate) fn take_handed(&mut self) -> bool {
         let at = format::now();
         let handed = self.mailer.handed();
         let came = !handed.is_empty();
@@ -254,14 +268,20 @@ impl App {
                 self.refresh_account(account);
             }
         }
+        came
+    }
+
+    /// Starts the messages due on their way, and the copies due to be filed: once syncing has moved
+    /// on, which makes what waited for a server due as it is reached again. `now` is the window's
+    /// clock. True when a message started.
+    pub(crate) fn start_due(&mut self, now: f64) -> bool {
+        let at = format::now();
         let due = self.store.send_due(at);
         let started = !due.is_empty();
         self.start_on_their_way(due);
         self.forget_sent(now);
-        for id in self.store.file_due(at) {
-            self.file_copy(id, at);
-        }
-        came || started
+        self.file_due_copies(at);
+        started
     }
 
     /// Wakes the window when the outbox next has something due, once all that moves it on this

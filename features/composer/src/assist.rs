@@ -92,6 +92,8 @@ pub(crate) enum Event {
     Sent(Job),
     /// The provider's answer to `ask` came, the message reading `body` now.
     Came { ask: AskId, answer: Result<String, Failure>, body: String },
+    /// What was asked can't go to the provider, for this reason.
+    Unasked(Failure),
     /// The person stopped waiting.
     Stop,
     /// The person put what went wrong aside.
@@ -120,9 +122,13 @@ pub(crate) fn step(phase: &mut Phase, event: Event) -> (Effect, bool) {
             *phase = Phase::Closed;
             (Effect::None, true)
         }
-        (Phase::Closed, Event::Sent(_)) => (Effect::None, false),
+        (Phase::Closed, Event::Sent(_) | Event::Unasked(_)) => (Effect::None, false),
         (_, Event::Sent(job)) => {
             *phase = Phase::Working(job);
+            (Effect::None, true)
+        }
+        (Phase::Open | Phase::Failed(_), Event::Unasked(why)) => {
+            *phase = Phase::Failed(Problem::Failed(why));
             (Effect::None, true)
         }
         (Phase::Working(job), Event::Came { ask, answer, body }) if job.ask == ask => {
@@ -139,13 +145,23 @@ pub(crate) fn step(phase: &mut Phase, event: Event) -> (Effect, bool) {
             *phase = Phase::Open;
             (Effect::None, true)
         }
-        (_, Event::Came { .. } | Event::Stop | Event::Dismiss) => (Effect::None, false),
+        (_, Event::Came { .. } | Event::Unasked(_) | Event::Stop | Event::Dismiss) => (Effect::None, false),
     }
 }
 
 impl Assist {
     pub(crate) fn is_working(&self) -> bool {
         matches!(self.phase, Phase::Working(_))
+    }
+
+    /// Whether it holds anything of the person's own: what they told it to write, or are about to.
+    pub(crate) fn holds_theirs(&self) -> bool {
+        self.is_working() || !self.instructions.text.trim().is_empty()
+    }
+
+    /// Whether what it works on is to be written as the person told it to.
+    fn writes(&self) -> bool {
+        matches!(&self.phase, Phase::Working(job) if job.kind == Kind::Write)
     }
 
     /// Whether it waits for the answer to `ask`.
@@ -167,9 +183,14 @@ pub fn assisted<H: ComposerHost>(host: &mut H, ask: AskId, answer: Result<String
         return false;
     };
     let body = writing.edit(Field::Body).text.clone();
+    let told = writing.assist.writes();
     let (effect, changed) = step(&mut writing.assist.phase, Event::Came { ask, answer, body });
     if let Effect::Put { target, text } = effect {
-        writing.put(target, &text, now);
+        writing.write_over(target, &text, now);
+        // Done as they said. Until then their words stay, to be told again should nothing come of them.
+        if told {
+            writing.assist.instructions.replace_text(String::new());
+        }
     }
     changed
 }
@@ -196,28 +217,29 @@ pub(crate) fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {
 }
 
 /// Asks the assistant of composer `id` for `kind`: on what is selected in the message, or on the
-/// person's own text.
+/// person's own text. What is more than a model reads at once isn't asked for: written over, the
+/// part it never read would be lost.
 fn ask<H: ComposerHost>(host: &mut H, id: ComposerId, kind: Kind) {
     let Some(writing) = host.dock().writing(id) else { return };
-    if writing.assist.is_working() {
+    if writing.assist.is_working() || (kind == Kind::Write && !can_write(writing)) {
         return;
     }
     let Some(target) = target(writing, kind) else { return };
-    let body = &writing.edit(Field::Body).text;
-    let picked = body[target.clone()].to_owned();
+    let picked = writing.marked_up(target.clone());
     let context = context(host, writing, &picked);
     let task = match kind {
         Kind::Write => Task::Write { instructions: writing.assist.instructions.text.trim().to_owned(), context },
         Kind::Rewrite(how) => Task::Rewrite { text: picked, how, context },
     };
-    let before = body.clone();
-    let ask = host.assist(task);
-    if let Some(writing) = host.dock_mut().writing_mut(id) {
-        writing.assist.rewrites = Rewrites::Closed;
-        if kind == Kind::Write {
-            writing.assist.instructions.replace_text(String::new());
-        }
-        step(&mut writing.assist.phase, Event::Sent(Job { ask, kind, target, before }));
+    let before = writing.edit(Field::Body).text.clone();
+    let event = if task.reads_all_it_replaces() {
+        Event::Sent(Job { ask: host.assist(task), kind, target, before })
+    } else {
+        Event::Unasked(Failure::TooLong(String::new()))
+    };
+    if let Some(assist) = assist_mut(host, id) {
+        assist.rewrites = Rewrites::Closed;
+        step(&mut assist.phase, event);
     }
 }
 
@@ -326,9 +348,8 @@ fn asking<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit,
         .key(id.key("assist-instructions"))
         .grow(1.0)
         .min_w(0.0);
-    let can_write = replying || !writing.assist.instructions.text.trim().is_empty() || has_own_text(writing);
     let mut write = Button::new("Write").variant(ButtonVariant::Submit).control_size(ControlSize::Small);
-    if can_write {
+    if can_write(writing) {
         write = write.on_press(move |host: &mut H| ask(host, id, Kind::Write));
     } else {
         write = write.state(State::Disabled);
@@ -443,6 +464,9 @@ fn working<H: ComposerHost>(id: ComposerId, kind: Kind, k: &Kit) -> El {
 
 fn failed<H: ComposerHost>(id: ComposerId, problem: &Problem, k: &Kit) -> El {
     let words = match problem {
+        Problem::Failed(why @ (Failure::CutShort(_) | Failure::TooLong(_))) => {
+            format!("{why} Your message is as it was: select part of it to work on less at a time.")
+        }
         Problem::Failed(why) => why.to_string(),
         Problem::Changed => "The message changed while the assistant was writing, so it left it as it was.".to_owned(),
     };
@@ -474,6 +498,12 @@ fn failed<H: ComposerHost>(id: ComposerId, problem: &Problem, k: &Kit) -> El {
         .center_y()
         .child(text(words).key(id.key("assist-failed")).font(k.ty.ui).color(k.c.warning.fg).wrap().grow(1.0).min_w(0.0))
         .child(actions)
+}
+
+/// Whether there is anything to write from: what the person said to write, what they reply to, or what
+/// they wrote so far.
+fn can_write(writing: &Writing) -> bool {
+    !writing.assist.instructions.text.trim().is_empty() || !writing.draft.quoted().is_empty() || has_own_text(writing)
 }
 
 /// Whether the person has written anything of their own to write from.

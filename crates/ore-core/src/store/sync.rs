@@ -11,7 +11,8 @@
 //! and its server's copy, known by the draft's id, is no more than that: it changes how the draft
 //! is filed and flagged, never what it says. Another copy of it in Drafts is one an upload in doubt
 //! left there, and goes from the server. Once its server has its latest save, the draft goes when
-//! its copy does, deleted or sent elsewhere.
+//! its copy does, deleted or sent elsewhere, and gives way to it when it was written over there:
+//! under another name, as most servers do, or in place ([`Wording`]).
 //!
 //! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
 //! up to the present ([`Progress::caught_up`]): a first read and a reset read what was there
@@ -22,12 +23,12 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use crate::{
-    AccountId, Applied, Category, Change, ChangeSet, DraftId, Header, MailStore, Mailbox, MailboxId, MailboxRole,
-    Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
-    StoreError, SyncCursor, SyncScope, SyncState,
+    AccountId, Applied, Category, Change, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole,
+    Message, MessageId, NewMessage, Placement, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope,
+    ServerCopy, StoreError, SyncCursor, SyncScope, SyncState, Wording,
 };
 
-use super::{filing, message_id};
+use super::{filing, message_id, same_message_id};
 
 impl MailStore {
     /// Message `id`'s copy on its server, when it is synced.
@@ -181,20 +182,43 @@ impl MailStore {
     /// of the message of that name here, or of the stand-in it is the server's copy of, or as the
     /// copy of a draft written here. Gives the message when it came in whole, with an id of its own.
     fn upsert(&mut self, account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Option<Inserted> {
-        let copy =
-            ServerCopy { reference: header.reference.clone(), mailboxes: mailboxes.clone(), flags: header.flags };
-        let known = self.servers.named(account, &copy.reference);
-        if self.is_drafts_copy(account, known, &copy, header.draft_id.as_ref(), header.received) {
+        let mut copy = ServerCopy {
+            reference: header.reference.clone(),
+            mailboxes: mailboxes.clone(),
+            flags: header.flags,
+            wording: None,
+        };
+        let mut known = self.servers.named(account, &copy.reference);
+        let mut gives_way = false;
+        if let Some(id) = known {
+            match self.draft_as_listed(id, &header) {
+                Listed::NoDraft => {}
+                Listed::Same => {
+                    copy.wording = self.wording_to_keep(account, id, &header);
+                    self.show_server_state(account, id, copy);
+                    return None;
+                }
+                Listed::WrittenOver => gives_way = true,
+                Listed::Sent if self.is_uploading(id) => {
+                    // Saved here since, the draft goes on without the copy that is mail sent now.
+                    self.servers.forget_copy(account, id);
+                    self.journal.messages.insert(id);
+                    known = None;
+                }
+                Listed::Sent => gives_way = true,
+            }
+        } else if self.is_drafts_copy(account, &copy, &header) {
             return None;
         }
         let new = arriving(account, header, mailboxes);
         match known.and_then(|id| self.messages.get(&id)) {
-            Some(message) if says_the_same(message, &new) => {
+            Some(message) if !gives_way && says_the_same(message, &new) => {
                 let id = message.id;
                 // A server may say a message anew, and sorts it again where it sorts mail itself. Its
-                // size and list it says each time it lists it: one Ore kept before it kept those
-                // learns them so.
+                // size, its list and its Message-ID as written it says each time it lists it: one
+                // Ore kept before it kept those learns them so.
                 let said = Message {
+                    message_id: message_id(new.message_id),
                     preview: new.preview,
                     size: new.size.or(message.size),
                     list_id: new.list_id.or_else(|| message.list_id.clone()),
@@ -209,50 +233,82 @@ impl MailStore {
             _ => {
                 // The message of that name changed beyond what changes on a server, or is the
                 // stand-in for this one, named or not: either gives way to the server's.
-                if let Some(stale) = known.or_else(|| self.stand_in_for(account, &new)) {
+                let stale = known.or_else(|| self.stand_in_for(account, &new));
+                // To the person it is the message they flagged or filed all along.
+                let done = stale.and_then(|stale| self.done_here(stale));
+                if let Some(stale) = stale {
                     self.remove(stale);
                 }
                 let id = MessageId(self.last_message + 1);
                 self.insert_checked(id, new);
                 self.keep_copy(account, id, copy);
+                if let Some((change, since)) = done {
+                    self.show_over(id, Some(change));
+                    self.changed_here(id, since);
+                }
                 return Some(Inserted { id, named_anew: known.is_none() });
             }
         }
         None
     }
 
-    /// Whether `copy`, named `draft` (its draft id) by the server, which got it at `received`, is
-    /// a copy of a draft written here, and takes it as one: the draft's own, kept as its copy
-    /// while the draft says what it says, or another in Drafts, an upload in doubt left there,
-    /// which goes from the server. So does one of a draft that has left the account since: sent, it
-    /// would otherwise come back as a draft to send. `known` is the message of its name here.
-    fn is_drafts_copy(
-        &mut self,
-        account: AccountId,
-        known: Option<MessageId>,
-        copy: &ServerCopy,
-        draft: Option<&DraftId>,
-        received: Timestamp,
-    ) -> bool {
-        if let Some(id) = known {
-            let own = self.drafts.get(&id).is_some_and(|own| draft == Some(&own.id) || self.is_uploading(id));
-            if own {
-                self.show_server_state(account, id, copy.clone());
-            }
-            return own;
+    /// What the person did to message `id` that its server hasn't answered yet, and when they last
+    /// did: over the server's copy of it, or, for a stand-in, over how it was filed. None for one
+    /// that stands as it was.
+    fn done_here(&self, id: MessageId) -> Option<(Change, Timestamp)> {
+        let message = self.messages.get(&id)?;
+        let organization = self.account(message.account)?.organization;
+        let before = match self.servers.copy(id) {
+            Some(copy) => copy.placement(),
+            None => self.stand_in_placement(message.account)?,
+        };
+        let since = self.servers.waiting.get(&id).copied().unwrap_or(message.received);
+        Change::between(&before, &Placement::of(message), organization).map(|change| (change, since))
+    }
+
+    /// What `header`, its server's word on message `id` under the name its copy has, says of the
+    /// draft written here that the message is filed as.
+    fn draft_as_listed(&self, id: MessageId, header: &Header) -> Listed {
+        let Some(draft) = self.drafts.get(&id) else { return Listed::NoDraft };
+        let in_drafts = self.drafts_on_server(draft.account).is_some_and(|drafts| header.mailboxes.contains(&drafts));
+        if !header.flags.contains(Flags::DRAFT) && !in_drafts {
+            return Listed::Sent;
         }
+        if self.is_uploading(id) {
+            return Listed::Same;
+        }
+        let wording = self.servers.copy(id).and_then(|copy| copy.wording.as_ref());
+        let as_before = wording.is_none_or(|wording| *wording == Wording::of(header));
+        if header.draft_id.as_ref() == Some(&draft.id) && as_before { Listed::Same } else { Listed::WrittenOver }
+    }
+
+    /// What `header` says, for later listings of the draft filed as message `id` to be held to:
+    /// none where a draft written over comes under another name, or while an upload is to replace
+    /// what the server has.
+    fn wording_to_keep(&self, account: AccountId, id: MessageId, header: &Header) -> Option<Wording> {
+        let in_place = self.account(account).is_some_and(|account| account.provider.changes_drafts_in_place());
+        (in_place && !self.is_uploading(id)).then(|| Wording::of(header))
+    }
+
+    /// Whether `copy`, whose name is new here and which the server lists as `header`, is a copy of a
+    /// draft written here, and takes it as one: the draft's own, kept as its copy while the draft
+    /// says what it says, or another in Drafts, an upload in doubt left there, which goes from the
+    /// server. So does one of a draft that has left the account since: sent, it would otherwise
+    /// come back as a draft to send.
+    fn is_drafts_copy(&mut self, account: AccountId, copy: &ServerCopy, header: &Header) -> bool {
         let drafts = self.mailbox_with_role(account, MailboxRole::Drafts).map(|drafts| drafts.id);
         let in_drafts = drafts.is_some_and(|drafts| copy.mailboxes.binary_search(&drafts).is_ok());
-        let Some(draft) = draft.filter(|_| in_drafts) else { return false };
+        let Some(draft) = header.draft_id.as_ref().filter(|_| in_drafts) else { return false };
         let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
         match own {
             Some(id) if self.servers.copy(id).is_none() => {
-                self.keep_copy(account, id, copy.clone());
-                self.changed_here(id, received);
+                let wording = self.wording_to_keep(account, id, header);
+                self.keep_copy(account, id, ServerCopy { wording, ..copy.clone() });
+                self.changed_here(id, header.received);
             }
             None if !self.servers.departed.contains(&(account, draft.clone())) => return false,
             // Due at once: it was there to delete from the moment the server had it.
-            Some(_) | None => self.doom_named(account, copy.reference.clone(), received),
+            Some(_) | None => self.doom_named(account, copy.reference.clone(), header.received),
         }
         true
     }
@@ -388,6 +444,19 @@ impl MailStore {
     }
 }
 
+/// What a server's word on its copy of a message says of the draft written here that the message is
+/// filed as.
+enum Listed {
+    /// The message is filed for no draft written here.
+    NoDraft,
+    /// The copy is of the draft as it is here, or of one whose latest save is yet to replace it.
+    Same,
+    /// The draft was written over elsewhere since its latest save was uploaded.
+    WrittenOver,
+    /// The draft was sent elsewhere: the copy is the message sent.
+    Sent,
+}
+
 /// A message a change set brought whole, its body yet to come.
 struct Inserted {
     id: MessageId,
@@ -471,8 +540,8 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
 }
 
 /// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags,
-/// preview and size (said by one server, not another) may differ, as they change on a server while the message stays itself, and a server
-/// that lists no files leaves those listed here as they are.
+/// preview and size (said by one server, not another) may differ, as they change on a server while
+/// the message stays itself, and a server that lists no files leaves those listed here as they are.
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
     message.from == new.from
         && message.to == new.to
@@ -481,7 +550,10 @@ fn says_the_same(message: &Message, new: &NewMessage) -> bool {
         && message.reply_to == new.reply_to
         && message.subject == new.subject
         && message.received == new.received
-        && message.message_id == message_id(new.message_id.clone())
+        && match (&message.message_id, &message_id(new.message_id.clone())) {
+            (Some(id), Some(said)) => same_message_id(id, said),
+            (id, said) => id == said,
+        }
         && message.in_reply_to == new.in_reply_to
         && message.references == new.references
         && message.thread_hint == new.thread_hint

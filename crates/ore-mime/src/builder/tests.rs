@@ -121,6 +121,28 @@ fn file_names_keep_their_own_words() {
 }
 
 #[test]
+fn a_file_name_kept_in_pieces_by_the_disk_goes_whole() {
+    // macOS hands names over with each syllable and accent taken apart.
+    assert_eq!(parameter("filename", "\u{1112}\u{1161}\u{11ab}.pdf"), "filename*0*=UTF-8''%ED%95%9C.pdf");
+    assert_eq!(parameter("filename", "re\u{301}sume\u{301}.pdf"), "filename*0*=UTF-8''r%C3%A9sum%C3%A9.pdf");
+}
+
+#[test]
+fn a_text_file_says_how_its_letters_are_written() {
+    let sent_type = |mime_type: &str, data: &[u8]| {
+        let built =
+            sent(&OutgoingMessage { attachments: vec![file("a.txt", mime_type, data)], ..outgoing("jane@x.com") });
+        let head = text(&built).split("name=\"a.txt\"").next().unwrap_or_default().to_owned();
+        head.rsplit("Content-Type: ").next().unwrap_or_default().trim_end().to_owned()
+    };
+    assert_eq!(sent_type("text/plain", "สวัสดี".as_bytes()), "text/plain; charset=utf-8;");
+    assert_eq!(sent_type("text/csv", "ชื่อ,เบอร์".as_bytes()), "text/csv; charset=utf-8;");
+    assert_eq!(sent_type("text/plain", b"plain"), "text/plain;", "ASCII is what a text is without a word on it");
+    assert_eq!(sent_type("text/plain", b"\xa1\xc3\xd8"), "text/plain;", "nor does Ore guess at another encoding");
+    assert_eq!(sent_type("application/json", "สวัสดี".as_bytes()), "application/json;");
+}
+
+#[test]
 fn file_name_parameters_fit_their_lines() {
     assert_eq!(parameter("filename", "a.pdf"), "filename=\"a.pdf\"");
     assert_eq!(parameter("filename", " \r\n "), "filename=\"attachment\"");

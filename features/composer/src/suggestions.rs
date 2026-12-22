@@ -66,7 +66,7 @@ impl Suggesting {
     }
 
     /// Whether it lists people for `field`.
-    fn shows(&self, field: Field) -> bool {
+    pub(crate) fn shows(&self, field: Field) -> bool {
         matches!(self, Self::Shown { field: shown, .. } if *shown == field)
     }
 }

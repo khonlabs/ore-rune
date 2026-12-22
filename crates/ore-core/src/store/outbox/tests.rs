@@ -4,8 +4,8 @@ use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, PERSONAL_SENT};
 use crate::store::sync::tests::{HOME, WORK, header, named, upserts};
 use crate::{
-    AccountId, Address, DraftId, Flags, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved, Scope, SyncScope,
-    Unsendable, outbox::Failure,
+    AccountId, Address, ChangeSet, DraftId, Flags, Header, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved,
+    Scope, SyncScope, Unsendable, outbox::Failure,
 };
 
 fn at(seconds: i64) -> Timestamp {
@@ -503,4 +503,62 @@ fn a_copy_to_file_is_work_left_undone_and_goes_with_its_account() {
     assert_eq!(store.sent_copy(id), None);
     assert!(store.file_due(at(99)).is_empty());
     assert!(store.take_changes().unqueued().any(|gone| gone == id));
+}
+
+/// An answer to `asked`, sent from HOME and taken by its server: the copy filed in Sent.
+fn answer_goes(store: &mut MailStore, asked: MessageId) -> MessageId {
+    let original = store.message(asked).unwrap().clone();
+    let prefill =
+        crate::compose::answer(store, &original, "", None, crate::Answer::Reply, &jiff::tz::TimeZone::UTC).unwrap();
+    let draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(HOME).unwrap());
+    let id = store.queue(draft, stamp(), at(0)).unwrap();
+    store.send_due(at(5));
+    store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap()
+}
+
+#[test]
+fn an_answer_to_a_message_taken_out_of_junk_joins_it_and_marks_it_answered() {
+    let mut store = filing();
+    let junk = SyncScope::Mailbox(crate::RemoteMailboxId::new("Junk"));
+    store.apply_changes(HOME, upserts(junk, vec![header("1", &["Junk"], 0)])).unwrap();
+    let asked = named(&store, HOME, "1");
+    let rescued = crate::MailIntent { action: crate::Action::MoveToInbox, messages: vec![asked] };
+    store.apply(&rescued, at(1)).unwrap();
+
+    let sent = answer_goes(&mut store, asked);
+    assert_eq!(store.message(sent).unwrap().thread, store.message(asked).unwrap().thread, "one conversation");
+    assert!(store.message(asked).unwrap().flags.contains(Flags::ANSWERED));
+}
+
+#[test]
+fn an_answer_joins_the_message_it_answers_though_one_about_something_else_named_it_first() {
+    let mut store = filing();
+    let inbox = || SyncScope::Mailbox(crate::RemoteMailboxId::new("INBOX"));
+    let later = Header {
+        subject: "Lunch".to_owned(),
+        references: vec!["1@example.com".to_owned()],
+        ..header("2", &["INBOX"], 10)
+    };
+    store.apply_changes(HOME, upserts(inbox(), vec![later])).unwrap();
+    let asked = Header { subject: "Budget".to_owned(), ..header("1", &["INBOX"], 0) };
+    store.apply_changes(HOME, upserts(inbox(), vec![asked])).unwrap();
+    let (asked, later) = (named(&store, HOME, "1"), named(&store, HOME, "2"));
+    let thread = |store: &MailStore, id| store.message(id).unwrap().thread;
+    assert_ne!(thread(&store, asked), thread(&store, later), "about something else");
+
+    let sent = answer_goes(&mut store, asked);
+    assert_eq!(thread(&store, sent), thread(&store, asked));
+    assert!(store.message(asked).unwrap().flags.contains(Flags::ANSWERED));
+
+    // The one that named it first goes, and takes nothing of the other's with it.
+    store
+        .apply_changes(HOME, ChangeSet { vanished: vec![crate::RemoteRef::new("2")], ..ChangeSet::new(inbox()) })
+        .unwrap();
+    let again = Header {
+        subject: "Re: Budget".to_owned(),
+        references: vec!["1@example.com".to_owned()],
+        ..header("3", &["INBOX"], 20)
+    };
+    store.apply_changes(HOME, upserts(inbox(), vec![again])).unwrap();
+    assert_eq!(thread(&store, named(&store, HOME, "3")), thread(&store, asked));
 }

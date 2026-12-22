@@ -93,4 +93,9 @@ fn wrong_credentials_are_refused_with_their_code() {
 fn quitting_minds_neither_answer_nor_silence() {
     client(&[], "221 Bye\r\n").quit();
     client(&[], "").quit();
+    let quitting = client(&[], "221 Bye\r\n");
+    let waits = std::sync::Arc::clone(&quitting.connection().waits);
+    quitting.quit();
+    let waited = waits.lock().unwrap().first().copied().flatten();
+    assert!(waited.is_some_and(|limit| limit.as_secs() <= 5), "the message went: {waited:?} is long enough for a bye");
 }

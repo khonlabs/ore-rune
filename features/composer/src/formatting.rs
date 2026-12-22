@@ -11,6 +11,8 @@
 //! ([`edit`], [`of`]). Only what mail carries is taken: what can't go in a message, such as code,
 //! is pasted as plain text.
 
+use std::ops::Range;
+
 use ore_core::Formatting;
 use ore_core::formatting::{Line, Mark, Marked};
 use ore_ui::{icons, space};
@@ -185,12 +187,22 @@ static COLOURS: [Colour; 6] = [
 /// The message's editor for `text`, formatted as `formatting` says, taking only what mail carries.
 pub(crate) fn edit(text: &str, formatting: &Formatting) -> TextEdit {
     let marks = formatting.marks.iter().map(|marked| MarkRange::new(marked.range.clone(), rune_mark(&marked.mark)));
-    let mut blocks: Vec<Block> = Vec::new();
-    let mut breaks = Vec::new();
-    for index in 0..text.split('\n').count() {
+    let (blocks, breaks) = blocks(formatting, text.split('\n').count(), 0, Block::Paragraph);
+    TextEdit::from_parts(text, marks.collect(), blocks).with_soft_breaks(breaks).allow_marks(KEPT_MARKS).allow_blocks([
+        Block::Bullet(0),
+        Block::Numbered(0),
+        Block::Quote,
+    ])
+}
+
+/// What each of the `count` lines `formatting` formats is in the editor, where they start at line `first`, and
+/// which of the editor's lines go on after a break in the item before them: `before`, for the first.
+fn blocks(formatting: &Formatting, count: usize, first: usize, before: Block) -> (Vec<Block>, Vec<u32>) {
+    let (mut blocks, mut breaks) = (Vec::with_capacity(count), Vec::new());
+    for index in 0..count {
         // What goes on after a break in an item is a line of the item.
-        let item = blocks.last().copied().filter(|block| block.list_level().is_some());
-        match (formatting.line(index), item, u32::try_from(index)) {
+        let item = Some(blocks.last().copied().unwrap_or(before)).filter(|block: &Block| block.list_level().is_some());
+        match (formatting.line(index), item, u32::try_from(first + index)) {
             (Line::Continued, Some(item), Ok(at)) => {
                 blocks.push(item);
                 breaks.push(at);
@@ -198,11 +210,7 @@ pub(crate) fn edit(text: &str, formatting: &Formatting) -> TextEdit {
             (line, ..) => blocks.push(block(line)),
         }
     }
-    TextEdit::from_parts(text, marks.collect(), blocks).with_soft_breaks(breaks).allow_marks(KEPT_MARKS).allow_blocks([
-        Block::Bullet(0),
-        Block::Numbered(0),
-        Block::Quote,
-    ])
+    (blocks, breaks)
 }
 
 /// How `body` is formatted, as the draft keeps it.
@@ -223,6 +231,50 @@ pub(crate) fn of(body: &TextEdit) -> Formatting {
         formatting.lines.pop();
     }
     formatting
+}
+
+/// Puts `text`, formatted as `formatted` says, over `target` of `body`, as one step to take back, and selects
+/// it. A line it shares with words around it stays what that line is.
+pub(crate) fn put_over(body: &mut TextEdit, target: Range<usize>, text: &str, formatted: &Formatting) {
+    let starts = body.text[..target.start].chars().next_back().is_none_or(|c| c == '\n');
+    let ends = body.text[target.end..].chars().next().is_none_or(|c| c == '\n');
+    let start = target.start;
+    let (first, count) = (body.text[..start].matches('\n').count(), text.split('\n').count());
+    let (lines, breaks) = blocks(formatted, count, first, body.blocks().get(first).copied().unwrap_or_default());
+    body.undo_group(|body| {
+        body.set_selection(target.start, target.end);
+        body.insert(text);
+        body.set_selection(start, start + text.len());
+        for mark in KEPT_MARKS {
+            body.remove_mark(&mark);
+        }
+        let mut at = start;
+        for (index, (words, line)) in text.split('\n').zip(lines).enumerate() {
+            if (index > 0 || starts) && (index + 1 < count || ends) {
+                body.set_selection(at, at + words.len());
+                body.set_block(line);
+            }
+            at += words.len() + 1;
+        }
+        let mut breaks = [body.soft_breaks(), &breaks].concat();
+        breaks.sort_unstable();
+        breaks.dedup();
+        body.set_soft_breaks(breaks);
+        for Marked { range, mark } in &formatted.marks {
+            let range = start + range.start..start + range.end;
+            match rune_mark(mark) {
+                rune::Mark::Pill(id) => {
+                    let label = body.text[range.clone()].to_owned();
+                    body.replace_with_pill(range, id, &label);
+                }
+                mark => {
+                    body.set_selection(range.start, range.end);
+                    body.set_mark(mark);
+                }
+            }
+        }
+    });
+    body.set_selection(start, start + text.len());
 }
 
 /// What a picture's pill is called in the editor: [`PICTURE`] and its Content-ID.

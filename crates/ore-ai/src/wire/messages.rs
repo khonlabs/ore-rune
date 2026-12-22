@@ -56,6 +56,14 @@ fn content(turn: &Turn) -> Value {
     Value::Array(blocks)
 }
 
+/// Whether `value`, an answer or an event of one coming, says the model stopped for want of room: in
+/// the answer, or in all it reads and writes at once.
+pub(super) fn is_cut_short(value: &Value) -> bool {
+    [&value["stop_reason"], &value["delta"]["stop_reason"]]
+        .into_iter()
+        .any(|reason| reason == "max_tokens" || reason == "model_context_window_exceeded")
+}
+
 /// The text the answer's text blocks hold, run together.
 pub(super) fn answer(value: &Value) -> Result<String, Failure> {
     if value["stop_reason"] == "refusal" {

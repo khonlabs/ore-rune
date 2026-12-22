@@ -160,7 +160,7 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
     let dock = host.dock_mut();
     match started {
         Some((mut writing, alert)) => {
-            let effect = opened_for.ahead_field().map_or(Effect::None, |field| writing.take_up(field, &ahead));
+            let effect = opened_for.ahead_field().map_or(Effect::None, |field| writing.take_up(field, ahead));
             let carrying = match opened_for {
                 Opened::Answer(_, Answer::Forward) => Carrying::Carried(writing.draft.files.clone()),
                 Opened::Answer(..) | Opened::Edit(_) | Opened::New => Carrying::Nothing,
@@ -194,7 +194,7 @@ pub(crate) fn go_on_without<H: ComposerHost>(host: &mut H, id: ComposerId, accou
     }
     let prefill = Prefill { body: saying, ..Prefill::default() };
     let mut writing = Writing::new(Draft::start(host.new_draft_id(), &prefill, account), None);
-    let effect = field.map_or(Effect::None, |field| writing.take_up(field, &ahead));
+    let effect = field.map_or(Effect::None, |field| writing.take_up(field, ahead));
     let dock = host.dock_mut();
     if let Some(composer) = dock.composer_mut(id) {
         composer.opened_for = Opened::New;

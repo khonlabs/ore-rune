@@ -3,7 +3,8 @@
 
 use std::ops::Range;
 
-use super::{Address, is_complete_address, is_envelope_path, single_line};
+use super::{Address, breaks_line, is_complete_address, is_envelope_path, single_line};
+use crate::filename::is_hidden;
 
 /// One entry of an address field.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,8 +107,8 @@ fn split_at_addresses(raw: &str, entry: Range<usize>, entries: &mut Vec<(Range<u
 /// The address `text` ends with in the brackets it opens at `open`, behind the name before them: none
 /// while they hold no address.
 fn named_in_brackets(text: &str, open: usize) -> Option<Address> {
-    let email = text[open + 1..].trim_end().strip_suffix('>')?.trim();
-    let is_address = email.contains('@') && is_envelope_path(email);
+    let email = clean_email(text[open + 1..].trim_end().strip_suffix('>')?);
+    let is_address = email.contains('@') && is_envelope_path(&email);
     is_address.then(|| envelope(text).unwrap_or_else(|| Address::new(clean_name(&text[..open]), email)))
 }
 
@@ -115,7 +116,8 @@ fn named_in_brackets(text: &str, open: usize) -> Option<Address> {
 /// none while the word is no address.
 fn named_by_last_word(text: &str, word: &str) -> Option<Address> {
     let name = text.trim().strip_suffix(word)?;
-    let email = word.trim_matches(['"', '\'', '(', ')', '[', ']']);
+    let email = clean_email(word);
+    let email = email.trim_matches(['"', '\'', '(', ')', '[', ']']);
     is_complete_address(email).then(|| Address::new(clean_name(name), email))
 }
 
@@ -191,7 +193,7 @@ fn parse_mailbox(raw: &str) -> Option<Address> {
     match brackets(text) {
         // "Name <address>".
         Brackets::One { open, close } => {
-            let email = text[open + 1..close].trim();
+            let email = clean_email(&text[open + 1..close]);
             return email.contains('@').then(|| Address::new(clean_name(&text[..open]), email));
         }
         Brackets::Unclear => return None,
@@ -204,8 +206,16 @@ fn parse_mailbox(raw: &str) -> Option<Address> {
         }
         _ => (text.to_owned(), String::new()),
     };
-    let email = email.trim();
+    let email = clean_email(&email);
     email.contains('@').then(|| Address::new(name, email))
+}
+
+/// An address as it reads: without the marks of direction, the zero-width spaces and the like that
+/// come along with one copied from another program or a web page. No one sees them there, and no
+/// server takes mail for an address with them. Joiners stay: a domain may be spelled with them.
+fn clean_email(raw: &str) -> String {
+    let seen: String = raw.chars().filter(|&c| breaks_line(c) || !is_hidden(c)).collect();
+    seen.trim().to_owned()
 }
 
 /// Where an entry's `<address>` is.

@@ -102,6 +102,12 @@ impl Provider {
         }
     }
 
+    /// Whether a draft written over elsewhere keeps its name on the account's server, as Outlook's
+    /// do, so that only what it says tells. Any other server names each save of a draft anew.
+    pub fn changes_drafts_in_place(&self) -> bool {
+        matches!(self, Self::Microsoft(_))
+    }
+
     /// Whether the account's server sorts mail into the Inbox's categories and marks what matters
     /// itself, and finds it by both, as Gmail's do. Elsewhere Ore sorts it ([`Category::guess`](crate::Category::guess)).
     pub fn sorts_mail(&self) -> bool {

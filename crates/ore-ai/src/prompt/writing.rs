@@ -40,6 +40,9 @@ pub enum Rewrite {
     Translate(Language),
 }
 
+/// The most characters a model reads of the person's own notes for a message, of all it reads at
+/// once: they are short, and the conversation it answers gets the rest.
+pub(super) const MOST_NOTES: usize = MOST_READ / 4;
 /// The most characters of a style guide a model reads: more than any Ore writes.
 const MOST_STYLE: usize = 2_000;
 
@@ -99,7 +102,12 @@ impl Rewrite {
 /// The words to ask a model in to write a message for `context`, as `instructions` say.
 pub(super) fn write(instructions: &str, context: &Context) -> Prompt {
     Prompt::once(
-        format!("{GROUND_RULES} {SAME_LANGUAGE}\n\n{}{}", writing_rules(context), style_rule(&context.style)),
+        format!(
+            "{GROUND_RULES} {SAME_LANGUAGE}\n\n{}{}{}",
+            writing_rules(context),
+            kept_rule(&context.draft),
+            style_rule(&context.style)
+        ),
         write_request(instructions, context),
     )
 }
@@ -111,12 +119,23 @@ pub(super) fn rewrite(text: &str, how: Rewrite, context: &Context) -> Prompt {
     Prompt::once(
         format!(
             "{GROUND_RULES}{language}\n\n{} Answer with the rewritten text alone, as it would stand in the \
-             email{}.{style}",
+             email{}.{}{style}",
             how.instruction(),
-            if context.signs { ", without adding a signature" } else { "" }
+            if context.signs { ", without adding a signature" } else { "" },
+            kept_rule(text)
         ),
         fenced("text", &fit(text, MOST_READ)),
     )
+}
+
+/// What a model is told of the links and pictures in `text`, the person's own words, for them to come back
+/// in its answer; nothing where there are none.
+fn kept_rule(text: &str) -> &'static str {
+    if !text.contains("](") && !text.contains("[image: ") {
+        return "";
+    }
+    " In the person's text, [words](address) is a link and [image: name] a picture. Keep each of them where \
+     it belongs, and leave its address or name exactly as it is."
 }
 
 /// How the model writes a message for `context`.
@@ -178,17 +197,16 @@ fn write_request(instructions: &str, context: &Context) -> String {
     });
     request.push_str(instructions);
     request.push('\n');
-    // The conversation gets most of what a model reads; the person's notes are short.
     let draft = context.draft.trim();
     if !draft.is_empty() {
         request.push_str("\nThe person's notes so far, to build on:\n");
-        request.push_str(&fenced("draft", &fit(draft, MOST_READ / 4)));
+        request.push_str(&fenced("draft", &fit(draft, MOST_NOTES)));
         request.push('\n');
     }
     let quoted = context.quoted.trim();
     if !quoted.is_empty() {
         request.push_str("\nThe conversation this replies to:\n");
-        request.push_str(&fenced("conversation", &fit(quoted, MOST_READ - MOST_READ / 4)));
+        request.push_str(&fenced("conversation", &fit(quoted, MOST_READ - MOST_NOTES)));
         request.push('\n');
     }
     request

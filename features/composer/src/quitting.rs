@@ -12,7 +12,7 @@ use crate::leaving::loses;
 pub enum Quit {
     /// Nothing of that message is lost by quitting any more, or the person let it go.
     GoOn,
-    /// The person stays with it.
+    /// The person stays with it, or has something to read of it first.
     Stay,
 }
 
@@ -29,7 +29,8 @@ pub(crate) fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
 
 /// What came of the question quitting waits on: none while it is asked, or nothing waits. A
 /// composer that came over the one asking has the person stay, for quitting not to follow whenever
-/// they next close that one.
+/// they next close that one; so does one that tells them something in the question's place, a file
+/// that couldn't be attached say, which they would never read.
 pub(crate) fn answered<H: ComposerHost>(host: &mut H) -> Option<Quit> {
     let dock = host.dock();
     let id = dock.quit_waiting_on()?;
@@ -37,7 +38,7 @@ pub(crate) fn answered<H: ComposerHost>(host: &mut H) -> Option<Quit> {
     if dock.front() == Some(id) && composer.is_some_and(|composer| composer.is_closing()) {
         return None;
     }
-    let stays = composer.is_some_and(|composer| loses(host, composer).is_some());
+    let stays = composer.is_some_and(|composer| composer.is_telling() || loses(host, composer).is_some());
     host.dock_mut().quit_waits_on(None);
     Some(if stays { Quit::Stay } else { Quit::GoOn })
 }

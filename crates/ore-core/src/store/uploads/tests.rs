@@ -1,10 +1,12 @@
 use crate::fixture::{self, PERSONAL};
-use crate::store::sync::tests::{HOME, at, header, listed, mailbox, name, named, reference, store, upserts};
+use crate::store::sync::tests::{
+    HOME, at, header, home_listing, listed, mailbox, name, named, reference, store, upserts,
+};
 use crate::store::tests::saved;
 use crate::{
-    Account, AccountId, Action, Applied, Call, Change, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent,
-    MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Prefill, Provider, SaveOutcome, ServerCopy, Stage, Stamp,
-    SyncScope, Upload, Work,
+    Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
+    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Prefill, Provider, SaveOutcome, ServerCopy,
+    Stage, Stamp, SyncScope, Upload, Work,
 };
 
 fn draft(store: &MailStore, text: &str) -> Draft {
@@ -22,6 +24,15 @@ fn stamp(seconds: i64) -> Stamp {
 /// HOME's draft saved at `seconds`, saying `text`.
 fn save(store: &mut MailStore, text: &str, seconds: i64) -> MessageId {
     store.save_draft(draft(store, text), None, stamp(seconds)).unwrap()
+}
+
+/// HOME an Outlook account, which changes a draft in place, under the name it has.
+fn outlook() -> MailStore {
+    let mut store = MailStore::new();
+    let account = Account::new(HOME, Provider::Microsoft(Directory::Personal), "me@home.example", "Me");
+    store.add_account(account, Vec::new()).unwrap();
+    store.replace_mailboxes(HOME, home_listing()).unwrap();
+    store
 }
 
 /// The one draft HOME has to upload at `seconds`.
@@ -102,7 +113,10 @@ fn once_its_server_has_it_the_copy_saved_is_the_drafts_copy_there() {
     let id = uploaded(&mut store);
     let drafts = mailbox(&store, HOME, "Drafts");
     let flags = Flags::SEEN.union(Flags::DRAFT);
-    assert_eq!(store.server_copy(id), Some(&ServerCopy { reference: reference("D1"), mailboxes: vec![drafts], flags }));
+    assert_eq!(
+        store.server_copy(id),
+        Some(&ServerCopy { reference: reference("D1"), mailboxes: vec![drafts], flags, wording: None })
+    );
     assert_eq!(store.upload(id), None);
     assert_eq!(store.waiting_since(id), None, "nothing else to ask");
     assert_eq!(store.pending_work(HOME).drafts, 0, "the server has it");
@@ -144,6 +158,24 @@ fn a_draft_saved_again_while_its_upload_is_on_its_way_is_uploaded_again_once_ans
     let second = claim(&mut store, 12);
     assert_eq!(second.copy.text, "Friday at noon?");
     assert_eq!(second.replacing, Some(reference("D1")));
+}
+
+#[test]
+fn once_the_person_turns_from_ore_a_draft_goes_without_waiting_out_its_hold() {
+    let mut store = store();
+    save(&mut store, "Friday?", 0);
+    assert_eq!(store.unsent_drafts(HOME), 1);
+    store.end_hold(at(1));
+    let first = claim(&mut store, 1);
+
+    store.answer_save(&first, SaveOutcome::Later, at(2));
+    let next_try = store.requests_due(HOME);
+    store.end_hold(at(3));
+    assert_eq!(store.requests_due(HOME), next_try, "a server out of reach isn't asked any sooner");
+
+    let again = claim(&mut store, 60);
+    refused(&mut store, &again, 61);
+    assert_eq!(store.unsent_drafts(HOME), 0, "one refused goes nowhere");
 }
 
 #[test]
@@ -332,6 +364,56 @@ fn once_its_server_has_it_a_draft_written_over_elsewhere_gives_way() {
 }
 
 #[test]
+fn a_draft_written_over_elsewhere_in_place_gives_way() {
+    let mut store = outlook();
+    let id = uploaded(&mut store);
+    // In its server's words, as the server has it from Ore's upload.
+    let as_uploaded = copy_in_drafts("D1", Some("D-1"), 6);
+    let read = |store: &mut MailStore, header: Header| {
+        store.apply_changes(HOME, account_changes(vec![header], vec![])).unwrap();
+        named(store, HOME, "D1")
+    };
+    assert_eq!(read(&mut store, as_uploaded.clone()), id);
+    let flagged = Header { flags: as_uploaded.flags.union(Flags::FLAGGED), ..as_uploaded.clone() };
+    assert_eq!(read(&mut store, flagged), id, "flagged elsewhere, it says what it said");
+
+    let mut store = MailStore::restore(saved(&store.take_changes())).unwrap();
+    let written_over = Header { preview: "Saturday instead?".to_owned(), ..as_uploaded };
+    let other = read(&mut store, written_over.clone());
+    assert_ne!(other, id, "Outlook changes a draft in place, under its name");
+    assert_eq!(store.message(other).unwrap().preview, "Saturday instead?");
+    assert_eq!((store.draft(other), store.message(id)), (None, None), "a draft written elsewhere now");
+    assert_eq!(read(&mut store, written_over), other, "listed again, it is the same message");
+    assert_eq!(store.claim(HOME, at(60)), [], "nothing goes from the server");
+}
+
+#[test]
+fn a_draft_sent_elsewhere_in_place_is_the_message_sent() {
+    let mut store = outlook();
+    let id = uploaded(&mut store);
+    let sent = Header {
+        flags: Flags::SEEN,
+        message_id: Some("sent@example.com".to_owned()),
+        // Its server files what it sends there.
+        mailboxes: vec![name("Projects")],
+        ..copy_in_drafts("D1", Some("D-1"), 30)
+    };
+    store.apply_changes(HOME, account_changes(vec![sent.clone()], vec![])).unwrap();
+    let message = named(&store, HOME, "D1");
+    assert_eq!(store.message(message).unwrap().subject, "What the server says");
+    assert_eq!((store.draft(message), store.message(id)), (None, None), "no draft is left to send again");
+
+    // Saved here since, that save is a draft still, and never takes the sent message's place.
+    let mut store = outlook();
+    let id = uploaded(&mut store);
+    save(&mut store, "Friday at noon?", 20);
+    store.apply_changes(HOME, account_changes(vec![sent], vec![])).unwrap();
+    assert_ne!(named(&store, HOME, "D1"), id);
+    assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Friday at noon?"));
+    assert_eq!(claim(&mut store, 25).replacing, None, "the message sent stays on the server");
+}
+
+#[test]
 fn a_flag_changed_while_a_draft_waits_to_be_uploaded_goes_with_it() {
     let mut store = store();
     let id = save(&mut store, "Friday?", 0);
@@ -457,4 +539,20 @@ fn a_draft_refused_is_still_refused_once_ore_opens_again() {
     let restored = MailStore::restore(saved(&store.take_changes())).unwrap();
     assert_eq!(restored.upload(id), Some(&Upload::Refused { why: "Too large.".to_owned() }));
     assert_eq!(restored.requests_due(HOME), None);
+}
+
+#[test]
+fn a_draft_deleted_for_good_never_comes_back_from_an_upload_in_doubt() {
+    let mut store = store();
+    let id = save(&mut store, "Friday?", 0);
+    let unanswered = claim(&mut store, 5);
+    store.answer_save(&unanswered, SaveOutcome::Later, at(6));
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&MailIntent { action, messages: vec![id] }, at(7)).unwrap();
+    }
+
+    let drafts = SyncScope::Mailbox(name("Drafts"));
+    store.apply_changes(HOME, upserts(drafts, vec![copy_in_drafts("D1", Some("D-1"), 5)])).unwrap();
+    assert_eq!(store.message_named(HOME, &reference("D1")), None);
+    assert_eq!(store.claim(HOME, at(8)), [delete(&["D1"])]);
 }

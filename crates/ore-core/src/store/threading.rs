@@ -4,9 +4,8 @@
 //! conversation about something else.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 
-use crate::{AccountId, MessageId, NewMessage, ThreadId};
+use crate::{AccountId, Message, MessageId, NewMessage, ThreadId};
 
 /// Message ids beyond this many in a `References` header are ignored, except the root: a long
 /// list conversation names hundreds, and the root and the nearest ancestors decide it.
@@ -30,6 +29,44 @@ struct Thread {
     tokens: Vec<Token>,
 }
 
+/// What a message says of the conversation it belongs to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Named<'a> {
+    account: AccountId,
+    subject: &'a str,
+    /// The provider's conversation id.
+    hint: Option<&'a str>,
+    message_id: Option<&'a str>,
+    in_reply_to: Option<&'a str>,
+    references: &'a [String],
+}
+
+impl<'a> From<&'a NewMessage> for Named<'a> {
+    fn from(message: &'a NewMessage) -> Self {
+        Self {
+            account: message.account,
+            subject: &message.subject,
+            hint: message.thread_hint.as_deref(),
+            message_id: message.message_id.as_deref(),
+            in_reply_to: message.in_reply_to.as_deref(),
+            references: &message.references,
+        }
+    }
+}
+
+impl<'a> From<&'a Message> for Named<'a> {
+    fn from(message: &'a Message) -> Self {
+        Self {
+            account: message.account,
+            subject: &message.subject,
+            hint: message.thread_hint.as_deref(),
+            message_id: message.message_id.as_deref(),
+            in_reply_to: message.in_reply_to.as_deref(),
+            references: &message.references,
+        }
+    }
+}
+
 /// Where a new message went: its conversation, and the messages of conversations it joined
 /// together, which now belong to it too.
 pub(crate) struct Joined {
@@ -41,17 +78,20 @@ pub(crate) struct Joined {
 pub(crate) struct Threads {
     next: u64,
     by_token: HashMap<(AccountId, Token), ThreadId>,
+    /// The messages that have each `Message-ID`, normalised, rather than name it: those whose word
+    /// on it counts, junk's left out.
+    carriers: HashMap<(AccountId, String), Vec<MessageId>>,
     threads: HashMap<ThreadId, Thread>,
 }
 
 impl Threads {
     /// Puts `id` in a conversation. `trusted` is false for mail filed as junk, whose references
     /// could be forged to slip it into a real conversation: it joins only by the provider's id.
-    pub fn join(&mut self, id: MessageId, message: &NewMessage, trusted: bool) -> Joined {
+    pub fn join(&mut self, id: MessageId, message: Named<'_>, trusted: bool) -> Joined {
         let account = message.account;
-        let hint = message.thread_hint.as_deref().map(str::trim).filter(|h| !h.is_empty()).map(str::to_owned);
+        let hint = message.hint.map(str::trim).filter(|h| !h.is_empty()).map(str::to_owned);
         let tokens = tokens(message, hint.as_deref(), trusted);
-        let subject = base_subject(&message.subject);
+        let subject = base_subject(message.subject);
 
         let mut candidates: Vec<ThreadId> = Vec::new();
         for token in &tokens {
@@ -93,20 +133,51 @@ impl Threads {
                 thread.hint = hint;
             }
             thread.members.push(id);
-            for token in tokens {
-                if let Entry::Vacant(slot) = self.by_token.entry((account, token.clone())) {
-                    slot.insert(winner);
-                    thread.tokens.push(token);
-                }
+        }
+        // A Message-ID belongs to the conversation of the message that has it, whichever message,
+        // about something else, named it before that one came.
+        let own = message.message_id.filter(|_| trusted).map(normalize_message_id).filter(|own| !own.is_empty());
+        let comes_first = own.as_ref().is_some_and(|own| self.carriers(account, own).is_empty());
+        for token in tokens {
+            let is_own = matches!((&token, &own), (Token::MessageId(id), Some(own)) if id == own);
+            if (is_own && comes_first) || !self.by_token.contains_key(&(account, token.clone())) {
+                self.claim(account, token, winner);
             }
+        }
+        if let Some(own) = own {
+            self.carriers.entry((account, own)).or_default().push(id);
         }
         Joined { thread: winner, moved }
     }
 
-    /// Takes `id` out of `thread`, forgetting the conversation once it is empty.
-    pub fn leave(&mut self, id: MessageId, thread: ThreadId) {
+    /// Has `token` lead to `thread`, and to no other.
+    fn claim(&mut self, account: AccountId, token: Token, thread: ThreadId) {
+        let was = self.by_token.insert((account, token.clone()), thread);
+        if was == Some(thread) {
+            return;
+        }
+        if let Some(was) = was.and_then(|was| self.threads.get_mut(&was)) {
+            was.tokens.retain(|t| *t != token);
+        }
+        if let Some(thread) = self.threads.get_mut(&thread) {
+            thread.tokens.push(token);
+        }
+    }
+
+    /// Takes `message` out of its conversation, forgetting that once it is empty.
+    pub fn leave(&mut self, message: &Message) {
+        if let Some(own) = message.message_id.as_deref().map(normalize_message_id) {
+            let key = (message.account, own);
+            if let Some(carriers) = self.carriers.get_mut(&key) {
+                carriers.retain(|id| *id != message.id);
+                if carriers.is_empty() {
+                    self.carriers.remove(&key);
+                }
+            }
+        }
+        let thread = message.thread;
         let Some(t) = self.threads.get_mut(&thread) else { return };
-        t.members.retain(|m| *m != id);
+        t.members.retain(|id| *id != message.id);
         if t.members.is_empty()
             && let Some(t) = self.threads.remove(&thread)
         {
@@ -121,17 +192,16 @@ impl Threads {
     pub fn forget(&mut self, account: AccountId) {
         self.threads.retain(|_, thread| thread.account != account);
         self.by_token.retain(|(of, _), _| *of != account);
+        self.carriers.retain(|(of, _), _| *of != account);
     }
 
     pub fn members(&self, thread: ThreadId) -> &[MessageId] {
         self.threads.get(&thread).map_or(&[], |t| t.members.as_slice())
     }
 
-    /// The members of `account`'s conversation that `message_id`, normalised, belongs to or is
-    /// named by: where a message of that id is, when one is.
-    pub fn conversation_naming(&self, account: AccountId, message_id: &str) -> &[MessageId] {
-        let token = (account, Token::MessageId(message_id.to_owned()));
-        self.by_token.get(&token).map_or(&[], |&thread| self.members(thread))
+    /// `account`'s messages whose `Message-ID` is `message_id`, junk's left out.
+    pub fn carriers(&self, account: AccountId, message_id: &str) -> &[MessageId] {
+        self.carriers.get(&(account, normalize_message_id(message_id))).map_or(&[], Vec::as_slice)
     }
 
     fn open(&mut self, account: AccountId, subject: String, hint: Option<String>) -> ThreadId {
@@ -163,7 +233,7 @@ impl Threads {
 
 /// The tokens a message can join a conversation by: the provider's id first, then its own id and
 /// its parent, then the root and nearest ancestors. Untrusted mail offers only the provider's id.
-fn tokens(message: &NewMessage, hint: Option<&str>, trusted: bool) -> Vec<Token> {
+fn tokens(message: Named<'_>, hint: Option<&str>, trusted: bool) -> Vec<Token> {
     let mut tokens = Vec::new();
     if let Some(hint) = hint {
         tokens.push(Token::Native(hint.to_owned()));
@@ -171,13 +241,14 @@ fn tokens(message: &NewMessage, hint: Option<&str>, trusted: bool) -> Vec<Token>
     if !trusted {
         return tokens;
     }
-    let refs = &message.references;
-    let references: Vec<&String> = if refs.len() > MAX_REFERENCES + 1 {
-        refs.iter().take(1).chain(&refs[refs.len() - MAX_REFERENCES..]).collect()
+    let refs = message.references;
+    let (root, nearest) = if refs.len() > MAX_REFERENCES + 1 {
+        (&refs[..1], &refs[refs.len() - MAX_REFERENCES..])
     } else {
-        refs.iter().collect()
+        (&refs[..0], refs)
     };
-    let ids = message.message_id.iter().chain(message.in_reply_to.iter()).chain(references);
+    let references = root.iter().chain(nearest).map(String::as_str);
+    let ids = message.message_id.into_iter().chain(message.in_reply_to).chain(references);
     for raw in ids {
         let id = normalize_message_id(raw);
         if id.is_empty() {
@@ -191,9 +262,21 @@ fn tokens(message: &NewMessage, hint: Option<&str>, trusted: bool) -> Vec<Token>
     tokens
 }
 
-/// A `Message-ID` as compared: no angle brackets or surrounding space, any case.
+/// A `Message-ID` without the angle brackets and space around it, as its message wrote it.
+pub(crate) fn bare_message_id(raw: &str) -> &str {
+    raw.trim().trim_start_matches('<').trim_end_matches('>').trim()
+}
+
+/// A `Message-ID` as compared: no angle brackets or surrounding space, any case. Only to compare by:
+/// what goes out names a message as it was written ([`Message::message_id`]), which is what others
+/// compare, case and all.
 pub fn normalize_message_id(raw: &str) -> String {
-    raw.trim().trim_start_matches('<').trim_end_matches('>').trim().to_lowercase()
+    bare_message_id(raw).to_lowercase()
+}
+
+/// Whether `a` and `b` are one `Message-ID`, however either is written.
+pub(crate) fn same_message_id(a: &str, b: &str) -> bool {
+    normalize_message_id(a) == normalize_message_id(b)
 }
 
 /// A subject reduced to what names the conversation: list tags (`[dev]`) and reply or forward

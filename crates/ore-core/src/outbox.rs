@@ -15,7 +15,7 @@
 use jiff::Timestamp;
 
 use crate::retry::wait_after;
-use crate::{AccountId, Draft, OutboxId, RemoteRef, Stage, Stamp};
+use crate::{AccountId, Draft, MessageId, OutboxId, RemoteRef, Stage, Stamp};
 
 /// What an interrupted try is said to have run into, when Ore opens again.
 const CLOSED_WHILE_SENDING: &str = "Ore closed before the server answered.";
@@ -50,6 +50,9 @@ pub struct SentCopy {
     /// again, the same bytes each try sent.
     pub draft: Draft,
     pub stamp: Stamp,
+    /// The message filed here in Sent for it, until the server's copy takes that one's place: none
+    /// for one an earlier Ore sent.
+    pub filed_as: Option<MessageId>,
     /// Where filing it stands.
     pub stage: Stage,
 }

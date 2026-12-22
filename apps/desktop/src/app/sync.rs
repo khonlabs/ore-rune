@@ -206,6 +206,7 @@ impl Syncs {
     fn poll(&mut self, store: &mut MailStore, now: Timestamp) -> Polled {
         let mut polled = Polled::default();
         self.follow(store, now, &mut polled.problems);
+        self.take_surveys(store, now);
         let mut stopped = Vec::new();
         let mut ahead = Vec::new();
         for (&account, line) in &mut self.lines {
@@ -233,7 +234,7 @@ impl Syncs {
         let finished = self.take_downloads(store);
         (polled.downloaded, polled.sourced) = (finished.downloaded, finished.sourced);
         polled.changed |= self.take_search_answers(store);
-        self.poll_surveys(store, now);
+        self.ask_surveys(store, now);
         polled
     }
 

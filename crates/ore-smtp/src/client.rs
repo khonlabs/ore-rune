@@ -2,10 +2,11 @@
 //! signing in. Each command waits for its reply before the next goes.
 
 use std::io::{BufReader, Read, Write};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use ore_net::stream::Private;
+use ore_net::stream::{Private, Wait};
 
 use crate::Error;
 use crate::reply::{self, Reply};
@@ -14,6 +15,10 @@ use crate::reply::{self, Reply};
 /// a name of its own send. `localhost` would be a name that isn't the client's, which some servers
 /// score as spam.
 const HELLO: &str = "EHLO [127.0.0.1]";
+
+/// How long a server may take to say goodbye. What was asked of it is answered by then, and whoever
+/// asked waits to hear.
+const QUIT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A conversation with a server over `S`.
 pub struct Client<S: Read + Write> {
@@ -96,11 +101,6 @@ impl<S: Read + Write> Client<S> {
         Ok(self.connection.into_inner())
     }
 
-    /// Ends the conversation, politely: the server's answer, or its silence, changes nothing.
-    pub fn quit(mut self) {
-        self.command("QUIT", &[221]).ok();
-    }
-
     /// Sends `line` and reads its reply, which must have one of the `expected` codes.
     pub(crate) fn command(&mut self, line: &str, expected: &[u16]) -> Result<Reply, Error> {
         self.write(format!("{line}\r\n").as_bytes())?;
@@ -116,6 +116,15 @@ impl<S: Read + Write> Client<S> {
     pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let connection = self.connection.get_mut();
         connection.write_all(bytes).and_then(|()| connection.flush()).map_err(reply::broken)
+    }
+}
+
+impl<S: Read + Write + Wait> Client<S> {
+    /// Ends the conversation, politely: the server's answer, or its silence, changes nothing, so
+    /// neither is waited for longer than [`QUIT_TIMEOUT`].
+    pub fn quit(mut self) {
+        self.connection().wait_up_to(Some(QUIT_TIMEOUT)).ok();
+        self.command("QUIT", &[221]).ok();
     }
 }
 

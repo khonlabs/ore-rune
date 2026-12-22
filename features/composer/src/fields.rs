@@ -88,7 +88,7 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .wrap_anywhere()
         .rows(rows)
         .label(Field::Body.name())
-        .reveal_caret_on_focus(true)
+        .reveal_caret_on_focus(!writing.comes_up)
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
         .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, Field::Body, tx))
         .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| {
@@ -167,8 +167,11 @@ fn labelled(k: &Kit, label: &str, control: El) -> El {
 /// A header field. Given the keyboard by a key, an alert or Tab while a long message has scrolled
 /// it out of view, it scrolls back into view, so nothing is typed where it can't be seen.
 fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &Kit) -> El {
-    let mut input =
-        TextInput::new(writing.edit(field)).plain().width(None).label(field.name()).reveal_caret_on_focus(true);
+    let mut input = TextInput::new(writing.edit(field))
+        .plain()
+        .width(None)
+        .label(field.name())
+        .reveal_caret_on_focus(!writing.comes_up);
     input = match field {
         Field::To => input.placeholder(EXAMPLE).spellcheck(false),
         Field::Cc | Field::Bcc => input.spellcheck(false),

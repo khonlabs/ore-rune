@@ -100,6 +100,23 @@ impl MailStore {
         self.set_upload(id, Upload::Going { stamp, stage });
     }
 
+    /// How many of `account`'s drafts are on their way to its server, their latest saves here alone
+    /// until it has them. One it refused isn't: it waits for the person.
+    pub fn unsent_drafts(&self, account: AccountId) -> usize {
+        self.uploads_of(account).filter(|(_, upload)| upload.stage().is_some()).count()
+    }
+
+    /// Has each draft whose upload waits out the hold after its latest save go at `now`. One that
+    /// failed keeps to its next try.
+    pub(super) fn end_hold_of_uploads(&mut self, now: Timestamp) {
+        for (&id, upload) in &mut self.servers.uploads {
+            let Upload::Going { stage, .. } = upload else { continue };
+            if stage.tries() == 0 && step(stage, Event::Hurry(now)) != Effect::None {
+                self.journal.messages.insert(id);
+            }
+        }
+    }
+
     /// Whether the draft filed as message `id` waits to be uploaded, is on its way, or was
     /// refused: whether its latest save is here alone.
     pub(super) fn is_uploading(&self, id: MessageId) -> bool {
@@ -182,7 +199,11 @@ impl MailStore {
         if let Some(had) = had.filter(|had| *had != reference && Some(had) != save.replacing.as_ref()) {
             self.doom_named(account, had, now);
         }
-        self.keep_copy(account, id, ServerCopy { reference, mailboxes: vec![mailbox], flags: save.flags });
+        self.keep_copy(
+            account,
+            id,
+            ServerCopy { reference, mailboxes: vec![mailbox], flags: save.flags, wording: None },
+        );
         if stamp == save.stamp {
             self.drop_upload(id);
         } else {

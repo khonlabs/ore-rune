@@ -13,7 +13,8 @@
 //! those. A label deleted on Gmail since is on none of them any more, so taking it off is done
 //! already, while putting it on can't be: that turns the call down. Deleting for good puts a
 //! message in Trash, out of Spam, and Gmail empties Trash after 30 days: Ore isn't let delete mail
-//! itself (see [`SCOPES`](super::SCOPES)).
+//! itself (see [`SCOPES`](super::SCOPES)), but for drafts, which it is: one sent or discarded goes
+//! at once, and never turns up in Trash.
 //!
 //! A draft is kept in Gmail's own drafts, and the copy it replaces deleted. A reply, drafted or
 //! sent, joins the conversation of the message it answers, which Gmail finds by its Message-ID.
@@ -40,8 +41,12 @@ const MOST_AT_ONCE: usize = 1000;
 /// Does what `call` asks of each message it names. `labels` are the account's: a message moved is
 /// taken out of every one of them it isn't moved to.
 pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Result<(), ServerError> {
+    let left = match call.work {
+        Work::DeleteForever => delete_drafts(api, &call.references)?,
+        Work::Change(_) => call.references.clone(),
+    };
     let relabel = Relabel::of(&call.work, labels.listed()?);
-    let refused = match relabel.make(api, &call.references) {
+    let refused = match relabel.make(api, &left) {
         Err(refused @ ServerError::Refused(_)) => refused,
         made => return made,
     };
@@ -50,7 +55,7 @@ pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Result<(),
     if still_there == relabel || still_there.add != relabel.add {
         return Err(refused);
     }
-    still_there.make(api, &call.references)
+    still_there.make(api, &left)
 }
 
 /// What a call comes to at Gmail: the labels put on each message it names, and those taken off.
@@ -150,14 +155,14 @@ pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<R
     let answer = api.upload("/drafts", &json!({ "message": message }), source, cost::NEW_DRAFT).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
     if let Some(replaced) = &save.replacing {
-        delete_draft(api, replaced)?;
+        delete_drafts(api, std::slice::from_ref(replaced))?;
     }
     Ok(RemoteRef::new(draft.message.id))
 }
 
-/// Deletes the draft whose message Gmail calls `message`, unless Gmail no longer has it. Gmail
-/// deletes a draft by its own id, found among the drafts it lists.
-fn delete_draft(api: &Api, message: &RemoteRef) -> Result<(), ServerError> {
+/// Deletes the drafts among `messages`: the rest of them, which Gmail has as mail or not at all.
+/// Gmail deletes a draft by its own id, found among the drafts it lists.
+fn delete_drafts(api: &Api, messages: &[RemoteRef]) -> Result<Vec<RemoteRef>, ServerError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Drafts {
@@ -171,6 +176,7 @@ fn delete_draft(api: &Api, message: &RemoteRef) -> Result<(), ServerError> {
         id: String,
         message: Message,
     }
+    let mut left = messages.to_vec();
     let mut page_token: Option<String> = None;
     loop {
         let mut pairs = vec![("maxResults", DRAFTS_PAGE)];
@@ -178,13 +184,15 @@ fn delete_draft(api: &Api, message: &RemoteRef) -> Result<(), ServerError> {
         let page: Drafts = api
             .get(&format!("/drafts{}", query(&pairs)), cost::DRAFTS)?
             .ok_or_else(|| ServerError::Garbled("Gmail has no list of drafts.".to_owned()))?;
-        if let Some(draft) = page.drafts.iter().find(|draft| draft.message.id == message.as_str()) {
-            api.delete(&format!("/drafts/{}", draft.id), cost::DELETE_DRAFT)?;
-            return Ok(());
+        for draft in &page.drafts {
+            if let Some(at) = left.iter().position(|message| message.as_str() == draft.message.id) {
+                api.delete(&format!("/drafts/{}", draft.id), cost::DELETE_DRAFT)?;
+                left.remove(at);
+            }
         }
         match page.next_page_token {
-            Some(token) => page_token = Some(token),
-            None => return Ok(()),
+            Some(token) if !left.is_empty() => page_token = Some(token),
+            _ => return Ok(left),
         }
     }
 }

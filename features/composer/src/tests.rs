@@ -286,6 +286,18 @@ fn emptied_a_kept_draft_is_thrown_away_on_closing() {
 }
 
 #[test]
+fn emptied_a_kept_draft_is_thrown_away_as_the_window_goes_too() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| leave_all(host));
+    command(&mut rt, Key::Command('a'), false, false);
+    rt.key(KeyEvent { key: Key::Backspace, mods: Mods::default() });
+    settle(&mut rt);
+    rt.update(|host, _| leave_all(host));
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_none(), "it doesn't come back with Ore");
+}
+
+#[test]
 fn leaving_keeps_each_draft_changed_since_it_was_last_kept() {
     let mut rt = writing_new();
     type_text(&mut rt, "ploy@ore.example");
@@ -368,6 +380,45 @@ fn send_waits_for_a_recipient_and_says_what_is_wrong_with_one() {
     let [sent] = rt.state.sent.as_slice() else { panic!("one message sent") };
     assert_eq!(sent.to, "Ploy <ploy@ore.example>");
     assert!(rt.state.store.draft_message(&sent.id).is_some(), "kept in Drafts until it goes");
+}
+
+/// `text` as an input method shows it while the person composes it, no part of the field's text yet.
+pub(crate) fn compose(rt: &mut Runtime<Host>, text: &str) {
+    rt.ime(rune::Ime::Preedit(text.to_owned(), None, Vec::new()));
+    settle(rt);
+}
+
+/// A window with a message to Ploy that says "Hi " in it, the keyboard after that.
+fn saying_hi() -> Runtime<Host> {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    command(&mut rt, Key::Command('4'), false, true);
+    type_text(&mut rt, "Plan");
+    rt.update(|host, _| {
+        let id = host.dock.composers()[0].id;
+        host.dock.writing_mut(id).unwrap().focus(Field::Body);
+    });
+    settle(&mut rt);
+    type_text(&mut rt, "Hi ");
+    rt
+}
+
+#[test]
+fn a_word_still_being_composed_goes_with_the_message() {
+    let mut rt = saying_hi();
+    compose(&mut rt, "にほん");
+    command(&mut rt, Key::Command('d'), true, false);
+    let [sent] = rt.state.sent.as_slice() else { panic!("one message sent") };
+    assert!(sent.text.starts_with("Hi にほん"), "as the person saw it: {:?}", sent.text);
+}
+
+#[test]
+fn a_word_still_being_composed_is_kept_as_the_window_goes() {
+    let mut rt = saying_hi();
+    compose(&mut rt, "にほん");
+    rt.update(|host, _| leave_all(host));
+    let kept = rt.state.store.draft_message(&DraftId::new("D-1")).unwrap();
+    assert!(rt.state.store.draft(kept).unwrap().text.starts_with("Hi にほん"));
 }
 
 #[test]

@@ -268,6 +268,13 @@ fn draft(tx: &Transaction<'_>, message: MessageId, draft: Option<&Draft>) -> Res
         enclosures::column(draft.enclosure.as_ref()),
         formattings::column(&draft.formatting),
     ])?;
+    // Its files are kept as the message's; the name one goes by there is not always its own.
+    let mut given = tx.prepare_cached(
+        "UPDATE attachment SET given_name = ?3 WHERE message = ?1 AND position = ?2 AND name IS NOT ?3",
+    )?;
+    for (position, file) in draft.files.iter().enumerate() {
+        given.execute(params![id, key(position as u64)?, file.name])?;
+    }
     enclosures::save_pictures(tx, Pictures::Draft, id, draft.enclosure.as_ref())?;
     pictures::save(tx, Holder::Draft, id, draft)
 }
@@ -280,10 +287,15 @@ fn server_copy(tx: &Transaction<'_>, message: MessageId, copy: Option<&ServerCop
         return Ok(());
     };
     tx.prepare_cached(
-        "INSERT INTO server_copy (message, name, flags) VALUES (?1, ?2, ?3)
-         ON CONFLICT (message) DO UPDATE SET name = ?2, flags = ?3",
+        "INSERT INTO server_copy (message, name, flags, wording) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (message) DO UPDATE SET name = ?2, flags = ?3, wording = ?4",
     )?
-    .execute(params![id, copy.reference.as_str(), copy.flags.bits()])?;
+    .execute(params![
+        id,
+        copy.reference.as_str(),
+        copy.flags.bits(),
+        copy.wording.as_ref().map(|wording| wording.as_str()),
+    ])?;
     tx.prepare_cached("DELETE FROM server_filed WHERE message = ?1")?.execute([id])?;
     let mut filed = tx.prepare_cached("INSERT INTO server_filed (message, mailbox) VALUES (?1, ?2)")?;
     for mailbox in &copy.mailboxes {

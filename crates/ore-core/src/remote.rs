@@ -259,6 +259,34 @@ pub struct ServerCopy {
     /// Sorted, without repeats, as a message's own mailboxes are.
     pub mailboxes: Vec<MailboxId>,
     pub flags: Flags,
+    /// What it says, in its server's words, of a draft written here that the server would change in
+    /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): none
+    /// until the server lists it since its latest save was uploaded.
+    pub wording: Option<Wording>,
+}
+
+/// What a server's listing says a message says: who it is to, what about and how it starts, as
+/// text to keep and compare with the same server's later word on it. Its files are left out, as
+/// they may come after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wording(String);
+
+impl Wording {
+    /// One kept before, as [`as_str`](Self::as_str) gave it.
+    pub fn new(kept: impl Into<String>) -> Self {
+        Self(kept.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub(crate) fn of(header: &Header) -> Self {
+        let named = |addresses: &[Address]| addresses.iter().map(|to| to.email.as_str()).collect::<Vec<_>>().join(" ");
+        let lines =
+            [named(&header.to), named(&header.cc), named(&header.bcc), header.subject.clone(), header.preview.clone()];
+        Self(lines.join("\n"))
+    }
 }
 
 impl ServerCopy {
@@ -270,7 +298,7 @@ impl ServerCopy {
     /// The copy once the server has made `change` to it.
     pub fn changed_by(&self, change: &Change) -> Self {
         let Placement { mailboxes, flags } = change.applied_to(&self.placement());
-        Self { reference: self.reference.clone(), mailboxes, flags }
+        Self { mailboxes, flags, ..self.clone() }
     }
 }
 

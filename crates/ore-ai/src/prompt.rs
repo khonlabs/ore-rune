@@ -92,6 +92,17 @@ impl Prompt {
 }
 
 impl Task {
+    /// Whether a model reads all of the person's own text its answer takes the place of. What it
+    /// wouldn't read of a longer one, cut to what a model reads at once, would be lost.
+    pub fn reads_all_it_replaces(&self) -> bool {
+        let fits = |text: &str, most: usize| text.trim().chars().count() <= most;
+        match self {
+            Self::Write { context, .. } => fits(&context.draft, writing::MOST_NOTES),
+            Self::Rewrite { text, .. } => fits(text, MOST_READ),
+            Self::Summarize { .. } | Self::Translate { .. } | Self::Chat(_) | Self::LearnStyle { .. } => true,
+        }
+    }
+
     /// The words to ask a model in, the mail in them cut to what a model reads at once.
     pub fn prompt(&self) -> Prompt {
         match self {

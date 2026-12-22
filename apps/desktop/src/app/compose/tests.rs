@@ -12,6 +12,7 @@ use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
 use rune::{Key, QuitReason, QuitResponse, Runtime};
 
+use super::originals::Originals;
 use crate::app::App;
 use crate::app::sync::Providers;
 use crate::testing::{
@@ -285,6 +286,30 @@ fn a_draft_written_elsewhere_opens_from_the_reader_and_the_list() {
     rt.click(&format!("message-{}", draft.0));
     settle(&mut rt, &woken);
     assert!(rt.find("composer-2-panel").is_none());
+}
+
+#[test]
+fn what_is_typed_as_a_draft_written_elsewhere_opens_acts_on_no_mail() {
+    let (app, draft) = reading(Scope::Mailbox(fixture::WORK_DRAFTS));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let kept = drafts(&rt.state, fixture::WORK_DRAFTS);
+    rt.update(|app, _| {
+        composer::open(app, Request::Edit(draft));
+        // Its server takes its time: what the disk reads of it is for no one.
+        app.originals = Originals::default();
+    });
+    rt.frame(1.0 / 60.0);
+    // Each of these acts on the chosen message otherwise, the draft itself.
+    for key in [Key::Text("s".to_owned()), Key::Text("c".to_owned()), Key::Backspace] {
+        press(&mut rt, key, rune::Mods::default());
+    }
+    assert!(!rt.state.store.message(draft).unwrap().is_flagged());
+    assert_eq!(drafts(&rt.state, fixture::WORK_DRAFTS), kept, "nor is it thrown away");
+    assert!(rt.find("composer-2-page").is_none(), "nor another message started");
+
+    press(&mut rt, Key::Text("n".to_owned()), command());
+    assert!(rt.find("composer-2-page").is_some(), "the window's chords work from there");
 }
 
 #[test]

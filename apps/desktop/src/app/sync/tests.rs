@@ -153,7 +153,7 @@ pub(super) fn server() -> DemoServer {
 }
 
 /// [`server`], keeping drafts in a Drafts of its own.
-fn keeping_drafts() -> DemoServer {
+pub(super) fn keeping_drafts() -> DemoServer {
     let server = server();
     let drafts = RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts");
     server.list(folders().into_iter().chain([drafts]).collect());
@@ -161,7 +161,7 @@ fn keeping_drafts() -> DemoServer {
 }
 
 /// The synced account's draft "Plans", saved a hold ago so that its upload is due now.
-fn save_plans(rt: &mut Runtime<App>) -> MessageId {
+pub(super) fn save_plans(rt: &mut Runtime<App>) -> MessageId {
     let store = &mut rt.state.store;
     let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(SYNCED).unwrap());
     draft.subject = "Plans".to_owned();

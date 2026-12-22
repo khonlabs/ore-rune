@@ -371,3 +371,14 @@ fn gemini_takes_files_inline_ahead_of_the_words() {
     );
     assert_eq!(contents[1], json!({ "role": "model", "parts": [{ "text": "120." }] }));
 }
+
+#[test]
+fn an_answer_that_came_whole_yet_unfinished_is_cut_short() {
+    let cut = Err(Failure::CutShort("Dear Ploy, the".to_owned()));
+    let choice = json!({ "message": { "content": "Dear Ploy, the " }, "finish_reason": "length" });
+    assert_eq!(answer(Provider::OpenAi, 200, &bytes(json!({ "choices": [choice] }))), cut);
+    let claude = json!({ "content": [{ "type": "text", "text": "Dear Ploy, the" }], "stop_reason": "max_tokens" });
+    assert_eq!(answer(Provider::Claude, 200, &bytes(claude)), cut);
+    let candidate = json!({ "content": { "parts": [{ "text": "Dear Ploy, the" }] }, "finishReason": "MAX_TOKENS" });
+    assert_eq!(answer(Provider::Gemini, 200, &bytes(json!({ "candidates": [candidate] }))), cut);
+}

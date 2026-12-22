@@ -22,42 +22,16 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("pop-out", "reader/reader-4", "message-4", "a message takes the last one's place at once"),
     AllowRow::new("pop-out", "get-mail/", "newer mail", "mail got before its loader shows takes the glyph back at once"),
     AllowRow::new(
-        "pop-in",
-        "-written",
-        "reader-reply",
-        "what an answer starts from is read on another thread, and lands at once as all that comes unasked does",
-    ),
-    AllowRow::new(
         "pop-out",
         "-written-answer-",
         "composer-1-answer-forward",
         "an answer switched to another way takes the last way's place at once, as a message the reader steps to does",
     ),
     AllowRow::new(
-        "pixel-jitter",
-        "composer-1-inline",
-        "composer-1-answer-forward",
-        "the message a forward encloses is read on another thread, and lands at once under what is written",
-    )
-    .max(1),
-    AllowRow::new(
-        "jerk",
-        "reader/reader-3/#0",
-        "composer-1-answer-forward",
-        "the page grows by the message a forward encloses, which lands at once, below what is in view",
-    )
-    .max(1),
-    AllowRow::new(
         "ink-overlap",
         "content/label",
         "composer-1-answer-forward",
         "the menu of ways to answer fades as it closes, floating over the forward that comes up under it",
-    ),
-    AllowRow::new(
-        "pop-out",
-        "-preparing",
-        "reader-reply",
-        "an answer's loader gives way at once to what it waited for",
     ),
     // What crosses for a moment as it moves.
     AllowRow::new("ink-overlap", "", "scope-flagged", "another mailbox crossfades in"),
@@ -79,6 +53,13 @@ const ALLOW: &[AllowRow] = &[
         "composer-1-pop-out",
         "the conversation shows through the answer popped out as it fades in over it, in the corner",
     ),
+    AllowRow::new(
+        "ink-overlap",
+        "reader-",
+        "reader-reply",
+        "the page passes under the bar that starts an answer, which floats on glass and fades as the answer comes",
+    )
+    .max(24),
     AllowRow::new(
         "ink-overlap",
         "message-",
@@ -106,6 +87,15 @@ const ALLOW: &[AllowRow] = &[
         "side-by-side: new-tab",
         "the tabs follow the sidebar's edge through the last hundredths of a point of its spring",
     ),
+    AllowRow::new(
+        "never-settles",
+        "reader/reader-3/#0",
+        "reader-reply",
+        "the page goes far to the answer, through the last hundredths of a point of its spring",
+    )
+    .max(1),
+    AllowRow::new("never-settles", "days/now", "add-calendar", "the line of now goes down a minute as one turns")
+        .max(2),
     // The kit draws a tab's name and its status slot twice, for the pointer on it and off it, and
     // trades one for the other as it lets the hover go: the same words, a ground of the tab's own
     // colour.
@@ -371,6 +361,35 @@ fn sidebar_put_away_and_back() -> Recording {
         played.play(REST);
     }
     played.run.rec
+}
+
+/// Where the element whose path ends in `key` is drawn now.
+fn drawn(played: &Played, key: &str) -> Option<[f32; 4]> {
+    played.run.rt.elements().into_iter().find(|e| e.path.ends_with(key)).map(|e| e.rect)
+}
+
+#[test]
+fn the_page_glides_to_an_answer_under_a_message_longer_than_the_window() {
+    let mut played = Played::at("reading");
+    let [_, top, _, height] = drawn(&played, "/reader").expect("no reader");
+    let foot = top + height;
+    let (x, y) = played.run.rt.find("reader-reply").expect("no Reply");
+    played.act("press Reply", |rt| {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+    });
+    let mut page = vec![drawn(&played, "reader-conversation").expect("no conversation")[1]];
+    played.act("let go", |rt| rt.pointer_up(x, y));
+    for _ in 0..(1.5 * HZ) as usize {
+        page.push(drawn(&played, "reader-conversation").expect("no conversation")[1]);
+        played.play(1.0 / HZ);
+    }
+    let [_, answer, _, tall] = drawn(&played, "composer-1-inline").expect("no answer");
+    assert!(answer >= top && answer + tall <= foot, "all of it is in view: {answer} to {}", answer + tall);
+    let steps: Vec<f32> = page.windows(2).map(|at| at[0] - at[1]).collect();
+    let gone: f32 = steps.iter().sum();
+    assert!(gone > 300.0, "the answer started out of sight: {gone}");
+    assert!(steps.iter().all(|step| (-0.5..gone / 8.0).contains(step)), "in one glide, never at once: {steps:?}");
 }
 
 #[test]

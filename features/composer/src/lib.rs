@@ -238,18 +238,12 @@ pub fn quit_answered<H: ComposerHost>(host: &mut H) -> Option<Quit> {
     quitting::answered(host)
 }
 
-/// Keeps every draft that has changed since it was last kept: the window is closing.
+/// Keeps every draft that has changed since it was last kept, and throws away those that hold nothing
+/// of the person's own, as closing each composer does: the window is closing.
 pub fn leave_all<H: ComposerHost>(host: &mut H) {
-    let edited: Vec<ComposerId> = host
-        .dock_mut()
-        .composers_mut()
-        .filter_map(|composer| {
-            let writing = composer.writing_mut()?;
-            (writing.leave() == Effect::Save).then_some(composer.id)
-        })
-        .collect();
-    for id in edited {
-        save(host, id);
+    let open: Vec<ComposerId> = host.dock().composers().iter().map(|composer| composer.id).collect();
+    for id in open {
+        leaving::leave(host, id);
     }
 }
 
@@ -310,6 +304,12 @@ pub fn written_in<H: ComposerHost>(host: &H, message: MessageId) -> Option<Seat>
 /// True when one moved.
 pub fn follow_reader<H: ComposerHost>(host: &mut H) -> bool {
     inline::follow_reader(host)
+}
+
+/// Whether an answer comes up under its conversation in this change. What it starts from is read on
+/// another thread, so the change isn't the press that asked for it, but moves as that does.
+pub fn comes_up<H: ComposerHost>(host: &H) -> bool {
+    inline::comes_up(host)
 }
 
 /// How far from the window's trailing edge the composers in the corner reach along its foot, for

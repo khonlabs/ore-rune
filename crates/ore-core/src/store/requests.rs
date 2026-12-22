@@ -248,14 +248,16 @@ impl MailStore {
         }
     }
 
-    /// Ends the hold on every change made here, at `now`: the person has turned from Ore, so each
-    /// goes to its server at once, where they may look next. One behind a request or an upload
-    /// goes once that is answered. A change can still be taken back: its server is asked to.
+    /// Ends the hold on every change made here and every draft saved, at `now`: the person has
+    /// turned from Ore, so each goes to its server at once, where they may look next. One behind a
+    /// request or an upload goes once that is answered. A change can still be taken back: its
+    /// server is asked to.
     pub fn end_hold(&mut self, now: Timestamp) {
         let accounts: Vec<AccountId> = self.accounts().iter().map(|account| account.id).collect();
         for account in accounts {
             self.release_waiting(account, now, |_| true);
         }
+        self.end_hold_of_uploads(now);
     }
 
     /// Asks for each change of `account`'s made at a time that is `over`, its hold done, and that
@@ -310,7 +312,7 @@ impl MailStore {
         let waiting = self.waiting_change(id);
         let placed = self.base_on(id, &copy);
         let reference = renamed.unwrap_or(copy.reference);
-        let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes, flags: placed.flags };
+        let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes, flags: placed.flags, ..copy };
         if let Some(other) = self.servers.named(account, &copy.reference).filter(|other| *other != id) {
             if let Some(theirs) = self.servers.copy(other) {
                 copy = theirs.clone();

@@ -72,9 +72,9 @@ impl Surveying {
 }
 
 impl Syncs {
-    /// Takes in what the servers said by `now` of how their mail stands, then asks those whose turn
-    /// it is.
-    pub(super) fn poll_surveys(&mut self, store: &mut MailStore, now: Timestamp) {
+    /// Takes in what the servers said by `now` of how their mail stands: before the accounts' own
+    /// turns, which read again at once what stands otherwise here.
+    pub(super) fn take_surveys(&mut self, store: &mut MailStore, now: Timestamp) {
         for (&account, surveying) in &mut self.surveys.0 {
             let Surveying::Asking(answer) = surveying else { continue };
             *surveying = match answer.try_recv() {
@@ -87,6 +87,11 @@ impl Syncs {
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => Surveying::Asked { since: now, after: SOONEST },
             };
         }
+    }
+
+    /// Asks the servers whose turn it is by `now` how their mail stands: after the accounts' own
+    /// turns, so one that has just caught up is asked at once.
+    pub(super) fn ask_surveys(&mut self, store: &MailStore, now: Timestamp) {
         for (&account, line) in &self.lines {
             let caught_up =
                 matches!(line.syncing.state(), State::Resting { .. }) && line.syncing.state().synced_at().is_some();

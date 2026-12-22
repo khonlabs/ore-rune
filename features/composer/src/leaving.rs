@@ -50,17 +50,22 @@ pub(crate) fn go_on_closing<H: ComposerHost>(host: &mut H, id: ComposerId) {
 
 /// Closes composer `id`, keeping what has come of its draft.
 pub(crate) fn close_as_is<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let Some(mut composer) = host.dock_mut().remove(id) else { return };
+    leave(host, id);
+    host.dock_mut().remove(id);
+}
+
+/// Composer `id` is left, closing or the window going: what has come of its draft is kept as it now
+/// stands, if it changed since it was last kept, and thrown away if nothing of the person's own is
+/// left in it, for what they emptied not to come back.
+pub(crate) fn leave<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     let Some(writing) = composer.writing_mut() else { return };
-    writing.coming.clear();
     let effect = writing.leave();
-    let holds_theirs = composer.holds_theirs();
-    let Stage::Writing(writing) = composer.stage else { return };
-    let Writing { draft, taken_from, .. } = *writing;
-    if !holds_theirs {
-        host.discard_draft(&draft.id, taken_from);
+    let (draft, taken_from) = (writing.draft.id.clone(), writing.taken_from);
+    if !composer.holds_theirs() {
+        host.discard_draft(&draft, taken_from);
     } else if effect == Effect::Save {
-        host.save_draft(draft, taken_from);
+        crate::save(host, id);
     }
 }
 
