@@ -1,6 +1,6 @@
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Effect, Event, FULL_PASS_EVERY, Last, Order, ServerError, State, Status, step};
+use super::{Effect, Event, FULL_PASS_EVERY, Last, Order, READ_AGAIN_AFTER, ServerError, State, Status, step};
 use crate::{RemoteMailboxId, SyncScope};
 
 fn at(seconds: i64) -> Timestamp {
@@ -755,4 +755,19 @@ fn signing_in_again_between_passes_has_the_server_reached_afresh() {
     assert!(!state.lost_server());
     assert_eq!(step(&mut state, Event::SignedIn, at(2)), Effect::List { hurry: true });
     assert!(state.lost_server(), "mail it was turned away with waits to be tried once it answers");
+}
+
+#[test]
+fn what_the_server_says_changed_while_it_lists_is_read_soon_though_the_listing_fails() {
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    step(&mut state, Event::Pushed(inbox()), at(1));
+    step(&mut state, Event::Failed(refused()), at(2));
+    assert_eq!(state.status(), Status::Failed(refused()));
+    assert_eq!(state.next_tick(), Some(at(2) + READ_AGAIN_AFTER), "it may never say so again");
+
+    // With nothing heard, the next comes as ever.
+    assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
+    step(&mut state, Event::Failed(refused()), at(33));
+    assert_eq!(state.next_tick(), Some(at(33) + FULL_PASS_EVERY));
 }

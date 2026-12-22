@@ -40,8 +40,8 @@ pub const FULL_PASS_EVERY: SignedDuration = SignedDuration::from_mins(5);
 /// the way seems to open.
 const TRY_AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(5);
 
-/// How soon a full pass comes after a scope the server said changed couldn't be read: the server
-/// may never say so again.
+/// How soon a full pass comes after a scope the server said changed couldn't be read, or wasn't as
+/// the pass failed first: the server may never say so again.
 const READ_AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(30);
 
 /// Where keeping one account in step with its server stands.
@@ -354,6 +354,11 @@ impl Job {
         Self::Read { read: Read::On(scope), relisted: false }
     }
 
+    /// Whether it reads a scope that `is_it` on.
+    fn reads_on(&self, is_it: impl Fn(&SyncScope) -> bool) -> bool {
+        matches!(self, Self::Read { read: Read::On(scope), .. } if is_it(scope))
+    }
+
     /// Whether it reads `scope` back for older mail, or lists the mailboxes again to.
     fn reads_back(&self, scope: &SyncScope) -> bool {
         matches!(self, Self::Read { read: Read::Back(back), .. } | Self::Relist(Read::Back(back)) if back == scope)
@@ -439,11 +444,9 @@ impl Pass {
     }
 
     /// Reads `scope` once the jobs planned are done, as the server said it changed: unless this
-    /// pass has yet to list the mailboxes, and so to plan every scope, or plans to read it already.
+    /// pass plans to read it already.
     fn read_again(&mut self, scope: SyncScope) {
-        let planned =
-            self.plan.iter().any(|job| matches!(job, Job::Read { read: Read::On(planned), .. } if *planned == scope));
-        if !self.covers_full_pass() && !planned {
+        if !self.plan.iter().any(|job| job.reads_on(|planned| *planned == scope)) {
             self.plan.push_back(Job::sync(scope));
         }
     }
@@ -464,6 +467,8 @@ impl Pass {
     fn took(&mut self, result: Event) -> Took {
         let failure = match (&self.job, result) {
             (Job::List { .. }, Event::Listed(scopes)) => {
+                // Each scope is to be read, those the server said changed meanwhile among them.
+                self.plan.retain(|job| !job.reads_on(|_| true));
                 self.plan.extend(scopes.into_iter().map(Job::sync));
                 None
             }
@@ -519,21 +524,25 @@ impl Pass {
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in
     /// another full pass when one was asked for or came due, resting otherwise. A scope the last full
-    /// pass read, and this one couldn't, brings the next one sooner; one that couldn't either doesn't,
-    /// so a scope that can't be read is tried at the pace of full passes.
+    /// pass read, and this one couldn't, brings the next one sooner, and so does one this pass was to
+    /// read and failed before it got to: the server may never say again that it changed. One that the
+    /// last couldn't read either doesn't, so a scope that can't be read is tried at the pace of full
+    /// passes.
     fn end(self, now: Timestamp, failure: Option<ServerError>) -> State {
         let due = matches!(&self.kind, Kind::Between { next, .. } if *next <= now);
         if self.again || due {
             let reach = if self.is_full() { Reach::Held } else { self.reach };
             return State::Working(Pass::full(reach));
         }
+        let mut soon = self.plan.iter().any(|job| job.reads_on(|_| true));
         let (next, last) = match self.kind {
             Kind::Full => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }),
             Kind::Between { next, mut last } => {
-                let soon = last.skip(self.skipped);
-                (if soon { next.min(now + READ_AGAIN_AFTER) } else { next }, last)
+                soon |= last.skip(self.skipped);
+                (next, last)
             }
         };
+        let next = if soon { next.min(now + READ_AGAIN_AFTER) } else { next };
         State::Resting { next, last: failure.map_or(last, Last::Failed) }
     }
 }
