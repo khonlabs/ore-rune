@@ -279,6 +279,23 @@ fn an_account_ore_reaches_brings_its_mailboxes_and_mail_on_opening() {
 }
 
 #[test]
+fn an_answer_that_comes_as_the_person_reads_its_conversation_is_read_on_its_server_too() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    open(&mut rt, &woken, MailboxRole::Inbox, "m2");
+    rt.update(|app, tx| app.focus(true, tx));
+    let answers = Some("<m2@example.com>".to_owned());
+    server.put(Header { subject: "Re: About m2".to_owned(), in_reply_to: answers, ..header("m3", 2) });
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(rt.state.store.message(named(&rt.state, "m3").unwrap()).unwrap().is_read());
+
+    rt.update(|app, tx| app.focus(false, tx));
+    settle(&mut rt, &woken);
+    assert!(server.message(&RemoteRef::new("m3")).unwrap().flags.contains(Flags::SEEN));
+}
+
+#[test]
 fn accounts_ore_cant_reach_are_kept_here_alone() {
     let (rt, _woken) = synced(&server());
     let syncs = &rt.state.syncs;

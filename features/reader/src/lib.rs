@@ -73,10 +73,11 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Color, ColorScheme, Href, LinkCheck, RemoteContent, SourceId};
+use ore_core::open_conversation::{self, Effect, Event};
 use ore_core::selection::Rows;
 use ore_core::{
-    AccountId, Address, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, ServerError,
-    Tabs, Unsubscribe,
+    AccountId, Address, Answer, Document, MailIntent, MailStore, Message, MessageId, OpenConversation, Scope,
+    Selection, ServerError, Tabs, Unsubscribe,
 };
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
@@ -316,6 +317,8 @@ impl<'a> Reading<'a> {
 /// The reader's own state.
 #[derive(Clone, Debug, Default)]
 pub struct Reader {
+    /// Which messages of the open conversation are new to the person.
+    conversation: OpenConversation,
     /// The messages of the open conversation the person opened up (true) or closed (false). The
     /// rest show as they start (see `fold`), and all are forgotten when the reader leaves the
     /// conversation.
@@ -450,6 +453,7 @@ impl Reader {
     /// Leaves what it showed for another message, which comes in as `arrival` says.
     pub fn open(&mut self, arrival: Arrival) {
         self.asking = None;
+        self.conversation = OpenConversation::Unmet;
         self.opened.clear();
         self.untrimmed.clear();
         self.chat.leave();
@@ -457,6 +461,22 @@ impl Reader {
         self.summary = Summary::Idle;
         self.translations.leave();
         self.arrival = arrival;
+    }
+
+    /// What the person knows of the open conversation, for them to take it up again later.
+    pub fn conversation(&self) -> &OpenConversation {
+        &self.conversation
+    }
+
+    /// Shows the conversation now open as the person left it, knowing of it what `conversation` says.
+    pub fn take_up(&mut self, conversation: OpenConversation) {
+        self.conversation = conversation;
+    }
+
+    /// Moves what the person knows of the open conversation on by `event`: what they see of it for
+    /// the first time is the host's to read.
+    pub fn follow(&mut self, event: Event) -> Effect {
+        open_conversation::step(&mut self.conversation, event)
     }
 
     /// Lets the message it shows rest where it came to: shown anew, as when the window turns back
@@ -482,14 +502,20 @@ impl Reader {
         self.remote_images.insert(message);
     }
 
+    /// Whether `message` of the open conversation is new to the person: it was unread as they opened
+    /// the conversation, or came into it since.
+    fn is_new(&self, message: MessageId) -> bool {
+        self.conversation.is_new(message)
+    }
+
     /// How `message` shows in the conversation of `open`, the message open in the reader: that
-    /// one in full, always; the others in full while unread and as a line once read, until the
-    /// person opens one up or closes it.
-    fn fold(&self, message: &Message, open: MessageId) -> Fold {
-        if message.id == open {
+    /// one in full, always; the others in full where they are new to the person and as a line where
+    /// they aren't, however they are marked meanwhile, until the person opens one up or closes it.
+    fn fold(&self, message: MessageId, open: MessageId) -> Fold {
+        if message == open {
             return Fold::Open;
         }
-        if self.opened.get(&message.id).copied().unwrap_or(!message.is_read()) { Fold::OpenedUp } else { Fold::Closed }
+        if self.opened.get(&message).copied().unwrap_or(self.is_new(message)) { Fold::OpenedUp } else { Fold::Closed }
     }
 
     fn set_opened(&mut self, message: MessageId, opened: bool) {
@@ -523,7 +549,6 @@ pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool 
 /// and those of it being summed up alone or translated.
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     let Some(open) = host.selection().open() else { return Vec::new() };
-    let store = host.store();
     let conversation = conversation::messages(host, open);
     let summed = summary::gathering(host, open);
     if transcript::gathering(host, open) || summed == conversation {
@@ -532,8 +557,7 @@ pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     let mut shown: Vec<MessageId> = if host.conversation_view() == ConversationView::Chat {
         chat::shown(host, open)
     } else {
-        let folded = |id: &MessageId| store.message(*id).map(|message| host.reader().fold(message, open));
-        conversation.iter().copied().filter(|id| folded(id).is_some_and(|fold| fold != Fold::Closed)).collect()
+        conversation.iter().copied().filter(|&id| host.reader().fold(id, open) != Fold::Closed).collect()
     };
     // A summary and a translation read what their messages say, shown in full or not.
     for message in summed.into_iter().chain(host.reader().translations.gathering()) {

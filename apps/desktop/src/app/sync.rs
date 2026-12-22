@@ -589,9 +589,8 @@ impl App {
     }
 
     /// Moves each account's syncing on, its mail's and its calendars': takes in what its workers
-    /// finished and starts what came due, then wakes the window when the next is due. `now` is the
-    /// window's clock. True when what the window shows changed.
-    pub(crate) fn poll_sync(&mut self, now: f64, tx: &mut Tx) -> bool {
+    /// finished and starts what came due. True when what the window shows changed.
+    pub(crate) fn poll_sync(&mut self, tx: &mut Tx) -> bool {
         let at = format::now();
         let polled = self.syncs.poll(&mut self.store, at);
         for problem in polled.problems {
@@ -599,10 +598,6 @@ impl App {
         }
         let read = self.finish_threads();
         let calendared = self.poll_calendars(at);
-        match self.syncs.next_wake(&self.store, &self.calendars) {
-            Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
-            None => tx.cancel_wake(SYNC_DUE),
-        }
         // A server's list of the addresses an account sends from may have taken away a composer's,
         // and what it says of its Drafts the draft one writes.
         let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
@@ -616,6 +611,15 @@ impl App {
         }
         self.tell_new_mail(polled.arrived, at);
         changed
+    }
+
+    /// Wakes the window when the accounts' syncing next has something to do, once all that changes
+    /// mail on this poll has: what changed here goes to its server. `now` is the window's clock.
+    pub(crate) fn wake_for_sync(&self, now: f64, tx: &mut Tx) {
+        match self.syncs.next_wake(&self.store, &self.calendars) {
+            Some(due) => tx.wake_at_key(SYNC_DUE, now + format::now().duration_until(due).as_secs_f64().max(0.0)),
+            None => tx.cancel_wake(SYNC_DUE),
+        }
     }
 
     /// `message` has no body here: asks its server for it, or shows that it can't be had. True when

@@ -343,7 +343,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// Whether the reader, the calendar, a composer or the Outbox asks something over the window (a
 /// menu, a month, a list, a question), or Settings or the account sheet is open: nothing behind it
 /// moves, by key or from the menu bar, but the sidebar.
-pub(super) fn asking(s: &App) -> bool {
+pub(crate) fn asking(s: &App) -> bool {
     s.reader.is_asking()
         || s.calendar.half.is_asking()
         || s.dock.is_asking()

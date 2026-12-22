@@ -1,14 +1,18 @@
 //! The reader following the list: each message it opens comes in from the side the list holds it
-//! on, beside the one it showed before.
+//! on, beside the one it showed before. And the open conversation following what comes into it.
 
 use std::sync::mpsc::Receiver;
 
 use ore_core::{Action, Category, MailIntent, MessageId, NewMessage, Scope, fixture};
 use ore_feature_message_list as message_list;
+use ore_feature_reader as reader;
+use ore_feature_settings::Choice;
 use ore_feature_workspace::Shows;
+use ore_ui::format;
 use rune::{ElementInfo, Key, Mods, Runtime};
 
 use crate::app::App;
+use crate::app::workspace::KeptWorkspace;
 use crate::testing::{command, demo, press, press_tab, reading, rows, settle, tap_tab, type_key, window};
 
 /// The Inbox in a window, its newest message open, and everything resting.
@@ -216,4 +220,132 @@ fn mail_a_search_found_and_the_mailbox_searched_doesnt_hold_is_gone_to_where_it_
     settle(&mut rt, &woken);
     assert!(rows(&rt.state).contains(&archived), "it is among what was found");
     assert_eq!(go_to_mail(&mut rt, &woken, archived), Scope::Mailbox(fixture::PERSONAL_ARCHIVE));
+}
+
+/// The design conversation of the work account open in a window, its earlier messages and the open
+/// one, its newest, all read. Ore is behind other windows.
+fn reading_design() -> (Runtime<App>, Receiver<()>, MessageId) {
+    let mut app = demo();
+    app.open_scope(Scope::Mailbox(fixture::WORK_INBOX));
+    let open = rows(&app)[0];
+    assert_eq!(app.store.conversation(open).len(), 3);
+    app.open_message(open);
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken, open)
+}
+
+/// Ore comes to the front, or goes behind another window.
+fn focus(rt: &mut Runtime<App>, woken: &Receiver<()>, focused: bool) {
+    rt.update(|app, tx| app.focus(focused, tx));
+    settle(rt, woken);
+}
+
+/// An answer to the design conversation that comes now, unread.
+fn answered(rt: &mut Runtime<App>, woken: &Receiver<()>) -> MessageId {
+    let answer = NewMessage {
+        account: fixture::WORK,
+        mailboxes: vec![fixture::WORK_INBOX],
+        received: format::now(),
+        thread_hint: Some("gm-reader".to_owned()),
+        ..NewMessage::default()
+    };
+    let mut came = None;
+    rt.update(|app, _| came = Some(app.store.ingest(answer).unwrap()));
+    settle(rt, woken);
+    came.expect("it came")
+}
+
+fn is_read(rt: &Runtime<App>, message: MessageId) -> bool {
+    rt.state.store.message(message).expect("it is in the store").is_read()
+}
+
+/// Whether the reader shows `message` opened up.
+fn opened_up(rt: &Runtime<App>, message: MessageId) -> bool {
+    reader::shown(&rt.state).contains(&message)
+}
+
+#[test]
+fn an_answer_that_comes_into_the_open_conversation_is_read_as_the_person_sees_it_and_shows_opened_up() {
+    let (mut rt, woken, open) = reading_design();
+    focus(&mut rt, &woken, true);
+    let answer = answered(&mut rt, &woken);
+    assert_eq!(rt.state.selection.open(), Some(open), "the message they read stays open");
+    assert!(is_read(&rt, answer) && opened_up(&rt, answer));
+
+    // The person means to come back to it: nothing reads it under them, nor folds or opens any up.
+    let shown = reader::shown(&rt.state);
+    rt.update(|app, _| app.perform_on_rows(MailIntent::one(Action::MarkRead(false), open)));
+    settle(&mut rt, &woken);
+    focus(&mut rt, &woken, false);
+    focus(&mut rt, &woken, true);
+    assert!(!is_read(&rt, answer) && !is_read(&rt, open));
+    assert_eq!(reader::shown(&rt.state), shown);
+
+    rt.update(|app, _| app.open_message(open));
+    settle(&mut rt, &woken);
+    assert!(is_read(&rt, answer) && is_read(&rt, open), "chosen again, it is read as any they open");
+}
+
+#[test]
+fn an_answer_that_comes_while_the_person_is_elsewhere_waits_unread_until_they_are_back() {
+    let (mut rt, woken, _) = reading_design();
+    let answer = answered(&mut rt, &woken);
+    assert!(!is_read(&rt, answer), "Ore is behind other windows");
+    assert!(opened_up(&rt, answer));
+
+    rt.update(|app, _| app.settings.open());
+    focus(&mut rt, &woken, true);
+    assert!(!is_read(&rt, answer), "Settings covers it");
+    let page = rt.state.workspace.tab().pane_showing(Shows::Page).expect("a page");
+    rt.update(|app, _| {
+        app.close_settings();
+        app.workspace.minimize(page);
+    });
+    settle(&mut rt, &woken);
+    assert!(!is_read(&rt, answer), "its page is put away");
+    rt.update(|app, _| app.open_pane(Shows::Page));
+    settle(&mut rt, &woken);
+    assert!(is_read(&rt, answer) && opened_up(&rt, answer));
+}
+
+#[test]
+fn a_conversation_come_back_to_in_its_tab_or_in_another_run_is_as_the_person_left_it_but_for_what_came() {
+    let (mut rt, woken, open) = reading_design();
+    focus(&mut rt, &woken, true);
+    let seen = answered(&mut rt, &woken);
+    rt.update(|app, _| app.perform_on_rows(MailIntent::one(Action::MarkRead(false), open)));
+    let mut left = rt.state.workspace.tab().id;
+    rt.update(|app, _| assert!(app.new_tab()));
+    settle(&mut rt, &woken);
+    let came = answered(&mut rt, &woken);
+    assert!(!is_read(&rt, came), "another tab shows");
+
+    rt.update(|app, _| app.show_tab(left));
+    settle(&mut rt, &woken);
+    assert!(is_read(&rt, came) && opened_up(&rt, came));
+    assert!(!is_read(&rt, seen) && opened_up(&rt, seen), "marked unread, it stays so");
+
+    // Ore closes and opens again, an answer come meanwhile.
+    let kept = KeptWorkspace::of(&rt.state.workspace, &rt.state.place());
+    focus(&mut rt, &woken, false);
+    let later = answered(&mut rt, &woken);
+    rt.update(|app, _| {
+        app.workspace = kept.restored();
+        app.arrive(app.workspace.tab().left().clone());
+        left = app.workspace.tab().id;
+    });
+    focus(&mut rt, &woken, true);
+    assert_eq!((rt.state.workspace.tab().id, rt.state.selection.open()), (left, Some(open)));
+    assert!(is_read(&rt, later) && [seen, came, later].into_iter().all(|message| opened_up(&rt, message)));
+    assert!(!is_read(&rt, seen));
+}
+
+#[test]
+fn in_a_list_of_messages_what_comes_into_the_open_ones_conversation_has_a_row_of_its_own_to_be_read_by() {
+    let (mut rt, woken, _) = reading_design();
+    rt.update(|app, _| app.make_choice(Choice::GroupConversations(false)));
+    focus(&mut rt, &woken, true);
+    let answer = answered(&mut rt, &woken);
+    assert!(!is_read(&rt, answer) && opened_up(&rt, answer));
 }

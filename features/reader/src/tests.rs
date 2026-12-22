@@ -5,7 +5,8 @@ use std::time::Duration;
 use ore_core::document::{
     Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
 };
-use ore_core::{Gathering, MailStore, Scope, Selection, Unsubscribe, fixture};
+use ore_core::open_conversation::Held;
+use ore_core::{Action, Gathering, MailStore, Scope, Selection, Unsubscribe, fixture};
 use ore_ui::{Contrast, PaneStyle, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
@@ -481,6 +482,24 @@ pub(crate) fn fill(rt: &Runtime<Host>, key: &str) -> rune::Color {
 pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
+}
+
+/// Opens the conversation shown anew, as the host does when the person chooses it: what of it is
+/// unread is new to them.
+pub(crate) fn open_anew(rt: &mut Runtime<Host>) {
+    rt.update(|host, _| {
+        let open = host.selection.open().expect("a message is open");
+        let held = Held::with(&host.store, open);
+        assert_eq!(host.reader.follow(Event::Opened(held)), Effect::None);
+    });
+    settle(rt);
+}
+
+/// Marks `message` read, or not, as the person does here or on another device.
+pub(crate) fn mark_read(rt: &mut Runtime<Host>, message: MessageId, read: bool) {
+    let intent = MailIntent::one(Action::MarkRead(read), message);
+    rt.update(|host, _| drop(host.store.apply(&intent, fixture::DAY0).unwrap()));
+    settle(rt);
 }
 
 /// Presses `key` with `mods` as the window hands it to the reader, with no single key: a chord,

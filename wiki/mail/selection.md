@@ -32,7 +32,8 @@ sources:
   ไม่มีที่
 - **Effect** — `None` (ข้อความชุดเดิม แม้ anchor หรือ focus ขยับ) | `Left` | `Opened(id)`; `App::choose_quietly`
   (`app/choosing`) เป็นที่เดียวที่รัน `step`: `Left` → `Reader::leave`, `Opened` → `Reader::open(Arrival::between(…))`;
-  `App::choose` ใช้มันแล้ว mark read เมลที่เปิด — undo ใช้ `choose_quietly` จึงไม่ mark read, ⌘-คลิกข้อความที่สองไม่เปิด
+  `App::choose` ใช้มันแล้ว mark read เมลที่เปิด (เลือกฉบับที่เปิดอยู่ซ้ำก็อ่านอีกครั้ง; ที่เข้ามาหลังเปิดอ่านเมื่อผู้ใช้เห็น ดู
+  [Conversation](conversation.md)) — undo ใช้ `choose_quietly` จึงไม่ mark read, ⌘-คลิกข้อความที่สองไม่เปิด
   อะไร (`Left`) จึงไม่ mark read
 - **ไปต่อที่ไหน** — `Selection::stood(&rows) -> Stood { listed, next }`: `next` = แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุด
   ด้านบน. `App::stood()` หาไว้ก่อนเมลเปลี่ยน แล้ว `App::follow_change(stood, cause)` ส่ง `Changed`; ถ้า list ยังแสดงที่เหลือของ

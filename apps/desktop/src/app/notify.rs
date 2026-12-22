@@ -75,8 +75,6 @@ pub(crate) struct Notifications {
     posted: Posted,
     /// The store's revision when the notifications showing were last checked against it.
     checked: u64,
-    /// Whether Ore's window has focus.
-    focused: bool,
 }
 
 impl Notifications {
@@ -103,7 +101,6 @@ impl Notifications {
             told: Told::new(),
             posted: Posted::new(),
             checked: 0,
-            focused: false,
         };
         notifications.send(Job::Read);
         notifications
@@ -125,13 +122,10 @@ impl Notifications {
         self.jobs.is_none() || self.consent.permission().is_some()
     }
 
-    /// Ore's window took focus, or lost it. Back at the front, Ore reads again what the system
-    /// lets it do: the person may have changed it meanwhile.
-    pub(crate) fn focus(&mut self, focused: bool) {
-        self.focused = focused;
-        if focused {
-            self.step(Event::Returned);
-        }
+    /// Ore's window took focus: Ore reads again what the system lets it do, as the person may have
+    /// changed it meanwhile.
+    pub(crate) fn returned(&mut self) {
+        self.step(Event::Returned);
     }
 
     /// Ore has mail to tell of, or events to alert of: the moment to ask the person, if they never
@@ -151,14 +145,18 @@ impl Notifications {
         effect
     }
 
-    /// Tells of the mail that `arrived` in `account` that is new mail `rule` tells of as of `now`,
-    /// quietly while Ore has focus; never again either way.
-    fn tell(&mut self, store: &MailStore, account: AccountId, arrived: &[MessageId], now: Timestamp, rule: Rule) {
-        let Some(announcement) = new_mail::announce(store, account, arrived, now, rule, &mut self.told) else { return };
-        if self.focused {
-            return;
-        }
-        self.show(Telling { notifications: content::notifications(store, &announcement), mail: Some(announcement) });
+    /// What tells of the mail that `arrived` in `account` that is new mail `rule` tells of as of
+    /// `now`, if any is: once, whether it is shown or not.
+    fn tell(
+        &mut self,
+        store: &MailStore,
+        account: AccountId,
+        arrived: &[MessageId],
+        now: Timestamp,
+        rule: Rule,
+    ) -> Option<Telling> {
+        let announcement = new_mail::announce(store, account, arrived, now, rule, &mut self.told)?;
+        Some(Telling { notifications: content::notifications(store, &announcement), mail: Some(announcement) })
     }
 
     /// Shows the alert `notification` where the system lets Ore, whether or not its window has
@@ -254,11 +252,15 @@ impl App {
         self.notifications = Notifications::start(notifier, self.wake.clone());
     }
 
-    /// Tells of the new mail among what `arrived` in each account, as of `now`.
+    /// Tells of the new mail among what `arrived` in each account, as of `now`: quietly, showing
+    /// nothing, while Ore has focus.
     pub(crate) fn tell_new_mail(&mut self, arrived: Vec<(AccountId, Vec<MessageId>)>, now: Timestamp) {
         let rule = Rule { notify: self.choices.notify_new_mail, tabs: self.choices.inbox_tabs };
         for (account, messages) in arrived {
-            self.notifications.tell(&self.store, account, &messages, now, rule);
+            let telling = self.notifications.tell(&self.store, account, &messages, now, rule);
+            if let Some(telling) = telling.filter(|_| !self.focused) {
+                self.notifications.show(telling);
+            }
         }
     }
 

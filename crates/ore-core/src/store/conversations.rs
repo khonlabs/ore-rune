@@ -230,7 +230,7 @@ impl MailStore {
 
     /// Every message of the conversation `message` belongs to, each copy, in no order: mail in
     /// Trash or Junk left out unless it is `message` itself.
-    fn held_in_conversation(&self, message: MessageId) -> Vec<MessageId> {
+    pub fn held_in_conversation(&self, message: MessageId) -> Vec<MessageId> {
         let Some(m) = self.message(message) else { return Vec::new() };
         self.thread_members(m.thread)
             .iter()

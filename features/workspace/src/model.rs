@@ -1,7 +1,7 @@
 //! The tabs a window has open and the panes in each. A tab is never empty: it opens on the mail, its
 //! list beside the page ([`MAIL`]), and when its last pane closes it is that again.
 
-use ore_core::{MessageId, Scope, Selection};
+use ore_core::{MessageId, OpenConversation, Scope, Selection};
 use ore_ui::panes::Carry;
 use rune::PointerPress;
 use rune_kit::shell::TabDragState;
@@ -104,11 +104,18 @@ pub struct Place {
     /// As they typed it; empty while they search for nothing.
     pub search: String,
     pub selection: Selection,
+    /// What they know of the conversation open there.
+    pub conversation: OpenConversation,
 }
 
 impl Default for Place {
     fn default() -> Self {
-        Self { scope: Scope::AllInboxes, search: String::new(), selection: Selection::None }
+        Self {
+            scope: Scope::AllInboxes,
+            search: String::new(),
+            selection: Selection::None,
+            conversation: OpenConversation::Unmet,
+        }
     }
 }
 
@@ -277,6 +284,7 @@ impl Workspace {
             if tab.left.selection.messages().any(&gone) {
                 tab.left.selection = Selection::None;
             }
+            tab.left.conversation.forget(&gone);
         }
     }
 
