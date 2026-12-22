@@ -1,3 +1,4 @@
+use super::kinds::{ALIASES, KINDS};
 use super::{FileRisk, assess, extension, kind, mime_type, with_extension};
 use crate::Platform;
 
@@ -42,7 +43,8 @@ fn near_misses_and_types_nobody_knows_pass() {
     for platform in ALL {
         assert_eq!(assess("photo.png", "image/jpeg", platform), None, "one medium");
         assert_eq!(assess("table.csv", "application/vnd.ms-excel", platform), None, "plain text");
-        assert_eq!(assess("invite.ics", "application/ics", platform), None, "a type Ore doesn't know");
+        assert_eq!(assess("invite.ics", "application/x-ical", platform), None, "a type Ore doesn't know");
+        assert_eq!(assess("invite.ics", "application/ics", platform), None, "another name for its own");
         assert_eq!(assess("report.docx", "application/octet-stream", platform), None, "a type that says nothing");
     }
 }
@@ -76,6 +78,63 @@ fn a_file_goes_out_as_its_kind_or_as_bytes_of_none() {
     assert_eq!(mime_type("README"), "application/octet-stream");
 }
 
+/// A kind the other end knows is shown or played there, not only offered to save.
+#[test]
+fn common_files_go_out_as_what_they_are() {
+    for (extension, sent_as) in [
+        ("avif", "image/avif"),
+        ("heif", "image/heif"),
+        ("jfif", "image/jpeg"),
+        ("psd", "image/vnd.adobe.photoshop"),
+        ("dwg", "image/vnd.dwg"),
+        ("ai", "application/postscript"),
+        ("eps", "application/postscript"),
+        ("ogg", "audio/ogg"),
+        ("opus", "audio/ogg"),
+        ("flac", "audio/flac"),
+        ("aac", "audio/aac"),
+        ("m4v", "video/x-m4v"),
+        ("webm", "video/webm"),
+        ("avi", "video/x-msvideo"),
+        ("mkv", "video/x-matroska"),
+        ("3gp", "video/3gpp"),
+        ("epub", "application/epub+zip"),
+        ("tar", "application/x-tar"),
+        ("tgz", "application/gzip"),
+        ("bz2", "application/x-bzip2"),
+        ("log", "text/plain"),
+        ("docm", "application/vnd.ms-word.document.macroenabled.12"),
+        ("xlsm", "application/vnd.ms-excel.sheet.macroenabled.12"),
+        ("xlsb", "application/vnd.ms-excel.sheet.binary.macroenabled.12"),
+        ("dotx", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"),
+        ("ppsx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"),
+        ("msg", "application/vnd.ms-outlook"),
+        ("ttf", "font/ttf"),
+        ("woff2", "font/woff2"),
+        ("sqlite", "application/vnd.sqlite3"),
+        ("parquet", "application/vnd.apache.parquet"),
+        ("yaml", "application/yaml"),
+        ("toml", "application/toml"),
+        ("pkpass", "application/vnd.apple.pkpass"),
+        ("gpx", "application/gpx+xml"),
+        ("kml", "application/vnd.google-earth.kml+xml"),
+    ] {
+        assert_eq!(mime_type(&format!("a.{extension}")), sent_as);
+    }
+}
+
+/// Every extension stands for one kind, and every other name for a type one Ore knows.
+#[test]
+fn the_table_of_kinds_says_each_thing_once() {
+    let mut extensions: Vec<&str> = KINDS.iter().map(|kind| kind.extension).collect();
+    extensions.sort_unstable();
+    assert!(extensions.windows(2).all(|pair| pair[0] != pair[1]), "{extensions:?}");
+    let is_a_type = |name: &str| KINDS.iter().any(|kind| kind.mime_type == Some(name));
+    for (alias, name) in ALIASES {
+        assert!(is_a_type(name) && !is_a_type(alias), "{alias} for {name}");
+    }
+}
+
 /// The kinds of file attacks come in today, and those Outlook blocks.
 #[test]
 fn files_that_take_over_a_computer_are_told() {
@@ -107,6 +166,10 @@ fn ordinary_files_labelled_carelessly_pass() {
         ("memo.m4a", "video/mp4"),
         ("clip.mp4", "audio/mp4"),
         ("report.xls", "text/csv"),
+        ("recording.ogg", "application/ogg"),
+        ("letter.doc", "text/rtf"),
+        ("track.gpx", "text/xml"),
+        ("drawing.ai", "application/pdf"),
     ] {
         for platform in ALL {
             assert_eq!(assess(name, declared, platform), None, "{name} as {declared}");
@@ -125,6 +188,9 @@ fn a_name_without_an_extension_gets_that_of_its_type() {
         assert_eq!(with_extension(name, "application/pdf"), name, "it has one of its own");
     }
     assert_eq!(with_extension("photo", "image/pjpeg; name=photo"), "photo.jpg");
+    assert_eq!(with_extension("รายงาน", "text/plain"), "รายงาน.txt", "of the kinds sent as it, the plainest");
+    assert_eq!(with_extension("song", "application/ogg"), "song.ogg");
+    assert_eq!(with_extension("backup", "application/x-gzip"), "backup.gz");
     assert_eq!(with_extension("delivery-status", "message/delivery-status"), "delivery-status.txt");
     assert_eq!(with_extension("data", "application/octet-stream"), "data", "its type names no kind");
 }
