@@ -156,7 +156,12 @@ fn step(lookup: &mut Lookup, event: Event) {
             let failures = ask.failures + 1;
             Lookup::Failed(Ask { failures, ..ask }, at + retry::wait_after(failures))
         }
-        (Lookup::Failed(ask, until), Event::Reached(now, turn)) if until <= now => Lookup::Waiting(ask, turn),
+        // With longer to go than it was to wait at all, the clock was set back since.
+        (Lookup::Failed(ask, until), Event::Reached(now, turn))
+            if until <= now || until > now + retry::wait_after(ask.failures) =>
+        {
+            Lookup::Waiting(ask, turn)
+        }
 
         (Lookup::Waiting(ask, turn), Event::Forgotten(deed)) => match (ask.without(deed), turn) {
             (ask, Turn::ActedOn(_)) if ask.deeds.is_empty() => Lookup::Unasked,
@@ -372,7 +377,8 @@ impl Threads {
     /// Sync last reached `account`'s server `at` then: what failed before may be asked about again at
     /// `now`, in the order each has waited long enough.
     fn reached(&mut self, account: AccountId, at: Timestamp, now: Timestamp) {
-        if self.unreached.get(&account).is_some_and(|&since| at <= since) {
+        // Failed later than now, it did so before the clock was set back.
+        if self.unreached.get(&account).is_some_and(|&since| at <= since && since <= now) {
             return;
         }
         self.unreached.remove(&account);

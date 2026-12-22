@@ -771,3 +771,22 @@ fn what_the_server_says_changed_while_it_lists_is_read_soon_though_the_listing_f
     step(&mut state, Event::Failed(refused()), at(33));
     assert_eq!(state.next_tick(), Some(at(33) + FULL_PASS_EVERY));
 }
+
+#[test]
+fn a_clock_set_back_makes_no_wait_longer_than_it_was_to_be() {
+    // Resting, and in a pass between full passes that goes on as the clock is set back.
+    let mut resting = reading_inbox();
+    finish(&mut resting, at(3600));
+    let mut between = resting.clone();
+    step(&mut between, Event::Pushed(inbox()), at(3601));
+    for mut state in [resting, between] {
+        assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
+        step(&mut state, Event::Synced { more: false }, at(1));
+        assert_eq!(state.next_tick(), Some(at(0) + FULL_PASS_EVERY));
+    }
+
+    let mut state = paused_from(3600, 3630, offline(), 1);
+    assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
+    assert_eq!(pause_left(&state, at(0)), offline().pause_after(1));
+    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::List { hurry: true }, "tried again soon");
+}

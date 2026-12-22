@@ -54,6 +54,9 @@ sources:
     และสำเนาที่รอลองใหม่ (ถึงชั่วโมง) ไปทันที. `Refresh` ขณะ server ตอบอยู่แล้วไม่เร่ง: SMTP ที่ไม่รับรหัสซึ่ง IMAP รับ
     จะถูกถามซ้ำไม่จบ
   - `NoCredentials` → `SignedOut` รอผู้ใช้ (`SignedIn`, `Refresh`)
+  - นาฬิกาถูกตั้งถอยหลัง — สิ่งที่รออยู่จดเป็นเวลาบนนาฬิกา จึงจะรอนานขึ้นเท่าที่ถอย: `Tick` ทุกครั้งตัดให้เหลือไม่เกินที่การรอนั้นควรยาว นับจากตอนนี้
+    (`State::bound_waits`, ของปฏิทินเหมือนกัน) และ request ที่รอลองใหม่ไปกับ full pass นั้น (`hurry`). ที่ไม่ตัดคือสิ่งที่ยังอยู่ใน `HOLD` พอดี:
+    มันไปเมื่อผู้ใช้หันจากหน้าต่างหรือปิด (`end_hold`) หรือเมื่อเวลานั้นมาถึง
 - **`Status`** — สิ่งที่ผู้ใช้เห็นของ state (`State::status`): `Checking` (ระหว่าง full pass เท่านั้น — request สั้น ๆ ไม่นับ),
   `Updated(at)`, `Failed(why)` (pass ล้ม หรือข้าม scope ไป), `Paused { why, until }`, `SignedOut`
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),

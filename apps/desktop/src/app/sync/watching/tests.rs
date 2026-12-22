@@ -150,6 +150,12 @@ fn a_watch_that_fails_starts_again_once_the_next_full_pass_has_reached_the_serve
     watcher.follow(&checking(), unwanted, Pace::EASY, &wake);
     watcher.follow(&rested(20), waiting(Vec::new(), &stopped), Pace::EASY, &wake);
     assert!(matches!(watcher, Watcher::On(_)), "watched again");
+
+    // The clock was set back between two passes.
+    watcher.let_go(&rested(3600));
+    watcher.follow(&rested(3600), unwanted, Pace::EASY, &wake);
+    watcher.follow(&rested(30), waiting(Vec::new(), &stopped), Pace::EASY, &wake);
+    assert!(matches!(watcher, Watcher::On(_)), "a later pass, whatever the clock says");
 }
 
 #[test]

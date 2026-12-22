@@ -168,6 +168,14 @@ fn one_whose_server_couldnt_say_is_asked_again_once_sync_has_reached_it_since_ea
 }
 
 #[test]
+fn one_whose_server_couldnt_say_is_asked_again_though_the_clock_was_set_back_since() {
+    let mut threads = looking_up([Lookup::Asking(acted_on(1, ONE, DEED))]);
+    threads.failed(ThreadId(1));
+    threads.reached(ONE, second(1), second(2));
+    assert_eq!(threads.next(ONE, 0.0).map(|(thread, _)| thread), Some(ThreadId(1)));
+}
+
+#[test]
 fn one_opened_is_asked_about_at_once_whatever_failed_before() {
     let mut threads = looking_up([
         Lookup::Failed(acted_on(1, ONE, DEED), second(1)),

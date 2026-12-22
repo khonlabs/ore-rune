@@ -260,6 +260,17 @@ fn a_pause_ends_early_when_the_person_asks_or_the_way_may_be_open_again() {
 }
 
 #[test]
+fn a_clock_set_back_makes_no_wait_longer_than_it_was_to_be() {
+    let mut state = synced(at(3600));
+    assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
+    assert_eq!(state.next_tick(), Some(at(0) + FULL_PASS_EVERY));
+
+    let mut state = State::Paused { until: at(3630), error: offline(), failures: 1 };
+    assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
+    assert_eq!(state.next_tick(), Some(at(0) + offline().pause_after(1)));
+}
+
+#[test]
 fn a_sign_in_turned_down_waits_for_the_person() {
     let turned_down = ServerError::SignInRefused(
         "Google didn’t let Ore see and change this account’s calendars: sign in again, and allow it.".to_owned(),

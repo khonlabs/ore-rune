@@ -224,6 +224,18 @@ impl State {
             Self::Working(_) | Self::Paused { .. } | Self::SignedOut => None,
         }
     }
+
+    /// Has no wait last longer from `now` than it was to: one counted by a clock set back since would
+    /// go on for as much longer.
+    fn bound_waits(&mut self, now: Timestamp) {
+        match self {
+            Self::Resting { next, .. } | Self::Working(Pass { kind: Kind::Between { next, .. }, .. }) => {
+                *next = (*next).min(now + FULL_PASS_EVERY);
+            }
+            Self::Paused { until, error, failures } => *until = (*until).min(now + error.pause_after(*failures)),
+            Self::Working(_) | Self::SignedOut => {}
+        }
+    }
 }
 
 /// How the last full pass ended.
@@ -519,7 +531,7 @@ enum Took {
 /// What happens to an account's calendar syncing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The clock moved on: a full pass may be due, a pause over.
+    /// The clock moved on, or was set back: a full pass may be due, a pause over.
     Tick,
     /// The account's calendars have requests due
     /// ([`CalendarStore::requests_due`](crate::CalendarStore::requests_due)).
@@ -608,6 +620,9 @@ pub enum Effect {
 
 /// Moves an account's calendar syncing in `state` on by `event`, which came at `now`.
 pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
+    if event == Event::Tick {
+        state.bound_waits(now);
+    }
     match state {
         State::Resting { next, last } => match event {
             Event::Tick if *next <= now => enter(state, State::Working(Pass::full(Standing::Answered))),
