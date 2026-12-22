@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use ore_core::{RemoteMailboxId, ServerError, SyncScope};
-use ore_imap::{Client, Error, Private, Status, Wait};
+use ore_imap::{Client, Error, Private, Selected, Status, Wait};
 use ore_net::stream::Hang;
 
 use super::super::failure::failure;
@@ -42,8 +42,12 @@ where
 {
     fn watch(&mut self, handle: &WatchHandle, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
         watch_on(&mut self.dial, handle, |client| {
+            if !client.offers("IDLE") {
+                return Ok(Unwatched::Unsupported);
+            }
             let places = Places::of(client.list().map_err(failure)?)?;
-            follow(client, &places.folders(), handle, &mut || news(SyncScope::Account))
+            follow(client, &places.folders(), handle, &mut || news(SyncScope::Account))?;
+            Ok(Unwatched::Stopped)
         })
     }
 }
@@ -88,11 +92,23 @@ fn standings<S: Private>(
     let stands = |(folder, mailbox): &(Folder, RemoteMailboxId)| {
         let name = mailbox.as_str().as_bytes();
         match folder {
-            Folder::All => client.examine(name).map(|chosen| Some(chosen.status())).map_err(failure),
+            Folder::All => client.examine(name).map(|chosen| Some(as_chosen(name, &chosen))).map_err(failure),
             Folder::Trash | Folder::Spam => client.status(name).map_or_else(unsaid, |status| Ok(Some(status))),
         }
     };
     folders.iter().rev().map(stands).collect()
+}
+
+/// How the folder called `name` stood as it was `chosen`, as Gmail says it of one that isn't.
+fn as_chosen(name: &[u8], chosen: &Selected) -> Status {
+    Status {
+        name: name.to_vec(),
+        messages: Some(chosen.exists),
+        unseen: None,
+        uid_next: chosen.uid_next,
+        uid_validity: Some(chosen.uid_validity),
+        highest_modseq: chosen.highest_modseq,
+    }
 }
 
 /// What a folder Gmail wouldn't say how it stands comes to, turned down with `error`: nothing known

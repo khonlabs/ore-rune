@@ -3,20 +3,20 @@
 //! the ones before it, and Gmail says nothing of a label it renamed, or may say it before it shows
 //! the change: what was missed so is found here, and read again.
 //!
-//! Only as much of each folder is asked for as Ore read back, a few words of each message, and none
-//! of it unless Gmail opens every folder: what one it won't open holds can't be told, and what isn't
-//! said to stand anywhere is taken to be gone.
+//! Only as much of each folder is asked for as Ore read back, a few words of each message. What Trash
+//! or Spam holds while Gmail won't open it can't be told; any other message that isn't said to stand
+//! anywhere is taken to be gone.
 
 use std::cmp::Reverse;
 
-use ore_core::{Flags, RemoteMailboxId, ServerError, Standing, Survey, SyncState};
+use ore_core::{Flags, RemoteMailboxId, RemoteRef, ServerError, Standing, Survey, SyncState};
 use ore_imap::{Fetch, UidSet};
 
 use super::super::link::{Choose, Dial, Link};
 use super::super::names::{Cursor, Name};
 use super::super::outline;
 use super::cursor::AccountCursor;
-use super::places::{Folder, Places};
+use super::places::{Folder, Opening, Places};
 
 /// How many UIDs are asked about in one command: what Gmail answers of so many is kept whole until
 /// it is read.
@@ -39,16 +39,20 @@ pub(super) fn survey<D: Dial>(
     state: &SyncState,
 ) -> Result<Survey, ServerError> {
     let read = state.progress.cursor.as_ref().and_then(AccountCursor::of).unwrap_or_default();
-    let mut opened = Vec::new();
-    for (folder, mailbox) in places.folders() {
-        let Some(selected) = link.open(&mailbox, Choose::Afresh)? else { continue };
-        let validity = selected.uid_validity;
-        let read = read.get(folder, &mailbox).filter(|cursor| cursor.validity == validity);
-        opened.push(Opened { folder, mailbox, validity, read });
-    }
     let mut survey = Survey::default();
-    for folder in &opened {
-        add(link, places, folder, state, &mut survey)?;
+    for (folder, mailbox) in places.folders() {
+        match folder.open(link, &mailbox)? {
+            Opening::Open(selected) => {
+                let validity = selected.uid_validity;
+                let read = read.get(folder, &mailbox).filter(|cursor| cursor.validity == validity);
+                add(link, places, &Opened { folder, mailbox, validity, read }, state, &mut survey)?;
+            }
+            Opening::Gone => {}
+            Opening::Closed => {
+                let of = |known: &&RemoteRef| Name::of(known).is_some_and(|name| name.mailbox == mailbox);
+                survey.unsaid.extend(state.known.iter().filter(of).cloned());
+            }
+        }
     }
     Ok(survey)
 }
@@ -100,8 +104,11 @@ fn asked<D: Dial>(link: &mut Link<D>, held: &[u32], read: Option<&Cursor>) -> Re
 }
 
 /// How the message `fetch` describes, in `folder`, stands: its UID, and all Gmail says of it. Gmail
-/// doesn't sort mail into categories for IMAP to see.
+/// doesn't sort mail into categories for IMAP to see. One marked to be deleted is as good as gone.
 fn standing(places: &Places, folder: Folder, fetch: &Fetch) -> Option<(u32, Standing)> {
+    if outline::is_deleted(fetch) {
+        return None;
+    }
     let standing = Standing {
         mailboxes: places.filed(folder, fetch.gmail_labels()?),
         flags: outline::flags(fetch.flags()?),

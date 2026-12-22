@@ -64,7 +64,9 @@ const ALLOW: &[AllowRow] = &[
         "reader-reply",
         "the page passes under the bar that starts an answer, which floats on glass and fades as the answer comes",
     )
-    .max(24),
+    // Eight in each of the three cells, or ten where the worker has what the answer starts from
+    // within the very frame that asks for it: the page then glides a few points further on.
+    .max(30),
     AllowRow::new(
         "ink-overlap",
         "message-",

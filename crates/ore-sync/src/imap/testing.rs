@@ -22,7 +22,7 @@ use ore_imap::Client;
 use ore_keychain::{Keychain, MemoryKeychain};
 
 use super::dial::sign_in;
-use super::{Dial, ImapSession};
+use super::{Dial, ImapSession, Way};
 use crate::{Credentials, Session};
 use connection::Connection;
 
@@ -68,6 +68,24 @@ struct State {
     idle: VecDeque<Idle>,
     /// Gmail's id for the last message it took in.
     gmail_id: u64,
+    /// It refuses a change that names a message its mailbox no longer has.
+    refuses_gone: bool,
+    /// What it answers anyone who signs in, whatever their password.
+    turned_away: Option<&'static str>,
+    /// The way to it.
+    way: Way,
+    arriving: Option<Arriving>,
+    /// What the names of the account's own mailboxes start with.
+    prefix: &'static str,
+}
+
+/// Mail that arrives in the Inbox as a command is answered.
+struct Arriving {
+    /// What the command starts with.
+    command: &'static str,
+    source: String,
+    /// How many such commands are answered before it comes.
+    after: usize,
 }
 
 /// The command a connection hangs up on, unanswered.
@@ -98,6 +116,7 @@ struct TurnDown {
 
 /// What happens on the server as a connection starts to wait (IDLE): what a server tells of
 /// changes in the mailbox the connection chose, it tells then.
+#[derive(Clone)]
 pub(crate) enum Idle {
     /// Nothing: the connection waits in vain.
     Quiet,
@@ -109,6 +128,8 @@ pub(crate) enum Idle {
     Expunge { mailbox: &'static str, uid: u32 },
     /// Message `uid` of Gmail's All Mail is given these labels elsewhere, which Gmail says nothing of.
     Label { uid: u32, labels: &'static [&'static str] },
+    /// Message `uid` of `mailbox` is moved to `to` elsewhere.
+    Move { mailbox: &'static str, uid: u32, to: &'static str },
     /// The server lets the connection go, saying so.
     Bye,
 }
@@ -126,6 +147,8 @@ struct Mailbox {
     behind: Option<BTreeMap<u32, Message>>,
     /// It is listed, and won't be chosen for now.
     broken: bool,
+    /// The flags it says it keeps; any while it says none.
+    kept_flags: Option<&'static [&'static str]>,
 }
 
 #[derive(Clone)]
@@ -138,8 +161,20 @@ struct Message {
     labels: Vec<String>,
     gmail_id: u64,
     thread: u64,
+    trouble: Option<Trouble>,
+}
+
+/// What a server makes of a message it has trouble with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trouble {
     /// Its structure is described so that no client can read it.
-    unreadable: bool,
+    Garbled,
+    /// It has no header to give, and a date no client can read.
+    Blank,
+    /// Any FETCH that names it is refused.
+    Refused,
+    /// It was given its UID, and no search or FETCH shows it yet.
+    Unseen,
 }
 
 impl TestServer {
@@ -159,6 +194,14 @@ impl TestServer {
                 mailbox("Trash", Some("\\Trash"), 106),
             ],
         )
+    }
+
+    /// A server whose account is new, with its Inbox alone: the names of the others start with
+    /// `prefix`, or it won't make them.
+    pub(crate) fn bare(prefix: &'static str) -> Self {
+        let server = Self::with(CAPABILITIES.to_vec(), vec![Mailbox::new("INBOX", Vec::new(), 101, None)]);
+        server.lock().prefix = prefix;
+        server.offering("NAMESPACE")
     }
 
     /// Gmail's server, with its own folders, each marked for its use, and nothing in them: All
@@ -197,6 +240,11 @@ impl TestServer {
             modseq: 1,
             idle: VecDeque::new(),
             gmail_id: 1_000,
+            refuses_gone: false,
+            turned_away: None,
+            way: Way::default(),
+            arriving: None,
+            prefix: "",
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -204,6 +252,19 @@ impl TestServer {
     /// The same server, not offering `capability`.
     pub(crate) fn without(self, capability: &str) -> Self {
         self.lock().capabilities.retain(|offered| *offered != capability);
+        self
+    }
+
+    /// The same server, offering `capability` as well.
+    pub(crate) fn offering(self, capability: &'static str) -> Self {
+        self.lock().capabilities.push(capability);
+        self
+    }
+
+    /// The same server, refusing any change that names a message its mailbox no longer has, as one
+    /// does that hasn't told the connection yet (RFC 2180).
+    pub(crate) fn refusing_the_gone(self) -> Self {
+        self.lock().refuses_gone = true;
         self
     }
 
@@ -224,7 +285,12 @@ impl TestServer {
 
     /// What reaches it, signing in as `username` with what `credentials` keep.
     pub(crate) fn dial_as(&self, username: &str, credentials: Credentials) -> TestDial {
-        TestDial { server: self.clone(), username: username.to_owned(), credentials }
+        TestDial { server: self.clone(), username: username.to_owned(), credentials, way: self.way() }
+    }
+
+    /// The way every session, transport and watch reaches it.
+    pub(crate) fn way(&self) -> Way {
+        self.lock().way.clone()
     }
 
     /// Files `source` in `mailbox` flagged `flags`, as mail arriving or filed elsewhere: its UID.
@@ -234,9 +300,7 @@ impl TestServer {
 
     /// Makes `mailbox` list as well, marked with `attributes`.
     pub(crate) fn add_mailbox(&self, name: &str, attributes: &[&str]) {
-        let mut state = self.lock();
-        let validity = 200 + state.mailboxes.len() as u32;
-        state.mailboxes.push(Mailbox::new(name, attributes.to_vec(), validity, None));
+        self.lock().add_mailbox(name, attributes);
     }
 
     /// Gives message `uid` of `mailbox` these flags, as another device does.
@@ -276,7 +340,32 @@ impl TestServer {
 
     /// Describes the structure of message `uid` of `mailbox` so that no client can read it.
     pub(crate) fn garble_structure(&self, mailbox: &str, uid: u32) {
-        self.lock().message_mut(mailbox, uid).unreadable = true;
+        self.trouble(mailbox, uid, Some(Trouble::Garbled));
+    }
+
+    /// Has the server have `trouble` with message `uid` of `mailbox` from now on, or none.
+    pub(crate) fn trouble(&self, mailbox: &str, uid: u32, trouble: Option<Trouble>) {
+        self.lock().message_mut(mailbox, uid).trouble = trouble;
+    }
+
+    /// Has `mailbox` count its changes from `modseq` on, as one put back from a backup does.
+    pub(crate) fn count_from(&self, mailbox: &str, modseq: u64) {
+        let mut state = self.lock();
+        state.modseq = modseq;
+        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
+        mailbox.highest_modseq = modseq;
+        mailbox.messages.values_mut().for_each(|message| message.modseq = modseq);
+    }
+
+    /// Has `mailbox` say which flags it keeps, and keep no other.
+    pub(crate) fn keep_flags(&self, mailbox: &str, flags: &'static [&'static str]) {
+        self.lock().mailbox_mut(mailbox).expect("a mailbox the server has").kept_flags = Some(flags);
+    }
+
+    /// Has `source` arrive in the Inbox just as the server answers the second command from now that
+    /// starts with `command`, told of with that answer.
+    pub(crate) fn arriving_at(&self, command: &'static str, source: String) {
+        self.lock().arriving = Some(Arriving { command, source, after: 1 });
     }
 
     /// What happens while connections wait: one of `events` each time one starts to, in turn.
@@ -353,6 +442,11 @@ impl TestServer {
         self.lock().password = password.to_owned();
     }
 
+    /// Answers anyone who signs in with `answer` from now on (`NO Too many connections`).
+    pub(crate) fn turn_sign_ins_away(&self, answer: &'static str) {
+        self.lock().turned_away = Some(answer);
+    }
+
     /// Signs in no one but `username` from now on.
     pub(crate) fn take_username(&self, username: &str) {
         self.lock().username = username.to_owned();
@@ -364,6 +458,11 @@ impl TestServer {
 }
 
 impl State {
+    fn add_mailbox(&mut self, name: &str, attributes: &[&str]) {
+        let validity = 200 + self.mailboxes.len() as u32;
+        self.mailboxes.push(Mailbox::new(name, attributes.to_vec(), validity, None));
+    }
+
     fn next_modseq(&mut self) -> u64 {
         self.modseq += 1;
         self.modseq
@@ -384,8 +483,22 @@ impl State {
         let date = date
             .unwrap_or_else(|| Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).expect("a date"));
         let message =
-            Message { flags, modseq, date, source, labels: Vec::new(), gmail_id, thread: gmail_id, unreadable: false };
+            Message { flags, modseq, date, source, labels: Vec::new(), gmail_id, thread: gmail_id, trouble: None };
         mailbox.add(message)
+    }
+
+    /// Whether mail arrives in the Inbox as `command` is answered: it is there from now on.
+    fn arrives_at(&mut self, command: &str) -> bool {
+        let Some(arriving) = self.arriving.as_mut().filter(|arriving| command.starts_with(arriving.command)) else {
+            return false;
+        };
+        if arriving.after > 0 {
+            arriving.after -= 1;
+            return false;
+        }
+        let source = self.arriving.take().map(|arriving| arriving.source).unwrap_or_default();
+        self.deliver("INBOX", &source, &[]);
+        true
     }
 
     fn set_flags(&mut self, mailbox: &str, uid: u32, flags: &[&str]) {
@@ -402,6 +515,14 @@ impl State {
         let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
         mailbox.messages.remove(&uid);
         mailbox.highest_modseq = modseq;
+    }
+
+    /// Moves message `uid` of `mailbox` to `to`.
+    fn move_message(&mut self, mailbox: &str, uid: u32, to: &str) {
+        let message = self.message_mut(mailbox, uid).clone();
+        self.expunge(mailbox, uid);
+        let modseq = self.next_modseq();
+        self.mailbox_mut(to).expect("a mailbox the server has").add(Message { modseq, ..message });
     }
 
     fn message_mut(&mut self, mailbox: &str, uid: u32) -> &mut Message {
@@ -434,6 +555,7 @@ impl Mailbox {
             messages: BTreeMap::new(),
             behind: None,
             broken: false,
+            kept_flags: None,
         }
     }
 
@@ -467,6 +589,7 @@ pub(crate) struct TestDial {
     server: TestServer,
     username: String,
     credentials: Credentials,
+    way: Way,
 }
 
 impl Dial for TestDial {
@@ -477,6 +600,10 @@ impl Dial for TestDial {
         self.server.lock().connections += 1;
         let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::failure::failure)?;
         sign_in(client, &self.username, &password)
+    }
+
+    fn way(&self) -> &Way {
+        &self.way
     }
 }
 
@@ -558,7 +685,7 @@ impl Held {
         headers.into_iter().map(|header| header.subject.clone()).collect()
     }
 
-    fn take(&mut self, changes: &ChangeSet) {
+    pub(crate) fn take(&mut self, changes: &ChangeSet) {
         if changes.reset {
             *self = Self::default();
         }

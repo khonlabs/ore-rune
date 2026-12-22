@@ -35,6 +35,13 @@ fn a_plain_connection_carries_what_each_side_says() {
 }
 
 #[test]
+fn a_quiet_connection_is_asked_for_a_sign_of_life() {
+    let port = local(|mut stream| drop(stream.read_to_end(&mut Vec::new())));
+    let plain = connect("127.0.0.1", port).unwrap();
+    assert!(socket2::SockRef::from(&plain.tcp).keepalive().unwrap());
+}
+
+#[test]
 fn a_server_no_one_answers_for_is_unreachable() {
     // Bound and let go at once: nothing listens on that port any more.
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();

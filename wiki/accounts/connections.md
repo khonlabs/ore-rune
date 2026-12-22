@@ -16,25 +16,30 @@ sources:
   เพราะ `Private` (marker trait) มีแค่ `Secure`; `ConnectError`: Unreachable (ไปไม่ถึง/หลุด) | Untrusted (ทำให้เป็นส่วนตัวไม่ได้:
   cert ผิด, server ไม่พูด TLS) — คนละเรื่องกันสำหรับผู้ใช้; `Wait` ให้ protocol รอนานกว่า 60 s โดยตั้งใจ (IDLE, คำตอบของ
   SMTP หลังข้อความทั้งฉบับ), `broke` คือประโยคที่บอกว่า connection หลุดหรือเงียบเพราะอะไร; `Hang::hang_up_handle()` →
-  `HangUp` ที่ส่งไป thread อื่นได้: `hang_up()` ปิด connection ทั้งสองทาง (`shutdown`) — การรอบน connection นั้นจบทันที
+  `HangUp` ที่ส่งไป thread อื่นได้: `hang_up()` ปิด connection ทั้งสองทาง (`shutdown`) — การรอบน connection นั้นจบทันที.
+  ทุก connection มี TCP keepalive (`KEEPALIVE`: เงียบ 60 s แล้วถามทุก 10 s, 4 ครั้ง) เพราะ IDLE รอเงียบได้เก้านาที:
+  connection ที่ตายไปโดยไม่มีใครบอก (Wi-Fi เปลี่ยน, router ลืม) จึงจบในราวสองนาที ไม่ใช่ตอนต่ออายุ
 - **`ore-imap`** — `Client<S: Read + Write>` ส่งทีละ command ด้วย tag ของมัน แล้วอ่านจนได้ผล เก็บ untagged data ที่มาระหว่างทาง;
   test ใช้ connection ที่ server พูดตาม script (`testing::Wire`) ไม่ออกเน็ต
   - **อ่าน** (`reader`) — ทีละ response ทั้งก้อน: บรรทัด + literal ทุกตัวที่บรรทัดประกาศ (`{n}`) ก่อน parse จึงไม่มีวันรอ
     connection กลาง parse; บรรทัดไม่เกิน 8 MiB, literal ไม่เกิน 256 MiB (เกิน = `TooLarge` ก่อนอ่าน)
   - **parse** (`parse::Cursor`, `response`) — `Response`: Continue | Tagged | Untagged(`Data`); `Code` ที่ Ore ใช้มี type
-    (UIDVALIDITY, HIGHESTMODSEQ, APPENDUID, COPYUID …, RFC 5530 → `SignInRefused`/`Unavailable`/`NonExistent`/`OverQuota`/`ServerBug`,
-    ของ Gmail เอง `Throttled`);
-    ที่ไม่รู้จักข้ามทั้งก้อน (list ซ้อนไม่เกิน 32 ชั้น, ค่าใน list ติดกันได้ไม่ต้องมีช่องว่าง: address ใน envelope และ part ของ
-    multipart เขียนแบบนั้น); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
+    (UIDVALIDITY, HIGHESTMODSEQ, PERMANENTFLAGS, APPENDUID, COPYUID …, RFC 5530 → `SignInRefused`/`Unavailable`/`Limit`/
+    `NonExistent`/`OverQuota`/`ServerBug`, ของ Gmail เอง `Throttled`; `[LIMIT]` คือที่ Yahoo ตอบเมื่อถามถี่ไป); ที่ไม่รู้จัก หรือรู้จักแต่ค่าข้างในอ่านไม่ออก = `Other(ชื่อ)`
+    เพราะ code เป็นแค่คำอธิบาย คำตอบที่ตามมายังใช้ได้ และวงเล็บที่ไม่ได้เปิด code เป็นข้อความธรรมดา;
+    list ซ้อนไม่เกิน 32 ชั้น, ค่าใน list ติดกันได้หรือห่างกันหลายช่องว่างได้ (address ใน envelope และ part ของ multipart ติดกัน,
+    บาง server เว้นเกิน); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
     `decode_name` (modified UTF-7) ไว้แสดงเท่านั้น; BODYSTRUCTURE → `Structure` (`structure`: Multipart | Single — ชนิด,
     parameter ที่ยัง encode อยู่, Content-ID, transfer encoding, ขนาด, `Disposition`; ซ้อนไม่เกิน 24 ชั้น, ข้ามโครงของเมลที่แนบมา
-    และ extension data, ทนช่องว่างระหว่าง part และ encoding เป็น NIL); โครงที่อ่านไม่ออก = `FetchItem::Unreadable` และ response
-    นั้นจบตรงนั้น (`Fetch::is_cut_short`: ไม่รู้ว่าโครงจบตรงไหน) — เสียแค่เมลฉบับนั้น ไม่ใช่ connection เพราะ response ถูกอ่านมาทั้งก้อนแล้ว
+    และ extension data, ทนช่องว่างระหว่าง part และ encoding เป็น NIL); item ใดก็ตามของ FETCH ที่อ่านไม่ออก = `FetchItem::Unreadable`
+    และ response นั้นจบตรงนั้น (`Fetch::is_cut_short`: ไม่รู้ว่ามันจบตรงไหน) — เสียแค่เมลฉบับนั้น ไม่ใช่ connection เพราะ response ถูกอ่าน
+    มาทั้งก้อนแล้ว: ถ้าถือว่าทั้งคำตอบ Garbled เมลฉบับเดียวจะทำให้ mailbox นั้น sync ไม่ผ่านตลอดไป; INTERNALDATE ที่ผิดรูปข้ามไปเฉย ๆ
   - **ส่ง** (`command`) — argument ของ Ore เองส่งตามนั้น, string quote ได้ก็ quote ไม่งั้นเป็น literal; literal รอ server พร้อม
     (`+`) เว้นแต่ server รับเลย (LITERAL+, หรือ LITERAL- ไม่เกิน 4 KiB); server ปฏิเสธก่อน literal → ไม่ส่งต่อ (ข้อความไม่ไปเปล่า ๆ)
   - **ปลอดภัย** — greeting PREAUTH ไม่รับ (วิธีลอก STARTTLS); STARTTLS แล้วยังมี byte ค้างใน buffer = ผิด (ใครก็แทรกได้ก่อน
     เข้ารหัส); `sign_in` มีแค่บน `S: Private` (AUTHENTICATE PLAIN, SASL-IR ถ้ามี, ไม่งั้น LOGIN; LOGINDISABLED → Unsupported);
-    `Command` ไม่มี `Debug` เพราะอาจมี password; capability ทิ้งแล้วถามใหม่หลัง STARTTLS และหลัง sign in (เว้นแต่ server บอกมา)
+    `Command` ไม่มี `Debug` เพราะอาจมี password; capability ทิ้งแล้วถามใหม่หลัง STARTTLS และหลัง sign in เสมอ แม้ server
+    บอกมากับคำตอบของ sign in: proxy หน้า iCloud อ่าน literal ผิดจนกว่าจะถูกถาม CAPABILITY หลัง sign in
   - **BYE** — server ลาก่อนปิด connection, ใน greeting หรือก่อนผล NO/BAD ของ command → `Error::LetGo(State)` ที่เก็บ code และคำของ
     BYE ไว้ (คำใน NO หลังมันไม่บอกอะไร เช่น Gmail `* BYE Temporary System Error` → `NO System Error`) เว้นแต่ผลนั้นบอกว่าไม่รับรหัส
   - **UID** — `UidSet` เป็น range ขึ้นเสมอ; "ตั้งแต่ n" เขียน `n:4294967295` ไม่ใช่ `n:*` (ที่ได้เมลใหม่สุดแม้เก่ากว่า n);
@@ -43,12 +48,17 @@ sources:
     `uid_move` = MOVE หรือ COPY → `\Deleted` → UID EXPUNGE (ไม่มี UIDPLUS → EXPUNGE ทั้ง mailbox อย่าง client อื่น) คืน `Moved`
     ทุกก้อนที่ server บอก
   - **IDLE** (`client/idle`, RFC 2177) — `idle(renew)` หรือ `idle_while(stretch)` ที่รอทีละช่วงและถามก่อนแต่ละช่วงว่าจะ
-    รอต่อไหม: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data ใด ๆ หรือความเงียบจนครบเวลา (ดูด้วย `fill_buf` ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged
-    OK; คืน data ที่ได้ยิน (capability ที่มาระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผล
-    ทันที (server ปล่อยแล้ว ไม่ส่ง DONE)
-  - **mailbox** (`mailbox`) — `list_matching(pattern)`, `select`, `examine` (SELECT แบบดูอย่างเดียว), `status` = STATUS ของ mailbox
-    ที่ไม่ได้เลือกอยู่ (จำนวนเมล, UIDNEXT, และ HIGHESTMODSEQ ถ้ามี CONDSTORE); ของที่เลือกอยู่ถามด้วยการเลือกใหม่ (`Selected::status`)
-    เพราะ RFC 3501 ไม่ให้หวังข่าวจาก STATUS ของมัน
+    รอต่อไหม: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data ใด ๆ หรือความเงียบจนครบเวลา (ดูด้วย `fill_buf`
+    ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged OK; คืน data ที่ได้ยิน (capability ที่มา
+    ระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผลทันที (server ปล่อยแล้ว ไม่ส่ง DONE)
+  - **mailbox** (`mailbox`) — `list_matching(pattern)`, `select`, `examine` (SELECT แบบดูอย่างเดียว)
+  - **mailbox เป็นอย่างไรโดยไม่เลือก** — `Status` (จำนวน, ยังไม่อ่าน, UIDNEXT, UIDVALIDITY, HIGHESTMODSEQ ถ้ามี CONDSTORE): `status(mailbox)`
+    ถามที่เดียวด้วย STATUS, `statuses(mailboxes)` ถามหลายที่: LIST-STATUS (RFC 5819) = command เดียวได้ทุก mailbox, server ที่ไม่มีหรือ
+    ไม่ยอมถูกถาม STATUS ทีละอัน; ที่ไม่ยอมบอกข้ามไป. ข่าวของ mailbox ที่เลือกอยู่ซึ่งมาระหว่างนั้น server บอกครั้งเดียว จึงคืนมาด้วย
+    (`Statuses::meanwhile`); mailbox ที่เลือกอยู่เองถามด้วยการเลือกใหม่ เพราะ RFC 3501 ไม่ให้หวังข่าวจาก STATUS ของมัน
+  - **mailbox ใหม่** — `prefix()` ถาม NAMESPACE (RFC 2342) ว่าชื่อของ account ขึ้นต้นด้วยอะไร (Courier และ Dovecot บางเครื่องรับแค่ `INBOX.…`);
+    ไม่มี ไม่ยอมบอก หรืออ่านไม่ออก = ไม่มี prefix. `create` = CREATE แล้ว SUBSCRIBE เพราะ client อื่นมักแสดงเฉพาะที่ subscribe ไว้
+    (SUBSCRIBE ไม่ผ่านไม่นับว่าล้ม: mailbox มีแล้ว)
   - **Gmail (X-GM-EXT-1)** — FETCH `X-GM-LABELS` (list ของ astring: label ของ Gmail เองเป็น atom เช่น `\Inbox` `\Important`
     `\Sent` `\Draft` `\Trash` `\Spam` `\Starred`, ของผู้ใช้เป็นชื่อ folder ตามที่ server เขียน), `X-GM-THRID`, `X-GM-MSGID` →
     `Fetch::gmail_labels/gmail_thread/gmail_message`; `uid_store_labels(set, ±, labels)` = `UID STORE ±X-GM-LABELS.SILENT (…)`

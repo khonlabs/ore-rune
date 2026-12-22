@@ -50,6 +50,11 @@ impl Pace {
     pub const fn every(wait: Duration) -> Self {
         Self(wait)
     }
+
+    /// How long it waits between questions.
+    pub(crate) fn wait(self) -> Duration {
+        self.0
+    }
 }
 
 /// What holds a watch, from any thread: stops it, and sets how often it asks. Each clone holds the
@@ -120,6 +125,11 @@ impl WatchHandle {
         }
     }
 
+    /// How often the watch asks where it has to, now.
+    pub(crate) fn pace(&self) -> Pace {
+        self.lock().pace
+    }
+
     /// Ends the watch's wait with `hang_up` once it is stopped, in place of any before: at once,
     /// when it is stopped already.
     pub fn hang_up_with(&self, hang_up: HangUp) {
@@ -159,7 +169,7 @@ impl WatchHandle {
     }
 
     /// Waits until the watch is to ask its server again. False once it is stopped instead.
-    fn wait(&self) -> bool {
+    pub(crate) fn wait(&self) -> bool {
         let held = self.lock();
         let Pace(wait) = held.pace;
         let in_turn = |held: &mut Held| matches!(held.phase, Phase::Going { ask: Ask::InTurn, .. });

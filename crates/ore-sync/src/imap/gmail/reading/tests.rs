@@ -2,7 +2,7 @@ use ore_core::{Attachments, RemoteMailboxId, ServerError, SyncScope, SyncState};
 
 use crate::Session;
 use crate::imap::testing::gmail::{ALL_MAIL, SPAM, TRASH, in_all_mail, in_spam, in_trash};
-use crate::imap::testing::{Held, TestServer, note};
+use crate::imap::testing::{Held, TestServer, Trouble, note};
 
 fn mailboxes(names: &[&str]) -> Vec<RemoteMailboxId> {
     names.iter().map(|name| RemoteMailboxId::new(*name)).collect()
@@ -159,6 +159,24 @@ fn mail_of_a_folder_closed_as_a_label_was_renamed_is_filed_once_it_opens() {
     server.mend_mailbox(TRASH);
     held.sync(&mut session, &SyncScope::Account);
     assert_eq!(filed(&held, [in_trash(1)]), [mailboxes(&["[Gmail]/Trash", "Projects"])]);
+}
+
+#[test]
+fn mail_read_past_is_listed_once_gmail_shows_it() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    server.deliver_labelled(TRASH, &note(6), &[], &[]);
+    server.trouble(ALL_MAIL, 1, Some(Trouble::Unseen));
+    server.trouble(TRASH, 1, Some(Trouble::Unseen));
+    held.sync_through(&mut session, &SyncScope::Account);
+    assert!(!held.messages.contains_key(&in_all_mail(1)) && !held.messages.contains_key(&in_trash(1)));
+    server.trouble(ALL_MAIL, 1, None);
+    server.trouble(TRASH, 1, None);
+    held.state.let_go.insert(in_trash(1));
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    let listed: Vec<_> = changes.upserts.iter().map(|header| &header.reference).collect();
+    assert_eq!(listed, [&in_all_mail(1)], "what was deleted for good here stays gone");
 }
 
 #[test]

@@ -7,7 +7,7 @@ sources:
 
 # Gmail ผ่าน Gmail API (`ore_sync::gmail`)
 
-เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [IMAP](imap.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
+เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Gmail ผ่าน IMAP](gmail-imap.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
 - **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens, timer, address)` → `session()` +
   `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกันและ quota ชุดเดียวกัน) ขอผ่าน `google::Google` ที่ Gmail กับ Google

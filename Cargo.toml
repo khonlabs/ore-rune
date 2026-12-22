@@ -110,6 +110,8 @@ rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+# TCP keepalive, which the standard library doesn't set.
+socket2 = { version = "0.6", features = ["all"] }
 tempfile = "3"
 unicode-segmentation = "1"
 ureq = { version = "3.6", default-features = false }

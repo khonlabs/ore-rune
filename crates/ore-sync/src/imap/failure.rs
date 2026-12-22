@@ -16,13 +16,16 @@ use ore_imap::{Code, Error, State};
 const SLOW_DOWN: [&str; 3] = ["bandwidth limits", "rate limit", "throttled"];
 /// What servers say when they can't serve Ore for now: Gmail, Dovecot, Exchange Online.
 const FOR_NOW: [&str; 6] = [
-    "too many simultaneous connections",
+    "simultaneous connections",
     "maximum number of connections",
     "system error",
     "server unavailable",
     "temporarily unavailable",
     "try again later",
 ];
+/// What they say when they can't let anyone in for now, which of anything else asked could be said
+/// for good.
+const AT_THE_DOOR: [&str; 4] = ["too many", "temporar", "unavailable", "server busy"];
 
 /// A kind of failure, to be given what to tell the person.
 type Kind = fn(String) -> ServerError;
@@ -55,22 +58,29 @@ pub(super) fn sign_in_failure(error: Error) -> ServerError {
 fn turned_away(state: &State) -> Option<Kind> {
     match state.code {
         Some(Code::OverQuota) => Some(ServerError::RateLimited),
-        _ => reason(state).or((state.code == Some(Code::ServerBug)).then_some(ServerError::Unavailable)),
+        _ => reason(state).or_else(|| {
+            let for_now = state.code == Some(Code::ServerBug) || says(state, &AT_THE_DOOR);
+            for_now.then_some(ServerError::Unavailable)
+        }),
     }
 }
 
 /// Why `state` says no, where its code or its words say: none when it only won't.
 fn reason(state: &State) -> Option<Kind> {
-    let words = state.text.to_ascii_lowercase();
-    let says = |phrases: &[&str]| phrases.iter().any(|phrase| words.contains(phrase));
     match state.code {
         Some(Code::SignInRefused) => Some(ServerError::SignInRefused),
         Some(Code::Unavailable) => Some(ServerError::Unavailable),
-        Some(Code::Throttled) => Some(ServerError::RateLimited),
-        _ if says(&SLOW_DOWN) => Some(ServerError::RateLimited),
-        _ if says(&FOR_NOW) => Some(ServerError::Unavailable),
+        Some(Code::Limit | Code::Throttled) => Some(ServerError::RateLimited),
+        _ if says(state, &SLOW_DOWN) => Some(ServerError::RateLimited),
+        _ if says(state, &FOR_NOW) => Some(ServerError::Unavailable),
         _ => None,
     }
+}
+
+/// Whether any of `phrases`, in lower case, is among the words of `state`.
+fn says(state: &State, phrases: &[&str]) -> bool {
+    let words = state.text.to_ascii_lowercase();
+    phrases.iter().any(|phrase| words.contains(phrase))
 }
 
 #[cfg(test)]

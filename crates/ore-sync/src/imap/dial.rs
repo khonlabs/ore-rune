@@ -7,18 +7,24 @@ use ore_imap::{Client, Private};
 use ore_net::stream::{self, Secure};
 
 use super::failure::{failure, sign_in_failure};
-use super::link::Dial;
+use super::link::{Dial, Way};
 use crate::{Credentials, unreachable};
 
 /// An account's IMAP server, signed in to with the password its credentials keep.
 pub struct ImapServer {
     server: Server,
     credentials: Credentials,
+    way: Way,
 }
 
 impl ImapServer {
     pub fn new(server: Server, credentials: Credentials) -> Self {
-        Self { server, credentials }
+        Self { server, credentials, way: Way::default() }
+    }
+
+    /// The same server, reached over `way`.
+    pub fn over(self, way: &Way) -> Self {
+        Self { way: way.clone(), ..self }
     }
 }
 
@@ -40,14 +46,23 @@ impl Dial for ImapServer {
         };
         sign_in(client, username, &password)
     }
+
+    fn way(&self) -> &Way {
+        &self.way
+    }
 }
 
-/// `client`, signed in as `username` with `password`.
+/// `client`, signed in as `username` with `password`, and told what the server offers them.
 pub(super) fn sign_in<S: Private>(
     mut client: Client<S>,
     username: &str,
     password: &Secret,
 ) -> Result<Client<S>, ServerError> {
     client.sign_in(username, password.expose()).map_err(sign_in_failure)?;
+    // Asked before any other command: iCloud's front misreads the literals that come before it.
+    client.capabilities().map_err(failure)?;
     Ok(client)
 }
+
+#[cfg(test)]
+mod tests;

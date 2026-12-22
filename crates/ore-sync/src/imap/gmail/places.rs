@@ -12,10 +12,10 @@
 use std::collections::{BTreeSet, HashSet};
 
 use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
-use ore_imap::ListItem;
+use ore_imap::{ListItem, Selected};
 
 use super::super::folders::{self, MARKS};
-use super::super::link::{Dial, Link};
+use super::super::link::{Choose, Dial, Link};
 
 /// What Gmail marks its folders with: the special uses of RFC 6154, and Important (RFC 8457).
 const GMAIL_MARKS: [(&str, MailboxRole); 8] =
@@ -71,6 +71,21 @@ impl Folder {
         }
     }
 
+    /// Opens it, which is `mailbox`, afresh. All Mail holds the rest of the account: without it
+    /// nothing is read.
+    pub fn open<D: Dial>(self, link: &mut Link<D>, mailbox: &RemoteMailboxId) -> Result<Opening, ServerError> {
+        match link.open(mailbox, Choose::Afresh) {
+            Ok(Some(selected)) => Ok(Opening::Open(selected)),
+            Ok(None) if self == Self::All => Err(self.unshown()),
+            Ok(None) => Ok(Opening::Gone),
+            // While Gmail still talks to Ore, it is this folder alone that it won't open.
+            Err(ServerError::Refused(_) | ServerError::Unavailable(_)) if self != Self::All && link.is_connected() => {
+                Ok(Opening::Closed)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// What Gmail not showing it over IMAP comes to.
     pub fn unshown(self) -> ServerError {
         let name = match self {
@@ -82,6 +97,15 @@ impl Folder {
             "Gmail doesn’t show Ore {name}. In Gmail’s settings, under Labels, turn on “Show in IMAP” for {name}."
         ))
     }
+}
+
+/// What came of opening a [`Folder`].
+pub(super) enum Opening {
+    Open(Selected),
+    /// Trash or Spam, no longer shown over IMAP.
+    Gone,
+    /// Trash or Spam, which Gmail won't open for now: what it holds can't be told.
+    Closed,
 }
 
 /// How a change says a mailbox to Gmail.

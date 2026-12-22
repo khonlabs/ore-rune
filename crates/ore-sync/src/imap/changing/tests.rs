@@ -139,6 +139,34 @@ fn messages_numbered_afresh_or_in_a_mailbox_gone_are_passed_over() {
 }
 
 #[test]
+fn a_message_taken_away_meanwhile_costs_the_rest_of_a_change_nothing() {
+    for server in [notes(3), notes(3).without("MOVE")] {
+        let server = server.refusing_the_gone();
+        let mut session = server.session();
+        session.perform(&call(change(Flags::SEEN, Flags::empty(), None), &[named("INBOX", 101, 3)], 1)).unwrap();
+        // Another device deletes one with the mailbox chosen here already.
+        server.expunge("INBOX", 1);
+
+        let asked = [named("INBOX", 101, 1), named("INBOX", 101, 2)];
+        let renamed = session.perform(&call(read_and_archive(), &asked, 1));
+        assert_eq!(renamed, Ok(vec![(asked[1].clone(), named("Archive", 104, 1))]));
+        assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![3], vec![1]));
+        let gone = session.perform(&call(read_and_archive(), &asked, 1));
+        assert_eq!(gone, Ok(Vec::new()), "none of them is there any more");
+    }
+}
+
+#[test]
+fn a_flag_the_mailbox_doesnt_keep_isnt_asked_of_it() {
+    let server = notes(1);
+    server.keep_flags("INBOX", &["\\Seen", "\\Answered", "\\Deleted"]);
+    let work = change(Flags::SEEN.union(Flags::FORWARDED), Flags::empty(), None);
+    let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1));
+    assert_eq!(done, Ok(Vec::new()));
+    assert_eq!(flags(&server, "INBOX", 1), ["\\Seen"]);
+}
+
+#[test]
 fn a_change_in_a_mailbox_the_server_wont_open_is_refused_not_taken_as_made() {
     let server = notes(1);
     server.break_mailbox("INBOX");

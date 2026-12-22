@@ -20,7 +20,7 @@ use ore_sync::gmail::GmailAccount;
 use ore_sync::google_calendar::GoogleCalendarAccount;
 use ore_sync::graph::GraphAccount;
 use ore_sync::imap::{
-    GmailImapSession, GmailImapTransport, GmailImapWatch, ImapServer, ImapSession, ImapTransport, ImapWatch,
+    GmailImapSession, GmailImapTransport, GmailImapWatch, ImapServer, ImapSession, ImapTransport, ImapWatch, Way,
 };
 use ore_sync::smtp::SmtpServer;
 use ore_sync::{CalendarSession, Credentials, RefreshToken, Session, Timer, Transport, Watch};
@@ -83,6 +83,8 @@ pub(crate) struct Providers {
     google_accounts: BTreeMap<AccountId, GoogleAccount>,
     /// Each Outlook account, from its first session on, as each Gmail account.
     outlook: BTreeMap<AccountId, GraphAccount>,
+    /// The way every IMAP account's server is reached.
+    way: Way,
 }
 
 /// A service whose API Ore reaches as a client there, signed in to with a refresh token.
@@ -144,6 +146,7 @@ impl Providers {
             microsoft: service(clients.microsoft),
             google_accounts: BTreeMap::new(),
             outlook: BTreeMap::new(),
+            way: Way::default(),
         }
     }
 
@@ -160,11 +163,11 @@ impl Providers {
             Provider::Demo => Some(Reached::Demo(self.demo.entry(account.id).or_insert_with(|| demo::server(account)))),
             Provider::Icloud(servers) | Provider::Imap(servers) => {
                 let keychain = self.keychain.clone()?;
-                Some(Reached::Imap(servers, Credentials::new(keychain, account.id)))
+                Some(Reached::Imap(MailServers::new(servers, keychain, account.id, &self.way)))
             }
             Provider::GmailImap(servers) => {
                 let keychain = self.keychain.clone()?;
-                Some(Reached::GmailImap(servers, Credentials::new(keychain, account.id)))
+                Some(Reached::GmailImap(MailServers::new(servers, keychain, account.id, &self.way)))
             }
             Provider::Gmail => Some(Reached::Gmail(&self.google(account)?.gmail)),
             Provider::Microsoft(_) => {
@@ -206,28 +209,40 @@ impl Providers {
 enum Reached<'a> {
     /// A demo account's, in Ore's memory.
     Demo(&'a DemoServer),
-    /// An IMAP account's, over the network: its mail kept on one server and sent through another,
-    /// each signed in to with the password its credentials keep.
-    Imap(&'a ore_core::Servers, Credentials),
+    /// An IMAP account's, over the network.
+    Imap(MailServers),
     /// A Gmail account over IMAP and SMTP, signed in to with an app password: its labels read and
     /// changed through Gmail's own words for them.
-    GmailImap(&'a ore_core::Servers, Credentials),
+    GmailImap(MailServers),
     /// A Gmail account, through Google's API.
     Gmail(&'a GmailAccount),
     /// An Outlook account, through Microsoft Graph.
     Outlook(&'a GraphAccount),
 }
 
+/// The servers of an account that keeps its mail on one and sends it through another, each signed
+/// in to with the password kept for it.
+struct MailServers {
+    imap: ImapServer,
+    smtp: SmtpServer,
+}
+
+impl MailServers {
+    fn new(servers: &ore_core::Servers, keychain: Arc<dyn Keychain>, account: AccountId, way: &Way) -> Self {
+        let credentials = Credentials::new(keychain, account);
+        Self {
+            imap: ImapServer::new(servers.imap.clone(), credentials.clone()).over(way),
+            smtp: SmtpServer::new(servers.smtp.clone(), credentials),
+        }
+    }
+}
+
 impl Servers for Providers {
     fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
         let session: Box<dyn Session> = match self.reach(account)? {
             Reached::Demo(server) => Box::new(server.session()),
-            Reached::Imap(servers, credentials) => {
-                Box::new(ImapSession::new(ImapServer::new(servers.imap.clone(), credentials)))
-            }
-            Reached::GmailImap(servers, credentials) => {
-                Box::new(GmailImapSession::new(ImapServer::new(servers.imap.clone(), credentials)))
-            }
+            Reached::Imap(servers) => Box::new(ImapSession::new(servers.imap)),
+            Reached::GmailImap(servers) => Box::new(GmailImapSession::new(servers.imap)),
             Reached::Gmail(account) => Box::new(account.session()),
             Reached::Outlook(account) => Box::new(account.session()),
         };
@@ -237,13 +252,8 @@ impl Servers for Providers {
     fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>> {
         let transport: Box<dyn Transport> = match self.reach(account)? {
             Reached::Demo(server) => Box::new(server.transport()),
-            Reached::Imap(servers, credentials) => {
-                let submission = SmtpServer::new(servers.smtp.clone(), credentials.clone());
-                Box::new(ImapTransport::new(submission, ImapServer::new(servers.imap.clone(), credentials)))
-            }
-            Reached::GmailImap(servers, credentials) => {
-                Box::new(GmailImapTransport::new(SmtpServer::new(servers.smtp.clone(), credentials)))
-            }
+            Reached::Imap(servers) => Box::new(ImapTransport::new(servers.smtp, servers.imap)),
+            Reached::GmailImap(servers) => Box::new(GmailImapTransport::new(servers.smtp)),
             Reached::Gmail(account) => Box::new(account.transport()),
             Reached::Outlook(account) => Box::new(account.transport()),
         };
@@ -253,12 +263,8 @@ impl Servers for Providers {
     fn watch(&mut self, account: &Account) -> Option<Box<dyn Watch>> {
         let watch: Box<dyn Watch> = match self.reach(account)? {
             Reached::Demo(server) => Box::new(server.watch()),
-            Reached::Imap(servers, credentials) => {
-                Box::new(ImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
-            }
-            Reached::GmailImap(servers, credentials) => {
-                Box::new(GmailImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
-            }
+            Reached::Imap(servers) => Box::new(ImapWatch::new(servers.imap)),
+            Reached::GmailImap(servers) => Box::new(GmailImapWatch::new(servers.imap)),
             Reached::Gmail(account) => Box::new(account.watch()),
             Reached::Outlook(account) => Box::new(account.watch()),
         };
@@ -287,8 +293,8 @@ impl Servers for Providers {
         Some(Box::new(move |secret: &Secret| ore_oauth::revoke(&*http, &client, secret)))
     }
 
-    /// A session over IMAP holds a connection of its own, and finds out for itself.
     fn let_go(&self) {
+        self.way.reopened();
         for service in self.google.iter().chain(&self.microsoft) {
             service.http.let_go();
         }

@@ -1,12 +1,13 @@
 use jiff::SignedDuration;
 use ore_core::{
-    Account, AccountId, Action, Address, MailIntent, MailStore, MailboxRole, MessageId, Outcome, Provider, Scope,
-    Security, Server, ServerError, Servers, SyncScope, SyncState, Timestamp,
+    Account, AccountId, Action, Address, Call, Change, ChangeSet, DraftSave, Flags, MailIntent, MailStore, MailboxRole,
+    MessageId, Outcome, Provider, Refile, RemoteMailboxId, Scope, Security, Server, ServerError, Servers, SyncScope,
+    SyncState, Timestamp, Work,
 };
 
 use super::ImapTransport;
-use super::testing::{PASSWORD, TestDial, TestServer, USERNAME, keeping, mailbox, note, scope};
-use crate::demo::tests::note as sent_note;
+use super::testing::{Held, PASSWORD, TestDial, TestServer, USERNAME, keeping, mailbox, named, note, scope};
+use crate::demo::tests::{draft_save, note as sent_note};
 use crate::smtp::testing::{TestSmtp, TestSubmission};
 use crate::{Session, Transport};
 
@@ -168,4 +169,57 @@ fn a_copy_is_filed_on_a_new_connection_when_the_server_dropped_the_one_kept() {
 
     let refused = transport.file_sent(&message, &mailbox("Sent Items"));
     assert!(matches!(refused, Err(ServerError::Refused(_))), "no such mailbox: {refused:?}");
+}
+
+/// The id of the mailbox `session` offers for `role`.
+fn offered(session: &mut impl Session, role: MailboxRole) -> RemoteMailboxId {
+    session.mailboxes().unwrap().into_iter().find(|mailbox| mailbox.role == role).expect("one of each").id
+}
+
+#[test]
+fn a_new_account_has_its_mailboxes_made_as_mail_is_first_filed_there() {
+    for prefix in ["", "INBOX/"] {
+        let (server, smtp) = (TestServer::bare(prefix), TestSmtp::new(PASSWORD));
+        server.deliver("INBOX", &note(1), &[]);
+        let mut session = server.session();
+        let roles =
+            [MailboxRole::Sent, MailboxRole::Drafts, MailboxRole::Archive, MailboxRole::Junk, MailboxRole::Trash];
+        let [sent, drafts, archive, junk, trash] = roles.map(|role| offered(&mut session, role));
+        assert_eq!(archive.as_str(), format!("{prefix}Archive"));
+
+        let mut held = Held::default();
+        let read = held.sync(&mut session, &SyncScope::Mailbox(archive.clone()));
+        assert_eq!(read, ChangeSet::new(SyncScope::Mailbox(archive.clone())), "nothing is there to read yet");
+        assert!(!server.take_commands().iter().any(|command| command.starts_with("CREATE")), "nor made for it");
+
+        let refile = Some(Refile::To(vec![archive.clone()]));
+        let work = Work::Change(Change { set: Flags::empty(), clear: Flags::empty(), refile });
+        let call = Call { account: AccountId(1), work, references: vec![named("INBOX", 101, 1)], tries: 2 };
+        assert_eq!(session.perform(&call).unwrap().len(), 1);
+        assert_eq!((server.uids("INBOX"), server.uids(archive.as_str())), (vec![], vec![1]));
+
+        let save = DraftSave { mailbox: drafts.clone(), ..draft_save() };
+        session.save_draft(&save, note(2).as_bytes()).unwrap();
+        assert_eq!(server.uids(drafts.as_str()), [1]);
+        let mut transport = transport(&server, &smtp);
+        for _ in 0..2 {
+            transport.file_sent(&sent_note(Address::email("anan@example.org")), &sent).unwrap();
+        }
+        assert_eq!(server.uids(sent.as_str()), [1], "made, and filed there once");
+        let made = server.take_commands().iter().filter(|command| command.starts_with("CREATE")).count();
+        assert_eq!(made, 3, "{} and {} are yet to be needed", junk.as_str(), trash.as_str());
+        assert_eq!(offered(&mut session, MailboxRole::Archive), archive, "the same mailbox once it is there");
+    }
+}
+
+#[test]
+fn a_folder_of_the_persons_own_deleted_elsewhere_isnt_made_again() {
+    let server = TestServer::bare("");
+    server.deliver("INBOX", &note(1), &[]);
+    let refile = Some(Refile::To(vec![mailbox("Receipts")]));
+    let work = Work::Change(Change { set: Flags::empty(), clear: Flags::empty(), refile });
+    let call = Call { account: AccountId(1), work, references: vec![named("INBOX", 101, 1)], tries: 1 };
+    assert!(matches!(server.session().perform(&call), Err(ServerError::Refused(_))));
+    assert_eq!(server.uids("INBOX"), [1]);
+    assert!(!server.take_commands().iter().any(|command| command.starts_with("CREATE")));
 }

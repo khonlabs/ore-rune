@@ -54,6 +54,22 @@ impl<'a> Cursor<'a> {
         self.expect(b' ')
     }
 
+    /// Passes over the spaces that come next, however many: a list's values are told apart by
+    /// one, but servers write more, or one before the list ends.
+    pub(crate) fn spaces(&mut self) {
+        while self.eat(b' ') {}
+    }
+
+    /// What `read` reads next: none when it can't, with nothing of it read.
+    pub(crate) fn attempt<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Error>) -> Option<T> {
+        let start = self.at;
+        let read = read(self).ok();
+        if read.is_none() {
+            self.at = start;
+        }
+        read
+    }
+
     /// Whether the response has been read to its line end.
     pub(crate) fn at_end(&self) -> bool {
         matches!(&self.bytes[self.at..], b"" | b"\n" | b"\r\n")
@@ -126,29 +142,25 @@ impl<'a> Cursor<'a> {
 
     /// A parenthesized list of atoms (brackets allowed), as flags and attributes come.
     pub(crate) fn atom_list(&mut self) -> Result<Vec<String>, Error> {
-        self.expect(b'(')?;
-        let mut atoms = Vec::new();
-        while !self.eat(b')') {
-            if !atoms.is_empty() {
-                self.space()?;
-            }
-            atoms.push(self.astring_atom()?.to_owned());
-        }
-        Ok(atoms)
+        self.list_of(|cursor| cursor.astring_atom().map(str::to_owned))
     }
 
     /// A parenthesized list of atoms (brackets allowed) and strings, as the bytes each stands for:
     /// Gmail's labels.
     pub(crate) fn astring_list(&mut self) -> Result<Vec<Vec<u8>>, Error> {
+        self.list_of(Self::astring)
+    }
+
+    /// A parenthesized list of what `read` reads.
+    fn list_of<T>(&mut self, read: impl Fn(&mut Self) -> Result<T, Error>) -> Result<Vec<T>, Error> {
         self.expect(b'(')?;
-        let mut strings = Vec::new();
+        self.spaces();
+        let mut values = Vec::new();
         while !self.eat(b')') {
-            if !strings.is_empty() {
-                self.space()?;
-            }
-            strings.push(self.astring()?);
+            values.push(read(self)?);
+            self.spaces();
         }
-        Ok(strings)
+        Ok(values)
     }
 
     /// Atoms each after a space, to the line end or the end of a bracket.
@@ -221,6 +233,21 @@ impl<'a> Cursor<'a> {
             self.at += 1;
         }
         Err(self.garbled("a section’s “]”"))
+    }
+
+    /// Passes over what is left of a code, up to and past its `]`.
+    pub(crate) fn past_bracket(&mut self) -> Result<(), Error> {
+        while let Some(byte) = self.peek() {
+            match byte {
+                b'"' => drop(self.quoted()?),
+                b'\r' | b'\n' => break,
+                _ => self.at += 1,
+            }
+            if byte == b']' {
+                return Ok(());
+            }
+        }
+        Err(self.garbled("a code’s “]”"))
     }
 
     fn quoted(&mut self) -> Result<Vec<u8>, Error> {

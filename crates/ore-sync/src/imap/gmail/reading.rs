@@ -3,9 +3,9 @@
 //!
 //! Each folder is read as an IMAP session reads a mailbox (see [`super::super::reading`]), by the
 //! UIDs its messages have there; a sync reads the next batch of the first folder with mail still
-//! to list, and only once none has does it read what changed of what Ore holds: the messages gone,
-//! and the flags and labels changed since the pass before the last, or those of all it holds once
-//! Gmail shows a label it didn't before. A folder read under another name or UIDVALIDITY than now is
+//! to list, and only once none has does it hold what they have against what Ore holds: the messages
+//! gone go, those Ore should have and lacks are listed, and the flags and labels changed since the
+//! pass before the last are read, or those of all it holds once Gmail shows a label it didn't before. A folder read under another name or UIDVALIDITY than now is
 //! read anew, the messages named under the old one gone from Ore. While Gmail won't open Trash or
 //! Spam the rest is read without it, its messages left as Ore holds them; only All Mail, which holds
 //! the rest of the account, stops the sync. Each message is listed with
@@ -20,9 +20,9 @@ use ore_imap::{Fetch, Selected, UidSet};
 use super::super::link::{Choose, Dial, Link};
 use super::super::names::{Cursor, Name};
 use super::super::outline;
-use super::super::reading::{BATCH, Reread, first_read, list_with, older_batch, recheck_held};
+use super::super::reading::{BATCH, Reread, compare, first_read, list_with, older_batch};
 use super::cursor::{AccountCursor, FolderRead};
-use super::places::{Folder, Places};
+use super::places::{Folder, Opening, Places};
 
 /// What a message is listed with besides what every IMAP message is.
 const GMAIL_ITEMS: &str = " X-GM-LABELS X-GM-THRID";
@@ -77,18 +77,13 @@ pub(super) fn sync<D: Dial>(
     let mut closed = Vec::new();
     for (folder, mailbox) in places.folders() {
         let before = read.get(folder, &mailbox);
-        let selected = match link.open(&mailbox, Choose::Afresh) {
-            Ok(Some(selected)) => selected,
-            Ok(None) if folder == Folder::All => return Err(folder.unshown()),
-            Ok(None) => continue,
-            // While Gmail still talks to Ore, it is that folder alone that it won't open.
-            Err(ServerError::Refused(_) | ServerError::Unavailable(_))
-                if folder != Folder::All && link.is_connected() =>
-            {
+        let selected = match folder.open(link, &mailbox)? {
+            Opening::Open(selected) => selected,
+            Opening::Gone => continue,
+            Opening::Closed => {
                 closed.push(Closed { folder, cursor: before.cloned(), mailbox });
                 continue;
             }
-            Err(error) => return Err(error),
         };
         let cursor = match before.filter(|cursor| cursor.validity == selected.uid_validity) {
             Some(cursor) => {
@@ -115,7 +110,7 @@ pub(super) fn sync<D: Dial>(
         for pass in &mut passes {
             // What the account held before a reset is forgotten: it is no more to be checked.
             if !changes.reset {
-                recheck(link, places, &mut changes, pass, &state.known)?;
+                recheck(link, places, &mut changes, pass, state)?;
             }
             pass.cursor.modseq.passed(pass.selected.highest_modseq);
         }
@@ -237,38 +232,41 @@ fn stale(passes: &[Pass], closed: &[Closed], known: &HashSet<RemoteRef>) -> Vec<
     known.iter().filter(|reference| Name::of(reference).is_none_or(|name| !read(&name))).cloned().collect()
 }
 
-/// Reads what changed of what Ore holds in `pass`'s folder into `changes`: the messages gone,
-/// and the flags and labels of the rest, those changed since they were all read where Gmail says.
+/// Holds what `pass`'s folder has against what Ore holds of it, into `changes`: the messages gone,
+/// those it has that Ore should have and lacks, and the flags and labels of the rest, those changed
+/// since they were all read where Gmail says.
 fn recheck<D: Dial>(
     link: &mut Link<D>,
     places: &mut Places,
     changes: &mut ChangeSet,
     pass: &Pass,
-    known: &HashSet<RemoteRef>,
+    state: &SyncState,
 ) -> Result<(), ServerError> {
     let validity = pass.selected.uid_validity;
-    let named_here = known.iter().filter_map(Name::of);
-    let held = UidSet::of(
-        named_here.filter(|name| name.mailbox == pass.mailbox && name.validity == validity).map(|name| name.uid),
-    );
-    link.select(&pass.mailbox, Choose::AsItWas)?;
-    let reread = Reread::of(&pass.cursor, &pass.selected);
-    let mut changed: Vec<Rechecked> = Vec::new();
-    let gone = recheck_held(link, &held, "(UID FLAGS X-GM-LABELS)", reread, |fetch| {
-        if let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags()) {
-            let labels = fetch.gmail_labels().map(<[Vec<u8>]>::to_vec);
-            changed.push(Rechecked { uid, flags: outline::flags(flags), labels });
-        }
-    })?;
-    places.learn(link, changed.iter().filter_map(|message| message.labels.as_ref()).flatten())?;
     let named = |uid: u32| Name::new(&pass.mailbox, validity, uid).reference();
+    let named_here = state.known.iter().filter_map(Name::of);
+    let held = named_here.filter(|name| name.mailbox == pass.mailbox && name.validity == validity);
+    link.select(&pass.mailbox, Choose::AsItWas)?;
+    let listed: HashSet<RemoteRef> = changes.upserts.iter().map(|header| header.reference.clone()).collect();
+    let compared = compare(link, held.map(|name| name.uid).collect(), pass.cursor.oldest, |uid| {
+        let reference = named(uid);
+        state.lacks(&reference) && !listed.contains(&reference)
+    })?;
+    changes.vanished.extend(compared.gone.into_iter().map(named));
+    match list(link, places, pass.folder, &pass.mailbox, validity, &compared.missing) {
+        // Read past for the same reason, most likely: the rest of the pass is none the worse.
+        Err(ServerError::Refused(_)) => {}
+        listed => changes.upserts.extend(listed?),
+    }
+    let fetched = Reread::of(&pass.cursor, &pass.selected).fetch(link, &compared.there, "(UID FLAGS X-GM-LABELS)")?;
+    let changed: Vec<Rechecked> = fetched.iter().filter_map(Rechecked::of).collect();
+    places.learn(link, changed.iter().filter_map(|message| message.labels.as_ref()).flatten())?;
     for message in changed {
         changes.flags.push((named(message.uid), message.flags));
         if let Some(labels) = message.labels {
             changes.placements.push((named(message.uid), places.filed(pass.folder, &labels)));
         }
     }
-    changes.vanished.extend(gone.into_iter().map(named));
     Ok(())
 }
 
@@ -277,6 +275,13 @@ struct Rechecked {
     uid: u32,
     flags: Flags,
     labels: Option<Vec<Vec<u8>>>,
+}
+
+impl Rechecked {
+    fn of(fetch: &Fetch) -> Option<Self> {
+        let labels = fetch.gmail_labels().map(<[Vec<u8>]>::to_vec);
+        Some(Self { uid: fetch.uid()?, flags: outline::flags(fetch.flags()?), labels })
+    }
 }
 
 /// How far each folder is read, to be written in the account's cursor: those of `passes` now, the

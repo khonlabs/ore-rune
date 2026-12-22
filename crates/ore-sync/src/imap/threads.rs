@@ -107,7 +107,7 @@ fn search_mailbox<D: Dial>(
         Some(Some(cursor)) => Some(cursor.next),
         None => None,
     };
-    let mut uids = link.run(|client| client.uid_search_keys(std::slice::from_ref(key)))?.uids;
+    let mut uids = link.run(|client| client.uid_search_keys(&[key.clone(), SearchKey::Undeleted]))?.uids;
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.dedup();
     let lacked: Vec<u32> = uids

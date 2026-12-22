@@ -47,6 +47,10 @@ impl OutboxHost for Host {
         self.store.withdraw(id).expect("it was in the outbox");
     }
 
+    fn mark_sent(&mut self, id: OutboxId) {
+        self.store.arrived(id).expect("filed in Sent");
+    }
+
     fn show_sent(&mut self, account: AccountId) {
         self.shown_sent.push(account);
     }
@@ -314,6 +318,31 @@ fn a_message_that_may_have_arrived_says_so_and_asks_before_going_again() {
     click(&mut rt, "outbox-question-confirm");
     assert_eq!(rt.state.store.queued(lost).unwrap().phase, Phase::Sending { tries: 2, maybe_sent: true });
     assert_eq!(rt.state.outbox, Outbox::Open);
+}
+
+#[test]
+fn a_message_whose_server_keeps_no_copy_can_be_marked_as_sent() {
+    let mut store = store();
+    let account = store.account(fixture::PERSONAL).expect("the personal account").clone();
+    let mut draft = Draft::start(DraftId::new("Lease"), &Prefill::default(), &account);
+    draft.to = "ploy@ore.example".to_owned();
+    draft.subject = "Lease".to_owned();
+    let lost = store.queue(draft, fixture::stamp(fixture::DAY0), fixture::DAY0).unwrap();
+    store.send_due(fixture::DAY0);
+    store.not_delivered(lost, uncertain().unwrap(), fixture::DAY0);
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+    assert!(shows(&rt, "This message may already have been sent, and its server kept no copy to check."));
+    assert!(!shown(&rt, &format!("outbox-{}-show-sent", lost.0)), "Sent would say nothing");
+    click(&mut rt, &format!("outbox-{}-send", lost.0));
+    assert!(shows(&rt, "its server kept no copy to check. Sending it again could deliver it twice."));
+    click(&mut rt, "outbox-question-cancel");
+
+    click(&mut rt, &format!("outbox-{}-mark-sent", lost.0));
+    assert!(rt.state.store.queued(lost).is_none());
+    assert_eq!(rt.state.outbox, Outbox::Closed, "nothing waits any more");
+    let sent = rt.state.store.messages_in(ore_core::Scope::Mailbox(fixture::PERSONAL_SENT));
+    assert!(sent.iter().any(|id| rt.state.store.message(*id).is_some_and(|message| message.subject == "Lease")));
 }
 
 #[test]

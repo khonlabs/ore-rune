@@ -168,14 +168,17 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
     let searches: Vec<String> = server.take_commands().into_iter().filter(|c| c.starts_with("UID SEARCH")).collect();
     assert_eq!(
         searches[0],
-        "UID SEARCH FROM \"ploy\" OR TEXT \"invoice\" TEXT \"receipt\" NOT TEXT \"lunch\" UNSEEN FLAGGED"
+        "UID SEARCH FROM \"ploy\" OR TEXT \"invoice\" TEXT \"receipt\" NOT TEXT \"lunch\" UNSEEN FLAGGED UNDELETED"
     );
-    assert_eq!(searches[1], "UID SEARCH CHARSET UTF-8 TEXT \"ใบแจ้งหนี้\" SINCE 1-Sep-2026 BEFORE 1-Oct-2026");
+    assert_eq!(searches[1], "UID SEARCH CHARSET UTF-8 TEXT \"ใบแจ้งหนี้\" SINCE 1-Sep-2026 BEFORE 1-Oct-2026 UNDELETED");
     assert_eq!(listed(&parts[0]), ["ใบแจ้งหนี้"], "found as written");
-    assert_eq!(searches[2], "UID SEARCH BCC \"tao\" LARGER 1024");
-    assert_eq!(searches[3], "UID SEARCH SMALLER 1048576");
+    assert_eq!(searches[2], "UID SEARCH BCC \"tao\" LARGER 1024 UNDELETED");
+    assert_eq!(searches[3], "UID SEARCH SMALLER 1048576 UNDELETED");
     assert_eq!(listed(&small[0]), ["ใบแจ้งหนี้"], "weighed by the server");
-    assert_eq!(searches[4], "UID SEARCH HEADER LIST-ID \"rust-users.lists.example\"", "as the header writes it");
+    assert_eq!(
+        searches[4], "UID SEARCH HEADER LIST-ID \"rust-users.lists.example\" UNDELETED",
+        "as the header writes it"
+    );
 }
 
 #[test]

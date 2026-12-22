@@ -194,12 +194,26 @@ fn messages_a_survey_has_otherwise_are_asked_for_again() {
         standing(&Header { category: Category::Updates, ..sorted }),
         standing(&header("lacking", &["INBOX"], 5)),
     ];
-    let survey = Survey { standings: standings.into(), lacking: Vec::new() };
+    let survey = Survey { standings: standings.into(), ..Survey::default() };
     assert_eq!(moved.mailboxes, [name("INBOX")]);
     assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 4);
     assert_eq!(store.claim_doubtful(HOME, at(1)), ["gone", "moved", "read", "sorted"].map(reference));
     assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 4);
     assert_eq!(store.claim_doubtful(HOME, at(1)), [], "those asked for already aren't again");
+}
+
+#[test]
+fn what_a_survey_doesnt_say_of_a_message_is_no_doubt() {
+    let mut store = listed();
+    let mail = ["unsorted", "unsaid"].map(|remote| header(remote, &["INBOX"], 5));
+    store.apply_changes(HOME, upserts(inbox(), mail.clone().into())).unwrap();
+    let (unsorted, stands) = standing(&mail[0]);
+    let survey = Survey {
+        standings: [(unsorted, Standing { category: None, ..stands })].into(),
+        unsaid: [reference("unsaid")].into(),
+        ..Survey::default()
+    };
+    assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 0);
 }
 
 #[test]
@@ -214,6 +228,7 @@ fn mail_a_survey_finds_ore_lacks_is_asked_for_unless_sync_brings_it_first() {
     let survey = Survey {
         standings: mail.iter().map(standing).collect(),
         lacking: mail.iter().map(|header| header.reference.clone()).collect(),
+        ..Survey::default()
     };
     assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 2, "one is here, and one was deleted here");
     let [_, _, missed, late] = mail;
@@ -239,7 +254,7 @@ fn a_survey_only_points_out_a_message_deleted_for_good_and_reading_it_decides() 
     store.answer(&calls[0], done(), at(1));
 
     let nowhere = standing(&Header { mailboxes: Vec::new(), ..header("w1", &[], 5) });
-    let survey = Survey { standings: [nowhere].into(), lacking: vec![reference("w1")] };
+    let survey = Survey { standings: [nowhere].into(), lacking: vec![reference("w1")], ..Survey::default() };
     assert_eq!(store.doubt_unlike(WORK, &survey, at(2)), 1);
     let is_let_go = |store: &MailStore| store.sync_state(WORK, &SyncScope::Account).let_go.contains(&reference("w1"));
     assert!(is_let_go(&store), "nothing is decided yet");
@@ -266,6 +281,7 @@ fn mail_ore_was_found_to_lack_arrives_when_it_came_since_the_account_was_first_r
     let survey = Survey {
         standings: missed.iter().map(standing).collect(),
         lacking: missed.iter().map(|header| header.reference.clone()).collect(),
+        ..Survey::default()
     };
     store.doubt_unlike(WORK, &survey, at(10));
     let applied = store.apply_changes(WORK, upserts(SyncScope::Account, missed.into())).unwrap();

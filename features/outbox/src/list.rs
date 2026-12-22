@@ -70,7 +70,7 @@ fn message<H: OutboxHost>(store: &MailStore, queued: &Queued, k: &Kit) -> El {
         }
     };
     let buttons = message_buttons::<H>(store, queued, &key, k);
-    entry(store, &queued.draft, &key, state, why(queued, k), buttons, k)
+    entry(store, &queued.draft, &key, state, why(store, queued, k), buttons, k)
 }
 
 /// One draft its server refused: what it is, why, and its buttons.
@@ -120,15 +120,23 @@ fn details(store: &MailStore, draft: &Draft) -> String {
     }
 }
 
+/// Whether Sent would show `queued` had it gone: its account's server keeps a copy of what it sends.
+pub(crate) fn keeps_sent(store: &MailStore, queued: &Queued) -> bool {
+    store.account(queued.account()).is_none_or(|account| account.provider.keeps_sent())
+}
+
 /// Why it hasn't gone, and when it is tried again or goes; first, that it may have gone after all
 /// in an earlier try.
-fn why(queued: &Queued, k: &Kit) -> Vec<El> {
+fn why(store: &MailStore, queued: &Queued, k: &Kit) -> Vec<El> {
     // While it is on its way again, the person has said to send it anyway.
     let warning = (queued.phase.maybe_sent() && queued.phase.takes_requests()).then(|| {
-        text("This message may already have been sent. Check Sent before sending it again.")
-            .font(k.ty.small)
-            .color(k.c.warning.fg)
-            .wrap()
+        let said = if keeps_sent(store, queued) {
+            "This message may already have been sent. Check Sent before sending it again."
+        } else {
+            "This message may already have been sent, and its server kept no copy to check. \
+             If it arrived, mark it as sent."
+        };
+        text(said).font(k.ty.small).color(k.c.warning.fg).wrap()
     });
     let stands = match &queued.phase {
         Phase::Unsent { error, .. } => vec![quiet(error.clone(), k)],
@@ -168,7 +176,13 @@ fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str,
     };
     let mut buttons = line();
     let account = queued.account();
-    if maybe_sent && store.mailbox_with_role(account, MailboxRole::Sent).is_some() {
+    if maybe_sent && !keeps_sent(store, queued) {
+        let mark = small("Mark as Sent", ButtonVariant::Ghost).on_press(move |host: &mut H| {
+            host.mark_sent(id);
+            crate::refresh(host);
+        });
+        buttons = buttons.child(mark.build(k).key(format!("{key}-mark-sent")));
+    } else if maybe_sent && store.mailbox_with_role(account, MailboxRole::Sent).is_some() {
         buttons = buttons.child(
             small("Show Sent", ButtonVariant::Ghost)
                 .on_press(move |host: &mut H| {

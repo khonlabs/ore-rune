@@ -7,6 +7,7 @@ use ore_ui::{space, widgets};
 use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
+use crate::list::keeps_sent;
 use crate::{Event, Listed, OutboxHost, Question, act};
 
 /// What the dialog says and offers: its title, what it says under it, and the button that does it.
@@ -51,12 +52,17 @@ pub(crate) fn view<H: OutboxHost>(store: &MailStore, asked: Question, k: &Kit, l
 fn said(store: &MailStore, asked: Question) -> Option<Asked> {
     let discard = |title: String, detail| Asked { title, detail, yes: "Discard", variant: ButtonVariant::Danger };
     Some(match asked {
-        Question::SendAgain(id) => Asked {
-            title: format!("Send “{}” again?", display_subject(&store.queued(id)?.draft.subject)),
-            detail: "It may already have been sent. Check Sent first: sending it again could deliver it twice.",
-            yes: "Send Again",
-            variant: ButtonVariant::Neutral,
-        },
+        Question::SendAgain(id) => {
+            let queued = store.queued(id)?;
+            let detail = if keeps_sent(store, queued) {
+                "It may already have been sent. Check Sent first: sending it again could deliver it twice."
+            } else {
+                "It may already have been sent, and its server kept no copy to check. Sending it again could deliver \
+                 it twice."
+            };
+            let title = format!("Send “{}” again?", display_subject(&queued.draft.subject));
+            Asked { title, detail, yes: "Send Again", variant: ButtonVariant::Neutral }
+        }
         Question::Discard(Listed::Message(id)) => {
             let queued = store.queued(id)?;
             let detail = if queued.phase.maybe_sent() {

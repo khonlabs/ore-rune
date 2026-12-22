@@ -79,6 +79,7 @@ fn codes_say_what_ore_reads_of_them() {
     );
     assert_eq!(code("* NO [UNAVAILABLE] Try later\r\n"), Some(Code::Unavailable));
     assert_eq!(code("* NO [INUSE] Mailbox busy\r\n"), Some(Code::Unavailable));
+    assert_eq!(code("* NO [LIMIT] UID FETCH Rate limit hit.\r\n"), Some(Code::Limit));
     assert_eq!(code("* NO [TRYCREATE] No such mailbox\r\n"), Some(Code::NonExistent));
     assert_eq!(code("* NO [OVERQUOTA] Full\r\n"), Some(Code::OverQuota));
     assert_eq!(code("* NO [EXPIRED] Password expired\r\n"), Some(Code::SignInRefused));
@@ -170,23 +171,29 @@ fn searches_give_their_numbers_and_modseq() {
 }
 
 #[test]
-fn a_status_says_what_a_mailbox_holds_as_far_as_it_was_asked() {
+fn a_status_says_how_a_mailbox_stands() {
     assert_eq!(
-        untagged("* STATUS \"[Gmail]/All Mail\" (MESSAGES 231 UIDNEXT 44292 HIGHESTMODSEQ 7011231777)\r\n"),
-        Data::Status(Status { messages: Some(231), uid_next: Some(44_292), highest_modseq: Some(7_011_231_777) })
+        untagged(
+            "* STATUS \"Sent Messages\" (MESSAGES 231 UIDNEXT 44292 UIDVALIDITY 7 UNSEEN 2 HIGHESTMODSEQ 90 SIZE 12)\r\n"
+        ),
+        Data::Status(Status {
+            name: b"Sent Messages".to_vec(),
+            messages: Some(231),
+            unseen: Some(2),
+            uid_next: Some(44292),
+            uid_validity: Some(7),
+            highest_modseq: Some(90),
+        })
     );
-    assert_eq!(
-        untagged("* STATUS [Gmail]/Trash (UNSEEN 3 UIDNEXT 9) \r\n"),
-        Data::Status(Status { uid_next: Some(9), ..Status::default() }),
-        "what Ore doesn’t read of it is passed over"
-    );
-    assert_eq!(untagged("* STATUS Archive ()\r\n"), Data::Status(Status::default()));
+    let said_little = Status { name: b"Junk".to_vec(), messages: Some(0), ..Status::default() };
+    assert_eq!(untagged("* STATUS Junk (MESSAGES 0) \r\n"), Data::Status(said_little));
+    let said_nothing = Status { name: b"Archive".to_vec(), ..Status::default() };
+    assert_eq!(untagged("* STATUS Archive ()\r\n"), Data::Status(said_nothing));
 }
 
 #[test]
 fn data_ore_doesnt_read_is_named() {
-    assert_eq!(untagged("* LSUB () \".\" INBOX\r\n"), Data::Other("LSUB".into()));
-    assert_eq!(untagged("* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n"), Data::Other("NAMESPACE".into()));
+    assert_eq!(untagged("* LSUB () \"/\" INBOX\r\n"), Data::Other("LSUB".into()));
 }
 
 #[test]
@@ -271,6 +278,34 @@ fn a_response_with_more_after_it_is_garbled() {
 }
 
 #[test]
-fn a_garbled_date_is_garbled() {
-    assert!(matches!(parse(b"* 1 FETCH (INTERNALDATE \"yesterday\")\r\n"), Err(Error::Garbled(_))));
+fn a_date_ore_cant_read_costs_the_date_alone() {
+    let fetch = fetched("* 1 FETCH (UID 4 INTERNALDATE \"yesterday\" FLAGS (\\Seen))\r\n");
+    assert_eq!((fetch.uid(), fetch.internal_date()), (Some(4), None));
+    assert_eq!(fetch.flags(), Some(&["\\Seen".to_owned()][..]), "what follows it is read");
+    assert!(!fetch.is_cut_short());
+}
+
+#[test]
+fn an_item_ore_cant_read_costs_its_message_alone() {
+    let fetch = fetched("* 1 FETCH (UID 4 RFC822.SIZE many FLAGS (\\Seen))\r\n");
+    assert_eq!((fetch.uid(), fetch.size()), (Some(4), None));
+    assert!(fetch.is_cut_short());
+}
+
+#[test]
+fn spaces_a_list_shouldnt_have_are_passed_over() {
+    let fetch = fetched("* 1 FETCH ( UID 4  FLAGS ( \\Seen  $Forwarded ) RFC822.SIZE 12 )\r\n");
+    assert_eq!((fetch.uid(), fetch.size()), (Some(4), Some(12)));
+    assert_eq!(fetch.flags(), Some(&["\\Seen".to_owned(), "$Forwarded".to_owned()][..]));
+}
+
+#[test]
+fn a_code_ore_cant_follow_goes_by_its_name_and_costs_nothing_else() {
+    let state = |line: &str| tagged(line).1;
+    let known = state("a1 OK [COPYUID 7 * 9:*] Moved\r\n");
+    assert_eq!((known.condition, known.code), (Condition::Ok, Some(Code::Other("COPYUID".into()))));
+    let carrying = state("a1 NO [BADCHARSET (\"a]b\" {)] No\r\n");
+    assert_eq!((carrying.code, carrying.text), (Some(Code::Other("BADCHARSET".into())), "No".to_owned()));
+    let unopened = state("a1 NO [] Not now\r\n");
+    assert_eq!((unopened.code, unopened.text), (None, "[] Not now".to_owned()), "no code is text");
 }

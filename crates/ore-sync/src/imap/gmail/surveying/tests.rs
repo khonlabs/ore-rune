@@ -89,17 +89,28 @@ fn mail_still_to_be_listed_isnt_said_to_lack() {
 }
 
 #[test]
-fn nothing_is_said_of_an_account_with_a_folder_that_wont_open() {
+fn what_a_folder_that_wont_open_holds_is_left_unsaid() {
     let server = gmail();
     let mut session = server.gmail_session();
     let mut held = Held::default();
     held.sync_through(&mut session, &SyncScope::Account);
     server.break_mailbox(SPAM);
-    server.take_commands();
+    let said = survey(&mut session, &held.state);
+    assert_eq!(said.unsaid, [in_spam(1)].into(), "there or gone, it can't be told");
+    assert_eq!(said.standings.len(), 3, "the rest stands no less surely");
+    server.break_mailbox(ALL_MAIL);
     let refused = session.survey(&held.state);
     assert!(matches!(refused, Err(ServerError::Refused(_))), "{refused:?}");
-    assert!(!server.take_commands().iter().any(|command| command.starts_with("UID FETCH")), "and nothing asked");
+}
+
+#[test]
+fn a_folder_no_longer_shown_has_nothing_to_say() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
     server.hide(SPAM);
     session.mailboxes().unwrap();
-    assert!(!survey(&mut session, &held.state).standings.contains_key(&in_spam(1)), "one no longer shown is left out");
+    let said = survey(&mut session, &held.state);
+    assert!(!said.standings.contains_key(&in_spam(1)) && said.unsaid.is_empty(), "{said:?}");
 }

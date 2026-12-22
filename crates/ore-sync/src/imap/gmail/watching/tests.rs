@@ -111,6 +111,11 @@ fn a_watch_told_it_asks_too_much_ends() {
 }
 
 #[test]
+fn gmail_without_idle_is_unsupported() {
+    assert_eq!(watch(&TestServer::gmail().without("IDLE")), (0, Unwatched::Unsupported));
+}
+
+#[test]
 fn an_account_whose_all_mail_isnt_shown_cant_be_watched() {
     let server = TestServer::gmail();
     server.hide(ALL_MAIL);

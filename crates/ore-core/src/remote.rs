@@ -224,6 +224,8 @@ pub struct Standing {
 pub struct Survey {
     /// How each message stands, by its name.
     pub standings: HashMap<RemoteRef, Standing>,
+    /// The messages Ore holds that the server wouldn't say of now, there or gone.
+    pub unsaid: HashSet<RemoteRef>,
     /// Those of them Ore lacked as it asked and should have, newest first: what came since the
     /// oldest message it read the account back to, and what is flagged, which Flagged shows however
     /// old it is.

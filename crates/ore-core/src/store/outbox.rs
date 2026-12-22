@@ -17,6 +17,9 @@ use crate::{
 
 use super::same_message_id;
 
+/// How many tries a copy for Sent is worth to a server that turns it down.
+const FILING_TRIES: u32 = 5;
+
 impl MailStore {
     /// Sends `draft` from its account, stamped `stamp`: it leaves Drafts, and waits in the outbox,
     /// held until `hold_until` for the person to take it back ([`MailStore::take_back`]), then
@@ -105,7 +108,22 @@ impl MailStore {
     /// message wasn't on its way: taken for gone already, its copy listed first
     /// ([`found_in_sent`](Self::found_in_sent)).
     pub fn delivered(&mut self, id: OutboxId, receipt: &Receipt, at: Timestamp) -> Option<MessageId> {
-        let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Sent) else { return None };
+        self.went(id, Event::Sent, receipt, at)
+    }
+
+    /// The person says message `id`, whose server never answered, arrived after all: it leaves the
+    /// outbox as [`delivered`](Self::delivered) has it, sent when its stamp says, under the Message-ID
+    /// it was handed over with. `None` as there, or when it can't have arrived.
+    pub fn arrived(&mut self, id: OutboxId) -> Option<MessageId> {
+        let queued = self.outbox.get(&id)?;
+        let sent = queued.stamp.date;
+        let message_id = queued.message_id(self.account(queued.account())?);
+        self.went(id, Event::Arrived, &Receipt { message_id, kept_as: None }, sent)
+    }
+
+    /// Takes message `id` out of the outbox by `event`, gone at `at` as `receipt` says.
+    fn went(&mut self, id: OutboxId, event: Event, receipt: &Receipt, at: Timestamp) -> Option<MessageId> {
+        let (Effect::Delivered, Some(queued)) = self.step_outbox(id, event) else { return None };
         self.mark_answered(&queued.draft, at);
         if let Some(kept) = self.kept_copy(queued.account(), receipt) {
             return Some(kept);
@@ -170,11 +188,12 @@ impl MailStore {
     }
 
     /// Filing message `id`'s copy in Sent failed at `now`, for `error`: tried again, later each
-    /// time, when what stopped it passes; given up otherwise, the copy filed here staying here
-    /// alone. Gives the copy when it was given up.
+    /// time, for as long as no server can be asked, and a few times where it turns the copy down,
+    /// since what stops it may pass, whatever it says. Given up after those, the copy filed here
+    /// stays here alone. Gives the copy when it was given up.
     pub fn copy_not_filed(&mut self, id: OutboxId, error: &ServerError, now: Timestamp) -> Option<SentCopy> {
-        if error.stops_all() {
-            let copy = self.sent_copies.get_mut(&id)?;
+        let copy = self.sent_copies.get_mut(&id)?;
+        if error.stops_all() || copy.stage.tries() < FILING_TRIES {
             if request::step(&mut copy.stage, request::Event::Later(now)) != request::Effect::None {
                 self.journal.outbox.insert(id);
             }

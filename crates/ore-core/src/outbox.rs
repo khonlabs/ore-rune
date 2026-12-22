@@ -177,6 +177,8 @@ pub enum Event {
     /// Its server lists the copy it keeps of it in Sent: it went, whatever was said to its tries, or
     /// never was.
     Found,
+    /// The person says it arrived after all, in a try whose answer never came.
+    Arrived,
     /// The try failed at this time.
     Failed(Failure, Timestamp),
     /// The person took it back while it was held or scheduled: Undo.
@@ -230,7 +232,8 @@ pub fn step(phase: &mut Phase, event: Event) -> Effect {
             Failure::Uncertain(error) => Phase::Unsent { tries, error, maybe_sent: true },
         },
         (Phase::Sending { .. }, Event::Sent)
-        | (Phase::Sending { .. } | Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Found) => {
+        | (Phase::Sending { .. } | Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Found)
+        | (Phase::Retrying { maybe_sent: true, .. } | Phase::Unsent { maybe_sent: true, .. }, Event::Arrived) => {
             return Effect::Delivered;
         }
         (Phase::Held { .. } | Phase::Scheduled { .. }, Event::TakeBack)

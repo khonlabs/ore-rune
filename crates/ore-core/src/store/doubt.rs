@@ -141,8 +141,8 @@ impl MailStore {
         }
     }
 
-    /// Doubts each of `account`'s messages that stands otherwise in `survey` than here, or isn't in
-    /// it, and each it says Ore lacks, at `now`: how many. One deleted for good here isn't lacked
+    /// Doubts each of `account`'s messages that stands otherwise in `survey` than here, or is gone
+    /// by it, and each it says Ore lacks, at `now`: how many. One deleted for good here isn't lacked
     /// while it is in the server's Trash; out of it by the survey, reading it again says whether it
     /// was put back.
     pub fn doubt_unlike(&mut self, account: AccountId, survey: &Survey, now: Timestamp) -> usize {
@@ -163,7 +163,7 @@ impl MailStore {
             .filter(|(id, copy)| {
                 let there = survey.standings.get(&copy.reference);
                 let alike = there.is_some_and(|there| self.stands_as(*id, copy, there, &names));
-                !alike && !self.is_uploading(*id)
+                !alike && !survey.unsaid.contains(&copy.reference) && !self.is_uploading(*id)
             })
             .map(|(_, copy)| copy.reference.clone())
             .collect();

@@ -1,17 +1,48 @@
 //! The account's mailboxes as an IMAP server lists them, in the store's terms: what each is for,
 //! and where it sits. A mailbox's role comes from what the server says of it (SPECIAL-USE,
 //! RFC 6154); a server that says nothing has its usual names read instead, as the first mail
-//! programs to use them named them.
+//! programs to use them named them. An account may have more than one of a role's names, as other
+//! mail programs leave a "Sent" of their own beside iCloud's "Sent Messages": iCloud's names come
+//! first on iCloud, the commonest elsewhere.
+
+use std::io::{Read, Write};
 
 use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
-use ore_imap::{ListItem, decode_name};
+use ore_imap::{Client, ListItem, decode_name};
 
-/// The names a server that marks no special use gives each role's mailbox, any case.
+/// Whose names the mailboxes of a server that marks no special use go by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Naming {
+    /// iCloud's.
+    Icloud,
+    /// Any other server's.
+    Usual,
+}
+
+impl Naming {
+    /// Those of the server `client` speaks to: iCloud's is known by an extension of its own.
+    pub fn of<S: Read + Write>(client: &Client<S>) -> Self {
+        if client.offers("XAPPLELITERAL") { Self::Icloud } else { Self::Usual }
+    }
+
+    /// The names `role`'s mailbox may have, the likeliest first, any case.
+    fn names(self, role: MailboxRole) -> impl Iterator<Item = &'static str> {
+        let icloud: &[(MailboxRole, &[&str])] = if self == Self::Icloud { &ICLOUD_NAMES } else { &[] };
+        let of_role = move |(named, _): &&(MailboxRole, &[&str])| *named == role;
+        icloud.iter().filter(of_role).chain(USUAL_NAMES.iter().filter(of_role)).flat_map(|(_, names)| *names).copied()
+    }
+}
+
+/// The names iCloud's own mailboxes have where they aren't the commonest.
+const ICLOUD_NAMES: [(MailboxRole, &[&str]); 2] =
+    [(MailboxRole::Sent, &["Sent Messages"]), (MailboxRole::Trash, &["Deleted Messages"])];
+
+/// The names a server gives each role's mailbox, the commonest first.
 const USUAL_NAMES: [(MailboxRole, &[&str]); 5] = [
     (MailboxRole::Sent, &["Sent", "Sent Messages", "Sent Items", "Sent Mail"]),
     (MailboxRole::Drafts, &["Drafts", "Draft"]),
     (MailboxRole::Archive, &["Archive", "Archives"]),
-    (MailboxRole::Junk, &["Junk", "Spam", "Junk E-mail", "Junk Email", "Bulk Mail"]),
+    (MailboxRole::Junk, &["Junk", "Spam", "Junk E-mail", "Junk Email", "Bulk Mail", "Bulk"]),
     (MailboxRole::Trash, &["Trash", "Deleted Messages", "Deleted Items", "Bin"]),
 ];
 
@@ -27,23 +58,43 @@ pub(super) const MARKS: [(&str, MailboxRole); 7] = [
 ];
 
 /// The mailboxes `items` lists, each role given to one at most: the first the server marks, else
-/// the first by its usual name. One that can't hold mail (`\Noselect`), or whose name isn't text,
-/// is left out. A list without the Inbox is garbled: every account has one.
-pub(super) fn mailboxes(items: Vec<ListItem>) -> Result<Vec<RemoteMailbox>, ServerError> {
+/// the one of the likeliest name by `naming`. One that can't hold mail (`\Noselect`), or whose name
+/// isn't text, is left out. A list without the Inbox is garbled: every account has one.
+pub(super) fn mailboxes(items: Vec<ListItem>, naming: Naming) -> Result<Vec<RemoteMailbox>, ServerError> {
     let listed: Vec<Listed> = items.into_iter().filter_map(Listed::of).collect();
     let mut roles = marked_roles(&listed, &MARKS);
-    for (role, names) in USUAL_NAMES {
+    for (role, _) in USUAL_NAMES {
         if roles.contains(&role) {
             continue;
         }
-        let usual = listed.iter().zip(&roles).position(|(mailbox, &marked)| {
-            marked == MailboxRole::Custom && mailbox.path.len() == 1 && names.iter().any(|name| mailbox.named(name))
-        });
-        if let Some(index) = usual {
+        let called = |name: &str| {
+            listed.iter().zip(&roles).position(|(mailbox, &marked)| {
+                marked == MailboxRole::Custom && mailbox.path.len() == 1 && mailbox.named(name)
+            })
+        };
+        if let Some(index) = naming.names(role).find_map(called) {
             roles[index] = role;
         }
     }
     remote(listed, roles)
+}
+
+/// The mailboxes every account is to have that `listed`, the server's own, has none for: where mail
+/// sent, thrown away, archived and drafted goes. A server new to an account often has its Inbox
+/// alone, and leaves the rest for the first mail program that needs them to make. Each is named the
+/// likeliest name by `naming` that no other has, under `prefix`, where the account's own mailboxes
+/// start.
+pub(super) fn missing(listed: &[RemoteMailbox], naming: Naming, prefix: &str) -> Vec<RemoteMailbox> {
+    let yet_to_be = |(role, _): &(MailboxRole, &[&str])| {
+        if listed.iter().any(|mailbox| mailbox.role == *role) {
+            return None;
+        }
+        let id = |name: &&str| format!("{prefix}{name}");
+        let is_free = |name: &&str| !listed.iter().any(|mailbox| mailbox.id.as_str().eq_ignore_ascii_case(&id(name)));
+        let name = naming.names(*role).find(is_free)?;
+        Some(RemoteMailbox::new(RemoteMailboxId::new(id(&name)), *role, name))
+    };
+    USUAL_NAMES.iter().filter_map(yet_to_be).collect()
 }
 
 /// The mailboxes `items` lists, as [`mailboxes`] reads them, each one's role read from the

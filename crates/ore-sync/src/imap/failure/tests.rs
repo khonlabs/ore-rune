@@ -27,6 +27,11 @@ fn a_server_that_can_t_serve_ore_for_now_doesnt_turn_the_password_down() {
         no(None, "System Error (Failure)"),
         no(Some(Code::Unavailable), "Temporary authentication failure."),
         no(Some(Code::ServerBug), "Internal error occurred."),
+        no(None, "Maximum number of simultaneous connections exceeded"),
+        no(None, "Temporary authentication failure"),
+        no(None, "Server is busy, try again later"),
+        no(None, "Service temporarily unavailable"),
+        no(None, "Too many logins"),
         bye(None, "Temporary System Error"),
     ] {
         comes_to(sign_in_failure(error.clone()), ServerError::Unavailable, &error);
@@ -40,6 +45,7 @@ fn a_server_that_asks_ore_to_slow_down_is_heard_wherever_it_says_so() {
         no(Some(Code::Alert), limits),
         no(Some(Code::OverQuota), limits),
         no(Some(Code::Throttled), "Slow down"),
+        no(Some(Code::Limit), "LOGIN Rate limit hit"),
         bye(Some(Code::OverQuota), "Account exceeded command or bandwidth limits."),
         Error::Rejected(state(
             Condition::Bad,
@@ -56,6 +62,8 @@ fn a_server_that_asks_ore_to_slow_down_is_heard_wherever_it_says_so() {
 fn any_other_no_turns_down_who_signs_in() {
     for error in [
         no(Some(Code::SignInRefused), "Invalid credentials (Failure)"),
+        no(Some(Code::SignInRefused), "Authentication failed, too many tries"),
+        no(None, "LOGIN failed. Please try again."),
         no(Some(Code::Alert), "Application-specific password required (Failure)"),
         no(Some(Code::Other("WEBALERT".to_owned())), "Web login required. (Failure)"),
         no(None, "LOGIN failed"),
@@ -71,6 +79,7 @@ fn a_no_to_anything_else_is_for_good_unless_it_says_that_it_passes() {
         no(Some(Code::ServerBug), "Something went wrong with that mailbox"),
         no(Some(Code::NonExistent), "No such mailbox"),
         no(None, "Can't move there"),
+        no(None, "Too many keywords in the mailbox"),
         Error::Rejected(state(Condition::Bad, None, "Could not parse command")),
     ] {
         comes_to(failure(error.clone()), ServerError::Refused, &error);
