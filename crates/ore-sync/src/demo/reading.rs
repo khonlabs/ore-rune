@@ -132,7 +132,7 @@ impl Server {
         let standing = |header: &Header| Standing {
             mailboxes: header.mailboxes.clone(),
             flags: header.flags,
-            category: header.category,
+            category: Some(header.category),
         };
         let standings = self.messages.iter().map(|(name, kept)| (name.clone(), standing(&kept.header))).collect();
         let place = state.progress.cursor.as_ref().map(Place::of).transpose()?;

@@ -3,10 +3,11 @@
 //! password is read before the server is reached, so an account that has none kept reaches no one.
 
 use ore_core::{Secret, Security, Server, ServerError};
-use ore_imap::{Client, Code, Error, Private};
+use ore_imap::{Client, Private};
 use ore_net::stream::{self, Secure};
 
-use super::link::{Dial, failure};
+use super::failure::{failure, sign_in_failure};
+use super::link::Dial;
 use crate::{Credentials, unreachable};
 
 /// An account's IMAP server, signed in to with the password its credentials keep.
@@ -41,18 +42,12 @@ impl Dial for ImapServer {
     }
 }
 
-/// `client`, signed in as `username` with `password`. A server that says no turned the
-/// credentials down, unless it says it can't sign anyone in for now.
+/// `client`, signed in as `username` with `password`.
 pub(super) fn sign_in<S: Private>(
     mut client: Client<S>,
     username: &str,
     password: &Secret,
 ) -> Result<Client<S>, ServerError> {
-    match client.sign_in(username, password.expose()) {
-        Ok(()) => Ok(client),
-        Err(Error::Refused(state)) if state.code != Some(Code::Unavailable) => {
-            Err(ServerError::SignInRefused(Error::Refused(state).to_string()))
-        }
-        Err(error) => Err(failure(error)),
-    }
+    client.sign_in(username, password.expose()).map_err(sign_in_failure)?;
+    Ok(client)
 }

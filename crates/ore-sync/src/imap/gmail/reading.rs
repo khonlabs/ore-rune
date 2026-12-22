@@ -4,10 +4,11 @@
 //! Each folder is read as an IMAP session reads a mailbox (see [`super::super::reading`]), by the
 //! UIDs its messages have there; a sync reads the next batch of the first folder with mail still
 //! to list, and only once none has does it read what changed of what Ore holds: the messages gone,
-//! and the flags and labels changed since the last pass. A folder read under another name or
-//! UIDVALIDITY than now is read anew, the messages named under the old one gone from Ore. While
-//! Gmail won't open Trash or Spam the rest is read without it, its messages left as Ore holds them;
-//! only All Mail, which holds the rest of the account, stops the sync. Each message is listed with
+//! and the flags and labels changed since the pass before the last, or those of all it holds once
+//! Gmail shows a label it didn't before. A folder read under another name or UIDVALIDITY than now is
+//! read anew, the messages named under the old one gone from Ore. While Gmail won't open Trash or
+//! Spam the rest is read without it, its messages left as Ore holds them; only All Mail, which holds
+//! the rest of the account, stops the sync. Each message is listed with
 //! its labels, which file it in the account's mailboxes, and the conversation Gmail puts it in
 //! (X-GM-THRID).
 
@@ -61,7 +62,7 @@ pub(super) fn sync<D: Dial>(
     state: &SyncState,
 ) -> Result<ChangeSet, ServerError> {
     let mut changes = ChangeSet::new(SyncScope::Account);
-    let read = match state.progress.cursor.as_ref().map(AccountCursor::of) {
+    let mut read = match state.progress.cursor.as_ref().map(AccountCursor::of) {
         // Read in words this session doesn't write: what the account holds is forgotten, and it
         // is read anew.
         Some(None) => {
@@ -71,6 +72,7 @@ pub(super) fn sync<D: Dial>(
         Some(Some(read)) => read,
         None => AccountCursor::default(),
     };
+    read.see_labels(places.labels());
     let mut passes = Vec::new();
     let mut closed = Vec::new();
     for (folder, mailbox) in places.folders() {
@@ -79,7 +81,10 @@ pub(super) fn sync<D: Dial>(
             Ok(Some(selected)) => selected,
             Ok(None) if folder == Folder::All => return Err(folder.unshown()),
             Ok(None) => continue,
-            Err(ServerError::Refused(_)) if folder != Folder::All => {
+            // While Gmail still talks to Ore, it is that folder alone that it won't open.
+            Err(ServerError::Refused(_) | ServerError::Unavailable(_))
+                if folder != Folder::All && link.is_connected() =>
+            {
                 closed.push(Closed { folder, cursor: before.cloned(), mailbox });
                 continue;
             }
@@ -90,7 +95,7 @@ pub(super) fn sync<D: Dial>(
                 let mut cursor = cursor.clone();
                 let found =
                     link.run(|client| client.uid_search(&format!("UID {}", UidSet::starting_at(cursor.next))))?;
-                cursor.take_new(&found.uids, selected.uid_next);
+                cursor.take_new(&found.uids);
                 cursor
             }
             None => first_read(link, &selected)?,
@@ -112,12 +117,12 @@ pub(super) fn sync<D: Dial>(
             if !changes.reset {
                 recheck(link, places, &mut changes, pass, &state.known)?;
             }
-            pass.cursor.modseq = pass.selected.highest_modseq;
+            pass.cursor.modseq.passed(pass.selected.highest_modseq);
         }
     }
     changes.vanished.sort_unstable();
     changes.reading = Reading::On { more: !listed };
-    let cursor = written(passes, closed);
+    let cursor = AccountCursor { labels: read.labels, folders: folders_read(passes, closed) };
     changes.reached_end = cursor.reached_end();
     changes.cursor = Some(cursor.write());
     Ok(changes)
@@ -233,7 +238,7 @@ fn stale(passes: &[Pass], closed: &[Closed], known: &HashSet<RemoteRef>) -> Vec<
 }
 
 /// Reads what changed of what Ore holds in `pass`'s folder into `changes`: the messages gone,
-/// and the flags and labels of the rest, those changed since the last pass where Gmail says.
+/// and the flags and labels of the rest, those changed since they were all read where Gmail says.
 fn recheck<D: Dial>(
     link: &mut Link<D>,
     places: &mut Places,
@@ -276,11 +281,10 @@ struct Rechecked {
 
 /// How far each folder is read, to be written in the account's cursor: those of `passes` now, the
 /// `closed` ones as they were.
-fn written(passes: Vec<Pass>, closed: Vec<Closed>) -> AccountCursor {
+fn folders_read(passes: Vec<Pass>, closed: Vec<Closed>) -> Vec<FolderRead> {
     let read = passes.into_iter().map(|pass| (pass.folder, pass.mailbox, Some(pass.cursor)));
     let folders = read.chain(closed.into_iter().map(|folder| (folder.folder, folder.mailbox, folder.cursor)));
-    let folders = folders.filter_map(|(folder, mailbox, cursor)| Some(FolderRead { folder, mailbox, cursor: cursor? }));
-    AccountCursor { folders: folders.collect() }
+    folders.filter_map(|(folder, mailbox, cursor)| Some(FolderRead { folder, mailbox, cursor: cursor? })).collect()
 }
 
 #[cfg(test)]

@@ -4,8 +4,9 @@
 //! A message moved has a new UID, found by Gmail's id for it (X-GM-MSGID) among those the folder it
 //! went to gave since. Its old name says nothing any more, so a connection lost after the move
 //! would leave the next try nothing to go by: the session keeps each message's id from before it
-//! moves until the call is done ([`Underway`]). A session begun since, once Ore restarted, has none
-//! of them, and can only say that it can't tell ([`Carried::unknown`]).
+//! moves until the call is done ([`Underway`]). Gmail may show one where it went a moment after it
+//! moved, and then the next try finds it so too. A session begun since, once Ore restarted, has no
+//! ids, and can only say that it can't tell ([`Astray::Unknown`]).
 
 use std::collections::HashMap;
 
@@ -14,6 +15,11 @@ use ore_imap::UidSet;
 
 use super::super::link::{Choose, Dial, Link};
 use super::super::names::Name;
+use super::filing::Filings;
+
+/// How many tries look for what Gmail moved or filed and doesn't show where it went: some minutes'
+/// worth. By then it isn't late, but gone.
+pub(super) const LOOKS: u32 = 5;
 
 /// Messages of one folder a call names: `set` in `mailbox`, chosen under `validity`.
 pub(super) struct Held<'m> {
@@ -28,10 +34,13 @@ impl Held<'_> {
     }
 }
 
-/// The messages that calls not done yet move, by the name each had before.
+/// What calls not done yet do at Gmail past the point where they can start over.
 #[derive(Debug, Default)]
 pub(super) struct Underway {
+    /// The messages they move, by the name each had before.
     messages: HashMap<RemoteRef, Moving>,
+    /// The drafts they file.
+    pub drafts: Filings,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +48,8 @@ struct Moving {
     gmail_id: u64,
     /// The UID the folder it goes to gave new messages from, before it moved.
     since: u32,
+    /// Whether it was seen there since.
+    seen: bool,
 }
 
 /// What became of the messages that were to move.
@@ -48,10 +59,19 @@ pub(super) struct Carried {
     pub landed: UidSet,
     /// Each of those by the name it had, with the one it has now.
     pub renamed: Vec<(RemoteRef, RemoteRef)>,
-    /// Whether any moved, and isn't where it went.
-    pub astray: bool,
-    /// Whether any was gone before it was to move, and nothing here says where to.
-    pub unknown: bool,
+    /// Why each of the rest isn't.
+    pub astray: Vec<Astray>,
+}
+
+/// Why a message that was to move isn't where it went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Astray {
+    /// It moved, and wasn't seen there yet: Gmail may show it a moment later.
+    Unseen,
+    /// A try before saw it there, and it has left since.
+    Left,
+    /// It was gone before it was to move, and nothing here says where to.
+    Unknown,
 }
 
 impl Underway {
@@ -69,7 +89,7 @@ impl Underway {
         let since = uid_next(link, landing)?;
         for &(uid, gmail_id) in &here {
             // One that a try before may have moved keeps where that try began to look from.
-            self.messages.entry(from.name(uid)).or_insert(Moving { gmail_id, since });
+            self.messages.entry(from.name(uid)).or_insert(Moving { gmail_id, since, seen: false });
         }
         link.select(from.mailbox, Choose::AsItWas)?;
         let here = UidSet::of(here.into_iter().map(|(uid, _)| uid));
@@ -83,13 +103,16 @@ impl Underway {
         let mut carried = Carried::default();
         let mut landed = Vec::new();
         for name in named {
-            match self.messages.get(&name).map(|moving| arrived.get(&moving.gmail_id)) {
-                Some(Some(&uid)) => {
-                    landed.push(uid);
-                    carried.renamed.push((name, Name::new(landing, validity, uid).reference()));
-                }
-                Some(None) => carried.astray = true,
-                None => carried.unknown = true,
+            let Some(moving) = self.messages.get_mut(&name) else {
+                carried.astray.push(Astray::Unknown);
+                continue;
+            };
+            if let Some(&uid) = arrived.get(&moving.gmail_id) {
+                moving.seen = true;
+                landed.push(uid);
+                carried.renamed.push((name, Name::new(landing, validity, uid).reference()));
+            } else {
+                carried.astray.push(if moving.seen { Astray::Left } else { Astray::Unseen });
             }
         }
         carried.landed = UidSet::of(landed);

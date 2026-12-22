@@ -87,9 +87,8 @@ sources:
     และเปิดได้แม้ offline; ใน Trash/Junk ก็ดึง (คนกำลังอ่านอยู่ตรงนั้น); disk ตอบไม่ได้ก็เงียบ เพราะ reader ยังดาวน์โหลดเองเมื่อแสดง
   - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
 - **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
-  `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail ด้วย app password → `ImapWatch::all_mail`, Gmail → `GmailWatch` ของ
-  `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ →
-  `None`); `Watcher` ต่อ account ข้าง worker:
+  `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail ด้วย app password → `GmailImapWatch`, Gmail → `GmailWatch` ของ
+  `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ → `None`); `Watcher` ต่อ account ข้าง worker:
   `Off { after }` | `On(Watching)` | `Never`
   - เริ่มเมื่อ full pass ที่จบหลัง `after` ไปถึง server แล้ว (`State::synced_at() > after`) — ไม่เริ่มคู่กับ pass แรก (รหัสผิดจะได้
     ไม่ถูกปฏิเสธสองครั้ง); รันบน `rune::task::spawn` ("ore-watch"), ทุกข่าว/การจบส่งเข้า channel แล้วปลุกหน้าต่าง (`Teller`:

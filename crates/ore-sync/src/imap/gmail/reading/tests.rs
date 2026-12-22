@@ -65,6 +65,7 @@ fn labels_and_flags_changed_elsewhere_are_read_at_the_end_of_a_pass() {
     let mut session = server.gmail_session();
     let mut held = Held::default();
     held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
     server.set_labels(ALL_MAIL, 1, &["Work"]);
     server.set_flags(ALL_MAIL, 3, &[]);
     let changes = held.sync(&mut session, &SyncScope::Account);
@@ -76,7 +77,88 @@ fn labels_and_flags_changed_elsewhere_are_read_at_the_end_of_a_pass() {
             .any(|(reference, flags)| *reference == in_all_mail(3) && !flags.contains(ore_core::Flags::SEEN))
     );
     let unchanged = changes.flags.iter().filter(|(reference, _)| *reference == in_all_mail(2)).count();
-    assert_eq!(unchanged, 0, "only what changed since the last pass is read again");
+    assert_eq!(unchanged, 0, "only what changed since a pass read it is read again");
+
+    held.sync(&mut session, &SyncScope::Account);
+    server.take_commands();
+    held.sync(&mut session, &SyncScope::Account);
+    let commands = server.take_commands();
+    assert!(!commands.iter().any(|command| command.starts_with("UID FETCH")), "a quiet account: {commands:?}");
+}
+
+#[test]
+fn what_gmail_counts_before_it_shows_it_is_read_once_it_does() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.fall_behind(ALL_MAIL);
+    server.set_labels(ALL_MAIL, 1, &["Work"]);
+    server.deliver_labelled(ALL_MAIL, &note(6), &[], &["\\Inbox"]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert!(changes.upserts.is_empty() && changes.placements.is_empty(), "not shown yet: {changes:?}");
+
+    server.catch_up(ALL_MAIL);
+    held.sync_through(&mut session, &SyncScope::Account);
+    assert_eq!(held.messages[&in_all_mail(1)].mailboxes, mailboxes(&["Work"]), "archived elsewhere");
+    assert_eq!(held.messages[&in_all_mail(4)].subject, "Note 6");
+}
+
+/// The mailboxes Ore holds the messages `references` names filed in, in turn.
+fn filed<const N: usize>(held: &Held, references: [ore_core::RemoteRef; N]) -> [Vec<RemoteMailboxId>; N] {
+    references.map(|reference| held.messages[&reference].mailboxes.clone())
+}
+
+#[test]
+fn a_label_renamed_elsewhere_files_the_mail_it_is_on() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.rename_label("Work", "Projects");
+    session.mailboxes().unwrap();
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert!(!changes.reset && changes.upserts.is_empty() && changes.vanished.is_empty(), "{changes:?}");
+    let expected = [mailboxes(&["INBOX", "[Gmail]/Important", "Projects"]), mailboxes(&["[Gmail]/Trash", "Projects"])];
+    assert_eq!(filed(&held, [in_all_mail(1), in_trash(1)]), expected);
+
+    server.take_commands();
+    held.sync(&mut session, &SyncScope::Account);
+    assert!(!server.take_commands().iter().any(|command| command.starts_with("UID FETCH")), "read once");
+}
+
+#[test]
+fn a_label_shown_over_imap_again_files_the_mail_it_is_on() {
+    let server = gmail();
+    server.hide("Work");
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(filed(&held, [in_all_mail(1)]), [mailboxes(&["INBOX", "[Gmail]/Important"])]);
+    server.add_label("Work");
+    session.mailboxes().unwrap();
+    held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(filed(&held, [in_all_mail(1)]), [mailboxes(&["INBOX", "[Gmail]/Important", "Work"])]);
+}
+
+#[test]
+fn mail_of_a_folder_closed_as_a_label_was_renamed_is_filed_once_it_opens() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.break_mailbox(TRASH);
+    server.rename_label("Work", "Projects");
+    session.mailboxes().unwrap();
+    held.sync(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.mend_mailbox(TRASH);
+    held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(filed(&held, [in_trash(1)]), [mailboxes(&["[Gmail]/Trash", "Projects"])]);
 }
 
 #[test]
@@ -130,6 +212,25 @@ fn a_folder_gmail_wont_open_leaves_the_rest_read_and_its_own_mail_as_it_was() {
         taken.iter().flat_map(|changes| &changes.upserts).map(|header| header.subject.as_str()).collect();
     assert_eq!(listed, ["Note 7"], "read on from where it was read to");
     assert!(taken.iter().all(|changes| changes.vanished.is_empty()));
+}
+
+#[test]
+fn a_folder_gmail_can_t_open_for_now_leaves_the_rest_read_too() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.deliver_labelled(ALL_MAIL, &note(6), &[], &["\\Inbox"]);
+    server.turn_down("SELECT \"[Gmail]/Trash\"", &["NO System Error (Failure)"]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(changes.upserts.iter().map(|header| header.subject.as_str()).collect::<Vec<_>>(), ["Note 6"]);
+    assert!(changes.vanished.is_empty(), "what Trash holds isn't known to be gone");
+
+    server.turn_down("SELECT \"[Gmail]/Trash\"", &["* BYE Temporary System Error", "NO System Error (Failure)"]);
+    server.deliver_labelled(ALL_MAIL, &note(7), &[], &["\\Inbox"]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(changes.upserts.len(), 1, "read on a new connection, the one that said goodbye gone");
+    assert_eq!(server.connections(), 2);
 }
 
 #[test]

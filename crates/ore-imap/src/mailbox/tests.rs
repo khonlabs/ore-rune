@@ -1,6 +1,6 @@
 use super::Selected;
 use crate::Error;
-use crate::response::ListItem;
+use crate::response::{ListItem, Status};
 use crate::testing::{client, sent};
 
 #[test]
@@ -117,4 +117,34 @@ fn examine_chooses_a_mailbox_to_look_at_alone() {
         examined,
         Selected { exists: 3, uid_validity: 7, uid_next: None, highest_modseq: Some(90), read_only: true }
     );
+}
+
+#[test]
+fn status_says_how_a_mailbox_stands_without_choosing_it() {
+    let mut keeping =
+        client("CONDSTORE", "* STATUS \"Trash\" (MESSAGES 3 UIDNEXT 9 HIGHESTMODSEQ 90)\r\na1 OK STATUS completed\r\n");
+    let status = keeping.status(b"Trash").unwrap();
+    assert_eq!(sent(&keeping), "a1 STATUS \"Trash\" (MESSAGES UIDNEXT HIGHESTMODSEQ)\r\n");
+    assert_eq!(status, Status { messages: Some(3), uid_next: Some(9), highest_modseq: Some(90) });
+
+    let mut plain = client("", "* STATUS Trash (MESSAGES 3 UIDNEXT 9)\r\na1 OK STATUS completed\r\n");
+    let status = plain.status(b"Trash").unwrap();
+    assert_eq!(sent(&plain), "a1 STATUS \"Trash\" (MESSAGES UIDNEXT)\r\n", "no mod-sequence is asked for");
+    assert_eq!(status, Status { messages: Some(3), uid_next: Some(9), highest_modseq: None });
+}
+
+#[test]
+fn a_status_the_server_leaves_unsaid_is_garbled() {
+    let mut client = client("", "a1 OK STATUS completed\r\n");
+    assert!(matches!(client.status(b"Trash"), Err(Error::Garbled(_))));
+}
+
+#[test]
+fn a_chosen_mailbox_stands_as_status_would_say() {
+    let mut client = client(
+        "CONDSTORE",
+        "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT 9] ok\r\n* OK [HIGHESTMODSEQ 90] ok\r\na1 OK done\r\n",
+    );
+    let status = client.examine(b"INBOX").unwrap().status();
+    assert_eq!(status, Status { messages: Some(3), uid_next: Some(9), highest_modseq: Some(90) });
 }

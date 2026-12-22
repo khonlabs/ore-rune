@@ -30,7 +30,7 @@ pub use client::Client;
 pub use mailbox::Selected;
 pub use message::{Appended, Moved, Searched, Store};
 pub use ore_net::stream::{Private, Wait};
-pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State};
+pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State, Status};
 pub use search::SearchKey;
 pub use structure::{Disposition, Single, Structure};
 pub use uids::{UidRange, UidSet};
@@ -41,6 +41,8 @@ pub use utf7::decode as decode_name;
 pub enum Error {
     /// The connection closed or broke, or the server kept silent too long: why, in a sentence.
     Closed(String),
+    /// The server let the connection go, saying so first (`BYE`).
+    LetGo(State),
     /// The server wouldn't do what was asked (`NO`).
     Refused(State),
     /// The server didn't take what was asked as IMAP it does now (`BAD`).
@@ -57,6 +59,8 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Closed(why) | Self::Unsupported(why) => f.write_str(why),
+            Self::LetGo(state) if state.text.is_empty() => f.write_str("The server closed the connection."),
+            Self::LetGo(state) => write!(f, "The server closed the connection: {}", state.text),
             Self::Refused(state) | Self::Rejected(state) if state.text.is_empty() => {
                 f.write_str("The server refused without saying why.")
             }

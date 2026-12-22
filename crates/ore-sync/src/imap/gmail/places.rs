@@ -9,9 +9,10 @@
 //! folder Ore was shown has the folders listed again, once; one still unlisted is hidden from IMAP,
 //! and is passed over until the folders are listed afresh.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
+use ore_imap::ListItem;
 
 use super::super::folders::{self, MARKS};
 use super::super::link::{Dial, Link};
@@ -110,7 +111,11 @@ impl Places {
         if !link.offers("X-GM-EXT-1")? {
             return Err(ServerError::Refused("The server isn’t Gmail’s: it doesn’t speak Gmail’s IMAP.".to_owned()));
         }
-        let listed = link.run(|client| client.list())?;
+        Self::of(link.run(|client| client.list())?)
+    }
+
+    /// The folders `listed`, as Gmail lists them.
+    pub fn of(listed: Vec<ListItem>) -> Result<Self, ServerError> {
         let mailboxes = folders::marked(listed, &GMAIL_MARKS)?;
         if !mailboxes.iter().any(|mailbox| mailbox.role == MailboxRole::AllMail) {
             return Err(Folder::All.unshown());
@@ -121,6 +126,11 @@ impl Places {
     /// The account's mailboxes.
     pub fn mailboxes(&self) -> &[RemoteMailbox] {
         &self.mailboxes
+    }
+
+    /// The labels Gmail shows, each by the folder it is.
+    pub fn labels(&self) -> BTreeSet<RemoteMailboxId> {
+        self.mailboxes.iter().map(|mailbox| mailbox.id.clone()).collect()
     }
 
     /// Lists the folders again where any of `labels` names none listed, once: those that still

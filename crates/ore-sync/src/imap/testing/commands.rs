@@ -7,7 +7,7 @@ use ore_mime::transfer::decode_base64;
 
 use super::connection::{Connection, Token};
 use super::structure::{UNREADABLE, structure};
-use super::{Idle, Message, State, gmail};
+use super::{Idle, Mailbox, Message, State, gmail};
 
 /// The answer to `tokens`, a whole command, tag first.
 pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[Token]) -> Vec<u8> {
@@ -37,6 +37,7 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         }
         "SELECT" => select(state, connection, &args[0].text(), &mut out).map(|()| "[READ-WRITE] ".to_owned()),
         "EXAMINE" => select(state, connection, &args[0].text(), &mut out).map(|()| "[READ-ONLY] ".to_owned()),
+        "STATUS" => status(state, args, &mut out),
         "UID SEARCH" => search(state, connection, args, &mut out),
         "UID FETCH" => fetch(state, connection, args, &mut out),
         "UID STORE" => store(state, connection, args),
@@ -92,8 +93,8 @@ fn sign_in(state: &State, username: &str, password: &str) -> Done {
     }
 }
 
-fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out) -> Result<(), String> {
-    connection.selected = None;
+/// The mailbox `name`, when the server opens it.
+fn opened<'s>(state: &'s State, name: &str) -> Result<&'s Mailbox, String> {
     let mailbox = state.mailbox(name).ok_or("NO [NONEXISTENT] No such mailbox")?;
     if mailbox.broken {
         return Err("NO [SERVERBUG] Something went wrong with that mailbox".to_owned());
@@ -102,6 +103,26 @@ fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out)
     if unselectable || mailbox.view.is_some() {
         return Err("NO [CANNOT] Ore’s test server doesn’t open that folder".to_owned());
     }
+    Ok(mailbox)
+}
+
+fn status(state: &State, args: &[Token], out: &mut Out) -> Done {
+    let mailbox = opened(state, &args[0].text())?;
+    let Token::List(asked) = &args[1] else { return Err("BAD STATUS asks for a list".to_owned()) };
+    let said = asked.iter().map(|item| match item.text().as_str() {
+        "MESSAGES" => Ok(format!("MESSAGES {}", mailbox.messages.len())),
+        "UIDNEXT" => Ok(format!("UIDNEXT {}", mailbox.next_uid)),
+        "HIGHESTMODSEQ" if state.offers("CONDSTORE") => Ok(format!("HIGHESTMODSEQ {}", mailbox.highest_modseq)),
+        item => Err(format!("BAD STATUS doesn’t say {item}")),
+    });
+    let said = said.collect::<Result<Vec<String>, String>>()?;
+    out.line(&format!("* STATUS \"{}\" ({})", mailbox.name, said.join(" ")));
+    Ok(String::new())
+}
+
+fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out) -> Result<(), String> {
+    connection.selected = None;
+    let mailbox = opened(state, name)?;
     out.line("* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft $Forwarded)");
     out.line(&format!("* {} EXISTS", mailbox.messages.len()));
     out.line(&format!("* OK [UIDVALIDITY {}] UIDs valid", mailbox.validity));
@@ -155,6 +176,7 @@ fn idle(state: &mut State, connection: &mut Connection, tag: &str) -> Vec<u8> {
                 out.line(&format!("* {number} EXPUNGE"));
             }
         }
+        Idle::Label { uid, labels } => state.set_labels(gmail::ALL_MAIL, uid, labels),
         Idle::Bye => {
             out.line("* BYE Autologout; idle for too long");
             connection.close();
@@ -198,7 +220,7 @@ fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut 
     while tokens.peek().is_some() {
         keys.push(search_key(&mut tokens)?);
     }
-    let found = mailbox.messages.iter().filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
+    let found = mailbox.shown().iter().filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
     let uids: String = found.map(|(uid, _)| format!(" {uid}")).collect();
     out.line(&format!("* SEARCH{uids}"));
     Ok(String::new())
@@ -318,7 +340,7 @@ fn fetch(state: &mut State, connection: &Connection, args: &[Token], out: &mut O
         _ => None,
     };
     let mailbox = selected(state, connection)?;
-    for (number, (uid, message)) in mailbox.messages.iter().enumerate() {
+    for (number, (uid, message)) in mailbox.shown().iter().enumerate() {
         if !in_set(&ranges, *uid) || changed_since.is_some_and(|since| message.modseq <= since) {
             continue;
         }

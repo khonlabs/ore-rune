@@ -60,6 +60,8 @@ struct State {
     connections: usize,
     /// The connection hangs up on a command, unanswered.
     hang_up: Option<HangUp>,
+    /// A command turned down, undone.
+    turn_down: Option<TurnDown>,
     /// The mod-sequence of the server's last change.
     modseq: u64,
     /// What happens while connections wait, one each time one starts to.
@@ -87,6 +89,13 @@ impl HangUp {
     }
 }
 
+/// The next command that starts with `command` is turned down with `said`, its lines as the server
+/// says them, the last the command's outcome. A server that says goodbye among them lets go.
+struct TurnDown {
+    command: &'static str,
+    said: &'static [&'static str],
+}
+
 /// What happens on the server as a connection starts to wait (IDLE): what a server tells of
 /// changes in the mailbox the connection chose, it tells then.
 pub(crate) enum Idle {
@@ -98,6 +107,8 @@ pub(crate) enum Idle {
     Flag { mailbox: &'static str, uid: u32, flags: &'static [&'static str] },
     /// Message `uid` of `mailbox` is deleted for good elsewhere.
     Expunge { mailbox: &'static str, uid: u32 },
+    /// Message `uid` of Gmail's All Mail is given these labels elsewhere, which Gmail says nothing of.
+    Label { uid: u32, labels: &'static [&'static str] },
     /// The server lets the connection go, saying so.
     Bye,
 }
@@ -111,6 +122,8 @@ struct Mailbox {
     next_uid: u32,
     highest_modseq: u64,
     messages: BTreeMap<u32, Message>,
+    /// What it shows of them while that is behind what it counts.
+    behind: Option<BTreeMap<u32, Message>>,
     /// It is listed, and won't be chosen for now.
     broken: bool,
 }
@@ -180,6 +193,7 @@ impl TestServer {
             commands: Vec::new(),
             connections: 0,
             hang_up: None,
+            turn_down: None,
             modseq: 1,
             idle: VecDeque::new(),
             gmail_id: 1_000,
@@ -244,6 +258,20 @@ impl TestServer {
     /// Has `mailbox`, which refused to be chosen, be chosen again.
     pub(crate) fn mend_mailbox(&self, mailbox: &str) {
         self.lock().mailbox_mut(mailbox).unwrap().broken = false;
+    }
+
+    /// Has `mailbox` show what it holds now, whatever happens to it, while the numbers it says of
+    /// itself (UIDNEXT, HIGHESTMODSEQ) go on, as Gmail's may for a moment: until it
+    /// [catches up](Self::catch_up).
+    pub(crate) fn fall_behind(&self, mailbox: &str) {
+        let mut state = self.lock();
+        let mailbox = state.mailbox_mut(mailbox).unwrap();
+        mailbox.behind = Some(mailbox.messages.clone());
+    }
+
+    /// Has `mailbox` show all it holds again.
+    pub(crate) fn catch_up(&self, mailbox: &str) {
+        self.lock().mailbox_mut(mailbox).unwrap().behind = None;
     }
 
     /// Describes the structure of message `uid` of `mailbox` so that no client can read it.
@@ -312,6 +340,12 @@ impl TestServer {
     /// a connection lost on the way back leaves a client not knowing what was done.
     pub(crate) fn hang_up_after(&self, command: &'static str) {
         self.lock().hang_up = Some(HangUp::After(command));
+    }
+
+    /// Turns down the next command that starts with `command`, undone, saying `said`: its last line
+    /// the command's outcome (`NO …`), any before it said on the way (`* BYE …`).
+    pub(crate) fn turn_down(&self, command: &'static str, said: &'static [&'static str]) {
+        self.lock().turn_down = Some(TurnDown { command, said });
     }
 
     /// Takes `password` from now on.
@@ -398,12 +432,18 @@ impl Mailbox {
             next_uid: 1,
             highest_modseq: 1,
             messages: BTreeMap::new(),
+            behind: None,
             broken: false,
         }
     }
 
     fn is(&self, name: &str) -> bool {
         self.name == name || (self.name == "INBOX" && name.eq_ignore_ascii_case("INBOX"))
+    }
+
+    /// The messages it shows whoever looks.
+    fn shown(&self) -> &BTreeMap<u32, Message> {
+        self.behind.as_ref().unwrap_or(&self.messages)
     }
 
     /// The message number of message `uid`: where it stands among the messages, counting from 1.
@@ -435,7 +475,7 @@ impl Dial for TestDial {
     fn dial(&mut self) -> Result<Client<Connection>, ServerError> {
         let password = self.credentials.password()?;
         self.server.lock().connections += 1;
-        let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::link::failure)?;
+        let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::failure::failure)?;
         sign_in(client, &self.username, &password)
     }
 }

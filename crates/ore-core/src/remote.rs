@@ -203,7 +203,9 @@ pub struct Standing {
     /// Where it is filed; as [`Header::mailboxes`].
     pub mailboxes: Vec<RemoteMailboxId>,
     pub flags: Flags,
-    pub category: Category,
+    /// The tab of the Inbox its server sorts it into, where the server sorts mail: Ore's own guess
+    /// is no word of the server's.
+    pub category: Option<Category>,
 }
 
 /// How all the mail an account's server holds stands. Read a list at a time while the mail goes on

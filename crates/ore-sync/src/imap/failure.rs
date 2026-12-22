@@ -1,0 +1,77 @@
+//! What an IMAP server's failure comes to in the store's terms ([`ServerError`]): the one place
+//! that tells a server that won't do what was asked, ever, from one that can't for now, that asks
+//! Ore to slow down, or that turns down who signs in. A change refused for good is undone here, and
+//! a password turned down is asked of the person again, so neither is said of a server that was
+//! only busy.
+//!
+//! A server says which in the code before its words (RFC 5530), and the biggest give none, or one
+//! that means something else: Gmail answers a sign-in past its limits `NO [ALERT] Too many
+//! simultaneous connections.` or `NO System Error`, and lets go of a busy account with `BYE
+//! [OVERQUOTA]`. Where the code doesn't tell, their words do.
+
+use ore_core::ServerError;
+use ore_imap::{Code, Error, State};
+
+/// What servers say when they ask to be asked less: Gmail, Yahoo, Exchange Online.
+const SLOW_DOWN: [&str; 3] = ["bandwidth limits", "rate limit", "throttled"];
+/// What servers say when they can't serve Ore for now: Gmail, Dovecot, Exchange Online.
+const FOR_NOW: [&str; 6] = [
+    "too many simultaneous connections",
+    "maximum number of connections",
+    "system error",
+    "server unavailable",
+    "temporarily unavailable",
+    "try again later",
+];
+
+/// A kind of failure, to be given what to tell the person.
+type Kind = fn(String) -> ServerError;
+
+/// What the failure of anything asked of a server Ore is signed in to comes to. One that says no
+/// without saying that it passes won't do it, ever.
+pub(super) fn failure(error: Error) -> ServerError {
+    let kind: Kind = match &error {
+        Error::Closed(_) => ServerError::Unavailable,
+        Error::LetGo(state) => turned_away(state).unwrap_or(ServerError::Unavailable),
+        Error::Refused(state) | Error::Rejected(state) => reason(state).unwrap_or(ServerError::Refused),
+        Error::Unsupported(_) => ServerError::Refused,
+        Error::Garbled(_) | Error::TooLarge => ServerError::Garbled,
+    };
+    kind(error.to_string())
+}
+
+/// What a failure to sign in comes to. A server that says no without saying that it passes turned
+/// the credentials down, whatever it calls that.
+pub(super) fn sign_in_failure(error: Error) -> ServerError {
+    match &error {
+        Error::Refused(state) => turned_away(state).unwrap_or(ServerError::SignInRefused)(error.to_string()),
+        _ => failure(error),
+    }
+}
+
+/// Why `state` turns Ore away whole, letting it go or not letting it in, where it says. No server
+/// does so for a full mailbox or for what was asked, so its quota is what it lets one ask, and a
+/// bug of its own is one that keeps it from serving anyone.
+fn turned_away(state: &State) -> Option<Kind> {
+    match state.code {
+        Some(Code::OverQuota) => Some(ServerError::RateLimited),
+        _ => reason(state).or((state.code == Some(Code::ServerBug)).then_some(ServerError::Unavailable)),
+    }
+}
+
+/// Why `state` says no, where its code or its words say: none when it only won't.
+fn reason(state: &State) -> Option<Kind> {
+    let words = state.text.to_ascii_lowercase();
+    let says = |phrases: &[&str]| phrases.iter().any(|phrase| words.contains(phrase));
+    match state.code {
+        Some(Code::SignInRefused) => Some(ServerError::SignInRefused),
+        Some(Code::Unavailable) => Some(ServerError::Unavailable),
+        Some(Code::Throttled) => Some(ServerError::RateLimited),
+        _ if says(&SLOW_DOWN) => Some(ServerError::RateLimited),
+        _ if says(&FOR_NOW) => Some(ServerError::Unavailable),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

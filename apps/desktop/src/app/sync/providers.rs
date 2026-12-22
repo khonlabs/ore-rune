@@ -19,7 +19,9 @@ use ore_sync::demo::{DemoCalendar, DemoServer};
 use ore_sync::gmail::GmailAccount;
 use ore_sync::google_calendar::GoogleCalendarAccount;
 use ore_sync::graph::GraphAccount;
-use ore_sync::imap::{GmailImapSession, GmailImapTransport, ImapServer, ImapSession, ImapTransport, ImapWatch};
+use ore_sync::imap::{
+    GmailImapSession, GmailImapTransport, GmailImapWatch, ImapServer, ImapSession, ImapTransport, ImapWatch,
+};
 use ore_sync::smtp::SmtpServer;
 use ore_sync::{CalendarSession, Credentials, RefreshToken, Session, Timer, Transport, Watch};
 use ore_ui::format;
@@ -255,7 +257,7 @@ impl Servers for Providers {
                 Box::new(ImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
             }
             Reached::GmailImap(servers, credentials) => {
-                Box::new(ImapWatch::all_mail(ImapServer::new(servers.imap.clone(), credentials)))
+                Box::new(GmailImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
             }
             Reached::Gmail(account) => Box::new(account.watch()),
             Reached::Outlook(account) => Box::new(account.watch()),

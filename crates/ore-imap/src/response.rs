@@ -73,8 +73,12 @@ pub enum Code {
     Unavailable,
     /// What was named doesn't exist (NONEXISTENT, TRYCREATE).
     NonExistent,
-    /// The account is out of space (OVERQUOTA).
+    /// The account is out of space (OVERQUOTA), or, as Gmail says it, of what it lets one ask.
     OverQuota,
+    /// The server asks to be asked less (THROTTLED, Gmail's own).
+    Throttled,
+    /// The server failed at a bug of its own (SERVERBUG).
+    ServerBug,
     /// Any other code, its name in capitals.
     Other(String),
 }
@@ -96,7 +100,8 @@ pub enum Data {
         modseq: Option<u64>,
     },
     Fetch(Fetch),
-    /// Data Ore doesn't read (RECENT, LSUB, NAMESPACE, ID, STATUS, …), named.
+    Status(Status),
+    /// Data Ore doesn't read (RECENT, LSUB, NAMESPACE, ID, …), named.
     Other(String),
 }
 
@@ -109,6 +114,17 @@ pub struct ListItem {
     pub delimiter: Option<char>,
     /// Its name as the server writes it, which commands give back as it is.
     pub name: Vec<u8>,
+}
+
+/// What a mailbox says of itself: any change in it moves one of these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// How many messages it holds.
+    pub messages: Option<u32>,
+    /// The UID its next message will be given, at least.
+    pub uid_next: Option<u32>,
+    /// The mod-sequence of its latest change (CONDSTORE).
+    pub highest_modseq: Option<u64>,
 }
 
 /// What a FETCH said of one message.
@@ -288,6 +304,12 @@ fn data(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
             list_item(cursor).map(Data::List)
         }
         "SEARCH" => search(cursor),
+        "STATUS" => {
+            cursor.space()?;
+            cursor.astring()?;
+            cursor.space()?;
+            status(cursor).map(Data::Status)
+        }
         _ => {
             cursor.rest();
             Ok(Data::Other(kind))
@@ -356,6 +378,8 @@ fn code(cursor: &mut Cursor<'_>) -> Result<Code, Error> {
         "UNAVAILABLE" | "INUSE" | "LIMIT" => Code::Unavailable,
         "NONEXISTENT" | "TRYCREATE" => Code::NonExistent,
         "OVERQUOTA" => Code::OverQuota,
+        "THROTTLED" => Code::Throttled,
+        "SERVERBUG" => Code::ServerBug,
         _ => Code::Other(name),
     };
     // Whatever else the code carries, Ore doesn't read.
@@ -424,6 +448,26 @@ fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
         }
     }
     Ok(Data::Search { numbers, modseq })
+}
+
+/// What a STATUS says of its mailbox, after the mailbox's name.
+fn status(cursor: &mut Cursor<'_>) -> Result<Status, Error> {
+    cursor.expect(b'(')?;
+    let mut status = Status::default();
+    while !cursor.eat(b')') {
+        let item = cursor.atom()?.to_ascii_uppercase();
+        cursor.space()?;
+        match item.as_str() {
+            "MESSAGES" => status.messages = Some(cursor.number32()?),
+            "UIDNEXT" => status.uid_next = Some(cursor.number32()?),
+            "HIGHESTMODSEQ" => status.highest_modseq = Some(cursor.number()?),
+            _ => cursor.skip_value()?,
+        }
+        cursor.eat(b' ');
+    }
+    // Some servers end the line with a space.
+    cursor.eat(b' ');
+    Ok(status)
 }
 
 fn fetch_items(cursor: &mut Cursor<'_>) -> Result<Vec<FetchItem>, Error> {

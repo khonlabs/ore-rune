@@ -98,6 +98,27 @@ fn a_watch_that_asks_does_so_at_once_when_the_person_comes_back_and_not_as_they_
 }
 
 #[test]
+fn a_watch_waited_on_otherwise_asks_in_its_turn_or_once_it_is_wanted() {
+    let handle = WatchHandle::new(Pace::EASY);
+    let (Pace(easy), Pace(close)) = (Pace::EASY, Pace::CLOSE);
+    let waited = Duration::from_secs(5);
+    assert_eq!(handle.left(waited), Some(easy - waited));
+    assert_eq!(handle.left(easy), None, "its turn has come");
+
+    handle.hang_up_with(counted().0);
+    handle.set_pace(Pace::CLOSE);
+    assert_eq!(handle.left(waited), None, "a closer pace has it ask at once, whatever it waits on");
+    assert!(handle.ask());
+    assert_eq!(handle.left(waited), Some(close - waited), "asked, it waits for its turn again");
+    handle.set_pace(Pace::EASY);
+    assert_eq!(handle.left(waited), Some(easy - waited), "and longer, once the person leaves");
+
+    handle.stop();
+    assert_eq!(handle.left(Duration::ZERO), None);
+    assert!(!handle.ask(), "stopped, it asks nothing more");
+}
+
+#[test]
 fn a_question_that_doesnt_get_through_is_asked_again_and_one_turned_away_ends_the_watch() {
     let mut answers = vec![
         Ok(vec![SyncScope::Account]),
