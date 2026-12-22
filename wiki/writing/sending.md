@@ -24,7 +24,7 @@ sources:
     `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent`; `Uncertain` (คำตอบของ server ไม่มา อาจถึงแล้ว) →
     `Unsent { maybe_sent: true }` — สองอย่างหลังไม่ลองเองจนกว่าผู้ใช้สั่ง
   - event: `Tick(now)` · `Sent` · `Failed(failure, now)` · `TakeBack` (เฉพาะ Held) · `SendNow` (Retrying/Unsent) · `Withdraw`
-    (Retrying/Unsent: เอาไปแก้หรือทิ้ง) · `Hurry(now)` (เฉพาะ Retrying: ถึงเวลาเลย, `tries` คงเดิม) · `Closing` (เฉพาะ Held: Ore กำลังปิด ไม่มีใคร undo ได้แล้ว จึงไปเลย ไม่รอเปิดครั้งหน้า);
+    (Retrying/Unsent: เอาไปแก้หรือทิ้ง) · `Arrived` (Retrying/Unsent ที่ `maybe_sent`: ผู้ใช้รู้ว่าถึงแล้ว → `Delivered`) · `Hurry(now)` (เฉพาะ Retrying: ถึงเวลาเลย, `tries` คงเดิม) · `Closing` (เฉพาะ Held: Ore กำลังปิด ไม่มีใคร undo ได้แล้ว จึงไปเลย ไม่รอเปิดครั้งหน้า);
     event ที่ไม่มีความหมายใน phase นั้นเป็น `Effect::None`
   - `Phase::reopened` — เปิด Ore ใหม่ ฉบับที่กำลังส่งตอนปิดอาจถึง server แล้ว จึงเป็น `Unsent { maybe_sent: true }` รอผู้ใช้
     ไม่ส่งซ้ำเอง
@@ -34,6 +34,8 @@ sources:
   ตอนส่ง ทุก try จึงเป็น bytes เดิม และสำเนาที่ file คือเมลที่ไปจริง
   - `delivered` ทำเครื่องหมาย Answered ให้เมลที่ฉบับนี้ตอบ (`mark_answered`: ตอนไปถึง server ไม่ใช่ตอนกด Send, forward ไม่นับ)
     ไปถึง server ของเมลนั้นแบบ flag อื่น เมื่อ server เก็บได้ (IMAP `\Answered`)
+  - `arrived(id, message_id)` — ฉบับที่ผู้ใช้บอกว่าถึงแล้วจบเหมือน `delivered` ทุกอย่าง (อยู่ใน Sent ลงเวลาตาม `Stamp`, สำเนาไป server) ด้วย
+    Message-ID ที่มันถือไปจริง (`builder::message_id` ทำจาก `Stamp` เดิม)
   - ตัวแทน (stand-in, `store/standing_in.rs`): `delivered(id, &Receipt, at)` file สำเนาใน Sent ทันทีให้เห็น (ข้อความเต็มตามที่ไป
     รวม quote: `Draft::plain`) จนสำเนาของ server มาแทน —
     เมลหนึ่งฉบับอยู่ที่นี่ครั้งเดียวเสมอ. `Receipt { message_id, kept_as }` คือสิ่งที่ server ตอบตอนรับเมล: `kept_as` ชื่อที่ server
@@ -45,8 +47,8 @@ sources:
       ถูกอ่านถึงปัจจุบัน (`relieve_stand_ins`: มี cursor และ `On { more: false }`) เพราะสำเนาของ server อยู่ที่นี่แล้ว — เก็บกวาดฉบับซ้ำที่ Ore
       รุ่นก่อนทิ้งไว้ และกรณี server เปลี่ยน Message-ID โดยไม่บอกชื่อ; account ที่ server ไม่เก็บสำเนาไม่เกี่ยว (ฉบับที่นี่อาจเป็นฉบับเดียว)
   - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
-    error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่, อื่น ๆ → ทิ้งแล้วคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file
-    ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
+    error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่ไม่จำกัด; ปฏิเสธ → ลองใหม่จนครบ `FILING_TRIES` (5) เพราะ
+    NO ของ IMAP มักเป็นเรื่องชั่วคราวที่ server ไม่บอก code แล้วจึงทิ้งและคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
     ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน; ผู้ใช้ลบฉบับใน Sent ที่นี่ถาวรก่อน (`SentCopy::filed_as`) →
     ไม่ file แล้ว (`leave_unfiled`) ไม่งั้นมันกลับมาจาก server
 - **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `choices.undo_send` (เลือกใน Settings: ปิด, 5–30 s) → notice
@@ -68,7 +70,8 @@ sources:
     ฉบับก่อนจาก account เดียวกัน และ server ที่ตอบช้าหรือเงียบจน connection ยอมแพ้ (`ore_net::stream`: 60 s ต่อการอ่าน
     รวมทุกขั้นของการจับมือ TLS) ถ่วงแค่เมลของ account ตัวเอง ไม่ถ่วง account อื่น; `Job` ถือ `OutgoingMessage`, `Task`
     (`Send` | `File(ชื่อ Sent บน server)`) และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน); `run` บน worker: `build`
-    (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
+    (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; panic ระหว่างทำเป็นผลของ job นั้น (`Task::lost`: เมล = `Uncertain`,
+    สำเนา = `Refused`) — ถ้าปล่อยให้ worker ตาย ฉบับนั้นค้าง `Sending` และทุกฉบับหลังมันไม่ไปอีกเลยจนเปิด Ore ใหม่; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
     เป็น `Unavailable` (`Later`) ใน `handed` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out` ต่อ
     account) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
   - ปิด Ore (`App::close` → `finish_sending`, ก่อน save สุดท้าย) — ฉบับที่ยัง Held ไปเลย (`send_held` → `start_on_their_way`, รอ disk ด้วย `noted_by`): ไม่มีใคร
@@ -81,8 +84,9 @@ sources:
   ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,
   accessible name คือทั้งหมด ("1 Unsent Message, 1 Draft Not Saved, 2 Messages Waiting to Send") → popover ของ rune-kit
   (Escape ปิด): ประโยคเดียวที่บอกสิ่งที่ทุกแถวมีร่วมกัน แล้วแต่ละแถว: หัวเรื่อง ผู้รับ เหตุผล (เวลาที่จะลองใหม่ด้วย
-  `format::time_of_day`) และปุ่ม — เมล: Send Again / Try Now · Edit · Discard… · Show Sent (เฉพาะ `maybe_sent`, ซึ่งบอก
-  ทั้งว่าอาจไปแล้วและเหตุผลล่าสุดของ server แม้ตอนที่ Ore ลองอีกครั้งเอง); draft: Discard… · Open. draft ที่รอเพราะต่อ server ไม่ได้ชั่วคราวไม่อยู่ในรายการ: สถานะของ account ใน sidebar บอกอยู่แล้ว และมันไป
+  `format::time_of_day`) และปุ่ม — เมล: Send Again / Try Now · Edit · Discard… และเฉพาะ `maybe_sent` (ซึ่งบอก
+  ทั้งว่าอาจไปแล้วและเหตุผลล่าสุดของ server แม้ตอนที่ Ore ลองอีกครั้งเอง): Show Sent เมื่อ server เก็บสำเนาเอง, Mark as Sent เมื่อไม่เก็บ
+  (iCloud, IMAP อื่น: `keeps_sent`) เพราะ Sent ของมันไม่มีวันบอกอะไร ผู้รับเท่านั้นที่รู้; draft: Discard… · Open. draft ที่รอเพราะต่อ server ไม่ได้ชั่วคราวไม่อยู่ในรายการ: สถานะของ account ใน sidebar บอกอยู่แล้ว และมันไป
   เองเมื่อ server กลับมา
   - state machine ของ feature: `Outbox` = `Closed` | `Open` | `Asking(Question)` (`SendAgain(id)` เมื่ออาจส่งไปแล้ว,
     `Discard(Listed)` โดย `Listed` = `Message(OutboxId)` | `Draft(MessageId)`) — Dialog ที่ Cancel เป็น default, คำถามทิ้ง draft

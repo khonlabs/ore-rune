@@ -405,17 +405,41 @@ fn a_copy_not_filed_for_now_is_tried_again_and_one_turned_down_is_given_up() {
     assert_eq!(store.copy_not_filed(id, &signed_out, at(23)), None, "once the person signs in again");
     assert_eq!(stage(&store, id), Stage::Due { at: at(53), tries: 2 });
 
-    assert_eq!(store.file_due(at(53)), [id]);
-    store.take_changes();
     let refused = ServerError::Refused("Mailbox full.".to_owned());
-    let given_up = store.copy_not_filed(id, &refused, at(54)).unwrap();
+    let mut now = at(53);
+    for tries in 3..5 {
+        assert_eq!(store.file_due(now), [id]);
+        assert_eq!(store.copy_not_filed(id, &refused, now), None, "what stops it may pass");
+        assert_eq!(stage(&store, id).tries(), tries);
+        now = store.outbox_due().unwrap();
+    }
+    assert_eq!(store.file_due(now), [id]);
+    store.take_changes();
+    let given_up = store.copy_not_filed(id, &refused, now).unwrap();
     assert_eq!((given_up.id, given_up.draft.subject.as_str()), (id, "Lunch"));
     assert_eq!(store.sent_copy(id), None);
     assert_eq!(store.outbox_due(), None);
     assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id]);
     let sent = store.mailbox_with_role(HOME, MailboxRole::Sent).unwrap().id;
     assert_eq!(in_mailbox(&store, sent).len(), 1, "the copy here stays");
-    assert_eq!(store.copy_not_filed(id, &refused, at(55)), None, "gone");
+    assert_eq!(store.copy_not_filed(id, &refused, now), None, "gone");
+}
+
+#[test]
+fn a_message_that_arrived_after_all_is_filed_as_one_that_went() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    assert_eq!(store.arrived(id, "abc@home.example".to_owned()), None, "its server may answer yet");
+    store.not_delivered(id, Failure::Refused("No such user.".to_owned()), at(7));
+    assert_eq!(store.arrived(id, "abc@home.example".to_owned()), None, "it certainly didn't");
+    store.send_now(id, at(8));
+    store.not_delivered(id, Failure::Uncertain("No answer.".to_owned()), at(9));
+
+    let went = store.queued(id).unwrap().stamp.date;
+    let filed = store.arrived(id, "abc@home.example".to_owned()).unwrap();
+    assert_eq!(store.message(filed).unwrap().received, went, "when it was sent");
+    assert_eq!(store.outbox().count(), 0);
+    assert_eq!(store.sent_copy(id).unwrap().filed_as, Some(filed), "its server is to have it in Sent too");
 }
 
 #[test]
