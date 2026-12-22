@@ -65,6 +65,7 @@ fn labels_and_flags_changed_elsewhere_are_read_at_the_end_of_a_pass() {
     let mut session = server.gmail_session();
     let mut held = Held::default();
     held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
     server.set_labels(ALL_MAIL, 1, &["Work"]);
     server.set_flags(ALL_MAIL, 3, &[]);
     let changes = held.sync(&mut session, &SyncScope::Account);
@@ -76,7 +77,32 @@ fn labels_and_flags_changed_elsewhere_are_read_at_the_end_of_a_pass() {
             .any(|(reference, flags)| *reference == in_all_mail(3) && !flags.contains(ore_core::Flags::SEEN))
     );
     let unchanged = changes.flags.iter().filter(|(reference, _)| *reference == in_all_mail(2)).count();
-    assert_eq!(unchanged, 0, "only what changed since the last pass is read again");
+    assert_eq!(unchanged, 0, "only what changed since a pass read it is read again");
+
+    held.sync(&mut session, &SyncScope::Account);
+    server.take_commands();
+    held.sync(&mut session, &SyncScope::Account);
+    let commands = server.take_commands();
+    assert!(!commands.iter().any(|command| command.starts_with("UID FETCH")), "a quiet account: {commands:?}");
+}
+
+#[test]
+fn what_gmail_counts_before_it_shows_it_is_read_once_it_does() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    held.sync(&mut session, &SyncScope::Account);
+    server.fall_behind(ALL_MAIL);
+    server.set_labels(ALL_MAIL, 1, &["Work"]);
+    server.deliver_labelled(ALL_MAIL, &note(6), &[], &["\\Inbox"]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert!(changes.upserts.is_empty() && changes.placements.is_empty(), "not shown yet: {changes:?}");
+
+    server.catch_up(ALL_MAIL);
+    held.sync_through(&mut session, &SyncScope::Account);
+    assert_eq!(held.messages[&in_all_mail(1)].mailboxes, mailboxes(&["Work"]), "archived elsewhere");
+    assert_eq!(held.messages[&in_all_mail(4)].subject, "Note 6");
 }
 
 #[test]

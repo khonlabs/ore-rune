@@ -4,7 +4,7 @@
 //! Each folder is read as an IMAP session reads a mailbox (see [`super::super::reading`]), by the
 //! UIDs its messages have there; a sync reads the next batch of the first folder with mail still
 //! to list, and only once none has does it read what changed of what Ore holds: the messages gone,
-//! and the flags and labels changed since the last pass. A folder read under another name or
+//! and the flags and labels changed since the pass before the last. A folder read under another name or
 //! UIDVALIDITY than now is read anew, the messages named under the old one gone from Ore. While
 //! Gmail won't open Trash or Spam the rest is read without it, its messages left as Ore holds them;
 //! only All Mail, which holds the rest of the account, stops the sync. Each message is listed with
@@ -93,7 +93,7 @@ pub(super) fn sync<D: Dial>(
                 let mut cursor = cursor.clone();
                 let found =
                     link.run(|client| client.uid_search(&format!("UID {}", UidSet::starting_at(cursor.next))))?;
-                cursor.take_new(&found.uids, selected.uid_next);
+                cursor.take_new(&found.uids);
                 cursor
             }
             None => first_read(link, &selected)?,
@@ -115,7 +115,7 @@ pub(super) fn sync<D: Dial>(
             if !changes.reset {
                 recheck(link, places, &mut changes, pass, &state.known)?;
             }
-            pass.cursor.modseq = pass.selected.highest_modseq;
+            pass.cursor.modseq.passed(pass.selected.highest_modseq);
         }
     }
     changes.vanished.sort_unstable();
@@ -236,7 +236,7 @@ fn stale(passes: &[Pass], closed: &[Closed], known: &HashSet<RemoteRef>) -> Vec<
 }
 
 /// Reads what changed of what Ore holds in `pass`'s folder into `changes`: the messages gone,
-/// and the flags and labels of the rest, those changed since the last pass where Gmail says.
+/// and the flags and labels of the rest, those changed since they were all read where Gmail says.
 fn recheck<D: Dial>(
     link: &mut Link<D>,
     places: &mut Places,

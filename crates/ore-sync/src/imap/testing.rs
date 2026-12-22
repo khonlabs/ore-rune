@@ -120,6 +120,8 @@ struct Mailbox {
     next_uid: u32,
     highest_modseq: u64,
     messages: BTreeMap<u32, Message>,
+    /// What it shows of them while that is behind what it counts.
+    behind: Option<BTreeMap<u32, Message>>,
     /// It is listed, and won't be chosen for now.
     broken: bool,
 }
@@ -254,6 +256,20 @@ impl TestServer {
     /// Has `mailbox`, which refused to be chosen, be chosen again.
     pub(crate) fn mend_mailbox(&self, mailbox: &str) {
         self.lock().mailbox_mut(mailbox).unwrap().broken = false;
+    }
+
+    /// Has `mailbox` show what it holds now, whatever happens to it, while the numbers it says of
+    /// itself (UIDNEXT, HIGHESTMODSEQ) go on, as Gmail's may for a moment: until it
+    /// [catches up](Self::catch_up).
+    pub(crate) fn fall_behind(&self, mailbox: &str) {
+        let mut state = self.lock();
+        let mailbox = state.mailbox_mut(mailbox).unwrap();
+        mailbox.behind = Some(mailbox.messages.clone());
+    }
+
+    /// Has `mailbox` show all it holds again.
+    pub(crate) fn catch_up(&self, mailbox: &str) {
+        self.lock().mailbox_mut(mailbox).unwrap().behind = None;
     }
 
     /// Describes the structure of message `uid` of `mailbox` so that no client can read it.
@@ -414,12 +430,18 @@ impl Mailbox {
             next_uid: 1,
             highest_modseq: 1,
             messages: BTreeMap::new(),
+            behind: None,
             broken: false,
         }
     }
 
     fn is(&self, name: &str) -> bool {
         self.name == name || (self.name == "INBOX" && name.eq_ignore_ascii_case("INBOX"))
+    }
+
+    /// The messages it shows whoever looks.
+    fn shown(&self) -> &BTreeMap<u32, Message> {
+        self.behind.as_ref().unwrap_or(&self.messages)
     }
 
     /// The message number of message `uid`: where it stands among the messages, counting from 1.

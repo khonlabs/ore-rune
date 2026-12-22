@@ -1,6 +1,6 @@
 use ore_core::{RemoteMailboxId, SyncCursor};
 
-use super::super::super::names::Cursor;
+use super::super::super::names::{Cursor, ModSeqs};
 use super::super::places::Folder;
 use super::{AccountCursor, FolderRead};
 
@@ -11,19 +11,19 @@ fn each_folder_is_written_with_the_name_it_was_read_under_and_read_back() {
             FolderRead {
                 folder: Folder::All,
                 mailbox: RemoteMailboxId::new("[Gmail]/Tous les messages"),
-                cursor: Cursor { validity: 11, next: 90, modseq: Some(4_000), oldest: 7, unlisted: vec![3, 4, 5, 9] },
+                cursor: Cursor { validity: 11, next: 90, modseq: ModSeqs { read: Some(3_900), said: Some(4_000) }, oldest: 7, unlisted: vec![3, 4, 5, 9] },
             },
             FolderRead {
                 folder: Folder::Trash,
                 mailbox: RemoteMailboxId::new("[Gmail]/Corbeille"),
-                cursor: Cursor { validity: 13, next: 2, modseq: None, oldest: 1, unlisted: Vec::new() },
+                cursor: Cursor { validity: 13, next: 2, modseq: ModSeqs::default(), oldest: 1, unlisted: Vec::new() },
             },
         ],
     };
     let written = cursor.write();
     assert_eq!(
         written.as_str(),
-        "gmail-imap1\nall 11 90 4000 7 3:5,9 [Gmail]/Tous les messages\ntrash 13 2 - 1 - [Gmail]/Corbeille"
+        "gmail-imap1\nall 11 90 3900/4000 7 3:5,9 [Gmail]/Tous les messages\ntrash 13 2 - 1 - [Gmail]/Corbeille"
     );
     assert_eq!(AccountCursor::of(&written), Some(cursor.clone()));
     let read = AccountCursor::of(&written).unwrap();

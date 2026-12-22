@@ -3,8 +3,8 @@
 //!
 //! A mailbox read for the first time lists its newest messages. Each read after lists the mail
 //! that came since, newest first, a batch at a time, and at the end of the pass reads what changed
-//! of what Ore holds: the flags changed since the last pass (all of them on a server that keeps no
-//! mod-sequences), and the messages gone. Older mail is read back a batch at a time, from below
+//! of what Ore holds: the flags changed since the pass before the last (all of them on a server that
+//! keeps no mod-sequences), and the messages gone. Older mail is read back a batch at a time, from below
 //! the oldest UID read so far, when the person asks for it. A message is listed from its header
 //! fields, its MIME tree and the start of the part its preview comes from, never its whole body.
 //! One whose MIME tree the server describes in words Ore can't read is listed from its header alone.
@@ -22,7 +22,7 @@ use ore_mime::message::HeaderSummary;
 use ore_mime::transfer::TransferEncoding;
 
 use super::link::{Choose, Dial, Link};
-use super::names::{Cursor, Name};
+use super::names::{Cursor, ModSeqs, Name};
 use super::outline;
 
 /// How many of a mailbox's newest messages its first read lists: a list's worth several times
@@ -53,7 +53,7 @@ pub(super) fn sync<D: Dial>(
     let mut cursor = match read {
         Some(Some(mut cursor)) => {
             let found = link.run(|client| client.uid_search(&format!("UID {}", UidSet::starting_at(cursor.next))))?;
-            cursor.take_new(&found.uids, selected.uid_next);
+            cursor.take_new(&found.uids);
             cursor
         }
         // Read before, under UIDs that no longer hold or in words this session doesn't write:
@@ -71,7 +71,7 @@ pub(super) fn sync<D: Dial>(
         recheck(link, &mut changes, mailbox, &selected, &cursor, &state.known)?;
     }
     if cursor.unlisted.is_empty() {
-        cursor.modseq = selected.highest_modseq;
+        cursor.modseq.passed(selected.highest_modseq);
     }
     changes.reached_end = cursor.reached_end();
     changes.reading = Reading::On { more: !cursor.unlisted.is_empty() };
@@ -132,14 +132,13 @@ pub(super) fn first_read<D: Dial>(link: &mut Link<D>, selected: &Selected) -> Re
         (false, Some(&oldest)) => oldest,
         _ => 1,
     };
-    let past_newest = newest.last().map_or(1, |uid| uid.saturating_add(1));
-    let next = past_newest.max(selected.uid_next.unwrap_or(1));
-    Ok(Cursor { validity: selected.uid_validity, next, modseq: None, oldest, unlisted: newest })
+    let next = newest.last().map_or(1, |uid| uid.saturating_add(1));
+    Ok(Cursor { validity: selected.uid_validity, next, modseq: ModSeqs::default(), oldest, unlisted: newest })
 }
 
 /// Reads what changed of what the scope holds (`known`) into `changes`: the messages gone from
-/// the mailbox, and the flags of the rest, those changed since the cursor's mod-sequence where
-/// the server keeps them.
+/// the mailbox, and the flags of the rest, those changed since the cursor read them all where the
+/// server keeps mod-sequences.
 fn recheck<D: Dial>(
     link: &mut Link<D>,
     changes: &mut ChangeSet,
@@ -199,7 +198,7 @@ pub(super) fn recheck_held<D: Dial>(
 /// What the end of a pass reads again of the messages a mailbox holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reread {
-    /// Nothing: nothing changed in the mailbox since the last pass (CONDSTORE).
+    /// Nothing: nothing changed in the mailbox since every change was read (CONDSTORE).
     Nothing,
     /// What changed since this mod-sequence (CONDSTORE).
     ChangedSince(u64),
@@ -210,7 +209,7 @@ pub(super) enum Reread {
 impl Reread {
     /// What to read again of a mailbox `selected` now, last read as far as `cursor`.
     pub(super) fn of(cursor: &Cursor, selected: &Selected) -> Self {
-        match (cursor.modseq, selected.highest_modseq) {
+        match (cursor.modseq.read, selected.highest_modseq) {
             (Some(since), Some(now)) if since >= now => Self::Nothing,
             (Some(since), Some(_)) => Self::ChangedSince(since),
             _ => Self::All,

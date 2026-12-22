@@ -198,7 +198,7 @@ fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut 
     while tokens.peek().is_some() {
         keys.push(search_key(&mut tokens)?);
     }
-    let found = mailbox.messages.iter().filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
+    let found = mailbox.shown().iter().filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
     let uids: String = found.map(|(uid, _)| format!(" {uid}")).collect();
     out.line(&format!("* SEARCH{uids}"));
     Ok(String::new())
@@ -318,7 +318,7 @@ fn fetch(state: &mut State, connection: &Connection, args: &[Token], out: &mut O
         _ => None,
     };
     let mailbox = selected(state, connection)?;
-    for (number, (uid, message)) in mailbox.messages.iter().enumerate() {
+    for (number, (uid, message)) in mailbox.shown().iter().enumerate() {
         if !in_set(&ranges, *uid) || changed_since.is_some_and(|since| message.modseq <= since) {
             continue;
         }
