@@ -443,6 +443,39 @@ fn a_summary_stays_while_any_of_its_messages_waits() {
 }
 
 #[test]
+fn what_an_earlier_run_left_showing_goes_out_of_date_as_this_runs_does() {
+    let mut store = store();
+    let arrived = arrive(&mut store, HOME, vec![inbox("read", 3), inbox("left", 2)]);
+    store.apply(&MailIntent::one(Action::MarkRead(true), arrived[0]), now()).unwrap();
+    let mut posted = Posted::new();
+    let gone = Notice::Message(MessageId(99));
+    for notice in [Notice::Message(arrived[0]), Notice::Message(arrived[1]), gone, Notice::Summary(WORK)] {
+        posted.take_up(notice, &store);
+    }
+    // What it told of isn't known: it waits with the account's mail.
+    posted.take_up(Notice::Summary(HOME), &store);
+    assert_eq!(posted.out_of_date(&store), [Notice::Message(arrived[0]), gone, Notice::Summary(WORK)]);
+
+    store.apply(&MailIntent::one(Action::Archive, arrived[1]), now()).unwrap();
+    assert_eq!(posted.out_of_date(&store), [Notice::Message(arrived[1]), Notice::Summary(HOME)]);
+}
+
+#[test]
+fn a_notice_this_run_posted_isnt_taken_for_an_earlier_ones() {
+    let mut store = store();
+    let arrived = arrive(&mut store, HOME, (0..6).map(|n| inbox(&n.to_string(), 10 - n)).collect());
+    let mut posted = Posted::new();
+    posted.post(&announce(&store, HOME, &arrived, now(), Rule::default(), &mut Told::new()).unwrap());
+    arrive(&mut store, HOME, vec![inbox("later", 1)]);
+    posted.take_up(Notice::Summary(HOME), &store);
+
+    for id in &arrived {
+        store.apply(&MailIntent::one(Action::MarkRead(true), *id), now()).unwrap();
+    }
+    assert_eq!(posted.out_of_date(&store), [Notice::Summary(HOME)], "it tells of what it did");
+}
+
+#[test]
 fn another_burst_in_an_account_takes_the_place_of_its_summary() {
     let mut store = store();
     let first = arrive(&mut store, HOME, (0..6).map(|n| inbox(&format!("a{n}"), 20 - n)).collect());

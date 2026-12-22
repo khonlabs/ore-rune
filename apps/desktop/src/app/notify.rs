@@ -1,8 +1,8 @@
 //! New mail, told of in the system's notifications. What counts as new mail, and when a burst
 //! becomes one summary, is decided in the domain ([`ore_core::new_mail`]); this posts it, offers
 //! what can be done from each notification, and takes a notification back once its mail has been
-//! dealt with: read, filed, trashed or deleted, here or on another device. The alerts before
-//! events go through it too ([`super::alerts`]), and their clicks are handed back to them.
+//! dealt with: read, filed, trashed or deleted, here or on another device, one an earlier run of Ore
+//! left showing as well. The alerts before events go through it too ([`super::alerts`]), and their clicks are handed back to them.
 //!
 //! The system is reached on a worker of its own: on Linux the first call connects, for up to a few
 //! seconds. New mail stays quiet while Ore's window has focus (the list shows it, and the icon
@@ -44,6 +44,7 @@ enum Job {
     /// Boxed: a notification is many times the size of the rest.
     Post(Box<Notification>),
     Remove(Vec<String>),
+    Showing,
 }
 
 /// Notifications to show at once, and the mail they tell of: none for an alert.
@@ -56,6 +57,8 @@ struct Telling {
 enum Heard {
     Permission(Permission),
     Click(Click),
+    /// The names of the notifications showing, an earlier run's among them.
+    Showing(Vec<String>),
 }
 
 /// The window's side of the notifications.
@@ -73,8 +76,9 @@ pub(crate) struct Notifications {
     told: Told,
     /// The notifications showing, and the mail each tells of.
     posted: Posted,
-    /// The store's revision when the notifications showing were last checked against it.
-    checked: u64,
+    /// The store's revision when the notifications showing were last checked against it: none while
+    /// one is yet to be.
+    checked: Option<u64>,
 }
 
 impl Notifications {
@@ -100,7 +104,7 @@ impl Notifications {
             held: Vec::new(),
             told: Told::new(),
             posted: Posted::new(),
-            checked: 0,
+            checked: None,
         };
         notifications.send(Job::Read);
         notifications
@@ -206,18 +210,25 @@ impl Notifications {
 
     /// Takes back the notifications none of whose mail still waits in an Inbox of `store`.
     fn take_back(&mut self, store: &MailStore) {
-        if self.posted.is_empty() || store.revision() == self.checked {
+        if self.posted.is_empty() || self.checked == Some(store.revision()) {
             return;
         }
-        self.checked = store.revision();
+        self.checked = Some(store.revision());
         let names: Vec<String> = self.posted.out_of_date(store).into_iter().map(content::name).collect();
         if !names.is_empty() {
             self.remove(names);
         }
     }
 
-    /// What the system said since the last look: what it lets Ore do taken in, the clicks given.
-    fn take_clicks(&mut self) -> Vec<Click> {
+    /// Asks which notifications an earlier run left showing, the mail they tell of having opened: they
+    /// are taken back as this run's are.
+    pub(crate) fn look_back(&self) {
+        self.send(Job::Showing);
+    }
+
+    /// What the system said since the last look: what it lets Ore do and what shows of the mail in
+    /// `store` taken in, the clicks given.
+    fn take_clicks(&mut self, store: &MailStore) -> Vec<Click> {
         let mut clicks = Vec::new();
         while let Ok(heard) = self.heard.try_recv() {
             match heard {
@@ -226,6 +237,12 @@ impl Notifications {
                     self.release();
                 }
                 Heard::Click(click) => clicks.push(click),
+                Heard::Showing(names) => {
+                    for notice in names.iter().filter_map(|name| content::notice(name)) {
+                        self.posted.take_up(notice, store);
+                    }
+                    self.checked = None;
+                }
             }
         }
         clicks
@@ -269,7 +286,7 @@ impl App {
     /// notifications.
     pub(crate) fn hear_notifications(&mut self, tx: &mut Tx) -> bool {
         let access = self.notifications.access();
-        let clicks = self.notifications.take_clicks();
+        let clicks = self.notifications.take_clicks(&self.store);
         let changed = !clicks.is_empty() || self.notifications.access() != access;
         for click in clicks {
             self.answer_click(&click, tx);
@@ -409,6 +426,10 @@ impl Worker {
             Job::Ask => self.notifier.ask(self.answer()),
             Job::Post(notification) => self.notifier.post(&notification),
             Job::Remove(names) => self.notifier.remove(&names),
+            Job::Showing => {
+                let teller = self.teller.clone();
+                self.notifier.showing(Box::new(move |names| teller.tell(Heard::Showing(names))));
+            }
         }
         ControlFlow::Continue(())
     }
