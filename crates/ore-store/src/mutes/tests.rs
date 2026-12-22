@@ -1,7 +1,7 @@
 use ore_core::{Action, MailIntent, MailboxId, Scope, Timestamp, fixture};
 
 use crate::Database;
-use crate::tests::rows;
+use crate::tests::{delete_forever, rows};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(fixture::DAY0.as_second() + seconds).unwrap()
@@ -22,7 +22,7 @@ fn a_mute_reads_back_and_goes_when_it_ends_or_its_message_does() {
 
     store.apply(&MailIntent::one(Action::Mute(true), id), at(2)).unwrap();
     db.save(&store.take_changes()).unwrap();
-    store.apply(&MailIntent::one(Action::DeleteForever, id), at(3)).unwrap();
+    delete_forever(&mut store, id, at(3));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "mute", id), 0, "gone with its message");
 }

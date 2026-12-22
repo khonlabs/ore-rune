@@ -2,7 +2,7 @@ use crate::store::outbox::tests::{filing, sending_from, unnamed};
 use crate::store::sync::tests::{
     HOME, WORK, at, cursor, header, inbox, mailbox, name, named, reference, upserts, work_listing,
 };
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 use crate::{
     AccountId, Action, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailIntent, MailStore, MailboxRole,
     MessageId, Prefill, Reading, Receipt, RemoteMailbox, Scope, ServerError, Stamp, SyncScope, fixture,
@@ -248,7 +248,7 @@ fn a_stand_in_deleted_for_good_is_filed_on_no_server() {
     let id = sending_from(&mut store, HOME);
     let stand_in = store.delivered(id, &unnamed(OURS), at(6)).unwrap();
     assert!(store.sent_copy(id).is_some(), "its server keeps none itself");
-    store.apply(&MailIntent { action: Action::DeleteForever, messages: vec![stand_in] }, at(7)).unwrap();
+    delete_forever(&mut store, &[stand_in], at(7));
     assert_eq!(store.sent_copy(id), None);
     assert_eq!(store.outbox_due(), None);
 }

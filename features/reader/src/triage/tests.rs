@@ -194,6 +194,34 @@ fn trash_again_asks_before_deleting_for_good_and_keeping_it_is_the_default() {
     assert!(!rt.state.reader.is_asking());
 }
 
+/// A list may show less of a conversation than its row stands for, as a search does; the question says
+/// how much goes, and what was put back while it was open stays.
+#[test]
+fn a_conversation_in_trash_is_deleted_whole_but_for_what_was_put_back_meanwhile() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    assert!(run_now(&mut rt, Command::Trash));
+    let whole = rt.state.store.conversation_at(received);
+    rt.update(|host, _| host.scope = Scope::Mailbox(fixture::WORK_TRASH));
+    let shown = whole.len();
+    let ask = |rt: &mut Runtime<Host>| {
+        let mut ran = false;
+        rt.update(|host, tx| ran = run_on(host, Command::DeleteForever, &[received], tx));
+        settle(rt);
+        assert!(ran && rt.find("reader-delete-dialog").is_some());
+    };
+    ask(&mut rt);
+    assert!(texts(&rt).contains(&format!("Delete {shown} messages forever?")), "{:?}", texts(&rt));
+
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(Action::MoveToInbox, received), fixture::DAY0).unwrap();
+    });
+    settle(&mut rt);
+    rt.click("reader-delete-confirm");
+    settle(&mut rt);
+    assert!(rt.state.store.message(received).is_some(), "put back, it is kept");
+    assert!(rt.state.store.message(reply).is_none());
+}
+
 #[test]
 fn move_to_lists_where_the_message_can_go_and_moves_it_there() {
     let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));

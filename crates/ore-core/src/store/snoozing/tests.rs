@@ -1,6 +1,6 @@
 use super::*;
 use crate::fixture::{self, PERSONAL_ARCHIVE, PERSONAL_INBOX, WORK_INBOX};
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 use crate::{Scope, Undo};
 
 fn at(seconds: i64) -> Timestamp {
@@ -100,7 +100,7 @@ fn snoozes_are_saved_and_go_with_their_message() {
     let mut restored = MailStore::restore(saved(&whole.take_changes())).unwrap();
     assert_eq!(restored.snoozed_until(id), Some(at(3600)));
 
-    restored.apply(&MailIntent::one(Action::DeleteForever, id), at(5)).unwrap();
+    delete_forever(&mut restored, &[id], at(5));
     assert_eq!(restored.snooze_due(), None, "gone with it");
 }
 

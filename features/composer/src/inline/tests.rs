@@ -128,13 +128,19 @@ fn an_answer_asked_for_again_away_from_its_conversation_comes_to_the_corner() {
     assert!(rt.find("composer-1-panel").is_some() && rt.state.dock.expanded().is_some());
 }
 
+/// Deletes `message` for good from the mail of `host`.
+fn delete_forever(host: &mut Host, message: MessageId) {
+    for action in [ore_core::Action::Trash, ore_core::Action::DeleteForever] {
+        host.store.apply(&ore_core::MailIntent::one(action, message), ore_core::fixture::DAY0).unwrap();
+    }
+}
+
 #[test]
 fn an_answer_whose_message_is_gone_comes_to_the_corner_with_what_it_says() {
     let (mut rt, lunch) = answering();
     type_text(&mut rt, "Friday works.");
     rt.update(|host, _| {
-        let intent = ore_core::MailIntent::one(ore_core::Action::DeleteForever, lunch);
-        host.store.apply(&intent, ore_core::fixture::DAY0).unwrap();
+        delete_forever(host, lunch);
         follow_reader(host);
     });
     settle(&mut rt);
@@ -149,8 +155,7 @@ fn an_answer_whose_message_goes_while_its_menu_is_open_asks_nothing_in_the_corne
     click(&mut rt, "composer-1-kind");
     assert!(rt.state.dock.is_asking());
     rt.update(|host, _| {
-        let intent = ore_core::MailIntent::one(ore_core::Action::DeleteForever, lunch);
-        host.store.apply(&intent, ore_core::fixture::DAY0).unwrap();
+        delete_forever(host, lunch);
         follow_reader(host);
     });
     settle(&mut rt);
@@ -168,8 +173,7 @@ fn an_answer_whose_message_goes_leaves_the_keyboard_where_the_person_took_it() {
             settle(&mut rt);
         }
         rt.update(|host, _| {
-            let intent = ore_core::MailIntent::one(ore_core::Action::DeleteForever, lunch);
-            host.store.apply(&intent, ore_core::fixture::DAY0).unwrap();
+            delete_forever(host, lunch);
             follow_reader(host);
         });
         settle(&mut rt);

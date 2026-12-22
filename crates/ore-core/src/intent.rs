@@ -57,7 +57,7 @@ pub enum Action {
     /// Into a tab of the Inbox, with all the mail of their senders, that comes and that is here,
     /// left where it is filed ([`crate::Account::sorted`]). Ore's alone: no server hears of it.
     Sort(Category),
-    /// Gone for good. Can't be undone.
+    /// Gone for good, out of Trash or Junk: mail kept is thrown away first. Can't be undone.
     DeleteForever,
 }
 

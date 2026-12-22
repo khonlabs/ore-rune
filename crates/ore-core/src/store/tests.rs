@@ -460,6 +460,20 @@ fn deleting_forever_forgets_the_message() {
     assert_eq!(store.set_body(m, Body::default()), Err(StoreError::UnknownMessage(m)));
 }
 
+/// The person is asked first, and mail goes on moving meanwhile: here, or by its server's word.
+#[test]
+fn only_what_still_lies_in_trash_or_junk_is_deleted_forever() {
+    let mut store = store();
+    let [trashed, junk, put_back, kept, gone] =
+        [(TRASH, 1), (JUNK, 2), (TRASH, 3), (INBOX, 4), (TRASH, 5)].map(|(m, at)| add(&mut store, FOLDERS, &[m], at));
+    let asked = MailIntent::new(Action::DeleteForever, [gone, trashed, junk, put_back, kept]);
+    apply(&mut store, Action::MoveToInbox, &[put_back]);
+    apply(&mut store, Action::DeleteForever, &[gone]);
+    store.apply(&asked, DAY0).unwrap();
+    let left = [trashed, junk, put_back, kept].map(|id| store.message(id).is_some());
+    assert_eq!(left, [false, false, true, true]);
+}
+
 #[test]
 fn the_id_of_a_message_gone_for_good_is_never_given_again() {
     let mut store = store();
@@ -721,6 +735,13 @@ fn a_store_put_in_anothers_place_is_newer_than_both() {
     shown.replace(restored);
     assert!(shown.revision() > revisions.0.max(revisions.1));
     assert_eq!(shown.messages_in(mailbox(INBOX)).len(), 3);
+}
+
+/// Deletes `messages` for good at `now`, thrown away first, as only what lies in Trash or Junk is.
+pub(super) fn delete_forever(store: &mut MailStore, messages: &[MessageId], now: Timestamp) {
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&MailIntent::new(action, messages.iter().copied()), now).unwrap();
+    }
 }
 
 /// What `changes` saved, as a store would read it back.

@@ -112,9 +112,9 @@ impl MailStore {
     /// goes on `messages` and on whatever of it is in an Inbox or to come back to one, so a
     /// conversation chosen in Sent or under a label leaves the Inbox too, and one the person has
     /// dealt with doesn't come back; and a move, on whatever is in the mailbox it moves out of. What
-    /// brings it back to the Inbox goes on all of it that lies in Trash or in Junk, and, where mail has
-    /// labels, on all that is kept too, wherever else it is; out of a folder, on `messages`. The
-    /// person's own stays in Sent. Anything else goes on `messages` alone.
+    /// brings it back to the Inbox goes on all of it that lies in Trash or in Junk, as what deletes it
+    /// for good does, and, where mail has labels, on all that is kept too, wherever else it is; out of a
+    /// folder, on `messages`. The person's own stays in Sent. Anything else goes on `messages` alone.
     pub fn reach(&self, action: &Action, messages: &[MessageId], conversations: &[Vec<MessageId>]) -> Vec<MessageId> {
         let whole = || conversations.iter().flatten().copied();
         let flagged = |id: &MessageId| self.message(*id).is_some_and(Message::is_flagged);
@@ -132,7 +132,8 @@ impl MailStore {
                 &|message| self.is_for_the_inbox(message) || from.is_some_and(|from| message.mailboxes.contains(&from))
             }
             Action::MoveToInbox => &|message| self.is_discarded(message) || self.wears_labels(message),
-            Action::Labels { .. } | Action::Sort(_) | Action::DeleteForever => return messages.to_vec(),
+            Action::DeleteForever => &|message| self.is_discarded(message),
+            Action::Labels { .. } | Action::Sort(_) => return messages.to_vec(),
         };
         let mut reach = messages.to_vec();
         for id in whole() {

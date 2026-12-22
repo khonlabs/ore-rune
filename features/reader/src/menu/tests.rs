@@ -188,6 +188,7 @@ fn escape_closes_the_menu_and_a_message_gone_takes_it_away() {
     assert!(rt.find("reader-menu-menu").is_none());
     assert!(!rt.state.reader.is_asking());
 
+    apply(&mut rt, Action::Trash, rows[1]);
     right_click(&mut rt, rows[1]);
     apply(&mut rt, Action::DeleteForever, rows[1]);
     assert!(rt.find("reader-menu-menu").is_none(), "nothing left to act on");

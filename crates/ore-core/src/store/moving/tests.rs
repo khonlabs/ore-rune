@@ -4,6 +4,7 @@ use crate::fixture::{
     PERSONAL_TRASH, RECEIPTS, RELEASE, WORK_ALL_MAIL, WORK_DRAFTS, WORK_IMPORTANT, WORK_INBOX, WORK_SENT, WORK_SPAM,
     WORK_STARRED, WORK_TRASH,
 };
+use crate::store::tests::delete_forever;
 use crate::{Address, Flags, NewMessage};
 
 /// The newest message `mailbox` lists.
@@ -379,7 +380,7 @@ fn a_message_filed_and_moved_back_elsewhere_isnt_filed_again() {
     let theirs = store.message(moved).unwrap();
     let seen = store.seen_of(theirs.thread, theirs.received);
     let anew = answering(&store, first, "moved", 10);
-    store.apply(&MailIntent::one(Action::DeleteForever, moved), DAY0).unwrap();
+    delete_forever(&mut store, &[moved], DAY0);
     let anew = store.ingest(anew).unwrap();
     assert_eq!(store.reach_brought(&Action::Archive, &[anew], &seen), []);
     let lacked = store.ingest(answering(&store, first, "lacked", 5)).unwrap();

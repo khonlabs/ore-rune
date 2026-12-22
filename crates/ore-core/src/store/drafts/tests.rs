@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK_DRAFTS};
+use crate::store::tests::delete_forever;
 use crate::{
     Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Saved, Scope,
 };
@@ -208,7 +209,7 @@ fn a_draft_is_what_is_filed_in_drafts_written_here_or_elsewhere() {
 fn deleting_a_drafts_message_forever_forgets_the_draft() {
     let mut store = store();
     let id = store.save_draft(draft(&store, "D-1"), None, fixture::stamp(at(60))).unwrap();
-    store.apply(&MailIntent::new(Action::DeleteForever, [id]), fixture::DAY0).unwrap();
+    delete_forever(&mut store, &[id], fixture::DAY0);
     assert_eq!(store.draft_message(&DraftId::new("D-1")), None);
 }
 

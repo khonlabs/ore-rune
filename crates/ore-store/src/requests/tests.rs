@@ -4,7 +4,7 @@ use ore_core::{
     Timestamp, Upload, Work, fixture,
 };
 
-use crate::tests::{HOME, as_left_by, header, remote, saved, synced};
+use crate::tests::{HOME, as_left_by, delete_forever, header, remote, saved, synced};
 use crate::{Database, Error};
 
 const WORK: AccountId = AccountId(2);
@@ -21,6 +21,7 @@ fn with_labels() -> MailStore {
     store.add_account(work, Vec::new()).unwrap();
     let listing = vec![
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("TRASH"), MailboxRole::Trash, "Trash"),
         RemoteMailbox::new(remote("Label_1"), MailboxRole::Custom, "Design"),
     ];
     store.replace_mailboxes(WORK, listing).unwrap();
@@ -51,7 +52,7 @@ fn ask(store: &mut MailStore) {
     let projects = store.mailbox_named(HOME, &remote("Work/Projects")).unwrap().id;
     let (one, two) = (named(store, HOME, "1"), named(store, HOME, "2"));
     act(store, Action::Move { to: projects, from: None }, one, 0);
-    act(store, Action::DeleteForever, two, 0);
+    delete_forever(store, two, at(0));
     store.claim(HOME, at(5));
 }
 
@@ -62,6 +63,7 @@ fn uploading() -> (MailStore, MessageId, MessageId) {
     let mut listing = vec![
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
         RemoteMailbox::new(remote("Drafts"), MailboxRole::Drafts, "Drafts"),
+        RemoteMailbox::new(remote("Trash"), MailboxRole::Trash, "Trash"),
     ];
     listing.push(RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]));
     store.replace_mailboxes(HOME, listing).unwrap();
@@ -92,7 +94,7 @@ fn what_a_server_is_asked_reads_back_as_it_was_saved() {
     store.claim(WORK, at(5));
     act(&mut store, Action::Flag(true), one, 6);
     act(&mut store, Action::MarkRead(false), w1, 7);
-    act(&mut store, Action::DeleteForever, two, 8);
+    delete_forever(&mut store, two, at(8));
 
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
@@ -135,7 +137,7 @@ fn what_a_server_has_done_leaves_nothing_behind() {
 fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
     let mut store = with_labels();
     let w1 = named(&store, WORK, "w1");
-    act(&mut store, Action::DeleteForever, w1, 0);
+    delete_forever(&mut store, w1, at(0));
     store.claim(WORK, at(0));
     let deleted = Call { account: WORK, work: Work::DeleteForever, references: vec![RemoteRef::new("w1")], tries: 1 };
     store.answer(&deleted, Outcome::Done { renamed: Vec::new() }, at(1));
@@ -157,7 +159,7 @@ fn a_file_from_before_requests_were_kept_takes_them_once_opened() {
     let loaded = db.load().unwrap();
     assert!(loaded.requests.is_empty() && loaded.waiting.is_empty() && loaded.doomed.is_empty());
     let two = named(&store, HOME, "2");
-    act(&mut store, Action::DeleteForever, two, 0);
+    delete_forever(&mut store, two, at(0));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().doomed, vec![(HOME, RemoteRef::new("2"), Deletion::first(at(0)))]);
 }

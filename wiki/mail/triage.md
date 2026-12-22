@@ -55,8 +55,9 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   `reader::run_on` (feature ไม่พึ่งกัน). กด face = checkbox (`selection::Event::Check(row)`, x ส่งแถวที่คีย์บอร์ดอยู่):
   ชี้แล้วเห็นเครื่องหมายถูกทับ face, แถวที่เช็กอยู่ (เลือกโดยไม่มีอันไหนเปิด) แสดงวงกลม `bg_accent` (หมึก) กับเครื่องหมายถูกสี `knob_on` แทน face.
   ปุ่มเหล่านี้ไม่เป็น Tab stop เพราะคีย์และ context menu ทำได้เหมือนกัน
-- **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียว
-  และจำนวนเมื่อหลายข้อความ
+- **Delete Forever** — เฉพาะเมลใน Trash/Junk จากแถวคือทั้ง conversation ที่อยู่ที่นั่นด้วยกันแม้ list แสดงแค่บางฉบับ (`reach`);
+  Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียวและจำนวนเมื่อหลายข้อความ. store ลบเฉพาะที่ยัง
+  อยู่ใน Trash/Junk ตอนกดยืนยัน: ฉบับที่ถูกเอากลับระหว่างที่ถามอยู่ (เช่นจากเครื่องอื่น) ไม่หาย
 - **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) และ chord แบบ Apple Mail
   ที่ใช้ได้แม้ปิดคีย์เดี่ยว (⌃⌘A, ⇧⌘J, ⌃⌘I, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘←) อยู่ในตาราง `KEYS` ของ
   `triage`/`answer`/`conversation` (ดู [Settings และคีย์](../app/settings.md)) — `shell/keys` อ่านตัวที่พิมพ์ด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน

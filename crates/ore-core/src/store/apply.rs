@@ -83,14 +83,11 @@ impl MailStore {
     /// what it takes to undo it; empty for [`Action::DeleteForever`], which can't be undone, and
     /// whose servers are asked at once.
     pub fn apply(&mut self, intent: &MailIntent, now: Timestamp) -> Result<Undo, StoreError> {
-        let changes = self.changes(intent, now)?;
         if intent.action == Action::DeleteForever {
-            for &id in &intent.messages {
-                self.depart(id, now);
-                self.remove(id);
-            }
+            self.delete_forever(&intent.messages, now);
             return Ok(Undo::default());
         }
+        let changes = self.changes(intent, now)?;
         // Told by where each message lies before any of them moves.
         let snoozes = self.resnoozes(&intent.action, &intent.messages, now);
         for change in &changes {
@@ -110,16 +107,24 @@ impl MailStore {
         Ok(Undo { changes, snoozes, mutes, sorts })
     }
 
+    /// Deletes for good those of `messages` that lie in Trash or Junk, at `now`. The person is asked
+    /// first, and what came of a message while they were outlives the answer: one put back, or kept by
+    /// its server's word, stays, and one gone already is gone.
+    fn delete_forever(&mut self, messages: &[MessageId], now: Timestamp) {
+        for &id in messages {
+            if self.message(id).is_some_and(|message| self.is_discarded(message)) {
+                self.depart(id, now);
+                self.remove(id);
+            }
+        }
+    }
+
     /// Where each message `intent` names goes at `now`, those it leaves as they are left out.
-    /// Deleting for good files none anywhere.
     fn changes(&self, intent: &MailIntent, now: Timestamp) -> Result<Vec<Change>, StoreError> {
         let mut changes: Vec<Change> = Vec::new();
         for &id in &intent.messages {
             let message = self.message(id).ok_or(StoreError::UnknownMessage(id))?;
             let account = self.account(message.account).ok_or(StoreError::UnknownAccount(message.account))?;
-            if intent.action == Action::DeleteForever {
-                continue;
-            }
             let before = Placement::of(message);
             let after = self.placement_after(&intent.action, message, account, now)?;
             if after != before && !changes.iter().any(|c| c.message == id) {
@@ -309,6 +314,7 @@ impl MailStore {
                 after.mailboxes.retain(|m| !remove.contains(m));
                 after.mailboxes.extend(add);
             }
+            // Deleting for good files mail nowhere.
             Action::DeleteForever => {}
         }
         after.mailboxes.sort_unstable();

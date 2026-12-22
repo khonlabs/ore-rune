@@ -281,7 +281,9 @@ fn a_conversation_whose_message_went_is_found_by_what_is_left_of_it() {
     assert_eq!(threads.found_by(&store, whole.thread), Some(message));
 
     let gone = store.thread_members(whole.thread).to_vec();
-    store.apply(&ore_core::MailIntent::new(Action::DeleteForever, gone), second(2)).unwrap();
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&ore_core::MailIntent::new(action, gone.iter().copied()), second(2)).unwrap();
+    }
     assert_eq!(threads.found_by(&store, whole.thread), None);
     let anew = store.ingest(whole.clone().into()).unwrap();
     assert_eq!(threads.found_by(&store, whole.thread), Some(anew));

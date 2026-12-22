@@ -53,7 +53,9 @@ fn what_was_chosen_in_a_tab_and_is_gone_since_isnt_chosen_again() {
     let (mut app, read) = reading(PERSONAL);
     let first = app.workspace.tab().id;
     app.new_tab();
-    app.perform(MailIntent::new(Action::DeleteForever, vec![read]));
+    for action in [Action::Trash, Action::DeleteForever] {
+        app.perform(MailIntent::one(action, read));
+    }
     assert!(app.store.message(read).is_none());
     app.show_tab(first);
     assert_eq!(app.selection, Selection::None);

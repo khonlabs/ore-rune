@@ -226,18 +226,19 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message], marked: &
     if messages.is_empty() {
         return Outcome::Nothing;
     }
-    let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
+    let ids = ids(messages);
     let discarded = discarded(store, messages);
     let action = match command {
         Command::Archive => Action::Archive,
         Command::Junk if discarded == Some(Discarded::Junk) => Action::MoveToInbox,
         Command::Junk => Action::MarkJunk,
-        Command::Trash | Command::DeleteForever if discarded == Some(Discarded::Trash) => {
-            return Outcome::Ask(Asking::DeleteForever(ids));
+        Command::DeleteForever if discarded.is_none() => return Outcome::Nothing,
+        Command::Trash if discarded != Some(Discarded::Trash) => Action::Trash,
+        // The question names all it deletes: as far into their conversations as that goes.
+        Command::Trash | Command::DeleteForever => {
+            let rows: Vec<Vec<MessageId>> = marked.iter().map(|row| self::ids(row)).collect();
+            return Outcome::Ask(Asking::DeleteForever(store.reach(&Action::DeleteForever, &ids, &rows)));
         }
-        Command::DeleteForever if discarded.is_some() => return Outcome::Ask(Asking::DeleteForever(ids)),
-        Command::DeleteForever => return Outcome::Nothing,
-        Command::Trash => Action::Trash,
         Command::MoveToInbox => Action::MoveToInbox,
         Command::MarkRead(read) => Action::MarkRead(read),
         Command::ToggleFlag => Action::Flag(!all_flagged(marked)),
@@ -254,6 +255,10 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message], marked: &
         Command::Mute => return Outcome::Nothing,
     };
     Outcome::Apply(MailIntent::new(action, ids))
+}
+
+fn ids(messages: &[&Message]) -> Vec<MessageId> {
+    messages.iter().map(|message| message.id).collect()
 }
 
 /// Where `messages` lie, thrown away, when they all lie alike: all in Trash, or all in Junk.
