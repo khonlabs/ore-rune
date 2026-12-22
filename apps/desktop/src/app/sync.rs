@@ -598,6 +598,9 @@ impl App {
             self.tell(problem);
         }
         let read = self.finish_threads();
+        if polled.changed || read {
+            self.follow_successors();
+        }
         let calendared = self.poll_calendars(at);
         match self.syncs.next_wake(&self.store, &self.calendars) {
             Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),

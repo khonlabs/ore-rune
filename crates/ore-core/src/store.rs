@@ -166,6 +166,8 @@ pub struct MailStore {
     sent_copies: BTreeMap<OutboxId, SentCopy>,
     /// The stand-ins an earlier run left, each until its server's copy has surely come.
     stand_ins_left: BTreeSet<MessageId>,
+    /// The message each one that gave way to another goes on as ([`goes_on_as`](Self::goes_on_as)).
+    successors: HashMap<MessageId, MessageId>,
     /// Each synced message's copy on its server, and how far each server has been read.
     servers: Servers,
     /// The accounts not here whose secret the system's credential store may still keep.

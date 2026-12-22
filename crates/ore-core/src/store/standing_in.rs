@@ -66,10 +66,12 @@ impl MailStore {
             list_id: None,
             category: Category::Primary,
         };
-        if let Some(unsent) = receipt.kept_as.as_ref().and_then(|name| self.servers.named(new.account, name)) {
-            self.remove(unsent);
-        }
+        let unsent = receipt.kept_as.as_ref().and_then(|name| self.servers.named(new.account, name));
         let id = MessageId(self.last_message + 1);
+        if let Some(unsent) = unsent {
+            self.remove(unsent);
+            self.passes_to(unsent, id);
+        }
         // Its account and its Sent are there, found above: nothing else refuses a message.
         self.insert(id, new).ok()?;
         for (index, file) in draft.files.iter().enumerate() {

@@ -100,7 +100,7 @@ impl App {
         ore_feature_accounts::refresh(self);
         let store = &self.store;
         let forgotten = self.history.forget(|change| match change {
-            Change::Mail(undo) => undo.messages().all(|message| store.message(message).is_none()),
+            Change::Mail(undo) => undo.messages().all(|message| store.message(store.goes_on_as(message)).is_none()),
             Change::Send(queued) => store.queued(*queued).is_none(),
             Change::Calendar(change) => change.account == id,
         });

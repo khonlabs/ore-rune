@@ -340,6 +340,7 @@ impl MailStore {
                 copy = theirs.clone();
             }
             self.remove(other);
+            self.passes_to(other, id);
         }
         self.servers.requests.remove(&id);
         self.keep_copy(account, id, copy);

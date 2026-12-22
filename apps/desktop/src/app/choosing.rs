@@ -101,6 +101,12 @@ impl App {
         }
     }
 
+    /// Has what is chosen follow each message that gave way to another, as one just sent does to its
+    /// server's copy: it is the same message to the person, so the reader goes on showing it in place.
+    pub(super) fn follow_successors(&mut self) {
+        self.selection = self.selection.renamed(|message| self.store.goes_on_as(message));
+    }
+
     /// Reads what opening `row` shows, as a mark on it goes ([`message_list::marked_together`]): its
     /// message, every copy of it, or, while the list is by conversation, every unread message of the
     /// conversation where it lies, as the reader shows it whole, with what its server has of it that

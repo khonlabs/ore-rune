@@ -891,6 +891,33 @@ fn new_mail_is_downloaded_ahead_so_that_it_opens_without_its_server() {
 }
 
 #[test]
+fn the_message_open_stays_open_as_its_server_says_it_anew_and_what_was_done_to_it_can_be_taken_back() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let before = open(&mut rt, &woken, MailboxRole::Inbox, "m1");
+    server.put_whole(Header { subject: "Said anew".to_owned(), ..header("m1", 1) }, saying("In other words."));
+    rt.update(|app, _| assert!(app.get_mail()));
+    settle(&mut rt, &woken);
+
+    let m1 = named(&rt.state, "m1").unwrap();
+    assert_ne!(m1, before);
+    assert_eq!(rt.state.selection.open(), Some(m1));
+    assert!(shows(&rt, "In other words."), "in place of what it said");
+
+    rt.update(|app, _| app.perform(MailIntent::one(Action::Archive, m1)));
+    server.put_whole(Header { subject: "Said once more".to_owned(), ..header("m1", 1) }, saying("At last."));
+    rt.update(|app, _| assert!(app.get_mail()));
+    settle(&mut rt, &woken);
+    let last = named(&rt.state, "m1").unwrap();
+    assert_ne!(last, m1);
+    rt.update(|app, _| assert!(app.undo(0.0)));
+    settle(&mut rt, &woken);
+    let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
+    assert_eq!(rt.state.store.message(last).unwrap().mailboxes, [inbox]);
+    assert_eq!(rt.state.selection.open(), Some(last), "back, and open where it was");
+}
+
+#[test]
 fn a_body_its_server_cant_give_says_why_and_try_again_downloads_it() {
     let server = server();
     server.put_whole(trashed("m3"), saying("Hello from the server."));

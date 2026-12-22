@@ -125,7 +125,8 @@ impl App {
         self.notices.withdraw(change, now);
         // What the change took away is back, chosen again where it was, and as it was: being
         // shown again doesn't read it.
-        self.choose_quietly(Event::These(undo.messages().collect()));
+        let back = undo.messages().map(|message| self.store.goes_on_as(message)).collect();
+        self.choose_quietly(Event::These(back));
     }
 }
 
