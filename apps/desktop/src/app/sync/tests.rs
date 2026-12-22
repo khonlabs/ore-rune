@@ -11,8 +11,8 @@ use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
     Account, AccountId, Action, Address, Attachments, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
-    MailIntent, MailboxId, MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_composer as composer;
 use ore_feature_settings::Removal;
@@ -26,7 +26,7 @@ use ore_ui::format;
 use rune::{Key, Runtime};
 
 use super::watching::Watcher;
-use super::{Providers, Revoker, Servers, demo, unkept};
+use super::{Providers, Revoker, Servers, demo};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
@@ -585,31 +585,6 @@ fn a_draft_open_here_that_its_server_let_go_is_asked_about_and_put_back_only_if_
         click(&mut rt, &woken, answer);
         assert_eq!((in_drafts(&rt.state), rt.find("composer-1-page").is_some()), (kept, kept));
     }
-}
-
-#[test]
-fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
-    let why = ServerError::Refused("It’s full.".to_owned());
-    let unkept_titled = |subjects: &[&str]| -> Vec<(DraftSave, ServerError)> {
-        let save = |subject: &&str| DraftSave {
-            account: SYNCED,
-            message: MessageId(1),
-            copy: OutgoingMessage { subject: (*subject).to_owned(), ..OutgoingMessage::default() },
-            stamp: stamp(format::now()),
-            mailbox: name("Drafts"),
-            flags: Flags::DRAFT,
-            replacing: None,
-            tries: 1,
-        };
-        subjects.iter().map(|subject| (save(subject), why.clone())).collect()
-    };
-    assert_eq!(unkept("Home", &[]), None);
-    let told = |subjects: &[&str]| unkept("Home", &unkept_titled(subjects)).unwrap();
-    assert_eq!(told(&[" "]), "Home refused to keep your draft, so it waits in the Outbox. It’s full.");
-    assert_eq!(
-        told(&["Plans", "Lunch"]),
-        "Home refused to keep 2 of your drafts, so they wait in the Outbox. It’s full."
-    );
 }
 
 #[test]

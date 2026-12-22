@@ -10,6 +10,11 @@ use ore_mime::builder::{Purpose, build};
 
 use crate::Session;
 
+/// How many tries that end in an answer Ore can't read it takes for one to stand for a refusal: about
+/// half an hour of them, each later than the last, by when whatever stood between Ore and the server
+/// would have passed.
+const TRIES_UNREAD: u32 = 8;
+
 /// One job for an account's worker, with what it needs from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
@@ -80,10 +85,10 @@ pub struct Answer {
 pub enum Reply {
     /// Done, renaming these messages doing so: each name the call gave, with the new one.
     Done(Vec<(RemoteRef, RemoteRef)>),
-    /// Not done, for a reason that passes: asked again later.
+    /// Not done, for a reason that passes, or not known to be: asked again later.
     Later,
-    /// Refused for good, for this reason. Messages it wouldn't delete are read back, so they show
-    /// here again.
+    /// Refused for good, for this reason, or never answered so that Ore could read it. Messages it
+    /// wouldn't delete are read back, so they show here again.
     Refused { why: ServerError, read_back: Option<ReadBack> },
 }
 
@@ -99,9 +104,10 @@ pub struct SaveAnswer {
 pub enum SaveReply {
     /// Kept under this name, in place of the copy it replaced.
     Saved(RemoteRef),
-    /// Not kept, for a reason that passes: uploaded again later.
+    /// Not kept, for a reason that passes, or not known to be: uploaded again later.
     Later,
-    /// Refused for good, for this reason: the draft stays here as it is.
+    /// Refused for good, for this reason, or never answered so that Ore could read it: the draft
+    /// stays here as it is.
     Refused(ServerError),
 }
 
@@ -263,8 +269,16 @@ fn save_reply(session: &mut dyn Session, save: &DraftSave) -> Result<SaveReply, 
     match session.save_draft(save, &source) {
         Ok(reference) => Ok(SaveReply::Saved(reference)),
         Err(error) if error.stops_all() => Err(error),
+        Err(error) if may_yet_be_read(&error, save.tries) => Ok(SaveReply::Later),
         Err(why) => Ok(SaveReply::Refused(why)),
     }
+}
+
+/// Whether `error`, met at try `tries`, is an answer Ore couldn't read that another try may tell more
+/// of. It is no refusal: the server may have done what it was asked, or something on the way may have
+/// answered in its place.
+fn may_yet_be_read(error: &ServerError, tries: u32) -> bool {
+    matches!(error, ServerError::Garbled(_)) && tries < TRIES_UNREAD
 }
 
 /// How the server answers `call`; a failure only when it stops everything.
@@ -272,6 +286,7 @@ fn reply(session: &mut dyn Session, call: &Call) -> Result<Reply, ServerError> {
     let why = match session.perform(call) {
         Ok(renamed) => return Ok(Reply::Done(renamed)),
         Err(error) if error.stops_all() => return Err(error),
+        Err(error) if may_yet_be_read(&error, call.tries) => return Ok(Reply::Later),
         Err(why) => why,
     };
     if call.work != Work::DeleteForever {

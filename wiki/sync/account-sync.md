@@ -41,7 +41,9 @@ sources:
     เริ่มใหม่ได้เมื่อไร
 - **ล้มเหลว** — `ServerError` บอกว่าหยุดอะไร (`stops_all`):
   - `Refused` / `Garbled` หยุดแค่สิ่งนั้น: scope ข้ามไปและ pass ทำต่อ (`Last::Synced { skipped }`), list ไม่ได้ → pass ล้ม
-    (`Last::Failed`) รอ full pass ถัดไป, call → `Outcome::Refused`
+    (`Last::Failed`) รอ full pass ถัดไป, call และ draft ที่ `Refused` → `Outcome::Refused`; คำตอบที่อ่านไม่ออก (`Garbled`) ไม่ใช่การปฏิเสธ:
+    server อาจทำไปแล้ว หรืออะไรระหว่างทาง (proxy) ตอบแทน → `Later` ตามจังหวะปกติ จน `TRIES_UNREAD` (8 ครั้ง
+    ราวครึ่งชั่วโมง) แล้วจึงเลิกแบบการปฏิเสธ
   - `Unavailable` / `RateLimited` / `SignInRefused` หยุดทุกอย่าง: `Paused` นานขึ้นเท่าตัวทุกครั้งที่ล้มแบบเดียวกันติดกัน
     (30 s→10 นาที, 2 นาที→30 นาที, 15 นาที→6 ชม.) จนกว่า job หนึ่งจะสำเร็จ; ระหว่างหยุดไม่ทำอะไร — `Refresh` จบได้ทุกแบบ,
     `Reconnect` จบเฉพาะ `Unavailable` และนับความล้มเหลวใหม่ตั้งแต่ต้น (ทางใหม่ไม่รับโทษของทางเก่า) แต่ไม่ลองถี่กว่า
