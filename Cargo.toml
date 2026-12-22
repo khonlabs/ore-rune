@@ -38,7 +38,7 @@ license = "UNLICENSED"
 publish = false
 
 [workspace.dependencies]
-# Internal crates. Layers flow downward only: apps -> features -> crates (see ARCHITECTURE.md).
+# Internal crates. Layers flow downward only: apps -> features -> crates (see wiki/architecture/overview.md).
 ore-ai = { path = "crates/ore-ai" }
 ore-calendar = { path = "crates/ore-calendar" }
 ore-core = { path = "crates/ore-core" }

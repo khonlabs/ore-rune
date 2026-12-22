@@ -1,0 +1,48 @@
+---
+sources:
+  - crates/ore-update/src
+  - apps/desktop/src/app/updates.rs
+  - features/settings/src/updates.rs
+---
+
+# อัปเดต Ore (`ore-update`, `settings/updates`, `app/updates`)
+
+ใช้ updater ของ Rune เอง (`rune-update`) แบบที่ opencode ใช้: lifecycle (ดู → ดาวน์โหลด → เช็ก → พร้อม → ใส่ → เปิดใหม่) เป็น state
+machine ของ `rune_update::machine` ทำงานบน worker ของมัน; Ore แค่ตั้งค่า, วาดสถานะ และทำสิ่งที่ updater ฝากหน้าต่างไว้ (quit เพื่อ
+อัปเดต, บอกเมื่อใส่ไม่ได้)
+
+- **feed** — `https://updates.khonlabs.com/ore/stable/latest.json` (`schema: 1`, app `ore`, artifact `desktop`, channel `stable`;
+  repo `khonlabs/updates`, ไฟล์ดาวน์โหลดอยู่ที่ GitHub release ของ ore-rune): ทุก target มี Ed25519 signature ของ key Khon Labs
+  (`ore_update::PUBLIC_KEYS`, `SignatureMode::Required`) และ `sequence` ห้ามถอย (`enforce_monotonic_sequence`); secret half คือ
+  `ORE_UPDATE_SIGNING_KEY` ของ workflow (เก็บ offline ด้วย), เปลี่ยน key = ใส่ key ใหม่ข้าง key เดิมก่อน แล้วค่อยถอด key เดิม
+  เมื่อไม่มี copy ที่เชื่อแค่ key เดิมเหลือแล้ว. targets: `darwin-aarch64` (zip ของ Ore.app, แตกด้วย
+  ditto), `macos-arm64-dmg` (ดาวน์โหลดเองเมื่อ app แทนตัวเองไม่ได้), `windows-x64` (zip: `ore.exe` + notices), `windows-x64-setup`,
+  `linux-x64-appimage`. `release.json` เดิมยังเขียนต่อเป็นสะพานให้ copy ก่อนย้ายมา `rune-update`
+- **`ore-update`** — แค่ config ของ Ore: `Copy` (bundle id, version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
+  แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled` เพราะ release ยังไม่ sign),
+  store ไฟล์ `Updates/updater.json`; `platform` สร้างตาม OS บน worker: `MacPlatform` (สลับ Ore.app ทั้ง bundle หลังเช็ก
+  codesign + bundle id + version), `Linux` (AppImage), `windows::platform`; `run_if_asked` ต้นสุดของ `run()` ส่ง process ให้ helper
+  ของ Rune (`--apply-update`, Windows: `--install-windows` / `--uninstall` ด้วย)
+- **Windows** — ติดตั้งด้วย installer ของ Rune เอง (`rune bundle --format win-setup`: `setup.exe` = `ore.exe` + overlay ของ release,
+  feature `win-install`): `%LOCALAPPDATA%\Programs\Ore`, `install.json`, entry `com.khonlabs.ore` ใน Apps (= AUMID ของ notification),
+  `ore.exe --uninstall`; อัปเดตสลับทั้ง folder. Ore ทำเองอีกสองอย่าง (`ore-update/src/windows.rs`): copy ที่ Inno Setup เคยติดตั้ง
+  ถูกรับมา (register แบบ installer ของ Rune, ลบ entry `{ACF9B1AC-…}_is1` และ `unins000.*`) ก่อน swap ครั้งแรกจะทิ้ง uninstaller;
+  และลงทะเบียน Ore เป็นแอปเมลใน Default apps (`Ore.mailto`, `Capabilities`, `RegisteredApplications`) ทุกครั้งที่รันจาก install,
+  ลบออกตอน `--uninstall`
+- **`Updates` (features/settings)** — ไม่ใช่ state machine แล้ว: ข้อมูลที่ app ฉายมาให้วาด `Phase` = Idle(Last) / Checking /
+  Downloading { version, done } / Ready / Installing / Installed / Download; `Last` = Unknown / Latest / Failed. แถวมี progress bar
+  (`rune_kit::Progress`, สูง 4 pt สี `bg_accent`, sweep เมื่อยังไม่รู้ขนาด) ระหว่างดาวน์โหลดพร้อม %; `Updates::offer` → `UpdatesOffer`
+  (`Check`, `Wait`, `Restart`, `Installing`, `Download`) ที่เดียวที่แถว ปุ่มท้าย sidebar และเมนู Ore อ่าน; Restart to Update และ
+  Download เรียก `SettingsHost::install_update` เหมือนกัน (updater รู้ว่าต้องใส่หรือเปิดลิงก์ดาวน์โหลด)
+  - **ปุ่มท้าย sidebar (`settings::update_button`)** — แสดงเฉพาะเมื่อมีตัวใหม่รอผู้ใช้: Restart to Update, Installing Update…
+    (Loader), Download Update; ระหว่างดูหรือดาวน์โหลดไม่มีอะไร; tooltip คือประโยคเดียวกับแถว; GhostMuted
+  - **เมนู Ore (`Action::Updates`)** — Restart to Update เมื่อ `Restart` ไม่งั้น Check for Updates… ซึ่งเปิด Settings › General แล้วดูทันที
+- **`Updating` (app/updates)** — ถือ `UpdaterService`; `phase(snapshot, last)` ฉาย `View` เป็น `Phase` (Starting/Disabled → ไม่มีแถว;
+  Error ที่ผู้ใช้ไม่ได้ขอ → แสดง `last` เดิม เช่นตอน offline); ticket ของ Check Now (`asked`) และของ install (`taking`): คำตอบ
+  error ของ look ที่ขอ → `Last::Failed`, install ล้ม → `tx.cancel_quit()` + `Notice::Problem`; `take_handoff_quit` →
+  `fast_exit_hide_after_last(true)` แล้ว `tx.relaunch()` (หรือ `quit`); quit ขอผ่าน `AppHandle::request_quit_then(QuitReason::Update)`
+  (`quit_for_update`); ตอนปิด (`App::close`) `quitting()` + `finish_quit()` ให้ของที่ Ready เข้าที่ก่อน process จบ (Rune จบแบบ
+  fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`PROGRESS_DUE`) ให้ bar เดิน (updater ปลุก
+  หน้าต่างทุก step เฉพาะตอนผู้ใช้กด Check Now); headless ไม่แตะ feed: scene `settings-updates` และ `update-ready` ใช้ `Demo`
+  (`Platform` ที่ดาวน์โหลดเป็นขั้น ๆ แล้วใส่ได้). Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง และ
+  `set_app_icon_resource(1)`; release ไม่มี console window

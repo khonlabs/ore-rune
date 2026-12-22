@@ -1,26 +1,30 @@
 # Ore (Rune)
 
 Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/anomalyco/rune). Layout follows
-[`opencode-rune`](https://github.com/anomalyco/opencode-rune). Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before adding code.
+[`opencode-rune`](https://github.com/anomalyco/opencode-rune). Before adding code, read [`wiki/index.md`](wiki/index.md) and the pages it lists for what you are changing.
 
 ## Layout
 
-- `apps/desktop` (`ore-desktop`): composition root. `App` state, host-trait impls (`hosts.rs`), window shell (`shell/`).
-- `features/<id>` (`ore-feature-<id>`): one capability each; a `<Name>Host` trait plus `view`. No feature depends on another.
-  `features/workspace` is the window's tabs and the panes side by side in each: it knows what a pane shows (`Shows`),
-  never how. The list, the reader (the overview while no message is open), the assistant and the calendar each fill a
-  pane; the composers dock over them, in the window's corner.
-- `crates/ore-core`: headless mail domain. No Rune, no UI, no I/O.
-- `crates/ore-ai`: the assistant's domain on the person's own key (OpenAI, Gemini, Claude, OpenAI-compatible servers):
-  setup, prompts, each provider's requests and answers. No I/O; features may use it, the app sends its requests.
-- `crates/ore-page`: a mail `Document` drawn as Ore draws it (boxes, tables, text, pictures, trimming); the reader's
-  bodies and the composer's enclosed original share it through its `Source<H>` trait.
-- `crates/ore-ui`: design system on rune-kit (theme, 8 pt grid, icons, formatting, widgets). Knows nothing about mail.
-- `crates/ore-imap`, `crates/ore-smtp`, `crates/ore-keychain`, `crates/ore-mime`, `crates/ore-net`, `crates/ore-store`,
-  `crates/ore-sync`, `crates/ore-update`, `crates/ore-webview`: talking to IMAP and SMTP servers, account passwords in
-  the system's credential store, mail format, web requests and connections, mail on disk, keeping accounts in step with
-  their servers and sending through them, keeping Ore itself current from Khon Labs' release feed, showing designed mail
-  as its sender laid it out in the system's web view. The app's to use; features never depend on them.
+`apps/desktop` → `features/<id>` → `crates/`, each depending only downward, no feature on another. What each crate is for:
+[`wiki/architecture/crates.md`](wiki/architecture/crates.md).
+
+## Wiki
+
+`wiki/` holds what the code can't say, or says only across many files: why, what must stay true, flows across crates, limits,
+how servers and systems behave. You write it; the person reads it. The code, its history, RFCs and providers' docs are the
+sources: cite them by path or URL, don't copy them in. Pages are in Thai, with code and terms as they are.
+
+- **Reading:** start at `wiki/index.md` and open only the pages for the work at hand. Where a page and the code disagree, the code says
+  what Ore does: fix the page in the same change. `git log -- wiki/` and `wiki/log.md` say how it got here.
+- **Changing behaviour:** update the page that describes it in the same commit. Rewrite what is no longer so; never append a
+  note beside it. Leave out what the file's own `//!` or its code says plainly: lists of files, signatures, tests.
+- **Answering:** when working something out took several files, file the answer in the page it belongs to.
+- **A new page:** one subject, `sources:` in its front matter naming the code it describes (`x.rs` covers `x/` too), one line in
+  `wiki/index.md`, and links to and from its neighbours. Split by subject before 30 KB.
+- **Lint:** when asked, run `scripts/wiki-check.sh --stale`, read those pages against the code, and look for contradictions and
+  subjects without a page. Log the pass.
+- `wiki/log.md` is append-only, `## [YYYY-MM-DD] lint|decision|query|ingest | Title`: passes, decisions and answers filed, not
+  edits that came with code.
 
 ## Commands
 
@@ -32,18 +36,10 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Headless look: `cargo build && target/debug/ore --snap out.png --scene reading --theme dark --settle`
   (`--list-scenes`, `--tree tree.json`). Check UI changes this way before calling them done.
 - `rune dev` — live patching / watch-and-restart (`rune.toml`).
-- Release: `.github/workflows/release.yml`, the repo's only workflow, releases each push to main that brings
-  Conventional Commits since the newest `v<version>` tag (`feat:` minor, `fix:` patch, `type!:` major; anything else
-  releases nothing), set at build time by `scripts/release/set-version.sh`, and makes the tag and the GitHub release.
-  So title pull requests `feat: …` / `fix: …`, in words the person using Ore reads in the notes: `scripts/release/macos.sh` (Ore.app for Apple
-  silicon: DMG and updater zip, signed ad hoc for now), `scripts/release/windows.sh` (Rune's per-user installer,
-  `rune bundle --format win-setup`, and updater zip, unsigned), `scripts/release/linux.sh` (x86_64 AppImage, built on
-  Ubuntu 22.04, which is also the updater's download; unsigned) and `scripts/release/publish.sh` (the khonlabs/updates
-  feeds, which the workflow pushes: `ore/stable/latest.json`, signed by `rune-update-sign` with the
-  `ORE_UPDATE_SIGNING_KEY` secret, without which nothing is published, and the old `ore/release.json`). Rune's tools
-  install at the pinned rev (`scripts/release/rune-rev.sh`). Each
-  build carries the third-party notices `scripts/release/notices.sh <target> <file>` writes from the lockfile
-  (cargo-about).
+- `scripts/wiki-check.sh` — the wiki's links, index, sources and page sizes; `--stale` lists pages older than their code.
+- Release: a push to main releases what its Conventional Commits say (`feat:` minor, `fix:` patch, `type!:` major, anything
+  else nothing), so title pull requests `feat: …` / `fix: …`, in words the person using Ore reads in the notes. How:
+  [`wiki/tooling/release.md`](wiki/tooling/release.md).
 
 ## Rules
 
