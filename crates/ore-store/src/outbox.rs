@@ -193,10 +193,16 @@ impl Columns<&'static str> {
         match phase {
             Phase::Held { until } => Columns { tag: "held", due: Some(*until), ..Self::EMPTY },
             Phase::Scheduled { at } => Columns { tag: "scheduled", due: Some(*at), ..Self::EMPTY },
-            Phase::Sending { tries } => Columns { tag: "sending", tries: *tries, ..Self::EMPTY },
-            Phase::Retrying { at, tries, error } => {
-                Columns { tag: "retrying", due: Some(*at), tries: *tries, error: Some(error.clone()), ..Self::EMPTY }
+            Phase::Sending { tries, maybe_sent } => {
+                Columns { tag: "sending", tries: *tries, maybe_sent: *maybe_sent, ..Self::EMPTY }
             }
+            Phase::Retrying { at, tries, error, maybe_sent } => Columns {
+                tag: "retrying",
+                due: Some(*at),
+                tries: *tries,
+                error: Some(error.clone()),
+                maybe_sent: *maybe_sent,
+            },
             Phase::Unsent { tries, error, maybe_sent } => Columns {
                 tag: "unsent",
                 tries: *tries,
@@ -223,8 +229,8 @@ impl Columns<String> {
         Ok(match (tag.as_str(), due, error) {
             ("held", Some(until), None) => Standing::Queued(Phase::Held { until }),
             ("scheduled", Some(at), None) => Standing::Queued(Phase::Scheduled { at }),
-            ("sending", None, None) => Standing::Queued(Phase::Sending { tries }),
-            ("retrying", Some(at), Some(error)) => Standing::Queued(Phase::Retrying { at, tries, error }),
+            ("sending", None, None) => Standing::Queued(Phase::Sending { tries, maybe_sent }),
+            ("retrying", Some(at), Some(error)) => Standing::Queued(Phase::Retrying { at, tries, error, maybe_sent }),
             ("unsent", None, Some(error)) => Standing::Queued(Phase::Unsent { tries, error, maybe_sent }),
             ("copy-due", Some(at), None) if !maybe_sent => Standing::Copy(Stage::Due { at, tries }),
             ("copy-asked", Some(since), None) if !maybe_sent => Standing::Copy(Stage::Asked { since, tries }),

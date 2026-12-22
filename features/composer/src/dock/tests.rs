@@ -103,7 +103,7 @@ fn closing_the_expanded_composer_leaves_the_rest_minimized() {
 #[test]
 fn a_composer_that_starts_minimized_waits_for_the_keyboard() {
     let mut dock = Dock::default();
-    let reply = dock.add(Opened::New, Seat::Corner, Stage::Preparing(String::new()));
+    let reply = dock.add(Opened::New, Seat::Corner, Stage::Preparing(Box::default()));
     let other = dock.add(Opened::New, Seat::Corner, writing("D-2"));
     let Stage::Writing(started) = writing("D-1") else { unreachable!() };
     dock.start(reply, *started);
@@ -148,7 +148,7 @@ fn an_answer_or_a_draft_has_one_composer() {
     let mut dock = Dock::default();
     let message = ore_core::MessageId(7);
     let reply =
-        dock.add(Opened::Answer(message, ore_core::Answer::Reply), Seat::Corner, Stage::Preparing(String::new()));
+        dock.add(Opened::Answer(message, ore_core::Answer::Reply), Seat::Corner, Stage::Preparing(Box::default()));
     let _new = dock.add(Opened::New, Seat::Corner, writing("D-1"));
     assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Reply)), Some(reply));
     assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Forward)), None);
@@ -163,7 +163,7 @@ fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
     let answer = dock.add(
         Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply),
         Seat::Corner,
-        Stage::Preparing(String::new()),
+        Stage::Preparing(Box::default()),
     );
     assert!(!dock.is_settled(), "the message it answers is being read");
 
@@ -184,12 +184,12 @@ fn a_composer_prepares_from_opening_until_it_starts_or_closes() {
     let reply = dock.add(
         Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply),
         Seat::Corner,
-        Stage::Preparing(String::new()),
+        Stage::Preparing(Box::default()),
     );
     let forward = dock.add(
         Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Forward),
         Seat::Corner,
-        Stage::Preparing(String::new()),
+        Stage::Preparing(Box::default()),
     );
     assert!(dock.is_preparing(reply) && dock.is_preparing(forward));
 

@@ -49,6 +49,7 @@ fn line(line: &Line) -> String {
         Line::Bullet(level) => format!("b{level}"),
         Line::Numbered(level) => format!("n{level}"),
         Line::Quote => "q".to_owned(),
+        Line::Continued => "c".to_owned(),
     }
 }
 
@@ -57,6 +58,7 @@ fn line_of(token: &str) -> Result<Line, Error> {
     match token.split_at(1) {
         ("p", "") => Ok(Line::Paragraph),
         ("q", "") => Ok(Line::Quote),
+        ("c", "") => Ok(Line::Continued),
         ("b", digits) => Ok(Line::Bullet(level(digits)?)),
         ("n", digits) => Ok(Line::Numbered(level(digits)?)),
         _ => Err(corrupt("a line formatted as nothing known")),

@@ -20,6 +20,9 @@ use crate::{AccountId, Draft, OutboxId, RemoteRef, Stage, Stamp};
 /// What an interrupted try is said to have run into, when Ore opens again.
 const CLOSED_WHILE_SENDING: &str = "Ore closed before the server answered.";
 
+/// A message just started on its way.
+const FIRST_TRY: Phase = Phase::Sending { tries: 1, maybe_sent: false };
+
 /// A message the person sent, kept until it has gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Queued {
@@ -75,14 +78,15 @@ pub enum Phase {
     Held { until: Timestamp },
     /// Waiting for `at`, the time the person chose for it to go.
     Scheduled { at: Timestamp },
-    /// On its way to its account's server: its `tries`th try.
-    Sending { tries: u32 },
+    /// On its way to its account's server: its `tries`th try. `maybe_sent` when a try before it
+    /// was never answered.
+    Sending { tries: u32, maybe_sent: bool },
     /// Waiting to be tried again at `at`, after `tries` tries that failed for a reason that
-    /// passes, the last answered `error`.
-    Retrying { at: Timestamp, tries: u32, error: String },
+    /// passes, the last answered `error`. `maybe_sent` when a try before that was never answered.
+    Retrying { at: Timestamp, tries: u32, error: String, maybe_sent: bool },
     /// Not sent, and not tried again until the person asks: after `tries` tries, the last answered
-    /// `error`. When `maybe_sent`, the server's answer never came, so it may have arrived;
-    /// otherwise it certainly didn't.
+    /// `error`. When `maybe_sent`, the server's answer to one of them never came, so it may have
+    /// arrived, whatever was said to those after it; otherwise it certainly didn't.
     Unsent { tries: u32, error: String, maybe_sent: bool },
 }
 
@@ -101,9 +105,25 @@ impl Phase {
     pub fn has_failed(&self) -> bool {
         match self {
             Self::Held { .. } | Self::Scheduled { .. } => false,
-            Self::Sending { tries } => *tries > 1,
+            Self::Sending { tries, .. } => *tries > 1,
             Self::Retrying { .. } | Self::Unsent { .. } => true,
         }
+    }
+
+    /// Whether it may have arrived already: a try of it was never answered.
+    pub fn maybe_sent(&self) -> bool {
+        match self {
+            Self::Held { .. } | Self::Scheduled { .. } => false,
+            Self::Sending { maybe_sent, .. } | Self::Retrying { maybe_sent, .. } | Self::Unsent { maybe_sent, .. } => {
+                *maybe_sent
+            }
+        }
+    }
+
+    /// Whether the person can have it go now, or take it out of the outbox to change it or throw
+    /// it away: its tries failed, or it is scheduled, and it isn't on its way as they ask.
+    pub fn takes_requests(&self) -> bool {
+        matches!(self, Self::Scheduled { .. } | Self::Retrying { .. } | Self::Unsent { .. })
     }
 
     /// Whether the person can still take it back, as Undo does: held, or scheduled.
@@ -116,7 +136,9 @@ impl Phase {
     /// to arrive twice.
     pub fn reopened(self) -> Self {
         match self {
-            Self::Sending { tries } => Self::Unsent { tries, error: CLOSED_WHILE_SENDING.to_owned(), maybe_sent: true },
+            Self::Sending { tries, .. } => {
+                Self::Unsent { tries, error: CLOSED_WHILE_SENDING.to_owned(), maybe_sent: true }
+            }
             other => other,
         }
     }
@@ -178,21 +200,21 @@ pub enum Effect {
 /// Moves a message in `phase` on by `event`.
 pub fn step(phase: &mut Phase, event: Event) -> Effect {
     let next = match (&*phase, event) {
-        (Phase::Held { until: at } | Phase::Scheduled { at }, Event::Tick(now)) if *at <= now => {
-            Phase::Sending { tries: 1 }
+        (Phase::Held { until: at } | Phase::Scheduled { at }, Event::Tick(now)) if *at <= now => FIRST_TRY,
+        (Phase::Scheduled { .. }, Event::SendNow) => FIRST_TRY,
+        (Phase::Held { .. }, Event::Closing) => FIRST_TRY,
+        (&Phase::Retrying { at, tries, maybe_sent, .. }, Event::Tick(now)) if at <= now => {
+            Phase::Sending { tries: tries + 1, maybe_sent }
         }
-        (Phase::Scheduled { .. }, Event::SendNow) => Phase::Sending { tries: 1 },
-        (Phase::Held { .. }, Event::Closing) => Phase::Sending { tries: 1 },
-        (Phase::Retrying { at, tries, .. }, Event::Tick(now)) if *at <= now => Phase::Sending { tries: tries + 1 },
-        (Phase::Retrying { at, tries, error }, Event::Hurry(now)) if *at > now => {
-            Phase::Retrying { at: now, tries: *tries, error: error.clone() }
+        (Phase::Retrying { at, tries, error, maybe_sent }, Event::Hurry(now)) if *at > now => {
+            Phase::Retrying { at: now, tries: *tries, error: error.clone(), maybe_sent: *maybe_sent }
         }
-        (Phase::Retrying { tries, .. } | Phase::Unsent { tries, .. }, Event::SendNow) => {
-            Phase::Sending { tries: tries + 1 }
+        (&(Phase::Retrying { tries, maybe_sent, .. } | Phase::Unsent { tries, maybe_sent, .. }), Event::SendNow) => {
+            Phase::Sending { tries: tries + 1, maybe_sent }
         }
-        (&Phase::Sending { tries }, Event::Failed(failure, now)) => match failure {
-            Failure::Later(error) => Phase::Retrying { at: now + wait_after(tries), tries, error },
-            Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent: false },
+        (&Phase::Sending { tries, maybe_sent }, Event::Failed(failure, now)) => match failure {
+            Failure::Later(error) => Phase::Retrying { at: now + wait_after(tries), tries, error, maybe_sent },
+            Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent },
             Failure::Uncertain(error) => Phase::Unsent { tries, error, maybe_sent: true },
         },
         (Phase::Sending { .. }, Event::Sent) => return Effect::Delivered,

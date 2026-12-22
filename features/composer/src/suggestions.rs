@@ -71,11 +71,6 @@ impl Suggesting {
     }
 }
 
-/// Whether `field` takes addresses, and so suggests people.
-pub(crate) fn takes_people(field: Field) -> bool {
-    matches!(field, Field::To | Field::Cc | Field::Bcc)
-}
-
 /// Suggests people for the entry being typed in composer `id`'s `field`, as it now reads; or none,
 /// once nothing is being typed there.
 pub(crate) fn suggest<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field) {
@@ -123,7 +118,7 @@ fn choose<H: ComposerHost>(host: &mut H, id: ComposerId, email: &str, now: f64) 
     let Some(writing) = host.dock_mut().writing_mut(id) else { return };
     let Suggesting::Shown { field, people, .. } = std::mem::take(&mut writing.suggesting) else { return };
     let Some(person) = people.iter().find(|person| person.email == email) else { return };
-    recipients::choose(writing.edit_mut(field), &person.to_string());
+    recipients::choose(writing.edit_mut(field), person);
     writing.typed(field, now);
 }
 

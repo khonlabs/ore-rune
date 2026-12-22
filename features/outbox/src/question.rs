@@ -2,7 +2,7 @@
 //! message or a draft is thrown away. Doing nothing is the default: Cancel is the emphasised
 //! button, and Return, Space and Escape all keep things as they are.
 
-use ore_core::{MailStore, Phase, display_subject};
+use ore_core::{MailStore, display_subject};
 use ore_ui::{space, widgets};
 use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
@@ -59,7 +59,7 @@ fn said(store: &MailStore, asked: Question) -> Option<Asked> {
         },
         Question::Discard(Listed::Message(id)) => {
             let queued = store.queued(id)?;
-            let detail = if matches!(queued.phase, Phase::Unsent { maybe_sent: true, .. }) {
+            let detail = if queued.phase.maybe_sent() {
                 "If it wasn’t sent after all, it’s gone for good."
             } else {
                 "It hasn’t been sent, and it can’t be recovered."

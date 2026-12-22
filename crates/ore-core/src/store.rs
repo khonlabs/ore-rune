@@ -122,6 +122,7 @@ impl fmt::Display for StoreError {
             Self::Derived(_) => write!(f, "nothing can be moved into a mailbox that collects mail by itself"),
             Self::NotMovedInto { role, .. } => write!(f, "mail can’t be moved into {}", role.title()),
             Self::NoLabels(_) => write!(f, "this account uses folders, not labels"),
+            Self::Unsendable(Unsendable::NotFrom(email)) => write!(f, "this account no longer sends from {email}"),
             Self::Unsendable(Unsendable::NoRecipients) => write!(f, "the message goes to no one"),
             Self::Unsendable(Unsendable::Unreadable(entries)) => {
                 write!(f, "the message goes to what names no address: {}", entries.join(", "))
@@ -227,7 +228,8 @@ impl MailStore {
     /// message first came, in the order they came. A message that was on its way out may have
     /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)); what a
     /// server was being asked is asked again ([`Stage::reopened`]). Having come from where it was
-    /// saved, none of it is a change to save.
+    /// saved, none of it is a change to save, but for a draft that came with fewer files than it was
+    /// saved with ([`list_files_left`](Self::list_files_left)).
     pub fn restore(saved: Saved) -> Result<Self, StoreError> {
         let mut store = Self::new();
         for (account, mailboxes) in saved.accounts {
@@ -283,6 +285,7 @@ impl MailStore {
         store.last_message = store.last_message.max(saved.last_message.map_or(0, |id| id.0));
         store.restore_stand_ins();
         store.journal = Journal::default();
+        store.list_files_left();
         Ok(store)
     }
 

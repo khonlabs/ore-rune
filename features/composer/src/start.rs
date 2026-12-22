@@ -3,7 +3,8 @@
 //! short of what was asked for (a quote of the preview alone, a file left behind), it says.
 
 use ore_core::{
-    AccountId, Answer, Draft, DraftId, InlineImage, MailStore, MessageId, OutgoingAttachment, Prefill, compose,
+    Account, AccountId, Answer, Attachment, Draft, DraftId, InlineImage, MailStore, Message, MessageId,
+    OutgoingAttachment, Prefill, compose,
 };
 use ore_ui::format;
 
@@ -11,8 +12,9 @@ use crate::answering::{self, Carrying};
 use crate::asking::Asking;
 use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened, Seat, Stage};
+use crate::preparing::Preparing;
 use crate::writing::Writing;
-use crate::{ComposerHost, inline, save};
+use crate::{ComposerHost, following, inline, save};
 
 /// What a composer is opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +62,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             && let Some(composer) = host.dock_mut().composer_mut(open)
         {
             match &mut composer.stage {
-                Stage::Preparing(starts) => *starts = saying,
+                Stage::Preparing(preparing) => preparing.saying = saying,
                 Stage::Writing(writing) => writing.insert(&saying, now),
             }
         }
@@ -83,9 +85,11 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => {
                 add_writing(host, Opened::Edit(message), Writing::new(draft, None), None);
+                // Its address may be one its account sent from when it was written, and no more.
+                following::follow_accounts(host);
             }
             None if host.store().message(message).is_some() => {
-                let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(String::new()));
+                let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(Box::default()));
                 host.read_message(id, message, true);
             }
             None => return false,
@@ -96,7 +100,11 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             }
             // Under its conversation where the reader shows that, as Gmail writes an answer.
             let seat = if host.answers_here(message) { Seat::Inline } else { Seat::Corner };
-            let id = host.dock_mut().add(Opened::Answer(message, answer), seat, Stage::Preparing(saying));
+            let id = host.dock_mut().add(
+                Opened::Answer(message, answer),
+                seat,
+                Stage::Preparing(Box::new(Preparing::saying(saying))),
+            );
             host.read_message(id, message, answer == Answer::Forward);
         }
     }
@@ -106,6 +114,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
 /// Opens a composer going on with `draft`, kept in Drafts no longer, and puts it back there at once.
 pub(crate) fn go_on<H: ComposerHost>(host: &mut H, draft: Draft) {
     let id = add_writing(host, Opened::New, Writing::new(draft, None), None);
+    following::follow_accounts(host);
     if host.dock_mut().writing_mut(id).map(|writing| writing.saving.step(Event::Changed)) == Some(Effect::Save) {
         save(host, id);
     }
@@ -130,15 +139,17 @@ pub(crate) fn open_with_files<H: ComposerHost>(
 }
 
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
-/// it; or has one the person made a forward of carry it ([`answering::carry`]). Nothing happens
-/// once it has started, waiting for nothing more, or closed.
+/// it, and what the person typed ahead, kept at once as theirs; or has one the person made a
+/// forward of carry it ([`answering::carry`]). Nothing happens once it has started, waiting for
+/// nothing more, or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {
     let Some(composer) = host.dock().composer(id) else { return };
     if composer.carrying == Carrying::Asked {
         return answering::carry(host, id, original);
     }
-    let Stage::Preparing(saying) = &composer.stage else { return };
-    let (opened_for, saying) = (composer.opened_for, saying.clone());
+    let Stage::Preparing(preparing) = &composer.stage else { return };
+    let Preparing { saying, ahead } = &**preparing;
+    let (opened_for, saying, ahead) = (composer.opened_for, saying.clone(), ahead.clone());
     let draft_id = host.new_draft_id();
     let store = host.store();
     let started = match opened_for {
@@ -148,7 +159,8 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
     };
     let dock = host.dock_mut();
     match started {
-        Some((writing, alert)) => {
+        Some((mut writing, alert)) => {
+            let effect = opened_for.ahead_field().map_or(Effect::None, |field| writing.take_up(field, &ahead));
             let carrying = match opened_for {
                 Opened::Answer(_, Answer::Forward) => Carrying::Carried(writing.draft.files.clone()),
                 Opened::Answer(..) | Opened::Edit(_) | Opened::New => Carrying::Nothing,
@@ -158,11 +170,39 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
                 composer.asking = alert;
                 composer.carrying = carrying;
             }
+            if effect == Effect::Save {
+                save(host, id);
+            }
         }
         // No account left to write from.
         None => {
             dock.remove(id);
         }
+    }
+}
+
+/// What composer `id` waits for won't come, its message gone with `account`, of the host's still:
+/// what was written ahead in it goes on as a new message from there, in the corner. With nothing
+/// written it closes.
+pub(crate) fn go_on_without<H: ComposerHost>(host: &mut H, id: ComposerId, account: &Account) {
+    let Some(composer) = host.dock().composer(id) else { return };
+    let Stage::Preparing(preparing) = &composer.stage else { return };
+    let (field, Preparing { saying, ahead }) = (composer.opened_for.ahead_field(), (**preparing).clone());
+    if !composer.holds_theirs() {
+        host.dock_mut().remove(id);
+        return;
+    }
+    let prefill = Prefill { body: saying, ..Prefill::default() };
+    let mut writing = Writing::new(Draft::start(host.new_draft_id(), &prefill, account), None);
+    let effect = field.map_or(Effect::None, |field| writing.take_up(field, &ahead));
+    let dock = host.dock_mut();
+    if let Some(composer) = dock.composer_mut(id) {
+        composer.opened_for = Opened::New;
+    }
+    dock.pop_out(id);
+    dock.start(id, writing);
+    if effect == Effect::Save {
+        save(host, id);
     }
 }
 
@@ -207,7 +247,7 @@ fn answered(
     let html = original.html.as_deref();
     let answering = found.and_then(|found| compose::answer(store, found, text, html, answer, &format::zone()));
     let Some(mut prefill) = answering else {
-        return blank(store, None, id, original_unavailable());
+        return blank(store, None, id, saying, original_unavailable());
     };
     if let Some(enclosure) = &mut prefill.enclosure {
         enclosure.images = original.images;
@@ -236,9 +276,11 @@ fn taken_up(
     let found = store.message(message);
     let account = found.and_then(|found| store.account(found.account));
     let (Some(found), Some(account), Some(text)) = (found, account, original.text.as_deref()) else {
-        return blank(store, found.map(|found| found.account), id, draft_unavailable());
+        return blank(store, found.map(|found| found.account), id, String::new(), draft_unavailable());
     };
-    let draft = Draft::take_up(id, found, account, text, original.files);
+    let mut files = original.files;
+    files.extend(original.images.into_iter().map(|image| as_file(image, found)));
+    let draft = Draft::take_up(id, found, account, text, files);
     let alert = if original.missing.is_empty() {
         original.html.is_some().then(formatting_not_kept)
     } else {
@@ -247,15 +289,30 @@ fn taken_up(
     Some((Writing::new(draft, Some(message)), alert))
 }
 
-/// A blank message from `account`, else the first account, saying `alert`; none without an account.
+/// `image`, which the page of `message` shows, as a file of its own, under the name the message
+/// gives it.
+fn as_file(image: InlineImage, message: &Message) -> OutgoingAttachment {
+    let InlineImage { content_id, mime_type, data } = image;
+    let is_it = |part: &&Attachment| part.content_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&content_id));
+    let named = message.attachments.listed().iter().find(is_it).map(|part| part.name.trim());
+    let name = named.filter(|name| !name.is_empty()).map_or_else(
+        || mime_type.split_once('/').map_or_else(|| "image".to_owned(), |(_, kind)| format!("image.{kind}")),
+        str::to_owned,
+    );
+    OutgoingAttachment { name, mime_type, data }
+}
+
+/// A message from `account`, else the first account, that says `saying` alone, and `alert` over it;
+/// none without an account.
 fn blank(
     store: &MailStore,
     account: Option<AccountId>,
     id: DraftId,
+    saying: String,
     alert: Asking,
 ) -> Option<(Writing, Option<Asking>)> {
     let account = account.and_then(|a| store.account(a)).or_else(|| store.accounts().first())?;
-    let draft = Draft::start(id, &Prefill::default(), account);
+    let draft = Draft::start(id, &Prefill { body: saying, ..Prefill::default() }, account);
     Some((Writing::new(draft, None), Some(alert)))
 }
 
@@ -314,8 +371,8 @@ fn draft_incomplete(missing: &[String]) -> Asking {
 fn formatting_not_kept() -> Asking {
     Asking::alert(
         "Formatting Not Kept",
-        "This draft was written with formatting, which Ore doesn’t edit. It opens as plain text, and saving a change \
-         replaces the formatted copy.",
+        "This draft was written with formatting, which Ore doesn’t edit. It opens as plain text, its pictures as \
+         files, and saving a change replaces the formatted copy.",
     )
 }
 

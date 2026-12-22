@@ -7,7 +7,7 @@ use ore_ai::AskId;
 use ore_core::document::SourceId;
 use ore_core::{Address, Document, Draft, DraftId, MailStore, MessageId, Timestamp};
 use ore_feature_composer::{ComposerHost, ComposerId, Dock, FileBatch};
-use ore_feature_reader::Picture;
+use ore_feature_reader::{Picture, Reading};
 
 use crate::App;
 use crate::app::Purpose;
@@ -83,5 +83,9 @@ impl ComposerHost for App {
 
     fn answers_here(&self, message: MessageId) -> bool {
         self.reads_conversation_of(message)
+    }
+
+    fn awaits_text_of(&self, message: MessageId) -> bool {
+        matches!(self.bodies.reading(message), Reading::Pending)
     }
 }

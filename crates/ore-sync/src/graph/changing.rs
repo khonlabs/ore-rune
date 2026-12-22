@@ -110,12 +110,14 @@ pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<R
 }
 
 /// Has Outlook send `message` to its envelope's recipients, those its To and Cc don't name as Bcc.
-pub(super) fn send(api: &Api, message: &Built) -> Result<(), SendError> {
+/// Gives the name of the copy Outlook keeps in Sent where it is known: one sent as a draft keeps
+/// the draft's, as ids outlive moves; of one sent whole, Outlook says nothing but that it took it.
+pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
     let source = adding_bcc(&message.bytes, &message.envelope);
     let fitted = fit(&source).map_err(SendError::TurnedBack)?;
     if fitted.parts.is_empty() {
         api.create("/me/sendMail", "text/plain", STANDARD.encode(&fitted.source).into_bytes())?;
-        return Ok(());
+        return Ok(None);
     }
     // A try before this one may have left its draft: it never went, as this one goes now.
     remove_left(api, &message.message_id).map_err(SendError::TurnedBack)?;
@@ -126,7 +128,7 @@ pub(super) fn send(api: &Api, message: &Built) -> Result<(), SendError> {
         // Not sent, it would linger among the person's drafts.
         api.delete(&format!("/me/messages/{}", segment(draft.as_str()))).ok();
     }
-    sent.map(drop)
+    sent.map(|_| Some(draft))
 }
 
 /// A message as requests carry it.

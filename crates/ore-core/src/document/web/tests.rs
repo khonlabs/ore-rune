@@ -25,6 +25,22 @@ fn sentence_punctuation_is_not_part_of_an_address() {
 }
 
 #[test]
+fn punctuation_no_space_goes_before_ends_an_address() {
+    for text in [
+        "见https://x.example/a，谢谢",
+        "（https://x.example/a）",
+        "「https://x.example/a」です。",
+        "“https://x.example/a”",
+    ] {
+        assert_eq!(found(text), ["https://x.example/a"], "{text}");
+    }
+    assert_eq!(
+        found("https://x.example/a。https://y.example/東京。"),
+        ["https://x.example/a", "https://y.example/東京"]
+    );
+}
+
+#[test]
 fn a_long_run_of_brackets_is_trimmed_in_one_pass() {
     let text = format!("https://x.example/{}", ")".repeat(200_000));
     assert_eq!(found(&text), ["https://x.example/"]);

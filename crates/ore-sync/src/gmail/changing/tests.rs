@@ -361,6 +361,29 @@ fn a_message_whose_answer_never_came_may_have_gone() {
 }
 
 #[test]
+fn a_message_gmail_failed_on_may_have_gone_but_one_it_was_too_busy_for_didnt() {
+    let gmail = Gmail::new();
+    let mut transport = testing::account(&gmail).transport();
+    for status in [500, 502, 504] {
+        gmail.fail_with(status, r#"{"error":{"message":"Internal error encountered."}}"#);
+        let sent = transport.send(&note("me@gmail.com"));
+        assert!(matches!(sent, Err(SendError::Uncertain(_))), "{status}: {sent:?}");
+    }
+    gmail.fail_with(503, r#"{"error":{"message":"The service is currently unavailable."}}"#);
+    let sent = transport.send(&note("me@gmail.com"));
+    assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{sent:?}");
+}
+
+#[test]
+fn a_draft_gmail_failed_on_is_saved_again_later() {
+    let gmail = Gmail::new();
+    let mut session = testing::account(&gmail).session();
+    let (save, source) = draft(None, None);
+    gmail.fail_with(500, "");
+    assert!(matches!(session.save_draft(&save, &source), Err(ServerError::Unavailable(_))));
+}
+
+#[test]
 fn a_message_gmail_took_went_though_its_answer_cant_be_read() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();

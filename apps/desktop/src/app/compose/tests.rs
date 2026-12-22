@@ -182,6 +182,23 @@ fn command_r_and_r_answer_the_open_message_while_nothing_takes_typing() {
 }
 
 #[test]
+fn what_is_typed_as_a_reply_opens_is_written_in_it_and_acts_on_no_mail() {
+    let (app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    let filed = |rt: &Runtime<App>| rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX)).contains(&open);
+    // Before the disk has read what it quotes: each of these letters acts on the mail otherwise.
+    press(&mut rt, Key::Text("r".to_owned()), rune::Mods::default());
+    for letter in ["e", "c", "s"] {
+        press(&mut rt, Key::Text(letter.to_owned()), rune::Mods::default());
+    }
+    settle(&mut rt, &woken);
+    assert!(filed(&rt), "not archived");
+    rt.update(|app, _| composer::leave_all(app));
+    let says = |id: &MessageId| rt.state.store.draft(*id).is_some_and(|draft| draft.text.starts_with("ecs"));
+    assert!(drafts(&rt.state, fixture::WORK_DRAFTS).iter().any(says), "all of it is in the reply");
+}
+
+#[test]
 fn a_forward_carries_the_files_of_the_message_it_forwards() {
     let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
     let (mut rt, woken) = window(app);
@@ -216,6 +233,41 @@ fn a_forward_shows_the_message_it_forwards_as_it_was_written_with_its_pictures()
     rt.update(|app, _| app.dock = ore_feature_composer::Dock::default());
     settle(&mut rt, &woken);
     assert!(rt.state.bodies.enclosed_page(composer).is_none(), "let go once no composer shows it");
+}
+
+/// Whether element `key` stands in what shows of the page of `open`, once what moves has come to
+/// rest.
+fn shows_on_the_page(rt: &mut Runtime<App>, open: MessageId, key: &str) -> bool {
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    let rect = |key: &str| {
+        let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
+        element.unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let ([_, top, _, height], [_, at, _, tall]) = (rect(&format!("reader-{}", open.0)), rect(key));
+    top <= at && at + tall <= top + height
+}
+
+#[test]
+fn a_forward_of_a_long_message_shows_whom_it_goes_to_not_its_end() {
+    let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "reader-forward");
+    assert!(shows_on_the_page(&mut rt, open, "composer-1-to"));
+    assert!(shows_on_the_page(&mut rt, open, "composer-1-body"));
+}
+
+#[test]
+fn an_answer_asked_for_before_the_message_is_read_shows_once_it_is() {
+    for answer in [Answer::Reply, Answer::Forward] {
+        let (mut app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
+        assert!(composer::open(&mut app, Request::Answer(open, answer)));
+        let (mut rt, woken) = window(app);
+        settle(&mut rt, &woken);
+        assert!(shows_on_the_page(&mut rt, open, "composer-1-body"), "{answer:?}");
+    }
 }
 
 #[test]
@@ -394,13 +446,46 @@ Content-Transfer-Encoding: base64\r\n\
 JVBERi0xLjQK\r\n\
 --cut--\r\n";
 
+/// "Plans" as Apple Mail writes it: a page that shows a logo of its own, and a photo after it.
+const ILLUSTRATED: &str = "Subject: Plans\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"cut\"\r\n\
+\r\n\
+--cut\r\n\
+Content-Type: multipart/related; boundary=\"in\"\r\n\
+\r\n\
+--in\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<p>The full plan</p><img src=\"cid:My%20Logo@x\">\r\n\
+--in\r\n\
+Content-Type: image/png; name=\"logo.png\"\r\n\
+Content-ID: <My Logo@x>\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+iVBORw==\r\n\
+--in--\r\n\
+--cut\r\n\
+Content-Type: image/jpeg; name=\"beach.jpg\"\r\n\
+Content-Disposition: inline; filename=\"beach.jpg\"\r\n\
+Content-ID: <Beach@x>\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+/9j/4AAQ\r\n\
+--cut--\r\n";
+
 /// A server with an Inbox and a Trash, "Plans" in the Trash.
 fn keeping_plans() -> DemoServer {
+    keeping(PLANS)
+}
+
+/// The same server, `source` the whole of "Plans".
+fn keeping(source: &str) -> DemoServer {
     let server = DemoServer::new(vec![
         RemoteMailbox::new(RemoteMailboxId::new("INBOX"), MailboxRole::Inbox, "INBOX"),
         RemoteMailbox::new(RemoteMailboxId::new("Trash"), MailboxRole::Trash, "Trash"),
     ]);
-    server.put_whole(plans(), PLANS.as_bytes().to_vec());
+    server.put_whole(plans(), source.as_bytes().to_vec());
     server
 }
 
@@ -445,6 +530,21 @@ fn a_forward_of_mail_on_its_server_carries_the_file_its_server_didnt_list() {
     assert!(shows(&rt, "the budget on the last"));
     assert!(shows(&rt, "plan.pdf"), "its file is attached: {:?}", texts(&rt));
     assert!(!shows(&rt, "Forward Incomplete"));
+}
+
+#[test]
+fn a_forward_carries_each_picture_once_in_its_page_or_as_a_file() {
+    let server = keeping(ILLUSTRATED);
+    let (mut rt, woken) = synced(&server);
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    assert!(shows(&rt, "beach.jpg"), "the photo is a file of its own: {:?}", texts(&rt));
+    assert!(!shows(&rt, "logo.png"), "what the page shows is not");
+    let (_, enclosure) = rt.state.dock.enclosures().next().expect("a forward encloses");
+    let html = "<p>The full plan</p><img src=\"cid:my=20logo@x\">";
+    assert_eq!(enclosure.html.as_deref().map(str::trim), Some(html), "the photo is not in the page too");
+    let named: Vec<&str> = enclosure.images.iter().map(|image| image.content_id.as_str()).collect();
+    assert_eq!(named, ["my=20logo@x"], "under the name the page shows it by");
 }
 
 #[test]

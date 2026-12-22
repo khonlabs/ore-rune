@@ -8,23 +8,27 @@
 //! certificate is checked the way the system checks a browser's. The one exception is an API on
 //! this computer itself (a model the person runs here), which may be plain `http:`: nothing
 //! between Ore and it can read what goes, and it is never redirected elsewhere or sent through a
-//! proxy. A picture is given up after
-//! [`TIMEOUT`] and read up to [`MAX_PICTURE`] bytes; an API's answer, which can carry a whole
-//! message, after [`API_TIMEOUT`] and up to [`MAX_ANSWER`]. A request tells the server as little as
-//! it can: no cookies, no referrer, and the most common user agent rather than Ore and its version.
+//! proxy. A picture is given up after [`TIMEOUT`] and read up to [`MAX_PICTURE`] bytes. What goes
+//! to an API and what it answers can carry a whole message, which takes a slow connection as long
+//! as it takes: it is given up only once the connection stands still ([`STUCK`], [`QUIET`]), and an
+//! answer read up to [`MAX_ANSWER`]. A request tells the server as little as it can: no cookies, no
+//! referrer, and the most common user agent rather than Ore and its version.
 
 #![forbid(unsafe_code)]
 
 mod http;
+mod reaching;
 pub mod stream;
 
-pub use http::{API_TIMEOUT, Http, MAX_ANSWER, Method, Request, Response};
+pub use http::{Http, MAX_ANSWER, Method, QUIET, Request, Response, STUCK};
 
 use std::fmt;
 use std::time::Duration;
 
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
+
+use reaching::NotReached;
 
 /// The longest a request takes, from connecting to its last byte.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
@@ -73,17 +77,13 @@ impl Web {
         };
         let pictures = base().timeout_global(Some(TIMEOUT)).build();
         // An API's refusal is an answer to read, not a failure: its body says why.
-        let api = base().timeout_global(Some(API_TIMEOUT)).http_status_as_error(false).build();
+        let service =
+            || base().timeout_per_write(Some(STUCK)).timeout_per_read(Some(QUIET)).http_status_as_error(false);
+        let api = service().build();
         // Plain http, so only to this computer: no redirect may take it elsewhere, and no proxy
         // may carry it.
-        let local = base()
-            .https_only(false)
-            .proxy(None)
-            .max_redirects(0)
-            .timeout_global(Some(API_TIMEOUT))
-            .http_status_as_error(false)
-            .build();
-        Self { agent: pictures.new_agent(), api: api.new_agent(), local: local.new_agent() }
+        let local = service().https_only(false).proxy(None).max_redirects(0).build();
+        Self { agent: reaching::agent(pictures), api: reaching::agent(api), local: reaching::agent(local) }
     }
 }
 
@@ -133,30 +133,23 @@ impl From<ureq::Error> for FetchError {
             ureq::Error::RequireHttpsOnly(_) => Self::NotSecure,
             ureq::Error::StatusCode(status) => Self::Status(status),
             ureq::Error::BodyExceedsLimit(_) => Self::TooLarge,
-            err if before_asking(&err) => Self::Unreachable(err.to_string()),
+            err if was_not_asked(&err) => Self::Unreachable(err.to_string()),
             err => Self::Unanswered(err.to_string()),
         }
     }
 }
 
-/// Whether `err` stopped a request before any of it went: the server's name not found, a
-/// connection not made or not trusted, or an address that is no address. Any other failure, the
-/// connection broken or too slow once made, may have come after the server had the request.
-fn before_asking(err: &ureq::Error) -> bool {
-    use std::io::ErrorKind;
+/// Whether `err` stopped a request before the server it names could do anything with it: no server
+/// was reached ([`NotReached`]), the request couldn't be made, or the server only said to ask
+/// elsewhere. Any other failure, the connection broken or standing still once made, may have come
+/// after the server had the request.
+fn was_not_asked(err: &ureq::Error) -> bool {
     match err {
-        ureq::Error::Io(io) => matches!(
-            io.kind(),
-            ErrorKind::ConnectionRefused
-                | ErrorKind::NetworkUnreachable
-                | ErrorKind::HostUnreachable
-                | ErrorKind::NetworkDown
-                | ErrorKind::AddrNotAvailable
-        ),
-        ureq::Error::Timeout(timeout) => matches!(timeout, ureq::Timeout::Resolve | ureq::Timeout::Connect),
-        ureq::Error::Protocol(_) => false,
-        // Making the request, finding the server and trusting it all come before it goes.
-        _ => true,
+        ureq::Error::Other(why) => why.is::<NotReached>(),
+        ureq::Error::BadUri(_) | ureq::Error::Http(_) => true,
+        ureq::Error::ConnectionFailed | ureq::Error::TlsRequired => true,
+        ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => true,
+        _ => false,
     }
 }
 

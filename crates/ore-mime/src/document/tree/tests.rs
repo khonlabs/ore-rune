@@ -123,10 +123,13 @@ fn an_element_holds_words_alone_when_all_inside_it_marks_words() {
 
 #[test]
 fn style_sheets_and_meta_tags_are_found_wherever_they_are() {
-    let tree =
-        Tree::parse(r#"<style>a {}</style><p>x</p><style>b {}</style><meta name="color-scheme" content="dark">"#);
-    let sheets: Vec<String> = tree.elements("style").map(|(_, text)| text).collect();
-    assert_eq!(sheets, ["a {}", "b {}"]);
+    let tree = Tree::parse(
+        r#"<style>a {}</style><p>x</p><style media=" print ">b {}</style><style media="">c {}</style>
+            <meta name="color-scheme" content="dark">"#,
+    );
+    let sheets: Vec<(Option<&str>, String)> = tree.sheets().collect();
+    let sheets: Vec<(Option<&str>, &str)> = sheets.iter().map(|(media, text)| (*media, text.as_str())).collect();
+    assert_eq!(sheets, [(None, "a {}"), (Some("print"), "b {}"), (None, "c {}")]);
     let meta = tree.elements("meta").next().map(|(tag, _)| tag.attribute("content").map(str::to_owned));
     assert_eq!(meta, Some(Some("dark".to_owned())));
 }

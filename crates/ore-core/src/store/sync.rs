@@ -224,7 +224,8 @@ impl MailStore {
     /// Whether `copy`, named `draft` (its draft id) by the server, which got it at `received`, is
     /// a copy of a draft written here, and takes it as one: the draft's own, kept as its copy
     /// while the draft says what it says, or another in Drafts, an upload in doubt left there,
-    /// which goes from the server. `known` is the message of its name here.
+    /// which goes from the server. So does one of a draft that has left the account since: sent, it
+    /// would otherwise come back as a draft to send. `known` is the message of its name here.
     fn is_drafts_copy(
         &mut self,
         account: AccountId,
@@ -240,20 +241,18 @@ impl MailStore {
             }
             return own;
         }
-        let in_drafts = self.mailbox_with_role(account, MailboxRole::Drafts).map(|drafts| drafts.id);
-        let Some(id) = draft
-            .filter(|_| in_drafts.is_some_and(|drafts| copy.mailboxes.binary_search(&drafts).is_ok()))
-            .and_then(|draft| self.draft_message(draft))
-            .filter(|id| self.messages.get(id).is_some_and(|m| m.account == account))
-        else {
-            return false;
-        };
-        if self.servers.copy(id).is_some() {
+        let drafts = self.mailbox_with_role(account, MailboxRole::Drafts).map(|drafts| drafts.id);
+        let in_drafts = drafts.is_some_and(|drafts| copy.mailboxes.binary_search(&drafts).is_ok());
+        let Some(draft) = draft.filter(|_| in_drafts) else { return false };
+        let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
+        match own {
+            Some(id) if self.servers.copy(id).is_none() => {
+                self.keep_copy(account, id, copy.clone());
+                self.changed_here(id, received);
+            }
+            None if !self.servers.departed.contains(&(account, draft.clone())) => return false,
             // Due at once: it was there to delete from the moment the server had it.
-            self.doom_named(account, copy.reference.clone(), received);
-        } else {
-            self.keep_copy(account, id, copy.clone());
-            self.changed_here(id, received);
+            Some(_) | None => self.doom_named(account, copy.reference.clone(), received),
         }
         true
     }

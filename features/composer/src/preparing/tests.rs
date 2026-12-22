@@ -1,0 +1,112 @@
+use ore_core::{Answer, DraftId, MessageId};
+use rune::{Key, Runtime};
+
+use crate::tests::{Host, click, command, focused, message, only, read_original, settle, type_text, window};
+use crate::writing::Field;
+use crate::{Request, follow_reader, open};
+
+/// A window where `answer` to the lunch message, written under it, waits for what it says.
+fn waiting(answer: Answer) -> (Runtime<Host>, MessageId) {
+    let mut rt = window();
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| host.reading = host.store.conversation(lunch).to_vec());
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, answer))));
+    settle(&mut rt);
+    (rt, lunch)
+}
+
+/// What the message answered says came.
+fn come(rt: &mut Runtime<Host>) {
+    let composer = rt.state.reads[0].0;
+    rt.update(|host, _| read_original(host, composer, "Lunch?".to_owned()));
+    settle(rt);
+}
+
+#[test]
+fn what_is_typed_ahead_is_in_the_reply_as_it_starts_and_goes_on_from_there() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday ");
+    type_text(&mut rt, "works");
+    come(&mut rt);
+    let writing = only(&rt);
+    assert!(writing.draft.text.starts_with("Friday works"), "{:?}", writing.draft.text);
+    assert!(writing.draft.enclosure.is_some(), "over what it quotes");
+    assert_eq!(focused(writing), Some(Field::Body));
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_some(), "kept at once");
+    type_text(&mut rt, " for me.");
+    assert!(only(&rt).draft.text.starts_with("Friday works for me."));
+}
+
+#[test]
+fn who_a_forward_goes_to_can_be_typed_ahead() {
+    let (mut rt, _) = waiting(Answer::Forward);
+    assert!(rt.find("composer-1-to").is_some());
+    type_text(&mut rt, "nok@ore.example, plo");
+    come(&mut rt);
+    let writing = only(&rt);
+    assert_eq!(writing.draft.to, "nok@ore.example, plo");
+    assert_eq!(writing.edit(Field::To).pills().count(), 1, "the one finished is a chip");
+    assert_eq!(focused(writing), Some(Field::To));
+}
+
+#[test]
+fn a_list_put_in_a_forward_ahead_of_its_start_keeps_each_address_apart() {
+    let (mut rt, _) = waiting(Answer::Forward);
+    rt.paste("a@x.com\nb@y.com\n");
+    settle(&mut rt);
+    let to = rt.find("composer-1-to").expect("To");
+    rt.drop_text("c@z.com\nd@z.com", Some(to));
+    settle(&mut rt);
+    come(&mut rt);
+    assert_eq!(only(&rt).draft.to, "a@x.com, b@y.com, c@z.com, d@z.com");
+    assert_eq!(only(&rt).edit(Field::To).pills().count(), 4);
+}
+
+#[test]
+fn a_draft_written_elsewhere_isnt_typed_in_before_its_words_are_there() {
+    let mut rt = window();
+    let elsewhere = message(&rt.state.store, "lunch-re@example.com");
+    rt.update(|host, _| assert!(open(host, Request::Edit(elsewhere))));
+    settle(&mut rt);
+    assert!(rt.find("composer-1-body").is_none(), "nothing shows where its words will be but that they come");
+    type_text(&mut rt, "PS");
+    let composer = rt.state.reads[0].0;
+    rt.update(|host, _| read_original(host, composer, "Regards, Ann".to_owned()));
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.text, "Regards, Ann");
+    assert_eq!(rt.state.saves, 0, "as it was");
+}
+
+#[test]
+fn an_answer_nothing_was_typed_in_starts_with_nothing_to_keep() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    come(&mut rt);
+    assert_eq!(rt.state.saves, 0);
+}
+
+#[test]
+fn what_is_typed_ahead_is_not_lost_as_the_answer_is_left_or_closed() {
+    let (mut rt, lunch) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday works");
+    rt.update(|host, _| {
+        host.reading.clear();
+        follow_reader(host);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.dock.composers().len(), 1, "it waits with its conversation");
+    come(&mut rt);
+    rt.update(|host, _| host.reading = host.store.conversation(lunch).to_vec());
+    settle(&mut rt);
+    assert!(only(&rt).draft.text.starts_with("Friday works"));
+
+    let (mut rt, _) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday works");
+    rt.update(|host, _| {
+        let id = host.dock.composers()[0].id;
+        host.dock.pop_out(id);
+    });
+    settle(&mut rt);
+    click(&mut rt, "composer-1-close");
+    assert!(rt.find("composer-1-close-dialog").is_some(), "asked first, as it is kept nowhere yet");
+    command(&mut rt, Key::Escape, false, false);
+}

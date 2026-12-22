@@ -9,11 +9,14 @@
 //! every message printed; no form goes anywhere and no `<base>` moves the links. A message's own
 //! pictures go inside the page as `data:` addresses. Linear in the mail however it is crafted.
 
+use std::collections::HashSet;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use ore_core::{Body, InlineImage};
+use ore_core::Body;
 
-use crate::enclosing::{enclosable, is_plain_id, lines};
+use crate::document::enclosed;
+use crate::enclosing::lines;
 use crate::linkify::escape_into;
 
 /// A conversation to print.
@@ -84,7 +87,7 @@ pub fn page(printout: &Printout, bodies: &[Option<Body>], nonce: &str) -> String
         head(message, &mut html);
         html.push_str("<div class=\"ore-body\">");
         match bodies.get(index).and_then(Option::as_ref) {
-            Some(body) => said(body, &mut html),
+            Some(body) => said(body, index, &mut html),
             None => {
                 html.push_str("<div class=\"ore-preview\">");
                 escape_into(&message.preview, &mut html);
@@ -122,72 +125,27 @@ fn head(message: &Printed, html: &mut String) {
     }
 }
 
-/// What `body` says: its HTML without scripts or `<meta>` tags, its pictures inside it, else its
-/// text as lines.
-fn said(body: &Body, html: &mut String) {
-    match (&body.html, &body.text) {
-        (Some(document), _) => html.push_str(&with_pictures(&without_meta(&enclosable(document)), &body.images)),
-        (None, Some(text)) => html.push_str(&lines(text)),
-        (None, None) => html.push_str(&lines(&body.plain)),
-    }
-}
-
-/// `html` without its `<meta>` tags, which could send the page elsewhere (`refresh`).
-fn without_meta(html: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let mut out = String::with_capacity(html.len());
-    let mut copied = 0;
-    let mut at = 0;
-    while let Some(found) = lower[at..].find("<meta") {
-        let start = at + found;
-        let after = lower.as_bytes().get(start + 5);
-        at = start + 5;
-        if !after.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/')) {
-            continue;
+/// What `body`, the `place`th message's, says: its HTML with its styles kept to it and its pictures
+/// inside it, else its text as lines.
+fn said(body: &Body, place: usize, html: &mut String) {
+    let picture = |id: &str| {
+        let image = body.images.iter().find(|image| image.content_id == id)?;
+        is_picture(&image.mime_type)
+            .then(|| format!("data:{};base64,{}", image.mime_type.to_ascii_lowercase(), STANDARD.encode(&image.data)))
+    };
+    let page =
+        body.html.as_deref().and_then(|page| enclosed(page, &format!("ore-page-{place}"), &HashSet::new(), picture));
+    match page {
+        Some(page) => {
+            if !page.styles.is_empty() {
+                html.push_str("<style>");
+                html.push_str(&page.styles);
+                html.push_str("</style>");
+            }
+            html.push_str(&page.page);
         }
-        let end = lower[start..].find('>').map_or(html.len(), |gt| start + gt + 1);
-        out.push_str(&html[copied..start]);
-        copied = end;
-        at = end;
+        None => html.push_str(&lines(body.text.as_deref().unwrap_or(&body.plain))),
     }
-    out.push_str(&html[copied..]);
-    out
-}
-
-/// `html`, whose `cid:` addresses are bare and lowercase ([`enclosable`]), with each of `images`
-/// it shows as a `data:` address in its place.
-fn with_pictures(html: &str, images: &[InlineImage]) -> String {
-    if images.is_empty() {
-        return html.to_owned();
-    }
-    let bytes = html.as_bytes();
-    let mut out = String::with_capacity(html.len());
-    let mut copied = 0;
-    let mut index = 0;
-    while let Some(offset) = memchr::memchr(b':', &bytes[index..]) {
-        let colon = index + offset;
-        index = colon + 1;
-        if colon < 3 || !bytes[colon - 3..colon].eq_ignore_ascii_case(b"cid") {
-            continue;
-        }
-        let length = bytes[index..]
-            .iter()
-            .position(|b| !b.is_ascii_graphic() || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'(' | b')'))
-            .unwrap_or(bytes.len() - index);
-        let id = &html[index..index + length];
-        let image = images.iter().find(|image| is_plain_id(id) && image.content_id == id);
-        if let Some(image) = image.filter(|image| is_picture(&image.mime_type)) {
-            out.push_str(&html[copied..colon - 3]);
-            out.push_str("data:");
-            out.push_str(&image.mime_type.to_ascii_lowercase());
-            out.push_str(";base64,");
-            STANDARD.encode_string(&image.data, &mut out);
-            copied = index + length;
-        }
-        index += length;
-    }
-    out.push_str(&html[copied..]);
-    out
 }
 
 /// Whether `mime_type` is a picture a page shows, and no more: a `data:` address of another

@@ -34,6 +34,20 @@ const ALLOW: &[AllowRow] = &[
         "an answer switched to another way takes the last way's place at once, as a message the reader steps to does",
     ),
     AllowRow::new(
+        "pixel-jitter",
+        "composer-1-inline",
+        "composer-1-answer-forward",
+        "the message a forward encloses is read on another thread, and lands at once under what is written",
+    )
+    .max(1),
+    AllowRow::new(
+        "jerk",
+        "reader/reader-3/#0",
+        "composer-1-answer-forward",
+        "the page grows by the message a forward encloses, which lands at once, below what is in view",
+    )
+    .max(1),
+    AllowRow::new(
         "ink-overlap",
         "content/label",
         "composer-1-answer-forward",

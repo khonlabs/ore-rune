@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use ore_core::InlineImage;
+
 use super::*;
 
 fn printout(remote: [bool; 2]) -> Printout {
@@ -47,7 +49,7 @@ fn the_page_runs_only_its_own_script_and_loads_from_the_web_only_where_every_mes
     assert!(guarded.contains("img-src data: ;"), "pictures on the web stay there: {guarded}");
     assert!(!guarded.contains("steal()</script>"), "the mail's script is gone");
     assert!(!guarded.contains("refresh"), "no meta sends the page elsewhere");
-    assert!(guarded.contains("p{color:red}"), "its look is kept");
+    assert!(guarded.contains(".ore-page-0 p { color: red }"), "its look is kept, and kept to it");
     assert!(guarded.contains("<script nonce=\"n0nce\">"), "the page asks to print");
 
     assert!(page_of([true, true]).contains("img-src data: https: http:;"));
@@ -68,6 +70,5 @@ fn a_messages_own_pictures_go_inside_the_page() {
     };
     let page = page(&printout([false, false]), &[Some(body), None], "n");
     assert!(page.contains("<img src=\"data:image/png;base64,iVBORw==\">"), "{page}");
-    assert!(page.contains("<img src=\"cid:logo@x2\">"), "one it doesn't carry stays as it was");
-    assert!(page.contains("<img src=\"cid:page\">"), "nothing but a picture goes in as one");
+    assert_eq!(page.matches("<img").count(), 1, "nothing but a picture it carries goes in as one: {page}");
 }

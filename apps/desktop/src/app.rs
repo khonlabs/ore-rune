@@ -626,6 +626,7 @@ impl App {
             && self.files.transfers().is_idle()
             && self.sources.is_idle()
             && self.dock.is_settled()
+            && !self.disk.is_noting()
             && self.mailer.is_idle()
             && self.unsubscribing.is_idle()
             && self.syncs.is_idle()

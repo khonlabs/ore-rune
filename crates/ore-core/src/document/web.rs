@@ -26,9 +26,13 @@ pub fn web_addresses(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
-/// Whether `c` ends a web address in text: whitespace, `<`, `>` or `"`.
+/// Whether `c` ends a web address in text: whitespace, `<`, `>`, a quotation mark, or the
+/// punctuation of Chinese and Japanese, which no space parts from the words it follows. A browser
+/// writes none of them in an address as they are.
 fn ends_web_address(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '<' | '>' | '"')
+    c.is_whitespace()
+        || matches!(c, '<' | '>' | '"' | '“' | '”' | '‘' | '’' | '«' | '»' | '…')
+        || matches!(c, '、' | '。' | '〈'..='】' | '〔'..='〛' | '，' | '；' | '：' | '！' | '？' | '（' | '）' | '｡' | '､')
 }
 
 /// Where `url` ends without the punctuation of the sentence around it: a trailing `.`, `,`, `;`,

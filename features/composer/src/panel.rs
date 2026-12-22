@@ -3,11 +3,11 @@
 
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
-use crate::dock::{Composer, ComposerId, Dock, Seat};
+use crate::dock::{Composer, ComposerId, Dock, Seat, Stage};
 use crate::leaving::close;
-use crate::{ComposerHost, Layers, fields, keys, sheet};
+use crate::{ComposerHost, Layers, fields, keys, preparing, sheet};
 
 /// The message's least height in lines: enough to fill a composer in the corner below its
 /// fields, so a press anywhere there lands in it.
@@ -200,8 +200,8 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
         panel = panel
             .on_press(move |host: &mut H| host.dock_mut().bring_forward(id))
             .child(el().w_full().h(1.0).fill(c.border_muted));
-        panel = match composer.writing() {
-            Some(writing) => {
+        panel = match &composer.stage {
+            Stage::Writing(writing) => {
                 let head = fields::header(host, id, writing, scheme, layer);
                 let message = sheet::message(host, id, writing, head, BODY_ROWS, scheme);
                 panel
@@ -211,11 +211,9 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                     .child(message.grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
                     .children(sheet::foot(host, id, writing, scheme, layer))
             }
-            // Until what it starts from is read, a reply or a draft written elsewhere takes no
-            // typing, which that would write over.
-            None => panel.child(
-                col().key(id.key("preparing")).w_full().grow(1.0).center().child(Loader::new().size(20.0).build(k)),
-            ),
+            Stage::Preparing(preparing) => {
+                panel.child(preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k))
+            }
         };
     }
     if composer.writing().is_some() {

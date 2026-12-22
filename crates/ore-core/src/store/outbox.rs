@@ -9,7 +9,9 @@ use jiff::Timestamp;
 
 use crate::outbox::{self, Effect, Event, Failure, Phase, Queued, Receipt, SentCopy};
 use crate::request::{self, Stage};
-use crate::{AccountId, Draft, MailStore, MailboxRole, MessageId, OutboxId, ServerError, Stamp, StoreError};
+use crate::{
+    AccountId, Draft, Flags, MailStore, MailboxRole, MessageId, OutboxId, Placement, ServerError, Stamp, StoreError,
+};
 
 impl MailStore {
     /// Sends `draft` from its account, stamped `stamp`: it leaves Drafts, and waits in the outbox,
@@ -93,10 +95,12 @@ impl MailStore {
     /// The server took message `id` at `at`, as `receipt` says: it leaves the outbox, and the copy
     /// Sent keeps is filed in its account's Sent, joining its conversation, unless a sync brought
     /// the server's own before its answer came. Where the server keeps no copy of what it sends,
-    /// the copy is to be filed there too, from `at` on ([`file_due`](Self::file_due)). Gives the
-    /// copy here; `None` when the account has no Sent, or the message wasn't on its way.
+    /// the copy is to be filed there too, from `at` on ([`file_due`](Self::file_due)). A message it
+    /// answers is marked answered. Gives the copy here; `None` when the account has no Sent, or the
+    /// message wasn't on its way.
     pub fn delivered(&mut self, id: OutboxId, receipt: &Receipt, at: Timestamp) -> Option<MessageId> {
         let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Sent) else { return None };
+        self.mark_answered(&queued.draft, at);
         if let Some(kept) = self.kept_copy(queued.account(), receipt) {
             return Some(kept);
         }
@@ -203,6 +207,23 @@ impl MailStore {
         self.next_queued = self.next_queued.max(copy.id.0);
         self.sent_copies.insert(copy.id, SentCopy { stage: copy.stage.reopened(), ..copy });
         Ok(())
+    }
+
+    /// Marks the message `draft` answers, wherever it is filed here, as answered at `at`: its
+    /// server keeps that for each app the person reads their mail in, where it can (IMAP).
+    fn mark_answered(&mut self, draft: &Draft, at: Timestamp) {
+        let Some(answered) = draft.in_reply_to.as_deref() else { return };
+        let marked: Vec<(MessageId, Placement)> = (self.accounts.iter())
+            .flat_map(|account| self.identified(account.id, answered))
+            .filter(|message| !message.flags.contains(Flags::ANSWERED))
+            .map(|message| {
+                let Placement { mailboxes, flags } = Placement::of(message);
+                (message.id, Placement { mailboxes, flags: flags.union(Flags::ANSWERED) })
+            })
+            .collect();
+        for (id, placement) in marked {
+            self.place(id, &placement, at);
+        }
     }
 
     /// Whether Ore files the copy of what `account` sends in its server's Sent: its server keeps

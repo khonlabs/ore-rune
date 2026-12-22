@@ -2,9 +2,9 @@
 //! shows, and Subject, each a quiet label beside its field over a hairline; then the message. The
 //! address fields suggest people as they are typed in ([`suggestions`]).
 
-use ore_core::{Account, AccountId, ends_line, joined_lines, pasted_entries};
+use ore_core::{Account, AccountId, ends_line, joined_lines};
 use ore_ui::{Scheme, space};
-use rune::{AutoComplete, ClipboardContent, El, KeyEvent, Tx, col, el, row, text};
+use rune::{AutoComplete, ClipboardContent, El, InputCause, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextInput};
 
 use crate::asking::{Asking, ask, stop_asking};
@@ -16,6 +16,8 @@ use crate::{ComposerHost, files, formatting, pictures, recipients, suggestions};
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
 /// A row's least height: a regular control's, on the 8 pt grid.
 const ROW_HEIGHT: f32 = 5.0 * space::GRID;
+/// What To shows while it is empty.
+const EXAMPLE: &str = "name@example.com";
 
 /// The rows above the message: who it goes to ([`recipients`]), then Subject.
 pub(crate) fn header<H: ComposerHost>(
@@ -88,7 +90,7 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .label(Field::Body.name())
         .reveal_caret_on_focus(true)
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
-        .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, Field::Body, tx.clock()))
+        .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, Field::Body, tx))
         .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| {
             entered(host, id, Field::Body, focused, tx.clock());
         })
@@ -102,6 +104,50 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
             files::expect(host, id, paths.to_vec(), Place::Text);
         })
         // In line with the header's labels.
+        .px(space::MD)
+        .py(space::SM)
+}
+
+/// `field` of a composer that waits to start, holding what the person types ahead in `edit`: where
+/// that field will be, and as tall, so it stays put as the composer starts.
+pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEdit, rows: usize, k: &Kit) -> El {
+    let entered = move |host: &mut H, focused: bool, _: &mut Tx| {
+        if focused && host.dock().front() != Some(id) {
+            host.dock_mut().bring_forward(id);
+        }
+    };
+    if field.takes_people() {
+        let input = TextInput::new(edit).plain().width(None).label(field.name()).spellcheck(false);
+        let input = input
+            .placeholder(EXAMPLE)
+            .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
+            .on_focus_change(entered)
+            .on_input_paste(move |host: &mut H, content: &ClipboardContent, _: &mut Tx| {
+                let lines = is_across_lines(content.text());
+                if lines {
+                    recipients::paste_words(host.dock_mut().ahead_mut(id), content.text());
+                }
+                lines
+            })
+            .build(k)
+            .key(id.key(key(field)))
+            .child(takes_drops().on_drop_text(move |host: &mut H, text: &str, _: &mut Tx| {
+                let ahead = host.dock_mut().ahead_mut(id);
+                ahead.set_caret(ahead.text.len());
+                recipients::paste_words(ahead, text);
+            }));
+        return col().w_full().px(space::MD).child(labelled(k, field.name(), input));
+    }
+    TextArea::new(edit)
+        .plain()
+        .width(None)
+        .wrap_anywhere()
+        .rows(rows)
+        .label(field.name())
+        .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
+        .on_focus_change(entered)
+        .build(k)
+        .key(id.key(key(field)))
         .px(space::MD)
         .py(space::SM)
 }
@@ -124,12 +170,12 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
     let mut input =
         TextInput::new(writing.edit(field)).plain().width(None).label(field.name()).reveal_caret_on_focus(true);
     input = match field {
-        Field::To => input.placeholder("name@example.com").spellcheck(false),
+        Field::To => input.placeholder(EXAMPLE).spellcheck(false),
         Field::Cc | Field::Bcc => input.spellcheck(false),
         Field::Subject => input.text_style(k.ty.ui_medium),
         Field::Body => input,
     };
-    if suggestions::takes_people(field) {
+    if field.takes_people() {
         input = input
             // A person's chip copies as their address, not the name it shows.
             .pill_copy_text(|entry| Some(entry.to_owned()))
@@ -142,8 +188,8 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
     input
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, field))
         .on_change(move |host: &mut H, tx: &mut Tx| {
-            typed(host, id, field, tx.clock());
-            if suggestions::takes_people(field) {
+            typed(host, id, field, tx);
+            if field.takes_people() {
                 suggestions::suggest(host, id, field);
             }
         })
@@ -161,9 +207,12 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
 /// together, where a header field has a rule of its own for them ([`dropped`]). It takes drops
 /// alone, so the pointer and the keyboard still reach the editor under it.
 fn drop_zone<H: ComposerHost>(id: ComposerId, field: Field) -> El {
-    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .a11y_hidden()
-        .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, field, text, tx))
+    takes_drops().on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, field, text, tx))
+}
+
+/// An element over all of the field it is in, drawing nothing.
+fn takes_drops() -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden()
 }
 
 /// Text dragged from another app and let go over composer `id`'s `field`: once the place in the
@@ -179,7 +228,7 @@ fn drop_text<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: 
 
 /// Puts `text`, dropped on `field`, in at byte `at` of its text, or after it when the pointer was
 /// past its words: in the message as it is, in Subject on one line ([`joined_lines`]). In an
-/// address field its lines are entries that join the field's after them ([`with_entries`]), as
+/// address field its lines are entries that join the field's after them ([`recipients::paste`]), as
 /// one placed inside another entry would break both. The field then has the keyboard, the caret
 /// after what went in, as a field that takes a drop does.
 fn dropped<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str, at: Option<usize>, now: f64) {
@@ -191,7 +240,8 @@ fn dropped<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &s
     let end = edit.text.len();
     let added = match field {
         Field::To | Field::Cc | Field::Bcc => {
-            recipients::add(edit, text);
+            edit.set_caret(end);
+            recipients::paste(edit, text);
             writing.focus(field);
             writing.typed(field, now);
             return;
@@ -217,25 +267,30 @@ fn editor_key(id: ComposerId, field: Field) -> String {
     format!("{}/{editor}", id.key(key(field)))
 }
 
-/// Pastes `text` across lines into header `field`, which holds one line: in Subject each break is a
-/// space, in an address field it starts the next entry, where the field alone would drop the
-/// breaks and run the words either side together. `false`, for the field's own paste, when there
-/// is no break.
+/// Pastes `text` across lines into header `field`, which holds one line, over what is selected there:
+/// in Subject each break is a space, in an address field it starts the next entry, where the field
+/// alone would drop the breaks and run the words either side together. `false`, for the field's own
+/// paste, when it is all on one line.
 fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str, now: f64) -> bool {
-    if !text.contains(ends_line) {
+    if !is_across_lines(text) {
         return false;
     }
     let Some(writing) = host.dock_mut().writing_mut(id) else { return true };
     match field {
         Field::To | Field::Cc | Field::Bcc => {
-            recipients::add(writing.edit_mut(field), &pasted_entries(text));
-            writing.typed(field, now);
+            recipients::paste(writing.edit_mut(field), text);
         }
         Field::Subject | Field::Body => {
             writing.edit_mut(field).paste(&joined_lines(text));
         }
     }
+    writing.typed(field, now);
     true
+}
+
+/// Whether `text` goes on past its first line.
+fn is_across_lines(text: &str) -> bool {
+    text.trim_matches(ends_line).contains(ends_line)
 }
 
 /// Shows or hides the Bcc row. It can't hide while anyone is in it: they would get the message
@@ -330,10 +385,16 @@ fn entered<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, focused:
     }
 }
 
-/// What the person typed in composer `id`'s `field` goes into its draft.
-fn typed<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, now: f64) {
-    if let Some(writing) = host.dock_mut().writing_mut(id) {
-        writing.typed(field, now);
+/// What the person typed in composer `id`'s `field` goes into its draft; what they undid there, or did
+/// again, does as it was, no address made a chip anew.
+fn typed<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, tx: &Tx) {
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
+    match tx.input_cause() {
+        Some(InputCause::Undo | InputCause::Redo) => writing.changed(field, tx.clock()),
+        _ => writing.typed(field, tx.clock()),
+    }
+    if field == Field::Body {
+        pictures::bring_along(host, id);
     }
 }
 

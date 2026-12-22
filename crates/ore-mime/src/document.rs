@@ -9,9 +9,11 @@
 //! [`MAX_NESTING`] deep.
 //!
 //! The page itself, as its sender laid it out, is made safe for a web view to lay out instead
-//! ([`original`]), by the same rules of what never runs or loads.
+//! ([`original`]), by the same rules of what never runs or loads; and so it is for another message to
+//! enclose ([`enclosed`]).
 
 mod css;
+mod enclosed;
 mod flow;
 mod html;
 mod original;
@@ -20,6 +22,7 @@ mod tree;
 
 use ore_core::{Body, Content, Document};
 
+pub(crate) use enclosed::enclosed;
 pub use original::{Original, original};
 
 /// The deepest boxes, rows, quotes, lists and tables nest; deeper ones are read as lines of their

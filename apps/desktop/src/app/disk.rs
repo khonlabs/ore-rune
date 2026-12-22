@@ -31,6 +31,9 @@
 //! ([`Disk::open`]), or set aside, its files moved into a backup, and a new one opened in its
 //! place ([`Disk::start_over`]).
 //!
+//! A message goes to its server once the disk has it on its way ([`Disk::note`]), so that one Ore is
+//! cut off in the middle of never goes again as if it hadn't left.
+//!
 //! A save that fails (a disk full or failing) is kept, and tried again with the next save, the
 //! later records standing over its own; until then, a body it holds is read from it. A save that
 //! removes an account is followed by a scrub of the file ([`Database::scrub`]), so nothing of its
@@ -39,21 +42,23 @@
 //! ([`Disk::close`]) saves the last changes and waits for the file to close, the one time the
 //! window waits on the disk: the app is going, and what isn't written then is lost.
 
+use std::collections::HashSet;
 use std::io::{self, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ore_ai::{AskId, ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, CalendarStore};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
-use ore_core::{Body, Changes, MailStore, MessageId, OutgoingAttachment};
+use ore_core::{Body, Changes, InlineImage, MailStore, MessageId, OutboxId, OutgoingAttachment};
 use ore_feature_composer::{ComposerId, Original};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
+use ore_mime::content_id;
 use ore_mime::enclosing::enclosable;
 use ore_mime::printout::{self, Printout};
 use ore_mime::text::quotable_text;
@@ -87,6 +92,9 @@ pub(crate) enum Done {
     /// A save failed, why; it's tried again with the next one. Said once, when saving starts to
     /// fail, not again for every save that fails after it.
     SaveFailed(String),
+    /// These messages may go to their servers: all sent before is dealt with, that they are on their
+    /// way too.
+    Noted(Vec<OutboxId>),
     /// A message's body: `None` where none was saved.
     Body(MessageId, Result<Option<Body>, String>),
     /// Of the messages asked about, those with no body here, in the order asked.
@@ -137,6 +145,8 @@ pub(crate) struct Disk {
     /// the thread can't.
     answers: Sender<Done>,
     finished: Receiver<Done>,
+    /// The messages that wait to go to their servers for the disk to have them on their way.
+    noting: Vec<OutboxId>,
     /// How many finds have been asked for, shared with the thread: a find that is no longer the
     /// last by its turn is skipped.
     finds: Arc<AtomicU64>,
@@ -150,6 +160,8 @@ enum Job {
         stamp: String,
     },
     Save(Box<Changes>, CalendarChanges),
+    /// Say that these messages, on their way in what was saved before, may go.
+    Note(Vec<OutboxId>),
     Body(MessageId),
     /// Say which of these messages have no body here.
     WithoutBodies(Vec<MessageId>),
@@ -182,12 +194,8 @@ enum Job {
         ask: AskId,
         files: Vec<FileRef>,
     },
-    /// Read `message`'s text and `files` for composer `composer`.
-    Original {
-        composer: ComposerId,
-        message: MessageId,
-        files: Vec<FileWanted>,
-    },
+    /// Read a message for composer `composer`.
+    Original(ComposerId, OriginalWanted),
     /// Remove these folders of files written out, and what they hold.
     Empty(Vec<PathBuf>),
     /// Read back what was kept of a domain's logo.
@@ -202,6 +210,16 @@ enum Job {
     /// Keep the chats with the assistant that changed, and forget those that are gone.
     Chats(Vec<ChatChange>),
     Close,
+}
+
+/// A message to read for a composer to start from.
+pub(crate) struct OriginalWanted {
+    pub(crate) message: MessageId,
+    /// The Content-IDs, normalized, of the files it lists: those Ore shows in its page go with the
+    /// files or not at all.
+    pub(crate) listed: HashSet<String>,
+    /// The files to read with it.
+    pub(crate) files: Vec<FileWanted>,
 }
 
 /// A file of a message to read whole for a composer: its part, and the name and type it goes out
@@ -227,7 +245,7 @@ impl Disk {
             wake,
             finds: finds.clone(),
         };
-        let mut disk = Self { jobs: Some(jobs), answers, finished, finds };
+        let mut disk = Self { jobs: Some(jobs), answers, finished, noting: Vec::new(), finds };
         match rune::task::serve("ore-disk", inbox, move |job| keeper.run(job)) {
             // Should the thread stop before it opens the mail, sending says so.
             Ok(()) => {
@@ -255,6 +273,40 @@ impl Disk {
         if !mail.is_empty() || !calendars.is_empty() {
             self.send(Job::Save(Box::new(mail), calendars));
         }
+    }
+
+    /// Says when `going`, messages whose servers are to have them, may go to them: once what was
+    /// saved before, that they are on their way, is written. It comes as [`Done::Noted`], and does
+    /// where that couldn't be written too: the person is told of it ([`Done::SaveFailed`]), and a
+    /// full disk keeps no one from sending mail. False when the disk can't take it: it is closed, or
+    /// its thread stopped.
+    pub(crate) fn note(&mut self, going: Vec<OutboxId>) -> bool {
+        let sent = self.send(Job::Note(going.clone()));
+        if sent {
+            self.noting.extend(going);
+        }
+        sent
+    }
+
+    /// Whether messages wait for the disk to have them on their way.
+    pub(crate) fn is_noting(&self) -> bool {
+        !self.noting.is_empty()
+    }
+
+    /// The messages that may go now that the disk has them on their way, those waiting for it given
+    /// until `deadline`: Ore is closing, and no one waits for anything else it finishes meanwhile.
+    pub(crate) fn noted_by(&mut self, deadline: Instant) -> Vec<OutboxId> {
+        let mut noted = Vec::new();
+        while self.is_noting()
+            && let Some(left) = deadline.checked_duration_since(rune::time::now())
+            && let Ok(done) = self.finished.recv_timeout(left)
+        {
+            if let Done::Noted(going) = done {
+                self.noting.retain(|id| !going.contains(id));
+                noted.extend(going);
+            }
+        }
+        noted
     }
 
     /// Reads `message`'s body; it comes as [`Done::Body`].
@@ -313,11 +365,11 @@ impl Disk {
         self.send(Job::Files { ask, files })
     }
 
-    /// Reads `message`'s text and its `files`, from what was saved before, for composer
-    /// `composer`; they come as [`Done::Original`]. What can't be read is left out of it, for the
+    /// Reads what `wanted` asks of a message, from what was saved before, for composer
+    /// `composer`; it comes as [`Done::Original`]. What can't be read is left out of it, for the
     /// composer to say. False when the disk can't take it: it is closed, or its thread stopped.
-    pub(crate) fn original(&mut self, composer: ComposerId, message: MessageId, files: Vec<FileWanted>) -> bool {
-        self.send(Job::Original { composer, message, files })
+    pub(crate) fn original(&mut self, composer: ComposerId, wanted: OriginalWanted) -> bool {
+        self.send(Job::Original(composer, wanted))
     }
 
     /// Removes `folders`, of files an earlier run wrote out, before the disk writes any more.
@@ -349,8 +401,13 @@ impl Disk {
     }
 
     /// What the disk finished since the last look.
-    pub(crate) fn finished(&self) -> impl Iterator<Item = Done> + '_ {
-        self.finished.try_iter()
+    pub(crate) fn finished(&mut self) -> impl Iterator<Item = Done> {
+        let Self { finished, noting, .. } = self;
+        finished.try_iter().inspect(|done| {
+            if let Done::Noted(going) = done {
+                noting.retain(|id| !going.contains(id));
+            }
+        })
     }
 
     /// Writes the stores' final changes and closes the file, waiting up to [`CLOSE_WAIT`] for
@@ -383,11 +440,15 @@ impl Disk {
         false
     }
 
-    /// The thread is gone: nothing more can be sent, and the window hears `why`.
+    /// The thread is gone: nothing more can be sent, and the window hears `why`. No message waits
+    /// for it any more.
     fn stopped(&mut self, why: String) {
         self.jobs = None;
-        // The receiving end is this disk's own, so it is there to take it.
+        // The receiving end is this disk's own, so it is there to take them.
         self.answers.send(Done::Failed(why)).ok();
+        if self.is_noting() {
+            self.answers.send(Done::Noted(self.noting.clone())).ok();
+        }
     }
 }
 
@@ -408,6 +469,7 @@ impl Keeper {
             Job::Open(source) => self.open(source),
             Job::StartOver { path, stamp } => self.start_over(path, &stamp),
             Job::Save(mail, calendars) => self.save(*mail, calendars),
+            Job::Note(going) => self.answer(Done::Noted(going)),
             Job::Body(message) => {
                 let body = self.body(message);
                 self.answer(Done::Body(message, body));
@@ -446,8 +508,8 @@ impl Keeper {
                 let read = files.iter().map(|file| self.file(file.message, &file.part).ok().flatten()).collect();
                 self.answer(Done::Files(ask, read));
             }
-            Job::Original { composer, message, files } => {
-                let original = self.original(message, files);
+            Job::Original(composer, wanted) => {
+                let original = self.original(wanted);
                 self.answer(Done::Original(composer, original));
             }
             Job::Empty(folders) => files::empty(&folders),
@@ -568,15 +630,22 @@ impl Keeper {
         files::write_whole(to, |out| database.write_file(file.message, &file.part, out).map_err(io::Error::other))
     }
 
-    /// What a composer starts from: `message`'s text, plain with its quotes marked, and `files`.
-    /// A body or a file that isn't here, or can't be read, is left out.
-    fn original(&self, message: MessageId, files: Vec<FileWanted>) -> Original {
+    /// What a composer starts from, as `wanted` asks: a message's text, plain with its quotes
+    /// marked, its HTML with the pictures that shows, and its files. A body or a file that isn't
+    /// here, or can't be read, is left out.
+    fn original(&self, wanted: OriginalWanted) -> Original {
+        let OriginalWanted { message, listed, files } = wanted;
         let body = self.body(message).ok().flatten();
         let mut original = Original::default();
         if let Some(body) = body {
             original.text = Some(quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned());
-            original.html = body.html.as_deref().map(enclosable);
-            original.images = body.images;
+            original.html = body.html.as_deref().and_then(|html| enclosable(html, &listed));
+            let shown = original.html.as_deref().map(content_id::referenced).unwrap_or_default();
+            let named = body
+                .images
+                .into_iter()
+                .map(|image| InlineImage { content_id: content_id::plain(&image.content_id).into_owned(), ..image });
+            original.images = named.filter(|image| shown.contains(&image.content_id)).collect();
         }
         for file in files {
             match self.file(message, &file.part) {

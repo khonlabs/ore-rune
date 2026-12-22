@@ -153,3 +153,77 @@ fn a_draft_opens_formatted_as_it_was_kept_and_its_formatting_follows_a_new_signa
     assert_eq!(writing.draft.formatting.marks, [marked(0..5, Mark::Bold)], "the person's own, kept");
     assert_eq!(writing.draft.formatting.line(0), Line::Bullet(0));
 }
+
+/// Presses Return in the message.
+fn enter(rt: &mut Runtime<Host>) {
+    rt.key(rune::KeyEvent { key: Key::Enter, mods: rune::Mods::default() });
+    settle(rt);
+}
+
+/// ⌘Z.
+fn undo(rt: &mut Runtime<Host>) {
+    command(rt, Key::Text("z".to_owned()), false, false);
+}
+
+#[test]
+fn formatting_undone_goes_from_the_draft_too_and_done_again_comes_back() {
+    let mut rt = writing("Lunch");
+    command(&mut rt, Key::Text("b".to_owned()), false, false);
+    crate::poll(&mut rt.state, 10.0);
+    assert_eq!(kept(&rt).marks, [marked(0..5, Mark::Bold)]);
+
+    undo(&mut rt);
+    crate::poll(&mut rt.state, 11.0);
+    assert!(!on(&rt, Format::Bold), "the message shows it undone");
+    assert!(kept(&rt).marks.is_empty(), "{:?}", kept(&rt).marks);
+    assert!(only(&rt).saving.due().is_some(), "to be kept so");
+
+    command(&mut rt, Key::Text("z".to_owned()), true, false);
+    crate::poll(&mut rt.state, 12.0);
+    assert_eq!(kept(&rt).marks, [marked(0..5, Mark::Bold)]);
+}
+
+#[test]
+fn return_on_an_empty_item_ends_the_list_in_the_draft_as_it_does_on_screen() {
+    let mut rt = writing("Agenda");
+    click(&mut rt, "composer-1-format-bulleted");
+    select(&mut rt, 6..6);
+    enter(&mut rt);
+    enter(&mut rt);
+    crate::poll(&mut rt.state, 10.0);
+    let body = only(&rt).edit(Field::Body);
+    assert_eq!(of(body).lines, [Line::Bullet(0)], "the list ended on screen");
+    assert_eq!(kept(&rt).lines, [Line::Bullet(0)]);
+}
+
+#[test]
+fn what_was_undone_the_moment_before_sending_goes_undone() {
+    let mut rt = writing("Lunch");
+    command(&mut rt, Key::Text("b".to_owned()), false, false);
+    rt.update(|host, _| {
+        let id = host.dock.expanded().expect("expanded");
+        let writing = host.dock.writing_mut(id).unwrap();
+        writing.draft.to = "nok@ore.example".to_owned();
+        writing.draft.subject = "Lunch".to_owned();
+        writing.edit_mut(Field::Body).undo();
+        crate::leaving::send(host, id);
+    });
+    let sent = rt.state.sent.last().expect("sent");
+    assert!(sent.formatting.marks.is_empty(), "{:?}", sent.formatting.marks);
+}
+
+#[test]
+fn a_line_break_in_an_item_is_kept_in_it() {
+    let mut rt = writing("Agenda");
+    click(&mut rt, "composer-1-format-bulleted");
+    select(&mut rt, 6..6);
+    rt.key(rune::KeyEvent { key: Key::Enter, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+    settle(&mut rt);
+    type_text(&mut rt, "for Friday");
+    enter(&mut rt);
+    type_text(&mut rt, "Lunch");
+    let lines = [Line::Bullet(0), Line::Continued, Line::Bullet(0)];
+    assert_eq!(kept(&rt).lines, lines);
+    let draft = &only(&rt).draft;
+    assert_eq!(of(&edit(&draft.text, &draft.formatting)), draft.formatting, "and opens again as it was");
+}

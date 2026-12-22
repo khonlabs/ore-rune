@@ -185,9 +185,20 @@ static COLOURS: [Colour; 6] = [
 /// The message's editor for `text`, formatted as `formatting` says, taking only what mail carries.
 pub(crate) fn edit(text: &str, formatting: &Formatting) -> TextEdit {
     let marks = formatting.marks.iter().map(|marked| MarkRange::new(marked.range.clone(), rune_mark(&marked.mark)));
-    let lines = text.split('\n').count();
-    let blocks = (0..lines).map(|index| block(formatting.line(index))).collect();
-    TextEdit::from_parts(text, marks.collect(), blocks).allow_marks(KEPT_MARKS).allow_blocks([
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut breaks = Vec::new();
+    for index in 0..text.split('\n').count() {
+        // What goes on after a break in an item is a line of the item.
+        let item = blocks.last().copied().filter(|block| block.list_level().is_some());
+        match (formatting.line(index), item, u32::try_from(index)) {
+            (Line::Continued, Some(item), Ok(at)) => {
+                blocks.push(item);
+                breaks.push(at);
+            }
+            (line, ..) => blocks.push(block(line)),
+        }
+    }
+    TextEdit::from_parts(text, marks.collect(), blocks).with_soft_breaks(breaks).allow_marks(KEPT_MARKS).allow_blocks([
         Block::Bullet(0),
         Block::Numbered(0),
         Block::Quote,
@@ -201,7 +212,13 @@ pub(crate) fn of(body: &TextEdit) -> Formatting {
         .iter()
         .filter_map(|marked| Some(Marked { range: marked.range(), mark: mark(&marked.mark)? }))
         .collect();
-    let mut formatting = Formatting { marks, lines: body.blocks().iter().copied().map(line).collect() };
+    let breaks = body.soft_breaks();
+    let continues = |index: usize| u32::try_from(index).is_ok_and(|at| breaks.binary_search(&at).is_ok());
+    let lines = body.blocks().iter().enumerate().map(|(index, &block)| match block.list_level() {
+        Some(_) if continues(index) => Line::Continued,
+        _ => line(block),
+    });
+    let mut formatting = Formatting { marks, lines: lines.collect() };
     while formatting.lines.last() == Some(&Line::Paragraph) {
         formatting.lines.pop();
     }
@@ -248,7 +265,7 @@ fn mark(mark: &rune::Mark) -> Option<Mark> {
 
 fn block(line: Line) -> Block {
     match line {
-        Line::Paragraph => Block::Paragraph,
+        Line::Paragraph | Line::Continued => Block::Paragraph,
         Line::Bullet(level) => Block::Bullet(level),
         Line::Numbered(level) => Block::Numbered(level),
         Line::Quote => Block::Quote,

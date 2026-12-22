@@ -1,9 +1,11 @@
 use crate::store::outbox::tests::{filing, sending_from, unnamed};
-use crate::store::sync::tests::{HOME, WORK, at, cursor, header, inbox, mailbox, name, named, reference, upserts};
+use crate::store::sync::tests::{
+    HOME, WORK, at, cursor, header, inbox, mailbox, name, named, reference, upserts, work_listing,
+};
 use crate::store::tests::saved;
 use crate::{
-    AccountId, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MessageId, Prefill, Reading, Receipt,
-    Scope, ServerError, Stamp, SyncScope, fixture,
+    AccountId, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MailboxRole, MessageId, Prefill, Reading,
+    Receipt, RemoteMailbox, Scope, ServerError, Stamp, SyncScope, fixture,
 };
 
 /// The Message-ID Ore gives the message [`sending_from`] puts on its way.
@@ -29,7 +31,7 @@ fn read_to_now(scope: SyncScope, headers: Vec<Header>) -> ChangeSet {
     ChangeSet { cursor: cursor("now"), ..upserts(scope, headers) }
 }
 
-fn in_sent(store: &MailStore, account: AccountId, remote: &str) -> Vec<MessageId> {
+fn filed_in(store: &MailStore, account: AccountId, remote: &str) -> Vec<MessageId> {
     store.messages_in(Scope::Mailbox(mailbox(store, account, remote))).into_owned()
 }
 
@@ -49,15 +51,37 @@ fn a_servers_copy_takes_its_stand_ins_place_by_the_name_the_server_gave_it() {
     store.apply_changes(WORK, read_to_now(SyncScope::Account, Vec::new())).unwrap();
     let id = sending_from(&mut store, WORK);
     let stand_in = store.delivered(id, &kept(), at(6)).unwrap();
-    assert_eq!(in_sent(&store, WORK, "SENT"), [stand_in], "there as it goes");
+    assert_eq!(filed_in(&store, WORK, "SENT"), [stand_in], "there as it goes");
     assert_eq!(store.message_named(WORK, &reference("sent-1")), Some(stand_in));
 
     let applied = store.apply_changes(WORK, read_to_now(SyncScope::Account, vec![gmails(&["SENT"])])).unwrap();
     let copy = named(&store, WORK, "sent-1");
-    assert_eq!(in_sent(&store, WORK, "SENT"), [copy], "once, whatever Message-ID it has");
+    assert_eq!(filed_in(&store, WORK, "SENT"), [copy], "once, whatever Message-ID it has");
     assert_eq!(store.message(copy).unwrap().message_id.as_deref(), Some("caabc@mail.gmail.com"), "Gmail's own");
     assert!(store.message(stand_in).is_none());
     assert_eq!(applied, Applied { inserted: vec![copy], arrived: Vec::new() }, "its body is to come from Gmail");
+}
+
+#[test]
+fn a_message_listed_as_a_draft_while_it_was_put_together_is_in_sent_once_it_went() {
+    let mut store = filing();
+    let mut listing = work_listing();
+    for (remote, role) in [("DRAFT", MailboxRole::Drafts), ("SENT", MailboxRole::Sent)] {
+        listing.push(RemoteMailbox::new(name(remote), role, remote));
+    }
+    store.replace_mailboxes(WORK, listing).unwrap();
+    let id = sending_from(&mut store, WORK);
+    // Outlook takes a large message as a draft, a file at a time, then sends that draft.
+    let half_made = Header { flags: Flags::DRAFT, ..gmails(&["DRAFT"]) };
+    store.apply_changes(WORK, read_to_now(SyncScope::Account, vec![half_made])).unwrap();
+    let draft = named(&store, WORK, "sent-1");
+    assert!(store.is_draft(draft));
+
+    let sent = store.delivered(id, &kept(), at(6)).unwrap();
+    assert_eq!(filed_in(&store, WORK, "SENT"), [sent]);
+    assert_eq!(filed_in(&store, WORK, "DRAFT"), [], "nothing is left to send again");
+    assert_eq!(named(&store, WORK, "sent-1"), sent);
+    assert_eq!(store.message(sent).unwrap().flags, Flags::SEEN);
 }
 
 #[test]
@@ -84,7 +108,7 @@ fn no_stand_in_is_filed_for_a_copy_a_sync_brought_first() {
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![gmails(&["SENT"])])).unwrap();
     let copy = named(&store, WORK, "sent-1");
     assert_eq!(store.delivered(id, &kept(), at(6)), Some(copy));
-    assert_eq!(in_sent(&store, WORK, "SENT"), [copy]);
+    assert_eq!(filed_in(&store, WORK, "SENT"), [copy]);
     assert_eq!(store.outbox().count(), 0, "gone all the same");
 
     // A server that says no name keeps the Message-ID, and the copy is known by it.
@@ -93,7 +117,7 @@ fn no_stand_in_is_filed_for_a_copy_a_sync_brought_first() {
     let same = Header { message_id: Some(format!("<{OURS}>")), ..gmails(&["SENT"]) };
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![same])).unwrap();
     assert_eq!(store.delivered(id, &unnamed(OURS), at(6)), Some(named(&store, WORK, "sent-1")));
-    assert_eq!(in_sent(&store, WORK, "SENT").len(), 1);
+    assert_eq!(filed_in(&store, WORK, "SENT").len(), 1);
 }
 
 #[test]
@@ -104,8 +128,24 @@ fn mail_sent_to_oneself_that_is_only_in_the_inbox_yet_is_another_copy() {
     store.apply_changes(HOME, upserts(inbox(), vec![arrived])).unwrap();
     let stand_in = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
     assert_ne!(stand_in, named(&store, HOME, "1"));
-    assert_eq!(in_sent(&store, HOME, "Sent"), [stand_in]);
+    assert_eq!(filed_in(&store, HOME, "Sent"), [stand_in]);
     assert!(store.sent_copy(id).is_some(), "and its copy is yet to be filed on the server");
+}
+
+#[test]
+fn mail_sent_to_oneself_stays_in_sent_as_its_other_copy_comes_to_the_inbox() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    let stand_in = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
+    let copy =
+        |remote, folder| Header { message_id: Some("<abc@home.example>".to_owned()), ..header(remote, &[folder], 6) };
+    store.apply_changes(HOME, upserts(inbox(), vec![copy("1", "INBOX")])).unwrap();
+    assert_eq!(filed_in(&store, HOME, "Sent"), [stand_in], "the Inbox's is not Sent's");
+
+    let sent = SyncScope::Mailbox(name("Sent"));
+    store.apply_changes(HOME, upserts(sent, vec![copy("2", "Sent")])).unwrap();
+    assert_eq!(filed_in(&store, HOME, "Sent"), [named(&store, HOME, "2")]);
+    assert_eq!(filed_in(&store, HOME, "INBOX"), [named(&store, HOME, "1")]);
 }
 
 #[test]
@@ -115,9 +155,9 @@ fn a_stand_in_keeps_its_servers_name_when_ore_opens_again() {
     let stand_in = store.delivered(id, &kept(), at(6)).unwrap();
 
     let mut store = reopened(&store);
-    assert_eq!(in_sent(&store, WORK, "SENT"), [stand_in], "there without a word from the server");
+    assert_eq!(filed_in(&store, WORK, "SENT"), [stand_in], "there without a word from the server");
     store.apply_changes(WORK, read_to_now(SyncScope::Account, vec![gmails(&["SENT"])])).unwrap();
-    assert_eq!(in_sent(&store, WORK, "SENT"), [named(&store, WORK, "sent-1")]);
+    assert_eq!(filed_in(&store, WORK, "SENT"), [named(&store, WORK, "sent-1")]);
 }
 
 #[test]
@@ -128,7 +168,7 @@ fn a_stand_in_an_earlier_run_left_gives_way_once_its_account_is_read_up_to_now()
     let stand_in = store.delivered(id, &unnamed(OURS), at(6)).unwrap();
     store.apply_changes(WORK, read_to_now(SyncScope::Account, vec![gmails(&["SENT"])])).unwrap();
     let copy = named(&store, WORK, "sent-1");
-    assert_eq!(in_sent(&store, WORK, "SENT").len(), 2, "nothing tells them for one");
+    assert_eq!(filed_in(&store, WORK, "SENT").len(), 2, "nothing tells them for one");
 
     let mut store = reopened(&store);
     let unfinished = ChangeSet { reading: Reading::On { more: true }, ..read_to_now(SyncScope::Account, Vec::new()) };
@@ -140,7 +180,7 @@ fn a_stand_in_an_earlier_run_left_gives_way_once_its_account_is_read_up_to_now()
     store.take_changes();
 
     store.apply_changes(WORK, read_to_now(SyncScope::Account, Vec::new())).unwrap();
-    assert_eq!(in_sent(&store, WORK, "SENT"), [copy]);
+    assert_eq!(filed_in(&store, WORK, "SENT"), [copy]);
     assert_eq!(store.take_changes().removed().collect::<Vec<_>>(), [stand_in], "gone from the disk too");
 }
 
@@ -168,5 +208,5 @@ fn the_only_copy_there_is_never_gives_way() {
     let mut store = reopened(&store);
     store.apply_changes(HOME, read_to_now(SyncScope::Mailbox(name("Sent")), Vec::new())).unwrap();
     store.apply_changes(HOME, read_to_now(SyncScope::Account, Vec::new())).unwrap();
-    assert_eq!(in_sent(&store, HOME, "Sent"), [only]);
+    assert_eq!(filed_in(&store, HOME, "Sent"), [only]);
 }
