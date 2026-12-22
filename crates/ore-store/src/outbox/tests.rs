@@ -88,6 +88,21 @@ fn each_phase_reads_back_as_it_stands() {
 }
 
 #[test]
+fn only_a_save_that_has_a_message_on_its_way_waits_for_the_disk() {
+    let (mut store, id, mut db) = sent(&[]);
+    let waits = |db: &Database| count(db, "SELECT synchronous FROM pragma_synchronous") == 2;
+    assert!(!waits(&db), "held, it can still be taken back");
+
+    store.send_due(at(5));
+    db.save(&store.take_changes()).unwrap();
+    assert!(waits(&db), "lost to a power cut, it would go twice");
+
+    store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
+    db.save(&store.take_changes()).unwrap();
+    assert!(!waits(&db));
+}
+
+#[test]
 fn a_message_scheduled_reads_back_with_its_time_and_is_dated_again_when_it_goes() {
     let (mut store, mut draft) = drafting(&[]);
     draft.to = "Ploy <ploy@x.com>".to_owned();

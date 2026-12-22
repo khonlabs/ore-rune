@@ -58,7 +58,7 @@ use ore_ai::{ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, SavedCalendars};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
-use ore_core::{Body, Changes, MessageId, Saved};
+use ore_core::{Body, Changes, MessageId, Phase, Saved};
 use rusqlite::Connection;
 
 use holding::Hold;
@@ -91,6 +91,9 @@ impl Database {
         // every commit: a crash loses at most the last commits, never the file.
         connection.pragma_update(None, "journal_mode", "wal")?;
         connection.pragma_update(None, "synchronous", "normal")?;
+        // Where the disk is waited for, it has what was written on it, not in a memory of its own,
+        // as a Mac lets it answer.
+        connection.pragma_update(None, "fullfsync", true)?;
         Self::ready(connection, Some(hold))
     }
 
@@ -109,8 +112,12 @@ impl Database {
         Ok(Self { connection, _hold: hold })
     }
 
-    /// Writes `changes`, all or none of them.
+    /// Writes `changes`, all or none of them. The disk is waited for only where they have a message
+    /// on its way to its server: that lost to a power cut, the message would go again as if it hadn't
+    /// left.
     pub fn save(&mut self, changes: &Changes) -> Result<(), Error> {
+        let is_sending = changes.queued().any(|queued| matches!(queued.phase, Phase::Sending { .. }));
+        self.connection.pragma_update(None, "synchronous", if is_sending { "full" } else { "normal" })?;
         let tx = self.connection.transaction()?;
         save::changes(&tx, changes)?;
         tx.commit()?;
