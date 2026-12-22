@@ -349,13 +349,21 @@ impl MailStore {
     }
 
     /// Drops message `id`'s request, which its server won't make: it shows again what the server
-    /// has, with what waits made over it.
+    /// has, with what waits made over it. Back in its inbox by that, it is neither snoozed nor muted
+    /// any more: it never left.
     fn drop_request(&mut self, id: MessageId) {
+        let in_inbox =
+            |store: &Self| store.message(id).is_some_and(|message| store.lies_in(message, MailboxRole::Inbox));
+        let was_out = !in_inbox(self);
         let waiting = self.waiting_change(id);
         if self.servers.requests.remove(&id).is_some() {
             self.journal.messages.insert(id);
         }
         self.show_over(id, waiting);
+        if was_out && in_inbox(self) {
+            self.set_snooze(id, None);
+            self.set_muted(id, false);
+        }
     }
 
     fn set_request_stage(&mut self, id: MessageId, stage: Stage) {

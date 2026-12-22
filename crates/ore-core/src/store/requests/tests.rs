@@ -257,6 +257,38 @@ fn a_refused_change_shows_again_what_the_server_has_with_what_waits_over_it() {
 }
 
 #[test]
+fn a_message_its_server_wont_archive_is_neither_snoozed_nor_muted() {
+    let mut store = synced();
+    let (one, two, three) = (named(&store, HOME, "1"), named(&store, HOME, "2"), named(&store, HOME, "3"));
+    act(&mut store, Action::Snooze { until: at(9_000) }, &[one, three], 0);
+    act(&mut store, Action::Mute(true), &[two], 0);
+    let calls = store.claim(HOME, at(5));
+    assert_eq!(calls, [call(HOME, move_to("Archive"), &["1", "2", "3"], 1)]);
+    let projects = mailbox(&store, HOME, "Projects");
+    act(&mut store, Action::Move { to: projects, from: None }, &[three], 6);
+
+    store.answer(&calls[0], Outcome::Refused, at(7));
+    let inbox = mailbox(&store, HOME, "INBOX");
+    assert_eq!((shown_in(&store, one), store.snoozed_until(one)), (vec![inbox], None), "in the Inbox all along");
+    assert_eq!((shown_in(&store, two), store.is_muted(two)), (vec![inbox], false));
+    assert!(store.wake_snoozed(at(9_000)).is_empty(), "so nothing marks it unread at its time");
+    assert_eq!(shown_in(&store, three), [projects], "where the person moved it since");
+}
+
+#[test]
+fn a_refused_mark_leaves_a_muted_conversation_muted() {
+    let mut store = synced();
+    let one = named(&store, HOME, "1");
+    act(&mut store, Action::Mute(true), &[one], 0);
+    act(&mut store, Action::MoveToInbox, &[one], 1);
+    act(&mut store, Action::Flag(true), &[one], 1);
+    let calls = store.claim(HOME, at(6));
+    assert_eq!(calls, [call(HOME, flags(Flags::FLAGGED), &["1"], 1)]);
+    store.answer(&calls[0], Outcome::Refused, at(7));
+    assert!(store.is_muted(one), "the person put it back in the Inbox, muted as it is");
+}
+
+#[test]
 fn a_try_that_fails_for_a_reason_that_passes_is_made_again_later_as_a_retry() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
