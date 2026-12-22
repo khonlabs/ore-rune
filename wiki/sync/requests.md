@@ -3,6 +3,7 @@ sources:
   - crates/ore-core/src/change.rs
   - crates/ore-core/src/request.rs
   - crates/ore-core/src/store/requests.rs
+  - crates/ore-core/src/store/thrown_away.rs
 ---
 
 # สิ่งที่ขอ server (`ore_core::{change, request}`, `store/requests.rs`)
@@ -22,6 +23,10 @@ sources:
 - **server เปลี่ยนข้างใต้** (`apply_changes`, คำตอบ, การปฏิเสธ, listing) — คำนวณการเปลี่ยนที่รอจากฐานเดิมก่อน แล้ววางทับ
   ฐานใหม่ (`show_over`): flag ที่ตั้งที่นี่คงอยู่ไม่ว่า server เปลี่ยนตัวอื่นอย่างไร; ปฏิเสธ → ทิ้ง request เมลกลับไปแสดงตาม server
   พร้อมสิ่งที่รอวางทับ (rollback อัตโนมัติ ไม่ต้องเก็บ snapshot)
+- **ถูกทิ้งที่อื่น** (`store/thrown_away.rs`) — server บอกว่าเมลเพิ่งไปอยู่ใน Trash/Junk ขณะที่การเปลี่ยนที่นี่ยังไม่ถูกขอ (รออยู่ หรือเป็น request ที่
+  ยัง `Due`): ส่วนที่ file มันตามที่ที่มันเคยอยู่ถูกทิ้ง (label: INBOX ที่จะติด; folder: การย้าย) เมลจึงอยู่ในที่ทิ้ง ไม่ถูกพากลับมา —
+  snooze ที่ถึงเวลาตอนเปิด Ore ปลุกเมลก่อนที่ server จะได้บอก; flag และ label อื่นยังไป และการเปลี่ยนที่เอ่ยถึง Trash/Junk เอง (ทิ้งที่นี่,
+  เอาออกที่นี่) ยืนตามเดิม
 - **`HOLD` (5 s)** — การเปลี่ยนรอก่อนขอ server พอให้กด Undo ทัน; DeleteForever ไม่รอ (undo ไม่ได้); `end_hold(now)` จบการรอของ
   ทุกการเปลี่ยนและทุก draft ที่รอ upload เมื่อผู้ใช้หันไปจาก Ore หรือปิดมัน (ที่รอลองใหม่รอต่อ)
 - **`claim(account, now) -> Vec<Call>`** — สิ่งที่ถึงเวลา: การเปลี่ยนที่พ้น hold และไม่มี request นำหน้า กลายเป็น request;

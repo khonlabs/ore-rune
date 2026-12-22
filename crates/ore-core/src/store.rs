@@ -37,6 +37,7 @@ mod standing_in;
 mod succession;
 mod sync;
 mod threading;
+mod thrown_away;
 mod uploads;
 
 #[cfg(test)]

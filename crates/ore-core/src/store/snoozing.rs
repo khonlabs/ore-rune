@@ -3,7 +3,7 @@
 //! server hears of it as an archive and ⌘Z takes it back; the time to come back is kept here, on
 //! this computer, and comes when Ore is open then, or as soon as it opens after. Any other triage
 //! of a snoozed message ends its snooze: the person put it somewhere themselves. So does its
-//! server saying it is back in the inbox, put there elsewhere.
+//! server saying it is back in the inbox or thrown away, put there elsewhere.
 
 use jiff::Timestamp;
 
@@ -60,14 +60,11 @@ impl MailStore {
         }
     }
 
-    /// Ends message `id`'s snooze once it is back in its inbox: put there elsewhere, on another
-    /// device or the server's own page, the person has it back already.
-    pub(super) fn end_snooze_if_back(&mut self, id: MessageId) {
-        let back = self.snoozes.contains_key(&id)
-            && self.message(id).is_some_and(|message| {
-                message.mailboxes.iter().any(|m| self.mailbox(*m).is_some_and(|m| m.role == MailboxRole::Inbox))
-            });
-        if back {
+    /// Ends message `id`'s snooze once it is back in its inbox, or thrown away: done elsewhere, on
+    /// another device or the server's own page, the person has seen to it already.
+    pub(super) fn end_snooze_if_filed(&mut self, id: MessageId) {
+        let filed = |message| self.lies_in(message, MailboxRole::Inbox) || self.is_discarded(message);
+        if self.snoozes.contains_key(&id) && self.message(id).is_some_and(filed) {
             self.set_snooze(id, None);
         }
     }

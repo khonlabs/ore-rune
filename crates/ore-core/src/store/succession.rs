@@ -77,7 +77,7 @@ impl MailStore {
         self.show_over(id, waiting.map(|(change, _)| change));
         self.set_muted(id, muted);
         self.set_snooze(id, snooze);
-        self.end_snooze_if_back(id);
+        self.end_snooze_if_filed(id);
     }
 }
 
