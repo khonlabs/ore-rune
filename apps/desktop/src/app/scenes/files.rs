@@ -1,19 +1,22 @@
 //! Mail that came with files: one, several, more than show at once; in a chat's bubble; and not
-//! listed yet.
+//! listed yet; and a picture a message carries, in its page.
 
 use ore_core::chat::ConversationView;
+use ore_core::document::ImageSource;
 use ore_core::{
     Attachment, Attachments, Body, Header, MailboxRole, MessageId, NewMessage, RemoteMailboxId, RemoteRef, Scope,
     ServerError, fixture,
 };
+use ore_feature_reader as reader;
 use ore_feature_settings::Choice;
 use ore_mime::message::ParsedMessage;
 use ore_ui::format;
 use ore_ui::prose::TextScale;
+use rune::PointerPress;
 
 use super::super::App;
 use super::super::sync::demo;
-use super::{Here, scene_demo_account_on, scene_demo_reading};
+use super::{Here, scene_demo_account_on, scene_demo_reading, scene_reading};
 
 /// What people send each other for a meeting: names long and short, in Thai and not, one of them
 /// not the kind of file it says. Each with its type and its size in bytes.
@@ -77,6 +80,14 @@ pub(super) fn offline(s: &mut App) {
     let unreachable = ServerError::Unavailable("The server can’t be reached.".to_owned());
     scene_demo_account_on(s, &server, Some(unreachable), Here::Newest);
     scene_demo_reading(s, MailboxRole::Inbox, SUBJECT);
+}
+
+/// The menu of the picture the newest message in the work inbox shows in its page.
+pub(super) fn picture_menu(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(message) = s.selection.open().and_then(|open| s.store.message(open)) else { return };
+    let shown = message.attachments.listed().iter().find_map(|part| part.content_id.clone()).map(ImageSource::Attached);
+    reader::open_on_message(s, message.id, shown.as_ref(), PointerPress { x: 900.0, y: 560.0 });
 }
 
 /// A message in the work inbox with `count` files, open.

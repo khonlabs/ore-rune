@@ -55,8 +55,8 @@ pub enum PageEvent {
     /// one it draws.
     Link(Href),
     /// The person asked for a menu at `x`, `y` (CSS pixels from the view's top left), over the
-    /// link `link` if any, with `selection` the words they had selected.
-    Menu { x: f32, y: f32, link: Option<Href>, selection: String },
+    /// link `link` and the picture `picture` if any, with `selection` the words they had selected.
+    Menu { x: f32, y: f32, link: Option<Href>, picture: Option<SourceId>, selection: String },
     /// The process that showed the page ended: it shows nothing until opened again.
     Gone,
 }

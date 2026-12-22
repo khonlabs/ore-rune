@@ -1,10 +1,12 @@
+use ore_core::chat::ConversationView;
+use ore_core::document::Href;
 use ore_core::selection::{self, Event};
-use ore_core::{Action, Document, MailIntent, MailStore, MessageId, Scope, Selection, fixture};
+use ore_core::{Action, Attachment, Document, MailIntent, MailStore, MessageId, Scope, Selection, fixture};
 use ore_ui::keys::single_chord;
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, answered, reading, settle, texts};
+use crate::tests::{Host, answered, carrying, line, picture, reading, secondary_press, settle, tab_to, texts};
 
 /// The personal Inbox, its first message open beside it, and its rows.
 fn inbox() -> (Runtime<Host>, Vec<MessageId>) {
@@ -302,4 +304,93 @@ fn muting_from_a_messages_own_menu_mutes_its_conversation_whole() {
     for id in [received, reply] {
         assert!(!mailboxes(&rt, id).contains(&fixture::WORK_INBOX), "{id:?}");
     }
+}
+
+fn on_the_web() -> ImageSource {
+    ImageSource::Remote(Href::parse("https://x.example/hero.png").expect("an address"))
+}
+
+/// A message whose page shows the chart it carries, `size` large, then one on the web; the chart
+/// is called `name`.
+fn charted(name: &str, size: (u32, u32)) -> (Runtime<Host>, MessageId) {
+    let chart = Attachment {
+        part: "1.2".to_owned(),
+        name: name.to_owned(),
+        mime_type: "image/png".to_owned(),
+        size: 48_000,
+        inline: true,
+        content_id: Some("Chart@Example".to_owned()),
+        ..Attachment::default()
+    };
+    let (mut rt, message) = carrying(vec![chart], (900.0, 700.0));
+    let document = Document::new(
+        vec![line(vec![picture(0, "Chart", Some(size))]), line(vec![picture(1, "Hero", Some((200, 100)))])],
+        vec![ImageSource::Attached("chart@example".to_owned()), on_the_web()],
+    );
+    rt.update(|host, _| {
+        host.bodies.insert(message, Some(document));
+    });
+    settle(&mut rt);
+    (rt, message)
+}
+
+/// The first `count` items of the menu that is open, by their words.
+fn first_items(rt: &Runtime<Host>, count: usize) -> Vec<String> {
+    let items = rt.elements().into_iter().filter(|e| e.role == "menuitem").filter_map(|e| e.label.or(e.text));
+    items.take(count).collect()
+}
+
+#[test]
+fn the_menu_of_a_picture_a_message_carries_starts_with_opening_and_saving_it() {
+    for view in [ConversationView::Thread, ConversationView::Chat] {
+        let (mut rt, message) = charted("chart.png", (400, 200));
+        rt.update(|host, _| host.conversation_view = view);
+        settle(&mut rt);
+        let shown = format!("reader-picture-{}-0", message.0);
+        secondary_press(&mut rt, &shown);
+        assert_eq!(first_items(&rt, 3), ["Open Picture", "Save Picture…", "Reply"], "read as {view:?}");
+        assert_eq!(rt.state.reader.menu_messages(), [message]);
+
+        pick(&mut rt, "reader-menu-open-picture");
+        assert_eq!(rt.state.opened_files, [(message, "1.2".to_owned())]);
+        assert!(!rt.state.reader.is_asking(), "the menu closed");
+        secondary_press(&mut rt, &shown);
+        pick(&mut rt, "reader-menu-save-picture");
+        assert_eq!(rt.state.saved_files, [(message, "1.2".to_owned())]);
+    }
+}
+
+#[test]
+fn the_keys_reach_a_picture_to_look_at_and_not_an_icon() {
+    let (mut rt, message) = charted("chart.png", (400, 200));
+    tab_to(&mut rt, &format!("reader-picture-{}-0", message.0));
+    rt.key(KeyEvent { key: Key::ContextMenu, mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(first_items(&rt, 1), ["Open Picture"]);
+
+    let (mut rt, message) = charted("chart.png", (32, 32));
+    let icon = format!("reader-picture-{}-0", message.0);
+    assert!(rt.find(&icon).is_some());
+    for _ in 0..64 {
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_ne!(rt.presented_focus_key(), Some(icon.as_str()), "a page is built of many of these");
+    }
+}
+
+#[test]
+fn a_picture_that_is_a_program_is_asked_about_before_it_opens() {
+    let (mut rt, message) = charted("chart.exe", (400, 200));
+    secondary_press(&mut rt, &format!("reader-picture-{}-0", message.0));
+    pick(&mut rt, "reader-menu-open-picture");
+    assert!(rt.state.opened_files.is_empty());
+    assert!(rt.state.reader.is_asking());
+}
+
+#[test]
+fn a_picture_on_the_web_is_no_file_to_open_or_save() {
+    let (mut rt, message) = charted("chart.png", (400, 200));
+    rt.update(|host, _| open_on_message(host, message, Some(&on_the_web()), PointerPress { x: 200.0, y: 120.0 }));
+    settle(&mut rt);
+    assert_eq!(first_items(&rt, 1), ["Reply"]);
 }

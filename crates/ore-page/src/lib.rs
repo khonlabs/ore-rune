@@ -19,7 +19,8 @@
 //!
 //! Which page it is, and what the host knows of it, is its [`Source`]: its keys (the body keyed
 //! `<source>`'s `body`, each picture `<picture>-<n>`, the n-th in reading order, as
-//! [`Document::images`] lists them), its pictures, and what pressing a link does.
+//! [`Document::images`] lists them), its pictures, and what pressing a link or asking for a
+//! picture's menu does.
 
 #![forbid(unsafe_code)]
 
@@ -34,11 +35,11 @@ use std::borrow::Cow;
 use std::cell::Cell;
 
 use ore_core::document::{
-    self, Alignment, Block, ColorScheme, Document, Fresh, Href, Length, Look, Side, SourceId, Space, fresh,
+    self, Alignment, Block, ColorScheme, Document, Fresh, Href, ImageSource, Length, Look, Side, SourceId, Space, fresh,
 };
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, space};
-use rune::{Align, Color, El, TextStyle, Tx, col, el, hairline, row};
+use rune::{Align, Color, El, PointerPress, TextStyle, Tx, col, el, hairline, row};
 use rune_kit::Kit;
 
 use boxes::Sizing;
@@ -64,6 +65,15 @@ pub trait Source<H>: Copy + 'static {
 
     /// The person pressed a link to `href` on the page, read in a `window` of that colour scheme.
     fn follow(self, _host: &mut H, _window: ColorScheme, _href: &Href, _tx: &mut Tx) {}
+
+    /// Whether the person can ask for a menu of what to do with a picture the page's message
+    /// carries, through [`open_picture_menu`](Self::open_picture_menu).
+    fn has_picture_menu(self) -> bool {
+        false
+    }
+
+    /// The person asked for the menu of `picture`, one the page's message carries, at `at`.
+    fn open_picture_menu(self, _host: &mut H, _picture: &ImageSource, _at: PointerPress) {}
 
     /// Whether the person shows what the page trims.
     fn shows_trimmed(self, _host: &H) -> bool {

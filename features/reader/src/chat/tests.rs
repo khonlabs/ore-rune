@@ -342,7 +342,7 @@ fn a_bubbles_menu_answers_it_and_copies_what_it_says() {
     click(&mut rt, "reader-menu-reply");
     assert_eq!(rt.state.answers, [(answer, Answer::Reply)]);
 
-    rt.update(|host, _| menu::open_on_bubble(host, open, PointerPress { x: 200.0, y: 200.0 }));
+    rt.update(|host, _| menu::open_on_message(host, open, None, PointerPress { x: 200.0, y: 200.0 }));
     settle(&mut rt);
     for key in ["reply-all", "forward", "archive", "trash", "flag"] {
         assert!(rt.find(&format!("reader-menu-{key}")).is_some(), "{key}");

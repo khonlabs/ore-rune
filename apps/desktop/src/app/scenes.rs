@@ -303,6 +303,8 @@ pub(crate) const SCENES: &[Scene] = &[
             reader::open_menu(s, second, PointerPress { x: 600.0, y: 170.0 });
         }
     }),
+    // The menu of a picture a message carries, shown in its page.
+    ("picture-menu", files::picture_menu),
     // The mailboxes a message can be moved to, a folder within a folder among them.
     ("move-to", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);

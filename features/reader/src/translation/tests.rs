@@ -301,7 +301,7 @@ fn a_bubble_translates_from_its_menu() {
     let (mut rt, open, _) = design(Offer::Ready, TO);
     rt.update(|host, _| host.conversation_view = ConversationView::Chat);
     settle(&mut rt);
-    rt.update(|host, _| menu::open_on_bubble(host, open, PointerPress { x: 200.0, y: 120.0 }));
+    rt.update(|host, _| menu::open_on_message(host, open, None, PointerPress { x: 200.0, y: 120.0 }));
     settle(&mut rt);
     assert!(says(&rt, "Translate to English"));
     click(&mut rt, "reader-menu-translate");
@@ -310,7 +310,7 @@ fn a_bubble_translates_from_its_menu() {
     answer(&mut rt, 0, Ok("Round two is up."));
     assert!(says(&rt, "Round two is up.") && !says(&rt, "รอบสองมาแล้วค่ะ"));
 
-    rt.update(|host, _| menu::open_on_bubble(host, open, PointerPress { x: 200.0, y: 120.0 }));
+    rt.update(|host, _| menu::open_on_message(host, open, None, PointerPress { x: 200.0, y: 120.0 }));
     settle(&mut rt);
     assert!(says(&rt, "Show Original"));
     click(&mut rt, "reader-menu-translate");

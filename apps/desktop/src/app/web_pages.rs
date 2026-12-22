@@ -10,8 +10,8 @@
 //! A page's pictures come from the message's body ([`Bodies::picture_bytes`]), those on the web
 //! only where they load for it; a request waits for a picture still on its way, and is answered
 //! with nothing for one not to be had. A link the person follows in a page is checked as one in
-//! its drawing is, and its menu is the message's. A page is let go of once its message no longer
-//! shows.
+//! its drawing is, and its menu is its drawing's too. A page is let go of once its message no
+//! longer shows.
 
 mod state;
 
@@ -145,8 +145,8 @@ struct Asked {
 pub(crate) enum Heard {
     /// The person followed a link to `href` in `message`'s page, read in a `window` of that scheme.
     Follow { message: MessageId, window: ColorScheme, href: Href },
-    /// The person asked for `message`'s menu at `at`.
-    Menu { message: MessageId, at: PointerPress },
+    /// The person asked for `message`'s menu at `at`, over `picture` if on one.
+    Menu { message: MessageId, picture: Option<ImageSource>, at: PointerPress },
     /// A page couldn't open, for this reason.
     Failed(Error),
 }
@@ -329,7 +329,9 @@ impl<S: Views> WebPages<S> {
                 Effect::Redraw => changed = true,
                 Effect::Failed(why) => heard.push(Heard::Failed(why)),
                 Effect::Follow { href, window } => heard.push(Heard::Follow { message, window, href }),
-                Effect::Menu { x, y } => heard.push(Heard::Menu { message, at: PointerPress { x, y } }),
+                Effect::Menu { x, y, picture } => {
+                    heard.push(Heard::Menu { message, picture, at: PointerPress { x, y } });
+                }
             }
         }
         changed
@@ -418,7 +420,9 @@ impl App {
         for heard in heard {
             match heard {
                 Heard::Follow { message, window, href } => reader::follow_link(self, message, window, &href, tx),
-                Heard::Menu { message, at } => reader::open_menu(self, message, at),
+                Heard::Menu { message, picture, at } => {
+                    reader::open_on_message(self, message, picture.as_ref(), at);
+                }
                 Heard::Failed(why) => self.tell(format!("Couldn’t show the message as its sender laid it out: {why}.")),
             }
         }

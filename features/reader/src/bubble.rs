@@ -85,7 +85,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, sch
         .focusable(true)
         .keyboard_focus_only()
         .on_key(move |host: &mut H, key: &KeyEvent, tx: &mut Tx| on_key(host, open, id, key, tx))
-        .on_secondary_press(move |host: &mut H, at, _: &mut Tx| menu::open_on_bubble(host, id, at))
+        .on_secondary_press(move |host: &mut H, at, _: &mut Tx| menu::open_on_message(host, id, None, at))
 }
 
 /// Who sent `message`: "You", or their name and, whole, their address; pressing it opens the

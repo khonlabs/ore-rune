@@ -40,7 +40,7 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   หรือสั้นพอ) จุดสามจุดอยู่ตรงที่ตัดแบบเดียวกับ Thread (ดู [Conversation](conversation.md)); ↑/↓ ย้าย
   focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุด unread, ธง; ไฟล์เป็น tile เดียวกับ thread แต่พับเร็วกว่า
   (ดู [ไฟล์แนบ](attachments.md)); ไม่มีข้อความและไม่มีไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
-  ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
+  ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Message }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
   Read/Flag) ปิดท้ายด้วย Copy (`plain(fresh)`); "Star" ของ spec คือ Flag. เมนูของข้อความเดียว (bubble และ ⋮) ทำกับข้อความนั้น
   ข้อความเดียว ไม่ใช่ทั้ง conversation (`Opened::extent` → `Extent::Messages`) เว้นแต่ Mute ซึ่งเป็นของ conversation
 - **ปุ่ม More (⋮) ของแต่ละข้อความ** (`menu::more_button`, key `reader-message-{id}-more`) แบบ Gmail — เมนูเดียวกับแถว

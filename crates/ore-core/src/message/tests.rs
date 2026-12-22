@@ -1,4 +1,6 @@
-use super::{Attachment, Attachments, LARGEST_INVITATION};
+use super::{Attachment, Attachments, LARGEST_INVITATION, Message};
+use crate::document::ImageSource;
+use crate::{MessageId, fixture};
 
 fn file(part: &str, inline: bool) -> Attachment {
     Attachment { part: part.to_owned(), inline, ..Attachment::default() }
@@ -15,6 +17,17 @@ fn files_are_listed_or_only_known_to_be_there() {
     assert!(unlisted.has_files());
     assert!(unlisted.listed().is_empty(), "none is listed until the message is read whole");
     assert!(!Attachments::Unlisted { files: false }.has_files());
+}
+
+#[test]
+fn a_picture_a_page_shows_is_the_part_its_sender_named_so_in_whatever_case() {
+    let logo = Attachment { content_id: Some("Logo@Shop.Example".to_owned()), ..file("1.2", true) };
+    let message = Message {
+        attachments: Attachments::Read(vec![file("2", false), logo.clone()]),
+        ..fixture::demo().message(MessageId(1)).expect("the demo has one").clone()
+    };
+    assert_eq!(message.pictured(&ImageSource::Attached("logo@shop.example".to_owned())), Some(&logo));
+    assert_eq!(message.pictured(&ImageSource::Attached("other@shop.example".to_owned())), None);
 }
 
 #[test]

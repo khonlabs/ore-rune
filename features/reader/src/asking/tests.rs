@@ -71,7 +71,7 @@ fn whatever_the_reader_asks_ends_with_the_message_it_is_about_and_not_before() {
         ("snoozing", |host, _, _| assert!(triage::ask(host, Command::Snooze))),
         ("snoozing a row", |host, open, _| crate::open_snooze_menu(host, open, at())),
         ("a row's menu", |host, open, _| menu::open_menu(host, open, at())),
-        ("a bubble's menu", |host, open, _| menu::open_on_bubble(host, open, at())),
+        ("a message's menu", |host, open, _| menu::open_on_message(host, open, None, at())),
         ("deleting", |host, open, _| host.reader.asking = Some(Asking::DeleteForever(vec![open]))),
         ("a list", |host, open, _| host.reader.asking = Some(Asking::Unsubscribe(open))),
     ];

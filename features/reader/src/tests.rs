@@ -374,7 +374,7 @@ fn linked(content: &str, linked: &str, to: &str) -> Block {
     Block::Paragraph(Text::new(content.to_owned(), Vec::new(), vec![link]))
 }
 
-fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
+pub(crate) fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
     Placed {
         source: SourceId(source),
         alt: alt.to_owned(),
@@ -385,7 +385,7 @@ fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
 }
 
 /// Pictures side by side in a line.
-fn line(pictures: Vec<Placed>) -> Block {
+pub(crate) fn line(pictures: Vec<Placed>) -> Block {
     Block::Inline(pictures.into_iter().map(Atom::Image).collect())
 }
 

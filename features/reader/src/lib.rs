@@ -97,7 +97,7 @@ pub use asking::follow_store;
 pub use conversation::expand_all;
 pub use files::{FileState, ask_before_opening};
 pub use links::press as follow_link;
-pub use menu::open_menu;
+pub use menu::{open_menu, open_on_message};
 pub use offers::{Act, act, offers};
 pub use snoozing::open_at as open_snooze_menu;
 pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
