@@ -4,6 +4,7 @@
 //! ([`App::download_source`]): [`Sources`] waits for them, and says what to do once every one has
 //! come, or why one couldn't.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -134,19 +135,25 @@ fn couldnt(doing: &str, name: &str, why: &str) -> String {
     format!("Couldn’t {doing} “{name}”: {}.", why.trim_end().trim_end_matches('.'))
 }
 
-/// The file `subject`'s message is saved or forwarded as, taken by none of `taken`: `<subject>.eml`,
-/// or `<subject> (2).eml` after another of that name.
-pub(crate) fn file_name(subject: &str, taken: &[String]) -> String {
+/// The file `subject`'s message is saved or forwarded as, which `is_taken` says no other has:
+/// `<subject>.eml`, or `<subject> (2).eml` after another of that name.
+fn file_name(subject: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let subject = subject.trim();
     let subject = if subject.is_empty() { "Message" } else { subject };
-    let platform = Platform::current();
-    let mut name = filename::on_disk(&format!("{subject}.eml"), platform);
-    let mut nth = 1;
-    while taken.contains(&name) {
-        nth += 1;
-        name = filename::on_disk(&format!("{subject} ({nth}).eml"), platform);
+    filename::free(subject, "eml", Platform::current(), is_taken)
+}
+
+/// The files the messages of `subjects` are forwarded as, each apart from the others: also where a
+/// folder takes "Plans" and "plans" for one name, as they do on macOS and Windows.
+fn file_names(subjects: &[&str]) -> Vec<String> {
+    let mut given = HashSet::new();
+    let mut names = Vec::with_capacity(subjects.len());
+    for subject in subjects {
+        let name = file_name(subject, |name| given.contains(&name.to_lowercase()));
+        given.insert(name.to_lowercase());
+        names.push(name);
     }
-    name
+    names
 }
 
 /// Messages as files, from the window.
@@ -155,7 +162,7 @@ impl App {
     /// its source there once its server has given it.
     pub(crate) fn download_message(&mut self, message: MessageId, tx: &mut Tx) {
         let Some(found) = self.store.message(message) else { return };
-        let name = file_name(found.display_subject(), &[]);
+        let name = file_name(found.display_subject(), |_| false);
         let options = FileDialogOptions {
             title: "Download Message".to_owned(),
             directory: self.files.transfers().downloads(),
@@ -171,13 +178,10 @@ impl App {
 
     /// Starts a new message carrying `messages` as files, once their servers have given them.
     pub(crate) fn forward_as_attachment(&mut self, messages: Vec<MessageId>, tx: &mut Tx) {
-        let mut names = Vec::new();
-        let messages: Vec<MessageId> =
-            messages.into_iter().filter(|&message| self.store.message(message).is_some()).collect();
-        for &message in &messages {
-            let subject = self.store.message(message).map(|found| found.display_subject()).unwrap_or_default();
-            names.push(file_name(subject, &names));
-        }
+        let found = messages.into_iter().filter_map(|message| self.store.message(message));
+        let (messages, subjects): (Vec<MessageId>, Vec<&str>) =
+            found.map(|message| (message.id, message.display_subject())).unzip();
+        let names = file_names(&subjects);
         if !messages.is_empty() {
             self.ask_sources(messages, Wanted::Forward { names }, tx);
         }

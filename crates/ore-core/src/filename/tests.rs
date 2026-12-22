@@ -19,16 +19,71 @@ fn hidden_scalars_and_separators_go() {
 }
 
 #[test]
-fn shortening_keeps_the_real_extension() {
+fn a_name_shown_is_bounded_and_keeps_its_end_and_extension() {
     let name = format!("{}\u{202E}fdp.command", "a".repeat(300));
-    let cleaned = sanitized(&name).unwrap();
-    assert_eq!(cleaned.len(), MAX_LEN);
-    assert!(cleaned.ends_with(".command"));
-    // An "extension" too long to be one is cut with the rest of the name.
+    assert_eq!(sanitized(&name).unwrap(), format!("{}…{}fdp.command", "a".repeat(123), "a".repeat(120)));
+    // An "extension" too long to be one is part of the name.
     let long_extension = sanitized(&format!("{}.{}", "b".repeat(100), "c".repeat(200))).unwrap();
-    assert_eq!(long_extension, format!("{}.{}", "b".repeat(100), "c".repeat(79)));
-    // Never cut inside a character: each Thai letter is three bytes.
-    assert_eq!(sanitized(&"ก".repeat(100)).unwrap(), "ก".repeat(60));
+    assert_eq!(long_extension, format!("{}.{}…{}", "b".repeat(100), "c".repeat(26), "c".repeat(127)));
+    // Any number of marks can stand on one letter, which goes whole.
+    let giant = format!("a{} v2.pdf", "\u{301}".repeat(100_000));
+    assert_eq!(sanitized(&giant).as_deref(), Some("…v2.pdf"));
+}
+
+fn thai_report(version: u32) -> String {
+    format!("รายงานผลการดำเนินงานและงบการเงินรวมประจำไตรมาสที่ 3 ปี 2569 ฉบับแก้ไขครั้งที่ {version}.pdf")
+}
+
+/// A Thai letter is three bytes: this name is 83 characters and 219 bytes, which every file system
+/// takes.
+#[test]
+fn a_long_thai_name_is_shown_and_written_whole() {
+    let name = thai_report(2);
+    assert_eq!(sanitized(&name).as_deref(), Some(name.as_str()));
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        assert_eq!(on_disk(&name, platform), name);
+    }
+}
+
+#[test]
+fn a_name_too_long_for_a_file_system_loses_its_middle() {
+    let named = |version| format!("สำเนา {}", thai_report(version).repeat(2));
+    let [second, third] = [2, 3].map(named);
+    assert_eq!(sanitized(&second).as_deref(), Some(second.as_str()), "172 characters, shown whole");
+    assert_eq!(on_disk(&second, Platform::Windows), second, "and 172 UTF-16 units");
+    for platform in [Platform::Mac, Platform::Linux] {
+        let written = on_disk(&second, platform);
+        assert!(written.len() <= 255, "{} bytes", written.len());
+        assert!(written.starts_with("สำเนา รายงานผล") && written.ends_with(" ฉบับแก้ไขครั้งที่ 2.pdf"), "{written}");
+        assert_ne!(written, on_disk(&third, platform));
+    }
+    // An emoji is two UTF-16 units, and one of several people many: none is cut in two.
+    let written = on_disk(&format!("{}.png", "👩‍💻".repeat(100)), Platform::Windows);
+    assert_eq!(written, format!("{}…{}.png", "👩‍💻".repeat(25), "👩‍💻".repeat(25)));
+    assert_eq!(on_disk(&format!("nul.{}", "a".repeat(300)), Platform::Windows).encode_utf16().count(), 255);
+}
+
+#[test]
+fn a_free_name_is_numbered_until_no_one_has_it() {
+    let free_of = |taken: &[&str], stem: &str| free(stem, "eml", Platform::Linux, |name| taken.contains(&name));
+    assert_eq!(free_of(&[], "Plans"), "Plans.eml");
+    assert_eq!(free_of(&["Plans.eml"], "Plans"), "Plans (2).eml");
+    assert_eq!(free_of(&["Plans.eml", "Plans (2).eml"], "Plans"), "Plans (3).eml");
+    assert_eq!(free_of(&[], "Re: Q3/Q4 v1.2"), "Re- Q3-Q4 v1.2.eml", "no part of it is an extension");
+    assert_eq!(free_of(&[], " .. "), "attachment.eml");
+}
+
+/// The number stands at the end, where the name is as long as names get too.
+#[test]
+fn a_long_name_makes_room_for_its_number() {
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        let stem = "ก".repeat(300);
+        let first = free(&stem, "eml", platform, |_| false);
+        let second = free(&stem, "eml", platform, |name| name == first);
+        assert_ne!(first, second);
+        assert!(second.ends_with("ก (2).eml"), "{second}");
+        assert_eq!(on_disk(&second, platform), second, "a name its file systems take");
+    }
 }
 
 #[test]
