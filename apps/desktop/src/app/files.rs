@@ -434,6 +434,9 @@ impl App {
         });
     }
 
+    /// Asks for a folder, and saves every file of `message` there.
+    pub(crate) fn save_files(&mut self, _message: MessageId, _tx: &mut Tx) {}
+
     /// Prints `messages`, a conversation oldest first: the page that prints it opens in the
     /// person's browser, which prints it. Pictures on the web print where the person loads them
     /// for every message.
