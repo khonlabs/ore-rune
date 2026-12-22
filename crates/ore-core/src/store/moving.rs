@@ -104,9 +104,10 @@ impl MailStore {
     /// once. `conversations` are what the rows of `messages` show, each whole
     /// ([`Gathering::whole_rows`](crate::Gathering::whole_rows)).
     ///
-    /// A mark (read, important) goes on all of a conversation, and a flag as Gmail's star: on, on
-    /// the newest message of each that shows none; off, off every message that has one, listed or
-    /// not. Trash and Junk go on all of it too, so a conversation thrown away leaves no row in Sent,
+    /// What ends a mark ends it on all of a conversation, which shows it while any message of it does,
+    /// listed or not. What starts one starts it as Gmail does: unread, on the newest message of each
+    /// that is read, of those that came to the person; flagged, on the newest of each that shows none;
+    /// important, on all of it but drafts. Trash and Junk go on all of it too, so a conversation thrown away leaves no row in Sent,
     /// though Trash leaves a draft of an answer still being written, and Junk whatever the person
     /// wrote ([`apply`](Self::apply)). What takes it out of the Inbox (archive, move, snooze, mute)
     /// goes on `messages` and on whatever of it is in an Inbox or to come back to one, so a
@@ -117,15 +118,25 @@ impl MailStore {
     /// folder, on `messages`. The person's own stays in Sent. Anything else goes on `messages` alone.
     pub fn reach(&self, action: &Action, messages: &[MessageId], conversations: &[Vec<MessageId>]) -> Vec<MessageId> {
         let whole = || conversations.iter().flatten().copied();
+        let unread = |id: &MessageId| self.message(*id).is_some_and(|message| !message.is_read());
         let flagged = |id: &MessageId| self.message(*id).is_some_and(Message::is_flagged);
+        let written = |message: &Message| !self.lies_in(message, MailboxRole::Drafts);
+        let received = |message: &Message| written(message) && !self.is_theirs(message);
         let with: &dyn Fn(&Message) -> bool = match action {
-            Action::MarkRead(_) | Action::MarkImportant(_) => return whole().collect(),
+            Action::MarkRead(true) | Action::MarkImportant(false) => return whole().collect(),
+            Action::MarkRead(false) => {
+                let read = conversations.iter().filter(|conversation| !conversation.iter().any(unread));
+                return read.flat_map(|conversation| self.newest_of(conversation, &[&received, &written])).collect();
+            }
             Action::Flag(false) => return whole().filter(flagged).collect(),
             Action::Flag(true) => {
                 let unflagged = conversations.iter().filter(|conversation| !conversation.iter().any(flagged));
-                return unflagged.flat_map(|conversation| self.newest_of(conversation)).collect();
+                return unflagged.flat_map(|conversation| self.newest_of(conversation, &[&written])).collect();
             }
-            Action::Trash => &|message| !self.lies_in(message, MailboxRole::Drafts),
+            Action::MarkImportant(true) => {
+                return conversations.iter().flat_map(|conversation| self.but_drafts(conversation)).collect();
+            }
+            Action::Trash => &written,
             Action::MarkJunk => &|_| true,
             Action::Archive | Action::Snooze { .. } | Action::Mute(_) => &|message| self.is_for_the_inbox(message),
             Action::Move { from, .. } => {
@@ -184,14 +195,24 @@ impl MailStore {
         self.lies_in(message, MailboxRole::Inbox) || self.snoozed_until(message.id).is_some()
     }
 
-    /// The newest message of `conversation`, oldest first, by every copy of it: a draft only where it
-    /// holds nothing else.
-    fn newest_of(&self, conversation: &[MessageId]) -> Vec<MessageId> {
-        let is_draft = |id: &MessageId| self.message(*id).is_some_and(|m| self.lies_in(m, MailboxRole::Drafts));
+    /// The newest message of `conversation`, oldest first, by every copy of it, of those that are as
+    /// `sought` first asks; where none is, as it asks next, and in the end whatever it is.
+    fn newest_of(&self, conversation: &[MessageId], sought: &[&dyn Fn(&Message) -> bool]) -> Vec<MessageId> {
         let mut messages = self.by_copies(conversation);
-        let newest = messages.iter().rposition(|copies| !copies.all.iter().any(is_draft));
-        let newest = newest.or(messages.len().checked_sub(1));
+        let newest_that = |is: &&dyn Fn(&Message) -> bool| {
+            let is = |id: &MessageId| self.message(*id).is_some_and(is);
+            messages.iter().rposition(|copies| copies.all.iter().all(is))
+        };
+        let newest = sought.iter().find_map(newest_that).or(messages.len().checked_sub(1));
         newest.map(|at| messages.swap_remove(at).all).unwrap_or_default()
+    }
+
+    /// The messages of `conversation` but its drafts, which wear no mark put on it; those too where it
+    /// holds nothing else.
+    fn but_drafts(&self, conversation: &[MessageId]) -> Vec<MessageId> {
+        let is_draft = |id: &MessageId| self.message(*id).is_some_and(|m| self.lies_in(m, MailboxRole::Drafts));
+        let rest: Vec<MessageId> = conversation.iter().copied().filter(|id| !is_draft(id)).collect();
+        if rest.is_empty() { conversation.to_vec() } else { rest }
     }
 }
 

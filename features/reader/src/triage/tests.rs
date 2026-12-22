@@ -363,6 +363,30 @@ fn by_conversation_mark_as_read_reads_the_whole_conversation_its_row_reads_for()
     assert!(rt.state.store.message(outside).unwrap().is_read(), "the whole conversation is read");
 }
 
+/// Its row turns to unread, and offers Mark as Read, for the one message that is.
+#[test]
+fn by_conversation_mark_as_unread_marks_the_newest_message_that_came() {
+    let (mut rt, received, _) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    let whole = rt.state.store.conversation_at(received);
+    let unread = |rt: &Runtime<Host>| -> Vec<MessageId> {
+        let store = &rt.state.store;
+        whole.iter().copied().filter(|id| !store.message(*id).unwrap().is_read()).collect()
+    };
+    let offered = |rt: &Runtime<Host>, title| crate::offers(&rt.state)[2].iter().any(|o| o.title == title && o.enabled);
+    assert!(run_now(&mut rt, Command::MarkRead(true)));
+    assert_eq!(unread(&rt), []);
+    assert!(offered(&rt, "Mark as Unread") && !offered(&rt, "Mark as Read"));
+
+    assert!(run_now(&mut rt, Command::MarkRead(false)));
+    let store = &rt.state.store;
+    let own = |id: &MessageId| store.is_sent(store.message(*id).unwrap());
+    let newest = whole.iter().copied().rfind(|id| !own(id)).unwrap();
+    assert_eq!(unread(&rt), [newest]);
+    assert!(offered(&rt, "Mark as Read") && !offered(&rt, "Mark as Unread"), "it reads unread already");
+    assert!(run_now(&mut rt, Command::MarkRead(true)));
+    assert_eq!(unread(&rt), []);
+}
+
 #[test]
 fn by_conversation_importance_is_the_whole_conversations_as_its_row_shows_it() {
     let store = fixture::demo();

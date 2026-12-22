@@ -149,7 +149,9 @@ pub(crate) fn offer(
         command => command.title(),
     };
     let enabled = match command {
-        Command::MarkRead(read) => rows.iter().flatten().any(|m| m.is_read() != read),
+        Command::MarkRead(true) => rows.iter().flatten().any(|m| !m.is_read()),
+        // A row reads unread while any message of it is: only one read whole can be marked.
+        Command::MarkRead(false) => rows.iter().any(|row| row.iter().all(|m| m.is_read())),
         Command::MoveTo => !store.move_targets(messages, rows, format::now()).is_empty(),
         Command::LabelAs => !store.labels_for(messages).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),

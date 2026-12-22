@@ -304,6 +304,48 @@ fn a_flag_goes_on_the_newest_message_of_what_shows_none_and_comes_off_all_that_h
     assert_eq!(reach(&store, false), [oldest]);
 }
 
+/// As Gmail has it: the message that would be new to the person, not what they wrote after it.
+#[test]
+fn marking_a_conversation_unread_goes_on_the_newest_message_that_came_and_reading_it_on_all() {
+    let mut store = fixture::demo();
+    let first = newest(&store, WORK_INBOX);
+    let own = Address::email(&store.account(store.message(first).unwrap().account).unwrap().email);
+    let came = store.ingest(answering(&store, first, "came", 10)).unwrap();
+    let wrote = |remote, after, mailbox| NewMessage {
+        from: own.clone(),
+        mailboxes: vec![mailbox],
+        ..answering(&store, first, remote, after)
+    };
+    let (reply, draft) = (wrote("reply", 20, WORK_SENT), wrote("draft", 30, WORK_DRAFTS));
+    let (reply, draft) = (store.ingest(reply).unwrap(), store.ingest(draft).unwrap());
+    let whole = store.conversation_at(first);
+    assert!([came, reply, draft].iter().all(|id| whole.contains(id)));
+    let reach = |store: &MailStore, read, row: &[MessageId]| {
+        store.reach(&Action::MarkRead(read), &row[..1], std::slice::from_ref(&row.to_vec()))
+    };
+    assert_eq!(reach(&store, true, &whole), whole);
+    assert!(reach(&store, false, &whole).is_empty(), "it reads unread already");
+
+    store.apply(&MailIntent::new(Action::MarkRead(true), whole.iter().copied()), DAY0).unwrap();
+    assert_eq!(reach(&store, false, &whole), [came]);
+    assert_eq!(reach(&store, false, &[reply, draft]), [reply], "none of it came to them");
+    assert_eq!(reach(&store, false, &[draft]), [draft]);
+}
+
+#[test]
+fn marking_a_conversation_important_leaves_its_drafts_out_unless_it_is_all_drafts() {
+    let mut store = fixture::demo();
+    let (received, reply) = answered(&store);
+    let draft = NewMessage { mailboxes: vec![WORK_DRAFTS], ..answering(&store, received, "draft", 90) };
+    let draft = store.ingest(draft).unwrap();
+    let whole = store.conversation_at(received);
+    let reach = |on, row: &[MessageId]| store.reach(&Action::MarkImportant(on), &row[..1], &[row.to_vec()]);
+    let marked = reach(true, &whole);
+    assert!(marked.contains(&received) && marked.contains(&reply) && !marked.contains(&draft));
+    assert_eq!(reach(true, &[draft]), [draft]);
+    assert_eq!(reach(false, &whole), whole, "taken off wherever it is");
+}
+
 /// A server's older mail of a conversation goes where the rest of it went, but for what came after
 /// the person sent it there.
 #[test]
