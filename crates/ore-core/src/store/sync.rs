@@ -161,14 +161,14 @@ impl MailStore {
         let mut inserted = Vec::new();
         let mut arrived = Vec::new();
         for (mailboxes, header) in upserts {
-            if self.stays_deleted(account, &header.reference, &mailboxes) {
-                continue;
-            }
             let reference = header.reference.clone();
             let has_come = match arrives {
                 true => came.as_ref().is_none_or(|came| came.contains(&reference)),
                 false => self.came_unsaid(account, &changes.scope, &header),
             };
+            if self.stays_deleted(account, &reference, &mailboxes) {
+                continue;
+            }
             let Some(Inserted { id, named_anew }) = self.upsert(account, header, mailboxes, &vanished) else {
                 continue;
             };
@@ -217,9 +217,10 @@ impl MailStore {
     }
 
     /// Whether the message `header` describes, read by its name and new here, came to `account`'s
-    /// `scope` though its server never said so.
+    /// `scope` though its server never said so. One deleted for good here had come before.
     fn came_unsaid(&self, account: AccountId, scope: &SyncScope, header: &Header) -> bool {
         self.is_lacking(account, &header.reference)
+            && !self.servers.doomed.contains_key(&(account, header.reference.clone()))
             && self.servers.progress(account, scope).is_some_and(|progress| progress.is_new(header.received))
     }
 

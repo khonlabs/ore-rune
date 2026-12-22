@@ -119,7 +119,8 @@ impl MailStore {
 
     /// Doubts each of `account`'s messages that stands otherwise in `survey` than here, or isn't in
     /// it, and each it says Ore lacks, at `now`: how many. One deleted for good here isn't lacked
-    /// while it is in the server's Trash.
+    /// while it is in the server's Trash; out of it by the survey, reading it again says whether it
+    /// was put back.
     pub fn doubt_unlike(&mut self, account: AccountId, survey: &Survey, now: Timestamp) -> usize {
         let names = Names::of(self, account);
         let lacking: Vec<RemoteRef> = survey
@@ -128,7 +129,7 @@ impl MailStore {
             .filter(|reference| {
                 let there = survey.standings.get(reference).and_then(|there| names.filing(&there.mailboxes).ok());
                 self.servers.named(account, reference).is_none()
-                    && !self.stays_deleted(account, reference, &there.unwrap_or_default())
+                    && !self.is_doomed(account, reference, &there.unwrap_or_default())
             })
             .cloned()
             .collect();

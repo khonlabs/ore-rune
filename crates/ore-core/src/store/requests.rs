@@ -165,16 +165,22 @@ impl MailStore {
     /// was deleted for good here and is to stay gone: its server is yet to delete it, or has it in
     /// its Trash still. One put back elsewhere since is wanted again, and forgotten as deleted.
     pub(super) fn stays_deleted(&mut self, account: AccountId, reference: &RemoteRef, mailboxes: &[MailboxId]) -> bool {
+        let stays = self.is_doomed(account, reference, mailboxes);
+        if !stays {
+            self.undoom(account, reference);
+        }
+        stays
+    }
+
+    /// Whether `account`'s message its server calls `reference` was deleted for good here and, filed
+    /// in `mailboxes` as its server says, would stay gone ([`stays_deleted`](Self::stays_deleted)):
+    /// nothing is decided by asking.
+    pub(super) fn is_doomed(&self, account: AccountId, reference: &RemoteRef, mailboxes: &[MailboxId]) -> bool {
         match self.servers.doomed.get(&(account, reference.clone())) {
             None => false,
             Some(Deletion::Asked(_)) => true,
             Some(Deletion::Trashed { .. }) => {
-                let trash = self.mailbox_with_role(account, MailboxRole::Trash).map(|trash| trash.id);
-                let trashed = trash.is_some_and(|trash| mailboxes.contains(&trash));
-                if !trashed {
-                    self.undoom(account, reference);
-                }
-                trashed
+                self.mailbox_with_role(account, MailboxRole::Trash).is_some_and(|trash| mailboxes.contains(&trash.id))
             }
         }
     }
