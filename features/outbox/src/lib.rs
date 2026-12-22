@@ -63,6 +63,14 @@ impl Entry<'_> {
         }
     }
 
+    /// Whether the person can act on it now: a message isn't on its way as they do.
+    fn is_open_to_change(&self) -> bool {
+        match self {
+            Self::Message(queued) => queued.phase.takes_requests(),
+            Self::Draft(_) => true,
+        }
+    }
+
     fn kind(&self) -> Kind {
         match self {
             Self::Message(queued) => match queued.phase {
@@ -187,12 +195,15 @@ pub fn overlays<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
 }
 
 /// Catches the Outbox up with what waits now, as the outbox or the drafts may have changed: its
-/// list closes once nothing waits, and a question about something gone meanwhile closes. Whether
-/// that changed what it shows.
+/// list closes once nothing waits, and a question about something gone meanwhile, or on its way
+/// again, closes. Whether that changed what it shows.
 pub fn refresh<H: OutboxHost>(host: &mut H) -> bool {
-    let waiting: Vec<Listed> = waiting(host.store()).iter().map(Entry::listed).collect();
+    let entries = waiting(host.store());
+    let any = !entries.is_empty();
+    let open_to_change: Vec<Listed> =
+        entries.iter().filter(|entry| entry.is_open_to_change()).map(Entry::listed).collect();
     let before = *host.outbox();
-    step(host.outbox_mut(), Event::Waiting(&waiting));
+    step(host.outbox_mut(), Event::Waiting { any, open_to_change: &open_to_change });
     *host.outbox() != before
 }
 

@@ -105,6 +105,7 @@ fn closing_before_the_files_have_come_asks_and_closes_with_them_if_they_come_mea
     let forwarding = || {
         let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
         switch_to(&mut rt, "forward");
+        type_text(&mut rt, "nok@ore.example");
         rt.update(|host, _| host.dock.pop_out(composer));
         settle(&mut rt);
         click(&mut rt, "composer-1-close");
@@ -183,4 +184,119 @@ fn edit_subject_pops_the_answer_out_with_the_keyboard_in_its_subject() {
     click(&mut rt, "composer-1-edit-subject");
     assert!(rt.find("composer-1-inline").is_none() && rt.find("composer-1-subject").is_some());
     assert_eq!(focused(only(&rt)), Some(Field::Subject));
+}
+
+/// Types `address` in `field` of the answer under its conversation.
+fn type_in(rt: &mut Runtime<Host>, field: Field, address: &str) {
+    rt.update(|host, _| {
+        let id = host.dock.composers()[0].id;
+        host.dock.writing_mut(id).unwrap().focus(field);
+    });
+    settle(rt);
+    type_text(rt, address);
+}
+
+#[test]
+fn whom_the_person_added_stays_as_the_answer_goes_to_everyone_or_back() {
+    let (mut rt, _, _) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    type_in(&mut rt, Field::Cc, "Ploy ploy@ore.example, anan@example.org,");
+    switch_to(&mut rt, "reply-all");
+    let draft = &only(&rt).draft;
+    assert_eq!(draft.to, "Anan Thongdee <anan@example.org>");
+    assert_eq!(draft.cc, "Ploy <ploy@ore.example>", "each once: Anan gets it already");
+    switch_to(&mut rt, "reply");
+    assert_eq!(only(&rt).draft.cc, "Ploy <ploy@ore.example>");
+}
+
+#[test]
+fn whom_a_message_was_to_be_forwarded_to_gets_no_reply_to_it() {
+    let (mut rt, _, _) = answering(Answer::Forward, read_as("Lunch?", Vec::new()));
+    type_text(&mut rt, "nok@ore.example,");
+    type_in(&mut rt, Field::Bcc, "boss@ore.example,");
+    switch_to(&mut rt, "reply");
+    let draft = &only(&rt).draft;
+    assert_eq!((draft.to.as_str(), draft.cc.as_str()), ("Anan Thongdee <anan@example.org>", ""));
+    assert_eq!(draft.bcc, "", "unseen by those it goes to, least of all");
+    assert_eq!(only(&rt).edit(Field::Bcc).text, "");
+}
+
+#[test]
+fn whom_the_person_added_to_a_reply_stays_on_it_through_a_forward() {
+    let (mut rt, _, _) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    type_in(&mut rt, Field::Cc, "ploy@ore.example, kai@ore.example,");
+    type_in(&mut rt, Field::Bcc, "boss@ore.example,");
+    switch_to(&mut rt, "forward");
+    let draft = &only(&rt).draft;
+    assert_eq!((draft.cc.as_str(), draft.bcc.as_str()), ("ploy@ore.example, kai@ore.example", "boss@ore.example"));
+    // Kai is taken off, and Nok is whom it was to be forwarded to.
+    type_in(&mut rt, Field::To, "nok@ore.example,");
+    rt.update(|host, _| {
+        let id = host.dock.composers()[0].id;
+        host.dock.writing_mut(id).unwrap().focus(Field::Cc);
+    });
+    settle(&mut rt);
+    rt.key(rune::KeyEvent { key: Key::Backspace, mods: Default::default() });
+    rt.key(rune::KeyEvent { key: Key::Backspace, mods: Default::default() });
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.cc, "ploy@ore.example");
+    switch_to(&mut rt, "reply");
+    let draft = &only(&rt).draft;
+    assert_eq!(draft.to, "Anan Thongdee <anan@example.org>");
+    assert_eq!((draft.cc.as_str(), draft.bcc.as_str()), ("ploy@ore.example", "boss@ore.example"));
+}
+
+#[test]
+fn a_reply_the_quote_was_taken_off_stays_without_one_through_a_forward() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    rt.update(|host, tx| host.dock.writing_mut(composer).expect("writing").unenclose(tx.clock()));
+    settle(&mut rt);
+    switch_to(&mut rt, "forward");
+    assert!(only(&rt).draft.enclosure.is_some(), "a forward carries its message");
+    switch_to(&mut rt, "reply");
+    assert!(only(&rt).draft.enclosure.is_none());
+}
+
+/// The reader goes on to another conversation.
+fn leave(rt: &mut Runtime<Host>) {
+    rt.update(|host, _| {
+        host.reading.clear();
+        follow_reader(host);
+    });
+    settle(rt);
+}
+
+#[test]
+fn a_forward_addressed_waits_for_its_conversation_to_show_again() {
+    let (mut rt, lunch, _) = answering(Answer::Forward, read_as("Lunch?", Vec::new()));
+    type_text(&mut rt, "nok@ore.example");
+    leave(&mut rt);
+    rt.update(|host, _| host.reading = host.store.conversation(lunch).to_vec());
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.to, "nok@ore.example", "whom the person typed is theirs");
+}
+
+#[test]
+fn an_answer_whose_files_are_on_their_way_waits_for_its_conversation_too() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    rt.update(|host, _| {
+        let writing = host.dock.writing_mut(composer).expect("writing");
+        writing.expect(vec!["menu.txt".to_owned()], crate::writing::Place::Files);
+    });
+    leave(&mut rt);
+    assert_eq!(rt.state.dock.composers().len(), 1);
+}
+
+#[test]
+fn an_answer_emptied_again_is_not_kept_as_it_closes() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    type_text(&mut rt, "Hm");
+    rt.update(|host, _| crate::leave_all(host));
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_some());
+    for _ in 0..2 {
+        rt.key(rune::KeyEvent { key: Key::Backspace, mods: rune::Mods::default() });
+        settle(&mut rt);
+    }
+    rt.update(|host, _| crate::leaving::close(host, composer));
+    assert!(rt.state.dock.is_empty());
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_none(), "it says nothing of the person's");
 }

@@ -11,14 +11,14 @@
 use ore_core::{Answer, Draft};
 use ore_ui::{Scheme, face, icons, motion, space, surface};
 use rune::{Edge, El, Icon, KeyEvent, Transition, Tx, col, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::answering;
 use crate::asking::{Asking, ask, stop_asking};
-use crate::dock::{Composer, ComposerId, Opened, Seat};
+use crate::dock::{Composer, ComposerId, Opened, Seat, Stage};
 use crate::leaving::discard;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, fields, keys, sheet};
+use crate::{ComposerHost, fields, keys, preparing, sheet};
 
 /// The message's least height in lines: room to start an answer, not a page to fill.
 const BODY_ROWS: usize = 4;
@@ -52,9 +52,9 @@ pub(crate) fn bring_in_sight<H: ComposerHost>(host: &mut H, id: ComposerId) {
 }
 
 /// Moves each answer written under a conversation the reader no longer shows on: one whose message
-/// is gone goes to the corner, so what it holds stays at hand; one the person wrote nothing in
-/// goes, as nothing of theirs is lost; the rest wait with their conversation, out of
-/// the front. True when one moved.
+/// is gone goes to the corner, so what it holds stays at hand; one that holds nothing of the
+/// person's own goes, as nothing of theirs is lost ([`Composer::holds_theirs`]); the rest wait with
+/// their conversation, out of the front. True when one moved.
 pub(crate) fn follow_reader<H: ComposerHost>(host: &mut H) -> bool {
     let moving: Vec<(ComposerId, Move)> =
         host.dock().composers().iter().filter_map(|composer| Some((composer.id, moving_on(host, composer)?))).collect();
@@ -74,7 +74,7 @@ enum Move {
     /// To the corner: its message is gone, and its conversation with it, so it can't show where it
     /// was again. What it holds, and what it has to tell, stays at hand there.
     ToCorner,
-    /// Away: the person wrote nothing in it, and can answer the message again.
+    /// Away: it holds nothing of the person's own, and they can answer the message again.
     Away,
     /// Out of the front, to wait for its conversation.
     Aside,
@@ -87,11 +87,10 @@ fn moving_on<H: ComposerHost>(host: &H, composer: &Composer) -> Option<Move> {
         return None;
     }
     let gone = composer.answers().is_none_or(|message| host.store().message(message).is_none());
-    let says_nothing = !composer.wrote_in();
-    match (gone, says_nothing) {
+    match (gone, composer.holds_theirs()) {
         (true, _) => Some(Move::ToCorner),
-        (false, true) => Some(Move::Away),
-        (false, false) => (host.dock().front() == Some(composer.id)).then_some(Move::Aside),
+        (false, false) => Some(Move::Away),
+        (false, true) => (host.dock().front() == Some(composer.id)).then_some(Move::Aside),
     }
 }
 
@@ -108,8 +107,8 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
         .label(composer.title().to_owned())
         .preserve_focus_on_press(true)
         .on_press(move |host: &mut H| host.dock_mut().bring_forward(id));
-    frame = match composer.writing() {
-        Some(writing) => {
+    frame = match &composer.stage {
+        Stage::Writing(writing) => {
             let head = head::<H>(host, composer, writing, scheme, layer);
             // Keyed by how it answers: switched to another way, it is written anew, fading in
             // where the last stood rather than reflowing through it.
@@ -121,19 +120,13 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
                 .transition(Transition::opacity());
             frame
                 .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx))
-                .child(revealed::<H>(id, written))
+                .child(written)
         }
-        // Until what it starts from is read, it takes no typing, which that would write over.
-        None => frame.child(revealed::<H>(
-            id,
-            col()
-                .key(id.key("preparing"))
-                .w_full()
-                .h(PREPARING_HEIGHT)
-                .center()
-                .child(Loader::new().size(20.0).build(k)),
-        )),
+        Stage::Preparing(preparing) => {
+            frame.child(preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(PREPARING_HEIGHT))
+        }
     };
+    frame = frame.child(reveal(host, composer));
     if composer.writing().is_some() {
         frame = sheet::takes_files::<H>(frame, id, composer.dropping, k);
     }
@@ -148,12 +141,20 @@ fn way_key(composer: &Composer) -> &'static str {
     }
 }
 
-/// `content` of composer `id`'s card, which scrolls the card into view as it comes: as the answer
-/// opens, once it starts, and as its conversation shows again.
-fn revealed<H: ComposerHost>(id: ComposerId, content: El) -> El {
-    content.on_mount(move |_: &mut H, tx: &mut Tx| {
+/// What scrolls the card of `composer` into view, drawing nothing: as the answer opens, once it
+/// starts, as it is switched to another way, as its conversation shows again, and once what it
+/// answers has come above it, which moves it down. A card that shows what it encloses may be
+/// longer than the page is tall: the message, under its fields, comes into view then, not the end
+/// of what is under it.
+fn reveal<H: ComposerHost>(host: &H, composer: &Composer) -> El {
+    let id = composer.id;
+    let encloses = composer.writing().is_some_and(|writing| writing.shows_enclosure);
+    let shown = id.key(if encloses { "body" } else { "inline" });
+    let stage = composer.writing().map_or("preparing", |_| way_key(composer));
+    let under = if composer.answers().is_some_and(|message| host.awaits_text_of(message)) { "awaited" } else { "read" };
+    el().key(id.key(&format!("reveal-{stage}-{under}"))).on_mount(move |_: &mut H, tx: &mut Tx| {
         tx.live_only();
-        tx.scroll_into_view(id.key("inline"));
+        tx.scroll_into_view(shown.as_str());
     })
 }
 

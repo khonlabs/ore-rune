@@ -6,23 +6,25 @@
 //! sent goes to the outbox (`outbox.rs`). A `mailto:` link, from a message or from the system,
 //! opens a composer filled in as it asks.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::selection::Event;
-use ore_core::{AccountId, Answer, Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk};
+use ore_core::{
+    AccountId, Answer, Draft, DraftId, Message, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk,
+};
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Quit, Request, Unattached};
 use ore_feature_message_list as message_list;
 use ore_feature_workspace::Shows;
-use ore_mime::mailto;
+use ore_mime::{content_id, mailto};
 use ore_ui::format;
 use rune::{QuitResponse, Tx};
 
-use super::disk::FileWanted;
+use super::disk::{FileWanted, OriginalWanted};
 use super::wake::Wake;
 use super::{MailEvent, random_bytes, stamp};
 use crate::App;
@@ -286,19 +288,19 @@ impl App {
     /// changed is written: what came from its server among it. False when the disk is gone, which
     /// the window hears.
     fn read_from_disk(&mut self, composer: ComposerId, message: MessageId, files: bool) -> bool {
-        let wanted = match self.store.message(message) {
-            Some(found) if files => found
-                .files()
-                .map(|file| FileWanted {
+        let mut wanted = OriginalWanted { message, listed: HashSet::new(), files: Vec::new() };
+        for file in self.store.message(message).into_iter().flat_map(Message::files) {
+            wanted.listed.extend(file.content_id.as_deref().map(content_id::normalized));
+            if files {
+                wanted.files.push(FileWanted {
                     part: file.part.clone(),
                     name: file.file_name(Platform::current()),
                     mime_type: file.mime_type.clone(),
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+                });
+            }
+        }
         self.save_changes();
-        self.disk.original(composer, message, wanted)
+        self.disk.original(composer, wanted)
     }
 
     /// Reads the files at `paths` for `batch`, off the UI thread.

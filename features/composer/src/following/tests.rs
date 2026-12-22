@@ -70,6 +70,25 @@ fn what_gets_ready_to_answer_a_message_of_an_account_removed_closes() {
 }
 
 #[test]
+fn what_was_typed_ahead_of_an_answer_outlives_the_account_of_its_message() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    let going = host.store.message(lunch).unwrap().account;
+    assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
+    let id = host.dock.composers()[0].id;
+    host.dock.ahead_mut(id).insert("Friday works");
+
+    account_removed(&mut host, going);
+    host.store.remove_account(going).unwrap();
+    let kept = draft(&host, id);
+    assert!(kept.text.starts_with("Friday works"), "{:?}", kept.text);
+    assert_ne!(kept.account, going);
+    assert!(kept.enclosure.is_none() && kept.in_reply_to.is_none(), "what it answered is gone");
+    assert!(host.store.draft_message(&kept.id).is_some(), "kept at once where it went");
+    assert_eq!(said(&host, id).0, "Account Removed");
+}
+
+#[test]
 fn with_no_account_left_a_message_is_kept_nowhere_until_one_is_added() {
     let mut host = Host::new();
     host.store.remove_account(fixture::WORK).unwrap();
@@ -126,6 +145,30 @@ fn an_address_its_account_no_longer_sends_from_gives_way_to_the_accounts_own_and
     );
     assert!(!follow_accounts(&mut host), "said once");
     assert_eq!(host.saves, 1);
+}
+
+#[test]
+fn a_message_gone_on_with_from_an_address_gone_meanwhile_says_where_it_goes_from_now() {
+    let mut host = Host::new();
+    let aliases = vec![SenderAlias::new("hello@example.com")];
+    host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(aliases)).unwrap();
+    let id = writing(&mut host, fixture::PERSONAL, Some("hello@example.com"));
+    let written = draft(&host, id).clone();
+    save(&mut host, id);
+    close(&mut host, id);
+    let kept = host.store.draft_message(&written.id).expect("kept in Drafts");
+    host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(Vec::new())).unwrap();
+
+    // From Drafts, and back from the outbox.
+    assert!(open(&mut host, Request::Edit(kept)));
+    let edited = host.dock.composers().last().unwrap().id;
+    assert_eq!(draft(&host, edited).from, "nok@example.com");
+    assert_eq!(said(&host, edited).0, "From Address Unavailable");
+    host.dock.remove(edited);
+    crate::go_on(&mut host, written);
+    let back = host.dock.composers().last().unwrap().id;
+    assert_eq!(draft(&host, back).from, "nok@example.com");
+    assert_eq!(said(&host, back).0, "From Address Unavailable");
 }
 
 #[test]

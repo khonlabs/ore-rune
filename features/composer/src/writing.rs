@@ -5,7 +5,9 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use ore_core::{Account, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, Prefill};
+use ore_core::{
+    Account, Address, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, Prefill, Typed, parse_typed,
+};
 use rune::TextEdit;
 use rune::machine::{Attempt, Seq};
 
@@ -38,6 +40,11 @@ impl Field {
             Self::Subject => "Subject",
             Self::Body => "Message",
         }
+    }
+
+    /// Whether it takes addresses, and so suggests people.
+    pub(crate) fn takes_people(self) -> bool {
+        matches!(self, Self::To | Self::Cc | Self::Bcc)
     }
 }
 
@@ -74,9 +81,69 @@ pub(crate) fn is_picture(mime_type: &str) -> bool {
     PICTURES.iter().any(|kind| mime_type.eq_ignore_ascii_case(kind))
 }
 
+/// Whom a message goes to and what it is about, as its header fields hold them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Heading {
+    to: Vec<Typed>,
+    cc: Vec<Typed>,
+    bcc: Vec<Typed>,
+    subject: String,
+}
+
+impl Heading {
+    fn of(draft: &Draft) -> Self {
+        Self {
+            to: parse_typed(&draft.to),
+            cc: parse_typed(&draft.cc),
+            bcc: parse_typed(&draft.bcc),
+            subject: draft.subject.trim().to_owned(),
+        }
+    }
+
+    /// The entries of `typed` it doesn't go to by itself: those the person added.
+    fn added(&self, typed: &[Typed]) -> Vec<Typed> {
+        let named = |entry: &&Typed| match entry {
+            Typed::Address(address) => names(&self.to, address) || names(&self.cc, address),
+            Typed::Unreadable(_) => false,
+        };
+        typed.iter().filter(|entry| !named(entry)).cloned().collect()
+    }
+}
+
+/// Whom the person added to an answer, beside those it goes to by itself.
+#[derive(Clone, Debug, Default)]
+struct Added {
+    to: Vec<Typed>,
+    cc: Vec<Typed>,
+    bcc: Vec<Typed>,
+}
+
+impl Added {
+    /// Those of them a message headed `heading` still goes to.
+    fn still_in(self, heading: &Heading) -> Self {
+        let lists = [&heading.to, &heading.cc, &heading.bcc];
+        let still = |mut entries: Vec<Typed>| {
+            entries.retain(|entry| lists.iter().any(|list| list.contains(entry)));
+            entries
+        };
+        Self { to: still(self.to), cc: still(self.cc), bcc: still(self.bcc) }
+    }
+}
+
+/// Whether `entries` name `address`.
+fn names(entries: &[Typed], address: &Address) -> bool {
+    entries.iter().any(|entry| matches!(entry, Typed::Address(named) if named.is(&address.email)))
+}
+
 #[derive(Debug)]
 pub(crate) struct Writing {
     pub(crate) draft: Draft,
+    /// Whom it went to and what it was about before the person changed any of it: for an answer,
+    /// what its message and the way it answers make it ([`answer_as`](Self::answer_as)).
+    started: Heading,
+    /// Whom the person had added to the reply this was before they made it a forward, for them to
+    /// get the reply it may be made again.
+    added_to_reply: Added,
     /// The draft written elsewhere this one was taken up from: its first save takes its place, and
     /// throwing this one away deletes it.
     pub(crate) taken_from: Option<MessageId>,
@@ -98,6 +165,8 @@ pub(crate) struct Writing {
     /// What the draft encloses shows under its text: a forward's at once, a reply's quote once the
     /// person asks.
     pub(crate) shows_enclosure: bool,
+    /// A reply encloses what it answers, until the person takes that off.
+    pub(crate) quotes: bool,
     /// The formatting bar shows under the message, as it does in Gmail until the person hides it.
     pub(crate) shows_formatting: bool,
     /// An answer written under its conversation shows its To, Cc and Bcc rows, rather than the
@@ -115,6 +184,9 @@ impl Writing {
         let resume = if draft.to.trim().is_empty() { Field::To } else { Field::Body };
         let shows_enclosure = draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
         Self {
+            started: Heading::of(&draft),
+            added_to_reply: Added::default(),
+            quotes: true,
             to: recipients::edit(&draft.to),
             cc: recipients::edit(&draft.cc),
             bcc: recipients::edit(&draft.bcc),
@@ -165,7 +237,7 @@ impl Writing {
         if field == Field::Bcc {
             self.asked_for_bcc = true;
         }
-        if matches!(field, Field::To | Field::Cc | Field::Bcc) {
+        if field.takes_people() {
             self.shows_recipients = true;
         }
     }
@@ -183,8 +255,8 @@ impl Writing {
     /// The keyboard left `field` at `now`: each entry there that names an address is a chip now, as
     /// in Gmail.
     pub(crate) fn left(&mut self, field: Field, now: f64) {
-        if matches!(field, Field::To | Field::Cc | Field::Bcc) && recipients::chip(self.edit_mut(field), true) {
-            self.typed(field, now);
+        if field.takes_people() && recipients::chip(self.edit_mut(field), true) {
+            self.changed(field, now);
         }
     }
 
@@ -208,16 +280,28 @@ impl Writing {
         }
     }
 
-    /// Takes what the person typed in `field` into the draft at `now`, and how they formatted the
-    /// message.
+    /// Takes what the person typed in `field` into the draft at `now`, each address they finished
+    /// there a chip.
     pub(crate) fn typed(&mut self, field: Field, now: f64) {
-        let typed = match field {
-            Field::To | Field::Cc | Field::Bcc => {
-                recipients::chip(self.edit_mut(field), false);
-                recipients::field(self.edit(field))
-            }
-            Field::Subject | Field::Body => self.edit(field).text.clone(),
-        };
+        if field.takes_people() {
+            recipients::chip(self.edit_mut(field), false);
+        }
+        self.changed(field, now);
+    }
+
+    /// Takes what `field` holds into the draft at `now`, as it is: what the person undid, or did
+    /// again, stays so.
+    pub(crate) fn changed(&mut self, field: Field, now: f64) {
+        if self.take(field) {
+            self.edited(now);
+        }
+    }
+
+    /// Takes what `field` holds into the draft, and how the message is formatted. True when that
+    /// changed it.
+    fn take(&mut self, field: Field) -> bool {
+        let typed =
+            if field.takes_people() { recipients::field(self.edit(field)) } else { self.edit(field).text.clone() };
         let into = match field {
             Field::To => &mut self.draft.to,
             Field::Cc => &mut self.draft.cc,
@@ -225,16 +309,65 @@ impl Writing {
             Field::Subject => &mut self.draft.subject,
             Field::Body => &mut self.draft.text,
         };
-        let mut changed = *into != typed;
+        let changed = *into != typed;
         *into = typed;
-        if field == Field::Body {
-            let formatted = formatting::of(&self.body);
-            changed |= formatted != self.draft.formatting;
-            self.draft.formatting = formatted;
-        }
-        if changed {
+        let reformatted = field == Field::Body && self.take_formatting();
+        changed || reformatted
+    }
+
+    /// Takes how the message is formatted into the draft. True when that changed it.
+    ///
+    /// A field tells of a change to its words alone: bold undone, or Return ending a list on an
+    /// empty item, changes none, and is found by asking. So it is asked before the draft is sent or
+    /// left ([`settle`](Self::settle)), and as the clock passes ([`tick`](Self::tick)).
+    fn take_formatting(&mut self) -> bool {
+        let formatted = formatting::of(&self.body);
+        let changed = formatted != self.draft.formatting;
+        self.draft.formatting = formatted;
+        changed
+    }
+
+    /// The clock reached `now`: whether to keep the draft, as the person paused.
+    pub(crate) fn tick(&mut self, now: f64) -> Effect {
+        if self.take_formatting() {
             self.edited(now);
         }
+        self.saving.step(Event::Tick { now })
+    }
+
+    /// Takes all its fields hold into the draft, for it to go as they show it, each address in them a
+    /// chip: the person is done with them. True when that changed it.
+    pub(crate) fn settle(&mut self) -> bool {
+        let mut changed = self.take_formatting();
+        for field in Field::ALL.into_iter().filter(|field| field.takes_people()) {
+            changed |= recipients::chip(self.edit_mut(field), true) && self.take(field);
+        }
+        changed
+    }
+
+    /// Its composer is leaving it, closing or the window quitting: whether to keep the draft first.
+    pub(crate) fn leave(&mut self) -> Effect {
+        let settled = self.settle();
+        let effect = self.saving.step(Event::Leave);
+        if settled { Effect::Save } else { effect }
+    }
+
+    /// Takes up what the person typed ahead of its start in `ahead`: it goes on in `field`, where they
+    /// typed it, the caret where it was in it. Kept at once ([`Event::Changed`]), as it was kept
+    /// nowhere yet.
+    pub(crate) fn take_up(&mut self, field: Field, ahead: &TextEdit) -> Effect {
+        if ahead.text.is_empty() {
+            return Effect::None;
+        }
+        let edit = self.edit_mut(field);
+        let (start, _) = edit.range();
+        edit.insert(&ahead.text);
+        edit.set_selection(start + ahead.anchor, start + ahead.focus);
+        if field.takes_people() {
+            recipients::chip(self.edit_mut(field), false);
+        }
+        self.resume = field;
+        if self.take(field) { self.saving.step(Event::Changed) } else { Effect::None }
     }
 
     /// Puts `text` in the message over `target` at `now`, as one step ⌘Z takes back, and selects
@@ -275,6 +408,7 @@ impl Writing {
     fn go_from(&mut self, account: &Account, email: &str) -> bool {
         let (account_before, from_before) = (self.draft.account, self.draft.from.clone());
         let own_end = self.draft.own_text_end();
+        self.take_formatting();
         self.draft.send_from(account, email);
         if self.draft.account == account_before && self.draft.from == from_before {
             return false;
@@ -289,18 +423,42 @@ impl Writing {
         true
     }
 
+    /// Whether the person changed whom it goes to, or what it is about.
+    pub(crate) fn is_headed_anew(&self) -> bool {
+        Heading::of(&self.draft) != self.started
+    }
+
+    /// Whether it forwards a message.
+    fn forwards(&self) -> bool {
+        self.draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward)
+    }
+
     /// Answers as `answer` does instead at `now`, leaving behind the files `carried` holds, those
-    /// a forward carried ([`Draft::answer_as`](ore_core::Draft::answer_as)). Its fields show who it
-    /// goes to and its subject anew, a forward shows what it carries at once, and the keyboard goes
-    /// to To while it goes to no one.
+    /// a forward carried ([`Draft::answer_as`](ore_core::Draft::answer_as)). Whom the person added to
+    /// a reply gets this one too; whom they forwarded to, seen or not, don't get a reply, which goes
+    /// to those in the conversation and whom they had added to it. Its fields show who it goes to and
+    /// its subject anew, a forward shows what it carries at once, and the keyboard goes to To while it
+    /// goes to no one.
     pub(crate) fn answer_as(&mut self, answer: &Prefill, carried: &Carrying, now: f64) {
+        let was = Heading::of(&self.draft);
+        let added = if self.forwards() {
+            std::mem::take(&mut self.added_to_reply).still_in(&was)
+        } else {
+            let (to, cc) = (self.started.added(&was.to), self.started.added(&was.cc));
+            self.added_to_reply = Added { to, cc, bcc: was.bcc };
+            self.added_to_reply.clone()
+        };
         self.draft.answer_as(answer);
+        self.started = Heading { bcc: std::mem::take(&mut self.started.bcc), ..Heading::of(&self.draft) };
+        self.draft.to = recipients::joined(&self.started.to, &self.started.added(&added.to));
+        self.draft.cc = recipients::joined(&self.started.cc, &self.started.added(&added.cc));
+        self.draft.bcc = recipients::joined(&[], &added.bcc);
         self.draft.files.retain(|file| !carried.carries(file));
         self.to = recipients::edit(&self.draft.to);
         self.cc = recipients::edit(&self.draft.cc);
+        self.bcc = recipients::edit(&self.draft.bcc);
         self.subject = TextEdit::new(self.draft.subject.clone());
-        self.shows_enclosure =
-            self.draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
+        self.shows_enclosure = self.forwards();
         if self.draft.to.trim().is_empty() {
             self.focus(Field::To);
         }
@@ -328,6 +486,7 @@ impl Writing {
 
     /// Takes what the draft encloses off it at `now`: a reply that quotes nothing.
     pub(crate) fn unenclose(&mut self, now: f64) {
+        self.quotes = false;
         if self.draft.enclosure.take().is_some() {
             self.edited(now);
         }
@@ -360,6 +519,19 @@ impl Writing {
         let OutgoingAttachment { mime_type, data, .. } = picture;
         self.draft.pictures.push(ore_core::InlineImage { content_id, mime_type, data });
         self.typed(Field::Body, now);
+    }
+
+    /// Leaves of the pictures `lost` the names they are set over, as words: there is no picture to show.
+    pub(crate) fn name_in_words(&mut self, lost: &[String]) {
+        if lost.is_empty() {
+            return;
+        }
+        let is_lost = |mark: &rune::Mark| {
+            mark.pill_id().and_then(formatting::pictured).is_some_and(|id| lost.iter().any(|lost| lost == id))
+        };
+        let kept = self.body.marks().iter().filter(|marked| !is_lost(&marked.mark)).cloned().collect();
+        self.body.set_marks(kept);
+        self.take_formatting();
     }
 
     /// File `index` of those `attempt` brings came at `now`: attached when it was read, kept to be

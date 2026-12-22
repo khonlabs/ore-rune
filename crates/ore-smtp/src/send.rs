@@ -47,7 +47,7 @@ impl<S: Read + Write + Wait> Client<S> {
         }
         self.command(&mail, &[250])?;
         let sent = self.transaction(recipients, &data);
-        if matches!(sent, Err(Error::Refused(_) | Error::RecipientRefused { .. })) {
+        if matches!(sent, Err(Error::Refused(_) | Error::RecipientRefused { .. } | Error::TooManyRecipients { .. })) {
             // The server still talks: clear the half-made transaction for the next message.
             self.command("RSET", &[250]).ok();
         }
@@ -56,9 +56,12 @@ impl<S: Read + Write + Wait> Client<S> {
 
     /// The rest of a transaction the server took the sender of.
     fn transaction(&mut self, recipients: &[String], data: &[u8]) -> Result<(), Error> {
-        for recipient in recipients {
+        for (taken, recipient) in recipients.iter().enumerate() {
             match self.command(&format!("RCPT TO:<{recipient}>"), &[250, 251]) {
                 Ok(_) => {}
+                Err(Error::Refused(reply)) if taken > 0 && reply.is_too_many_recipients() => {
+                    return Err(Error::TooManyRecipients { most: taken });
+                }
                 Err(Error::Refused(reply)) => {
                     return Err(Error::RecipientRefused { recipient: recipient.clone(), reply });
                 }

@@ -120,22 +120,25 @@ fn details(store: &MailStore, draft: &Draft) -> String {
     }
 }
 
-/// Why it hasn't gone, and when it is tried again or goes.
+/// Why it hasn't gone, and when it is tried again or goes; first, that it may have gone after all
+/// in an earlier try.
 fn why(queued: &Queued, k: &Kit) -> Vec<El> {
-    match &queued.phase {
-        Phase::Unsent { maybe_sent: true, .. } => vec![
-            text("This message may already have been sent. Check Sent before sending it again.")
-                .font(k.ty.small)
-                .color(k.c.warning.fg)
-                .wrap(),
-        ],
+    // While it is on its way again, the person has said to send it anyway.
+    let warning = (queued.phase.maybe_sent() && queued.phase.takes_requests()).then(|| {
+        text("This message may already have been sent. Check Sent before sending it again.")
+            .font(k.ty.small)
+            .color(k.c.warning.fg)
+            .wrap()
+    });
+    let stands = match &queued.phase {
         Phase::Unsent { error, .. } => vec![quiet(error.clone(), k)],
         Phase::Retrying { at, error, .. } => {
             vec![quiet(error.clone(), k), quiet(format!("Trying again at {}.", format::time_of_day(*at)), k)]
         }
         Phase::Scheduled { at } => vec![quiet(format!("Sends {}.", format::coming(*at, format::now())), k)],
         Phase::Sending { .. } | Phase::Held { .. } => vec![quiet("Sending…".to_owned(), k)],
-    }
+    };
+    warning.into_iter().chain(stands).collect()
 }
 
 /// `said`, quietly, over as many lines as it takes.
@@ -156,15 +159,16 @@ fn line() -> El {
 /// What can be done with a message: none while it is on its way.
 fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str, k: &Kit) -> Option<El> {
     let id = queued.id;
+    let maybe_sent = queued.phase.maybe_sent();
     let (again, asks) = match queued.phase {
-        Phase::Unsent { maybe_sent, .. } => (if maybe_sent { "Send Again…" } else { "Send Again" }, maybe_sent),
+        Phase::Unsent { .. } => (if maybe_sent { "Send Again…" } else { "Send Again" }, maybe_sent),
         Phase::Retrying { .. } => ("Try Now", false),
         Phase::Scheduled { .. } => ("Send Now", false),
         Phase::Sending { .. } | Phase::Held { .. } => return None,
     };
     let mut buttons = line();
     let account = queued.account();
-    if asks && store.mailbox_with_role(account, MailboxRole::Sent).is_some() {
+    if maybe_sent && store.mailbox_with_role(account, MailboxRole::Sent).is_some() {
         buttons = buttons.child(
             small("Show Sent", ButtonVariant::Ghost)
                 .on_press(move |host: &mut H| {

@@ -1,9 +1,9 @@
 //! How an answer answers, switched as it is written, as Gmail switches it from the menu beside who
 //! an answer goes to: Reply, Reply All or Forward. Who it goes to, its subject, the conversation it
 //! continues and what it encloses follow the new way ([`compose::answer`]); what the person wrote
-//! stays ([`Draft::answer_as`](ore_core::Draft::answer_as)). A forward carries the files of the
-//! message it forwards, read anew when an answer becomes one; they go again when it becomes a
-//! reply.
+//! stays, and whom they added to a reply ([`Writing::answer_as`](crate::writing::Writing::answer_as)).
+//! A forward carries the files of the message it forwards, read anew when an answer becomes one;
+//! they go again when it becomes a reply.
 
 use std::sync::Arc;
 
@@ -70,10 +70,11 @@ pub(crate) fn switch<H: ComposerHost>(host: &mut H, id: ComposerId, answer: Answ
     let said = enclosure.map_or(original.preview.as_str(), |enclosure| enclosure.said.as_str());
     let html = enclosure.and_then(|enclosure| enclosure.html.as_deref());
     let Some(mut switched) = compose::answer(store, original, said, html, answer, &format::zone()) else { return };
-    match (switched.enclosure.as_mut(), enclosure) {
-        (Some(switched), Some(enclosure)) => switched.images.clone_from(&enclosure.images),
-        (Some(_), None) if answer != Answer::Forward => switched.enclosure = None,
-        _ => {}
+    if let (Some(switched), Some(enclosure)) = (switched.enclosure.as_mut(), enclosure) {
+        switched.images.clone_from(&enclosure.images);
+    }
+    if answer != Answer::Forward && !writing.quotes {
+        switched.enclosure = None;
     }
     let forwards = answer == Answer::Forward;
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };

@@ -6,6 +6,11 @@ const PLAN: Listed = Listed::Message(ONE);
 const NOTES: Listed = Listed::Message(TWO);
 const DRAFT: Listed = Listed::Draft(MessageId(7));
 
+/// `listed` waits, all of it for the person.
+fn waiting(listed: &[Listed]) -> Event<'_> {
+    Event::Waiting { any: !listed.is_empty(), open_to_change: listed }
+}
+
 fn after(mut outbox: Outbox, event: Event<'_>) -> (Outbox, Effect) {
     let effect = step(&mut outbox, event);
     (outbox, effect)
@@ -42,24 +47,33 @@ fn going_elsewhere_closes_the_list() {
 #[test]
 fn the_list_closes_once_nothing_waits() {
     for outbox in [Outbox::Closed, Outbox::Open, Outbox::Asking(Question::Discard(PLAN))] {
-        assert_eq!(after(outbox, Event::Waiting(&[])), (Outbox::Closed, Effect::None), "{outbox:?}");
+        assert_eq!(after(outbox, waiting(&[])), (Outbox::Closed, Effect::None), "{outbox:?}");
     }
 }
 
 #[test]
 fn a_question_about_a_message_gone_meanwhile_closes() {
     let asking = Outbox::Asking(Question::SendAgain(ONE));
-    assert_eq!(after(asking, Event::Waiting(&[PLAN, NOTES])), (asking, Effect::None));
-    assert_eq!(after(asking, Event::Waiting(&[NOTES])), (Outbox::Open, Effect::None));
-    assert_eq!(after(Outbox::Open, Event::Waiting(&[NOTES])), (Outbox::Open, Effect::None));
+    assert_eq!(after(asking, waiting(&[PLAN, NOTES])), (asking, Effect::None));
+    assert_eq!(after(asking, waiting(&[NOTES])), (Outbox::Open, Effect::None));
+    assert_eq!(after(Outbox::Open, waiting(&[NOTES])), (Outbox::Open, Effect::None));
+}
+
+#[test]
+fn a_question_about_a_message_on_its_way_again_closes_and_the_list_stays() {
+    for question in [Question::Discard(PLAN), Question::SendAgain(ONE)] {
+        let trying = Event::Waiting { any: true, open_to_change: &[] };
+        assert_eq!(after(Outbox::Asking(question), trying), (Outbox::Open, Effect::None), "{question:?}");
+        assert_eq!(after(Outbox::Open, trying), (Outbox::Open, Effect::None));
+    }
 }
 
 #[test]
 fn a_question_about_a_draft_gone_meanwhile_closes() {
     let asking = Outbox::Asking(Question::Discard(DRAFT));
-    assert_eq!(after(asking, Event::Waiting(&[PLAN, DRAFT])), (asking, Effect::None));
+    assert_eq!(after(asking, waiting(&[PLAN, DRAFT])), (asking, Effect::None));
     // A message and a draft are told apart, whatever their numbers.
-    assert_eq!(after(asking, Event::Waiting(&[Listed::Message(OutboxId(7))])), (Outbox::Open, Effect::None));
+    assert_eq!(after(asking, waiting(&[Listed::Message(OutboxId(7))])), (Outbox::Open, Effect::None));
 }
 
 #[test]

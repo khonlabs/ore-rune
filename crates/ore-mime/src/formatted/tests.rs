@@ -103,3 +103,15 @@ fn an_address_formatted_in_part_links_whole_to_where_it_reads() {
          <a href=\"https://ore.example/plan\"><b>plan</b></a> now</div>"
     );
 }
+
+#[test]
+fn a_line_break_in_an_item_stays_in_it() {
+    let lines = vec![Line::Bullet(0), Line::Continued, Line::Continued, Line::Bullet(0), Line::Continued];
+    let formatting = Formatting { marks: vec![marked(7..13, Mark::Bold)], lines };
+    assert_eq!(
+        html("Design\nof the page\n\nType\n", &formatting),
+        "<ul><li>Design<br><b>of the</b> page<br><br></li><li>Type<br><br></li></ul>"
+    );
+    let stray = Formatting { marks: Vec::new(), lines: vec![Line::Continued] };
+    assert_eq!(html("Hi", &stray), "<div>Hi</div>", "with no item before it, it is a line of its own");
+}

@@ -255,7 +255,7 @@ fn sending_again_puts_the_message_on_its_way_with_nothing_to_press() {
     click(&mut rt, "outbox-button");
     click(&mut rt, &format!("outbox-{}-send", plan.0));
 
-    assert_eq!(rt.state.store.queued(plan).unwrap().phase, Phase::Sending { tries: 2 });
+    assert_eq!(rt.state.store.queued(plan).unwrap().phase, Phase::Sending { tries: 2, maybe_sent: false });
     assert!(shows(&rt, "Sending…"));
     assert!(!shown(&rt, &format!("outbox-{}-send", plan.0)));
     assert!(!shown(&rt, &format!("outbox-{}-discard", plan.0)));
@@ -283,6 +283,23 @@ fn discarding_asks_first_and_the_outbox_closes_once_nothing_waits() {
 }
 
 #[test]
+fn a_message_tried_again_while_the_person_is_asked_about_it_takes_the_question_with_it() {
+    let mut store = store();
+    let notes = sent(&mut store, "Notes", "Ploy Srisuk <ploy@ore.example>", later());
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+    click(&mut rt, &format!("outbox-{}-discard", notes.0));
+    assert!(shows(&rt, "Discard “Notes”?"));
+
+    rt.update(|host, _| {
+        assert!(host.store.send_now(notes, format::now()), "its next try");
+        assert!(refresh(host));
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.outbox, Outbox::Open, "a yes would discard nothing: it may be going already");
+}
+
+#[test]
 fn a_message_that_may_have_arrived_says_so_and_asks_before_going_again() {
     let mut store = store();
     let lost = sent(&mut store, "Contract", "ploy@ore.example", uncertain());
@@ -295,8 +312,22 @@ fn a_message_that_may_have_arrived_says_so_and_asks_before_going_again() {
     assert!(shows(&rt, "Send “Contract” again?"));
     assert!(matches!(rt.state.store.queued(lost).unwrap().phase, Phase::Unsent { .. }), "not before the yes");
     click(&mut rt, "outbox-question-confirm");
-    assert_eq!(rt.state.store.queued(lost).unwrap().phase, Phase::Sending { tries: 2 });
+    assert_eq!(rt.state.store.queued(lost).unwrap().phase, Phase::Sending { tries: 2, maybe_sent: true });
     assert_eq!(rt.state.outbox, Outbox::Open);
+}
+
+#[test]
+fn a_message_that_may_have_arrived_still_says_so_while_it_is_tried_again() {
+    let mut store = store();
+    let lost = sent(&mut store, "Contract", "ploy@ore.example", uncertain());
+    assert!(store.send_now(lost, fixture::DAY0));
+    store.not_delivered(lost, later().unwrap(), fixture::DAY0);
+    assert!(matches!(store.queued(lost).unwrap().phase, Phase::Retrying { maybe_sent: true, .. }));
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+    assert!(shows(&rt, "This message may already have been sent. Check Sent before sending it again."));
+    assert!(shown(&rt, &format!("outbox-{}-show-sent", lost.0)), "before Edit makes another of it");
+    assert!(shows(&rt, "Trying again at"));
 }
 
 #[test]
@@ -459,7 +490,7 @@ fn a_scheduled_message_says_when_it_goes_and_can_go_now_or_be_changed() {
     assert!(shows(&rt, "Send Now"));
 
     click(&mut rt, &format!("outbox-{}-send", soon.0));
-    assert_eq!(rt.state.store.queued(soon).unwrap().phase, Phase::Sending { tries: 1 });
+    assert_eq!(rt.state.store.queued(soon).unwrap().phase, Phase::Sending { tries: 1, maybe_sent: false });
     click(&mut rt, &format!("outbox-{}-edit", edited.0));
     assert_eq!(rt.state.edited, [edited]);
     assert!(!shown(&rt, "outbox-button"), "nothing waits for the person, or for a time");

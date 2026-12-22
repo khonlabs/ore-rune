@@ -10,6 +10,7 @@ use rune_kit::DateTimeFieldState;
 
 use crate::answering::Carrying;
 use crate::asking::Asking;
+use crate::preparing::Preparing;
 use crate::writing::{Field, Writing};
 
 /// One composer in the dock, for as long as it is open.
@@ -34,6 +35,19 @@ pub(crate) enum Opened {
     Edit(MessageId),
 }
 
+impl Opened {
+    /// The field the person can type in while it waits to start, having the keyboard: who a forward
+    /// goes to, as it goes to no one yet, and what a reply says. None in a draft, whose own words
+    /// aren't there yet to write among.
+    pub(crate) fn ahead_field(self) -> Option<Field> {
+        match self {
+            Self::Answer(_, Answer::Forward) => Some(Field::To),
+            Self::Answer(_, Answer::Reply | Answer::ReplyAll) => Some(Field::Body),
+            Self::New | Self::Edit(_) => None,
+        }
+    }
+}
+
 /// Where a composer is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seat {
@@ -47,8 +61,8 @@ pub enum Seat {
 #[derive(Debug)]
 pub(crate) enum Stage {
     /// Waiting for what it starts from to be read: the message it answers, or a draft written
-    /// elsewhere. It will start out saying this, written for the person; nothing, mostly.
-    Preparing(String),
+    /// elsewhere.
+    Preparing(Box<Preparing>),
     Writing(Box<Writing>),
 }
 
@@ -107,13 +121,41 @@ impl Composer {
         self.writing().is_some_and(Writing::names_anyone) && !self.awaits_files()
     }
 
-    /// Whether the person wrote anything in it themselves: words, a picture, or a file besides
-    /// those it carries.
-    pub(crate) fn wrote_in(&self) -> bool {
-        self.writing().is_some_and(|writing| {
-            let draft = &writing.draft;
-            draft.says_anything() || draft.files.iter().any(|file| !self.carrying.carries(file))
-        })
+    /// Whether it holds anything of the person's own, that closing or leaving it would lose. An
+    /// answer starts with who it goes to, its subject and what it encloses filled in, and with the
+    /// files a forward carries, none of them theirs: what they wrote is, and whom they added or took
+    /// off, and the files they attached, come or on their way.
+    pub(crate) fn holds_theirs(&self) -> bool {
+        let writing = match &self.stage {
+            Stage::Preparing(preparing) => return preparing.says_anything(),
+            Stage::Writing(writing) => writing,
+        };
+        let draft = &writing.draft;
+        let holds = match self.opened_for {
+            Opened::Answer(..) => {
+                draft.says_anything()
+                    || writing.is_headed_anew()
+                    || draft.files.iter().any(|file| !self.carrying.carries(file))
+            }
+            Opened::New | Opened::Edit(_) => draft.has_content(),
+        };
+        holds || !writing.coming.is_empty()
+    }
+
+    /// Gives the keyboard back to the field it was in last.
+    fn refocus(&mut self) {
+        match &mut self.stage {
+            Stage::Writing(writing) => writing.refocus(),
+            Stage::Preparing(preparing) => preparing.ahead.focused = true,
+        }
+    }
+
+    /// Its fields let go of the keyboard.
+    fn blur(&mut self) {
+        match &mut self.stage {
+            Stage::Writing(writing) => writing.blur(),
+            Stage::Preparing(preparing) => preparing.ahead.focused = false,
+        }
     }
 
     /// The title bar's words.
@@ -339,17 +381,17 @@ impl Dock {
         // What shows in the corner changes: the menu of those that don't fit lists others now.
         self.listing_more = false;
         if let Some(was) = self.front().filter(|&was| was != id)
-            && let Some(writing) = self.writing_mut(was)
+            && let Some(composer) = self.composer_mut(was)
         {
-            writing.blur();
+            composer.blur();
         }
         self.shown = match seat {
             Seat::Inline => Shown::Inline(id),
             Seat::Corner if self.is_full_size() => Shown::FullSize(id),
             Seat::Corner => Shown::Corner(id),
         };
-        if let Some(writing) = self.writing_mut(id) {
-            writing.refocus();
+        if let Some(composer) = self.composer_mut(id) {
+            composer.refocus();
         }
     }
 
@@ -369,8 +411,8 @@ impl Dock {
     pub(crate) fn minimize(&mut self, id: ComposerId) {
         if self.front() == Some(id) {
             self.shown = Shown::Minimized;
-            if let Some(writing) = self.writing_mut(id) {
-                writing.blur();
+            if let Some(composer) = self.composer_mut(id) {
+                composer.blur();
             }
         }
     }
@@ -405,6 +447,18 @@ impl Dock {
     /// nothing that stays.
     pub(crate) fn edit_mut(&mut self, id: ComposerId, field: Field) -> &mut TextEdit {
         self.editing(id, |writing| writing.edit_mut(field))
+    }
+
+    /// What the person types in composer `id` ahead of its start, for its field to edit; one that
+    /// started or closed meanwhile edits nothing that stays.
+    pub(crate) fn ahead_mut(&mut self, id: ComposerId) -> &mut TextEdit {
+        match self.composers.iter_mut().find(|composer| composer.id == id).map(|composer| &mut composer.stage) {
+            Some(Stage::Preparing(preparing)) => &mut preparing.ahead,
+            Some(Stage::Writing(_)) | None => {
+                self.nowhere = TextEdit::default();
+                &mut self.nowhere
+            }
+        }
     }
 
     /// What composer `id`'s assistant is told to write, for its field to edit; one of no composer

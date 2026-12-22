@@ -29,7 +29,7 @@ use ore_core::document::{
     SourceId, Space, Style, TextSize,
 };
 
-use super::css::{self, Ancestor, ColorSchemes, Display, Element, MAX_SIBLINGS, Sheet, Variables, WhiteSpace};
+use super::css::{self, Ancestor, ColorSchemes, Display, Element, MAX_SIBLINGS, Media, Sheet, Variables, WhiteSpace};
 use super::flow::{Flow, Written};
 use super::tree::{Content, Enter, Reader, Tag, Tree};
 use containers::{Container, Entry, FrameRole};
@@ -79,8 +79,8 @@ struct Head<'h> {
 impl<'h> Head<'h> {
     fn of(tree: &'h Tree) -> Self {
         let mut sheet = Sheet::default();
-        for (_, text) in tree.elements("style") {
-            sheet.add(&text);
+        for (media, text) in tree.sheets() {
+            sheet.add(media.map_or(Media::ALL, Media::of), &text);
         }
         let (mut meta, mut legacy) = (None, None);
         for (tag, _) in tree.elements("meta") {

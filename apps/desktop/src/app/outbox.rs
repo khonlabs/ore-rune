@@ -232,10 +232,10 @@ impl App {
 
     /// [`App::finish_sending`], waiting until `deadline`.
     fn finish_sending_by(&mut self, deadline: Instant) {
-        let at = format::now();
-        for id in self.store.send_held() {
-            self.hand_over(id, at);
-        }
+        let held = self.store.send_held();
+        self.start_on_their_way(held);
+        let noted = self.disk.noted_by(deadline);
+        self.hand_over(noted);
         for handed in self.mailer.finish(deadline) {
             // Its server is asked what changed when Ore opens again.
             self.take_in(handed, format::now());
@@ -256,9 +256,7 @@ impl App {
         }
         let due = self.store.send_due(at);
         let started = !due.is_empty();
-        for id in due {
-            self.hand_over(id, at);
-        }
+        self.start_on_their_way(due);
         self.forget_sent(now);
         for id in self.store.file_due(at) {
             self.file_copy(id, at);
@@ -295,7 +293,7 @@ impl App {
     fn take_in(&mut self, Handed { id, account, came }: Handed, at: Timestamp) -> Option<AccountId> {
         let changed = match came {
             Came::Sent(Ok(receipt)) => {
-                self.store.delivered(id, &receipt, at);
+                self.went(id, &receipt, at);
                 true
             }
             Came::Sent(Err(error)) => {
@@ -315,12 +313,23 @@ impl App {
         changed.then_some(account)
     }
 
+    /// Files message `id`, which its server took at `at` as `receipt` says, in Sent, telling the
+    /// person when its account has none to keep a copy in.
+    fn went(&mut self, id: OutboxId, receipt: &Receipt, at: Timestamp) {
+        let subject = self.store.queued(id).map(|queued| display_subject(&queued.draft.subject).to_owned());
+        if self.store.delivered(id, receipt, at).is_none()
+            && let Some(subject) = subject
+        {
+            self.tell(format!("“{subject}” was sent. Its account has no Sent mailbox, so no copy of it was kept."));
+        }
+    }
+
     /// Sends message `id` now: the Outbox's Send Again or Try Now, its tries having failed, or Send
     /// Now, scheduled for later.
     pub(crate) fn send_now(&mut self, id: OutboxId) {
         let now = format::now();
         if self.store.send_now(id, now) {
-            self.hand_over(id, now);
+            self.start_on_their_way(vec![id]);
         }
     }
 
@@ -345,13 +354,39 @@ impl App {
         }
     }
 
-    /// Hands message `id`, on its way at `at`, to the mailer to send. When it can't be tried (it
-    /// can't go as it reads, or nothing would send it now), the try fails at once.
-    fn hand_over(&mut self, id: OutboxId, at: Timestamp) {
+    /// Starts messages `ids` on their way: to the disk first, and once it has them as going, to
+    /// their servers ([`hand_over`](Self::hand_over)). Should Ore be cut off before those answer,
+    /// they wait for the person when it opens again, as they may have arrived, and never go twice
+    /// as if they hadn't left.
+    fn start_on_their_way(&mut self, ids: Vec<OutboxId>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.save_changes();
+        if !self.disk.note(ids.clone()) {
+            self.hand_over(ids);
+        }
+    }
+
+    /// Hands messages `ids`, on their way, to the mailer to send.
+    pub(super) fn hand_over(&mut self, ids: Vec<OutboxId>) {
+        for id in ids {
+            self.try_to_send(id, format::now());
+        }
+    }
+
+    /// Hands message `id` to the mailer to send at `at`. When it can't be tried (it can't go as it
+    /// reads, or nothing would send it now), the try fails at once.
+    fn try_to_send(&mut self, id: OutboxId, at: Timestamp) {
         let Some(queued) = self.store.queued(id) else { return };
         // Never missing: an account removed takes its outbox with it.
         let Some(account) = self.store.account(queued.account()) else { return };
-        match job(&mut self.syncs, account, id, &queued.draft, queued.stamp, Task::Send) {
+        // The store took it only as it can go: a Settings change since could still leave it short.
+        let message = queued
+            .draft
+            .outgoing(account)
+            .map_err(|err| ServerError::Refused(format!("It can’t go as it is: {}.", StoreError::Unsendable(err))));
+        match message.and_then(|message| job(&mut self.syncs, account, id, message, queued.stamp, Task::Send)) {
             Ok(job) => self.mailer.send(job),
             Err(why) => self.not_delivered(id, SendError::TurnedBack(why).failure(), at),
         }
@@ -365,7 +400,9 @@ impl App {
         let Some(account) = self.store.account(copy.account()) else { return };
         let sent = self.store.mailbox_with_role(account.id, MailboxRole::Sent).and_then(|sent| sent.remote.clone());
         let sent = sent.ok_or_else(|| ServerError::Refused("The server no longer lists a Sent mailbox.".to_owned()));
-        match sent.and_then(|sent| job(&mut self.syncs, account, id, &copy.draft, copy.stamp, Task::File(sent))) {
+        // It went: whatever changed in Settings since, this is the message that did.
+        let message = copy.draft.filed(account);
+        match sent.and_then(|sent| job(&mut self.syncs, account, id, message, copy.stamp, Task::File(sent))) {
             Ok(job) => self.mailer.send(job),
             Err(why) => self.copy_not_filed(id, &why, at),
         }
@@ -398,21 +435,16 @@ impl App {
     }
 }
 
-/// The job that does `task` with message `id` of `account`, written as `draft` and stamped
-/// `stamp`, through the account's transport; or why it can't be tried: it can't go as it reads, or
-/// nothing would send it now.
+/// The job that does `task` with `message`, `id` of `account`'s, stamped `stamp`, through the
+/// account's transport; or why it can't be tried: nothing would send it now.
 fn job(
     syncs: &mut Syncs,
     account: &Account,
     id: OutboxId,
-    draft: &Draft,
+    message: OutgoingMessage,
     stamp: Stamp,
     task: Task,
 ) -> Result<Job, ServerError> {
-    // The store took it only as it can go: a Settings change since could still leave it short.
-    let message = draft
-        .outgoing(account)
-        .map_err(|err| ServerError::Refused(format!("It can’t go as it is: {}.", StoreError::Unsendable(err))))?;
     let transport = syncs.transport(account)?;
     Ok(Job { id, account: account.id, message, stamp, task, transport })
 }

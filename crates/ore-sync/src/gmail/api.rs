@@ -120,8 +120,8 @@ impl Api {
     }
 
     /// Sends `message`, as RFC 5322 source, to `path` with `metadata`, what Gmail is to do with it,
-    /// by a method costing `units`: what Gmail answered. Uncertain when the answer never came:
-    /// Gmail may have it.
+    /// by a method costing `units`: what Gmail answered. Uncertain when the answer never came, or
+    /// Gmail failed on its way: it may have it.
     pub fn upload(
         &self,
         path: &str,
@@ -138,8 +138,13 @@ impl Api {
         let url = format!("{HOST}{UPLOAD}{path}{}", query(&[("uploadType", "multipart")]));
         let request = Request::post(url)
             .body(&format!("multipart/related; boundary={boundary}"), batch::multipart(&parts, &boundary));
+        let response = self.google.ask(request, units)?;
+        if response.status >= 500 && response.status != 503 && !is_throttled(response.status, &response.body) {
+            return Err(SendError::Uncertain(format!("Gmail failed taking it in ({}).", response.status)));
+        }
+        // Any other refusal, busy for a moment (503) too, came before Gmail did anything.
         self.google
-            .found(self.google.ask(request, units)?)
+            .found(response)
             .and_then(|answer| {
                 answer.ok_or_else(|| ServerError::Refused("Gmail has nowhere to take the message.".to_owned()))
             })

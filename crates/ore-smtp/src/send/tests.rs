@@ -59,6 +59,15 @@ fn addresses_outside_ascii_need_a_server_that_takes_them() {
 }
 
 #[test]
+fn more_recipients_than_the_server_takes_stop_the_message_for_everyone() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n250 OK\r\n452 4.5.3 Too many recipients\r\n250 Reset\r\n");
+    let everyone = to(&["a@example.com", "b@example.com", "c@example.com", "d@example.com"]);
+    let refused = client.send("me@example.com", &everyone, MESSAGE);
+    assert_eq!(refused, Err(Error::TooManyRecipients { most: 2 }));
+    assert!(sent(&client).ends_with("RCPT TO:<c@example.com>\r\nRSET\r\n"), "none of them got it");
+}
+
+#[test]
 fn a_refused_recipient_stops_the_message_for_everyone() {
     let mut client = client(&[], "250 OK\r\n250 OK\r\n550 5.1.1 No such user\r\n250 Reset\r\n");
     let refused = client.send("me@example.com", &to(&["a@example.com", "ghost@example.com", "c@example.com"]), MESSAGE);

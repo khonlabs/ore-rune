@@ -93,3 +93,13 @@ fn closing_waits_for_a_job_until_its_deadline_and_no_longer() {
     gate.open();
     assert_eq!(workers.wait(rune::time::now() + Duration::from_secs(10)), Some(8));
 }
+
+#[test]
+fn a_job_finished_before_its_deadline_passed_is_given_after_it() {
+    let gate = Arc::new(Gate::default());
+    let (workers, woken) = doubling(gate.clone());
+    gate.open();
+    assert!(workers.ask(4).is_ok());
+    woken.recv_timeout(Duration::from_secs(10)).expect("a finished job wakes the window");
+    assert_eq!(workers.wait(rune::time::now()), Some(8), "the wait was for another worker's");
+}

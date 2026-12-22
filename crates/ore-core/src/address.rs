@@ -6,7 +6,7 @@ mod list;
 mod typing;
 
 pub use idna::ascii_domain;
-pub use list::{Typed, parse_typed, unescape_quoted_pairs};
+pub use list::{Typed, parse_typed, typed_entries, unescape_quoted_pairs};
 pub use typing::{choosing_entry, finished_entries, is_complete_address, typing_entry};
 
 /// A person or mailbox as a header names them: `Ploy Srisuk <ploy@example.com>`.
@@ -109,13 +109,7 @@ pub fn joined_lines(text: &str) -> String {
 /// column copied from a spreadsheet has them, separated by commas where the line didn't end one
 /// already.
 pub fn pasted_entries(text: &str) -> String {
-    with_entries("", text)
-}
-
-/// Address field `field` with the lines of `text` joining its entries, after them, as
-/// [`pasted_entries`] separates them.
-pub fn with_entries(field: &str, text: &str) -> String {
-    lines(text).fold(field.trim_end().to_owned(), |mut entries, line| {
+    lines(text).fold(String::new(), |mut entries, line| {
         if !entries.is_empty() {
             entries.push_str(if entries.ends_with([',', ';', ':']) { " " } else { ", " });
         }

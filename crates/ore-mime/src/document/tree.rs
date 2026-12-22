@@ -99,6 +99,8 @@ pub(crate) enum Enter {
 #[derive(Debug)]
 pub(crate) struct Tree {
     nodes: Vec<Node>,
+    /// Whether all of the page was read: not one that keeps more open than [`MAX_OPEN`].
+    pub(crate) is_whole: bool,
 }
 
 impl Tree {
@@ -126,7 +128,7 @@ impl Tree {
             parser.process(StrTendril::from(piece));
             rest = after;
         }
-        parser.finish()
+        Self { is_whole: rest.is_empty(), ..parser.finish() }
     }
 
     /// Tells `reader` of every element and text in the document in order, each element's start
@@ -167,6 +169,15 @@ impl Tree {
                 Data::Element(tag) if tag.name == name => Some((tag, self.text_in(at))),
                 _ => None,
             }
+        })
+    }
+
+    /// The text of each of the page's style sheets (`<style>`) in document order, wherever it is, and
+    /// the media query its element says it applies where: none for one that applies everywhere.
+    pub fn sheets(&self) -> impl Iterator<Item = (Option<&str>, String)> {
+        self.elements("style").map(|(tag, text)| {
+            let media = tag.attribute("media").map(str::trim);
+            (media.filter(|media| !media.is_empty()), text)
         })
     }
 
@@ -388,7 +399,7 @@ impl TreeSink for Builder {
     type ElemName<'a> = Ref<'a, QualName>;
 
     fn finish(self) -> Tree {
-        let mut tree = Tree { nodes: self.nodes.into_inner() };
+        let mut tree = Tree { nodes: self.nodes.into_inner(), is_whole: true };
         tree.sort_content();
         tree
     }

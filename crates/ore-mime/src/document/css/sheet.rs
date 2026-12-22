@@ -106,9 +106,11 @@ struct Rule {
 }
 
 impl Sheet {
-    /// Adds the rules of one `<style>` element's text.
-    pub fn add(&mut self, text: &str) {
-        self.add_rules(&without_comments(text), Media::ALL, 0);
+    /// Adds the rules of one `<style>` element's `text`, which applies where `media` holds.
+    pub fn add(&mut self, media: Media, text: &str) {
+        if !media.never() {
+            self.add_rules(&without_comments(text), media, 0);
+        }
     }
 
     pub fn uses_siblings(&self) -> bool {

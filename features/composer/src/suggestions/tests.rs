@@ -54,6 +54,6 @@ fn escape_sends_the_list_away_and_a_press_on_someone_puts_them_in() {
 
 #[test]
 fn the_subject_suggests_no_one() {
-    assert!(takes_people(Field::Cc) && takes_people(Field::Bcc));
-    assert!(!takes_people(Field::Subject) && !takes_people(Field::Body));
+    assert!(Field::Cc.takes_people() && Field::Bcc.takes_people());
+    assert!(!Field::Subject.takes_people() && !Field::Body.takes_people());
 }

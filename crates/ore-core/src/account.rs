@@ -115,6 +115,22 @@ impl Provider {
         !matches!(self, Self::Icloud(_))
     }
 
+    /// The mailbox mail to `email` comes to, as the provider's servers read an address of their own:
+    /// one with a tag after a `+` comes to the address without it, and at Gmail one with dots in its
+    /// name, or at `googlemail.com`, to the one without. Any other IMAP server's rules are its own,
+    /// so there an address is the mailbox it says.
+    fn mailbox_of(&self, email: &str) -> String {
+        let email = email.trim();
+        let tags = matches!(self, Self::Gmail | Self::GmailImap(_) | Self::Icloud(_) | Self::Microsoft(_));
+        let Some((name, domain)) = email.rsplit_once('@').filter(|_| tags) else { return email.to_owned() };
+        let name = name.split_once('+').map_or(name, |(name, _)| name);
+        let is_gmail = ["gmail.com", "googlemail.com"].iter().any(|gmail| domain.eq_ignore_ascii_case(gmail));
+        if is_gmail && self.sorts_mail() {
+            return format!("{}@gmail.com", name.replace('.', ""));
+        }
+        format!("{name}@{domain}")
+    }
+
     /// Whether the account's server lists the other addresses it sends from, as the Gmail API
     /// does: they are read from it ([`Account::listed_aliases`]), and the person adds them there,
     /// not in Ore. Gmail's IMAP server lists none, so the person adds them in Ore.
@@ -248,10 +264,12 @@ impl Account {
         list
     }
 
-    /// Whether `email` is the person themself: the account's address or an alias that counts as
-    /// theirs. Reply All leaves these out.
+    /// Whether `email` is the person themself: mail to it comes where mail to the account's address
+    /// does, or to an alias that counts as theirs. Reply All leaves these out.
     pub fn owns(&self, email: &str) -> bool {
-        same_email(&self.email, email) || self.aliases.iter().any(|a| a.is_own && same_email(&a.email, email))
+        let mailbox = self.provider.mailbox_of(email);
+        let is_mailbox = |own: &str| same_email(&self.provider.mailbox_of(own), &mailbox);
+        is_mailbox(&self.email) || self.aliases.iter().any(|a| a.is_own && is_mailbox(&a.email))
     }
 
     /// Whether the account can send from `email`: its own address or any alias.
@@ -264,13 +282,16 @@ impl Account {
         std::iter::once(self.address()).chain(self.aliases.iter().map(|a| self.alias_address(a))).collect()
     }
 
-    /// The From for mail sent from `email`: that alias, or the account's own address when the
-    /// account doesn't send from it (an alias removed since a draft was saved).
+    /// The From for mail written from `email`: that alias, or the account's own address, under the
+    /// name it goes out with. An address the account sends from no more (an alias removed since)
+    /// stands alone: nothing goes from it ([`can_send_from`](Self::can_send_from)), but what was
+    /// written from it still says so.
     pub fn sender(&self, email: &str) -> Address {
-        self.aliases
-            .iter()
-            .find(|a| same_email(&a.email, email))
-            .map_or_else(|| self.address(), |a| self.alias_address(a))
+        match self.aliases.iter().find(|alias| same_email(&alias.email, email)) {
+            Some(alias) => self.alias_address(alias),
+            None if same_email(&self.email, email) => self.address(),
+            None => Address::email(email),
+        }
     }
 
     /// Who to answer as when a message went to `recipients`: the first of them the account can

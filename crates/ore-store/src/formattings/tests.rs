@@ -8,7 +8,7 @@ fn formatting_reads_back_as_it_was_kept() {
             Marked { range: 2..9, mark: Mark::Link("https://ore.example/plan?a=1\nb".to_owned()) },
             Marked { range: 10..14, mark: Mark::Color("#d93025".to_owned()) },
         ],
-        lines: vec![Line::Paragraph, Line::Bullet(0), Line::Numbered(2), Line::Quote],
+        lines: vec![Line::Paragraph, Line::Bullet(0), Line::Continued, Line::Numbered(2), Line::Quote],
     };
     let kept = column(&formatting).expect("it formats something");
     assert_eq!(read(Some(kept)).unwrap(), formatting);

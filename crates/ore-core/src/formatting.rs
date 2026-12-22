@@ -1,11 +1,12 @@
 //! How the person formatted what they wrote, as Gmail's formatting bar formats it: marks over
 //! ranges of the text (bold, italic, underline, strikethrough, a link, a colour) and what each line
 //! is (a paragraph, an item of a bulleted or numbered list, a line of a quote), and the pictures
-//! set among the words. It lives beside the
-//! text and never inside it, so everything that reads the text reads it as it was: the HTML a
-//! message goes with is drawn from both ([`ore_mime`'s `formatted`]), and its plain text marks
-//! lists and quotes as plain text does ([`Formatting::plain`]).
+//! set among the words. It lives beside the text and never inside it, so everything that reads the
+//! text reads it as it was: the HTML a message goes with is drawn from both ([`ore_mime`'s
+//! `formatted`]), and its plain text marks lists, quotes and links as plain text does
+//! ([`Formatting::plain`]).
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// The formatting of one text. The default formats nothing.
@@ -52,6 +53,8 @@ pub enum Line {
     Numbered(u8),
     /// A line of a quote.
     Quote,
+    /// The list item before it, going on after a line break: under its words, without a marker.
+    Continued,
 }
 
 impl Formatting {
@@ -96,36 +99,76 @@ impl Formatting {
     }
 
     /// `text`, which it formats, as plain text marks what its lines are: an item of a list behind
-    /// "* " or its number, two spaces in for each level it nests; a line of a quote behind "> ".
+    /// "* " or its number, two spaces in for each level it nests, and what goes on after a break in it
+    /// under its words; a line of a quote behind "> ". Items are numbered as the composer and the
+    /// HTML number them. Where a link leads follows its words, in angle brackets, unless they say so.
     pub fn plain(&self, text: &str) -> String {
+        let text = &*self.with_addresses(text);
         if self.lines.iter().all(|line| *line == Line::Paragraph) {
             return text.to_owned();
         }
+        // How far each level's list has counted, and how far in the words of the last item start.
         let mut numbers: Vec<usize> = Vec::new();
+        let mut under = 0;
         let lines = text.split('\n').enumerate().map(|(index, words)| {
             let line = self.line(index);
-            let level = match line {
-                Line::Bullet(level) | Line::Numbered(level) => usize::from(level),
+            let marker = match line {
+                Line::Bullet(level) | Line::Numbered(level) => {
+                    let level = usize::from(level);
+                    numbers.truncate(level + 1);
+                    numbers.resize(level + 1, 0);
+                    // A bullet starts another list, whose numbers would start over after it.
+                    numbers[level] = if matches!(line, Line::Numbered(_)) { numbers[level] + 1 } else { 0 };
+                    let mark = if numbers[level] > 0 { format!("{}.", numbers[level]) } else { "*".to_owned() };
+                    let marker = format!("{}{mark} ", "  ".repeat(level));
+                    under = marker.len();
+                    marker
+                }
+                Line::Continued if words.is_empty() => String::new(),
+                Line::Continued => " ".repeat(under),
                 Line::Paragraph | Line::Quote => {
                     numbers.clear();
-                    0
+                    under = 0;
+                    match line {
+                        Line::Quote if words.is_empty() => ">".to_owned(),
+                        Line::Quote => "> ".to_owned(),
+                        _ => String::new(),
+                    }
                 }
             };
-            numbers.truncate(level + 1);
-            numbers.resize(level + 1, 0);
-            let indent = "  ".repeat(level);
-            match line {
-                Line::Paragraph => words.to_owned(),
-                Line::Quote if words.is_empty() => ">".to_owned(),
-                Line::Quote => format!("> {words}"),
-                Line::Bullet(_) => format!("{indent}* {words}"),
-                Line::Numbered(_) => {
-                    numbers[level] += 1;
-                    format!("{indent}{}. {words}", numbers[level])
-                }
-            }
+            format!("{marker}{words}")
         });
         lines.collect::<Vec<_>>().join("\n")
+    }
+
+    /// `text` with the address of each link after its words, as `words <address>`: its lines are the
+    /// lines they were.
+    fn with_addresses<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let mut links: Vec<(&Range<usize>, &str)> = Vec::new();
+        for marked in &self.marks {
+            if let Mark::Link(address) = &marked.mark {
+                links.push((&marked.range, address));
+            }
+        }
+        links.sort_by_key(|(range, _)| range.start);
+        let mut out = String::new();
+        let mut written = 0;
+        // One link's words may be marked piece by piece: its address follows the last.
+        for link in links.chunk_by(|(range, address), (next, to)| range.end == next.start && address == to) {
+            let (range, address) = (link[0].0.start..link[link.len() - 1].0.end, link[0].1);
+            let Some(words) = text.get(range.clone()).filter(|words| !leads_to(words, address)) else { continue };
+            let end = range.start + words.trim_end().len();
+            out.push_str(text.get(written..end).unwrap_or_default());
+            out.push_str(" <");
+            out.push_str(address.strip_prefix("mailto:").unwrap_or(address));
+            out.push('>');
+            written = end;
+        }
+        if written == 0 {
+            return Cow::Borrowed(text);
+        }
+        out.push_str(&text[written..]);
+        Cow::Owned(out)
     }
 
     /// Without trailing paragraphs, which say nothing, so formatting that formats nothing is the
@@ -135,6 +178,16 @@ impl Formatting {
             self.lines.pop();
         }
     }
+}
+
+/// Whether `words` say where a link to `address` leads, with or without its scheme.
+fn leads_to(words: &str, address: &str) -> bool {
+    let bare = |address: &str| {
+        let address = address.trim();
+        let at = ["https://", "http://", "mailto:"].iter().find_map(|scheme| address.strip_prefix(scheme));
+        at.unwrap_or(address).trim_end_matches('/').to_owned()
+    };
+    words.trim().is_empty() || bare(words) == bare(address)
 }
 
 #[cfg(test)]

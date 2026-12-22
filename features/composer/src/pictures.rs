@@ -53,6 +53,26 @@ pub(crate) fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, content: &Cl
     true
 }
 
+/// Brings along the pictures set among words copied out of another message and pasted into composer
+/// `id`'s: from the composer that message is open in, or from Drafts. One in neither any more can't
+/// come, and is its name in words.
+pub(crate) fn bring_along<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let Some(writing) = host.dock().writing(id) else { return };
+    let lacking = writing.draft.pictures_lacking();
+    if lacking.is_empty() {
+        return;
+    }
+    let copied = |content_id: &str| {
+        let open = host.dock().pictures().map(|(_, picture)| picture).find(|picture| picture.content_id == content_id);
+        open.or_else(|| host.store().drafted_picture(content_id)).cloned()
+    };
+    let (found, lost): (Vec<_>, Vec<_>) =
+        lacking.into_iter().map(|content_id| copied(&content_id).ok_or(content_id)).partition(Result::is_ok);
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
+    writing.draft.pictures.extend(found.into_iter().filter_map(Result::ok));
+    writing.name_in_words(&lost.into_iter().filter_map(Result::err).collect::<Vec<_>>());
+}
+
 /// A picture `size` pixels wide and tall, in points, within [`LARGEST`] each way: `None` for one
 /// with no size to show.
 pub(crate) fn fitted([width, height]: [u32; 2]) -> Option<[f32; 2]> {

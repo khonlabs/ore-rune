@@ -196,7 +196,7 @@ fn mail_goes_from_its_source_naming_its_bcc_recipients_and_outlook_files_it_in_s
     let graph = Graph::new();
     let built = note(Vec::new());
 
-    send(&account(&graph).api, &built).unwrap();
+    assert_eq!(send(&account(&graph).api, &built), Ok(None), "Outlook doesn't say what it calls its copy");
 
     let sent = graph.sent();
     assert_eq!(sent.len(), 1);
@@ -226,7 +226,7 @@ fn mail_too_large_for_a_request_goes_as_a_draft_given_its_files() {
     let files = vec![file("small.pdf", 2_000), file("large.pdf", 9_000_000)];
     let built = note(files);
 
-    send(&account(&graph).api, &built).unwrap();
+    let kept_as = send(&account(&graph).api, &built).unwrap().expect("the draft's name is the copy's");
 
     let sent = graph.sent();
     assert_eq!(sent.len(), 1);
@@ -236,7 +236,7 @@ fn mail_too_large_for_a_request_goes_as_a_draft_given_its_files() {
     let sizes: Vec<usize> = sent[0].files.iter().map(|file| file.data.len()).collect();
     assert_eq!(sizes, vec![2_000, 9_000_000]);
     assert!(graph.ids_in("f-drafts").is_empty());
-    assert_eq!(graph.ids_in("f-sentitems").len(), 1);
+    assert_eq!(graph.ids_in("f-sentitems"), [kept_as.as_str()]);
     let uploads = graph.asked().into_iter().filter(|request| request.url.starts_with(UPLOADS)).count();
     assert_eq!(uploads, 3);
 }

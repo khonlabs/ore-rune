@@ -66,9 +66,9 @@ mod setting {
 mod pasting {
     use std::path::PathBuf;
 
-    use rune::{ClipboardContent, ClipboardImage};
+    use rune::{ClipboardContent, ClipboardImage, Key};
 
-    use crate::tests::{only, settle, type_text, writing_new};
+    use crate::tests::{command, only, settle, type_text, writing_new};
     use crate::writing::Field;
 
     /// A picture's PNG header, all a clipboard's picture is checked for: 2 by 1 pixels.
@@ -120,5 +120,47 @@ mod pasting {
         assert_eq!(paths, &[PathBuf::from("/tmp/cat.png")]);
         assert_eq!(only(&rt).coming[0].into, crate::writing::Place::Text);
         assert!(!only(&rt).draft.text.contains("cat.png"), "not its name as words");
+    }
+
+    /// Writes a new message with `words` in it, the caret after them.
+    fn another(rt: &mut rune::Runtime<crate::tests::Host>, words: &str) {
+        rt.update(|host, _| assert!(crate::open(host, crate::Request::New(Box::default()))));
+        settle(rt);
+        rt.update(|host, _| {
+            let id = host.dock.expanded().unwrap();
+            host.dock.writing_mut(id).unwrap().focus(Field::Body);
+        });
+        settle(rt);
+        type_text(rt, words);
+    }
+
+    fn written(rt: &rune::Runtime<crate::tests::Host>) -> &ore_core::Draft {
+        &rt.state.dock.writing(rt.state.dock.expanded().unwrap()).unwrap().draft
+    }
+
+    #[test]
+    fn a_picture_copied_into_another_message_comes_along() {
+        let mut rt = writing_in_the_message();
+        rt.use_clipboard(&rune::clipboard::memory());
+        rt.paste_content(ClipboardContent::new("").with_image(screenshot()));
+        settle(&mut rt);
+        let set = only(&rt).draft.pictures.clone();
+        command(&mut rt, Key::Command('a'), false, false);
+        command(&mut rt, Key::Command('c'), false, false);
+        another(&mut rt, "Look: ");
+        command(&mut rt, Key::Command('v'), false, false);
+        assert_eq!(written(&rt).pictures, set, "{:?}", written(&rt).text);
+
+        // The message it was copied from is thrown away: there is no picture any more.
+        rt.update(|host, _| {
+            for id in host.dock.composers().iter().map(|composer| composer.id).collect::<Vec<_>>() {
+                crate::leaving::discard(host, id);
+            }
+        });
+        another(&mut rt, "Look: ");
+        command(&mut rt, Key::Command('v'), false, false);
+        let draft = written(&rt);
+        assert!(draft.text.contains("[image: image.png]"), "its name stays: {:?}", draft.text);
+        assert!(draft.pictures.is_empty() && draft.pictures_lacking().is_empty());
     }
 }

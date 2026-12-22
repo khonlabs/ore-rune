@@ -1,7 +1,9 @@
 //! Address fields read entry by entry (RFC 5322 §3.4), leniently, as people type them and mail in
 //! the wild writes them: `"Doe, Jane" <jane@x.com>, bob@y.com (Bob), Team: a@b.com;`.
 
-use super::{Address, single_line};
+use std::ops::Range;
+
+use super::{Address, is_complete_address, is_envelope_path, single_line};
 
 /// One entry of an address field.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,10 +28,10 @@ impl Typed {
 /// ("undisclosed-recipients:;") name no one, so they are neither. Names come unquoted and on one
 /// line; encoded-words in them are left for whoever reads headers to decode.
 pub fn parse_typed(raw: &str) -> Vec<Typed> {
-    split_entries(raw)
+    split_outside_quotes(raw, &[',', ';'])
         .into_iter()
         .filter_map(|entry| {
-            let text = entry.trim();
+            let text = raw[entry].trim();
             if text.is_empty() {
                 return None;
             }
@@ -40,6 +42,93 @@ pub fn parse_typed(raw: &str) -> Vec<Typed> {
             }
         })
         .collect()
+}
+
+/// The entries of an address field a person types or pastes into, and where each stands in `raw`:
+/// read as [`parse_typed`] reads a header, and further, where people write lists no header would
+/// hold, so that no one in them is missed:
+///
+/// - addresses apart by spaces alone, each behind the name before it, if any (`a@x.com b@y.com`,
+///   `Jane Doe jane@x.com`), as copied from a page or a spreadsheet's row;
+/// - names with a comma in a list apart by semicolons (`Doe, Jane <jane@x.com>; …`), as Outlook
+///   copies one.
+///
+/// Only what a server would take is an address ([`is_envelope_path`]): `ploy@` is words still.
+pub fn typed_entries(raw: &str) -> Vec<(Range<usize>, Typed)> {
+    let lists = split_outside_quotes(raw, &[';']);
+    let semicolons = lists.len() > 1;
+    let mut entries = Vec::new();
+    for list in lists {
+        let named_with_comma = semicolons
+            && envelope(&raw[list.clone()])
+                .is_some_and(|address| address.name.contains(',') && !address.name.contains('@'));
+        let separators: &[char] = if named_with_comma { &[] } else { &[','] };
+        for entry in split_outside_quotes(&raw[list.clone()], separators) {
+            let entry = trimmed(raw, list.start + entry.start..list.start + entry.end);
+            let text = &raw[entry.clone()];
+            match envelope(text) {
+                Some(address) => entries.push((entry, Typed::Address(address))),
+                None if text.is_empty() || is_empty_group(text) => {}
+                None => split_at_addresses(raw, entry, &mut entries),
+            }
+        }
+    }
+    entries
+}
+
+/// Adds to `entries` those `entry` of `raw` holds with nothing but spaces between them: each ends
+/// with an address in full or a bracket closed, and starts with the name before it. What is left
+/// after the last names no one. Each word is looked at once, however many name no one.
+fn split_at_addresses(raw: &str, entry: Range<usize>, entries: &mut Vec<(Range<usize>, Typed)>) {
+    let (mut start, mut end) = (entry.start, entry.start);
+    // Where the last bracket opened that hasn't closed.
+    let mut bracket = None;
+    for word in raw[entry.clone()].split_inclusive(char::is_whitespace) {
+        bracket = word.rfind('<').map(|at| end + at).or(bracket);
+        end += word.len();
+        let word = word.trim_end();
+        let address = if word.ends_with('>') {
+            bracket.take().and_then(|open| named_in_brackets(&raw[start..end], open - start))
+        } else {
+            named_by_last_word(&raw[start..end], word)
+        };
+        if let Some(address) = address {
+            entries.push((trimmed(raw, start..end), Typed::Address(address)));
+            (start, bracket) = (end, None);
+        }
+    }
+    let rest = trimmed(raw, start..entry.end);
+    if !rest.is_empty() {
+        entries.push((rest.clone(), Typed::Unreadable(raw[rest].to_owned())));
+    }
+}
+
+/// The address `text` ends with in the brackets it opens at `open`, behind the name before them: none
+/// while they hold no address.
+fn named_in_brackets(text: &str, open: usize) -> Option<Address> {
+    let email = text[open + 1..].trim_end().strip_suffix('>')?.trim();
+    let is_address = email.contains('@') && is_envelope_path(email);
+    is_address.then(|| envelope(text).unwrap_or_else(|| Address::new(clean_name(&text[..open]), email)))
+}
+
+/// The address `text` ends with in its last word `word`, in no brackets, behind the name before it:
+/// none while the word is no address.
+fn named_by_last_word(text: &str, word: &str) -> Option<Address> {
+    let name = text.trim().strip_suffix(word)?;
+    let email = word.trim_matches(['"', '\'', '(', ')', '[', ']']);
+    is_complete_address(email).then(|| Address::new(clean_name(name), email))
+}
+
+/// The one mailbox `text` names, if a server would take its address.
+fn envelope(text: &str) -> Option<Address> {
+    parse_mailbox(text).filter(|address| is_envelope_path(&address.email))
+}
+
+/// `range` of `raw` without the whitespace at its ends.
+fn trimmed(raw: &str, range: Range<usize>) -> Range<usize> {
+    let text = &raw[range.clone()];
+    let start = range.start + text.len() - text.trim_start().len();
+    start..start + text.trim().len()
 }
 
 /// The content of an RFC 5322 quoted-string with its quoted-pairs undone: `\"` is `"`, `\\` is
@@ -58,8 +147,9 @@ pub fn unescape_quoted_pairs(text: &str) -> String {
     out
 }
 
-/// Entries split at commas and semicolons outside quotes, angle brackets and comments.
-fn split_entries(raw: &str) -> Vec<&str> {
+/// Where the parts of `raw` between `separators` stand, those in quotes, angle brackets and comments
+/// separating nothing.
+fn split_outside_quotes(raw: &str, separators: &[char]) -> Vec<Range<usize>> {
     let mut entries = Vec::new();
     let mut start = 0;
     let mut quoted = false;
@@ -75,14 +165,14 @@ fn split_entries(raw: &str) -> Vec<&str> {
             '>' if !quoted && comments == 0 => angles = angles.saturating_sub(1),
             '(' if !quoted => comments += 1,
             ')' if !quoted => comments = comments.saturating_sub(1),
-            ',' | ';' if !quoted && angles == 0 && comments == 0 => {
-                entries.push(&raw[start..index]);
-                start = index + 1;
+            _ if separators.contains(&c) && !quoted && angles == 0 && comments == 0 => {
+                entries.push(start..index);
+                start = index + c.len_utf8();
             }
             _ => {}
         }
     }
-    entries.push(&raw[start..]);
+    entries.push(start..raw.len());
     entries
 }
 

@@ -135,6 +135,10 @@ impl ComposerHost for Host {
     fn answers_here(&self, message: MessageId) -> bool {
         self.reading.contains(&message) && self.store.message(message).is_some()
     }
+
+    fn awaits_text_of(&self, _message: MessageId) -> bool {
+        false
+    }
 }
 
 /// The message filed under `message_id`.

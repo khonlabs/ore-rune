@@ -63,10 +63,10 @@ fn each_phase_reads_back_as_it_stands() {
     let (mut store, id, mut db) = sent(&[]);
 
     store.send_due(at(5));
-    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 1 });
+    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 1, maybe_sent: false });
 
     store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
-    let retrying = Phase::Retrying { at: at(21), tries: 1, error: "No connection.".to_owned() };
+    let retrying = Phase::Retrying { at: at(21), tries: 1, error: "No connection.".to_owned(), maybe_sent: false };
     assert_eq!(saved_phase(&mut store, &mut db), retrying);
 
     store.send_due(at(21));
@@ -75,8 +75,15 @@ fn each_phase_reads_back_as_it_stands() {
     assert_eq!(saved_phase(&mut store, &mut db), lost);
 
     store.send_now(id, at(23));
-    store.not_delivered(id, Failure::Refused("Mailbox full.".to_owned()), at(23));
-    let refused = Phase::Unsent { tries: 3, error: "Mailbox full.".to_owned(), maybe_sent: false };
+    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 3, maybe_sent: true });
+
+    store.not_delivered(id, Failure::Later("Server busy.".to_owned()), at(24));
+    let retrying = Phase::Retrying { at: at(84), tries: 3, error: "Server busy.".to_owned(), maybe_sent: true };
+    assert_eq!(saved_phase(&mut store, &mut db), retrying);
+
+    store.send_due(at(84));
+    store.not_delivered(id, Failure::Refused("Mailbox full.".to_owned()), at(85));
+    let refused = Phase::Unsent { tries: 4, error: "Mailbox full.".to_owned(), maybe_sent: true };
     assert_eq!(saved_phase(&mut store, &mut db), refused);
 }
 

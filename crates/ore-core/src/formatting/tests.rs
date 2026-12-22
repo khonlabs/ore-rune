@@ -64,3 +64,40 @@ fn plain_text_marks_lists_and_quotes_as_mail_in_plain_text_does() {
     );
     assert_eq!(Formatting::default().plain("Hi"), "Hi");
 }
+
+#[test]
+fn an_item_goes_on_under_its_words_after_a_break_and_a_bullet_starts_the_numbers_over() {
+    let text = "Design\nof the page\n\nType\nShip\nTest\nDone\non time";
+    let lines = vec![
+        Line::Numbered(0),
+        Line::Continued,
+        Line::Continued,
+        Line::Bullet(1),
+        Line::Numbered(0),
+        Line::Bullet(0),
+        Line::Numbered(0),
+        Line::Paragraph,
+    ];
+    let formatting = Formatting { marks: Vec::new(), lines };
+    assert_eq!(formatting.plain(text), "1. Design\n   of the page\n\n  * Type\n2. Ship\n* Test\n1. Done\non time");
+}
+
+#[test]
+fn plain_text_says_where_a_link_leads_unless_its_words_do() {
+    let text = "See the plan, or https://ore.example, or ask Ploy";
+    let link = |words: &str, address: &str| {
+        let start = text.find(words).unwrap();
+        Marked { range: start..start + words.len(), mark: Mark::Link(address.to_owned()) }
+    };
+    let marks = vec![
+        link("Ploy", "mailto:ploy@ore.example"),
+        link("the ", "https://ore.example/plan"),
+        link("plan", "https://ore.example/plan"),
+        link("https://ore.example", "https://ore.example/"),
+    ];
+    let mut formatting = Formatting { marks, lines: Vec::new() };
+    let said = "See the plan <https://ore.example/plan>, or https://ore.example, or ask Ploy <ploy@ore.example>";
+    assert_eq!(formatting.plain(text), said);
+    formatting.lines = vec![Line::Quote];
+    assert_eq!(formatting.plain(text), format!("> {said}"));
+}

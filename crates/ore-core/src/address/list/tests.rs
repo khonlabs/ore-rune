@@ -82,3 +82,64 @@ fn brackets_in_a_quoted_name_or_a_comment_are_no_second_address() {
     // A quote that never closes quotes nothing, as mail in the wild leaves it.
     assert_eq!(addresses(r#""Ploy <ploy@x.com>"#), [Address::new("\"Ploy", "ploy@x.com")]);
 }
+
+/// The entries typed in `raw`: each address as it is written, and the words that name none as they
+/// are.
+fn typed(raw: &str) -> Vec<String> {
+    typed_entries(raw)
+        .into_iter()
+        .map(|(range, entry)| match entry {
+            Typed::Address(address) => address.to_string(),
+            Typed::Unreadable(words) => {
+                assert_eq!(raw[range], words, "where it stands");
+                format!("? {words}")
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn addresses_typed_or_pasted_apart_by_spaces_alone_are_each_an_entry() {
+    assert_eq!(typed("a@x.com b@y.com\tc@z.com"), ["a@x.com", "b@y.com", "c@z.com"]);
+    assert_eq!(typed("Jane Doe jane@x.com, bob@y.com"), ["Jane Doe <jane@x.com>", "bob@y.com"]);
+    assert_eq!(
+        typed("Jane <jane@x.com> Bob <bob@y.com> nok@z.com"),
+        ["Jane <jane@x.com>", "Bob <bob@y.com>", "nok@z.com"]
+    );
+    assert_eq!(typed("\"Doe, Jane\" <jane@x.com> 'bob@y.com'"), ["\"Doe, Jane\" <jane@x.com>", "bob@y.com"]);
+    assert_eq!(typed("a@x.com and Ploy"), ["a@x.com", "? and Ploy"], "no one is left out unseen");
+}
+
+#[test]
+fn a_list_apart_by_semicolons_keeps_the_commas_in_its_names() {
+    assert_eq!(
+        typed("Doe, Jane <jane@x.com>; Smith, Bob <bob@y.com>"),
+        ["\"Doe, Jane\" <jane@x.com>", "\"Smith, Bob\" <bob@y.com>"]
+    );
+    assert_eq!(typed("a@x.com, Bob <bob@y.com>; c@z.com"), ["a@x.com", "Bob <bob@y.com>", "c@z.com"]);
+    assert_eq!(typed("Doe, Jane <jane@x.com>"), ["? Doe", "Jane <jane@x.com>"], "a comma alone starts the next entry");
+    assert_eq!(typed("Team: a@x.com, b@y.com;"), ["a@x.com", "b@y.com"]);
+}
+
+#[test]
+fn an_address_not_yet_typed_in_full_is_words() {
+    assert_eq!(typed("ploy@"), ["? ploy@"]);
+    assert_eq!(typed("Ploy <ploy@>, Nok"), ["? Ploy <ploy@>", "? Nok"]);
+    assert_eq!(typed("root@localhost"), ["root@localhost"], "a server of one's own needs no dot");
+    assert!(typed(" , ;").is_empty());
+}
+
+#[test]
+fn an_address_is_named_after_brackets_that_hold_none() {
+    assert_eq!(typed("Jane <home> <jane@x.com> bob@y.com"), ["\"Jane <home>\" <jane@x.com>", "bob@y.com"]);
+    assert_eq!(typed("\"Jane <home>\" <jane@x.com> bob@y.com"), ["\"Jane <home>\" <jane@x.com>", "bob@y.com"]);
+    assert_eq!(typed("<oops> bob@y.com <"), ["\"<oops>\" <bob@y.com>", "? <"]);
+}
+
+#[test]
+fn a_crafted_field_is_read_in_one_pass() {
+    // Read again from its start at each word, any of these would take minutes.
+    for word in ["x> ", "<a b@c.d> ", "\"<a> ", "(<a@b.c ", "<x> <a@b.c> ", "< a@b.c > > "] {
+        typed_entries(&word.repeat(200_000));
+    }
+}

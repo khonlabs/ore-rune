@@ -1,11 +1,11 @@
 //! The person's text as they formatted it ([`ore_core::Formatting`]), as HTML the way Gmail
 //! writes it: a `<div>` a line, `<div><br></div>` for a blank one; lists as `<ul>` and `<ol>`,
-//! a nested list inside the one it nests in; a quote's lines in a `<blockquote>` set apart by a
-//! grey line, as Gmail sets one; and each run of text in the marks over it, a link outermost,
-//! then its colour, then bold, italic, underline and strikethrough; a picture as an `<img>` of
-//! its Content-ID, in place of the words that name it. Web addresses typed outside a link are
-//! links, each whole however it is formatted, and spaces stay as typed, as in text sent plain
-//! ([`linkify`](crate::linkify)).
+//! a nested list inside the one it nests in, a line break in an item a `<br>`; a quote's lines in
+//! a `<blockquote>` set apart by a grey line, as Gmail sets one; and each run of text in the marks
+//! over it, a link outermost, then its colour, then bold, italic, underline and strikethrough; a
+//! picture as an `<img>` of its Content-ID, in place of the words that name it. Web addresses typed
+//! outside a link are links, each whole however it is formatted, and spaces stay as typed, as in
+//! text sent plain ([`linkify`](crate::linkify)).
 
 use std::ops::Range;
 
@@ -30,11 +30,12 @@ pub fn html(text: &str, formatting: &Formatting) -> String {
     let mut html = String::with_capacity(text.len() * 2);
     let mut lists: Vec<&str> = Vec::new();
     let mut quoting = false;
-    for (range, line) in lines {
+    let mut lines = lines.into_iter().peekable();
+    while let Some((range, line)) = lines.next() {
         let list = match line {
             Line::Bullet(level) => Some(("ul", usize::from(level))),
             Line::Numbered(level) => Some(("ol", usize::from(level))),
-            Line::Paragraph | Line::Quote => None,
+            Line::Paragraph | Line::Quote | Line::Continued => None,
         };
         let depth = list.map_or(0, |(_, level)| level + 1);
         while lists.len() > depth || list.is_some_and(|(tag, _)| lists.len() == depth && lists.last() != Some(&tag)) {
@@ -64,6 +65,13 @@ pub fn html(text: &str, formatting: &Formatting) -> String {
         if range.is_empty() {
             html.push_str("<br>");
         } else {
+            inline(text, range, formatting, &mut html);
+        }
+        while let Some((range, _)) = lines.next_if(|(_, next)| list.is_some() && *next == Line::Continued) {
+            html.push_str("<br>");
+            // A break at the end of an item shows no line after it, so a blank one takes another.
+            let ends = range.is_empty() && lines.peek().is_none_or(|(_, next)| *next != Line::Continued);
+            html.push_str(if ends { "<br>" } else { "" });
             inline(text, range, formatting, &mut html);
         }
         html.push_str(end);

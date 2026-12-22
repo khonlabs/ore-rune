@@ -128,10 +128,7 @@ pub(in crate::document) fn image_source(src: &str) -> Option<ImageSource> {
     let src = src.trim();
     let (scheme, rest) = src.split_once(':')?;
     match scheme.to_ascii_lowercase().as_str() {
-        "cid" => {
-            let id = content_id::normalized(&String::from_utf8_lossy(&percent_decoded(rest)));
-            (!id.is_empty()).then_some(ImageSource::Attached(id))
-        }
+        "cid" => content_id::named_by(src).map(ImageSource::Attached),
         "data" => embedded(rest),
         "http" | "https" => Href::image(src).map(ImageSource::Remote),
         _ => None,

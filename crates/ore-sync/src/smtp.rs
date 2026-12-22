@@ -79,8 +79,11 @@ pub(crate) fn submit<S: Submission>(submission: &mut S, message: &Built) -> Resu
         // The connection is still in step after the server said no, or before a word was said;
         // after anything else it is let go.
         Err(
-            error
-            @ (Error::Refused(_) | Error::RecipientRefused { .. } | Error::Unsendable(_) | Error::TooLarge { .. }),
+            error @ (Error::Refused(_)
+            | Error::RecipientRefused { .. }
+            | Error::TooManyRecipients { .. }
+            | Error::Unsendable(_)
+            | Error::TooLarge { .. }),
         ) => {
             client.quit();
             Err(SendError::TurnedBack(failure(error)))
@@ -103,6 +106,7 @@ fn failure(error: Error) -> ServerError {
         }
         Error::Refused(_)
         | Error::RecipientRefused { .. }
+        | Error::TooManyRecipients { .. }
         | Error::Unsupported(_)
         | Error::Unsendable(_)
         | Error::TooLarge { .. } => ServerError::Refused(said),

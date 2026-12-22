@@ -264,7 +264,9 @@ pub(crate) fn signature(block: Option<String>, after: Option<i64>) -> Result<Opt
 }
 
 /// Each draft written here with the message it is filed as, and its files' bytes: drafts are few,
-/// and each is ready to send as it stands.
+/// and each is ready to send as it stands. A file whose bytes an earlier Ore lost, the draft's
+/// account having been removed as it moved to another, is left out: all the mail there is isn't
+/// refused for one file of one draft.
 fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
     let mut drafts = Vec::new();
     let mut statement = connection.prepare(
@@ -306,20 +308,16 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
     }
 
     let mut statement = connection.prepare(
-        "SELECT a.message, a.part, a.name, a.mime_type, f.data
+        "SELECT a.message, a.name, a.mime_type, f.data
          FROM attachment a JOIN draft d ON d.message = a.message
              LEFT JOIN file f ON f.message = a.message AND f.part = a.part
          ORDER BY a.message, a.position",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let message = MessageId(id(row.get(0)?)?);
-        let place = place(&places, message, "a draft's file")?;
-        let Some(data) = row.get::<_, Option<Vec<u8>>>(4)? else {
-            let part: String = row.get(1)?;
-            return Err(Error::Corrupt(format!("the bytes of part {part} of draft {message:?} aren't there")));
-        };
-        let file = OutgoingAttachment { name: row.get(2)?, mime_type: row.get(3)?, data: Arc::from(data) };
+        let place = place(&places, MessageId(id(row.get(0)?)?), "a draft's file")?;
+        let Some(data) = row.get::<_, Option<Vec<u8>>>(3)? else { continue };
+        let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(data) };
         drafts[place].1.files.push(file);
     }
     Ok(drafts)

@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, PERSONAL_SENT};
-use crate::store::sync::tests::{HOME, WORK};
+use crate::store::sync::tests::{HOME, WORK, header, named, upserts};
 use crate::{
-    AccountId, Address, DraftId, Flags, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved, Scope, Unsendable,
-    outbox::Failure,
+    AccountId, Address, DraftId, Flags, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved, Scope, SyncScope,
+    Unsendable, outbox::Failure,
 };
 
 fn at(seconds: i64) -> Timestamp {
@@ -117,7 +117,7 @@ fn messages_go_once_their_hold_ends_oldest_first() {
 
     assert!(store.send_due(at(2)).is_empty());
     assert_eq!(store.send_due(at(5)), [first, second], "in the order they were sent");
-    assert_eq!(phase(&store, first), Phase::Sending { tries: 1 });
+    assert_eq!(phase(&store, first), Phase::Sending { tries: 1, maybe_sent: false });
     assert_eq!(store.outbox_due(), None, "both on their way");
     assert!(store.send_due(at(99)).is_empty(), "each handed over once");
 }
@@ -131,8 +131,12 @@ fn closing_starts_every_held_message_on_its_way_and_no_other() {
     store.take_changes();
 
     assert_eq!(store.send_held(), [first, second], "in the order they were sent");
-    assert_eq!(phase(&store, first), Phase::Sending { tries: 1 });
-    assert_eq!(phase(&store, sending_id), Phase::Sending { tries: 1 }, "already on its way, not handed over again");
+    assert_eq!(phase(&store, first), Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(
+        phase(&store, sending_id),
+        Phase::Sending { tries: 1, maybe_sent: false },
+        "already on its way, not handed over again"
+    );
     let kept: Vec<OutboxId> = store.take_changes().queued().map(|queued| queued.id).collect();
     assert_eq!(kept, [first, second], "kept as they now are");
     assert!(store.send_held().is_empty(), "each handed over once");
@@ -155,12 +159,34 @@ fn a_message_delivered_is_filed_in_sent_in_its_conversation() {
     assert_eq!(sent.preview, "Sounds good.");
     assert_eq!(sent.files().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["plan.txt"]);
     assert!(store.conversation(answered).contains(&copy), "with the message it answers");
+    assert!(store.message(answered).unwrap().flags.contains(Flags::ANSWERED), "which is marked answered");
 
     let changes = store.take_changes();
     assert_eq!(changes.unqueued().collect::<Vec<_>>(), [id]);
-    assert_eq!(changes.messages().map(|m| m.id).collect::<Vec<_>>(), [copy]);
+    assert_eq!(changes.messages().map(|m| m.id).collect::<Vec<_>>(), [answered, copy]);
     assert!(changes.body(copy).unwrap().plain.starts_with("Sounds good."));
     assert_eq!(changes.file(copy, "1").map(|data| &data[..]), Some(&b"step one"[..]));
+}
+
+#[test]
+fn a_message_answered_is_marked_so_on_its_server_from_whichever_account_the_answer_goes() {
+    let mut store = filing();
+    let inbox = SyncScope::Mailbox(crate::RemoteMailboxId::new("INBOX"));
+    store.apply_changes(HOME, upserts(inbox, vec![header("1", &["INBOX"], 0)])).unwrap();
+    let asked = named(&store, HOME, "1");
+
+    let prefill = Prefill { in_reply_to: store.message(asked).unwrap().message_id.clone(), ..Prefill::default() };
+    let mut draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(WORK).unwrap());
+    draft.to = "ploy@ore.example".to_owned();
+    let id = store.queue(draft, stamp(), at(0)).unwrap();
+    store.send_due(at(5));
+    assert!(!store.message(asked).unwrap().flags.contains(Flags::ANSWERED), "not before it went");
+    store.delivered(id, &unnamed("abc@work.example"), at(6)).unwrap();
+
+    assert!(store.message(asked).unwrap().flags.contains(Flags::ANSWERED));
+    let [call] = &store.claim(HOME, at(60))[..] else { panic!("its server is asked") };
+    let change = crate::Change { set: Flags::ANSWERED, clear: Flags::empty(), refile: None };
+    assert_eq!(call.work, crate::Work::Change(change));
 }
 
 #[test]
@@ -177,14 +203,17 @@ fn a_message_not_on_its_way_isnt_delivered() {
 fn a_try_that_fails_for_now_is_made_again_when_due() {
     let (mut store, id, _) = sending();
     assert!(store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6)));
-    assert_eq!(phase(&store, id), Phase::Retrying { at: at(21), tries: 1, error: "No connection.".to_owned() });
+    assert_eq!(
+        phase(&store, id),
+        Phase::Retrying { at: at(21), tries: 1, error: "No connection.".to_owned(), maybe_sent: false }
+    );
     assert_eq!(store.outbox_due(), Some(at(21)));
     let kept: Vec<Phase> = store.take_changes().queued().map(|q| q.phase.clone()).collect();
     assert_eq!(kept, [phase(&store, id)], "kept as it now is");
 
     assert!(store.send_due(at(20)).is_empty());
     assert_eq!(store.send_due(at(21)), [id]);
-    assert_eq!(phase(&store, id), Phase::Sending { tries: 2 });
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 2, maybe_sent: false });
 }
 
 #[test]
@@ -195,7 +224,7 @@ fn a_message_refused_waits_to_be_sent_again_or_withdrawn() {
     assert!(store.send_due(at(99_999)).is_empty());
 
     assert!(store.send_now(id, at(40)));
-    assert_eq!(phase(&store, id), Phase::Sending { tries: 2 });
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 2, maybe_sent: false });
     assert!(!store.send_now(id, at(40)), "already on its way");
     assert_eq!(store.withdraw(id), None, "on its way");
 
@@ -243,7 +272,7 @@ fn a_message_scheduled_is_sent_now_or_taken_back_by_the_person() {
     let (draft, _) = reply(&mut store);
     let id = store.schedule(draft.clone(), stamp(), at(3600)).unwrap();
     assert!(store.send_now(id, at(60)));
-    assert_eq!(phase(&store, id), Phase::Sending { tries: 1 });
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 1, maybe_sent: false });
     assert_eq!(store.queued(id).unwrap().stamp.date, at(60));
 
     let id = store.schedule(Draft { id: DraftId::new("D-2"), ..draft.clone() }, stamp(), at(3600)).unwrap();
