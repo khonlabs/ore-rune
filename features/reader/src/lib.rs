@@ -73,6 +73,7 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Color, ColorScheme, Href, LinkCheck, RemoteContent, SourceId};
+use ore_core::selection::Rows;
 use ore_core::{
     AccountId, Address, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, ServerError,
     Tabs, Unsubscribe,
@@ -344,8 +345,8 @@ pub struct Reader {
 /// list holds it on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Arrival {
-    /// Where it rests, at once: the reader showed no message before, or the list doesn't hold both,
-    /// as when the one before was filed away.
+    /// Where it rests, at once: the reader showed no message before, or one whose place it takes, as
+    /// when that was filed away, or the list has no place for both.
     #[default]
     InPlace,
     /// Up from below: it is further down the list than the one before.
@@ -357,11 +358,10 @@ pub enum Arrival {
 impl Arrival {
     /// Where `next` comes in from after `shown`, the message the reader showed, as `rows`, the
     /// list's, hold them.
-    pub fn between(shown: Option<MessageId>, next: MessageId, rows: &[MessageId]) -> Self {
-        let at = |message| rows.iter().position(|&row| row == message);
-        match (shown.and_then(at), at(next)) {
-            (Some(before), Some(after)) if after > before => Self::FromBelow,
-            (Some(before), Some(after)) if after < before => Self::FromAbove,
+    pub fn between(shown: Option<MessageId>, next: MessageId, rows: &Rows) -> Self {
+        match shown.and_then(|shown| rows.around(shown)) {
+            Some((_, below)) if below.contains(&next) => Self::FromBelow,
+            Some((above, _)) if above.contains(&next) => Self::FromAbove,
             _ => Self::InPlace,
         }
     }

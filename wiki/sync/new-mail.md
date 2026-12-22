@@ -51,7 +51,7 @@ sources:
     เปลี่ยนนับเป็นสิ่งที่หน้าต่างแสดงเปลี่ยน (Settings)
   - click: เมล → ปิด Settings, เปิดเมลที่ list แสดงอยู่ ไม่งั้นใน All Inboxes (ยังรอใน Inbox) หรือ mailbox ที่มัน file แล้ว
     `bring_to_front`; summary → Inbox ของ account นั้น (All Inboxes ถ้าไม่มี); Mark as Read / Archive / Move to Trash ทำที่ Ore
-    อยู่กับทั้ง conversation แบบเดียวกับแถวของมัน (`perform_on_rows`; undo ได้, ไม่ดึงหน้าต่างขึ้นมา); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
+    อยู่กับทั้ง conversation แบบเดียวกับแถวของมัน (`perform_on_rows_unseen`; undo ได้, ไม่ดึงหน้าต่างขึ้นมา, ไม่เปิดอะไรแทนในหน้าต่าง); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
 - **Settings › General › Notifications (`settings/notifications`)** — Notify about new mail เลือก Off / Primary / All
   (`Choice::NotifyNewMail(Notify)`, เก็บเป็น `notifications.new-mail` = `Notify::name`; bool ของ Ore รุ่นก่อนอ่านเป็น Primary
   หรือ Off); ขณะไม่ใช่ Off: ระบบปิดของ Ore (`NotificationAccess::Denied`) → แถวเตือน + Open System

@@ -1,7 +1,7 @@
 //! What is chosen in the list, and the reader following it: it leaves what it showed, and a
 //! message it opens comes in from the side of the one before that the list holds it on.
 
-use ore_core::selection::{self, Effect, Event};
+use ore_core::selection::{self, Cause, Effect, Event, Rows, Stood};
 use ore_core::{Action, MailIntent, MailboxId, MailboxRole, MessageId, Scope};
 use ore_feature_message_list as message_list;
 use ore_feature_reader::Arrival;
@@ -77,11 +77,12 @@ impl App {
         let rows = match event {
             // What a change taken back brings back goes by its own name, not by what was chosen of its
             // conversation meanwhile.
-            Event::These(_) => message_list::rows(self).to_vec(),
+            Event::These(_) => Rows::from(message_list::rows(self).to_vec()),
             _ => message_list::chosen_rows(self),
         };
         let shown = self.selection.open();
         let again = matches!(event, Event::Choose(message) if shown == Some(message));
+        let follows = matches!(event, Event::Changed { .. });
         match selection::step(&mut self.selection, event, &rows) {
             Effect::None => {
                 if again {
@@ -94,10 +95,39 @@ impl App {
                 None
             }
             Effect::Opened(message) => {
-                self.reader.open(Arrival::between(shown, message, &rows));
+                // Its row slides into the place of the one filed away, and it is there at once.
+                let arrival = if follows { Arrival::InPlace } else { Arrival::between(shown, message, &rows) };
+                self.reader.open(arrival);
                 self.workspace.open(Shows::Page);
                 Some(message)
             }
+        }
+    }
+
+    /// Where what is chosen stands in the list, before a change to mail that it is to follow
+    /// ([`App::follow_change`]).
+    pub(crate) fn stood(&self) -> Stood {
+        self.selection.stood(&message_list::chosen_rows(self))
+    }
+
+    /// Moves what is chosen on once the mail changed by `cause`, having `stood` as it did before:
+    /// where the open message left the list and the rest of its conversation didn't, to that.
+    pub(crate) fn follow_change(&mut self, stood: Stood, cause: Cause) {
+        let rest = self.selection.open().and_then(|open| message_list::row_of(self, open));
+        self.choose(Event::Changed { stood: Stood { next: rest.or(stood.next), ..stood }, cause });
+    }
+
+    /// Whose doing `action` on `messages` is to what is open, the person having asked for it in the
+    /// window: before it is done.
+    pub(super) fn cause_of(&self, action: &Action, messages: &[MessageId]) -> Cause {
+        let Some(open) = self.selection.open() else { return Cause::Marked };
+        let files = action.is_triage() || *action == Action::DeleteForever;
+        if files && messages.contains(&open) {
+            Cause::Filed
+        } else if messages.iter().any(|&message| self.store.is_in_conversation(message, open)) {
+            Cause::Marked
+        } else {
+            Cause::Elsewhere
         }
     }
 

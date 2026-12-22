@@ -6,6 +6,7 @@ use ore_core::{
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_settings::Removal;
 use ore_feature_sidebar::Arrangement;
+use ore_ui::format;
 use rune::{Key, Mods, Runtime};
 
 use crate::app::App;
@@ -115,7 +116,7 @@ fn an_address_written_again_in_settings_stays_the_one_its_composers_go_from() {
 }
 
 #[test]
-fn the_open_message_of_a_removed_account_gives_way_to_the_nearest_row_that_stays() {
+fn the_open_message_of_a_removed_account_closes_and_the_list_keeps_its_place_at_the_nearest_row_that_stays() {
     let mut app = demo();
     let listed = rows(&app);
     // A message with another of its account's right below it, which goes too.
@@ -125,10 +126,11 @@ fn the_open_message_of_a_removed_account_gives_way_to_the_nearest_row_that_stays
     let stays = listed[at + 1..].iter().chain(listed[..at].iter().rev()).copied();
     let expected = stays.clone().find(|&m| account(&app, m) == fixture::PERSONAL).expect("personal mail is listed");
     app.open_message(listed[at]);
+    app.store.apply(&MailIntent::one(Action::MarkRead(false), expected), format::now()).unwrap();
 
     app.remove_account(fixture::WORK, Removal::Here, 0.0);
-    assert_eq!(app.selection, Selection::One(expected));
-    assert!(app.store.message(expected).unwrap().is_read(), "it was opened, so read");
+    assert_eq!(app.selection, Selection::Closed(expected));
+    assert!(!app.store.message(expected).unwrap().is_read(), "nothing opened, so nothing read");
 }
 
 #[test]

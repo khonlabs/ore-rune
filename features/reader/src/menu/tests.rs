@@ -80,7 +80,7 @@ fn a_menu_on_a_row_not_chosen_acts_on_it_and_leaves_the_open_message_open() {
 fn a_menu_on_a_chosen_row_acts_on_every_chosen_message() {
     let (mut rt, rows) = inbox();
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });
@@ -102,7 +102,7 @@ fn a_row_opens_in_a_tab_of_its_own_and_several_conversations_do_not() {
     assert_eq!(rt.state.selection, Selection::One(rows[0]), "and the open message stays open");
 
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });
@@ -137,7 +137,7 @@ fn the_menu_adds_its_messages_to_the_assistant_where_there_is_one() {
 
     // On a chosen row, every chosen message goes.
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });
@@ -229,7 +229,7 @@ fn the_menu_mutes_a_conversation_and_offers_to_unmute_it_after() {
 fn the_menu_forwards_its_messages_as_files() {
     let (mut rt, rows) = inbox();
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });

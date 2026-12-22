@@ -5,6 +5,7 @@
 //! included ([`threads`](super::sync)). It is carried out as any change to mail is
 //! ([`App::change_mail`]), Undo and all.
 
+use ore_core::selection::Cause;
 use ore_core::{Action, Carried, MailIntent, MailboxId, MessageId};
 use ore_feature_message_list as message_list;
 use ore_ui::format;
@@ -16,11 +17,25 @@ impl App {
     /// conversation each lies in as what it does goes. A message the list doesn't show, as a
     /// notification names one, stands for its conversation the same.
     pub(crate) fn perform_on_rows(&mut self, intent: MailIntent) {
+        let reached = message_list::reach(self, &intent.action, &intent.messages);
+        let cause = self.cause_of(&intent.action, &reached);
+        self.change_rows(intent, reached, cause);
+    }
+
+    /// Carries out `intent` as [`App::perform_on_rows`] does, asked for from outside the window, as
+    /// by a notification's button: nothing opens in place of what it takes out of the list.
+    pub(crate) fn perform_on_rows_unseen(&mut self, intent: MailIntent) {
+        let reached = message_list::reach(self, &intent.action, &intent.messages);
+        self.change_rows(intent, reached, Cause::Elsewhere);
+    }
+
+    /// Carries out `intent`, `cause`'s, on the messages it has `reached`, and on what is still to come
+    /// of the conversations it goes on whole.
+    fn change_rows(&mut self, intent: MailIntent, reached: Vec<MessageId>, cause: Cause) {
         let MailIntent { action, messages } = intent;
         let now = format::now();
         let whole = self.acted_on_whole(&action, &messages);
-        let reached = message_list::reach(self, &action, &messages);
-        if let Some(change) = self.change_mail(MailIntent::new(action.clone(), reached)) {
+        if let Some(change) = self.change_mail(MailIntent::new(action.clone(), reached), cause) {
             self.threads_changed(&action, &whole, now, change);
         }
     }

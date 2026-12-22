@@ -48,7 +48,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_calendar::store::CalendarStore;
-use ore_core::selection::Event;
+use ore_core::selection::Cause;
 use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, Timestamp, Undo, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
@@ -677,18 +677,20 @@ impl App {
         changed
     }
 
-    /// Carries out `intent` on the messages it names and no others ([`App::change_mail`]).
+    /// Carries out `intent`, the person's in the window, on the messages it names and no others
+    /// ([`App::change_mail`]).
     pub(crate) fn perform(&mut self, intent: MailIntent) {
-        self.change_mail(intent);
+        let cause = self.cause_of(&intent.action, &intent.messages);
+        self.change_mail(intent, cause);
     }
 
-    /// Carries out `intent`, keeping what takes it back, and says what it did when that is not
-    /// plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
-    /// chosen, and when nothing chosen is left, the row that slides into their place opens, as in
-    /// every mail app: the same conversation's, while the list shows some of it still. The change
-    /// kept, where it changed any mail that can be taken back.
-    fn change_mail(&mut self, intent: MailIntent) -> Option<ChangeId> {
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+    /// Carries out `intent`, `cause`'s, keeping what takes it back, and says what it did when that is
+    /// not plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
+    /// chosen, and once the person is done with the message they had open, the row that slides into
+    /// its place opens, as in every mail app ([`App::follow_change`]). The change kept, where it
+    /// changed any mail that can be taken back.
+    fn change_mail(&mut self, intent: MailIntent, cause: Cause) -> Option<ChangeId> {
+        let stood = self.stood();
         let undo = match self.store.apply(&intent, format::now()) {
             Ok(undo) => undo,
             Err(err) => {
@@ -704,8 +706,7 @@ impl App {
             }
             change
         });
-        let left = self.selection.open().and_then(|open| message_list::row_of(self, open));
-        self.choose(Event::Changed { fallback: left.or(fallback) });
+        self.follow_change(stood, cause);
         change
     }
 

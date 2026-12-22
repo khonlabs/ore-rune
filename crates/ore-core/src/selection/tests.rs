@@ -1,8 +1,18 @@
 use super::*;
 
 /// Six rows, messages 1 to 6 from the top.
-fn rows() -> Vec<MessageId> {
-    (1..=6).map(MessageId).collect()
+fn rows() -> Rows {
+    Rows::from((1..=6).map(MessageId).collect::<Vec<_>>())
+}
+
+/// `rows` alone, in that order.
+fn listing<const N: usize>(rows: [u64; N]) -> Rows {
+    Rows::from(rows.map(m).to_vec())
+}
+
+/// What is chosen once the mail changed by `cause`, which leaves the list `after`.
+fn changed(selection: &Selection, before: &Rows, cause: Cause, after: &Rows) -> Selection {
+    on(selection.clone(), Event::Changed { stood: selection.stood(before), cause }, after)
 }
 
 fn m(n: u64) -> MessageId {
@@ -19,7 +29,7 @@ fn after(events: impl IntoIterator<Item = Event>) -> Selection {
 }
 
 /// `selection` moved on by `event` against `rows`, whatever the reader would do about it.
-fn on(mut selection: Selection, event: Event, rows: &[MessageId]) -> Selection {
+fn on(mut selection: Selection, event: Event, rows: &Rows) -> Selection {
     let _effect = step(&mut selection, event, rows);
     selection
 }
@@ -113,12 +123,13 @@ fn escape_lets_go_of_several_and_keeps_the_end_of_the_run() {
 #[test]
 fn a_closed_message_keeps_its_place_through_changes_and_hands_it_on_when_it_leaves() {
     let closed = Selection::Closed(m(3));
-    let without = |gone: u64| -> Vec<MessageId> { rows().into_iter().filter(|row| row.0 != gone).collect() };
+    let without = |gone: u64| rows().only(|row| row.0 != gone);
 
-    let fallback = closed.fallback(&rows());
-    assert_eq!(fallback, Some(m(4)), "the row below takes its place");
-    assert_eq!(on(closed.clone(), Event::Changed { fallback }, &without(5)), closed, "another row left");
-    assert_eq!(on(closed.clone(), Event::Changed { fallback }, &without(3)), Selection::Closed(m(4)), "it left");
+    for cause in [Cause::Marked, Cause::Elsewhere] {
+        assert_eq!(changed(&closed, &rows(), cause, &without(5)), closed, "another row left");
+        let handed_on = changed(&closed, &rows(), cause, &without(3));
+        assert_eq!(handed_on, Selection::Closed(m(4)), "it left: the row below takes its place");
+    }
     assert_eq!(on(closed.clone(), Event::Relisted, &without(3)), closed, "a search shows other rows");
 }
 
@@ -152,35 +163,92 @@ fn command_a_chooses_every_row() {
     let all = after([Event::Choose(m(2)), Event::All]);
     assert_eq!(chosen(&all), [1, 2, 3, 4, 5, 6]);
 
-    let one = on(Selection::None, Event::All, &[m(7)]);
+    let one = on(Selection::None, Event::All, &listing([7]));
     assert_eq!(one, Selection::One(m(7)), "a list of one opens it");
-    let empty = on(Selection::One(m(2)), Event::All, &[]);
+    let empty = on(Selection::One(m(2)), Event::All, &listing([]));
     assert_eq!(empty, Selection::One(m(2)), "an empty list chooses nothing new");
 }
 
 #[test]
 fn after_a_change_what_left_the_list_is_no_longer_chosen() {
-    let remaining: Vec<MessageId> = [1, 3, 5, 6].map(m).to_vec();
-    let several =
-        on(after([Event::Choose(m(2)), Event::ExtendTo(m(5))]), Event::Changed { fallback: Some(m(6)) }, &remaining);
-    assert_eq!(chosen(&several), [3, 5]);
+    let remaining = listing([1, 3, 5, 6]);
+    let several = after([Event::Choose(m(2)), Event::ExtendTo(m(5))]);
+    assert_eq!(chosen(&changed(&several, &rows(), Cause::Marked, &remaining)), [3, 5]);
+    assert_eq!(changed(&Selection::One(m(3)), &rows(), Cause::Marked, &remaining), Selection::One(m(3)));
+}
 
-    let gone =
-        on(after([Event::Choose(m(2)), Event::Toggle(m(4))]), Event::Changed { fallback: Some(m(5)) }, &remaining);
-    assert_eq!(gone, Selection::One(m(5)), "none left: the fallback");
+#[test]
+fn the_next_message_opens_once_the_person_is_done_with_the_open_one() {
+    let (open, remaining) = (Selection::One(m(4)), listing([1, 3, 5, 6]));
+    for cause in [Cause::Filed, Cause::Marked] {
+        let mut selection = open.clone();
+        let event = Event::Changed { stood: open.stood(&rows()), cause };
+        assert_eq!(step(&mut selection, event, &remaining), Effect::Opened(m(5)));
+    }
+    let gone_too = changed(&open, &rows(), Cause::Filed, &listing([1, 3, 6]));
+    assert_eq!(gone_too, Selection::None, "the row to go on to left as well");
+}
 
-    let mut open = Selection::One(m(4));
-    assert_eq!(step(&mut open, Event::Changed { fallback: Some(m(5)) }, &remaining), Effect::Opened(m(5)));
-    let unlisted_fallback = on(Selection::One(m(4)), Event::Changed { fallback: Some(m(2)) }, &remaining);
-    assert_eq!(unlisted_fallback, Selection::None);
+#[test]
+fn nothing_opens_when_the_open_message_leaves_without_the_person() {
+    let open = Selection::One(m(4));
+    let mut selection = open.clone();
+    let event = Event::Changed { stood: open.stood(&rows()), cause: Cause::Elsewhere };
+    assert_eq!(step(&mut selection, event, &listing([1, 3, 5, 6])), Effect::Left);
+    assert_eq!(selection, Selection::Closed(m(5)), "the place is kept");
+    assert_eq!(on(selection, Event::Step(1), &listing([1, 3, 5, 6])), Selection::One(m(6)));
+}
 
-    let mut kept = Selection::One(m(3));
-    assert_eq!(step(&mut kept, Event::Changed { fallback: Some(m(5)) }, &remaining), Effect::None);
+#[test]
+fn nothing_opens_after_what_the_person_does_to_several() {
+    let several = after([Event::Choose(m(2)), Event::Toggle(m(4))]);
+    for cause in [Cause::Filed, Cause::Marked, Cause::Elsewhere] {
+        assert_eq!(changed(&several, &rows(), cause, &listing([1, 3, 5, 6])), Selection::Closed(m(5)));
+    }
+}
+
+#[test]
+fn an_open_message_the_list_no_longer_shows_stays_open_until_the_person_files_it() {
+    let open = Selection::One(m(3));
+    // Its row would lie between those of 2 and 4.
+    let rows = Rows::new([1, 2, 4, 5].map(m).to_vec(), Some(2));
+    for cause in [Cause::Marked, Cause::Elsewhere] {
+        assert_eq!(changed(&open, &rows, cause, &rows), open);
+    }
+    assert_eq!(changed(&open, &rows, Cause::Filed, &rows), Selection::One(m(4)), "the row below its place");
+    let gone = listing([1, 2, 4, 5]);
+    assert_eq!(changed(&open, &rows, Cause::Elsewhere, &gone), Selection::Closed(m(4)), "gone for good");
+    assert_eq!(changed(&Selection::Closed(m(3)), &rows, Cause::Elsewhere, &rows), Selection::Closed(m(3)));
+}
+
+#[test]
+fn the_arrows_go_on_from_where_the_row_of_an_unlisted_message_was() {
+    let rows = Rows::new([1, 2, 4, 5].map(m).to_vec(), Some(2));
+    for selection in [Selection::One(m(3)), Selection::Closed(m(3))] {
+        assert_eq!(on(selection.clone(), Event::Step(1), &rows), Selection::One(m(4)));
+        assert_eq!(on(selection.clone(), Event::Step(2), &rows), Selection::One(m(5)));
+        assert_eq!(on(selection.clone(), Event::Step(-1), &rows), Selection::One(m(2)));
+        assert_eq!(on(selection.clone(), Event::Cursor(1), &rows), Selection::One(m(4)));
+        assert_eq!(on(selection, Event::ExtendBy(-1), &rows), Selection::One(m(2)));
+    }
+    let below_all = Rows::new([1, 2].map(m).to_vec(), Some(2));
+    assert_eq!(on(Selection::One(m(3)), Event::Step(1), &below_all), Selection::One(m(2)), "none lies below");
+    let above_all = Rows::new([4, 5].map(m).to_vec(), Some(0));
+    assert_eq!(on(Selection::One(m(3)), Event::Step(-1), &above_all), Selection::One(m(4)), "none lies above");
+}
+
+#[test]
+fn rows_left_out_keep_the_place_among_the_rest() {
+    let rows = Rows::new([1, 2, 4, 5].map(m).to_vec(), Some(2)).only(|row| row != m(1));
+    assert_eq!(rows, Rows::new([2, 4, 5].map(m).to_vec(), Some(1)));
+    assert_eq!(rows.around(m(3)), Some((&[m(2)][..], &[m(4), m(5)][..])));
+    assert_eq!(rows.around(m(4)), Some((&[m(2)][..], &[m(5)][..])), "above and below its own row");
+    assert_eq!(listing([1, 2]).around(m(3)), None);
 }
 
 #[test]
 fn other_rows_keep_several_to_the_listed_and_the_open_message_open() {
-    let found: Vec<MessageId> = [2, 6].map(m).to_vec();
+    let found = listing([2, 6]);
     let several = on(after([Event::Choose(m(1)), Event::ExtendTo(m(3))]), Event::Relisted, &found);
     assert_eq!(chosen(&several), [2]);
     assert_eq!(several.open(), None, "one left stays chosen, not opened (and read) by the list changing");
@@ -205,16 +273,16 @@ fn a_change_taken_back_chooses_what_it_brings_back() {
 }
 
 #[test]
-fn the_fallback_is_below_the_last_chosen_row_or_else_above() {
+fn the_row_to_go_on_to_is_below_the_last_chosen_or_else_above() {
     let rows = rows();
+    let next = |selection: &Selection| selection.stood(&rows).next;
     let several = after([Event::Choose(m(2)), Event::Toggle(m(4))]);
-    assert_eq!(several.fallback(&rows), Some(m(5)));
-    assert_eq!(Selection::One(m(6)).fallback(&rows), Some(m(5)), "the last row falls back on the one above");
-    let bottom = after([Event::Choose(m(5)), Event::ExtendTo(m(6))]);
-    assert_eq!(bottom.fallback(&rows), Some(m(4)));
-    assert_eq!(after([Event::All]).fallback(&rows), None, "every row chosen");
-    assert_eq!(Selection::One(m(9)).fallback(&rows), None, "not listed");
-    assert_eq!(Selection::None.fallback(&rows), None);
+    assert_eq!(several.stood(&rows), Stood { listed: true, next: Some(m(5)) });
+    assert_eq!(next(&Selection::One(m(6))), Some(m(5)), "from the last row, the one above");
+    assert_eq!(next(&after([Event::Choose(m(5)), Event::ExtendTo(m(6))])), Some(m(4)));
+    assert_eq!(next(&after([Event::All])), None, "every row chosen");
+    assert_eq!(Selection::One(m(9)).stood(&rows), Stood::default(), "no place in the list");
+    assert_eq!(Selection::None.stood(&rows), Stood::default());
 }
 
 #[test]

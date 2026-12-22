@@ -13,13 +13,12 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use ore_core::outbox::Failure;
-use ore_core::selection::Event;
+use ore_core::selection::Cause;
 use ore_core::{
     Account, AccountId, Draft, MailboxRole, OutboxId, OutgoingMessage, Phase, Receipt, RemoteMailboxId, Scope,
     ServerError, Stamp, StoreError, Timestamp, display_subject,
 };
 use ore_feature_composer as composer;
-use ore_feature_message_list as message_list;
 use ore_mime::builder::{self, Purpose};
 use ore_sync::{SendError, Transport};
 use ore_ui::format;
@@ -176,7 +175,7 @@ impl App {
     pub(crate) fn send(&mut self, draft: Draft) {
         let now = format::now();
         let stamp = stamp(now);
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         let hold = self.choices.undo_send;
         match self.store.queue(draft.clone(), stamp, now + hold) {
             Ok(id) if !hold.is_zero() => {
@@ -189,7 +188,7 @@ impl App {
                 composer::go_on(self, draft);
             }
         }
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 
     /// Schedules `draft` to be sent at `at`: it leaves Drafts for the outbox, where the Outbox lists
@@ -197,7 +196,7 @@ impl App {
     /// Refused, it opens again.
     pub(crate) fn schedule(&mut self, draft: Draft, at: Timestamp) {
         let now = format::now();
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         match self.store.schedule(draft.clone(), stamp(now), at) {
             Ok(id) => {
                 let change = self.history.record(Change::Send(id));
@@ -209,7 +208,7 @@ impl App {
                 composer::go_on(self, draft);
             }
         }
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 
     /// Takes back message `id`, sent as `change`, while it is held or scheduled: the notice closes,

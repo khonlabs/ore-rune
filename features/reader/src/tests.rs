@@ -803,14 +803,19 @@ fn a_picture_shown_twice_is_two_pictures() {
 
 #[test]
 fn a_message_comes_in_from_the_side_the_list_holds_it_on_beside_the_one_shown_before() {
-    let rows = [MessageId(4), MessageId(7), MessageId(2)];
+    let rows = Rows::from(vec![MessageId(4), MessageId(7), MessageId(2)]);
     assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(2), &rows), Arrival::FromBelow);
     assert_eq!(Arrival::between(Some(MessageId(2)), MessageId(7), &rows), Arrival::FromAbove);
+
+    // Read since, 5 is no longer among those found unread: its row was between those of 4 and 7.
+    let rows = Rows::new(vec![MessageId(4), MessageId(7)], Some(1));
+    assert_eq!(Arrival::between(Some(MessageId(5)), MessageId(7), &rows), Arrival::FromBelow);
+    assert_eq!(Arrival::between(Some(MessageId(5)), MessageId(4), &rows), Arrival::FromAbove);
 }
 
 #[test]
 fn a_message_shows_in_place_with_nothing_beside_it_in_the_list() {
-    let rows = [MessageId(4), MessageId(7)];
+    let rows = Rows::from(vec![MessageId(4), MessageId(7)]);
     assert_eq!(Arrival::between(None, MessageId(7), &rows), Arrival::InPlace, "nothing shown before");
     assert_eq!(Arrival::between(Some(MessageId(9)), MessageId(7), &rows), Arrival::InPlace, "that one filed away");
     assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(9), &rows), Arrival::InPlace, "this one not listed");

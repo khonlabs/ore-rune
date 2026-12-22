@@ -346,11 +346,11 @@ impl App {
         self.notifications.bring_to_front();
     }
 
-    /// Does `action` to `message` as the window would to its row, Undo and all; nothing once it is
-    /// gone.
+    /// Does `action` to `message` as the window would to its row, Undo and all, but opens nothing in
+    /// its place there, where no one may be looking; nothing once it is gone.
     fn act_on(&mut self, message: MessageId, action: Action) {
         if self.store.message(message).is_some() {
-            self.perform_on_rows(MailIntent::one(action, message));
+            self.perform_on_rows_unseen(MailIntent::one(action, message));
         }
     }
 }

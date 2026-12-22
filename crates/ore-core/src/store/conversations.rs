@@ -15,6 +15,7 @@ use std::ops::Deref;
 
 use jiff::Timestamp;
 
+use super::index::order_key;
 use crate::{Account, Action, MailStore, MessageId, ThreadId};
 
 /// What a list shows, as rows: one a message, or one a conversation, each row standing for the
@@ -87,6 +88,14 @@ impl Gathering {
     /// conversation and doesn't show that one. None where it shows neither.
     pub fn row_of(&self, store: &MailStore, message: MessageId) -> Option<MessageId> {
         self.place_of(store, message).map(|row| self.rows[row])
+    }
+
+    /// Where the row of `message`, one of `store` the list doesn't show, would lie: how many rows lie
+    /// above it, newest first as they are. None once it is gone.
+    pub fn gap_for(&self, store: &MailStore, message: MessageId) -> Option<usize> {
+        let place = |id: MessageId| store.message(id).map(order_key);
+        let key = place(message)?;
+        Some(self.rows.partition_point(|&row| place(row).is_some_and(|row| row < key)))
     }
 
     /// Whether the list shows `message`: as a row, or under one, as a copy of its message or as a

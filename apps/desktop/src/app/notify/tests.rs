@@ -311,6 +311,25 @@ fn the_buttons_of_a_notification_act_on_the_whole_conversation() {
 }
 
 #[test]
+fn the_buttons_of_a_notification_open_nothing_in_place_of_what_they_file() {
+    let server = server();
+    let (mut rt, woken, notifier) = allowed(&server);
+    arrive(&mut rt, &woken, &server, &["m2"]);
+    let [open, next] = ["m2", "m1"].map(|remote| named(&rt.state, remote).unwrap());
+    rt.update(|app, _| {
+        let inbox = app.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
+        app.open_scope(Scope::Mailbox(inbox));
+        app.open_message(open);
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(rows(&rt.state), [open, next]);
+
+    click(&mut rt, &woken, &notifier, &format!("mail.{}", open.0), Some("archive"));
+    assert_eq!(rt.state.selection, Selection::Closed(next), "the list keeps its place");
+    assert!(!rt.state.store.message(next).unwrap().is_read(), "no one is there to read it");
+}
+
+#[test]
 fn mail_that_comes_while_notifications_are_off_is_never_told_of() {
     let server = server();
     let notifier = MemoryNotifier::new();
