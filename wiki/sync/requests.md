@@ -43,5 +43,7 @@ sources:
   Gmail) → `Trashed { since }`: ยังหายไปจากที่นี่ตราบที่มันอยู่ใน Trash (`stays_deleted`; ไม่งั้น sync ถัดไปเอามันกลับมาใน Trash), ถูกหยิบออกจาก
   Trash ที่อื่น → กลับมา, ลืมหลัง `TRASH_KEPT` (45 วัน: Gmail ลบเองที่ 30)
 - เมลหายจาก server หรือถูกแทน → สิ่งที่ขออยู่ไปด้วย; mailbox ที่หาย/กลายเป็น role ที่ไม่ file อะไร → request หรือการเปลี่ยนที่รอ
-  เสียเฉพาะส่วนที่เอ่ยถึงมัน (`Change::without`; flag และ label อื่นยังไป); `requests_due(account)` บอกเวลาที่ควรมา claim ครั้งถัดไป; `pending_work` นับสิ่งที่ยังไม่ถึง server
+  เสียเฉพาะส่วนที่เอ่ยถึงมัน (`Change::without`; flag และ label อื่นยังไป); undo หลัง mailbox หายคืนเท่าที่ยังคืนได้ (`Change::within`:
+  label ที่หายไม่ถูกติดกลับ, folder ที่หาย → เมลอยู่ที่เดิมพร้อม snooze ของมัน) และ `place` ไม่ file เมลใน mailbox ที่ไม่มีอยู่: disk ไม่รับ
+  ทั้งชุดที่ save ด้วยกัน; `requests_due(account)` บอกเวลาที่ควรมา claim ครั้งถัดไป; `pending_work` นับสิ่งที่ยังไม่ถึง server
   (Settings ถามก่อนลบ account)

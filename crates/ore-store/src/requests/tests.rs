@@ -131,6 +131,32 @@ fn what_a_server_has_done_leaves_nothing_behind() {
     }
 }
 
+/// A message filed in a mailbox that isn't there is refused by the file, and everything saved with it.
+#[test]
+fn what_is_taken_back_once_a_label_is_gone_is_saved_with_the_rest() {
+    let mut store = with_labels();
+    let w1 = named(&store, WORK, "w1");
+    let label = |store: &MailStore, name: &str| store.mailbox_named(WORK, &remote(name)).map(|mailbox| mailbox.id);
+    let (inbox, design) = (label(&store, "INBOX").unwrap(), label(&store, "Label_1").unwrap());
+    act(&mut store, Action::Labels { add: vec![design], remove: Vec::new() }, w1, 0);
+    let mut listing = vec![
+        RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("TRASH"), MailboxRole::Trash, "Trash"),
+        RemoteMailbox::new(remote("Label_1"), MailboxRole::Custom, "Design"),
+    ];
+    store.replace_mailboxes(WORK, listing.clone()).unwrap();
+    let undo = store.apply(&MailIntent::one(Action::Trash, w1), at(1)).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    listing.retain(|mailbox| mailbox.id != remote("Label_1"));
+    store.replace_mailboxes(WORK, listing).unwrap();
+    store.undo(&undo, at(2));
+    db.save(&store.take_changes()).unwrap();
+    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    assert_eq!(restored.message(w1).unwrap().mailboxes, [inbox]);
+}
+
 #[test]
 fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
     let mut store = with_labels();
