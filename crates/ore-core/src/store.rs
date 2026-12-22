@@ -27,6 +27,7 @@ mod moving;
 mod muting;
 mod outbox;
 mod people;
+mod renaming;
 mod requests;
 mod scheduled;
 mod search;

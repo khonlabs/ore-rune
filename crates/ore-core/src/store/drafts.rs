@@ -35,6 +35,7 @@ impl MailStore {
         taken_from: Option<MessageId>,
         stamp: Stamp,
     ) -> Result<MessageId, StoreError> {
+        let draft = self.named_anew(draft);
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         let role = MailboxRole::Drafts;
         let drafts = self

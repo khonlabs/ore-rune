@@ -1,7 +1,8 @@
 //! A message giving way to another that is the same one to the person: a stand-in to its server's
 //! copy ([`standing_in`](super::standing_in)), or a message to what its server says under its name
 //! now. What the person did to it that its server hasn't heard, and what is kept of it here alone,
-//! its snooze and its muting, go on with the one that takes its place.
+//! its snooze and its muting, go on with the one that takes its place, and what answers it names
+//! that one ([`renaming`](super::renaming)).
 
 use jiff::Timestamp;
 
@@ -16,6 +17,8 @@ pub(super) struct Inheritance {
     waiting: Option<(Change, Timestamp)>,
     snooze: Option<Timestamp>,
     muted: bool,
+    /// The Message-ID answers to it name.
+    message_id: Option<String>,
 }
 
 impl MailStore {
@@ -39,6 +42,7 @@ impl MailStore {
             waiting,
             snooze: self.snoozes.get(&id).copied(),
             muted: self.mutes.contains(&id),
+            message_id: message.message_id.clone(),
         };
         self.remove(id);
         Some(inheritance)
@@ -47,7 +51,7 @@ impl MailStore {
     /// Has message `id`, a synced one new here, go on as the one that gave way to it with
     /// `inheritance` ([`give_way`](Self::give_way)).
     pub(super) fn inherit(&mut self, id: MessageId, inheritance: Inheritance) {
-        let Inheritance { request, waiting, snooze, muted } = inheritance;
+        let Inheritance { request, waiting, snooze, muted, message_id } = inheritance;
         if let Some(request) = request {
             self.servers.requests.insert(id, request);
         }
@@ -58,6 +62,9 @@ impl MailStore {
         self.set_muted(id, muted);
         self.set_snooze(id, snooze);
         self.end_snooze_if_back(id);
+        if let Some(was) = message_id {
+            self.known_before_as(id, &was);
+        }
     }
 }
 

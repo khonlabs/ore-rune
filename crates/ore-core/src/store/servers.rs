@@ -10,6 +10,7 @@ use crate::{AccountId, Deletion, MessageId, Progress, RemoteRef, Request, Server
 
 use super::doubt::Doubt;
 use super::journal::{NameKey, ScopeKey};
+use super::renaming::Renamed;
 use super::strays::{DraftKey, Stray};
 
 #[derive(Clone, Debug, Default)]
@@ -36,6 +37,8 @@ pub(super) struct Servers {
     /// one here was told of, which goes once it is listed; one that has left the account since,
     /// sent or thrown away, among them.
     pub(super) strays: BTreeMap<DraftKey, Stray>,
+    /// The Message-IDs of messages sent that their servers have changed since Ore opened.
+    pub(super) renamed: Renamed,
     /// The messages that came here beside sync, found by a search or asked for again, by their names
     /// on their servers: each arrives once sync says it came ([`ChangeSet::came`](crate::ChangeSet::came)).
     pub(super) beside: HashSet<NameKey>,

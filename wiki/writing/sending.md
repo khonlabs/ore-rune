@@ -2,6 +2,8 @@
 sources:
   - crates/ore-core/src/outbox.rs
   - crates/ore-core/src/store/outbox.rs
+  - crates/ore-core/src/store/standing_in.rs
+  - crates/ore-core/src/store/renaming.rs
   - apps/desktop/src/app/outbox.rs
   - features/outbox/src
 ---
@@ -51,6 +53,10 @@ sources:
     - ตัวแทนไม่มีชื่อที่ค้างจากการเปิดครั้งก่อน ของ account ที่ server เก็บสำเนาเอง (`stand_ins_left`, หาตอน `restore`) ออกเมื่อ scope ของมัน
       ถูกอ่านถึงปัจจุบัน (`relieve_stand_ins`: มี cursor และ `On { more: false }`) เพราะสำเนาของ server อยู่ที่นี่แล้ว — เก็บกวาดฉบับซ้ำที่ Ore
       รุ่นก่อนทิ้งไว้ และกรณี server เปลี่ยน Message-ID โดยไม่บอกชื่อ; account ที่ server ไม่เก็บสำเนาไม่เกี่ยว (ฉบับที่นี่อาจเป็นฉบับเดียว)
+    - สำเนาที่มาแทนมี Message-ID อื่น → draft ทุกฉบับและฉบับใน outbox ที่อ้างถึงชื่อเดิม (ตอบเมลที่เพิ่งส่งไปเอง) อ้างชื่อใหม่แทน
+      (`store/renaming.rs`: `known_before_as` จาก `inherit`) ไม่งั้นคำตอบอ้างเมลที่ไม่มีใครเคยเห็น และหลุดจาก conversation ของทุกคนที่ได้รับ;
+      draft ย้ายเข้า conversation ของสำเนา. composer ที่เปิดค้างถือ draft เดิม จึงแปลงชื่อเมื่อมัน save หรือส่ง (`named_anew`; จำไว้เท่าที่ Ore เปิดอยู่).
+      ฉบับที่ออกไปก่อนสำเนามาถึงแก้ไม่ได้แล้ว
   - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
     error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่, อื่น ๆ → ทิ้งแล้วคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file
     ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);

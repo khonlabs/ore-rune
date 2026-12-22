@@ -35,6 +35,7 @@ impl MailStore {
 
     /// Puts `draft` in the outbox in `phase`, out of Drafts.
     fn enqueue(&mut self, draft: Draft, stamp: Stamp, phase: Phase) -> Result<OutboxId, StoreError> {
+        let draft = self.named_anew(draft);
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         draft.outgoing(account).map_err(StoreError::Unsendable)?;
         self.discard_draft(&draft.id, None, stamp.date);

@@ -9,15 +9,15 @@ use crate::{
 };
 
 /// The Message-ID a server is said to have taken the message [`sending_from`] puts on its way under.
-const OURS: &str = "abc@work.example";
+pub(in crate::store) const OURS: &str = "abc@work.example";
 
 /// What Gmail says as it takes that message: it keeps its copy as `sent-1`.
-fn kept() -> Receipt {
+pub(in crate::store) fn kept() -> Receipt {
     Receipt { message_id: OURS.to_owned(), kept_as: Some(reference("sent-1")) }
 }
 
 /// Gmail's copy of that message, filed in `mailboxes`: under a Message-ID of Gmail's own.
-fn gmails(mailboxes: &[&str]) -> Header {
+pub(in crate::store) fn gmails(mailboxes: &[&str]) -> Header {
     Header {
         subject: "Lunch".to_owned(),
         flags: Flags::SEEN,
