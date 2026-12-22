@@ -169,6 +169,52 @@ fn mail_moved_out_of_trash_before_ore_restarted_is_refused_not_said_to_be_labell
 }
 
 #[test]
+fn mail_gmail_moved_and_doesnt_show_yet_is_seen_to_once_it_does() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let restore = call(relabel(&["Work"], &["[Gmail]/Trash"]), &[in_trash(1)]);
+    server.fall_behind(ALL_MAIL);
+    let unseen = session.perform(&restore);
+    assert!(matches!(unseen, Err(ServerError::Unavailable(_))), "{unseen:?}");
+    assert_eq!(server.uids(TRASH), Vec::<u32>::new(), "it was moved all the same");
+    server.catch_up(ALL_MAIL);
+    assert_eq!(session.perform(&again(&restore)), Ok(vec![(in_trash(1), in_all_mail(2))]));
+    assert_eq!(sorted(server.labels(ALL_MAIL, 2)), ["Receipts", "Work"], "labelled, and out of the Inbox");
+
+    let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
+    server.fall_behind(TRASH);
+    let unseen = session.perform(&delete);
+    assert!(matches!(unseen, Err(ServerError::Unavailable(_))), "{unseen:?}");
+    let unseen = session.perform(&again(&delete));
+    assert!(matches!(unseen, Err(ServerError::Unavailable(_))), "not said to be deleted: {unseen:?}");
+    server.catch_up(TRASH);
+    assert_eq!(session.perform(&again(&delete)), Ok(Vec::new()));
+    assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (vec![2], Vec::new()));
+}
+
+#[test]
+fn mail_gmail_never_shows_where_it_went_is_refused_in_the_end() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let restore = call(relabel(&["Work"], &["[Gmail]/Trash"]), &[in_trash(1)]);
+    server.fall_behind(ALL_MAIL);
+    session.perform(&restore).unwrap_err();
+    let last = session.perform(&Call { tries: super::LOOKS, ..restore });
+    assert!(matches!(last, Err(ServerError::Refused(_))), "{last:?}");
+}
+
+#[test]
+fn mail_deleted_in_trash_as_the_connection_drops_is_deleted() {
+    let server = gmail();
+    server.hang_up_after("UID EXPUNGE");
+    let mut session = server.gmail_session();
+    let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
+    session.perform(&delete).unwrap_err();
+    assert_eq!(session.perform(&again(&delete)), Ok(Vec::new()));
+    assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (Vec::new(), vec![1]));
+}
+
+#[test]
 fn a_call_cut_short_in_one_folder_keeps_what_it_did_in_another() {
     let server = gmail();
     server.deliver_labelled(TRASH, &note(3), &[], &[]);
@@ -277,4 +323,22 @@ fn a_draft_gmail_kept_before_the_connection_dropped_is_kept_once() {
     let later = DraftSave { replacing: Some(in_all_mail(3)), tries: 2, ..second };
     assert_eq!(upload(&mut server.gmail_session(), &later), in_all_mail(3));
     assert_eq!(server.uids(ALL_MAIL), [1, 3]);
+}
+
+#[test]
+fn a_draft_gmail_kept_and_doesnt_show_yet_is_found_by_the_next_try() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let save = DraftSave { mailbox: mailbox("[Gmail]/Drafts"), ..draft_save(None) };
+    let source = builder::build(&save.copy, Purpose::Draft, save.stamp).bytes;
+    server.fall_behind(ALL_MAIL);
+    for tries in 1..super::LOOKS {
+        let unseen = session.save_draft(&DraftSave { tries, ..save.clone() }, &source);
+        assert!(matches!(unseen, Err(ServerError::Unavailable(_))), "try {tries}: {unseen:?}");
+    }
+    assert_eq!(server.uids(ALL_MAIL), [1, 2], "filed once, however often it is looked for");
+    server.catch_up(ALL_MAIL);
+    let last = DraftSave { tries: super::LOOKS, ..save };
+    assert_eq!(session.save_draft(&last, &source), Ok(in_all_mail(2)));
+    assert_eq!(server.uids(ALL_MAIL), [1, 2]);
 }

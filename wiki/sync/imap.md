@@ -105,10 +105,13 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
     ทีละ folder: label → `uid_store_labels`; เข้า Trash/Spam → MOVE (COPYUID ให้ชื่อใหม่); ออก → MOVE ไป INBOX แล้วหาชื่อใหม่ใน
     All Mail จาก UIDNEXT เดิมด้วย X-GM-MSGID (ไม่ค้น: index ของ Gmail ช้า) แล้วใส่ label ที่ขอ และเอา `\Inbox` ออกถ้าไม่ได้ขอ;
     `DeleteForever` = MOVE ไป Trash แล้วหาด้วย X-GM-MSGID แบบเดียวกันและ EXPUNGE ที่นั่น (ใน Trash/Spam EXPUNGE เลย);
-    connection หลุดหลัง MOVE (`moving::Underway`): session จำ X-GM-MSGID และ UIDNEXT ของที่ปลายทางไว้ตั้งแต่ก่อนย้ายจน call เสร็จ
-    ลองซ้ำจึงหาเมลเจอที่ปลายทางแล้วทำต่อจนจบ; เปิด Ore ใหม่แล้วไม่มีอะไรให้จำ (ชื่อเดิมใน Trash ไม่บอกอะไรแล้ว) → `Refused`
-    ไม่ใช่ "ทำแล้ว" ให้ sync ถัดไปบอกว่าเมลอยู่ไหน; draft = APPEND ลง Drafts แล้วหาชื่อใน
-    All Mail จาก UIDNEXT ด้วย Message-ID, ลบสำเนาที่มันแทนถาวร
+    connection หลุดหลัง MOVE หรือ Gmail ย้ายแล้วแต่ปลายทางยังไม่แสดง (`moving::Underway`): session จำ X-GM-MSGID และ UIDNEXT ของ
+    ปลายทางไว้ตั้งแต่ก่อนย้ายจน call เสร็จ ลองซ้ำจึงหาเมลเจอที่ปลายทางแล้วทำต่อจนจบ. ที่ไม่เจอบอกเหตุ (`Astray`): `Unseen` (ย้ายแล้ว
+    ยังไม่เคยเห็นที่นั่น) → `Unavailable` ให้ลองใหม่จนครบ `LOOKS` (5) ครั้งแล้วจึง `Refused`; `Left` (เคยเห็นแล้วหายไป) → ลบถาวรคือเสร็จ;
+    `Unknown` (เปิด Ore ใหม่ ไม่มีอะไรให้จำ และชื่อเดิมไม่บอกอะไรแล้ว) → `Refused` ไม่ใช่ "ทำแล้ว" ให้ sync ถัดไปบอกว่าเมลอยู่ไหน
+  - draft (`filing`) — APPEND ลง Drafts แล้วหาชื่อใน All Mail จาก UIDNEXT เดิมด้วย Message-ID, ลบสำเนาที่มันแทนถาวร; ยังไม่เห็น →
+    `Unavailable` และ session จำว่า Gmail รับไปแล้ว (`Filing::Taken`) ครั้งหน้าจึงหาอย่างเดียวไม่ APPEND ซ้ำ; ไม่รู้ว่าถึง Gmail ไหม
+    (`Asked`) → หาก่อน ไม่เจอจึง APPEND อีก; session ใหม่มีแต่ SEARCH ของ Gmail ซึ่ง index ตามหลัง
   - ค้น (`searching`) — `X-GM-RAW` ด้วยคำค้นแบบ Gmail API (`gmail::query::words`) ใน All Mail (+ Trash/Spam เมื่อค้นทุกที่),
     mailbox ที่เลือก = `X-GM-LABELS` ของมันใน All Mail; conversation = `X-GM-THRID` จาก hint (ไม่มี → Message-ID)
   - `GmailImapTransport` — ส่งผ่าน `smtp.gmail.com` ซึ่ง file ใน Sent เอง (`keeps_sent`, `file_sent` ไม่ทำอะไร);

@@ -7,15 +7,17 @@
 //! Trash or Spam, which All Mail leaves out ([`reading`]). Each message is filed in the mailboxes
 //! its labels name, as Gmail's API files it, and archiving takes the Inbox's off ([`places`]). A
 //! change puts labels on and takes them off, and moves mail into Trash and Spam and out
-//! ([`changing`], [`moving`]). A search is Gmail's own, in its search words, and so is the conversation a
-//! message is in ([`searching`]). How far each folder is read is kept in one cursor ([`cursor`]), and
-//! now and then all of it is asked for again, for what no pass was told ([`surveying`]).
+//! ([`changing`], [`moving`]), and files drafts ([`filing`]). A search is Gmail's own, in its search
+//! words, and so is the conversation a message is in ([`searching`]). How far each folder is read is
+//! kept in one cursor ([`cursor`]), and now and then all of it is asked for again, for what no pass
+//! was told ([`surveying`]).
 //!
 //! Gmail's SMTP server files what it sends in Sent itself ([`GmailImapTransport`]). The account is
 //! watched in All Mail ([`ImapWatch::all_mail`](super::ImapWatch::all_mail)).
 
 mod changing;
 mod cursor;
+mod filing;
 mod moving;
 mod places;
 mod reading;
@@ -40,7 +42,7 @@ pub struct GmailImapSession<D: Dial> {
     link: Link<D>,
     /// The folders Gmail listed last, listed when first needed and again with the mailboxes.
     places: Option<Places>,
-    /// The messages calls not done yet were moving.
+    /// What calls not done yet were moving and filing.
     underway: Underway,
 }
 
@@ -59,8 +61,8 @@ impl<D: Dial> GmailImapSession<D> {
         self.change(|link, places, _, again| call(link, places, again))
     }
 
-    /// Does `call` as [`call`](Self::call) does, with the messages that calls not done yet were
-    /// moving: one that moves some.
+    /// Does `call` as [`call`](Self::call) does, with what calls not done yet were moving and
+    /// filing: one that moves or files some.
     fn change<T>(
         &mut self,
         mut call: impl FnMut(&mut Link<D>, &mut Places, &mut Underway, bool) -> Result<T, ServerError>,
