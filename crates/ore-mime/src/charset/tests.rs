@@ -92,3 +92,13 @@ fn text_cut_short_leaves_out_the_character_it_halved() {
     assert_eq!(decode_start(&windows_874[..5], None), "สวัสด");
     assert_eq!(decode_start(b"", Some("utf-8")), "");
 }
+
+/// windows-874 has the curly quotes, dashes and "…" of windows-1252 at the same bytes, and Word types them into Thai.
+#[test]
+fn thai_with_typographic_marks_reads_as_thai() {
+    // รายงาน – สรุป…
+    let bytes = [0xC3, 0xD2, 0xC2, 0xA7, 0xD2, 0xB9, 0x20, 0x96, 0x20, 0xCA, 0xC3, 0xD8, 0xBB, 0x85];
+    for label in [Some("windows-874"), None, Some("us-ascii"), Some("cp874"), Some("x-windows-874"), Some("MS874")] {
+        assert_eq!(decode(&bytes, label), "รายงาน – สรุป…", "{label:?}");
+    }
+}

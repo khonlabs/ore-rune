@@ -68,6 +68,23 @@ pub fn mime_type(name: &str) -> &'static str {
         .unwrap_or("application/octet-stream")
 }
 
+/// `name` with the extension that opens a file declared as `declared` (a MIME type), when it has none of its own:
+/// what follows its last dot may be the rest of a sentence or a number ("Invoice No. 12", "Statement 12.2026").
+pub fn with_extension(name: &str, declared: &str) -> String {
+    let is_one =
+        |extension: String| extension.chars().any(char::is_alphabetic) && !extension.contains(char::is_whitespace);
+    if extension(name).is_some_and(is_one) {
+        return name.to_owned();
+    }
+    let declared = known_type(declared);
+    let extension = match declared.as_str() {
+        // Text no kind of its own names, as a bounce's parts are.
+        "message/delivery-status" | "message/disposition-notification" | "text/rfc822-headers" => Some("txt"),
+        _ => KINDS.iter().find(|kind| kind.mime_type == Some(declared.as_str())).map(|kind| kind.extension),
+    };
+    extension.map_or_else(|| name.to_owned(), |extension| format!("{name}.{extension}"))
+}
+
 /// The kinds of file Ore can tell apart: the MIME type it is sent as, when it has one, and what
 /// it is in words.
 struct Kind {
@@ -92,13 +109,20 @@ const fn program(extension: &'static str, words: &'static str) -> Kind {
 fn mislabeled(extension: &str, declared: &str) -> Option<(&'static str, &'static str)> {
     let actual = KINDS.iter().find(|kind| kind.extension == extension)?;
     let actual_type = actual.mime_type?;
-    let declared = essence(declared);
-    let declared = ALIASES.iter().find(|(alias, _)| *alias == declared).map_or(declared.as_str(), |(_, to)| to);
-    let sent_as = KINDS.iter().find(|kind| kind.mime_type == Some(declared))?;
-    if actual_type == declared || PLAIN_TEXT.contains(&actual_type) || medium(actual_type) == medium(declared) {
+    let declared = known_type(declared);
+    let sent_as = KINDS.iter().find(|kind| kind.mime_type == Some(declared.as_str()))?;
+    // Plain text is what mailers call a file they don't know (RFC 2045 §5.2), as `application/octet-stream` is.
+    let says_nothing = PLAIN_TEXT.contains(&actual_type) || PLAIN_TEXT.contains(&declared.as_str());
+    if says_nothing || medium(actual_type) == medium(&declared) {
         return None;
     }
     Some((sent_as.words, actual.words))
+}
+
+/// `declared` by the name [`KINDS`] knows it by.
+fn known_type(declared: &str) -> String {
+    let declared = essence(declared);
+    ALIASES.iter().find(|(alias, _)| *alias == declared).map_or(declared, |(_, to)| (*to).to_owned())
 }
 
 /// A MIME type without its parameters, in lowercase.
@@ -106,9 +130,13 @@ fn essence(mime_type: &str) -> String {
     mime_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase()
 }
 
-/// The type's top level: `image` of `image/png`.
+/// What kind of thing a type is: its top level, `image` of `image/png`. Sound and film share their files (`.mp4`,
+/// `.m4a`), and are one.
 fn medium(mime_type: &str) -> &str {
-    mime_type.split('/').next().unwrap_or_default()
+    match mime_type.split('/').next().unwrap_or_default() {
+        "audio" => "video",
+        medium => medium,
+    }
 }
 
 /// Text any app shows as text, whatever it was sent as.
@@ -236,6 +264,8 @@ const MAC_RUNS_CODE: &[&str] = &[
     "xpc",
     "qlgenerator",
     "mdimporter",
+    "rdp",
+    "jnlp",
     "service",
     "wdgt",
     "widget",
@@ -337,6 +367,38 @@ const WINDOWS_RUNS_CODE: &[&str] = &[
     "search-ms",
     "searchconnector-ms",
     "diagcab",
+    "diagcfg",
+    "diagpkg",
+    "rdp",
+    "wsb",
+    "jnlp",
+    "sct",
+    "vsto",
+    "wll",
+    "ppkg",
+    "theme",
+    "themepack",
+    "deskthemepack",
+    "appcontent-ms",
+    "udl",
+    "webpnp",
+    "printerexport",
+    "adp",
+    "mda",
+    "accda",
+    "mam",
+    "maf",
+    "ins",
+    "isp",
+    "msh",
+    "pyc",
+    "pyzw",
+    "pssc",
+    "xnk",
+    "osd",
+    "csh",
+    "ksh",
+    "pl",
     "py",
     "pyw",
     "pyz",
@@ -348,6 +410,12 @@ const WINDOWS_RUNS_CODE: &[&str] = &[
 /// images it mounts.
 const LINUX_RUNS_CODE: &[&str] = &[
     "desktop",
+    "exe",
+    "msi",
+    "bat",
+    "tcsh",
+    "jnlp",
+    "rdp",
     "sh",
     "bash",
     "zsh",

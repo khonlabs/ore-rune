@@ -184,20 +184,18 @@ pub fn stored_attachment(attachment: &Attachment) -> ore_core::Attachment {
 /// one that says what it is, with an extension that opens it in the right app once saved.
 fn file_name(leaf: &Leaf) -> String {
     if let Some(name) = leaf.filename.as_deref().and_then(ore_core::filename::sanitized) {
-        return name;
+        return ore_core::file_risk::with_extension(&name, &leaf.mime_type);
     }
     let name = match leaf.mime_type.as_str() {
-        "text/calendar" => "invite.ics",
-        "message/rfc822" => "message.eml",
-        "text/plain" => "attachment.txt",
-        "text/html" => "attachment.html",
-        "application/pdf" => "attachment.pdf",
-        "image/jpeg" => "image.jpg",
-        "image/png" => "image.png",
-        "image/gif" => "image.gif",
+        "text/calendar" => "invite",
+        "message/rfc822" => "message",
+        "message/delivery-status" => "delivery-status",
+        "message/disposition-notification" => "receipt",
+        "text/rfc822-headers" => "headers",
+        mime_type if mime_type.starts_with("image/") => "image",
         _ => "attachment",
     };
-    name.to_owned()
+    ore_core::file_risk::with_extension(name, &leaf.mime_type)
 }
 
 /// What `headers` say of how their message was sent (RFC 2369's list fields, RFC 3834's

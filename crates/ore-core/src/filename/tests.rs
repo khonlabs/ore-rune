@@ -78,3 +78,25 @@ fn a_windows_device_name_is_set_apart_there_alone() {
     assert_eq!(on_disk("console.txt", Platform::Windows), "console.txt");
     assert_eq!(on_disk("nul.txt", Platform::Linux), "nul.txt");
 }
+
+/// Padding that pushes the real extension out of sight, as phishing does (U+2800: CVE-2024-43461).
+#[test]
+fn padding_never_hides_the_extension() {
+    for padding in
+        [" ".repeat(90), "\u{2800}".repeat(26), "\u{3164}".repeat(26), "\u{A0}".repeat(26), "\u{3000}".repeat(26)]
+    {
+        let name = sanitized(&format!("Books.pdf{padding}.hta")).unwrap();
+        assert!(name.chars().count() <= "Books.pdf .hta".chars().count(), "{name:?}");
+    }
+    // Characters drawn as nothing.
+    for hidden in ['\u{AD}', '\u{34F}', '\u{180E}', '\u{FFA0}', '\u{206E}'] {
+        assert_eq!(sanitized(&format!("a{hidden}b.pdf")).as_deref(), Some("ab.pdf"), "{hidden:?}");
+    }
+}
+
+/// A sender's whole path says where the file was, not what it is called.
+#[test]
+fn a_windows_path_leaves_the_files_own_name() {
+    assert_eq!(sanitized(r"C:\Users\bob\report.pdf").as_deref(), Some("report.pdf"));
+    assert_eq!(sanitized(r"\\server\scans\report.pdf").as_deref(), Some("report.pdf"));
+}

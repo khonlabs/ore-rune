@@ -75,3 +75,71 @@ fn a_file_goes_out_as_its_kind_or_as_bytes_of_none() {
     assert_eq!(mime_type("unknown.xyz"), "application/octet-stream");
     assert_eq!(mime_type("README"), "application/octet-stream");
 }
+
+#[test]
+fn files_that_take_over_a_computer_are_told() {
+    let missed = |platform, extensions: &[&'static str]| {
+        extensions
+            .iter()
+            .copied()
+            .filter(|extension| {
+                assess(&format!("a.{extension}"), "application/octet-stream", platform) != Some(FileRisk::RunsCode)
+            })
+            .collect::<Vec<_>>()
+    };
+    let windows = [
+        "rdp",
+        "wsb",
+        "jnlp",
+        "sct",
+        "vsto",
+        "wll",
+        "ppkg",
+        "theme",
+        "themepack",
+        "deskthemepack",
+        "appcontent-ms",
+        "udl",
+        "webpnp",
+        "printerexport",
+        "adp",
+        "mda",
+        "accda",
+        "mam",
+        "maf",
+        "ins",
+        "isp",
+        "msh",
+        "pyc",
+        "pyzw",
+        "pssc",
+        "xnk",
+        "diagcfg",
+        "diagpkg",
+        "osd",
+        "csh",
+        "ksh",
+        "pl",
+    ];
+    assert_eq!(missed(Platform::Windows, &windows), [""; 0], "Windows");
+    assert_eq!(missed(Platform::Mac, &["rdp", "jnlp"]), [""; 0], "Mac");
+    assert_eq!(missed(Platform::Linux, &["exe", "msi", "bat", "tcsh", "jnlp", "rdp"]), [""; 0], "Linux");
+}
+
+/// Scripts and servers label whatever they send as text; the person is told nothing is amiss.
+#[test]
+fn ordinary_files_labelled_carelessly_pass() {
+    for (name, declared) in [
+        ("data.json", "text/plain"),
+        ("etax-invoice.xml", "text/plain"),
+        ("mail.eml", "text/plain"),
+        ("letter.rtf", "text/plain"),
+        ("memo.m4a", "video/mp4"),
+        ("clip.mp4", "audio/mp4"),
+        ("report.xls", "text/csv"),
+    ] {
+        for platform in ALL {
+            assert_eq!(assess(name, declared, platform), None, "{name} as {declared}");
+        }
+    }
+}

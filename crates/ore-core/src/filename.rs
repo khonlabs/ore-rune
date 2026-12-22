@@ -37,14 +37,28 @@ const WINDOWS_DEVICES: [&str; 30] = [
 /// both ends; and shortens a name over [`MAX_LEN`] bytes, keeping its extension, which decides the
 /// app that opens it. ZWJ and ZWNJ stay: emoji and Persian or Indic names need them.
 pub fn sanitized(raw: &str) -> Option<String> {
-    let cleaned: String =
-        raw.chars().filter(|c| !is_hidden(*c)).map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c }).collect();
+    let mut cleaned = String::with_capacity(raw.len());
+    for c in own_name(raw).chars().filter(|c| !is_hidden(*c)) {
+        match c {
+            '/' | '\\' | ':' => cleaned.push('-'),
+            // One space of a run: a longer one pushes the extension out of sight.
+            _ if c.is_whitespace() && cleaned.ends_with(char::is_whitespace) => {}
+            _ => cleaned.push(c),
+        }
+    }
     let name = trimmed(&cleaned);
     match name.len() {
         0 => None,
         len if len > MAX_LEN => Some(shortened(name)),
         _ => Some(name.to_owned()),
     }
+}
+
+/// The file's own name, when `raw` is where it was on its sender's Windows (`C:\scans\a.pdf`, `\\server\scans\a.pdf`).
+fn own_name(raw: &str) -> &str {
+    let is_path =
+        raw.starts_with("\\\\") || matches!(raw.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic());
+    if is_path { raw.rsplit('\\').next().unwrap_or(raw) } else { raw }
 }
 
 /// The name a file shown as `name` is written to disk under on `platform`: `name` cleaned (it
@@ -106,11 +120,13 @@ pub fn is_hidden(c: char) -> bool {
             | 0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 // bidirectional marks and controls
             | 0x200B | 0x2060..=0x2064 | 0xFEFF // zero-width space, word joiner, invisible operators, BOM
             | 0x2028 | 0x2029 // line and paragraph separators
+            | 0x00AD | 0x034F | 0x180E | 0x206A..=0x206F | 0xFFF9..=0xFFFB // drawn as nothing
+            | 0x115F | 0x1160 | 0x2800 | 0x3164 | 0xFFA0 // drawn as blank: Hangul fillers, the empty Braille cell
     )
 }
 
 fn trimmed(name: &str) -> &str {
-    name.trim_matches(|c: char| c == '.' || c == ' ' || c == '\t')
+    name.trim_matches(|c: char| c == '.' || c.is_whitespace())
 }
 
 /// Cuts the stem at a character boundary so that it and its extension fit [`MAX_LEN`].

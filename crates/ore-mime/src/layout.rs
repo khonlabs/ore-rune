@@ -131,8 +131,13 @@ impl Layout {
     pub fn new(outline: &Outline) -> Self {
         let mut leaves = Vec::new();
         collect_leaves(outline, &mut leaves);
-        let page = walk(outline, Side::Page, false);
-        let plain_text = walk(outline, Side::PlainText, false);
+        let read =
+            |named| (walk(outline, Side::Page, Place::Body, named), walk(outline, Side::PlainText, Place::Body, named));
+        let (mut page, mut plain_text) = read(Named::File);
+        if !page.shows_text() && !plain_text.shows_text() {
+            // Text with a file's name is a file, unless it is all the message says.
+            (page, plain_text) = read(Named::Text);
+        }
         Self {
             files: page.files.into_iter().chain(plain_text.files).collect(),
             resources: page.resources.into_iter().collect(),
@@ -334,6 +339,16 @@ impl Walk {
         self.pieces.iter().any(|piece| matches!(piece, Piece::Text(_)))
     }
 
+    /// Keeps the files of a version not shown, and the images among its words.
+    fn keep_files_of(&mut self, version: Self) {
+        self.files.extend(version.files);
+        self.files.extend(version.pieces.into_iter().filter_map(|piece| match piece {
+            Piece::Image(id) => Some(id),
+            _ => None,
+        }));
+        self.resources.extend(version.resources);
+    }
+
     fn append(&mut self, other: Self) {
         self.pieces.extend(other.pieces);
         self.files.extend(other.files);
@@ -348,14 +363,33 @@ fn collect_leaves(node: &Outline, leaves: &mut Vec<Leaf>) {
     }
 }
 
-fn walk(node: &Outline, side: Side, as_resources: bool) -> Walk {
+/// Where a leaf stands in the multipart around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Body,
+    /// One of the versions of an alternative.
+    Version,
+    /// Beside the root of a `related`.
+    Resource,
+}
+
+/// What a text part with a file's name is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Named {
+    File,
+    /// Text of the message too.
+    Text,
+}
+
+fn walk(node: &Outline, side: Side, place: Place, named: Named) -> Walk {
     let (subtype, start, parts) = match node {
-        Outline::Leaf(leaf) => return walk_leaf(leaf, side, as_resources),
+        Outline::Leaf(leaf) => return walk_leaf(leaf, side, place, named),
         Outline::Multipart { subtype, start, parts } => (subtype.as_str(), start.as_deref(), parts),
     };
     match subtype {
         "alternative" => {
-            let versions: Vec<Walk> = parts.iter().map(|part| walk(part, side, as_resources)).collect();
+            let place = if place == Place::Resource { place } else { Place::Version };
+            let versions: Vec<Walk> = parts.iter().map(|part| walk(part, side, place, named)).collect();
             let chosen = match side {
                 Side::Page => versions.iter().rposition(Walk::shows_text),
                 Side::PlainText => versions
@@ -363,12 +397,14 @@ fn walk(node: &Outline, side: Side, as_resources: bool) -> Walk {
                     .rposition(Walk::shows_plain_text)
                     .or_else(|| versions.iter().rposition(Walk::shows_text)),
             };
-            let mut invitations = Vec::new();
-            for (_, part) in parts.iter().enumerate().filter(|(index, _)| Some(*index) != chosen) {
-                collect_invitations(part, &mut invitations);
+            let mut walk = Walk::default();
+            for (index, version) in versions.into_iter().enumerate() {
+                if chosen.is_none_or(|chosen| chosen == index) {
+                    walk.append(version);
+                } else {
+                    walk.keep_files_of(version);
+                }
             }
-            let mut walk = chosen.and_then(|index| versions.into_iter().nth(index)).unwrap_or_default();
-            walk.files.extend(invitations);
             walk
         }
         "related" => {
@@ -382,53 +418,71 @@ fn walk(node: &Outline, side: Side, as_resources: bool) -> Walk {
                         Outline::Multipart { .. } => false,
                     })
                 })
+                .or_else(|| parts.iter().position(can_be_root))
                 .unwrap_or(0);
             let mut walk = Walk::default();
             for (index, part) in parts.iter().enumerate() {
-                walk.append(self::walk(part, side, as_resources || index != root));
+                let place = if index == root { place } else { Place::Resource };
+                walk.append(self::walk(part, side, place, named));
             }
             walk
         }
         _ => {
             let mut walk = Walk::default();
             for part in parts {
-                walk.append(self::walk(part, side, as_resources));
+                // Text beside other parts is the message's, whichever version holds them.
+                let place = if place == Place::Resource { place } else { Place::Body };
+                walk.append(self::walk(part, side, place, named));
             }
             walk
         }
     }
 }
 
-fn walk_leaf(leaf: &Leaf, side: Side, as_resource: bool) -> Walk {
-    let mut walk = Walk::default();
-    let id = leaf.part_id.clone();
-    let is_body_text = !as_resource && leaf.filename.is_none();
-    if leaf.disposition.as_deref() == Some("attachment") {
-        walk.files.push(id);
-    } else if as_resource && is_inline_image(&leaf.mime_type) {
-        walk.resources.push(id);
-    } else if is_body_text && leaf.mime_type == "text/html" {
-        walk.pieces.push(Piece::Html(id));
-    } else if is_body_text && leaf.mime_type == "text/plain" {
-        walk.pieces.push(Piece::Text(id));
-    } else if leaf.mime_type.starts_with("image/") {
-        // The page shows it in place; the plain text has no images.
-        if side == Side::Page {
-            walk.pieces.push(Piece::Image(id));
-        }
-    } else {
-        walk.files.push(id);
+/// Whether a `related` part can be its page: anything but a file.
+fn can_be_root(part: &Outline) -> bool {
+    match part {
+        Outline::Leaf(leaf) => matches!(leaf.mime_type.as_str(), "text/html" | "text/plain"),
+        Outline::Multipart { .. } => true,
     }
-    walk
 }
 
-/// Invitations among an alternative's versions not shown: the invitation card reads them as files.
-fn collect_invitations(node: &Outline, invitations: &mut Vec<String>) {
-    match node {
-        Outline::Leaf(leaf) if leaf.mime_type == "text/calendar" => invitations.push(leaf.part_id.clone()),
-        Outline::Leaf(_) => {}
-        Outline::Multipart { parts, .. } => parts.iter().for_each(|part| collect_invitations(part, invitations)),
+fn walk_leaf(leaf: &Leaf, side: Side, place: Place, named: Named) -> Walk {
+    let mut walk = Walk::default();
+    let id = leaf.part_id.clone();
+    let has_name = leaf.filename.is_some();
+    let text = match leaf.mime_type.as_str() {
+        "text/html" => Some(Piece::Html(id.clone())),
+        "text/plain" => Some(Piece::Text(id.clone())),
+        _ => None,
+    };
+    let is_attached = leaf.disposition.as_deref() == Some("attachment");
+    match text {
+        _ if is_attached => walk.files.push(id),
+        // Only a part with a Content-ID can be shown by `cid:`.
+        _ if place != Place::Body && leaf.content_id.is_some() && is_inline_image(&leaf.mime_type) => {
+            walk.resources.push(id);
+        }
+        Some(piece) if place != Place::Resource && (!has_name || named == Named::Text) => {
+            walk.pieces.push(piece);
+            if has_name && place != Place::Version {
+                walk.files.push(id);
+            }
+        }
+        // A version the reader doesn't show (AMP, Apple Watch), except an invitation, which its card reads as a file.
+        None if place == Place::Version
+            && !has_name
+            && leaf.mime_type.starts_with("text/")
+            && leaf.mime_type != "text/calendar" => {}
+        // The page shows it in place; the plain text has no images.
+        None if place != Place::Resource && leaf.mime_type.starts_with("image/") => {
+            if side == Side::Page {
+                walk.pieces.push(Piece::Image(id));
+            }
+        }
+        _ => walk.files.push(id),
     }
+    walk
 }
 
 #[cfg(test)]

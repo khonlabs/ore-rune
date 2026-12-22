@@ -6,6 +6,9 @@ use encoding_rs::{Encoding, UTF_8, WINDOWS_874, WINDOWS_1252};
 /// said": 8-bit text labeled ASCII is read as unlabeled text, so raw Thai stays Thai.
 const ASCII_LABELS: [&str; 4] = ["us-ascii", "ascii", "ansi_x3.4-1968", "iso646-us"];
 
+/// Labels Java, Windows and older mailers give Thai that browsers don't know.
+const THAI_LABELS: [&str; 6] = ["cp874", "ms874", "x-windows-874", "tis620", "x-iso-8859-11", "874"];
+
 /// `bytes` as text in the `charset` they are labeled with. Labels are read as browsers read them
 /// (WHATWG): every Thai label is windows-874, a superset of TIS-620, and Latin-1 is windows-1252,
 /// whose curly quotes and euro sign mail labeled Latin-1 uses. Bytes with no label, an ASCII or
@@ -56,6 +59,9 @@ fn labeled(label: &str) -> Option<&'static Encoding> {
     if ASCII_LABELS.iter().any(|ascii| ascii.eq_ignore_ascii_case(label)) {
         return None;
     }
+    if THAI_LABELS.iter().any(|thai| thai.eq_ignore_ascii_case(label)) {
+        return Some(WINDOWS_874);
+    }
     Encoding::for_label(label.as_bytes())
 }
 
@@ -103,11 +109,11 @@ pub(crate) fn looks_thai(bytes: &[u8]) -> bool {
     let mut misplaced = 0;
     let mut start = 0;
     while start < bytes.len() {
-        if bytes[start].is_ascii() {
+        if !is_letter(bytes[start]) {
             start += 1;
             continue;
         }
-        let end = bytes[start..].iter().position(u8::is_ascii).map_or(bytes.len(), |length| start + length);
+        let end = bytes[start..].iter().position(|&byte| !is_letter(byte)).map_or(bytes.len(), |length| start + length);
         let Some(run) = bytes[start..end].iter().map(|&byte| ThaiByte::of(byte)).collect::<Option<Vec<_>>>() else {
             return false;
         };
@@ -124,6 +130,12 @@ pub(crate) fn looks_thai(bytes: &[u8]) -> bool {
         start = end;
     }
     letters > 0 && misplaced * 8 <= letters
+}
+
+/// Whether `byte` tells one legacy charset from another: not ASCII, nor the euro sign, "…", quotes, bullet, dashes and
+/// no-break space, which windows-874 and windows-1252 have at the same bytes.
+fn is_letter(byte: u8) -> bool {
+    !matches!(byte, 0x00..=0x7F | 0x80 | 0x85 | 0x91..=0x97 | 0xA0)
 }
 
 /// What a TIS-620 byte above ASCII is in Thai writing.

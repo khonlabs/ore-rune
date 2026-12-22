@@ -56,6 +56,16 @@ impl Role {
     }
 }
 
+/// The name `disposition` and `content_type` give a part: `filename`, else `name`, else either where the other
+/// belongs. An empty one, or one with nothing left once cleaned, names nothing.
+pub fn sent_filename<'p>(disposition: Option<&'p Params>, content_type: &'p Params) -> Option<&'p str> {
+    let of_disposition = |name| disposition.and_then(|d| d.get(name));
+    [of_disposition("filename"), content_type.get("name"), of_disposition("name"), content_type.get("filename")]
+        .into_iter()
+        .flatten()
+        .find(|name| ore_core::filename::sanitized(name).is_some())
+}
+
 /// Whether a `cid:` reference may show a part of this type inside a message's body: an image, or
 /// bytes labeled only as generic data, as some mailers send their inline images. Never HTML, XML
 /// or anything else that could open as a page of its own. `mime_type` may carry parameters.
@@ -96,7 +106,7 @@ impl<'a> Part<'a> {
     /// The sender's name for this part, as sent: it may hold bidi controls, line breaks or any
     /// length. Clean it with [`ore_core::filename::sanitized`] before showing or saving it.
     pub fn sent_filename(&self) -> Option<&str> {
-        self.disposition.as_ref().and_then(|d| d.get("filename")).or_else(|| self.content_type.get("name"))
+        sent_filename(self.disposition.as_ref(), &self.content_type)
     }
 
     /// The body with its transfer encoding undone.
@@ -183,6 +193,11 @@ fn parse_part<'a>(bytes: &'a [u8], id: String, depth: usize, budget: &mut usize)
             children.push(parse_part(child, child_id, depth + 1, budget));
         }
     }
+    if children.is_empty() && depth < MAX_DEPTH && *budget > 0 {
+        // Nothing to split it at: what it says is read as text (RFC 2045 §5.2's default).
+        let content_type = Params::parse("text/plain; charset=us-ascii");
+        return Part { id, headers, content_type, disposition, body, children };
+    }
     // A container keeps no body: only leaves are decoded.
     Part { id, headers, content_type, disposition, body: &[], children }
 }
@@ -228,10 +243,9 @@ pub fn split_multipart<'a>(body: &'a [u8], boundary: &str, limit: usize) -> Vec<
                     let end = body[..end].strip_suffix(b"\r").map_or(end, <[u8]>::len);
                     parts.push(&body[start..end.max(start)]);
                 }
-                if closes {
-                    return parts;
-                }
-                current = Some((line_end + 1).min(body.len()));
+                // Only another delimiter opens a part past the close: a script that gives an inner multipart its
+                // outer one's boundary goes on after closing the inner one.
+                current = (!closes).then_some((line_end + 1).min(body.len()));
             }
         }
         line_start = line_end + 1;

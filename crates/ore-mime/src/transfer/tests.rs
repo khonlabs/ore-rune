@@ -143,3 +143,17 @@ impl SplitMix {
         usize::try_from((z ^ (z >> 31)) % bound as u64).unwrap()
     }
 }
+
+#[test]
+fn an_encoding_is_read_as_the_one_word_it_is() {
+    for value in ["base64;", "\"base64\"", "base64 (RFC 2045)", "Base64\t"] {
+        assert_eq!(TransferEncoding::from_header(Some(value)), TransferEncoding::Base64, "{value:?}");
+    }
+}
+
+/// What a scanner or a list adds under a file's base64 is not part of the file.
+#[test]
+fn a_footer_below_base64_is_not_part_of_the_file() {
+    let body = b"UEsDBBQAAAAIAA==\r\n\r\n_______________________________\r\nThis email was scanned by Example AV.\r\n";
+    assert_eq!(decode_base64(body), decode_base64(b"UEsDBBQAAAAIAA=="));
+}

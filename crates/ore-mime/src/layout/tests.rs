@@ -277,3 +277,96 @@ fn content_ids_are_escaped_in_urls() {
     assert_eq!(cid_url("2C1F@apple.com"), "2C1F@apple.com");
     assert_eq!(cid_url("a\"b c<d>%"), "a%22b%20c%3Cd%3E%25");
 }
+
+fn invoice() -> String {
+    part(
+        "Content-Type: application/pdf; name=invoice.pdf\nContent-Disposition: attachment; filename=invoice.pdf\n\
+         Content-Transfer-Encoding: base64",
+        "JVBERi0xLjQK",
+    )
+}
+
+/// Billing systems, forums and PHP scripts put the files of a message among its versions
+/// (`multipart/alternative`), where no reader takes them for one: they are files.
+#[test]
+fn files_sent_among_the_versions_are_files() {
+    for parts in [
+        vec![plain("Your invoice"), html("<p>Your invoice</p>"), invoice()],
+        vec![plain("Your invoice"), invoice()],
+        vec![invoice()],
+    ] {
+        let source = message(&multipart("alternative", &parts, ""));
+        assert_eq!(file_names(&ParsedMessage::parse(source.as_bytes())), ["invoice.pdf"], "{} parts", parts.len());
+    }
+}
+
+/// The same senders put the page's pictures there too: the page shows them.
+#[test]
+fn pictures_sent_among_the_versions_show_in_the_page() {
+    let logo = part(
+        "Content-Type: image/png; name=logo.png\nContent-ID: <logo@x>\nContent-Transfer-Encoding: base64",
+        "iVBORw0K",
+    );
+    let source =
+        message(&multipart("alternative", &[plain("Hi"), html(r#"<p>Hi <img src="cid:logo@x"></p>"#), logo], ""));
+    let message = ParsedMessage::parse(source.as_bytes());
+    let content = message.content();
+    assert_eq!(content.body.images.iter().map(|i| i.content_id.as_str()).collect::<Vec<_>>(), ["logo@x"]);
+}
+
+/// A picture placed among the words of the version not shown is still the message's.
+#[test]
+fn a_picture_in_the_version_not_shown_is_a_file() {
+    let source = message(&multipart(
+        "alternative",
+        &[multipart("mixed", &[plain("Hi"), photo(None)], ""), html("<p>Hi</p>")],
+        "",
+    ));
+    assert_eq!(file_names(&ParsedMessage::parse(source.as_bytes())), ["IMG_0001.jpg"]);
+}
+
+/// Mailers that name the parts of the text itself still send a message to read.
+#[test]
+fn text_whose_parts_are_named_is_still_the_message() {
+    let named_html = part("Content-Type: text/html; charset=utf-8; name=\"mail.html\"", "<p>Hi</p>");
+    let named_text = part("Content-Type: text/plain; charset=utf-8; name=\"mail.txt\"", "Hi");
+    for root in [multipart("alternative", &[named_text, named_html.clone()], ""), named_html] {
+        let source = message(&root);
+        let message = ParsedMessage::parse(source.as_bytes());
+        assert_eq!(message.body().html.as_deref(), Some("<p>Hi</p>"));
+    }
+}
+
+/// `related` whose page isn't first, and says so in no `start`: the page shows all the same.
+#[test]
+fn related_shows_its_page_when_a_picture_comes_first() {
+    let logo = part(
+        "Content-Type: image/png; name=logo.png\nContent-ID: <logo@x>\nContent-Transfer-Encoding: base64",
+        "iVBORw0K",
+    );
+    let source = message(&multipart("related", &[logo, html(r#"<p>Hi <img src="cid:logo@x"></p>"#)], ""));
+    let message = ParsedMessage::parse(source.as_bytes());
+    assert_eq!(message.body().html.as_deref(), Some(r#"<p>Hi <img src="cid:logo@x"></p>"#));
+    assert!(message.attachments().is_empty());
+}
+
+/// A multipart that splits into nothing (no boundary, or one its body never has) says what it says as text.
+#[test]
+fn a_multipart_that_cannot_be_split_reads_as_text() {
+    for content_type in ["multipart/mixed", "multipart/mixed; boundary=\"never\""] {
+        let source = format!("Subject: s\r\nContent-Type: {content_type}\r\n\r\nPlease call me back.\r\n");
+        let message = ParsedMessage::parse(source.as_bytes());
+        let text = message.body().text.as_deref().unwrap_or_default();
+        assert!(text.contains("Please call me back."), "{content_type}: {:?}", message.body());
+    }
+}
+
+/// A script that names its inner and outer multipart alike closes the inner one first: what follows is still the message's.
+#[test]
+fn files_after_an_inner_multipart_of_the_same_boundary_are_kept() {
+    let source = "Subject: s\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+                  --b\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n\
+                  --b\r\nContent-Type: text/plain\r\n\r\nHello\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Hello</p>\r\n--b--\r\n\r\n\
+                  --b\r\nContent-Type: application/pdf; name=invoice.pdf\r\n\r\n%PDF-\r\n--b--\r\n";
+    assert_eq!(file_names(&ParsedMessage::parse(source.as_bytes())), ["invoice.pdf"]);
+}
