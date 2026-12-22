@@ -1,9 +1,10 @@
-//! The account's mailboxes: listing them, and choosing the one the message commands act in.
+//! The account's mailboxes: listing them, choosing the one the message commands act in, and asking
+//! how the others stand.
 
 use std::io::{Read, Write};
 
 use crate::command::Command;
-use crate::response::{Code, Data, ListItem};
+use crate::response::{Code, Data, ListItem, Status};
 use crate::{Client, Error};
 
 /// What choosing a mailbox told of it.
@@ -20,21 +21,27 @@ pub struct Selected {
     pub highest_modseq: Option<u64>,
     /// Whether it can't be changed through this connection.
     pub read_only: bool,
+    /// The flags it keeps for good (PERMANENTFLAGS): none when the server didn't say, which
+    /// leaves it to keep any.
+    pub kept_flags: Option<Vec<String>>,
+}
+
+impl Selected {
+    /// Whether the mailbox keeps `flag` on a message for good. One that takes new keywords
+    /// (`\*`) keeps any.
+    pub fn keeps(&self, flag: &str) -> bool {
+        self.kept_flags
+            .as_ref()
+            .is_none_or(|kept| kept.iter().any(|kept| kept == "\\*" || kept.eq_ignore_ascii_case(flag)))
+    }
 }
 
 impl<S: Read + Write> Client<S> {
     /// Every mailbox of the account, with the special uses it has (`\Sent`, `\Trash`) where the
     /// server says.
     pub fn list(&mut self) -> Result<Vec<ListItem>, Error> {
-        self.list_matching(b"*")
-    }
-
-    /// The mailboxes whose names `pattern` matches, as LIST matches them (`*` any part of a name,
-    /// `%` any part of one level), with the special uses they have: `INBOX` alone names the Inbox,
-    /// as the server spells it.
-    pub fn list_matching(&mut self, pattern: &[u8]) -> Result<Vec<ListItem>, Error> {
         self.capabilities()?;
-        let mut command = Command::new("LIST").string(b"").string(pattern);
+        let mut command = Command::new("LIST").string(b"").string(b"*");
         if self.offers("LIST-EXTENDED") && self.offers("SPECIAL-USE") {
             command = command.arg("RETURN (SPECIAL-USE)");
         }
@@ -75,21 +82,72 @@ impl<S: Read + Write> Client<S> {
             Data::Exists(count) => Some(*count),
             _ => None,
         });
-        let (mut uid_validity, mut uid_next, mut highest_modseq) = (None, None, None);
+        let (mut uid_validity, mut uid_next, mut highest_modseq, mut kept_flags) = (None, None, None, None);
         for code in answer.codes() {
-            match *code {
-                Code::UidValidity(validity) => uid_validity = Some(validity),
+            match code {
+                Code::UidValidity(validity) => uid_validity = Some(*validity),
                 // UIDs start at 1: a UIDNEXT of 0 says nothing.
-                Code::UidNext(next) => uid_next = Some(next).filter(|&next| next > 0),
-                Code::HighestModSeq(modseq) if condstore => highest_modseq = Some(modseq),
+                Code::UidNext(next) => uid_next = Some(*next).filter(|&next| next > 0),
+                Code::HighestModSeq(modseq) if condstore => highest_modseq = Some(*modseq),
                 Code::NoModSeq => highest_modseq = None,
+                Code::PermanentFlags(kept) => kept_flags = Some(kept.clone()),
                 _ => {}
             }
         }
         let uid_validity = uid_validity
             .ok_or_else(|| Error::Garbled("The server didn’t say what the mailbox’s UIDs are good for.".to_owned()))?;
         let read_only = matches!(answer.done.code, Some(Code::ReadOnly));
-        Ok(Selected { exists: exists.unwrap_or(0), uid_validity, uid_next, highest_modseq, read_only })
+        Ok(Selected { exists: exists.unwrap_or(0), uid_validity, uid_next, highest_modseq, read_only, kept_flags })
+    }
+
+    /// How each of `mailboxes`, named as the server lists them, stands: asked in one command, of
+    /// every mailbox there is, where the server answers so (LIST-STATUS, RFC 5819), else of each in
+    /// turn. One the server won't say of is left out.
+    pub fn statuses(&mut self, mailboxes: &[&[u8]]) -> Result<Statuses, Error> {
+        self.capabilities()?;
+        let items = if self.offers("CONDSTORE") {
+            "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY HIGHESTMODSEQ)"
+        } else {
+            "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY)"
+        };
+        if self.offers("LIST-STATUS") {
+            let list = Command::new("LIST").string(b"").string(b"*").arg(&format!("RETURN (STATUS {items})"));
+            match self.run(&list) {
+                Ok(answer) => return Ok(Statuses::of(answer.data)),
+                Err(Error::Refused(_) | Error::Rejected(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let mut said = Vec::new();
+        for mailbox in mailboxes {
+            match self.run(&Command::new("STATUS").string(mailbox).arg(items)) {
+                Ok(answer) => said.extend(answer.data),
+                Err(Error::Refused(_) | Error::Rejected(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Statuses::of(said))
+    }
+}
+
+/// How mailboxes stand, as the server was asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Statuses {
+    pub of: Vec<Status>,
+    /// What the server said meanwhile of the mailbox chosen, which it says once.
+    pub meanwhile: Vec<Data>,
+}
+
+impl Statuses {
+    fn of(data: Vec<Data>) -> Self {
+        let mut statuses = Self::default();
+        for item in data {
+            match item {
+                Data::Status(status) => statuses.of.push(status),
+                item => statuses.meanwhile.push(item),
+            }
+        }
+        statuses
     }
 }
 

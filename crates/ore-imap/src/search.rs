@@ -36,6 +36,8 @@ pub enum SearchKey {
     Unseen,
     Flagged,
     Unflagged,
+    /// Not marked to be deleted (`\\Deleted`).
+    Undeleted,
     /// More bytes than this (RFC822.SIZE).
     Larger(u64),
     /// Fewer bytes than this.
@@ -76,6 +78,7 @@ impl SearchKey {
             | Self::Unseen
             | Self::Flagged
             | Self::Unflagged
+            | Self::Undeleted
             | Self::Larger(_)
             | Self::Smaller(_)
             | Self::GmailThread(_)
@@ -101,6 +104,7 @@ impl SearchKey {
             Self::Unseen => command.arg("UNSEEN"),
             Self::Flagged => command.arg("FLAGGED"),
             Self::Unflagged => command.arg("UNFLAGGED"),
+            Self::Undeleted => command.arg("UNDELETED"),
             Self::Larger(size) => command.arg("LARGER").arg(&size.to_string()),
             Self::Smaller(size) => command.arg("SMALLER").arg(&size.to_string()),
             Self::Not(key) => key.write(command.arg("NOT")),

@@ -7,7 +7,9 @@
 //! Each read and write gives up after [`TIMEOUT`] of silence, unless the protocol waits longer on
 //! purpose ([`Wait`]); connecting gives up after [`CONNECT_TIMEOUT`] on each of the server's
 //! addresses. A connection that waits long can be hung up from another thread ([`Hang`]), which
-//! ends the wait at once.
+//! ends the wait at once. While one is quiet the system asks now and then whether its server is
+//! still there ([`KEEPALIVE`]): a router along the way may forget a quiet connection, and neither
+//! side is told.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -18,12 +20,20 @@ use std::time::Duration;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
+use socket2::{SockRef, TcpKeepalive};
 
 /// The longest a connection waits for its server to answer, or to take what is sent.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The longest connecting to one of a server's addresses takes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How the system keeps a quiet connection: it asks the server for a sign of life after a minute
+/// without a word, and every ten seconds from then on; four times unanswered, the connection is
+/// broken, and what waits on it or uses it next finds out at once. A minute is well inside the time
+/// routers remember a quiet connection for, so asking keeps it open too.
+const KEEPALIVE: TcpKeepalive =
+    TcpKeepalive::new().with_time(Duration::from_secs(60)).with_interval(Duration::from_secs(10)).with_retries(4);
 
 /// A connection that keeps what is said on it between Ore and its server: what may carry a
 /// password, or mail. [`Secure`] is one; tests stand in their own.
@@ -107,6 +117,7 @@ pub fn connect(host: &str, port: u16) -> Result<Plain, ConnectError> {
                 tcp.set_read_timeout(Some(TIMEOUT)).map_err(unreachable)?;
                 tcp.set_write_timeout(Some(TIMEOUT)).map_err(unreachable)?;
                 tcp.set_nodelay(true).map_err(unreachable)?;
+                SockRef::from(&tcp).set_tcp_keepalive(&KEEPALIVE).map_err(unreachable)?;
                 return Ok(Plain { tcp, host: host.to_owned() });
             }
             Err(error) => last = error,

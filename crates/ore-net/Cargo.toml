@@ -12,6 +12,7 @@ ureq = { workspace = true, features = ["rustls", "platform-verifier"] }
 # Mail servers' connections, checked the same way.
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
+socket2.workspace = true
 
 [lints]
 workspace = true

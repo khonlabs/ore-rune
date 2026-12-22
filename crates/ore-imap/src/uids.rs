@@ -43,6 +43,12 @@ impl UidSet {
         Self::of_ranges(vec![UidRange { first: first.max(1), last: u32::MAX }])
     }
 
+    /// This set and every UID from `first` on, however new: one whose UIDs are all older.
+    pub fn and_from(mut self, first: u32) -> Self {
+        self.ranges.extend(Self::starting_at(first).ranges);
+        self
+    }
+
     /// `ranges` as a server wrote them, each one turned to run upwards.
     pub(crate) fn of_ranges(ranges: Vec<UidRange>) -> Self {
         let ranges = ranges

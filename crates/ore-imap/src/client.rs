@@ -255,7 +255,8 @@ impl<S: Read + Write> Client<S> {
 
 impl<S: Private> Client<S> {
     /// Signs in as `username` with `password`: AUTHENTICATE PLAIN where the server offers it,
-    /// LOGIN otherwise. What the server offers is asked again afterwards, unless it said.
+    /// LOGIN otherwise. What the server offers is asked again afterwards, whatever it said of it
+    /// as it let Ore in: that may be what it offers anyone.
     pub fn sign_in(&mut self, username: &str, password: &str) -> Result<(), Error> {
         self.capabilities()?;
         let command = if self.offers("AUTH=PLAIN") {
@@ -270,8 +271,9 @@ impl<S: Private> Client<S> {
         } else {
             Command::new("LOGIN").string(username.as_bytes()).string(password.as_bytes())
         };
+        self.run(&command)?;
         self.capabilities.clear();
-        self.run(&command).map(drop)
+        Ok(())
     }
 }
 
