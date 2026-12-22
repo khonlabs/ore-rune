@@ -71,9 +71,11 @@ impl<S: Read + Write + Wait> Client<S> {
         self.command("DATA", &[354])?;
         // Should this break, the message never ended, and the server drops what it had of it.
         self.write(data)?;
-        self.connection().wait_up_to(Some(DATA_TIMEOUT)).map_err(reply::broken)?;
+        // From here on the message may be on its way: only what the server answers says otherwise. A
+        // connection that won't wait longer waits as long as it did.
+        self.connection().wait_up_to(Some(DATA_TIMEOUT)).ok();
         let answer = reply::read(&mut self.connection);
-        // A connection that won't wait as long as it did breaks on its next command, and says so then.
+        // One that won't wait as long as it did breaks on its next command, and says so then.
         self.connection().wait_up_to(None).ok();
         match answer {
             Ok(reply) if reply.code == 250 => Ok(()),

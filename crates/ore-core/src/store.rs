@@ -52,7 +52,8 @@ pub use threading::{base_subject, normalize_message_id};
 use index::Index;
 use journal::{Journal, MessageRecord, OutboxRecord};
 use servers::Servers;
-use threading::Threads;
+pub(crate) use threading::same_message_id;
+use threading::{Named, Threads, bare_message_id};
 
 /// Why the store refused a change. The store is unchanged after an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,24 +408,11 @@ impl MailStore {
         let mailboxes = filing(new.mailboxes.clone());
         self.last_message = self.last_message.max(id.0);
         let trusted = !mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk));
-        let joined = self.threads.join(id, &new, trusted);
-        // Mail of the conversations this one joined together is of its conversation now, and
-        // counted so where it is unread.
-        let discarded = self.discarded_mailboxes(new.account);
-        for moved in joined.moved {
-            let Some(old) = self.messages.get(&moved).cloned() else { continue };
-            self.index.remove(&old, &discarded, &self.messages);
-            if let Some(m) = self.messages.get_mut(&moved) {
-                m.thread = joined.thread;
-            }
-            if let Some(m) = self.messages.get(&moved) {
-                self.index.insert(m, &discarded, &self.messages);
-            }
-        }
+        let thread = self.join_conversation(id, Named::from(&new), trusted);
         let message = Message {
             id,
             account: new.account,
-            thread: joined.thread,
+            thread,
             mailboxes,
             from: new.from,
             to: new.to,
@@ -445,6 +433,21 @@ impl MailStore {
             category: new.category,
         };
         self.put(message);
+    }
+
+    /// Puts message `id` in its conversation, and gives that. Mail of the conversations it joined
+    /// together is of that one now, and counted so where it is unread.
+    fn join_conversation(&mut self, id: MessageId, named: Named<'_>, trusted: bool) -> ThreadId {
+        let joined = self.threads.join(id, named, trusted);
+        for moved in joined.moved {
+            let Some(mut message) = self.messages.get(&moved).cloned() else { continue };
+            let discarded = self.discarded_mailboxes(message.account);
+            self.index.remove(&message, &discarded, &self.messages);
+            message.thread = joined.thread;
+            self.index.insert(&message, &discarded, &self.messages);
+            self.messages.insert(moved, message);
+        }
+        joined.thread
     }
 
     /// Takes `body` as `message`'s content, passing it on to whatever keeps bodies, which the
@@ -709,8 +712,9 @@ impl MailStore {
         unread.map(|m| m.thread).collect::<std::collections::HashSet<_>>().len()
     }
 
-    /// Stores `message`, replacing the one with its id, and files it.
-    fn put(&mut self, message: Message) {
+    /// Stores `message`, replacing the one with its id, and files it. Out of Junk, it is taken at
+    /// its word on what it answers, and joins the conversation it says it belongs to.
+    fn put(&mut self, mut message: Message) {
         let discarded = self.discarded_mailboxes(message.account);
         let old = self.messages.remove(&message.id);
         if old.as_ref().is_none_or(|old| old.preview != message.preview) {
@@ -718,6 +722,10 @@ impl MailStore {
         }
         if let Some(old) = old {
             self.index.remove(&old, &discarded, &self.messages);
+            if self.lies_in(&old, MailboxRole::Junk) && !self.lies_in(&message, MailboxRole::Junk) {
+                self.threads.leave(&old);
+                message.thread = self.join_conversation(message.id, Named::from(&message), true);
+            }
         }
         self.index.insert(&message, &discarded, &self.messages);
         self.journal.messages.insert(message.id);
@@ -748,7 +756,7 @@ impl MailStore {
     /// [`remove`](Self::remove), for a message already out of every list.
     fn forget(&mut self, id: MessageId) {
         let Some(message) = self.messages.remove(&id) else { return };
-        self.threads.leave(id, message.thread);
+        self.threads.leave(&message);
         self.drafts.remove(&id);
         self.snoozes.remove(&id);
         self.mutes.remove(&id);
@@ -770,7 +778,8 @@ fn filing(mut mailboxes: Vec<MailboxId>) -> Vec<MailboxId> {
     mailboxes
 }
 
-/// A `Message-ID` as the store keeps it: without angle brackets, and none for a blank one.
+/// A `Message-ID` as the store keeps it: as its message wrote it, for an answer to name it so,
+/// without angle brackets, and none for a blank one. Compared by [`same_message_id`].
 fn message_id(raw: Option<String>) -> Option<String> {
-    raw.map(|m| normalize_message_id(&m)).filter(|m| !m.is_empty())
+    raw.map(|id| bare_message_id(&id).to_owned()).filter(|id| !id.is_empty())
 }

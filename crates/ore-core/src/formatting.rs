@@ -6,6 +6,8 @@
 //! `formatted`]), and its plain text marks lists, quotes and links as plain text does
 //! ([`Formatting::plain`]).
 
+mod written_over;
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -144,18 +146,9 @@ impl Formatting {
     /// `text` with the address of each link after its words, as `words <address>`: its lines are the
     /// lines they were.
     fn with_addresses<'t>(&self, text: &'t str) -> Cow<'t, str> {
-        let mut links: Vec<(&Range<usize>, &str)> = Vec::new();
-        for marked in &self.marks {
-            if let Mark::Link(address) = &marked.mark {
-                links.push((&marked.range, address));
-            }
-        }
-        links.sort_by_key(|(range, _)| range.start);
         let mut out = String::new();
         let mut written = 0;
-        // One link's words may be marked piece by piece: its address follows the last.
-        for link in links.chunk_by(|(range, address), (next, to)| range.end == next.start && address == to) {
-            let (range, address) = (link[0].0.start..link[link.len() - 1].0.end, link[0].1);
+        for (range, address) in self.links() {
             let Some(words) = text.get(range.clone()).filter(|words| !leads_to(words, address)) else { continue };
             let end = range.start + words.trim_end().len();
             out.push_str(text.get(written..end).unwrap_or_default());
@@ -169,6 +162,22 @@ impl Formatting {
         }
         out.push_str(&text[written..]);
         Cow::Owned(out)
+    }
+
+    /// The links of the text it formats, first to last: the words of each, which may be marked piece by
+    /// piece, and where it leads.
+    fn links(&self) -> Vec<(Range<usize>, &str)> {
+        let mut pieces: Vec<(&Range<usize>, &str)> = Vec::new();
+        for marked in &self.marks {
+            if let Mark::Link(address) = &marked.mark {
+                pieces.push((&marked.range, address));
+            }
+        }
+        pieces.sort_by_key(|(range, _)| range.start);
+        pieces
+            .chunk_by(|(range, address), (next, to)| range.end == next.start && address == to)
+            .map(|link| (link[0].0.start..link[link.len() - 1].0.end, link[0].1))
+            .collect()
     }
 
     /// Without trailing paragraphs, which say nothing, so formatting that formats nothing is the

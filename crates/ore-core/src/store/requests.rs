@@ -334,7 +334,7 @@ impl MailStore {
         let waiting = self.waiting_change(id);
         let placed = self.base_on(id, &copy);
         let reference = renamed.unwrap_or(copy.reference);
-        let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes, flags: placed.flags };
+        let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes, flags: placed.flags, ..copy };
         if let Some(other) = self.servers.named(account, &copy.reference).filter(|other| *other != id) {
             if let Some(theirs) = self.servers.copy(other) {
                 copy = theirs.clone();

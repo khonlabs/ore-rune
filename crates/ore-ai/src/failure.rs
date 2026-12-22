@@ -27,6 +27,8 @@ pub enum Failure {
     Declined,
     /// The model answered with nothing.
     Empty,
+    /// The model ran out of room before it finished: what it wrote until then.
+    CutShort(String),
     /// The provider refused what was asked, for another reason it gives.
     Refused(String),
     /// The provider couldn't be reached: no connection, no such server, or one Ore doesn't trust.
@@ -45,6 +47,15 @@ impl Failure {
     }
 }
 
+/// `answer` for the person to read: one cut short says something as far as it goes. What takes the
+/// place of their own words doesn't: the rest of them would be lost.
+pub fn as_far_as_it_goes(answer: Result<String, Failure>) -> Result<String, Failure> {
+    match answer {
+        Err(Failure::CutShort(written)) if !written.is_empty() => Ok(written),
+        answer => answer,
+    }
+}
+
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -58,6 +69,9 @@ impl fmt::Display for Failure {
             Self::Busy(why) => write!(f, "The provider is busy right now{}", said(why)),
             Self::Declined => f.write_str("The model declined to answer this."),
             Self::Empty => f.write_str("The model answered with nothing."),
+            Self::CutShort(_) => {
+                f.write_str("The answer was longer than the model writes at once, so it stopped partway.")
+            }
             Self::Refused(why) => write!(f, "The provider refused{}", said(why)),
             Self::Unreachable(why) => write!(f, "Ore couldn’t reach the provider{}", said(why)),
             Self::Unanswered(why) => write!(f, "The provider’s answer never came{}", said(why)),

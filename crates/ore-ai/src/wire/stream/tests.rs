@@ -140,3 +140,27 @@ fn the_last_event_counts_without_a_blank_line_after_it() {
     let cut = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}";
     assert_eq!(heard(Provider::OpenAi, &[cut]).1, Ok("Hi".to_owned()));
 }
+
+#[test]
+fn an_answer_the_model_had_no_room_to_finish_is_cut_short_not_whole() {
+    let cut = |text: &str| Err(Failure::CutShort(text.to_owned()));
+    let first = event(&json!({ "choices": [{ "delta": { "content": "Dear Ploy, the" } }] }));
+    let last = event(&json!({ "choices": [{ "delta": {}, "finish_reason": "length" }] }));
+    assert_eq!(heard(Provider::OpenAi, &[&first, &last, "data: [DONE]\n\n"]).1, cut("Dear Ploy, the"));
+
+    // Some end with the words that were the last to fit.
+    let last = event(&json!({ "choices": [{ "delta": { "content": " deck" }, "finish_reason": "length" }] }));
+    assert_eq!(heard(Provider::Compatible, &[&first, &last]).1, cut("Dear Ploy, the deck"));
+    let candidate = json!({ "content": { "parts": [{ "text": "Dear Ploy, " }] }, "finishReason": "MAX_TOKENS" });
+    assert_eq!(heard(Provider::Gemini, &[&event(&json!({ "candidates": [candidate] }))]).1, cut("Dear Ploy,"));
+
+    let first = event(&json!({ "type": "content_block_delta", "delta": { "type": "text_delta", "text": "Dear" } }));
+    for reason in ["max_tokens", "model_context_window_exceeded"] {
+        let last = event(&json!({ "type": "message_delta", "delta": { "stop_reason": reason } }));
+        assert_eq!(heard(Provider::Claude, &[&first, &last]).1, cut("Dear"));
+    }
+
+    // All its room went to thinking.
+    let last = event(&json!({ "type": "message_delta", "delta": { "stop_reason": "max_tokens" } }));
+    assert_eq!(heard(Provider::Claude, &[&last]).1, cut(""));
+}

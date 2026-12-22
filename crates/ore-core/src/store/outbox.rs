@@ -107,7 +107,7 @@ impl MailStore {
         let filed = self.file_stand_in(&queued, receipt, at);
         if filed.is_some() && self.files_sent(queued.account()) {
             let Queued { id, draft, stamp, .. } = queued;
-            self.sent_copies.insert(id, SentCopy { id, draft, stamp, stage: Stage::first(at) });
+            self.sent_copies.insert(id, SentCopy { id, draft, stamp, filed_as: filed, stage: Stage::first(at) });
         }
         filed
     }
@@ -157,6 +157,13 @@ impl MailStore {
         let copy = self.sent_copies.remove(&id)?;
         self.journal.outbox.insert(id);
         Some(copy)
+    }
+
+    /// The person deleted `message` for good: a copy of it Ore was yet to file in Sent on its server
+    /// is filed no more, as it would come back from there.
+    pub(super) fn leave_unfiled(&mut self, message: MessageId) {
+        let unfiled = self.sent_copies.extract_if(.., |_, copy| copy.filed_as == Some(message));
+        self.journal.outbox.extend(unfiled.map(|(id, _)| id));
     }
 
     /// A try of message `id` failed at `now`, for `failure`. False when it wasn't on its way.

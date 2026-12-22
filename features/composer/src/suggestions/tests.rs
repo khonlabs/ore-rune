@@ -1,7 +1,7 @@
 use rune::{Key, KeyEvent, Mods};
 
 use super::*;
-use crate::tests::{click, only, settle, type_text, writing_new};
+use crate::tests::{click, command, only, settle, type_text, writing_new};
 
 fn press(rt: &mut rune::Runtime<crate::tests::Host>, key: Key) {
     rt.key(KeyEvent { key, mods: Mods::default() });
@@ -56,4 +56,15 @@ fn escape_sends_the_list_away_and_a_press_on_someone_puts_them_in() {
 fn the_subject_suggests_no_one() {
     assert!(Field::Cc.takes_people() && Field::Bcc.takes_people());
     assert!(!Field::Subject.takes_people() && !Field::Body.takes_people());
+}
+
+#[test]
+fn the_list_goes_as_the_keyboard_leaves_the_field_it_suggests_for() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "pl");
+    assert!(!shown(&rt).is_empty());
+    command(&mut rt, Key::Command('4'), false, true);
+    assert!(shown(&rt).is_empty(), "nothing is typed in To any more");
+    let ploy = format!("{}-option-ploy@ore.example", list_key(id(&rt)));
+    assert!(rt.find(&ploy).is_none());
 }

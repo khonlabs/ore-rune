@@ -143,3 +143,21 @@ fn a_crafted_field_is_read_in_one_pass() {
         typed_entries(&word.repeat(200_000));
     }
 }
+
+#[test]
+fn an_address_copied_with_marks_no_one_sees_is_the_address_it_shows() {
+    // As Outlook and web pages copy them: between marks of direction, or behind a zero-width space.
+    let copied = ["\u{202A}ploy@example.com\u{202C}", "\u{200B}ploy@example.com", "ploy@example.com\u{FEFF}"];
+    for copied in copied {
+        let named = |typed: Vec<Typed>| typed.into_iter().filter_map(Typed::address).collect::<Vec<_>>();
+        assert_eq!(named(parse_typed(copied)), [Address::email("ploy@example.com")], "{copied:?}");
+        let typed = typed_entries(copied).into_iter().map(|(_, typed)| typed).collect();
+        assert_eq!(named(typed), [Address::email("ploy@example.com")], "{copied:?}");
+        let bracketed = format!("Ploy <{copied}>");
+        assert_eq!(named(parse_typed(&bracketed)), [Address::new("Ploy", "ploy@example.com")]);
+    }
+    // A name keeps the joiners its script and its emoji are written with.
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let typed = parse_typed(&format!("{family} <ploy@example.com>"));
+    assert_eq!(typed, [Typed::Address(Address::new(family, "ploy@example.com"))]);
+}

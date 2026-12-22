@@ -141,3 +141,62 @@ fn an_answer_whose_message_is_gone_comes_to_the_corner_with_what_it_says() {
     assert!(rt.find("composer-1-title-bar").is_some(), "minimized in the corner, at hand");
     assert!(only(&rt).draft.text.starts_with("Friday works."));
 }
+
+#[test]
+fn an_answer_whose_message_goes_while_its_menu_is_open_asks_nothing_in_the_corner() {
+    let (mut rt, lunch) = answering();
+    type_text(&mut rt, "Friday works.");
+    click(&mut rt, "composer-1-kind");
+    assert!(rt.state.dock.is_asking());
+    rt.update(|host, _| {
+        let intent = ore_core::MailIntent::one(ore_core::Action::DeleteForever, lunch);
+        host.store.apply(&intent, ore_core::fixture::DAY0).unwrap();
+        follow_reader(host);
+    });
+    settle(&mut rt);
+    assert!(rt.find("composer-1-panel").is_some());
+    assert!(!rt.state.dock.is_asking(), "a menu the corner doesn't show would hold the window's keys for nothing");
+}
+
+#[test]
+fn an_answer_whose_message_goes_leaves_the_keyboard_where_the_person_took_it() {
+    for typing in [true, false] {
+        let (mut rt, lunch) = answering();
+        type_text(&mut rt, "Friday works.");
+        if !typing {
+            rt.update(|_, tx| tx.blur());
+            settle(&mut rt);
+        }
+        rt.update(|host, _| {
+            let intent = ore_core::MailIntent::one(ore_core::Action::DeleteForever, lunch);
+            host.store.apply(&intent, ore_core::fixture::DAY0).unwrap();
+            follow_reader(host);
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.dock.expanded(), rt.state.dock.front(), "expanded in the corner");
+        assert_eq!(focused(only(&rt)), typing.then_some(Field::Body), "typing in it: {typing}");
+        type_text(&mut rt, " See you!");
+        assert_eq!(only(&rt).draft.text.contains("Friday works. See you!"), typing);
+    }
+}
+
+#[test]
+fn an_answer_the_assistant_is_writing_waits_for_its_conversation_with_what_it_wrote() {
+    let (mut rt, lunch) = answering();
+    rt.state.assistant = crate::tests::offering(ore_ai::Offer::Ready);
+    rt.invalidate();
+    settle(&mut rt);
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-write");
+    rt.update(|host, _| {
+        host.reading.clear();
+        follow_reader(host);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.dock.composers().len(), 1, "they asked for it, and read something else meanwhile");
+
+    rt.update(|host, _| assert!(crate::assisted(host, ore_ai::AskId(1), Ok("Friday works.".to_owned()), 1.0)));
+    rt.update(|host, _| host.reading = host.store.conversation(lunch).to_vec());
+    settle(&mut rt);
+    assert!(only(&rt).draft.text.starts_with("Friday works."));
+}

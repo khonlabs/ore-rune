@@ -102,6 +102,12 @@ impl Provider {
         }
     }
 
+    /// Whether a draft written over elsewhere keeps its name on the account's server, as Outlook's
+    /// do, so that only what it says tells. Any other server names each save of a draft anew.
+    pub fn changes_drafts_in_place(&self) -> bool {
+        matches!(self, Self::Microsoft(_))
+    }
+
     /// How the account's server flags a draft uploaded flagged as `flags`: Gmail takes no flags with
     /// one, and has it read and unstarred.
     pub fn flags_kept(&self, flags: Flags) -> Flags {

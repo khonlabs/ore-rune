@@ -68,6 +68,32 @@ fn more_recipients_than_the_server_takes_stop_the_message_for_everyone() {
 }
 
 #[test]
+fn a_server_that_says_so_in_words_alone_has_too_many_recipients_too() {
+    // RFC 821 gave this answer the code 552; RFC 5321 §4.5.3.1.10 gives it 452. Neither needs an
+    // enhanced code.
+    for answer in ["452 Too many recipients", "552 too many recipients (max 1)", "452 Error: Too Many Recipients"] {
+        let mut client = client(&[], &format!("250 OK\r\n250 OK\r\n{answer}\r\n250 Reset\r\n"));
+        let refused = client.send("me@example.com", &to(&["a@example.com", "b@example.com"]), MESSAGE);
+        assert_eq!(refused, Err(Error::TooManyRecipients { most: 1 }), "{answer}");
+    }
+    // A mailbox or a disk that is full now may not be later.
+    for answer in
+        ["452 4.2.2 Mailbox full", "452 4.3.1 Insufficient system storage", "450 4.7.1 Too many recipients today"]
+    {
+        let mut client = client(&[], &format!("250 OK\r\n250 OK\r\n{answer}\r\n250 Reset\r\n"));
+        let refused = client.send("me@example.com", &to(&["a@example.com", "b@example.com"]), MESSAGE);
+        assert!(matches!(refused, Err(Error::RecipientRefused { reply, .. }) if reply.is_transient()), "{answer}");
+    }
+}
+
+#[test]
+fn the_answer_to_a_message_that_went_is_read_however_long_the_connection_waits() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n354 Go\r\n250 Queued\r\n");
+    client.connection.get_mut().impatient = true;
+    assert_eq!(client.send("me@example.com", &to(&["a@example.com"]), MESSAGE), Ok(()), "never sent a second time");
+}
+
+#[test]
 fn a_refused_recipient_stops_the_message_for_everyone() {
     let mut client = client(&[], "250 OK\r\n250 OK\r\n550 5.1.1 No such user\r\n250 Reset\r\n");
     let refused = client.send("me@example.com", &to(&["a@example.com", "ghost@example.com", "c@example.com"]), MESSAGE);

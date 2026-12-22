@@ -18,8 +18,8 @@ use crate::layout::PLACED;
 /// A page as it goes inside another message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Enclosed {
-    /// Its style sheets as one, safe to set in a `<style>` element, reaching only into `page`.
-    pub styles: String,
+    /// Its style sheets, each safe to set in a `<style>` element, reaching only into `page`.
+    pub sheets: Vec<String>,
     pub page: String,
 }
 
@@ -39,8 +39,8 @@ pub(crate) fn enclosed(
         return None;
     }
     let mut message = Message { scope, files, picture };
-    let (styles, page) = written(&tree, &mut message);
-    let styled = !styles.is_empty();
+    let (sheets, page) = written(&tree, &mut message);
+    let styled = !sheets.is_empty();
     let mut standing_for = |name: &str| {
         let tag = tree.elements(name).next().map(|(tag, _)| tag);
         tag.map(|tag| attributes(tag, &mut message)).unwrap_or_default()
@@ -53,7 +53,7 @@ pub(crate) fn enclosed(
     }
     let page = if styled || !body.is_empty() { inside(&body, &page) } else { page };
     let page = if root.is_empty() { page } else { inside(&root, &page) };
-    Some(Enclosed { styles, page })
+    Some(Enclosed { sheets, page })
 }
 
 /// `page` in a `<div>` with `attributes`.

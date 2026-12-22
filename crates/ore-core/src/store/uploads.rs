@@ -217,7 +217,7 @@ impl MailStore {
         // Or, an upload before it never having been answered, for a copy that one left there.
         self.undoom(account, &reference);
         let flags = self.account(account).map_or(save.flags, |account| account.provider.flags_kept(save.flags));
-        self.keep_copy(account, id, ServerCopy { reference, mailboxes: vec![mailbox], flags });
+        self.keep_copy(account, id, ServerCopy { reference, mailboxes: vec![mailbox], flags, wording: None });
         if stamp == save.stamp {
             self.drop_upload(id);
         } else {

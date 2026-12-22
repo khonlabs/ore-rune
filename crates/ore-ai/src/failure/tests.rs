@@ -34,6 +34,7 @@ fn every_failure_reads_as_a_sentence() {
         Failure::Busy(String::new()),
         Failure::Declined,
         Failure::Empty,
+        Failure::CutShort("Dear".to_owned()),
         Failure::Refused(String::new()),
         Failure::Unreachable(String::new()),
         Failure::Unanswered(String::new()),
@@ -44,4 +45,13 @@ fn every_failure_reads_as_a_sentence() {
         assert!(sentence.ends_with('.'), "{sentence}");
         assert!(!sentence.contains(".."), "{sentence}");
     }
+}
+
+#[test]
+fn an_answer_cut_short_is_there_to_read_as_far_as_it_goes() {
+    let cut = |text: &str| Err(Failure::CutShort(text.to_owned()));
+    assert_eq!(as_far_as_it_goes(cut("It ships on")), Ok("It ships on".to_owned()));
+    assert_eq!(as_far_as_it_goes(cut("")), cut(""), "with nothing to read, why");
+    assert_eq!(as_far_as_it_goes(Err(Failure::Declined)), Err(Failure::Declined));
+    assert_eq!(as_far_as_it_goes(Ok("It ships.".to_owned())), Ok("It ships.".to_owned()));
 }

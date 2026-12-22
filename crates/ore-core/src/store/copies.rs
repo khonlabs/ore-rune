@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 
 use crate::address::same_email;
-use crate::{MailStore, Message, MessageId, ThreadId};
+use crate::{MailStore, Message, MessageId, ThreadId, normalize_message_id};
 
 /// The copies of one message at hand: one or more.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +63,7 @@ impl MailStore {
         let mut found: Vec<Copies> = Vec::new();
         // The messages found by conversation and Message-ID, by their place in `found`: more than
         // one when authors claim the same Message-ID.
-        let mut named: HashMap<(ThreadId, &str), Vec<usize>> = HashMap::new();
+        let mut named: HashMap<(ThreadId, String), Vec<usize>> = HashMap::new();
         for &id in ids {
             let Some((message, message_id)) =
                 self.message(id).and_then(|message| Some((message, message.message_id.as_deref()?)))
@@ -71,7 +71,7 @@ impl MailStore {
                 found.push(Copies::of(id));
                 continue;
             };
-            let places = named.entry((message.thread, message_id)).or_default();
+            let places = named.entry((message.thread, normalize_message_id(message_id))).or_default();
             // Against the copy shown alone: a copy that only says it came through a list never
             // joins its author's copies to another's.
             let by_its_author =

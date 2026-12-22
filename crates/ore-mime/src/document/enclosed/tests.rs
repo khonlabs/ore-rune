@@ -20,7 +20,7 @@ fn a_page_says_of_itself_what_its_elements_said_it_with() {
 #[test]
 fn a_page_with_styles_is_in_elements_that_stand_for_its_own() {
     let styled = page("<html class=x dir=rtl><style>body.mail > p { color: red }</style><body class=mail><p>Hi");
-    assert_eq!(styled.styles, ".page > div.mail > p { color: red }\n");
+    assert_eq!(styled.sheets, [".page > div.mail > p { color: red }\n"]);
     assert_eq!(styled.page, "<div class=\"page\" dir=\"rtl\"><div class=\"mail\"><p>Hi</p></div></div>");
 }
 
@@ -28,7 +28,7 @@ fn a_page_with_styles_is_in_elements_that_stand_for_its_own() {
 fn a_picture_that_goes_without_goes_from_its_styles_too() {
     let html = "<style>td { background: url(cid:a) red; color: blue }</style><img src=cid:a><table background=cid:a>";
     let enclosed = page(html);
-    assert_eq!(enclosed.styles, ".page td { color: blue }\n");
+    assert_eq!(enclosed.sheets, [".page td { color: blue }\n"]);
     assert_eq!(enclosed.page, "<div class=\"page\"><div><table></table></div></div>");
 }
 

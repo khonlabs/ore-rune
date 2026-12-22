@@ -5,10 +5,10 @@ use jiff::Timestamp;
 use ore_core::formatting::{Line, Mark, Marked};
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
-    Draft, DraftId, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent, MailStore, Mailbox,
-    MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading,
-    RemoteMailbox, RemoteMailboxId, RemoteRef, Saved, Security, Server, Servers, Stamp, SyncCursor, SyncScope,
-    Unsubscribe, fixture,
+    Directory, Draft, DraftId, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent, MailStore,
+    Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading,
+    RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, Security, Server, Servers, Stamp, SyncCursor,
+    SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -49,6 +49,8 @@ const UNDO: &[&str] = &[
     "ALTER TABLE message DROP COLUMN list_id;",
     "",
     "DROP TABLE last_message;",
+    "ALTER TABLE outbox DROP COLUMN filed_as; ALTER TABLE server_copy DROP COLUMN wording; \
+     ALTER TABLE attachment DROP COLUMN given_name;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -608,6 +610,44 @@ fn a_draft_reads_back_as_it_was_written_files_and_all() {
     assert_eq!(db.body(id).unwrap().map(|b| b.plain), Some(store.draft(id).unwrap().plain()));
     let restored = MailStore::restore(loaded).unwrap();
     assert_eq!(restored.draft_message(&DraftId::new("D-1")), Some(id));
+}
+
+#[test]
+fn a_drafts_files_keep_the_names_the_person_gave_them() {
+    let long = format!("{}.pdf", "รายงานการประชุม".repeat(12));
+    let (mut store, draft) = drafting(&[(".env", b"KEY=1"), (&long, b"minutes"), ("plan.txt", b"plan")]);
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+    let shown = store.message(id).unwrap().attachments.listed()[0].name.clone();
+    assert_ne!(shown, ".env", "shown by a name that is safe to save under");
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().drafts, [(id, draft)], "sent once Ore opens again, they go as they are named");
+}
+
+#[test]
+fn what_a_server_said_a_draft_says_reads_back() {
+    let mut store = MailStore::new();
+    let outlook = Account::new(HOME, Provider::Microsoft(Directory::Personal), "me1@home.example", "Me");
+    store.add_account(outlook, Vec::new()).unwrap();
+    let listing = [("Inbox", MailboxRole::Inbox), ("Drafts", MailboxRole::Drafts)];
+    let listing = listing.map(|(name, role)| RemoteMailbox::new(remote(name), role, name));
+    store.replace_mailboxes(HOME, listing.into()).unwrap();
+    let (_, draft) = drafting(&[]);
+    let id = store.save_draft(draft, None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+    let listed = Header {
+        flags: Flags::SEEN.union(Flags::DRAFT),
+        draft_id: Some(DraftId::new("D-1")),
+        ..header("D1", "Drafts")
+    };
+    let mut save = store.claim_saves(HOME, Timestamp::MAX);
+    store.answer_save(&save.remove(0), SaveOutcome::Saved(RemoteRef::new("D1")), Timestamp::UNIX_EPOCH);
+    store.apply_changes(HOME, ChangeSet { upserts: vec![listed], ..ChangeSet::new(SyncScope::Account) }).unwrap();
+    assert!(store.server_copy(id).unwrap().wording.is_some());
+
+    let changes = store.take_changes();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&changes).unwrap();
+    assert_eq!(db.load().unwrap(), saved(&changes));
 }
 
 #[test]

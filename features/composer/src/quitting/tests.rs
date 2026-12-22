@@ -8,7 +8,7 @@ use super::Quit;
 use crate::files::expect;
 use crate::tests::{Host, added, click, message, only, read_original, settle, type_text, window};
 use crate::writing::Place;
-use crate::{Request, attach, follow_reader, may_quit, open, quit_answered};
+use crate::{Request, Unattached, attach, follow_reader, may_quit, open, quit_answered};
 
 /// The account [`kept_nowhere`] adds, which has no Drafts: what is written from it is kept nowhere.
 const NO_DRAFTS: AccountId = AccountId(8);
@@ -110,6 +110,27 @@ fn files_still_on_their_way_are_waited_for_and_quitting_goes_on_once_they_have_c
     assert_eq!(answer(&mut rt), Some(Quit::GoOn), "nothing is lost any more");
     let kept = rt.state.store.draft_message(&DraftId::new("D-1")).unwrap();
     assert_eq!(rt.state.store.draft(kept).unwrap().files.len(), 1, "kept with its file");
+}
+
+#[test]
+fn a_file_that_couldnt_be_attached_calls_quitting_off_for_the_person_to_read_so() {
+    let mut rt = window();
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+    settle(&mut rt);
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| attach_from(host, "/plans.pdf"));
+    assert!(!quit(&mut rt));
+
+    rt.update(|host, _| {
+        let batch = host.file_reads[0].0;
+        attach(host, batch, 0, Err(Unattached::Unreadable("plans.pdf".to_owned())), 1.0);
+    });
+    settle(&mut rt);
+    assert_eq!(answer(&mut rt), Some(Quit::Stay), "gone, the message would be without a file they never knew it lost");
+    assert!(rt.find("composer-1-alert-dialog").is_some());
+
+    click(&mut rt, "composer-1-alert-ok");
+    assert!(quit(&mut rt), "read, nothing more is lost by it");
 }
 
 #[test]

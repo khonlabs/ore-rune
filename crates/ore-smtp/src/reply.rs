@@ -33,10 +33,13 @@ impl Reply {
         matches!(self.code, 530 | 534 | 535)
     }
 
-    /// Whether it says the message has more recipients than the server takes (the enhanced code
-    /// X.5.3, RFC 3463 §3.6), temporary as its code may be (452, RFC 5321 §4.5.3.1.10).
+    /// Whether it says the message has more recipients than the server takes, temporary as its code
+    /// may be: by the enhanced code X.5.3 (RFC 3463 §3.6), or in words, from a server without
+    /// enhanced codes, under the codes RFC 5321 §4.5.3.1.10 names for it (452, and 552 of old).
     pub(crate) fn is_too_many_recipients(&self) -> bool {
-        self.lines.first().is_some_and(|line| ["4.5.3", "5.5.3"].iter().any(|code| line.trim().starts_with(code)))
+        let coded = |line: &str| ["4.5.3", "5.5.3"].iter().any(|code| line.trim().starts_with(code));
+        let worded = |line: &str| line.to_ascii_lowercase().contains("too many recipients");
+        self.lines.iter().any(|line| coded(line) || matches!(self.code, 452 | 552) && worded(line))
     }
 }
 

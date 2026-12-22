@@ -4,6 +4,7 @@
 use jiff::tz::TimeZone;
 
 use crate::address::written;
+use crate::store::same_message_id;
 use crate::{
     Account, Address, Discarded, Enclosed, Enclosure, MailStore, Message, Prefill, Timestamp, display_subject,
 };
@@ -147,8 +148,8 @@ fn prefixed(subject: &str, prefix: &str, known: &[&str]) -> String {
 }
 
 /// The conversation a reply to `original` continues: the original's References (its In-Reply-To
-/// when it has none), then the original itself, each once. Only the original when it is junk, so a
-/// reply doesn't carry on whatever conversation junk claimed to belong to.
+/// when it has none), then the original itself, each once and as it was written. Only the original
+/// when it is junk, so a reply doesn't carry on whatever conversation junk claimed to belong to.
 pub fn references(original: &Message, spam: bool) -> Vec<String> {
     let before: Vec<&String> = if spam {
         Vec::new()
@@ -158,11 +159,14 @@ pub fn references(original: &Message, spam: bool) -> Vec<String> {
         original.references.iter().collect()
     };
     let mut ids: Vec<String> = Vec::new();
-    for id in before.into_iter().chain(&original.message_id) {
-        if !ids.contains(id) {
+    for id in before {
+        // The original comes last, whatever it says it follows.
+        let named = ids.iter().chain(&original.message_id).any(|named| same_message_id(named, id));
+        if !named {
             ids.push(id.clone());
         }
     }
+    ids.extend(original.message_id.clone());
     ids
 }
 

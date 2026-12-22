@@ -77,8 +77,21 @@ pub fn answer(provider: Provider, status: u16, body: &[u8]) -> Result<String, Fa
         Dialect::Gemini => gemini::answer(&value),
         Dialect::Messages => messages::answer(&value),
     }?;
+    if is_cut_short(provider, &value) {
+        return Err(Failure::CutShort(text.trim().to_owned()));
+    }
     let text = text.trim();
     if text.is_empty() { Err(Failure::Empty) } else { Ok(text.to_owned()) }
+}
+
+/// Whether `value`, an answer of `provider`'s or an event of one coming, says the model stopped for want
+/// of room, not because it had finished.
+fn is_cut_short(provider: Provider, value: &Value) -> bool {
+    match provider.dialect() {
+        Dialect::Chat => chat::is_cut_short(value),
+        Dialect::Gemini => gemini::is_cut_short(value),
+        Dialect::Messages => messages::is_cut_short(value),
+    }
 }
 
 /// The request listing the models `provider` offers at `endpoint`.

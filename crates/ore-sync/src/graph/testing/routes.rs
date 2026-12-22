@@ -18,6 +18,8 @@ use crate::graph::api::ROOT;
 const MOST_REQUEST: usize = 4 * 1024 * 1024;
 /// What an upload session's pieces are a multiple of, all but the last.
 const PIECE: usize = 320 * 1024;
+/// The fewest bytes a file has for an upload session to take it.
+const LEAST_UPLOAD: u64 = 3 * 1024 * 1024;
 
 /// What Graph answers a request.
 pub(super) struct Reply {
@@ -296,6 +298,10 @@ fn open_upload(state: &mut State, id: &str, body: &[u8]) -> Reply {
     }
     if item["attachmentType"] != "file" {
         return refused(400, "ErrorInvalidRequest", "Only files are uploaded.");
+    }
+    if item["size"].as_u64().is_none_or(|size| size < LEAST_UPLOAD) {
+        let code = "ErrorAttachmentSizeShouldNotBeLessThanMinimumSize";
+        return refused(400, code, "The attachment size must be greater than the minimum size.");
     }
     let upload = Upload {
         message: id.to_owned(),

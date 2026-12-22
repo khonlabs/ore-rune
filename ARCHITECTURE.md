@@ -363,6 +363,8 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
 - **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
   จึงไม่อ่านนาฬิกาหรือสุ่มเอง (bytes เดิมทุกครั้งสำหรับ stamp เดิม); ทุกค่าที่มาจากเมลขาเข้า (ชื่อ, id, ชื่อไฟล์)
   ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets
+  - ชื่อไฟล์ไปแบบ NFC (macOS แยกสระและวรรณยุกต์ออกจากกัน Windows แสดงมันแยกอย่างนั้น) และไฟล์ข้อความที่เป็น UTF-8 นอก ASCII บอก
+    `charset=utf-8` เพราะที่ไม่บอกถูกอ่านเป็น ASCII (RFC 2046 §4.1.2)
   - address ใน header และ envelope ผ่าน `address::mailbox` = `addr_spec` + `ore_core::ascii_domain`: โดเมนนอก ASCII
     เป็น A-label (`ploy@ตัวอย่าง.ไทย` → `ploy@xn--72c1a1bt4awk9o.xn--o3cw4h`) จึงส่งได้แม้ server ไม่มี SMTPUTF8 —
     เหลือแค่ local part นอก ASCII ที่ต้องใช้ SMTPUTF8. `ore-core/src/address/idna.rs` ทำ UTS #46 ToASCII แบบที่ browser ทำ
@@ -794,7 +796,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - upsert สำเนาของเมลที่ส่ง — ตัวแทนที่ file ไว้ที่นี่ตอนส่ง (stand-in, `store/standing_in.rs`, หัวข้อส่งเมล) ออก (body และไฟล์ไปด้วย)
     สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่ เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น). รู้จักกันด้วยชื่อบน
     server ที่ตัวแทนถืออยู่แล้ว (`SyncState::stand_ins` บอก provider ว่าฉบับไหนยังรอคำบอกของ server: Gmail ส่งด้วย Message-ID ของมันเอง)
-    ไม่มีชื่อก็ด้วย Message-ID (`stand_in_for` หาผ่าน index ของ conversation ไม่ไล่ทุกฉบับ). แทนได้เฉพาะสำเนาที่
+    ไม่มีชื่อก็ด้วย Message-ID (`stand_in_for` หาผ่าน index ของ Message-ID, `Threads::carriers`, ไม่ไล่ทุกฉบับ และไม่ว่าอยู่ conversation ไหน). แทนได้เฉพาะสำเนาที่
     server file ไว้ใน Sent: ส่งถึงตัวเองแล้วฉบับใน Inbox มาก่อน ฉบับใน Sent ยังอยู่. draft ของ
     Ore ไม่มี Message-ID จึงไม่ถูกแทน; เมลที่มีชื่อบน server แล้วไม่ถูกแทนด้วยชื่ออื่น (ส่งถึงตัวเอง = สองฉบับ)
   - ฉบับที่ให้ที่แก่อีกฉบับซึ่งเป็นเมลเดียวกันสำหรับผู้ใช้ (`store/succession.rs`: ตัวแทน → สำเนาของ server, ชื่อเดิมที่พูดอย่างอื่นแล้ว)
@@ -807,6 +809,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ถูกลบทิ้ง; ที่ mailbox อื่น (draft ที่ถูกทิ้งลง Trash หรือส่งไปแล้วที่อื่น) เป็นเมลธรรมดา. ระหว่าง upload draft ที่นี่ชนะ: ชื่อที่รู้จักมาอีกครั้งยังเป็นของ
     draft (แสดงแค่ flag และที่ file), สำเนาหาย → ลืมแค่สำเนา (upload ใหม่), `reset` → ลืมสำเนาของ draft ทุกอันแต่ draft อยู่; ไม่มี upload ค้าง
     สำเนาหาย = draft ถูกลบที่อื่น → ออกจากที่นี่ด้วย
+  - ชื่อที่รู้จักของ draft ที่เขียนที่นี่ถูก list อีกครั้งแต่ไม่ใช่ draft แล้ว (ส่งจากที่อื่น) หรือถูกแก้ที่อื่นหลัง upload ล่าสุด → `Apart`: ฉบับของ server
+    เข้าแทน ไม่เหลือ draft ให้ส่งซ้ำ (ที่นี่มี save ใหม่กว่าค้างอยู่ → draft ไปต่อโดยไม่มีสำเนานั้น). server ส่วนใหญ่ให้ชื่อใหม่ทุกครั้งที่ draft
+    ถูกแก้ แต่ Outlook แก้ในที่ชื่อเดิม (`Provider::changes_drafts_in_place`) จึงเทียบ `Wording` (ผู้รับ หัวเรื่อง และต้นข้อความตามที่
+    server บอก) กับที่ list ครั้งแรกหลัง upload; แก้เฉพาะท้ายข้อความยาว ๆ จึงยังมองไม่เห็นจากการ list
+  - Message-ID เก็บและส่งกลับ (In-Reply-To, References) ตามตัวอักษรที่ผู้ส่งเขียน เทียบกันแบบไม่สนตัวเล็กใหญ่ (`same_message_id`):
+    บาง client จับ conversation ด้วยตัวอักษรตรงกันเท่านั้น; เมลที่เก็บไว้ก่อนนี้เรียนตัวเขียนจริงเมื่อ server list มันอีกครั้ง
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
@@ -821,7 +829,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `reached_end`): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;
   All Mail: ทุก scope ยกเว้น Trash/Junk; mailbox หนึ่ง: scope ของมัน หรือ scope ทั้ง account (mailbox role All Mail ไม่นับ
   Trash/Junk, role Flagged ไม่มี)
-- **`ServerCopy { reference, mailboxes, flags }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
+- **`ServerCopy { reference, mailboxes, flags, wording }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ (หัวข้อถัดไป) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins }`: known = ชื่อเมลของทั้ง account หรือที่ server
   file ใน mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server; let_go = ที่ลบถาวรที่นี่แล้ว server ยังอาจมี: `lacks` = ไม่มีที่นี่และไม่ใช่ที่ลบ,
@@ -1107,8 +1115,8 @@ sync รู้แค่สิ่งที่ server บอกว่าเปล�
     เก่าสุดที่อ่าน, phase `Listing`/`FirstRound`/`Sweeping`/`Rounds`): ครั้งแรก list ใหม่สุดทีละ 50 จนครบ 200 แล้ว delta รอบแรก
     (ทุกฉบับใน folder: เอาที่มาระหว่าง list เข้า, ตั้ง flag ของที่มี) ตามด้วย sweep ทีละ 100 หาฉบับที่ออกจาก folder ไปโดยไม่เห็น;
     จากนั้น delta ทีละรอบ ทีละหน้า (500): ฉบับที่มีอ่าน flag ใหม่ (draft อ่านทั้งฉบับ: Graph แก้ draft ในที่), ฉบับที่ไม่มีและมาใน
-    range ของ folder → list, เก่ากว่า → ปล่อยให้ Load Older, ที่หายจาก folder → หาตาม id: อยู่ folder อื่น (placement) หรือหายไป
-    (`vanished`); รอบที่ Graph ลืมแล้ว (410) → เริ่มรอบแรกใหม่ (id ไม่เคย stale จึงไม่ต้องลืมอะไร); `older` = list ก่อน `back`
+    range ของ folder → list, เก่ากว่า → ปล่อยให้ Load Older, ที่หายจาก folder → หาตาม id: อยู่ folder อื่น (placement; ที่ออกจาก Drafts
+    อ่านใหม่ทั้งฉบับ เพราะถูกส่งจากที่อื่นแล้วไม่ใช่ draft) หรือหายไป (`vanished`); รอบที่ Graph ลืมแล้ว (410) → เริ่มรอบแรกใหม่ (id ไม่เคย stale จึงไม่ต้องลืมอะไร); `older` = list ก่อน `back`
     ทีละ 50; `refetch` ตาม id; `source` = `$value`
   - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → คู่ชื่อใหม่);
     `Refile::To` ต้องมี folder เดียว, label → `Refused`; `DeleteForever` → `permanentDelete`; เมลที่หายข้ามไป, ซ้ำได้ไม่เกินครั้ง
@@ -1119,7 +1127,8 @@ sync รู้แค่สิ่งที่ server บอกว่าเปล�
     ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จาก source ที่ไม่มีไฟล์ (`ore_mime::builder::detach_files`: byte เท่ากับข้อความ
     เดียวกันที่สร้างโดยไม่มีไฟล์) และถ้ายังใหญ่เกินก็ไม่มีรูปที่ HTML แสดง (`detach_pictures`, `cid:` ใน HTML คงเดิม), เพิ่มรูป
     แล้วไฟล์ทีละชิ้น (`attaching::Part`: รูปไปพร้อม `isInline` + `contentId`; ไม่เกิน 3 MB ใน request เดียว, ใหญ่กว่า → upload
-    session ทีละ 3.75 MiB ไป address ของมันโดยไม่มี token ของ account) แล้ว `send` draft นั้น; ไปไม่ครบ → ลบ draft
+    session ทีละ 3.75 MiB ไป address ของมันโดยไม่มี token ของ account; ระหว่าง 3 MB กับ `LEAST_UPLOAD` 3 MiB ซึ่งเอกสารของ Outlook
+    ไม่บอกว่านับหน่วยไหน session ถูกปฏิเสธ → ส่งใน request เดียว) แล้ว `send` draft นั้น; ไปไม่ครบ → ลบ draft
     (`TurnedBack`), `send` ไม่มีคำตอบ → `Uncertain`, ไม่มีทั้งไฟล์และรูปแล้วยังใหญ่เกิน → `Refused` โดยไม่ถาม Outlook; ไปแล้ว
     คืน id ของ draft นั้น (immutable id: คงเดิมเมื่อ Outlook ย้ายมันไป Sent) เป็นชื่อสำเนา. draft ที่ save ไปทางเดียวกัน
   - ค้น (`searching`) — `SearchQuery` เป็น KQL ใน `$search` (Outlook เรียงใหม่สุดก่อน ไม่เกิน 1,000 ฉบับ): field เป็น property
@@ -1552,10 +1561,12 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
   - **`send(from, recipients, message)`** — สิ่งที่รู้ว่าจะไม่ผ่านตรวจก่อนพูดอะไร: ไม่มีผู้รับ, address ที่จะทำให้ command ขาด
     (ช่องว่าง, control, `<` `>`), address นอก ASCII บน server ที่ไม่มี SMTPUTF8 (builder ทำโดเมนเป็น A-label แล้ว จึงเหลือแค่ local part), ใหญ่กว่า SIZE ของ server (`TooLarge`);
     ผู้รับคนหนึ่งถูกปฏิเสธ = ไม่ส่งถึงใครเลย (`RecipientRefused` บอกว่าใคร) แล้ว RSET ให้ connection พร้อมข้อความถัดไป;
-    ผู้รับเกินที่ server รับต่อฉบับ (452 หลังรับมาแล้วบางคน) = `TooManyRecipients { most }` ไม่ใช่ "ลองใหม่ทีหลัง" ที่ไม่มีวันผ่าน;
+    ผู้รับเกินที่ server รับต่อฉบับ (452 หรือ 552 หลังรับมาแล้วบางคน ที่ code หรือคำของมันบอกว่าเป็นเรื่องจำนวนผู้รับ:
+    `is_too_many_recipients`) = `TooManyRecipients { most }` ไม่ใช่ "ลองใหม่ทีหลัง" ที่ไม่มีวันผ่าน;
     dot-stuffing + CRLF ทุกบรรทัด, SIZE นับตาม RFC 1870 (ไม่นับจุดที่เติม)
   - **คำตอบหลังข้อความทั้งฉบับ** — รอได้ 10 นาที (`Wait`); ไม่มาหรืออ่านไม่ออก = `Uncertain` (server อาจรับไปแล้ว: outbox
-    ไม่ส่งซ้ำเอง); connection หลุดระหว่างส่งข้อความ = `Closed` (ข้อความไม่จบ server ทิ้ง ส่งใหม่ได้ปลอดภัย)
+    ไม่ส่งซ้ำเอง); connection หลุดระหว่างส่งข้อความ = `Closed` (ข้อความไม่จบ server ทิ้ง ส่งใหม่ได้ปลอดภัย). ข้อความไปแล้ว
+    `quit` รอคำลาไม่เกิน `QUIT_TIMEOUT` (3 s): server ที่ไม่ลาไม่ถ่วงฉบับถัดไป
   - **`Error`** — Closed | Refused(`Reply`: code บอกว่ารอแล้วอาจได้ `is_transient`, credential ไม่ผ่าน `refuses_sign_in`) |
     RecipientRefused | TooManyRecipients | Unsupported | Unsendable | TooLarge | Garbled | Uncertain
 
@@ -1780,6 +1791,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     server, flag และที่ file ตามที่ server บอกล่าสุด; `Changes::server_copy(id)` มากับเมลนั้น เหมือน draft), `sync_progress`
     (cursor + `reached_end` ต่อ scope; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
     ใน `Changes` ชุดเดียวชื่อหนึ่งย้ายจากเมลเก่าไปเมลใหม่ได้ — `MailStore::restore` เป็นที่ตรวจว่าชื่อหนึ่งเป็นของเมลเดียว
+  - สิ่งที่ draft และเมลที่ส่งแล้วต้องรู้ให้ไปต่อเหมือนเดิม (V29; NULL = เก็บก่อนมี): `outbox.filed_as` (ฉบับใน Sent ที่นี่ซึ่งสำเนาที่
+    ยังต้อง file คือฉบับเดียวกัน), `server_copy.wording` (`Wording` ของ draft ที่ server แก้ในที่), `attachment.given_name`
+    (ชื่อไฟล์ตามที่ผู้ใช้ตั้ง เมื่อชื่อที่แสดงถูก sanitize ไปแล้ว: ที่ส่งออกคือชื่อของผู้ใช้)
   - สิ่งที่ขอ server (V7, `ore_store::requests`): `request` + `request_mailbox` (`in`/`out`), `waiting` (เวลาที่เปลี่ยนล่าสุด),
     `doomed` (account + ชื่อ); ทั้งหมดห้อยกับ `server_copy` หรือ account จึงหายตามกัน; `Changes::request(id)` /
     `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
@@ -2266,7 +2280,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ส่ง: `OutgoingMessage::plain()` = ข้อความของผู้ใช้ + `Enclosure::text()`; HTML = ข้อความของผู้ใช้ (`html` หรือ
     `enclosing::lines`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
     HTML อ้างจริงเป็น multipart/related — ผู้รับเห็นเมลต้นทางตามที่มันถูกเขียน ไม่ใช่แค่ text. style ของเมลที่ห่ออยู่ใน `<head>` ของ
-    เมลที่ไป ไม่ใช่กลางเนื้อความ: Gmail อ่านแต่ที่นั่น. ช่องว่างติดกัน เยื้องต้นบรรทัด
+    เมลที่ไป ไม่ใช่กลางเนื้อความ: Gmail อ่านแต่ที่นั่น และทีละ sheet ต่อ `<style>` ตามที่ผู้ส่งวาง (`Enclosed::sheets`) เพราะ Gmail ทิ้ง
+    `<style>` ที่ใหญ่เกินราว 8 KB ทั้งอัน รวมเป็นอันเดียวแล้วหายหมด. ช่องว่างติดกัน เยื้องต้นบรรทัด
     และ tab ของผู้ใช้อยู่ครบใน HTML (`linkify::line_into`: `&nbsp;` แบบ Gmail) และ web address เป็นลิงก์ทั้งอันแม้บางส่วนมี
     รูปแบบ
 - **รูปแบบข้อความ (`ore_core::formatting`, `composer/formatting.rs`, `composer/link.rs`, `ore_mime::formatted`)** — แบบ Gmail:
@@ -2285,7 +2300,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ⇧Return ในรายการขึ้นบรรทัดใหม่ในรายการเดิม (`Line::Continued`: ไม่มีจุดหรือเลขของตัวเอง, ไปเป็น `<br>` ใน `<li>` เดียวกัน และ
     เลขของรายการถัดไปต่อจากเดิม)
   - กล่องพิมพ์บอกแค่เมื่อ*คำ*เปลี่ยน: undo ตัวหนา หรือ Return ที่จบรายการบนข้อว่างไม่เปลี่ยนคำ `Writing` จึงถามรูปแบบเอง
-    (`take_formatting`) เมื่อเวลาเดิน (`tick`) และก่อนส่งหรือออก (`settle`) — ที่ไปคือที่เห็น
+    (`take_formatting`) เมื่อเวลาเดิน (`tick`) และก่อนส่งหรือออก (`settle`) — ที่ไปคือที่เห็น. คำที่ input method ยังประกอบอยู่
+    (ญี่ปุ่น จีน เกาหลี) ก็เห็นอยู่ในกล่องแต่ field ยังไม่บอก `settle` จึงจบการประกอบ (`finish_composition`) ในทุก field ก่อน
+    (`take_unfinished`) แล้วอ่านเฉพาะ field ที่เพิ่งจบหรือเพิ่งได้ชิป: draft ที่ไม่มีใครแตะไม่ถูกเก็บซ้ำ. คำและรูปแบบนั้นเป็นของผู้ใช้ ออกจาก draft
+    ที่หายไปจาก Drafts แล้ว (`Saving::Left`) จึงยังเก็บมัน ส่วนชิปอย่างเดียวไม่
 - **รูปในเนื้อความ (`Draft::pictures`, `Mark::Picture`, `composer/pictures.rs`, `app/bodies/drafted.rs`)** — แบบ Gmail:
   ปุ่ม Insert Photo (`composer-{n}-insert-photo`, dialog เลือกรูป) และไฟล์ที่ลากลงบนข้อความ (`Place::Text`) ที่เป็นรูปที่เมล
   แสดงได้ (png, jpeg, gif, webp) ถูกวางตรง caret, ไฟล์อื่นแนบตามปกติ; ลากลงที่อื่นของ composer = แนบ (`Place::Files`)
@@ -2297,7 +2315,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ในกล่องพิมพ์เป็น pill ของ Rune (`picture:{id}`, caret ข้ามทั้งก้อน, ลบทั้งก้อน) วาดด้วย `pill_inline_image` ตามขนาดจริงไม่เกิน
     480 pt; ระหว่าง decode แสดงชื่อ. `Draft::new_picture_id` ไม่ซ้ำกับรูปของตัวเองหรือของเมลที่มันห่อ
   - app decode รูปบน image worker ของ Rune (`Bodies::refresh_drafted` จาก `Dock::pictures()`) แล้วปล่อยเมื่อไม่มี composer ถือ
-  - ส่ง: `formatted::html` เขียน `<img src="cid:…">` แทนชื่อ, `builder` ใส่รูปที่ HTML อ้างจริงเป็น multipart/related (รูปที่ลบออก
+  - ส่ง: `formatted::html` เขียน `<img src="cid:…">` แทนชื่อ (รูปที่อยู่ใต้ลิงก์กดได้), `builder` ใส่รูปที่ HTML อ้างจริงเป็น multipart/related (รูปที่ลบออก
     จากข้อความแล้วไม่ไป); drafts และ Outbox เก็บรูป (`draft_picture` / `outbox_picture`, V22, `ore-store/src/pictures.rs`: เขียน
     รูปใหม่ครั้งเดียวตาม Content-ID และลบที่ draft ไม่มีแล้ว)
 - **ถามก่อนส่ง (`Draft::doubt`, `leaving::go`, `Asking::SendAnyway`)** — แบบ Gmail: ส่งได้แล้วแต่อาจไม่ใช่ที่ตั้งใจ → ถามก่อน
@@ -2307,6 +2325,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **`Draft`** — field address เก็บ string ตามที่พิมพ์ address ที่ยังพิมพ์ไม่จบก็อยู่ครบ อ่านเป็น `Address` ตอนส่งเท่านั้น:
   `Draft::outgoing` → `OutgoingMessage` หรือ `Unsendable` (ไม่มีผู้รับ | entry ที่ไม่ใช่ address ทีละอัน | `NotFrom`: address ที่
   account ไม่ส่งจากแล้ว — ไม่ส่งในนามอื่นเงียบ ๆ ผู้ใช้เห็น From ใหม่ก่อน)
+  - อักขระที่มองไม่เห็นซึ่งติดมากับ address ที่ copy จากที่อื่น (zero-width space, เครื่องหมายทิศทาง) ถูกตัดก่อนอ่าน (`clean_email`)
+    เพราะไม่มี server ไหนรับ; ลิงก์ในข้อความก็จบที่อักขระพวกนี้ (`document/web.rs`)
   - entry ที่มี address มากกว่าหนึ่ง (`Jane <jane@x.com> bob@y.com`, `<a@x.com> <b@x.com>`, `<` ที่ไม่ปิด) อ่านไม่ออก
     ทั้ง entry ไม่เลือกอันหนึ่งแล้วทิ้งที่เหลือเงียบ ๆ; `<` `>` ใน quote หรือ comment เป็นส่วนของชื่อ (`address/list.rs`: `Brackets`)
   - `Draft::enclosure` อยู่แยกจาก `text`; drafts และ Outbox เก็บมัน (column `enclosure`, รูปใน `draft_image` /
@@ -2333,25 +2353,33 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     save ล่าสุดของมันอยู่ที่นี่เท่านั้น: สำเนาเก่าบน server (ถ้ามี) จึงไม่ทับมัน. `refused_drafts()` = draft ที่ถูกปฏิเสธและยัง file
     ใน Drafts ของ account ใหม่สุดก่อน (`RefusedDraft { message, draft, why }`) — ย้ายออกจาก Drafts (เช่นลง Trash) คือปล่อยมันแล้ว
     draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
+  - ออกจากหน้าต่าง Ore ไป app อื่น หรือปิด Ore: `end_hold` จบการรอ `HOLD` ของ upload ด้วย (`release_uploads`: ที่ล้มมาแล้วรอ
+    รอบของมันตามเดิม) และการปิดรอ draft ที่กำลังไป (`has_unsent`) เท่ากับที่รอการเปลี่ยนอื่น — draft ที่เพิ่งเขียนจึงอยู่ที่โทรศัพท์
+    เมื่อผู้ใช้ลุกจากเครื่อง ไม่ใช่เมื่อเปิด Ore ครั้งหน้า
   - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
     `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง แต่ละอันมีที่ (`Seat`): `Corner` เกาะมุมล่างด้านท้าย หรือ `Inline` ใต้ conversation ที่มัน
   ตอบ. `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` | `Inline(id)` คืออันที่อยู่ข้างหน้า (กำลังเขียน: `front()`; key,
   คำถาม, ⌘J ไปที่มัน); `expanded()` คืออันที่ขยายที่มุมเท่านั้น. `bring_forward(id)` เอาอันไหนขึ้นหน้า (focus ใน field ของมันก็ทำ),
-  `pop_out(id)` ย้ายคำตอบไปมุม (ปุ่ม Pop Out, หรือไป Subject ที่มีแต่ที่มุม), `covers_foot()` = มี composer ที่มุม (ขยายหรือย่อ)
+  `pop_out(id)` ย้ายคำตอบไปมุม (ปุ่ม Pop Out, หรือไป Subject ที่มีแต่ที่มุม; เมนูชนิดคำตอบของการ์ดปิดไปด้วย), `covers_foot()` = มี composer ที่มุม (ขยายหรือย่อ)
   ทับท้าย pane. ที่มุมขยายได้ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่; ที่มุมกว้างเท่าที่ layout ล่าสุดบอก (`room`, จาก `on_layout` ของแถว):
   อันที่ขยายคงความกว้างของมันเท่าที่ที่พอ ข้างมันอันที่ย่อบีบได้ถึง `MINIMIZED_MIN_WIDTH` ที่เหลือที่เก่าสุดหลบไปอยู่ในปุ่ม
   "N More" ที่ต้นแถว (`panel::fit`, `giving_way`) ซึ่งเปิดเมนูของพวกมัน เลือกแล้วอันนั้นขยาย — ไม่มีอันไหนตกขอบหน้าต่างจนกดไม่ถึง; `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
   หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา; `Stage` = `Preparing` | `Writing`
   - **พิมพ์ได้ก่อนเมลต้นทางมาถึง (`preparing.rs`)** — คำตอบที่ยัง `Preparing` มีกล่องพิมพ์จริงซึ่งถือ keyboard อยู่
-    (`Opened::ahead_field`: To ของ Forward, ข้อความของ Reply; draft จากที่อื่นไม่มี เพราะคำของมันยังไม่มาให้พิมพ์ต่อ) สิ่งที่พิมพ์
-    ระหว่างรอไปอยู่ต้นข้อความเมื่อมันเริ่ม พร้อม caret ที่เดิม; ปิดหรือทิ้งขณะที่พิมพ์ไว้แล้วถามแบบข้อความที่ยังไม่มีที่เก็บ
+    (`Opened::ahead_field`: To ของ Forward, ข้อความของ Reply) สิ่งที่พิมพ์
+    ระหว่างรอไปอยู่ต้นข้อความเมื่อมันเริ่ม พร้อม caret ที่เดิม รวมคำที่ input method ยังประกอบไม่จบ; ปิดหรือทิ้งขณะที่พิมพ์ไว้แล้วถาม
+    แบบข้อความที่ยังไม่มีที่เก็บ. draft จากที่อื่นไม่มีกล่องพิมพ์ เพราะคำของมันยังไม่มาให้พิมพ์ต่อ แต่ที่ของมันถือ keyboard ไว้ (`held`,
+    `composer-{n}-opening`): คีย์ที่ไม่มี ⌘/⌃ ถูกกลืน ไม่งั้นตัวอักษรที่พิมพ์กลายเป็นคีย์ลัดของเมลที่อยู่ข้างหลัง (⌫ ลบมันได้).
+    เมื่อเริ่มแล้ว field ได้ keyboard เฉพาะเมื่อผู้ใช้รออยู่ที่นั่น (`is_typed_ahead_in`) ไม่ดึงไปจากช่องค้นที่เขาพิมพ์อยู่
   - **คำตอบแบบ Gmail (`inline.rs`)** — Reply / Reply All / Forward ขณะ reader แสดง conversation ของข้อความนั้น
     (`ComposerHost::answers_here`: app ดูว่า page pane แสดงอยู่และ conversation ที่เปิดมีข้อความนั้น — กติกาเดียวที่ `inline::shown_at`
     ใช้ตัดสินทั้งการ์ดที่วาด, draft ที่ reader ไม่วาดซ้ำ และ composer ที่ต้องพามามุม) เปิดเป็นการ์ดใต้ข้อความสุดท้าย
     (`surface::card`, ขึ้นมาหนึ่งก้าว): face ของ From, ไอคอนชนิดคำตอบ, ชื่อผู้รับบรรทัดเดียว (กดแล้วแสดง To/Cc/Bcc แทน:
     `Writing::shows_recipients`), Pop Out; ข้อความเริ่ม 4 บรรทัดแล้วโตตามที่เขียน, ท้ายการ์ดเหมือน composer ที่มุม (`sheet`).
-    การ์ดเลื่อนเข้ามาให้เห็นทุกครั้งที่มันขึ้น (`inline::reveal`, `Tx::scroll_into_view`): เล็งทั้งการ์ด ยกเว้นเมื่อมันแสดงเมลที่ห่ออยู่
+    หน้าเลื่อนไปหาการ์ดทุกครั้งที่มันขึ้น (`inline::reveal`, `Tx::scroll_center`) เป็นการเลื่อนครั้งเดียวตั้งแต่กด Reply จนการ์ดนิ่ง แม้
+    ต้นทางมาถึงกลางทาง: `Writing::comes_up` บอกว่าการ์ดกำลังขึ้น ช่องที่ได้ keyboard จึงไม่กระโดดไปหา caret เองจนตัดการเลื่อน และ
+    `composer::comes_up` ให้ `App::poll` ขอ `Tx::animated` (Rune ให้สิ่งที่ thread อื่นนำมาขึ้นทันที แต่นี่ยังเป็นผลของการกดนั้น). เล็งทั้งการ์ด ยกเว้นเมื่อมันแสดงเมลที่ห่ออยู่
     (Forward) ซึ่งเล็งแค่ส่วนที่เขียน เพราะของที่สูงกว่า pane เลื่อนไปหยุดที่ท้ายของมัน และ To จะหายไปเหนือขอบ; เลื่อนอีกครั้งเมื่อข้อความ
     ข้างบนอ่านเสร็จ (`ComposerHost::awaits_text_of`) เพราะมันเพิ่งยาวขึ้นและดันการ์ดลงไป (Reply จาก notification). ที่อื่น (calendar,
     page pane ปิด) คำตอบเปิดที่มุมเหมือนเดิม
@@ -2369,7 +2397,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ทันทีและของใหม่จางเข้าที่เดิม แทนการไหลผ่านกันระหว่าง field และ forward ที่เพิ่งแสดง
   - `composer::follow_reader(host)` จาก `App::poll`: คำตอบที่ reader ไม่แสดง conversation ของมันแล้ว — ข้อความที่ตอบหายไป
     → ไปมุม (ที่เขียนไว้ยังอยู่); ไม่มีอะไรเป็นของคนเขียน (ข้อความนอกจาก signature, รูป, ไฟล์ที่เขาแนบเอง, ผู้รับหรือหัวเรื่องที่เขาแก้)
-    → ทิ้ง; มี (`Composer::holds_theirs`) → ออกจากข้างหน้า รอ conversation ของมันกลับมา. ขอคำตอบเดิมจากที่ที่ไม่เห็น conversation ของมันพามันไปมุม
+    → ทิ้ง; มี (`Composer::holds_theirs`, รวมคำสั่งที่พิมพ์ไว้ให้ผู้ช่วย AI และข้อความที่มันกำลังเขียน) → ออกจากข้างหน้า รอ conversation ของมันกลับมา. ขอคำตอบเดิมจากที่ที่ไม่เห็น conversation ของมันพามันไปมุม
   - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
     `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
     (quote ได้แค่ preview, ไฟล์ที่หาไม่เจอ) composer บอก
@@ -2425,7 +2453,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ที่ไม่ใช่ address คงเป็นคำให้ผู้ใช้แก้. ชิปเกิดตรงที่ entry ยืนอยู่ (`ore_core::typed_entries` บอกช่วงของแต่ละ entry,
     `replace_with_pill` ใน `undo_group` เดียว) ลำดับจึงเป็นตามที่พิมพ์ caret ไม่กระโดด เป็น undo หนึ่งครั้งและประวัติก่อนหน้ายังอยู่
 - **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
-  งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts.
+  งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts
+  (`leaving::leave` ตัวเดียวทั้งตอนปิด composer และตอน Ore ปิด).
   account ที่ยังไม่มี Drafts (เพิ่งเพิ่ม, server ยังไม่ list) → `Unkept`: ถือว่ายังไม่เก็บ, `follow_accounts` เก็บทันทีที่มี Drafts
   และการแก้ครั้งถัดไปลองเก็บใหม่ (`Edited`) — เปลี่ยน From ไป account ที่มี Drafts จึงกลับมาเก็บเอง. draft ที่ไปจาก Drafts
   โดยไม่ใช่ composer ของมัน → `Left`: ไม่เก็บกลับเองจนผู้ใช้บอกว่าเขียนต่อ (`GoOn`) หรือมันกลับมาอยู่ใน Drafts เอง (`Back`)
@@ -2434,8 +2463,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **ออกจาก Ore (`quitting.rs`)** — `leaving::loses` ตอบที่เดียวว่าปิด composer แล้วอะไรหาย (ข้อความที่ไม่มีที่เก็บ, ไฟล์ที่ยังมาไม่ถึง)
   ทั้งตอนกดปิดและตอนออก. ⌘Q, ปิดหน้าต่าง, logout และ Restart to Update ถาม `App::may_quit` ก่อน: มีอะไรจะหาย → composer
   นั้นขึ้นหน้าแล้วถามคำถามเดียวกับตอนปิด, Settings ปิดไม่ให้บัง, `QuitResponse::Defer`; `App::poll` → `composer::quit_answered`:
-  `GoOn` → `Tx::request_quit` (ถาม composer ถัดไปต่อ), `Stay` → `Tx::cancel_quit`. composer อื่นขึ้นมาทับคำถาม = `Stay`
-  ไม่ให้ Ore ปิดตัวเองทีหลัง. ปิดเครื่องบน Windows ไม่รอคำตอบ
+  `GoOn` → `Tx::request_quit` (ถาม composer ถัดไปต่อ), `Stay` → `Tx::cancel_quit`. composer อื่นหรือสิ่งที่ต้องบอก (`Composer::is_telling`) ขึ้นมาแทนคำถาม = `Stay`
+  ไม่ให้ Ore ปิดตัวเองทีหลัง และไม่ทิ้งการปิดให้ค้างไร้คำตอบ. ปิดเครื่องบน Windows ไม่รอคำตอบ
 - **กลับมาเขียนต่อ (`composer::go_on(host, draft)`)** — Undo Send, Edit จาก Outbox และการส่งที่ถูกปฏิเสธ เปิด `Draft` ที่ถือไว้
   โดยตรง ไม่ผ่านเมลใน Drafts จึงไม่หายแม้ account ไม่มี Drafts
 - **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทีละไฟล์บน worker
@@ -2463,7 +2492,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **`Phase`** — `Held { until }` (รอให้ undo) → `Sending { tries, maybe_sent }` → ไปแล้ว (ออกจาก outbox, file สำเนาใน Sent ต่อ
   conversation) | `Retrying { at, tries, error, maybe_sent }` | `Unsent { tries, error, maybe_sent }`. `maybe_sent` ติดแล้วติดเลย:
   ฉบับที่อาจถึงไปแล้ว ส่งอีกครั้งแล้วต่อไม่ติดหรือถูกปฏิเสธ ก็ยังอาจถึงไปแล้วจากครั้งก่อน
-- **`SentCopy { id, draft, stamp, stage }`** — ไปแล้วจาก account ที่ server ไม่เก็บสำเนา (`!keeps_sent()`) และ Sent ของมันมีชื่อบน
+- **`SentCopy { id, draft, stamp, filed_as, stage }`** — ไปแล้วจาก account ที่ server ไม่เก็บสำเนา (`!keeps_sent()`) และ Sent ของมันมีชื่อบน
   server: สำเนาต้อง file ใน Sent ของ server ด้วย. `stage` คือ `request::Stage` (`Due { at, tries }` → `Asked { since, tries }`)
   ผ่าน `request::step` เหมือน request: `Tick` → ขอ, `Later` → รอ `wait_after(tries)`; ไม่แสดงใน Outbox (เมลไปแล้วสำหรับผู้ใช้)
   - `Failure` บอกว่าลองใหม่ได้ไหม: `Later` (ไม่มีเน็ต, server ยุ่งหรือล่ม) → `Retrying` 15 s แล้วเท่าตัวทุกครั้ง ไม่เกินชั่วโมง;
@@ -2494,13 +2523,15 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
     error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่, อื่น ๆ → ทิ้งแล้วคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file
     ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
-    ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน
+    ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน; ผู้ใช้ลบฉบับใน Sent ที่นี่ถาวรก่อน (`SentCopy::filed_as`) →
+    ไม่ file แล้ว (`leave_unfiled`) ไม่งั้นมันกลับมาจาก server
 - **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `choices.undo_send` (เลือกใน Settings: ปิด, 5–30 s) → notice
   "Sending…" + Undo และ ⌘Z (`Change::Send` ใน `History`) → `unsend` เอาคืนแล้วเปิด composer อีกครั้ง (`composer::go_on`)
-  - `poll_outbox` ทุก poll: รับผลจาก `Mailer` → `Came::Sent`: `delivered` แล้ว `Refresh` account นั้น (สำเนาใน Sent ของ server
+  - ทุก poll สองจังหวะ: `take_handed` ก่อน sync, `start_due` หลัง `poll_sync` (sync อาจเพิ่งถึง server และเร่งเมลที่รออยู่: ออกใน poll
+    เดียวกัน). `take_handed` รับผลจาก `Mailer` → `Came::Sent`: `delivered` แล้ว `Refresh` account นั้น (สำเนาใน Sent ของ server
     มาแทนตัวแทนที่ file ไว้ตอนส่ง; account ไม่มี Sent → notice ว่าส่งแล้วแต่ไม่มีสำเนาเก็บไว้) / `not_delivered(error.failure())` และ `Refresh` เมื่อ `wants_sign_in`
     (sync ของ account ตรวจ sign-in เอง: SMTP ที่ไม่รับรหัสไม่ได้แปลว่า IMAP ไม่รับ); `Came::Filed`: `copy_filed` แล้ว `Refresh` /
-    `copy_not_filed` (ทิ้งแล้ว → notice "“…” was sent, but its copy couldn’t be kept in Sent on the server. …"); `send_due` →
+    `copy_not_filed` (ทิ้งแล้ว → notice "“…” was sent, but its copy couldn’t be kept in Sent on the server. …"). `start_due`: `send_due` →
     ฉบับที่ออกเดินทางแล้ว undo ไม่ได้ notice ของมันจึงปิด → `start_on_their_way`: save ว่ามันกำลังไป แล้ว `Disk::note`;
     `hand_over` ให้ worker เมื่อ disk ตอบ `Done::Noted` ว่าเขียนแล้วเท่านั้น (Ore ที่ถูกตัดกลางทางจึงเปิดมาถามผู้ใช้ ไม่ส่งซ้ำเอง;
     save ที่ล้มก็ตอบ: ผู้ใช้รู้จาก `SaveFailed` แล้ว และ disk เต็มไม่ห้ามใครส่งเมล); `file_due` → `file_copy`.
@@ -2518,8 +2549,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     account) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
   - ปิด Ore (`App::close` → `finish_sending`, ก่อน save สุดท้าย) — ฉบับที่ยัง Held ไปเลย (`send_held` → `start_on_their_way`, รอ disk ด้วย `noted_by`): ไม่มีใคร
     undo ได้แล้ว และถ้ารอเปิดครั้งหน้ามันอาจออกช้าไปหลายวัน. ปิดรอผลของทุก job ที่ยังไม่กลับ (`Mailer::finish`, `Workers::wait`)
-    ไม่เกิน `CLOSE_WAIT` (10 s) แล้วเก็บผล (`take_in` ตัวเดียวกับ `poll_outbox` แต่ไม่ `Refresh`: เปิดครั้งหน้า sync เอง) — ฉบับที่
-    server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent"; ที่ยังไม่กลับเมื่อหมดเวลาค้าง `Sending` → `reopened` รอผู้ใช้
+    ไม่เกิน `CLOSE_WAIT` (10 s) แล้วเก็บผล (`take_in` ตัวเดียวกับ `take_handed` แต่ไม่ `Refresh`: เปิดครั้งหน้า sync เอง) — ฉบับที่
+    server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent"; สำเนาของฉบับที่เพิ่งไป file ใน Sent ของ server ต่อในเวลาที่เหลือ
+    (`file_due_copies`) ไม่รอเปิดครั้งหน้า; ที่ยังไม่กลับเมื่อหมดเวลาค้าง `Sending` → `reopened` รอผู้ใช้
 - **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`): ฉบับที่ลองแล้วไม่ไป
   (`Phase::has_failed`) และ draft ที่ server ไม่ยอมเก็บ (`refused_drafts`), เรียงตามความเร่ง (`Kind`): ฉบับที่ไม่ได้ส่ง → draft
   ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,
@@ -3475,8 +3507,10 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   Completions (`Authorization: Bearer`), Gemini `generateContent` (`x-goog-api-key`), Claude Messages (`x-api-key` +
   `anthropic-version`); `list_models` / `models` (เฉพาะ model ที่เขียน, ใหม่สุดก่อนเมื่อ provider บอก). app แปลง `Call` เป็น
   `ore_net::Request` ผ่าน `Http` เดียวกับ API อื่น (5 นาที, คำตอบไม่เกิน 96 MiB); `FetchError` / status → `Failure`
-  (`NotSetUp`, `NoKey`, `Keychain`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `Refused`,
-  `Unreachable`, `Unanswered`, `Garbled`) เป็นประโยคที่บอกผู้ใช้ได้เลย; `needs_setup()` → ปุ่ม Open Settings
+  (`NotSetUp`, `NoKey`, `Keychain`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `CutShort`,
+  `Refused`, `Unreachable`, `Unanswered`, `Garbled`) เป็นประโยคที่บอกผู้ใช้ได้เลย; `needs_setup()` → ปุ่ม Open Settings.
+  `CutShort(text)` = model หยุดเพราะชนเพดานความยาว (`finish_reason: length`, `max_tokens`, `MAX_TOKENS`): สรุป แปล แชต และ style
+  ใช้เท่าที่ได้ (`as_far_as_it_goes`) แต่การเขียนแทนข้อความของผู้ใช้ไม่ใช้ เพราะท้ายข้อความของเขาจะหายไปเงียบ ๆ
 - **prompt (`Task` → `Prompt`)** — `Summarize { conversation }` (transcript Markdown ของทั้ง conversation), `Write { instructions,
   context }`, `Rewrite { text, how, context }` (`Rewrite::ALL`: Improve, Proofread, Shorten, Formal, Friendly; และ
   `Translate(Language)`), `Translate { text, to }` (ข้อความของเมลหนึ่งฉบับ เป็นภาษาที่ผู้ใช้อ่าน); `Context` = ผู้เขียน,
@@ -3515,7 +3549,14 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   account ที่เมลนี้ส่งออกมี style guide: `style_of` = `Setup::style(style::kept_under(store, draft.from))`) แล้วตามด้วย Translate To › (`Rewrite::Translate(Language)`, เมนูย่อยของ
   `Language::ALL`; state ของเมนู = `Rewrites`: Closed / Open / Languages) โดยภาษาของเมลที่กำลังตอบขึ้นเป็นรายการตรง ๆ
   ("Translate to Japanese") เมื่อข้อความของผู้ใช้ยังไม่ได้อยู่ในภาษานั้น (`likely_language`). body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
-  ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ
+  ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ.
+  คำสั่งที่พิมพ์ไว้อยู่จนคำตอบถูกใส่จริง (ล้มหรือ Stop แล้วลองใหม่ได้โดยไม่ต้องพิมพ์ซ้ำ) และ Return ในช่องคำสั่งทำงานเมื่อปุ่ม Write
+  กดได้เท่านั้น (`can_write`)
+  - รูปแบบของข้อความไม่หายไปกับคำเดิม (`ore_core::formatting::written_over`): สิ่งที่ส่งให้ model คือ `Formatting::marked_up` (ลิงก์
+    เป็น `[คำ](address)`) และคำตอบใส่ผ่าน `Formatting::written_over` → `Writing::write_over`: ลิงก์กลับมาตาม address, รูปตามชื่อ
+    (model ทำตกไว้ → ต่อท้าย ไม่หาย), ตัวหนาและ mark อื่นตามคำที่ยังอยู่, รายการเมื่อจำนวนบรรทัดเท่าเดิมหรือทุกบรรทัดเป็นแบบเดียวกัน
+  - ข้อความที่ยาวเกิน `MOST_READ` ไม่ถูกตัดแล้วแทนทั้งก้อน: `Task::reads_all_it_replaces` เป็นเท็จ → ไม่ถาม บอกให้เลือกทีละส่วน
+    (`Failure::TooLong`) เหมือนคำตอบที่มาไม่จบ (`CutShort`)
 - **เขียนแบบฉัน (`ore_ai::style`, `settings/ai/style`)** — style เป็นของ **account**: style guide สั้น ๆ (ข้อความล้วน ไม่เกิน
   `MOST_GUIDE` = 1,200 ตัวอักษร) เก็บใน `Setup::styles` ใต้ address ของ account (`Change::Style { address, guide }`, prefs
   `ai.styles`; ว่าง = ลบ); alias ของ account ใช้ guide เดียวกัน (`style::kept_under(store, from)`). ไม่มีอะไรถูกเรียนเอง: section

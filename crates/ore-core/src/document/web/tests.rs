@@ -45,3 +45,9 @@ fn a_long_run_of_brackets_is_trimmed_in_one_pass() {
     let text = format!("https://x.example/{}", ")".repeat(200_000));
     assert_eq!(found(&text), ["https://x.example/"]);
 }
+
+#[test]
+fn a_mark_no_one_sees_ends_an_address() {
+    assert_eq!(found("ดูที่ https://x.example/a\u{200B}ครับ"), ["https://x.example/a"], "a zero-width space parts words");
+    assert_eq!(found("\u{202A}https://x.example/a\u{202C}, thanks"), ["https://x.example/a"]);
+}

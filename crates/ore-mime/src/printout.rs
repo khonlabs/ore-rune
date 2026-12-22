@@ -137,9 +137,9 @@ fn said(body: &Body, place: usize, html: &mut String) {
         body.html.as_deref().and_then(|page| enclosed(page, &format!("ore-page-{place}"), &HashSet::new(), picture));
     match page {
         Some(page) => {
-            if !page.styles.is_empty() {
+            for sheet in &page.sheets {
                 html.push_str("<style>");
-                html.push_str(&page.styles);
+                html.push_str(sheet);
                 html.push_str("</style>");
             }
             html.push_str(&page.page);

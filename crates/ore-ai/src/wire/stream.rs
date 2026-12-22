@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use super::{chat, gemini, messages, refusal};
+use super::{chat, gemini, is_cut_short, messages, refusal};
 use crate::provider::Dialect;
 use crate::{Failure, Provider};
 
@@ -49,6 +49,8 @@ pub(super) enum Heard {
 enum Ended {
     Declined,
     Unwritten,
+    /// The model had no room for more.
+    CutShort,
     Failed(Failure),
 }
 
@@ -99,6 +101,7 @@ impl Listening {
             Some(Ended::Failed(why)) => return Err(why),
             Some(Ended::Declined) => return Err(Failure::Declined),
             Some(Ended::Unwritten) if self.text.trim().is_empty() => return Err(Failure::Declined),
+            Some(Ended::CutShort) => return Err(Failure::CutShort(self.text.trim().to_owned())),
             Some(Ended::Unwritten) | None => {}
         }
         if !(200..300).contains(&status) {
@@ -153,6 +156,10 @@ impl Listening {
             Heard::Unwritten => self.ended = Some(Ended::Unwritten),
             Heard::Failed(why) => self.ended = Some(Ended::Failed(why)),
             Heard::Nothing => {}
+        }
+        // An event may say so along with the last words that fitted.
+        if self.ended.is_none() && is_cut_short(self.provider, &value) {
+            self.ended = Some(Ended::CutShort);
         }
     }
 }

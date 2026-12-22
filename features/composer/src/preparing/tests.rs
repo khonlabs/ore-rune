@@ -1,7 +1,7 @@
 use ore_core::{Answer, DraftId, MessageId};
 use rune::{Key, Runtime};
 
-use crate::tests::{Host, click, command, focused, message, only, read_original, settle, type_text, window};
+use crate::tests::{Host, click, command, compose, focused, message, only, read_original, settle, type_text, window};
 use crate::writing::Field;
 use crate::{Request, follow_reader, open};
 
@@ -35,6 +35,26 @@ fn what_is_typed_ahead_is_in_the_reply_as_it_starts_and_goes_on_from_there() {
     assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_some(), "kept at once");
     type_text(&mut rt, " for me.");
     assert!(only(&rt).draft.text.starts_with("Friday works for me."));
+}
+
+#[test]
+fn a_word_still_being_composed_ahead_is_in_the_reply_once() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday ");
+    compose(&mut rt, "にほん");
+    come(&mut rt);
+    assert!(only(&rt).draft.text.starts_with("Friday にほん"), "{:?}", only(&rt).draft.text);
+    type_text(&mut rt, "!");
+    assert!(only(&rt).draft.text.starts_with("Friday にほん!"), "{:?}", only(&rt).draft.text);
+}
+
+#[test]
+fn a_reply_starting_late_leaves_the_keyboard_where_the_person_took_it() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    rt.update(|_, tx| tx.blur());
+    settle(&mut rt);
+    come(&mut rt);
+    assert_eq!(focused(only(&rt)), None, "they went on elsewhere meanwhile");
 }
 
 #[test]
@@ -75,6 +95,25 @@ fn a_draft_written_elsewhere_isnt_typed_in_before_its_words_are_there() {
     settle(&mut rt);
     assert_eq!(only(&rt).draft.text, "Regards, Ann");
     assert_eq!(rt.state.saves, 0, "as it was");
+}
+
+#[test]
+fn a_draft_written_elsewhere_has_the_keyboard_as_it_starts_unless_the_person_took_it_away() {
+    for left in [false, true] {
+        let mut rt = window();
+        let elsewhere = message(&rt.state.store, "lunch-re@example.com");
+        rt.update(|host, _| assert!(open(host, Request::Edit(elsewhere))));
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("composer-1-opening"), "it holds the keyboard while it waits");
+        if left {
+            rt.update(|_, tx| tx.blur());
+            settle(&mut rt);
+        }
+        let composer = rt.state.reads[0].0;
+        rt.update(|host, _| read_original(host, composer, "Regards, Ann".to_owned()));
+        settle(&mut rt);
+        assert_eq!(focused(only(&rt)).is_none(), left);
+    }
 }
 
 #[test]

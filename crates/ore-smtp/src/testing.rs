@@ -2,21 +2,31 @@
 
 use std::io::{self, Read, Write};
 use std::iter;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ore_net::stream::{Private, Wait};
 
 use crate::Client;
 
-/// A connection whose server says `script`, and keeps what the client sends.
+/// A connection whose server says `script`, and keeps what the client sends and how long it waits.
 pub(crate) struct Wire {
     script: io::Cursor<Vec<u8>>,
     sent: Vec<u8>,
+    /// How long each wait asked for was to be, in turn.
+    pub(crate) waits: Arc<Mutex<Vec<Option<Duration>>>>,
+    /// Whether it refuses to wait any longer than it does.
+    pub(crate) impatient: bool,
 }
 
 impl Wire {
     pub(crate) fn new(script: &str) -> Self {
-        Self { script: io::Cursor::new(script.as_bytes().to_vec()), sent: Vec::new() }
+        Self {
+            script: io::Cursor::new(script.as_bytes().to_vec()),
+            sent: Vec::new(),
+            waits: Arc::default(),
+            impatient: false,
+        }
     }
 
     /// What the client sent, as text.
@@ -45,7 +55,11 @@ impl Write for Wire {
 impl Private for Wire {}
 
 impl Wait for Wire {
-    fn wait_up_to(&self, _: Option<Duration>) -> io::Result<()> {
+    fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()> {
+        if self.impatient {
+            return Err(io::Error::other("no longer"));
+        }
+        self.waits.lock().unwrap().push(limit);
         Ok(())
     }
 }

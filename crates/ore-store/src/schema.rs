@@ -43,6 +43,7 @@ const STEPS: &[Step] = &[
     // them still, in a table nothing reads (`note`); no other file gets one.
     |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
+    |c| Ok(c.execute_batch(V29)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -619,6 +620,16 @@ SELECT 1, max(id) FROM (
         AND (named.key = 'message' OR named.path = '$.numbers' OR named.path LIKE '%.messages')
 )
 HAVING max(id) IS NOT NULL;
+";
+
+/// What each draft and each message sent needs to go on as it was: the message a copy yet to be
+/// filed in Sent stands here as (ore_core's `SentCopy::filed_as`), what a server says a draft it
+/// changes in place says (`ServerCopy::wording`), and the name the person's file has, where the one
+/// its attachment shows was cleaned (NULL where it is the same). NULL of all kept before.
+const V29: &str = "
+ALTER TABLE outbox ADD COLUMN filed_as INTEGER;
+ALTER TABLE server_copy ADD COLUMN wording TEXT;
+ALTER TABLE attachment ADD COLUMN given_name TEXT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

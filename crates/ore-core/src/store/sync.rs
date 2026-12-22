@@ -13,7 +13,8 @@
 //! answer never came left there, and goes from the server; where every upload was answered, it was
 //! written elsewhere, by Ore on another computer or on the server's own page, and is a draft of its
 //! own ([`DraftsCopy`]). Once its server has its latest save, the draft goes when its copy does,
-//! deleted, sent or written over elsewhere.
+//! deleted, sent or written over elsewhere: under another name, as most servers do, or in place
+//! ([`Wording`]).
 //!
 //! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
 //! up to the present ([`Progress::caught_up`]): a first read and a reset read what was there
@@ -25,10 +26,10 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     AccountId, Applied, Category, Change, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole,
     Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
-    StoreError, SyncCursor, SyncScope, SyncState, Upload,
+    StoreError, SyncCursor, SyncScope, SyncState, Upload, Wording,
 };
 
-use super::{filing, message_id};
+use super::{filing, message_id, same_message_id};
 
 impl MailStore {
     /// Message `id`'s copy on its server, when it is synced.
@@ -210,10 +211,15 @@ impl MailStore {
         mailboxes: Vec<MailboxId>,
         vanished: &HashSet<&RemoteRef>,
     ) -> Option<Inserted> {
-        let copy =
-            ServerCopy { reference: header.reference.clone(), mailboxes: mailboxes.clone(), flags: header.flags };
+        let copy = ServerCopy {
+            reference: header.reference.clone(),
+            mailboxes: mailboxes.clone(),
+            flags: header.flags,
+            wording: None,
+        };
         match self.drafts_copy(account, &header, &mailboxes, vanished) {
             DraftsCopy::Of(id) => {
+                let copy = ServerCopy { wording: self.wording_to_keep(account, id, &header), ..copy };
                 if self.servers.copy(id).is_none() {
                     self.keep_copy(account, id, copy);
                     self.changed_here(id, header.received);
@@ -232,12 +238,14 @@ impl MailStore {
         let known = self.servers.named(account, &copy.reference);
         let new = arriving(account, header, mailboxes);
         match known.and_then(|id| self.messages.get(&id)) {
-            Some(message) if says_the_same(message, &new) => {
+            // Filed as a draft written here, it is that draft's copy no more, whatever it says.
+            Some(message) if !self.drafts.contains_key(&message.id) && says_the_same(message, &new) => {
                 let id = message.id;
                 // A server may say a message anew, and sorts it again where it sorts mail itself. Its
-                // size and list it says each time it lists it: one Ore kept before it kept those
-                // learns them so.
+                // size, its list and its Message-ID as written it says each time it lists it: one
+                // Ore kept before it kept those learns them so.
                 let said = Message {
+                    message_id: message_id(new.message_id),
                     preview: new.preview,
                     size: new.size.or(message.size),
                     list_id: new.list_id.or_else(|| message.list_id.clone()),
@@ -276,6 +284,21 @@ impl MailStore {
         None
     }
 
+    /// What `header` says, for later listings of the draft filed as message `id` to be held to:
+    /// none where a draft written over comes under another name, or while an upload is to replace
+    /// what the server has.
+    fn wording_to_keep(&self, account: AccountId, id: MessageId, header: &Header) -> Option<Wording> {
+        let in_place = self.account(account).is_some_and(|account| account.provider.changes_drafts_in_place());
+        (in_place && !self.is_uploading(id)).then(|| Wording::of(header))
+    }
+
+    /// Whether `header` says of the draft filed as message `id` what the server said of its copy
+    /// before: one written over in place elsewhere says otherwise.
+    fn says_as_before(&self, id: MessageId, header: &Header) -> bool {
+        let before = self.servers.copy(id).and_then(|copy| copy.wording.as_ref());
+        before.is_none_or(|wording| *wording == Wording::of(header))
+    }
+
     /// What the message `header` describes, filed in `mailboxes`, is to the drafts written here, by
     /// its name and by the draft's id its copies carry. `vanished` are the messages the server says
     /// are gone along with it.
@@ -292,7 +315,8 @@ impl MailStore {
             let Some(own) = self.drafts.get(&id) else { return DraftsCopy::Apart };
             // Sent on the server's own page, it may keep its name and is a draft no more.
             let is_draft = in_drafts || header.flags.contains(Flags::DRAFT);
-            let is_its_own = header.draft_id.as_ref() == Some(&own.id) || self.is_uploading(id);
+            let is_as_saved = || header.draft_id.as_ref() == Some(&own.id) && self.says_as_before(id, header);
+            let is_its_own = self.is_uploading(id) || is_as_saved();
             return if is_draft && is_its_own { DraftsCopy::Of(id) } else { DraftsCopy::Apart };
         }
         let Some(draft) = header.draft_id.as_ref().filter(|_| in_drafts) else { return DraftsCopy::Apart };
@@ -541,8 +565,8 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
 }
 
 /// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags,
-/// preview and size (said by one server, not another) may differ, as they change on a server while the message stays itself, and a server
-/// that lists no files leaves those listed here as they are.
+/// preview and size (said by one server, not another) may differ, as they change on a server while
+/// the message stays itself, and a server that lists no files leaves those listed here as they are.
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
     message.from == new.from
         && message.to == new.to
@@ -551,7 +575,10 @@ fn says_the_same(message: &Message, new: &NewMessage) -> bool {
         && message.reply_to == new.reply_to
         && message.subject == new.subject
         && message.received == new.received
-        && message.message_id == message_id(new.message_id.clone())
+        && match (&message.message_id, &message_id(new.message_id.clone())) {
+            (Some(id), Some(said)) => same_message_id(id, said),
+            (id, said) => id == said,
+        }
         && message.in_reply_to == new.in_reply_to
         && message.references == new.references
         && message.thread_hint == new.thread_hint

@@ -12,7 +12,7 @@
 //! A message the round names that Ore holds has its flags read again (a draft, which changes in
 //! place on Graph, is read again whole); one Ore lacks is listed when it came within the folder's
 //! mail here, and left to reading back when older. A message gone from the folder is looked for by
-//! its id: filed elsewhere now, or gone.
+//! its id: filed elsewhere now, or gone; a draft filed elsewhere is read again whole.
 //!
 //! The first round says what every message in the folder is, not what changed: it brings in what
 //! came while the folder was listed and sets the flags of what Ore holds. Each message the folder
@@ -23,7 +23,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ore_core::{
-    ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState, Timestamp,
+    ChangeSet, Header, MailboxRole, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState,
+    Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -365,7 +366,8 @@ impl Reader<'_> {
     }
 
     /// Where each of `ids`, messages Ore holds in the folder, is now, into `changes`: those filed
-    /// in another folder Ore shows are placed there, the rest vanish.
+    /// in another folder Ore shows are placed there, the rest vanish. One that left Drafts is read
+    /// again whole: sent elsewhere, it is no draft any more, and says what it was sent saying.
     fn locate(&self, ids: &[String], changes: &mut ChangeSet) -> Result<(), ServerError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -377,6 +379,8 @@ impl Reader<'_> {
             .iter()
             .map(|id| Item::get(format!("/me/messages/{}{}", segment(id), query(&[("$select", "parentFolderId")]))))
             .collect();
+        let drafts = self.folders.role(self.folder) == Some(MailboxRole::Drafts);
+        let mut sent = Vec::new();
         for (id, answer) in ids.iter().zip(self.api.batch(&items)?) {
             let reference = RemoteRef::new(id.as_str());
             let folder = match found(answer)? {
@@ -385,10 +389,14 @@ impl Reader<'_> {
             };
             match folder {
                 Some(folder) if folder == *self.folder => {}
+                Some(folder) if drafts && self.folders.shows(&folder) => sent.push(id.clone()),
                 Some(folder) if self.folders.shows(&folder) => changes.placements.push((reference, vec![folder])),
                 _ => changes.vanished.push(reference),
             }
         }
+        let (headers, gone) = fetch_known(self.api, self.folders, &sent, &self.state.known)?;
+        changes.upserts.extend(headers);
+        changes.vanished.extend(gone);
         Ok(())
     }
 }

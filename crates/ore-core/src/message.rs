@@ -184,7 +184,7 @@ pub struct Message {
     pub preview: String,
     pub received: Timestamp,
     pub flags: Flags,
-    /// The `Message-ID` header, without angle brackets.
+    /// The `Message-ID` header, without angle brackets, as the message has it: an answer names it so.
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
     /// The `References` header, oldest first.

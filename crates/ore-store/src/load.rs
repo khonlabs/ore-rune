@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ore_core::{
     Account, AccountId, Address, Attachment, Attachments, Body, Draft, DraftId, InlineImage, Mailbox, MailboxId,
     MessageId, NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, Server,
-    ServerCopy, Servers, Signature, SyncCursor, SyncScope,
+    ServerCopy, Servers, Signature, SyncCursor, SyncScope, Wording,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
@@ -220,13 +220,14 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
 /// Each synced message's copy on its server, with the mailboxes the server files it in.
 fn servers(connection: &Connection) -> Result<Vec<(MessageId, ServerCopy)>, Error> {
     let mut copies = Vec::new();
-    let mut statement = connection.prepare("SELECT message, name, flags FROM server_copy ORDER BY message")?;
+    let mut statement = connection.prepare("SELECT message, name, flags, wording FROM server_copy ORDER BY message")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let copy = ServerCopy {
             reference: RemoteRef::new(row.get::<_, String>(1)?),
             mailboxes: Vec::new(),
             flags: flags(row.get(2)?)?,
+            wording: row.get::<_, Option<String>>(3)?.map(Wording::new),
         };
         copies.push((MessageId(id(row.get(0)?)?), copy));
     }
@@ -308,7 +309,7 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
     }
 
     let mut statement = connection.prepare(
-        "SELECT a.message, a.name, a.mime_type, f.data
+        "SELECT a.message, coalesce(a.given_name, a.name), a.mime_type, f.data
          FROM attachment a JOIN draft d ON d.message = a.message
              LEFT JOIN file f ON f.message = a.message AND f.part = a.part
          ORDER BY a.message, a.position",

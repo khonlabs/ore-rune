@@ -115,6 +115,12 @@ impl Composer {
         matches!(self.asking, Some(Asking::Close | Asking::CloseWithoutFiles))
     }
 
+    /// Whether it tells the person something they are yet to read: a file that couldn't be attached,
+    /// or what it started without.
+    pub(crate) fn is_telling(&self) -> bool {
+        matches!(self.asking, Some(Asking::Alert { .. }))
+    }
+
     /// Whether Send is offered: someone is typed to send it to, and all it is to carry has come.
     /// Sending says what is wrong with what is typed rather than staying off without a reason.
     pub(crate) fn can_send(&self) -> bool {
@@ -124,7 +130,8 @@ impl Composer {
     /// Whether it holds anything of the person's own, that closing or leaving it would lose. An
     /// answer starts with who it goes to, its subject and what it encloses filled in, and with the
     /// files a forward carries, none of them theirs: what they wrote is, and whom they added or took
-    /// off, and the files they attached, come or on their way.
+    /// off, and the files they attached, come or on their way, and so is what they have the assistant
+    /// write.
     pub(crate) fn holds_theirs(&self) -> bool {
         let writing = match &self.stage {
             Stage::Preparing(preparing) => return preparing.says_anything(),
@@ -139,7 +146,7 @@ impl Composer {
             }
             Opened::New | Opened::Edit(_) => draft.has_content(),
         };
-        holds || !writing.coming.is_empty()
+        holds || !writing.coming.is_empty() || writing.assist.holds_theirs()
     }
 
     /// Gives the keyboard back to the field it was in last.
@@ -156,6 +163,11 @@ impl Composer {
             Stage::Writing(writing) => writing.blur(),
             Stage::Preparing(preparing) => preparing.ahead.focused = false,
         }
+    }
+
+    /// Whether the keyboard is where it is typed in ahead of its start.
+    fn is_typed_ahead_in(&self) -> bool {
+        matches!(&self.stage, Stage::Preparing(preparing) if preparing.ahead.focused)
     }
 
     /// The title bar's words.
@@ -395,13 +407,14 @@ impl Dock {
         }
     }
 
-    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it is in front.
+    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it waited with it. The
+    /// person may have gone on elsewhere meanwhile, to search say, and types there.
     pub(crate) fn start(&mut self, id: ComposerId, mut writing: Writing) {
-        let in_front = self.front() == Some(id);
         let Some(composer) = self.composer_mut(id) else { return };
-        if in_front {
+        if composer.is_typed_ahead_in() {
             writing.refocus();
         }
+        writing.comes_up = composer.seat == Seat::Inline;
         composer.stage = Stage::Writing(Box::new(writing));
     }
 
@@ -427,12 +440,20 @@ impl Dock {
     }
 
     /// Composer `id`, written under its conversation, moves to the corner: expanded there if it
-    /// was in front, with the keyboard where it was, minimized otherwise.
+    /// was in front, minimized otherwise. The keyboard stays where it is, in one of its fields or
+    /// elsewhere in the window. The menu of how it answers closes, as the corner has none.
     pub(crate) fn pop_out(&mut self, id: ComposerId) {
         let Some(composer) = self.composer_mut(id) else { return };
         composer.seat = Seat::Corner;
+        if let Some(writing) = composer.writing_mut() {
+            writing.comes_up = false;
+        }
+        if matches!(composer.asking, Some(Asking::Answering)) {
+            composer.asking = None;
+        }
         if self.shown == Shown::Inline(id) {
-            self.bring_forward(id);
+            self.listing_more = false;
+            self.shown = Shown::Corner(id);
         }
     }
 

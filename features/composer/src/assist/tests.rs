@@ -148,9 +148,9 @@ fn write_asks_as_the_person_told_it_and_puts_the_answer_in_as_one_step() {
     assert!(context.draft.is_empty() && context.quoted.is_empty());
     assert!(only(&rt).assist.is_working());
     assert!(rt.find("composer-1-assist-working").is_some());
-    assert!(only(&rt).assist.instructions.text.is_empty(), "told once");
 
     assert!(answer(&mut rt, FIRST, Ok("Hi Ploy,\n\nLunch on Friday?")));
+    assert!(only(&rt).assist.instructions.text.is_empty(), "done, they aren't told again");
     let writing = only(&rt);
     assert!(writing.draft.text.starts_with("Hi Ploy,\n\nLunch on Friday?"), "{:?}", writing.draft.text);
     assert!(writing.draft.text.ends_with("Nok\nOre team"), "the signature stays");
@@ -173,6 +173,50 @@ fn write_is_off_with_nothing_to_write_from() {
     click(&mut rt, "composer-1-assist-write");
     let [Task::Write { context, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
     assert_eq!(context.draft, "lunch fri? 12:30, the usual place", "written from the person's notes");
+}
+
+#[test]
+fn return_writes_no_more_than_the_button_it_stands_for() {
+    let mut rt = new_message(Offer::Ready);
+    click(&mut rt, "composer-1-assist");
+    rt.key(rune::KeyEvent { key: Key::Enter, mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.tasks.is_empty(), "there is nothing to write from");
+    assert_eq!(only(&rt).assist.phase, Phase::Open);
+
+    crate::tests::type_text(&mut rt, "Say hi");
+    rt.key(rune::KeyEvent { key: Key::Enter, mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.tasks.len(), 1);
+}
+
+#[test]
+fn what_the_person_told_it_is_there_to_tell_again_when_nothing_came_of_it() {
+    let mut rt = new_message(Offer::Ready);
+    click(&mut rt, "composer-1-assist");
+    tell(&mut rt, "Ask Ploy to lunch on Friday, the usual place");
+    let told = |rt: &Runtime<Host>| only(rt).assist.instructions.text.clone();
+
+    click(&mut rt, "composer-1-assist-write");
+    answer(&mut rt, FIRST, Err(Failure::Busy(String::new())));
+    click(&mut rt, "composer-1-assist-dismiss");
+    assert_eq!(told(&rt), "Ask Ploy to lunch on Friday, the usual place", "the provider was busy");
+
+    click(&mut rt, "composer-1-assist-write");
+    click(&mut rt, "composer-1-assist-stop");
+    assert_eq!(told(&rt), "Ask Ploy to lunch on Friday, the usual place", "they stopped it");
+}
+
+#[test]
+fn a_rewrite_leaves_what_the_person_was_about_to_tell_it() {
+    let mut rt = new_message(Offer::Ready);
+    write_own(&mut rt, "hey can u send the deck by fri");
+    click(&mut rt, "composer-1-assist");
+    tell(&mut rt, "Then ask about lunch");
+    click(&mut rt, "composer-1-assist-rewrite");
+    click(&mut rt, "composer-1-assist-rewrite-formal");
+    assert!(answer(&mut rt, FIRST, Ok("Could you send the deck by Friday?")));
+    assert_eq!(only(&rt).assist.instructions.text, "Then ask about lunch");
 }
 
 #[test]
@@ -360,4 +404,77 @@ fn the_menu_bar_offers_write_with_ai_once_a_provider_is_chosen() {
     assert!(offered(&rt));
     rt.update(|host, _| assert!(crate::assist(host)));
     assert_eq!(only(&rt).assist.phase, Phase::Open);
+}
+
+#[test]
+fn an_answer_cut_short_leaves_the_message_as_it_was() {
+    let mut rt = new_message(Offer::Ready);
+    write_own(&mut rt, "hey can u send the deck by fri, and the numbers");
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    click(&mut rt, "composer-1-assist-rewrite-formal");
+    assert!(answer(&mut rt, FIRST, Err(Failure::CutShort("Could you send the".to_owned()))));
+    assert!(only(&rt).draft.text.starts_with("hey can u send the deck by fri, and the numbers"));
+    assert!(texts(&rt).iter().any(|text| text.contains("Your message is as it was")), "{:?}", texts(&rt));
+}
+
+#[test]
+fn more_than_a_model_reads_at_once_isnt_written_over() {
+    let mut rt = new_message(Offer::Ready);
+    write_own(&mut rt, &"All of this matters. ".repeat(3_000));
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    click(&mut rt, "composer-1-assist-rewrite-shorten");
+    assert!(rt.state.tasks.is_empty(), "what it wouldn't read would be lost");
+    assert!(texts(&rt).iter().any(|text| text.contains("select part of it")), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_rewrite_keeps_the_pictures_links_and_lists_it_writes_over_and_takes_back_as_one_step() {
+    use ore_core::formatting::{Line, Mark, Marked};
+    use ore_core::{Formatting, InlineImage};
+
+    let text = "pls look at the plan\nlunch friday\n[image: cat.png]";
+    let plan = Mark::Link("https://ore.example/plan".to_owned());
+    let cat = Mark::Picture("ore_1_d1".to_owned());
+    let was = Formatting {
+        marks: vec![
+            Marked { range: 12..20, mark: plan.clone() },
+            Marked { range: 27..33, mark: Mark::Bold },
+            Marked { range: 34..50, mark: cat.clone() },
+        ],
+        lines: vec![Line::Paragraph, Line::Bullet(0)],
+    };
+    let mut rt = new_message(Offer::Ready);
+    let writing = writing_mut(&mut rt);
+    *writing.edit_mut(Field::Body) = crate::formatting::edit(text, &was);
+    let image =
+        InlineImage { content_id: "ore_1_d1".to_owned(), mime_type: "image/png".to_owned(), data: b"cat"[..].into() };
+    writing.draft.pictures.push(image);
+    writing.typed(Field::Body, 0.0);
+    writing.focus(Field::Body);
+    rt.invalidate();
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.formatting, was);
+
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    click(&mut rt, "composer-1-assist-rewrite-formal");
+    let [Task::Rewrite { text: read, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!(read, "pls look at [the plan](https://ore.example/plan)\nlunch friday\n[image: cat.png]");
+
+    let formal = "Please review [our plan](https://ore.example/plan).\nLunch is on friday.\n[image: cat.png]";
+    assert!(answer(&mut rt, FIRST, Ok(formal)));
+    let draft = &only(&rt).draft;
+    assert_eq!(draft.text, "Please review our plan.\nLunch is on friday.\n[image: cat.png]");
+    let marks: Vec<_> = draft.formatting.marks.iter().map(|m| (&draft.text[m.range.clone()], &m.mark)).collect();
+    assert_eq!(marks, [("our plan", &plan), ("friday", &Mark::Bold), ("[image: cat.png]", &cat)]);
+    assert_eq!(draft.formatting.lines, [Line::Paragraph, Line::Bullet(0)]);
+    assert_eq!(only(&rt).edit(Field::Body).selected().len(), draft.text.len(), "what came is selected");
+
+    writing_mut(&mut rt).focus(Field::Body);
+    rt.invalidate();
+    settle(&mut rt);
+    command(&mut rt, Key::Command('z'), false, false);
+    assert_eq!((&only(&rt).draft.text[..], &only(&rt).draft.formatting), (text, &was), "one step");
 }

@@ -227,3 +227,25 @@ fn a_line_break_in_an_item_is_kept_in_it() {
     let draft = &only(&rt).draft;
     assert_eq!(of(&edit(&draft.text, &draft.formatting)), draft.formatting, "and opens again as it was");
 }
+
+#[test]
+fn what_is_put_over_a_list_goes_on_in_its_items_and_undoes_as_one_step() {
+    let was = Formatting { marks: Vec::new(), lines: vec![Line::Bullet(0), Line::Continued, Line::Bullet(0)] };
+    let mut body = edit("lunch\nat noon\nplan", &was);
+    put_over(&mut body, 0..18, "Lunch\nAt noon\nThe plan", &was);
+    assert_eq!((body.text.as_str(), of(&body)), ("Lunch\nAt noon\nThe plan", was.clone()));
+    assert_eq!(body.selected(), "Lunch\nAt noon\nThe plan");
+    body.undo();
+    assert_eq!((body.text.as_str(), of(&body)), ("lunch\nat noon\nplan", was.clone()));
+    body.redo();
+    assert_eq!((body.text.as_str(), of(&body)), ("Lunch\nAt noon\nThe plan", was));
+}
+
+#[test]
+fn words_put_over_part_of_a_line_leave_the_line_and_what_is_beside_them() {
+    let bold = |range| Marked { range, mark: Mark::Bold };
+    let was = Formatting { marks: vec![bold(0..5)], lines: vec![Line::Bullet(0)] };
+    let mut body = edit("Lunch on friday", &was);
+    put_over(&mut body, 9..15, "Friday", &Formatting::default());
+    assert_eq!((body.text.as_str(), of(&body)), ("Lunch on Friday", was));
+}

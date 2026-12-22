@@ -86,7 +86,7 @@ impl MailStore {
         let changes = self.changes(intent)?;
         if intent.action == Action::DeleteForever {
             for &id in &intent.messages {
-                self.doom(id, now);
+                self.depart(id, now);
                 self.remove(id);
             }
             return Ok(Undo::default());

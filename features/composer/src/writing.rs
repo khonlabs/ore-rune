@@ -174,6 +174,10 @@ pub(crate) struct Writing {
     /// names of who it goes to: once the person asks, or the keyboard goes to one, and from the
     /// start while it goes to no one yet.
     pub(crate) shows_recipients: bool,
+    /// An answer written under its conversation comes up there: the page brings all of it into view
+    /// ([`inline`](crate::inline)), so the field with the keyboard doesn't scroll to its caret, which
+    /// would cut that short.
+    pub(crate) comes_up: bool,
 }
 
 impl Writing {
@@ -205,6 +209,7 @@ impl Writing {
             shows_enclosure,
             shows_formatting: true,
             shows_recipients: resume == Field::To,
+            comes_up: false,
         }
     }
 
@@ -254,9 +259,15 @@ impl Writing {
     }
 
     /// The keyboard left `field` at `now`: each entry there that names an address is a chip now, as
-    /// in Gmail.
+    /// in Gmail, and whom it suggested for the one being typed goes.
     pub(crate) fn left(&mut self, field: Field, now: f64) {
-        if field.takes_people() && recipients::chip(self.edit_mut(field), true) {
+        if !field.takes_people() {
+            return;
+        }
+        if self.suggesting.shows(field) {
+            self.suggesting = Suggesting::Hidden;
+        }
+        if recipients::chip(self.edit_mut(field), true) {
             self.changed(field, now);
         }
     }
@@ -336,22 +347,38 @@ impl Writing {
         self.saving.step(Event::Tick { now })
     }
 
-    /// Takes all its fields hold into the draft, for it to go as they show it, each address in them a
-    /// chip: the person is done with them. True when that changed it.
+    /// Takes all its fields show into the draft, for it to go as the person sees it, each address a
+    /// chip. The person is done with them. True when that changed it.
     pub(crate) fn settle(&mut self) -> bool {
-        let mut changed = self.take_formatting();
+        let mut changed = self.take_unfinished();
         for field in Field::ALL.into_iter().filter(|field| field.takes_people()) {
             changed |= recipients::chip(self.edit_mut(field), true) && self.take(field);
         }
         changed
     }
 
+    /// Takes into the draft what the person did that it has yet to hear of: the formatting they gave
+    /// it, and a word an input method still composes, which is no field's text until it is finished.
+    /// True when that changed it.
+    fn take_unfinished(&mut self) -> bool {
+        let mut changed = self.take_formatting();
+        for field in Field::ALL {
+            changed |= self.edit_mut(field).finish_composition() && self.take(field);
+        }
+        changed
+    }
+
     /// Its composer is leaving it, closing or the window quitting: whether to keep the draft first.
-    /// An address settled as it is left is worth keeping, but not putting back in Drafts what left.
+    /// Files still on their way, and what the assistant writes, are waited for no longer. An address
+    /// settled as it is left is worth keeping, but not putting back in Drafts what left.
     pub(crate) fn leave(&mut self) -> Effect {
-        let settled = self.settle();
+        self.coming.clear();
+        self.assist = Assist::default();
+        // What they did last is their own, and here alone even where the draft has left Drafts.
+        let did = if self.take_unfinished() { self.saving.step(Event::Changed) } else { Effect::None };
+        let settled = self.settle() && !self.has_left();
         let effect = self.saving.step(Event::Leave);
-        if settled && !self.has_left() { Effect::Save } else { effect }
+        if settled || did == Effect::Save { Effect::Save } else { effect }
     }
 
     /// Whether what was kept of it left Drafts by other hands, and the person is yet to say whether to
@@ -362,8 +389,9 @@ impl Writing {
 
     /// Takes up what the person typed ahead of its start in `ahead`: it goes on in `field`, where they
     /// typed it, the caret where it was in it. Kept at once ([`Event::Changed`]), as it was kept
-    /// nowhere yet.
-    pub(crate) fn take_up(&mut self, field: Field, ahead: &TextEdit) -> Effect {
+    /// nowhere yet. A word they still compose there is finished, as in any field left.
+    pub(crate) fn take_up(&mut self, field: Field, mut ahead: TextEdit) -> Effect {
+        ahead.finish_composition();
         if ahead.text.is_empty() {
             return Effect::None;
         }
@@ -387,6 +415,21 @@ impl Writing {
         });
         self.body.set_selection(target.start, target.start + text.len());
         self.typed(Field::Body, now);
+    }
+
+    /// Puts `answer`, which the assistant wrote over `target` having read it as
+    /// [`marked_up`](Self::marked_up) says it, in its place at `now`, with what it keeps of the formatting
+    /// and the pictures there: one step ⌘Z takes back, and selected, as [`put`](Self::put) leaves it.
+    pub(crate) fn write_over(&mut self, target: Range<usize>, answer: &str, now: f64) {
+        let was = formatting::of(&self.body);
+        let (text, formatted) = was.written_over(&self.body.text, target.clone(), answer);
+        formatting::put_over(&mut self.body, target, &text, &formatted);
+        self.typed(Field::Body, now);
+    }
+
+    /// What `range` of the message says, for the assistant to write over.
+    pub(crate) fn marked_up(&self, range: Range<usize>) -> String {
+        formatting::of(&self.body).marked_up(&self.body.text, range)
     }
 
     /// Puts `text`, written for the person outside the composer, in the message at `now`: over

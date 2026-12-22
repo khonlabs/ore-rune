@@ -148,6 +148,13 @@ impl MailStore {
         }
     }
 
+    /// Has `message` leave its account's server at `now`, as it leaves the account here for good: its
+    /// copy there, and, of a message sent, the one Ore was yet to file in Sent.
+    pub(super) fn depart(&mut self, message: MessageId, now: Timestamp) {
+        self.doom(message, now);
+        self.leave_unfiled(message);
+    }
+
     /// Whether `message` is a draft, written here or elsewhere: filed in its account's Drafts, and
     /// not thrown away, as Gmail keeps the one in its Trash a draft of its kind. One is gone on
     /// with, not answered.

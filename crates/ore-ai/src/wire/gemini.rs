@@ -43,6 +43,11 @@ pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String,
     (endpoint.join(&format!("models/{model}:streamGenerateContent?alt=sse")), body)
 }
 
+/// Whether `value`, an answer or an event of one coming, says the model stopped for want of room.
+pub(super) fn is_cut_short(value: &Value) -> bool {
+    value["candidates"][0]["finishReason"] == "MAX_TOKENS"
+}
+
 /// The text of the first candidate's parts, its thoughts left out.
 pub(super) fn answer(value: &Value) -> Result<String, Failure> {
     if value["promptFeedback"]["blockReason"].is_string() {

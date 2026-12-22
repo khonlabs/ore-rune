@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
+use icu_normalizer::ComposingNormalizerBorrowed;
 use ore_core::{Address, Envelope, InlineImage, OutgoingAttachment, OutgoingMessage, Stamp, addr_spec, single_line};
 
 use crate::address;
@@ -366,14 +367,21 @@ fn attachment_entity(attachment: &OutgoingAttachment) -> Entity {
         }
         None => (mime_type, "base64", transfer::encode_base64_lines(&attachment.data)),
     };
+    let charset = if in_utf8(&mime_type, &attachment.data) { " charset=utf-8;" } else { "" };
     Entity {
         headers: vec![
-            format!("Content-Type: {mime_type}; {name}"),
+            format!("Content-Type: {mime_type};{charset} {name}"),
             format!("Content-Disposition: attachment; {filename}"),
             format!("Content-Transfer-Encoding: {encoding}"),
         ],
         content: vec![content],
     }
+}
+
+/// Whether `data` is text beyond ASCII, written in UTF-8: a text that doesn't say how it is written
+/// is read as ASCII (RFC 2046 §4.1.2), or as whatever its reader guesses.
+fn in_utf8(mime_type: &str, data: &[u8]) -> bool {
+    mime_type.starts_with("text/") && !data.is_ascii() && std::str::from_utf8(data).is_ok()
 }
 
 fn multipart(subtype: &str, parts: Vec<Entity>, boundaries: &mut Boundaries) -> Entity {
@@ -417,9 +425,10 @@ pub(crate) fn seven_bit_text(data: &[u8]) -> Option<String> {
 
 /// `key="name"` for a short plain-ASCII file name; otherwise RFC 2231 sections of percent-encoded
 /// UTF-8 (`key*0*=UTF-8''…; key*1*=…`), so no header line holds a line break, 8-bit bytes or more
-/// than 998 octets.
+/// than 998 octets. Its letters go composed (NFC): macOS takes them apart, and Windows shows them so.
 pub(crate) fn parameter(key: &str, name: &str) -> String {
-    let cleaned = single_line(name);
+    let single = single_line(name);
+    let cleaned = ComposingNormalizerBorrowed::new_nfc().normalize(&single);
     let name = match cleaned.trim() {
         "" => "attachment",
         trimmed => trimmed,

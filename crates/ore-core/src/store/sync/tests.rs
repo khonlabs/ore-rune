@@ -133,7 +133,7 @@ fn a_change_set_brings_mail_filed_where_its_server_files_it() {
     assert_eq!(message.preview, "What 1 says");
     assert_eq!(
         store.server_copy(one),
-        Some(&ServerCopy { reference: reference("1"), mailboxes: vec![inbox], flags: Flags::empty() })
+        Some(&ServerCopy { reference: reference("1"), mailboxes: vec![inbox], flags: Flags::empty(), wording: None })
     );
 }
 

@@ -185,6 +185,22 @@ fn a_draft_changed_in_place_is_read_again_whole() {
 }
 
 #[test]
+fn a_draft_sent_elsewhere_is_read_again_whole_where_it_went() {
+    let graph = Graph::new();
+    let mut held = Held::of("f-drafts");
+    let draft = graph.put(&message("Me <me@outlook.com>", "Plans", "d@x"), "f-drafts", at(0));
+    held.sync(&graph);
+
+    // Sent from a phone, say: Outlook keeps its name, and what it says may have changed on the way.
+    graph.move_to(&draft, "f-sentitems");
+    let read = held.sync(&graph);
+
+    assert_eq!(upserted(&read), vec![draft.clone()], "not only placed there");
+    assert_eq!(read[0].upserts[0].mailboxes, vec![RemoteMailboxId::new("f-sentitems")]);
+    assert!(read.iter().all(|changes| changes.placements.is_empty()));
+}
+
+#[test]
 fn messages_that_left_the_folder_before_its_first_round_are_found_where_they_went() {
     let (graph, ids) = filled(3);
     let mut held = Held::of(INBOX);

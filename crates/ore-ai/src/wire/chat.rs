@@ -61,6 +61,11 @@ pub(super) fn heard(value: &Value) -> Heard {
     }
 }
 
+/// Whether `value`, an answer or an event of one coming, says the model stopped for want of room.
+pub(super) fn is_cut_short(value: &Value) -> bool {
+    value["choices"][0]["finish_reason"] == "length"
+}
+
 /// The text of the first choice.
 pub(super) fn answer(value: &Value) -> Result<String, Failure> {
     let choice = &value["choices"][0];

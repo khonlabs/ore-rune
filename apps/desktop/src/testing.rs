@@ -126,8 +126,30 @@ pub(crate) fn tap_tab(rt: &mut Runtime<App>, label: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+/// Runs frames until `key` holds still, as it moves when the page glides to an answer: what a hand
+/// presses has come to rest.
+fn rest(rt: &mut Runtime<App>, key: &str) {
+    let place = |rt: &Runtime<App>| {
+        rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect)
+    };
+    let mut was = place(rt);
+    for _ in 0..180 {
+        rt.frame(1.0 / 60.0);
+        let now = place(rt);
+        let still = match (was, now) {
+            (Some(was), Some(now)) => was.iter().zip(now).all(|(was, now)| (was - now).abs() < 0.5),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        if still {
+            return;
+        }
+        was = now;
+    }
+}
+
 /// Clicks `key` and lets what that asked for come in.
 pub(crate) fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
+    rest(rt, key);
     rt.click(key);
     settle(rt, woken);
 }

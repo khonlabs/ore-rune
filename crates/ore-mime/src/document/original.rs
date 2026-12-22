@@ -56,19 +56,18 @@ pub fn original(
 ) -> Original {
     let tree = Tree::parse(html);
     let mut view = View::new(scheme, sources.to_vec(), address);
-    let (styles, mut body) = written(&tree, &mut view);
+    let (sheets, mut body) = written(&tree, &mut view);
     if body.is_empty() {
         body.push_str("<body></body>");
     }
-    Original { styles, body, sources: view.sources }
+    Original { styles: sheets.concat(), body, sources: view.sources }
 }
 
-/// The page `tree` written out for `target`: its style sheets as one, and its elements.
-pub(super) fn written<T: Target>(tree: &Tree, target: &mut T) -> (String, String) {
-    let mut sheets = String::new();
-    for (media, text) in tree.sheets() {
-        sheets.push_str(&sheet(media, &text, target));
-    }
+/// The page `tree` written out for `target`: each of its style sheets that says something there, and
+/// its elements.
+pub(super) fn written<T: Target>(tree: &Tree, target: &mut T) -> (Vec<String>, String) {
+    let sheets = tree.sheets().map(|(media, text)| sheet(media, &text, target)).filter(|sheet| !sheet.is_empty());
+    let sheets = sheets.collect();
     let mut writer = Writer { target, page: String::new(), closes: Vec::new(), after_pre: false };
     tree.read(&mut writer);
     (sheets, writer.page)
