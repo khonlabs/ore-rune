@@ -44,5 +44,6 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   (`quit_for_update`); ตอนปิด (`App::close`) `quitting()` + `finish_quit()` ให้ของที่ Ready เข้าที่ก่อน process จบ (Rune จบแบบ
   fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`PROGRESS_DUE`) ให้ bar เดิน (updater ปลุก
   หน้าต่างทุก step เฉพาะตอนผู้ใช้กด Check Now); headless ไม่แตะ feed: scene `settings-updates` และ `update-ready` ใช้ `Demo`
-  (`Platform` ที่ดาวน์โหลดเป็นขั้น ๆ แล้วใส่ได้). Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง และ
-  `set_app_icon_resource(1)`; release ไม่มี console window
+  (`Platform` ที่ดาวน์โหลดเป็นขั้น ๆ แล้วใส่ได้). Windows: `set_app_icon_resource(1)`; release ไม่มี console window.
+  Linux: Ore ที่ update เปิดขึ้นมาแทนรอตัวเก่าจบใน `rune::single_instance` ซึ่ง `run()` เรียกก่อนแตะเมล (ดู
+  [เมลบน disk](../storage/database.md))

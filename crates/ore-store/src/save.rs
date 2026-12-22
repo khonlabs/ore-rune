@@ -20,7 +20,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
 use crate::enclosures::{self, Pictures};
 use crate::pictures::{self, Holder};
-use crate::{Error, chats, mutes, outbox, requests, scrub, search, secrets, snoozes};
+use crate::{Error, chats, deeds, mutes, outbox, requests, scrub, search, secrets, snoozes};
 use crate::{filters, formattings, sorted};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -47,11 +47,11 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
         tx.prepare_cached("DELETE FROM account WHERE id = ?1")?.execute([key(id.0)?])?;
         scrub::owe(tx)?;
     }
+    if let Some(last) = changes.last_mailbox() {
+        last_given(tx, "last_mailbox", last.0)?;
+    }
     if let Some(last) = changes.last_message() {
-        tx.prepare_cached(
-            "INSERT INTO last_message (only, id) VALUES (1, ?1) ON CONFLICT (only) DO UPDATE SET id = ?1",
-        )?
-        .execute([key(last.0)?])?;
+        last_given(tx, "last_message", last.0)?;
     }
     for (id, record) in changes.bodies() {
         body(tx, id, record)?;
@@ -60,6 +60,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     requests::save(tx, changes)?;
     snoozes::save(tx, changes)?;
     mutes::save(tx, changes)?;
+    deeds::save(tx, changes)?;
     secrets::save(tx, changes)?;
     for (account, read, progress) in changes.progress() {
         self::progress(tx, account, read, progress)?;
@@ -75,6 +76,13 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
         )?
         .execute(params![key(id.0)?, part, data])?;
     }
+    Ok(())
+}
+
+/// Keeps `last`, the last id given, in `table`.
+fn last_given(tx: &Transaction<'_>, table: &str, last: u64) -> Result<(), Error> {
+    let keep = format!("INSERT INTO {table} (only, id) VALUES (1, ?1) ON CONFLICT (only) DO UPDATE SET id = ?1");
+    tx.prepare_cached(&keep)?.execute([key(last)?])?;
     Ok(())
 }
 

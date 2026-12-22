@@ -376,12 +376,14 @@ fn what_the_person_changes_is_answered_before_anything_in_doubt_is_read_again() 
     let mut session = server.session();
     let job = syncing.wake(&mut store, at(15)).unwrap();
     assert!(matches!(&job, Job::Perform { calls, .. } if calls.len() == 1), "{job:?}");
+    assert!(syncing.is_handing_over());
     let turn = syncing.finished(&mut store, run(&mut session, job), at(15));
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
     assert_eq!(store.waiting_since(m1), None, "answered, with m2 still in doubt");
     assert!(!store.message(m2).unwrap().is_read());
 
     assert_eq!(turn.job, Some(Job::Reread(vec![reference("m2")])));
+    assert!(!syncing.is_handing_over(), "no one waits for that");
     work(&mut syncing, &mut store, &server, turn.job, at(15));
     assert!(store.message(m2).unwrap().is_read());
     assert_eq!(syncing.next_wake(&store), Some(at(0) + FULL_PASS_EVERY), "nothing is in doubt any longer");

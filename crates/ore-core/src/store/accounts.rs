@@ -66,7 +66,7 @@ impl MailStore {
             self.journal.secrets_to_forget.insert(account.id);
         }
         self.accounts.push(account);
-        self.next_mailbox = mailboxes.iter().map(|m| m.id.0).fold(self.next_mailbox, u64::max);
+        self.last_mailbox = mailboxes.iter().map(|m| m.id.0).fold(self.last_mailbox, u64::max);
         self.mailboxes.extend(mailboxes);
         self.sort_mailboxes();
         self.revision += 1;
@@ -110,9 +110,9 @@ impl MailStore {
 
     /// Forgets account `id` and all it holds: its mailboxes, its messages with their bodies,
     /// files, drafts and copies on the server, how far the server was read, what the server was
-    /// yet to be asked, and what it has in the outbox or has yet to file in its server's Sent, of
-    /// which [`pending_work`](Self::pending_work) says what is here alone. Its server keeps its
-    /// own copy. Its secret is listed to forget.
+    /// yet to be asked, what was done to its conversations whole, and what it has in the outbox or
+    /// has yet to file in its server's Sent, of which [`pending_work`](Self::pending_work) says what
+    /// is here alone. Its server keeps its own copy. Its secret is listed to forget.
     pub fn remove_account(&mut self, id: AccountId) -> Result<(), StoreError> {
         let position = self.position(id).ok_or(StoreError::UnknownAccount(id))?;
         let mailboxes: Vec<MailboxId> = self.mailboxes_of(id).map(|m| m.id).collect();
@@ -124,6 +124,7 @@ impl MailStore {
         self.snoozes.retain(|message, _| !messages.contains(message));
         self.mutes.retain(|message| !messages.contains(message));
         let (scopes, doomed) = self.servers.forget_account(id, &messages);
+        self.journal.deeds.extend(self.deeds.forget_account(id));
         self.index.forget(id, &mailboxes);
         self.threads.forget(id);
         self.mailboxes.retain(|m| m.account != id);

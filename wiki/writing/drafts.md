@@ -127,7 +127,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ลิงก์ในเมล: `open_link` ส่ง `Destination::Mail` มาที่นี่แทนการเปิดด้วย app อื่น
   - ระบบเปิดลิงก์ด้วย Ore: `AppSpec::on_open_url` → `App::open_url` (บน macOS ลิงก์ที่ launch Ore มาก่อน frame แรก)
   - `MailEvent::Write(prefill)`: เมลยังโหลดไม่เสร็จ (`Mail::Opening(waiting)`) ลิงก์รอในนั้นตามลำดับ แล้ว `Loaded` → `MailEffect::Write`
-    → `App::write_links` เปิดทีละอัน; เปิดเมลไม่ได้ (`Failed`/`Unopened` ทั้งที่รออยู่และที่มาทีหลัง) → `MailEffect::Unwritten`
+    → `App::write_links` เปิดทีละอัน; เปิดเมลไม่ได้ (`Failed`/`Unopened`/`InUse` ทั้งที่รออยู่และที่มาทีหลัง) → `MailEffect::Unwritten`
     → notice "Ore can’t open its mail right now…" แทนการทิ้งเงียบ ๆ; ไม่มี account ให้ส่งจาก → "Add an account first…"
   - ทั้งสองทางปิด Settings ก่อน (`App::close_settings`, ตัวเดียวกับที่ notification และ alert ใช้): Settings คลุมทั้งหน้าต่าง
     composer หรือ notice จะจมอยู่ข้างหลัง

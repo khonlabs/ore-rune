@@ -6,15 +6,16 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Attachment, Attachments, Body, Deletion, Discarded, Draft, Labeled, Mailbox, MailboxId,
-    MailboxRole, Message, MessageId, NewMessage, Organization, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef,
-    Request, Scope, SentCopy, ServerCopy, SyncScope, ThreadId, Unsendable, Upload,
+    Account, AccountId, Attachment, Attachments, Body, Discarded, Draft, Labeled, Mailbox, MailboxId, MailboxRole,
+    Message, MessageId, NewMessage, Organization, OutboxId, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy,
+    ThreadId, Unsendable,
 };
 
 mod accounts;
 mod apply;
 mod conversations;
 mod copies;
+mod deeds;
 mod doubt;
 mod drafts;
 mod filtering;
@@ -28,6 +29,7 @@ mod muting;
 mod outbox;
 mod people;
 mod requests;
+mod saving;
 mod scheduled;
 mod search;
 mod servers;
@@ -45,13 +47,16 @@ mod tests;
 pub use accounts::PendingWork;
 pub use apply::Undo;
 pub use conversations::{Gathered, Gathering};
+pub use deeds::{Deed, DeedId};
 pub use journal::{AccountRecord, Changes};
 pub use moving::Seen;
+pub use saving::Saved;
 pub use sorting::TabCounts;
 pub use threading::{base_subject, normalize_message_id};
 
+use deeds::Deeds;
 use index::Index;
-use journal::{Journal, MessageRecord, OutboxRecord};
+use journal::Journal;
 use servers::Servers;
 pub(crate) use threading::same_message_id;
 use threading::{Named, Threads, bare_message_id};
@@ -174,10 +179,14 @@ pub struct MailStore {
     snoozes: BTreeMap<MessageId, Timestamp>,
     /// The messages muted with their conversations.
     mutes: BTreeSet<MessageId>,
+    /// What was done to conversations whole, to be done to what of them Ore lacks.
+    deeds: Deeds,
     index: Index,
     threads: Threads,
     journal: Journal,
-    next_mailbox: u64,
+    /// The last id a mailbox was given, whether it is still here or not: none is given twice, as
+    /// a filter that files mail under a label may outlast the label, and must never name another.
+    last_mailbox: u64,
     /// The last id a message was given, whether it is still here or not: none is given twice, as
     /// what names a message outside the store (a chat that read it, a notification that tells of
     /// it) may outlast it, and must never name another.
@@ -188,178 +197,9 @@ pub struct MailStore {
     text_revision: u64,
 }
 
-/// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Saved {
-    /// Each account with its mailboxes, the accounts in sidebar order.
-    pub accounts: Vec<(Account, Vec<Mailbox>)>,
-    /// Each message with the id it was given.
-    pub messages: Vec<(MessageId, NewMessage)>,
-    /// Each draft written here, with the message it is filed as.
-    pub drafts: Vec<(MessageId, Draft)>,
-    /// The messages sent and not yet gone, each as it stood when it was saved.
-    pub outbox: Vec<Queued>,
-    /// The messages gone whose copy for Sent was yet to be filed on their server.
-    pub sent_copies: Vec<SentCopy>,
-    /// Each synced message's copy on its server.
-    pub servers: Vec<(MessageId, ServerCopy)>,
-    /// How far each account's server has been read, scope by scope.
-    pub progress: Vec<(AccountId, SyncScope, Progress)>,
-    /// The change each synced message's server was being asked to make.
-    pub requests: Vec<(MessageId, Request)>,
-    /// When each synced message was last changed here beyond what its server had been asked.
-    pub waiting: Vec<(MessageId, Timestamp)>,
-    /// The messages deleted for good here that their servers may have still, by their names there.
-    pub doomed: Vec<(AccountId, RemoteRef, Deletion)>,
-    /// Where uploading each draft written here stood whose latest save its server lacked.
-    pub uploads: Vec<(MessageId, Upload)>,
-    /// The accounts not here whose secret the system's credential store was yet to forget.
-    pub secrets_to_forget: Vec<AccountId>,
-    /// When each snoozed message was to come back to its inbox.
-    pub snoozes: Vec<(MessageId, Timestamp)>,
-    /// The messages muted with their conversations.
-    pub mutes: Vec<MessageId>,
-    /// The last id a message was given, one gone since among them.
-    pub last_message: Option<MessageId>,
-}
-
 impl MailStore {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// A store holding what was `saved`, its conversations and lists worked out again as each
-    /// message first came, in the order they came. A message that was on its way out may have
-    /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)); what a
-    /// server was being asked is asked again ([`Stage::reopened`](crate::Stage::reopened)). Having come from where it was
-    /// saved, none of it is a change to save, but for a draft that came with fewer files than it was
-    /// saved with ([`list_files_left`](Self::list_files_left)).
-    pub fn restore(saved: Saved) -> Result<Self, StoreError> {
-        let mut store = Self::new();
-        for (account, mailboxes) in saved.accounts {
-            store.add_account(account, mailboxes)?;
-        }
-        let mut messages = saved.messages;
-        messages.sort_by_key(|(id, _)| *id);
-        for (id, message) in messages {
-            if store.messages.contains_key(&id) {
-                return Err(StoreError::DuplicateMessage(id));
-            }
-            store.insert(id, message)?;
-        }
-        for (id, draft) in saved.drafts {
-            match store.messages.get(&id) {
-                Some(message) if message.account == draft.account => store.drafts.insert(id, draft),
-                _ => return Err(StoreError::UnknownMessage(id)),
-            };
-        }
-        for queued in saved.outbox {
-            store.restore_queued(queued)?;
-        }
-        for copy in saved.sent_copies {
-            store.restore_sent_copy(copy)?;
-        }
-        for (id, copy) in saved.servers {
-            store.restore_copy(id, copy)?;
-        }
-        for (account, scope, progress) in saved.progress {
-            store.restore_progress(account, scope, progress)?;
-        }
-        for (id, request) in saved.requests {
-            store.restore_request(id, request)?;
-        }
-        for (id, since) in saved.waiting {
-            store.restore_waiting(id, since)?;
-        }
-        for (account, reference, deletion) in saved.doomed {
-            store.restore_doom(account, reference, deletion)?;
-        }
-        for (id, upload) in saved.uploads {
-            store.restore_upload(id, upload)?;
-        }
-        for id in saved.secrets_to_forget {
-            store.list_secret_to_forget(id);
-        }
-        for (id, until) in saved.snoozes {
-            store.restore_snooze(id, until)?;
-        }
-        for id in saved.mutes {
-            store.restore_mute(id)?;
-        }
-        store.last_message = store.last_message.max(saved.last_message.map_or(0, |id| id.0));
-        store.restore_stand_ins();
-        store.journal = Journal::default();
-        store.list_files_left();
-        Ok(store)
-    }
-
-    /// Puts `other` in this store's place as a newer state of it: the revision moves on past
-    /// both, so nothing derived from either is taken for current. Changes not yet taken from
-    /// this store go with it.
-    pub fn replace(&mut self, other: MailStore) {
-        let revision = self.revision.max(other.revision) + 1;
-        let text_revision = self.text_revision.max(other.text_revision) + 1;
-        *self = other;
-        self.revision = revision;
-        self.text_revision = text_revision;
-    }
-
-    /// What changed since the changes were last taken, each record as it now stands, and the
-    /// bodies and files that came meanwhile, for whatever saves the store.
-    pub fn take_changes(&mut self) -> Changes {
-        let journal = std::mem::take(&mut self.journal);
-        let mut changes = Changes::default();
-        for id in journal.accounts {
-            let record = self.position(id).map(|position| AccountRecord {
-                position,
-                account: self.accounts[position].clone(),
-                mailboxes: self.mailboxes_of(id).cloned().collect(),
-            });
-            changes.record_account(id, record);
-        }
-        if !journal.messages.is_empty() {
-            changes.record_last_message(MessageId(self.last_message));
-        }
-        for id in journal.messages {
-            let record = self.messages.get(&id).map(|message| MessageRecord {
-                message: message.clone(),
-                draft: self.drafts.get(&id).cloned(),
-                server: self.servers.copy(id).cloned(),
-                request: self.servers.requests.get(&id).cloned(),
-                waiting: self.servers.waiting.get(&id).copied(),
-                upload: self.servers.uploads.get(&id).cloned(),
-                snoozed: self.snoozes.get(&id).copied(),
-                muted: self.mutes.contains(&id),
-            });
-            changes.record_message(id, record);
-        }
-        for id in journal.outbox {
-            let queued = self.outbox.get(&id).cloned().map(OutboxRecord::Queued);
-            let record = queued.or_else(|| self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy));
-            changes.record_outbox(id, record);
-        }
-        for (id, body) in journal.bodies {
-            if self.messages.contains_key(&id) {
-                changes.record_body(id, body);
-            }
-        }
-        for (file, data) in journal.files {
-            if self.messages.contains_key(&file.0) {
-                changes.record_file(file, data);
-            }
-        }
-        for key in journal.progress {
-            let progress = self.servers.progress(key.0, &key.1).cloned();
-            changes.record_progress(key, progress);
-        }
-        for key in journal.doomed {
-            let deletion = self.servers.doomed.get(&key).copied();
-            changes.record_doom(key, deletion);
-        }
-        for id in journal.secrets_to_forget {
-            changes.record_secret(id, self.secrets_to_forget.contains(&id));
-        }
-        changes
     }
 
     /// The message that came here last: whatever comes from now on has an id after its.

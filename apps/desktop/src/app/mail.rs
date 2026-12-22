@@ -1,7 +1,7 @@
 //! Whether the person's mail is there to show and, when its file couldn't be opened, what they
-//! choose to do about it: open it again, or set it aside and start over on a new one. A message a
-//! `mailto:` link asks for while the mail is still opening waits for it; one asked for when the
-//! mail can't be opened is dropped, and the person told.
+//! choose to do about it: open it again, or set it aside and start over on a new one, unless another
+//! Ore has it open. A message a `mailto:` link asks for while the mail is still opening waits for
+//! it; one asked for when the mail can't be opened is dropped, and the person told.
 
 use std::mem;
 use std::path::PathBuf;
@@ -22,6 +22,8 @@ pub(crate) enum Mail {
     Open,
     /// Mail can't be kept at all: why, in a sentence or two.
     Failed(String),
+    /// Another Ore has the mail file at this path open: the person closes it, or goes on in it.
+    InUse(PathBuf),
     /// The mail file couldn't be opened. It is as it was, for the person to look at, open again
     /// or set aside.
     Unopened(Unopened),
@@ -44,6 +46,7 @@ pub(crate) enum MailEvent {
     /// The mail loaded.
     Loaded,
     Failed(String),
+    InUse(PathBuf),
     Unopened(Unopened),
     /// Open the file again: whatever kept it from opening may have passed.
     TryAgain,
@@ -88,6 +91,8 @@ pub(crate) fn step(mail: &mut Mail, event: MailEvent) -> MailEffect {
         (Mail::Open, MailEvent::Write(prefill)) => (Mail::Open, MailEffect::Write(vec![*prefill])),
         (unopened, MailEvent::Write(_)) => (unopened, MailEffect::Unwritten),
         (before, MailEvent::Failed(why)) => (Mail::Failed(why), dropped(&before)),
+        (before, MailEvent::InUse(path)) => (Mail::InUse(path), dropped(&before)),
+        (Mail::InUse(path), MailEvent::TryAgain) => (Mail::Opening(Vec::new()), MailEffect::Open(path)),
         (before, MailEvent::Unopened(unopened)) => (Mail::Unopened(unopened), dropped(&before)),
         (Mail::Unopened(unopened), MailEvent::TryAgain) => (Mail::Opening(Vec::new()), MailEffect::Open(unopened.path)),
         (Mail::Unopened(unopened), MailEvent::AskToStartOver) => {

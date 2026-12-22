@@ -43,8 +43,8 @@ fn the_database_and_its_companions_move_into_a_backup_and_a_new_one_opens_in_the
     );
     assert_eq!(
         contents(folder.path()),
-        owned(&[("Backups", ""), ("Notes.txt", "someone else's")]),
-        "only the database's own files moved"
+        owned(&[("Backups", ""), ("Mail.sqlite.lock", ""), ("Notes.txt", "someone else's")]),
+        "only the database's own files moved, not the lock that keeps it to one Ore"
     );
 
     let mut database = Database::open(&path).unwrap();

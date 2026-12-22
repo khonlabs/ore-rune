@@ -57,7 +57,7 @@ sources:
     (sync ของ account ตรวจ sign-in เอง: SMTP ที่ไม่รับรหัสไม่ได้แปลว่า IMAP ไม่รับ); `Came::Filed`: `copy_filed` แล้ว `Refresh` /
     `copy_not_filed` (ทิ้งแล้ว → notice "“…” was sent, but its copy couldn’t be kept in Sent on the server. …"). `start_due`: `send_due` →
     ฉบับที่ออกเดินทางแล้ว undo ไม่ได้ notice ของมันจึงปิด → `start_on_their_way`: save ว่ามันกำลังไป แล้ว `Disk::note`;
-    `hand_over` ให้ worker เมื่อ disk ตอบ `Done::Noted` ว่าเขียนแล้วเท่านั้น (Ore ที่ถูกตัดกลางทางจึงเปิดมาถามผู้ใช้ ไม่ส่งซ้ำเอง;
+    `hand_over` ให้ worker เมื่อ disk ตอบ `Done::Noted` ว่าเขียนแล้วเท่านั้น (save นี้รอจนถึง disk จริง; Ore ที่ถูกตัดกลางทาง หรือไฟดับ จึงเปิดมาถามผู้ใช้ ไม่ส่งซ้ำเอง;
     save ที่ล้มก็ตอบ: ผู้ใช้รู้จาก `SaveFailed` แล้ว และ disk เต็มไม่ห้ามใครส่งเมล); `file_due` → `file_copy`.
     `wake_for_outbox` ปลุกหน้าต่างตอน `outbox_due` (`OUTBOX_DUE`) หลัง `poll_sync` เพราะ sync อาจเร่งเมลที่รออยู่
   - `hand_over` / `file_copy` (UI thread) — ที่ลองไม่ได้ล้มทันทีโดยไม่ถึง server: อ่านเป็นเมลที่ส่งได้ไม่ได้แล้ว (Settings เปลี่ยน)

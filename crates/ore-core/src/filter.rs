@@ -128,7 +128,8 @@ impl Actions {
         actions
     }
 
-    /// What it does, in the words of Gmail's form, `label` naming the label it gives.
+    /// What it does, in the words of Gmail's form, `label` naming the label it gives, where that is
+    /// there still.
     pub fn summary(&self, label: Option<&str>) -> String {
         let mut said: Vec<String> = Vec::new();
         if self.skip_inbox {
@@ -140,8 +141,10 @@ impl Actions {
         if self.star {
             said.push("Star it".to_owned());
         }
-        if let Some(label) = label {
-            said.push(format!("Apply the label “{label}”"));
+        match (self.label, label) {
+            (Some(_), Some(label)) => said.push(format!("Apply the label “{label}”")),
+            (Some(_), None) => said.push("Apply a label that is gone".to_owned()),
+            (None, _) => {}
         }
         if self.delete {
             said.push("Delete it".to_owned());

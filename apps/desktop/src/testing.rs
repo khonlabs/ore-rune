@@ -1,15 +1,17 @@
 //! Ore in a headless window for tests, driven as the person drives it: by element keys, clicks
 //! and key presses.
 
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_core::{
-    Account, AccountId, Address, Attachments, Category, Flags, Header, MailboxRole, MessageId, Provider, RemoteMailbox,
-    RemoteMailboxId, RemoteRef, Scope,
+    Account, AccountId, Address, Attachments, Category, Flags, Header, MailStore, MailboxRole, MessageId, Provider,
+    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
 };
 use ore_feature_message_list as message_list;
+use ore_store::Database;
 use ore_sync::demo::DemoServer;
 use ore_ui::format;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -20,6 +22,19 @@ use crate::app::fake_web::FakeWeb;
 /// Ore on the demo, its pictures on the web coming from nowhere.
 pub(crate) fn demo() -> App {
     App::demo(Arc::new(FakeWeb::default()), None)
+}
+
+/// The mail the file at `path` holds now, an Ore that has it open or not: read from a copy, as that
+/// Ore lets no other open it.
+pub(crate) fn kept_at(path: &Path) -> MailStore {
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("Mail.sqlite");
+    std::fs::copy(path, &copy).unwrap();
+    let log = path.with_extension("sqlite-wal");
+    if log.exists() {
+        std::fs::copy(log, copy.with_extension("sqlite-wal")).unwrap();
+    }
+    MailStore::restore(Database::open(&copy).unwrap().load().unwrap()).unwrap()
 }
 
 /// The account beside the demo's that [`served`] keeps in step with a server.

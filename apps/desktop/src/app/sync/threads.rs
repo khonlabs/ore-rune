@@ -7,26 +7,30 @@
 //! One is asked about when the person opens it, for the reader to show it whole, and when they do
 //! something to it that goes on every message of it ([`Action::needs_every_message`]): archived but
 //! for the messages Ore lacks, a conversation would stay in the Inbox everywhere else. What they do
-//! to it before the answer comes is remembered, opening it included, which reads it, and done to
-//! each message of it that comes meanwhile and was of what they had seen ([`Seen`]): with the
-//! answer, or before it with older mail read back, a search or a survey. Moved back to the Inbox, a
-//! conversation is as if it had never been filed, and one of it that comes in Trash or Junk went
-//! there on its own: each stays where its server has it. Undo takes what was done back with the
-//! rest, and forgets it while it waits.
+//! to it before the answer comes, opening it included, which reads it, the store keeps as a
+//! [`Deed`](ore_core::Deed), and it is done to each message of it that comes meanwhile and was of
+//! what they had seen: with the answer, or before it with older mail read back, a search or a
+//! survey. Undo takes what was done back with the rest, and forgets it while it waits.
 //!
 //! A conversation is asked about once while Ore is open, quietly: no one waits for it. Each server
 //! is asked about one at a time, the one opened last first, then those acted on, in turn and
 //! [`APART`], so however many are filed at once never come as a burst. One whose asking fails is
 //! asked about again when next opened or, with something to do to what comes, once sync has reached
-//! the server since ([`step`]). Conversations that mail joins into one keep each their own lookup,
-//! and what is done to the one is done to what comes for any of them. An account waiting for the person to sign in again isn't asked: a
-//! try wouldn't change that. Nothing of this is kept between launches.
+//! the server since and it has waited longer with each failure ([`retry`], [`step`]), for as long as
+//! it takes. Conversations that mail joins into one keep each their own lookup, and what is done to
+//! the one is done to what comes for any of them. An account waiting for the person to sign in again
+//! isn't asked: a try wouldn't change that.
+//!
+//! What is done to a conversation is over once its server has answered, there is nothing to ask it
+//! or the person takes it back. What isn't over as Ore closes was saved with the mail, and its
+//! conversation is asked about once Ore opens again ([`Threads::resume`]); nothing else of this is
+//! kept between launches.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem;
 
-use ore_core::{AccountId, Action, MailIntent, MailStore, MessageId, Scope, Seen, ThreadId, Timestamp};
+use ore_core::{AccountId, Action, DeedId, MailStore, MessageId, Scope, ThreadId, Timestamp, Undo, retry};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
 
@@ -35,9 +39,6 @@ use super::searching::Job;
 use crate::App;
 use crate::app::history::ChangeId;
 
-/// How many times a server that couldn't say what it has of a conversation is asked before what was
-/// done to it is let go: one that never can isn't asked for ever.
-const TRIES: u32 = 3;
 /// How many seconds after a server is asked about a conversation it is asked about one acted on: it
 /// lets an account ask only so much of it a minute, and filing hundreds at once is not to keep new
 /// mail and what the person does meanwhile waiting for it.
@@ -59,12 +60,21 @@ pub(super) struct Threads {
     /// When, by the window's clock, each account's server may be asked about the next conversation
     /// acted on ([`APART`]).
     paced: HashMap<AccountId, f64>,
+    /// When each account's server last couldn't say, or be asked, until sync has reached it since.
+    unreached: HashMap<AccountId, Timestamp>,
     /// The message that had come last when what came was last looked over
     /// ([`follow_mail`](Self::follow_mail)).
     last: MessageId,
-    /// What came of conversations with something to do to it, not yet done
+    /// The change of the person's each thing done to a conversation is part of, for Undo to take both
+    /// back: none for opening it, which reads it and is no change of theirs, nor for what an earlier
+    /// run left.
+    changes: HashMap<DeedId, ChangeId>,
+    /// What was done to the messages that came, for the change it is part of to take back too
     /// ([`App::finish_threads`]).
-    brought: Vec<Brought>,
+    done: Vec<(Option<ChangeId>, Undo)>,
+    /// What was done to conversations of which nothing more is to come, for the store to forget
+    /// ([`App::finish_threads`]).
+    over: Vec<DeedId>,
 }
 
 /// Where asking about a conversation stands.
@@ -77,7 +87,7 @@ enum Lookup {
     Waiting(Ask, Turn),
     /// Its account's search worker is asking its server.
     Asking(Ask),
-    /// Its server couldn't say, as of then: it is asked again once sync has reached it since.
+    /// Its server couldn't say: it may be asked again from then on, once sync has reached it since.
     Failed(Ask, Timestamp),
     /// Its server answered: it isn't asked about again.
     Answered,
@@ -89,23 +99,10 @@ struct Ask {
     account: AccountId,
     /// The message of it last opened or acted on, which it is found by.
     message: MessageId,
-    /// What the person did to it whole, oldest first, to do to what comes.
-    done: Vec<Done>,
+    /// What the person did to it whole, to do to what comes.
+    deeds: Vec<DeedId>,
     /// How many times its server couldn't say.
     failures: u32,
-}
-
-/// Something the person did to a conversation whole.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Done {
-    /// Which of all they did or opened it was, counting up.
-    turn: u64,
-    action: Action,
-    /// What they had seen of it then: it is done to no other message of it.
-    seen: Seen,
-    /// The change of theirs it is part of, for Undo to take both back. None for opening it, which
-    /// reads it and is no change of theirs.
-    change: Option<ChangeId>,
 }
 
 /// A conversation's place among its account's that wait, the least first.
@@ -129,18 +126,13 @@ enum Event {
     Answered,
     /// Its server couldn't say, or couldn't be asked, as of then.
     Failed(Timestamp),
-    /// Sync last reached its account's server then: it may take this turn, if that is since it
-    /// failed.
+    /// Sync has reached its account's server since that couldn't say, and it is this late: it may
+    /// take this turn, if it has waited long enough.
     Reached(Timestamp, Turn),
-    /// The person took this change back.
-    Undone(ChangeId),
-}
-
-/// Messages of a conversation that came after what the person did to it.
-#[derive(Debug)]
-struct Brought {
-    messages: Vec<MessageId>,
-    done: Vec<Done>,
+    /// This, done to it, isn't to be done to what comes of it: taken back, or done again since.
+    Forgotten(DeedId),
+    /// Its account was removed.
+    Gone,
 }
 
 /// Moves `lookup` on by `event`.
@@ -151,33 +143,37 @@ fn step(lookup: &mut Lookup, event: Event) {
         (Lookup::Asking(ask), Event::Wanted(more, _)) => Lookup::Asking(ask.and(more)),
         // Opened, it is asked again at once: the person is looking at it.
         (Lookup::Failed(ask, _), Event::Wanted(more, turn @ Turn::Opened(_))) => Lookup::Waiting(ask.and(more), turn),
-        (Lookup::Failed(ask, at), Event::Wanted(more, Turn::ActedOn(_))) => Lookup::Failed(ask.and(more), at),
+        (Lookup::Failed(ask, until), Event::Wanted(more, Turn::ActedOn(_))) => Lookup::Failed(ask.and(more), until),
 
         (Lookup::Waiting(ask, _), Event::Asked) => Lookup::Asking(ask),
         (Lookup::Waiting(..), Event::Nothing) => Lookup::Unasked,
 
         (_, Event::Answered) => Lookup::Answered,
 
+        // With nothing to do to what comes, it can wait for the person to open it again.
+        (Lookup::Waiting(ask, _) | Lookup::Asking(ask), Event::Failed(_)) if ask.deeds.is_empty() => Lookup::Unasked,
         (Lookup::Waiting(ask, _) | Lookup::Asking(ask), Event::Failed(at)) => {
             let failures = ask.failures + 1;
-            // With nothing to do to what comes, it can wait for the person to open it again.
-            if ask.done.is_empty() || failures == TRIES {
-                Lookup::Unasked
-            } else {
-                Lookup::Failed(Ask { failures, ..ask }, at)
-            }
+            Lookup::Failed(Ask { failures, ..ask }, at + retry::wait_after(failures))
         }
-        (Lookup::Failed(ask, at), Event::Reached(since, turn)) if since > at => Lookup::Waiting(ask, turn),
+        // With longer to go than it was to wait at all, the clock was set back since.
+        (Lookup::Failed(ask, until), Event::Reached(now, turn))
+            if until <= now || until > now + retry::wait_after(ask.failures) =>
+        {
+            Lookup::Waiting(ask, turn)
+        }
 
-        (Lookup::Waiting(ask, turn), Event::Undone(change)) => match (ask.without(change), turn) {
-            (ask, Turn::ActedOn(_)) if ask.done.is_empty() => Lookup::Unasked,
+        (Lookup::Waiting(ask, turn), Event::Forgotten(deed)) => match (ask.without(deed), turn) {
+            (ask, Turn::ActedOn(_)) if ask.deeds.is_empty() => Lookup::Unasked,
             (ask, turn) => Lookup::Waiting(ask, turn),
         },
-        (Lookup::Asking(ask), Event::Undone(change)) => Lookup::Asking(ask.without(change)),
-        (Lookup::Failed(ask, at), Event::Undone(change)) => match ask.without(change) {
-            ask if ask.done.is_empty() => Lookup::Unasked,
-            ask => Lookup::Failed(ask, at),
+        (Lookup::Asking(ask), Event::Forgotten(deed)) => Lookup::Asking(ask.without(deed)),
+        (Lookup::Failed(ask, until), Event::Forgotten(deed)) => match ask.without(deed) {
+            ask if ask.deeds.is_empty() => Lookup::Unasked,
+            ask => Lookup::Failed(ask, until),
         },
+
+        (_, Event::Gone) => Lookup::Unasked,
 
         (unmoved, _) => unmoved,
     };
@@ -187,30 +183,14 @@ impl Ask {
     /// This and `more`, wanted since.
     fn and(mut self, more: Self) -> Self {
         self.message = more.message;
-        self.done.extend(more.done);
+        self.deeds.extend(more.deeds);
         self
     }
 
-    /// This, but for what was done as part of `change`.
-    fn without(mut self, change: ChangeId) -> Self {
-        self.done.retain(|done| done.change != Some(change));
+    /// This, but for `deed`.
+    fn without(mut self, deed: DeedId) -> Self {
+        self.deeds.retain(|done| *done != deed);
         self
-    }
-}
-
-impl Done {
-    /// Whether nothing is left of it to do at `now`: a snooze that ended meanwhile.
-    fn is_over(&self, now: Timestamp) -> bool {
-        matches!(self.action, Action::Snooze { until } if until <= now)
-    }
-
-    /// What of `done`, oldest first, stands at `now`: moved back to the Inbox, a conversation is as
-    /// if none of what filed it before had been done.
-    fn standing(done: Vec<Self>, now: Timestamp) -> impl Iterator<Item = Self> {
-        let back = done.iter().filter(|done| done.action == Action::MoveToInbox).map(|done| done.turn).max();
-        done.into_iter().filter(move |done| {
-            !done.is_over(now) && !(done.action.is_triage() && back.is_some_and(|b| done.turn <= b))
-        })
     }
 }
 
@@ -224,8 +204,8 @@ impl Lookup {
     }
 
     /// What the person did to the conversation, to do to what comes of it.
-    fn done(&self) -> &[Done] {
-        self.ask().map_or(&[], |ask| &ask.done)
+    fn deeds(&self) -> &[DeedId] {
+        self.ask().map_or(&[], |ask| &ask.deeds)
     }
 }
 
@@ -240,50 +220,99 @@ impl Threads {
         open
     }
 
-    /// Moves asking about conversation `thread` on by `event`, as [`step`] does.
+    /// Moves asking about conversation `thread` on by `event`, as [`step`] does. What the person did
+    /// to it is over once nothing more is to come of any conversation it was done to.
     fn step(&mut self, thread: ThreadId, event: Event) {
         let mut lookup = self.lookups.remove(&thread).unwrap_or_default();
+        let before = lookup.deeds().to_vec();
         step(&mut lookup, event);
         if lookup != Lookup::Unasked {
             self.lookups.insert(thread, lookup);
         }
+        for deed in before {
+            if !self.lookups.values().any(|lookup| lookup.deeds().contains(&deed)) {
+                self.changes.remove(&deed);
+                self.over.push(deed);
+            }
+        }
+    }
+
+    /// Takes up what an earlier run left to do to conversations `store` has, just opened, whose
+    /// servers had yet to say what they have of them: each is asked about in the order it was done.
+    pub(super) fn resume(&mut self, store: &MailStore) {
+        self.last = store.last_in();
+        for (deed, left) in store.deeds() {
+            let Some(message) = store.done_to(deed).and_then(|message| store.message(message)) else {
+                self.over.push(deed);
+                continue;
+            };
+            self.turns += 1;
+            let ask = Ask { account: left.account, message: message.id, deeds: vec![deed], failures: 0 };
+            self.step(message.thread, Event::Wanted(ask, Turn::ActedOn(self.turns)));
+        }
     }
 
     /// The person opened the conversations of `messages` or acted on them, as `turn` says, and what
-    /// they `did` to each whole, when, as which change. One not asked about yet is to be, where
-    /// `store` says its server may have more of it, unless what was done goes on the messages here
-    /// alone.
+    /// they `did` to each whole, when, as which change: `store` keeps it for what comes. One not
+    /// asked about yet is to be, where `store` says its server may have more of it, unless what was
+    /// done goes on the messages here alone.
     fn want(
         &mut self,
-        store: &MailStore,
+        store: &mut MailStore,
         messages: &[MessageId],
         turn: fn(u64) -> Turn,
         did: Option<(&Action, Timestamp, Option<ChangeId>)>,
     ) {
-        // What came before this has it done already.
+        // What came before this has what was done before it done already.
         self.follow_mail(store);
         let older: HashSet<AccountId> = store.older_mail(Scope::AllMail).into_iter().map(|(of, _)| of).collect();
         let starts = did.is_none_or(|(action, ..)| action.needs_every_message());
         let mut lookups = self.by_conversation(store);
-        for message in messages.iter().filter_map(|id| store.message(*id)) {
+        for &message in messages {
+            let Some((account, thread)) = store.message(message).map(|message| (message.account, message.thread))
+            else {
+                continue;
+            };
             // Taken out as it is met: each conversation once.
-            let keys = lookups.insert(message.thread, Vec::new());
-            let keys = keys.unwrap_or_else(|| {
-                let starts = starts && older.contains(&message.account);
-                starts.then_some(message.thread).into_iter().collect()
+            let mut keys = lookups.insert(thread, Vec::new()).unwrap_or_else(|| {
+                let starts = starts && older.contains(&account);
+                starts.then_some(thread).into_iter().collect()
             });
+            // Of one its server has answered for, all is here.
+            keys.retain(|key| self.lookups.get(key) != Some(&Lookup::Answered));
             if keys.is_empty() {
                 continue;
             }
             self.turns += 1;
-            let done = did.map(|(action, at, change)| {
-                let seen = store.seen_of(message.thread, at);
-                Done { turn: self.turns, action: action.clone(), seen, change }
+            let deed = did.and_then(|(action, at, change)| {
+                let deed = store.note_deed(message, action.clone(), at)?;
+                self.changes.extend(change.map(|change| (deed, change)));
+                Some(deed)
             });
-            let ask =
-                Ask { account: message.account, message: message.id, done: done.into_iter().collect(), failures: 0 };
-            for key in keys {
+            let ask = Ask { account, message, deeds: deed.into_iter().collect(), failures: 0 };
+            for &key in &keys {
                 self.step(key, Event::Wanted(ask.clone(), turn(self.turns)));
+            }
+            if let Some(deed) = deed {
+                self.forget_repeated(store, &keys, deed);
+            }
+        }
+    }
+
+    /// Forgets what the person did before `deed` to the conversations `keys` look up that `deed` does
+    /// again, and that Undo doesn't take back: opened over and over while its server is out of reach,
+    /// a conversation is read once.
+    fn forget_repeated(&mut self, store: &MailStore, keys: &[ThreadId], deed: DeedId) {
+        let action = |id: DeedId| store.deed(id).map(|deed| &deed.action);
+        for &key in keys {
+            let before = self.lookups.get(&key).map_or(&[][..], Lookup::deeds).iter().copied();
+            let repeated: Vec<DeedId> = before
+                .filter(|before| {
+                    *before != deed && !self.changes.contains_key(before) && action(*before) == action(deed)
+                })
+                .collect();
+            for repeated in repeated {
+                self.step(key, Event::Forgotten(repeated));
             }
         }
     }
@@ -293,12 +322,9 @@ impl Threads {
     /// maybe where its server named it anew as it moved it.
     fn found_by(&self, store: &MailStore, thread: ThreadId) -> Option<MessageId> {
         let ask = self.lookups.get(&thread)?.ask()?;
-        let held = || ask.done.iter().flat_map(|done| &done.seen.held);
-        store
-            .message(ask.message)
-            .map(|message| message.id)
-            .or_else(|| store.thread_members(thread).first().copied())
-            .or_else(|| held().find_map(|id| store.identified(ask.account, id).next()).map(|message| message.id))
+        let asked = store.message(ask.message).map(|message| message.id);
+        let left = || store.thread_members(thread).first().copied();
+        asked.or_else(left).or_else(|| ask.deeds.iter().find_map(|&deed| store.done_to(deed)))
     }
 
     /// The lookups there are of each conversation as it stands in `store`: several where mail that
@@ -334,7 +360,7 @@ impl Threads {
 
     /// The conversation of `account` first in turn, and the message it is found by: none while one is
     /// being asked about, or, but for one the person opened, until sync has reached the server since
-    /// it couldn't say.
+    /// it couldn't say of any.
     fn first(&self, account: AccountId) -> Option<(Turn, ThreadId, MessageId)> {
         if self.of(account).any(|(_, lookup)| matches!(lookup, Lookup::Asking(_))) {
             return None;
@@ -344,31 +370,55 @@ impl Threads {
             _ => None,
         });
         let (turn, thread, message) = waiting.min_by_key(|(turn, ..)| *turn)?;
-        let failed = self.of(account).any(|(_, lookup)| matches!(lookup, Lookup::Failed(..)));
-        (!failed || matches!(turn, Turn::Opened(_))).then_some((turn, thread, message))
+        let is_reached = !self.unreached.contains_key(&account);
+        (is_reached || matches!(turn, Turn::Opened(_))).then_some((turn, thread, message))
     }
 
-    /// Sync last reached `account`'s server `at` then: what failed before is asked about again, in
-    /// the order it failed.
-    fn reached(&mut self, account: AccountId, at: Timestamp) {
+    /// Sync last reached `account`'s server `at` then: what failed before may be asked about again at
+    /// `now`, in the order each has waited long enough.
+    fn reached(&mut self, account: AccountId, at: Timestamp, now: Timestamp) {
+        // Failed later than now, it did so before the clock was set back.
+        if self.unreached.get(&account).is_some_and(|&since| at <= since && since <= now) {
+            return;
+        }
+        self.unreached.remove(&account);
         let failed = self.of(account).filter_map(|(thread, lookup)| match lookup {
-            Lookup::Failed(_, since) => Some((*since, thread)),
+            Lookup::Failed(_, until) => Some((*until, thread)),
             _ => None,
         });
         let mut failed: Vec<(Timestamp, ThreadId)> = failed.collect();
         failed.sort_unstable();
         for (_, thread) in failed {
             self.turns += 1;
-            self.step(thread, Event::Reached(at, Turn::ActedOn(self.turns)));
+            self.step(thread, Event::Reached(now, Turn::ActedOn(self.turns)));
         }
     }
 
-    /// Notes the messages that came to `store` since the last look, whatever brought them, of the
-    /// conversations the person did something to: it is to be done to them too, but for one that
-    /// comes in Trash or Junk, which went there on its own.
-    fn follow_mail(&mut self, store: &MailStore) {
+    /// When the first of `account`'s conversations that failed before may be asked about again: none
+    /// until sync has reached the server since, which says so.
+    fn due_again(&self, account: AccountId) -> Option<Timestamp> {
+        let failed = self.of(account).filter_map(|(_, lookup)| match lookup {
+            Lookup::Failed(_, until) => Some(*until),
+            _ => None,
+        });
+        failed.min().filter(|_| !self.unreached.contains_key(&account))
+    }
+
+    /// The server asked about conversation `thread` couldn't say, or couldn't be asked.
+    fn failed(&mut self, thread: ThreadId) {
+        let now = format::now();
+        if let Some(ask) = self.lookups.get(&thread).and_then(Lookup::ask) {
+            self.unreached.insert(ask.account, now);
+        }
+        self.step(thread, Event::Failed(now));
+    }
+
+    /// Does to the messages that came to `store` since the last look, whatever brought them, what the
+    /// person did to their conversations before they came, but for one that comes in Trash or Junk,
+    /// which went there on its own.
+    fn follow_mail(&mut self, store: &mut MailStore) {
         let last = mem::replace(&mut self.last, store.last_in());
-        if last == self.last || self.lookups.values().all(|lookup| lookup.done().is_empty()) {
+        if last == self.last || self.lookups.values().all(|lookup| lookup.deeds().is_empty()) {
             return;
         }
         let mut came: HashMap<ThreadId, Vec<MessageId>> = HashMap::new();
@@ -377,12 +427,11 @@ impl Threads {
         }
         for (thread, keys) in self.by_conversation(store) {
             let Some(messages) = came.remove(&thread) else { continue };
-            let of_each = keys.iter().filter_map(|key| self.lookups.get(key)).flat_map(Lookup::done);
-            let mut done: Vec<Done> = of_each.cloned().collect();
-            done.sort_by_key(|done| done.turn);
-            done.dedup_by_key(|done| done.turn);
-            if !done.is_empty() {
-                self.brought.push(Brought { messages, done });
+            // Done to several joined into one since, each is done once.
+            let of_each = keys.iter().filter_map(|key| self.lookups.get(key)).flat_map(Lookup::deeds);
+            let deeds: BTreeSet<DeedId> = of_each.copied().collect();
+            for (deed, undo) in store.do_deeds(deeds, &messages, format::now()) {
+                self.done.push((self.changes.get(&deed).copied(), undo));
             }
         }
     }
@@ -391,11 +440,11 @@ impl Threads {
     /// `store`, unless it couldn't say, and then maybe some of it. It isn't asked about again, nor is
     /// the one `message` is in now, which the mail that came may have joined it to, unless that is
     /// still to be on its own.
-    pub(super) fn answered(&mut self, store: &MailStore, thread: ThreadId, message: MessageId, said: bool) {
+    pub(super) fn answered(&mut self, store: &mut MailStore, thread: ThreadId, message: MessageId, said: bool) {
         // While what the person did to it is known.
         self.follow_mail(store);
         if !said {
-            self.step(thread, Event::Failed(format::now()));
+            self.failed(thread);
             return;
         }
         self.step(thread, Event::Answered);
@@ -408,30 +457,42 @@ impl Threads {
     pub(super) fn stopped(&mut self, account: AccountId) {
         let asked = self.of(account).find(|(_, lookup)| matches!(lookup, Lookup::Asking(_)));
         if let Some((thread, _)) = asked {
-            self.step(thread, Event::Failed(format::now()));
+            self.failed(thread);
         }
     }
 
     /// Forgets what the accounts that aren't `kept` were to be asked about.
     pub(super) fn follow(&mut self, kept: impl Fn(&AccountId) -> bool) {
-        self.lookups.retain(|_, lookup| lookup.ask().is_none_or(|ask| kept(&ask.account)));
+        let is_gone = |lookup: &Lookup| lookup.ask().is_some_and(|ask| !kept(&ask.account));
+        let gone: Vec<ThreadId> =
+            self.lookups.iter().filter(|(_, lookup)| is_gone(lookup)).map(|(&thread, _)| thread).collect();
+        for thread in gone {
+            self.step(thread, Event::Gone);
+        }
         self.paced.retain(|account, _| kept(account));
+        self.unreached.retain(|account, _| kept(account));
     }
 }
 
 impl Syncs {
-    /// When the next conversation waiting for its turn may be asked about, of an account whose server
-    /// is asked at all.
-    fn next_lookup(&self) -> Option<f64> {
+    /// When, by the window's clock at `now`, the next conversation may be asked about, of an account
+    /// whose server is asked at all: one waiting for its turn, or one that failed before.
+    fn next_lookup(&self, now: f64) -> Option<f64> {
+        let at = format::now();
         let asked = self.lines.iter().filter(|(_, line)| line.syncing.state().waits_for_sign_in().is_none());
-        asked.filter_map(|(&account, _)| self.threads.due(account)).min_by(f64::total_cmp)
+        let due = asked.flat_map(|(&account, _)| {
+            let again =
+                self.threads.due_again(account).map(|again| now + at.duration_until(again).as_secs_f64().max(0.0));
+            self.threads.due(account).into_iter().chain(again)
+        });
+        due.min_by(f64::total_cmp)
     }
 
     /// Has the conversation of `open` asked about, once each time the message open changes, then
     /// asks each account's server about its next, one at a time. Nothing is asked of an account Ore
     /// doesn't keep in step with its server, or one waiting for the person to sign in again. `now` is
     /// the window's clock.
-    fn look_up_threads(&mut self, store: &MailStore, open: Option<MessageId>, now: f64) {
+    fn look_up_threads(&mut self, store: &mut MailStore, open: Option<MessageId>, now: f64) {
         if let Some(message) = self.threads.moved(open) {
             self.threads.want(store, &[message], opened, None);
         }
@@ -439,22 +500,22 @@ impl Syncs {
         let reached = states.filter(|(_, state)| state.waits_for_sign_in().is_none());
         for (account, synced) in reached.map(|(account, state)| (account, state.synced_at())).collect::<Vec<_>>() {
             if let Some(at) = synced {
-                self.threads.reached(account, at);
+                self.threads.reached(account, at, format::now());
             }
             while let Some((thread, message)) = self.threads.next(account, now) {
                 let message = self.threads.found_by(store, thread).unwrap_or(message);
                 // Made as its turn comes: it says all that Ore holds of the account.
-                let event = match store.thread_search(message) {
-                    Some((_, _, search)) => match self.hand(store, account, Job::Thread { thread, message, search }) {
-                        Ok(()) => {
-                            self.threads.paced.insert(account, now + APART);
-                            Event::Asked
-                        }
-                        Err(_) => Event::Failed(format::now()),
-                    },
-                    None => Event::Nothing,
+                let Some((_, _, search)) = store.thread_search(message) else {
+                    self.threads.step(thread, Event::Nothing);
+                    continue;
                 };
-                self.threads.step(thread, event);
+                match self.hand(store, account, Job::Thread { thread, message, search }) {
+                    Ok(()) => {
+                        self.threads.paced.insert(account, now + APART);
+                        self.threads.step(thread, Event::Asked);
+                    }
+                    Err(_) => self.threads.failed(thread),
+                }
             }
         }
     }
@@ -470,8 +531,8 @@ impl App {
     /// changes, and of those acted on, each in its turn; what comes is kept as it comes. `now` is the
     /// window's clock, which wakes it for the next turn.
     pub(crate) fn look_up_threads(&mut self, now: f64, tx: &mut Tx) {
-        self.syncs.look_up_threads(&self.store, self.selection.open(), now);
-        match self.syncs.next_lookup() {
+        self.syncs.look_up_threads(&mut self.store, self.selection.open(), now);
+        match self.syncs.next_lookup(now) {
             Some(due) => tx.wake_at_key(LOOKUP_DUE, due),
             None => tx.cancel_wake(LOOKUP_DUE),
         }
@@ -480,39 +541,49 @@ impl App {
     /// The person opened the conversation of `message`, reading it whole at `at`: what its server
     /// has of it that Ore lacks is read too, once it comes.
     pub(crate) fn thread_read(&mut self, message: MessageId, at: Timestamp) {
-        self.syncs.threads.want(&self.store, &[message], opened, Some((&Action::MarkRead(true), at, None)));
+        self.syncs.threads.want(&mut self.store, &[message], opened, Some((&Action::MarkRead(true), at, None)));
     }
 
     /// The person did `action` at `at`, as `change`, to the conversations of `messages` whole: what
     /// their servers have of them that Ore lacks goes the same way once it comes, asked for where it
     /// wasn't.
     pub(crate) fn threads_changed(&mut self, action: &Action, messages: &[MessageId], at: Timestamp, change: ChangeId) {
-        self.syncs.threads.want(&self.store, messages, Turn::ActedOn, Some((action, at, Some(change))));
+        self.syncs.threads.want(&mut self.store, messages, Turn::ActedOn, Some((action, at, Some(change))));
     }
 
     /// The person took `change` back: it isn't done to what is still to come.
     pub(crate) fn threads_unchanged(&mut self, change: ChangeId) {
         let threads = &mut self.syncs.threads;
-        for thread in threads.lookups.keys().copied().collect::<Vec<_>>() {
-            threads.step(thread, Event::Undone(change));
+        let deeds: Vec<DeedId> =
+            threads.changes.iter().filter(|(_, of)| **of == change).map(|(deed, _)| *deed).collect();
+        for deed in deeds {
+            for thread in threads.lookups.keys().copied().collect::<Vec<_>>() {
+                threads.step(thread, Event::Forgotten(deed));
+            }
         }
     }
 
+    /// The mail was opened: what an earlier run left to do to conversations whose servers had yet to
+    /// say what they have of them is taken up.
+    pub(crate) fn resume_threads(&mut self) {
+        self.syncs.threads.resume(&self.store);
+    }
+
     /// Does to what came of the conversations asked about, or to be, what the person did to each
-    /// before it came, as part of the same change, so Undo takes both back. Whether that changed any.
+    /// before it came, as part of the same change, so Undo takes both back, and has the store forget
+    /// what is over. Called before what came is saved: the next run takes mail it finds here to have
+    /// had it done. Whether that changed any.
     pub(crate) fn finish_threads(&mut self) -> bool {
-        self.syncs.threads.follow_mail(&self.store);
-        let now = format::now();
-        let mut changed = false;
-        for Brought { messages, done } in mem::take(&mut self.syncs.threads.brought) {
-            for Done { action, seen, change, .. } in Done::standing(done, now) {
-                let reached = self.store.reach_brought(&action, &messages, &seen);
-                // It fails only where the mailbox it goes to is gone since, and then stays as it came.
-                let Ok(undo) = self.store.apply(&MailIntent::new(action, reached), now) else { continue };
-                changed |= !undo.is_empty();
-                if let Some(change) = change {
-                    self.history.join(change, undo);
-                }
+        let threads = &mut self.syncs.threads;
+        threads.follow_mail(&mut self.store);
+        for deed in mem::take(&mut threads.over) {
+            self.store.forget_deed(deed);
+        }
+        let done = mem::take(&mut threads.done);
+        let changed = !done.is_empty();
+        for (change, undo) in done {
+            if let Some(change) = change {
+                self.history.join(change, undo);
             }
         }
         changed

@@ -20,7 +20,7 @@ sources:
 - **pass** — งานทีละอย่างบน worker:
   - full pass: `hurry` ทุกอย่างที่รอลองใหม่ (full pass ขอ server ทุกอย่าง; ยกเว้น pass หลังหยุดพักที่ request เป็นตัวหยุด) → list mailbox → อ่านแต่ละ scope ตามลำดับที่
     session ให้ ทีละ change set (`more` = อ่าน scope เดิมต่อ). มา `FULL_PASS_EVERY` (5 นาที) หลัง pass ก่อนจบ, เมื่อผู้ใช้ขอ
-    (`Refresh`: Get Mail, ให้ credential), เมื่อทางไป server อาจเปิดอีกครั้ง (`Reconnect`) และเมื่อหยุดพักจบ
+    (`Refresh`: Get Mail) หรือ sign in ใหม่ (`SignedIn`), เมื่อทางไป server อาจเปิดอีกครั้ง (`Reconnect`) และเมื่อหยุดพักจบ
   - request ที่ถึงเวลา (`Due`) ไปก่อนงานถัดไปของ pass (ระหว่าง batch ก็ได้) หรือเป็น pass สั้นของมันเองระหว่าง full pass
     แล้วกลับไปพักอย่างเดิม; full pass ที่ถูกขอระหว่างทำงานเริ่มเมื่อ pass นี้จบ (เว้นแต่ pass นี้เป็น full pass ที่ยังไม่ list)
   - `Order` ของ pass — `HandOverFirst` ตามปกติ; `Perform` เป็นตัวที่หยุดทุกอย่าง หรือ worker หยุดไป (`State::restarted`) → pass
@@ -28,10 +28,10 @@ sources:
     สุดท้าย (Gmail มี scope เดียว) อ่านไปแล้ว batch หนึ่งแต่ยังมีต่อ (`more`) → กลับเป็น `HandOverFirst`: สิ่งที่ผู้ใช้ทำไม่รอการอ่านยาว ๆ จนจบ
   - change set ที่เอ่ยถึง mailbox ที่ store ไม่รู้จัก (`Unlisted`) → list ใหม่แล้วอ่าน scope นั้นอีกครั้งเดียว; ซ้ำอีก → ข้าม scope
   - server บอกเองว่า scope หนึ่งเปลี่ยน (`Pushed(scope)`, จาก watch) → ระหว่างพักเป็น pass สั้นที่อ่าน scope นั้นแล้วกลับไปพัก
-    อย่างเดิม (full pass ถัดไปยังถึงเวลาเดิม); ระหว่าง pass อ่านอีกครั้งหลังงานที่วางไว้ — ครั้งเดียว, ไม่ซ้ำกับที่วางไว้แล้ว และไม่
-    เพิ่มถ้า pass นี้จะอ่านทุก scope อยู่ดี; ระหว่างหยุดพัก / `SignedOut` ไม่สนใจ; pass สั้นที่อ่านมันไม่ได้ → บอกใน `skipped` ของ
+    อย่างเดิม (full pass ถัดไปยังถึงเวลาเดิม); ระหว่าง pass อ่านอีกครั้งหลังงานที่วางไว้ — ครั้งเดียว, ไม่ซ้ำกับที่วางไว้แล้ว (ระหว่าง
+    list ก็วางไว้ เผื่อ list ล้ม; list ผ่าน → ทุก scope ถูกวางแทน); ระหว่างหยุดพัก / `SignedOut` ไม่สนใจ; pass สั้นที่อ่านมันไม่ได้ → บอกใน `skipped` ของ
     `Last::Synced` และ full pass ถัดไปมาภายใน `READ_AGAIN_AFTER` (30 s) ถ้า full pass ก่อนอ่าน scope นั้นได้ (อ่านไม่ได้ทั้งสองครั้ง →
-    ตามรอบปกติ ไม่วน)
+    ตามรอบปกติ ไม่วน). pass ที่ล้มก่อนอ่าน scope ที่วางไว้ก็เหมือนกัน เพราะ server อาจไม่บอกซ้ำว่ามันเปลี่ยน
   - ผู้ใช้ขอเมลเก่ากว่าที่นี่ของ scope หนึ่ง (`Older(scope)` → `Effect::Older`) → ระหว่างพักเป็น pass สั้นที่อ่านย้อนหนึ่ง batch แล้ว
     กลับไปพักอย่างเดิม; ระหว่าง pass อ่านย้อนเป็นงานถัดไป ก่อน scope อื่น — ครั้งเดียว; ขอเพิ่มทีละ batch (ไม่อ่านย้อนต่อเอง);
     `Unlisted` → list ใหม่แล้วลองอีกครั้งเดียว; ล้มแบบไม่หยุดทุกอย่างไม่ข้าม scope ไม่เปลี่ยนสถานะ account (เป็นเรื่องที่ผู้ใช้ได้ยิน
@@ -45,13 +45,18 @@ sources:
   - `Unavailable` / `RateLimited` / `SignInRefused` หยุดทุกอย่าง: `Paused` นานขึ้นเท่าตัวทุกครั้งที่ล้มแบบเดียวกันติดกัน
     (30 s→10 นาที, 2 นาที→30 นาที, 15 นาที→6 ชม.) จนกว่า job หนึ่งจะสำเร็จ; ระหว่างหยุดไม่ทำอะไร — `Refresh` จบได้ทุกแบบ,
     `Reconnect` จบเฉพาะ `Unavailable` และนับความล้มเหลวใหม่ตั้งแต่ต้น (ทางใหม่ไม่รับโทษของทางเก่า) แต่ไม่ลองถี่กว่า
-    `TRY_AGAIN_AFTER` (5 s) หลังล้ม: มาก่อนนั้น → หยุดพักจบเมื่อครบ. `Reconnect` ระหว่าง job → ถ้า job นั้นล้ม ลองใหม่ใน 5 s
+    `TRY_AGAIN_AFTER` (5 s) หลังล้ม: มาก่อนนั้น → หยุดพักจบเมื่อครบ. `Reconnect` ระหว่าง job → ถ้า job นั้นล้ม ลองใหม่ใน 5 s.
+    `SignedIn` จบได้ทุกแบบและนับใหม่; มาระหว่าง job ที่อาจถือรหัสเดิมอยู่ → ถ้า job นั้นถูกปฏิเสธ (`wants_sign_in`) มันไม่ได้พูดถึงรหัสใหม่
+    จึงเริ่ม full pass ทันที ไม่หยุดพัก
   - `Reach` ของ pass — `Lost { streak }` (ทางไป server ปิดอยู่ก่อน pass นี้หรืออาจปิดไป: เพิ่งเปิด Ore, จบการหยุดพัก,
-    `SignedOut`, `Reconnect`) หรือ `Reopened` (`Reconnect` มาระหว่าง job) จน full pass หนึ่งไปถึงท้าย → `Held`. job ที่สำเร็จล้างแค่ `streak`: server ที่ตอบ list แล้วหลุดทุกครั้ง
+    `SignedOut`, `Reconnect`, `SignedIn`), `Reopened` (`Reconnect` มาระหว่าง job) หรือ `Renewed` (`SignedIn` มาระหว่าง job) จน full pass หนึ่งไปถึงท้าย → `Held`. job ที่สำเร็จล้างแค่ `streak`: server ที่ตอบ list แล้วหลุดทุกครั้ง
     ที่อ่านยังถือว่าหลุดอยู่. `Syncing::finished` เห็น `State::lost_server` เปลี่ยนเป็น false → `store.hurry_outbox`: เมลใน outbox
     และสำเนาที่รอลองใหม่ (ถึงชั่วโมง) ไปทันที. `Refresh` ขณะ server ตอบอยู่แล้วไม่เร่ง: SMTP ที่ไม่รับรหัสซึ่ง IMAP รับ
     จะถูกถามซ้ำไม่จบ
-  - `NoCredentials` → `SignedOut` รอผู้ใช้ (`Refresh`)
+  - `NoCredentials` → `SignedOut` รอผู้ใช้ (`SignedIn`, `Refresh`)
+  - นาฬิกาถูกตั้งถอยหลัง — สิ่งที่รออยู่จดเป็นเวลาบนนาฬิกา จึงจะรอนานขึ้นเท่าที่ถอย: `Tick` ทุกครั้งตัดให้เหลือไม่เกินที่การรอนั้นควรยาว นับจากตอนนี้
+    (`State::bound_waits`, ของปฏิทินเหมือนกัน) และ request ที่รอลองใหม่ไปกับ full pass นั้น (`hurry`). ที่ไม่ตัดคือสิ่งที่ยังอยู่ใน `HOLD` พอดี:
+    มันไปเมื่อผู้ใช้หันจากหน้าต่างหรือปิด (`end_hold`) หรือเมื่อเวลานั้นมาถึง
 - **`Status`** — สิ่งที่ผู้ใช้เห็นของ state (`State::status`): `Checking` (ระหว่าง full pass เท่านั้น — request สั้น ๆ ไม่นับ),
   `Updated(at)`, `Failed(why)` (pass ล้ม หรือข้าม scope ไป), `Paused { why, until }`, `SignedOut`
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),

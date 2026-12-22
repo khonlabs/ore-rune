@@ -693,8 +693,18 @@ fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
     assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
 }
 
-/// The demo servers, `before` running in an account's worker as it is about to have its server
-/// change something.
+#[test]
+fn signing_in_to_an_account_again_starts_another_worker_for_one_that_stopped() {
+    let (mut rt, _woken) = opened(Broken);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+    rt.update(|app, _| {
+        app.account_signed_in(SYNCED);
+        assert!(app.syncs.stopped.is_empty() && app.syncs.lines.contains_key(&SYNCED));
+    });
+}
+
+/// The demo servers, `before` running in the synced account's worker as it is about to have its
+/// server change something.
 pub(super) struct Hooked {
     servers: Providers,
     before: Before,
@@ -715,6 +725,11 @@ impl Hooked {
         Self { servers: Providers::default().serving(SYNCED, server), before: Arc::new(before) }
     }
 
+    /// These, with `server` as `account`'s, beside the synced one.
+    pub(super) fn beside(self, account: AccountId, server: &DemoServer) -> Self {
+        Self { servers: self.servers.serving(account, server), ..self }
+    }
+
     /// `server` as the synced account's, the first `falls` changes asked of it meeting a bug that
     /// takes the worker down.
     fn stumbling(server: &DemoServer, falls: usize) -> Self {
@@ -730,6 +745,9 @@ impl Hooked {
 impl Servers for Hooked {
     fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
         let session = self.servers.session(account)?;
+        if account.id != SYNCED {
+            return Some(session);
+        }
         Some(Box::new(HookedSession { session, before: self.before.clone() }))
     }
 
