@@ -18,7 +18,8 @@ sources:
   แต่ละอันบอกเวลา. เปิดได้จากปุ่มนาฬิกาบนแถบของ reader, คีย์ `b`, submenu ใน context menu และปุ่มนาฬิกาของแถว
   (`MessageListHost::open_snooze_menu` → `reader::open_snooze_menu`, เมนูเปิดใต้ปุ่ม). Snooze = Archive บน server + เวลาในเครื่อง
   (`MailStore::snoozes`); triage อื่นล้างเวลานั้น และ server บอกว่ามันกลับเข้า Inbox แล้ว (ย้ายจากที่อื่น) ก็ล้างเช่นกัน
-  (`end_snooze_if_back` ใน `show_server_state`); Archive/Snooze ไม่แตะเมลของผู้ใช้ใน Sent/Drafts; Undo / ⌘Z คืนทั้งที่และเวลา
+  (`end_snooze_if_back` ใน `show_server_state`); Archive/Snooze ไม่แตะเมลของผู้ใช้ใน Sent/Drafts เว้นแต่มันอยู่
+  ใน Inbox ด้วยหรือ snooze ออกมาจากที่นั่น เช่นที่ส่งถึงตัวเอง (`is_own_outside_inbox`); Undo / ⌘Z คืนทั้งที่และเวลา
   (`Undo::snoozes`; เมลที่ย้ายไปที่อื่นแล้วอยู่ที่เดิม และเวลาก็คงอยู่). เมลที่ snooze อยู่ใน
   `Scope::Snoozed` (sidebar: Snoozed ใต้ Flagged). ถึงเวลา `App::poll_snoozes` (wake `SNOOZE_DUE`) เรียก
   `MailStore::wake_snoozed`: กลับ Inbox แบบยังไม่อ่าน; ปิด Ore ไว้ก็กลับทันทีที่เปิด. Trash/Junk ไม่มี Snooze

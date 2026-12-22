@@ -178,7 +178,7 @@ impl MailStore {
     }
 
     /// Whether `message` is in an Inbox, or snoozed, to come back to one.
-    fn is_for_the_inbox(&self, message: &Message) -> bool {
+    pub(super) fn is_for_the_inbox(&self, message: &Message) -> bool {
         self.lies_in(message, MailboxRole::Inbox) || self.snoozed_until(message.id).is_some()
     }
 

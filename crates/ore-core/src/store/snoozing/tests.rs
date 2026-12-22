@@ -123,6 +123,21 @@ fn the_persons_own_sent_mail_and_drafts_stay_where_they_are_neither_archived_nor
     assert_eq!(store.snoozed_until(inbox), Some(at(3_600)), "what is in the Inbox is snoozed");
 }
 
+/// Gmail lets the person put what they sent in their Inbox: set aside from there, it comes back there.
+#[test]
+fn the_persons_own_mail_snoozed_from_the_inbox_comes_back_to_it() {
+    let mut store = store();
+    let sent = in_scope(&store, Scope::Mailbox(fixture::WORK_SENT))[0];
+    let in_inbox = Action::Labels { add: vec![WORK_INBOX], remove: Vec::new() };
+    store.apply(&MailIntent::one(in_inbox, sent), at(0)).unwrap();
+    snooze(&mut store, sent, at(3600));
+    snooze(&mut store, sent, at(7200));
+    assert_eq!(store.snoozed_until(sent), Some(at(7200)), "put off again");
+    assert_eq!(store.wake_snoozed(at(7200)), [sent]);
+    assert!(in_scope(&store, Scope::Mailbox(WORK_INBOX)).contains(&sent));
+    assert_eq!(store.snoozed_until(sent), None);
+}
+
 #[test]
 fn a_snooze_holds_while_its_server_keeps_it_archived_and_ends_once_it_is_put_back_in_the_inbox_elsewhere() {
     use crate::store::sync::tests::{self as server, HOME, inbox, listed, mailbox, name, named, reference};

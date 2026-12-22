@@ -91,10 +91,11 @@ impl MailStore {
             }
             return Ok(Undo::default());
         }
+        // Told by where each message lies before any of them moves.
+        let snoozes = self.resnoozes(&intent.action, &intent.messages, now);
         for change in &changes {
             self.place(change.message, &change.after, now);
         }
-        let snoozes = self.resnoozes(&intent.action, &intent.messages, now);
         for snooze in &snoozes {
             self.set_snooze(snooze.message, snooze.after);
         }
@@ -357,12 +358,12 @@ impl MailStore {
     }
 
     /// Whether `message` is the person's own, in Sent or Drafts or waiting on its server at `now` to
-    /// go ([`scheduled_for`](Self::scheduled_for)), and not in the Inbox too: Archive, Snooze, Mute and
-    /// Junk leave it where it is, as Gmail's do, so taking a conversation out of the Inbox never moves
-    /// the person's replies or drafts of it.
+    /// go ([`scheduled_for`](Self::scheduled_for)), and neither in the Inbox too nor to come back to it:
+    /// Archive, Snooze, Mute and Junk leave it where it is, as Gmail's do, so taking a conversation out
+    /// of the Inbox never moves the person's replies or drafts of it.
     fn is_own_outside_inbox(&self, message: &Message, now: Timestamp) -> bool {
         let is_own = message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Sent, MailboxRole::Drafts]));
-        is_own && !self.lies_in(message, MailboxRole::Inbox) || self.scheduled_for(message, now).is_some()
+        is_own && !self.is_for_the_inbox(message) || self.scheduled_for(message, now).is_some()
     }
 
     /// Whether `message` is filed in a mailbox of `role`, whatever else it lies in.
