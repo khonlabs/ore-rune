@@ -46,26 +46,3 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   หน้าต่างทุก step เฉพาะตอนผู้ใช้กด Check Now); headless ไม่แตะ feed: scene `settings-updates` และ `update-ready` ใช้ `Demo`
   (`Platform` ที่ดาวน์โหลดเป็นขั้น ๆ แล้วใส่ได้). Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง และ
   `set_app_icon_resource(1)`; release ไม่มี console window
-- **release (`.github/workflows/release.yml`)** — workflow เดียวของ repo: push เข้า main เป็น release ตาม Conventional Commits ตั้งแต่ tag `v<version>`
-  ล่าสุด: `feat:` ขึ้น minor, `fix:` ขึ้น patch, `type!:` หรือ `BREAKING CHANGE:` ขึ้น major, อย่างอื่นไม่ release; ตั้ง version ตอน build ด้วย
-  `scripts/release/set-version.sh` (ไม่ commit); notes = `ReleaseNotes/<version>.html` ถ้ามี ไม่งั้นชื่อ `feat:`/`fix:` ตั้งแต่ tag ก่อน;
-  publish สร้าง tag และ GitHub Release ให้; หรือ Run workflow + publish;
-  pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish; ไม่มี secret ของการ sign → Mac sign แบบ ad hoc
-  (ตอนนี้ release แบบนี้: macOS ถามก่อนเปิดครั้งแรก และ keychain ถามใหม่หลังอัปเดตเพราะ ad hoc signature เปลี่ยนทุก build)
-  - `scripts/release/macos.sh` (runner `macos-15`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
-    `apps/desktop/bundle/`, sign แบบ ad hoc (`UNSIGNED=1`) หรือด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime; CI import
-    .p12 ลง keychain ชั่วคราว) และ
-    เช็กกับ requirement เดียวกับ updater, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
-    DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG
-  - `scripts/release/windows.sh` (runner `windows-2022`, Git Bash) — build `x86_64-pc-windows-msvc`, zip ของ `ore.exe` ให้
-    updater, installer ของ Rune (`rune bundle --format win-setup`, ต้องมี marker `RNWININSTALL_V1` ใน `ore.exe`); ยังไม่ sign; C runtime อยู่ใน `ore.exe` เอง (`+crt-static` ใน
-    `.cargo/config.toml`) จึงไม่ต้องมี Visual C++ Redistributable
-  - ทุก run ลองติดตั้งจริงบน runner: Mac เปิด DMG, copy Ore.app ออกมาเช็ก signature, arm64, library, zip ของ updater;
-    Windows ติดตั้งแบบ silent, เช็ก folder, Start menu, `mailto:`, ไม่พึ่ง VCRUNTIME140, ลองเปิด, แล้วถอนการติดตั้ง
-  - ไฟล์ของ release อยู่ใน GitHub release `v<version>` ของ ore-rune (workflow สร้างก่อน) ไม่อยู่ใน repo updates
-  - `scripts/release/publish.sh` — ไม่รับ build ที่ quick, หน้าที่มีแล้ว, หรือ version ที่ไม่ใหม่กว่า feed; เขียนหน้า notes ลง
-    `updates/public/ore/releases/` พร้อมลิงก์ดาวน์โหลดไปที่ asset ของ GitHub release แล้วเขียน `release.json` (url ของ zip/AppImage ก็ชี้
-    ไปที่ asset) และ `stable/latest.json` ที่ `rune-update-sign` sign ด้วย secret `ORE_UPDATE_SIGNING_KEY` เป็นอย่างสุดท้าย
-    (ไม่มี key ไม่ publish) และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
-    เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow commit + push repo updates (deploy key)
-  - ไฟล์เกิน 100 MiB ไม่ปล่อย

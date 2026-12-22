@@ -14,6 +14,7 @@
 - [Mail format](mail/format.md) — `ore-mime`: อ่านและสร้าง RFC 5322/MIME แบบ lenient และ linear, โดเมน IDN
 - [Document](mail/document.md) — HTML ในเมล → `Document` ที่แสดงได้อย่างปลอดภัย: กล่อง ตาราง CSS ลิงก์ เบอร์โทร
 - [หน้าเมลที่วาด](mail/page.md) — `ore-page` วาด `Document`, การโหลด body และรูปใน app, ขีดจำกัดของ request ไปเว็บ
+- [Original Layout](mail/original-layout.md) — เมลตามที่ผู้ส่งวาง ใน web view ของระบบที่ล็อกไว้ (ยังไม่เปิดใช้)
 - [Conversation](mail/conversation.md) — การ์ดของแต่ละข้อความ พับ/ขยาย header และเนื้อหาที่ตัด
 - [Chat](mail/chat.md) — อ่าน conversation เป็น bubble, `fresh` ตัดประวัติและ signature, transcript
 - [Avatars](mail/avatars.md) — logo ของผู้ส่ง: domain ไหนถามได้ ถามเมื่อไร และจำนานแค่ไหน
@@ -79,7 +80,7 @@
 - [Settings และคีย์](app/settings.md) — `Choices`, ไอคอนของ app, ตารางคีย์ และคีย์บน layout ที่ไม่ใช่ละติน
 - [Menu bar](app/menu-bar.md) — เมนูของ Mac จากตารางคีย์เดียวกัน
 - [Notices](app/notices.md) — บอกว่าทำอะไรไป พร้อม Undo และอะไรผิดพลาด
-- [อัปเดต Ore](app/updates.md) — feed ที่ sign แล้ว, การใส่ update ต่อ OS และ installer
+- [อัปเดต Ore](app/updates.md) — feed ที่ sign แล้ว และการใส่ update ต่อ OS
 - [ผู้ช่วย AI](app/assistant.md) — BYOK, request ต่อ provider, สรุป, แปล, เขียน และเขียนแบบฉัน
 - [แชตกับผู้ช่วย](app/assistant-chat.md) — แชตข้างเมล, เมลและไฟล์เป็น context, ประวัติ และ streaming
 
@@ -89,4 +90,5 @@
 
 ## Tooling
 
+- [Release](tooling/release.md) — push เข้า main กลายเป็น release อย่างไร และ script ของแต่ละ platform
 - [Bump Rune](tooling/rune.md) — เปลี่ยน rev ของ Rune ให้ครบทุกที่

@@ -55,12 +55,4 @@ feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore
 feature depend `ore-ai` ได้ เพราะมันเป็น domain ล้วนแบบ `ore-core`: feature สร้าง `Task` และแสดง `Text` / `Failure` ส่วน
 การส่ง request, key ใน keychain และ worker เป็นของ app
 
-## Rules (scripts/arch-check.sh)
-
-1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
-2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-keychain`,
-   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync`, `ore-update` หรือ `ore-webview` (`ore-core`, `ore-calendar` และ
-   `ore-ai` เป็น domain ล้วน ใช้ได้)
-3. feature crate ชื่อ `ore-feature-<folder>`
-4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
-5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)
+กฎที่ตรวจได้อยู่ใน `scripts/arch-check.sh` กฎที่ต้องใช้วิจารณญาณอยู่ใน [AGENTS.md](../../AGENTS.md)

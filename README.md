@@ -67,30 +67,7 @@ through the secrets the workflow needs (certificate, notary key, OAuth clients, 
 the update signing key, whose public half goes into `crates/ore-update`); each script also runs on a computer of your
 own.
 
-## Layout
-
-| Path | Crate | What |
-| --- | --- | --- |
-| `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
-| `features/workspace` | `ore-feature-workspace` | The window's tabs, and the panes side by side in each |
-| `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
-| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, choosing them, search |
-| `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
-| `features/composer` | `ore-feature-composer` | Messages being written: the dock, their fields and files, drafts kept as you write |
-| `features/assistant` | `ore-feature-assistant` | The assistant beside the mail |
-| `features/calendar` | `ore-feature-calendar` | The calendars of your accounts |
-| `features/overview` | `ore-feature-overview` | A mailbox at a glance, where no message is open |
-| `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
-| `features/settings` | `ore-feature-settings` | Settings: the choices for the whole app, and every key |
-| `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
-| `crates/ore-imap` | `ore-imap` | IMAP: a client for mail servers, over any connection |
-| `crates/ore-keychain` | `ore-keychain` | Account passwords, kept in the system's credential store |
-| `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
-| `crates/ore-net` | `ore-net` | Requests to the web, HTTPS only and bounded in time and size; private connections to mail servers |
-| `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
-| `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
-| `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
-| `crates/ore-update` | `ore-update` | Keeping Ore current on a Mac, a PC or Linux: Ore's configuration of Rune's updater (signed feed, each system's copy, Windows install) |
+## Where Ore keeps things
 
 Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
 macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`
@@ -106,7 +83,7 @@ Your accounts' passwords are never in Ore's files: they are kept in your system'
 (GNOME Keyring, KWallet) elsewhere, which has to be running for Ore to keep one. Removing an account in Settings
 removes its password too.
 
-See the [wiki](wiki/index.md) and [AGENTS.md](AGENTS.md).
+How Ore is built is in the [wiki](wiki/index.md), starting with its [crates](wiki/architecture/crates.md); the rules for changing it are in [AGENTS.md](AGENTS.md).
 
 ## Window
 
