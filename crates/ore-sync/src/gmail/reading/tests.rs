@@ -134,6 +134,38 @@ fn a_first_read_stops_at_its_size_and_older_mail_is_read_back_after() {
     assert_eq!(held.cursor().history, 360);
 }
 
+/// Messages of Google's old chat, which Gmail keeps among the mail under a label of their own.
+#[test]
+fn chats_are_no_mail() {
+    let (gmail, ids) = filled(260);
+    let chat = |n: usize| {
+        let source = message("ploy@example.com", "Chat", &format!("chat-{n}@example.com"));
+        gmail.put(&source, &["CHAT"], at(60 * i64::try_from(n).unwrap() + 1))
+    };
+    (0..260).for_each(|n| drop(chat(n)));
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    assert_eq!(held.state.known.len(), FIRST_READ, "none counts for mail");
+    while !held.state.progress.reached_end {
+        let back = older(&api, &mut labels(&api), &held.state).unwrap();
+        held.take(&back);
+    }
+    assert!(ids.iter().all(|id| held.holds(id)) && held.state.known.len() == ids.len());
+
+    let said = chat(300);
+    let read = held.sync(&api);
+    assert!(read.iter().all(|changes| changes.upserts.is_empty()) && !held.holds(&said), "{read:?}");
+    gmail.forget_history();
+    let missed = chat(301);
+    held.sync(&api);
+    assert!(!held.holds(&missed));
+    let survey = surveying::survey(&api, &mut labels(&api), &held.state).unwrap();
+    assert_eq!((survey.lacking, survey.standings.len()), (Vec::new(), ids.len()));
+    let again = refetch(&api, &mut labels(&api), &[RemoteRef::new(said.as_str())]).unwrap();
+    assert_eq!(again.vanished.len(), 1, "one Ore took for mail goes");
+}
+
 #[test]
 fn mail_that_came_in_one_second_is_read_back_whole() {
     let gmail = Gmail::new();
@@ -640,11 +672,13 @@ fn headers_are_read_in_batches() {
     held.sync(&api(&gmail));
     let urls: Vec<String> = gmail.asked().iter().map(|request| request.url.clone()).collect();
     assert!(urls[0].ends_with("/profile?fields=historyId"));
-    assert!(urls[1].contains("/messages?includeSpamTrash=true&maxResults=500"));
+    // The chats among it, to pass over; then all of it.
+    assert!(urls[1].contains("/messages?includeSpamTrash=true&maxResults=500&labelIds=CHAT"));
+    assert!(urls[2].contains("/messages?includeSpamTrash=true&maxResults=500"));
     // 45 headers, at most 20 a batch; then the labels, to file them by.
-    assert_eq!(urls[2..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
-    assert!(urls[5].ends_with("/labels"));
-    assert_eq!(urls.len(), 6);
+    assert_eq!(urls[3..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
+    assert!(urls[6].ends_with("/labels"));
+    assert_eq!(urls.len(), 7);
 }
 
 #[test]

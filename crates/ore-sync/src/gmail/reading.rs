@@ -204,8 +204,8 @@ fn read_history(
 
 /// How everything Ore holds stands now, Gmail no longer keeping the history from where Ore had read
 /// it up to: each message is filed, flagged and sorted as Gmail has it, and one it doesn't list,
-/// gone or passed over, is to be asked for by its name. The history is read on from `cursor`, where it stood before all this was asked, and what
-/// came meanwhile listed beside it ([`read_gap`]).
+/// gone or passed over, is to be asked for by its name. The history is read on from `cursor`, where
+/// it stood before all this was asked, and what came meanwhile listed beside it ([`read_gap`]).
 fn catch_up(
     api: &Api,
     labels: &mut Labels,
@@ -323,6 +323,7 @@ fn read_back(
     wanted: usize,
 ) -> Result<Step, ServerError> {
     let span = span.query();
+    let chats = messages::chats(api, span.as_deref())?;
     let (mut ids, mut held): (Vec<String>, Vec<RemoteRef>) = (Vec::new(), Vec::new());
     let mut page_token: Option<String> = None;
     let exhausted = loop {
@@ -331,7 +332,7 @@ fn read_back(
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
         let page = messages::list(api, &pairs)?;
         let mut left_over = false;
-        for id in page.messages.into_iter().map(|named| named.id) {
+        for id in page.messages.into_iter().map(|named| named.id).filter(|id| !chats.contains(id)) {
             let message = RemoteRef::new(id.as_str());
             if state.wants(&message) && !cursor.failing.iter().any(|failing| failing.id == id) {
                 if ids.len() == wanted {

@@ -52,10 +52,10 @@ pub(super) fn standings(api: &Api, labels: &mut Labels) -> Result<Standings, Ser
     for mark in labels::flagging().chain(categories::labels()) {
         telling.insert(mark);
     }
-    let every = messages::under(api, None)?;
+    let every = messages::mail(api)?;
     let mut carried: HashMap<String, Vec<String>> = every.iter().map(|id| (id.clone(), Vec::new())).collect();
     for label in telling {
-        for id in messages::under(api, Some(label))? {
+        for id in messages::under(api, label)? {
             // One not among them came since they were listed: the history says so.
             if let Some(labels) = carried.get_mut(&id) {
                 labels.push(label.to_owned());
