@@ -606,6 +606,19 @@ fn a_body_its_server_no_longer_lets_the_account_in_for_offers_to_reconnect_it_no
 }
 
 #[test]
+fn a_body_its_server_will_never_give_says_why_and_offers_nothing_that_cant_help() {
+    let (mut rt, open) = runtime(Document::new(Vec::new(), Vec::new()));
+    rt.update(|host, _| {
+        host.bodies.clear();
+        host.failed.insert(open, ServerError::Refused("It’s larger than Ore reads.".to_owned()));
+    });
+    settle(&mut rt);
+    assert!(texts(&rt).iter().any(|text| text == "Couldn’t download this message. It’s larger than Ore reads."));
+    assert!(rt.find(&format!("reader-download-again-{}", open.0)).is_none(), "it would be as large again");
+    assert!(rt.find(&format!("reader-preview-{}", open.0)).is_some(), "its first lines stand in");
+}
+
+#[test]
 fn a_body_and_the_preview_standing_in_for_it_are_as_large_as_the_person_reads() {
     let paragraph = Block::Paragraph(Text::plain("Lunch at noon?"));
     let list = Block::List(List { kind: ListKind::Numbers { start: 9 }, items: vec![vec![paragraph.clone()]; 2] });

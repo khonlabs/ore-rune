@@ -27,6 +27,7 @@ use serde::de::DeserializeOwned;
 
 use super::batch::{self, Answer, Item};
 use crate::SendError;
+use crate::session::too_long;
 
 /// Where Graph answers, and the version of it Ore speaks.
 pub(super) const ROOT: &str = "https://graph.microsoft.com/v1.0";
@@ -103,9 +104,9 @@ impl Api {
         })
     }
 
-    /// The bytes Graph keeps at `path`, as they are: none when it keeps nothing there.
-    pub fn bytes(&self, path: &str) -> Result<Option<Vec<u8>>, ServerError> {
-        let request = Request::get(url(path)?).header("Prefer", IMMUTABLE_IDS);
+    /// The bytes Graph keeps at `path`, up to `most`, as they are: none when it keeps nothing there.
+    pub fn bytes(&self, path: &str, most: u64) -> Result<Option<Vec<u8>>, ServerError> {
+        let request = Request::get(url(path)?).header("Prefer", IMMUTABLE_IDS).taking(most);
         Ok(match got(self.send(request)?)? {
             Got::Found(bytes) => Some(bytes),
             Got::Missing | Got::Expired => None,
@@ -141,7 +142,7 @@ impl Api {
         }
         let request =
             Request::new(Method::Put, link).header("Content-Range", range).body("application/octet-stream", chunk);
-        let response = self.http.send(&request).map_err(|error| asked_again(unanswered(error)))?;
+        let response = self.http.send(&request).map_err(|error| asked_again(unanswered(&request, error)))?;
         match response.status {
             200..=299 => Ok(()),
             // The session's leave ran out, or Outlook forgot it: the message goes again later.
@@ -201,13 +202,13 @@ impl Api {
         let token = self.tokens.token().map_err(SendError::TurnedBack)?;
         let authorization = request.headers.len();
         request.headers.push(("Authorization", bearer(&token)));
-        let response = self.http.send(&request).map_err(unanswered)?;
+        let response = self.http.send(&request).map_err(|error| unanswered(&request, error))?;
         if response.status != 401 {
             return Ok(response);
         }
         self.tokens.rejected(&token);
         request.headers[authorization].1 = bearer(&self.tokens.token().map_err(SendError::TurnedBack)?);
-        self.http.send(&request).map_err(unanswered)
+        self.http.send(&request).map_err(|error| unanswered(&request, error))
     }
 }
 
@@ -222,7 +223,7 @@ pub(super) fn who(http: &dyn Http, access: &Secret) -> Result<Identity, ServerEr
     }
     let request = Request::get(format!("{ROOT}/me{}", query(&[("$select", "displayName,mail,userPrincipalName")])))
         .header("Authorization", bearer(access));
-    let response = http.send(&request).map_err(|error| asked_again(unanswered(error)))?;
+    let response = http.send(&request).map_err(|error| asked_again(unanswered(&request, error)))?;
     let me: Me = match got(response)? {
         Got::Found(body) => read(&body)?,
         Got::Missing | Got::Expired => {
@@ -362,13 +363,11 @@ fn refusal(status: u16, said: Option<Said>, asked: Asked) -> ServerError {
     }
 }
 
-/// What no answer from Graph means: not asked, Outlook unavailable for now; asked, with the answer
+/// What no answer from Graph to `request` means: not asked, Outlook unavailable for now; asked, with the answer
 /// lost on the way, uncertain; answered at a length Ore won't read, refused.
-fn unanswered(error: FetchError) -> SendError {
+fn unanswered(request: &Request, error: FetchError) -> SendError {
     match error {
-        FetchError::TooLarge => {
-            SendError::TurnedBack(ServerError::Refused("Outlook’s answer is larger than Ore reads.".to_owned()))
-        }
+        FetchError::TooLarge => SendError::TurnedBack(too_long("Outlook", request)),
         FetchError::Unanswered(why) => SendError::Uncertain(format!("Outlook’s answer never came: {why}")),
         error => SendError::TurnedBack(ServerError::Unavailable(error.to_string())),
     }

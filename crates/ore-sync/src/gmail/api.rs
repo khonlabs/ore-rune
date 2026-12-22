@@ -23,6 +23,7 @@ use std::sync::Arc;
 use ore_core::ServerError;
 use ore_net::{Http, Method, Request, Response};
 use ore_oauth::AccessTokens;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use super::batch::{self, Answer, Item, Part};
@@ -107,6 +108,13 @@ impl Api {
         let request = Request::get(format!("{HOST}{MAILBOX}{path}"));
         let body = self.google.found(self.google.send(request, units)?)?;
         body.as_deref().map(read).transpose()
+    }
+
+    /// What Gmail answers at `path` as [`Self::get`] does, unread and up to `most` bytes long: none
+    /// when it has nothing there.
+    pub fn bytes(&self, path: &str, most: u64, units: Units) -> Result<Option<Vec<u8>>, ServerError> {
+        let request = Request::get(format!("{HOST}{MAILBOX}{path}")).taking(most);
+        self.google.found(self.google.send(request, units)?)
     }
 
     /// Sends `json` to `path`, under the account's mailbox, by a method costing `units`: what Gmail
@@ -228,7 +236,7 @@ impl Api {
 }
 
 /// `body`, JSON Gmail answered, read as `T`.
-pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, ServerError> {
+pub(super) fn read<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, ServerError> {
     google::read(&GMAIL, body)
 }
 

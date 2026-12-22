@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ore_core::{Flags, RemoteMailboxId, ServerError};
+use ore_net::FetchError;
 
 use super::*;
 use crate::graph::folders;
@@ -308,4 +309,9 @@ fn a_message_is_read_whole_as_its_source() {
 
     assert_eq!(source(&api, &RemoteRef::new(ids[0].as_str())).unwrap(), graph.source_of(&ids[0]).unwrap());
     assert!(matches!(source(&api, &RemoteRef::new("gone")), Err(ServerError::Refused(_))));
+
+    assert_eq!(graph.asked()[0].takes, LONGEST_SOURCE);
+    graph.cut_off(FetchError::TooLarge);
+    let refused = source(&api, &RemoteRef::new(ids[0].as_str()));
+    assert_eq!(refused, Err(ServerError::Refused("It’s larger than Ore reads.".to_owned())));
 }

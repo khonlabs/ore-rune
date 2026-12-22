@@ -1,41 +1,56 @@
-//! Telling a request that never left this computer from one whose answer never came. The two are
-//! the same to look at, a connection that failed, but not to whoever asked: what never left is
-//! asked again as if for the first time, where what may have arrived, a message sent say, isn't.
+//! Telling a request that was never asked from one whose answer never came. The two are the same to
+//! look at, a connection that failed, but not to whoever asked: what was never asked is asked again
+//! as if for the first time, where what may have arrived, a message sent say, isn't.
 //!
-//! So what fails is told by when it failed, not by its kind: finding the server ([`Finding`]) and
+//! So what fails is told by when it failed, not by its kind. Finding the server ([`Finding`]) and
 //! connecting to it, its certificate checked ([`Connecting`]), all come before any of a request
-//! goes, and what fails in them is marked so ([`NotReached`]).
+//! goes. And a connection that breaks while a request still goes ([`lasting`]) leaves the server
+//! with a part of it, which says itself that it isn't the whole: no server does anything with that.
+//! What fails so is marked ([`NotAsked`]).
 
 use std::fmt;
 
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::{
+    ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
+};
 use ureq::{Agent, Error};
 
-/// The agent `config` describes, which marks what fails before a request goes.
+use lasting::{Going, Lasting};
+use listening::Listening;
+
+mod lasting;
+mod listening;
+
+/// The agent `config` describes, which marks what fails before a request went whole, and hears a
+/// server that answers before then.
 pub(crate) fn agent(config: Config) -> Agent {
-    Agent::with_parts(config, Connecting(DefaultConnector::new()), Finding(DefaultResolver::default()))
+    Agent::with_parts(config, Connecting::default(), Finding(DefaultResolver::default()))
 }
 
-/// Why a server wasn't reached: nothing of the request went.
+/// Why a server wasn't asked: nothing of the request went, or not the whole of it.
 #[derive(Debug)]
-pub(crate) struct NotReached(Error);
+pub(crate) struct NotAsked(String);
 
-impl NotReached {
-    fn mark(error: Error) -> Error {
-        Error::Other(Box::new(Self(error)))
+impl NotAsked {
+    fn mark(error: &Error) -> Error {
+        Self::because(error.to_string())
+    }
+
+    fn because(why: String) -> Error {
+        Error::Other(Box::new(Self(why)))
     }
 }
 
-impl fmt::Display for NotReached {
+impl fmt::Display for NotAsked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        f.write_str(&self.0)
     }
 }
 
-impl std::error::Error for NotReached {}
+impl std::error::Error for NotAsked {}
 
 /// Finds servers by their names, as ureq does.
 #[derive(Debug)]
@@ -43,19 +58,35 @@ struct Finding(DefaultResolver);
 
 impl Resolver for Finding {
     fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, Error> {
-        self.0.resolve(uri, config, timeout).map_err(NotReached::mark)
+        self.0.resolve(uri, config, timeout).map_err(|error| NotAsked::mark(&error))
     }
 }
 
-/// Connects to servers as ureq does, over TLS where the address asks for it.
-#[derive(Debug)]
-struct Connecting(DefaultConnector);
+/// Connects to servers as ureq does by itself, through a proxy where there is one and over TLS where
+/// the address asks for it, on connections that hear what a server says before it has a request
+/// whole ([`Lasting`] under TLS, [`Listening`] over it).
+#[derive(Debug, Default)]
+struct Connecting {
+    proxy: ConnectProxyConnector,
+    direct: TcpConnector,
+    tls: RustlsConnector,
+}
+
+impl Connecting {
+    fn reach(&self, details: &ConnectionDetails<'_>) -> Result<Option<Box<dyn Transport>>, Error> {
+        let proxied = Connector::<()>::connect(&self.proxy, details, None)?;
+        let Some(way) = self.direct.connect(details, proxied)? else { return Ok(None) };
+        let request = Going::default();
+        let way = self.tls.connect(details, Some(Lasting::new(way, request.clone())))?;
+        Ok(way.map(|way| Listening::new(way, request).boxed()))
+    }
+}
 
 impl Connector for Connecting {
-    type Out = <DefaultConnector as Connector>::Out;
+    type Out = Box<dyn Transport>;
 
-    fn connect(&self, details: &ConnectionDetails<'_>, chained: Option<()>) -> Result<Option<Self::Out>, Error> {
-        self.0.connect(details, chained).map_err(NotReached::mark)
+    fn connect(&self, details: &ConnectionDetails<'_>, _: Option<()>) -> Result<Option<Self::Out>, Error> {
+        self.reach(details).map_err(|error| NotAsked::mark(&error))
     }
 }
 

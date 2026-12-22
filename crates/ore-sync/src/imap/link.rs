@@ -120,8 +120,8 @@ pub(super) fn failure(error: Error) -> ServerError {
             Some(Code::Unavailable) => ServerError::Unavailable(said),
             _ => ServerError::Refused(said),
         },
-        Error::Unsupported(_) => ServerError::Refused(said),
-        Error::Garbled(_) | Error::TooLarge => ServerError::Garbled(said),
+        Error::Unsupported(_) | Error::TooLarge => ServerError::Refused(said),
+        Error::Garbled(_) => ServerError::Garbled(said),
     }
 }
 
