@@ -9,8 +9,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Body, Deletion, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, RemoteRef,
-    Request, SentCopy, ServerCopy, SyncScope, Upload,
+    Account, AccountId, Body, Deletion, Draft, Mailbox, MailboxId, Message, MessageId, OutboxId, Progress, Queued,
+    RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload,
 };
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
@@ -97,6 +97,8 @@ pub struct Changes {
     doomed: BTreeMap<NameKey, Option<Deletion>>,
     /// Whether each account's secret is now listed to forget.
     secrets_to_forget: BTreeMap<AccountId, bool>,
+    /// The last id a mailbox was given, where accounts are among them.
+    last_mailbox: Option<MailboxId>,
     /// The last id a message was given, where messages are among them.
     last_message: Option<MessageId>,
 }
@@ -166,6 +168,12 @@ impl Changes {
     /// Whether `message` is among them and muted with its conversation.
     pub fn muted(&self, message: MessageId) -> bool {
         self.record(message).is_some_and(|record| record.muted)
+    }
+
+    /// The last id a mailbox was given, where accounts are among them: one of theirs or a later
+    /// one's, gone since or not.
+    pub fn last_mailbox(&self) -> Option<MailboxId> {
+        self.last_mailbox
     }
 
     /// The last id a message was given, where messages are among them: theirs or a later one's,
@@ -275,6 +283,7 @@ impl Changes {
         self.progress.extend(later.progress);
         self.doomed.extend(later.doomed);
         self.secrets_to_forget.extend(later.secrets_to_forget);
+        self.last_mailbox = self.last_mailbox.max(later.last_mailbox);
         self.last_message = self.last_message.max(later.last_message);
     }
 
@@ -288,6 +297,10 @@ impl Changes {
 
     pub(super) fn record_message(&mut self, id: MessageId, record: Option<MessageRecord>) {
         self.messages.insert(id, record);
+    }
+
+    pub(super) fn record_last_mailbox(&mut self, id: MailboxId) {
+        self.last_mailbox = Some(id);
     }
 
     pub(super) fn record_last_message(&mut self, id: MessageId) {

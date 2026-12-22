@@ -31,6 +31,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - `MessageId` ไม่ถูกใช้ซ้ำแม้เมลถูกลบถาวรแล้ว: ตาราง `last_message` (V28) เก็บ id ล่าสุดที่เคยให้ (`Changes::last_message` → `Saved::last_message`) เพราะแชต,
     notification และแท็บที่จำไว้อ้างเมลด้วย id ได้นานกว่าตัวเมล; ถ้าใช้ซ้ำ แชตจะแนบเมลใหม่ที่ผู้ใช้ไม่ได้เลือกไปให้ผู้ให้บริการ AI. ไฟล์จากก่อน V28 เริ่มนับต่อจาก id สูงสุดทั้งใน
     `message` และใน `chat`. V27 ไม่ทำอะไรแล้ว (เคยสร้างตาราง `note` ของ feature ที่เอาออก) แต่เลขยังอยู่ เพราะไฟล์ที่ผ่านมันมาแล้วมีอยู่จริง
+  - `MailboxId` ก็เช่นกัน: ตาราง `last_mailbox` (V30) เก็บ id ล่าสุดที่เคยให้ เพราะ filter อ้าง label ด้วย id และอยู่ได้นานกว่า label;
+    ถ้าใช้ซ้ำ filter ของ label ที่ลบไปแล้วจะไปติด label ที่สร้างใหม่. ไฟล์จากก่อน V30 เริ่มนับต่อจาก id สูงสุดใน `mailbox` และใน filter
   - รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22, `pictures.rs`)
   - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
     ทีละตัว) — ไม่มีรูปแบบคือ NULL

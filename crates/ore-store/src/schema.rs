@@ -44,6 +44,7 @@ const STEPS: &[Step] = &[
     |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
     |c| Ok(c.execute_batch(V29)?),
+    |c| Ok(c.execute_batch(V30)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -630,6 +631,24 @@ const V29: &str = "
 ALTER TABLE outbox ADD COLUMN filed_as INTEGER;
 ALTER TABLE server_copy ADD COLUMN wording TEXT;
 ALTER TABLE attachment ADD COLUMN given_name TEXT;
+";
+
+/// The last id a mailbox was given (ore_core's `Saved::last_mailbox`), kept once its mailbox is gone
+/// so that none is given again: a filter naming a label that went would file mail under the next one
+/// made. The mailboxes there are say how far they had come, and so do the filters.
+const V30: &str = "
+CREATE TABLE last_mailbox (
+    only INTEGER PRIMARY KEY CHECK (only = 1),
+    id INTEGER NOT NULL
+) STRICT;
+INSERT INTO last_mailbox (only, id)
+SELECT 1, max(id) FROM (
+    SELECT id FROM mailbox
+    UNION ALL
+    SELECT named.value FROM account, json_tree(account.filters) AS named
+    WHERE named.key = 'label' AND named.type = 'integer'
+)
+HAVING max(id) IS NOT NULL;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

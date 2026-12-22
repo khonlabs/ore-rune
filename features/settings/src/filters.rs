@@ -280,7 +280,7 @@ fn labels<H: SettingsHost>(
         Organization::Labels => "Apply the Label",
         Organization::Folders => "Move to Folder",
     };
-    let current = match draft.actions.label.filter(|label| store.mailbox(*label).is_some()) {
+    let current = match draft.actions.label {
         Some(label) => label.0.to_string(),
         None => NO_LABEL.to_owned(),
     };
@@ -308,10 +308,15 @@ fn create<H: SettingsHost>(host: &mut H) {
 }
 
 fn edit<H: SettingsHost>(host: &mut H, id: AccountId, place: usize) {
-    let Some(filter) = host.store().account(id).and_then(|account| account.filters.get(place)).cloned() else {
+    let store = host.store();
+    let Some(Filter { criteria, mut actions }) =
+        store.account(id).and_then(|account| account.filters.get(place)).cloned()
+    else {
         return;
     };
-    host.settings_mut().accounts_mut().write_filter(Draft::new(&filter.criteria, filter.actions, Some(place)));
+    // Kept as edited, it gives the label the dialog shows: none where the one it gave is gone.
+    actions.label = actions.label.filter(|label| store.mailbox(*label).is_some());
+    host.settings_mut().accounts_mut().write_filter(Draft::new(&criteria, actions, Some(place)));
 }
 
 fn delete<H: SettingsHost>(host: &mut H, id: AccountId, place: usize) {

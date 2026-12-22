@@ -1,10 +1,10 @@
 use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::fixture::{PERSONAL, RECEIPTS, WORK};
-use ore_core::{AccountEdit, AccountId};
+use ore_core::{AccountEdit, AccountId, MailboxId};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use crate::SettingsHost;
-use crate::tests::{Host, opened, pick, press, settle, shown};
+use crate::tests::{Host, element, opened, pick, press, settle, shown};
 
 /// Settings open on `id`'s page.
 fn account(id: AccountId) -> Runtime<Host> {
@@ -95,6 +95,22 @@ fn a_filter_is_edited_in_its_place_and_deleted() {
 
     press(&mut rt, "settings-filter-0-delete");
     assert_eq!(filters(&rt, PERSONAL), [other]);
+}
+
+#[test]
+fn a_filter_whose_label_went_says_so_until_it_is_edited() {
+    let mut rt = account(PERSONAL);
+    let gone = Filter { actions: Actions { label: Some(MailboxId(900)), ..news().actions }, ..news() };
+    rt.update(move |host, _| host.edit_account(PERSONAL, AccountEdit::Filters(vec![gone])));
+    settle(&mut rt);
+    let said = element(&rt, |e| e.text.as_deref() == Some("Skip the Inbox, Apply a label that is gone"));
+    assert!(said.is_some());
+
+    press(&mut rt, "settings-filter-0-edit");
+    rt.click("settings-filter-keep");
+    settle(&mut rt);
+    let kept = Filter { actions: Actions { label: None, ..news().actions }, ..news() };
+    assert_eq!(filters(&rt, PERSONAL), [kept], "as the dialog showed it");
 }
 
 #[test]

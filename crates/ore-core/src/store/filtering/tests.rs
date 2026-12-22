@@ -1,7 +1,8 @@
 use super::*;
 use crate::filter::{Actions, Criteria};
-use crate::store::sync::tests::{HOME, WORK, at, header, inbox, mailbox, named, store, upserts};
-use crate::{AccountEdit, Address, Flags, Header, Scope};
+use crate::store::sync::tests::{HOME, WORK, at, header, inbox, mailbox, name, named, store, upserts, work_listing};
+use crate::store::tests::saved;
+use crate::{AccountEdit, Address, Flags, Header, RemoteMailbox, Scope};
 
 /// `headers` come from `account`'s server, as mail that arrived, through its filters.
 fn arrive(store: &mut MailStore, account: crate::AccountId, headers: Vec<Header>) -> Applied {
@@ -159,4 +160,32 @@ fn a_filter_reads_a_category_and_a_mailing_list_as_search_does() {
     arrive(&mut store, HOME, vec![deal, post, from("3", "Ploy", "ploy@example.com")]);
     let flags = |remote: &str| store.message(named(&store, HOME, remote)).unwrap().flags;
     assert_eq!([flags("1"), flags("2"), flags("3")], [Flags::SEEN, Flags::FLAGGED, Flags::empty()]);
+}
+
+/// A filter outlives the label it gives. A label made since, even after Ore opened again, is another:
+/// mail filed under it by a filter that never named it is misfiled where the person won't look.
+#[test]
+fn a_filter_whose_label_went_files_nothing_under_one_made_after_ore_opened_again() {
+    let mut store = store();
+    let with = |label: &str| {
+        let mut listing = work_listing();
+        listing.push(RemoteMailbox::new(name(label), MailboxRole::Custom, label));
+        listing
+    };
+    store.replace_mailboxes(WORK, with("Receipts")).unwrap();
+    let receipts = mailbox(&store, WORK, "Receipts");
+    let filter = Filter {
+        criteria: Criteria::from("news@example.com"),
+        actions: Actions { star: true, label: Some(receipts), ..Actions::default() },
+    };
+    edit(&mut store, WORK, AccountEdit::Filters(vec![filter]));
+    store.replace_mailboxes(WORK, work_listing()).unwrap();
+
+    let mut reopened = MailStore::restore(saved(&store.take_changes())).unwrap();
+    reopened.replace_mailboxes(WORK, with("Travel")).unwrap();
+    assert_ne!(mailbox(&reopened, WORK, "Travel"), receipts);
+    arrive(&mut reopened, WORK, vec![from("1", "News", "news@example.com")]);
+    let news = named(&reopened, WORK, "1");
+    assert_eq!(filed_in(&reopened, WORK, news), ["INBOX"]);
+    assert!(reopened.message(news).unwrap().flags.contains(Flags::FLAGGED), "the rest of it stands");
 }

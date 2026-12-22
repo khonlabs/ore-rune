@@ -69,4 +69,5 @@ fn actions_mark_first_then_file() {
     assert_eq!(deleting.taken(Organization::Labels), [Action::Trash]);
     assert!(Actions::default().is_empty() && Actions::default().taken(Organization::Labels).is_empty());
     assert_eq!(all.summary(Some("Clients")), "Skip the Inbox, Mark as read, Star it, Apply the label “Clients”");
+    assert_eq!(all.summary(None), "Skip the Inbox, Mark as read, Star it, Apply a label that is gone");
 }

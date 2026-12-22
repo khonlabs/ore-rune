@@ -42,7 +42,7 @@ sources:
   Mark read → Star → label (Labels: `Action::Labels`, Folders: `Action::Move` ซึ่งออกจาก Inbox อยู่แล้ว) → Trash หรือ Archive.
   `ore_sync` เรียก `MailStore::apply_filters` หลัง `keep_muted_out`: เฉพาะเมลที่ *มาถึง* (`Applied::arrived`) ใน Inbox — การอ่าน
   ครั้งแรกหรืออ่านย้อนหลังไม่โดน (Gmail ใช้ filter กับเมลใหม่เท่านั้น); ผู้ส่งที่ถูก block → `MarkJunk`, ไม่งั้นรวม action ของทุก
-  filter ที่เจอ (ใช้ preview แทน body); action ที่ทำไม่ได้ (label ที่หายไป) ข้าม; เมลที่ออกจาก Inbox หรือถูกอ่านแล้วไม่นับเป็นเมลใหม่.
+  filter ที่เจอ (ใช้ preview แทน body); action ที่ทำไม่ได้ (label ที่หายไป) ข้าม โดย Settings บอกที่ filter นั้นว่า label หายไปแล้ว; เมลที่ออกจาก Inbox หรือถูกอ่านแล้วไม่นับเป็นเมลใหม่.
   `filter_existing` = "Also apply" กับเมลของ account ที่มีอยู่ (ยกเว้น Trash/Junk) → `Notice::Done`. Reader: เมนู ⋮ ของเมลที่ไม่ใช่
   ของผู้ใช้เอง มี Filter Messages Like This (`ReaderHost::filter_like` → Settings เปิดหน้าของ account พร้อม filter ใหม่
   `Criteria::from(ผู้ส่ง)`, `Settings::new_filter`) และ Block / Unblock "ชื่อ" (`ReaderHost::block_sender` → `Notice::Done`); เมลจาก

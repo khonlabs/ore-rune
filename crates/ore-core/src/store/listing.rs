@@ -101,8 +101,8 @@ impl MailStore {
         let id = match before.iter().find(|m| m.remote.as_ref() == Some(&remote.id)) {
             Some(known) => known.id,
             None => {
-                self.next_mailbox += 1;
-                MailboxId(self.next_mailbox)
+                self.last_mailbox += 1;
+                MailboxId(self.last_mailbox)
             }
         };
         Mailbox { id, account, role: remote.role, name: remote.name, path: remote.path, remote: Some(remote.id) }
