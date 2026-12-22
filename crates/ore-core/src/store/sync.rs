@@ -201,8 +201,8 @@ impl MailStore {
     }
 
     /// Takes `header` as the message its server calls by its name, filed in `mailboxes`: in place
-    /// of the message of that name here, or of the stand-in it is the server's copy of, or as the
-    /// copy of a draft written here. `vanished` are the messages the server says are gone along with
+    /// of the message of that name here, or as the one that had another until now, or in place of
+    /// the stand-in it is the server's copy of, or as the copy of a draft written here. `vanished` are the messages the server says are gone along with
     /// it. Gives the message when it came in whole, with an id of its own.
     fn upsert(
         &mut self,
@@ -235,8 +235,8 @@ impl MailStore {
             }
             DraftsCopy::Apart => {}
         }
-        let known = self.servers.named(account, &copy.reference);
         let new = arriving(account, header, mailboxes);
+        let known = self.servers.named(account, &copy.reference).or_else(|| self.renamed(account, &new, vanished));
         match known.and_then(|id| self.messages.get(&id)) {
             // Filed as a draft written here, it is that draft's copy no more, whatever it says.
             Some(message) if !self.drafts.contains_key(&message.id) && says_the_same(message, &new) => {
@@ -282,6 +282,16 @@ impl MailStore {
             }
         }
         None
+    }
+
+    /// The message here that `new` is, under a name its server gave it since: one of the
+    /// `vanished` that says the same. A move whose answer never came renames it so. Taken for
+    /// another message, it would arrive as new mail, and lose its body and what Ore alone knows
+    /// of it.
+    fn renamed(&self, account: AccountId, new: &NewMessage, vanished: &HashSet<&RemoteRef>) -> Option<MessageId> {
+        let gone = vanished.iter().filter_map(|reference| self.servers.named(account, reference));
+        gone.filter(|id| !self.drafts.contains_key(id))
+            .find(|id| self.messages.get(id).is_some_and(|message| says_the_same(message, new)))
     }
 
     /// What `header` says, for later listings of the draft filed as message `id` to be held to:

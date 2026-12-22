@@ -14,35 +14,50 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
 - **connection (`link`)** — `Dial` ทำ connection ที่เข้ารหัสและ sign in แล้ว (`ImapServer`: TLS หรือ STARTTLS ตาม `Server`,
   รหัสผ่านอ่านจาก keychain ผ่าน `Credentials` ก่อนต่อทุกครั้ง ไม่ค้างใน memory); ทำเมื่อใช้ครั้งแรกแล้วเก็บไว้; ตัวที่เก็บไว้หลุด
   (server ตัด connection ที่นิ่ง) → ทำใหม่แล้วทำ call ซ้ำ *ครั้งเดียว* บอก call ว่าเป็นครั้งที่สอง (connection ใหม่ที่หลุดไม่ลองซ้ำ);
+  เครื่องตื่นหรือเปลี่ยน network → `Way::reopened()` (ใช้ร่วมกันทุก connection ของ account) ให้ call ถัดไปปล่อย connection ที่ทำไว้
+  ก่อนหน้าโดยไม่ลอง: ของที่ตายไปขณะหลับดูเหมือนยังอยู่ และจะเงียบไปหนึ่งนาทีเต็มก่อนรู้;
   Closed/Garbled/TooLarge ทิ้ง connection (ไม่รู้ว่าคำตอบถัดไปเริ่มตรงไหน); mailbox ที่เลือกอยู่จำไว้ (`Choose::AsItWas` ไม่
   SELECT ซ้ำ, sync ใช้ `Afresh` เพื่อได้ UIDNEXT/HIGHESTMODSEQ ของตอนนี้); mailbox ที่เมลถูกเอ่ยชื่ออยู่เลือกด้วย `Link::open` ที่เดียว
   (`perform`, การลบ, `refetch`, `source`): SELECT ที่ถูกปฏิเสธแปลว่าหายไป (`None`) เฉพาะเมื่อ LIST ไม่มี mailbox นั้นแล้ว; ยังมีอยู่ →
   `Refused` เพราะไม่รู้ว่าในนั้นเป็นอย่างไร จึงไม่มีการเปลี่ยนไหนถูกนับว่าทำแล้วทั้งที่ server ไม่ได้ทำ
-- **error** — sign in ถูกปฏิเสธ (NO ใด ๆ ยกเว้น `[UNAVAILABLE]`) → `SignInRefused`; ไม่มีรหัสผ่าน → `NoCredentials`;
-  หลุด/`[UNAVAILABLE]` → `Unavailable`; NO/BAD อื่น → `Refused`; อ่านไม่ออก → `Garbled`
+- **error** — sign in ถูกปฏิเสธ → `SignInRefused` ที่ถามรหัสผ่านจากผู้ใช้ เฉพาะเมื่อเป็นเรื่องรหัสผ่านจริง: `[AUTHENTICATIONFAILED]` ฯลฯ ใช่
+  เสมอ, `[UNAVAILABLE]`/`[INUSE]` หรือคำว่าลองใหม่ทีหลัง/connection มากไป (`dial::PASSING`; หลาย server ตอบแค่คำ) → `Unavailable`,
+  NO อื่น = ใช่; ไม่มีรหัสผ่าน → `NoCredentials`; `[LIMIT]` → `RateLimited`; หลุด/`[UNAVAILABLE]` → `Unavailable`; NO/BAD อื่น →
+  `Refused`; อ่านไม่ออก → `Garbled`
 - **mailbox (`folders`)** — SPECIAL-USE ก่อน (`\Sent \Drafts \Archive \Junk \Trash \All \Flagged`), INBOX ตามชื่อ, แล้วชื่อที่ใช้กัน
-  ทั่วไปที่ชั้นบนสุด (Sent Messages, Deleted Items, Spam …); role ละไม่เกินหนึ่ง mailbox; `\Noselect`/`\NonExistent`/ชื่อที่
+  ทั่วไปที่ชั้นบนสุด (Sent Messages, Deleted Items, Spam …) ชื่อที่น่าจะใช่ที่สุดก่อน ไม่ใช่ที่ server list ก่อน: iCloud ไม่บอก SPECIAL-USE
+  และ client อื่นมักทิ้ง "Sent" ของตัวเองไว้ข้าง "Sent Messages" จริง (iCloud รู้จาก `XAPPLELITERAL`: `Naming`); role ละไม่เกินหนึ่ง mailbox; `\Noselect`/`\NonExistent`/ชื่อที่
   ไม่ใช่ UTF-8 ข้าม; ไม่มี INBOX = Garbled; อ่านตามลำดับ Inbox, Sent, Drafts, Archive, ของผู้ใช้, Junk, Trash (All Mail กับ
   Flagged ไม่อ่าน: เป็นสำเนาของที่อื่น)
 - **cursor (`names::Cursor`)** — `imap1 <validity> <next> <modseq|-> <oldest> <unlisted|->`: UIDVALIDITY ที่อ่าน, UID ที่เมลใหม่
   เริ่ม, mod-sequence ที่อ่าน flag ล่าสุด, UID เก่าสุดที่อ่านย้อนถึง, UID ที่เจอแล้วแต่ยังไม่ list (เขียนเป็น range); cursor ที่อ่าน
   ไม่ออกหรือ UIDVALIDITY เปลี่ยน → `reset` แล้วอ่านใหม่
-- **sync (`reading`)** — ครั้งแรก `UID SEARCH ALL` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
-  อ่านย้อน (`older`): `UID SEARCH UID 1:<oldest−1>` เอา 50 ฉบับใหม่สุด, `oldest` ลงไปที่ UID ต่ำสุดที่ list (หรือ 1 เมื่อไม่เหลือ
+- **`\Deleted` = ไม่มีแล้ว** — client จำนวนมาก (Thunderbird, Outlook, script) ลบด้วยการติด `\Deleted` แล้ว EXPUNGE ทีหลังหรือไม่เลย และ
+  iCloud เองย้ายแบบ COPY + `\Deleted`: ทุก SEARCH จึงมี `UNDELETED` และ FETCH ที่ติดมาถูกข้าม; เอา `\Deleted` ออก = เมลกลับมา
+- **sync (`reading`)** — ครั้งแรก `UID SEARCH UNDELETED` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
+  อ่านย้อน (`older`): `UID SEARCH UID 1:<oldest−1> UNDELETED` เอา 50 ฉบับใหม่สุด, `oldest` ลงไปที่ UID ต่ำสุดที่ list (หรือ 1 เมื่อไม่เหลือ
   ข้างล่าง); UIDVALIDITY เปลี่ยนหรือ cursor อ่านไม่ออก → ชุดว่าง;
-  ครั้งต่อไป `UID SEARCH UID <next>:4294967295`; ที่เจอ list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด); จบ pass: ชื่อที่ store มีแต่อยู่
-  mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มี>` อันที่ไม่อยู่ → vanished, flag:
-  CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ mod-sequence ของ pass ก่อน (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน), ไม่มี
-  CONDSTORE อ่านทั้งหมด
+  ครั้งต่อไป `UID SEARCH UID <next>:4294967295`; ที่เจอ list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด); จบ pass เทียบสองทาง (`recheck`): ชื่อที่ store มีแต่อยู่
+  mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มีซึ่งเก่ากว่า oldest>,<oldest>:*` อันที่ไม่อยู่ → vanished, ที่อยู่แต่ Ore ไม่มี →
+  list 50 ฉบับใหม่สุดใน pass นั้นเอง (ที่เหลือ pass ถัดไป). ทางที่สองจำเป็นเพราะ cursor เดินหน้าผ่าน UID ไปแล้ว: เมลที่ตอนนั้น server ยังไม่แสดง,
+  ไม่ยอมบอก, หรือติด `\Deleted` อยู่ จะไม่มีวันถูกถามอีก; flag:
+  CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ mod-sequence ของ pass ก่อน (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน; ถอยหลัง เช่น server
+  ที่กู้จาก backup = อ่านทั้งหมด), ไม่มี CONDSTORE อ่านทั้งหมด; mailbox ที่ถูกลบหลัง LIST → ชุดว่าง ให้ LIST ครั้งถัดไปบอก
 - **อ่านใหม่ (`refetch`)** — mailbox ที่หายไป → เมลของมัน vanished; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้
 - **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST
   LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED` ที่บอกหมวดของเมล) → `ore_mime::listing::listed`
   (ไฟล์แนบจาก BODYSTRUCTURE, ขนาด base64 นับแบบที่ decode แล้ว); preview จาก `BODY.PEEK[<part>]<0.4096>` (HTML 16384)
-  command เดียวต่อ part ที่อยู่ตำแหน่งเดียวกัน; received = INTERNALDATE (ไม่มี → Date); เมลที่ BODYSTRUCTURE อ่านไม่ออก → FETCH
+  command เดียวต่อ part ที่อยู่ตำแหน่งเดียวกัน (server ไม่ยอม → ไม่มี preview); received = INTERNALDATE (ไม่มี → Date → epoch);
+  FETCH ที่ถูกปฏิเสธทั้ง command ถามใหม่ทีละครึ่งจนเหลือฉบับที่ server อ่านไม่ได้จริง ซึ่งข้ามไป (`fetch_each`; ปฏิเสธทุกฉบับ = `Refused`); เมลที่ BODYSTRUCTURE อ่านไม่ออก → FETCH
   ซ้ำเฉพาะฉบับที่ยังไม่ได้อ่านโดยไม่ขอโครง แล้ว list จาก header: ไม่มี preview, `Attachments::Unlisted` (มีไฟล์ไหมดูจาก Content-Type)
   จนอ่านทั้งฉบับ — ฉบับอื่นใน batch ไม่เสียอะไร
-- **ทำ call (`changing`)** — ทีละ mailbox; ชื่อใต้ UIDVALIDITY เก่าหรือใน mailbox ที่หายไปข้าม (sync ครั้งหน้าบอกเอง); STORE
-  +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = sync เห็นเมล
+- **ทั้ง account เป็นอย่างไร (`surveying`)** — ต่อ mailbox: `UNSEEN UNDELETED`, `FLAGGED UNDELETED`, `UNDELETED` → `Standing` ของทุกฉบับ
+  (IMAP ไม่จัดหมวด: `category: None`); ให้ flag ที่ server เปลี่ยนแต่ไม่เคยบอกผ่าน mod-sequence ไม่ผิดค้าง; `lacking` = ที่ติด flag แต่
+  Ore ไม่มี (เก่ากว่าที่อ่านย้อนถึง) เว้น Junk/Trash ให้ Flagged ครบ; mailbox ที่ server ไม่ยอมเปิด → เมลของมันอยู่ใน `unsaid`
+- **ทำ call (`changing`)** — ทีละ mailbox; ชื่อใต้ UIDVALIDITY เก่าหรือใน mailbox ที่หายไปข้าม (sync ครั้งหน้าบอกเอง); server ปฏิเสธ
+  ทั้ง command เพราะเมลบางฉบับถูกลบหรือย้ายจากที่อื่นไปแล้ว (Dovecot, iCloud: "no longer exist") → ดูว่าฉบับไหนยังอยู่แล้วทำเฉพาะนั้น
+  (`on_those_there`; อยู่ครบ = ปฏิเสธจริง, ไม่เหลือ = เสร็จแล้ว): ไม่งั้นหนึ่งฉบับที่หายทำให้ทุกฉบับที่เลือกเด้งกลับ; keyword ที่ mailbox
+  ไม่เก็บ (`PERMANENTFLAGS`: `$Forwarded` บน iCloud) ไม่ขอ; STORE +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = sync เห็นเมล
   ออกจากที่หนึ่งเข้าอีกที่; ไม่มี MOVE = COPY แล้วลบ — ลองซ้ำ (`tries > 1` หรือ connection หลุดกลางทาง) หาสำเนาที่ครั้งก่อนทำไว้
   ด้วย Message-ID และขนาด (SEARCH HEADER หาแค่ text ข้างใน จึงตรวจ id ทั้งตัวของทุกอันที่เจอ; ขนาดแยกสำเนาจากเมลอื่นที่ id เดียวกัน
   เช่นเมลที่ส่งถึงตัวเองใน Inbox กับใน Sent; สำเนาหนึ่งคู่กับต้นฉบับเดียวตลอด call ไม่ว่าต้นฉบับอยู่ mailbox ไหน: `Copies`) จึงไม่ copy
@@ -56,7 +71,8 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   บรรทัดละ mailbox ที่ยังมีอีก `<validity> <below> <mailbox>`
 - **draft** — APPEND ลง Drafts พร้อม flag + `\Draft` ลงวันที่ที่ save; ชื่อจาก APPENDUID, ไม่มี → เมลใหม่สุดที่ Message-ID ตรงกัน;
   แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้าม; mailbox ของสำเนานั้น server ไม่ยอมเปิด → `Refused` ก่อน APPEND ไม่ให้มีสองฉบับ);
-  ลองซ้ำ (connection หลุดหลัง APPEND หรือ `tries > 1`) → หาด้วย Message-ID ใน Drafts ก่อน: เก็บไว้แล้วก็ไม่ APPEND อีก
+  ลองซ้ำ (connection หลุดหลัง APPEND หรือ `tries > 1`) → หาด้วย Message-ID ใน Drafts ก่อน: เก็บไว้แล้วก็ไม่ APPEND อีก;
+  เก็บฉบับใหม่แล้วแต่ลบฉบับเก่าไม่ได้ = เก็บแล้ว (บอกว่าปฏิเสธจะทำให้ Ore เก็บซ้ำไม่จบ; ฉบับเก่า sync เห็นเอง)
 - **ส่งเมล (`ImapTransport<S: Submission, D: Dial>`)** — `send` ผ่าน SMTP (`smtp::submit`): connection ใหม่ต่อฉบับ (Ore ส่งไม่
   บ่อย, connection ที่เก็บไว้มีแต่จะเจอ server ที่ตัดทิ้ง) TLS หรือ STARTTLS ตาม `Servers.smtp` (`SmtpServer`), sign in ด้วย
   `Credentials`, QUIT เมื่อ connection ยังคุยกันรู้เรื่อง (server ตอบรับ/ปฏิเสธ, ตรวจไม่ผ่านก่อนพูด); คำตอบ → `ServerError`:
@@ -65,11 +81,15 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   `file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
   (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND สำเนา `adding_bcc` พร้อม `\Seen` ลงวันที่จาก Date
 - **watch (`ImapWatch<D: Dial>`)** — connection ของตัวเอง (dial เมื่อเริ่ม บน thread ของ watch), ลงทะเบียน `HangUp` กับ
-  `WatchHandle`, ไม่มี IDLE → `Unsupported`; หา Inbox ด้วย `LIST "" INBOX` (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) →
+  `WatchHandle`; LIST หา Inbox (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) และ mailbox อื่นที่ sync อ่าน →
   EXAMINE → บอกข่าวของ scope หนึ่งครั้ง (เมลที่มาระหว่าง pass อ่าน mailbox กับ watch เริ่มอยู่ในนั้นแล้ว IDLE ไม่บอก) →
   `idle(9 นาที)` วนจนถูกหยุด (ต่ออายุก่อน 30 นาทีที่ server รอ และก่อน router ลืม connection ที่เงียบ); EXISTS/EXPUNGE/
   FETCH = ข่าวของ `SyncScope::Mailbox(INBOX)`; error → `Failed(failure(error))`; ถูกหยุดระหว่างรอ → `Stopped` ไม่ใช่ error ของ
-  connection ที่ถูกวางสาย. watch แค่ Inbox: connection หนึ่งรอได้ mailbox เดียว และเมลมาที่นั่น — ที่อื่นรอ full pass
+  connection ที่ถูกวางสาย. connection หนึ่งรอได้ mailbox เดียว: ที่อื่น (`Others`) ดูด้วย STATUS เทียบกับครั้งก่อน เพราะเมลที่ถูกย้ายออกจาก
+  Inbox บนอุปกรณ์อื่นหายไปทันทีแต่จะโผล่ที่ใหม่เมื่ออ่านที่นั่น (เดิมรอ full pass ห้านาที) — มี LIST-STATUS (iCloud, Dovecot, Fastmail) →
+  ดูทุก mailbox ทุกสองช่วงของ `Pace` (30/90 s) และทันทีที่มี EXPUNGE; ไม่มี → เฉพาะหลัง EXPUNGE และเฉพาะ mailbox ที่มี role.
+  ดูครั้งแรกก่อน EXAMINE จึงไม่มีข่าวไหนหล่น; ข่าวของ Inbox ที่มากับคำตอบ STATUS นับด้วย. ไม่มี IDLE → ถาม STATUS ตาม `Pace` แทน (Gmail
+  ผ่าน IMAP ที่ไม่มี IDLE → `Unsupported`)
 - **Gmail ผ่าน IMAP (`imap::gmail`, `GmailImapSession<D: Dial>`)** — account Gmail ที่ sign in ด้วย app password
   (`Provider::GmailImap`) อ่านเหมือน Gmail API: scope เดียว `SyncScope::Account`, `Organization::Labels`, เมลฉบับเดียวต่อข้อความ
   (ไม่ซ้ำใน Inbox/Important/label) และ Archive = เอา `\Inbox` ออก. server ที่ไม่มี X-GM-EXT-1 → `Refused` ("isn’t Gmail’s")

@@ -260,6 +260,33 @@ fn a_message_the_server_no_longer_has_goes_whatever_else_names_it() {
     assert!(store.messages_in(Scope::AllInboxes).is_empty());
 }
 
+/// As a move whose answer never came leaves it: the server has the message under a name it couldn't
+/// tell, and none under the one Ore knows.
+#[test]
+fn a_message_the_server_renamed_is_itself_still() {
+    let mut store = store();
+    let held = |remote| Header { message_id: Some("<note@example.com>".to_owned()), ..header(remote, &["INBOX"], 10) };
+    let first =
+        ChangeSet { cursor: cursor("1"), ..upserts(inbox(), vec![held("old"), header("other", &["INBOX"], 20)]) };
+    store.apply_changes(HOME, first).unwrap();
+    let id = named(&store, HOME, "old");
+    let other = named(&store, HOME, "other");
+
+    let renamed = ChangeSet {
+        upserts: vec![Header { flags: Flags::SEEN, ..held("new") }, held("copy")],
+        vanished: vec![reference("old"), reference("other")],
+        cursor: cursor("2"),
+        ..ChangeSet::new(inbox())
+    };
+    let applied = store.apply_changes(HOME, renamed).unwrap();
+    assert_eq!(named(&store, HOME, "new"), id);
+    assert_eq!(store.message_named(HOME, &reference("old")), None);
+    assert!(store.message(id).unwrap().is_read(), "as the server has it now");
+    let copy = named(&store, HOME, "copy");
+    assert_eq!((applied.inserted, applied.arrived), (vec![copy], vec![copy]), "a copy beside it is its own");
+    assert!(store.message(other).is_none(), "one that says something else is gone");
+}
+
 #[test]
 fn a_change_set_naming_a_mailbox_its_server_hasnt_listed_changes_nothing() {
     let mut store = store();

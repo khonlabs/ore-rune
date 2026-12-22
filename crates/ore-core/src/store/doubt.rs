@@ -117,8 +117,8 @@ impl MailStore {
         state
     }
 
-    /// Doubts each of `account`'s messages that stands otherwise in `survey` than here, or isn't in
-    /// it, and each it says Ore lacks, at `now`: how many. One deleted for good here isn't lacked
+    /// Doubts each of `account`'s messages that stands otherwise in `survey` than here, or is gone
+    /// by it, and each it says Ore lacks, at `now`: how many. One deleted for good here isn't lacked
     /// while it is in the server's Trash.
     pub fn doubt_unlike(&mut self, account: AccountId, survey: &Survey, now: Timestamp) -> usize {
         let names = Names::of(self, account);
@@ -138,7 +138,7 @@ impl MailStore {
             .filter(|(id, copy)| {
                 let there = survey.standings.get(&copy.reference);
                 let alike = there.is_some_and(|there| self.stands_as(*id, copy, there, &names));
-                !alike && !self.is_uploading(*id)
+                !alike && !survey.unsaid.contains(&copy.reference) && !self.is_uploading(*id)
             })
             .map(|(_, copy)| copy.reference.clone())
             .collect();
@@ -161,7 +161,9 @@ impl MailStore {
     fn stands_as(&self, id: MessageId, copy: &ServerCopy, there: &Standing, names: &Names) -> bool {
         // A draft written here is in no category but its own.
         let sorted = self.drafts.contains_key(&id)
-            || self.messages.get(&id).is_some_and(|message| message.category == there.category);
+            || there
+                .category
+                .is_none_or(|category| self.messages.get(&id).is_some_and(|message| message.category == category));
         sorted
             && copy.flags.intersection(SURVEYED) == there.flags.intersection(SURVEYED)
             && names.filing(&there.mailboxes).is_ok_and(|filed| filed == copy.mailboxes)

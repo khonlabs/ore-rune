@@ -43,6 +43,21 @@ fn a_connection_the_server_dropped_is_made_again_for_the_call() {
 }
 
 #[test]
+fn a_connection_made_before_the_way_opened_again_isnt_used() {
+    let server = TestServer::new();
+    server.deliver("INBOX", &note(1), &[]);
+    let mut session = server.session();
+    session.mailboxes().unwrap();
+    server.way().reopened();
+    server.take_commands();
+    session.source(&named("INBOX", 101, 1)).unwrap();
+    session.mailboxes().unwrap();
+    assert_eq!(server.connections(), 2, "one more, kept from then on");
+    let signed_in = server.take_commands().first().is_some_and(|command| command.starts_with("AUTHENTICATE"));
+    assert!(signed_in, "nothing is asked on the one from before");
+}
+
+#[test]
 fn a_new_connection_that_breaks_isnt_made_again() {
     let server = TestServer::new();
     server.hang_up();

@@ -7,7 +7,7 @@ use ore_mime::transfer::decode_base64;
 
 use super::connection::{Connection, Token};
 use super::structure::{UNREADABLE, structure};
-use super::{Idle, Message, State, gmail};
+use super::{Idle, Message, State, Trouble, gmail};
 
 /// The answer to `tokens`, a whole command, tag first.
 pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[Token]) -> Vec<u8> {
@@ -21,7 +21,11 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         return idle(state, connection, &tag);
     }
     let mut out = Out { bytes: Vec::new() };
+    let changes = ["UID STORE", "UID MOVE", "UID COPY"].contains(&name.as_str());
     let done = match name.as_str() {
+        _ if changes && names_the_gone(state, connection, args) => {
+            Err("NO [EXPUNGEISSUED] Some of the requested messages no longer exist".to_owned())
+        }
         "CAPABILITY" => {
             out.line(&format!("* CAPABILITY {}", state.capabilities.join(" ")));
             Ok(String::new())
@@ -30,11 +34,22 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         "LOGIN" => sign_in(state, &args[0].text(), &args[1].text()),
         "LIST" => {
             let pattern = args.get(1).map(Token::text).unwrap_or_default();
+            let with_status = matches!(args.get(3), Some(Token::List(asked)) if asked[0].text() == "STATUS");
             for mailbox in state.mailboxes.iter().filter(|mailbox| pattern == "*" || mailbox.is(&pattern)) {
                 out.line(&format!("* LIST ({}) \"/\" \"{}\"", mailbox.attributes.join(" "), mailbox.name));
+                if with_status {
+                    out.line(&status(state, mailbox));
+                }
             }
             Ok(String::new())
         }
+        "STATUS" => match state.mailbox(&args[0].text()) {
+            Some(mailbox) if !mailbox.broken => {
+                out.line(&status(state, mailbox));
+                Ok(String::new())
+            }
+            _ => Err("NO [NONEXISTENT] No such mailbox".to_owned()),
+        },
         "SELECT" => select(state, connection, &args[0].text(), &mut out).map(|()| "[READ-WRITE] ".to_owned()),
         "EXAMINE" => select(state, connection, &args[0].text(), &mut out).map(|()| "[READ-ONLY] ".to_owned()),
         "UID SEARCH" => search(state, connection, args, &mut out),
@@ -53,6 +68,9 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         }
         _ => Err(format!("BAD {name} isn’t a command here")),
     };
+    if state.arrives_at(&super::connection::written(tokens.get(1..).unwrap_or_default())) {
+        out.line(&format!("* {} EXISTS", state.mailbox("INBOX").map_or(0, |inbox| inbox.messages.len())));
+    }
     match done {
         Ok(code) => out.line(&format!("{tag} OK {code}Done")),
         Err(refusal) => out.line(&format!("{tag} {refusal}")),
@@ -85,6 +103,9 @@ fn sign_in_plain(state: &State, args: &[Token]) -> Done {
 }
 
 fn sign_in(state: &State, username: &str, password: &str) -> Done {
+    if let Some(answer) = state.turned_away {
+        return Err(answer.to_owned());
+    }
     if username == state.username && password == state.password {
         Ok(String::new())
     } else {
@@ -106,11 +127,29 @@ fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out)
     out.line(&format!("* {} EXISTS", mailbox.messages.len()));
     out.line(&format!("* OK [UIDVALIDITY {}] UIDs valid", mailbox.validity));
     out.line(&format!("* OK [UIDNEXT {}] Predicted next UID", mailbox.next_uid));
+    if let Some(kept) = mailbox.kept_flags {
+        out.line(&format!("* OK [PERMANENTFLAGS ({})] Flags kept", kept.join(" ")));
+    }
     if state.offers("CONDSTORE") {
         out.line(&format!("* OK [HIGHESTMODSEQ {}] Highest", mailbox.highest_modseq));
     }
     connection.selected = Some(mailbox.name.clone());
     Ok(())
+}
+
+/// What the server says of how `mailbox` stands.
+fn status(state: &State, mailbox: &super::Mailbox) -> String {
+    let unread = |message: &&Message| !message.flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Seen"));
+    let modseq = state.offers("CONDSTORE").then(|| format!(" HIGHESTMODSEQ {}", mailbox.highest_modseq));
+    format!(
+        "* STATUS \"{}\" (MESSAGES {} UNSEEN {} UIDNEXT {} UIDVALIDITY {}{})",
+        mailbox.name,
+        mailbox.messages.len(),
+        mailbox.messages.values().filter(unread).count(),
+        mailbox.next_uid,
+        mailbox.validity,
+        modseq.unwrap_or_default()
+    )
 }
 
 /// The answer to IDLE, under `tag`: the connection waits, and the next thing scripted to happen
@@ -155,6 +194,13 @@ fn idle(state: &mut State, connection: &mut Connection, tag: &str) -> Vec<u8> {
                 out.line(&format!("* {number} EXPUNGE"));
             }
         }
+        Idle::Move { mailbox, uid, to } => {
+            let number = state.mailbox(mailbox).and_then(|held| held.number(uid)).filter(|_| chosen(mailbox));
+            state.move_message(mailbox, uid, to);
+            if let Some(number) = number {
+                out.line(&format!("* {number} EXPUNGE"));
+            }
+        }
         Idle::Bye => {
             out.line("* BYE Autologout; idle for too long");
             connection.close();
@@ -179,6 +225,14 @@ fn in_set(ranges: &[(u32, u32)], uid: u32) -> bool {
     ranges.iter().any(|&(first, last)| (first..=last).contains(&uid))
 }
 
+/// Whether the server refuses to change the messages `args` names, one of them being gone.
+fn names_the_gone(state: &mut State, connection: &Connection, args: &[Token]) -> bool {
+    let named: Vec<u32> =
+        set(&args[0].text()).into_iter().filter(|(_, last)| *last != u32::MAX).flat_map(|(a, b)| a..=b).collect();
+    state.refuses_gone
+        && selected(state, connection).is_ok_and(|mailbox| named.iter().any(|uid| !mailbox.messages.contains_key(uid)))
+}
+
 fn selected<'s>(state: &'s mut State, connection: &Connection) -> Result<&'s mut super::Mailbox, String> {
     let name = connection.selected.clone().ok_or("BAD No mailbox is chosen")?;
     state.mailbox_mut(&name).ok_or_else(|| "NO [NONEXISTENT] The mailbox is gone".to_owned())
@@ -198,7 +252,8 @@ fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut 
     while tokens.peek().is_some() {
         keys.push(search_key(&mut tokens)?);
     }
-    let found = mailbox.messages.iter().filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
+    let shown = mailbox.messages.iter().filter(|(_, message)| message.trouble != Some(Trouble::Unseen));
+    let found = shown.filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
     let uids: String = found.map(|(uid, _)| format!(" {uid}")).collect();
     out.line(&format!("* SEARCH{uids}"));
     Ok(String::new())
@@ -280,6 +335,7 @@ fn search_key<'t>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Toke
         "UNSEEN" => Key::Flag("\\Seen", false),
         "FLAGGED" => Key::Flag("\\Flagged", true),
         "UNFLAGGED" => Key::Flag("\\Flagged", false),
+        "UNDELETED" => Key::Flag("\\Deleted", false),
         "X-GM-RAW" => Key::GmailWords(text()?),
         "X-GM-LABELS" => Key::GmailLabel(text()?),
         "X-GM-MSGID" => Key::GmailId(text()?.parse().map_err(|_| "BAD An id".to_owned())?),
@@ -322,6 +378,11 @@ fn fetch(state: &mut State, connection: &Connection, args: &[Token], out: &mut O
         if !in_set(&ranges, *uid) || changed_since.is_some_and(|since| message.modseq <= since) {
             continue;
         }
+        match message.trouble {
+            Some(Trouble::Refused) => return Err("NO [SERVERBUG] A message couldn’t be read".to_owned()),
+            Some(Trouble::Unseen) => continue,
+            _ => {}
+        }
         let mut line = format!("* {} FETCH (", number + 1).into_bytes();
         for (index, item) in items.iter().enumerate() {
             if index > 0 {
@@ -344,12 +405,15 @@ fn fetch_item(uid: u32, message: &Message, item: &str) -> Vec<u8> {
     match upper.as_str() {
         "UID" => format!("UID {uid}").into_bytes(),
         "FLAGS" => format!("FLAGS ({})", message.flags.join(" ")).into_bytes(),
+        "INTERNALDATE" if message.trouble == Some(Trouble::Blank) => b"INTERNALDATE \"\"".to_vec(),
         "INTERNALDATE" => {
             let date = message.date.to_zoned(TimeZone::UTC).strftime("%d-%b-%Y %H:%M:%S +0000");
             format!("INTERNALDATE \"{date}\"").into_bytes()
         }
         "RFC822.SIZE" => format!("RFC822.SIZE {}", message.source.len()).into_bytes(),
-        "BODYSTRUCTURE" if message.unreadable => format!("BODYSTRUCTURE {UNREADABLE}").into_bytes(),
+        "BODYSTRUCTURE" if message.trouble == Some(Trouble::Garbled) => {
+            format!("BODYSTRUCTURE {UNREADABLE}").into_bytes()
+        }
         "BODYSTRUCTURE" => format!("BODYSTRUCTURE {}", structure(&part::parse(&message.source))).into_bytes(),
         "X-GM-LABELS" => gmail::labels_item(message).into_bytes(),
         "X-GM-MSGID" => format!("X-GM-MSGID {}", message.gmail_id).into_bytes(),
@@ -359,6 +423,9 @@ fn fetch_item(uid: u32, message: &Message, item: &str) -> Vec<u8> {
                 return format!("{item} NIL").into_bytes();
             };
             let (section, partial) = section.split_once(']').unwrap_or((section, ""));
+            if message.trouble == Some(Trouble::Blank) {
+                return format!("BODY[{section}] NIL").into_bytes();
+            }
             let mut bytes = section_bytes(&message.source, section);
             let mut origin = String::new();
             if let Some((start, length)) = partial
@@ -432,6 +499,12 @@ fn store(state: &mut State, connection: &Connection, args: &[Token]) -> Done {
     let names: Vec<String> = names.iter().map(Token::text).collect();
     let modseq = state.next_modseq();
     let mailbox = selected(state, connection)?;
+    let is_kept = |flag: &String| {
+        mailbox.kept_flags.is_none_or(|kept| kept.iter().any(|kept| *kept == "\\*" || kept.eq_ignore_ascii_case(flag)))
+    };
+    if !labels && !names.iter().all(is_kept) {
+        return Err("NO [CANNOT] This mailbox doesn’t keep that flag".to_owned());
+    }
     for (uid, message) in &mut mailbox.messages {
         if !in_set(&ranges, *uid) {
             continue;

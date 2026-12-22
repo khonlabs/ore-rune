@@ -148,7 +148,8 @@ fn what_a_search_says_of_a_message_deleted_for_good_since_doesnt_bring_it_back()
 
 /// How the message `header` describes stands on its server.
 fn standing(header: &Header) -> (RemoteRef, Standing) {
-    let standing = Standing { mailboxes: header.mailboxes.clone(), flags: header.flags, category: header.category };
+    let standing =
+        Standing { mailboxes: header.mailboxes.clone(), flags: header.flags, category: Some(header.category) };
     (header.reference.clone(), standing)
 }
 
@@ -170,12 +171,26 @@ fn messages_a_survey_has_otherwise_are_asked_for_again() {
         standing(&Header { category: Category::Updates, ..sorted }),
         standing(&header("lacking", &["INBOX"], 5)),
     ];
-    let survey = Survey { standings: standings.into(), lacking: Vec::new() };
+    let survey = Survey { standings: standings.into(), ..Survey::default() };
     assert_eq!(moved.mailboxes, [name("INBOX")]);
     assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 4);
     assert_eq!(store.claim_doubtful(HOME, at(1)), ["gone", "moved", "read", "sorted"].map(reference));
     assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 4);
     assert_eq!(store.claim_doubtful(HOME, at(1)), [], "those asked for already aren't again");
+}
+
+#[test]
+fn what_a_survey_doesnt_say_of_a_message_is_no_doubt() {
+    let mut store = listed();
+    let mail = ["unsorted", "unsaid"].map(|remote| header(remote, &["INBOX"], 5));
+    store.apply_changes(HOME, upserts(inbox(), mail.clone().into())).unwrap();
+    let (unsorted, stands) = standing(&mail[0]);
+    let survey = Survey {
+        standings: [(unsorted, Standing { category: None, ..stands })].into(),
+        unsaid: [reference("unsaid")].into(),
+        ..Survey::default()
+    };
+    assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 0);
 }
 
 #[test]
@@ -190,6 +205,7 @@ fn mail_a_survey_finds_ore_lacks_is_asked_for_unless_sync_brings_it_first() {
     let survey = Survey {
         standings: mail.iter().map(standing).collect(),
         lacking: mail.iter().map(|header| header.reference.clone()).collect(),
+        ..Survey::default()
     };
     assert_eq!(store.doubt_unlike(HOME, &survey, at(1)), 2, "one is here, and one was deleted here");
     let [_, _, missed, late] = mail;

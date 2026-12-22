@@ -36,7 +36,7 @@ fn a_survey_says_of_every_message_what_reading_it_whole_does() {
         let there = &survey.standings[&reference];
         let sorted = |mailboxes: &[_]| mailboxes.iter().cloned().collect::<BTreeSet<ore_core::RemoteMailboxId>>();
         assert_eq!(sorted(&there.mailboxes), sorted(&mailboxes), "{reference}");
-        assert_eq!((there.flags, there.category), (flags, category), "{reference}");
+        assert_eq!((there.flags, there.category), (flags, Some(category)), "{reference}");
     }
 }
 

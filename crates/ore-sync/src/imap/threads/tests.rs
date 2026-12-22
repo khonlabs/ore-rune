@@ -105,7 +105,11 @@ fn the_server_is_asked_for_the_first_id_and_the_latest_three_in_each_field() {
         .collect();
     let (last, rest) = keys.split_last().unwrap();
     let ors: String = rest.iter().map(|key| format!("OR {key} ")).collect();
-    assert_eq!(searches, vec![format!("UID SEARCH {ors}{last}")], "b@x, between, is named by what follows it");
+    assert_eq!(
+        searches,
+        vec![format!("UID SEARCH {ors}{last} UNDELETED")],
+        "b@x, between, is named by what follows it"
+    );
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ore_core::{ServerError, SyncScope};
 
 use super::ImapWatch;
@@ -43,7 +45,9 @@ fn mail_arriving_in_the_inbox_is_news_of_its_scope() {
     let (heard, ended) = watch(&server);
     assert_eq!(heard, [scope("INBOX"), scope("INBOX")]);
     assert!(hung_up(&ended), "{ended:?}");
-    assert_eq!(asked(&server), ["AUTHENTICATE", "CAPABILITY", "LIST", "EXAMINE", "IDLE", "DONE", "IDLE"]);
+    let mut asked = asked(&server);
+    asked.retain(|command| command != "STATUS");
+    assert_eq!(asked, ["AUTHENTICATE", "CAPABILITY", "LIST", "EXAMINE", "IDLE", "DONE", "IDLE"]);
 }
 
 #[test]
@@ -71,10 +75,43 @@ fn a_quiet_inbox_is_waited_on_afresh_without_news() {
 }
 
 #[test]
-fn mail_arriving_elsewhere_is_no_news_of_the_inbox() {
+fn mail_moved_out_of_the_inbox_elsewhere_is_news_of_where_it_went() {
+    for server in [TestServer::new(), TestServer::new().offering("LIST-STATUS")] {
+        server.deliver("INBOX", &note(1), &[]);
+        server.deliver("INBOX", &note(2), &[]);
+        server.while_idle([
+            Idle::Move { mailbox: "INBOX", uid: 1, to: "Archive" },
+            Idle::Move { mailbox: "INBOX", uid: 2, to: "Trash" },
+        ]);
+        let news = ["INBOX", "INBOX", "Archive", "INBOX", "Trash"].map(scope);
+        assert_eq!(watch(&server).0, news);
+    }
+}
+
+#[test]
+fn what_changes_in_another_mailbox_is_news_where_the_server_says_how_all_stand_at_once() {
+    let elsewhere = [
+        Idle::Deliver { mailbox: "Sent", source: note(2) },
+        Idle::Flag { mailbox: "Archive", uid: 1, flags: &["\\Flagged"] },
+        Idle::Quiet,
+    ];
+    let server = TestServer::new().offering("LIST-STATUS");
+    server.deliver("Archive", &note(1), &[]);
+    server.while_idle(elsewhere.clone());
+    assert_eq!(watch(&server).0, ["INBOX", "Sent", "Archive"].map(scope));
+
     let server = TestServer::new();
-    server.while_idle([Idle::Deliver { mailbox: "Archive", source: note(1) }]);
-    assert_eq!(watch(&server).0, [scope("INBOX")], "its start alone");
+    server.deliver("Archive", &note(1), &[]);
+    server.while_idle(elsewhere);
+    assert_eq!(watch(&server).0, [scope("INBOX")], "asked of each in turn, it waits for the next pass");
+}
+
+#[test]
+fn mail_that_comes_while_the_other_mailboxes_are_looked_at_isnt_missed() {
+    let server = TestServer::new().offering("LIST-STATUS");
+    server.while_idle([Idle::Quiet, Idle::Quiet]);
+    server.arriving_at("LIST \"\" \"*\" RETURN (STATUS", note(1));
+    assert_eq!(watch(&server).0, [scope("INBOX"), scope("INBOX")]);
 }
 
 #[test]
@@ -84,7 +121,6 @@ fn the_inbox_is_watched_by_the_name_the_server_lists_it_under() {
     server.take_commands();
     watch(&server);
     let commands = server.take_commands();
-    assert!(commands.iter().any(|command| command.starts_with("LIST \"\" \"INBOX\"")), "{commands:?}");
     assert!(commands.iter().any(|command| command.starts_with("EXAMINE \"INBOX\"")), "looked at alone: {commands:?}");
 }
 
@@ -114,10 +150,29 @@ fn a_watch_stopped_before_it_starts_reaches_no_one() {
 }
 
 #[test]
-fn a_server_that_doesnt_say_when_mail_comes_is_unsupported() {
-    let server = TestServer::new().without("IDLE");
-    assert_eq!(watch(&server), (vec![], Unwatched::Unsupported));
-    assert!(!asked(&server).contains(&"EXAMINE".to_owned()), "nothing is chosen to wait on");
+fn a_server_that_doesnt_say_when_mail_comes_is_asked_how_its_mailboxes_stand() {
+    let at_once = TestServer::new().without("IDLE").offering("LIST-STATUS");
+    for (server, told) in [(TestServer::new().without("IDLE"), "INBOX"), (at_once, "Archive")] {
+        let handle = WatchHandle::new(Pace::every(Duration::from_millis(1)));
+        let mut heard = Vec::new();
+        let ended = watching(&server).watch(&handle, &mut |scope| {
+            match heard.len() {
+                0 => drop(server.deliver(told, &note(1), &[])),
+                _ => handle.stop(),
+            }
+            heard.push(scope);
+        });
+        assert_eq!((heard, ended), (vec![scope("INBOX"), scope(told)], Unwatched::Stopped));
+        assert!(!asked(&server).contains(&"EXAMINE".to_owned()), "nothing is chosen to wait on");
+    }
+}
+
+#[test]
+fn gmail_without_idle_is_unsupported() {
+    let server = TestServer::gmail().without("IDLE");
+    let ended =
+        ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&WatchHandle::new(Pace::EASY), &mut |_| {});
+    assert_eq!(ended, Unwatched::Unsupported);
 }
 
 #[test]

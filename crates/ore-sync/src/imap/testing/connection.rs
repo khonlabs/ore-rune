@@ -271,7 +271,7 @@ impl Tokens<'_> {
 }
 
 /// `tokens` written out again, for a test to read.
-fn written(tokens: &[Token]) -> String {
+pub(super) fn written(tokens: &[Token]) -> String {
     let words: Vec<String> = tokens
         .iter()
         .map(|token| match token {

@@ -2,12 +2,17 @@
 //! and a message whole.
 //!
 //! A mailbox read for the first time lists its newest messages. Each read after lists the mail
-//! that came since, newest first, a batch at a time, and at the end of the pass reads what changed
-//! of what Ore holds: the flags changed since the last pass (all of them on a server that keeps no
-//! mod-sequences), and the messages gone. Older mail is read back a batch at a time, from below
-//! the oldest UID read so far, when the person asks for it. A message is listed from its header
-//! fields, its MIME tree and the start of the part its preview comes from, never its whole body.
-//! One whose MIME tree the server describes in words Ore can't read is listed from its header alone.
+//! that came since, newest first, a batch at a time. The end of the pass holds what the mailbox
+//! has against what Ore holds of it: the messages gone go, those Ore should have and lacks are
+//! listed, and the flags changed since the last pass are read (all of them on a server that keeps
+//! no mod-sequences). Older mail is read back a batch at a time, from below the oldest UID read so
+//! far, when the person asks for it. A message marked to be deleted (`\\Deleted`), as clients leave
+//! one they deleted until they expunge the mailbox, is as good as gone: it comes back if it is
+//! unmarked.
+//!
+//! A message is listed from its header fields, its MIME tree and the start of the part its preview
+//! comes from, never its whole body. What the server won't say of one, or says in words Ore can't
+//! read, costs that message its preview, its files' names or its date, and the others nothing.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -46,8 +51,9 @@ pub(super) fn sync<D: Dial>(
     mailbox: &RemoteMailboxId,
     state: &SyncState,
 ) -> Result<ChangeSet, ServerError> {
-    let selected = link.select(mailbox, Choose::Afresh)?;
     let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
+    // Deleted since the mailboxes were listed: listing them again takes it and its mail away.
+    let Some(selected) = link.open(mailbox, Choose::Afresh)? else { return Ok(changes) };
     let read =
         state.progress.cursor.as_ref().map(|cursor| Cursor::of(cursor).filter(|c| c.validity == selected.uid_validity));
     let mut cursor = match read {
@@ -68,7 +74,7 @@ pub(super) fn sync<D: Dial>(
     changes.upserts = list(link, mailbox, selected.uid_validity, &batch)?;
     // What the scope held before a reset is forgotten: it is no more to be checked.
     if cursor.unlisted.is_empty() && !changes.reset {
-        recheck(link, &mut changes, mailbox, &selected, &cursor, &state.known)?;
+        recheck(link, &mut changes, mailbox, &selected, &cursor, state)?;
     }
     if cursor.unlisted.is_empty() {
         cursor.modseq = selected.highest_modseq;
@@ -108,7 +114,7 @@ pub(super) fn older_batch<D: Dial>(link: &mut Link<D>, cursor: &mut Cursor) -> R
     if cursor.reached_end() {
         return Ok(Vec::new());
     }
-    let range = format!("UID 1:{}", cursor.oldest - 1);
+    let range = format!("UID 1:{} UNDELETED", cursor.oldest - 1);
     let mut below = link.run(|client| client.uid_search(&range))?.uids;
     below.retain(|&uid| uid < cursor.oldest);
     below.sort_unstable();
@@ -124,7 +130,7 @@ pub(super) fn older_batch<D: Dial>(link: &mut Link<D>, cursor: &mut Cursor) -> R
 /// The mailbox read for the first time: its newest messages, to be listed, and how far back that
 /// reads it. Its flags are read whole at the end of the pass.
 pub(super) fn first_read<D: Dial>(link: &mut Link<D>, selected: &Selected) -> Result<Cursor, ServerError> {
-    let mut older = link.run(|client| client.uid_search("ALL"))?.uids;
+    let mut older = link.run(|client| client.uid_search("UNDELETED"))?.uids;
     older.sort_unstable();
     older.dedup();
     let newest = older.split_off(older.len().saturating_sub(FIRST_READ));
@@ -137,35 +143,74 @@ pub(super) fn first_read<D: Dial>(link: &mut Link<D>, selected: &Selected) -> Re
     Ok(Cursor { validity: selected.uid_validity, next, modseq: None, oldest, unlisted: newest })
 }
 
-/// Reads what changed of what the scope holds (`known`) into `changes`: the messages gone from
-/// the mailbox, and the flags of the rest, those changed since the cursor's mod-sequence where
-/// the server keeps them.
+/// Holds what the mailbox has against what the scope holds, into `changes`: the messages gone from
+/// the mailbox, the newest batch of those read past and never listed, and the flags of the rest,
+/// those changed since the cursor's mod-sequence where the server keeps them. A message is read
+/// past when the server didn't show it yet, wouldn't say what it is, or had it marked to be deleted
+/// then: more than a batch of them waits for the passes after.
 fn recheck<D: Dial>(
     link: &mut Link<D>,
     changes: &mut ChangeSet,
     mailbox: &RemoteMailboxId,
     selected: &Selected,
     cursor: &Cursor,
-    known: &HashSet<RemoteRef>,
+    state: &SyncState,
 ) -> Result<(), ServerError> {
     let validity = selected.uid_validity;
+    let named = |uid: u32| Name::new(mailbox, validity, uid).reference();
     let mut held = Vec::new();
-    for reference in known {
+    for reference in &state.known {
         match Name::of(reference) {
             Some(name) if name.mailbox == *mailbox && name.validity == validity => held.push(name.uid),
             // Named under another mailbox or UIDVALIDITY, it isn't this mailbox's now.
             _ => changes.vanished.push(reference.clone()),
         }
     }
-    let reread = Reread::of(cursor, selected);
-    let gone = recheck_held(link, &UidSet::of(held), "(UID FLAGS)", reread, |fetch| {
-        if let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags()) {
-            changes.flags.push((Name::new(mailbox, validity, uid).reference(), outline::flags(flags)));
-        }
-    })?;
-    changes.vanished.extend(gone.into_iter().map(|uid| Name::new(mailbox, validity, uid).reference()));
+    let older = UidSet::of(held.iter().copied().filter(|&uid| uid < cursor.oldest));
+    let present = present(link, &older.and_from(cursor.oldest))?;
+    let (there, gone): (Vec<u32>, Vec<u32>) = held.into_iter().partition(|uid| present.contains(uid));
+    changes.vanished.extend(gone.into_iter().map(named));
     changes.vanished.sort_unstable();
+
+    let listed: HashSet<&RemoteRef> = changes.upserts.iter().map(|header| &header.reference).collect();
+    let is_missing = |uid: &u32| {
+        let reference = named(*uid);
+        state.lacks(&reference) && !listed.contains(&reference)
+    };
+    let mut missing: Vec<u32> = present.into_iter().filter(is_missing).collect();
+    missing.sort_unstable();
+    let missing = missing.split_off(missing.len().saturating_sub(BATCH));
+    match list(link, mailbox, validity, &missing) {
+        // Read past for the same reason, most likely: the rest of the pass is none the worse.
+        Err(ServerError::Refused(_)) => {}
+        listed => changes.upserts.extend(listed?),
+    }
+
+    for fetch in Reread::of(cursor, selected).fetch(link, &UidSet::of(there), "(UID FLAGS)")? {
+        if let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags()) {
+            changes.flags.push((named(uid), outline::flags(flags)));
+        }
+    }
     Ok(())
+}
+
+/// Those of `uids` the chosen mailbox has, and hasn't marked to be deleted.
+fn present<D: Dial>(link: &mut Link<D>, uids: &UidSet) -> Result<HashSet<u32>, ServerError> {
+    matching(link, uids, "UNDELETED")
+}
+
+/// Those of `uids` the chosen mailbox has that `criteria`, Ore's own words, match.
+pub(super) fn matching<D: Dial>(
+    link: &mut Link<D>,
+    uids: &UidSet,
+    criteria: &str,
+) -> Result<HashSet<u32>, ServerError> {
+    let mut matching = HashSet::new();
+    for set in uids.per_command() {
+        let found = link.run(|client| client.uid_search(&format!("UID {set} {criteria}")))?.uids;
+        matching.extend(found.into_iter().filter(|&uid| set.contains(uid)));
+    }
+    Ok(matching)
 }
 
 /// Reads again the messages `held` names in the chosen mailbox: the UIDs of those gone from it,
@@ -175,24 +220,11 @@ pub(super) fn recheck_held<D: Dial>(
     held: &UidSet,
     items: &str,
     reread: Reread,
-    mut changed: impl FnMut(&Fetch),
+    changed: impl FnMut(&Fetch),
 ) -> Result<Vec<u32>, ServerError> {
-    let mut gone = Vec::new();
-    for set in held.per_command() {
-        let present: HashSet<u32> =
-            link.run(|client| client.uid_search(&format!("UID {set}")))?.uids.into_iter().collect();
-        gone.extend(set.uids().filter(|uid| !present.contains(uid)));
-        let since = match reread {
-            Reread::Nothing => continue,
-            Reread::ChangedSince(since) => Some(since),
-            Reread::All => None,
-        };
-        for fetch in link.run(|client| client.uid_fetch(&set, items, since))? {
-            if fetch.uid().is_some_and(|uid| present.contains(&uid)) {
-                changed(&fetch);
-            }
-        }
-    }
+    let present = present(link, held)?;
+    let (there, gone): (Vec<u32>, Vec<u32>) = held.uids().partition(|uid| present.contains(uid));
+    reread.fetch(link, &UidSet::of(there), items)?.iter().for_each(changed);
     Ok(gone)
 }
 
@@ -211,10 +243,22 @@ impl Reread {
     /// What to read again of a mailbox `selected` now, last read as far as `cursor`.
     pub(super) fn of(cursor: &Cursor, selected: &Selected) -> Self {
         match (cursor.modseq, selected.highest_modseq) {
-            (Some(since), Some(now)) if since >= now => Self::Nothing,
-            (Some(since), Some(_)) => Self::ChangedSince(since),
+            (Some(since), Some(now)) if since == now => Self::Nothing,
+            (Some(since), Some(now)) if since < now => Self::ChangedSince(since),
+            // One that went back, as on a server put back from a backup, counts anew: what it had
+            // changed before says nothing of what it has now.
             _ => Self::All,
         }
+    }
+
+    /// `items` of each of the messages `uids` names in the chosen mailbox that is to be read again.
+    fn fetch<D: Dial>(self, link: &mut Link<D>, uids: &UidSet, items: &str) -> Result<Vec<Fetch>, ServerError> {
+        let since = match self {
+            Self::Nothing => return Ok(Vec::new()),
+            Self::ChangedSince(since) => Some(since),
+            Self::All => None,
+        };
+        link.run(|client| client.uid_fetch(uids, items, since))
     }
 }
 
@@ -277,7 +321,7 @@ pub(super) fn list<D: Dial>(
 
 /// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them, filed
 /// nowhere yet, each with what `read` makes of the `extra` items fetched with it (` X-GM-LABELS`):
-/// those the server still has.
+/// those the server still has, and hasn't marked to be deleted.
 pub(super) fn list_with<D: Dial, T>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
@@ -290,7 +334,8 @@ pub(super) fn list_with<D: Dial, T>(
         return Ok(Vec::new());
     }
     let fetched = described(link, uids, extra)?;
-    let found: Vec<Found<'_>> = fetched.iter().filter_map(Found::of).collect();
+    let found: Vec<Found<'_>> =
+        fetched.iter().filter(|fetch| !outline::is_deleted(fetch)).filter_map(Found::of).collect();
     let mut previews = previews(link, &found)?;
     let headers = found.into_iter().map(|found| {
         let preview = previews.remove(&found.uid).unwrap_or_default();
@@ -312,23 +357,56 @@ fn described<D: Dial>(link: &mut Link<D>, uids: &[u32], extra: &str) -> Result<V
         )
     };
     let set = UidSet::of(uids.iter().copied());
-    let mut fetched = link.run(|client| client.uid_fetch(&set, &items(" BODYSTRUCTURE", ""), None))?;
+    let mut fetched = fetch_each(link, &set, &items(" BODYSTRUCTURE", ""))?;
     let asked = fetched.len();
     fetched.retain(|fetch| !fetch.is_cut_short());
     if fetched.len() < asked {
         let read: HashSet<u32> = fetched.iter().filter_map(Fetch::uid).collect();
         let unread = UidSet::of(set.uids().filter(|uid| !read.contains(uid)));
         // The type its header gives stands in for the tree: whether it carries files.
-        fetched.extend(link.run(|client| client.uid_fetch(&unread, &items("", " CONTENT-TYPE"), None))?);
+        fetched.extend(fetch_each(link, &unread, &items("", " CONTENT-TYPE"))?);
     }
     Ok(fetched)
 }
 
-/// The header block a FETCH of header fields gave, however the server wrote the section's name.
+/// `items` of each message `uids` names that the server will say them of. A server that can't read
+/// one message refuses the whole command: the messages are asked about in halves then, down to the
+/// one it refuses, which is left out. Where it refuses each of several, it is the mailbox it can't
+/// read, and all of it is refused.
+fn fetch_each<D: Dial>(link: &mut Link<D>, uids: &UidSet, items: &str) -> Result<Vec<Fetch>, ServerError> {
+    let asked: Vec<u32> = uids.uids().collect();
+    let several = asked.len() > 1;
+    let mut fetched = Vec::new();
+    let (mut answered, mut refusal) = (false, None);
+    let mut sets = vec![asked];
+    while let Some(mut set) = sets.pop() {
+        match link.run(|client| client.uid_fetch(&UidSet::of(set.iter().copied()), items, None)) {
+            Ok(said) => {
+                answered = true;
+                fetched.extend(said);
+            }
+            Err(ServerError::Refused(why)) => {
+                refusal = Some(ServerError::Refused(why));
+                if set.len() > 1 {
+                    let newer = set.split_off(set.len() / 2);
+                    sets.extend([newer, set]);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    match refusal {
+        Some(refusal) if several && !answered => Err(refusal),
+        _ => Ok(fetched),
+    }
+}
+
+/// The header block a FETCH of header fields gave, however the server wrote the section's name:
+/// empty where it has none to give (NIL).
 pub(super) fn header_block(fetch: &Fetch) -> Option<&[u8]> {
     fetch.items.iter().rev().find_map(|item| match item {
-        FetchItem::Body { section, data: Some(data) } if section.to_ascii_uppercase().starts_with("HEADER") => {
-            Some(data.as_slice())
+        FetchItem::Body { section, data } if section.to_ascii_uppercase().starts_with("HEADER") => {
+            Some(data.as_deref().unwrap_or_default())
         }
         _ => None,
     })
@@ -354,12 +432,14 @@ struct PreviewPart {
 }
 
 impl<'f> Found<'f> {
-    /// The message `fetch` describes, when it says all a row needs. It came when the server took
-    /// it in (INTERNALDATE), or when it says it was sent.
+    /// The message `fetch` describes: none for an answer about flags alone. It came when the
+    /// server took it in (INTERNALDATE), or when it says it was sent; one no one dates came before
+    /// any other.
     fn of(fetch: &'f Fetch) -> Option<Self> {
         let uid = fetch.uid()?;
         let header = header_block(fetch)?;
-        let received = fetch.internal_date().or_else(|| HeaderSummary::new(&Headers::parse(header)).date)?;
+        let sent = || HeaderSummary::new(&Headers::parse(header)).date;
+        let received = fetch.internal_date().or_else(sent).unwrap_or(Timestamp::UNIX_EPOCH);
         let structure = fetch.structure();
         let outline = structure.map(outline::outline);
         let preview = structure.zip(outline.as_ref()).and_then(|(structure, outline)| {
@@ -395,7 +475,8 @@ fn preview_part(structure: &Structure, part_id: &str) -> Option<PreviewPart> {
 }
 
 /// The preview of each of `found` that has a part to read one from, by UID: the start of each
-/// part read in one command for all the messages whose part has the same place.
+/// part read in one command for all the messages whose part has the same place. Those the server
+/// won't read are listed without one.
 fn previews<D: Dial>(link: &mut Link<D>, found: &[Found<'_>]) -> Result<HashMap<u32, String>, ServerError> {
     let mut by_section: BTreeMap<(&str, usize), Vec<(u32, &PreviewPart)>> = BTreeMap::new();
     for message in found {
@@ -407,8 +488,10 @@ fn previews<D: Dial>(link: &mut Link<D>, found: &[Found<'_>]) -> Result<HashMap<
     let mut previews = HashMap::new();
     for ((section, length), parts) in by_section {
         let set = UidSet::of(parts.iter().map(|(uid, _)| *uid));
-        let fetched =
-            link.run(|client| client.uid_fetch(&set, &format!("(UID BODY.PEEK[{section}]<0.{length}>)"), None))?;
+        let fetched = match fetch_each(link, &set, &format!("(UID BODY.PEEK[{section}]<0.{length}>)")) {
+            Err(ServerError::Refused(_)) => continue,
+            fetched => fetched?,
+        };
         let starts: HashMap<u32, &[u8]> =
             fetched.iter().filter_map(|fetch| Some((fetch.uid()?, fetch.body(section)?))).collect();
         for (uid, part) in parts {

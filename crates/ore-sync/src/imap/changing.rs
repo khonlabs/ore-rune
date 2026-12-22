@@ -5,20 +5,20 @@
 use std::collections::{BTreeMap, HashSet};
 
 use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
-use ore_imap::{Fetch, SearchKey, Store, UidSet};
+use ore_imap::{Fetch, SearchKey, Selected, Store, UidSet};
 use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
 
 use super::link::{Choose, Dial, Link};
 use super::names::Name;
 use super::outline;
-use super::reading::header_block;
+use super::reading::{header_block, matching};
 
 /// Does what `call` asks of each message it names, mailbox by mailbox: the messages it moved,
 /// each with its new name, where the server says. A message named under a UIDVALIDITY that no
-/// longer holds, or in a mailbox that is gone, is passed over: the next sync says what became of
-/// it. One in a mailbox the server has and won't have chosen refuses the call. `retried`: the call
-/// may have been done in part already.
+/// longer holds, or in a mailbox that is gone, or gone itself, is passed over: the next sync says
+/// what became of it. One in a mailbox the server has and won't have chosen refuses the call.
+/// `retried`: the call may have been done in part already.
 pub(super) fn perform<D: Dial>(
     link: &mut Link<D>,
     call: &Call,
@@ -41,18 +41,61 @@ pub(super) fn perform<D: Dial>(
         if set.is_empty() {
             continue;
         }
-        match &call.work {
-            Work::DeleteForever => link.run(|client| client.uid_expunge(&set))?,
-            Work::Change(change) => {
-                store(link, &set, Store::Add, change.set)?;
-                store(link, &set, Store::Remove, change.clear)?;
-                if let Some(target) = target.filter(|target| **target != mailbox) {
-                    renamed.extend(move_to(link, &mailbox, validity, set, target, &mut copies)?);
-                }
-            }
-        }
+        let moved = on_those_there(link, &mailbox, validity, set, |link, set| {
+            let work = perform_in(link, &call.work, &mailbox, &selected, set, target, &mut copies);
+            // Refused past its copying, it left copies where they go.
+            copies.retried |= work.is_err();
+            work
+        })?;
+        renamed.extend(moved);
     }
     Ok(renamed)
+}
+
+/// Does `work` on the messages of `set` in `mailbox`, chosen as `selected`, moving them to
+/// `target` if that is elsewhere: the messages it moved, as [`perform`] gives them.
+fn perform_in<D: Dial>(
+    link: &mut Link<D>,
+    work: &Work,
+    mailbox: &RemoteMailboxId,
+    selected: &Selected,
+    set: UidSet,
+    target: Option<&RemoteMailboxId>,
+    copies: &mut Copies,
+) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    let Work::Change(change) = work else {
+        return link.run(|client| client.uid_expunge(&set)).map(|()| Vec::new());
+    };
+    store(link, &set, Store::Add, outline::kept(change.set, selected))?;
+    store(link, &set, Store::Remove, outline::kept(change.clear, selected))?;
+    match target.filter(|target| *target != mailbox) {
+        Some(target) => move_to(link, mailbox, selected.uid_validity, set, target, copies),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Does `work` on the messages of `set` in `mailbox`, chosen under `validity`. A server refuses
+/// what names a message someone else took away since the mailbox was chosen (RFC 2180), and so all
+/// that was asked with it: refused, `work` is done on those there still, when they are fewer.
+fn on_those_there<D: Dial, T: Default>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    validity: u32,
+    set: UidSet,
+    mut work: impl FnMut(&mut Link<D>, UidSet) -> Result<T, ServerError>,
+) -> Result<T, ServerError> {
+    let refusal = match work(link, set.clone()) {
+        Err(ServerError::Refused(why)) => ServerError::Refused(why),
+        done => return done,
+    };
+    let there = match link.open(mailbox, Choose::Afresh)? {
+        Some(selected) if selected.uid_validity == validity => matching(link, &set, "ALL")?,
+        _ => HashSet::new(),
+    };
+    if set.uids().all(|uid| there.contains(&uid)) {
+        return Err(refusal);
+    }
+    if there.is_empty() { Ok(T::default()) } else { work(link, UidSet::of(there)) }
 }
 
 /// Where `change` files its messages: the one mailbox a message on an IMAP server is in.
@@ -172,9 +215,11 @@ pub(super) fn identified<D: Dial>(link: &mut Link<D>, set: &UidSet) -> Result<Ve
 
 /// The messages in the mailbox chosen whose Message-ID is `message_id`, by UID, ascending. A
 /// server finds a header field by any text in it, so each one it finds is checked for the id
-/// whole: one whose id only holds this one is another message.
+/// whole: one whose id only holds this one is another message. One marked to be deleted is as good
+/// as gone.
 fn with_message_id<D: Dial>(link: &mut Link<D>, message_id: &str) -> Result<Vec<Identified>, ServerError> {
-    let found = link.run(|client| client.uid_search_keys(&[SearchKey::Header("Message-ID", message_id.to_owned())]))?;
+    let keys = [SearchKey::Header("Message-ID", message_id.to_owned()), SearchKey::Undeleted];
+    let found = link.run(|client| client.uid_search_keys(&keys))?;
     if found.uids.is_empty() {
         return Ok(Vec::new());
     }
@@ -188,7 +233,8 @@ fn with_message_id<D: Dial>(link: &mut Link<D>, message_id: &str) -> Result<Vec<
 /// deletes the copy it replaces, passing over one the server no longer has: the name it is kept
 /// under. Where that copy can't be reached it isn't filed at all, rather than kept twice; nor is it
 /// where a try before this one, on this connection (`again`) or an earlier one, filed it and never
-/// heard so.
+/// heard so. Once it is filed it is kept, whatever becomes of the copy it replaces: one the server
+/// won't delete stays there, a draft of its own.
 pub(super) fn save_draft<D: Dial>(
     link: &mut Link<D>,
     save: &DraftSave,
@@ -207,8 +253,16 @@ pub(super) fn save_draft<D: Dial>(
     };
     // Sync may have found the copy a try before left, and named it as the one to replace.
     if let Some(replaced) = replaced.filter(|replaced| *replaced != kept) {
-        link.select(&replaced.mailbox, Choose::AsItWas)?;
-        link.run(|client| client.uid_expunge(&UidSet::of([replaced.uid])))?;
+        let Name { mailbox, validity, uid } = &replaced;
+        let deleted = link.select(mailbox, Choose::AsItWas).and_then(|_| {
+            on_those_there(link, mailbox, *validity, UidSet::of([*uid]), |link, set| {
+                link.run(|client| client.uid_expunge(&set))
+            })
+        });
+        match deleted {
+            Ok(()) | Err(ServerError::Refused(_)) => {}
+            Err(error) => return Err(error),
+        }
     }
     Ok(kept.reference())
 }
