@@ -36,10 +36,10 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ร้อยกว่าฉบับจึงอ่าน body แค่ที่ใกล้จอ
 - **bubble** (`bubble.rs`) — ขาเข้าซ้าย (กรอบ `border_muted`), ของคนเองขวา (พื้น `layer_01`), ฝั่งตรงข้ามเว้น
   `GUTTER`; สถานะ `Unfold`: brief (ไม่มีค่าใน map) → `fresh` และเมื่อยาวเกิน `BRIEF` (1,200 ตัว) แสดง block แรก ๆ + Show
-  More (`More`) | `Whole` (To/Cc, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron (Show Details) หรือ Return; เมื่อที่พูดแสดงครบ (`More`/`Whole`
+  More (`More`) | `Whole` (To/Cc, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron (Show Details) หรือ Return เมื่อ bubble เองมี focus (บนลิงก์หรือไฟล์ข้างใน Return เป็นของสิ่งนั้น); เมื่อที่พูดแสดงครบ (`More`/`Whole`
   หรือสั้นพอ) จุดสามจุดอยู่ตรงที่ตัดแบบเดียวกับ Thread (ดู [Conversation](conversation.md)); ↑/↓ ย้าย
-  focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุด unread, ธง; ไฟล์เป็น chip; ไม่มีข้อความและไม่มี
-  ไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
+  focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุด unread, ธง; ไฟล์เป็น tile เดียวกับ thread แต่พับเร็วกว่า
+  (ดู [ไฟล์แนบ](attachments.md)); ไม่มีข้อความและไม่มีไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
   ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
   Read/Flag) ปิดท้ายด้วย Copy (`plain(fresh)`); "Star" ของ spec คือ Flag. เมนูของข้อความเดียว (bubble และ ⋮) ทำกับข้อความนั้น
   ข้อความเดียว ไม่ใช่ทั้ง conversation (`Opened::extent` → `Extent::Messages`) เว้นแต่ Mute ซึ่งเป็นของ conversation

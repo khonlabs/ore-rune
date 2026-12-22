@@ -167,6 +167,8 @@ pub trait ReaderHost: 'static {
     fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
     /// Asks the person where to save `message`'s file `part`, and saves it there.
     fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
+    /// Asks the person for a folder, and saves every file of `message` there.
+    fn save_files(&mut self, message: MessageId, tx: &mut Tx);
     /// What is under way with `message`'s file `part`.
     fn file_state(&self, message: MessageId, part: &str) -> FileState;
     /// Prints `messages`, a conversation oldest first, whose bodies are here or not to be had.
@@ -323,6 +325,9 @@ pub struct Reader {
     /// they quote and their signatures, under the pill that trims them. Forgotten, as `opened`
     /// is, when the reader leaves the conversation.
     untrimmed: HashSet<MessageId>,
+    /// The messages of the open conversation with so many files that only the first show, all of
+    /// whose files the person shows. Forgotten as `opened` is.
+    all_files: HashSet<MessageId>,
     /// The messages whose pictures on the web the person asked to load.
     remote_images: HashSet<MessageId>,
     /// What the reader is asking of the person, over the window.
@@ -411,14 +416,6 @@ impl Reader {
         }
     }
 
-    /// Where `message`'s file `part` has its context menu open, if it has.
-    fn file_menu(&self, message: MessageId, part: &str) -> Option<PointerPress> {
-        match &self.asking {
-            Some(Asking::FileMenu(menu)) => menu.at_if_of(message, part),
-            _ => None,
-        }
-    }
-
     /// The messages a context menu is open on, none while none is: the list outlines their rows.
     pub fn menu_messages(&self) -> &[MessageId] {
         match &self.asking {
@@ -452,6 +449,7 @@ impl Reader {
         self.asking = None;
         self.opened.clear();
         self.untrimmed.clear();
+        self.all_files.clear();
         self.chat.leave();
         self.transcript = Transcript::Idle;
         self.summary = Summary::Idle;
@@ -475,6 +473,13 @@ impl Reader {
     pub fn turn_trimmed(&mut self, message: MessageId) {
         if !self.untrimmed.remove(&message) {
             self.untrimmed.insert(message);
+        }
+    }
+
+    /// Shows all of `message`'s files, or only the first of them again.
+    pub fn turn_files(&mut self, message: MessageId) {
+        if !self.all_files.remove(&message) {
+            self.all_files.insert(message);
         }
     }
 

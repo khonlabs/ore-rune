@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use rune::{Align, AnimExt, Color, El, Icon, Shadow, Span, Transition, Tx, col, el, icon, rich, row, text};
+use rune::{Align, AnimExt, Color, El, Icon, Shadow, Span, TextStyle, Transition, Tx, col, el, icon, rich, row, text};
 use rune_kit::{
     Button, ButtonMetrics, ButtonVariant, ControlSize, Dialog, DialogMetrics, IconButton, IconButtonMetrics,
     IconButtonVariant, Kit, Loader, SegmentedMetrics,
@@ -79,7 +79,8 @@ pub fn avatar(k: &Kit, initials: &str) -> El {
         .child(text(initials.to_owned()).font(k.ty.small_medium).color(k.c.text_muted))
 }
 
-/// How round a [`glyph_tile`]'s corners are, for its side: 16 on the welcome's 72.
+/// How round the corners of a [`glyph_tile`] and a [`file_tile`] are, for their side: 16 on the
+/// welcome's 72.
 const TILE_ROUNDING: f32 = 2.0 / 9.0;
 
 /// `glyph` in the accent colour, `mark` points across, on a quiet tile `side` points square: what
@@ -97,17 +98,22 @@ pub fn glyph_tile(k: &Kit, glyph: &'static Icon, side: f32, mark: f32) -> El {
 /// The longest extension a [`file_tile`] spells out: a longer one, or none, shows the glyph of a
 /// file.
 const SPELLED: usize = 4;
+/// How large its letters are, for its side: four wide ones, as of "DOCX", stand within it.
+const LETTERS: f32 = 0.28;
+/// How heavy they are: as a face's initials, which stand on the same colours.
+const LETTERS_WEIGHT: f32 = 600.0;
 
 /// A file by its kind, `side` points square: its `extension` spelled out on the colour that stands
 /// for it, so files of one kind are known at a glance, or the glyph of a file where it has none
 /// worth spelling. The file's name beside it says so to assistive technology.
 pub fn file_tile(scheme: &Scheme, extension: Option<&str>, side: f32) -> El {
     let k = &scheme.kit;
-    let tile = el().size(side, side).radius(k.radius.sm).continuous_corners().center().a11y_hidden();
+    let tile = el().size(side, side).radius(side * TILE_ROUNDING).continuous_corners().center().a11y_hidden();
     match extension.filter(|extension| extension.chars().count() <= SPELLED) {
         Some(extension) => {
-            let tint = scheme.tint_of(extension);
-            tile.fill(tint.fill).child(text(extension.to_uppercase()).font(k.ty.text_xsmall_medium).color(tint.ink))
+            let tint = scheme.tint_of_kind(extension);
+            let letters = TextStyle::new(side * LETTERS, LETTERS_WEIGHT);
+            tile.fill(tint.fill).child(text(extension.to_uppercase()).font(letters).color(tint.ink))
         }
         None => tile.fill(k.c.layer_02).child(icon(&icons::FILE, side / 2.0).color(k.c.icon_muted)),
     }
@@ -166,26 +172,40 @@ const ELLIPSIS: f32 = space::MD;
 /// every few minutes mostly end sooner, and so never flash one.
 pub const CHECK_SHOWS_AFTER: f32 = 1.0;
 
-/// A quiet button whose work goes on after the press, as Get Mail's: `glyph`, and a loader in its
-/// place while `working` has gone on for [`CHECK_SHOWS_AFTER`]. Work that ends sooner shows
-/// nothing: the glyph waits that long before it leaves, the loader before it comes, and work done
-/// first takes the glyph back at once and the loader away unseen. The caller names it and says
-/// what a press does.
-pub fn working_button(k: &Kit, glyph: &'static Icon, working: bool) -> IconButton {
-    let side = k.metrics.icon_button.unwrap_or_else(|| IconButtonMetrics::kit(k)).get(ControlSize::Regular).icon;
-    let ink = k.c.icon_muted;
-    let shown = if working {
-        Loader::new().size(side).color(ink).build(k).key("loader").enter_delay(CHECK_SHOWS_AFTER)
-    } else {
-        icon(glyph, side).color(ink).key("glyph")
-    };
+/// Seconds what the person asked for goes on before a loader says so: what is on this computer
+/// comes sooner, what a server has to give mostly later.
+pub const WORK_SHOWS_AFTER: f32 = 0.5;
+
+/// `resting`, and `working` over it while some work has gone on for `after` seconds: the one
+/// leaves as the other comes, not before, and work that ends sooner shows nothing at all.
+/// `working` is none while nothing goes on. The two are keyed apart, and the caller sizes the slot,
+/// in which neither takes room of its own.
+pub fn work_slot(resting: El, working: Option<El>, after: f32) -> El {
     let fade = Transition::opacity();
-    let mut slot = el().size(side, side).child(shown.absolute(0.0, 0.0).transition(fade));
-    if working {
-        // The glyph leaves as the loader comes, not before.
-        slot = slot.child_exit_motion(fade.springs.exit.delay(CHECK_SHOWS_AFTER));
+    match working {
+        Some(working) => el()
+            .child(working.absolute(0.0, 0.0).transition(fade).enter_delay(after))
+            .child_exit_motion(fade.springs.exit.delay(after)),
+        None => el().child(resting.absolute(0.0, 0.0).transition(fade)),
     }
-    IconButton::from_el(slot).variant(IconButtonVariant::GhostMuted)
+}
+
+/// `glyph` as large as a button of `size` draws it, and a loader in its place while `working` has
+/// gone on for `after` seconds ([`work_slot`]): what goes in a button that stays the one button, and
+/// keeps the keys, while its work goes on.
+pub fn working_glyph(k: &Kit, glyph: &'static Icon, size: ControlSize, working: bool, after: f32) -> El {
+    let side = k.metrics.icon_button.unwrap_or_else(|| IconButtonMetrics::kit(k)).get(size).icon;
+    let ink = k.c.icon_muted;
+    let loader = working.then(|| Loader::new().size(side).color(ink).build(k).key("loader"));
+    work_slot(icon(glyph, side).color(ink).key("glyph"), loader, after).size(side, side)
+}
+
+/// A quiet button that has servers checked, as Get Mail's does: `glyph`, and a loader in its place
+/// while `working` has gone on for [`CHECK_SHOWS_AFTER`]. The caller names it and says what a press
+/// does.
+pub fn working_button(k: &Kit, glyph: &'static Icon, working: bool) -> IconButton {
+    let glyph = working_glyph(k, glyph, ControlSize::Regular, working, CHECK_SHOWS_AFTER);
+    IconButton::from_el(glyph).variant(IconButtonVariant::GhostMuted)
 }
 
 /// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its

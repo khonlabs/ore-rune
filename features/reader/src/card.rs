@@ -5,7 +5,7 @@
 use std::f32::consts::PI;
 
 use ore_core::adding::Reconnection;
-use ore_core::{Account, Address, Attachment, Message, MessageId, ServerError};
+use ore_core::{Account, Address, Message, MessageId, ServerError};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
@@ -245,11 +245,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
             content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
         }
     }
-    let files: Vec<&Attachment> = message.files().collect();
-    if !files.is_empty() {
-        content = content.child(files::chips(host, id, &files, scheme));
-    }
-    content
+    content.children(files::view(host, message, files::Room::CARD, scheme))
 }
 
 /// The start of what `message` says, where its body can't be had, as large as the body would be.

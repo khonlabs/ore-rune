@@ -205,6 +205,24 @@ fn a_name_takes_the_same_tint_however_it_is_cased_and_names_spread_over_the_tint
 }
 
 #[test]
+fn files_of_a_kind_people_know_by_a_colour_take_one_tint_whichever_program_made_them() {
+    let theme = Theme::ore();
+    let scheme = theme.scheme(true, Contrast::Standard, PaneStyle::Separate);
+    for alike in [&["xlsx", "XLS", "csv", "numbers"][..], &["jpg", "png", "heic"], &["docx", "pages"], &["zip", "gz"]] {
+        for extension in alike {
+            assert_eq!(scheme.tint_of_kind(extension), scheme.tint_of_kind(alike[0]), "{extension}");
+        }
+    }
+    let apart = ["pdf", "pptx", "xlsx", "docx", "zip", "png", "mp4"];
+    for (n, one) in apart.iter().enumerate() {
+        for other in &apart[n + 1..] {
+            assert_ne!(scheme.tint_of_kind(one), scheme.tint_of_kind(other), "{one} beside {other}");
+        }
+    }
+    assert_eq!(scheme.tint_of_kind("PSD"), scheme.tint_of("psd"), "any other is told apart as a name is");
+}
+
+#[test]
 fn a_solid_button_is_one_flat_colour_from_its_head_to_its_foot() {
     let theme = Theme::ore();
     for dark in [false, true] {
