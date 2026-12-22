@@ -1,4 +1,14 @@
+---
+sources:
+  - crates/ore-core/src/outbox.rs
+  - crates/ore-core/src/store/outbox.rs
+  - apps/desktop/src/app/outbox.rs
+  - features/outbox/src
+---
+
 # ส่งเมล (`ore_core::outbox`, `store/outbox.rs`, `app/outbox`, `features/outbox`)
+
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ตั้งเวลาส่ง](scheduling.md)
 
 เมลที่ส่งออกจาก Drafts ไปรอใน outbox ของ store แต่ละฉบับมี `Phase` และเปลี่ยนได้ทาง `outbox::step(&mut Phase, Event) -> Effect`
 ทางเดียว; store เก็บสิ่งที่ step ทิ้งไว้ app ทำ effect
@@ -10,7 +20,7 @@
   server: สำเนาต้อง file ใน Sent ของ server ด้วย. `stage` คือ `request::Stage` (`Due { at, tries }` → `Asked { since, tries }`)
   ผ่าน `request::step` เหมือน request: `Tick` → ขอ, `Later` → รอ `wait_after(tries)`; ไม่แสดงใน Outbox (เมลไปแล้วสำหรับผู้ใช้)
   - `Failure` บอกว่าลองใหม่ได้ไหม: `Later` (ไม่มีเน็ต, server ยุ่งหรือล่ม) → `Retrying` 15 s แล้วเท่าตัวทุกครั้ง ไม่เกินชั่วโมง;
-    หรือทันทีที่ sync ของ account กลับมาอ่าน server ได้จนจบ (`Hurry`, ดู `Reach` ใน Sync);
+    หรือทันทีที่ sync ของ account กลับมาอ่าน server ได้จนจบ (`Hurry`, ดู `Reach` ใน [Sync ต่อ account](../sync/account-sync.md));
     `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent`; `Uncertain` (คำตอบของ server ไม่มา อาจถึงแล้ว) →
     `Unsent { maybe_sent: true }` — สองอย่างหลังไม่ลองเองจนกว่าผู้ใช้สั่ง
   - event: `Tick(now)` · `Sent` · `Failed(failure, now)` · `TakeBack` (เฉพาะ Held) · `SendNow` (Retrying/Unsent) · `Withdraw`

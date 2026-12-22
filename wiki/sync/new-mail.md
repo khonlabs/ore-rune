@@ -1,4 +1,13 @@
+---
+sources:
+  - crates/ore-core/src/new_mail.rs
+  - apps/desktop/src/app/notify.rs
+  - features/settings/src/notifications.rs
+---
+
 # เมลใหม่ (`ore_core::new_mail`, `app/notify`, `settings/notifications`)
+
+เกี่ยวข้อง: [แจ้งเตือนก่อน event](../calendar/alerts.md)
 
 เมลใหม่คือเมลที่*มาถึง* (`Applied::arrived`) แล้วรออยู่ใน Inbox: กฎอยู่ใน domain ส่วน app แค่ post, ให้ปุ่ม และเก็บคืน
 

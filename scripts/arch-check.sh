@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Architecture guardrails (ARCHITECTURE.md, "Rules"). Cheap: reads manifests and sources only.
+# Architecture guardrails (wiki/architecture/overview.md). Cheap: reads manifests and sources only.
 # Exits non-zero on the first broken rule set, listing every violation it found.
 set -euo pipefail
 

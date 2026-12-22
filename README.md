@@ -106,7 +106,7 @@ Your accounts' passwords are never in Ore's files: they are kept in your system'
 (GNOME Keyring, KWallet) elsewhere, which has to be running for Ore to keep one. Removing an account in Settings
 removes its password too.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
+See the [wiki](wiki/index.md) and [AGENTS.md](AGENTS.md).
 
 ## Window
 

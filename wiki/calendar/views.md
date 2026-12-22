@@ -1,4 +1,17 @@
+---
+sources:
+  - features/calendar/src/page.rs
+  - features/calendar/src/drawn.rs
+  - features/calendar/src/time_grid.rs
+  - features/calendar/src/month.rs
+  - features/calendar/src/year.rs
+  - features/calendar/src/schedule.rs
+  - features/calendar/src/header.rs
+---
+
 # ปฏิทินในหน้าต่าง (`ore-feature-calendar`)
+
+เกี่ยวข้อง: [ค้น คีย์ และตั้งค่าของปฏิทิน](finding-and-settings.md), [Event ในหน้าต่าง](event-details.md), [Editor ของ event](editor.md)
 
 - **ที่ของมัน** — pane `Shows::Calendar`: switch Mail | Calendar บนแถบบน หรือ ⌃⌘2 ไปหามัน เปิดเป็นแท็บของตัวเองเมื่อยังไม่มี และ Add Pane ›
   Calendar วางมันข้างเมล. แถบของปฏิทินอยู่บนสุดของ pane; Refresh Calendars อยู่ที่ของ Get Mail บนแถบบนสุด. `App::follow_calendar_pane`:

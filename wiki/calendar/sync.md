@@ -1,4 +1,14 @@
+---
+sources:
+  - crates/ore-calendar/src/sync.rs
+  - crates/ore-sync/src/calendar.rs
+  - crates/ore-sync/src/demo/calendar.rs
+  - apps/desktop/src/app/sync/calendars.rs
+---
+
 # ปฏิทินบน service (`ore_calendar::sync`, `ore_sync::{calendar, google_calendar}`)
+
+เกี่ยวข้อง: [Google Calendar API](google-calendar.md), [แก้ปฏิทิน](changing-events.md), [Sync ต่อ account](../sync/account-sync.md)
 
 - **`CalendarSession`** — สิ่งที่ขอ service ของปฏิทินทุกชนิด (block, รันบน worker ของ account): `calendars(token)` = รายชื่อ
   ปฏิทิน (`CalendarList`: ทั้งหมดเมื่อไม่มี token, สิ่งที่เปลี่ยนเมื่อมี; token ที่หมดอายุ → อ่านทั้งหมดใหม่เป็น `complete`),

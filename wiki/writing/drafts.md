@@ -1,4 +1,15 @@
+---
+sources:
+  - crates/ore-core/src/compose.rs
+  - crates/ore-core/src/draft.rs
+  - crates/ore-core/src/formatting.rs
+  - crates/ore-core/src/store/drafts.rs
+  - apps/desktop/src/app/compose.rs
+---
+
 # เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
+
+เกี่ยวข้อง: [Composer](composer.md), [ส่งเมล](sending.md)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
 

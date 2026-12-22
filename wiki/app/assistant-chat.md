@@ -1,4 +1,13 @@
+---
+sources:
+  - features/assistant/src
+  - apps/desktop/src/app/assistant/reads.rs
+  - crates/ore-store/src/chats.rs
+---
+
 # แชตกับผู้ช่วย (`features/assistant`)
+
+เกี่ยวข้อง: [ผู้ช่วย AI](assistant.md)
 
 - **แชตข้างเมล (`features/assistant`)** — pane `Shows::Chat` (`assistant`; ข้อความกว้างไม่เกิน `MEASURE` 704 pt กลาง pane ไม่ว่า
   กว้างแค่ไหน), เปิด/ปิดด้วยปุ่ม ✦ ท้ายแถบบน (`assistant-button`), ⌘J, Add Pane › Assistant หรือ View › Show or Hide Assistant; ⌘J ปิดเฉพาะแชต

@@ -1,3 +1,11 @@
+---
+sources:
+  - crates/ore-core/src/filename.rs
+  - crates/ore-core/src/file_risk.rs
+  - features/reader/src/files.rs
+  - apps/desktop/src/app/files.rs
+---
+
 # ไฟล์แนบ (`reader/files`, `app/files`)
 
 bytes ของไฟล์อยู่ในตาราง `file` ของ mail file (หรือใน save ที่ยังไม่ได้เขียน) ซึ่งมีแต่ disk thread ที่อ่าน: เปิดหรือบันทึก
@@ -7,7 +15,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   บน Windows แทนตัวที่ file system ไม่รับ (`<>"|?*`) ด้วย `-` และใส่ `_` หน้าชื่อ device (`CON`, `nul.txt`); chip,
   การประเมินความเสี่ยง และไฟล์ที่เขียนใช้ชื่อเดียวกันนี้ เพราะนามสกุลของมันคือสิ่งที่ระบบใช้เลือก app ที่เปิด
 - **reader** — chip ต่อไฟล์ (ไอคอน · ชื่อ · ขนาด · ปุ่ม Save; tooltip บอกชื่อตามที่ส่งมาเมื่อการ clean เปลี่ยนมัน):
-  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง และ Add to Assistant เมื่อผู้ช่วยอ่านไฟล์ชนิดนั้นได้ (ดูผู้ช่วย AI);
+  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง และ Add to Assistant เมื่อผู้ช่วยอ่านไฟล์ชนิดนั้นได้ (ดู [แชตกับผู้ช่วย](../app/assistant-chat.md));
   ระหว่างบันทึก `Loader` ขนาดเท่าปุ่มแทนที่ปุ่ม (เปิดเขียน copy
   ใน disk เครื่องเองเสร็จในไม่กี่ ms จึงไม่แสดง); ไฟล์ที่ `file_risk::assess` บอกว่าเสี่ยง (run code, ไม่ใช่ชนิดที่ผู้ส่งบอก,
   เปิดเป็นหน้าเว็บ) ขึ้น dialog บอกเหตุผล — Cancel เป็น default เปิดได้ต้องกด Open Anyway เท่านั้น

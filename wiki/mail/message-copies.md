@@ -1,4 +1,13 @@
+---
+sources:
+  - crates/ore-core/src/store/copies.rs
+  - crates/ore-core/src/store/conversations.rs
+  - crates/ore-core/src/store/listing.rs
+---
+
 # สำเนาของข้อความเดียวกันและ list แบบ conversation (`store/copies`, `MailStore::gather`)
+
+เกี่ยวข้อง: [จัดการเมล](triage.md), [Conversation](conversation.md)
 
 - **สำเนาของข้อความเดียวกัน (`store/copies.rs`, `Copies`)** — ข้อความเดียวอาจมีหลายฉบับใน account เดียว: ส่งถึงผู้ใช้และถึง
   list ที่เขาเป็นสมาชิก (เช่น Google Groups) มันมาตรงจากผู้ส่งหนึ่งฉบับ และมาจาก list อีกฉบับ (Message-ID เดียวกัน, มี `List-Id`,
@@ -40,4 +49,4 @@
   และฉบับของ conversation นั้นที่ยังอยู่ใน Inbox หรือ snooze ไว้ซึ่งจะกลับมา; Move รวมที่อยู่ใน mailbox ที่ย้ายออกด้วย) — archive จาก Sent
   หรือ label จึงไม่เงียบ, reply ของผู้ใช้ยังอยู่ใน Sent. Trash ทิ้งทั้ง conversation ที่อยู่ที่เดียวกับแถวแบบ Gmail รวม reply ใน Sent (ไม่เหลือ
   แถวใน Sent) ยกเว้น draft ที่ยังเขียนอยู่; Junk ก็ทั้ง conversation ยกเว้นที่ผู้ใช้เขียนเอง. ฉบับที่ Ore ยังไม่มีไปที่เดียวกันเมื่อ server
-  ให้มา (ดู conversation ที่เหลือจาก server)
+  ให้มา (ดู [conversation ที่เหลือจาก server](../sync/rest-of-conversation.md))

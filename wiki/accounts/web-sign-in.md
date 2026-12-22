@@ -1,7 +1,12 @@
+---
+sources:
+  - crates/ore-oauth/src
+---
+
 # Sign in ผ่านเว็บ (`ore-oauth`)
 
 account ของ Google และ Microsoft sign in บนหน้าของ service เองใน browser ของผู้ใช้ตาม OAuth 2.0 สำหรับ native app
-(RFC 8252): Ore ไม่เคยเห็นรหัสผ่าน, refresh token คือ secret ของ account ใน keychain (ดูรหัสผ่าน)
+(RFC 8252): Ore ไม่เคยเห็นรหัสผ่าน, refresh token คือ secret ของ account ใน keychain (ดู [รหัสผ่าน](passwords.md))
 
 - **`Client`** — endpoint ของ service (`authorize`, `token`, `revoke`), client id ของ Ore, scope; `secret` เฉพาะที่ service
   ขอ (desktop client ของ Google: ทุกสำเนาของ Ore มีมัน จึงไม่ใช่ความลับ — สิ่งที่พิสูจน์ว่า Ore ตัวที่ขอคือตัวที่แลกคือ PKCE);

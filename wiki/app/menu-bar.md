@@ -1,4 +1,11 @@
+---
+sources:
+  - apps/desktop/src/shell/menus.rs
+---
+
 # Menu bar (`shell/menus`)
+
+เกี่ยวข้อง: [Settings และคีย์](settings.md)
 
 - **รายการมาจากตารางคีย์** — แต่ละเจ้าของบอกสิ่งที่ตัวเองทำได้ตอนนี้เป็น `Offer<C> { command, title, keys, enabled }`:
   `reader::offers(host)` (สี่กลุ่ม: ตอบ, ย้าย, mark, เปิด/ยุบ; สั่งด้วย `reader::act`), `composer::offers(host)` (Send, Attach,

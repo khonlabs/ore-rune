@@ -1,4 +1,16 @@
+---
+sources:
+  - crates/ore-calendar/src/store.rs
+  - crates/ore-calendar/src/request.rs
+  - crates/ore-calendar/src/intent.rs
+  - crates/ore-calendar/src/draft.rs
+  - crates/ore-calendar/src/repeat.rs
+  - crates/ore-core/src/people.rs
+---
+
 # แก้ปฏิทิน (`CalendarStore`, `CalendarIntent`, `Draft`)
+
+เกี่ยวข้อง: [Event](events.md), [Editor ของ event](editor.md), [Sync ปฏิทิน](sync.md)
 
 - **Store** (`CalendarStore`) — ที่เดียวที่ UI อ่านปฏิทินและ event และที่เดียวที่เปลี่ยนมัน. เก็บ**สำเนาของ service แยกจาก
   คำขอที่กำลังไป**: สิ่งที่แสดง = สำเนาของ service + คำขอที่ยังไม่จบทำทับตามลำดับที่ทำ คำนวณใหม่ทีละ *family* (event เดี่ยว

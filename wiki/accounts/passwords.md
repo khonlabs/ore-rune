@@ -1,3 +1,9 @@
+---
+sources:
+  - crates/ore-keychain/src
+  - apps/desktop/src/app/keys.rs
+---
+
 # รหัสผ่าน (`ore-keychain`, `app/keys`)
 
 รหัสผ่านของ account (app-specific password ของ iCloud, รหัสผ่าน IMAP, refresh token ของ account ที่ sign in บนหน้าของ

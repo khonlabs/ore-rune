@@ -1,4 +1,12 @@
+---
+sources:
+  - apps/desktop/src/app/sync.rs
+  - features/sidebar/src/status.rs
+---
+
 # Sync ในหน้าต่าง (`app/sync`)
+
+เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sync ปฏิทิน](../calendar/sync.md), [เมลเก่า: Load Older](older-mail.md), [ค้นบน server](server-search.md), [Conversation ที่เหลือจาก server](rest-of-conversation.md)
 
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่

@@ -1,4 +1,17 @@
+---
+sources:
+  - crates/ore-core/src/sync.rs
+  - crates/ore-sync/src/session.rs
+  - crates/ore-sync/src/transport.rs
+  - crates/ore-sync/src/job.rs
+  - crates/ore-sync/src/syncing.rs
+  - crates/ore-sync/src/watch.rs
+  - crates/ore-sync/src/demo.rs
+---
+
 # Sync ต่อ account (`ore_core::sync`, `ore-sync`, `app/sync`)
+
+เกี่ยวข้อง: [Gmail API](gmail.md), [Microsoft Graph](outlook.md), [IMAP](imap.md), [Sync ในหน้าต่าง](in-the-app.md), [สิ่งที่ server มี](server-copy.md)
 
 ทุก account มี state machine ตัวเดียว (`sync::step(&mut State, Event, now) -> Effect`) ที่ตัดสินว่าทำอะไรต่อ ไม่แตะ store
 ไม่แตะ network; `ore_sync::Syncing` อยู่ระหว่างมันกับ store; worker ของ account ทำงานที่ต้องคุยกับ server ทีละ `Job` ผ่าน
@@ -49,8 +62,8 @@
   แบบนี้ไม่บอก: ค่า default; Gmail และ demo บอก), `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
   ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts),
-  `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู ค้นบน server), `search_thread(thread)` → สิ่งที่ server
-  มีของ conversation หนึ่งซึ่ง Ore ไม่มี (ดู conversation ที่เหลือจาก server), `senders` → address ที่ account ส่งในนามได้
+  `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู [ค้นบน server](server-search.md)), `search_thread(thread)` → สิ่งที่ server
+  มีของ conversation หนึ่งซึ่ง Ore ไม่มี (ดู [conversation ที่เหลือจาก server](rest-of-conversation.md)), `senders` → address ที่ account ส่งในนามได้
   ตามที่ server จด (`None` = server แบบนี้ไม่ list: ค่า default; `Provider::lists_senders`: Gmail)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
   `send(&Built)`; server ที่เก็บสำเนาของสิ่งที่ส่งเอง (`Provider::keeps_sent`: Gmail, Microsoft, demo) มีสำเนาใน Sent (มี Bcc)

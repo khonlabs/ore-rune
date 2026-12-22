@@ -1,4 +1,11 @@
+---
+sources:
+  - crates/ore-sync/src/imap.rs
+---
+
 # Session IMAP (`ore_sync::imap`)
+
+เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [คุยกับ mail server](../accounts/connections.md)
 
 `ImapSession<D: Dial>` คือ `Session` ของ account ที่เก็บเมลบน IMAP: อ่านทีละ mailbox (`SyncScope::Mailbox`; `Account` =
 Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (`names::Name`, อ่านจากขวาเพราะชื่อ mailbox มี `:` ได้) —

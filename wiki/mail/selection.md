@@ -1,3 +1,11 @@
+---
+sources:
+  - crates/ore-core/src/selection.rs
+  - apps/desktop/src/app/choosing.rs
+  - features/reader/src/several.rs
+  - features/reader/src/menu.rs
+---
+
 # เลือกเมล (`ore_core::selection`, `message-list`, `reader/several`, `reader/menu`)
 
 แถวที่เลือกเป็น state machine ใน `ore-core` (ไม่รู้จัก UI): `Selection` = `None` | `Closed(id)` (ไม่มีอะไรเลือก แต่จำที่ของ
@@ -35,5 +43,5 @@
 - **context menu (`reader/menu`)** — คลิกขวา, ⌃-คลิก หรือปุ่ม Menu บนแถว → `MessageListHost::open_menu` → `reader::open_menu`:
   ทำกับทุกข้อความที่เลือกถ้าแถวนั้นถูกเลือกอยู่ ไม่งั้นทำกับแถวนั้นแถวเดียว (`Selection::menu_targets`) โดยไม่เปลี่ยนสิ่งที่เลือก
   — ข้อความที่เปิดยังเปิด เมลที่ยังไม่อ่านก็ยังไม่อ่าน; แถวที่เมนูทำกับมันมีกรอบ (`Reader::menu_messages`); รายการเหมือนแถบของ reader
-  (filing, Move to ▸ เป็น submenu, Read, Flag) พร้อมคีย์ของมัน, Move to Tab ▸ เมื่อทุกข้อความอยู่ใน Inbox (ดู แท็บของ Inbox); เมนูวางที่จุดที่กด ไม่มี trigger ของตัวเอง ปิดแล้ว focus
+  (filing, Move to ▸ เป็น submenu, Read, Flag) พร้อมคีย์ของมัน, Move to Tab ▸ เมื่อทุกข้อความอยู่ใน Inbox (ดู [แท็บของ Inbox](inbox-tabs.md)); เมนูวางที่จุดที่กด ไม่มี trigger ของตัวเอง ปิดแล้ว focus
   กลับไปที่เดิม ไม่ตกไปที่ช่องค้นหา

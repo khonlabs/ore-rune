@@ -1,4 +1,14 @@
+---
+sources:
+  - crates/ore-core/src/adding.rs
+  - crates/ore-sync/src/sign_in.rs
+  - features/accounts/src
+  - apps/desktop/src/app/signing_in.rs
+---
+
 # เพิ่ม account และ sign in ใหม่ (`ore_core::adding`, `ore_sync::sign_in`, `features/accounts`, `app/signing_in`)
+
+เกี่ยวข้อง: [Accounts](accounts.md), [Sign in ผ่านเว็บ](web-sign-in.md), [รหัสผ่าน](passwords.md)
 
 ไม่มีอะไรถูกเก็บจนกว่าการ sign in จะถูกรับ: sign in ก่อน แล้วจึงเก็บรหัส (หรือ refresh token) และเพิ่ม account
 

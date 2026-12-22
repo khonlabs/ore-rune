@@ -1,3 +1,10 @@
+---
+sources:
+  - crates/ore-core/src/server_search.rs
+  - features/message-list/src/servers.rs
+  - apps/desktop/src/app/sync/searching.rs
+---
+
 # ค้นบน server (`ore_core::server_search`, `message-list/servers`, `app/sync/searching`)
 
 เมลที่ sync ยังไม่เคยนำมา (เก่ากว่าที่อ่านครั้งแรก) หาเจอได้แค่บน server: store แสดงสิ่งที่มันหาเจอเองทันที แล้วถาม server ของทุก
@@ -33,7 +40,7 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   `search(…, ServerHits { hits, frontier })` รวม hit ของ server ที่ยังอยู่ในที่ที่ค้นและผ่านสิ่งที่ store ตัดสินเองได้
   (`Matcher::admits`: ยังไม่อ่าน, flag, ไฟล์, วันที่ — คำเป็นเรื่องของ server) กับผลของมันเอง ไม่เอาที่เก่ากว่า frontier
 - **`Session::search(search, found)`** — หน้าหนึ่ง ใหม่สุดก่อน ไม่เปลี่ยนอะไรบน server; query ที่ server ค้นไม่ได้ → `Refused`
-  - IMAP: ดู Session IMAP › ค้น; demo: `DemoServer` ค้นเองแบบง่าย ๆ (ไม่ใช้ matcher ของ Ore — แบบที่ server จริงมีของมันเอง):
+  - IMAP: ดู [IMAP › ค้น](imap.md); demo: `DemoServer` ค้นเองแบบง่าย ๆ (ไม่ใช้ matcher ของ Ore — แบบที่ server จริงมีของมันเอง):
     คำอยู่ใน header หรือคำของ body (ไม่สนตัวพิมพ์), ไม่รวม Trash/Junk เว้นแต่ `Anywhere`, หน้าละ `limit` hit ใหม่ ใหม่สุดก่อน,
     token = hit สุดท้ายที่หน้าครอบ `<วินาที> <ชื่อ>`; เมลที่เปลี่ยนหลัง version ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync;
     token อ่านไม่ออก → `Garbled`

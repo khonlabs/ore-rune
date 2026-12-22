@@ -1,4 +1,12 @@
+---
+sources:
+  - Cargo.toml
+  - scripts/arch-check.sh
+---
+
 # Ore (Rune) — Architecture
+
+เกี่ยวข้อง: [แผนที่ crate](crates.md), [Feature pattern](features.md), [Data flow](data-flow.md)
 
 Rust 2024 · [Rune](https://github.com/anomalyco/rune) (GPU UI, pin `dev` rev) · rune-kit · macOS / Windows / Linux
 

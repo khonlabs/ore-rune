@@ -1,3 +1,11 @@
+---
+sources:
+  - apps/desktop/src/app.rs
+  - apps/desktop/src/app/history.rs
+  - apps/desktop/src/app/motion.rs
+  - apps/desktop/src/app/workers.rs
+---
+
 # Data flow
 
 **อ่าน:** `MailStore` → `*Host::store()` → `view` (ทุก frame ที่ state เปลี่ยน; idle window ไม่วาดอะไร)
@@ -37,7 +45,7 @@
   แต่แถวล่างขยับขึ้นทีเดียว
   - ผลที่มาใน frame เดียวกับการพิมพ์ลงพร้อมการพิมพ์: commit ของการพิมพ์เป็น `instant` และ `instant` ชนะ `Tx::animated` ใน
     frame เดียวกัน
-  - reader ก้าวไปเมลข้าง ๆ ใน list (ดู Conversation: `Arrival`) ด้วย entrance ของหน้า จึงขยับเฉพาะเมื่อคนก่อ (คลิก, ↑/↓,
+  - reader ก้าวไปเมลข้าง ๆ ใน list (ดู [Conversation](../mail/conversation.md): `Arrival`) ด้วย entrance ของหน้า จึงขยับเฉพาะเมื่อคนก่อ (คลิก, ↑/↓,
     คีย์เดี่ยว); เมลที่เปิดเพราะสิ่งที่มาเอง (เช่น server เอาเมลที่เปิดออก) ลงที่ของมันทันที
   - test ของ app สร้างหน้าต่างผ่าน `rune::App::headless_runtime` จาก `spec()` เดียวกับ `run()` จึงใช้กฎ "การเคลื่อนไหวต้องมี
     เหตุ" แบบหน้าต่างจริง (`Runtime::new` ไม่ใช้). `Runtime::settle_all` ไม่ได้ลงทันที แต่ให้ commit ถัดไปลงทุกอย่าง: test ที่จะ

@@ -1,4 +1,14 @@
+---
+sources:
+  - crates/ore-core/src/search.rs
+  - crates/ore-core/src/store/search.rs
+  - features/message-list/src/search.rs
+  - features/message-list/src/excerpts.rs
+---
+
 # ค้นหา (`message-list`)
+
+เกี่ยวข้อง: [ค้นบน server](../sync/server-search.md), [เมลบน disk](../storage/database.md)
 
 ช่องค้นหาอยู่บนสุดของ list (⌘F เข้า, Return ไปที่ผลลัพธ์โดยเปิดอันแรกถ้ายังไม่ได้เปิดอันไหน แล้ว ↑/↓ เลื่อนต่อ,
 Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง) รับ operator แบบ Gmail (`SearchQuery::parse`) และค้นขณะพิมพ์

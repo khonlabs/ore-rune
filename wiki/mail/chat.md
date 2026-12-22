@@ -1,6 +1,14 @@
+---
+sources:
+  - crates/ore-core/src/chat.rs
+  - features/reader/src/chat.rs
+  - features/reader/src/bubble.rs
+  - features/reader/src/transcript.rs
+---
+
 # Chat (`ore_core::chat`, `ore_core::document::fresh`, `reader/chat`, `reader/bubble`, `reader/transcript`)
 
-อ่าน conversation ได้สองแบบ (`ConversationView`): **Thread** (ทุกข้อความเต็ม ตามหัวข้อด้านบน — ค่าเริ่มต้น) หรือ **Chat**
+อ่าน conversation ได้สองแบบ (`ConversationView`): **Thread** (ทุกข้อความเต็ม ตาม [Conversation](conversation.md) — ค่าเริ่มต้น) หรือ **Chat**
 (bubble ของสิ่งที่แต่ละข้อความพูดเอง) สลับได้ด้วยปุ่มคู่บน toolbar (`reader-view-thread` / `reader-view-chat`, icon `THREAD` /
 `CHAT`, อันที่ใช้อยู่ `pressed`) หรือ Read as Thread / Read as Chat ใน More เมื่อปุ่มถูกพับ; ที่เลือกคือ `Choices::conversation_view` (Settings → General → Reading → Default conversation
 view ก็ตัวเดียวกัน) host เก็บผ่าน `make_choice` ใน prefs (`reading.conversation-view` = `"thread"`/`"chat"`) จึงเป็นของทุก
@@ -29,7 +37,7 @@ conversation ต่อจากนั้นและหลังเปิด Ore
 - **bubble** (`bubble.rs`) — ขาเข้าซ้าย (กรอบ `border_muted`), ของคนเองขวา (พื้น `layer_01`), ฝั่งตรงข้ามเว้น
   `GUTTER`; สถานะ `Unfold`: brief (ไม่มีค่าใน map) → `fresh` และเมื่อยาวเกิน `BRIEF` (1,200 ตัว) แสดง block แรก ๆ + Show
   More (`More`) | `Whole` (To/Cc, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron (Show Details) หรือ Return; เมื่อที่พูดแสดงครบ (`More`/`Whole`
-  หรือสั้นพอ) จุดสามจุดอยู่ตรงที่ตัดแบบเดียวกับ Thread (ดู Conversation); ↑/↓ ย้าย
+  หรือสั้นพอ) จุดสามจุดอยู่ตรงที่ตัดแบบเดียวกับ Thread (ดู [Conversation](conversation.md)); ↑/↓ ย้าย
   focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุด unread, ธง; ไฟล์เป็น chip; ไม่มีข้อความและไม่มี
   ไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
   ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
@@ -57,4 +65,4 @@ conversation ต่อจากนั้นและหลังเปิด Ore
     ที่เปิดนอก Ore จึงป้องกันตัวเองด้วย CSP: script เดียวที่ run คือที่สั่งพิมพ์ (nonce สุ่มต่อครั้ง), ไม่โหลดอะไรจากเว็บ
     ยกเว้นรูปเมื่อผู้ใช้โหลดรูปของทุกฉบับ, ไม่มี form/`<base>`; แต่ละฉบับผ่าน `document::enclosed` (scope `ore-page-{index}`)
     style ของฉบับหนึ่งจึงไม่ถึงอีกฉบับหรือหัวของหน้า, รูปในเมล (`cid:`) ใส่เป็น `data:` เฉพาะชนิดรูป; body ที่ไม่มีใช้ preview
-- **แปลภาษา** — ผ่านผู้ช่วย AI บน key ของผู้ใช้ (ดู "ผู้ช่วย AI › แปล"); ไม่มีการแปลอัตโนมัติ: ทุกครั้งคือผู้ใช้กดเอง
+- **แปลภาษา** — ผ่านผู้ช่วย AI บน key ของผู้ใช้ (ดู [ผู้ช่วย AI › แปล](../app/assistant.md)); ไม่มีการแปลอัตโนมัติ: ทุกครั้งคือผู้ใช้กดเอง

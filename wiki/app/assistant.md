@@ -1,4 +1,16 @@
+---
+sources:
+  - crates/ore-ai/src
+  - apps/desktop/src/app/assistant.rs
+  - features/reader/src/summary.rs
+  - features/reader/src/translation.rs
+  - features/composer/src/assist.rs
+  - features/settings/src/ai.rs
+---
+
 # ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `settings/ai/style`, `app/assistant`)
+
+เกี่ยวข้อง: [แชตกับผู้ช่วย](assistant-chat.md), [รหัสผ่าน](../accounts/passwords.md)
 
 ผู้ใช้เอา key ของตัวเองมา (BYOK): OpenAI, Google Gemini, Anthropic Claude หรือ server ใดก็ได้ที่พูด Chat Completions ของ
 OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server กลาง ไม่ส่งอะไรจนผู้ใช้เลือก provider และไม่ส่งอะไรนอกจาก

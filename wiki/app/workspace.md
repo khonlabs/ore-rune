@@ -1,4 +1,14 @@
+---
+sources:
+  - features/workspace/src
+  - apps/desktop/src/app/workspace.rs
+  - apps/desktop/src/shell/room.rs
+  - crates/ore-ui/src/panes.rs
+---
+
 # หน้าต่าง: แท็บและ pane (`features/workspace`, `app/workspace`, `ore_ui::panes`)
+
+เกี่ยวข้อง: [Sidebar และ preferences](sidebar.md), [Design system](../design/design-system.md)
 
 หน้าต่างเป็นแท็บแบบ browser แต่ละแท็บเป็นแถวของ **pane** ข้างกัน: list + reader, reader + ผู้ช่วย, เมล + ปฏิทิน. feature ของ workspace
 รู้ว่า pane แสดงอะไร (`Shows`) ไม่รู้ว่าแสดงอย่างไร: app วาดให้ (`WorkspaceHost::body`, `tools`, `face`) จาก feature ที่เป็นเจ้าของ

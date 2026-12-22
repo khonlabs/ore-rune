@@ -1,4 +1,11 @@
+---
+sources:
+  - crates/ore-sync/src/graph.rs
+---
+
 # Outlook ผ่าน Microsoft Graph (`ore_sync::graph`)
+
+เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
 - **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens)` →
   `session()` + `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token และขอ id ที่ไม่เปลี่ยนเมื่อ

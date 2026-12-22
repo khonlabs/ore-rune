@@ -1,3 +1,11 @@
+---
+sources:
+  - crates/ore-core/src/account.rs
+  - crates/ore-core/src/store/accounts.rs
+  - features/settings/src/accounts.rs
+  - apps/desktop/src/app/accounts.rs
+---
+
 # Accounts (`ore_core::account`, `store/accounts.rs`, `settings/accounts`, `app/accounts`)
 
 - **domain** — `Account::edit(AccountEdit)` (Nickname, DisplayName, Aliases, Signature) บอกว่าเปลี่ยนจริงไหม;
@@ -31,9 +39,9 @@
   its access to … until you remove Ore from that account’s app permissions, …"); ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
   แสดงรายการ
 - **app** — `App::remove_account(id, removal, now)`: จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → `composer::account_removed`
-  (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดูเขียนเมล) ก่อนลบจาก store → `CalendarStore::remove_account`
+  (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดู [Composer](../writing/composer.md)) ก่อนลบจาก store → `CalendarStore::remove_account`
   ทันที (ปฏิทินออกจากไฟล์ใน save เดียวกับเมล และ save นั้นทำให้ disk thread `scrub`) → ลืม secret (`Revoking` →
-  `Keys::forget_and_revoke`, ดูรหัสผ่าน; id อยู่ในรายการ secret ที่ต้องลืมแล้วตั้งแต่ store ลบ) → logo ทั้งหมด → `History::forget`
+  `Keys::forget_and_revoke`, ดู [รหัสผ่าน](passwords.md); id อยู่ในรายการ secret ที่ต้องลืมแล้วตั้งแต่ store ลบ) → logo ทั้งหมด → `History::forget`
   การเปลี่ยนที่ไม่เหลืออะไรให้เอาคืน แล้วปิด notice ของมัน → `Arrangement::forget` (ว่า account เคยปิดไว้) → refresh Outbox →
   scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้น `Event::Changed { fallback }`; body ที่ cache ไว้และผลของเมลที่กำลังส่ง
   ไม่ต้องทำอะไร: id ของเมลและ outbox ไม่เคยใช้ซ้ำ store จึงข้ามผลของ id ที่ไม่รู้จัก

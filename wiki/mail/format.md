@@ -1,3 +1,9 @@
+---
+sources:
+  - crates/ore-mime/src
+  - crates/ore-core/src/address.rs
+---
+
 # Mail format (`ore-mime`)
 
 เมลที่เข้ามาเป็นข้อมูลจากใครก็ได้ที่ส่งเมลได้ ทุก reader จึง lenient (อ่านเมลพัง ๆ ในโลกจริงได้) และ **linear ใน
@@ -10,7 +16,7 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
   - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes
   - `HeaderSummary::of_message` อ่านแค่ header block (sync ไม่ต้อง parse ไฟล์แนบ); `traits` คือส่งมาอย่างไร
     (`ore_core::Traits`: `List-Post` → discussion, `List-Id` / `List-Unsubscribe` / `Precedence: bulk|list|junk` → bulk,
-    `Auto-Submitted` ที่ไม่ใช่ `no` → automated) ที่ `listed` ใช้เดาหมวดของเมล (ดู แท็บของ Inbox)
+    `Auto-Submitted` ที่ไม่ใช่ `no` → automated) ที่ `listed` ใช้เดาหมวดของเมล (ดู [แท็บของ Inbox](inbox-tabs.md))
   - `listed(reference, received)` → `Header` แบบที่ server list เมลฉบับนั้น (preview และ attachments ตรงกับที่
     `content()` ให้เมื่อดาวน์โหลด); ที่ file, flag และ conversation id เป็นของ server — ผู้เรียกเติมเอง
 - **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
@@ -28,4 +34,4 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
     ไม่เป็นคนใน people; ฝั่งอ่านไม่แปลง `xn--` กลับ (กัน homograph) และ `same_email` ถือว่ารูป U-label กับ A-label
     เป็นที่อยู่เดียวกัน
 - **`mailto:`** อ่านได้แค่ to/cc/bcc/subject/body: link มาจากเว็บไหนก็ได้ จึงทำได้แค่เติม composer
-- **Document:** `document::of_body(&Body)` อ่าน HTML (หรือ text เมื่อไม่มี HTML) เป็น `ore_core::Document` — ดูหัวข้อถัดไป
+- **Document:** `document::of_body(&Body)` อ่าน HTML (หรือ text เมื่อไม่มี HTML) เป็น `ore_core::Document` — ดู [Document](document.md)

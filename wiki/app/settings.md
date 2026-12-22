@@ -1,10 +1,20 @@
+---
+sources:
+  - features/settings/src
+  - crates/ore-ui/src/keys.rs
+  - apps/desktop/src/shell/keys.rs
+  - apps/desktop/src/app/icon.rs
+---
+
 # Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
+
+เกี่ยวข้อง: [Menu bar](menu-bar.md), [Sidebar และ preferences](sidebar.md)
 
 - **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `panes` (`PaneStyle`: Separate/Joined,
   แถว Panes ใต้ Theme), `remote_content` (Ask/Load), `sender_logos`
-  (ดู Avatars),
+  (ดู [Avatars](../mail/avatars.md)),
   `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`, `notify_new_mail`
-  (ดู เมลใหม่), `inbox_tabs` (ดู แท็บของ Inbox); เปลี่ยนทีละ `Choice`
+  (ดู [เมลใหม่](../sync/new-mail.md)), `inbox_tabs` (ดู [แท็บของ Inbox](../mail/inbox-tabs.md)); เปลี่ยนทีละ `Choice`
   ผ่าน `SettingsHost::make_choice` → `App::make_choice` เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ;
   มีผลทันทีที่ที่ใช้มัน (reader อ่าน `remote_content`/`single_keys` ผ่าน `ReaderHost`, outbox อ่าน `undo_send` ตอนส่ง)
 - **ไอคอนของ app (`app/icon`)** — Dock บน Mac, taskbar บน Windows นับเมลที่ยังไม่อ่านใน inbox เท่ากับ All Inboxes ขณะ

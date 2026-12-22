@@ -1,3 +1,10 @@
+---
+sources:
+  - features/sidebar/src
+  - apps/desktop/src/app/prefs.rs
+  - apps/desktop/src/app/layout.rs
+---
+
 # Sidebar และ preferences (`features/sidebar`, `app/prefs`)
 
 - **`Arrangement`** — สิ่งที่ผู้ใช้จัด sidebar: ลำดับของ view ข้าม account (`View`: All Inboxes, Flagged, All Sent, All Mail
@@ -11,7 +18,7 @@
     `rune::Selector`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
   - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
 - **ลากเมลมาวางบน mailbox (`sidebar/taking`, `ore_core` `store/moving.rs`, `app/filing`)** — แถว mailbox ของ account รับ `Carried`
-  ที่ลากออกจาก list (ดู ลากเมลมาวาง); view ข้าม account ไม่รับ และยังลากเรียงกันได้เหมือนเดิม
+  ที่ลากออกจาก list (ดู [ลากเมลมาวาง](assistant-chat.md)); view ข้าม account ไม่รับ และยังลากเรียงกันได้เหมือนเดิม
   - **กติกาอยู่ใน core ตาม role** — `MailStore::file_into(messages, to, open, conversations) -> Option<MailIntent>`: Inbox →
     `MoveToInbox`, Archive → `Archive`, Junk → `MarkJunk`, Trash → `Trash`, Custom → `move_to` ตัวเดียวกับ Move to… (มี label: label
     ของ mailbox ที่เปิดอยู่หลุดไปด้วย); ปลายทางที่รับได้ใช้กติกาเดียวกับ `move_targets` (account เดียวกับทุกฉบับ,
@@ -34,7 +41,7 @@
     menu และคีย์ ⌘+ ⌘- ⌘0; เก็บเป็น percent, ค่าที่อยู่ระหว่างขั้นหรือนอกช่วงลงที่ขั้นใกล้สุด (`TextScale::nearest`)
   - demo, snapshot และ test ใช้ `Prefs::memory()` จึงไม่แตะ preferences ของผู้ใช้; test ที่ต้องการไฟล์ใช้ `Prefs::at`
 - **หน้าต่างจัดไว้อย่างไร (`app/layout.rs`)** — `Layout`: กรอบบน desktop (`Frame`), ความกว้างของ sidebar และว่าแสดงอยู่ไหม;
-  key `window.frame`, `sidebar.width`, `sidebar.shown`; แท็บและ pane เก็บข้าง ๆ กัน (`window.tabs`, ดูหน้าต่าง: แท็บและ pane)
+  key `window.frame`, `sidebar.width`, `sidebar.shown`; แท็บและ pane เก็บข้าง ๆ กัน (`window.tabs`, ดู [แท็บและ pane](workspace.md))
   - เก็บตอนปิด (`App::close` → `keep_layout`) ไม่ใช่ทุกครั้งที่เปลี่ยน เพราะการลากเปลี่ยนมันหลายครั้งต่อวินาที; กรอบล่าสุดมาจาก
     `on_placement` (`App::placed`) ซึ่งไม่ทำให้หน้าต่างวาดใหม่
   - `Frame` คือ `rune::WindowPlacement` ในรูปที่ serde เขียนได้ (pixel ของระบบ, จอและพื้นที่ที่ระบบให้หน้าต่าง); เปิดครั้งหน้า

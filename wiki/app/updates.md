@@ -1,3 +1,10 @@
+---
+sources:
+  - crates/ore-update/src
+  - apps/desktop/src/app/updates.rs
+  - features/settings/src/updates.rs
+---
+
 # อัปเดต Ore (`ore-update`, `settings/updates`, `app/updates`)
 
 ใช้ updater ของ Rune เอง (`rune-update`) แบบที่ opencode ใช้: lifecycle (ดู → ดาวน์โหลด → เช็ก → พร้อม → ใส่ → เปิดใหม่) เป็น state

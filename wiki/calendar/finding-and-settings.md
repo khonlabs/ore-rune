@@ -1,4 +1,15 @@
+---
+sources:
+  - features/calendar/src/search.rs
+  - features/calendar/src/keys.rs
+  - features/calendar/src/sidebar.rs
+  - features/calendar/src/go_to.rs
+  - features/calendar/src/color_picker.rs
+---
+
 # ค้น คีย์ และตั้งค่าของปฏิทิน (`ore-feature-calendar`)
+
+เกี่ยวข้อง: [หน้าของปฏิทิน](views.md), [Event ในหน้าต่าง](event-details.md)
 
 - **Search Options** (`search::options`) — ปุ่มกรวยข้างช่องค้นเปิดฟอร์มแบบ search options ของ Google Calendar: Has the
   words, Who (ผู้จัดหรือแขก → `from:x OR to:x`), Doesn't have (`-คำ`), Date จาก–ถึง (`after:` วันแรก, `before:` วันหลังวันสุดท้าย).

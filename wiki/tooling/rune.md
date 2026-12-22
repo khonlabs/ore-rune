@@ -1,3 +1,9 @@
+---
+sources:
+  - Cargo.toml
+  - rust-toolchain.toml
+---
+
 # Bump Rune
 
 1. ดู `git show <rev>:Cargo.toml` ใน repo Rune → เทียบรายการ `[patch.crates-io]`

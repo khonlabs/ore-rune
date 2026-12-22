@@ -1,3 +1,9 @@
+---
+sources:
+  - crates/ore-core/src/glance.rs
+  - features/overview/src
+---
+
 # Overview (`ore_core::glance`, `features/overview`)
 
 pane `Page` ตอนยังไม่เลือกเมล: แทนหน้าว่าง มันสรุป scope ที่เปิดอยู่และชี้เข้าไปใน list — ไม่ซ่อนและไม่เรียงเมลใหม่ list ข้าง ๆ

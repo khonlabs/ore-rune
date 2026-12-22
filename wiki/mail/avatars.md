@@ -1,3 +1,10 @@
+---
+sources:
+  - crates/ore-core/src/avatar.rs
+  - crates/ore-store/src/logos.rs
+  - apps/desktop/src/app/avatars.rs
+---
+
 # Avatars (`ore_core::avatar`, `store/logos.rs`, `app/avatars`)
 
 face ของผู้ส่ง (แถวใน list, header ของแต่ละข้อความใน conversation, การ์ดบนสุดของกองที่เลือกหลายฉบับ) เป็น initials เว้นแต่

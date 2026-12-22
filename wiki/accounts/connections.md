@@ -1,3 +1,10 @@
+---
+sources:
+  - crates/ore-net/src/stream.rs
+  - crates/ore-imap/src
+  - crates/ore-smtp/src
+---
+
 # คุยกับ mail server (`ore_net::stream`, `ore-imap`, `ore-smtp`)
 
 ทุกอย่างในชั้นนี้ block และรันบน worker ของ account เท่านั้น; ไม่รู้เรื่องเมลของ Ore — session ใน `ore-sync` เป็นคนแปล

@@ -1,3 +1,9 @@
+---
+sources:
+  - features/message-list/src/older.rs
+  - apps/desktop/src/app/sync/older.rs
+---
+
 # เมลเก่า: Load Older (`message-list/older`, `app/sync/older`)
 
 server ให้แค่เมลใหม่สุดตอนอ่านครั้งแรก (IMAP 200, demo 12); ที่เก่ากว่ามาเมื่อผู้ใช้เลื่อนไปถึง ทีละ batch

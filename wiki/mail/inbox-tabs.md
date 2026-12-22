@@ -1,10 +1,18 @@
+---
+sources:
+  - crates/ore-core/src/category.rs
+  - crates/ore-core/src/store/sorting.rs
+  - features/message-list/src/tabs.rs
+  - features/reader/src/sorting.rs
+---
+
 # แท็บของ Inbox (`ore_core::category`, `store/sorting.rs`, `message-list/tabs`, `reader/sorting`, `settings/general`)
 
 แบบ Gmail: เหนือ list ของ inbox มีแท็บ All (ซ้ายสุด, ค่าเริ่ม) แล้ว Primary, Promotions, Social, Updates, Forums ตามที่เปิดไว้ —
 แท็บเป็นมุมมองที่กรองเมลชุดเดิม ไม่ใช่ mailbox: เมลไม่ย้ายไปไหน ทุก scope อื่นและการค้นหาเห็นเมลครบเหมือนเดิม
 
 - **หมวดของเมล** — `Message::category` (`Category`: Primary / Promotions / Social / Updates / Forums) ได้ตอนเมลมาถึง จาก
-  `Header::category`: Gmail ใช้ label `CATEGORY_*` ของมันอย่างเดียว ตามเมื่อมันเปลี่ยนด้วย (ดู Gmail › label) ที่อื่น Ore เดา (`Category::guess(from, subject,
+  `Header::category`: Gmail ใช้ label `CATEGORY_*` ของมันอย่างเดียว ตามเมื่อมันเปลี่ยนด้วย (ดู [Gmail › label](../sync/gmail.md)) ที่อื่น Ore เดา (`Category::guess(from, subject,
   traits)`): เมลที่คนเขียนอยู่ Primary เสมอ ไม่ว่าเขียนอะไร; เฉพาะเมลที่เครื่องหรือ list ส่ง (`Traits` จาก header: `List-*`,
   `Precedence`, `Auto-Submitted`; หรือ local part ของเครื่อง `noreply` `billing` `calendar`…) ไปที่อื่น — domain ของ social
   network → Social, list ที่สมาชิกเขียนถึงกัน → Forums, ใบเสร็จ/การจอง/รหัสผ่าน → Updates (แม้ร้านส่ง), ข้อเสนอหรือ address

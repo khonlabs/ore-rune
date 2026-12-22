@@ -1,4 +1,12 @@
+---
+sources:
+  - crates/ore-calendar/src/alert.rs
+  - apps/desktop/src/app/alerts.rs
+---
+
 # แจ้งเตือนก่อน event (`ore_calendar::alert`, `app/alerts`)
+
+เกี่ยวข้อง: [เมลใหม่](../sync/new-mail.md)
 
 reminder แบบ pop-up ของปฏิทินที่แสดงอยู่ ถูกบอกใน notifications ของระบบตอนนาฬิกาเดินผ่าน ขณะ Ore เปิดอยู่ (ไม่ตั้งเวลาล่วงหน้า
 กับระบบ — rune-notify post ได้อย่างเดียว); reminder ที่ถึงเวลาตอน Ore ปิดไม่ถูกบอกทีหลัง (อุปกรณ์อื่นของปฏิทินบอกไปแล้ว)

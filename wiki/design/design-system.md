@@ -1,3 +1,9 @@
+---
+sources:
+  - crates/ore-ui/src
+  - apps/desktop/src/shell/motion_tests.rs
+---
+
 # Design system (`ore-ui`)
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid

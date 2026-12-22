@@ -1,4 +1,15 @@
+---
+sources:
+  - features/calendar/src/details.rs
+  - features/calendar/src/actions.rs
+  - features/calendar/src/asking.rs
+  - features/calendar/src/event_menu.rs
+  - features/calendar/src/dragging.rs
+---
+
 # Event ในหน้าต่าง: รายละเอียด เมนู และการลาก (`ore-feature-calendar`)
+
+เกี่ยวข้อง: [หน้าของปฏิทิน](views.md), [Editor ของ event](editor.md)
 
 - **รายละเอียดของ event** (`details`, key `calendar-details`) — กด event ที่ไหนก็ได้ (block, แถบ, เส้นในเดือน, แถวของ Schedule)
   เลือกมันและเปิดรายละเอียดใน popover ที่ห้อยจาก chip นั้น ไม่มี scrim: หน้ายังรับการกด — กด event อื่นเปิดของอันนั้นแทน กดชั่วโมง

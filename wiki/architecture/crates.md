@@ -1,3 +1,12 @@
+---
+sources:
+  - Cargo.toml
+  - apps/desktop/src/lib.rs
+  - apps/desktop/src/shell
+  - features
+  - crates
+---
+
 # โครงสร้าง
 
 ```text

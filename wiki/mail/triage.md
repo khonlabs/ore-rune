@@ -1,4 +1,14 @@
+---
+sources:
+  - features/reader/src/triage.rs
+  - features/reader/src/toolbar.rs
+  - features/reader/src/labeling.rs
+  - features/message-list/src/hover.rs
+---
+
 # จัดการเมล (`reader/triage`)
+
+เกี่ยวข้อง: [Snooze, Mute, Filters, Block, Unsubscribe](snooze-mute-filters.md), [สำเนาของข้อความเดียวกัน](message-copies.md), [สิ่งที่ขอ server](../sync/requests.md)
 
 ปุ่มบนแถบของ pane (toolbar, `reader/toolbar`: cluster file แล้ว mark ทางซ้าย, ทางขวาคือการอ่าน — Thread/Chat แล้ว
 Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, Expand/Collapse All, Copy as Markdown, Print All) และคีย์เดี่ยวเรียก `reader::run(host, Command, tx)` ตัวเดียวกันกับข้อความที่เลือกทั้งหมด คีย์จึงทำสิ่งเดียวกับปุ่ม
@@ -47,7 +57,7 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   และจำนวนเมื่อหลายข้อความ
 - **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) และ chord แบบ Apple Mail
   ที่ใช้ได้แม้ปิดคีย์เดี่ยว (⌃⌘A, ⇧⌘J, ⌃⌘I, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘←) อยู่ในตาราง `KEYS` ของ
-  `triage`/`answer`/`conversation` (ดูหัวข้อ Settings และคีย์) — `shell/keys` อ่านตัวที่พิมพ์ด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
+  `triage`/`answer`/`conversation` (ดู [Settings และคีย์](../app/settings.md)) — `shell/keys` อ่านตัวที่พิมพ์ด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
   ใช้ตัวที่พิมพ์ (E ของ Dvorak คือ E), layout อื่นเช่นไทยใช้ตัวของ US keyboard ที่ตำแหน่งนั้น (`tx.physical_key()`) — ตัดสิน
   ต่อ layout ด้วย `tx.key_base()` ไม่ใช่ต่อตัวอักษร: Shift-1 บนไทยพิมพ์ "+" แต่คือ "!"
 - **คลิกไม่เอาโฟกัส** — `shell::view` เรียก `cx.keyboard_focus_only()`: ปุ่มที่คลิกไม่รับ keyboard focus (แบบ AppKit)

@@ -1,0 +1,92 @@
+# Ore wiki
+
+ความรู้เกี่ยวกับ Ore ที่อ่านจากโค้ดตรง ๆ ไม่ได้ หรืออ่านแล้วต้องประกอบเอง: เหตุผล กฎที่ต้องจริงเสมอ และสิ่งที่ข้ามหลาย crate. อ่านหน้านี้ก่อน แล้วเปิดเฉพาะหน้าที่เกี่ยวกับงาน. วิธีดูแล wiki อยู่ใน [AGENTS.md](../AGENTS.md) และประวัติการดูแลอยู่ใน [log.md](log.md)
+
+## Architecture
+
+- [หลักการและชั้น dependency](architecture/overview.md) — หลักห้าข้อของ Ore และ crate ไหน depend อะไรได้
+- [แผนที่ crate](architecture/crates.md) — แต่ละ crate และโฟลเดอร์มีไว้ทำอะไร
+- [Feature pattern](architecture/features.md) — `*Host` trait + `view`, state machine และขั้นตอนเพิ่ม feature
+- [Data flow](architecture/data-flow.md) — การอ่าน เขียน ส่ง บันทึก งานนอก UI thread การเคลื่อนไหว และ sync ไหลอย่างไร
+
+## Mail
+
+- [Mail format](mail/format.md) — `ore-mime`: อ่านและสร้าง RFC 5322/MIME แบบ lenient และ linear, โดเมน IDN
+- [Document](mail/document.md) — HTML ในเมล → `Document` ที่แสดงได้อย่างปลอดภัย: กล่อง ตาราง CSS ลิงก์ เบอร์โทร
+- [หน้าเมลที่วาด](mail/page.md) — `ore-page` วาด `Document`, การโหลด body และรูปใน app, ขีดจำกัดของ request ไปเว็บ
+- [Conversation](mail/conversation.md) — การ์ดของแต่ละข้อความ พับ/ขยาย header และเนื้อหาที่ตัด
+- [Chat](mail/chat.md) — อ่าน conversation เป็น bubble, `fresh` ตัดประวัติและ signature, transcript
+- [Avatars](mail/avatars.md) — logo ของผู้ส่ง: domain ไหนถามได้ ถามเมื่อไร และจำนานแค่ไหน
+- [ไฟล์แนบ](mail/attachments.md) — ชื่อไฟล์ที่ปลอดภัย การเปิดและบันทึก ไฟล์เสี่ยง
+- [ค้นหาเมลในเครื่อง](mail/search.md) — ช่องค้น operator แบบ Gmail, filter และ excerpt
+- [แท็บของ Inbox](mail/inbox-tabs.md) — หมวด Primary/Promotions/… เดาหรืออ่านจาก Gmail อย่างไร และการจัดผู้ส่งเอง
+- [เลือกเมล](mail/selection.md) — state machine ของแถวที่เลือก, reader ที่ตามไป และ context menu
+- [Overview](mail/overview.md) — สรุป scope ที่เปิดเมื่อยังไม่เลือกเมล
+- [จัดการเมล](mail/triage.md) — toolbar, `Command`, Move to, Label as, ปุ่มของแถว, Delete Forever และคีย์เดี่ยว
+- [สำเนาของข้อความเดียวกัน](mail/message-copies.md) — ข้อความเดียวหลายฉบับใน account เดียว และ list แบบ conversation
+- [Snooze, Mute, Filters, Block, Unsubscribe](mail/snooze-mute-filters.md) — สิ่งที่ทำให้เมลเงียบหรือกลับมาทีหลัง แบบ Gmail
+- [คำเชิญในเมล](mail/invitations.md) — การ์ดของเมลที่มีไฟล์ปฏิทิน และการตอบบนปฏิทิน
+
+## Sync
+
+- [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และเมลที่อาจไม่ตรงกับ server
+- [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
+- [Sync ต่อ account](sync/account-sync.md) — state machine ของ pass, การล้มและหยุดพัก, `Session`, `Transport`, `Watch`, demo server
+- [Gmail API](sync/gmail.md) — session ของ Gmail: history, label, quota, batch, draft, ส่ง, ค้น และ send-as
+- [Microsoft Graph](sync/outlook.md) — session ของ Outlook: folder, delta, batch, ไฟล์ใหญ่ และค้นด้วย KQL
+- [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE, สำเนาใน Sent และ Gmail ผ่าน IMAP
+- [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, ดาวน์โหลด, watch, demo และเครื่องหมายใน sidebar
+- [เมลเก่า: Load Older](sync/older-mail.md) — อ่านย้อนทีละ batch เมื่อ list ใกล้ท้าย
+- [ค้นบน server](sync/server-search.md) — ค้นข้าม account ทีละ part, frontier และการแปล query ของแต่ละ provider
+- [Conversation ที่เหลือจาก server](sync/rest-of-conversation.md) — เปิด conversation แล้วถาม server ครั้งเดียวว่ามีฉบับอื่นไหม
+- [เมลใหม่](sync/new-mail.md) — เมลไหนควรแจ้งเตือน, สรุปเป็นชุด, ปุ่มใน notification และการขออนุญาต
+
+## Accounts
+
+- [Accounts](accounts/accounts.md) — แก้ เรียง และลบ account
+- [เพิ่ม account และ sign in ใหม่](accounts/adding.md) — sheet ของแต่ละ provider: ลองก่อนแล้วจึงเก็บ
+- [รหัสผ่าน](accounts/passwords.md) — secret ใน keychain ของระบบ และการลืมที่ต้องทำจนสำเร็จ
+- [Sign in ผ่านเว็บ](accounts/web-sign-in.md) — OAuth 2.0 + PKCE ผ่าน loopback, client ของ Ore ที่ Google และ Microsoft
+- [คุยกับ mail server](accounts/connections.md) — TLS, IMAP client และ SMTP client
+
+## Storage
+
+- [เมลบน disk](storage/database.md) — journal, SQLite schema, disk thread, ค้นใน body และการลบไม่ให้เหลือร่องรอย
+
+## Writing
+
+- [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — คำตอบเริ่มจากอะไร รูปแบบข้อความ รูป ไฟล์แนบ `mailto:` และ Drafts ใน store
+- [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore
+- [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
+- [ตั้งเวลาส่ง](writing/scheduling.md) — ตั้งใน Ore และเมลที่ตั้งไว้บน Gmail
+
+## Calendar
+
+- [Event](calendar/events.md) — domain ของปฏิทิน: เวลาและ zone, การซ้ำ, occurrence, ค้น, layout, สิทธิ์ และ iCalendar
+- [แก้ปฏิทิน](calendar/changing-events.md) — `CalendarStore`, คำขอถึง service, intent กับ scope ของ series, `Draft` และแขก
+- [Sync ปฏิทิน](calendar/sync.md) — state machine ของ sync ปฏิทิน, `CalendarSession`, demo และ worker ใน app
+- [Google Calendar API](calendar/google-calendar.md) — การแปล event และคำขอไปมาระหว่าง Ore กับ Google Calendar
+- [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule และ header
+- [ค้น คีย์ และตั้งค่าของปฏิทิน](calendar/finding-and-settings.md) — ช่องค้น, ตารางคีย์, สี, Calendar Settings, Add Calendar และ Go to Date
+- [Event ในหน้าต่าง](calendar/event-details.md) — รายละเอียด, สิ่งที่ทำได้, คำถามก่อนเปลี่ยน, เมนู และการลาก
+- [Editor ของ event](calendar/editor.md) — เพิ่มและแก้ event, Custom repeat, คำแนะนำแขก และ Find a Time
+- [แจ้งเตือนก่อน event](calendar/alerts.md) — reminder ที่ถึงเวลา, Snooze และการเก็บคืน
+
+## App
+
+- [แท็บและ pane](app/workspace.md) — model ของแท็บ, ความกว้างของ pane และ pane ที่ไม่มีที่
+- [Sidebar และ preferences](app/sidebar.md) — สิ่งที่ผู้ใช้จัดใน sidebar และที่เก็บ preferences
+- [Settings และคีย์](app/settings.md) — `Choices`, ไอคอนของ app, ตารางคีย์ และคีย์บน layout ที่ไม่ใช่ละติน
+- [Menu bar](app/menu-bar.md) — เมนูของ Mac จากตารางคีย์เดียวกัน
+- [Notices](app/notices.md) — บอกว่าทำอะไรไป พร้อม Undo และอะไรผิดพลาด
+- [อัปเดต Ore](app/updates.md) — feed ที่ sign แล้ว, การใส่ update ต่อ OS และ installer
+- [ผู้ช่วย AI](app/assistant.md) — BYOK, request ต่อ provider, สรุป, แปล, เขียน และเขียนแบบฉัน
+- [แชตกับผู้ช่วย](app/assistant-chat.md) — แชตข้างเมล, เมลและไฟล์เป็น context, ประวัติ และ streaming
+
+## Design
+
+- [Design system](design/design-system.md) — grid, สี, surface, ตัวอักษร, motion, contrast และ widget ของ `ore-ui`
+
+## Tooling
+
+- [Bump Rune](tooling/rune.md) — เปลี่ยน rev ของ Rune ให้ครบทุกที่

@@ -1,3 +1,8 @@
+---
+sources:
+  - apps/desktop/src/hosts.rs
+---
+
 # Feature pattern
 
 feature ทุกตัวหน้าตาเดียวกัน:
@@ -12,7 +17,7 @@ pub trait SidebarHost: 'static {               // สิ่งที่ feature 
 pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El   // generic เฉพาะที่ขอบ callback ของ El
 ```
 
-(`SidebarHost` จริงมี `arrangement` / `arrangement_mut` / `keep_arrangement` ด้วย ดูหัวข้อ Sidebar)
+(`SidebarHost` จริงมี `arrangement` / `arrangement_mut` / `keep_arrangement` ด้วย ดู [Sidebar](../app/sidebar.md))
 
 - handler ใน view เป็น `move |host: &mut H, tx| host.select_scope(scope, tx)` — feature ไม่รู้ว่า `H` คือ `App`
 - state ที่เป็นของ feature เอง (เมื่อมี) อยู่ใน struct ของ feature แล้ว host trait คืน `&FooState` / `&mut FooState`

@@ -1,7 +1,7 @@
 # Ore (Rune)
 
 Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/anomalyco/rune). Layout follows
-[`opencode-rune`](https://github.com/anomalyco/opencode-rune). Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before adding code.
+[`opencode-rune`](https://github.com/anomalyco/opencode-rune). Before adding code, read [`wiki/index.md`](wiki/index.md) and the pages it lists for what you are changing.
 
 ## Layout
 

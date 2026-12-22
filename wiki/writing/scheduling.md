@@ -1,4 +1,14 @@
+---
+sources:
+  - features/composer/src/scheduling.rs
+  - crates/ore-core/src/store/scheduled.rs
+  - features/reader/src/scheduled.rs
+  - apps/desktop/src/app/scheduled.rs
+---
+
 # ตั้งเวลาส่ง (`composer/scheduling`, `store/scheduled`)
+
+เกี่ยวข้อง: [ส่งเมล](sending.md)
 
 - **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
   เปิดเมนู Tomorrow morning (08:00) / Tomorrow afternoon (13:00) / Monday morning (08:00, ไม่แสดงถ้าพรุ่งนี้เป็นวันจันทร์) จาก

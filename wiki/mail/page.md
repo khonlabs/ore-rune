@@ -1,4 +1,14 @@
+---
+sources:
+  - crates/ore-page/src
+  - apps/desktop/src/app/bodies.rs
+  - features/reader/src/body.rs
+  - crates/ore-net/src
+---
+
 # หน้าเมลที่วาด (`ore-page`, `app/bodies`)
+
+เกี่ยวข้อง: [Document](document.md)
 
 - **หน้าเมล (`crates/ore-page`, ใช้โดย `reader/body.rs` และ `composer/enclosed.rs`)** — `lib.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
   ย่อหน้าห่างกัน, list copy พร้อม marker; ข้อความทุกชิ้นเลือกได้ผ่าน `ore_ui::widgets::selectable` ด้วย Kit ของหน้าที่มันวาดอยู่ —

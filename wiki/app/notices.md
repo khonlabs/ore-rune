@@ -1,3 +1,9 @@
+---
+sources:
+  - apps/desktop/src/app/notices.rs
+  - apps/desktop/src/shell/notices.rs
+---
+
 # Notices (`app/notices`, `shell/notices`)
 
 - **สองชนิด** — `Changed { what, change }` ("Archived", "Moved to Japan 2027" จาก `what_changed` เฉพาะ action ที่ย้ายเมล

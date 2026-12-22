@@ -1,7 +1,13 @@
+---
+sources:
+  - features/reader/src/conversation.rs
+  - features/reader/src/card.rs
+---
+
 # Conversation (`reader/conversation`, `reader/card`)
 
 reader แสดงทั้ง conversation ของเมลที่เปิด เก่าสุดก่อน (`MailStore::conversation`: ไม่รวมเมลใน Trash/Junk ยกเว้นตัวที่เปิด
-และแต่ละข้อความครั้งเดียว ด้วยสำเนาที่แสดงมัน — ดูสำเนาของข้อความเดียวกันในหัวข้อ list) ยกเว้น draft ที่กำลังเขียนอยู่ใน
+และแต่ละข้อความครั้งเดียว ด้วยสำเนาที่แสดงมัน — ดู [สำเนาของข้อความเดียวกัน](message-copies.md)) ยกเว้น draft ที่กำลังเขียนอยู่ใน
 composer (`conversation::messages`, `ReaderHost::written_in` → `WrittenIn::{Reader, Elsewhere}`): autosave file มันเป็นเมลใน
 conversation เดียวกัน จึงแสดงที่ composer ที่เดียว ไม่ซ้ำเป็นการ์ด — เว้นแต่มันคือเมลที่เปิดอยู่และเขียนที่มุม. composer ที่รอ
 conversation ของมันอยู่โดยไม่มีใครเห็น (เช่นข้อความที่ตอบไปอยู่ใน Trash) ไม่นับว่าเขียนอยู่ที่ไหน: draft แสดงเป็นการ์ดตามปกติ
@@ -28,7 +34,7 @@ conversation ของมันอยู่โดยไม่มีใครเ�
 - **คำตอบใต้ conversation (`ReaderHost::answer_here`)** — reader ถาม app ว่ามีอะไรเขียนอยู่ใต้ conversation ที่เปิดไหม (app ส่ง
   `composer::inline`); มีก็วางต่อจากข้อความสุดท้ายแทนแถบตอบ. viewport ของหน้ามี `scroll_margin(BAR_ROOM)` ให้สิ่งที่มันพาเข้ามา
   เห็น (การ์ดคำตอบตอนเปิด) หยุดเหนือสิ่งที่ลอยทับท้ายหน้า
-- **header** — face (`ore_ui::face::Face`: logo ของบริษัทที่ผู้ส่งเขียนมา (ดู Avatars) ไม่งั้น initials — `Address::initials`:
+- **header** — face (`ore_ui::face::Face`: logo ของบริษัทที่ผู้ส่งเขียนมา (ดู [Avatars](avatars.md)) ไม่งั้น initials — `Address::initials`:
   อักษรแรกของคำแรกกับคำสุดท้ายของชื่อ หรือของ address ก่อน `@`/`+`, ข้ามสระหน้าของไทย/ลาว — บนสีของคนนั้นเอง
   (`Scheme::tint_of(email)`: คนเดิมสีเดิมทุกที่ จึงจำผู้ส่งได้ก่อนอ่านชื่อ), ชื่อ, `<address>`, วันที่, แล้ว
   To / Cc / Bcc (รู้เฉพาะเมลที่ส่งจากที่นี่) / Reply-To (เมื่อไม่ใช่ผู้ส่ง) ครบทุก address และเลือก copy ได้
@@ -41,7 +47,7 @@ conversation ของมันอยู่โดยไม่มีใครเ�
   ทับ (`motion::stepping`: `child_exit(Transition::none())` + clip ให้หน้าขยับในกรอบของ reader ไม่ทับแถบของ pane); ปุ่มของ
   reader อยู่บนแถบนั้นจึงอยู่นิ่ง; Reduce Motion ให้ Rune เล่นแค่การจาง. `App::arrive` เรียก `Reader::rest` — หน้าที่
   mount ใหม่เพราะแท็บของมันกลับมาแสดง (Rune เล่น entrance ของลูกที่ mount พร้อมพ่อด้วย) ไม่ขึ้นมาจากข้างล่างซ้ำ
-- **เนื้อหาที่ตัด (trimmed content)** — แบบ Gmail: body ของแต่ละข้อความ (`body::view`) แสดงสิ่งที่ผู้ส่งเขียนเอง (`fresh`, ดู Chat)
+- **เนื้อหาที่ตัด (trimmed content)** — แบบ Gmail: body ของแต่ละข้อความ (`body::view`) แสดงสิ่งที่ผู้ส่งเขียนเอง (`fresh`, ดู [Chat](chat.md))
   แล้ว `widgets::ellipsis_toggle` (key `reader-trimmed-{id}`) อยู่ตรงที่ตัดประวัติที่ quote และ signature ออก; กดแล้วสิ่งที่ตัดขึ้นใต้ pill
   (`reader-trimmed-{id}-content`, `ore-page/src/trimmed.rs`) ตามลำดับในเอกสาร กดอีกครั้งซ่อน. คำลงท้ายใต้ quote อยู่ใต้ทั้งสองตามที่ผู้ส่งเขียน
   ของเหนือ pill จึงไม่ขยับ; เมลที่ไม่มีอะไรตัดแสดงทั้งฉบับไม่มี pill. `Reader::untrimmed` จำต่อข้อความ ใช้ร่วม Thread กับ Chat

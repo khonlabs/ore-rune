@@ -1,4 +1,13 @@
+---
+sources:
+  - crates/ore-core/src/change.rs
+  - crates/ore-core/src/request.rs
+  - crates/ore-core/src/store/requests.rs
+---
+
 # สิ่งที่ขอ server (`ore_core::{change, request}`, `store/requests.rs`)
+
+เกี่ยวข้อง: [สิ่งที่ server มี](server-copy.md), [Sync ต่อ account](account-sync.md)
 
 ทำที่นี่แล้วเห็นทันที (local-first); server รู้ทีหลัง. `MailStore::apply(&intent, now)` / `undo(&undo, now)` เปลี่ยนสิ่งที่
 แสดงเหมือนเดิม แล้วจดว่าเมลที่ sync มานั้นยังไม่ได้ขอ server — ทุกการเปลี่ยนวิ่งผ่าน `place` ทางเดียว

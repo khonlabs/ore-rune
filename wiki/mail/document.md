@@ -1,4 +1,13 @@
+---
+sources:
+  - crates/ore-core/src/document.rs
+  - crates/ore-mime/src/document.rs
+  - apps/desktop/src/app/phone.rs
+---
+
 # เนื้อหาเมล (Document)
+
+เกี่ยวข้อง: [Mail format](format.md), [หน้าเมลที่วาด](page.md)
 
 HTML ในเมลมาจากใครก็ได้ จึง **อ่าน ไม่ run**: `Document` บอกได้แค่สิ่งที่แสดงได้อย่างปลอดภัย
 

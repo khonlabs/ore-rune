@@ -1,4 +1,11 @@
+---
+sources:
+  - crates/ore-sync/src/google_calendar.rs
+---
+
 # Google Calendar (`ore_sync::google_calendar`)
+
+เกี่ยวข้อง: [Sync ปฏิทิน](sync.md), [Gmail API](../sync/gmail.md)
 
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
@@ -9,7 +16,7 @@
     อนุญาต: รายชื่อหรือ event → `SignInRefused` ("Google didn’t let Ore see and change this account’s calendars: sign in
     again, and allow it.") ปฏิทินของ account นั้นหยุดรอ sign in ขณะเมลทำงานต่อ (`calendar::Syncing` แยกจากของเมล);
     settings แค่เสริม → `Refused` ที่ไม่หยุดอะไร (`unless_refused`: ปฏิทินใช้ค่าเดิม). sign in ใหม่ → access token ที่ถืออยู่
-    ถูกปล่อยเมื่อถูกปฏิเสธครั้งถัดไปและขออีกครั้งทันที (ด้านบน) + app `refresh_calendars(account)`
+    ถูกปล่อยเมื่อถูกปฏิเสธครั้งถัดไปและขออีกครั้งทันที (ดู [Gmail API](../sync/gmail.md)) + app `refresh_calendars(account)`
   - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
     event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
     `Matching(words)` ส่ง `q=words` (Google ค้นชื่อ ที่ รายละเอียด และคน) ไม่จำกัดเวลา;

@@ -1,3 +1,9 @@
+---
+sources:
+  - crates/ore-core/src/thread_search.rs
+  - apps/desktop/src/app/sync/threads.rs
+---
+
 # conversation ที่เหลือจาก server (`ore_core::thread_search`, `app/sync/threads`)
 
 sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วงหนึ่ง conversation จึงอาจขาดฉบับเก่า หรือคำตอบที่ file ไว้ในที่ที่ sync ยังอ่านไม่ถึง

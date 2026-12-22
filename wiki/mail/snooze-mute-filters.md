@@ -1,4 +1,17 @@
+---
+sources:
+  - crates/ore-core/src/store/snoozing.rs
+  - crates/ore-core/src/store/importance.rs
+  - crates/ore-core/src/store/muting.rs
+  - crates/ore-core/src/filter.rs
+  - crates/ore-core/src/unsubscribe.rs
+  - apps/desktop/src/app/snoozes.rs
+  - apps/desktop/src/app/unsubscribing.rs
+---
+
 # Snooze, Important, Mute, Filters, Block และ Unsubscribe
+
+เกี่ยวข้อง: [จัดการเมล](triage.md), [ตั้งเวลาส่ง](../writing/scheduling.md)
 
 - **Snooze (`reader/snoozing`, `Action::Snooze`, `store/snoozing`)** — แบบ Gmail: เมนู Later today (18:00, เมื่ออีก ≥ 1 ชม.) /
   Tomorrow (08:00) / This weekend (เสาร์ 08:00, ไม่แสดงวันเสาร์-อาทิตย์) / Next week (จันทร์ 08:00) จาก `later::Snooze::offered`
