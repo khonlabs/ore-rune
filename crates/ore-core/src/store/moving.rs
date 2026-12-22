@@ -155,7 +155,7 @@ impl MailStore {
     }
 
     /// Whether the person wrote `message` themself.
-    fn is_theirs(&self, message: &Message) -> bool {
+    pub(super) fn is_theirs(&self, message: &Message) -> bool {
         self.account(message.account).is_some_and(|account| account.owns(&message.from.email))
     }
 

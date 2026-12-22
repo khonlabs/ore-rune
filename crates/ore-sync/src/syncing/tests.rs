@@ -2,12 +2,14 @@
 //! server, with the jobs run in turn as the account's worker would.
 
 use jiff::SignedDuration;
+use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
 use ore_core::sync::{Event, FULL_PASS_EVERY, Last, State};
 use ore_core::{
-    Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, OutboxId,
-    Prefill, Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, Upload, fixture,
+    Account, AccountEdit, AccountId, Action, Change, Draft, DraftId, Flags, Header, MailIntent, MailStore, MailboxRole,
+    MessageId, OutboxId, Prefill, Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope,
+    Timestamp, Upload, fixture,
 };
 
 use super::{Older, Syncing, Turn};
@@ -279,6 +281,35 @@ fn a_full_pass_with_a_server_in_reach_leaves_mail_waiting_its_turn() {
     let job = syncing.handle(&mut store, Event::Refresh, at(20));
     work(&mut syncing, &mut store, &server, job, at(20));
     assert_eq!(store.outbox_due(), Some(at(11) + SignedDuration::from_hours(1)));
+}
+
+#[test]
+fn an_answer_that_arrives_brings_back_the_conversation_snoozed_even_one_a_filter_reads() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let inbox = store.mailbox_named(ACCOUNT, &name("INBOX")).unwrap().id;
+    let criteria = Criteria::from("ploy@example.com");
+    let filter = Filter { criteria, actions: Actions { mark_read: true, ..Actions::default() } };
+    for (remote, filters, seconds) in [("m1", Vec::new(), 10), ("m2", vec![filter], 40)] {
+        store.edit_account(ACCOUNT, AccountEdit::Filters(filters)).unwrap();
+        let snoozed = named(&store, remote);
+        store.apply(&MailIntent::one(Action::Snooze { until: at(9_000) }, snoozed), at(seconds)).unwrap();
+        let job = syncing.wake(&mut store, at(seconds + 5));
+        work(&mut syncing, &mut store, &server, job, at(seconds + 5));
+        assert!(!store.message(snoozed).unwrap().is_filed_in(inbox));
+
+        let answered = server.message(&reference(remote)).unwrap();
+        let answer = Header {
+            subject: answered.subject.clone(),
+            in_reply_to: answered.message_id,
+            ..header(&format!("answer to {remote}"), "INBOX", 60)
+        };
+        server.put(answer);
+        let job = syncing.handle(&mut store, Event::Refresh, at(seconds + 10));
+        work(&mut syncing, &mut store, &server, job, at(seconds + 10));
+        assert!(store.message(snoozed).unwrap().is_filed_in(inbox), "{remote}");
+        assert_eq!(store.snoozed_until(snoozed), None, "{remote}");
+    }
 }
 
 #[test]

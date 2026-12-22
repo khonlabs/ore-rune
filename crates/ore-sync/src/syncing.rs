@@ -199,7 +199,10 @@ impl Syncing {
                 match store.apply_changes(self.account, changes) {
                     Ok(applied) => {
                         let applied = store.keep_muted_out(applied, now);
+                        let arrived = applied.arrived.clone();
                         let applied = store.apply_filters(applied, now);
+                        // Read by a filter, it came all the same.
+                        store.wake_answered(&arrived, now);
                         if reading != Reading::Back {
                             turn.inserted = applied.inserted;
                         }
