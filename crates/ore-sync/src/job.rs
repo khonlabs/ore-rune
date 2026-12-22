@@ -15,6 +15,10 @@ use crate::Session;
 /// would have passed.
 const TRIES_UNREAD: u32 = 8;
 
+/// How many parts a call the server refused for several messages is asked again in: each message on
+/// its own, for as many as most changes name.
+const PARTS: usize = 16;
+
 /// One job for an account's worker, with what it needs from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
@@ -54,7 +58,8 @@ pub struct Listing {
 /// How the server answered the calls and the drafts handed over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Performed {
-    /// Every call, answered, in the order they were handed over.
+    /// Every call, answered, in the order they were handed over: one refused for some of its messages
+    /// as the calls it was asked again in ([`apart`]).
     pub answers: Vec<Answer>,
     /// Every draft, answered, in the order they were handed over.
     pub saves: Vec<SaveAnswer>,
@@ -179,11 +184,42 @@ fn list(session: &mut dyn Session) -> Result<Listing, ServerError> {
     Ok(Listing { scopes: session.scopes(&mailboxes), mailboxes, senders })
 }
 
+/// `answers` with each call the server refused for several messages asked again apart, for one message
+/// it won't change not to undo what the person did to the rest: in [`PARTS`] parts, and those refused
+/// among them in parts of their own, down to the messages it won't change. A change it refuses in
+/// every part is refused whatever it names, and isn't asked of each of a thousand messages.
+fn apart(session: &mut dyn Session, answers: Vec<(Call, Reply)>, reach: &mut Reach) -> Vec<(Call, Reply)> {
+    let is_refused = |reply: &Reply| matches!(reply, Reply::Refused { .. });
+    let mut settled = Vec::new();
+    for (call, answer) in answers {
+        if !is_refused(&answer) || call.references.len() == 1 {
+            settled.push((call, answer));
+            continue;
+        }
+        let size = call.references.len().div_ceil(PARTS);
+        let parts = call.references.chunks(size).map(|part| Call { references: part.to_vec(), ..call.clone() });
+        let parts = in_turn(
+            parts.collect(),
+            reach,
+            || Reply::Later,
+            // The server may have done part of it before it refused.
+            |part| reply(session, &Call { tries: part.tries + 1, ..part.clone() }),
+        );
+        if parts.iter().all(|(_, answer)| is_refused(answer)) {
+            settled.push((call, answer));
+        } else {
+            settled.extend(apart(session, parts, reach));
+        }
+    }
+    settled
+}
+
 /// Hands `calls` over in turn, then uploads `saves`, for as long as the server is there to take them
 /// ([`Reach`]).
 fn perform(session: &mut dyn Session, calls: Vec<Call>, saves: Vec<DraftSave>) -> Performed {
     let mut reach = Reach::Held;
     let answers = in_turn(calls, &mut reach, || Reply::Later, |call| reply(session, call));
+    let answers = apart(session, answers, &mut reach);
     let saves = in_turn(saves, &mut reach, || SaveReply::Later, |save| save_reply(session, save));
     Performed {
         answers: answers.into_iter().map(|(call, reply)| Answer { call, reply }).collect(),

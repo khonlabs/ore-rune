@@ -327,6 +327,21 @@ fn a_change_the_server_refuses_is_undone_here_and_told() {
 }
 
 #[test]
+fn a_message_the_server_wont_change_undoes_nothing_of_what_was_done_to_the_rest_with_it() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.protect(reference("m2"));
+    let all = ["m1", "m2", "m3"].map(|remote| named(&store, remote));
+    store.apply(&MailIntent::new(Action::MarkRead(true), all), at(10)).unwrap();
+    let job = syncing.wake(&mut store, at(15));
+    let turn = work(&mut syncing, &mut store, &server, job, at(15));
+    assert_eq!(all.map(|id| store.message(id).unwrap().is_read()), [true, false, true]);
+    assert_eq!(turn.refused.len(), 1);
+    assert_eq!(turn.refused[0].0.references, [reference("m2")]);
+    assert_eq!(store.pending_work(ACCOUNT).changes, 0);
+}
+
+#[test]
 fn a_message_the_server_wont_delete_comes_back() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);

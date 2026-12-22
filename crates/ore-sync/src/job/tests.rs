@@ -4,12 +4,12 @@ use ore_core::{
 };
 
 use super::{
-    Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply,
-    TRIES_UNREAD, run,
+    Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, PARTS, Performed, ReadBack, Reply, Reread, SaveAnswer,
+    SaveReply, TRIES_UNREAD, run,
 };
 use crate::Session;
-use crate::demo::DemoSession;
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
+use crate::demo::{DemoServer, DemoSession};
 
 fn call(work: Work, references: &[&str]) -> Call {
     Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
@@ -68,6 +68,62 @@ fn calls_are_answered_in_turn_each_as_the_server_answers_it() {
     let answered: Vec<&Call> = performed.answers.iter().map(|answer| &answer.call).collect();
     assert_eq!(answered, calls.iter().collect::<Vec<_>>(), "in the order handed over");
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
+}
+
+/// A demo server that holds `count` messages, `m0` on, in INBOX, and won't change `protected`.
+fn holding(count: usize, protected: &[usize]) -> (DemoServer, Vec<RemoteRef>) {
+    let server = DemoServer::new(listing());
+    let names: Vec<RemoteRef> = (0..count).map(|n| reference(&format!("m{n}"))).collect();
+    for (seconds, name) in (0..).zip(&names) {
+        server.put(header(name.as_str(), "INBOX", seconds));
+    }
+    for n in protected {
+        server.protect(names[*n].clone());
+    }
+    (server, names)
+}
+
+/// The messages of `answers` refused, and those done, each in order.
+fn refused_and_done(answers: &[Answer]) -> (Vec<&RemoteRef>, Vec<&RemoteRef>) {
+    let named = |refused: bool| {
+        let of = answers.iter().filter(move |answer| matches!(answer.reply, Reply::Refused { .. }) == refused);
+        of.flat_map(|answer| &answer.call.references).collect()
+    };
+    (named(true), named(false))
+}
+
+#[test]
+fn a_message_the_server_wont_change_leaves_the_rest_of_its_call_done() {
+    let (server, names) = holding(4, &[1]);
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
+    let (refused, changed) = refused_and_done(&done.answers);
+    assert_eq!((refused, changed), (vec![&names[1]], vec![&names[0], &names[2], &names[3]]));
+    assert!(done.answers.iter().all(|answer| (&answer.call.work, answer.call.tries) == (&asked.work, 1)));
+    assert_eq!(server.message(&names[3]).unwrap().flags, Flags::SEEN);
+    assert_eq!((server.calls(), done.failure), (5, None), "asked together, then each on its own");
+
+    let deletion = Call { work: Work::DeleteForever, ..asked };
+    let Done::Performed(done) = run(&mut server.session(), perform(vec![deletion])) else { panic!() };
+    let (refused, deleted) = refused_and_done(&done.answers);
+    assert_eq!((refused, deleted.len()), (vec![&names[1]], 3));
+    assert_eq!(server.message(&names[0]), None);
+}
+
+#[test]
+fn one_message_among_a_thousand_is_found_in_a_few_asks_and_a_change_refused_of_all_in_fewer() {
+    let (server, names) = holding(1_000, &[700]);
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
+    let (refused, changed) = refused_and_done(&done.answers);
+    assert_eq!((refused, changed.len()), (vec![&names[700]], 999));
+    assert!(server.calls() < 40, "{} asks", server.calls());
+
+    let mut stubborn = Stubborn::new(offline());
+    let Done::Performed(done) = run(&mut stubborn, perform(vec![asked.clone()])) else { panic!() };
+    let no = Reply::Refused { why: ServerError::Refused("No.".to_owned()), read_back: None };
+    assert_eq!(done.answers, [Answer { call: asked, reply: no }]);
+    assert_eq!(stubborn.performed, 1 + PARTS);
 }
 
 #[test]
@@ -137,12 +193,14 @@ struct Stubborn {
     why: ServerError,
     refetch: ServerError,
     reads: Vec<RemoteRef>,
+    /// How many calls it was asked.
+    performed: usize,
 }
 
 impl Stubborn {
     /// One that refuses every call, and reads nothing back, for this reason.
     fn new(refetch: ServerError) -> Self {
-        Self { why: ServerError::Refused("No.".to_owned()), refetch, reads: Vec::new() }
+        Self { why: ServerError::Refused("No.".to_owned()), refetch, reads: Vec::new(), performed: 0 }
     }
 }
 
@@ -164,6 +222,7 @@ impl Session for Stubborn {
     }
 
     fn perform(&mut self, _: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        self.performed += 1;
         Err(self.why.clone())
     }
 
