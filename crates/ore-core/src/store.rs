@@ -664,13 +664,17 @@ impl MailStore {
     /// The labels the person made that `message` wears, in sidebar order: none for mail that
     /// lives in folders, where where it is filed is where the list shows it.
     pub fn labels_of(&self, message: &Message) -> Vec<&Mailbox> {
-        let labels = self.account(message.account).is_some_and(|a| a.organization == Organization::Labels);
-        if !labels {
+        if !self.wears_labels(message) {
             return Vec::new();
         }
         self.mailboxes_of(message.account)
             .filter(|mailbox| mailbox.role == MailboxRole::Custom && message.mailboxes.contains(&mailbox.id))
             .collect()
+    }
+
+    /// Whether `message` lives under labels, rather than in a folder.
+    fn wears_labels(&self, message: &Message) -> bool {
+        self.account(message.account).is_some_and(|account| account.organization == Organization::Labels)
     }
 
     fn role(&self, mailbox: MailboxId) -> Option<MailboxRole> {

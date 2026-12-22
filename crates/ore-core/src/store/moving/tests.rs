@@ -193,6 +193,88 @@ fn where_mail_has_labels_moving_it_out_of_sent_or_drafts_leaves_it_there_too() {
     }
 }
 
+/// Whether `message` lies in `mailbox`, among others or alone.
+fn is_in(store: &MailStore, message: MessageId, mailbox: MailboxId) -> bool {
+    store.message(message).unwrap().mailboxes.contains(&mailbox)
+}
+
+/// Brings the conversation of `row` back to the Inbox, done to `row` alone.
+fn bring_back(store: &mut MailStore, row: MessageId) {
+    let reached = store.reach(&Action::MoveToInbox, &[row], &[store.conversation_at(row)]);
+    store.apply(&MailIntent::new(Action::MoveToInbox, reached), DAY0).unwrap();
+}
+
+#[test]
+fn a_conversation_thrown_away_comes_back_whole_and_the_persons_replies_to_sent() {
+    let mut store = fixture::demo();
+    let (received, reply) = answered(&store);
+    let whole = store.conversation_at(received);
+    for thrown in [Action::Trash, Action::MarkJunk] {
+        store.apply(&MailIntent::new(thrown.clone(), whole.iter().copied()), DAY0).unwrap();
+        bring_back(&mut store, received);
+        assert!(whole.iter().all(|id| store.discarded(store.message(*id).unwrap()).is_none()), "{thrown:?}");
+        assert!(is_in(&store, received, WORK_INBOX) && is_in(&store, reply, WORK_SENT), "{thrown:?}");
+        assert!(!is_in(&store, reply, WORK_INBOX), "{thrown:?}: what the person wrote never came in");
+    }
+}
+
+#[test]
+fn where_mail_has_labels_a_conversation_kept_comes_back_from_the_persons_reply_in_sent_too() {
+    let mut store = fixture::demo();
+    let (received, reply) = answered(&store);
+    let whole = store.conversation_at(received);
+    store.apply(&MailIntent::new(Action::Archive, whole), DAY0).unwrap();
+    bring_back(&mut store, reply);
+    assert!(is_in(&store, received, WORK_INBOX) && !is_in(&store, reply, WORK_INBOX));
+}
+
+#[test]
+fn where_mail_lives_in_folders_what_the_person_wrote_goes_back_to_sent_and_drafts() {
+    let mut store = fixture::demo();
+    let received = newest(&store, PERSONAL_INBOX);
+    let own = Address::email(&store.account(store.message(received).unwrap().account).unwrap().email);
+    let wrote = |remote, mailbox, flags| NewMessage {
+        from: own.clone(),
+        to: vec![Address::email("ploy@elsewhere.example")],
+        mailboxes: vec![mailbox],
+        flags,
+        ..answering(&store, received, remote, 10)
+    };
+    let (sent, draft) = (wrote("sent", PERSONAL_SENT, Flags::SEEN), wrote("draft", PERSONAL_DRAFTS, Flags::DRAFT));
+    let (sent, draft) = (store.ingest(sent).unwrap(), store.ingest(draft).unwrap());
+    let filed = |store: &MailStore| [received, sent, draft].map(|id| store.message(id).unwrap().mailboxes.clone());
+    let homes = [vec![PERSONAL_INBOX], vec![PERSONAL_SENT], vec![PERSONAL_DRAFTS]];
+
+    store.apply(&MailIntent::new(Action::Trash, [received, sent, draft]), DAY0).unwrap();
+    assert_eq!(filed(&store), [vec![PERSONAL_TRASH], vec![PERSONAL_TRASH], vec![PERSONAL_TRASH]]);
+    bring_back(&mut store, received);
+    assert_eq!(filed(&store), homes);
+
+    store.apply(&MailIntent::new(Action::MoveToInbox, [received, sent, draft]), DAY0).unwrap();
+    assert_eq!(filed(&store), homes, "nor does it leave them while it is kept");
+}
+
+/// It came to the Inbox as any mail to them does.
+#[test]
+fn what_the_person_sent_themselves_comes_back_to_the_inbox() {
+    let mut store = fixture::demo();
+    let first = newest(&store, WORK_INBOX);
+    let own = Address::email(&store.account(store.message(first).unwrap().account).unwrap().email);
+    let note = NewMessage {
+        from: own.clone(),
+        to: vec![own],
+        mailboxes: vec![WORK_INBOX, WORK_SENT],
+        ..answering(&store, first, "note", 10)
+    };
+    let note = store.ingest(note).unwrap();
+    for out in [Action::Trash, Action::Archive] {
+        store.apply(&MailIntent::one(out.clone(), note), DAY0).unwrap();
+        assert!(!is_in(&store, note, WORK_INBOX));
+        store.apply(&MailIntent::one(Action::MoveToInbox, note), DAY0).unwrap();
+        assert!(is_in(&store, note, WORK_INBOX) && is_in(&store, note, WORK_SENT), "{out:?}");
+    }
+}
+
 /// Under a label, a conversation shows by any message that wears it: moved out of it, all of it is.
 #[test]
 fn a_move_out_of_a_mailbox_takes_all_that_is_in_it() {

@@ -263,6 +263,11 @@ fn a_messages_more_button_opens_its_menu_to_answer_print_and_download_it() {
     assert!(rt.find("reader-menu-print").is_none());
 }
 
+/// In the Inbox, as Gmail lets the person's own mail be too.
+fn in_inbox() -> Action {
+    Action::Labels { add: vec![fixture::WORK_INBOX], remove: Vec::new() }
+}
+
 /// Gmail's ⋮ is one message's own menu: what it does, it does to that message and no other.
 #[test]
 fn a_messages_more_menu_acts_on_that_message_alone() {
@@ -278,7 +283,7 @@ fn a_messages_more_menu_acts_on_that_message_alone() {
         // All of it read, in the Inbox and without a flag: what the menu does shows on what it did it to.
         let conversation = rt.state.store.conversation_at(received);
         rt.update(|host, _| {
-            for action in [Action::MarkRead(true), Action::Flag(false), Action::MoveToInbox] {
+            for action in [Action::MarkRead(true), Action::Flag(false), in_inbox()] {
                 host.store.apply(&MailIntent::new(action, conversation.iter().copied()), fixture::DAY0).unwrap();
             }
         });
@@ -296,7 +301,7 @@ fn a_messages_more_menu_acts_on_that_message_alone() {
 #[test]
 fn muting_from_a_messages_own_menu_mutes_its_conversation_whole() {
     let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
-    apply(&mut rt, Action::MoveToInbox, reply);
+    apply(&mut rt, in_inbox(), reply);
     pick(&mut rt, &format!("reader-message-{}-more", received.0));
     pick(&mut rt, "reader-menu-mute");
     for id in [received, reply] {

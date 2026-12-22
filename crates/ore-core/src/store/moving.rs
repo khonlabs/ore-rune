@@ -111,8 +111,10 @@ impl MailStore {
     /// wrote ([`apply`](Self::apply)). What takes it out of the Inbox (archive, move, snooze, mute)
     /// goes on `messages` and on whatever of it is in an Inbox or to come back to one, so a
     /// conversation chosen in Sent or under a label leaves the Inbox too, and one the person has
-    /// dealt with doesn't come back; and a move, on whatever is in the mailbox it moves out of.
-    /// Anything else goes on `messages` alone.
+    /// dealt with doesn't come back; and a move, on whatever is in the mailbox it moves out of. What
+    /// brings it back to the Inbox goes on all of it that lies in Trash or in Junk, and, where mail has
+    /// labels, on all that is kept too, wherever else it is; out of a folder, on `messages`. The
+    /// person's own stays in Sent. Anything else goes on `messages` alone.
     pub fn reach(&self, action: &Action, messages: &[MessageId], conversations: &[Vec<MessageId>]) -> Vec<MessageId> {
         let whole = || conversations.iter().flatten().copied();
         let flagged = |id: &MessageId| self.message(*id).is_some_and(Message::is_flagged);
@@ -129,9 +131,8 @@ impl MailStore {
             Action::Move { from, .. } => {
                 &|message| self.is_for_the_inbox(message) || from.is_some_and(|from| message.mailboxes.contains(&from))
             }
-            Action::MoveToInbox | Action::Labels { .. } | Action::Sort(_) | Action::DeleteForever => {
-                return messages.to_vec();
-            }
+            Action::MoveToInbox => &|message| self.is_discarded(message) || self.wears_labels(message),
+            Action::Labels { .. } | Action::Sort(_) | Action::DeleteForever => return messages.to_vec(),
         };
         let mut reach = messages.to_vec();
         for id in whole() {
@@ -173,7 +174,7 @@ impl MailStore {
     }
 
     /// Whether the person wrote `message` themself.
-    fn is_theirs(&self, message: &Message) -> bool {
+    pub(super) fn is_theirs(&self, message: &Message) -> bool {
         self.account(message.account).is_some_and(|account| account.owns(&message.from.email))
     }
 

@@ -48,5 +48,7 @@ sources:
   แบบ Gmail (`MailStore::reach` ที่ `App::perform_on_rows` เรียก ทางเดียวของแถว การลาก และปุ่มของ notification: ข้อความของแถว
   และฉบับของ conversation นั้นที่ยังอยู่ใน Inbox หรือ snooze ไว้ซึ่งจะกลับมา; Move รวมที่อยู่ใน mailbox ที่ย้ายออกด้วย) — archive จาก Sent
   หรือ label จึงไม่เงียบ, reply ของผู้ใช้ยังอยู่ใน Sent. Trash ทิ้งทั้ง conversation ที่อยู่ที่เดียวกับแถวแบบ Gmail รวม reply ใน Sent (ไม่เหลือ
-  แถวใน Sent) ยกเว้น draft ที่ยังเขียนอยู่; Junk ก็ทั้ง conversation ยกเว้นที่ผู้ใช้เขียนเอง. ฉบับที่ Ore ยังไม่มีไปที่เดียวกันเมื่อ server
-  ให้มา (ดู [conversation ที่เหลือจาก server](../sync/rest-of-conversation.md))
+  แถวใน Sent) ยกเว้น draft ที่ยังเขียนอยู่; Junk ก็ทั้ง conversation ยกเว้นที่ผู้ใช้เขียนเอง. Move to Inbox และ Not Junk พากลับทั้ง
+  conversation ที่อยู่ Trash หรือ Junk ด้วยกัน และใน account แบบ label ทุกฉบับที่เก็บไว้แบบ Gmail (จาก folder เฉพาะที่ list แสดง); Inbox
+  มีไว้สำหรับที่มาถึงผู้ใช้ ที่ผู้ใช้เขียนเองจึงอยู่ใน Sent หรือ Drafts หรือกลับไปที่นั่น ไม่เข้า Inbox เว้นแต่ส่งถึงตัวเอง (`brought_back`).
+  ฉบับที่ Ore ยังไม่มีไปที่เดียวกันเมื่อ server ให้มา (ดู [conversation ที่เหลือจาก server](../sync/rest-of-conversation.md))

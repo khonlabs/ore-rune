@@ -284,15 +284,7 @@ impl MailStore {
             }
             Action::Trash => after.mailboxes = self.discard(message, account, MailboxRole::Trash)?,
             Action::MarkJunk => after.mailboxes = self.discard(message, account, MailboxRole::Junk)?,
-            Action::MoveToInbox => {
-                let inbox = role(MailboxRole::Inbox)?;
-                if labels {
-                    after.mailboxes.retain(|m| !self.is_role(*m, &[MailboxRole::Trash, MailboxRole::Junk]));
-                    after.mailboxes.push(inbox);
-                } else {
-                    after.mailboxes = vec![inbox];
-                }
-            }
+            Action::MoveToInbox => after.mailboxes = self.brought_back(message, account, now)?,
             Action::Move { to, from } => {
                 let to = self.fileable(*to, message)?;
                 if to.role != MailboxRole::Custom {
@@ -338,6 +330,43 @@ impl MailStore {
         Ok(mailboxes)
     }
 
+    /// Where Move to Inbox, at `now`, leaves a message: there alone in a folder; with labels, there
+    /// besides the labels it keeps, out of Trash and Junk. The Inbox is for what came to the person:
+    /// what they wrote stays in Sent or Drafts, or goes back there from Trash, where the rest of its
+    /// conversation took it.
+    fn brought_back(&self, message: &Message, account: &Account, now: Timestamp) -> Result<Vec<MailboxId>, StoreError> {
+        let inbox = self.role_mailbox(account, MailboxRole::Inbox)?;
+        let stays = self.is_own_outside_inbox(message, now);
+        match account.organization {
+            // What they sent themselves came as a copy of its own.
+            Organization::Folders if stays => Ok(message.mailboxes.clone()),
+            Organization::Folders => {
+                let written = self.written_in(message, account).filter(|_| self.is_discarded(message));
+                let kept = written.and_then(|role| self.mailbox_with_role(account.id, role));
+                Ok(vec![kept.map_or(inbox, |mailbox| mailbox.id)])
+            }
+            Organization::Labels => {
+                let thrown = [MailboxRole::Trash, MailboxRole::Junk];
+                let mut mailboxes: Vec<MailboxId> =
+                    message.mailboxes.iter().copied().filter(|m| !self.is_role(*m, &thrown)).collect();
+                // What they sent themselves is the one message, sent and come to them.
+                if !stays || goes_to(message, account) {
+                    mailboxes.push(inbox);
+                }
+                Ok(mailboxes)
+            }
+        }
+    }
+
+    /// Where an account of folders keeps `message`, if the person wrote it to others or is writing it.
+    fn written_in(&self, message: &Message, account: &Account) -> Option<MailboxRole> {
+        if message.flags.contains(Flags::DRAFT) {
+            Some(MailboxRole::Drafts)
+        } else {
+            (self.is_theirs(message) && !goes_to(message, account)).then_some(MailboxRole::Sent)
+        }
+    }
+
     fn role_mailbox(&self, account: &Account, role: MailboxRole) -> Result<MailboxId, StoreError> {
         self.mailbox_with_role(account.id, role)
             .map(|m| m.id)
@@ -374,4 +403,9 @@ impl MailStore {
     fn is_role(&self, mailbox: MailboxId, roles: &[MailboxRole]) -> bool {
         self.mailbox(mailbox).is_some_and(|m| roles.contains(&m.role))
     }
+}
+
+/// Whether `message` goes to the person at `account` themself, whoever else it goes to.
+fn goes_to(message: &Message, account: &Account) -> bool {
+    [&message.to, &message.cc, &message.bcc].into_iter().flatten().any(|to| account.owns(&to.email))
 }

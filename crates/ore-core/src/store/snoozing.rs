@@ -26,17 +26,14 @@ impl MailStore {
         let due: Vec<MessageId> = self.snoozes.iter().filter(|&(_, &until)| until <= now).map(|(&id, _)| id).collect();
         let mut woken = Vec::new();
         for id in due {
-            self.set_snooze(id, None);
-            let Some(message) = self.message(id) else { continue };
-            if self.is_discarded(message) {
-                continue;
-            }
-            // Its account has an inbox and the message is its own: nothing else refuses these.
-            let back = self.apply(&MailIntent::one(Action::MoveToInbox, id), now);
-            let unread = self.apply(&MailIntent::one(Action::MarkRead(false), id), now);
-            if back.is_ok() && unread.is_ok() {
+            // Its account has an inbox and the message is its own: nothing else refuses these. The
+            // snooze ends after them: it is why the person's own mail comes back too.
+            let kept = self.message(id).is_some_and(|message| !self.is_discarded(message));
+            let back = kept && self.apply(&MailIntent::one(Action::MoveToInbox, id), now).is_ok();
+            if back && self.apply(&MailIntent::one(Action::MarkRead(false), id), now).is_ok() {
                 woken.push(id);
             }
+            self.set_snooze(id, None);
         }
         woken
     }
