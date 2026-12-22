@@ -184,8 +184,7 @@ pub struct GraphTransport {
 
 impl Transport for GraphTransport {
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-        // Outlook only says it took the message, not what it calls the copy it keeps.
-        changing::send(&self.api, message).map(|()| None)
+        changing::send(&self.api, message)
     }
 
     fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {

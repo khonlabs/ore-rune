@@ -672,13 +672,65 @@ fn a_discarded_draft_leaves_nothing_behind() {
 }
 
 #[test]
-fn a_draft_whose_files_are_missing_is_refused() {
-    let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
-    let id = store.save_draft(draft, None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+fn a_draft_whose_file_was_lost_opens_with_the_rest() {
+    let (mut store, mut draft) = drafting(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    db.connection.execute("DELETE FROM file WHERE message = ?1", [id.0 as i64]).unwrap();
-    assert!(matches!(db.load(), Err(Error::Corrupt(_))));
+    db.connection.execute("DELETE FROM file WHERE message = ?1 AND part = '1'", [id.0 as i64]).unwrap();
+    draft.files.remove(0);
+    let saved = db.load().unwrap();
+    assert_eq!(saved.drafts, [(id, draft.clone())]);
+
+    // Gone on with, it keeps the one that is left, though that one's place among them changed.
+    let mut store = MailStore::restore(saved).unwrap();
+    assert_eq!(store.message(id).unwrap().attachments.listed().len(), 1, "it lists what it has");
+    db.save(&store.take_changes()).unwrap();
+    draft.text = "The map, then.".to_owned();
+    store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+}
+
+/// Work, an account beside home's with a Drafts of its own.
+fn with_work(store: &mut MailStore) -> Account {
+    let work = account(AccountId(7));
+    let drafts = Mailbox::new(MailboxId(70), work.id, MailboxRole::Drafts, "Drafts");
+    store.add_account(work.clone(), vec![drafts]).unwrap();
+    work
+}
+
+#[test]
+fn a_draft_that_left_an_account_before_it_was_removed_keeps_its_files() {
+    let (mut store, mut draft) = drafting(&[("plan.txt", b"plan")]);
+    let work = with_work(&mut store);
+    let stamp = fixture::stamp(Timestamp::UNIX_EPOCH);
+    let id = store.save_draft(draft.clone(), None, stamp).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    draft.send_from(&work, &work.email);
+    store.save_draft(draft.clone(), None, stamp).unwrap();
+    store.remove_account(HOME).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.accounts.len(), 1);
+    assert_eq!(loaded.drafts, [(id, draft)], "its files among it");
+}
+
+#[test]
+fn a_draft_gone_and_back_between_two_saves_is_written() {
+    let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
+    let stamp = fixture::stamp(Timestamp::UNIX_EPOCH);
+    store.save_draft(draft.clone(), None, stamp).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    // Sent and taken back while the disk couldn't be written: both come in one save.
+    store.discard_draft(&draft.id, None, Timestamp::UNIX_EPOCH);
+    let id = store.save_draft(draft.clone(), None, stamp).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
 }
 
 #[test]

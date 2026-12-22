@@ -2,11 +2,11 @@
 //! by its name on the server, how far each scope has been read, and what each server is yet to be
 //! asked or sent.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::Timestamp;
 
-use crate::{AccountId, MessageId, Progress, RemoteRef, Request, ServerCopy, Stage, SyncScope, Upload};
+use crate::{AccountId, DraftId, MessageId, Progress, RemoteRef, Request, ServerCopy, Stage, SyncScope, Upload};
 
 use super::journal::{DoomKey, ScopeKey};
 
@@ -28,6 +28,10 @@ pub(super) struct Servers {
     /// The drafts written here whose latest save their servers lack, by the message each is
     /// filed as.
     pub(super) uploads: BTreeMap<MessageId, Upload>,
+    /// The drafts written here that left an account while Ore has been open: sent, thrown away, or
+    /// moved to another. An upload whose answer never came may have left a copy of one there,
+    /// which goes once it is listed.
+    pub(super) departed: HashSet<(AccountId, DraftId)>,
 }
 
 impl Servers {

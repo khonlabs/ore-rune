@@ -60,6 +60,9 @@ pub struct Draft {
 /// Why a draft can't be sent as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unsendable {
+    /// Its account sends from this address, the one it goes from, no more: an alias removed since
+    /// it was written. It never goes from another than the one the person chose.
+    NotFrom(String),
     /// It goes to no one.
     NoRecipients,
     /// What To, Cc or Bcc hold that names no address a server would take, entry by entry: a
@@ -239,9 +242,13 @@ impl Draft {
     }
 
     /// The message to send from `account`, its address fields read: from the address it goes from,
-    /// under the name that address goes out with and with its Reply-To. Refused while a field holds
-    /// what names no address, or it goes to no one.
+    /// under the name that address goes out with and with its Reply-To. Refused when the account
+    /// sends from that address no more, while a field holds what names no address, or when it goes
+    /// to no one.
     pub fn outgoing(&self, account: &Account) -> Result<OutgoingMessage, Unsendable> {
+        if !account.can_send_from(&self.from) {
+            return Err(Unsendable::NotFrom(self.from.clone()));
+        }
         let mut unreadable = Vec::new();
         let mut read = |field: &str| -> Vec<Address> {
             let mut addresses = Vec::new();

@@ -113,6 +113,17 @@ fn replying_to_all_copies_everyone_else_once_and_never_the_person() {
 }
 
 #[test]
+fn replying_to_all_leaves_out_the_person_at_an_address_with_a_tag() {
+    let mut store = MailStore::new();
+    let account = Account::new(ME, Provider::Gmail, "me@gmail.com", "Me");
+    store.add_account(account, vec![Mailbox::new(INBOX, ME, MailboxRole::Inbox, "INBOX")]).unwrap();
+    let new =
+        NewMessage { to: vec![Address::email("me+trips@gmail.com"), Address::email("anan@example.com")], ..received() };
+    let reply = answered(&mut store, new, "", Answer::ReplyAll);
+    assert_eq!((emails(&reply.to), emails(&reply.cc)), (vec!["ploy@example.com"], vec!["anan@example.com"]));
+}
+
+#[test]
 fn a_reply_to_the_persons_own_message_goes_to_whoever_it_went_to() {
     let mine = NewMessage {
         mailboxes: vec![SENT],

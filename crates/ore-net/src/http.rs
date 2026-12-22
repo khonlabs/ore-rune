@@ -10,9 +10,13 @@ use ureq::{Body, http};
 
 use crate::{FetchError, Web};
 
-/// The longest an API's answer takes, from connecting to its last byte: long enough for a large
-/// message over a slow connection.
-pub const API_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// The longest a connection to an API takes nothing more of a request before it is given up. One
+/// that takes some goes on, however slowly: a large message over a slow connection.
+pub const STUCK: Duration = Duration::from_secs(60);
+
+/// The longest an API keeps quiet before it is given up, with nothing more of its answer coming:
+/// one that thinks before it answers, as a model does, is quiet a good while.
+pub const QUIET: Duration = Duration::from_secs(5 * 60);
 
 /// The most bytes an API's answer has: a message of the largest size mail servers take, written
 /// out as text, with room to spare.

@@ -112,6 +112,10 @@ pub struct Attachment {
     pub inline: bool,
 }
 
+/// The style, its one attribute beside its address, of a picture the page has in place of a part
+/// ([`Piece::Image`]) rather than from its sender's HTML.
+pub(crate) const PLACED: &str = "max-width: 100%";
+
 /// A message's body as shown and stored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Body {
@@ -124,10 +128,6 @@ pub struct Body {
 }
 
 impl Layout {
-    /// The rule's revision, stored with each body: a body laid out under an earlier one is read
-    /// again when opened.
-    pub const REVISION: u32 = 1;
-
     pub fn new(outline: &Outline) -> Self {
         let mut leaves = Vec::new();
         collect_leaves(outline, &mut leaves);
@@ -239,7 +239,7 @@ impl Layout {
                     // One the HTML shows already isn't shown twice.
                     let Some(leaf) = leaves.get(id.as_str()).filter(|leaf| !shown_by_cid(leaf)) else { continue };
                     html.push_str(&format!(
-                        "<img src=\"cid:{}\" style=\"max-width: 100%\">",
+                        "<img src=\"cid:{}\" style=\"{PLACED}\">",
                         cid_url(&leaf.shown_content_id())
                     ));
                     placed.insert(id.as_str());

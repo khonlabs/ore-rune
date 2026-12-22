@@ -1,8 +1,9 @@
 //! Writing the store's changes, each record as it now stands. A record is updated where it is,
 //! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
-//! afresh. An account removed goes with all it held, and leaves a scrub owed. What search reads of a message follows it:
-//! its preview until its body comes, then its body. A file is written once it comes, and goes
+//! afresh. What went is taken out first, but for an account: one removed goes with all it still
+//! holds once the messages that left it are written, and leaves a scrub owed. What search reads of
+//! a message follows it: its preview until its body comes, then its body. A file is written once it comes, and goes
 //! with its message or its part. A draft is written with the message it is filed as, and goes
 //! when that is no draft any more; a server's copy of a message likewise, when the message is
 //! known here alone. How far a scope was read is written with the messages that read brought,
@@ -23,32 +24,34 @@ use crate::{Error, chats, mutes, outbox, requests, scrub, search, secrets, snooz
 use crate::{filters, formattings, sorted};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
+    // What went goes first: a draft filed anew is written under the id the message it left had.
+    for id in changes.removed() {
+        let id = key(id.0)?;
+        tx.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([id])?;
+        search::unindex(tx, id)?;
+    }
     for record in changes.accounts() {
         account(tx, record)?;
-    }
-    for id in changes.removed_accounts() {
-        // Its aliases, mailboxes, messages and outbox go with it, and all that hangs off those. Its
-        // messages are among those removed too, which takes their text out of search. So do the
-        // chats that read its mail.
-        chats::forget_of(tx, id)?;
-        tx.prepare_cached("DELETE FROM account WHERE id = ?1")?.execute([key(id.0)?])?;
-        scrub::owe(tx)?;
     }
     for record in changes.messages() {
         message(tx, record)?;
         draft(tx, record.id, changes.draft(record.id))?;
         server_copy(tx, record.id, changes.server_copy(record.id))?;
     }
+    for id in changes.removed_accounts() {
+        // Its aliases, mailboxes, messages and outbox go with it, and all that hangs off those. Its
+        // messages are among those removed too, which takes their text out of search. So do the
+        // chats that read its mail. It goes once the messages are written: a draft that moved to
+        // another account is that one's by then, and stays with its files.
+        chats::forget_of(tx, id)?;
+        tx.prepare_cached("DELETE FROM account WHERE id = ?1")?.execute([key(id.0)?])?;
+        scrub::owe(tx)?;
+    }
     if let Some(last) = changes.last_message() {
         tx.prepare_cached(
             "INSERT INTO last_message (only, id) VALUES (1, ?1) ON CONFLICT (only) DO UPDATE SET id = ?1",
         )?
         .execute([key(last.0)?])?;
-    }
-    for id in changes.removed() {
-        let id = key(id.0)?;
-        tx.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([id])?;
-        search::unindex(tx, id)?;
     }
     for (id, record) in changes.bodies() {
         body(tx, id, record)?;

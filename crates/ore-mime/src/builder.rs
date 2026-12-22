@@ -316,7 +316,7 @@ fn with_pictures<'a>(
 ) -> Entity {
     let shown = content_id::referenced(html);
     let pictures: Vec<Entity> = pictures
-        .filter(|image| enclosing::is_plain_id(&image.content_id) && shown.contains(&image.content_id))
+        .filter(|image| content_id::is_plain(&image.content_id) && shown.contains(&image.content_id))
         .map(picture_entity)
         .collect();
     let html = text_entity("html", html);

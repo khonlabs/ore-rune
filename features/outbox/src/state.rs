@@ -66,8 +66,9 @@ pub enum Event<'a> {
     Cancel,
     /// A row's button that takes the person elsewhere: Edit, Open, Show Sent.
     Leave,
-    /// What waits now, as the outbox or the drafts changed.
-    Waiting(&'a [Listed]),
+    /// The outbox or the drafts changed: whether anything waits now, and what of it the person can
+    /// act on, as a message is on its way again once its next try comes.
+    Waiting { any: bool, open_to_change: &'a [Listed] },
 }
 
 /// What a step asks of the host.
@@ -84,8 +85,10 @@ pub enum Effect {
 /// Moves the Outbox on by `event`.
 pub fn step(outbox: &mut Outbox, event: Event<'_>) -> Effect {
     let (next, effect) = match (*outbox, event) {
-        (_, Event::Waiting([])) => (Outbox::Closed, Effect::None),
-        (Outbox::Asking(question), Event::Waiting(waiting)) if !waiting.contains(&question.about()) => {
+        (_, Event::Waiting { any: false, .. }) => (Outbox::Closed, Effect::None),
+        (Outbox::Asking(question), Event::Waiting { open_to_change, .. })
+            if !open_to_change.contains(&question.about()) =>
+        {
             (Outbox::Open, Effect::None)
         }
         (Outbox::Closed, Event::Toggle) => (Outbox::Open, Effect::None),

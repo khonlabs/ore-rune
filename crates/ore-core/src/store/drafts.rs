@@ -17,8 +17,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Attachment, Body, Category, Draft, DraftId, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage,
-    OutgoingAttachment, Stamp, StoreError, filename,
+    Attachment, Attachments, Body, Category, Draft, DraftId, Flags, InlineImage, MailStore, MailboxRole, Message,
+    MessageId, NewMessage, OutgoingAttachment, Stamp, StoreError, filename,
 };
 
 impl MailStore {
@@ -57,7 +57,7 @@ impl MailStore {
             references: draft.references.clone(),
             thread_hint: None,
             size: None,
-            attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
+            attachments: attachments(&draft.files),
             list_id: None,
             category: Category::Primary,
         };
@@ -78,7 +78,7 @@ impl MailStore {
         let id = earlier.unwrap_or(MessageId(self.last_message + 1));
         if let Some(earlier) = earlier {
             if !goes_on {
-                self.doom(earlier, stamp.date);
+                self.depart(earlier, stamp.date);
             }
             self.remove(earlier);
         }
@@ -104,9 +104,32 @@ impl MailStore {
         Ok(id)
     }
 
+    /// Lists the files each draft came back with where some it was saved with are lost, as saving it
+    /// would, and has them saved so: a draft's file is found by its place among them, and those after
+    /// a lost one each moved up.
+    pub(super) fn list_files_left(&mut self) {
+        for (&id, draft) in &self.drafts {
+            let Some(message) = self.messages.get_mut(&id) else { continue };
+            if message.attachments.listed().len() == draft.files.len() {
+                continue;
+            }
+            message.attachments = attachments(&draft.files);
+            self.journal.messages.insert(id);
+            for (index, file) in draft.files.iter().enumerate() {
+                self.journal.files.insert((id, part(index)), Arc::clone(&file.data));
+            }
+        }
+    }
+
     /// The draft written here that `message` is filed as, for the composer to take up again.
     pub fn draft(&self, message: MessageId) -> Option<&Draft> {
         self.drafts.get(&message)
+    }
+
+    /// The picture `content_id` set in one of the drafts kept here, for words copied out of that one
+    /// to bring along.
+    pub fn drafted_picture(&self, content_id: &str) -> Option<&InlineImage> {
+        self.drafts.values().flat_map(|draft| &draft.pictures).find(|picture| picture.content_id == content_id)
     }
 
     /// The message draft `id` is filed as, once it has been saved.
@@ -120,8 +143,17 @@ impl MailStore {
     pub fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>, now: Timestamp) {
         let elsewhere = taken_from.filter(|&message| self.is_written_elsewhere(message));
         if let Some(message) = self.draft_message(id).or(elsewhere) {
-            self.doom(message, now);
+            self.depart(message, now);
             self.remove(message);
+        }
+    }
+
+    /// Has the draft filed as `message` leave its account's server at `now`, as it leaves the
+    /// account here: its copy there, and any an upload in doubt left.
+    fn depart(&mut self, message: MessageId, now: Timestamp) {
+        self.doom(message, now);
+        if let (Some(draft), Some(filed)) = (self.drafts.get(&message), self.messages.get(&message)) {
+            self.servers.departed.insert((filed.account, draft.id.clone()));
         }
     }
 
@@ -145,18 +177,21 @@ pub(super) fn part(index: usize) -> String {
     (index + 1).to_string()
 }
 
-/// The draft's file at `index` as the message it is filed as carries it.
-pub(super) fn attachment(index: usize, file: &OutgoingAttachment) -> Attachment {
-    let name = filename::sanitized(&file.name).unwrap_or_default();
-    Attachment {
-        part: part(index),
-        sent_as: filename::sent_as(&file.name, &name),
-        name,
-        mime_type: file.mime_type.clone(),
-        size: file.data.len() as u64,
-        content_id: None,
-        inline: false,
-    }
+/// A draft's `files` as the message it is filed as lists them.
+pub(super) fn attachments(files: &[OutgoingAttachment]) -> Attachments {
+    let listed = files.iter().enumerate().map(|(index, file)| {
+        let name = filename::sanitized(&file.name).unwrap_or_default();
+        Attachment {
+            part: part(index),
+            sent_as: filename::sent_as(&file.name, &name),
+            name,
+            mime_type: file.mime_type.clone(),
+            size: file.data.len() as u64,
+            content_id: None,
+            inline: false,
+        }
+    });
+    listed.collect()
 }
 
 #[cfg(test)]

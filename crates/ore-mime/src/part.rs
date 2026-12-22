@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use crate::charset;
 use crate::content_id;
+use crate::flowed;
 use crate::headers::{Headers, Params};
 use crate::layout::{Leaf, Outline};
 use crate::transfer::TransferEncoding;
@@ -108,9 +109,13 @@ impl<'a> Part<'a> {
         self.transfer_encoding().decoded_len(self.body)
     }
 
-    /// The text of a `text/*` part, in its declared charset.
+    /// The text of a `text/*` part, in its declared charset, its paragraphs whole ([`flowed`]).
     pub fn text(&self) -> Option<String> {
-        self.mime_type().starts_with("text/").then(|| charset::decode(&self.decoded(), self.charset()))
+        let text = self.mime_type().starts_with("text/").then(|| charset::decode(&self.decoded(), self.charset()))?;
+        Some(match flowed::Cut::of(&self.content_type) {
+            Some(cut) => flowed::paragraphs(&text, cut),
+            None => text,
+        })
     }
 
     pub fn role(&self) -> Role {

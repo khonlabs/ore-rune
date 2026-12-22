@@ -42,9 +42,12 @@ impl MailStore {
     }
 
     /// Takes the server's answer to `save`, which [`claim_saves`](Self::claim_saves) handed out,
-    /// at `now`. A copy saved for a draft gone meanwhile goes from the server too.
+    /// at `now`. A copy saved for a draft gone meanwhile goes from the server too, and so does one
+    /// saved for a draft that moved to another account, whose own upload is another server's to
+    /// answer.
     pub fn answer_save(&mut self, save: &DraftSave, outcome: SaveOutcome, now: Timestamp) {
-        let asked = match self.servers.uploads.get(&save.message) {
+        let stayed = self.messages.get(&save.message).is_some_and(|message| message.account == save.account);
+        let asked = match self.servers.uploads.get(&save.message).filter(|_| stayed) {
             Some(&Upload::Going { stamp, stage: stage @ Stage::Asked { tries, .. } }) if tries == save.tries => {
                 Some((stamp, stage))
             }

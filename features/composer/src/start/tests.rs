@@ -165,6 +165,47 @@ fn a_draft_written_elsewhere_is_taken_up_once_read() {
 }
 
 #[test]
+fn a_draft_written_elsewhere_goes_as_it_is_sent_from_an_account_that_keeps_none() {
+    let mut host = Host::new();
+    let elsewhere = message(&host.store, "lunch-re@example.com");
+    open(&mut host, Request::Edit(elsewhere));
+    let id = only(&host).0;
+    read(&mut host, id, Original { text: Some("Friday works!".to_owned()), ..Original::default() });
+    let unlisted = crate::tests::added(&mut host, 9, false);
+    let account = host.store.account(unlisted).expect("added").clone();
+    let writing = host.dock.writing_mut(id).expect("writing");
+    writing.send_from(&account, &account.email, 0.0);
+
+    crate::leaving::send(&mut host, id);
+    assert_eq!(host.sent.len(), 1);
+    assert!(host.store.message(elsewhere).is_none(), "the draft it was is no draft any more");
+}
+
+#[test]
+fn a_draft_written_elsewhere_keeps_the_pictures_its_page_shows_as_files() {
+    let mut host = Host::new();
+    let elsewhere = message(&host.store, "lunch-re@example.com");
+    open(&mut host, Request::Edit(elsewhere));
+    let id = only(&host).0;
+    let picture = InlineImage {
+        content_id: "map@x".to_owned(),
+        mime_type: "image/png".to_owned(),
+        data: b"map".as_slice().into(),
+    };
+    let original = Original {
+        text: Some("Here".to_owned()),
+        html: Some("<p>Here</p><img src=\"cid:map@x\">".to_owned()),
+        images: vec![picture],
+        files: vec![file("menu.pdf")],
+        ..Original::default()
+    };
+    read(&mut host, id, original);
+    let writing = only(&host).1.expect("writing");
+    let names: Vec<&str> = writing.draft.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, ["menu.pdf", "image.png"], "saving it over the one written elsewhere loses none");
+}
+
+#[test]
 fn what_a_draft_written_elsewhere_loses_is_said() {
     let mut host = Host::new();
     let elsewhere = message(&host.store, "lunch-re@example.com");

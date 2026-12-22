@@ -40,6 +40,7 @@ mod leaving;
 mod link;
 mod panel;
 mod pictures;
+mod preparing;
 mod quitting;
 mod recipients;
 mod scheduling;
@@ -118,6 +119,9 @@ pub trait ComposerHost: 'static {
     /// Whether the reader shows the conversation `message` is in: an answer to it is written under
     /// it there, as Gmail writes one, rather than in the corner.
     fn answers_here(&self, message: MessageId) -> bool;
+    /// Whether the reader still waits for what `message` says: it comes above the answers written
+    /// under it, and moves them down.
+    fn awaits_text_of(&self, message: MessageId) -> bool;
 }
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
@@ -211,7 +215,7 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
         .composers_mut()
         .filter_map(|composer| {
             let writing = composer.writing_mut()?;
-            (writing.saving.step(Event::Tick { now }) == Effect::Save).then_some(composer.id)
+            (writing.tick(now) == Effect::Save).then_some(composer.id)
         })
         .collect();
     let mut kept = false;
@@ -241,7 +245,7 @@ pub fn leave_all<H: ComposerHost>(host: &mut H) {
         .composers_mut()
         .filter_map(|composer| {
             let writing = composer.writing_mut()?;
-            (writing.saving.step(Event::Leave) == Effect::Save).then_some(composer.id)
+            (writing.leave() == Effect::Save).then_some(composer.id)
         })
         .collect();
     for id in edited {

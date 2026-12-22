@@ -145,3 +145,14 @@ fn a_picture_swapped_for_the_dark_has_one_id_in_both_readings() {
     assert_eq!(shown(LIGHT), [Some(sources[0].clone())]);
     assert_eq!(shown(DARK), [Some(sources[1].clone())]);
 }
+
+#[test]
+fn a_sheet_for_paper_or_for_a_scheme_applies_there_alone() {
+    let page = document(
+        "<style>p { color: #111 }</style><style media=\"print\">p { color: #222 }</style>\
+         <style media=\"(prefers-color-scheme: dark)\">p { color: #eee }</style>\
+         <meta name=\"color-scheme\" content=\"light dark\"><p>Hi</p>",
+    );
+    assert_eq!(ink(&page.in_window(LIGHT).blocks), Some(Color::rgb(0x11, 0x11, 0x11)));
+    assert_eq!(ink(&page.in_window(DARK).blocks), Some(Color::rgb(0xee, 0xee, 0xee)));
+}

@@ -266,7 +266,19 @@ fn it_goes_out_from_the_address_chosen_under_that_addresss_name() {
     assert_eq!((message.subject.as_str(), message.text.as_str()), (draft.subject.as_str(), draft.text.as_str()));
     assert_eq!(message.in_reply_to.as_deref(), Some("m3@example.com"));
     assert_eq!(message.attachments, draft.files);
-    assert_eq!(draft.outgoing(&work()).map(|m| m.from), Ok(Address::new("Anan T.", "anan@work.example")));
+}
+
+#[test]
+fn it_never_goes_from_another_address_than_the_one_it_was_written_from() {
+    let mut draft = Draft::start(id(), &reply(), &home());
+    assert_eq!(draft.from, "me@alias.example");
+    let mut account = home();
+    account.aliases.clear();
+    assert_eq!(draft.outgoing(&account), Err(Unsendable::NotFrom("me@alias.example".to_owned())));
+    assert_eq!(draft.filed(&account).from, Address::email("me@alias.example"), "it says so in Drafts still");
+
+    draft.send_from(&account, "me@alias.example");
+    assert_eq!(draft.outgoing(&account).map(|m| m.from), Ok(account.address()));
 }
 
 #[test]

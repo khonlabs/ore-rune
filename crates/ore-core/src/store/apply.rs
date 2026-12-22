@@ -206,7 +206,7 @@ impl MailStore {
     }
 
     /// Shows message `id` filed and flagged as `placement` says, changed so at `now`.
-    fn place(&mut self, id: MessageId, placement: &Placement, now: Timestamp) {
+    pub(super) fn place(&mut self, id: MessageId, placement: &Placement, now: Timestamp) {
         let Some(message) = self.message(id) else { return };
         let mut message = message.clone();
         message.mailboxes = placement.mailboxes.clone();

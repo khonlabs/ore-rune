@@ -3,6 +3,7 @@
 //! message's HTML under a Content-ID of its own.
 
 use super::Draft;
+use crate::formatting::Mark;
 
 impl Draft {
     /// A Content-ID for a picture set in it now: one no picture of its own, or of the message it
@@ -16,6 +17,21 @@ impl Draft {
             self.pictures.iter().chain(enclosed).any(|picture| picture.content_id == id)
         };
         (1..).map(|n| format!("ore_{n}_{own}")).find(|id| !taken(id)).unwrap_or_default()
+    }
+
+    /// The Content-IDs of the pictures set among its words that it doesn't hold: words copied out of
+    /// another message came without them.
+    pub fn pictures_lacking(&self) -> Vec<String> {
+        let mut lacking: Vec<String> = Vec::new();
+        for marked in &self.formatting.marks {
+            if let Mark::Picture(id) = &marked.mark
+                && !lacking.contains(id)
+                && !self.pictures.iter().any(|picture| picture.content_id == *id)
+            {
+                lacking.push(id.clone());
+            }
+        }
+        lacking
     }
 }
 

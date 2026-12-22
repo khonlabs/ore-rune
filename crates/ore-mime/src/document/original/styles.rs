@@ -9,12 +9,18 @@
 //! on the page ([`DRAWING`]) and at the address the page's pictures give it, the declaration left
 //! out with any other.
 //!
-//! The page is laid out in the colour scheme Ore reads it in, whatever the web view's own: an
-//! `@media` rule that asks for the scheme is answered here, its rules kept bare in that scheme and
-//! left out in the other; one that asks for the scheme and a width too is left out in both, as
-//! [`Media`] can't answer the width. And it is laid out in a view as tall as it is, which has no
-//! height of its own to size boxes by: a length in the view's height (`vh`, `vmin`…) would grow
-//! with the page it sizes, so it is left out, as Ore's own reading leaves it out.
+//! Set inside another message ([`For::Message`]), the rules reach only what the page's own element
+//! holds, and a box stays where it stands: what would set it over the words written above the page
+//! ([`moves`]) is left out, as Gmail leaves it out. They are otherwise kept as they are, for whatever
+//! shows that message to answer.
+//!
+//! In a view ([`For::View`]) the page is laid out in the colour scheme Ore reads it in, whatever
+//! the web view's own: an `@media` rule that asks for the scheme is answered here, its rules kept
+//! bare in that scheme and left out in the other; one that asks for the scheme and a width too is
+//! left out in both, as [`Media`] can't answer the width. And it is laid out in a view as tall as
+//! it is, which has no height of its own to size boxes by: a length in the view's height (`vh`,
+//! `vmin`…) would grow with the page it sizes, so it is left out, as Ore's own reading leaves it
+//! out.
 //!
 //! Every piece written is one a browser reads as this reader does: no escapes, no end of a
 //! `<style>` element, strings closed on their line and brackets closed, and no braces, semicolons or
@@ -22,10 +28,21 @@
 
 use std::ops::Range;
 
-use ore_core::document::{ColorScheme, SourceId};
+use ore_core::document::ColorScheme;
 
 use super::super::css::{self, MAX_MEDIA_NESTING, Media, block_end, skip_at_rule, without_comments};
-use super::Pictures;
+use super::Target;
+use super::scoping::scoped;
+
+/// What a page's styles are written for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::document) enum For<'a> {
+    /// A web view of Ore's own, read in this colour scheme.
+    View(ColorScheme),
+    /// Another message, where an element of class `scope` stands for the page's `<html>` and the
+    /// `<div>` in it for its `<body>`.
+    Message { scope: &'a str },
+}
 
 /// Properties left out whatever their value: they bind behaviour to an element, or let its words
 /// be changed in place.
@@ -42,38 +59,40 @@ const UNSAFE: &[&str] =
 const DRAWING: &[&str] =
     &["background", "background-image", "list-style", "list-style-image", "border-image", "border-image-source"];
 
+/// Properties that take a box out of where it stands.
+const MOVING: &[&str] = &["position", "transform", "translate", "scale", "rotate", "offset", "offset-path", "zoom"];
+
 /// Units of the view's height, or of whichever of its sides is the shorter or longer.
 const VIEWPORT_HEIGHT: &[&str] = &[
     "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "vmin", "svmin", "lvmin", "dvmin", "vmax", "svmax", "lvmax",
     "dvmax",
 ];
 
-/// The page's style sheet `text` made safe, read in `scheme`: its rules, one to a line.
-pub(super) fn sheet<F: Fn(SourceId) -> String>(text: &str, scheme: ColorScheme, pictures: &mut Pictures<F>) -> String {
+/// The page's style sheet `text`, which applies where the query `applies` holds, or everywhere, made
+/// safe as `target` reads it: its rules, one to a line.
+pub(in crate::document) fn sheet<T: Target>(applies: Option<&str>, text: &str, target: &mut T) -> String {
     let mut out = String::new();
-    rules(&without_comments(text), 0, scheme, pictures, &mut out);
+    let text = without_comments(text);
+    match applies {
+        Some(query) => media(query, &text, 0, target, &mut out),
+        None => rules(&text, 0, target, &mut out),
+    }
     out
 }
 
 /// A `style` attribute's declarations made safe, written as one: none when none is kept.
-pub(super) fn declarations<F: Fn(SourceId) -> String>(style: &str, pictures: &mut Pictures<F>) -> String {
+pub(in crate::document) fn declarations<T: Target>(style: &str, target: &mut T) -> String {
     let mut kept = Vec::new();
     for declaration in css::declarations(&without_comments(style)) {
-        let Some(value) = value(&declaration.property, &declaration.value, pictures) else { continue };
+        let Some(value) = value(&declaration.property, &declaration.value, target) else { continue };
         let important = if declaration.important { " !important" } else { "" };
         kept.push(format!("{}: {value}{important}", declaration.property));
     }
     kept.join("; ")
 }
 
-/// Writes the rules of `text`, inside `nesting` `@media` rules, read in `scheme`, to `out`.
-fn rules<F: Fn(SourceId) -> String>(
-    text: &str,
-    nesting: usize,
-    scheme: ColorScheme,
-    pictures: &mut Pictures<F>,
-    out: &mut String,
-) {
+/// Writes the rules of `text`, inside `nesting` `@media` rules, to `out`.
+fn rules<T: Target>(text: &str, nesting: usize, target: &mut T, out: &mut String) {
     let mut rest = text;
     loop {
         rest = rest.trim_start();
@@ -81,7 +100,7 @@ fn rules<F: Fn(SourceId) -> String>(
             break;
         }
         if rest.starts_with('@') {
-            rest = at_rule(rest, nesting, scheme, pictures, out);
+            rest = at_rule(rest, nesting, target, out);
             continue;
         }
         let Some(open) = rest.find('{') else { break };
@@ -91,9 +110,13 @@ fn rules<F: Fn(SourceId) -> String>(
         if selectors.is_empty() || !is_plain(selectors) {
             continue;
         }
-        let kept = declarations(block, pictures);
-        if !kept.is_empty() {
-            out.push_str(selectors);
+        let selectors = match target.styled_for() {
+            For::View(_) => selectors.to_owned(),
+            For::Message { scope } => scoped(selectors, scope),
+        };
+        let kept = declarations(block, target);
+        if !kept.is_empty() && !selectors.is_empty() {
+            out.push_str(&selectors);
             out.push_str(" { ");
             out.push_str(&kept);
             out.push_str(" }\n");
@@ -101,16 +124,9 @@ fn rules<F: Fn(SourceId) -> String>(
     }
 }
 
-/// Writes the at-rule `text` starts with to `out` if it is an `@media` rule, with its rules made
-/// safe, and its query on the colour scheme answered for `scheme`; leaves out any other. What
-/// follows it.
-fn at_rule<'t, F: Fn(SourceId) -> String>(
-    text: &'t str,
-    nesting: usize,
-    scheme: ColorScheme,
-    pictures: &mut Pictures<F>,
-    out: &mut String,
-) -> &'t str {
+/// Writes the at-rule `text` starts with to `out` if it is an `@media` rule ([`media`]); leaves out
+/// any other. What follows it.
+fn at_rule<'t, T: Target>(text: &'t str, nesting: usize, target: &mut T, out: &mut String) -> &'t str {
     let name_end = text[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map_or(text.len(), |n| n + 1);
     if !text[1..name_end].eq_ignore_ascii_case("media") || nesting >= MAX_MEDIA_NESTING {
         return skip_at_rule(text);
@@ -120,18 +136,26 @@ fn at_rule<'t, F: Fn(SourceId) -> String>(
         return skip_at_rule(text);
     };
     let Some(close) = block_end(&after[open..]) else { return "" };
-    let (query, block, rest) = (after[..open].trim(), &after[open + 1..open + close], &after[open + close + 1..]);
+    media(after[..open].trim(), &after[open + 1..open + close], nesting, target, out);
+    &after[open + close + 1..]
+}
+
+/// Writes the rules of `block`, inside `nesting` `@media` rules and one more of `query`, to `out`, in
+/// that rule: in a view, with the query on the colour scheme answered.
+fn media<T: Target>(query: &str, block: &str, nesting: usize, target: &mut T, out: &mut String) {
     if !is_plain(query) {
-        return rest;
+        return;
     }
-    if query.to_ascii_lowercase().contains("prefers-color-scheme") {
+    if let For::View(scheme) = target.styled_for()
+        && query.to_ascii_lowercase().contains("prefers-color-scheme")
+    {
         if Media::of(query).holds(scheme) {
-            rules(block, nesting + 1, scheme, pictures, out);
+            rules(block, nesting + 1, target, out);
         }
-        return rest;
+        return;
     }
     let mut inner = String::new();
-    rules(block, nesting + 1, scheme, pictures, &mut inner);
+    rules(block, nesting + 1, target, &mut inner);
     if !inner.is_empty() {
         out.push_str("@media ");
         out.push_str(query);
@@ -139,11 +163,10 @@ fn at_rule<'t, F: Fn(SourceId) -> String>(
         out.push_str(&inner);
         out.push_str("}\n");
     }
-    rest
 }
 
 /// `value` of `property` made safe: `None` when the declaration is left out.
-fn value<F: Fn(SourceId) -> String>(property: &str, value: &str, pictures: &mut Pictures<F>) -> Option<String> {
+fn value<T: Target>(property: &str, value: &str, target: &mut T) -> Option<String> {
     if !is_property(property) || BOUND.contains(&property) {
         return None;
     }
@@ -156,11 +179,26 @@ fn value<F: Fn(SourceId) -> String>(property: &str, value: &str, pictures: &mut 
     if property == "position" && matches!(lower.trim(), "fixed" | "sticky") {
         return None;
     }
-    if lower.contains("url(") && !DRAWING.contains(&property) || sized_by_viewport_height(&lower) {
+    if lower.contains("url(") && !DRAWING.contains(&property) {
         return None;
     }
-    let value = with_addresses(value, &lower, pictures)?;
+    let left_out = match target.styled_for() {
+        For::View(_) => sized_by_viewport_height(&lower),
+        For::Message { .. } => moves(property, &lower),
+    };
+    if left_out {
+        return None;
+    }
+    let value = with_addresses(value, &lower, target)?;
     is_plain(&value).then_some(value)
+}
+
+/// Whether `property`, given `lower`, a value in lowercase, takes a box out of where it stands, to
+/// lie over what is round it: it is placed, moved or grown, or its margin is, or may be, less than
+/// none.
+fn moves(property: &str, lower: &str) -> bool {
+    let bare = property.strip_prefix('-').and_then(|vendor| vendor.split_once('-')).map_or(property, |(_, bare)| bare);
+    MOVING.contains(&bare) || bare.starts_with("margin") && lower.contains(['-', '('])
 }
 
 /// Whether `lower`, a value in lowercase, holds a length in the view's height ([`VIEWPORT_HEIGHT`]).
@@ -202,9 +240,9 @@ fn past(bytes: &[u8], from: usize, end: u8) -> usize {
 }
 
 /// `value`, whose lowercase is `lower`, with each picture it draws (`url(…)`) at the address the
-/// page's pictures give it: `None` when one has none, or the value doesn't read plainly round
+/// target gives it: `None` when one has none, or the value doesn't read plainly round
 /// them, and then no picture of it is named.
-fn with_addresses<F: Fn(SourceId) -> String>(value: &str, lower: &str, pictures: &mut Pictures<F>) -> Option<String> {
+fn with_addresses<T: Target>(value: &str, lower: &str, target: &mut T) -> Option<String> {
     let mut drawn = Vec::new();
     let mut at = 0;
     while let Some(found) = lower[at..].find("url(") {
@@ -219,7 +257,7 @@ fn with_addresses<F: Fn(SourceId) -> String>(value: &str, lower: &str, pictures:
     if !is_plain(&with_urls(value, &drawn, std::iter::repeat(""))) {
         return None;
     }
-    let addresses = pictures.addresses(&drawn.iter().map(|(_, written)| *written).collect::<Vec<_>>())?;
+    let addresses = target.addresses(&drawn.iter().map(|(_, written)| *written).collect::<Vec<_>>())?;
     Some(with_urls(value, &drawn, addresses.iter().map(String::as_str)))
 }
 

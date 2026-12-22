@@ -77,10 +77,11 @@ impl<J: Send + 'static, D: Send + 'static> Workers<J, D> {
         self.finished.try_iter()
     }
 
-    /// The next job a worker finishes, waiting for it until `deadline`: `None` when none has by
-    /// then. For the window closing, which has no later look to wait for.
+    /// The next job a worker finishes, waiting for it until `deadline`, and past it no longer: one
+    /// finished by then is given all the same. `None` when none is. For the window closing, which
+    /// has no later look to wait for.
     pub(crate) fn wait(&self, deadline: Instant) -> Option<D> {
-        let left = deadline.checked_duration_since(rune::time::now())?;
+        let left = deadline.saturating_duration_since(rune::time::now());
         self.finished.recv_timeout(left).ok()
     }
 }

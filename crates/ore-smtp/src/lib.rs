@@ -32,6 +32,9 @@ pub enum Error {
     /// The server won't take mail for `recipient` (RCPT): its reply. The message didn't go to
     /// anyone.
     RecipientRefused { recipient: String, reply: Reply },
+    /// The server takes a message for `most` recipients, and this one has more. It didn't go to
+    /// anyone, and never will as it is, whatever the server's code says of later.
+    TooManyRecipients { most: usize },
     /// The server lacks what Ore needs of it: what, in a sentence.
     Unsupported(String),
     /// The message can't go as it is, to anyone: why, in a sentence.
@@ -52,6 +55,9 @@ impl fmt::Display for Error {
             Self::Refused(reply) => write!(f, "The server said: {reply}"),
             Self::RecipientRefused { recipient, reply } => {
                 write!(f, "The server won’t take mail for {recipient}: {reply}")
+            }
+            Self::TooManyRecipients { most } => {
+                write!(f, "The server takes a message for {most} recipients at most. Send it to fewer at a time.")
             }
             Self::TooLarge { size, limit } => {
                 write!(f, "The message is {}, more than the {} the server takes.", megabytes(*size), megabytes(*limit))

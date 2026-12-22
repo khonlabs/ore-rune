@@ -380,6 +380,49 @@ fn a_draft_moved_to_another_account_goes_from_the_first_ones_server() {
 }
 
 #[test]
+fn a_draft_moved_while_its_upload_is_on_its_way_takes_only_its_new_servers_answer() {
+    let mut store = listed();
+    let elsewhere = AccountId(9);
+    let account = Account::new(elsewhere, Provider::Imap(fixture::servers()), "me@elsewhere.example", "Me");
+    store.add_account(account, Vec::new()).unwrap();
+    store.replace_mailboxes(elsewhere, crate::store::sync::tests::home_listing()).unwrap();
+    let id = save(&mut store, "Friday?", 0);
+    let first = claim(&mut store, 5);
+
+    let mut moved = store.draft(id).unwrap().clone();
+    moved.send_from(store.account(elsewhere).unwrap(), "me@elsewhere.example");
+    store.save_draft(moved, None, stamp(6)).unwrap();
+    let second = store.claim_saves(elsewhere, at(11)).remove(0);
+    assert_eq!((first.message, first.tries), (second.message, second.tries), "told apart by their accounts alone");
+
+    saved_as(&mut store, &first, "D1", 12);
+    assert_eq!(store.server_copy(id), None, "the first server's name for it is no copy of the second's");
+    assert_eq!(store.claim(HOME, at(12)), [delete(&["D1"])]);
+    saved_as(&mut store, &second, "E1", 13);
+    assert_eq!(store.server_copy(id).map(|copy| copy.reference.clone()), Some(reference("E1")));
+    assert!(MailStore::restore(saved(&store.take_changes())).is_ok());
+}
+
+#[test]
+fn a_copy_an_upload_in_doubt_left_of_a_draft_gone_since_never_comes_back_as_a_draft() {
+    let drafts = || SyncScope::Mailbox(name("Drafts"));
+    let mut store = store();
+    save(&mut store, "Friday?", 0);
+    let unanswered = claim(&mut store, 5);
+    store.discard_draft(&DraftId::new("D-1"), None, at(6));
+    store.answer_save(&unanswered, SaveOutcome::Later, at(7));
+
+    store.apply_changes(HOME, upserts(drafts(), vec![copy_in_drafts("D1", Some("D-1"), 5)])).unwrap();
+    assert_eq!(store.message_named(HOME, &reference("D1")), None, "sent or thrown away, it isn't there to send");
+    assert_eq!(store.claim(HOME, at(8)), [delete(&["D1"])]);
+
+    // Taken back from the outbox, it is a draft again, and that copy is another's no more.
+    let id = save(&mut store, "Friday?", 20);
+    store.apply_changes(HOME, upserts(drafts(), vec![copy_in_drafts("D2", Some("D-1"), 21)])).unwrap();
+    assert_eq!(named(&store, HOME, "D2"), id);
+}
+
+#[test]
 fn names_gone_stale_leave_a_draft_written_here_to_find_its_copy_again() {
     let mut store = store();
     let id = uploaded(&mut store);

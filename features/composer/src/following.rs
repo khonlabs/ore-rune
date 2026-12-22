@@ -10,36 +10,30 @@ use ore_core::{Account, AccountId, MailStore, MailboxRole, MessageId};
 use crate::answering::Carrying;
 use crate::asking::{Asking, ask};
 use crate::autosave::{Effect, Event};
-use crate::dock::{ComposerId, Opened};
-use crate::{ComposerHost, save};
+use crate::dock::{Composer, ComposerId, Opened};
+use crate::{ComposerHost, save, start};
 
 /// Moves the composers writing from `account`, which is being removed, to the first account that
 /// stays and can keep drafts, keeping each there at once, and says so; with none, says that the
-/// message is kept nowhere. Those getting ready to answer or go on with one of its messages close:
-/// what they would start from goes with it. One made a forward of such a message, its files still
+/// message is kept nowhere. Those getting ready to answer or go on with one of its messages have
+/// nothing to start from any more: one the person wrote ahead in goes on as a new message, as if
+/// from it, and the rest close. One made a forward of such a message, its files still
 /// on their way, goes on without them, and says that too. Asked while `account` is still in the
 /// host's store.
 pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId) {
+    start_without(host, account);
     let store = host.store();
     let staying = store.accounts().iter().find(|staying| staying.id != account && keeps_drafts(store, staying.id));
     let staying = staying.cloned();
-    let of_it = |message: MessageId| store.message(message).is_some_and(|message| message.account == account);
-    let (mut staying_open, mut closing) = (Vec::new(), Vec::new());
+    let mut staying_open = Vec::new();
     for composer in host.dock().composers() {
-        match (composer.writing(), composer.opened_for) {
-            (Some(writing), _) => {
-                let moves = writing.draft.account == account;
-                let loses_files = composer.carrying == Carrying::Asked && composer.answers().is_some_and(of_it);
-                if moves || loses_files {
-                    staying_open.push((composer.id, moves, loses_files));
-                }
-            }
-            (None, Opened::Answer(message, _) | Opened::Edit(message)) if of_it(message) => closing.push(composer.id),
-            (None, _) => {}
+        let Some(writing) = composer.writing() else { continue };
+        let moves = writing.draft.account == account;
+        let answers_it = composer.answers().is_some_and(|message| is_of(store, message, account));
+        let loses_files = composer.carrying == Carrying::Asked && answers_it;
+        if moves || loses_files {
+            staying_open.push((composer.id, moves, loses_files));
         }
-    }
-    for id in closing {
-        host.dock_mut().remove(id);
     }
     let moved = match &staying {
         Some(staying) => format!(
@@ -65,6 +59,28 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
         };
         ask(host, id, Asking::alert("Account Removed", message));
     }
+}
+
+/// Has each composer that waits for a message of `account` go on without it
+/// ([`start::go_on_without`]).
+fn start_without<H: ComposerHost>(host: &mut H, account: AccountId) {
+    let store = host.store();
+    let Some(removed) = store.account(account).cloned() else { return };
+    let waits = |composer: &&Composer| match composer.opened_for {
+        Opened::Answer(message, _) | Opened::Edit(message) => {
+            composer.writing().is_none() && is_of(store, message, account)
+        }
+        Opened::New => false,
+    };
+    let waiting: Vec<ComposerId> = host.dock().composers().iter().filter(waits).map(|composer| composer.id).collect();
+    for id in waiting {
+        start::go_on_without(host, id, &removed);
+    }
+}
+
+/// Whether `message` is one of `account`'s.
+fn is_of(store: &MailStore, message: MessageId, account: AccountId) -> bool {
+    store.message(message).is_some_and(|message| message.account == account)
 }
 
 /// Moves each composer on from what the host's accounts no longer offer, keeping it at once where

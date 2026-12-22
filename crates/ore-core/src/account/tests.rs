@@ -113,3 +113,23 @@ fn a_microsoft_sign_in_is_personal_only_in_the_tenant_personal_accounts_share() 
     assert_eq!(Directory::of_tenant(Some("72f988bf-86f1-41af-91ab-2d7cd011db47")), Directory::Organization);
     assert_eq!(Directory::of_tenant(None), Directory::Organization);
 }
+
+#[test]
+fn an_address_mail_comes_to_all_the_same_is_the_persons_too() {
+    let servers = crate::fixture::servers;
+    let account = |provider: Provider, email: &str| Account::new(AccountId(1), provider, email, "Me");
+
+    let gmail = account(Provider::Gmail, "ploy.srisuk@gmail.com");
+    for theirs in ["ploy.srisuk+shop@gmail.com", "PloySrisuk@gmail.com", "p.loysrisuk+a+b@googlemail.com"] {
+        assert!(gmail.owns(theirs), "{theirs}");
+        assert!(!gmail.can_send_from(theirs), "though nothing goes from {theirs}");
+    }
+    assert!(!gmail.owns("ploy@gmail.com"));
+
+    let workspace = account(Provider::GmailImap(servers()), "ploy.s@ore.example");
+    assert!(workspace.owns("ploy.s+lists@ore.example"));
+    assert!(!workspace.owns("ploys@ore.example"), "dots count but at gmail.com");
+    assert!(account(Provider::Icloud(servers()), "ploy@icloud.com").owns("ploy+x@icloud.com"));
+    assert!(account(Provider::Microsoft(Directory::Personal), "ploy@outlook.com").owns("ploy+x@outlook.com"));
+    assert!(!account(Provider::Imap(servers()), "ploy@home.example").owns("ploy+x@home.example"));
+}

@@ -13,6 +13,29 @@ use super::*;
 const HOME: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
 
+/// What a disk [held up](Disk::hold_up) was sent meanwhile, and its thread.
+pub(in crate::app) struct HeldUp {
+    queued: Receiver<Job>,
+    thread: Sender<Job>,
+}
+
+impl Disk {
+    /// Holds up what the disk is sent from here on, as a long job before it would, until it is
+    /// [let go](Self::let_go).
+    pub(in crate::app) fn hold_up(&mut self) -> HeldUp {
+        let (jobs, queued) = mpsc::channel();
+        HeldUp { queued, thread: self.jobs.replace(jobs).expect("an open disk") }
+    }
+
+    /// Does what the disk was sent while `held` up, and what comes after.
+    pub(in crate::app) fn let_go(&mut self, held: HeldUp) {
+        for job in held.queued.try_iter() {
+            assert!(held.thread.send(job).is_ok(), "the thread is there");
+        }
+        self.jobs = Some(held.thread);
+    }
+}
+
 fn start(source: Source) -> Disk {
     Disk::start(source, Wake::default())
 }
