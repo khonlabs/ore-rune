@@ -633,7 +633,7 @@ fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
 fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wakes() {
     let server = server();
     let (mut rt, woken) = synced(&server);
-    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    server.fail_with(Some(offline()));
     assert!(rt.update_if(|app, _| app.get_mail()));
     settle(&mut rt, &woken);
     let State::Paused { until, failures: 1, .. } = state(&rt.state) else { panic!("{:?}", state(&rt.state)) };
@@ -710,8 +710,8 @@ fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
     assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
 }
 
-/// The demo servers, `before` running in an account's worker as it is about to have its server
-/// change something.
+/// The demo servers, `before` running in an account's worker as it is about to ask something of its
+/// server.
 pub(super) struct Hooked {
     servers: Providers,
     before: Before,
@@ -719,9 +719,12 @@ pub(super) struct Hooked {
 
 type Before = Arc<dyn Fn(Errand) + Send + Sync>;
 
-/// What a worker is about to have its server do.
+/// What a worker is about to ask of its server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Errand {
+    /// The next of what changed there.
+    Read,
+    Download,
     Change,
     SaveDraft,
 }
@@ -742,6 +745,21 @@ impl Hooked {
             assert!(!fell, "a bug in the session");
         })
     }
+
+    /// `server` as the synced account's, which goes out of reach as `errand` is asked of it once
+    /// `more` more were, a count that starts over whenever the test sets it.
+    fn dropping(server: &DemoServer, errand: Errand, more: &Arc<AtomicUsize>) -> Self {
+        let (dropped, more) = (server.clone(), more.clone());
+        Self::new(server, move |asked| {
+            if asked == errand && more.fetch_sub(1, Ordering::SeqCst) == 0 {
+                dropped.fail_with(Some(offline()));
+            }
+        })
+    }
+}
+
+fn offline() -> ServerError {
+    ServerError::Unavailable("No connection.".to_owned())
 }
 
 impl Servers for Hooked {
@@ -782,6 +800,7 @@ impl Session for HookedSession {
     }
 
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        (self.before)(Errand::Read);
         self.session.sync(scope, state)
     }
 
@@ -804,6 +823,7 @@ impl Session for HookedSession {
     }
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        (self.before)(Errand::Download);
         self.session.source(reference)
     }
 
@@ -908,11 +928,56 @@ fn new_mail_is_downloaded_ahead_so_that_it_opens_without_its_server() {
 }
 
 #[test]
+fn new_mail_the_connection_dropped_on_is_downloaded_ahead_once_its_server_is_reached_again() {
+    // Dropping as the pass that listed it goes on, then as it downloads.
+    for (errand, more) in [(Errand::Read, 1), (Errand::Download, 0)] {
+        let server = server().batches_of(1);
+        let left = Arc::new(AtomicUsize::new(usize::MAX));
+        let (mut rt, woken) = opened(Hooked::dropping(&server, errand, &left));
+        server.put_whole(header("m3", 30), saying("Lunch at noon?"));
+        server.put_whole(header("m4", 31), saying("Or at one?"));
+        left.store(more, Ordering::SeqCst);
+        assert!(rt.update_if(|app, _| app.get_mail()));
+        settle(&mut rt, &woken);
+        assert!(named(&rt.state, "m3").is_some(), "{errand:?}: listed before the connection dropped");
+
+        server.fail_with(None);
+        assert!(rt.update_if(|app, _| app.get_mail()));
+        settle(&mut rt, &woken);
+        server.fail_with(Some(offline()));
+        open(&mut rt, &woken, MailboxRole::Inbox, "m3");
+        assert!(shows(&rt, "Lunch at noon?"), "{errand:?}");
+        open(&mut rt, &woken, MailboxRole::Inbox, "m4");
+        assert!(shows(&rt, "Or at one?"), "{errand:?}");
+    }
+}
+
+#[test]
+fn a_body_that_couldnt_be_had_for_want_of_a_connection_comes_once_its_server_is_reached_again() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(offline()));
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Couldn’t download this message. No connection."), "the server is still out of reach");
+    let before = server.calls();
+    settle(&mut rt, &woken);
+    assert_eq!(server.calls(), before, "nor asked over and over");
+
+    server.fail_with(None);
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Hello from the server."));
+}
+
+#[test]
 fn a_body_its_server_cant_give_says_why_and_try_again_downloads_it() {
     let server = server();
     server.put_whole(trashed("m3"), saying("Hello from the server."));
     let (mut rt, woken) = synced(&server);
-    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    server.fail_with(Some(offline()));
 
     let m3 = open(&mut rt, &woken, MailboxRole::Trash, "m3");
     assert!(shows(&rt, "Couldn’t download this message. No connection."));
@@ -1009,7 +1074,7 @@ fn forward_as_attachment_starts_a_message_carrying_the_message_as_a_file_or_says
     assert!(shows(&rt, "Welcome to your demo account.eml"));
     assert!(shows(&rt, "Fwd: Welcome to your demo account"), "under the message's subject");
 
-    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    server.fail_with(Some(offline()));
     rt.update(|app, tx| app.forward_as_attachment(vec![welcome], tx));
     settle(&mut rt, &woken);
     assert!(rt.find("composer-2-page").is_none(), "nothing to forward");

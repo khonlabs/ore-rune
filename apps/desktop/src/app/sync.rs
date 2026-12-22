@@ -181,6 +181,12 @@ impl Syncs {
         self.servers.revoker(account)
     }
 
+    /// When `account`'s server was last reached, while the account stands where that left it
+    /// ([`State::synced_at`]).
+    fn synced_at(&self, account: AccountId) -> Option<Timestamp> {
+        self.lines.get(&account)?.syncing.state().synced_at()
+    }
+
     /// Whether any account has been kept up to date with its server since Ore opened, and stands
     /// where that left it.
     pub(crate) fn has_synced(&self) -> bool {
@@ -302,7 +308,8 @@ impl Syncs {
         let mut finished = Finished::default();
         let mut stopped = Vec::new();
         for (&account, downloads) in &mut self.downloads {
-            if downloads.poll(store, &mut finished).is_err() {
+            let synced = self.lines.get(&account).and_then(|line| line.syncing.state().synced_at());
+            if downloads.poll(store, synced, &mut finished).is_err() {
                 stopped.push(account);
             }
         }
@@ -437,7 +444,7 @@ struct Line {
     jobs: Sender<Job>,
     /// What came of them.
     done: Receiver<Done>,
-    /// The mail new to Ore in the pass under way, some fetched ahead once it ends.
+    /// The mail new to Ore since a pass last ended well, some fetched ahead once the next does.
     inserted: Vec<MessageId>,
     /// The mail that arrived in the pass under way, told of once it ends.
     arrived: Vec<MessageId>,
@@ -486,16 +493,12 @@ impl Line {
         Ok(moved)
     }
 
-    /// Once a pass has ended, the mail new to Ore in it worth fetching ahead: none when it ended
-    /// short, as its server would give none of it either.
+    /// Once a pass has ended, the mail new to Ore worth fetching ahead. What came in one that ended
+    /// short waits for the next, as its server would give none of it now either.
     fn take_ahead(&mut self, store: &MailStore) -> Vec<MessageId> {
         match self.syncing.state() {
-            State::Working(_) => Vec::new(),
             State::Resting { .. } => worth_fetching(store, &std::mem::take(&mut self.inserted)),
-            State::Paused { .. } | State::SignedOut => {
-                self.inserted.clear();
-                Vec::new()
-            }
+            State::Working(_) | State::Paused { .. } | State::SignedOut => Vec::new(),
         }
     }
 
@@ -606,6 +609,12 @@ impl App {
             changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);
         }
+        // What couldn't be had for want of its server is asked for again once that is reached.
+        let (store, syncs) = (&self.store, &self.syncs);
+        changed |= self.bodies.forget_failed(|message, why, at| {
+            let account = store.message(message).map(|message| message.account);
+            why.stops_all() && account.and_then(|account| syncs.synced_at(account)) > Some(at)
+        });
         for sourced in polled.sourced {
             changed |= self.sourced(sourced, tx);
         }
