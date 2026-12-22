@@ -159,9 +159,9 @@ impl MailStore {
 
     /// Whether message `id`, whose copy on its server is `copy` as far as Ore knows, stands `there`.
     fn stands_as(&self, id: MessageId, copy: &ServerCopy, there: &Standing, names: &Names) -> bool {
+        let is_in = |category| self.messages.get(&id).is_some_and(|message| message.category == category);
         // A draft written here is in no category but its own.
-        let sorted = self.drafts.contains_key(&id)
-            || self.messages.get(&id).is_some_and(|message| message.category == there.category);
+        let sorted = self.drafts.contains_key(&id) || there.category.is_none_or(is_in);
         sorted
             && copy.flags.intersection(SURVEYED) == there.flags.intersection(SURVEYED)
             && names.filing(&there.mailboxes).is_ok_and(|filed| filed == copy.mailboxes)

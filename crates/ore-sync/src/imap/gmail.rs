@@ -8,7 +8,8 @@
 //! its labels name, as Gmail's API files it, and archiving takes the Inbox's off ([`places`]). A
 //! change puts labels on and takes them off, and moves mail into Trash and Spam and out
 //! ([`changing`], [`moving`]). A search is Gmail's own, in its search words, and so is the conversation a
-//! message is in ([`searching`]). How far each folder is read is kept in one cursor ([`cursor`]).
+//! message is in ([`searching`]). How far each folder is read is kept in one cursor ([`cursor`]), and
+//! now and then all of it is asked for again, for what no pass was told ([`surveying`]).
 //!
 //! Gmail's SMTP server files what it sends in Sent itself ([`GmailImapTransport`]). The account is
 //! watched in All Mail ([`ImapWatch::all_mail`](super::ImapWatch::all_mail)).
@@ -19,10 +20,11 @@ mod moving;
 mod places;
 mod reading;
 mod searching;
+mod surveying;
 
 use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
-    ServerSearch, SyncScope, SyncState, ThreadSearch,
+    ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 
@@ -116,6 +118,10 @@ impl<D: Dial> Session for GmailImapSession<D> {
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
         self.call(|link, places, _| Ok(vec![reading::refetch(link, places, references)?]))
+    }
+
+    fn survey(&mut self, state: &SyncState) -> Result<Option<Survey>, ServerError> {
+        self.call(|link, places, _| surveying::survey(link, places, state)).map(Some)
     }
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {

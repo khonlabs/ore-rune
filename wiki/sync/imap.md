@@ -94,6 +94,10 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
     (All Mail ก่อน) พร้อม `X-GM-LABELS X-GM-THRID`; `thread_hint` = X-GM-THRID เป็นเลขฐาน 16 (ตัวเดียวกับ `threadId` ของ
     Gmail API); จบ pass ตรวจ label/flag ที่เปลี่ยน (CHANGEDSINCE) → `placements` + `flags`; `older` อ่านย้อน folder แรกที่ยังไม่ถึงต้น;
     Trash/Spam ที่ Gmail ไม่ยอมเปิดหรือเปิดไม่ได้ตอนนี้ทั้งที่ connection ยังอยู่ (`Closed`) → อ่านที่เหลือต่อ cursor ของมันคงเดิมและเมลของมันไม่ vanished; All Mail เปิดไม่ได้ = sync ล้ม
+  - ทั้ง account เป็นอย่างไร (`surveying`) — FETCH `(UID FLAGS X-GM-LABELS)` ของแต่ละ folder เฉพาะที่ Ore อ่านย้อนถึง (`oldest`
+    ถึง `next` ครั้งละ 5,000 UID) + ฉบับเก่ากว่านั้นที่มีอยู่แล้วหรือติดดาว: ราวร้อยกว่า byte ต่อฉบับ ไม่ใช่ทั้ง account; `lacking` =
+    ที่ควรมีแต่ไม่มี นอกจากที่เจอแล้วรอ list; Gmail ไม่บอกหมวดผ่าน IMAP (`category: None` ไม่ใช่ความต่าง); เปิดทุก folder ให้ได้ก่อน
+    ถามอะไร folder ไหนเปิดไม่ได้ = ไม่บอกอะไรเลย เพราะฉบับที่ไม่ถูกเอ่ยถึงแปลว่าหายไป
   - เปลี่ยน (`changing`) — `Steps::of(work)`: flag, label ที่ใส่/เอาออก, folder ที่ย้ายเข้า (Trash/Spam), ออกจาก Trash/Spam;
     ทีละ folder: label → `uid_store_labels`; เข้า Trash/Spam → MOVE (COPYUID ให้ชื่อใหม่); ออก → MOVE ไป INBOX แล้วหาชื่อใหม่ใน
     All Mail จาก UIDNEXT เดิมด้วย X-GM-MSGID (ไม่ค้น: index ของ Gmail ช้า) แล้วใส่ label ที่ขอ และเอา `\Inbox` ออกถ้าไม่ได้ขอ;

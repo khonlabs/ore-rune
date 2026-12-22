@@ -65,7 +65,7 @@ pub(super) fn standings(api: &Api, labels: &mut Labels) -> Result<Standings, Ser
     let standing = |labels: &[String]| Standing {
         mailboxes: places.filed(labels),
         flags: labels::flags(labels),
-        category: categories::of(labels),
+        category: Some(categories::of(labels)),
     };
     Ok(Standings {
         every: every.into_iter().map(RemoteRef::new).collect(),

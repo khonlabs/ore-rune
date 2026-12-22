@@ -148,7 +148,8 @@ fn what_a_search_says_of_a_message_deleted_for_good_since_doesnt_bring_it_back()
 
 /// How the message `header` describes stands on its server.
 fn standing(header: &Header) -> (RemoteRef, Standing) {
-    let standing = Standing { mailboxes: header.mailboxes.clone(), flags: header.flags, category: header.category };
+    let standing =
+        Standing { mailboxes: header.mailboxes.clone(), flags: header.flags, category: Some(header.category) };
     (header.reference.clone(), standing)
 }
 
