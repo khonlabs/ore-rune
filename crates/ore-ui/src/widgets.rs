@@ -8,7 +8,7 @@ use rune_kit::{
     IconButtonVariant, Kit, Loader, SegmentedMetrics,
 };
 
-use crate::{icons, space};
+use crate::{Scheme, icons, space};
 
 /// The widest an empty state's words run before they wrap: a comfortable line to read.
 const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
@@ -92,6 +92,25 @@ pub fn glyph_tile(k: &Kit, glyph: &'static Icon, side: f32, mark: f32) -> El {
         .center()
         .a11y_hidden()
         .child(icon(glyph, mark).color(k.c.icon_accent))
+}
+
+/// The longest extension a [`file_tile`] spells out: a longer one, or none, shows the glyph of a
+/// file.
+const SPELLED: usize = 4;
+
+/// A file by its kind, `side` points square: its `extension` spelled out on the colour that stands
+/// for it, so files of one kind are known at a glance, or the glyph of a file where it has none
+/// worth spelling. The file's name beside it says so to assistive technology.
+pub fn file_tile(scheme: &Scheme, extension: Option<&str>, side: f32) -> El {
+    let k = &scheme.kit;
+    let tile = el().size(side, side).radius(k.radius.sm).continuous_corners().center().a11y_hidden();
+    match extension.filter(|extension| extension.chars().count() <= SPELLED) {
+        Some(extension) => {
+            let tint = scheme.tint_of(extension);
+            tile.fill(tint.fill).child(text(extension.to_uppercase()).font(k.ty.text_xsmall_medium).color(tint.ink))
+        }
+        None => tile.fill(k.c.layer_02).child(icon(&icons::FILE, side / 2.0).color(k.c.icon_muted)),
+    }
 }
 
 /// How tall a [`chip`] is: a line of small words and its padding, on the 8 pt grid.

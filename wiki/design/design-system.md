@@ -99,7 +99,7 @@ sources:
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
   `glyph_tile` (glyph สี accent บน tile `layer_02` มุมโค้ง 2/9 ของด้าน: mark ของ welcome และ guide ของ sheet account — ซ่อนจาก
-  assistive technology เพราะคำอยู่ข้าง ๆ),
+  assistive technology เพราะคำอยู่ข้าง ๆ), `file_tile` (ชนิดของไฟล์: นามสกุลไม่เกินสี่ตัวบนสีของมัน หรือ glyph ไฟล์),
   `chip` (ป้ายเล็กปลายมนสูง `CHIP` 24: glyph + คำ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น; `dialog_text` เมื่อเนื้อหา
   เป็นคำล้วน: ตัดขึ้นบรรทัดใหม่ในความกว้างของ dialog) และ `ellipsis_toggle`

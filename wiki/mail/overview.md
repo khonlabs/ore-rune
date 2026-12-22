@@ -21,7 +21,7 @@ pane `Page` ตอนยังไม่เลือกเมล: แทนหน
   กราฟแท่ง 7 วัน `overview-week` (role `img` อ่านออกเป็นประโยคเดียว; วันนี้เป็นสี `signal`, วันที่ไม่มีเมลเป็นจุด), แล้วตัวนับ Today ·
   Flagged · With files · Messages); **Waiting on you** (`overview-people`: การ์ดต่อคน `overview-person-{id}` บนสี `tint_of` ของคนนั้น (สีเรียบระดับเดียว 14 % ทับ `layer_01`),
   face `LARGE` มีวงแหวน, จำนวนเมื่อมากกว่าหนึ่ง, เรื่องของฉบับใหม่สุด — แถบเลื่อนแนวนอน ไม่เกิน 12 คน); **Flagged**
-  (`overview-kept-{id}`) ข้าง **Recent files** (`overview-file-{id}`: tile นามสกุลไฟล์บนสี `tint_of(extension)`) อย่างละไม่เกิน 4 —
+  (`overview-kept-{id}`) ข้าง **Recent files** (`overview-file-{id}`: `file_tile`) อย่างละไม่เกิน 4 —
   สอง list ข้างกันเมื่อกว้างพอ (`LIST_LEAST` 288 ต่ออัน) ไม่งั้นซ้อนกัน; ส่วนไหนไม่มีของก็ไม่แสดง
 - **กด** — การ์ดหรือแถวไหนก็ `OverviewHost::open(id)` = `App::choose(Event::Choose(id))` เหมือนกดแถวใน list (mark read, reader
   ขึ้นแทน overview); `overview::faces(host)` บอก address ของ face ที่แสดง ให้ `app/avatars` เตรียม logo (ตอนไม่มีเมลเปิดแทนของ
