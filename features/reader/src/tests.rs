@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -39,7 +39,7 @@ pub(crate) struct Host {
     /// The files the person asked to save.
     pub(crate) saved_files: Vec<(MessageId, String)>,
     /// The files being saved.
-    pub(crate) saving: HashSet<(MessageId, String)>,
+    pub(crate) files: HashMap<(MessageId, String), FileState>,
     /// The composers asked for, each answering a message.
     pub(crate) answers: Vec<(MessageId, Answer)>,
     /// The drafts asked to be gone on with.
@@ -219,8 +219,8 @@ impl ReaderHost for Host {
         self.saved_files.push((message, part.to_owned()));
     }
 
-    fn is_saving(&self, message: MessageId, part: &str) -> bool {
-        self.saving.contains(&(message, part.to_owned()))
+    fn file_state(&self, message: MessageId, part: &str) -> FileState {
+        self.files.get(&(message, part.to_owned())).copied().unwrap_or_default()
     }
 
     fn print(&mut self, messages: Vec<MessageId>, _: &mut Tx) {
@@ -422,7 +422,7 @@ pub(crate) fn reading_sized(
         opened: Vec::new(),
         opened_files: Vec::new(),
         saved_files: Vec::new(),
-        saving: HashSet::new(),
+        files: HashMap::new(),
         answers: Vec::new(),
         covering: false,
         answering: false,

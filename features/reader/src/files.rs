@@ -16,6 +16,29 @@ use rune_kit::{
 
 use crate::{Asking, ReaderHost};
 
+/// What is under way with a file, which its chip shows with a spinner in place of its Save button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FileState {
+    /// Nothing: it opens and saves as the person asks.
+    #[default]
+    Idle,
+    /// It opens once its message is here from the server.
+    Opening,
+    /// It is on its way to where the person chose.
+    Saving,
+}
+
+impl FileState {
+    /// What is being done to file `name`; `None` when nothing is.
+    fn doing(self, name: &str) -> Option<String> {
+        match self {
+            Self::Idle => None,
+            Self::Opening => Some(format!("Opening {name}")),
+            Self::Saving => Some(format!("Saving {name}")),
+        }
+    }
+}
+
 /// A file the person pressed, held because opening it could harm them, until they say whether to
 /// open it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +70,7 @@ pub(crate) fn chips<H: ReaderHost>(host: &H, message: MessageId, files: &[&Attac
 }
 
 /// One file: its name and size, which open it, and a button that saves it, a spinner in its
-/// place while it is being saved. Its context menu does the same.
+/// place while either is under way. Its context menu does the same.
 fn chip<H: ReaderHost>(host: &H, message: MessageId, file: &Attachment, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let c = &k.c;
@@ -82,14 +105,10 @@ fn chip<H: ReaderHost>(host: &H, message: MessageId, file: &Attachment, scheme: 
     let at = host.reader().file_menu(message, &file.part);
     let opens = menu(host, message, &file.part, at, k.interactive(opens)).build_trigger(k);
 
-    let trailing = if host.is_saving(message, &file.part) {
+    let trailing = if let Some(doing) = host.file_state(message, &file.part).doing(&name) {
         // The size of the button it stands in for, so nothing beside it moves.
         let side = k.metrics.icon_button.unwrap_or_else(|| IconButtonMetrics::kit(k)).get(ControlSize::Small).size;
-        el().key(format!("{key}-saving"))
-            .size(side, side)
-            .center()
-            .label(format!("Saving {name}"))
-            .child(Loader::new().size(14.0).build(k))
+        el().key(format!("{key}-busy")).size(side, side).center().label(doing).child(Loader::new().size(14.0).build(k))
     } else {
         let part = file.part.clone();
         IconButton::new(&icons::SAVE)

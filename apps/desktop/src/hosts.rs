@@ -32,7 +32,7 @@ use ore_feature_message_list::{
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{
-    self as reader, Invited, OriginalPlace, OriginalView, Picture, Reader, ReaderHost, Reading, WrittenIn,
+    self as reader, FileState, Invited, OriginalPlace, OriginalView, Picture, Reader, ReaderHost, Reading, WrittenIn,
 };
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
 use ore_ui::Scheme;
@@ -513,8 +513,8 @@ impl ReaderHost for App {
         App::save_file(self, message, part, tx);
     }
 
-    fn is_saving(&self, message: MessageId, part: &str) -> bool {
-        App::is_saving(self, message, part)
+    fn file_state(&self, message: MessageId, part: &str) -> FileState {
+        App::file_state(self, message, part)
     }
 
     fn print(&mut self, messages: Vec<MessageId>, tx: &mut Tx) {

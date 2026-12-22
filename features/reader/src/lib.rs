@@ -94,7 +94,7 @@ use translation::Translations;
 
 pub use answer::answer;
 pub use conversation::expand_all;
-pub use files::ask_before_opening;
+pub use files::{FileState, ask_before_opening};
 pub use links::press as follow_link;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
@@ -167,8 +167,8 @@ pub trait ReaderHost: 'static {
     fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
     /// Asks the person where to save `message`'s file `part`, and saves it there.
     fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
-    /// Whether `message`'s file `part` is being saved.
-    fn is_saving(&self, message: MessageId, part: &str) -> bool;
+    /// What is under way with `message`'s file `part`.
+    fn file_state(&self, message: MessageId, part: &str) -> FileState;
     /// Prints `messages`, a conversation oldest first, whose bodies are here or not to be had.
     fn print(&mut self, messages: Vec<MessageId>, tx: &mut Tx);
     /// Asks the person where to save `message`, and saves its source there, as its server keeps

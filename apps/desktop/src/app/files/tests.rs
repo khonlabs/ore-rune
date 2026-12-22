@@ -64,15 +64,15 @@ fn a_saved_file_is_written_then_moved_where_the_person_chose() {
     let (id, written) =
         started(transfers.step(Event::Save { file: file(7, "2"), name: "Plan.pdf".into(), to: to.clone() }));
     assert_eq!(written, folders(root.path()).saving.join("0"));
-    assert!(transfers.is_saving(MessageId(7), "2"));
-    assert!(!transfers.is_saving(MessageId(7), "3"));
+    assert_eq!(transfers.state(MessageId(7), "2"), FileState::Saving);
+    assert_eq!(transfers.state(MessageId(7), "3"), FileState::Idle);
     // Saved twice, to two places, it is two saves.
     let (second, _) =
         started(transfers.step(Event::Save { file: file(7, "2"), name: "Plan.pdf".into(), to: to.clone() }));
     assert_eq!(transfers.saving(), 2);
 
     assert_eq!(transfers.step(Event::Written(id, Ok(true))), Effect::Move { id, from: written, to });
-    assert!(transfers.is_saving(MessageId(7), "2"), "until it is there");
+    assert_eq!(transfers.state(MessageId(7), "2"), FileState::Saving, "until it is there");
     assert_eq!(transfers.step(Event::Moved(id, Ok(()))), Effect::None);
     assert_eq!(
         transfers.step(Event::Written(second, Err("disk full".into()))),

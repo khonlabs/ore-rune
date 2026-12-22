@@ -80,18 +80,18 @@ fn a_file_that_could_harm_the_person_opens_only_once_they_say_so() {
 #[test]
 fn the_save_button_saves_and_a_spinner_stands_in_for_it_while_it_does() {
     let (mut rt, message, part) = reading_file(ore_core::Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
-    let (save, saving) = (format!("{}-save", chip_key(message, &part)), format!("{}-saving", chip_key(message, &part)));
+    let (save, busy) = (format!("{}-save", chip_key(message, &part)), format!("{}-busy", chip_key(message, &part)));
     click(&mut rt, &save);
     assert_eq!(rt.state.saved_files, [(message, part.clone())]);
     assert!(rt.state.opened_files.is_empty(), "saving opens nothing");
 
     rt.update(|host, _| {
-        host.saving.insert((message, part.clone()));
+        host.files.insert((message, part.clone()), FileState::Saving);
     });
     settle(&mut rt);
     assert!(rt.find(&save).is_none());
-    assert!(rt.find(&saving).is_some());
-    rt.update(|host, _| host.saving.clear());
+    assert!(rt.find(&busy).is_some());
+    rt.update(|host, _| host.files.clear());
     settle(&mut rt);
     assert!(rt.find(&save).is_some());
 }

@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::{Address, Message, MessageId, Platform, filename};
-use ore_feature_reader as reader;
+use ore_feature_reader::{self as reader, FileState};
 use ore_mime::printout::{Printed, Printout};
 use ore_ui::format;
 use rune::dirs::AppDirs;
@@ -229,9 +229,12 @@ impl Transfers {
         }
     }
 
-    /// Whether `message`'s file `part` is being saved, which its Save button shows.
-    pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
-        self.live.values().any(|transfer| transfer.of.is(&FileRef::new(message, part)) && transfer.step.saves())
+    /// What is under way with `message`'s file `part`, which its chip shows. An open the disk has
+    /// yet to write is over in a moment, and shows nothing.
+    pub(crate) fn state(&self, message: MessageId, part: &str) -> FileState {
+        let file = FileRef::new(message, part);
+        let saves = self.live.values().any(|transfer| transfer.of.is(&file) && transfer.step.saves());
+        if saves { FileState::Saving } else { FileState::Idle }
     }
 
     /// How many files are being saved: when it changes, a Save button does.
@@ -462,9 +465,9 @@ impl App {
         self.step_files(Event::Print { printout: Box::new(printout), messages }, tx);
     }
 
-    /// Whether file `part` of `message` is being saved.
-    pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
-        self.files.transfers().is_saving(message, part)
+    /// What is under way with file `part` of `message`.
+    pub(crate) fn file_state(&self, message: MessageId, part: &str) -> FileState {
+        self.files.transfers().state(message, part)
     }
 
     /// The name file `part` of `message` is written under. `None`, said, when it has no such file.
