@@ -1,7 +1,7 @@
 //! How far Ore has read a Gmail account, as the sync cursor holds it: written for the store to keep,
 //! and read back by the next sync ([`reading`](super::reading)).
 
-use ore_core::SyncCursor;
+use ore_core::{SyncCursor, Timestamp};
 
 /// What a cursor this session writes starts with.
 const VERSION: &str = "gmail2";
@@ -72,6 +72,17 @@ impl Cursor {
         };
         let failing = fields.next().map_or_else(Vec::new, |ids| ids.split(',').map(Failing::of).collect());
         fields.next().is_none().then_some(Self { history, back, left, sorted, failing })
+    }
+
+    /// Since when all that came is listed, but for what the history has yet to say: what is left
+    /// is listed newest first. None while the newest is left.
+    pub fn all_since(&self) -> Option<Timestamp> {
+        let since = match self.left {
+            Left::Nothing => return Some(Timestamp::UNIX_EPOCH),
+            Left::First(_) => self.back,
+            Left::Gap(before) => before,
+        };
+        Timestamp::from_millisecond(since?).ok()
     }
 
     pub fn write(&self) -> SyncCursor {

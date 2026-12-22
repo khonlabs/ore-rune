@@ -1,10 +1,13 @@
 //! One account's syncing, between its state machine ([`ore_core::sync`]) and the store: what each
 //! step asks of the store before the account's worker can start its job, and what the worker's
 //! result does to the store before the state machine hears how it went. It keeps how each of the
-//! person's asks for older mail stands, until the mail is read or the ask fails.
+//! person's asks for older mail stands, until the mail is read or the ask fails, and what came until
+//! it is to be told of: a burst is read a batch at a time, and told of as one.
 
 use std::collections::BTreeMap;
+use std::mem;
 
+use ore_core::new_mail::is_recent;
 use ore_core::sync::{Effect, Event, State, step};
 use ore_core::{
     AccountId, Call, ChangeSet, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, SaveOutcome,
@@ -21,6 +24,15 @@ pub struct Syncing {
     /// The person's asks for older mail, by scope: each until it is read, or once it failed until
     /// they ask again.
     older: BTreeMap<SyncScope, Older>,
+    /// What came in the pass under way, and is yet to be told of.
+    came: Came,
+}
+
+/// What came with a pass, by what the app does of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Came {
+    inserted: Vec<MessageId>,
+    arrived: Vec<MessageId>,
 }
 
 /// How the person's ask for older mail in one scope stands.
@@ -38,10 +50,11 @@ pub struct Turn {
     /// The job for the account's worker, when one starts.
     pub job: Option<Job>,
     /// The messages new to Ore that came reading on: bodies worth fetching ahead. Older mail read
-    /// back isn't.
+    /// back isn't, nor is any of a pass its server ended short, which would give none of it either.
     pub inserted: Vec<MessageId>,
     /// The messages that arrived since their scope was first read up to the present: what may be new
-    /// mail ([`ore_core::new_mail`]).
+    /// mail ([`ore_core::new_mail`]). What came together is here together, however many jobs it took
+    /// to read.
     pub arrived: Vec<MessageId>,
     /// What the server refused, each call with why: what it changed here is undone.
     pub refused: Vec<(Call, ServerError)>,
@@ -53,7 +66,7 @@ pub struct Turn {
 impl Syncing {
     /// `account`'s syncing as Ore opens, its first full pass due at `now`.
     pub fn new(account: AccountId, now: Timestamp) -> Self {
-        Self { account, state: State::new(now), older: BTreeMap::new() }
+        Self { account, state: State::new(now), older: BTreeMap::new(), came: Came::default() }
     }
 
     /// `account`'s syncing as another worker takes the place of one that stopped, its full pass due
@@ -188,6 +201,7 @@ impl Syncing {
     /// server was out of reach, the account's mail waiting to be tried again is due at once.
     pub fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn {
         let mut turn = Turn::default();
+        let mut more_may_come = true;
         let event = match done {
             Done::Listed(Ok(listing)) => match take_listing(store, self.account, listing.mailboxes, listing.senders) {
                 Ok(()) => Event::Listed(listing.scopes),
@@ -195,15 +209,18 @@ impl Syncing {
             },
             Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
             Done::Synced(Ok(changes)) => {
-                let more = changes.more();
-                match self.take(store, changes, &mut turn, now) {
-                    Ok(()) => Event::Synced { more },
+                let (more, leaves_new_mail) = (changes.more(), changes.leaves_new_mail(now));
+                match self.take(store, changes, now) {
+                    Ok(()) => {
+                        more_may_come = leaves_new_mail;
+                        Event::Synced { more }
+                    }
                     Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
                     Err(error) => Event::Failed(not_taken(error)),
                 }
             }
             Done::Performed(performed) => self.take_answers(store, performed, &mut turn, now),
-            Done::Reread(reread) => self.take_reread(store, reread, &mut turn, now),
+            Done::Reread(reread) => self.take_reread(store, reread, now),
         };
         let failure = match &event {
             Event::Failed(error) => Some(error.clone()),
@@ -221,11 +238,24 @@ impl Syncing {
             store.hurry_outbox(self.account, now);
         }
         self.settle_older(failure.as_ref());
+        Came { inserted: turn.inserted, arrived: turn.arrived } = self.tell(store, more_may_come, now);
         turn
     }
 
+    /// What came and is to be told of at `now`: all of it, once the pass has ended, however it did.
+    /// While older mail is still being read, or other scopes are, new mail doesn't wait for them:
+    /// only for what `more_may_come` of its own burst.
+    fn tell(&mut self, store: &MailStore, more_may_come: bool, now: Timestamp) -> Came {
+        let is_new = |id: &MessageId| store.message(*id).is_some_and(|message| is_recent(message.received, now));
+        match self.state {
+            State::Working(_) if more_may_come || !self.came.arrived.iter().any(is_new) => Came::default(),
+            State::Working(_) | State::Resting { .. } => mem::take(&mut self.came),
+            State::Paused { .. } | State::SignedOut => Came { inserted: Vec::new(), ..mem::take(&mut self.came) },
+        }
+    }
+
     /// Takes the server's answers to the calls and drafts handed over: how the job went.
-    fn take_answers(&self, store: &mut MailStore, performed: Performed, turn: &mut Turn, now: Timestamp) -> Event {
+    fn take_answers(&mut self, store: &mut MailStore, performed: Performed, turn: &mut Turn, now: Timestamp) -> Event {
         let mut failure = performed.failure;
         for Answer { call, reply } in performed.answers {
             match reply {
@@ -234,7 +264,7 @@ impl Syncing {
                 Reply::Refused { why, read_back } => {
                     store.answer(&call, Outcome::Refused, now);
                     if let Some(read_back) = read_back
-                        && let Err(error) = self.show(store, read_back, turn, now)
+                        && let Err(error) = self.show(store, read_back, now)
                     {
                         failure.get_or_insert(not_taken(error));
                     }
@@ -259,10 +289,10 @@ impl Syncing {
     }
 
     /// Takes what the server says of the messages in doubt: how the job went.
-    fn take_reread(&self, store: &mut MailStore, reread: Reread, turn: &mut Turn, now: Timestamp) -> Event {
+    fn take_reread(&mut self, store: &mut MailStore, reread: Reread, now: Timestamp) -> Event {
         for DoubtAnswer { references, reply } in reread.answers {
             let outcome = match reply {
-                DoubtReply::Read(read_back) => match self.show(store, read_back, turn, now) {
+                DoubtReply::Read(read_back) => match self.show(store, read_back, now) {
                     Ok(()) => Outcome::Done { renamed: Vec::new() },
                     // Filed in a mailbox made since the mailboxes were listed, moments before.
                     Err(_) => Outcome::Later,
@@ -276,35 +306,23 @@ impl Syncing {
     }
 
     /// Shows messages read again from the server as it now has them, in the mailboxes it now lists.
-    fn show(
-        &self,
-        store: &mut MailStore,
-        read_back: ReadBack,
-        turn: &mut Turn,
-        now: Timestamp,
-    ) -> Result<(), StoreError> {
+    fn show(&mut self, store: &mut MailStore, read_back: ReadBack, now: Timestamp) -> Result<(), StoreError> {
         store.replace_mailboxes(self.account, read_back.mailboxes)?;
-        read_back.changes.into_iter().try_for_each(|changes| self.take(store, changes, turn, now))
+        read_back.changes.into_iter().try_for_each(|changes| self.take(store, changes, now))
     }
 
     /// Takes `changes` into the store at `now`, the one way in for all the server says of its mail,
     /// whatever it was asked: what comes to a muted conversation is kept out of the Inbox, the
-    /// person's filters run on what arrived, and `turn` notes what is new.
-    fn take(
-        &self,
-        store: &mut MailStore,
-        changes: ChangeSet,
-        turn: &mut Turn,
-        now: Timestamp,
-    ) -> Result<(), StoreError> {
+    /// person's filters run on what arrived, and what is new is kept to be told of.
+    fn take(&mut self, store: &mut MailStore, changes: ChangeSet, now: Timestamp) -> Result<(), StoreError> {
         let reads_back = changes.reading == Reading::Back;
         let applied = store.apply_changes(self.account, changes)?;
         let applied = store.keep_muted_out(applied, now);
         let applied = store.apply_filters(applied, now);
         if !reads_back {
-            turn.inserted.extend(applied.inserted);
+            self.came.inserted.extend(applied.inserted);
         }
-        turn.arrived.extend(applied.arrived);
+        self.came.arrived.extend(applied.arrived);
         Ok(())
     }
 }

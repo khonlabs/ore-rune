@@ -24,9 +24,11 @@ sources:
   - เรียงเก่าก่อน; เกิน `BURST` (5) → `Summary` (นับทั้งหมด, 50 ฉบับใหม่สุด, ผู้ส่งต่างกันไม่เกิน 3 ใหม่สุดก่อน + จำนวนผู้ส่ง)
   - `Posted` จำ notification ที่แสดงอยู่ (`Notice::Message(id)` | `Notice::Summary(account)`, 200 อัน) กับเมลที่แต่ละอันบอก;
     `out_of_date(store)` = อันที่ไม่มีเมลไหนรอใน Inbox แล้ว (`waits_in_inbox`) — อ่าน ย้าย ทิ้ง ลบ ที่นี่หรือเครื่องอื่นเหมือนกัน
-- **เมลมาถึงเมื่อไร** — ตาม `Progress::new_since` ([สิ่งที่ server มี](server-copy.md)): อ่านครั้งแรก, reset และ read-back ไม่มีเมลมาถึง; `Line` (app/sync)
-  เก็บ `Turn::arrived` แยกจาก `inserted` (ดึงล่วงหน้า) แล้วส่ง (`Polled::arrived`) เมื่อ pass จบไม่ว่าจบแบบไหน — เมลอยู่ที่นี่แล้ว,
-  และเมลหลายฉบับใน pass เดียวรวมเป็น summary ได้
+- **เมลมาถึงเมื่อไร** — ตาม `Progress::new_since` ([สิ่งที่ server มี](server-copy.md)): อ่านครั้งแรก, reset และ read-back ไม่มีเมลมาถึง
+- **บอกเมื่อไร** — `Syncing` เก็บที่มาไว้ (`Came`) จนชุดของมันมาครบ แล้วให้ไปใน `Turn::arrived` / `inserted` ทีเดียว: เมลที่มาพร้อมกันอ่านได้หลาย
+  batch แต่เป็น summary เดียว. ครบเมื่อที่เหลือให้อ่านไม่มีเมลใหม่แล้ว (`ChangeSet::leaves_new_mail`: อ่านถึงปัจจุบัน หรือ server บอกใน
+  `all_since` ว่าที่เหลือเก่ากว่า `RECENT` ซึ่งไม่มีวันถูกบอกอยู่ดี) — เมลใหม่จึงไม่รอเมลหลายสัปดาห์ที่กำลังไล่อ่าน หรือ scope อื่นของ pass; ที่เก็บไว้
+  มีแต่เมลเก่ารอ pass จบ. pass จบไม่ว่าจบแบบไหนก็ให้ทั้งหมด — เมลอยู่ที่นี่แล้ว
 - **app (`app/notify`)** — `Notifications` บน UI thread; `Notifier` (trait) บน worker ของมันเอง ("ore-notify"; บน Linux call
   แรกต่อ D-Bus นานได้ถึง ~2.5 s)
   - `SystemNotifier` = rune-notify (`register` identity ใน `run()` ก่อนเปิดหน้าต่าง ยกเว้น headless); `MemoryNotifier` (demo,

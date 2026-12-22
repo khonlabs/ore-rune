@@ -3,13 +3,14 @@
 
 use jiff::SignedDuration;
 use ore_core::filter::{Actions, Criteria, Filter};
+use ore_core::new_mail::RECENT;
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
 use ore_core::sync::{Event, FULL_PASS_EVERY, Last, State};
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Change, Draft, DraftId, Flags, Header, MailIntent, MailStore,
-    MailboxRole, MessageId, OutboxId, Prefill, Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage,
-    SyncScope, Timestamp, Upload, fixture,
+    Account, AccountEdit, AccountId, Action, Address, Change, ChangeSet, Draft, DraftId, Flags, Header, MailIntent,
+    MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Reading, RemoteMailbox, Scope, SenderAlias,
+    ServerError, Stage, SyncCursor, SyncScope, Timestamp, Upload, fixture,
 };
 
 use super::{Older, Syncing, Turn};
@@ -463,6 +464,58 @@ fn mail_found_lacking_arrives_once_though_its_server_says_later_that_it_came() {
     server.put(header("late", "INBOX", 60));
     let job = syncing.handle(&mut store, Event::Refresh, at(80));
     assert_eq!(work(&mut syncing, &mut store, &server, job, at(80)).arrived, []);
+}
+
+/// What the worker answers a read of the account with: `mail`, each by its name and when it came,
+/// and more to read, all that came since `all_since` read.
+fn read_part(mail: &[(&str, i64)], all_since: Option<Timestamp>) -> Done {
+    let mut changes = ChangeSet::new(SyncScope::Account);
+    changes.upserts = mail.iter().map(|&(remote, received)| header(remote, "INBOX", received)).collect();
+    changes.cursor = Some(SyncCursor::new("part"));
+    changes.reading = Reading::On { more: true };
+    changes.all_since = all_since;
+    Done::Synced(Ok(changes))
+}
+
+#[test]
+fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let now = at(0) + 2 * RECENT;
+    let ago = |hours: i64| now.as_second() - at(0).as_second() - hours * 3_600;
+    let told = |store: &MailStore, turn: &Turn| -> Vec<String> {
+        assert!(matches!(turn.job, Some(Job::Sync { .. })), "it reads on");
+        assert_eq!(turn.inserted, turn.arrived);
+        turn.arrived.iter().map(|id| store.server_copy(*id).unwrap().reference.to_string()).collect()
+    };
+    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), now);
+
+    // More came than one batch lists, over a day and more: one burst.
+    let turn = syncing.finished(&mut store, read_part(&[("a", ago(1)), ("b", ago(2))], None), now);
+    assert_eq!(told(&store, &turn), [""; 0]);
+    let turn = syncing.finished(&mut store, read_part(&[("c", ago(30))], Some(now - RECENT / 2)), now);
+    assert_eq!(told(&store, &turn), [""; 0]);
+    // Then what is too old to be news, for a long while.
+    let long_ago = now - RECENT - SignedDuration::from_hours(1);
+    let turn = syncing.finished(&mut store, read_part(&[("d", ago(70)), ("e", ago(73))], Some(long_ago)), now);
+    assert_eq!(told(&store, &turn), ["a", "b", "c", "d", "e"]);
+    let turn = syncing.finished(&mut store, read_part(&[("f", ago(80))], Some(at(60))), now);
+    assert_eq!(told(&store, &turn), [""; 0], "no news in it");
+    // What comes meanwhile is told of as it comes.
+    let turn = syncing.finished(&mut store, read_part(&[("g", ago(0))], Some(at(60))), now);
+    assert_eq!(told(&store, &turn), ["f", "g"]);
+}
+
+#[test]
+fn what_came_before_a_pass_ended_short_is_told_of_and_not_fetched() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), at(70));
+    let turn = syncing.finished(&mut store, read_part(&[("a", 60)], None), at(70));
+    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), Vec::new()));
+    let turn = syncing.finished(&mut store, Done::Synced(Err(offline())), at(70));
+    assert!(matches!(syncing.state(), State::Paused { .. }));
+    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), vec![named(&store, "a")]));
 }
 
 /// A server keeping drafts: [`server`], listing Drafts too.

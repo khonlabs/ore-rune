@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{Address, Attachments, Category, Change, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement};
+use crate::{
+    Address, Attachments, Category, Change, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement, new_mail,
+};
 
 macro_rules! name {
     ($(#[$doc:meta])* $name:ident) => {
@@ -255,6 +257,9 @@ pub struct ChangeSet {
     pub reached_end: bool,
     /// Which way it reads the scope.
     pub reading: Reading,
+    /// Of one that leaves more to read on: since when all the mail that came is in, so that what is
+    /// left brings no newer. `None` while it may.
+    pub all_since: Option<Timestamp>,
 }
 
 /// Which way a change set reads its scope.
@@ -286,6 +291,7 @@ impl ChangeSet {
             cursor: None,
             reached_end: false,
             reading: Reading::On { more: false },
+            all_since: None,
         }
     }
 
@@ -298,6 +304,12 @@ impl ChangeSet {
     /// it. Never for a change set that reads back in time.
     pub fn more(&self) -> bool {
         self.reading == Reading::On { more: true }
+    }
+
+    /// Whether what it leaves to read may bring new mail yet, at `now`: mail that came, and
+    /// [recently](new_mail::is_recent).
+    pub fn leaves_new_mail(&self, now: Timestamp) -> bool {
+        self.more() && self.all_since.is_none_or(|since| new_mail::is_recent(since, now))
     }
 }
 

@@ -132,9 +132,11 @@ fn read_on_first(
         left if left > 0 && !step.exhausted => Left::First(left),
         _ => Left::Nothing,
     };
+    let cursor = Cursor { back: step.back.or(cursor.back), left, ..cursor };
     changes.reached_end = step.exhausted;
     changes.reading = Reading::On { more: left != Left::Nothing };
-    changes.cursor = Some(Cursor { back: step.back.or(cursor.back), left, ..cursor }.write());
+    changes.all_since = cursor.all_since();
+    changes.cursor = Some(cursor.write());
     changes.upserts = step.listed.headers;
     Ok(changes)
 }
@@ -196,6 +198,8 @@ fn read_history(
     changes.vanished = fold.gone().collect();
     changes.upserts = listed.headers;
     changes.reading = Reading::On { more: cut_at.is_some() || cursor.left != Left::Nothing };
+    // Cut where it began, it has more that came than one batch lists.
+    changes.all_since = cursor.all_since().filter(|_| cut_at != Some(cursor.history));
     changes.cursor = Some(Cursor { history: cut_at.unwrap_or(now), failing, ..cursor }.write());
     Ok(changes)
 }
@@ -255,8 +259,10 @@ fn read_gap(
     let left = if step.exhausted { Left::Nothing } else { Left::Gap(step.back.or(before)) };
     let failing = failing_on(cursor.failing, &step.listed, |_| false)?;
     changes.came = Some(new_to(state, &step.listed).chain(step.held).collect());
+    let cursor = Cursor { left, failing, ..cursor };
     changes.reading = Reading::On { more: true };
-    changes.cursor = Some(Cursor { left, failing, ..cursor }.write());
+    changes.all_since = cursor.all_since();
+    changes.cursor = Some(cursor.write());
     changes.upserts = step.listed.headers;
     Ok(changes)
 }

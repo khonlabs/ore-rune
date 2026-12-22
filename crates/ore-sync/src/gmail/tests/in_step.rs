@@ -329,9 +329,9 @@ impl Run {
                 self.log.push("sync: takes the answer".to_owned());
                 let turn = self.syncing.finished(&mut self.store, done, self.now);
                 self.refused.extend(turn.refused.iter().map(|(call, why)| format!("{call:?} refused: {why}")));
-                for message in &turn.arrived {
-                    let told = self.store.server_copy(*message).unwrap().reference.to_string();
-                    *self.came.entry(told).or_insert(100) += 1;
+                // One gone since it came is told of by no one.
+                for copy in turn.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
+                    *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
                 }
                 turn.job.map_or(Worker::Idle, Worker::Asked)
             }
