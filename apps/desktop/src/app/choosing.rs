@@ -111,7 +111,7 @@ impl App {
         if let Err(err) = self.store.apply(&read, now) {
             self.report(err);
         }
-        // What lies in Trash or Junk shows none of the rest of its conversation.
+        // What lies in Trash or Junk is read as far as it lies there, and no server is asked for that.
         if self.choices.group_conversations && !self.store.message(row).is_some_and(|m| self.store.is_discarded(m)) {
             self.thread_read(row, now);
         }

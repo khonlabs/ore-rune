@@ -15,7 +15,7 @@ use std::ops::Deref;
 
 use jiff::Timestamp;
 
-use crate::{Account, Action, MailStore, MessageId, ThreadId};
+use crate::{Account, Action, Discarded, MailStore, MessageId, ThreadId};
 
 /// What a list shows, as rows: one a message, or one a conversation, each row standing for the
 /// messages the list shows of it: the copies of its message, or its conversation's.
@@ -198,8 +198,9 @@ impl MailStore {
     }
 
     /// The conversation `message` belongs to, oldest first, as reading it shows it: each message
-    /// once, by the copy that shows it, or by `message` itself where it is a copy. Mail in Trash or
-    /// Junk stays out of it unless it is `message` itself.
+    /// once, by the copy that shows it, or by `message` itself where it is a copy. What was thrown
+    /// away of it stays out, unless `message` was too: then what lies in Trash or Junk with it shows,
+    /// as its row there does ([`conversation_at`](Self::conversation_at)), among the rest.
     pub fn conversation(&self, message: MessageId) -> Vec<MessageId> {
         let held = self.held_in_conversation(message);
         let mut ids: Vec<MessageId> = self
@@ -219,14 +220,16 @@ impl MailStore {
         self.held_in_conversation(open).contains(&message)
     }
 
-    /// Every message of the conversation `message` belongs to, each copy, in no order: mail in
-    /// Trash or Junk left out unless it is `message` itself.
+    /// Every message of the conversation `message` belongs to, each copy, in no order: what is kept
+    /// of it, and what lies in Trash or Junk with `message`.
     fn held_in_conversation(&self, message: MessageId) -> Vec<MessageId> {
         let Some(m) = self.message(message) else { return Vec::new() };
+        let lies = self.discarded(m);
+        let shows = |lying: Option<Discarded>| lying.is_none() || lying == lies;
         self.thread_members(m.thread)
             .iter()
             .copied()
-            .filter(|id| *id == message || self.message(*id).is_some_and(|other| !self.is_discarded(other)))
+            .filter(|id| self.message(*id).is_some_and(|other| shows(self.discarded(other))))
             .collect()
     }
 

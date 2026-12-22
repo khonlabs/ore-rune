@@ -6,8 +6,8 @@ sources:
 
 # Conversation (`reader/conversation`, `reader/card`)
 
-reader แสดงทั้ง conversation ของเมลที่เปิด เก่าสุดก่อน (`MailStore::conversation`: ไม่รวมเมลใน Trash/Junk ยกเว้นตัวที่เปิด
-และแต่ละข้อความครั้งเดียว ด้วยสำเนาที่แสดงมัน — ดู [สำเนาของข้อความเดียวกัน](message-copies.md)) ยกเว้น draft ที่กำลังเขียนอยู่ใน
+reader แสดงทั้ง conversation ของเมลที่เปิด เก่าสุดก่อน (`MailStore::conversation`: ไม่รวมสิ่งที่ถูกทิ้ง เว้นแต่ตัวที่เปิดถูกทิ้งด้วย
+— เปิดจาก Trash หรือ Junk เห็นทุกฉบับที่อยู่ที่นั่นด้วยกันเหมือนที่แถวนับ พร้อมที่ยังเก็บไว้ — และแต่ละข้อความครั้งเดียว ด้วยสำเนาที่แสดงมัน — ดู [สำเนาของข้อความเดียวกัน](message-copies.md)) ยกเว้น draft ที่กำลังเขียนอยู่ใน
 composer (`conversation::messages`, `ReaderHost::written_in` → `WrittenIn::{Reader, Elsewhere}`): autosave file มันเป็นเมลใน
 conversation เดียวกัน จึงแสดงที่ composer ที่เดียว ไม่ซ้ำเป็นการ์ด — เว้นแต่มันคือเมลที่เปิดอยู่และเขียนที่มุม. composer ที่รอ
 conversation ของมันอยู่โดยไม่มีใครเห็น (เช่นข้อความที่ตอบไปอยู่ใน Trash) ไม่นับว่าเขียนอยู่ที่ไหน: draft แสดงเป็นการ์ดตามปกติ

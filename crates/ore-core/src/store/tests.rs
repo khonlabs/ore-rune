@@ -562,6 +562,24 @@ fn a_conversation_leaves_out_what_was_thrown_away() {
     assert_eq!(store.thread_members(store.message(second).unwrap().thread), [second]);
 }
 
+/// A conversation thrown away is read as its row in Trash shows it, whole.
+#[test]
+fn a_conversation_opened_in_trash_shows_all_of_it_that_lies_there() {
+    let mut store = store();
+    let first = store.ingest(reply(FOLDERS, &[INBOX], 100, "Budget", "<1@x>", "")).unwrap();
+    let second = store.ingest(reply(FOLDERS, &[INBOX], 200, "Re: Budget", "<2@x>", "<1@x>")).unwrap();
+    let junk = store.ingest(reply(FOLDERS, &[INBOX], 300, "Re: Budget", "<3@x>", "<1@x>")).unwrap();
+    let kept = store.ingest(reply(FOLDERS, &[INBOX], 400, "Re: Budget", "<4@x>", "<1@x>")).unwrap();
+    apply(&mut store, Action::Trash, &[first, second]);
+    apply(&mut store, Action::MarkJunk, &[junk]);
+    for open in [first, second] {
+        assert_eq!(store.conversation(open), [first, second, kept], "Junk’s stays out of it");
+        assert!(store.is_in_conversation(first, open) && store.is_in_conversation(second, open));
+    }
+    assert_eq!(store.conversation(junk), [junk, kept]);
+    assert_eq!(store.conversation(kept), [kept]);
+}
+
 #[test]
 fn subjects_reduce_to_what_names_the_conversation() {
     for (subject, base) in [
