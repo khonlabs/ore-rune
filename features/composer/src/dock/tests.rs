@@ -128,7 +128,7 @@ fn the_window_wakes_for_the_draft_due_first() {
 fn only_the_composer_in_front_asks_over_the_window() {
     let mut dock = Dock::default();
     let first = dock.add(Opened::New, Seat::Corner, writing("D-1"));
-    dock.composer_mut(first).unwrap().asking = Some(Asking::Discard);
+    dock.composer_mut(first).unwrap().questions.ask(Asking::Discard);
     assert!(dock.is_asking());
     let _second = dock.add(Opened::New, Seat::Corner, writing("D-2"));
     assert!(!dock.is_asking(), "its question waits until it is in front again");

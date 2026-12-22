@@ -3,16 +3,17 @@ use std::sync::Arc;
 use ore_core::{Draft, DraftId, MessageId, Prefill, fixture};
 
 use super::*;
+use crate::asking::Asking;
 use crate::tests::{Host, message};
 
 fn only(host: &Host) -> (ComposerId, Option<&Writing>, Option<&Asking>) {
     let [composer] = host.dock.composers() else { panic!("one composer, not {}", host.dock.composers().len()) };
-    (composer.id, composer.writing(), composer.asking.as_ref())
+    (composer.id, composer.writing(), composer.questions.asked())
 }
 
 fn alert_title(asking: Option<&Asking>) -> Option<&str> {
     match asking {
-        Some(Asking::Alert { title, .. }) => Some(title),
+        Some(Asking::Alert(alert)) => Some(&alert.title),
         _ => None,
     }
 }
@@ -112,7 +113,7 @@ fn a_forward_carries_the_files_read_and_says_which_it_left_behind() {
     read(&mut host, id, original);
     let (_, writing, asking) = only(&host);
     assert_eq!(writing.unwrap().draft.files, [file("menu.txt")]);
-    let Some(Asking::Alert { title, message, .. }) = asking else { panic!("an alert") };
+    let Some(Asking::Alert(Alert { title, message, .. })) = asking else { panic!("an alert") };
     assert_eq!(title, "Forward Incomplete");
     assert_eq!(
         message,
@@ -289,4 +290,67 @@ fn a_forward_encloses_the_original_as_it_was_written_with_its_pictures() {
     assert_eq!(enclosure.images, [logo]);
     assert!(!writing.draft.text.contains("Forwarded message"), "apart from what the person writes");
     assert!(writing.shows_enclosure, "a forward shows what it carries at once");
+}
+
+#[test]
+fn a_draft_written_elsewhere_whose_file_cant_be_read_keeps_that_file() {
+    let mut host = Host::new();
+    let elsewhere = message(&host.store, "lunch-re@example.com");
+    open(&mut host, Request::Edit(elsewhere));
+    let id = only(&host).0;
+    let original = Original {
+        text: Some("Hi".to_owned()),
+        files: vec![file("menu.pdf")],
+        missing: vec!["contract.pdf".to_owned()],
+        ..Original::default()
+    };
+    read(&mut host, id, original.clone());
+    let (_, writing, asking) = only(&host);
+    let writing = writing.expect("a copy of it");
+    assert_eq!((writing.draft.files.len(), writing.filed), (1, None), "apart from the draft");
+    let Some(Asking::Alert(said)) = asking else { panic!("an alert") };
+    assert_eq!(said.title, "Draft Incomplete");
+    assert!(said.message.contains("“contract.pdf”") && said.message.contains("stays in Drafts"), "{}", said.message);
+
+    // The person writes a word; the pause after it keeps the copy.
+    host.dock.writing_mut(id).unwrap().insert("Hello", 0.0);
+    assert!(crate::poll(&mut host, 60.0), "kept");
+    assert!(host.store.draft(elsewhere).is_none(), "the draft that holds contract.pdf stays as it is");
+    assert!(host.store.message(elsewhere).is_some_and(|message| host.store.is_draft(message.id)));
+
+    // Opened again, it is that draft that opens, whose file may have come meanwhile.
+    open(&mut host, Request::Edit(elsewhere));
+    let again = host.dock.composers().last().unwrap().id;
+    assert_ne!(again, id);
+    read(
+        &mut host,
+        again,
+        Original { files: vec![file("menu.pdf"), file("contract.pdf")], missing: vec![], ..original },
+    );
+    assert_eq!(host.dock.writing(again).map(|writing| writing.filed), Some(Some(elsewhere)));
+}
+
+#[test]
+fn messages_forwarded_as_files_are_kept_at_once() {
+    let mut host = Host::new();
+    assert!(open_with_files(&mut host, &Prefill::default(), vec![file("lunch.eml")]));
+    assert_eq!(host.saves, 1);
+    let id = only(&host).0;
+    crate::leaving::close(&mut host, id);
+    assert!(host.store.draft_message(&DraftId::new("D-1")).is_some(), "closed without a word more, it is in Drafts");
+    assert_eq!(host.finished, [DraftId::new("D-1")], "and goes to its server");
+}
+
+#[test]
+fn what_the_assistant_wrote_is_kept_at_once() {
+    let mut host = Host::new();
+    assert!(open_saying(&mut host, Request::New(Box::default()), "Shall we meet on Friday?".to_owned(), 0.0));
+    assert_eq!(host.saves, 1);
+
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    assert!(open_saying(&mut host, Request::Answer(lunch, Answer::Reply), "Friday works.".to_owned(), 0.0));
+    let id = only(&host).0;
+    read(&mut host, id, Original { text: Some("Lunch?".to_owned()), ..Original::default() });
+    assert_eq!(host.saves, 1);
 }

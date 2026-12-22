@@ -1,5 +1,5 @@
 use ore_core::{
-    Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, MailIntent, MailStore, MailboxRole,
+    Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, Hold, MailIntent, MailStore, MailboxRole,
     MessageId, Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, Stage, SyncScope,
     Timestamp, Upload, Work, fixture,
 };
@@ -169,13 +169,13 @@ fn where_uploading_each_draft_stands_reads_back_as_it_was_saved() {
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
     let loaded = db.load().unwrap();
-    assert_eq!(loaded.uploads, saved(&changes).uploads);
-    let asked = Upload::Going { stamp: fixture::stamp(at(0)), stage: Stage::Asked { since: at(5), tries: 1 } };
-    let due = Upload::Going { stamp: fixture::stamp(at(10)), stage: Stage::first(at(15)) };
+    // The person writes none of them as Ore opens.
+    let going = |saved: i64, stage| Upload::Going { stamp: fixture::stamp(at(saved)), hold: Hold::Done, stage };
+    let (asked, due) = (going(0, Stage::Asked { since: at(5), tries: 1 }), going(10, Stage::first(at(15))));
     assert_eq!(loaded.uploads, [(one, asked), (two, due.clone())]);
 
     let restored = MailStore::restore(loaded).unwrap();
-    let reopened = Upload::Going { stamp: fixture::stamp(at(0)), stage: Stage::Due { at: at(5), tries: 1 } };
+    let reopened = going(0, Stage::Due { at: at(5), tries: 1 });
     assert_eq!((restored.upload(one), restored.upload(two)), (Some(&reopened), Some(&due)));
 }
 
@@ -189,8 +189,9 @@ fn a_draft_its_server_refused_reads_back_refused_until_it_is_saved_again_or_let_
     store.answer_save(&save, SaveOutcome::Refused("Too large.".to_owned()), at(16));
     db.save(&store.take_changes()).unwrap();
     assert_eq!((rows(&db, "upload"), rows(&db, "refused_draft")), (1, 1), "one on its way, one refused");
-    let refused = Upload::Refused { why: "Too large.".to_owned() };
-    assert_eq!(db.load().unwrap().uploads, [(one, store.upload(one).unwrap().clone()), (two, refused)]);
+    let loaded = db.load().unwrap().uploads;
+    assert!(matches!(&loaded[0], (id, Upload::Going { stage: Stage::Asked { .. }, .. }) if *id == one), "{loaded:?}");
+    assert_eq!(loaded[1..], [(two, Upload::Refused { why: "Too large.".to_owned() })]);
 
     let draft = store.draft(two).unwrap().clone();
     store.save_draft(draft, None, fixture::stamp(at(20))).unwrap();

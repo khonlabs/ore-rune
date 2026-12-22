@@ -14,7 +14,7 @@ use rune::{El, FileDialogOptions, Tx, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
 use crate::ComposerHost;
-use crate::asking::{Asking, ask};
+use crate::asking::{Alert, tell};
 use crate::dock::ComposerId;
 use crate::leaving::go_on_closing;
 use crate::start::listed;
@@ -32,7 +32,7 @@ pub struct FileBatch {
 pub enum Unattached {
     /// It couldn't be read: gone, locked, or no file at all, such as a folder.
     Unreadable(String),
-    /// It is larger than any message can carry ([`OutgoingAttachment::LARGEST`]).
+    /// It is larger than any message can carry ([`OutgoingMessage::MOST_FILES`](ore_core::OutgoingMessage::MOST_FILES)).
     TooLarge(String),
 }
 
@@ -106,7 +106,7 @@ fn stop<H: ComposerHost>(host: &mut H, batch: FileBatch, index: usize) {
 /// none.
 fn say<H: ComposerHost>(host: &mut H, id: ComposerId, unattached: &[Unattached]) {
     if !unattached.is_empty() {
-        ask(host, id, Asking::alert("Couldn’t Attach", said(unattached)));
+        tell(host, id, Alert::new("Couldn’t Attach", said(unattached)));
     }
 }
 

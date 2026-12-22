@@ -8,10 +8,11 @@ sources:
 
 # ส่งเมล (`ore_core::outbox`, `store/outbox.rs`, `app/outbox`, `features/outbox`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ตั้งเวลาส่ง](scheduling.md)
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์และรูปในข้อความ](files.md), [ตั้งเวลาส่ง](scheduling.md)
 
 เมลที่ส่งออกจาก Drafts ไปรอใน outbox ของ store แต่ละฉบับมี `Phase` และเปลี่ยนได้ทาง `outbox::step(&mut Phase, Event) -> Effect`
-ทางเดียว; store เก็บสิ่งที่ step ทิ้งไว้ app ทำ effect
+ทางเดียว; store เก็บสิ่งที่ step ทิ้งไว้ app ทำ effect. ที่ถามผู้ใช้ก่อนส่ง (ใหญ่เกิน, ว่าง, ลืมแนบ) composer ถามจบก่อนเมลมาถึงที่นี่ ทั้ง Send และ
+Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที่ใหญ่เกินจึงบอกได้ตอนที่ผู้ใช้ยังอยู่ ไม่ใช่วันจันทร์แปดโมงที่ตั้งเวลาไว้
 
 - **`Phase`** — `Held { until }` (รอให้ undo) → `Sending { tries, maybe_sent }` → ไปแล้ว (ออกจาก outbox, file สำเนาใน Sent ต่อ
   conversation) | `Retrying { at, tries, error, maybe_sent }` | `Unsent { tries, error, maybe_sent }`. `maybe_sent` ติดแล้วติดเลย:

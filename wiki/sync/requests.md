@@ -23,7 +23,8 @@ sources:
   ฐานใหม่ (`show_over`): flag ที่ตั้งที่นี่คงอยู่ไม่ว่า server เปลี่ยนตัวอื่นอย่างไร; ปฏิเสธ → ทิ้ง request เมลกลับไปแสดงตาม server
   พร้อมสิ่งที่รอวางทับ (rollback อัตโนมัติ ไม่ต้องเก็บ snapshot)
 - **`HOLD` (5 s)** — การเปลี่ยนรอก่อนขอ server พอให้กด Undo ทัน; DeleteForever ไม่รอ (undo ไม่ได้); `end_hold(now)` จบการรอของ
-  ทุกการเปลี่ยนและทุก draft ที่รอ upload เมื่อผู้ใช้หันไปจาก Ore หรือปิดมัน (ที่รอลองใหม่รอต่อ)
+  ทุกการเปลี่ยนและทุก draft ที่รอ upload เท่านี้เมื่อผู้ใช้หันไปจาก Ore หรือปิดมัน (ที่รอลองใหม่รอต่อ; draft ใหญ่รอนานกว่าและมีกติกาของ
+  ตัวเอง: [Drafts](../writing/drafts.md))
 - **`claim(account, now) -> Vec<Call>`** — สิ่งที่ถึงเวลา: การเปลี่ยนที่พ้น hold และไม่มี request นำหน้า กลายเป็น request;
   request/การลบที่ถึงรอบ; รวมเมลที่ขออย่างเดียวกันที่ try เดียวกันเป็น `Call { account, work, references, tries }` เดียว
   (`Work::Change(Change<RemoteMailboxId>)` หรือ `DeleteForever`). แจกครั้งเดียวจนกว่าจะ `answer`

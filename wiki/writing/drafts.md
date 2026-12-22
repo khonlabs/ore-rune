@@ -9,7 +9,7 @@ sources:
 
 # เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
 
-เกี่ยวข้อง: [Composer](composer.md), [ส่งเมล](sending.md)
+เกี่ยวข้อง: [Composer](composer.md), [ไฟล์และรูปในข้อความ](files.md), [ส่งเมล](sending.md)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
 
@@ -62,24 +62,15 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     (ญี่ปุ่น จีน เกาหลี) ก็เห็นอยู่ในกล่องแต่ field ยังไม่บอก `settle` จึงจบการประกอบ (`finish_composition`) ในทุก field ก่อน
     (`take_unfinished`) แล้วอ่านเฉพาะ field ที่เพิ่งจบหรือเพิ่งได้ชิป: draft ที่ไม่มีใครแตะไม่ถูกเก็บซ้ำ. คำและรูปแบบนั้นเป็นของผู้ใช้ ออกจาก draft
     ที่หายไปจาก Drafts แล้ว (`Saving::Left`) จึงยังเก็บมัน ส่วนชิปอย่างเดียวไม่
-- **รูปในเนื้อความ (`Draft::pictures`, `Mark::Picture`, `composer/pictures.rs`, `app/bodies/drafted.rs`)** — แบบ Gmail:
-  ปุ่ม Insert Photo (`composer-{n}-insert-photo`, dialog เลือกรูป) และไฟล์ที่ลากลงบนข้อความ (`Place::Text`) ที่เป็นรูปที่เมล
-  แสดงได้ (png, jpeg, gif, webp) ถูกวางตรง caret, ไฟล์อื่นแนบตามปกติ; ลากลงที่อื่นของ composer = แนบ (`Place::Files`)
-  - ⌘V (`pictures::pasted`, `on_input_paste` ของข้อความ): รูปอย่างเดียวบน clipboard (เช่น screenshot) วางตรง caret ชื่อ `image.png`
-    แบบ Gmail, ไฟล์ที่ copy มาไปทาง `Place::Text`; รูปที่มากับคำ (เช่นตารางที่ copy มา) วางเป็นคำตามปกติ.
-    คำที่ copy หรือ cut จาก composer หนึ่งไปวางในอีกอันพารูปของมันไปด้วย (`pictures::bring_along`: จาก composer ที่ยังเปิดอยู่ หรือ
-    จาก Drafts: `MailStore::drafted_picture`); รูปที่ไม่มีใครถือแล้ววางเป็นคำของมัน ไม่ใช่รูปที่ผู้รับเปิดไม่ได้
-  - รูปคือ `Mark::Picture(content_id)` ทับข้อความ `[image: ชื่อไฟล์]` (`picture_label`, แบบที่ Gmail เขียนรูปใน plain text) ซึ่ง
-    ในกล่องพิมพ์เป็น pill ของ Rune (`picture:{id}`, caret ข้ามทั้งก้อน, ลบทั้งก้อน) วาดด้วย `pill_inline_image` ตามขนาดจริงไม่เกิน
-    480 pt; ระหว่าง decode แสดงชื่อ. `Draft::new_picture_id` ไม่ซ้ำกับรูปของตัวเองหรือของเมลที่มันห่อ
-  - app decode รูปบน image worker ของ Rune (`Bodies::refresh_drafted` จาก `Dock::pictures()`) แล้วปล่อยเมื่อไม่มี composer ถือ
-  - ส่ง: `formatted::html` เขียน `<img src="cid:…">` แทนชื่อ (รูปที่อยู่ใต้ลิงก์กดได้), `builder` ใส่รูปที่ HTML อ้างจริงเป็น multipart/related (รูปที่ลบออก
-    จากข้อความแล้วไม่ไป); drafts และ Outbox เก็บรูป (`draft_picture` / `outbox_picture`, V22, `ore-store/src/pictures.rs`: เขียน
-    รูปใหม่ครั้งเดียวตาม Content-ID และลบที่ draft ไม่มีแล้ว)
-- **ถามก่อนส่ง (`Draft::doubt`, `leaving::go`, `Asking::SendAnyway`)** — แบบ Gmail: ส่งได้แล้วแต่อาจไม่ใช่ที่ตั้งใจ → ถามก่อน
-  (Send Anyway / Schedule Anyway หรือ Cancel กลับไปแก้): `Doubt::Empty` ไม่มี subject และไม่มีข้อความของผู้ใช้ (signature ไม่นับ,
-  ข้อความที่ forward หรือ quote นับ), `Doubt::NoFiles` ข้อความของผู้ใช้พูดถึงไฟล์แนบ (attached / attachment / enclosed, "แนบ"
-  ที่ไม่ใช่ แนบแน่น/แนบเนียน/แนบชิด; บรรทัด `>` ไม่นับ) แต่ไม่มีไฟล์. ถามหลังผ่านเรื่องผู้รับแล้ว ตอบแล้วไม่ถามซ้ำ (`Asked::Anyway`)
+- **ถามก่อนส่ง (`Draft::doubt(account)`, `leaving::go`, `Asking::SendAnyway`)** — ส่งได้แล้วแต่อาจไม่ใช่ที่ตั้งใจ → ถามก่อน (Send
+  Anyway / Schedule Anyway หรือ Cancel กลับไปแก้) ทีละข้อตามลำดับ: `Doubt::TooLarge` ใหญ่กว่าที่บริการของ account รับ
+  ([ไฟล์และรูปในข้อความ](files.md)), `Doubt::Empty` ไม่มี subject และไม่มีข้อความของผู้ใช้ (signature ไม่นับ, ข้อความที่ forward หรือ quote
+  นับ), `Doubt::NoFiles` ข้อความพูดถึงไฟล์แนบแต่ไม่มีไฟล์. ถามหลังผ่านเรื่องผู้รับแล้ว ตอบแล้วไม่ถามซ้ำ (`Asked::Anyway`)
+  - ใหญ่เกินเป็นคำถาม ไม่ใช่คำปฏิเสธ เพราะผู้ดูแลของ Google Workspace และ Microsoft 365 ตั้งขีดของตัวเองได้และ Ore ไม่มีทางเห็น;
+    Cancel เป็น default ของข้อนี้ข้อเดียว เพราะไปต่อแล้วมักถูกตีกลับ
+  - `NoFiles` เดาจากคำ (อังกฤษ: attach…, enclosed, PFA รวมที่สะกดผิดบ่อยอย่าง attachement; ไทย: แนบ, สิ่งที่ส่งมาด้วย) รูปในเนื้อความนับเป็นไฟล์;
+    บรรทัดที่ quote ไม่ว่าด้วย `>` หรือรูปแบบ Quote ไม่นับ; แนบที่แปลว่าชิด (แนบแน่น/เนียน/ชิด/สนิท) และประโยคที่บอกว่าไม่มี (ไม่มีไฟล์แนบ,
+    no attachment) ไม่นับ. `เเ` (เ สองตัว) อ่านเป็น `แ` เพราะพิมพ์กันบ่อยและหน้าตาเหมือนกัน. เดาผิดเสียแค่กดหนึ่งครั้ง จึงไม่ไล่ปิดทุกกรณี
 - **`Draft`** — field address เก็บ string ตามที่พิมพ์ address ที่ยังพิมพ์ไม่จบก็อยู่ครบ อ่านเป็น `Address` ตอนส่งเท่านั้น:
   `Draft::outgoing` → `OutgoingMessage` หรือ `Unsendable` (ไม่มีผู้รับ | entry ที่ไม่ใช่ address ทีละอัน | `NotFrom`: address ที่
   account ไม่ส่งจากแล้ว — ไม่ส่งในนามอื่นเงียบ ๆ ผู้ใช้เห็น From ใหม่ก่อน)
@@ -93,6 +84,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ข้าม account แล้ว signature ตามไป จนกว่าผู้ใช้จะแก้มัน; signature อย่างเดียวไม่นับเป็นเนื้อหา (`has_content`)
   - `Draft::take_up` — draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) เป็น draft ของ Ore ที่ไม่มี signature
     ให้ย้าย. รูปในเนื้อความของมันมาเป็นไฟล์แนบ (`start::taken_up`) และ composer บอก: Ore เขียนต่อเป็นคำ รูปจึงไม่มีที่ยืน แต่ไม่หาย
+  - save แรกของ draft ที่ take up แทนที่ต้นทางทั้งที่นี่และบน server จึงทำได้**เฉพาะเมื่ออ่านต้นทางได้ครบ** (`Original::is_whole`): body
+    หรือไฟล์ที่ไม่อยู่ที่นี่ถูกขอจาก server ก่อนหนึ่งครั้ง ยังขาดอยู่ → composer เริ่มเป็นสำเนาที่ไม่ผูกกับต้นทาง (`filed: None`) แล้วบอกว่าขาดอะไร
+    ต้นทางกับไฟล์ของมันอยู่ใน Drafts ตามเดิม และเปิดมันอีกครั้งคือเปิดตัวมัน ไม่ใช่สำเนา
 - **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
   conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม (flag ยังอยู่); draft
   ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)
@@ -100,28 +94,27 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - `save_draft(draft, taken_from, stamp)` — `Stamp` (เวลา + Message-ID) ของ save นั้นมาจาก app (`app::stamp`, unique สุ่ม)
   - draft ที่ไป (ทิ้ง, ส่ง — `queue` ใช้เวลาใน `Stamp`, หรือ draft ที่เขียนที่อื่นที่ take up มาแล้วย้ายไป account อื่น) ถูกลบจาก
     server ด้วยเมื่อ sync อยู่ (`doom` เหมือนลบถาวร) — ไม่กลับมาใน sync ถัดไป
-  - **upload (`store/uploads.rs`)** — account ที่เก็บ draft บน server (Drafts มีชื่อบน server): ทุก save มี `Upload { stamp, stage }`
-    รอ `HOLD` หลัง save ล่าสุด (`Again`) แล้ว `claim_saves(account, now)` แจก `DraftSave { copy: Draft::filed(account), stamp,
-    mailbox, flags, replacing: สำเนาเดิม, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(ชื่อ)` → สำเนาใหม่เป็นของ draft
-    (save ใหม่ระหว่างทาง → upload อีกครั้ง; draft ที่ไปแล้ว หรือย้ายไป account อื่นระหว่างทาง → สำเนาใหม่ถูก doom จาก account ที่
-    upload นั้นไป และคำตอบของมันไม่แตะ upload ของ account ใหม่), `Later` → ลองใหม่ทีหลัง, `Refused`
-    ของ save ล่าสุด → `Upload::Refused { why }`: draft อยู่ที่นี่ตามที่ save ไว้ ไม่มีใครแจกหรือเร่งมัน (`stage()` เป็น `None`)
-    จน save ครั้งถัดไปซึ่ง upload ใหม่; `Refused` ของ save ที่มี save ใหม่กว่าตามมาแล้ว → save ใหม่นั้นไปต่อ (อาจถูกเก็บ).
-    `Upload` = `Going { stamp, stage }` | `Refused { why }` — draft ที่ถูกปฏิเสธนับเป็น "กำลัง upload" (`is_uploading`) เพราะ
-    save ล่าสุดของมันอยู่ที่นี่เท่านั้น: สำเนาเก่าบน server (ถ้ามี) จึงไม่ทับมัน. `refused_drafts()` = draft ที่ถูกปฏิเสธและยัง file
-    ใน Drafts ของ account ใหม่สุดก่อน (`RefusedDraft { message, draft, why }`) — ย้ายออกจาก Drafts (เช่นลง Trash) คือปล่อยมันแล้ว
-    draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
-  - ออกจากหน้าต่าง Ore ไป app อื่น หรือปิด Ore: `end_hold` จบการรอ `HOLD` ของ upload ด้วย (`release_uploads`: ที่ล้มมาแล้วรอ
-    รอบของมันตามเดิม) และการปิดรอ draft ที่กำลังไป (`has_unsent`) เท่ากับที่รอการเปลี่ยนอื่น — draft ที่เพิ่งเขียนจึงอยู่ที่โทรศัพท์
-    เมื่อผู้ใช้ลุกจากเครื่อง ไม่ใช่เมื่อเปิด Ore ครั้งหน้า
+  - **upload (`store/uploads.rs`)** — account ที่เก็บ draft บน server (Drafts มีชื่อบน server): ทุก save มี `Upload::Going { stamp,
+    hold, stage }` แล้ว `claim_saves(account, now)` แจก `DraftSave { copy: Draft::filed(account), stamp, mailbox, flags, replacing:
+    สำเนาเดิม, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(ชื่อ)` → สำเนาใหม่เป็นของ draft (save ใหม่ระหว่างทาง → upload
+    อีกครั้ง; draft ที่ไปแล้ว หรือย้ายไป account อื่นระหว่างทาง → สำเนาใหม่ถูก doom จาก account ที่ upload นั้นไป และคำตอบของมันไม่แตะ
+    upload ของ account ใหม่), `Later` → ลองใหม่ทีหลัง, `Refused` ของ save ล่าสุด → `Upload::Refused { why }`: draft อยู่ที่นี่ตามที่
+    save ไว้ ไม่มีใครแจกหรือเร่งมัน (`stage()` เป็น `None`) จน save ครั้งถัดไป; `Refused` ของ save ที่มี save ใหม่กว่าตามมาแล้ว →
+    save ใหม่นั้นไปต่อ (อาจถูกเก็บ). draft ที่ถูกปฏิเสธนับเป็น "กำลัง upload" (`is_uploading`) เพราะ save ล่าสุดของมันอยู่ที่นี่เท่านั้น:
+    สำเนาเก่าบน server (ถ้ามี) จึงไม่ทับมัน. `refused_drafts()` = draft ที่ถูกปฏิเสธและยัง file ใน Drafts ของ account ใหม่สุดก่อน
+    (`RefusedDraft { message, draft, why }`) — ย้ายออกจาก Drafts (เช่นลง Trash) คือปล่อยมันแล้ว. draft ที่ take up จาก server
+    แล้ว save ที่นี่แทนสำเนานั้นบน server
+  - **รอเท่าไรก่อน upload (`Hold`, `store/uploads/holding.rs`)** — ทุกบริการรับ draft ทั้งฉบับทุกครั้ง ข้อความที่แนบหนัง 20 MB จึงส่งหนังนั้น
+    ซ้ำทุกครั้งที่หยุดพิมพ์ถ้ารอแค่ `HOLD`. ที่รอหลัง save ล่าสุดจึงโตตามขนาด: 5 s ต่อ MB ไม่ต่ำกว่า `HOLD` และไม่เกิน 5 นาที; คนที่ไม่หยุดพิมพ์เลย
+    ยังได้ upload ภายในสามเท่าของที่รอ (อย่างน้อยหนึ่งนาที) นับจาก save แรกที่ server ยังไม่มี (`Hold::Writing { since }`)
+    - ปิด composer, ปิด Ore (`leaving::leave` → `MailStore::finish_draft`) → `Hold::Done`: ไปทันที หรือทันทีที่ save ก่อนหน้าได้คำตอบ
+    - หันไป app อื่น (`end_hold`) ปล่อยเฉพาะ draft ที่รอเท่าการเปลี่ยนอื่น: draft ใหญ่ยังเขียนไม่จบ และสลับหน้าต่างไปมาไม่ควรส่งหนังทุกครั้ง;
+      ที่ล้มมาแล้วรอรอบของมันตามเดิม. การปิด Ore รอ draft ที่กำลังไป (`has_unsent`) เท่ากับที่รอการเปลี่ยนอื่น
+    - ใหญ่กว่าที่บริการรับ → `Refused` ทันทีโดยไม่ส่งอะไร ทุก save จนกว่าจะเล็กลง; ขีดที่ผู้ดูแลองค์กรตั้งได้ (Microsoft 365) ถาม server
+      หนึ่งครั้ง แล้วคำตอบนั้นใช้ต่อจนกว่าจะเล็กลง
+    - `Hold` ไม่ลง disk: ไม่มีใครเขียนอะไรอยู่ตอน Ore เปิด เวลาใน `stage` ที่เก็บไว้พอแล้ว
   - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
     `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
-- **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทีละไฟล์บน worker
-  ของ batch นั้น (`Attaching`) แล้ว `composer::attach(batch, index, read)` ทันทีที่แต่ละไฟล์อ่านเสร็จ; ระหว่างนั้น chip แสดงชื่อ
-  และ × (`coming-{attempt}-{index}-stop`) ให้หยุดไฟล์ที่ช้า (`Writing::stop`: ไม่รอแล้ว มาทีหลังก็ทิ้ง) และส่งรอจนไฟล์ที่ยังรออยู่
-  มาครบ (`Coming { files, unattached }`); ที่แนบไม่ได้ (`Unattached`) เก็บไว้บอกรวมในประโยคเดียวเมื่อไฟล์สุดท้ายของ batch มาหรือ
-  ถูกหยุด: อ่านไม่ได้ (รวม folder, pipe, device — ดู metadata ก่อนเปิด เพราะ pipe
-  ไม่มีวันจบและจะค้างทั้ง batch) | ใหญ่เกิน `OutgoingAttachment::LARGEST` (150 MB, อ่านไม่เกินนั้นแม้ไฟล์โตระหว่างอ่าน)
 - **`mailto:`** — `ore_mime::mailto::parse` อ่านแค่ to/cc/bcc/subject/body (ไม่รับ attach: ลิงก์ส่งไฟล์ออกจากเครื่องไม่ได้;
   control character ใน field ผู้รับทิ้งทั้ง field จึงเริ่ม header เองไม่ได้) → `App::write_to`:
   - ลิงก์ในเมล: `open_link` ส่ง `Destination::Mail` มาที่นี่แทนการเปิดด้วย app อื่น

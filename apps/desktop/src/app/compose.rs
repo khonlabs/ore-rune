@@ -14,7 +14,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::selection::Event;
 use ore_core::{
-    AccountId, Answer, Draft, DraftId, Message, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk,
+    AccountId, Answer, Draft, DraftId, Message, MessageId, OutgoingAttachment, OutgoingMessage, Platform, Prefill,
+    Scope, file_risk,
 };
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Quit, Request, Unattached};
@@ -98,7 +99,7 @@ fn read_file(path: &Path) -> Result<OutgoingAttachment, Unattached> {
 /// read to its end (a folder, or a pipe or device, which would hold its whole batch up for good),
 /// or it is larger than a message can carry.
 fn read_bytes(path: &Path, name: &str) -> Result<Vec<u8>, Unattached> {
-    let largest = OutgoingAttachment::LARGEST;
+    let largest = OutgoingMessage::MOST_FILES;
     let unreadable = || Unattached::Unreadable(name.to_owned());
     let too_large = || Unattached::TooLarge(name.to_owned());
     // Looked at before it is opened: opening a pipe waits for whoever writes to it.
@@ -325,6 +326,11 @@ impl App {
     pub(crate) fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
         let saved = self.store.save_draft(draft, filed, stamp(format::now()));
         saved.map_err(|err| self.tell(format!("Couldn’t keep your draft: {err}."))).ok()
+    }
+
+    /// Has draft `id`, whose composer closed, go to its server without waiting for more of it.
+    pub(crate) fn finish_draft(&mut self, id: &DraftId) {
+        self.store.finish_draft(id, format::now());
     }
 
     /// Throws draft `id` away, and `filed`, the draft written elsewhere it was taken up from. What

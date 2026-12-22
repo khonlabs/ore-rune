@@ -41,6 +41,10 @@ impl ComposerHost for App {
         App::save_draft(self, draft, filed)
     }
 
+    fn finish_draft(&mut self, id: &DraftId) {
+        App::finish_draft(self, id);
+    }
+
     fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {
         App::discard_draft(self, id, filed);
     }

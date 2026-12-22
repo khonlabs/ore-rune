@@ -388,12 +388,12 @@ impl Writing {
     }
 
     /// Takes up what the person typed ahead of its start in `ahead`: it goes on in `field`, where they
-    /// typed it, the caret where it was in it. Kept at once ([`Event::Changed`]), as it was kept
-    /// nowhere yet. A word they still compose there is finished, as in any field left.
-    pub(crate) fn take_up(&mut self, field: Field, mut ahead: TextEdit) -> Effect {
+    /// typed it, the caret where it was in it. A word they still compose there is finished, as in any
+    /// field left. True when that changed it: it is kept nowhere yet.
+    pub(crate) fn take_up(&mut self, field: Field, mut ahead: TextEdit) -> bool {
         ahead.finish_composition();
         if ahead.text.is_empty() {
-            return Effect::None;
+            return false;
         }
         let edit = self.edit_mut(field);
         let (start, _) = edit.range();
@@ -403,7 +403,7 @@ impl Writing {
             recipients::chip(self.edit_mut(field), false);
         }
         self.resume = field;
-        if self.take(field) { self.saving.step(Event::Changed) } else { Effect::None }
+        self.take(field)
     }
 
     /// Puts `text` in the message over `target` at `now`, as one step ⌘Z takes back, and selects

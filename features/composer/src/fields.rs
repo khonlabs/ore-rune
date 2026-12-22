@@ -331,7 +331,7 @@ fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, l
         .iter()
         .find(|account| account.id == writing.draft.account)
         .map(|account| choice(account.id, &account.sender(&writing.draft.from).email));
-    let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::From));
+    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::From));
     let select = Select::options(id.key("from"), &options)
         .current(current.as_deref())
         .label("From")
@@ -366,7 +366,7 @@ fn choose_from<H: ComposerHost>(host: &mut H, id: ComposerId, choice: &str, now:
 }
 
 fn toggle_from<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::From));
+    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::From));
     if open { stop_asking(host, id) } else { ask(host, id, Asking::From) }
 }
 

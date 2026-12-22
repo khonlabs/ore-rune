@@ -6,7 +6,7 @@
 //! with its copy on its server, an upload with its draft.
 
 use ore_core::{
-    AccountId, Change, Changes, Deletion, Flags, MailboxId, MessageId, Refile, RemoteRef, Request, Stage, Stamp,
+    AccountId, Change, Changes, Deletion, Flags, Hold, MailboxId, MessageId, Refile, RemoteRef, Request, Stage, Stamp,
     Timestamp, Upload,
 };
 use rusqlite::{Connection, Transaction, params};
@@ -94,7 +94,7 @@ fn upload(tx: &Transaction<'_>, message: MessageId, upload: Option<&Upload>) -> 
         Ok(())
     };
     match upload {
-        Some(Upload::Going { stamp, stage }) => {
+        Some(Upload::Going { stamp, hold: _, stage }) => {
             forget("refused_draft")?;
             let (tag, at, tries) = columns(stage);
             tx.prepare_cached(
@@ -119,7 +119,8 @@ fn upload(tx: &Transaction<'_>, message: MessageId, upload: Option<&Upload>) -> 
 }
 
 /// Where uploading each draft written here stood, by the message it is filed as: those on their
-/// way, then those refused.
+/// way, then those refused. None is being written as Ore opens, so none waits for more of it than
+/// it did already.
 pub(crate) fn uploads(connection: &Connection) -> Result<Vec<(MessageId, Upload)>, Error> {
     let mut uploads = Vec::new();
     let mut statement =
@@ -128,7 +129,7 @@ pub(crate) fn uploads(connection: &Connection) -> Result<Vec<(MessageId, Upload)
     while let Some(row) = rows.next()? {
         let stamp = Stamp { date: timestamp(row.get(1)?)?, unique: unique(&row.get::<_, String>(2)?)? };
         let stage = stage(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?;
-        uploads.push((MessageId(id(row.get(0)?)?), Upload::Going { stamp, stage }));
+        uploads.push((MessageId(id(row.get(0)?)?), Upload::Going { stamp, hold: Hold::Done, stage }));
     }
     let mut statement = connection.prepare("SELECT message, why FROM refused_draft ORDER BY message")?;
     let mut rows = statement.query([])?;

@@ -45,6 +45,30 @@ fn a_message_on_this_computer_starts_its_composer_from_what_the_disk_read() {
 }
 
 #[test]
+fn a_message_whose_body_is_here_but_not_its_file_is_asked_of_its_server_once() {
+    let composer = 1;
+    let mut originals = Originals::default();
+    opened(&mut originals, composer, PLANS);
+    let fileless = Original { files: Vec::new(), missing: vec!["plan.pdf".to_owned()], ..whole() };
+    assert_eq!(originals.step(Event::Read(composer, fileless.clone())), [Effect::Download(PLANS)], "it has the file");
+    originals.step(Event::Downloaded { message: PLANS, came: true });
+    assert_eq!(originals.step(Event::Read(composer, whole())), [Effect::Start(composer, whole())]);
+
+    // Read again without it, or not given by the server, it starts without the file.
+    opened(&mut originals, composer, PLANS);
+    originals.step(Event::Read(composer, fileless.clone()));
+    originals.step(Event::Downloaded { message: PLANS, came: true });
+    assert_eq!(
+        originals.step(Event::Read(composer, fileless.clone())),
+        [Effect::Start(composer, fileless.clone())],
+        "asked once"
+    );
+    opened(&mut originals, composer, PLANS);
+    originals.step(Event::Read(composer, fileless.clone()));
+    assert_eq!(originals.step(Event::Downloaded { message: PLANS, came: false }), [Effect::Start(composer, fileless)]);
+}
+
+#[test]
 fn a_message_whose_body_isnt_here_is_asked_of_its_server_then_read_again() {
     let composer = 1;
     let mut originals = Originals::default();

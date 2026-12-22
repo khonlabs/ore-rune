@@ -4,6 +4,7 @@ use ore_core::{
 };
 
 use super::*;
+use crate::asking::ask;
 use crate::leaving::{close, let_go, send};
 use crate::start::{Original, Request};
 use crate::tests::{Host, added, message};
@@ -22,13 +23,13 @@ fn draft(host: &Host, id: ComposerId) -> &Draft {
 }
 
 fn asked(host: &Host, id: ComposerId) -> Option<&Asking> {
-    host.dock.composer(id)?.asking.as_ref()
+    host.dock.composer(id)?.questions.asked()
 }
 
 /// The alert composer `id` shows: its title and message.
 fn said(host: &Host, id: ComposerId) -> (&str, &str) {
     match asked(host, id) {
-        Some(Asking::Alert { title, message, .. }) => (title, message),
+        Some(Asking::Alert(Alert { title, message, .. })) => (title, message),
         other => panic!("no alert but {other:?}"),
     }
 }
@@ -108,6 +109,7 @@ fn with_no_account_left_a_message_is_kept_nowhere_until_one_is_added() {
     assert_eq!(host.saves, 0, "nowhere to keep it");
     assert!(!follow_accounts(&mut host), "nowhere to go");
 
+    crate::asking::stop_asking(&mut host, id);
     close(&mut host, id);
     assert!(matches!(asked(&host, id), Some(Asking::Close)), "closing it unkept asks first");
 

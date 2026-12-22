@@ -87,6 +87,9 @@ pub trait ComposerHost: 'static {
     /// couldn't be: in place of `filed`, the draft written elsewhere it was taken up from, while that
     /// is there.
     fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId>;
+    /// The person is done with draft `id` for now, its composer closed: what is kept of it can go to
+    /// its server without waiting for more.
+    fn finish_draft(&mut self, id: &DraftId);
     /// Throws draft `id` away: what is kept of it goes, here and on the server, and so does `filed`,
     /// the draft written elsewhere it was taken up from.
     fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>);

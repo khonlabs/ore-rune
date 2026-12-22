@@ -22,6 +22,8 @@ pub(crate) struct Host {
     pub(crate) file_reads: Vec<(FileBatch, Vec<PathBuf>)>,
     /// How many times a draft was kept.
     pub(crate) saves: usize,
+    /// Each draft whose composer the person was done with.
+    pub(crate) finished: Vec<DraftId>,
     pub(crate) sent: Vec<Draft>,
     /// Each message scheduled, with when it goes.
     pub(crate) scheduled: Vec<(Draft, Timestamp)>,
@@ -47,6 +49,7 @@ impl Host {
             reads: Vec::new(),
             file_reads: Vec::new(),
             saves: 0,
+            finished: Vec::new(),
             sent: Vec::new(),
             scheduled: Vec::new(),
             assistant: ore_ai::Setup::default(),
@@ -87,6 +90,10 @@ impl ComposerHost for Host {
     fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
         self.saves += 1;
         Some(self.store.save_draft(draft, filed, fixture::stamp(fixture::DAY0)).unwrap())
+    }
+
+    fn finish_draft(&mut self, id: &DraftId) {
+        self.finished.push(id.clone());
     }
 
     fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {

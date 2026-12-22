@@ -239,13 +239,13 @@ fn ways<H: ComposerHost>(host: &H, composer: &Composer, k: &Kit, layer: &mut Vec
         .child(icon(glyph, 16.0).color(k.c.icon_muted))
         .child(icon(k.glyph.chevron_down, 12.0).color(k.c.icon_muted))
         .on_press(move |host: &mut H| {
-            let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::Answering));
+            let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::Answering));
             if open { stop_asking(host, id) } else { ask(host, id, Asking::Answering) }
         });
     let menu = Menu::new(id.key("ways"))
         .label("Type of Response")
         .trigger(k.interactive(trigger))
-        .open(matches!(composer.asking, Some(Asking::Answering)))
+        .open(matches!(composer.questions.asked(), Some(Asking::Answering)))
         .on_close(move |host: &mut H| stop_asking(host, id));
     let items = WAYS.iter().map(|&(answer, glyph, label, key)| {
         let item = MenuItem::new(label).key(id.key(key)).icon(glyph).radio(answering == Some(answer));

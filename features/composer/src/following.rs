@@ -13,7 +13,7 @@
 use ore_core::{Account, AccountId, MailStore, MailboxRole, MessageId};
 
 use crate::answering::Carrying;
-use crate::asking::{Asking, ask, stop_asking};
+use crate::asking::{Alert, Asking, stop_asking, tell};
 use crate::autosave::{Effect, Event};
 use crate::dock::{Composer, ComposerId, Opened};
 use crate::{ComposerHost, save, start};
@@ -62,7 +62,7 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
             (true, false) => moved.clone(),
             (false, _) => format!("The account of the message this one forwards has been removed. {without}"),
         };
-        ask(host, id, Asking::alert("Account Removed", message));
+        tell(host, id, Alert::new("Account Removed", message));
     }
 }
 
@@ -109,8 +109,8 @@ fn keep_unkept<H: ComposerHost>(host: &mut H) -> bool {
         }
         let Some(composer) = host.dock_mut().composer_mut(id) else { continue };
         // Kept now, it no longer asks whether to close it unkept.
-        if matches!(composer.asking, Some(Asking::Close)) {
-            composer.asking = None;
+        if matches!(composer.questions.asked(), Some(Asking::Close)) {
+            composer.questions.settle();
             kept = true;
         }
         if composer.writing_mut().map(|writing| writing.saving.step(Event::SomewhereToKeep)) == Some(Effect::Save) {
@@ -141,9 +141,9 @@ pub(crate) fn follow_drafts<H: ComposerHost>(host: &mut H) -> bool {
         }
         let Some(composer) = host.dock_mut().composer_mut(id) else { continue };
         let asks = composer.writing().is_some_and(|writing| writing.has_left() && writing.draft.has_content());
-        match &composer.asking {
-            None if asks => composer.asking = Some(Asking::Left),
-            Some(Asking::Left) if !asks => composer.asking = None,
+        match composer.questions.asked() {
+            None if asks => composer.questions.ask(Asking::Left),
+            Some(Asking::Left) if !asks => _ = composer.questions.settle(),
             _ => continue,
         }
         changed = true;
@@ -188,7 +188,7 @@ fn leave_what_went<H: ComposerHost>(host: &mut H) -> bool {
                 "{address} is no longer one of this account’s addresses. The message will be sent from {} instead.",
                 account.email
             );
-            ask(host, id, Asking::alert("From Address Unavailable", message));
+            tell(host, id, Alert::new("From Address Unavailable", message));
         }
     }
     changed

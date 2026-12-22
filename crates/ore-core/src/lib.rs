@@ -47,6 +47,7 @@ pub mod sync;
 pub mod thread_search;
 mod unsubscribe;
 mod upload;
+mod weight;
 
 pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias, SortedSender};
 pub use address::{
@@ -89,4 +90,5 @@ pub use store::{
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;
 pub use unsubscribe::Unsubscribe;
-pub use upload::{DraftSave, RefusedDraft, SaveOutcome, Upload};
+pub use upload::{DraftSave, Hold, RefusedDraft, SaveOutcome, Upload};
+pub use weight::{LimitSetBy, MessageLimit};

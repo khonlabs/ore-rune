@@ -4,10 +4,11 @@ use std::sync::mpsc::Receiver;
 use ore_core::document::Href;
 use ore_core::{
     Account, AccountId, Action, Address, Answer, Attachments, Body, Flags, Header, InlineImage, MailIntent,
-    MailboxRole, MessageId, OutgoingAttachment, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    ServerError, Timestamp, fixture,
+    MailboxRole, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
 use ore_feature_composer::{self as composer, Request};
+use ore_mime::builder::{Purpose, build};
 use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
 use rune::{Key, QuitReason, QuitResponse, Runtime};
@@ -346,7 +347,7 @@ fn what_is_no_file_or_too_large_to_send_is_said_and_holds_nothing_up() {
     std::fs::create_dir(&photos).unwrap();
     // As large as it says, without taking the room.
     let film = folder.path().join("film.mov");
-    std::fs::File::create(&film).unwrap().set_len(OutgoingAttachment::LARGEST + 1).unwrap();
+    std::fs::File::create(&film).unwrap().set_len(OutgoingMessage::MOST_FILES + 1).unwrap();
     let agenda = folder.path().join("agenda.txt");
     std::fs::write(&agenda, "10:00 design review").unwrap();
     let dropped = vec![photos, film, agenda];
@@ -605,4 +606,27 @@ fn a_message_opened_and_answered_at_once_downloads_once_for_both() {
     click(&mut rt, &woken, "composer-1-quoted");
     assert!(texts(&rt).iter().filter(|text| text.contains("the budget on the last")).count() >= 2, "shown and quoted");
     assert_eq!(server.calls(), before + 1, "downloaded once");
+}
+
+/// What Ore says a message comes to is what its builder makes of it, near enough to hold against what
+/// a service takes.
+#[test]
+fn a_message_comes_to_what_it_is_said_to() {
+    let file = |mime_type: &str, data: Vec<u8>| OutgoingAttachment {
+        name: "a file".to_owned(),
+        mime_type: mime_type.to_owned(),
+        data: data.into(),
+    };
+    let mail = "Subject: Lunch\r\n\r\nFriday?\r\n".repeat(20_000);
+    let message = OutgoingMessage {
+        from: Address::new("Nok", "nok@ore.example"),
+        to: vec![Address::new("Ploy", "ploy@ore.example")],
+        subject: "แผนงานประจำเดือน".to_owned(),
+        text: "ส่งแผนงานมาให้ครับ\n".repeat(2_000),
+        attachments: vec![file("application/pdf", vec![7; 1_000_000]), file("message/rfc822", mail.into_bytes())],
+        ..OutgoingMessage::default()
+    };
+    let built = build(&message, Purpose::Transmission, fixture::stamp(fixture::DAY0)).bytes.len() as f64;
+    let said = message.sent_size() as f64;
+    assert!((said / built - 1.0).abs() < 0.02, "said to be {said} bytes, it is {built}");
 }

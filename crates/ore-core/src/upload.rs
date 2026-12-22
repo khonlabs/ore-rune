@@ -1,8 +1,7 @@
 //! Drafts written here on their way to their account's server, so the person finds them in Drafts
 //! on every device. Each save of a draft is uploaded whole, in place of the copy the server had:
-//! a moment after the save ([`HOLD`](crate::request::HOLD)), so a run of saves goes as one, and
-//! only once the server has the save before it, so a draft is on its way at most once at a time.
-//! Whoever talks to the server takes what is due as [`DraftSave`]s and answers each with a
+//! a while after the save ([`Hold`]), so a run of saves goes as one, and only once the server has
+//! the save before it, so a draft is on its way at most once at a time. Whoever talks to the server takes what is due as [`DraftSave`]s and answers each with a
 //! [`SaveOutcome`] ([`MailStore::claim_saves`](crate::MailStore::claim_saves),
 //! [`MailStore::answer_save`](crate::MailStore::answer_save)).
 //!
@@ -10,16 +9,21 @@
 //! any other: one an upload left on the server without Ore hearing so (a try in doubt) is
 //! deleted from the server, and one that comes from no draft here is a draft written elsewhere.
 
+use jiff::{SignedDuration, Timestamp};
+
+use crate::request::HOLD;
 use crate::{AccountId, Draft, Flags, MessageId, OutgoingMessage, RemoteMailboxId, RemoteRef, Stage, Stamp};
 
 /// A draft written here whose latest save its server lacks, and why it lacks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Upload {
     /// The save is on its way: `stamp` makes its copy its own (when it was saved, and its
-    /// Message-ID), and `stage` says where uploading it stands.
-    Going { stamp: Stamp, stage: Stage },
-    /// The server won't keep it, for `why` (too large, say). It stays here as saved, waiting in
-    /// the Outbox for the person to open or let go, and goes up again when it is next saved.
+    /// Message-ID), `hold` says what it waits for before it goes, and `stage` where uploading it
+    /// stands.
+    Going { stamp: Stamp, hold: Hold, stage: Stage },
+    /// The server won't keep it, for `why` (too large, say), or would take none that large. It stays
+    /// here as saved, waiting in the Outbox for the person to open or let go, and goes up again when
+    /// it is next saved, unless it is as large as before.
     Refused { why: String },
 }
 
@@ -31,6 +35,69 @@ impl Upload {
             Self::Refused { .. } => None,
         }
     }
+}
+
+/// What the save of a draft waits for before it is uploaded, for the saves after it to go with it.
+/// As a draft goes up whole, one with a film attached would send the film again at every pause in
+/// writing: the more there is to send, the longer it waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// The person is writing it. `since` is when the first save was made that its server wasn't
+    /// sent, or when it was sent the last one: who never stops writing has it kept there all the
+    /// same, so many times the hold after that.
+    Writing { since: Timestamp },
+    /// The person is done with it for now, its composer closed: it waits for nothing.
+    Done,
+}
+
+/// How long a draft waits for each megabyte it comes to.
+const HOLD_FOR_EACH_MB: SignedDuration = SignedDuration::from_secs(5);
+/// The longest a draft waits after a save, however large.
+const LONGEST_HOLD: SignedDuration = SignedDuration::from_mins(5);
+/// How many holds a draft waits for the person to stop writing, and the least that comes to.
+const HOLDS_WAITED: i32 = 3;
+const LEAST_WAITED: SignedDuration = SignedDuration::from_mins(1);
+
+impl Hold {
+    /// The hold once the draft is saved again, at `now`: the person is writing it, and has been
+    /// since before if they were.
+    pub(crate) fn goes_on(self, now: Timestamp) -> Self {
+        match self {
+            Self::Writing { .. } => self,
+            Self::Done => Self::Writing { since: now },
+        }
+    }
+
+    /// The hold once the draft's latest save is handed out, at `now`.
+    pub(crate) fn handed_out(self, now: Timestamp) -> Self {
+        match self {
+            Self::Writing { .. } => Self::Writing { since: now },
+            Self::Done => Self::Done,
+        }
+    }
+
+    /// Until when a save made at `saved` waits, of a draft that comes to `size` bytes.
+    pub(crate) fn until(self, saved: Timestamp, size: u64) -> Timestamp {
+        match self {
+            Self::Writing { since } => {
+                let hold = hold_for(size);
+                (saved + hold).min(since + (hold * HOLDS_WAITED).max(LEAST_WAITED))
+            }
+            Self::Done => saved,
+        }
+    }
+}
+
+/// How long the save of a draft that comes to `size` bytes waits for the next one.
+fn hold_for(size: u64) -> SignedDuration {
+    let megabytes = i32::try_from(size / 1_000_000).unwrap_or(i32::MAX);
+    HOLD_FOR_EACH_MB.checked_mul(megabytes).unwrap_or(LONGEST_HOLD).clamp(HOLD, LONGEST_HOLD)
+}
+
+/// Whether a draft that comes to `size` bytes waits no longer than any other change does. A larger
+/// one isn't sent whenever the person looks at another app and comes back to go on writing.
+pub(crate) fn is_light(size: u64) -> bool {
+    hold_for(size) == HOLD
 }
 
 /// A draft written here that its server refused to keep, as the Outbox lists it.
@@ -75,3 +142,6 @@ pub enum SaveOutcome {
     /// when it is next saved.
     Refused(String),
 }
+
+#[cfg(test)]
+mod tests;
