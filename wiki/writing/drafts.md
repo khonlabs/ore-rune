@@ -104,8 +104,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     server ด้วยเมื่อ sync อยู่ (`doom` เหมือนลบถาวร) — ไม่กลับมาใน sync ถัดไป
   - **upload (`store/uploads.rs`)** — account ที่เก็บ draft บน server (Drafts มีชื่อบน server): ทุก save มี `Upload { stamp, stage }`
     รอ `HOLD` หลัง save ล่าสุด (`Again`) แล้ว `claim_saves(account, now)` แจก `DraftSave { copy: Draft::filed(account), stamp,
-    mailbox, flags, replacing: สำเนาเดิม, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(ชื่อ)` → สำเนาใหม่เป็นของ draft
-    (save ใหม่ระหว่างทาง → upload อีกครั้ง; draft ที่ไปแล้ว หรือย้ายไป account อื่นระหว่างทาง → สำเนาใหม่ถูก doom จาก account ที่
+    mailbox, flags, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(ชื่อ)` → สำเนาใหม่เป็นของ draft และสำเนาเดิมถูก `doom`:
+    ลบจาก server เป็นคำขอลบของมันเอง ขอซ้ำจนสำเร็จ. **อย่าลบสำเนาเดิมใน upload เดียวกัน**: ลบไม่สำเร็จแล้วชื่อของสำเนาใหม่ที่ server เก็บไปแล้วหายไปด้วย
+    draft จึงถูก upload ซ้ำทุกครั้งที่ลองใหม่ (save ใหม่ระหว่างทาง → upload อีกครั้ง; draft ที่ไปแล้ว หรือย้ายไป account อื่นระหว่างทาง → สำเนาใหม่ถูก doom จาก account ที่
     upload นั้นไป และคำตอบของมันไม่แตะ upload ของ account ใหม่), `Later` → ลองใหม่ทีหลัง, `Refused`
     ของ save ล่าสุด → `Upload::Refused { why }`: draft อยู่ที่นี่ตามที่ save ไว้ ไม่มีใครแจกหรือเร่งมัน (`stage()` เป็น `None`)
     จน save ครั้งถัดไปซึ่ง upload ใหม่; `Refused` ของ save ที่มี save ใหม่กว่าตามมาแล้ว → save ใหม่นั้นไปต่อ (อาจถูกเก็บ).

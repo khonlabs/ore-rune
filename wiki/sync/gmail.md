@@ -72,7 +72,7 @@ sources:
     10,000 ฉบับใช้ไม่กี่ร้อย unit
   - เปลี่ยน (`changing`) — `Call` หนึ่งเป็น `Relabel { add, remove }` (flag เป็น Unread/Starred, ที่เหลือ file เมล รวม Spam
     และ Trash ที่เป็น label ธรรมดา), Sent/Drafts/All Mail ไม่ส่ง (Gmail file เอง), `Refile::To` เอาออกจากทุก label ที่ file เมล
-    นอกจากที่ย้ายไป, `DeleteForever` → draft ลบจริงด้วย `drafts.delete` (scope `gmail.modify` ทำได้; ที่อยู่ใน Trash แล้วก็หาเจอ
+    นอกจากที่ย้ายไป, `DeleteForever` → draft ลบจริงด้วย `drafts.delete` (id ของ draft จาก `drafts.list` ครั้งเดียวต่อ call; scope `gmail.modify` ทำได้; ที่อยู่ใน Trash แล้วก็หาเจอ
     ด้วย `includeSpamTrash`), เมลอื่นเข้า Trash ออกจาก Spam และ Inbox (scope นั้นลบถาวรไม่ได้, Gmail ลบเองหลัง 30 วัน: `Deletion::Trashed`);
     ส่งเป็น request เดียวต่อ call: เมลเดียว `messages/{id}/modify`, หลายฉบับ `messages/batchModify` (ไม่เกิน 1,000 ฉบับต่อครั้ง)
     — ห้ามแยกเป็น request ต่อฉบับใน batch: Gmail ติด label ที่ conversation ด้วย และเอาออกจาก conversation เมื่อเมลฉบับสุดท้าย
@@ -80,8 +80,9 @@ sources:
     เป็น conversation) ทั้งที่ไม่มีเมลไหนอยู่ใน Inbox แล้ว; ทำซ้ำไม่เกินครั้งเดียว, Gmail ไม่เปลี่ยนชื่อเมล; เมลที่หาย: `modify`
     ได้ 404 → ข้าม, `batchModify` ถูกปฏิเสธ (404 / `Refused`) → ถามว่ายังมีฉบับไหน (`messages::held`, GET `minimal` ใน batch)
     แล้วขอใหม่กับฉบับที่ยังมี (ชุดเล็กลงทุกรอบ), ทุกฉบับยังอยู่ → คำปฏิเสธนั้น; ถูกปฏิเสธเพราะ label ที่ถูกลบไปแล้ว → list label ใหม่
-    ตัดที่หายออกจาก `remove` แล้วขออีกครั้ง (label ที่จะ *ใส่* หายไป → ปฏิเสธตามเดิม); draft = upload `/drafts` แล้วลบ draft ที่มันแทน
-    (หา id ของ draft จาก `drafts.list`); Gmail ไม่รับ flag พร้อม draft (`Provider::flags_kept`: อ่านแล้ว ไม่ติดดาว) ดาวจึงขอทีหลังแบบการเปลี่ยนอื่น;
+    ตัดที่หายออกจาก `remove` แล้วขออีกครั้ง (label ที่จะ *ใส่* หายไป → ปฏิเสธตามเดิม); draft = upload `/drafts` เป็น draft ใหม่ทุก save
+    (ไม่ใช้ `drafts.update`: Gmail ให้ message id ใหม่ทุกครั้งอยู่ดี, ต้องรู้ id ของ draft ซึ่งได้จาก `drafts.list` เท่านั้น, และมันเขียนทับสิ่งที่ผู้ใช้แก้จากที่อื่น),
+    draft เดิมลบด้วย `DeleteForever`; Gmail ไม่รับ flag พร้อม draft (`Provider::flags_kept`: อ่านแล้ว ไม่ติดดาว) ดาวจึงขอทีหลังแบบการเปลี่ยนอื่น;
     reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว
     `{…}` ไม่เกิน 20 อัน: เมลที่ตอบอาจถูกลบไปแล้ว)
   - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address

@@ -11,8 +11,7 @@
 //! where that is refuses the call, rather than say it was done.
 //!
 //! A draft is filed in Gmail's Drafts, which files it in All Mail too, where it is named: the
-//! newest message All Mail gave since that carries its Message-ID. The copy it replaces is
-//! deleted for good.
+//! newest message All Mail gave since that carries its Message-ID.
 
 use std::collections::BTreeMap;
 
@@ -195,13 +194,12 @@ fn delete_through_trash<D: Dial>(
     Ok(carried)
 }
 
-/// Files `source`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft, then deletes
-/// the copy it replaces for good: the name it is kept under, in All Mail. One a try before may have
-/// filed (`again`) is filed only if it isn't there.
+/// Files `source`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft: the name it is
+/// kept under, in All Mail. One a try before may have filed (`again`) is filed only if it isn't
+/// there.
 pub(super) fn save_draft<D: Dial>(
     link: &mut Link<D>,
     places: &Places,
-    underway: &mut Underway,
     save: &DraftSave,
     source: &[u8],
     again: bool,
@@ -212,11 +210,6 @@ pub(super) fn save_draft<D: Dial>(
         Some(kept) => kept,
         None => file_draft(link, all_mail, save, source)?,
     };
-    // Sync may have found the copy a try before left, and named it as the one to replace.
-    let replaced = save.replacing.as_ref().and_then(Name::of).filter(|replaced| *replaced != kept);
-    if let Some(replaced) = replaced {
-        delete_named(link, places, underway, &replaced)?;
-    }
     Ok(kept.reference())
 }
 
@@ -237,27 +230,6 @@ fn file_draft<D: Dial>(
     let filed = identified(link, &UidSet::starting_at(since))?;
     let kept = filed.iter().filter(|m| m.message_id == message_id).map(|m| m.uid).max().ok_or_else(lost)?;
     Ok(Name::new(all_mail, selected.uid_validity, kept))
-}
-
-/// Deletes the message `name` names for good, passing over one Gmail no longer has.
-fn delete_named<D: Dial>(
-    link: &mut Link<D>,
-    places: &Places,
-    underway: &mut Underway,
-    name: &Name,
-) -> Result<(), ServerError> {
-    let Some(folder) = places.folder(&name.mailbox) else { return Ok(()) };
-    let selected = link.open(&name.mailbox, Choose::AsItWas)?;
-    if selected.is_none_or(|selected| selected.uid_validity != name.validity) {
-        return Ok(());
-    }
-    let from = Held { mailbox: &name.mailbox, validity: name.validity, set: UidSet::of([name.uid]) };
-    if folder == Folder::All {
-        delete_through_trash(link, places, underway, &from)?;
-        underway.done(&[name.reference()]);
-        return Ok(());
-    }
-    link.run(|client| client.uid_expunge(&from.set))
 }
 
 #[cfg(test)]

@@ -108,12 +108,12 @@ impl Provider {
         matches!(self, Self::Microsoft(_))
     }
 
-    /// How the account's server flags a draft uploaded flagged as `flags`: Gmail takes no flags with
-    /// one, and has it read and unstarred.
+    /// How the account's server flags a draft uploaded flagged as `flags`: Gmail and Outlook take no
+    /// flags with one, and have it read and unstarred.
     pub fn flags_kept(&self, flags: Flags) -> Flags {
         match self {
-            Self::Gmail => flags.union(Flags::SEEN).difference(Flags::FLAGGED),
-            Self::Demo | Self::GmailImap(_) | Self::Microsoft(_) | Self::Icloud(_) | Self::Imap(_) => flags,
+            Self::Gmail | Self::Microsoft(_) => flags.union(Flags::SEEN).difference(Flags::FLAGGED),
+            Self::Demo | Self::GmailImap(_) | Self::Icloud(_) | Self::Imap(_) => flags,
         }
     }
 

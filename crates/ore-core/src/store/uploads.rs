@@ -184,7 +184,6 @@ impl MailStore {
             stamp,
             mailbox,
             flags: message.flags,
-            replacing: self.servers.copy(id).map(|copy| copy.reference.clone()),
             tries: stage.tries(),
         };
         let key = (account, draft.id.clone());
@@ -203,9 +202,9 @@ impl MailStore {
             self.drop_upload(id);
             return;
         };
-        // The copy it replaced the server deleted; one sync found meanwhile is deleted now.
+        // The copy it takes the place of goes. One sync found left by a try before may be this one.
         let had = self.servers.forget_copy(account, id).map(|copy| copy.reference);
-        if let Some(had) = had.filter(|had| *had != reference && Some(had) != save.replacing.as_ref()) {
+        if let Some(had) = had.filter(|had| *had != reference) {
             self.doom_named(account, had, now);
         }
         // Listed before its upload was answered, it was taken for a draft written elsewhere.

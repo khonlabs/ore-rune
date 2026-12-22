@@ -148,19 +148,6 @@ fn a_change_in_a_mailbox_the_server_wont_open_is_refused_not_taken_as_made() {
     }
 }
 
-#[test]
-fn a_draft_isnt_filed_while_the_copy_it_replaces_cant_be_reached() {
-    let server = TestServer::new();
-    server.add_mailbox("Old Drafts", &[]);
-    server.deliver("Old Drafts", &note(1), &["\\Draft"]);
-    server.break_mailbox("Old Drafts");
-    let replaced = named("Old Drafts", server.validity("Old Drafts"), 1);
-    let save = DraftSave { replacing: Some(replaced), ..draft_save(None) };
-    let kept = upload(&mut server.session(), &save);
-    assert!(matches!(kept, Err(ServerError::Refused(_))), "{kept:?}");
-    assert!(server.uids("Drafts").is_empty(), "it isn't kept twice");
-}
-
 /// `count` messages no two of which are next to one another, so that naming them takes a line as
 /// long as it gets.
 fn far_apart(count: u32) -> Vec<u32> {
@@ -207,10 +194,10 @@ fn upload(session: &mut impl Session, save: &DraftSave) -> Result<RemoteRef, Ser
 }
 
 #[test]
-fn a_draft_is_filed_in_drafts_in_place_of_the_copy_it_replaces() {
+fn a_draft_is_filed_in_drafts_flagged_as_one_and_dated_when_it_was_saved() {
     let server = TestServer::new();
     let mut session = server.session();
-    let first = draft_save(None);
+    let first = draft_save();
     let kept = upload(&mut session, &first).unwrap();
     assert_eq!(kept, named("Drafts", 103, 1));
     assert_eq!(flags(&server, "Drafts", 1), ["\\Draft", "\\Seen"]);
@@ -219,12 +206,8 @@ fn a_draft_is_filed_in_drafts_in_place_of_the_copy_it_replaces() {
     let appended = server.take_commands().into_iter().find(|command| command.starts_with("APPEND"));
     assert!(appended.is_some_and(|command| command.contains(&format!("\"{date}\""))), "dated when it was saved");
 
-    let again = DraftSave { replacing: Some(kept.clone()), stamp: Stamp { unique: 8, ..first.stamp }, ..first.clone() };
-    assert_eq!(upload(&mut session, &again), Ok(named("Drafts", 103, 2)));
-    assert_eq!(server.uids("Drafts"), [2], "the copy it replaced is gone");
-
-    let gone_already = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 9, ..first.stamp }, ..first };
-    assert_eq!(upload(&mut session, &gone_already), Ok(named("Drafts", 103, 3)), "one gone already is passed over");
+    let again = DraftSave { stamp: Stamp { unique: 8, ..first.stamp }, ..first };
+    assert_eq!(upload(&mut session, &again), Ok(named("Drafts", 103, 2)), "each save is a message of its own");
 }
 
 #[test]
@@ -232,13 +215,12 @@ fn a_draft_filed_where_the_server_doesnt_say_is_found_by_its_message_id() {
     let server = TestServer::new().without("UIDPLUS");
     server.deliver("Drafts", &note(1), &["\\Draft"]);
     let mut session = server.session();
-    let first = draft_save(None);
+    let first = draft_save();
     let kept = upload(&mut session, &first).unwrap();
     assert_eq!(kept, named("Drafts", 103, 2));
 
-    let again = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 8, ..first.stamp }, ..first };
+    let again = DraftSave { stamp: Stamp { unique: 8, ..first.stamp }, ..first };
     assert_eq!(upload(&mut session, &again), Ok(named("Drafts", 103, 3)));
-    assert_eq!(server.uids("Drafts"), [1, 3]);
 }
 
 #[test]
@@ -246,18 +228,18 @@ fn a_draft_kept_before_the_connection_dropped_is_kept_once() {
     let (server, silent) = (TestServer::new(), TestServer::new().without("UIDPLUS"));
     for server in [server, silent] {
         let mut session = server.session();
-        let first = draft_save(None);
-        let kept = upload(&mut session, &first).unwrap();
+        let first = draft_save();
+        upload(&mut session, &first).unwrap();
 
         // The server took it, and its answer never came: asked again at once, on a new connection.
-        let second = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 8, ..first.stamp }, ..first };
+        let second = DraftSave { stamp: Stamp { unique: 8, ..first.stamp }, ..first };
         server.hang_up_after("APPEND");
         assert_eq!(upload(&mut session, &second), Ok(named("Drafts", 103, 2)));
-        assert_eq!(server.uids("Drafts"), [2], "once, in place of the copy it replaced");
+        assert_eq!(server.uids("Drafts"), [1, 2], "once");
 
-        // Or by a later try, which sync has told of the copy meanwhile.
-        let later = DraftSave { replacing: Some(named("Drafts", 103, 2)), tries: 2, ..second };
+        // Or by a later try.
+        let later = DraftSave { tries: 2, ..second };
         assert_eq!(upload(&mut server.session(), &later), Ok(named("Drafts", 103, 2)));
-        assert_eq!(server.uids("Drafts"), [2]);
+        assert_eq!(server.uids("Drafts"), [1, 2]);
     }
 }

@@ -109,9 +109,7 @@ impl<D: Dial> Session for GmailImapSession<D> {
     }
 
     fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        self.change(|link, places, underway, again| {
-            changing::save_draft(link, places, underway, save, source, again || save.tries > 1)
-        })
+        self.call(|link, places, again| changing::save_draft(link, places, save, source, again || save.tries > 1))
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

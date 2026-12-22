@@ -599,7 +599,6 @@ fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
             stamp: stamp(format::now()),
             mailbox: name("Drafts"),
             flags: Flags::DRAFT,
-            replacing: None,
             tries: 1,
         };
         subjects.iter().map(|subject| (save(subject), why.clone())).collect()

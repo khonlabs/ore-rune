@@ -248,18 +248,19 @@ fn upload(session: &mut impl Session, save: &DraftSave) -> RemoteRef {
 }
 
 #[test]
-fn a_draft_is_filed_in_drafts_named_in_all_mail_in_place_of_the_copy_it_replaces() {
+fn a_draft_is_filed_in_drafts_named_in_all_mail_and_deleted_for_good_once_replaced() {
     let server = gmail();
     let mut session = server.gmail_session();
-    let first = DraftSave { mailbox: mailbox("[Gmail]/Drafts"), ..draft_save(None) };
+    let first = DraftSave { mailbox: mailbox("[Gmail]/Drafts"), ..draft_save() };
     let kept = upload(&mut session, &first);
     assert_eq!(kept, in_all_mail(2));
     assert_eq!(server.labels(ALL_MAIL, 2), ["\\Draft"]);
     assert_eq!(sorted(server.flags(ALL_MAIL, 2)), ["\\Draft", "\\Seen"]);
 
-    let again = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 8, ..first.stamp }, ..first };
+    let again = DraftSave { stamp: Stamp { unique: 8, ..first.stamp }, ..first };
     assert_eq!(upload(&mut session, &again), in_all_mail(3));
-    assert_eq!(server.uids(ALL_MAIL), [1, 3], "the copy it replaced is gone");
+    session.perform(&call(Work::DeleteForever, &[kept])).unwrap();
+    assert_eq!(server.uids(ALL_MAIL), [1, 3]);
     assert_eq!(server.uids(TRASH), [1], "for good, not left in Trash");
 }
 
@@ -267,14 +268,14 @@ fn a_draft_is_filed_in_drafts_named_in_all_mail_in_place_of_the_copy_it_replaces
 fn a_draft_gmail_kept_before_the_connection_dropped_is_kept_once() {
     let server = gmail();
     let mut session = server.gmail_session();
-    let first = DraftSave { mailbox: mailbox("[Gmail]/Drafts"), ..draft_save(None) };
-    let kept = upload(&mut session, &first);
-    let second = DraftSave { replacing: Some(kept), stamp: Stamp { unique: 8, ..first.stamp }, ..first };
+    let first = DraftSave { mailbox: mailbox("[Gmail]/Drafts"), ..draft_save() };
+    upload(&mut session, &first);
+    let second = DraftSave { stamp: Stamp { unique: 8, ..first.stamp }, ..first };
     server.hang_up_after("APPEND");
     assert_eq!(upload(&mut session, &second), in_all_mail(3));
-    assert_eq!(server.uids(ALL_MAIL), [1, 3], "once, in place of the copy it replaced");
+    assert_eq!(server.uids(ALL_MAIL), [1, 2, 3], "once");
 
-    let later = DraftSave { replacing: Some(in_all_mail(3)), tries: 2, ..second };
+    let later = DraftSave { tries: 2, ..second };
     assert_eq!(upload(&mut server.gmail_session(), &later), in_all_mail(3));
-    assert_eq!(server.uids(ALL_MAIL), [1, 3]);
+    assert_eq!(server.uids(ALL_MAIL), [1, 2, 3]);
 }

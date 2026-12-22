@@ -97,7 +97,7 @@ pub struct SaveAnswer {
 /// How the server answered a draft's upload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveReply {
-    /// Kept under this name, in place of the copy it replaced.
+    /// Kept under this name.
     Saved(RemoteRef),
     /// Not kept, for a reason that passes: uploaded again later.
     Later,

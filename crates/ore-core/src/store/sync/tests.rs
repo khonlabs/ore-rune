@@ -637,10 +637,7 @@ fn a_draft_on_a_server_discarded_here_goes_from_it_and_one_taken_up_is_replaced_
     let delete = Call { account: HOME, work: Work::DeleteForever, references: vec![reference("1")], tries: 1 };
     assert_eq!(store.claim(HOME, at(25)), [delete]);
     let saves = store.claim_saves(HOME, at(25));
-    assert_eq!(
-        saves.iter().map(|save| (save.message, save.replacing.clone())).collect::<Vec<_>>(),
-        [(taken, Some(reference("2")))]
-    );
+    assert_eq!(saves.iter().map(|save| save.message).collect::<Vec<_>>(), [taken]);
     store.apply_changes(HOME, upserts(SyncScope::Account, drafts.to_vec())).unwrap();
     assert_eq!(store.message_named(HOME, &reference("1")), None, "nor does the one discarded come back meanwhile");
     assert_eq!(store.message_named(HOME, &reference("2")), Some(taken), "and the one taken up stays as it is");
