@@ -2,6 +2,9 @@
 sources:
   - crates/ore-mime/src/layout.rs
   - crates/ore-mime/src/part.rs
+  - crates/ore-mime/src/packed.rs
+  - crates/ore-mime/src/tnef.rs
+  - crates/ore-mime/src/cms.rs
   - crates/ore-mime/src/headers.rs
   - crates/ore-mime/src/encoded_word.rs
   - crates/ore-mime/src/transfer.rs
@@ -40,6 +43,21 @@ Ore คือ **ไม่มี part ไหนหายไปโดยไม่�
 - **ชั้นในกับชั้นนอกใช้ boundary เดียวกัน** (script เขียนเอง) — `--b--` แรกปิดชั้นใน ของหลังจากนั้นยังเป็นของชั้นนอก จึงอ่านต่อเมื่อเจอ
   `--b` อีก. epilogue จริงไม่มี `--b` อีก จึงยังถูกทิ้ง
 
+## part ที่ห่อของอื่นไว้
+
+server ไม่มองเข้าไปข้างใน ก่อนเปิดเมลจึง list ตัวห่อ อ่านเมลทั้งฉบับแล้วจึงเป็นไฟล์จริง (`packed::unpack` แทนตัวห่อด้วย multipart ของสิ่งที่อยู่
+ข้างใน part id เป็น `2-1`, `2-2` ซึ่ง IMAP ไม่มี จึงไม่ชนกับของ server)
+
+- **`winmail.dat`** (`application/ms-tnef`) — Outlook กับ Exchange ห่อไฟล์ทุกไฟล์ไว้ในรูปแบบของตัวเองเมื่อส่งเป็น Rich Text และแทบไม่มี
+  app อื่นเปิดได้ ([Microsoft อธิบาย](https://learn.microsoft.com/exchange/mail-flow/content-conversion/tnef-conversion)). list ไฟล์ข้างในแทน
+  และใช้ HTML หรือ text ในนั้นเมื่อเมลไม่มีข้อความอื่น. ตัว `winmail.dat` ยังอยู่ในรายการเมื่ออ่านไม่ได้ หรือมีของที่ Ore ไม่ได้อ่าน: OLE object,
+  ไฟล์ที่เป็นแค่ link, เมลที่แนบมาข้างใน (ได้เฉพาะไฟล์ของมัน) และ Rich Text ที่ไม่มีข้อความอื่นบอกแทน. นัดหมายและ contact ที่อยู่ใน
+  MAPI property ไม่ได้อ่าน. ไม่ตรวจ checksum เพราะตัวเขียนบางตัวเขียนผิด
+- **`smime.p7m` ที่ sign แบบ opaque** — ตัวเมลอยู่ในลายเซ็น ไม่ได้อยู่ข้าง ๆ เมลจึงดูว่างเปล่า. อ่านเมลออกมาแสดง แต่ `smime.p7m` ยังเป็นไฟล์
+  เพราะเป็นสิ่งเดียวที่บอกว่าเมล sign มา (Ore ไม่ตรวจลายเซ็น). ที่เข้ารหัสไว้ (`enveloped-data`) ต้องมี key จึงเป็นไฟล์เฉย ๆ
+
+ตัวห่อที่อยู่ในตัวห่ออีกทีไม่ถูกเปิด
+
 ## ชื่อไฟล์
 
 - **Encoded word ใน parameter** — RFC 2047 §5 ห้าม แต่แทบทุก mailer ทำ รวมถึงตัด word กลางคำลง `filename*0`/`filename*1`,
@@ -66,4 +84,4 @@ Ore คือ **ไม่มี part ไหนหายไปโดยไม่�
 ## ที่ยังไม่อ่าน
 
 - uuencode ในข้อความ (`begin 644 …`) แสดงเป็นข้อความ
-- `smime.p7s` และ `signature.asc` ยังเป็นไฟล์: เป็นสิ่งเดียวที่บอกว่าเมล sign มา Ore ยังไม่ตรวจลายเซ็น
+- `smime.p7s` และ `signature.asc` ยังเป็นไฟล์ ด้วยเหตุผลเดียวกับ `smime.p7m`

@@ -70,7 +70,7 @@ pub(super) fn read(content_type: &str, body: &[u8], count: usize) -> Result<Vec<
     // A body that isn't multipart has no parts: every answer is missing.
     for answered in &root.children {
         let index = answered.content_id().and_then(|id| id.strip_prefix("response-")).and_then(|i| i.parse().ok());
-        if let (Some(slot), Some(answer)) = (index.and_then(|i: usize| answers.get_mut(i)), answer(answered.body)) {
+        if let (Some(slot), Some(answer)) = (index.and_then(|i: usize| answers.get_mut(i)), answer(&answered.body)) {
             *slot = Some(answer);
         }
     }

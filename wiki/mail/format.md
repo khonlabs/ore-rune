@@ -13,7 +13,8 @@ sources:
 grapheme ที่มี combining mark นับแสน) — test ของแต่ละ module มี input แบบนี้ขนาด 1 MB
 
 - **อ่าน:** `ParsedMessage::parse(&bytes)` → `part::parse` (tree ที่ยืม body จาก bytes ไม่ copy; จำกัด
-  `MAX_DEPTH` 24 ชั้น, `MAX_PARTS` 1,000 node) → `Layout` ตัดสินจาก `Outline` (tree ที่ไม่มี body) ว่าแสดงอะไรและ
+  `MAX_DEPTH` 24 ชั้น, `MAX_PARTS` 1,000 node) → `packed::unpack` เปิด part ที่ห่อของอื่นไว้
+  ([`winmail.dat`, `smime.p7m`](careless-senders.md#part-ที่ห่อของอื่นไว้)) → `Layout` ตัดสินจาก `Outline` (tree ที่ไม่มี body) ว่าแสดงอะไรและ
   อะไรเป็นไฟล์ → `content()` คืน `ore_core::Body` + preview + `Attachment` ที่ชื่อไฟล์ถูก sanitize แล้ว
   - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes.
     outline บอกไม่ได้ว่าหน้าแสดงรูปไหนด้วย `cid:` จึงเดา (รูปที่มี Content-ID ใน `related` = แสดง); HTML เท่านั้นที่บอกจริง เมลที่อ่านทั้งฉบับ

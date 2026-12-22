@@ -70,6 +70,12 @@ impl Headers {
     }
 }
 
+impl FromIterator<Field> for Headers {
+    fn from_iter<I: IntoIterator<Item = Field>>(fields: I) -> Self {
+        Self { fields: fields.into_iter().collect() }
+    }
+}
+
 /// A header block as text: as UTF-8 when it is, as nearly every block is. Otherwise line by line,
 /// so raw 8-bit text in one field (an unencoded TIS-620 subject, common in older Thai mail) reads
 /// as what it most likely is and garbles no other field.

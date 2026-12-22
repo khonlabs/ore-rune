@@ -13,6 +13,7 @@ use crate::date;
 use crate::headers::{Headers, Params};
 use crate::layout::{Attachment, Body, Layout, Leaf};
 use crate::listing;
+use crate::packed;
 use crate::part::{self, Part, is_inline_image};
 use crate::text;
 
@@ -25,10 +26,11 @@ pub struct ParsedMessage<'a> {
 }
 
 impl<'a> ParsedMessage<'a> {
-    /// `source`, a whole RFC 5322 message, parsed and laid out. Its text parts are decoded here;
-    /// files are only counted.
+    /// `source`, a whole RFC 5322 message, parsed and laid out. Its text parts are decoded here, and
+    /// what holds parts of its own in another format is opened; files are only counted.
     pub fn parse(source: &'a [u8]) -> Self {
-        let root = part::parse(source);
+        let mut root = part::parse(source);
+        packed::unpack(&mut root);
         let layout = Layout::new(&root.outline());
         let leaves = leaves_by_id(&root);
         let texts: HashMap<String, String> = layout

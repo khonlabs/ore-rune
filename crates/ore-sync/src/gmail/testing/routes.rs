@@ -277,7 +277,7 @@ fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body
     let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
     let root = part::parse(&entity);
     let [metadata, message] = root.children.as_slice() else { return refused(400, "Expected two parts.") };
-    let Ok(metadata) = serde_json::from_slice::<Value>(metadata.body) else { return refused(400, "Invalid JSON.") };
+    let Ok(metadata) = serde_json::from_slice::<Value>(&metadata.body) else { return refused(400, "Invalid JSON.") };
     let source = message.body.to_vec();
     let received = Timestamp::from_second(1_800_000_000 + i64::try_from(state.next).unwrap_or(0)).unwrap();
     let thread_asked =
@@ -309,7 +309,7 @@ fn batch(state: &mut State, content_type: &str, body: &[u8]) -> Response {
     let mut answers = Vec::new();
     state.before_batch = Some(state.messages.iter().map(|(id, kept)| (id.clone(), kept.labels.clone())).collect());
     for asked in &root.children {
-        let text = String::from_utf8_lossy(asked.body).into_owned();
+        let text = String::from_utf8_lossy(&asked.body).into_owned();
         let (head, inner_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
         let mut lines = head.lines();
         let mut request_line = lines.next().unwrap_or_default().split_whitespace();

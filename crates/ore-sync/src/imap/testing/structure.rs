@@ -29,7 +29,7 @@ pub(super) fn structure(part: &Part<'_>) -> String {
     if kind == "text" {
         fields += &format!(" {lines}");
     } else if part.mime_type() == "message/rfc822" {
-        let attached = part::parse(part.body);
+        let attached = part::parse(&part.body);
         fields += &format!(" {} {} {lines}", envelope(&attached), structure(&attached));
     }
     let disposition = part.disposition.as_ref().map_or_else(
