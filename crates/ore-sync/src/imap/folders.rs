@@ -79,6 +79,24 @@ pub(super) fn mailboxes(items: Vec<ListItem>, naming: Naming) -> Result<Vec<Remo
     remote(listed, roles)
 }
 
+/// The mailboxes every account is to have that `listed`, the server's own, has none for: where mail
+/// sent, thrown away, archived and drafted goes. A server new to an account often has its Inbox
+/// alone, and leaves the rest for the first mail program that needs them to make. Each is named the
+/// likeliest name by `naming` that no other has, under `prefix`, where the account's own mailboxes
+/// start.
+pub(super) fn missing(listed: &[RemoteMailbox], naming: Naming, prefix: &str) -> Vec<RemoteMailbox> {
+    let yet_to_be = |(role, _): &(MailboxRole, &[&str])| {
+        if listed.iter().any(|mailbox| mailbox.role == *role) {
+            return None;
+        }
+        let id = |name: &&str| format!("{prefix}{name}");
+        let is_free = |name: &&str| !listed.iter().any(|mailbox| mailbox.id.as_str().eq_ignore_ascii_case(&id(name)));
+        let name = naming.names(*role).find(is_free)?;
+        Some(RemoteMailbox::new(RemoteMailboxId::new(id(&name)), *role, name))
+    };
+    USUAL_NAMES.iter().filter_map(yet_to_be).collect()
+}
+
 /// The mailboxes `items` lists, as [`mailboxes`] reads them, each one's role read from the
 /// `marks` it carries alone: a server that marks every mailbox it has a use for, whose others are
 /// the person's whatever their names.

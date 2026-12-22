@@ -172,3 +172,24 @@ fn how_mailboxes_stand_is_asked_of_each_elsewhere() {
     assert_eq!(said, [(&b"Junk"[..], Some(4)), (&b"Sent"[..], Some(0))], "one it won't say of is left out");
     assert!(sent(&client).starts_with("a1 STATUS \"Junk\" (MESSAGES UNSEEN UIDNEXT UIDVALIDITY)\r\na2 STATUS"));
 }
+
+#[test]
+fn where_the_accounts_own_mailboxes_start_is_asked_where_the_server_says() {
+    let client_of = |capabilities: &str, said: &str| {
+        let mut client = client(capabilities, said);
+        client.prefix().unwrap()
+    };
+    let courier = "* NAMESPACE ((\"INBOX.\" \".\")) NIL ((\"#shared.\" \".\"))\r\na1 OK\r\n";
+    assert_eq!(client_of("NAMESPACE", courier), b"INBOX.");
+    assert_eq!(client_of("NAMESPACE", "* NAMESPACE ((\"\" \"/\")) NIL NIL\r\na1 OK\r\n"), b"");
+    assert_eq!(client_of("NAMESPACE", "* NAMESPACE NIL NIL NIL\r\na1 OK\r\n"), b"");
+    assert_eq!(client_of("NAMESPACE", "a1 NO Not now\r\n"), b"");
+    assert_eq!(client_of("", ""), b"", "nothing is asked of a server that doesn't say");
+}
+
+#[test]
+fn a_mailbox_made_is_subscribed_to_where_the_server_will() {
+    let mut client = client("", "a1 OK\r\na2 NO No subscriptions here\r\n");
+    client.create(b"Archive").unwrap();
+    assert_eq!(sent(&client), "a1 CREATE \"Archive\"\r\na2 SUBSCRIBE \"Archive\"\r\n");
+}

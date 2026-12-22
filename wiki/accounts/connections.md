@@ -52,6 +52,9 @@ sources:
   - **mailbox เป็นอย่างไรโดยไม่เลือก** — `statuses(mailboxes)` → `Status` (จำนวน, ยังไม่อ่าน, UIDNEXT, UIDVALIDITY, HIGHESTMODSEQ)
     ต่อ mailbox: LIST-STATUS (RFC 5819) = command เดียวได้ทุก mailbox, server ที่ไม่มีหรือไม่ยอมถูกถาม STATUS ทีละอัน; ที่ไม่ยอมบอก
     ข้ามไป. ข่าวของ mailbox ที่เลือกอยู่ซึ่งมาระหว่างนั้น server บอกครั้งเดียว จึงคืนมาด้วย (`Statuses::meanwhile`)
+  - **mailbox ใหม่** — `prefix()` ถาม NAMESPACE (RFC 2342) ว่าชื่อของ account ขึ้นต้นด้วยอะไร (Courier และ Dovecot บางเครื่องรับแค่ `INBOX.…`);
+    ไม่มี ไม่ยอมบอก หรืออ่านไม่ออก = ไม่มี prefix. `create` = CREATE แล้ว SUBSCRIBE เพราะ client อื่นมักแสดงเฉพาะที่ subscribe ไว้
+    (SUBSCRIBE ไม่ผ่านไม่นับว่าล้ม: mailbox มีแล้ว)
   - **Gmail (X-GM-EXT-1)** — FETCH `X-GM-LABELS` (list ของ astring: label ของ Gmail เองเป็น atom เช่น `\Inbox` `\Important`
     `\Sent` `\Draft` `\Trash` `\Spam` `\Starred`, ของผู้ใช้เป็นชื่อ folder ตามที่ server เขียน), `X-GM-THRID`, `X-GM-MSGID` →
     `Fetch::gmail_labels/gmail_thread/gmail_message`; `uid_store_labels(set, ±, labels)` = `UID STORE ±X-GM-LABELS.SILENT (…)`

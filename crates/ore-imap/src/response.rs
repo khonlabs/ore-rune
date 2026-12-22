@@ -99,7 +99,9 @@ pub enum Data {
     },
     Fetch(Fetch),
     Status(Status),
-    /// Data Ore doesn't read (RECENT, LSUB, NAMESPACE, ID, …), named.
+    /// What the names of the account's own mailboxes start with, where the server says.
+    Namespace(Option<Vec<u8>>),
+    /// Data Ore doesn't read (RECENT, LSUB, ID, …), named.
     Other(String),
 }
 
@@ -306,6 +308,10 @@ fn data(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
             cursor.space()?;
             list_item(cursor).map(Data::List)
         }
+        "NAMESPACE" => {
+            cursor.space()?;
+            Ok(Data::Namespace(namespace(cursor)))
+        }
         "SEARCH" => search(cursor),
         "STATUS" => {
             cursor.space()?;
@@ -427,6 +433,19 @@ fn list_item(cursor: &mut Cursor<'_>) -> Result<ListItem, Error> {
         cursor.skip_value()?;
     }
     Ok(ListItem { attributes, delimiter, name })
+}
+
+/// What the names of the account's own mailboxes start with: the prefix of its first personal
+/// namespace. The rest of what the server says of them, as those shared with others, Ore doesn't
+/// need.
+fn namespace(cursor: &mut Cursor<'_>) -> Option<Vec<u8>> {
+    let prefix = cursor.attempt(|cursor| {
+        cursor.expect(b'(')?;
+        cursor.expect(b'(')?;
+        cursor.astring()
+    });
+    cursor.rest();
+    prefix
 }
 
 fn status(cursor: &mut Cursor<'_>) -> Result<Status, Error> {

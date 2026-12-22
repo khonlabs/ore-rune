@@ -63,7 +63,11 @@ impl<D: Dial> ImapSession<D> {
 
 impl<D: Dial> Session for ImapSession<D> {
     fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
-        self.link.call(|link, _| link.mailboxes())
+        self.link.call(|link, _| {
+            let mut mailboxes = link.mailboxes()?;
+            mailboxes.extend(link.missing(&mailboxes)?);
+            Ok(mailboxes)
+        })
     }
 
     fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {

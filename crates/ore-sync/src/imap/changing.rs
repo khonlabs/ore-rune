@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
-use ore_imap::{Fetch, SearchKey, Selected, Store, UidSet};
+use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Timestamp, Work};
+use ore_imap::{Appended, Fetch, SearchKey, Selected, Store, UidSet};
 use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
 
@@ -156,8 +156,11 @@ pub(super) fn move_to<D: Dial>(
             set = UidSet::of(set.uids().filter(|&uid| !done.contains(uid)));
         }
     }
-    link.select(from, Choose::AsItWas)?;
-    for moved in link.run(|client| client.uid_move(&set, to.as_str().as_bytes()))? {
+    let moves = link.filing_in(to, |link| {
+        link.select(from, Choose::AsItWas)?;
+        link.run(|client| client.uid_move(&set, to.as_str().as_bytes()))
+    })?;
+    for moved in moves {
         renamed.extend(moved.uids.iter().map(|&(old, new)| {
             (Name::new(from, validity, old).reference(), Name::new(to, moved.validity, new).reference())
         }));
@@ -181,7 +184,7 @@ fn copied_before<D: Dial>(
     if originals.is_empty() {
         return Ok(Vec::new());
     }
-    let target = link.select(to, Choose::AsItWas)?;
+    let Some(target) = link.open(to, Choose::AsItWas)? else { return Ok(Vec::new()) };
     let mut copied = Vec::new();
     for original in originals {
         let same = with_message_id(link, &original.message_id)?;
@@ -276,24 +279,31 @@ pub(super) fn file_sent<D: Dial>(
     copy: &[u8],
     message_id: &str,
 ) -> Result<(), ServerError> {
-    link.select(mailbox, Choose::Afresh)?;
-    if !with_message_id(link, message_id)?.is_empty() {
+    if link.open(mailbox, Choose::Afresh)?.is_some() && !with_message_id(link, message_id)?.is_empty() {
         return Ok(());
     }
-    let flags = outline::flag_names(Flags::SEEN);
-    let date = HeaderSummary::of_message(copy).date;
-    link.run(|client| client.append(mailbox.as_str().as_bytes(), &flags, date, copy)).map(drop)
+    append(link, mailbox, Flags::SEEN, HeaderSummary::of_message(copy).date, copy).map(drop)
 }
 
 /// Files `source`, the draft `save` uploads, in the server's Drafts: the name it is kept under.
 fn file_draft<D: Dial>(link: &mut Link<D>, save: &DraftSave, source: &[u8]) -> Result<Name, ServerError> {
-    let flags = outline::flag_names(save.flags.union(Flags::DRAFT));
-    let mailbox = save.mailbox.as_str().as_bytes();
-    match link.run(|client| client.append(mailbox, &flags, Some(save.stamp.date), source))? {
+    match append(link, &save.mailbox, save.flags.union(Flags::DRAFT), Some(save.stamp.date), source)? {
         Some(appended) => Ok(Name::new(&save.mailbox, appended.validity, appended.uid)),
         None => filed(link, &save.mailbox, source)?
             .ok_or_else(|| ServerError::Garbled("The server kept the draft where Ore can’t find it.".to_owned())),
     }
+}
+
+/// Files `source` in `mailbox`, flagged `flags` and dated `date`: where it went, when the server says.
+fn append<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    flags: Flags,
+    date: Option<Timestamp>,
+    source: &[u8],
+) -> Result<Option<Appended>, ServerError> {
+    let flags = outline::flag_names(flags);
+    link.filing_in(mailbox, |link| link.run(|client| client.append(mailbox.as_str().as_bytes(), &flags, date, source)))
 }
 
 /// Where in `mailbox` the server keeps `source`: the newest message there with its Message-ID,
@@ -304,7 +314,7 @@ pub(super) fn filed<D: Dial>(
     source: &[u8],
 ) -> Result<Option<Name>, ServerError> {
     let Some(message_id) = HeaderSummary::of_message(source).message_id else { return Ok(None) };
-    let selected = link.select(mailbox, Choose::Afresh)?;
+    let Some(selected) = link.open(mailbox, Choose::Afresh)? else { return Ok(None) };
     let newest = with_message_id(link, &message_id)?.pop();
     Ok(newest.map(|newest| Name::new(mailbox, selected.uid_validity, newest.uid)))
 }

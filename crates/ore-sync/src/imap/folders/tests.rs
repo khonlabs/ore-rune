@@ -112,6 +112,23 @@ fn a_role_goes_to_its_likeliest_name_on_the_server_it_is_on() {
 }
 
 #[test]
+fn an_account_is_to_have_a_mailbox_for_each_role_the_server_has_none_for() {
+    let to_be = |names: &[&str], naming, prefix| {
+        let listed = super::mailboxes(names.iter().map(|name| item(&[], name)).collect(), naming).unwrap();
+        let missing = missing(&listed, naming, prefix);
+        missing.iter().map(|mailbox| (mailbox.id.as_str().to_owned(), mailbox.role)).collect::<Vec<_>>()
+    };
+    let (sent, trash) = (MailboxRole::Sent, MailboxRole::Trash);
+    let having = ["INBOX", "Drafts", "Archive", "Junk"];
+    assert_eq!(to_be(&having, Naming::Usual, ""), [("Sent".to_owned(), sent), ("Trash".to_owned(), trash)]);
+    let of_icloud = [("Sent Messages".to_owned(), sent), ("Deleted Messages".to_owned(), trash)];
+    assert_eq!(to_be(&having, Naming::Icloud, ""), of_icloud);
+    let under_inbox = [("INBOX.Sent".to_owned(), sent), ("INBOX.Trash".to_owned(), trash)];
+    assert_eq!(to_be(&having, Naming::Usual, "INBOX."), under_inbox);
+    assert_eq!(to_be(&["INBOX", "Drafts", "Archive", "Junk", "Sent", "Bin"], Naming::Usual, ""), []);
+}
+
+#[test]
 fn folders_take_their_levels_and_names_decoded() {
     let listed = mailboxes(vec![
         ListItem { attributes: Vec::new(), delimiter: Some('.'), name: b"INBOX".to_vec() },

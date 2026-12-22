@@ -131,6 +131,33 @@ impl<D: Dial> Link<D> {
         folders::mailboxes(listed, naming)
     }
 
+    /// Those an account is to have beside `listed`, its mailboxes on the server, that are yet to be
+    /// made there ([`filing_in`](Self::filing_in)).
+    pub fn missing(&mut self, listed: &[RemoteMailbox]) -> Result<Vec<RemoteMailbox>, ServerError> {
+        let (prefix, naming) = self.run(|client| Ok((client.prefix()?, Naming::of(client))))?;
+        Ok(folders::missing(listed, naming, &String::from_utf8_lossy(&prefix)))
+    }
+
+    /// Does `file`, which puts mail in `mailbox`. Refused by a server that has yet to have that
+    /// mailbox, it is done again once the mailbox is made: one the account is
+    /// [`missing`](Self::missing), not one of the person's own, which someone deleted.
+    pub fn filing_in<T>(
+        &mut self,
+        mailbox: &RemoteMailboxId,
+        mut file: impl FnMut(&mut Self) -> Result<T, ServerError>,
+    ) -> Result<T, ServerError> {
+        let refusal = match file(self) {
+            Err(ServerError::Refused(why)) => ServerError::Refused(why),
+            done => return done,
+        };
+        let listed = self.mailboxes()?;
+        if !self.missing(&listed)?.iter().any(|missing| missing.id == *mailbox) {
+            return Err(refusal);
+        }
+        self.run(|client| client.create(mailbox.as_str().as_bytes()))?;
+        file(self)
+    }
+
     /// Whether the server offers `capability`.
     pub fn offers(&mut self, capability: &str) -> Result<bool, ServerError> {
         self.run(|client| {

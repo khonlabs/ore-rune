@@ -191,7 +191,7 @@ fn a_status_says_how_a_mailbox_stands() {
 
 #[test]
 fn data_ore_doesnt_read_is_named() {
-    assert_eq!(untagged("* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n"), Data::Other("NAMESPACE".into()));
+    assert_eq!(untagged("* LSUB () \"/\" INBOX\r\n"), Data::Other("LSUB".into()));
 }
 
 #[test]

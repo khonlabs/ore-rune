@@ -73,6 +73,8 @@ struct State {
     /// The way to it.
     way: Way,
     arriving: Option<Arriving>,
+    /// What the names of the account's own mailboxes start with.
+    prefix: &'static str,
 }
 
 /// Mail that arrives in the Inbox as a command is answered.
@@ -181,6 +183,14 @@ impl TestServer {
         )
     }
 
+    /// A server whose account is new, with its Inbox alone: the names of the others start with
+    /// `prefix`, or it won't make them.
+    pub(crate) fn bare(prefix: &'static str) -> Self {
+        let server = Self::with(CAPABILITIES.to_vec(), vec![Mailbox::new("INBOX", Vec::new(), 101, None)]);
+        server.lock().prefix = prefix;
+        server.offering("NAMESPACE")
+    }
+
     /// Gmail's server, with its own folders, each marked for its use, and nothing in them: All
     /// Mail, Trash and Spam hold mail, the rest show All Mail's under a label.
     pub(crate) fn gmail() -> Self {
@@ -220,6 +230,7 @@ impl TestServer {
             turned_away: None,
             way: Way::default(),
             arriving: None,
+            prefix: "",
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -275,9 +286,7 @@ impl TestServer {
 
     /// Makes `mailbox` list as well, marked with `attributes`.
     pub(crate) fn add_mailbox(&self, name: &str, attributes: &[&str]) {
-        let mut state = self.lock();
-        let validity = 200 + state.mailboxes.len() as u32;
-        state.mailboxes.push(Mailbox::new(name, attributes.to_vec(), validity, None));
+        self.lock().add_mailbox(name, attributes);
     }
 
     /// Gives message `uid` of `mailbox` these flags, as another device does.
@@ -415,6 +424,11 @@ impl TestServer {
 }
 
 impl State {
+    fn add_mailbox(&mut self, name: &str, attributes: &[&str]) {
+        let validity = 200 + self.mailboxes.len() as u32;
+        self.mailboxes.push(Mailbox::new(name, attributes.to_vec(), validity, None));
+    }
+
     fn next_modseq(&mut self) -> u64 {
         self.modseq += 1;
         self.modseq

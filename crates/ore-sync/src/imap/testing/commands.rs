@@ -43,6 +43,20 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
             }
             Ok(String::new())
         }
+        "NAMESPACE" => {
+            out.line(&format!("* NAMESPACE ((\"{}\" \"/\")) NIL NIL", state.prefix));
+            Ok(String::new())
+        }
+        "CREATE" => {
+            let name = args[0].text();
+            if state.mailbox(&name).is_some() || !name.starts_with(state.prefix) {
+                Err("NO [CANNOT] No mailbox can be made there".to_owned())
+            } else {
+                state.add_mailbox(&name, &[]);
+                Ok(String::new())
+            }
+        }
+        "SUBSCRIBE" => Ok(String::new()),
         "STATUS" => match state.mailbox(&args[0].text()) {
             Some(mailbox) if !mailbox.broken => {
                 out.line(&status(state, mailbox));
@@ -528,6 +542,7 @@ fn store(state: &mut State, connection: &Connection, args: &[Token]) -> Done {
 fn copy(state: &mut State, connection: &mut Connection, args: &[Token], moving: bool, out: &mut Out) -> Done {
     let ranges = set(&args[0].text());
     let target = args[1].text();
+    let (held, label) = state.filed_in(&target).ok_or("NO [TRYCREATE] No such mailbox")?;
     let modseq = state.next_modseq();
     let uidplus = state.offers("UIDPLUS");
     let from = selected(state, connection)?;
@@ -548,7 +563,6 @@ fn copy(state: &mut State, connection: &mut Connection, args: &[Token], moving: 
             out.line(&format!("* {number} EXPUNGE"));
         }
     }
-    let (held, label) = state.filed_in(&target).ok_or("NO [TRYCREATE] No such mailbox")?;
     let to = state.mailbox_mut(&held).ok_or("NO [TRYCREATE] No such mailbox")?;
     let mut copied = (Vec::new(), Vec::new());
     for (uid, message) in picked {

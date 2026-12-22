@@ -56,6 +56,34 @@ impl<S: Read + Write> Client<S> {
             .collect())
     }
 
+    /// What the names of the account's own mailboxes start with: `INBOX.` on a server that keeps
+    /// them all under the Inbox, nothing on most, and on one that doesn't say (NAMESPACE, RFC 2342).
+    pub fn prefix(&mut self) -> Result<Vec<u8>, Error> {
+        self.capabilities()?;
+        if !self.offers("NAMESPACE") {
+            return Ok(Vec::new());
+        }
+        let answer = match self.run(&Command::new("NAMESPACE")) {
+            Err(Error::Refused(_) | Error::Rejected(_)) => return Ok(Vec::new()),
+            answer => answer?,
+        };
+        let personal = answer.data.into_iter().find_map(|item| match item {
+            Data::Namespace(prefix) => prefix,
+            _ => None,
+        });
+        Ok(personal.unwrap_or_default())
+    }
+
+    /// Makes `mailbox`, named as the server is to list it, and has the account's other mail programs
+    /// show it (SUBSCRIBE), where the server will.
+    pub fn create(&mut self, mailbox: &[u8]) -> Result<(), Error> {
+        self.run(&Command::new("CREATE").string(mailbox))?;
+        match self.run(&Command::new("SUBSCRIBE").string(mailbox)) {
+            Ok(_) | Err(Error::Refused(_) | Error::Rejected(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Chooses `mailbox`, named as the server lists it, for the message commands that follow,
     /// asking for its mod-sequences where the server keeps them. A mailbox that can't be chosen
     /// leaves none chosen.
