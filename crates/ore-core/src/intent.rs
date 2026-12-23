@@ -90,9 +90,4 @@ impl Action {
             Self::MoveToInbox | Self::Sort(_) | Self::DeleteForever => false,
         }
     }
-
-    /// Whether [`crate::MailStore::undo`] can take the action back.
-    pub fn is_undoable(&self) -> bool {
-        !matches!(self, Self::DeleteForever)
-    }
 }
