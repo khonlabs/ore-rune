@@ -55,7 +55,8 @@ sources:
   tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
 - **ตัวเลือกสี** (`color_picker::ColorPicker`) — ที่เดียวที่ editor ของ event และ Calendar Settings เลือกสี: จุดสี 16 pt ในเป้า
   24 pt (เท่าปุ่มเล็ก) ที่ขึ้นบรรทัดใหม่ตามความกว้าง (`flex_wrap`), วงสีหมึก 2 pt รอบจุดที่เลือกวาดในที่ที่เป้าเว้นไว้ทุกจุด การเลือก
-  จึงไม่ขยับจุดไหน, ทุกจุดบอกชื่อ ("Color 7") ทั้ง tooltip และ screen reader (`radio` ใน `radiogroup`), และนำหน้าได้ด้วยสีของปฏิทิน
+  จึงไม่ขยับจุดไหน, ทุกจุดบอกชื่อทั้ง tooltip และ screen reader (`radio` ใน `radiogroup`) ตามที่ Google Calendar เรียก
+  ("Graphite", "Tomato": `colors.get` ให้แต่ id กับ hex ชื่อจึงอยู่ใน `calendar.rs`, id ที่ Google เพิ่มทีหลังเป็น "Color 25"), และนำหน้าได้ด้วยสีของปฏิทิน
   เอง (`lead`, key `…-color-own`: ไม่มี id ใน palette). ไม่มี `on_pick` = จุดจางและกดไม่ได้ (สิทธิ์ไม่ให้แก้สี)
 - **Calendar Settings…** (`sidebar::calendar_settings`) — เมนูของแถวปฏิทินใน sidebar (หลังเส้นคั่น ก่อน Hide from List)
   เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง) ที่แก้ค่าในรายชื่อ

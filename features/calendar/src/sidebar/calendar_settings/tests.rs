@@ -193,7 +193,7 @@ fn picking_a_colour_moves_none_and_each_says_its_name() {
     assert_eq!(dots.map(|dot| element(&rt, &dot).rect), before, "the ring fills room every dot keeps");
     let target = element(&rt, &key("color-10"));
     assert!(target.rect[2] >= 24.0 && target.rect[3] >= 24.0, "as big a target as a small control");
-    assert_eq!(target.help.as_deref(), Some("Color 10"), "its name on hover");
+    assert_eq!(target.help.as_deref(), Some("Avocado"), "its name on hover");
 }
 
 #[test]

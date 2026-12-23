@@ -79,7 +79,7 @@ fn colours_and_settings_come_whole() {
     let google = GoogleCalendar::new();
     google.set_settings(&[("defaultEventLength", "45"), ("autoAddHangouts", "true")]);
     let mut session = session(&google);
-    assert_eq!(session.palette().unwrap().event_colors().iter().map(|(id, _)| *id).collect::<Vec<_>>(), ["1", "11"]);
+    assert_eq!(session.palette().unwrap().event_colors().iter().map(|color| color.id).collect::<Vec<_>>(), ["1", "11"]);
     assert_eq!(
         session.settings().unwrap(),
         Settings { default_event_minutes: 45, reminds_answered_only: false, adds_calls: true }
