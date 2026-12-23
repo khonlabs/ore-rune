@@ -298,3 +298,20 @@ fn a_calendar_of_busy_times_alone_has_no_notifications_to_set() {
     open_settings(&mut rt, HOLIDAYS);
     assert!(shown(&rt, &key("dialog")) && !shown(&rt, &key("add-alert")) && !shows(&rt, "Notifications"));
 }
+
+#[test]
+fn a_long_description_scrolls_with_the_settings_and_leaves_the_buttons_in_the_window() {
+    let mut rt = colorful();
+    rt.set_viewport((720.0, 480.0), 1.0);
+    let said = "Deadlines and days off, kept by the team. ".repeat(60);
+    let team = Calendar { details: Some(said.clone()), ..calendar(&rt, TEAM) };
+    let list = CalendarList { calendars: vec![team], removed: Vec::new(), complete: false, token: None };
+    rt.update(|host, _| host.store.apply_calendar_list(ACCOUNT, list));
+    settle(&mut rt);
+    open_settings(&mut rt, TEAM);
+    for part in ["name", "remove", "cancel", "save"] {
+        let [_, y, _, h] = element(&rt, &key(part)).rect;
+        assert!(y >= 0.0 && y + h <= 480.0, "{part}: {h} tall from {y}");
+    }
+    assert_eq!(element(&rt, &key("description")).text.as_deref(), Some(said.trim()));
+}

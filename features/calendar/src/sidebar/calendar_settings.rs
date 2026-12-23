@@ -10,7 +10,7 @@ use ore_calendar::calendar::{Calendar, CalendarId, Palette};
 use ore_calendar::event::Reminders;
 use ore_calendar::intent::CalendarIntent;
 use ore_ui::{icons, space, widgets};
-use rune::{El, TextEdit, Tx, col, el, row};
+use rune::{El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, IconButton, IconButtonVariant, Kit, Select, SelectAppearance, SelectOption,
     TextInput,
@@ -151,17 +151,20 @@ pub(crate) fn overlay<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) {
         let field = Field::new().label("Notifications").control(alerts);
         fields.push(field.suffix("For events that use the calendar’s notifications.").build(k));
     }
-    let mut dialog = Dialog::new(KEY, calendar.summary.clone())
+    if let Some(details) = calendar.details.as_deref().map(str::trim).filter(|details| !details.is_empty()) {
+        let words =
+            widgets::selectable(k, text(details.to_owned()).font(k.ty.ui).color(k.c.text_muted).wrap_anywhere());
+        fields.push(Field::new().label("Description").control(words.key(format!("{KEY}-description"))).build(k));
+    }
+    Dialog::new(KEY, calendar.summary.clone())
         .width(WIDTH)
         .child(widgets::dialog_body(k, col().w_full().gap(space::MD).children(fields)))
+        .body_scrollable(true)
         .footer(footer::<H>(calendar, k))
         .fit()
         .open(true)
-        .on_close(cancel::<H>);
-    if let Some(details) = calendar.details.as_deref().filter(|details| !details.trim().is_empty()) {
-        dialog = dialog.description(details);
-    }
-    dialog.build(k, layer);
+        .on_close(cancel::<H>)
+        .build(k, layer);
     layer.extend(over);
     if open.stage == Stage::ConfirmingRemoval {
         confirm_removal::<H>(calendar, k, layer);

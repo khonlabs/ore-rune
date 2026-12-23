@@ -58,12 +58,12 @@ sources:
   จึงไม่ขยับจุดไหน, ทุกจุดบอกชื่อ ("Color 7") ทั้ง tooltip และ screen reader (`radio` ใน `radiogroup`), และนำหน้าได้ด้วยสีของปฏิทิน
   เอง (`lead`, key `…-color-own`: ไม่มี id ใน palette). ไม่มี `on_pick` = จุดจางและกดไม่ได้ (สิทธิ์ไม่ให้แก้สี)
 - **Calendar Settings…** (`sidebar::calendar_settings`) — เมนูของแถวปฏิทินใน sidebar (หลังเส้นคั่น ก่อน Hide from List)
-  เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง, คำอธิบายของมันใต้ชื่อ) ที่แก้ค่าในรายชื่อ
+  เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง) ที่แก้ค่าในรายชื่อ
   ของ account — ค่าเดียวกันบนเว็บและทุกเครื่อง: Name (ว่าง = ชื่อของมันเอง; Return บันทึก), Color (`ColorPicker` ด้วยสีของปฏิทินจาก
   palette ของ service; สีของมันเองที่ palette ไม่มีนำหน้า ให้กลับไปเลือกได้หลังเลือกสีอื่น; palette ว่าง = ไม่มีแถวนี้), Notifications (สำหรับ event ที่ใช้ notification ของปฏิทิน: เมนู `Select` ต่อหนึ่งอัน + ปุ่ม × และ Add
   Notification จนครบ 5 — อันใหม่ได้เวลาที่ยังไม่มีอันไหนใช้ `added_minutes`, email ที่ตั้งบนเว็บอยู่ครบ, อันที่ถูกตั้งให้ซ้ำวิธีและเวลากับอีกอันถูกบันทึก
   ครั้งเดียว (`Draft::edited` เหมือน alert ของปฏิทินใน `CalendarEdit::changes`); ไม่มีเมื่อเห็นแค่เวลาว่าง),
-  แล้ว Remove Calendar… (เฉพาะปฏิทินของคนอื่น), Cancel, Save. กฎทั้งหมดอยู่ใน `CalendarEdit` (domain, test ได้โดยไม่มี UI):
+  คำอธิบายของปฏิทินท้ายสุด (Google ให้ยาวได้ 8192 ตัวอักษร: เลื่อนไปกับค่าอื่น ปุ่มค้างอยู่ในหน้าต่างเสมอ), แล้ว Remove Calendar… (เฉพาะปฏิทินของคนอื่น), Cancel, Save. กฎทั้งหมดอยู่ใน `CalendarEdit` (domain, test ได้โดยไม่มี UI):
   Save ส่ง `ChangeCalendar` หนึ่งอันต่อค่าที่เปลี่ยนจริง; Cancel, Escape และ × ไม่เปลี่ยนอะไร. สถานะของ sheet เป็น enum เดียว
   (`Stage`: Editing / Choosing(เมนูที่เปิด) / ConfirmingRemoval); Remove Calendar… ถามก่อน ("Remove “…”?", Cancel เป็น
   default) แล้วส่ง `RemoveCalendar`; ปฏิทินหรือ account ที่หายระหว่างเปิด sheet พา sheet ไปด้วย (`follow`); ออกจากครึ่งปฏิทินปิด sheet.
