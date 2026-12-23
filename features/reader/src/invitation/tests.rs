@@ -145,6 +145,23 @@ fn a_file_of_more_events_says_how_many_more() {
 }
 
 #[test]
+fn words_longer_than_a_line_go_on_under_themselves() {
+    let long = format!("https://meet.ore.example/j/{}", "2468013579".repeat(20));
+    let invitation = Invitation { title: long.clone(), location: long, ..offsite() };
+    let (rt, open) = carrying(invitation, standing(OnCalendar::Missing));
+    let place = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+    let [x, _, width, _] = place(&card_key(open, "")).rect;
+    for part in ["headline", "location"] {
+        let line = place(&card_key(open, part));
+        let words = rt.elements().into_iter().filter(|element| element.path.starts_with(&line.path));
+        for inner in words {
+            assert!(inner.rect[0] >= x && inner.rect[0] + inner.rect[2] <= x + width, "{part}: {:?}", inner.rect);
+        }
+        assert!(line.rect[3] >= 32.0, "{part} is on several lines: {:?}", line.rect);
+    }
+}
+
+#[test]
 fn a_message_without_an_invitation_shows_no_card() {
     let (mut rt, open) = carrying(offsite(), standing(OnCalendar::Missing));
     rt.update(|host, _| {
