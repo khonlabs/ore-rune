@@ -8,7 +8,8 @@ sources:
 เกี่ยวข้อง: [Sync ปฏิทิน](sync.md), [Gmail API](../sync/gmail.md)
 
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
-  ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`,
+  ข้อความเป็นคำของ "Google Calendar", quota [600 หน่วยต่อนาทีต่อ account](https://developers.google.com/workspace/calendar/api/guides/quotas): patch
+  [3 หน่วย](https://developers.google.com/workspace/calendar/api/v3/reference/events/patch) ที่เหลืออย่างละ 1); 404/410 = `Gone`,
   409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ — เฉพาะเมื่อ Google พูดเองใน
   [รูปแบบ error ของมัน](https://developers.google.com/workspace/calendar/api/guides/errors): `Gone` ลบ event ที่นี่ด้วย
   404 เปล่า ๆ ของ proxy หรือเครือข่ายจึงเป็น `Unavailable` (ลองใหม่ทีหลัง) ไม่ใช่คำว่า event หายไป. 403 `quotaExceeded` คือ

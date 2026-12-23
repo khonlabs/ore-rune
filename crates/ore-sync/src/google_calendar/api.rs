@@ -27,10 +27,8 @@ use crate::Timer;
 use crate::google::{self, Google, Service, query, segment};
 use crate::quota::{Budget, Units};
 
-/// Google Calendar, as what goes wrong asking it is told.
 /// Google Calendar, as what goes wrong asking it is told, and what Ore spends of the quota it gives
-/// each account: 600 requests a minute, each costing the same
-/// (developers.google.com/workspace/calendar/api/guides/quota).
+/// each account: 600 units a minute (developers.google.com/workspace/calendar/api/guides/quotas).
 static CALENDAR: Service = Service {
     name: "Google Calendar",
     reaches: "calendars",
@@ -38,8 +36,12 @@ static CALENDAR: Service = Service {
     budget: Budget::under(600),
 };
 
-/// What every request costs of the quota.
+/// What a request costs of the quota.
 const REQUEST: Units = 1;
+
+/// What a patch does, of an event or of a calendar in the list
+/// (developers.google.com/workspace/calendar/api/v3/reference/events/patch).
+const PATCH: Units = 3;
 
 /// Where Google Calendar's API answers.
 const HOST: &str = "https://www.googleapis.com/calendar/v3";
@@ -101,7 +103,8 @@ impl Api {
 
     /// `request` sent, once the account's quota has room for it.
     fn send(&self, request: Request) -> Result<Response, ServerError> {
-        self.google.send(request, REQUEST)
+        let units = if request.method == Method::Patch { PATCH } else { REQUEST };
+        self.google.send(request, units)
     }
 
     /// A page of the account's calendar list: what changed since `token`, or all of it for none.

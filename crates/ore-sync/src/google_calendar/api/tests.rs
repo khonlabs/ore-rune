@@ -179,6 +179,23 @@ fn a_sync_token_google_calendar_no_longer_takes_reads_the_calendar_whole() {
 }
 
 #[test]
+fn a_patch_spends_three_times_what_any_other_request_does_of_the_accounts_quota() {
+    // How many requests in a row Ore asks before it waits for the account's quota.
+    let in_a_minute = |ask: fn(&Api)| {
+        let google = Scripted::answering(vec![answer(200, r#"{"id":"a"}"#); 1000]);
+        let stopwatch = Stopwatch::new();
+        let api = Api::new(google.clone(), tokens(google.clone()), stopwatch.clone());
+        while stopwatch.waits().is_empty() {
+            ask(&api);
+        }
+        google.asked().len() - 1
+    };
+    let reads = in_a_minute(|api| drop(api.event("c", "a")));
+    let patches = in_a_minute(|api| drop(api.patch("c", "a", &json!({}), false, None)));
+    assert_eq!(patches, reads / 3);
+}
+
+#[test]
 fn a_token_turned_down_is_put_in_google_calendars_words() {
     let google = Scripted::answering(vec![answer(401, "{}"), answer(401, "{}")]);
     assert_eq!(
