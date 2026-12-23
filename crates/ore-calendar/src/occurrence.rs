@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::CalendarId;
-use crate::event::{Event, EventId, Series, Status};
+use crate::event::{Event, EventId, Response, Series, Status};
 use crate::time::{EventTime, InstanceStart, Window};
 
 /// One time an event happens.
@@ -154,8 +154,9 @@ pub fn within(occurrences: &[Occurrence], window: Window, display: &TimeZone) ->
 }
 
 /// One occurrence for each event seen from several shown calendars (an invitation to two of the
-/// person's accounts): the organizer's copy if one is the person's, else the copy on the calendar
-/// first in `order`. The others are named in `also_on`.
+/// person's accounts): the organizer's copy if one is the person's, else one they haven't declined,
+/// as they are going by it, else the copy on the calendar first in `order`. The others are named in
+/// `also_on`.
 pub fn merging_copies(occurrences: Vec<Occurrence>, order: &HashMap<CalendarId, usize>) -> Vec<Occurrence> {
     let mut first_of: HashMap<(String, InstanceStart), usize> = HashMap::new();
     let mut copies: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -174,7 +175,8 @@ pub fn merging_copies(occurrences: Vec<Occurrence>, order: &HashMap<CalendarId, 
     }
     let rank = |index: usize| {
         let event = &occurrences[index].event;
-        (!event.is_organizer(), order.get(&event.calendar).copied().unwrap_or(usize::MAX), index)
+        let declined = event.my_response() == Some(Response::Declined);
+        (!event.is_organizer(), declined, order.get(&event.calendar).copied().unwrap_or(usize::MAX), index)
     };
     let mut kept_at: HashMap<usize, Vec<CalendarId>> = HashMap::new();
     let mut dropped: HashSet<usize> = HashSet::new();

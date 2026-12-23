@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 
 use super::{Occurrence, first_in, merging_copies, occurrences, within};
 use crate::calendar::CalendarId;
-use crate::event::{Event, EventId, Person, Series, Status};
+use crate::event::{Attendee, Event, EventId, Person, Response, Series, Status};
 use crate::recurrence::Recurrence;
 use crate::time::{EventTime, InstanceStart, Window};
 
@@ -171,4 +171,21 @@ fn one_invitation_on_two_calendars_shows_once_the_organizers_copy_or_the_first_c
     let mut other = copy(HOME, "x", false);
     Arc::make_mut(&mut other.event).uid = None;
     assert_eq!(merging_copies(vec![copy(WORK, "w", false), other], &order).len(), 2, "no UID, no match");
+}
+
+#[test]
+fn an_invitation_declined_from_one_calendar_and_accepted_from_another_shows_as_accepted() {
+    let time = hour_at("2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    let copy = |calendar: CalendarId, response: Response| {
+        let mut event = Event::new(calendar, "e", time.clone());
+        event.uid = Some("party@example.com".to_owned());
+        event.organizer = Some(Person { email: Some("ploy@example.com".to_owned()), is_self: false, name: None });
+        event.attendees = vec![Attendee { is_self: true, response, ..Attendee::new("me@example.com") }];
+        Occurrence::new(Arc::new(event), time.clone(), None)
+    };
+    let order = HashMap::from([(WORK, 0), (HOME, 1)]);
+    let merged = merging_copies(vec![copy(WORK, Response::Declined), copy(HOME, Response::Accepted)], &order);
+    assert_eq!((merged.len(), merged[0].event.calendar), (1, HOME), "the one the person is going by");
+    let merged = merging_copies(vec![copy(WORK, Response::Declined), copy(HOME, Response::Declined)], &order);
+    assert_eq!(merged[0].event.calendar, WORK, "declined from both: the first calendar's");
 }
