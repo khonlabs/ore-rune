@@ -24,6 +24,7 @@ fn the_week_heads_a_column_for_each_day_and_says_where_the_person_works() {
     assert!(shows(&rt, "Bangkok HQ"), "Monday at the office");
     assert!(!shows(&rt, "works-2026-12-07"), "not drawn as an event");
     assert_eq!(element(&rt, "day-2026-12-09").label.as_deref(), Some("Wed 9 Dec, today"));
+    assert_eq!(element(&rt, "day-2026-12-07").label.as_deref(), Some("Mon 7 Dec, Bangkok HQ"));
 }
 
 #[test]
