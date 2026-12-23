@@ -4,9 +4,9 @@
 //! A change's notice closes on its own once it has been up a while, though not while the pointer
 //! rests on it or the window is hidden, and the next change's takes its place. A message's being
 //! sent is told for as long as it is held, which the app ends; a problem stays until the person
-//! closes it, and those that come up together are told of as one. rune-kit's [`ToastStack`] keeps the time. A notice is said where
-//! it comes up, a clock at hand or not, and shows from the next poll, which runs before the frame
-//! that follows draws.
+//! closes it, and those that come up together are told of as one. rune-kit's [`ToastStack`] keeps
+//! the time. A notice is said where it comes up, a clock at hand or not, and shows from the next
+//! poll, which runs before the frame that follows draws.
 
 use ore_core::{Action, MailStore};
 use rune_kit::{ToastEffect, ToastEvent, ToastPage, ToastStack};

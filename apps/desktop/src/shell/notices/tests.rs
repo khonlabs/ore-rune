@@ -2,9 +2,10 @@ use std::sync::mpsc;
 
 use ore_core::{MailboxId, MessageId, Scope, fixture};
 use ore_feature_settings::Choice;
+use ore_ui::space;
 use rune::{Key, Runtime};
 
-use crate::app::App;
+use crate::app::{App, Notice};
 use crate::testing::{click, command, press, reading, settle, told, type_key, window};
 
 /// Ore with the first message of the personal Inbox open.
@@ -55,6 +56,26 @@ fn moving_says_where_and_the_next_change_takes_the_notices_place() {
     let draft = *conversation.iter().find(|id| **id != open).unwrap();
     let drafts = rt.state.store.messages_in(Scope::Mailbox(fixture::PERSONAL_DRAFTS));
     assert!(drafts.contains(&draft), "the draft stays to be gone on with");
+}
+
+#[test]
+fn a_notice_is_as_tall_as_all_it_says() {
+    let (mut rt, woken, _) = reading_inbox();
+    rt.update(|app, _| {
+        app.notices
+            .say(Notice::Problem("Couldn’t save your changes: disk full. Ore keeps them and tries again.".to_owned()));
+        app.notices.say(Notice::Problem(
+            "Couldn’t reach mail.example.com. Ore tries again once you’re back online.".to_owned(),
+        ));
+    });
+    settle(&mut rt, &woken);
+    rt.settle_all();
+    let (id, _) = the_notice(&rt);
+    let (notice, _) = rt.presented(&format!("notice-{id}")).unwrap();
+    let (said, _) = rt.presented(&format!("notice-{id}-said")).unwrap();
+    assert!(said[3] > 2.0 * space::MD, "it takes more than one line: {said:?}");
+    let (above, below) = (said[1] - notice[1], notice[1] + notice[3] - said[1] - said[3]);
+    assert!(above >= space::SM && below >= space::SM, "{said:?} in {notice:?}");
 }
 
 #[test]
