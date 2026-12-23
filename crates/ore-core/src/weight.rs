@@ -150,7 +150,7 @@ impl Draft {
 impl Formatting {
     /// Whether `picture` is set among the words it formats.
     fn sets(&self, picture: &InlineImage) -> bool {
-        self.marks.iter().any(|marked| matches!(&marked.mark, Mark::Picture(id) if *id == picture.content_id))
+        self.marks.iter().any(|marked| matches!(&marked.mark, Mark::Picture { id, .. } if *id == picture.content_id))
     }
 }
 

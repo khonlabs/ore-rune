@@ -41,7 +41,12 @@ pub enum Mark {
     /// A picture shown in place of the text it marks, by its Content-ID among the draft's
     /// pictures ([`crate::Draft::pictures`]). The text it marks reads `[image: name]`, as Gmail
     /// writes a picture in plain text.
-    Picture(String),
+    Picture {
+        id: String,
+        /// How many points wide it shows, its height following; none for its own size. It is never
+        /// wider than what it is read in.
+        width: Option<u32>,
+    },
 }
 
 /// What a line is.

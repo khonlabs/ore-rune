@@ -63,7 +63,8 @@
 ## Writing
 
 - [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — คำตอบเริ่มจากอะไร รูปแบบข้อความ คำถามก่อนส่ง `mailto:` Drafts ใน store และการ upload
-- [ไฟล์และรูปในข้อความ](writing/files.md) — แนบและวางรูปอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
+- [ไฟล์ในข้อความ](writing/files.md) — แนบอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
+- [รูปในเนื้อความ](writing/pictures.md) — วางรูปจากที่ไหนได้ คลิกเพื่อเปลี่ยนขนาด และรูปแบบไหนเอามาไม่ได้
 - [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore
 - [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
 - [ตั้งเวลาส่ง](writing/scheduling.md) — ตั้งใน Ore และเมลที่ตั้งไว้บน Gmail

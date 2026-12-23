@@ -47,7 +47,7 @@ impl Formatting {
 
         for (at, mark) in &marked {
             match mark {
-                Mark::Picture(_) => {
+                Mark::Picture { .. } => {
                     let name = &before[at.clone()];
                     let place = nth(&after, name, count(&before[..at.start], name)).unwrap_or_else(|| {
                         after.push('\n');

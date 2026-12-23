@@ -8,10 +8,13 @@
 //! what it reads, however that is crafted, and nests boxes, quotes, lists and tables at most
 //! [`MAX_NESTING`] deep.
 //!
+//! A page the person copied words out of is read for its pictures alone ([`copied_pictures`]).
+//!
 //! The page itself, as its sender laid it out, is made safe for a web view to lay out instead
 //! ([`original`]), by the same rules of what never runs or loads; and so it is for another message to
 //! enclose ([`enclosed`]).
 
+mod copied;
 mod css;
 mod enclosed;
 mod flow;
@@ -22,6 +25,7 @@ mod tree;
 
 use ore_core::{Body, Content, Document};
 
+pub use copied::{copied_pictures, picture_source};
 pub(crate) use enclosed::enclosed;
 pub use original::{Original, original};
 
