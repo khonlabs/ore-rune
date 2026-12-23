@@ -4,6 +4,7 @@ sources:
   - crates/ore-sync/src/session.rs
   - crates/ore-sync/src/transport.rs
   - crates/ore-sync/src/job.rs
+  - crates/ore-sync/src/reach.rs
   - crates/ore-sync/src/syncing.rs
   - crates/ore-sync/src/watch.rs
   - crates/ore-sync/src/demo.rs

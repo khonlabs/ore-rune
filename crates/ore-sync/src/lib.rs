@@ -18,6 +18,8 @@
 pub mod calendar;
 mod credentials;
 pub mod demo;
+#[cfg(test)]
+mod dice;
 pub mod gmail;
 pub mod google;
 pub mod google_calendar;
@@ -25,6 +27,7 @@ pub mod graph;
 pub mod imap;
 mod job;
 pub mod quota;
+mod reach;
 mod session;
 mod sign_in;
 pub mod smtp;

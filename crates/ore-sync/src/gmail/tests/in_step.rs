@@ -16,6 +16,7 @@ use ore_core::{
     Provider, RemoteRef, Scope, SyncScope, ThreadSearch, Timestamp,
 };
 
+use crate::dice::Dice;
 use crate::gmail::testing::{self, Gmail, message};
 use crate::gmail::{GmailSession, categories};
 use crate::{Done, Job, Session, Syncing, run};
@@ -28,26 +29,6 @@ const CONVERSATIONS: usize = 5;
 const PAST_A_FIRST_READ: usize = 215;
 /// More messages than Ore lists at once.
 const BURST: usize = 60;
-
-/// Draws numbers from a seed, the same ones each time (xorshift).
-struct Dice(u64);
-
-impl Dice {
-    fn of(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-
-    fn below(&mut self, count: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        usize::try_from(self.0 % count as u64).unwrap()
-    }
-
-    fn one_of<'a, T>(&mut self, of: &'a [T]) -> &'a T {
-        &of[self.below(of.len())]
-    }
-}
 
 /// What a run has besides mail changing at both ends.
 #[derive(Clone, Copy, PartialEq, Eq)]
