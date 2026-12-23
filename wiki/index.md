@@ -70,7 +70,9 @@
 
 ## Calendar
 
-- [Event](calendar/events.md) — domain ของปฏิทิน: เวลาและ zone, การซ้ำ, occurrence, ค้น, layout, สิทธิ์ และ iCalendar
+- [Event](calendar/events.md) — domain ของปฏิทิน: ตัวตน, เวลาและ zone, occurrence, ค้น, layout, เวลาว่าง และสิทธิ์
+- [การซ้ำของ event](calendar/recurrence.md) — กฎ RRULE เป็นวันและเวลาจริง, ตัด series, ย้ายทั้ง series และการซ้ำเป็นคำ
+- [iCalendar และคำเชิญ](calendar/icalendar.md) — อ่านไฟล์ .ics ที่คนอื่นเขียน, zone ของมัน และคำเชิญอยู่ตรงไหนบนปฏิทิน
 - [แก้ปฏิทิน](calendar/changing-events.md) — `CalendarStore`, คำขอถึง service, intent กับ scope ของ series และ Undo
 - [Event ที่กำลังเขียน](calendar/drafts.md) — `Draft`, การซ้ำแบบของผู้ใช้, หาเวลา และคนที่แขกอาจเป็น
 - [แก้ทั้ง series](calendar/series-changes.md) — สิ่งที่เกิดกับ instance ที่แก้หรือลบแยกเมื่อ series เปลี่ยน ที่ Google และใน Ore

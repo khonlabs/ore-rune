@@ -8,7 +8,7 @@ sources:
 
 # Event ที่กำลังเขียน (`Draft`, `CustomRepeat`, `People`)
 
-เกี่ยวข้อง: [แก้ปฏิทิน](changing-events.md), [Editor ของ event](editor.md), [Event](events.md)
+เกี่ยวข้อง: [แก้ปฏิทิน](changing-events.md), [Editor ของ event](editor.md), [การซ้ำของ event](recurrence.md)
 
 - **การซ้ำแบบของผู้ใช้** (`repeat::CustomRepeat`) — สิ่งที่ sheet Custom… สร้าง: ทุก `every` วัน/สัปดาห์/เดือน/ปี (1–999),
   วันในสัปดาห์ของรายสัปดาห์ (อย่างน้อยหนึ่งวัน: วันสุดท้าย toggle ออกไม่ได้), รายเดือนตามวันที่หรือวันในสัปดาห์ลำดับที่ของวัน

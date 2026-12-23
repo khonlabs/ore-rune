@@ -39,7 +39,7 @@ sources:
 domain ล้วน ไม่มี UI หรือ I/O; feature ใช้ได้:
 
 - `ore-core` — เมล: account, mailbox, message, `MailIntent`, `MailStore`, state machine ของ sync และ outbox
-- `ore-calendar` — ปฏิทิน: เวลา, การซ้ำ, `CalendarStore`, iCalendar ([Event](../calendar/events.md))
+- `ore-calendar` — ปฏิทิน: เวลา, การซ้ำ, `CalendarStore`, iCalendar ([Event](../calendar/events.md), [การซ้ำ](../calendar/recurrence.md))
 - `ore-ai` — ผู้ช่วยบน key ของผู้ใช้: prompt, request และคำตอบของแต่ละ provider ([ผู้ช่วย AI](../app/assistant.md))
 
 ส่วน UI ที่ใช้ร่วม:

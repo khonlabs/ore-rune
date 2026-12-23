@@ -8,7 +8,7 @@ sources:
 
 # แก้ทั้ง series กับ instance ที่แก้แยก
 
-เกี่ยวข้อง: [แก้ปฏิทิน](changing-events.md), [Event](events.md), [Google Calendar API](google-calendar.md)
+เกี่ยวข้อง: [แก้ปฏิทิน](changing-events.md), [การซ้ำของ event](recurrence.md), [Google Calendar API](google-calendar.md)
 
 Instance ที่ผู้ใช้แก้หรือลบแยกจาก series เป็นแถวของตัวเอง ผูกกับ series ด้วยตำแหน่งที่ series วางมันไว้
 (`InstanceStart`, Google เรียก `originalStartTime`). เมื่อเวลาหรือการซ้ำของ series เปลี่ยน ตำแหน่งนั้นอาจไม่มีอยู่แล้ว

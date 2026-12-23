@@ -69,7 +69,7 @@ sources:
   ไม่รับการแก้ใดเลย (`IntentError::ReadOnly`) รวมถึงคำตอบคำเชิญ — ตอบผ่านสำเนาบนปฏิทินของตัวเอง ตรงกับ `Permissions::respond`
   - *This event*: instance ได้แถวของตัวเองทันที; การเปลี่ยนการซ้ำทำกับ instance ไม่ได้
   - *All events*: ทั้ง series ย้ายเหมือนที่ occurrence ถูกย้าย มาที่เวลาบนนาฬิกาที่มันได้ — ของ zone ใหม่เมื่อเปลี่ยน zone — และวัน
-    กับการซ้ำไปตามกฎของ series: `SeriesMove` ใน [Event](events.md); การแก้ที่ไม่เปลี่ยนอะไรของ series เลยเป็น `Unchanged`
+    กับการซ้ำไปตามกฎของ series: `SeriesMove` ใน [การซ้ำของ event](recurrence.md); การแก้ที่ไม่เปลี่ยนอะไรของ series เลยเป็น `Unchanged`
     ไม่มีคำขอ
   - *This and following* = split: series เดิมจบก่อน instance นั้น และ series ใหม่ (`following_series`: แขกถูกเชิญใหม่, call ใหม่)
     ต่อจากที่นั่น; ที่ instance แรก = ทั้ง series; split ไม่ได้ = `CantSplit` ไม่ขยายเป็นทั้ง series

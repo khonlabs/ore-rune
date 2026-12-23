@@ -7,7 +7,7 @@ sources:
 
 # คำเชิญในเมล (`reader/invitation`, `app/invitations`)
 
-เกี่ยวข้อง: [Event](../calendar/events.md), [แก้ปฏิทิน](../calendar/changing-events.md)
+เกี่ยวข้อง: [iCalendar และคำเชิญ](../calendar/icalendar.md), [แก้ปฏิทิน](../calendar/changing-events.md)
 
 เมลที่มีไฟล์ปฏิทิน (`Attachments::invitation`: `text/calendar` ก่อน แล้ว `application/ics` หรือชื่อ `.ics`, เล็กกว่า
 `LARGEST_INVITATION` 1 MiB) แสดงการ์ดเหนือเนื้อหา: หัวเรื่อง (ชื่อ event; "Cancelled: …" ขีดฆ่าชื่อ; คำตอบของแขก "Nok
