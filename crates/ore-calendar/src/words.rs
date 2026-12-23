@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use crate::event::Response;
-use crate::layout::days_of;
+use crate::layout::{days_of, takes_whole_days};
 use crate::time::EventTime;
 
 /// The answers to an invitation, as Ore offers them wherever it asks whether the person is going.
@@ -21,28 +21,28 @@ pub fn when(time: &EventTime, zone: &TimeZone, today: Date) -> String {
     let (first, last) = days_of(time, zone);
     let this_year = first.year() == today.year() && last.year() == today.year();
     match time {
-        EventTime::AllDay { .. } if first == last => long_day(first, today),
-        EventTime::Timed { .. } if first == last => format!("{} · {}", long_day(first, today), range(time, zone)),
-        _ if this_year => range(time, zone),
-        EventTime::AllDay { .. } if first.year() == last.year() => format!("{} {}", days(first, last), last.year()),
-        EventTime::AllDay { .. } => days(first, last),
-        EventTime::Timed { start, end, .. } => between(*start, *end, zone, "%a %-d %b %Y %H:%M"),
+        _ if takes_whole_days(time, zone) => match first == last {
+            true => long_day(first, today),
+            false if this_year || first.year() != last.year() => days(first, last),
+            false => format!("{} {}", days(first, last), last.year()),
+        },
+        _ if first == last => format!("{} · {}", long_day(first, today), range(time, zone)),
+        EventTime::Timed { start, end, .. } if !this_year => between(*start, *end, zone, "%a %-d %b %Y %H:%M"),
+        _ => range(time, zone),
     }
 }
 
 /// When an event happens, in `zone`: `09:00 – 10:30` within a day, `09:00` for a moment, `Mon 9 Dec
 /// 22:00 – Tue 10 Dec 01:00` across days, `All day` or `9 – 11 Dec` for whole days.
 pub fn range(time: &EventTime, zone: &TimeZone) -> String {
+    let (first, last) = days_of(time, zone);
     match time {
-        EventTime::AllDay { .. } => {
-            let (first, last) = days_of(time, zone);
-            if first == last { "All day".to_owned() } else { days(first, last) }
-        }
-        EventTime::Timed { start, end, .. } => {
-            let (first, last) = days_of(time, zone);
+        EventTime::Timed { start, end, .. } if !takes_whole_days(time, zone) => {
             let format = if first == last { "%H:%M" } else { "%a %-d %b %H:%M" };
             between(*start, *end, zone, format)
         }
+        _ if first == last => "All day".to_owned(),
+        _ => days(first, last),
     }
 }
 

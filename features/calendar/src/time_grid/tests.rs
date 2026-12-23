@@ -55,6 +55,29 @@ fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
 }
 
 #[test]
+fn a_bar_says_when_it_starts_but_for_whole_days_as_all_day_out_of_office_is_kept() {
+    let mut host = host(Kind::Week);
+    let away = meeting(OWN, "Away", "2026-12-09T00:00:00Z", "2026-12-10T00:00:00Z");
+    let trip = meeting(OWN, "Trip", "2026-12-10T13:00:00Z", "2026-12-12T01:00:00Z");
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![away, trip], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    let key = |name: &str, day| when::event_key_on(&event(OWN, name), date(2026, 12, day));
+    let starts = |rt: &rune::Runtime<Host>, key: &str| {
+        let bar = element(rt, key).path;
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.path.starts_with(&bar))
+            .filter_map(|e| e.text)
+            .skip(1)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(starts(&rt, &key("Trip", 10)), ["13:00"]);
+    assert_eq!(starts(&rt, &key("Away", 9)), Vec::<String>::new());
+    click(&mut rt, &key("Away", 9));
+    assert!(shows(&rt, "Wednesday 9 December"), "{:?}", texts(&rt));
+}
+
+#[test]
 fn where_the_system_asks_for_more_contrast_events_keep_their_strength_and_are_outlined() {
     let mut rt = window(host(Kind::Week));
     let key = when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8));

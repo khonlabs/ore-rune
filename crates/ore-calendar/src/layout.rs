@@ -140,6 +140,18 @@ pub fn is_spanning(time: &EventTime, zone: &TimeZone) -> bool {
     }
 }
 
+/// Whether an occurrence takes its days whole: all-day, or timed from midnight to midnight in
+/// `zone`, as Google Calendar keeps all-day out of office and focus time.
+pub fn takes_whole_days(time: &EventTime, zone: &TimeZone) -> bool {
+    match time {
+        EventTime::AllDay { .. } => true,
+        EventTime::Timed { start, end, .. } => {
+            let starts_a_day = |at| start_of(zone.to_datetime(at).date(), zone) == at;
+            start < end && starts_a_day(*start) && starts_a_day(*end)
+        }
+    }
+}
+
 /// The first and last days an occurrence touches in `zone`; a timed one ending at midnight
 /// doesn't touch the day it ends on.
 pub fn days_of(time: &EventTime, zone: &TimeZone) -> (Date, Date) {

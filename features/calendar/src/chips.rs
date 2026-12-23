@@ -5,6 +5,7 @@
 
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
+use ore_calendar::layout::takes_whole_days;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::store::CalendarStore;
 use ore_ui::{Scheme, icons, space};
@@ -218,7 +219,7 @@ pub(crate) fn bar_shape(
         shape = shape.child(icon(&icons::PREVIOUS, 10.0).color(muted));
     }
     shape = shape.child(title_text(look, title_style(kit), ink, 1).shrink());
-    if !occurrence.time.is_all_day() {
+    if !takes_whole_days(&occurrence.time, zone) {
         let start = occurrence.time.window(zone).start;
         shape = shape.child(text(when::time(start, zone)).font(detail_style(kit)).color(muted).truncate());
     }
