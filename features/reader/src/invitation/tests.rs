@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use ore_calendar::invitation::{OnCalendar, Standing};
 use ore_calendar::{
@@ -39,6 +40,8 @@ fn offsite() -> Invitation {
         attendees: vec![Attendee::new("ploy@ore.example")],
         recurrence: None,
         cancelled: false,
+        zone: TimeZone::get("Asia/Bangkok").unwrap(),
+        others: 0,
     }
 }
 

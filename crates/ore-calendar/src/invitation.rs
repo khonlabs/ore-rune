@@ -2,14 +2,14 @@
 //! 5546) saying what it asks. Read for the card that shows one in its message, and answered by a
 //! REPLY written to send back by mail, for calendars that take answers that way.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use jiff::civil::Date;
+use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Span, Timestamp};
 
 use crate::event::{Attendee, Person, Response};
-use crate::ical::{self, BadCalendar, Component, Moment, Property, defined_zone};
+use crate::ical::{self, BadCalendar, Component, Moment, Property, defined_zone, windows};
 use crate::recurrence::Recurrence;
 use crate::time::{EventTime, InstanceStart, add_days, instant, zone_named};
 
@@ -37,6 +37,12 @@ pub struct Invitation {
     pub recurrence: Option<Recurrence>,
     /// The organizer called it off: the invitation cancels it, or the event says it's cancelled.
     pub cancelled: bool,
+    /// The zone it counts its days in: the one its start is written in, named or defined by the
+    /// invitation, else the reader's.
+    pub zone: TimeZone,
+    /// How many other events came with it, as a booking's file holds each flight of a trip. A
+    /// changed instance of its series is no other event.
+    pub others: usize,
 }
 
 /// What an invitation asks of whoever gets it.
@@ -51,6 +57,8 @@ pub enum Method {
     Publish,
     /// A guest proposing another time.
     Counter,
+    /// The organizer's answer to one: it stays as it is.
+    DeclineCounter,
     Other(String),
 }
 
@@ -62,6 +70,7 @@ impl Method {
             "REPLY" => Self::Reply,
             "PUBLISH" => Self::Publish,
             "COUNTER" => Self::Counter,
+            "DECLINECOUNTER" => Self::DeclineCounter,
             _ => Self::Other(name.to_owned()),
         }
     }
@@ -69,7 +78,7 @@ impl Method {
 
 impl Invitation {
     /// Reads the invitation in `text`, an iCalendar object. Times written without a zone are read
-    /// in `here`, the zone the person is in.
+    /// in the calendar's own, when it says one, else in `here`, the zone the person is in.
     pub fn read(text: &str, here: &TimeZone) -> Result<Self, BadCalendar> {
         let calendar = ical::parse(text)?;
         let method = calendar.text("METHOD").map_or(Method::Publish, |name| Method::named(name.trim()));
@@ -80,18 +89,23 @@ impl Invitation {
             .find(|event| event.property("RECURRENCE-ID").is_none())
             .or(events.first())
             .ok_or_else(|| BadCalendar("it holds no event".to_owned()))?;
-        let uid = event
-            .text("UID")
-            .map(|uid| uid.trim().to_owned())
+        let uid_as_written = event
+            .property("UID")
+            .map(|uid| uid.value.trim())
             .filter(|uid| !uid.is_empty())
             .ok_or_else(|| BadCalendar("its event has no UID".to_owned()))?;
         let zones = Zones::of(&calendar, here);
         let time = zones.time_of(event).ok_or_else(|| BadCalendar("its event's time can't be read".to_owned()))?;
-        let instance =
-            event.property("RECURRENCE-ID").and_then(Property::moment).map(|moment| match zones.place(moment) {
-                Placed::Day(day) => InstanceStart::Day(day),
-                Placed::At { at, .. } => InstanceStart::At(at),
-            });
+        let instance = moment_of(event, "RECURRENCE-ID").map(|moment| match zones.place(moment) {
+            Placed::Day(day) => InstanceStart::Day(day),
+            Placed::At { at, .. } => InstanceStart::At(at),
+        });
+        let other_uids: HashSet<&str> = events
+            .iter()
+            .filter_map(|other| other.property("UID"))
+            .map(|other| other.value.trim())
+            .filter(|other| !other.is_empty() && *other != uid_as_written)
+            .collect();
         let organizer = event.property("ORGANIZER").and_then(|organizer| {
             Some(Person { email: Some(address(organizer)?), name: common_name(organizer), is_self: false })
         });
@@ -111,16 +125,18 @@ impl Invitation {
         Ok(Self {
             cancelled: method == Method::Cancel || status_cancelled,
             method,
-            uid,
+            uid: ical::unescape(uid_as_written),
             instance,
             sequence: event.text("SEQUENCE").and_then(|sequence| sequence.trim().parse().ok()).unwrap_or(0),
             title: event.text("SUMMARY").unwrap_or_default(),
             location: event.text("LOCATION").unwrap_or_default(),
             details: event.text("DESCRIPTION").unwrap_or_default(),
+            zone: zones.counted_in(event),
             time,
             organizer,
             attendees,
             recurrence: (!lines.is_empty()).then_some(Recurrence { lines }),
+            others: other_uids.len(),
         })
     }
 
@@ -165,7 +181,10 @@ impl Invitation {
             }
             EventTime::Timed { start, end, .. } => {
                 event.push(Property::new("DTSTART", utc(*start)));
-                event.push(Property::new("DTEND", utc(*end)));
+                // An end is after the start, or left out.
+                if end > start {
+                    event.push(Property::new("DTEND", utc(*end)));
+                }
             }
         }
         event.push(person_property("ORGANIZER", organizer.email.as_deref()?, organizer.name.as_deref()));
@@ -240,11 +259,39 @@ fn read_attendee(property: &Property, organizer: Option<&str>) -> Option<Attende
     })
 }
 
+/// When `event`'s property `name` says something happens. Midnight in an event Exchange marks as
+/// all-day, whose times it writes on the clock, is its day.
+fn moment_of(event: &Component, name: &str) -> Option<Moment> {
+    let all_day = || event.text("X-MICROSOFT-CDO-ALLDAYEVENT").is_some_and(|on| on.trim().eq_ignore_ascii_case("TRUE"));
+    match event.property(name)?.moment()? {
+        Moment::Local { at, .. } if at.time() == Time::midnight() && all_day() => Some(Moment::Date(at.date())),
+        moment => Some(moment),
+    }
+}
+
+/// The IANA zone a zone id names: by itself, or at the end of a globally unique one
+/// (`/freeassociation.sourceforge.net/America/New_York`).
+fn named_zone(id: &str) -> Option<(TimeZone, String)> {
+    let id = id.trim();
+    let mut names = vec![id];
+    if id.starts_with('/') {
+        // No name has more than three parts: America/Argentina/Buenos_Aires.
+        names.extend(id.rmatch_indices('/').take(3).map(|(slash, _)| &id[slash + 1..]));
+    }
+    names.iter().rev().find_map(|name| Some((zone_named(name)?, (*name).to_owned())))
+}
+
+/// The zone Windows calls `id`.
+fn windows_zone(id: &str) -> Option<(TimeZone, String)> {
+    named_zone(windows::iana_name(id.trim())?)
+}
+
 /// Where the times an invitation writes are placed: zones by name, those it defines itself, and
-/// the person's own for times written without one.
+/// the reader's own for times written without one.
 struct Zones<'a> {
-    defined: HashMap<String, TimeZone>,
-    here: &'a TimeZone,
+    defined: HashMap<String, &'a Component>,
+    /// Where times without a zone are, and its IANA name when the invitation says it.
+    here: (TimeZone, Option<String>),
 }
 
 /// A moment placed: a whole day, or an instant in the zone it was written in.
@@ -259,39 +306,62 @@ enum Placed {
 }
 
 impl<'a> Zones<'a> {
-    fn of(calendar: &Component, here: &'a TimeZone) -> Self {
+    fn of(calendar: &'a Component, here: &TimeZone) -> Self {
         let defined = calendar
             .components_named("VTIMEZONE")
-            .filter_map(|definition| Some((definition.text("TZID")?, defined_zone(definition)?)))
+            .filter_map(|definition| Some((definition.text("TZID")?.trim().to_owned(), definition)))
             .collect();
+        // Not in the RFC, but every calendar that exports files says its zone this way.
+        let own = calendar.text("X-WR-TIMEZONE").and_then(|name| named_zone(&name).or_else(|| windows_zone(&name)));
+        let here = own.map_or((here.clone(), None), |(zone, name)| (zone, Some(name)));
         Self { defined, here }
+    }
+
+    /// The zone `id` stands for around `at`, a time on its clocks, and its IANA name when it has
+    /// one: an id neither known nor defined leaves the time as if it named none.
+    fn zone(&self, id: Option<&str>, at: DateTime) -> (TimeZone, Option<String>) {
+        let known = || {
+            let id = id?.trim();
+            let definition = self.defined.get(id);
+            let location = || named_zone(&definition?.text("X-LIC-LOCATION")?);
+            let defined = || Some((defined_zone(definition?, at)?, None));
+            let with_name = |(zone, name)| (zone, Some(name));
+            let named = named_zone(id).or_else(location).map(with_name);
+            named.or_else(defined).or_else(|| windows_zone(id).map(with_name))
+        };
+        known().unwrap_or_else(|| self.here.clone())
+    }
+
+    /// The zone `event` counts its days in: the one its start is written in, else the reader's.
+    fn counted_in(&self, event: &Component) -> TimeZone {
+        match moment_of(event, "DTSTART") {
+            Some(Moment::Local { at, zone }) => self.zone(zone.as_deref(), at).0,
+            _ => self.here.0.clone(),
+        }
     }
 
     fn place(&self, moment: Moment) -> Placed {
         match moment {
             Moment::Date(day) => Placed::Day(day),
             Moment::At(at) => Placed::At { at, zone: TimeZone::UTC, name: None },
-            Moment::Local { at, zone: name } => {
-                let named = name.as_deref().and_then(|name| zone_named(name).map(|zone| (zone, name.to_owned())));
-                let (zone, name) = match named {
-                    Some((zone, name)) => (zone, Some(name)),
-                    // A zone neither known nor defined leaves the time as if it named none.
-                    None => (name.and_then(|name| self.defined.get(&name).cloned()).unwrap_or(self.here.clone()), None),
-                };
+            Moment::Local { at, zone: id } => {
+                let (zone, name) = self.zone(id.as_deref(), at);
                 Placed::At { at: instant(at, &zone), zone, name }
             }
         }
     }
 
-    /// When `event` happens. An end before the start is read as the start; an end of another
-    /// kind than the start (a day against a time), or one further on than the longest length, is
-    /// passed over; a length wins over an end.
+    /// When `event` happens: an answer to one instance, or a cancellation of it, needn't say more
+    /// than which. An end before the start is read as the start; an end of another kind than the
+    /// start (a day against a time), or one further on than the longest length, is passed over; a
+    /// length wins over an end.
     fn time_of(&self, event: &Component) -> Option<EventTime> {
-        let moment = |name: &str| event.property(name).and_then(Property::moment).map(|moment| self.place(moment));
+        let start = moment_of(event, "DTSTART").or_else(|| moment_of(event, "RECURRENCE-ID"))?;
+        let end = moment_of(event, "DTEND").map(|end| self.place(end));
         let length = event.property("DURATION").and_then(|duration| Length::read(&duration.value));
-        Some(match moment("DTSTART")? {
+        Some(match self.place(start) {
             Placed::Day(start) => {
-                let days = match (length, moment("DTEND")) {
+                let days = match (length, end) {
                     (Some(length), _) => length.whole_days(),
                     (None, Some(Placed::Day(end))) => {
                         let days = start.until(end).map_or(1, |span| span.get_days());
@@ -302,7 +372,7 @@ impl<'a> Zones<'a> {
                 EventTime::AllDay { start, end: add_days(start, days.max(1)) }
             }
             Placed::At { at, zone, name } => {
-                let (end, end_zone) = match (length.and_then(|length| length.after(at, &zone)), moment("DTEND")) {
+                let (end, end_zone) = match (length.and_then(|length| length.after(at, &zone)), end) {
                     (Some(end), _) => (end, name.clone()),
                     // A flight lands in another zone than it leaves.
                     (None, Some(Placed::At { at: end, name: end_zone, .. })) if Length::reaches(at, end) => {

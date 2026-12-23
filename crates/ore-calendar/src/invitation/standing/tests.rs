@@ -33,6 +33,8 @@ fn mailed() -> Invitation {
         attendees: Vec::new(),
         recurrence: None,
         cancelled: false,
+        zone: bangkok(),
+        others: 0,
     }
 }
 

@@ -30,7 +30,7 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
     let key = format!("reader-invitation-{}", message.0);
     let today = format::now().to_zoned(zone.clone()).date();
     let mut when = words::when(&invitation.time, zone, today);
-    if let Some(repeats) = describe::invitation_repeats(invitation, zone) {
+    if let Some(repeats) = describe::invitation_repeats(invitation) {
         when = format!("{when} · {repeats}");
     }
     let when = text(when).key(format!("{key}-when")).font(k.ty.small).color(k.c.text_muted).wrap();

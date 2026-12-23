@@ -107,11 +107,12 @@ fn an_invitation_says_how_its_event_repeats_counting_in_the_zone_it_was_written_
         attendees: Vec::new(),
         recurrence: None,
         cancelled: false,
+        zone: TimeZone::get("America/New_York").unwrap(),
+        others: 0,
     };
-    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
-    assert_eq!(invitation_repeats(&invitation, &bangkok), None, "it happens once");
+    assert_eq!(invitation_repeats(&invitation), None, "it happens once");
     invitation.recurrence = Some(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY".to_owned()] });
-    assert_eq!(invitation_repeats(&invitation, &bangkok).as_deref(), Some("Weekly on Sunday"), "New York's day");
+    assert_eq!(invitation_repeats(&invitation).as_deref(), Some("Weekly on Sunday"), "New York's day");
     invitation.instance = Some(InstanceStart::At(start));
-    assert_eq!(invitation_repeats(&invitation, &bangkok).as_deref(), Some("Part of a series"));
+    assert_eq!(invitation_repeats(&invitation).as_deref(), Some("Part of a series"));
 }

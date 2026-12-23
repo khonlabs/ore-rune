@@ -43,12 +43,11 @@ pub fn repeats(event: &Event, zone: &TimeZone) -> Option<String> {
 }
 
 /// How an invitation's event repeats, in words, as [`repeats`] says it of an event on a calendar:
-/// its own zone counts, else `zone`, the person's.
-pub fn invitation_repeats(invitation: &Invitation, zone: &TimeZone) -> Option<String> {
-    let zone = invitation.time.zone().unwrap_or_else(|| zone.clone());
+/// the zone it was written in counts.
+pub fn invitation_repeats(invitation: &Invitation) -> Option<String> {
     match (&invitation.recurrence, invitation.instance) {
         (_, Some(_)) => Some(PART_OF_A_SERIES.to_owned()),
-        (Some(recurrence), None) => Some(series(recurrence, &invitation.time, &zone)),
+        (Some(recurrence), None) => Some(series(recurrence, &invitation.time, &invitation.zone)),
         (None, None) => None,
     }
 }

@@ -50,6 +50,8 @@ fn moments_read_as_dates_instants_and_wall_clock_times() {
     assert_eq!(Property::new("DTSTART", "20261207T090000").moment(), Some(Moment::Local { at, zone: None }));
     assert_eq!(Property::new("DTSTART", "20261207T0900").moment(), Some(Moment::Local { at, zone: None }));
     assert_eq!(Property::new("DTSTART", "soon").moment(), None);
+    let date_with_a_time = Property::new("DTSTART", "20261207T000000").param("VALUE", "DATE");
+    assert_eq!(date_with_a_time.moment(), Some(Moment::Date(date(2026, 12, 7))));
 }
 
 #[test]
@@ -115,6 +117,24 @@ fn a_file_unfolds_as_octets_so_a_character_a_fold_split_is_whole_again() {
     assert_eq!(text_of(b"SUMMARY:Caf\xc3\r\n \xa9 au lait\r\n"), "SUMMARY:Caf\u{e9} au lait\r\n");
     assert_eq!(text_of(b"SUMMARY:Caf\xe9\r\n"), "SUMMARY:Caf\u{e9}\r\n", "not UTF-8: Latin-1");
     assert_eq!(text_of(b"A:b\n\tc\nD:e\r\n"), "A:bc\nD:e\r\n");
+    let mut cut_short = "SUMMARY:ประชุม\r\nDESCRIPTION:วาระ".as_bytes().to_vec();
+    cut_short.pop();
+    assert_eq!(text_of(&cut_short), "SUMMARY:ประชุม\r\nDESCRIPTION:วาร\u{fffd}", "only what was cut is lost");
+}
+
+#[test]
+fn a_parameter_says_quotes_carets_and_line_breaks_as_rfc_6868_writes_them() {
+    let line = "ATTENDEE;CN=George Herman ^'Babe^' Ruth^nNew York^^:mailto:babe@example.com";
+    let babe = Property::read(line).unwrap();
+    assert_eq!(babe.param_value("CN"), Some("George Herman \"Babe\" Ruth\nNew York^"));
+    assert_eq!(babe.line(), line);
+    assert_eq!(Property::read("X;CN=^_^:v").unwrap().param_value("CN"), Some("^_^"), "a caret alone is itself");
+}
+
+#[test]
+fn a_stray_break_in_a_value_starts_no_line_of_its_own() {
+    let organizer = Property::new("ORGANIZER", "mailto:a@example.com\r\nSTATUS:CANCELLED\rX:1");
+    assert_eq!(organizer.line(), "ORGANIZER:mailto:a@example.comSTATUS:CANCELLEDX:1");
 }
 
 #[test]
