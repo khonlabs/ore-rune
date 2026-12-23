@@ -1,0 +1,7 @@
+page 640 179
+text 8 19 135.11 14 "Before the empty box"
+text 8 49 128.11 14 "After the empty box"
+text 8 77 163.11 14 "After an empty paragraph"
+text 8 105 163.11 14 "After fourteen of nothing"
+text 8 142 179.91 14 "After five with nine round it"
+text 8 168 121.81 14 "After padding alone"

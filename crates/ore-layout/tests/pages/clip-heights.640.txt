@@ -1,0 +1,10 @@
+page 640 100
+box 8 8 624 42
+text 8 19 22.41 14 "One"
+text 8 33 26.61 14 "Two"
+text 8 47 36.41 14 "Three"
+box 8 50 624 14
+text 8 61 79.11 14 "Under thirty"
+box 8 64 120 14
+text 8 75 97.31 14 "Cut at its right"
+text 8 89 72.11 14 "After them"

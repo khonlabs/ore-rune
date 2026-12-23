@@ -1,0 +1,4 @@
+page 320 70
+text 22.7 25 282.11 14 "In the line, so what goes on over another line"
+text 8 39 154.7 14 "starts under the number"
+text 22.7 53 43.41 14 "Second"

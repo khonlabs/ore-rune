@@ -1,0 +1,10 @@
+page 320 182
+text 8 25 296.11 14 "Two pixels between letters, over as"
+text 8 39 300.91 14 "many lines as it takes to write them"
+text 8 67 103.2 14 "Half a pixel closer"
+text 8 95 30.81 14 "Plain"
+text 42.31 95 101.75 11 "SPACED LABEL"
+text 147.55 95 29.42 14 "plain"
+text 8 123 279.61 14 "Six more between words, over as many"
+text 8 137 229.2 14 "lines as it takes to write them"
+text 131.3 165 57.41 14 "Centred"

@@ -1,0 +1,16 @@
+page 640 187.5
+box 8 8 280 14
+text 8 19 69.31 14 "Twenty em"
+box 8 22 200 20
+text 8 38 128 20 "Ten of twenty"
+box 8 42 624 48
+text 24 71 120.02 16 "Sixteen all round"
+box 8 90 160 14
+text 8 101 107.11 14 "Ten of the root's"
+box 8 104 200 16
+text 8 117 46.41 16 "Points"
+box 8 120 192 14
+text 8 131 69.31 14 "Two inches"
+text 8 156 129.16 21 "One and a half"
+box 8 165.5 188.97 14
+text 8 176.5 108.5 14 "Five centimetres"

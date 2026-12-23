@@ -1,0 +1,11 @@
+page 320 170.5
+image 80.81 17.5 16 16
+text 8 29 69.31 14 "Delivery by"
+image 192.22 14 18 18
+text 100.81 29 81.91 14 "bicycle takes"
+text 219.7 29 71.42 14 "two days in"
+text 8 44.5 234.5 14 "most of the city, and three beyond it."
+image 8 61.5 40 40
+text 51.48 81.5 125.33 14 "By the old attribute"
+image 8 115.5 40 41
+text 51.48 126.5 96.63 14 "At the top of it"

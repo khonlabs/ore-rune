@@ -1,0 +1,23 @@
+page 640 289
+box 20 16 600 257
+text 41 54 248.41 18 "Planning the harvest supper"
+text 41 80 35 14 "When"
+text 41 94 245 14 "Friday 5 June, 10:00 to 11:00 (Bangkok)"
+text 41 120 42.7 14 "Where"
+text 41 134 161 14 "The old barn, second floor"
+text 41 160 47.61 14 "Guests"
+text 41 174 182.02 14 "ada@example.com - organizer"
+text 41 188 114.81 14 "boon@example.com"
+box 509 37 70 70
+box 510 38 68 17
+text 534.09 50 19.81 11 "JUN"
+text 536.98 81 14.02 28 "5"
+text 536.3 100 15.41 11 "Fri"
+box 21 211 598 61
+box 97.81 228 56.41 28
+text 114.81 246 22.41 14 "Yes"
+text 41 246 44.81 14 "Going?"
+box 157.72 228 49.41 28
+text 174.72 246 15.41 14 "No"
+box 210.63 228 73.2 28
+text 227.63 246 39.2 14 "Maybe"

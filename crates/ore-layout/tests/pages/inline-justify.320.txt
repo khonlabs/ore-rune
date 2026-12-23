@@ -1,0 +1,7 @@
+page 320 126
+text 8 25 304 14 "Every line of this but the last is spread to reach"
+text 8 39 304 14 "both of its sides, which takes room added to"
+text 8 53 240.81 14 "each of the spaces between its words."
+text 8 81 46.91 14 "A break"
+text 8 95 304 14 "ends a line that stays as it is, and what comes"
+text 8 109 277.2 14 "after it is spread again as long as it goes on."

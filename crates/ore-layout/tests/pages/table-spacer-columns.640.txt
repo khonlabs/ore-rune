@@ -1,0 +1,11 @@
+page 640 58
+box 8 8 290 28
+text 8 19 272.31 14 "Left, with words that take more lines than"
+text 8 33 241.5 14 "one to write in two hundred and ninety"
+box 318 8 290 28
+text 318 19 33.61 14 "Right"
+box 8 36 127.72 14
+text 8 47 29.41 14 "Left"
+box 135.72 36 1 14
+box 136.72 36 471.28 14
+text 136.72 47 108.5 14 "Right after a line"

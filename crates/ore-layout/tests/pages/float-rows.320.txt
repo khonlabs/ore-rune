@@ -1,0 +1,9 @@
+page 320 108
+box 8 8 304 31
+text 8 27 146.31 14 "Coffee beans, two bags"
+text 279.8 27 32.2 14 "24.00"
+box 8 39 304 31
+text 286.8 58 25.2 14 "6.50"
+text 8 58 51.81 14 "Delivery"
+text 8 89 37.11 14 "Total"
+text 276.3 89 35.7 14 "30.50"

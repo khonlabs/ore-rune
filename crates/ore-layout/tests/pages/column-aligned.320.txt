@@ -1,0 +1,7 @@
+page 320 142
+box 8 8 304 126
+box 20 20 270 48
+text 30 41 224.7 14 "Left one, whose words take several"
+text 30 55 189 14 "lines of the column they are in"
+box 20 88 270 34
+text 30 109 58.11 14 "Right one"

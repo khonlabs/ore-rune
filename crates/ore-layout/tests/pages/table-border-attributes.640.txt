@@ -1,0 +1,15 @@
+page 640 142
+box 8 8 91.81 54
+box 9 9 48.41 26
+text 15 26 22.41 14 "One"
+box 57.41 9 41.41 26
+text 63.41 26 26.61 14 "Two"
+box 9 35 48.41 26
+text 15 52 36.41 14 "Three"
+box 57.41 35 41.41 26
+text 63.41 52 29.41 14 "Four"
+box 8 70 202.31 28
+box 13 75 192.31 18
+text 15 88 188.31 14 "Three round it, one round each"
+box 8 106 43.41 28
+text 15 124 29.41 14 "None"

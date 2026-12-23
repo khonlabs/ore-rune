@@ -1,0 +1,16 @@
+page 640 104
+box 8 8 624 14
+box 8 8 22.41 14
+text 8 19 22.41 14 "One"
+box 42.41 8 26.61 14
+text 42.41 19 26.61 14 "Two"
+box 567.59 8 64.41 14
+text 567.59 19 64.41 14 "At the end"
+box 8 22 624 14
+box 8 22 302 14
+text 8 33 79.81 14 "Half less ten"
+box 330 22 302 14
+text 330 33 104.31 14 "Half less ten too"
+box 8 36 624 60
+box 261.91 59 116.2 14
+text 261.91 70 116.2 14 "In the middle of it"

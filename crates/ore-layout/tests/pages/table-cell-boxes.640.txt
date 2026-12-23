@@ -1,0 +1,13 @@
+page 640 173
+box 8 8 224 38
+text 20 31 128.81 14 "Two hundred besides"
+box 232 8 176 38
+text 232 21 29.41 14 "Rest"
+box 8 46 400 69
+box 12 50 392 31
+text 20 69 87.5 14 "A line under it"
+text 20 100 52.5 14 "and none"
+box 8 123 400 42
+box 12 127 150 34
+text 22 148 31.5 14 "All in"
+text 162 148 7 14 "b"

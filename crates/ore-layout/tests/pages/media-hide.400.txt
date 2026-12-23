@@ -1,0 +1,5 @@
+page 400 44
+box 8 8 384 14
+text 8 19 103.61 14 "For narrow ones"
+box 8 22 384 14
+text 8 33 207.2 14 "Room round it where there is any"

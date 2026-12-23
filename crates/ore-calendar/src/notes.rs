@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use ore_core::document::{Href, LinkSpan, Style, Styled, Text, phone_numbers, web_addresses};
+use ore_core::document::{Href, LinkSpan, Style, Styled, Text, Weight, phone_numbers, web_addresses};
 
 mod edited;
 mod markup;
@@ -117,7 +117,7 @@ struct Open {
 impl Open {
     fn style(&self) -> Style {
         Style {
-            bold: self.bold > 0,
+            weight: if self.bold > 0 { Weight::BOLD } else { Weight::NORMAL },
             italic: self.italic > 0,
             underline: self.underline > 0,
             strike: self.strike > 0,

@@ -1,0 +1,12 @@
+page 640 231
+text 8 25 36.41 14 "Above"
+box 8 42 624 2
+text 8 69 105 14 "A browser's own"
+box 8 92 624 1
+text 8 124 162.41 14 "One pixel, twenty round it"
+box 164 134 312 3
+text 8 155 119.7 14 "Three, half as wide"
+box 8 165 102 1
+text 8 184 86.11 14 "By attributes"
+box 220 197 200 2
+text 8 220 43.41 14 "Dashed"

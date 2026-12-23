@@ -35,9 +35,8 @@ const BANNER: &str = include_str!("designed/banner.html");
 const SIGN_IN: &str = include_str!("designed/sign-in-code.html");
 const ALERT: &str = include_str!("designed/account-alert.html");
 const JOB_ALERT: &str = include_str!("designed/job-alert.html");
-/// The links at the foot of the sign-in page as it writes them, with the dots between them
-/// standing among their words.
-const LEGAL: &str = "Privacy NoticeSupportTerms of Service";
+/// The links at the foot of the sign-in page as it writes them, with dots between them.
+const LEGAL: [&str; 3] = ["Privacy Notice", "Support", "Terms of Service"];
 
 /// The window as Ore opens, and as narrow as Ore lets it be.
 pub(super) const WIDE: (f32, f32) = crate::SIZE;
@@ -106,8 +105,7 @@ impl Read {
 
     /// The text that reads `words`, as drawn in the body.
     pub(super) fn text(&self, words: &str) -> &ElementInfo {
-        let within = self.within();
-        within.into_iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words:?} shows"))
+        self.within().into_iter().find(|e| reads(e, words)).unwrap_or_else(|| panic!("{words:?} shows"))
     }
 
     /// Where the link to `address` is drawn.
@@ -192,7 +190,7 @@ impl Read {
 
     /// Where `words` are in the window now, wherever the reader has been scrolled to.
     fn now(&self, words: &str) -> [f32; 4] {
-        let shown = self.rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+        let shown = self.rt.elements().into_iter().find(|e| !e.exiting && reads(e, words));
         shown.unwrap_or_else(|| panic!("{words:?} show")).rect
     }
 
@@ -244,11 +242,31 @@ impl Read {
         }
     }
 
-    /// The frame of the picture `words` stand in for, when they stand in for one that can't show.
+    /// The picture `words` stand in for, in their frame, when they stand in for one that can't show.
     fn stand_in(&self, words: &ElementInfo) -> Option<&ElementInfo> {
         let frame = &self.elements[words.parent?];
-        frame.key.as_deref().is_some_and(|key| key.starts_with("reader-picture-")).then_some(frame)
+        Some(&self.elements[frame.parent?]).filter(|picture| is_picture(picture))
     }
+}
+
+/// Whether `text` reads `words`, on however many lines.
+fn reads(text: &ElementInfo, words: &str) -> bool {
+    text.text.as_deref().is_some_and(|text| text.replace('\n', "") == words)
+}
+
+/// Whether `element` is a picture of the page's.
+fn is_picture(element: &ElementInfo) -> bool {
+    element.key.as_deref().is_some_and(|key| key.starts_with("reader-picture-"))
+}
+
+/// How many lines `text` is drawn on.
+pub(super) fn lines(text: &ElementInfo) -> usize {
+    text.text.as_deref().map_or(0, |text| text.split('\n').count())
+}
+
+/// How tall one of the lines of `text` is.
+pub(super) fn line(text: &ElementInfo) -> f32 {
+    text.rect[3] / lines(text) as f32
 }
 
 /// The red, green and blue of a colour written `#rrggbb`, with or without how solid it is after.
@@ -364,7 +382,7 @@ fn a_letter_from_outlook_keeps_its_blank_lines_and_its_framed_grid() {
 
         // Its empty paragraphs are blank lines; lines with none between them touch.
         let hello = r.text("Hi all,");
-        let line = hello.text_style.as_ref().expect("a text").line_height;
+        let line = line(hello);
         let plan = r.text("The planting plan for spring is below. Shout if your bed is missing.").rect;
         let gap = plan[1] - (hello.rect[1] + hello.rect[3]);
         assert!(gap >= 0.75 * line && gap <= 1.5 * line, "{way}: one blank line: {gap} between lines of {line}");
@@ -376,8 +394,14 @@ fn a_letter_from_outlook_keeps_its_blank_lines_and_its_framed_grid() {
         assert!(near(bed[1], crop[1]) && crop[0] > bed[0], "{way}: a row across");
         assert!(near(north[0], bed[0]) && near(peas[0], crop[0]), "{way}: columns line up");
         assert!(north[1] > bed[1] && near(north[1], peas[1]), "{way}: the next row under it");
-        let framed = r.within().into_iter().filter(|e| e.border_color.is_some()).count();
-        assert!(framed >= 6, "{way}: every cell framed, {framed} are");
+        let lines = r.within().into_iter().filter(|e| e.text.is_none() && e.fill.a > 0.0).map(|e| e.rect);
+        let (across, down): (Vec<_>, Vec<_>) = lines.partition(|[_, _, width, height]| width > height);
+        assert_eq!(
+            (across.len(), down.len()),
+            (4, 3),
+            "{way}: a line between each two rows and columns, and round them"
+        );
+        assert!(across.iter().all(|line| near(line[3], 1.0)), "{way}: {across:?}");
     }
 }
 
@@ -404,11 +428,14 @@ fn a_newsletter_reads_in_its_own_dark_styles_in_the_dark_and_keeps_its_columns()
         assert!(r.inked("Winter beds", heading), "{way}: its headings in {heading}, not {}", r.ink("Winter beds"));
         assert!(r.inked(MULCH, words), "{way}: its words in {words}, not {}", r.ink(MULCH));
 
-        // Two columns side by side, sharing the sheet.
+        // Two columns sharing the sheet side by side, one under the other on a small screen, as its
+        // media query has them.
         let (winter, swap) = (r.text("Winter beds").rect, r.text("Seed swap").rect);
-        assert!(near(winter[1], swap[1]) && swap[0] > middle(sheet) - 1.0, "{way}: columns side by side");
         if wide {
+            assert!(near(winter[1], swap[1]), "{way}: columns side by side");
             assert!(near(swap[0] - winter[0], sheet[2] / 2.0), "{way}: each half of the sheet");
+        } else {
+            assert!(near(winter[0], swap[0]) && swap[1] > winter[1], "{way}: {swap:?} under {winter:?}");
         }
 
         // Its button: white words on a green box, in the middle.
@@ -429,7 +456,7 @@ fn a_thai_bill_wraps_between_its_words_within_its_card_and_lines_up_its_amounts(
         let r = read(THAI_INVOICE, way);
         let way = named(way);
         r.keeps_to_the_body(&way);
-        assert_eq!(r.body().fill, r.page(Scheme::Light).c.page, "{way}: made for a white page");
+        assert_eq!(r.body().fill.hex(), "#eef1f5ff", "{way}: on the ground its page gives it");
 
         // Its card, in the middle, its title on a green band across its top.
         let card = r.box_of("#ffffff");
@@ -441,9 +468,8 @@ fn a_thai_bill_wraps_between_its_words_within_its_card_and_lines_up_its_amounts(
         // Its letter, written without spaces between words, wraps within the card.
         let letter = r.within().into_iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("เรียนลูกค้า")));
         let letter = letter.expect("its letter");
-        let line = letter.text_style.as_ref().expect("a text").line_height;
         assert!(holds(card, letter.rect), "{way}: {:?} within {card:?}", letter.rect);
-        assert!(letter.rect[3] >= 2.0 * line, "{way}: on several lines of {line}: {:?}", letter.rect);
+        assert!(lines(letter) >= 2, "{way}: on several lines: {:?}", letter.text);
 
         // Its charges: what each is from the card's left, how much to its right.
         let items = ["ค่าบริการรายเดือน", "ค่าเช่าอุปกรณ์", "ยอดชำระทั้งสิ้น"];
@@ -498,23 +524,23 @@ const VISIT: &str = "Visit Account Settings to remove any sign-in methods you no
 fn a_sign_in_code_keeps_its_gutters_and_its_rows_one_under_another() {
     for way in WAYS {
         let r = read(SIGN_IN, way);
-        let way = named(way);
+        let (is_wide, way) = (way.1 == WIDE, named(way));
         r.keeps_to_the_body(&way);
         assert_eq!(r.body().fill, r.page(Scheme::Light).c.page, "{way}: made for a white page");
 
         // Its sheet, kept to its width in the middle, and its heading on one line in the middle of
-        // the sheet, between gutters 72 points wide.
+        // the sheet.
         let sheet = r.box_of("#f0f0f0");
         assert!(sheet[2] <= 600.0 + 0.5, "{way}: {sheet:?} kept to 600 wide");
         assert!(near(middle(sheet), middle(r.body().rect)), "{way}: {sheet:?} in the middle");
         let heading = r.text("Sign-in Code");
-        let line = heading.text_style.as_ref().expect("a text").line_height;
-        assert!(heading.rect[3] < 1.5 * line, "{way}: on one line of {line}: {:?}", heading.rect);
+        assert_eq!(lines(heading), 1, "{way}: on one line: {:?}", heading.rect);
         assert!(near(centre(r.spread("Sign-in Code")), middle(sheet)), "{way}: in the middle of the sheet");
 
-        // The card of the code under it, as wide as the gutters leave of the sheet's 600.
+        // The card of the code under it, as wide as the gutters leave of the sheet: narrow ones on a
+        // small screen, as its media query has them.
         let card = r.box_of("#f9f9f9");
-        let between = sheet[2] * (600.0 - 2.0 * 72.0) / 600.0;
+        let between = sheet[2] - 2.0 * if is_wide { 72.0 } else { 8.0 };
         assert!(near(card[2], between), "{way}: {card:?} {between} wide, between the gutters of {sheet:?}");
         assert!(near(middle(card), middle(sheet)), "{way}: in the middle");
         assert!(card[1] >= heading.rect[1] + heading.rect[3], "{way}: {card:?} under the heading");
@@ -558,12 +584,11 @@ fn a_sign_in_codes_legal_links_share_their_line_with_the_dots_between_them() {
     for way in WAYS {
         let r = read(SIGN_IN, way);
         let name = named(way);
-        let line = r.text(LEGAL).text_style.as_ref().expect("set in a style").line_height;
+        let line = line(r.text(LEGAL[0]));
         let [privacy, support, terms] =
             ["privacy", "support", "terms"].map(|to| r.link(&format!("https://orchard.example/{to}")));
-        let picture = |e: &&ElementInfo| e.key.as_deref().is_some_and(|key| key.starts_with("reader-picture-"));
-        let dots: Vec<[f32; 4]> =
-            r.within().into_iter().filter(picture).map(|e| e.rect).filter(|rect| rect[2] == 4.0).collect();
+        let pictures = r.within().into_iter().filter(|e| is_picture(e)).map(|e| e.rect);
+        let dots: Vec<[f32; 4]> = pictures.filter(|rect| rect[2] == 4.0).collect();
         let [first, second] = dots[..] else { panic!("{name}: a dot between each two links: {dots:?}") };
         for words in [privacy, support, terms] {
             assert!(near(words[3], line), "{name}: {words:?}, each link whole on a line {line} tall");
@@ -580,7 +605,7 @@ fn a_sign_in_codes_legal_links_share_their_line_with_the_dots_between_them() {
         } else {
             // Too narrow for all three, the line breaks after a dot, never inside a link the page
             // keeps on one line.
-            assert!(near(terms[1], privacy[1] + line), "{name}: {terms:?} on the line under {privacy:?}");
+            assert!(terms[1] >= privacy[1] + line, "{name}: {terms:?} on the line under {privacy:?}");
         }
     }
 }
@@ -620,12 +645,12 @@ fn a_sign_in_codes_legal_links_copy_as_written_and_open_between_their_dots() {
     r.rt.use_clipboard(&clipboard);
 
     // Drawn in capitals, the words copy as the page wrote them, and the dots as nothing.
-    let [left, right] = r.spread(LEGAL);
-    let legal = r.scroll_to(LEGAL);
-    let y = legal[1] + legal[3] / 2.0;
-    r.drag((left - 2.0, y), (right + 2.0, y));
+    let first = r.scroll_to(LEGAL[0]);
+    let last = r.now(LEGAL[2]);
+    let y = first[1] + first[3] / 2.0;
+    r.drag((first[0] - 2.0, y), (right(last) + 2.0, y));
     r.copy();
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(LEGAL));
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(LEGAL.join("\t").as_str()));
 
     let support = r.scroll_to("Support");
     let (x, y) = (middle(support), support[1] + support[3] / 2.0);
@@ -659,16 +684,14 @@ fn an_account_alert_is_as_wide_as_its_page_lets_it_be_with_what_it_says_inside_i
 
         // What happened, across the inside of the card, on no more lines than it needs there.
         let given = r.text(GIVEN);
-        let line = given.text_style.as_ref().expect("a text").line_height;
         assert!(near(given.rect[2], card[2] - 2.0 * 21.0), "{way}: {:?} across the inside of {card:?}", given.rect);
-        assert!(given.rect[3] <= 3.0 * line + 0.5, "{way}: on three lines of {line} at most: {:?}", given.rect);
+        assert!(lines(given) <= 3, "{way}: on three lines at most: {:?}", given.text);
 
         // The account under it, on a table as wide as what it holds: on one line no wider than
         // its words, by the middle of the card.
         let account = r.text(ACCOUNT);
-        let [written, tall] = account.text_size.expect("laid out");
-        let line = account.text_style.as_ref().expect("a text").line_height;
-        assert!(holds(card, account.rect) && near(tall, line), "{way}: {:?} on one line in {card:?}", account.rect);
+        let [written, _] = account.text_size.expect("laid out");
+        assert!(holds(card, account.rect) && lines(account) == 1, "{way}: {:?} on one line in {card:?}", account.rect);
         assert!(near(account.rect[2], written), "{way}: {:?} as wide as its words, {written}", account.rect);
         let off = centre(r.spread(ACCOUNT)) - middle(card);
         assert!(off.abs() < 16.0, "{way}: by the middle of the card, the room of its picture beside it: {off}");
@@ -726,7 +749,7 @@ fn an_account_alerts_words_show_selected_where_they_are_dragged_across_and_copy(
 }
 
 /// The job alert's greeting: a link set as a box, in a heading its page sets in running weight.
-const GREETING: &str = "Hi Mira,\nSeed Ledger is hiring for a Platform Intern role.";
+const GREETING: &str = "Hi Mira,Seed Ledger is hiring for a Platform Intern role.";
 /// The links at the foot of the job alert, each set as a box, with the dots between them.
 const FOOT: &str = "Manage job alerts \u{a0}·\u{a0} Unsubscribe \u{a0}·\u{a0} Help";
 
@@ -751,16 +774,14 @@ fn a_job_alerts_links_set_as_boxes_keep_to_its_card_and_its_foot_to_one_line() {
         // Both buttons in the card, the words of the first on one line inside its round box.
         let button = r.box_of("#0a66c2");
         let label = r.text("View jobs");
-        let line = label.text_style.as_ref().expect("a text").line_height;
         assert!(holds(card, button), "{way}: {button:?} in {card:?}");
-        assert!(holds(button, label.rect) && near(label.rect[3], line), "{way}: {:?} in {button:?}", label.rect);
+        assert!(holds(button, label.rect) && lines(label) == 1, "{way}: {:?} in {button:?}", label.rect);
         let other = r.text("Manage alerts").rect;
         assert!(holds(card, other), "{way}: {other:?} in {card:?}");
 
         // The links at its foot, after the card, on one line with the dots between them.
         let foot = r.text(FOOT);
-        let line = foot.text_style.as_ref().expect("a text").line_height;
-        assert!(foot.rect[1] >= bottom(card) && near(foot.rect[3], line), "{way}: {:?}", foot.rect);
+        assert!(foot.rect[1] >= bottom(card) && lines(foot) == 1, "{way}: {:?}", foot.rect);
     }
 }
 

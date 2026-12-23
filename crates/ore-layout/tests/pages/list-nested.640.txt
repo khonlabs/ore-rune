@@ -1,0 +1,9 @@
+page 640 154
+text 48 25 36.41 14 "Outer"
+text 88 39 36.41 14 "Inner"
+text 88 53 79.11 14 "Second inner"
+text 128 67 68.61 14 "Innermost"
+text 48 81 72.11 14 "Outer again"
+text 48 109 33.61 14 "Eight"
+text 48 123 26.61 14 "Nine"
+text 48 137 22.41 14 "Ten"

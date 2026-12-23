@@ -7,6 +7,7 @@ members = [
     "crates/ore-core",
     "crates/ore-imap",
     "crates/ore-keychain",
+    "crates/ore-layout",
     "crates/ore-smtp",
     "crates/ore-mime",
     "crates/ore-net",
@@ -44,6 +45,7 @@ ore-calendar = { path = "crates/ore-calendar" }
 ore-core = { path = "crates/ore-core" }
 ore-imap = { path = "crates/ore-imap" }
 ore-keychain = { path = "crates/ore-keychain" }
+ore-layout = { path = "crates/ore-layout" }
 ore-smtp = { path = "crates/ore-smtp" }
 ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }

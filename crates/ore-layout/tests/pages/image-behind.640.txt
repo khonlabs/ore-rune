@@ -1,0 +1,6 @@
+page 640 220
+box 8 8 624 54
+text 28 39 130.91 14 "Words over a picture"
+box 8 62 300 120
+text 94.3 126 127.41 14 "Over it in the middle"
+box 8 182 624 30

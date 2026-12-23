@@ -22,9 +22,12 @@ use std::rc::Rc;
 use ore_core::chat::{Row, rows as chat_rows};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, space};
-use rune::{El, GrowthSpec, Selector, col, el, row, text};
+use rune::{El, GrowthSpec, Selector, col, el, memo, row, text};
 
 use crate::{ReaderHost, bubble, conversation, summary};
+
+/// The key of the list of its rows.
+const LIST: &str = "reader-chat";
 
 /// How many rows beyond those on screen, either way, have their bodies read ahead: about what
 /// the list builds around them.
@@ -147,8 +150,10 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
     let row_scheme = scheme.clone();
     let now = format::now();
     let selected = bubble::key(open_id);
+    // Every row is as wide as the list: known in the frame that first lays it out.
+    let width = memo::layout_with(LIST, |[_, _, width, _]| width);
     let list = col()
-        .key("reader-chat")
+        .key(LIST)
         .w_full()
         .role("feed")
         .label("Messages")
@@ -163,7 +168,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
             },
             move |host: &H, n| match rows(host, open_id).get(n).copied() {
                 Some(Row::Day(day)) => day_row(day, now, &row_scheme),
-                Some(Row::Bubble(found)) => bubble::view(host, found, open_id, &row_scheme),
+                Some(Row::Bubble(found)) => bubble::view(host, found, open_id, width, &row_scheme),
                 None => el(),
             },
         )

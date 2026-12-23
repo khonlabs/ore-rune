@@ -1,0 +1,23 @@
+page 640 142
+box 8 8 100 14
+text 8 19 50.41 14 "Hundred"
+box 108 8 150 14
+text 108 19 100.11 14 "Half of the rest"
+box 258 8 150 14
+text 258 19 33.61 14 "Same"
+text 8 33 95.2 14 "Areallylongwor"
+text 8 47 95.2 14 "dthatdoesnotfi"
+text 8 61 7 14 "t"
+text 108 47 7 14 "b"
+text 258 47 7 14 "c"
+box 8 74 208 36
+text 12 96 44.11 14 "A third"
+box 216 74 208 36
+text 220 89 197.41 14 "of it each, whatever is in them,"
+text 220 103 86.11 14 "and lines of it"
+box 424 74 208 36
+text 428 96 7 14 "c"
+box 8 120 100 14
+text 8 131 50.41 14 "Quarter"
+box 108 120 300 14
+text 108 131 29.41 14 "Rest"

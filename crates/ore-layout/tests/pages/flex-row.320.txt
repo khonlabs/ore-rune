@@ -1,0 +1,23 @@
+page 320 140
+box 8 8 304 28
+box 8 8 33.61 28
+text 8 19 33.61 14 "First"
+box 41.61 8 67.91 28
+text 41.61 19 67.91 14 "Second one"
+box 109.52 8 51.11 28
+text 109.52 19 33.61 14 "Third"
+text 109.52 33 51.11 14 "is taller"
+box 8 46 304 34
+box 8 46 63.41 34
+text 18 67 43.41 14 "Padded"
+box 76.41 51 86.81 24
+text 76.41 62 86.81 14 "With a margin"
+box 8 90 304 42
+box 8 90 149.83 42
+text 8 101 130.2 14 "Words that go on for"
+text 8 115 123.91 14 "longer than there is"
+text 8 129 124.61 14 "room for on one line"
+box 157.83 90 154.17 42
+text 157.83 101 133 14 "and others that go on"
+text 157.83 115 123.2 14 "for about as long as"
+text 157.83 129 133.7 14 "those before them do"

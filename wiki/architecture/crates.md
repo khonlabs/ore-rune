@@ -45,7 +45,8 @@ domain ล้วน ไม่มี UI หรือ I/O; feature ใช้ได
 ส่วน UI ที่ใช้ร่วม:
 
 - `ore-ui` — design system บน rune-kit ไม่รู้เรื่องเมล ([Design system](../design/design-system.md))
-- `ore-page` — วาด `Document` ให้ reader และ composer ([หน้าเมลที่วาด](../mail/page.md))
+- `ore-layout` — ตำแหน่งของทุกอย่างบนหน้าเมล แบบที่ browser วาง; ไม่รู้จัก Rune ([จัดหน้าเมล](../mail/layout.md))
+- `ore-page` — วาด `Document` ที่จัดแล้วให้ reader และ composer ([หน้าเมลที่วาด](../mail/page.md))
 
 ของ app เท่านั้น:
 

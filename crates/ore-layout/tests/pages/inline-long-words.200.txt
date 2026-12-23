@@ -1,0 +1,16 @@
+page 200 260
+text 8 25 22.41 14 "See"
+text 8 39 182 14 "https://example.com/a/very"
+text 8 53 180.61 14 "/long/path/that/no/line/of/"
+text 8 67 167.31 14 "this/page/holds/whole for"
+text 8 81 36.41 14 "more."
+text 8 109 182 14 "Broken at any letter, wherev"
+text 8 123 158.91 14 "er the line happens to end"
+text 8 151 179.2 14 "Supercalifragilisticexpialido"
+text 8 165 32.2 14 "cious"
+text 8 179 176.41 14 "antidisestablishmentarianis"
+text 8 193 15.41 14 "m."
+box 8 210 120 42
+text 8 221 65.81 14 "Identifier"
+text 8 235 119 14 "0f1e2d3c4b5a69788"
+text 8 249 105 14 "796a5b4c3d2e1f0"

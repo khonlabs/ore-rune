@@ -1,0 +1,11 @@
+page 640 44
+box 8 8 100 14
+text 8 19 50.41 14 "Hundred"
+box 108 8 150 14
+text 108 19 86.11 14 "Hundred fifty"
+box 258 8 250 14
+text 258 19 29.41 14 "Rest"
+box 8 22 100 14
+text 8 33 33.61 14 "Fifth"
+box 108 22 400 14
+text 108 33 29.41 14 "Rest"

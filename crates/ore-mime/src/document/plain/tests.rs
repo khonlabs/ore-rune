@@ -20,6 +20,14 @@ fn blank_lines_part_paragraphs_and_lines_stay() {
 }
 
 #[test]
+fn a_tab_goes_on_to_the_next_stop_as_in_a_terminal() {
+    assert_eq!(
+        document("Tea\t120\nOolong tea\t95").blocks,
+        [Block::Paragraph(Text::plain("Tea     120\nOolong tea      95"))]
+    );
+}
+
+#[test]
 fn quoted_lines_are_quotes_inside_one_another() {
     let text = "Sounds good.\n\nOn Monday, Ploy wrote:\n> Lunch?\n>> Where?\n> > Here.\n>\n> Noon.\nThanks";
     assert_eq!(
@@ -29,10 +37,10 @@ fn quoted_lines_are_quotes_inside_one_another() {
             APART,
             paragraph("On Monday, Ploy wrote:"),
             APART,
-            Block::Quote(vec![
+            Block::quote(vec![
                 paragraph("Lunch?"),
                 APART,
-                Block::Quote(vec![paragraph("Where?\nHere.")]),
+                Block::quote(vec![paragraph("Where?\nHere.")]),
                 APART,
                 paragraph("Noon."),
             ]),
@@ -49,7 +57,7 @@ fn quotes_nest_only_so_deep() {
     let mut blocks = &document.blocks;
     while let [Block::Quote(inner)] = blocks.as_slice() {
         depth += 1;
-        blocks = inner;
+        blocks = &inner.blocks;
     }
     assert_eq!(depth, MAX_NESTING);
     assert_eq!(blocks, &[paragraph("deep")]);

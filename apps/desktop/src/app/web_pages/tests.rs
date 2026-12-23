@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use ore_calendar::store::CalendarChanges;
-use ore_core::document::Color;
+use ore_core::document::{Color, ColorScheme};
 use ore_core::{Body, InlineImage, MailStore, Scope, fixture};
 use ore_webview::Served;
 
@@ -256,7 +256,7 @@ fn a_link_followed_is_checked_by_the_reader_and_a_menu_is_the_messages() {
     s.opened(message, 1);
     let href = Href::parse("https://shop.example/sale").expect("a link");
     let (_, heard) = s.say(message, 0, PageEvent::Link(href.clone()));
-    assert_eq!(heard, [Heard::Follow { message, window: ColorScheme::Light, href }]);
+    assert_eq!(heard, [Heard::Follow { message, href }]);
     // Over its logo, which the message carries, and beside its pictures.
     for (id, picture) in [(Some(SourceId(0)), Some(ImageSource::Attached("logo".to_owned()))), (None, None)] {
         let menu = PageEvent::Menu { x: 40.0, y: 10.0, link: None, picture: id, selection: String::new() };

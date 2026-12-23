@@ -1,0 +1,12 @@
+page 640 162
+box 18 10 604 120
+box 18 10 51.11 14
+text 18 21 51.11 14 "Top left"
+box 537.89 20 74.11 22
+text 545.89 35 58.11 14 "Top right"
+box 320 116 102.2 14
+text 320 127 102.2 14 "From the middle"
+box 522 111 100 14
+text 522 122 93.81 14 "A hundred wide"
+text 18 21 70 14 "In its flow"
+text 8 151 51.11 14 "After it"

@@ -17,7 +17,7 @@
 //! In a view ([`For::View`]) the page is laid out in the colour scheme Ore reads it in, whatever
 //! the web view's own: an `@media` rule that asks for the scheme is answered here, its rules kept
 //! bare in that scheme and left out in the other; one that asks for the scheme and a width too is
-//! left out in both, as [`Media`] can't answer the width. And it is laid out in a view as tall as
+//! left out in both, as the view's width isn't known here. And it is laid out in a view as tall as
 //! it is, which has no height of its own to size boxes by: a length in the view's height (`vh`,
 //! `vmin`…) would grow with the page it sizes, so it is left out, as Ore's own reading leaves it
 //! out.
@@ -149,7 +149,7 @@ fn media<T: Target>(query: &str, block: &str, nesting: usize, target: &mut T, ou
     if let For::View(scheme) = target.styled_for()
         && query.to_ascii_lowercase().contains("prefers-color-scheme")
     {
-        if Media::of(query).holds(scheme) {
+        if Media::of(query).holds_at_any_width(scheme) {
             rules(block, nesting + 1, target, out);
         }
         return;

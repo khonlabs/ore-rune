@@ -1,0 +1,20 @@
+page 640 205.39
+box 8 8 624 30
+text 8 27 455 14 "Thirty pixels, for each of the lines this takes in a window that is narrow"
+box 8 38 624 22.39
+text 8 53 494.2 14 "One point six times, for each of the lines this takes in a window that is narrow"
+box 8 60.39 624 24
+text 8 77.39 173.61 14 "A hundred and fifty percent"
+text 185.11 77.39 195.61 24 "stays what it was"
+box 8 84.39 624 36
+text 8 109.39 111.31 14 "A number is taken"
+text 122.81 109.39 198 24 "afresh by each run"
+box 8 120.39 624 14
+text 8 131.39 121.81 14 "The typeface's own"
+box 8 134.39 624 20
+text 8 143.39 199.5 14 "Ten, closer than the letters are"
+text 8 153.39 105.7 14 "tall, on two lines"
+box 8 154.39 624 21
+text 8 169.39 164.27 15 "Fifteen over twenty one"
+box 8 175.39 624 22
+text 8 189.39 152.77 13 "Thirteen over twenty two"

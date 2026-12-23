@@ -5,7 +5,7 @@
 //! [`step`] takes what happened and gives back what the caller does about it ([`Effect`]); the
 //! caller opens the page itself, from [`State::page_to_open`], and says how that went.
 
-use ore_core::document::{ColorScheme, Href, ImageSource};
+use ore_core::document::{Href, ImageSource};
 use ore_webview::{Error, Look, Page, PageEvent, zoom};
 
 /// How a page is read: how Ore shows what it leaves to it, and whether its pictures on the web
@@ -91,8 +91,8 @@ pub(crate) enum Effect {
     Redraw,
     /// The page couldn't open: tell the person why.
     Failed(Error),
-    /// The person followed a link in it, read in a window of the `window` colour scheme.
-    Follow { href: Href, window: ColorScheme },
+    /// The person followed a link in it.
+    Follow(Href),
     /// The person asked for a menu at this point of the window, over `picture` if on one.
     Menu { x: f32, y: f32, picture: Option<ImageSource> },
 }
@@ -205,14 +205,10 @@ fn opened<V>(state: &mut State<V>, room: Room, number: u64, view: Result<V, Erro
 
 /// The `number`th web view said `event`: what the page open says, and nothing of one let go.
 fn said<V>(state: &mut State<V>, room: Room, number: u64, event: PageEvent) -> Vec<Effect> {
-    let (Some(opened), Some(reading)) = (state.opened().filter(|opened| opened.number == number), state.reading())
-    else {
-        return Vec::new();
-    };
+    let Some(opened) = state.opened().filter(|opened| opened.number == number) else { return Vec::new() };
     match event {
         PageEvent::Measured { needed_width, height } => measured(state, room, Size { needed_width, height }),
-        // Read in the scheme the window reads its document in, which reads its links alike.
-        PageEvent::Link(href) => vec![Effect::Follow { href, window: reading.look.scheme }],
+        PageEvent::Link(href) => vec![Effect::Follow(href)],
         PageEvent::Menu { x, y, picture, .. } => {
             let [left, top, ..] = room.frame;
             let picture = picture.and_then(|id| opened.sources.get(id.index())).cloned();

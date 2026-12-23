@@ -1,0 +1,11 @@
+page 640 324
+box 8 8 350 64
+text 33 44 174.31 14 "Content three hundred wide"
+box 8 72 300 64
+text 33 108 122.5 14 "Three hundred in all"
+box 8 136 624 60
+text 18 157 93.11 14 "Sixty tall in all"
+box 8 196 624 80
+text 18 217 100.11 14 "Eighty tall in all"
+box 8 276 400 40
+text 33 300 149.81 14 "As wide as four hundred"

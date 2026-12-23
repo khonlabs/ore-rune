@@ -1,0 +1,12 @@
+page 640 189
+text 8 20 62.3 14.67 "Dear Ada,"
+text 8 50 334.91 14.67 "The figures are below, and the full list is attached."
+text 16.19 81 46.91 14.67 "Region"
+text 231.56 81 38.84 14.67 "Units"
+text 16.19 97 38.11 14.67 "North"
+text 231.56 97 32.98 14.67 "1 204"
+text 32 128 161.95 14.67 "1. First thing to settle"
+box 8 131 624 50
+text 8 148 128.27 14.67 "From: Ada Example"
+text 8 163 87.22 14.67 "Sent: 12 May"
+text 8 178 113.59 14.67 "Subject: Figures"

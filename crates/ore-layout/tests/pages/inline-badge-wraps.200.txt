@@ -1,0 +1,21 @@
+page 200 126
+box 69.61 11 112.7 20
+box 8 25 172.2 20
+box 8 39 166.61 20
+box 8 53 71.41 20
+text 8 25 58.11 14 "Before it"
+text 76.61 25 105.7 14 "a run long enough"
+text 8 39 172.2 14 "to go on over more than one"
+text 8 53 166.61 14 "line of a page as narrow as"
+text 8 67 64.41 14 "this one is"
+text 82.89 67 78.42 14 "and after it."
+box 52.11 83 118.41 16
+box 8 97 95.31 16
+text 8 95 40.61 14 "Inside"
+box 79.61 84 90.91 14
+box 8 98 44.7 14
+text 55.11 95 21 14 "one"
+text 81.61 95 88.91 14 "another that"
+text 8 109 42.7 14 "wraps"
+text 56.19 109 44.13 14 "with it"
+text 106.8 109 48.33 14 "as well."

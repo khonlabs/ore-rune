@@ -1,0 +1,14 @@
+page 640 132
+box 8 8 624 80
+image 24 24 48 48
+text 88 35 85.41 14 "Ada Example"
+text 588.39 34 27.61 12 "10:42"
+text 88 49 497 14 "Words of a message, long enough to go on over a line or two in the room there is"
+box 8 88 624 22
+box 8 88 52.11 22
+text 12 103 44.11 14 "A table"
+text 60.11 99 74.91 14 "loose words"
+box 8 110 52.31 14
+text 8 121 15.41 14 "In"
+text 27.41 121 32.91 14 "a line"
+text 63.8 121 56.72 14 "of words"

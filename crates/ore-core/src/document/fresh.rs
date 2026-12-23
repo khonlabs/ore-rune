@@ -20,7 +20,8 @@
 //! What is left out is kept, in the order the document has it ([`Fresh::left_out`]): a reader shows
 //! the history and the signature where they were, under a toggle, as Gmail shows trimmed content.
 
-use super::{Block, Document, Text};
+use super::blocks::visit;
+use super::{Block, Document};
 
 /// The longest line read as the one that introduces quoted history, in characters.
 const MAX_INTRODUCTION: usize = 300;
@@ -363,7 +364,7 @@ fn lines(content: &str) -> impl Iterator<Item = (usize, &str)> {
 fn is_blank(block: &Block) -> bool {
     match block {
         Block::Space(_) => true,
-        Block::Paragraph(text) => text.content().trim().is_empty(),
+        Block::Paragraph(text) => text.is_blank(),
         _ => false,
     }
 }
@@ -371,7 +372,7 @@ fn is_blank(block: &Block) -> bool {
 /// How many characters of text `block` holds, inside it included.
 fn characters(block: &Block) -> usize {
     let mut count = 0;
-    super::visit(std::slice::from_ref(block), &mut |block| {
+    visit(std::slice::from_ref(block), &mut |block| {
         count += match block {
             Block::Paragraph(text) | Block::Preformatted(text) => text.content().chars().count(),
             Block::Heading(heading) => heading.text.content().chars().count(),
@@ -379,56 +380,6 @@ fn characters(block: &Block) -> usize {
         };
     });
     count
-}
-
-impl Text {
-    /// The text up to byte `at`, a character's start, without the whitespace that ends it: its
-    /// styles, links, pictures, boxes and unbroken runs cut there too.
-    fn before(&self, at: usize) -> Text {
-        let end = self.content[..at.min(self.content.len())].trim_end().len();
-        let styles = self.styles.iter().map(|s| super::Styled { range: s.range.start..s.range.end.min(end), ..*s });
-        let links = self.links.iter().filter(|link| link.range.end <= end).cloned();
-        let pictures = self
-            .pictures
-            .iter()
-            .filter(|picture| picture.at < at)
-            .map(|picture| super::TextPicture { at: picture.at.min(end), image: picture.image.clone() });
-        let boxes = self
-            .boxes
-            .iter()
-            .filter(|b| b.at < at)
-            .map(|b| super::TextBox { at: b.at.min(end), frame: b.frame.clone() });
-        let unbroken = self.unbroken.iter().map(|run| run.start..run.end.min(end));
-        Text::new(self.content[..end].to_owned(), styles.collect(), links.collect())
-            .with_pictures(pictures.collect())
-            .with_boxes(boxes.collect())
-            .with_unbroken(unbroken.collect())
-    }
-
-    /// The text from byte `at`, a character's start: its styles and unbroken runs from there, and
-    /// the links that start and the pictures and boxes that stand there or after.
-    fn after(&self, at: usize) -> Text {
-        let at = at.min(self.content.len());
-        let moved = |range: &std::ops::Range<usize>| range.start.saturating_sub(at)..range.end.saturating_sub(at);
-        let styles = self.styles.iter().map(|s| super::Styled { range: moved(&s.range), ..*s });
-        let links = self
-            .links
-            .iter()
-            .filter(|link| link.range.start >= at)
-            .map(|link| super::LinkSpan { range: moved(&link.range), href: link.href.clone() });
-        let pictures = self
-            .pictures
-            .iter()
-            .filter(|picture| picture.at >= at)
-            .map(|picture| super::TextPicture { at: picture.at - at, image: picture.image.clone() });
-        let boxes =
-            self.boxes.iter().filter(|b| b.at >= at).map(|b| super::TextBox { at: b.at - at, frame: b.frame.clone() });
-        let unbroken = self.unbroken.iter().map(moved);
-        Text::new(self.content[at..].to_owned(), styles.collect(), links.collect())
-            .with_pictures(pictures.collect())
-            .with_boxes(boxes.collect())
-            .with_unbroken(unbroken.collect())
-    }
 }
 
 #[cfg(test)]

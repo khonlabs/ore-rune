@@ -1,0 +1,14 @@
+page 640 170
+box 8 8 624 40
+text 8 19 62.31 14 "Forty tall"
+box 8 38 624 14
+text 8 49 79.81 14 "Pulled up ten"
+text 8 63 100.81 14 "Twenty under it"
+text 8 89 126.7 14 "Less eight is twelve"
+box 8 92 624 48
+box 8 102 624 14
+text 8 113 164.5 14 "As wide as the padding too"
+box 18 116 200 14
+text 18 127 138.61 14 "Stands out to the left"
+text 8 151 111.31 14 "Pulls the next one"
+text 8 159 53.91 14 "Next one"

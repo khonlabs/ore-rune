@@ -26,7 +26,7 @@
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
 use ore_ai::Offer;
-use ore_core::document::{ColorScheme, ImageSource, fresh, plain};
+use ore_core::document::{ColorScheme, ImageSource, Window, fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, Tx, el};
@@ -34,7 +34,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry,
 
 use crate::triage::{self, Command, Extent, Filing};
 use crate::{
-    Asking, ReaderHost, answer, blocking, body, files, labeling, newest_first, snoozing, sorting, summary, toolbar,
+    Asking, ReaderHost, answer, blocking, files, labeling, newest_first, snoozing, sorting, summary, toolbar,
     translation,
 };
 
@@ -260,7 +260,7 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     if let (Opened::Message | Opened::More, [only]) = (open.on, ids.as_slice()) {
         menu = menu.separator();
         if open.on == Opened::Message {
-            menu = menu.item(copy::<H>(*only, body::window(k)));
+            menu = menu.item(copy::<H>(*only, ore_page::color_scheme(k)));
         }
         menu = menu.item(print::<H>(*only)).item(download::<H>(*only));
         if let Some(message) = messages.first() {
@@ -344,7 +344,7 @@ fn add_to_assistant<H: ReaderHost>(messages: &[MessageId]) -> MenuItem {
     )
 }
 
-/// The item that copies what `message` says itself as plain text, as a `window` of that colour
+/// The item that copies what `message` says itself as plain text, as a wide `window` of that colour
 /// scheme reads it: without the history it quotes or its signature, its preview while its body
 /// can't be had.
 fn copy<H: ReaderHost>(message: MessageId, window: ColorScheme) -> MenuItem {
@@ -352,7 +352,7 @@ fn copy<H: ReaderHost>(message: MessageId, window: ColorScheme) -> MenuItem {
         move |host: &mut H, tx: &mut Tx| {
             triage::dismiss(host);
             let said = match host.reading(message).document() {
-                Some(document) => plain(fresh(document.in_window(window)).blocks()),
+                Some(document) => plain(fresh(document.in_window(Window::wide(window))).blocks()),
                 None => host.store().message(message).map(|m| m.preview.clone()).unwrap_or_default(),
             };
             tx.copy(said);

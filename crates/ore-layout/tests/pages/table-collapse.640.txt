@@ -1,0 +1,13 @@
+page 640 194
+text 22.5 26 36.41 14 "Item"
+text 83.41 26 51.81 14 "Amount"
+text 19 53 43.41 14 "Coffee"
+text 83.41 53 32.2 14 "12.00"
+text 8 84 51.11 14 "After it"
+box 9 98 276.34 24
+text 14 114 79.81 14 "Two round it"
+text 289.84 114 102.2 14 "and one between"
+text 8 144 67.91 14 "After that"
+box 8 157 300 14.5
+text 8 168 149.11 14 "Row with a line under it"
+text 8 183 41.31 14 "No line"

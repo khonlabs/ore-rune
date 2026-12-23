@@ -2,39 +2,43 @@
 //!
 //! The page is read from the tree a browser builds of it ([`Tree`]), and an element hidden from view
 //! hides everything in it. Each element's styles come from the cascade a browser applies
-//! ([`style`]): its own defaults, the HTML attributes that style, the page's style sheets and its
-//! `style` attribute. An element whose box draws or takes room becomes a [`Frame`], but for a quote
-//! that draws nothing but the line beside it, as mail programs draw the history a reply quotes:
-//! that is a quote, drawn as Ore draws one. A flexible row becomes a [`Row`]; a table, a [`Table`]
-//! on its grid; a picture or box set in a line of text, an [`Atom`], but for a box that draws
-//! nothing round words alone, which is those words. Margins become the room between blocks,
-//! meeting as CSS margins do.
-//! An element with no box of its own sits on lines of its own (a `div`) or apart from what is
-//! around it (a `p`), so mail written either way keeps its spacing.
+//! ([`cascade`]), its text's from the text around it too ([`computed`]), and its box is made as CSS
+//! makes one ([`place`]): on lines of its own, in a line of text, set to a side, placed, or as one of
+//! a row, a grid, a list or a table, a box CSS has for what stands loose among those included.
+//! A box that draws nothing and takes no room is what it holds: a `div` sits on lines of its own and
+//! a `p` apart from what is around it, so mail written either way keeps its spacing. Margins become
+//! the room between blocks, meeting as CSS margins do ([`stack`]).
 //!
-//! A page is read in the colour scheme it says it reads in ([`Head::read_in`]), its styles for
-//! that scheme applying; one that says it reads in both is read once for a light window and once
-//! for a dark one, each naming its pictures from one list.
+//! A page is read once for each of the windows it tells apart ([`readings`]).
 
-mod containers;
+mod boxes;
+mod cascade;
+mod computed;
+mod look;
+mod page;
 mod pictures;
-mod style;
+mod place;
+mod readings;
+mod stack;
 mod tables;
 
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use ore_core::document::{
-    Alignment, Approximation, Approximations, Atom, Block, ColorScheme, Document, Href, ImageSource, Length, Look,
-    SourceId, Space, Style, TextSize,
+    Approximation, Approximations, Block, Canvas, Clear, ColorScheme, Document, Frame, Href, ImageSource, Look,
+    SourceId, Space, Window,
 };
 
-use super::css::{self, Ancestor, ColorSchemes, Display, Element, MAX_SIBLINGS, Media, Sheet, Variables, WhiteSpace};
-use super::flow::{Flow, Written};
+use super::css::{
+    self, Ancestor, ColorSchemes, Declaration, Declared, Element, MAX_SIBLINGS, Matched, Media, Scale, Sheet,
+    Variables, View,
+};
+use super::flow::{OpenBox, Setting, is_collapsible};
 use super::tree::{Content, Enter, Reader, Tag, Tree};
-use containers::{Container, Entry, FrameRole};
-pub(super) use pictures::{attribute_dimension, image_source};
-use tables::GroupKind;
+use boxes::{Container, Entry, Role};
+use computed::{Computed, Families};
+pub(super) use pictures::image_source;
 
 /// Elements whose content never shows here: the page's head, what would run, text a page keeps for
 /// a form or a browser without scripts, frames, drawings, media, embedded objects and form pickers.
@@ -49,20 +53,10 @@ const VOID: &[&str] = &[
     "link", "meta", "param", "source", "track", "wbr",
 ];
 
-/// `html` as a document: as a light window reads it, and as a dark one does where that differs.
+/// `html` as a document, as each window the page tells apart reads it.
 pub(crate) fn document(html: &str) -> Document {
     let tree = Tree::parse(html);
-    let head = Head::of(&tree);
-    let light = head.read_in(ColorScheme::Light);
-    let dark = head.read_in(ColorScheme::Dark);
-    let document = head.reading(&tree, light, Vec::new());
-    if dark == light {
-        return document;
-    }
-    // Read on from the light reading's pictures, so a picture has one id in both.
-    let sources = document.sources().to_vec();
-    let in_dark = head.reading(&tree, dark, sources);
-    document.with_dark(in_dark)
+    readings::read(&tree, &Head::of(&tree))
 }
 
 /// What a page says of itself, whatever part of it says it: its style sheets, which apply to the
@@ -95,142 +89,138 @@ impl<'h> Head<'h> {
         Self { sheet, meta: meta.or(legacy).unwrap_or(ColorSchemes::NORMAL), root }
     }
 
-    /// The colour scheme a window in `window` reads the page in: one the page says it reads in,
-    /// its root element's `color-scheme` saying so before its `<meta>`; `None` when it says none.
-    /// The root's styles are those of a page in `window`, as a browser has `prefers-color-scheme`
-    /// be what its reader prefers.
-    fn read_in(&self, window: ColorScheme) -> Option<ColorScheme> {
+    /// The colour scheme `window` reads the page in: one the page says it reads in, its root
+    /// element's `color-scheme` saying so before its `<meta>`; `None` when it says none. The root's
+    /// styles are those of a page in `window`, as a browser has `prefers-color-scheme` be what its
+    /// reader prefers.
+    fn read_in(&self, window: Window) -> Option<ColorScheme> {
         let bare = Tag { name: "html".to_owned(), ..Tag::default() };
         let tag = self.root.unwrap_or(&bare);
         let element = Element { root: true, ..element_of(tag) };
-        let matched = self.sheet.matching(&element, &[], window, &mut css::Budget::default()).unwrap_or_default();
-        let mut vars = Variables::default();
-        let root = style::styled(tag, &matched, &mut vars).declared.color_scheme.unwrap_or(ColorSchemes::NORMAL);
+        let view = self.sheet.view(window);
+        let matched = view.matching(&element, &VecDeque::new(), &[], &mut css::Budget::default()).unwrap_or_default();
+        let (mut variables, around) = (Variables::default(), Declared::default());
+        let cells = cascade::CellHints::default();
+        let styled =
+            cascade::styled(tag, false, &matched.element, &mut variables, (&around, Scale::ROOT), cells).declared;
+        let root = styled.color_scheme.unwrap_or(ColorSchemes::NORMAL);
         let said = if root.is_normal() { self.meta } else { root };
-        said.used(window)
-    }
-
-    /// `tree` read in `scheme`, its styles for it applying, where it says it reads in one; else
-    /// with the styles of the light page it was written on, and drawn as its colours ask. Its
-    /// pictures are named on from `sources`.
-    fn reading(&self, tree: &Tree, scheme: Option<ColorScheme>, sources: Vec<ImageSource>) -> Document {
-        let mut builder = Builder::new(&self.sheet, scheme.unwrap_or_default(), sources);
-        tree.read(&mut builder);
-        let document = builder.finish();
-        match scheme {
-            Some(scheme) => document.drawn_in(scheme),
-            None => document,
-        }
+        said.used(window.scheme)
     }
 }
 
-/// What an open element does to the document, undone when it closes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    /// Nothing beyond the style of its text.
-    Inline,
-    /// Sits on lines of its own (`div`).
-    Line,
-    /// Set apart from what is around it (`p`, or a box with margins).
-    Paragraph,
-    Heading,
-    Preformatted,
-    Quote,
-    List,
-    Item,
-    Table,
-    RowGroup,
-    ColumnGroup,
-    Row,
-    Cell,
-    Caption,
-    /// Lays its children out side by side.
-    Flex,
-    Link,
-}
-
+/// An element open, and what to undo when it closes.
 #[derive(Debug)]
-struct Open {
-    kind: Kind,
-    /// Whether it opened a box of its own around what it holds, closed after its kind.
-    frame: bool,
-    /// Whether it opened an anonymous table cell around a non-table box directly inside a table or
-    /// table row, closed after its frame.
-    anon_cell: bool,
-    /// The style of the text inside it.
-    style: Style,
-    /// Inherited CSS custom properties (`--*`).
-    variables: Variables,
-    /// What becomes of the spaces in its text, and where its lines may break.
-    white_space: WhiteSpace,
-    /// Where content sits across it.
-    alignment: Alignment,
-    /// The room after it, once it closes.
-    after: Space,
+struct Open<'s> {
     /// It as selectors see it.
     element: Element,
+    /// What its styles say, for what inside says `inherit`.
+    declared: Declared,
+    /// Inherited CSS custom properties (`--*`).
+    variables: Variables,
+    computed: Computed,
     /// Preceding element children that already closed directly inside this element, kept only when
     /// the page's sheets use `+` or `~` combinators.
     closed_children: VecDeque<Rc<Element>>,
+    /// How many boxes were open where it stands: those above them are its own.
+    containers: usize,
+    ends: Ends,
+    /// It opened the link it is in, in the lines around it.
+    opens_link: bool,
+    /// It set whether the lines around it may break.
+    sets_breaks: bool,
+    /// The room below it.
+    below: Space,
+    /// What a sheet writes after what it holds.
+    after: Vec<&'s [Declaration]>,
 }
 
-/// How the paragraph being written becomes a block.
-#[derive(Clone, Copy, Debug)]
-enum TextKind {
-    Heading(u8),
-    Preformatted,
+/// What an element ends where it closes, besides the boxes it opened.
+#[derive(Debug, Default)]
+enum Ends {
+    #[default]
+    Nothing,
+    /// The box drawn round its words.
+    InlineBox,
+    /// The line being written, with the inline boxes around it that go on after it.
+    Line(Vec<OpenBox>),
+    Paragraph(Vec<OpenBox>),
+    Row,
+    RowGroup,
+    ColumnGroup,
+}
+
+/// Where a page's pictures come from and the typefaces it names, each once, whichever of its
+/// readings shows them.
+#[derive(Debug, Default)]
+struct Names {
+    sources: Vec<ImageSource>,
+    source_ids: HashMap<ImageSource, SourceId>,
+    families: Families,
+}
+
+impl Names {
+    /// Naming on from those of `document`.
+    fn on_from(document: &Document) -> Self {
+        let sources = document.sources().to_vec();
+        let source_ids = sources.iter().cloned().zip((0..).map(SourceId)).collect();
+        Self { sources, source_ids, families: Families::on_from(document.families().to_vec()) }
+    }
 }
 
 #[derive(Debug)]
 struct Builder<'s> {
-    /// The page's sheets, until matching them has spent its budget; `None` too when it has none.
-    sheet: Option<&'s Sheet>,
-    /// The colour scheme the page is read in: the rules of its sheets for it apply.
-    scheme: ColorScheme,
-    budget: css::Budget,
-    flow: Flow,
-    open: Vec<Open>,
-    root: Vec<Block>,
-    /// The room waiting to go before the next block at the top of the page.
-    root_space: Space,
+    /// The page's sheets as the window applies them, until matching them has spent its budget;
+    /// `None` too when it has none.
+    sheet: Option<View<'s>>,
+    /// The window the page is read in.
+    window: Window,
+    budget: &'s mut css::Budget,
+    open: Vec<Open<'s>>,
+    page: Entry,
+    /// The boxes open in the page, the innermost last, and how many of them count towards how deep
+    /// a page may nest.
     containers: Vec<Entry>,
-    text_kinds: Vec<TextKind>,
-    /// The last block is a row of pictures and boxes with nothing written after it: the next joins
-    /// it.
-    image_row: bool,
-    /// Where the pictures come from, each once, and the place of each in that list.
-    sources: Vec<ImageSource>,
-    source_ids: HashMap<ImageSource, SourceId>,
-    /// What the document comes near of the page it reads, rather than lays it out as a browser
-    /// does.
+    levels: usize,
+    /// Whether any box was set to a side yet, which others may stand below.
+    has_floats: bool,
+    names: Names,
+    canvas: Canvas,
+    /// What the page itself passes down.
+    reader: Computed,
+    /// What the document leaves out of a page too large to read whole.
     approximations: Approximations,
 }
 
 impl<'s> Builder<'s> {
-    /// A builder reading a page with `sheet` in `scheme`, naming its pictures on from `sources`.
-    fn new(sheet: &'s Sheet, scheme: ColorScheme, sources: Vec<ImageSource>) -> Self {
-        let source_ids = sources.iter().cloned().zip((0..).map(SourceId)).collect();
+    /// A builder reading a page in `window` with its sheets as `view` has them, naming its pictures
+    /// and typefaces on from `names`.
+    fn new(view: View<'s>, window: Window, names: Names, budget: &'s mut css::Budget) -> Self {
         Self {
-            sheet: (!sheet.is_empty()).then_some(sheet),
-            scheme,
-            budget: css::Budget::default(),
-            flow: Flow::default(),
+            sheet: (!view.sheet().is_empty()).then_some(view),
+            window,
+            budget,
             open: Vec::new(),
-            root: Vec::new(),
-            root_space: Space::default(),
+            page: Entry::page(),
             containers: Vec::new(),
-            text_kinds: Vec::new(),
-            image_row: false,
-            sources,
-            source_ids,
+            levels: 0,
+            has_floats: false,
+            names,
+            canvas: Canvas::default(),
+            reader: Computed::default(),
             approximations: Approximations::default(),
         }
     }
 
+    /// What the innermost open element passes down.
+    fn computed(&self) -> &Computed {
+        self.open.last().map_or(&self.reader, |open| &open.computed)
+    }
+
     /// The declarations of the rules in the page's sheets that `element` matches, inside the
     /// elements open; none once matching has spent its budget, from when on the sheets don't apply.
-    fn matching(&mut self, element: &Element) -> Vec<&'s [css::Declaration]> {
-        let Some(sheet) = self.sheet else { return Vec::new() };
+    fn matching(&mut self, element: &Element) -> Matched<'s> {
+        let Some(sheet) = &self.sheet else { return Matched::default() };
         let empty = VecDeque::new();
         let siblings = self.open.last().map_or(&empty, |open| &open.closed_children);
         let nearest = self.open.len().saturating_sub(css::MAX_ANCESTORS);
@@ -238,17 +228,16 @@ impl<'s> Builder<'s> {
             .iter()
             .map(|open| Ancestor { element: &open.element, closed_children: &open.closed_children })
             .collect();
-        let matched = sheet.matching_with_siblings(element, siblings, &ancestors, self.scheme, &mut self.budget);
-        drop(ancestors);
+        let matched = sheet.matching(element, siblings, &ancestors, self.budget);
         matched.unwrap_or_else(|| {
             self.sheet = None;
             self.approximations.insert(Approximation::StylesCut);
-            Vec::new()
+            Matched::default()
         })
     }
 
     fn record_closed_sibling(&mut self, element: Element) {
-        if !self.sheet.is_some_and(Sheet::uses_siblings) {
+        if !self.sheet.as_ref().is_some_and(|view| view.sheet().uses_siblings()) {
             return;
         }
         if let Some(parent) = self.open.last_mut() {
@@ -263,31 +252,59 @@ impl<'s> Builder<'s> {
     /// element that holds nothing shown, hidden or written all at once (a picture, a line break).
     fn open_element(&mut self, tag: &Tag, content: Content) -> Enter {
         let name = tag.name.as_str();
-        if UNSHOWN.contains(&name) {
+        let is_poster = name == "video" && tag.attribute("poster").is_some();
+        // A form around a table's rows holds nothing, as the parser reads it.
+        let is_empty_form = name == "form" && matches!(self.container(), Container::Table(_));
+        if UNSHOWN.contains(&name) && !is_poster || is_empty_form {
             self.record_closed_sibling(element_of(tag));
             return Enter::Past;
         }
         let element = Element { root: name == "html" && self.open.is_empty(), ..element_of(tag) };
-        let matched = self.matching(&element);
+        let Matched { element: matched, before, after } = self.matching(&element);
         let mut variables = self.open.last().map_or_else(Variables::default, |open| open.variables.clone());
-        let styled = style::styled(tag, &matched, &mut variables);
+        let link = (name == "a").then(|| tag.attribute("href").and_then(Href::parse)).flatten();
+        let nothing = Declared::default();
+        let around = (self.open.last().map_or(&nothing, |open| &open.declared), self.computed().scale(self.window));
+        let cells = self.computed().cells;
+        let styled = cascade::styled(tag, link.is_some(), &matched, &mut variables, around, cells);
         if styled.declared.hidden() || tag.attribute("hidden").is_some() {
             self.record_closed_sibling(element);
             return Enter::Past;
         }
-        self.approximations = self.approximations.union(styled.declared.approximations());
-        let parent = self.open.last();
-        let inherited = parent.map_or_else(Style::default, |open| open.style);
-        let text = style::text_style(name, styled.display, &styled.declared, inherited);
-        let alignment = style::alignment(&styled, parent.map_or_else(Alignment::default, |open| open.alignment));
         match name {
-            "br" => self.line_break(),
-            "hr" => self.rule(&styled, text),
-            "img" | "image" => self.image(tag, &styled, text),
-            "col" if self.in_table() => self.table_col(tag, &styled, text),
-            _ if VOID.contains(&name) => {}
+            "br" => self.line_break(&styled),
+            "wbr" => {
+                if self.here().flow.is_line_open() {
+                    self.write("\u{200b}");
+                }
+            }
+            "hr" if cascade::is_plain_rule(&styled.declared) && self.stands_in_flow() => self.rule(&styled.declared),
+            "hr" => {
+                self.place(place::Placing { tag, content, element, styled, variables, link: None }, Vec::new());
+                self.close_last();
+                return Enter::Past;
+            }
+            "img" | "image" | "video" => self.picture(tag, &styled),
+            "input" if tag.attribute("type").is_some_and(|kind| kind.eq_ignore_ascii_case("image")) => {
+                self.picture(tag, &styled);
+            }
+            "input" => {
+                let Some(label) = cascade::button_label(tag) else { return Enter::Past };
+                let placing = place::Placing { tag, content: Content::More, element, styled, variables, link };
+                self.place(placing, Vec::new());
+                self.write(label);
+                self.close_last();
+                return Enter::Past;
+            }
+            _ if VOID.contains(&name) && name != "col" => {}
             _ => {
-                self.open_styled(tag, content, element, &styled, text, variables, alignment);
+                self.place(place::Placing { tag, content, element, styled, variables, link }, after);
+                if name == "q" {
+                    self.write("\u{201c}");
+                }
+                if !before.is_empty() {
+                    self.write_generated(&before);
+                }
                 return Enter::Into;
             }
         }
@@ -295,378 +312,152 @@ impl<'s> Builder<'s> {
         Enter::Past
     }
 
-    /// Opens the element of `tag`, holding `content`, styled as `styled` with text in `text` aligned
-    /// to `alignment`: what it is in the document's structure, and what it does to its text.
-    #[allow(clippy::too_many_arguments)]
-    fn open_styled(
-        &mut self,
-        tag: &Tag,
-        content: Content,
-        element: Element,
-        styled: &style::Styled,
-        text: Style,
-        variables: Variables,
-        alignment: Alignment,
-    ) {
-        let name = tag.name.as_str();
-        let font = style::font_px(text);
-        let (before, after) = style::spaces(name, &styled.declared, font, self.within_list());
-        let mut look = style::look(&styled.declared, font, text.color);
-        look.backdrop = self.backdrop(&styled.declared);
-        let link = (name == "a").then(|| tag.attribute("href").and_then(Href::parse)).flatten();
-        let room = self.containers.len() < super::MAX_NESTING;
-        if !room && styled.display != Display::Inline {
-            self.approximations.insert(Approximation::NestingCut);
-        }
-        let opens_item = room && self.in_flex_row();
-        let mut frame = false;
-        let mut anon_cell = false;
-        let mut after = after;
-
-        let in_table = self.in_table();
-        let kind = if opens_item {
-            // Every child of a flexible row is one of its boxes, whatever it is inside.
-            self.open_frame(look, alignment, FrameRole::Item, link.clone(), styled.declared.vertical);
-            frame = true;
-            after = Space::default();
-            if styled.display == Display::Flex {
-                self.open_row(Look::default(), alignment, &styled.declared, font);
-                Kind::Flex
-            } else {
-                self.inner_kind(name, tag, styled, link, room)
-            }
-        } else {
-            match (name, styled.display) {
-                (_, Display::HeaderGroup | Display::RowGroup | Display::FooterGroup) if in_table => {
-                    let group = GroupKind::of(name, styled.display).unwrap_or(GroupKind::Body);
-                    self.open_table_group(group, &look, alignment, styled);
-                    after = Space::default();
-                    Kind::RowGroup
-                }
-                (_, Display::ColumnGroup) if in_table => {
-                    self.open_colgroup(tag, styled, text);
-                    after = Space::default();
-                    Kind::ColumnGroup
-                }
-                (_, Display::Column) if in_table => {
-                    self.table_col(tag, styled, text);
-                    after = Space::default();
-                    Kind::Inline
-                }
-                (_, Display::TableCaption) if in_table && room => {
-                    self.open_caption();
-                    after = Space::default();
-                    Kind::Caption
-                }
-                (_, Display::Row) if in_table => {
-                    self.open_table_row(&look, alignment, styled);
-                    after = Space::default();
-                    Kind::Row
-                }
-                (_, Display::Cell) if in_table => {
-                    self.open_cell(name, tag, look, alignment, styled);
-                    after = Space::default();
-                    Kind::Cell
-                }
-                (_, Display::Table | Display::InlineTable) if room => {
-                    if self.in_table_structure() {
-                        self.ensure_table_cell();
-                        anon_cell = true;
-                    }
-                    self.add_space(before);
-                    self.open_table(tag, look, alignment, &styled.declared, font);
-                    Kind::Table
-                }
-                (_, Display::Inline) => self.inline_kind(name, link),
-                // A box in a line that draws nothing round words alone is those words: the reader
-                // sets boxes on lines apart from words, so the box would only take them off the line
-                // they share with the words around it.
-                (_, Display::InlineBlock) if content == Content::Words && !look.shows() => self.inline_kind(name, link),
-                (_, Display::InlineBlock)
-                    if room && content == Content::Words && !matches!(look.width, Some(Length::Percent(_))) =>
-                {
-                    if self.in_table_structure() {
-                        self.ensure_table_cell();
-                        anon_cell = true;
-                    }
-                    self.open_badge(look, alignment, link.clone(), styled.declared.vertical);
-                    frame = true;
-                    after = Space::default();
-                    self.inner_kind(name, tag, styled, link, room)
-                }
-                (_, Display::InlineBlock) if room => {
-                    if self.in_table_structure() {
-                        self.ensure_table_cell();
-                        anon_cell = true;
-                    }
-                    self.open_frame(look, alignment, FrameRole::Atom, link.clone(), styled.declared.vertical);
-                    frame = true;
-                    after = Space::default();
-                    self.inner_kind(name, tag, styled, link, room)
-                }
-                (_, Display::Flex) if room => {
-                    if self.in_table_structure() {
-                        self.ensure_table_cell();
-                        anon_cell = true;
-                    }
-                    self.add_space(before);
-                    self.open_row(look, alignment, &styled.declared, font);
-                    Kind::Flex
-                }
-                _ if self.in_table_structure() && !look.shows() && before.is_none() && after.is_none() => {
-                    // Transparent wrapper (e.g. `<form>`) directly inside a table/row: don't break
-                    // the table's structure with a frame.
-                    Kind::Inline
-                }
-                _ => {
-                    if self.in_table_structure() {
-                        self.ensure_table_cell();
-                        anon_cell = true;
-                    }
-                    // A quote styled with nothing but its line is a quote, which Ore draws its own way.
-                    if name == "blockquote" && style::only_quote_line(&look) {
-                        look = Look::default();
-                    }
-                    let boxed = room && (look.shows() || alignment != self.alignment());
-                    if boxed {
-                        self.add_space(before);
-                        self.open_frame(look, alignment, FrameRole::Block, link.clone(), styled.declared.vertical);
-                        frame = true;
-                    } else if !before.is_none() || !after.is_none() {
-                        self.flush();
-                        self.add_space(before);
-                    }
-                    let kind = self.inner_kind(name, tag, styled, link, room);
-                    if !frame && kind == Kind::Line && !(before.is_none() && after.is_none()) {
-                        Kind::Paragraph
-                    } else {
-                        kind
-                    }
-                }
-            }
-        };
-        let around = self.white_space();
-        let white_space = styled.declared.white_space.unwrap_or(match name {
-            "pre" | "listing" => WhiteSpace::Kept,
-            _ => around,
-        });
-        // Where lines stop breaking, a run kept on one line starts: one for the outermost such
-        // element, so lines still break between two side by side.
-        if around.wraps() && !white_space.wraps() {
-            self.flow.open_unbroken();
-        }
-        self.open.push(Open {
-            kind,
-            frame,
-            anon_cell,
-            style: text,
-            variables,
-            white_space,
-            alignment,
-            after,
-            element,
-            closed_children: VecDeque::new(),
-        });
-    }
-
-    /// What an element shown inline does: a link opens one; anything else styles its text.
-    fn inline_kind(&mut self, name: &str, link: Option<Href>) -> Kind {
-        match (name, link) {
-            ("a", Some(href)) => {
-                self.flow.open_link(href);
-                Kind::Link
-            }
-            _ => Kind::Inline,
-        }
-    }
-
-    /// What a block-level element does inside its own box (or none): what it is in the
-    /// document's structure.
-    fn inner_kind(&mut self, name: &str, tag: &Tag, styled: &style::Styled, link: Option<Href>, room: bool) -> Kind {
-        match name {
-            "p" => {
-                self.flush();
-                Kind::Paragraph
-            }
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                self.flush();
-                self.text_kinds.push(TextKind::Heading(name.as_bytes()[1] - b'0'));
-                Kind::Heading
-            }
-            "pre" | "listing" => {
-                self.flush();
-                self.text_kinds.push(TextKind::Preformatted);
-                Kind::Preformatted
-            }
-            "blockquote" if room => {
-                self.flush();
-                self.push_container(Container::Blocks(Vec::new()), self.alignment());
-                Kind::Quote
-            }
-            "ul" | "ol" | "menu" | "dir" if room => {
-                self.flush();
-                self.open_list(name, tag);
-                Kind::List
-            }
-            "li" if self.in_list() => {
-                self.flush();
-                self.open_item();
-                Kind::Item
-            }
-            "caption" if self.in_table() => {
-                self.open_caption();
-                Kind::Caption
-            }
-            "a" => match link {
-                Some(href) => {
-                    self.end_line();
-                    self.flow.open_link(href);
-                    Kind::Link
-                }
-                None => self.open_line(),
-            },
-            _ if styled.display == Display::Inline => Kind::Inline,
-            _ => self.open_line(),
-        }
-    }
-
-    fn open_line(&mut self) -> Kind {
-        self.end_line();
-        Kind::Line
+    /// Writes the words a sheet puts before or after what the innermost open element holds, in a
+    /// box of their own where `declarations` draw one.
+    fn write_generated(&mut self, declarations: &[&[Declaration]]) {
+        let Some(open) = self.open.last() else { return };
+        let around = (&open.declared, open.computed.scale(self.window));
+        let styled = cascade::generated(declarations, &open.variables, around);
+        let Some(words) = styled.declared.content.clone().filter(|_| !styled.declared.hidden()) else { return };
+        let tag = Tag { name: "::before".to_owned(), ..Tag::default() };
+        let (element, variables) = (element_of(&tag), open.variables.clone());
+        let placing = place::Placing { tag: &tag, content: Content::Words, element, styled, variables, link: None };
+        self.place(placing, Vec::new());
+        self.write(&words);
+        self.close_last();
     }
 
     /// Adds `text`, written in the innermost open element.
     fn write(&mut self, text: &str) {
-        let style = self.open.last().map_or_else(Style::default, |open| open.style);
-        // Text set at no size takes no room: whitespace between boxes a page lays side by side.
-        if style.size.is_some_and(TextSize::is_zero) {
+        let Computed { style, white_space, .. } = *self.computed();
+        let is_blank = text.chars().all(is_collapsible);
+        let is_dropped = match self.container() {
+            // Among rows and boxes, space is only how the page is written.
+            Container::Table(_) | Container::Flex(_) | Container::Grid(..) => is_blank,
+            // So it is beside what stands loose among them.
+            Container::Cell(_) | Container::Frame(Role::Item, _) => is_blank && self.holds_loose(),
+            Container::List(_) => is_blank && !white_space.keeps_lines(),
+            _ => false,
+        };
+        if is_dropped || text.is_empty() {
             return;
         }
-        if self.flow.changes_metrics(text, style) {
-            self.add_paragraph(Flow::take_before_line);
+        self.hold_loose();
+        let mut text = text;
+        // Text at no size takes no room but its lines', where they have any.
+        if style.size.is_some_and(|size| size.is_zero()) {
+            let has_lines = style.line.is_some_and(|line| line.resolve(0.0) > 0.0);
+            if is_blank || !has_lines {
+                return;
+            }
+            text = "\u{a0}";
         }
-        self.flow.push(text, style, self.white_space().keeps());
-        if self.flow.has_text() {
-            self.image_row = false;
+        if self.here().flow.drops(text, white_space) {
+            return;
         }
+        self.settle_line();
+        if !self.computed().small_caps {
+            self.here().flow.push(text, style, white_space);
+            return;
+        }
+        let small = self.computed().small_capital();
+        while let Some(first) = text.chars().next() {
+            let is_small = first.is_lowercase();
+            let end = text.find(|letter: char| letter.is_lowercase() != is_small).unwrap_or(text.len());
+            self.here().flow.push(&text[..end], if is_small { small } else { style }, white_space);
+            text = &text[end..];
+        }
+    }
+
+    /// Has what is written next go on in a paragraph set as the innermost open element sets its
+    /// lines: the one being written, or one after it.
+    fn settle_line(&mut self) {
+        let computed = self.computed();
+        let setting = Setting { kind: computed.kind, base: computed.base, indent: computed.indent };
+        if self.here().flow.setting() == setting {
+            return;
+        }
+        if !self.here().flow.is_empty() {
+            self.flush();
+        }
+        self.here().flow.set(setting);
+    }
+
+    /// `<br>`: ends the line being written, one with nothing on it included.
+    fn line_break(&mut self, styled: &cascade::Styled) {
+        self.hold_loose();
+        let style = self.compute("br", &styled.declared, computed::Standing::Inline, None).style;
+        self.settle_line();
+        self.here().flow.line_break(style);
+        let clear = styled.declared.clear.unwrap_or_default();
+        if self.has_floats && clear != Clear::Nothing {
+            self.add(Block::Frame(Frame { look: Look { clear, ..Look::default() }, ..Frame::default() }));
+        }
+    }
+
+    /// Whether what is written here stands under what is before it, rather than as a part of a table,
+    /// a row or a grid.
+    fn stands_in_flow(&self) -> bool {
+        !matches!(self.container(), Container::Table(_) | Container::Flex(_) | Container::Grid(..) | Container::List(_))
+    }
+
+    /// `<hr>`: a line across, apart from what is around it.
+    fn rule(&mut self, declared: &Declared) {
+        let by = self.by(self.computed());
+        let (above, below) = look::room(declared, cascade::own_room("hr", false), by);
+        self.add_room(above);
+        self.add(Block::Rule);
+        self.add_room(below);
     }
 
     fn close_last(&mut self) {
+        let after = self.open.last_mut().map(|open| std::mem::take(&mut open.after)).unwrap_or_default();
+        if !after.is_empty() {
+            self.write_generated(&after);
+        }
+        if self.open.last().is_some_and(|open| open.element.name == "q") {
+            self.write("\u{201d}");
+        }
         let Some(open) = self.open.pop() else { return };
-        if !open.white_space.wraps() && self.white_space().wraps() {
-            self.flow.close_unbroken();
+        while self.containers.len() > open.containers {
+            self.close_container();
         }
-        match open.kind {
-            Kind::Inline => {}
-            Kind::Line => self.end_line(),
-            Kind::Paragraph => self.flush(),
-            Kind::RowGroup => self.close_table_group(),
-            Kind::ColumnGroup => self.close_colgroup(),
-            Kind::Row => self.close_table_row(),
-            Kind::Heading | Kind::Preformatted => {
-                self.flush();
-                self.text_kinds.pop();
+        match open.ends {
+            Ends::Nothing => {}
+            Ends::InlineBox => self.here().flow.close_box(),
+            Ends::Line(around) => {
+                self.end_line(open.computed.indent.is_zero());
+                self.here().flow.resume(around);
             }
-            Kind::Link => self.flow.close_link(),
-            Kind::Item => self.close_item(),
-            Kind::Cell => self.close_cell(),
-            Kind::Quote => self.close_quote(),
-            Kind::Caption => self.close_caption(),
-            Kind::List => self.close_list(),
-            Kind::Table => self.close_table(),
-            Kind::Flex => self.close_row(),
+            Ends::Paragraph(around) => {
+                self.flush();
+                self.here().flow.resume(around);
+            }
+            Ends::Row | Ends::RowGroup | Ends::ColumnGroup => {
+                if let Container::Table(parts) = &mut self.here().container {
+                    match open.ends {
+                        Ends::Row => parts.close_row(),
+                        Ends::RowGroup => parts.close_group(),
+                        _ => parts.close_column_group(),
+                    }
+                }
+            }
         }
-        if open.frame {
-            self.close_frame();
+        if open.opens_link {
+            let link = self.computed().link.clone();
+            self.here().flow.within_link(link.as_deref());
         }
-        if open.anon_cell {
-            self.close_cell();
+        if open.sets_breaks {
+            let wraps = self.computed().white_space.wraps();
+            self.here().flow.keep_unbroken(!wraps);
         }
-        self.add_space(open.after);
+        self.add_room(open.below);
         self.record_closed_sibling(open.element);
     }
 
-    /// What becomes of the spaces in the text written now, and where its lines may break.
-    fn white_space(&self) -> WhiteSpace {
-        self.open.last().map_or_else(WhiteSpace::default, |open| open.white_space)
-    }
-
-    fn line_break(&mut self) {
-        self.end_pictures_line();
-        self.flow.line_break();
-        self.image_row = false;
-    }
-
-    /// Ends what is written before a box that sits in a line, which can't stand among words: the
-    /// paragraph, when anything in it shows, or the pictures before it, which share its row; else
-    /// the spaces before it, which share its line.
-    pub(super) fn before_atom(&mut self) {
-        if self.flow.has_text() || self.flow.has_only_atoms() {
-            self.flush();
-        } else {
-            self.flow.take();
-        }
-    }
-
-    fn end_line(&mut self) {
-        self.end_pictures_line();
-        self.flow.end_line();
-        self.image_row = false;
-    }
-
-    /// Ends a line of pictures/boxes with no words beside them, as a row of its own: words on the
-    /// next line are not on theirs.
-    fn end_pictures_line(&mut self) {
-        if self.flow.has_only_atoms() {
-            self.flush();
-        }
-    }
-
-    /// Ends the paragraph being written, adding it as the block the open elements make it. What
-    /// follows a row of pictures and boxes on its line without showing is part of that line.
-    fn flush(&mut self) {
-        self.add_paragraph(Flow::take);
-    }
-
-    /// Adds the paragraph `take` ends the flow with: see [`Builder::flush`].
-    fn add_paragraph(&mut self, take: fn(&mut Flow) -> Option<Written>) {
-        let joins_row = std::mem::take(&mut self.image_row);
-        let text = match take(&mut self.flow) {
-            None => return,
-            Some(Written::Atoms(atoms)) => {
-                return self.add_atoms(atoms, joins_row);
-            }
-            Some(Written::Blank(_)) if joins_row => return,
-            Some(Written::Text(text) | Written::Blank(text)) => text,
-        };
-        let block = match self.text_kinds.last() {
-            Some(TextKind::Heading(level)) => Block::Heading(ore_core::document::Heading { level: *level, text }),
-            Some(TextKind::Preformatted) => Block::Preformatted(text),
-            None => Block::Paragraph(text),
-        };
-        self.push_block(block);
-    }
-
-    /// Adds `atoms`, pictures and boxes that sit in a line, to the row of them this line holds when
-    /// it `joins_row`, else as a row of their own.
-    pub(super) fn add_atoms(&mut self, atoms: Vec<Atom>, joins_row: bool) {
-        match self.target().last_mut() {
-            Some(Block::Inline(row)) if joins_row => row.extend(atoms),
-            _ => self.push_block(Block::Inline(atoms)),
-        }
-        self.image_row = true;
-    }
-
-    fn finish(mut self) -> Document {
-        while !self.open.is_empty() {
-            self.close_last();
-        }
-        self.flush();
-        while !self.containers.is_empty() {
-            self.close_container();
-        }
-        containers::trim(&mut self.root);
-        Document::new(self.root, self.sources).approximating(self.approximations)
+    /// Ends the line being written; the next goes on in its paragraph where `joins`.
+    fn end_line(&mut self, joins: bool) {
+        if joins { self.here().flow.end_line() } else { self.flush() }
     }
 }
 
@@ -702,7 +493,5 @@ fn element_of(tag: &Tag) -> Element {
     }
 }
 
-#[cfg(test)]
-mod approximations_tests;
 #[cfg(test)]
 mod tests;

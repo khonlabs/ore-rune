@@ -1,0 +1,9 @@
+page 400 116
+box 8 8 384 34
+text 18 29 292.61 14 "In the middle, four hundred and eighty at most"
+box 50 54 300 14
+text 50 65 91 14 "By its margins"
+box 8 80 345.59 14
+text 8 91 72.11 14 "Nine tenths"
+box 8 94 300 14
+text 8 105 199.5 14 "Half, and three hundred at least"

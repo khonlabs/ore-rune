@@ -1,0 +1,22 @@
+page 480 1444.06
+image 170 24 140 36
+image 0 84 480 200
+box 0 284 480 187
+text 90.89 325 298.2 28 "Lighter roasts are back"
+text 21.36 362 437.27 15 "Three coffees from three farms, roasted the morning they leave"
+text 122.61 386 234.77 15 "us and at your door two days later."
+box 165.23 414 149.52 41
+text 197.23 439 85.52 15 "See all three"
+box 0 487 480 825.06
+image 20 507 440 304.61
+text 20 839.61 60.31 18 "Hilltop"
+text 20 861.61 233.81 14 "Citrus and honey, with a short finish."
+image 20 908.61 440 305.45
+text 20 1242.06 83.7 18 "Riverside"
+text 20 1264.06 422.11 14 "Cocoa, and something like plum. Good with milk, and better the next"
+text 20 1285.06 25.2 14 "day."
+image 188 1340.06 24 24
+image 228 1340.06 24 24
+image 268 1340.06 24 24
+text 139.48 1393.06 201.02 12 "You get this because you asked for it."
+text 166.19 1411.06 147.63 12 "Unsubscribe | Preferences"

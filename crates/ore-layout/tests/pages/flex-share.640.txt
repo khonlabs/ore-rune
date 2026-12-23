@@ -1,0 +1,29 @@
+page 640 140
+box 8 8 156 14
+text 8 19 53.91 14 "One part"
+box 164 8 312 14
+text 164 19 65.11 14 "Two parts"
+box 476 8 156 14
+text 476 19 53.91 14 "One part"
+box 8 30 292.75 14
+text 8 41 104.31 14 "Its own and half"
+box 300.75 30 331.25 14
+text 300.75 41 142.81 14 "Longer than it and half"
+box 8 52 120 14
+text 8 63 110.61 14 "A hundred twenty"
+box 128 52 504 14
+text 128 63 97.31 14 "Rest of the line"
+box 8 74 416 14
+text 8 85 98 14 "Gives way more"
+box 424 74 208 14
+text 424 85 29.41 14 "Less"
+box 8 96 200 14
+text 8 107 29.41 14 "Kept"
+box 208 96 100 14
+text 208 107 60.91 14 "A hundred"
+box 308 96 324 14
+text 308 107 89.61 14 "What it leaves"
+box 8 118 312 14
+text 8 129 26.61 14 "Half"
+box 320 118 156 14
+text 320 129 50.41 14 "Quarter"

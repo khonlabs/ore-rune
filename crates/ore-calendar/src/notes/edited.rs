@@ -20,8 +20,13 @@ pub struct Notes {
 
 /// The elements that give words `style`, outermost first.
 fn elements(style: &Style) -> impl DoubleEndedIterator<Item = &'static str> {
-    let given =
-        [(style.bold, "b"), (style.italic, "i"), (style.underline, "u"), (style.strike, "s"), (style.code, "code")];
+    let given = [
+        (style.is_bold(), "b"),
+        (style.italic, "i"),
+        (style.underline, "u"),
+        (style.strike, "s"),
+        (style.code, "code"),
+    ];
     given.into_iter().filter_map(|(gives, name)| gives.then_some(name))
 }
 

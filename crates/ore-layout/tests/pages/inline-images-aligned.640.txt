@@ -1,0 +1,43 @@
+page 640 346
+box 8 8 624 33
+image 63.31 8 20 30
+text 8 38 51.81 14 "Baseline"
+text 86.8 38 64.42 14 "of the line"
+box 8 41 624 31
+image 33.91 41 20 31
+text 8 52 22.41 14 "Top"
+text 57.39 52 64.42 14 "of the line"
+box 8 72 624 32
+image 52.11 72 20 32
+text 8 91.5 40.61 14 "Middle"
+text 75.59 91.5 64.42 14 "of the line"
+box 8 104 624 33
+image 59.11 104 20 33
+text 8 134 47.61 14 "Bottom"
+text 82.59 134 64.42 14 "of the line"
+box 8 137 624 34
+image 65.41 137 20 34
+text 8 148 53.91 14 "Text top"
+text 88.89 148 64.42 14 "of the line"
+box 8 171 624 35
+image 90.61 171 20 35
+text 8 203 79.11 14 "Text bottom"
+text 114.09 203 64.42 14 "of the line"
+box 8 206 624 36
+image 66.11 206 20 36
+text 8 236 54.61 14 "Lowered"
+text 89.59 236 18.22 14 "six"
+box 8 242 624 16
+image 52.11 242 16 16
+text 8 253.5 40.61 14 "Middle"
+text 71.59 253.5 51.13 14 "of small"
+box 8 258 624 40
+image 38.11 258 20 40
+text 8 274.5 26.61 14 "Two"
+image 61.61 280 20 18
+image 138.31 258 20 26
+text 85.09 274.5 49.72 14 "of them"
+box 8 298 624 40
+image 35.31 308.5 20 20
+text 8 322 23.81 14 "Tall"
+text 58.8 322 22.42 14 "line"

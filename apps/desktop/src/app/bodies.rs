@@ -4,7 +4,7 @@
 //! server ([`App::body_missing`](super::App::body_missing)), and when its server can't give it, the
 //! reader says why until the person tries again, the server that was out of reach is reached again
 //! ([`Bodies::forget_failed`]), or it is no longer shown. One up to
-//! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a millisecond's
+//! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about two milliseconds'
 //! work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image
 //! workers, one larger than [`PICTURE_LIMITS`] scaled down. Those on the web are fetched only once
 //! the person allows them for their message, [`FETCHED_AT_ONCE`] at a time. What the reader stops
@@ -55,8 +55,9 @@ use enclosed::Enclosed;
 mod drafted;
 mod enclosed;
 
-/// The longest body read on the frame its message opens, in bytes.
-const READ_AT_ONCE: usize = 64 * 1024;
+/// The longest body read on the frame its message opens, in bytes: about two milliseconds' work, of
+/// the eight a frame has.
+const READ_AT_ONCE: usize = 16 * 1024;
 
 /// How many messages keep their documents and pictures once the reader no longer shows them.
 const KEPT: usize = 8;

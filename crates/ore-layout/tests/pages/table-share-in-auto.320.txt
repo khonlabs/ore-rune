@@ -1,0 +1,12 @@
+page 320 72
+box 8 8 157.52 14
+box 8 8 70.7 14
+text 8 19 70.7 14 "All of a cell"
+box 78.7 8 86.81 14
+text 78.7 19 86.81 14 "All of another"
+box 38.41 22 243.19 14
+text 38.41 33 115.5 14 "Eight tenths of all"
+box 8 36 200 28
+box 8 36 200 28
+text 8 47 185.5 14 "Two hundred at most, over as"
+text 8 61 152.61 14 "many lines as that takes"

@@ -51,6 +51,7 @@ const ALLOW: &[AllowRow] = &[
         "turn tabs off|panes joined",
         "the mail shows through Settings as it fades",
     ),
+    AllowRow::new("ink-overlap", "reader-body-", "panes joined", "a message shows through Settings as it fades"),
     AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
     AllowRow::new(
         "ink-overlap",

@@ -1,0 +1,13 @@
+page 640 58
+box 8 8 624 28
+box 8 8 312 28
+text 18 19 273 14 "Left half, with words that take a few lines"
+text 18 33 172.2 14 "when the window is narrow"
+box 320 8 312 14
+text 330 19 62.31 14 "Right half"
+box 8 36 207.97 14
+text 8 47 44.11 14 "A third"
+box 215.97 36 207.97 14
+text 215.97 47 38.5 14 "of the"
+box 423.94 36 207.97 14
+text 423.94 47 36.41 14 "width"

@@ -1,0 +1,11 @@
+page 640 108
+box 8 8 102.5 22
+text 12 23 94.5 14 "As wide as this"
+box 8 30 65.81 14
+text 8 41 65.81 14 "On one line"
+box 8 44 35 42
+text 8 55 32.2 14 "Word"
+text 8 69 35 14 "under"
+text 8 83 32.2 14 "word"
+box 92.84 86 454.31 14
+text 92.84 97 454.31 14 "Set in the middle, and wrapping where its room ends before its words do"

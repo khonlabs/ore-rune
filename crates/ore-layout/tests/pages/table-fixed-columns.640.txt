@@ -1,0 +1,23 @@
+page 640 86
+box 8 8 200 14
+text 8 19 79.11 14 "Two hundred"
+box 208 8 400 14
+text 208 19 81.91 14 "Four hundred"
+box 8 22 200 14
+text 8 33 60.91 14 "A hundred"
+box 208 22 400 14
+text 208 33 157.5 14 "Two hundred, both grown"
+box 8 36 150 14
+text 8 47 29.41 14 "Kept"
+box 158 36 370 14
+text 158 47 75.61 14 "What is left"
+box 528 36 80 14
+text 528 47 53.91 14 "Kept too"
+box 8 50 150 14
+text 8 61 29.41 14 "Kept"
+box 158 50 44.81 14
+text 158 61 44.81 14 "As it is"
+box 8 64 191.73 14
+text 8 75 116.91 14 "More than there is"
+box 199.73 64 108.27 14
+text 199.73 75 72.11 14 "Both shrink"

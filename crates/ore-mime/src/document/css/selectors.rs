@@ -1,21 +1,19 @@
 //! CSS selectors that apply to static mail HTML: type, `#id`, `.class`, `*`, attribute tests
 //! (`[width]`, `[align="right" i]`, `[class*="col-"]`…), structural and link pseudo-classes
-//! (`:root`, `:link`, `:any-link`, `:empty`, `:first-child`, `:last-child`, `:only-child`,
-//! `:nth-child(…)`, `:nth-last-child(…)`, `:first-of-type`, `:last-of-type`, `:only-of-type`,
-//! `:nth-of-type(…)`, `:nth-last-of-type(…)`, and `:not(…)`), joined by descendant (` `), child
-//! (`>`), next-sibling (`+`) and subsequent-sibling (`~`) combinators.
+//! (`:root`, `:link`, `:empty`, `:checked`, `:first-child`, `:nth-child(…)`, `:last-of-type` and the
+//! like), `:not(…)`, `:is(…)` and `:where(…)`, joined by descendant (` `), child (`>`), next-sibling
+//! (`+`) and subsequent-sibling (`~`) combinators; and the text a sheet writes before and after an
+//! element (`::before`, `::after`).
 //!
-//! Interactive states (`:hover`, `:focus`), pseudo-elements (`::before`, `::after`) and unknown
-//! selectors return `None` when parsed, leaving the other selectors in a comma-separated list
-//! intact.
+//! Interactive states (`:hover`, `:focus`) and the parts of an element a browser draws
+//! (`::first-line`) match nothing; what no browser knows is no selector when [parsed](parse).
+
+mod parse;
 
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use super::sheet::{Budget, Element};
-
-/// The most compounds kept in one selector: `.a .b > tr + tr > td.c` is five.
-const MAX_COMPOUNDS: usize = 10;
 
 /// How a compound relates to the compound written before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +35,15 @@ pub(crate) enum Combinator {
 pub(crate) struct Selector {
     pub(crate) compounds: Vec<(Compound, Combinator)>,
     pub(crate) specificity: (u16, u16, u16),
+    /// What it styles of the element it matches, where that isn't the element itself.
+    pub(crate) generated: Option<Generated>,
+}
+
+/// A box a sheet makes in an element, before what it holds or after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Generated {
+    Before,
+    After,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,12 +73,29 @@ pub(crate) enum AttrOp {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Pseudo {
+    /// What no element of a page as read is: hovered, focused, drawn a part at a time.
+    Never,
     Link,
     Root,
     Empty,
-    NthChild { step: i32, offset: i32, from_end: bool, of_type: bool },
-    Only { of_type: bool },
-    Not(Box<Compound>),
+    /// A box ticked, or a choice picked, as the page is written.
+    Checked,
+    NthChild {
+        step: i32,
+        offset: i32,
+        from_end: bool,
+        of_type: bool,
+    },
+    Only {
+        of_type: bool,
+    },
+    /// None of these.
+    Not(Vec<Compound>),
+    /// One of these, which weighs nothing where it is written `:where()`.
+    Is {
+        any: Vec<Compound>,
+        weighs: bool,
+    },
 }
 
 /// An open ancestor on the stack together with the element children that already closed directly
@@ -85,42 +109,6 @@ pub(crate) struct Ancestor<'a> {
 impl Selector {
     pub fn uses_siblings(&self) -> bool {
         self.compounds.iter().any(|(_, comb)| matches!(comb, Combinator::NextSibling | Combinator::SubsequentSibling))
-    }
-
-    /// Parses one selector; `None` when it uses syntax or pseudo-classes a mail reader never
-    /// matches.
-    pub fn parse(text: &str) -> Option<Self> {
-        let mut compounds = Vec::new();
-        let mut combinator = Combinator::First;
-        let mut rest = text.trim();
-        while !rest.is_empty() {
-            if compounds.len() >= MAX_COMPOUNDS {
-                return None;
-            }
-            let end = compound_end(rest)?;
-            if end == 0 {
-                return None;
-            }
-            compounds.push((Compound::parse(&rest[..end], true)?, combinator));
-            let after = rest[end..].trim_start();
-            if after.is_empty() {
-                break;
-            }
-            (combinator, rest) = match after.as_bytes().first().copied() {
-                Some(b'>') => (Combinator::Child, after[1..].trim_start()),
-                Some(b'+') => (Combinator::NextSibling, after[1..].trim_start()),
-                Some(b'~') => (Combinator::SubsequentSibling, after[1..].trim_start()),
-                _ => (Combinator::Descendant, after),
-            };
-            if rest.is_empty() {
-                return None;
-            }
-        }
-        if compounds.is_empty() {
-            return None;
-        }
-        let specificity = compounds.iter().fold((0, 0, 0), |acc, (compound, _)| add_spec(acc, compound.specificity()));
-        Some(Self { compounds, specificity })
     }
 
     /// Whether `element` (whose preceding closed siblings in its parent are `siblings`, and whose
@@ -337,94 +325,19 @@ impl Compound {
         );
         for pseudo in &self.pseudos {
             match pseudo {
-                Pseudo::Not(inner) => spec = add_spec(spec, inner.specificity()),
+                Pseudo::Is { weighs: false, .. } => {}
+                Pseudo::Not(any) | Pseudo::Is { any, .. } => {
+                    let most = any.iter().map(Compound::specificity).max().unwrap_or_default();
+                    spec = add_spec(spec, most);
+                }
                 _ => spec.1 += 1,
             }
         }
         spec
     }
-
-    /// Parses one compound (`td.cell#main[align="right"]:first-child`); `allow_not` prevents nested
-    /// `:not(:not(…))`.
-    fn parse(text: &str, allow_not: bool) -> Option<Self> {
-        if text.is_empty() {
-            return None;
-        }
-        let mut compound = Self::default();
-        let name_end = text.find(['.', '#', ':', '[']).unwrap_or(text.len());
-        let name = &text[..name_end];
-        match name {
-            "" | "*" => {}
-            name if is_ident(name) => compound.name = Some(name.to_ascii_lowercase()),
-            _ => return None,
-        }
-        let mut rest = &text[name_end..];
-        while let Some(marker) = rest.chars().next() {
-            match marker {
-                '.' | '#' => {
-                    let body = &rest[1..];
-                    let end = next_token_boundary(body);
-                    let word = &body[..end];
-                    if !is_ident(word) {
-                        return None;
-                    }
-                    if marker == '.' {
-                        compound.classes.push(word.to_owned());
-                    } else {
-                        compound.id = Some(word.to_owned());
-                    }
-                    rest = &body[end..];
-                }
-                '[' => {
-                    let close = bracket_end(&rest[1..], '[', ']')?;
-                    compound.attributes.push(AttrMatcher::parse(&rest[1..1 + close])?);
-                    rest = &rest[1 + close + 1..];
-                }
-                ':' => {
-                    // Pseudo-elements (`::before`, `:before`, `:after`) don't exist in Document.
-                    let body = rest.strip_prefix(':')?;
-                    if body.starts_with(':') {
-                        return None;
-                    }
-                    let (pseudo, after) = Pseudo::parse(body, allow_not)?;
-                    compound.pseudos.push(pseudo);
-                    rest = after;
-                }
-                _ => return None,
-            }
-        }
-        Some(compound)
-    }
 }
 
 impl AttrMatcher {
-    fn parse(inside: &str) -> Option<Self> {
-        let inside = inside.trim();
-        if inside.is_empty() {
-            return None;
-        }
-        let op_at = inside.find(['=', '~', '|', '^', '$', '*']);
-        let Some(at) = op_at else {
-            return is_ident(inside).then(|| Self { name: inside.to_ascii_lowercase(), op: None });
-        };
-        let name = inside[..at].trim();
-        if !is_ident(name) {
-            return None;
-        }
-        let after_name = &inside[at..];
-        const OPS: [(&str, AttrOp); 6] = [
-            ("~=", AttrOp::Word),
-            ("|=", AttrOp::DashPrefix),
-            ("^=", AttrOp::Prefix),
-            ("$=", AttrOp::Suffix),
-            ("*=", AttrOp::Substring),
-            ("=", AttrOp::Exact),
-        ];
-        let (op, val_rest) = OPS.iter().find_map(|&(pat, op)| after_name.strip_prefix(pat).map(|r| (op, r)))?;
-        let (value, ignore_case) = parse_attr_value(val_rest.trim())?;
-        Some(Self { name: name.to_ascii_lowercase(), op: Some((op, value, ignore_case)) })
-    }
-
     fn matches(&self, element: &Element) -> bool {
         let Some(actual) = element.attribute(&self.name) else { return false };
         let Some((op, expected, ignore_case)) = &self.op else { return true };
@@ -447,71 +360,14 @@ impl AttrMatcher {
     }
 }
 
-fn parse_attr_value(rest: &str) -> Option<(String, bool)> {
-    if let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) {
-        let after_open = &rest[1..];
-        let close = after_open.find(quote)?;
-        let value = after_open[..close].to_owned();
-        let flag = after_open[close + 1..].trim();
-        let ignore_case = match flag {
-            "" | "s" | "S" => false,
-            "i" | "I" => true,
-            _ => return None,
-        };
-        return Some((value, ignore_case));
-    }
-    let mut parts = rest.split_ascii_whitespace();
-    let value = parts.next()?.to_owned();
-    let ignore_case = match parts.next() {
-        None | Some("s" | "S") => false,
-        Some("i" | "I") => true,
-        Some(_) => return None,
-    };
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((value, ignore_case))
-}
-
 impl Pseudo {
-    fn parse(body: &str, allow_not: bool) -> Option<(Self, &str)> {
-        let end = next_pseudo_name_end(body);
-        let name = body[..end].to_ascii_lowercase();
-        let after_name = &body[end..];
-        if let Some(after_paren) = after_name.strip_prefix('(') {
-            let close = bracket_end(after_paren, '(', ')')?;
-            let arg = after_paren[..close].trim();
-            let tail = &after_paren[close + 1..];
-            let pseudo = match name.as_str() {
-                "not" if allow_not => Self::Not(Box::new(Compound::parse(arg, false)?)),
-                "nth-child" => parse_nth(arg, false, false)?,
-                "nth-last-child" => parse_nth(arg, true, false)?,
-                "nth-of-type" => parse_nth(arg, false, true)?,
-                "nth-last-of-type" => parse_nth(arg, true, true)?,
-                _ => return None,
-            };
-            return Some((pseudo, tail));
-        }
-        let pseudo = match name.as_str() {
-            "link" | "any-link" => Self::Link,
-            "root" => Self::Root,
-            "empty" => Self::Empty,
-            "first-child" => Self::NthChild { step: 0, offset: 1, from_end: false, of_type: false },
-            "last-child" => Self::NthChild { step: 0, offset: 1, from_end: true, of_type: false },
-            "only-child" => Self::Only { of_type: false },
-            "first-of-type" => Self::NthChild { step: 0, offset: 1, from_end: false, of_type: true },
-            "last-of-type" => Self::NthChild { step: 0, offset: 1, from_end: true, of_type: true },
-            "only-of-type" => Self::Only { of_type: true },
-            _ => return None,
-        };
-        Some((pseudo, after_name))
-    }
-
     fn matches(&self, element: &Element) -> bool {
         match self {
+            Self::Never => false,
             Self::Link => element.link,
             Self::Root => element.root,
             Self::Empty => element.empty,
+            Self::Checked => element.name == "input" && element.attribute("checked").is_some(),
             Self::Only { of_type } => {
                 let count = if *of_type { element.type_count } else { element.child_count };
                 count == 1
@@ -528,32 +384,10 @@ impl Pseudo {
                 let pos = if *from_end { (count + 1).saturating_sub(index) as i32 } else { index as i32 };
                 matches_an_plus_b(pos, *step, *offset)
             }
-            Self::Not(inner) => !inner.matches(element),
+            Self::Not(any) => !any.iter().any(|one| one.matches(element)),
+            Self::Is { any, .. } => any.iter().any(|one| one.matches(element)),
         }
     }
-}
-
-/// Parses `odd`, `even`, `3`, `2n`, `2n+1`, `-n+3`, etc.
-fn parse_nth(arg: &str, from_end: bool, of_type: bool) -> Option<Pseudo> {
-    let clean: String = arg.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    let lower = clean.to_ascii_lowercase();
-    let (step, offset) = match lower.as_str() {
-        "odd" => (2, 1),
-        "even" => (2, 0),
-        s => match s.split_once('n') {
-            None => (0, s.parse::<i32>().ok()?),
-            Some((a, b)) => {
-                let step = match a {
-                    "" | "+" => 1,
-                    "-" => -1,
-                    a => a.parse::<i32>().ok()?,
-                };
-                let offset = if b.is_empty() { 0 } else { b.parse::<i32>().ok()? };
-                (step, offset)
-            }
-        },
-    };
-    Some(Pseudo::NthChild { step, offset, from_end, of_type })
 }
 
 fn matches_an_plus_b(pos: i32, step: i32, offset: i32) -> bool {
@@ -566,58 +400,4 @@ fn matches_an_plus_b(pos: i32, step: i32, offset: i32) -> bool {
 
 fn add_spec(a: (u16, u16, u16), b: (u16, u16, u16)) -> (u16, u16, u16) {
     (a.0.saturating_add(b.0), a.1.saturating_add(b.1), a.2.saturating_add(b.2))
-}
-
-fn is_ident(word: &str) -> bool {
-    !word.is_empty() && word.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-}
-
-fn next_token_boundary(text: &str) -> usize {
-    text.find(['.', '#', ':', '[']).unwrap_or(text.len())
-}
-
-fn next_pseudo_name_end(text: &str) -> usize {
-    text.find(['.', '#', ':', '[', '(']).unwrap_or(text.len())
-}
-
-/// Byte offset where the current compound selector ends (at whitespace or `>`, `+`, `~` outside
-/// `[…]` and `(…)`).
-fn compound_end(text: &str) -> Option<usize> {
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut quote: Option<char> = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), ch) if ch == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '[') => bracket += 1,
-            (None, ']') => bracket = bracket.saturating_sub(1),
-            (None, '(') => paren += 1,
-            (None, ')') => paren = paren.saturating_sub(1),
-            (None, c) if paren == 0 && bracket == 0 && (c.is_whitespace() || matches!(c, '>' | '+' | '~')) => {
-                return Some(index);
-            }
-            _ => {}
-        }
-    }
-    (paren == 0 && bracket == 0 && quote.is_none()).then_some(text.len())
-}
-
-/// Closing delimiter index matching `open_ch` right before `text`, skipping quoted strings.
-fn bracket_end(text: &str, open_ch: char, close_ch: char) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(q), ch) if ch == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, ch) if ch == open_ch => depth += 1,
-            (None, ch) if ch == close_ch && depth == 0 => return Some(index),
-            (None, ch) if ch == close_ch => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }

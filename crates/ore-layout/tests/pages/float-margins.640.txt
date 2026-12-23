@@ -1,0 +1,8 @@
+page 640 122
+box 8 8 624 106
+text 8 29 36.41 14 "Above"
+box 20 54 100 14
+text 20 65 98 14 "Twelve round it"
+text 132 53 55.31 14 "Beside it"
+text 132 77 100.81 14 "Second beside it"
+text 8 101 143.5 14 "Third under it, perhaps"

@@ -1,0 +1,10 @@
+page 640 158
+box 8 8 624 40
+text 8 32 170.11 14 "Twenty and forty together"
+box 8 48 624 40
+text 8 72 144.91 14 "Forty and ten together"
+box 8 88 624 36
+text 8 109 35 14 "Small"
+text 46.5 109 71.5 10 "ten in thirty six"
+box 8 124 624 26
+text 8 143 175 20 "Twenty in ten's box"

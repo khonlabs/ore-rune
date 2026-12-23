@@ -1,0 +1,15 @@
+page 640 461
+image 8 8 120 80
+text 131.48 88 46.92 14 "its own"
+image 8 91 60 40
+text 71.48 131 169.42 14 "half as wide, so half as tall"
+image 8 134 30 20
+text 41.48 154 78.42 14 "by its height"
+image 8 157 100 100
+text 111.48 257 77.02 14 "out of shape"
+image 8 260 90 40
+text 101.48 300 155.42 14 "a style over an attribute"
+image 8 303 60 40
+text 71.48 343 146.33 14 "and its height left to it"
+image 8 346 156 104
+text 167.48 450 124.63 14 "a quarter of its line"

@@ -1,0 +1,6 @@
+page 700 62
+text 8 32 265.5 30 "Autumn timetable"
+box 8 48 342 14
+text 8 59 89.61 14 "The first card"
+box 350 48 342 14
+text 350 59 99.41 14 "The second card"

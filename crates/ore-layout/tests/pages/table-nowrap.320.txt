@@ -1,0 +1,11 @@
+page 320 88
+box 8 8 131.91 50
+text 12 37 123.91 14 "Order 4471 of today"
+box 139.91 8 172.09 50
+text 143.91 23 121.11 14 "Words that wrap in"
+text 143.91 37 156.81 14 "whatever room is left to"
+text 143.91 51 32.2 14 "them"
+box 8 58 131.91 22
+text 12 73 33.61 14 "Total"
+box 139.91 58 172.09 22
+text 258.3 73 49.7 14 "1 250.00"

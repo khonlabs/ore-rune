@@ -1,331 +1,293 @@
-//! A block of text as the page set it: each run in its own colour, size, case, spacing and
-//! emphasis, and what it leaves unset in the reader's type and ink; the pictures standing among its
-//! words. Its lines are tall enough for its largest run.
+//! Lines of text as they were laid out: each run in its own typeface, size, colour and emphasis, and
+//! what it leaves unset in its block's; links; and the room kept for what stands among the words.
+//!
+//! A block's lines are one element, so that it reads, selects and copies as one text: a line that
+//! ends because it is full ends in a line break that isn't copied. A box of no width holds each line
+//! as tall as it was laid out, whatever is in it, with its letters on its baseline.
 
-use std::borrow::Cow;
 use std::ops::Range;
 
-use ore_core::document::{
-    Atom, Block, Case, Frame, Heading, Href, Length, Px, Text, TextBox, TextPicture, TextSize, Tracking, VerticalAlign,
+use ore_core::document::{Case, Href, Style, Text};
+use ore_layout::{Line, Lines, Marked};
+use ore_ui::{space, widgets};
+use rune::{
+    Align, Color, Direction, El, InlineBox, LineLayout, Link, LinkPaint, Span, SpanStyle, TextCase, TextStyle, Tx, el,
+    rich,
 };
-use ore_ui::prose::TextScale;
-use ore_ui::{prose, space, widgets};
-use rune::text::measure_styled;
-use rune::{El, InlineAlign, InlineBox, Link, LinkPaint, Span, SpanStyle, TextCase, TextStyle, Tx, el, rich};
 
-use super::boxes::{margin, taken_across, taken_down};
-use super::pictures::{NARROWEST_LINE, Standing};
-use super::{Page, Setting, align, paint};
 use crate::Source;
+use crate::fragments::{Painter, paint};
 
-/// The largest text is set, however large a page asks for it: a headline's size, not a glyph
-/// that covers the pane.
-const LARGEST: f32 = 120.0;
+/// How tall Rune is told a block's lines are: less than any text, so that the box holding each says.
+const FLAT: f32 = 1.0;
 
-/// Shaped spans, tracking styles, case transforms and resolved block font for a [`Text`].
-pub(super) struct PreparedText {
-    pub block: TextStyle,
-    pub spans: Vec<Span>,
-    pub strikes: Vec<(usize, usize, Option<rune::Color>)>,
-    pub cases: Vec<(Range<usize>, TextCase)>,
-    pub letters: Vec<SpanStyle>,
+/// Lines of text as drawn: with a line break where a full line ends.
+struct Broken {
+    text: String,
+    /// Where in the text as its page has it they start.
+    from: usize,
+    /// Where each break added stands in that.
+    breaks: Vec<usize>,
 }
 
-impl<H: 'static, S: Source<H>> Page<'_, H, S> {
-    /// Resolves `text`'s spans, case ranges, letter spacing and line metrics in `style`, shared by
-    /// both rendering ([`Self::text`]) and intrinsic table measurement.
-    pub(super) fn prepare_text(&self, text: &Text, style: TextStyle, ink: rune::Color) -> PreparedText {
-        let c = &self.k.c;
-        let reading = ore_ui::prose::body(self.k, self.scale).size;
-        let size_of = |size: TextSize| sized(size, reading, self.scale);
-        let block = lines(text, style, reading, self.scale);
-        // Every run says its size when the block's isn't the reader's, so text the page left
-        // unset stays at the reader's.
-        let resized = block.size != style.size;
-        let mut spans = Vec::with_capacity(text.styles().len() * 2 + text.links().len() + 1);
-        let mut strikes = Vec::new();
-        let mut cases = Vec::new();
-        let mut letters = Vec::new();
-        let mut at = 0;
-        for styled in text.styles() {
-            let (range, run) = (&styled.range, styled.style);
-            if resized && range.start > at {
-                spans.push(Span::new(at, range.start).size(style.size));
+impl Broken {
+    fn of(lines: &Lines<'_>) -> Self {
+        let content = lines.text.content();
+        let from = lines.lines.first().map_or(0, |line| line.range.start);
+        let mut broken = Self { text: String::new(), from, breaks: Vec::new() };
+        let mut from = from;
+        for line in &lines.lines {
+            // From the end of the line before, so that the break its page has there comes along.
+            broken.text.push_str(&content[from..line.range.end]);
+            from = line.range.end;
+            if line.wraps {
+                broken.text.push('\n');
+                broken.breaks.push(from);
             }
-            at = at.max(range.end);
-            let mut span = Span::new(range.start, range.end);
-            match run.size {
-                Some(size) => span = span.size(size_of(size)),
-                None if resized => span = span.size(style.size),
-                None => {}
+        }
+        broken
+    }
+
+    /// Where the letter at `at` of the page's text is in it: past a break added there.
+    fn start(&self, at: usize) -> usize {
+        at.saturating_sub(self.from) + self.breaks.partition_point(|added| *added <= at)
+    }
+
+    /// Where the letters before `at` end in it: before a break added there.
+    fn end(&self, at: usize) -> usize {
+        at.saturating_sub(self.from) + self.breaks.partition_point(|added| *added < at)
+    }
+
+    /// What it has of `range` of the page's text.
+    fn range(&self, range: &Range<usize>) -> Range<usize> {
+        let start = self.start(range.start).min(self.text.len());
+        start..self.end(range.end).clamp(start, self.text.len())
+    }
+}
+
+/// How the runs of a block's text differ from the block's own type, as Rune takes that.
+#[derive(Default)]
+struct Runs {
+    spans: Vec<Span>,
+    styles: Vec<SpanStyle>,
+    strikes: Vec<(usize, usize, Option<Color>)>,
+    overlines: Vec<(usize, usize, Option<Color>)>,
+    cases: Vec<(Range<usize>, TextCase)>,
+}
+
+/// A stretch of text set alike throughout, in a link or in none.
+struct Stretch {
+    bytes: Range<usize>,
+    style: Style,
+    is_link: bool,
+}
+
+/// `text` in stretches set alike, but for those that are set as its block is.
+fn stretches(text: &Text) -> Vec<Stretch> {
+    let mut cuts: Vec<usize> = text.styles().iter().flat_map(|run| [run.range.start, run.range.end]).collect();
+    cuts.extend(text.links().iter().flat_map(|link| [link.range.start, link.range.end]));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let (mut styles, mut links) = (text.styles().iter().peekable(), text.links().iter().peekable());
+    let mut stretches = Vec::with_capacity(cuts.len());
+    for bytes in cuts.windows(2).map(|cut| cut[0]..cut[1]) {
+        while styles.next_if(|run| run.range.end <= bytes.start).is_some() {}
+        while links.next_if(|link| link.range.end <= bytes.start).is_some() {}
+        let style = styles.peek().filter(|run| run.range.start <= bytes.start).map(|run| run.style);
+        let is_link = links.peek().is_some_and(|link| link.range.start <= bytes.start);
+        if style.is_some() || is_link {
+            stretches.push(Stretch { bytes, style: style.unwrap_or_default(), is_link });
+        }
+    }
+    stretches
+}
+
+impl<H: 'static, S: Source<H>> Painter<'_, '_, H, S> {
+    /// `lines` in a box `size` large: what the page gives no colour in `ink`. A link reads as the text
+    /// around it, underlined unless the page took the line away; pressing it goes through
+    /// [`Source::follow`] where the page [follows links](Source::follows_links).
+    pub fn lines(&self, lines: &Lines<'_>, size: [f32; 2], ink: Color) -> El {
+        let broken = Broken::of(lines);
+        let base = self.page.typefaces.style(&lines.font(&Style::PLAIN), self.times);
+        let runs = self.runs(lines, &broken, base, ink);
+        let direction = if lines.right_to_left { Direction::Rtl } else { Direction::Ltr };
+        let places = lines.lines.iter().map(|line| {
+            let from = if lines.right_to_left { size[0] - line.left - line.width } else { line.left };
+            LineLayout { first_line_x: from * self.times, wrap_x: 0.0, nowrap: true }
+        });
+        let places = places.collect();
+        let text = rich(broken.text.clone(), runs.spans);
+        let mut element = widgets::selectable(self.page.k, text)
+            .font(TextStyle { line_height: FLAT, ..base })
+            .color(ink)
+            .align(Align::Start)
+            .dir(direction)
+            .nowrap()
+            .line_layouts(places)
+            // A text apart from the one before it copies as a paragraph does, a blank line between.
+            .copy_breaks(if lines.apart { 2 } else { 1 }, 1)
+            .span_styles(runs.styles)
+            .strikes(runs.strikes)
+            .overlines(runs.overlines)
+            .text_case_ranges(runs.cases);
+        let mut bottom = 0.0;
+        for line in &lines.lines {
+            // From the line before to its own bottom, its letters on its baseline.
+            let above = line.top - bottom;
+            element = element.inline(
+                broken.start(line.range.start),
+                self.held(above + line.height, above + line.baseline),
+                el(),
+            );
+            bottom = line.top + line.height;
+            for slot in &line.slots {
+                let is_last = line.wraps && slot.at >= line.range.end;
+                let at = if is_last { broken.end(slot.at) } else { broken.start(slot.at) };
+                element = element.inline(at, InlineBox::new(slot.width * self.times, 0.0), el());
             }
-            let color = run.color.map(paint);
+        }
+        for (n, at) in broken.breaks.iter().enumerate() {
+            let added = at - broken.from + n..at - broken.from + n + 1;
+            element = element.uncopied(added.clone()).a11y_replace(added, " ");
+        }
+        if let Some(marker) = self.marker.take() {
+            element = element.copy_prefix(marker);
+        }
+        self.linking(element, lines, &broken, ink)
+    }
+
+    /// `marked` alone on its line.
+    pub fn word(&self, marked: &Marked, ink: Color) -> El {
+        let style = TextStyle { line_height: FLAT, ..self.page.typefaces.style(&marked.font, self.times) };
+        let line = self.held(marked.baseline, marked.baseline);
+        rich(marked.text.clone(), Vec::new()).font(style).color(ink).nowrap().inline(0, line, el())
+    }
+
+    /// Room of no width that makes its line `height` tall, its letters `baseline` below its top.
+    fn held(&self, height: f32, baseline: f32) -> InlineBox {
+        InlineBox::new(0.0, height * self.times).baseline(baseline * self.times)
+    }
+
+    /// How each run of `lines` differs from their `base`.
+    fn runs(&self, lines: &Lines<'_>, broken: &Broken, base: TextStyle, ink: Color) -> Runs {
+        let c = &self.page.k.c;
+        let base_is_code = lines.font(&Style::PLAIN).code;
+        let mut runs = Runs::default();
+        for Stretch { bytes, style, is_link } in stretches(lines.text) {
+            let set = self.page.typefaces.style(&lines.font(&style), self.times);
+            let over = broken.range(&bytes);
+            let (start, end) = (over.start, over.end);
+            if start == end {
+                continue;
+            }
+            let color = style.color.map(paint);
+            let rule = style.rule.map(paint).or(color);
+            let mut span = Span::new(start, end);
+            if set.size != base.size {
+                span = span.size(set.size);
+            }
+            if set.weight != base.weight {
+                span = span.weight(set.weight);
+            }
+            if set.italic {
+                span = span.italic();
+            }
             if let Some(color) = color {
                 span = span.color(color);
             }
-            if run.bold {
-                span = span.bold();
-            }
-            if run.italic {
-                span = span.italic();
-            }
-            if run.underline {
-                span = span.underline(color.unwrap_or(ink));
-            }
-            if run.code {
-                span = span.mono().bg(c.surface_weak, space::XS / 2.0);
-            }
-            if let Some(background) = run.background {
+            if let Some(background) = style.background {
                 span = span.bg(paint(background), 0.0);
+            } else if style.code && !base_is_code && !self.page.is_designed() {
+                span = span.bg(c.surface_weak, space::XS / 2.0);
             }
-            if run.strike {
-                strikes.push((range.start, range.end, None));
+            if style.underline {
+                span = span.underline(rule.unwrap_or(ink));
+            } else if is_link && !style.unlined {
+                span = span.underline(rule.unwrap_or(c.border_strong));
             }
-            if let Some(case) = run.case {
-                let case = match case {
-                    Case::Upper => TextCase::Uppercase,
-                    Case::Lower => TextCase::Lowercase,
-                };
-                cases.push((range.clone(), case));
+            runs.spans.push(span);
+            let mut other = SpanStyle::new(start, end);
+            if set.family != base.family {
+                other = other.family(set.family);
             }
-            if let Some(tracking) = run.tracking {
-                let drawn = run.size.map_or(style.size, size_of);
-                letters
-                    .push(SpanStyle::new(range.start, range.end).letter_spacing(spaced(tracking, drawn, self.scale)));
+            if set.tracking != base.tracking {
+                other = other.letter_spacing(set.tracking);
             }
-            spans.push(span);
+            if !style.raised.is_zero() {
+                other = other.baseline_offset(style.raised.get() * self.times);
+            }
+            if other.has_effect() {
+                runs.styles.push(other);
+            }
+            if style.strike {
+                runs.strikes.push((start, end, rule));
+            }
+            if style.overline {
+                runs.overlines.push((start, end, rule));
+            }
+            match style.case {
+                Some(Case::Upper) => runs.cases.push((over, TextCase::Uppercase)),
+                Some(Case::Lower) => runs.cases.push((over, TextCase::Lowercase)),
+                Some(Case::Words) => {
+                    runs.cases.extend(word_starts(&broken.text, over).map(|letter| (letter, TextCase::Uppercase)))
+                }
+                None => {}
+            }
         }
-        if resized && at < text.content().len() {
-            spans.push(Span::new(at, text.content().len()).size(style.size));
+        for line in &lines.lines {
+            self.spread(line, lines, broken, &mut runs.styles);
         }
-        let unlined = |link: &std::ops::Range<usize>| {
-            text.styles()
-                .iter()
-                .any(|styled| styled.style.unlined && styled.range.start < link.end && link.start < styled.range.end)
-        };
-        spans.extend(
-            text.links()
-                .iter()
-                .filter(|link| !unlined(&link.range))
-                .map(|link| Span::new(link.range.start, link.range.end).underline(c.border_strong)),
-        );
-        PreparedText { block, spans, strikes, cases, letters }
+        runs
     }
 
-    /// `text` in `style` where the page left it unset, with its links and the pictures standing
-    /// among its words, its lines breaking nowhere inside a run its page keeps on one line. A link
-    /// reads as the text around it, underlined unless the page took the line away; pressing it goes
-    /// through [`Source::follow`] where the page [follows links](Source::follows_links).
-    pub(super) fn text(&self, text: &Text, style: TextStyle, setting: Setting) -> El {
-        let ink = setting.ink;
-        let PreparedText { block, spans, strikes, cases, letters } = self.prepare_text(text, style, ink);
-        let mut element = widgets::selectable(self.k, rich(text.content().to_owned(), spans))
-            .font(block)
-            .color(ink)
-            .align(align(setting.alignment.side))
-            .copy_breaks(2, 2)
-            .strikes(strikes)
-            .text_case_ranges(cases)
-            .span_styles(letters)
-            .no_wrap_ranges(text.unbroken().iter().cloned());
-        for picture in text.pictures() {
-            if let Some((room, standing)) = self.in_line(&picture.image, setting) {
-                element = element.inline(picture.at, room, standing);
-            }
+    /// Adds the room `line` has between its words besides their spaces' own.
+    fn spread(&self, line: &Line, lines: &Lines<'_>, broken: &Broken, styles: &mut Vec<SpanStyle>) {
+        let has_spacing = lines.text.styles().iter().any(|run| !run.style.spacing.is_zero());
+        if line.spread == 0.0 && !has_spacing {
+            return;
         }
-        for boxed in text.boxes() {
-            if let Some((room, standing)) = self.in_line_box(&boxed.frame, setting) {
-                element = element.inline(boxed.at, room, standing);
-            }
+        let words = lines.text.content()[line.range.clone()].trim_end_matches(' ');
+        for (at, space) in words.match_indices([' ', '\u{a0}']) {
+            let at = line.range.start + at;
+            let run = lines.text.styles().iter().find(|run| run.range.contains(&at)).map(|run| run.style);
+            let run = run.unwrap_or_default();
+            let tracking = self.page.typefaces.style(&lines.font(&run), self.times).tracking;
+            let room = tracking + (run.spacing.get() + line.spread) * self.times;
+            let start = broken.start(at);
+            styles.push(SpanStyle::new(start, start + space.len()).letter_spacing(room));
         }
-        if text.links().is_empty() || !self.source.follows_links() {
+    }
+
+    /// `element`, showing `lines`, with its links pressed through [`Source::follow`].
+    fn linking(&self, element: El, lines: &Lines<'_>, broken: &Broken, ink: Color) -> El {
+        let source = self.page.source;
+        let links = lines.text.links().iter().map(|link| (broken.range(&link.range), link.href.as_str()));
+        let mut links = links.filter(|(over, _)| !over.is_empty()).peekable();
+        if links.peek().is_none() || !source.follows_links() {
             return element;
         }
-        for link in text.links() {
-            let href = link.href.as_str();
-            element = element
-                .link(Link::new(link.range.clone(), href).href(href).help(href).hover(LinkPaint::new().underline(ink)));
-        }
-        let (source, window) = (self.source, self.window);
+        let element = links.fold(element, |element, (over, href)| {
+            element.link(Link::new(over, href).href(href).help(href).hover(LinkPaint::new().underline(ink)))
+        });
         // Each link's id is its address, which reads back as the same link.
         element.on_link(move |host: &mut H, id: &str, tx: &mut Tx| {
             if let Some(href) = Href::parse(id) {
-                source.follow(host, window, &href, tx);
+                source.follow(host, &href, tx);
             }
         })
     }
 }
 
-impl<H: 'static, S: Source<H>> Page<'_, H, S> {
-    /// `[width, height]` in points of an inline `frame` (`TextBox`) including its padding, border
-    /// and horizontal margins, or `None` when empty and unpainted.
-    pub(super) fn inline_box_size(&self, frame: &Frame, setting: Setting) -> Option<[f32; 2]> {
-        let look = &frame.look;
-        let inner_setting = setting.within(look);
-        let style = prose::body(self.k, self.scale);
-        let (in_w, in_h) = match frame.blocks.as_slice() {
-            [Block::Paragraph(inner)] => {
-                let PreparedText { block, spans, cases, letters, .. } =
-                    self.prepare_text(inner, style, inner_setting.ink);
-                let mut content = inner.content().to_owned();
-                for (range, case) in &cases {
-                    if let Some(slice) = content.get_mut(range.clone()) {
-                        match case {
-                            TextCase::Uppercase => slice.make_ascii_uppercase(),
-                            TextCase::Lowercase => slice.make_ascii_lowercase(),
-                        }
-                    }
-                }
-                let (w, h) =
-                    measure_styled(&content, &spans, &letters, block, None, rune::text::RichLayoutOptions::default());
-                (w, h.max(block.line_height))
-            }
-            [] if look.paints() || look.height.is_some() => (0.0, 0.0),
-            _ => return None,
-        };
-        let across = taken_across(look);
-        let down = taken_down(look);
-        let mut box_w = in_w + across;
-        if let Some(Length::Px(px)) = look.width {
-            box_w = px.get();
-        }
-        if let Some(Length::Px(most)) = look.max_width {
-            box_w = box_w.min(most.get());
-        }
-        if let Some(least) = look.min_width {
-            box_w = box_w.max(least.get());
-        }
-        let box_h = (in_h + down).max(look.height.map_or(0.0, Px::get));
-        let total_w = box_w + margin(look.margin_left) + margin(look.margin_right);
-        Some([total_w, box_h])
-    }
-
-    /// `frame` as a Rune [`InlineBox`] slot and rendered child element for [`El::inline`].
-    fn in_line_box(&self, frame: &Frame, setting: Setting) -> Option<(InlineBox, El)> {
-        let [total_w, total_h] = self.inline_box_size(frame, setting)?;
-        if total_w > setting.room.unwrap_or(NARROWEST_LINE) {
-            return None;
-        }
-        let ml = margin(frame.look.margin_left);
-        let mr = margin(frame.look.margin_right);
-        let inner = self.framed(frame, setting, false).w_full().h_full();
-        let child = if ml > 0.0 || mr > 0.0 { el().pl(ml).pr(mr).child(inner) } else { inner };
-        let align = match frame.vertical {
-            None => InlineAlign::TextCenter,
-            Some(VerticalAlign::Top) => InlineAlign::TextTop,
-            Some(VerticalAlign::Middle) => InlineAlign::Middle,
-            Some(VerticalAlign::Bottom) => InlineAlign::TextBottom,
-        };
-        Some((InlineBox::new(total_w, total_h).align(align), child))
-    }
-
-    /// `block`, or, where a picture or inline box among its words is too wide to stand in their
-    /// line, the words before it, that wide item in a row of its own, and the words after it: as a
-    /// browser sets an inline item wider than its line on a line of its own, never wider than its
-    /// room.
-    pub(super) fn apart<'b>(&self, block: &'b Block, setting: Setting) -> Vec<Cow<'b, Block>> {
-        let text = match block {
-            Block::Paragraph(text) | Block::Heading(Heading { text, .. }) => text,
-            _ => return vec![Cow::Borrowed(block)],
-        };
-        let room = setting.room.unwrap_or(NARROWEST_LINE);
-        let (wide_pics, standing_pics): (Vec<&TextPicture>, Vec<&TextPicture>) =
-            text.pictures().iter().partition(|picture| self.standing(&picture.image, setting) == Standing::Apart);
-        let (wide_boxes, standing_boxes): (Vec<&TextBox>, Vec<&TextBox>) = text
-            .boxes()
-            .iter()
-            .partition(|boxed| self.inline_box_size(&boxed.frame, setting).is_some_and(|[w, _]| w > room));
-        if wide_pics.is_empty() && wide_boxes.is_empty() {
-            return vec![Cow::Borrowed(block)];
-        }
-        let mut wide: Vec<(usize, Atom)> = Vec::with_capacity(wide_pics.len() + wide_boxes.len());
-        for pic in wide_pics {
-            wide.push((pic.at, Atom::Image(pic.image.clone())));
-        }
-        for boxed in wide_boxes {
-            wide.push((boxed.at, Atom::Frame(boxed.frame.clone())));
-        }
-        wide.sort_by_key(|(at, _)| *at);
-
-        let text = text
-            .clone()
-            .with_pictures(standing_pics.into_iter().cloned().collect())
-            .with_boxes(standing_boxes.into_iter().cloned().collect());
-        let words = |range: Range<usize>| {
-            let words = text.slice(range);
-            let shows = !words.content().trim().is_empty() || !words.pictures().is_empty() || !words.boxes().is_empty();
-            let block = match block {
-                Block::Heading(heading) => Block::Heading(Heading { level: heading.level, text: words }),
-                _ => Block::Paragraph(words),
-            };
-            shows.then_some(Cow::Owned(block))
-        };
-        let mut blocks = Vec::with_capacity(2 * wide.len() + 1);
-        let mut from = 0;
-        for (at, atom) in wide {
-            blocks.extend(words(from..at));
-            blocks.push(Cow::Owned(Block::Inline(vec![atom])));
-            from = at;
-        }
-        blocks.extend(words(from..text.content().len()));
-        blocks
-    }
+/// The first letter of each word of `text` that starts in `range`.
+fn word_starts(text: &str, range: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut inside = text[..range.start].chars().next_back().is_some_and(char::is_alphanumeric);
+    text[range.clone()].char_indices().filter_map(move |(at, letter)| {
+        let is_first = !inside && letter.is_alphanumeric();
+        inside = letter.is_alphanumeric() || inside && letter == '\'';
+        let at = range.start + at;
+        is_first.then(|| at..at + letter.len_utf8())
+    })
 }
 
-/// How large a run set at `size` is drawn: pixels at the size the person reads at, a share of
-/// the reader's own `reading` size as that share; never larger than [`LARGEST`].
-fn sized(size: TextSize, reading: f32, scale: TextScale) -> f32 {
-    let points = match size {
-        TextSize::Px(px) => scale.length(px.get()),
-        TextSize::Relative(_) => size.resolve(reading),
-    };
-    points.min(scale.length(LARGEST))
-}
-
-/// How far apart `tracking` sets the letters of a run drawn `size` points large, at the size the
-/// person reads at.
-fn spaced(tracking: Tracking, size: f32, scale: TextScale) -> f32 {
-    match tracking {
-        Tracking::Px(_) => scale.length(tracking.resolve(size)),
-        Tracking::Em(_) => tracking.resolve(size),
-    }
-}
-
-/// The style `text`'s block is set in: as large as its largest run, `style`'s where a run says
-/// nothing, and its lines as tall as the page set them, or as `style`'s are for that size.
-fn lines(text: &Text, style: TextStyle, reading: f32, scale: TextScale) -> TextStyle {
-    let content = text.content().len();
-    // Whether every character has a size of the page's, so the reader's is in none of them.
-    let mut covered = 0;
-    let mut largest: Option<f32> = None;
-    for styled in text.styles() {
-        if let Some(size) = styled.style.size {
-            largest = Some(largest.unwrap_or(0.0).max(sized(size, reading, scale)));
-            if styled.range.start <= covered {
-                covered = covered.max(styled.range.end);
-            }
-        }
-    }
-    let size = match largest {
-        Some(largest) if covered >= content => largest,
-        Some(largest) => largest.max(style.size),
-        None => style.size,
-    };
-    let declared = text
-        .styles()
-        .iter()
-        .filter_map(|styled| {
-            let run = styled.style.size.map_or(style.size, |size| sized(size, reading, scale));
-            styled.style.line.map(|line| match line {
-                ore_core::document::LineHeight::Px(px) => scale.length(px.get()),
-                line => line.resolve(run),
-            })
-        })
-        .reduce(f32::max);
-    let line_height = match declared {
-        Some(line) => line.round().max(1.0),
-        None if size == style.size => style.line_height,
-        None => (size * style.line_height / style.size).round(),
-    };
-    TextStyle { size, line_height, ..style }
-}
+#[cfg(test)]
+mod tests;

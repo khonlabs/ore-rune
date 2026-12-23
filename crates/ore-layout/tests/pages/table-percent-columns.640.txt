@@ -1,0 +1,23 @@
+page 640 86
+box 8 8 156 14
+text 8 19 60.91 14 "A quarter"
+box 164 8 468 14
+text 164 19 36.41 14 "Three"
+box 8 22 312 14
+text 8 33 26.61 14 "Half"
+box 320 22 105.83 14
+text 320 33 53.91 14 "Rest one"
+box 425.83 22 206.17 14
+text 425.83 33 105 14 "Rest two, longer"
+box 8 36 374.39 14
+text 8 47 33.61 14 "Sixty"
+box 382.39 36 249.61 14
+text 382.39 47 69.31 14 "Sixty again"
+box 8 50 249.59 14
+text 8 61 47.61 14 "Twenty"
+box 257.59 50 374.41 14
+text 257.59 61 98 14 "Thirty, of fifty"
+box 8 64 78.41 14
+text 8 75 78.41 14 "A quarter of"
+box 86.41 64 235.22 14
+text 86.41 75 144.2 14 "how wide this makes it"

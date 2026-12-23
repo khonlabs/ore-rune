@@ -1,0 +1,11 @@
+page 320 325
+box 8 8 304 309
+box 60 8 200 102
+image 70 18 180 60
+text 143.19 97 33.61 14 "First"
+box 60 110 200 103
+image 70 120 180 61
+text 71.44 200 177.11 14 "Second has words that go on"
+box 60 213 200 104
+image 70 223 180 62
+text 143.19 304 33.61 14 "Third"

@@ -1,0 +1,10 @@
+page 400 148
+text 8 25 371.72 14 "A price of USD 1 250.00 a year moves to the next line whole,"
+text 8 39 313.61 14 "and so does the phone number 555 0100 22 after it."
+text 8 67 373.81 14 "Joined by spaces that do not break, then by ones that do and"
+text 8 81 107.81 14 "go on for a while."
+box 8 98 300 14
+text 8 109 130.91 14 "All of this on one line"
+text 8 123 275.81 14 "A cell whose words may wrap as they please"
+text 8 137 200.91 14 "when room is short, taking lines"
+text 291.19 130 100.81 14 "Kept whole here"

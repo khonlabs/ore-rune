@@ -3,7 +3,8 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use ore_core::document::{
-    Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
+    Atom, Block, Extent, Image as Placed, ImageSource, Item, Length, LinkSpan, List, ListKind, Look, RemoteContent,
+    Space, Text,
 };
 use ore_core::open_conversation::Held;
 use ore_core::{Action, Attachments, Gathering, MailStore, NewMessage, Scope, Selection, Unsubscribe, fixture};
@@ -377,18 +378,17 @@ fn linked(content: &str, linked: &str, to: &str) -> Block {
 }
 
 pub(crate) fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
-    Placed {
-        source: SourceId(source),
-        alt: alt.to_owned(),
-        width: size.map(|(w, _)| Length::px(w as f32)),
-        height: size.map(|(_, h)| Px::new(h as f32)),
-        ..Placed::default()
-    }
+    let look = Look {
+        width: size.map(|(w, _)| Extent::Length(Length::px(w as f32))),
+        height: size.map(|(_, h)| Length::px(h as f32)),
+        ..Look::default()
+    };
+    Placed { source: SourceId(source), alt: alt.to_owned(), look, ..Placed::default() }
 }
 
 /// Pictures side by side in a line.
 pub(crate) fn line(pictures: Vec<Placed>) -> Block {
-    Block::Inline(pictures.into_iter().map(Atom::Image).collect())
+    Block::Paragraph(Text::of_atoms(pictures.into_iter().map(Atom::Image).collect()))
 }
 
 /// The newest inbox message open in the reader, its body `document`.
@@ -484,8 +484,10 @@ pub(crate) fn reading_sized(
     rt
 }
 
+/// What shows, the lines each text is set in run together.
 pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
-    rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
+    let shown = rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text);
+    shown.map(|text| text.replace('\n', "")).collect()
 }
 
 /// A logo, ready to draw: the image threads wake the window once it is, a moment after
@@ -709,7 +711,11 @@ fn a_body_its_server_will_never_give_says_why_and_offers_nothing_that_cant_help(
 #[test]
 fn a_body_and_the_preview_standing_in_for_it_are_as_large_as_the_person_reads() {
     let paragraph = Block::Paragraph(Text::plain("Lunch at noon?"));
-    let list = Block::List(List { kind: ListKind::Numbers { start: 9 }, items: vec![vec![paragraph.clone()]; 2] });
+    let list = Block::List(List {
+        kind: ListKind::Numbers { start: 9 },
+        items: vec![Item::new(vec![paragraph.clone()]); 2],
+        ..List::default()
+    });
     let apart = Block::Space(Space::PARAGRAPH);
     let (mut rt, open) = runtime(Document::new(vec![paragraph, apart, list], Vec::new()));
     let height = |rt: &Runtime<Host>, key: &str| {

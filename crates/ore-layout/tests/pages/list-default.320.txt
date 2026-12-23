@@ -1,0 +1,10 @@
+page 320 196
+text 8 25 58.11 14 "Before it"
+text 48 53 69.31 14 "First point"
+text 48 67 225.41 14 "Second point, which goes on for long"
+text 48 81 244.31 14 "enough to need another line in a narrow"
+text 48 95 47.61 14 "window"
+text 48 109 33.61 14 "Third"
+text 48 137 22.41 14 "One"
+text 48 151 26.61 14 "Two"
+text 8 179 51.11 14 "After it"

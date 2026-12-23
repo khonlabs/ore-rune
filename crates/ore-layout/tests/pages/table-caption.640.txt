@@ -1,0 +1,6 @@
+page 640 86
+box 8 22 300 22
+text 104.09 19 107.81 14 "Orders this week"
+text 12 37 22.41 14 "One"
+text 152.3 37 26.61 14 "Two"
+text 8 69 51.11 14 "After it"

@@ -1,0 +1,11 @@
+page 320 284
+box 8 8 304 182
+image 8 8 180 40
+image 8 51 181 50
+image 8 104 182 40
+image 8 147 183 40
+text 194.48 187 70.72 14 "after them"
+box 8 190 304 86
+image 14.5 195 140 30
+image 164.5 195 141 30
+image 89 238 142 30

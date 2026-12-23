@@ -5,6 +5,7 @@
 use ore_core::document::{Block, Document, Href, LinkSpan, Space, Text, web_addresses};
 
 use super::MAX_NESTING;
+use super::flow::tab;
 
 pub(crate) fn document(text: &str) -> Document {
     // The blocks of the document and of each quote open in it, outermost first.
@@ -51,8 +52,18 @@ fn add_paragraph(levels: &mut [Vec<Block>], lines: &mut Vec<&str>) {
     if lines.is_empty() {
         return;
     }
-    let content = lines.join("\n");
-    lines.clear();
+    let mut content = String::new();
+    for (place, line) in lines.drain(..).enumerate() {
+        if place > 0 {
+            content.push('\n');
+        }
+        for (place, part) in line.split('\t').enumerate() {
+            if place > 0 {
+                content.push_str(tab(&content));
+            }
+            content.push_str(part);
+        }
+    }
     let links = web_addresses(&content)
         .filter_map(|range| Some(LinkSpan { href: Href::parse(&content[range.clone()])?, range }))
         .collect();
@@ -67,7 +78,7 @@ fn close_quote(levels: &mut Vec<Vec<Block>>) {
     if let Some(outer) = levels.last_mut()
         && !blocks.is_empty()
     {
-        add(outer, Block::Quote(blocks));
+        add(outer, Block::quote(blocks));
     }
 }
 

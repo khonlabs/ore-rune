@@ -1,0 +1,20 @@
+page 640 106
+box 8 8 624 42
+box 8 8 180 28
+text 8 19 33.61 14 "First"
+box 188 8 180 28
+text 188 19 43.41 14 "Second"
+text 188 33 36.41 14 "taller"
+box 368 8 180 28
+text 368 19 33.61 14 "Third"
+box 8 36 180 14
+text 8 47 43.41 14 "Fourth"
+box 8 60 624 38
+box 8 60 197.33 14
+text 8 71 51.11 14 "Grows a"
+box 221.33 60 197.34 14
+text 221.33 71 51.11 14 "Grows b"
+box 434.67 60 197.33 14
+text 434.67 71 51.11 14 "Grows c"
+box 8 84 624 14
+text 8 95 51.11 14 "Grows d"

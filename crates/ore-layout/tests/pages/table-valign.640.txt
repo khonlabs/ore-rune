@@ -1,0 +1,19 @@
+page 640 193
+box 8 8 22.41 80
+text 8 19 22.41 14 "Top"
+box 30.41 8 40.61 80
+text 30.41 52 40.61 14 "Middle"
+box 71.02 8 47.61 80
+text 71.02 85 47.61 14 "Bottom"
+box 118.63 8 51.81 80
+text 118.63 19 51.81 14 "Baseline"
+box 8 88 62.31 60
+text 8 99 62.31 14 "Row's top"
+box 70.31 88 51.11 60
+text 70.31 145 51.11 14 "Its own"
+box 8 148 78 37
+text 8 179 78 30 "Large"
+box 86 148 89.61 37
+text 86 179 89.61 14 "on its baseline"
+box 175.61 148 42 37
+text 175.61 179 42 14 "padded"

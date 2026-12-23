@@ -1,0 +1,8 @@
+page 400 84
+box 302 14 90 14
+text 302 25 74.2 14 "to the right"
+text 8 25 166.61 14 "Words before and after it."
+text 8 53 368.2 14 "A line long enough to be nearly full before the box is named,"
+box 8 56 200 20
+text 8 67 53.91 14 "wide box"
+text 208 67 123.91 14 "here and then more."

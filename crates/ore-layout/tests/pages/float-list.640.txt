@@ -1,0 +1,9 @@
+page 640 84
+box 432 14 200 56
+text 432 25 110.61 14 "A box at the right"
+text 432 39 29.41 14 "with"
+text 432 53 28 14 "four"
+text 432 67 29.41 14 "lines"
+text 48 25 118.31 14 "First step of them"
+text 48 39 74.91 14 "Second step"
+text 8 67 86.81 14 "After the list"

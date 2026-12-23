@@ -1,0 +1,15 @@
+page 640 480
+box 0 0 640 480
+box 20 0 600 264
+text 44 200 136.41 12 "Saturday 20 June"
+text 44 231 408.02 32 "Night market by the river"
+text 44 309 35.7 14 "17:00"
+box 114 288 482 35
+text 114 309 427 14 "Stalls open, with forty of them along both banks and a boat between"
+text 44 344 35.7 14 "19:30"
+box 114 323 482 35
+text 114 344 36.41 14 "Music"
+text 44 379 35.7 14 "22:00"
+text 114 379 57.41 14 "Lanterns"
+box 210 412 220 44
+text 243.69 438 152.61 14 "Tell us you are coming"

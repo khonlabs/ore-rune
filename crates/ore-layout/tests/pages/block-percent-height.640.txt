@@ -1,0 +1,11 @@
+page 640 230
+box 8 8 624 120
+box 8 8 624 60
+text 8 19 58.81 14 "Half of it"
+box 8 128 624 14
+box 8 128 624 14
+text 8 139 172.2 14 "Of no height set, so its own"
+box 8 142 624 80
+box 8 142 624 80
+box 8 142 624 20
+text 8 153 60.91 14 "A quarter"

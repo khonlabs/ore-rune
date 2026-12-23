@@ -1,0 +1,2 @@
+page 640 30
+text 8 19 107.81 14 "First words seen"
