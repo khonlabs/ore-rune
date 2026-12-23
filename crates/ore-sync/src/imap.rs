@@ -27,6 +27,7 @@ mod names;
 mod outline;
 mod reading;
 mod searching;
+mod surveying;
 #[cfg(test)]
 pub(crate) mod testing;
 mod threads;
@@ -34,14 +35,14 @@ mod watch;
 
 use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
-    ServerSearch, SyncScope, SyncState, ThreadSearch,
+    ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::{Built, adding_bcc};
 
 pub use dial::ImapServer;
 pub use gmail::{GmailImapSession, GmailImapTransport};
-pub use link::Dial;
 use link::Link;
+pub use link::{Dial, Way};
 pub use watch::ImapWatch;
 
 use crate::session::mailbox_scopes;
@@ -62,8 +63,11 @@ impl<D: Dial> ImapSession<D> {
 
 impl<D: Dial> Session for ImapSession<D> {
     fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
-        let listed = self.link.call(|link, _| link.run(|client| client.list()))?;
-        folders::mailboxes(listed)
+        self.link.call(|link, _| {
+            let mut mailboxes = link.mailboxes()?;
+            mailboxes.extend(link.missing(&mailboxes)?);
+            Ok(mailboxes)
+        })
     }
 
     fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
@@ -94,6 +98,10 @@ impl<D: Dial> Session for ImapSession<D> {
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
         self.link.call(|link, _| reading::refetch(link, references))
+    }
+
+    fn survey(&mut self, state: &SyncState) -> Result<Option<Survey>, ServerError> {
+        self.link.call(|link, _| surveying::survey(link, state).map(Some))
     }
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {

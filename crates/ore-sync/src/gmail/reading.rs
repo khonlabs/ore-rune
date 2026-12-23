@@ -221,7 +221,7 @@ fn catch_up(
         let Some(standing) = by_name.get(message) else { continue };
         changes.placements.push((message.clone(), standing.mailboxes.clone()));
         changes.changed.push((message.clone(), labels::flagged(standing.flags)));
-        changes.categories.push((message.clone(), standing.category));
+        changes.categories.extend(standing.category.map(|category| (message.clone(), category)));
     }
     let held = state.known.iter().chain(&state.let_go);
     changes.vanished = held.filter(|message| !by_name.contains_key(*message)).cloned().collect();

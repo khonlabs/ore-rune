@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
 use ore_core::{
-    Attachments, Flags, Header, Progress, Reading, RemoteRef, ServerError, SyncCursor, SyncState, Timestamp,
+    Attachments, ChangeSet, Flags, Header, Progress, Reading, RemoteRef, ServerError, SyncCursor, SyncState, Timestamp,
 };
 
 use super::super::names::Name;
-use super::super::testing::{Held, TestServer, named, note, scope};
+use super::super::testing::{Held, TestServer, Trouble, named, note, scope};
 use crate::Session;
 
 /// The UIDs `headers` name, as listed.
@@ -189,9 +189,119 @@ fn a_cursor_the_session_didnt_write_has_the_mailbox_read_anew() {
 }
 
 #[test]
-fn a_mailbox_the_server_hasnt_is_refused() {
-    let synced = TestServer::new().session().sync(&scope("Gone"), &SyncState::default());
+fn a_mailbox_deleted_since_it_was_listed_says_nothing_and_one_that_wont_open_is_refused() {
+    let (server, held) = read_through(1);
+    let gone = server.session().sync(&scope("Gone"), &held.state).unwrap();
+    assert_eq!(gone, ChangeSet::new(scope("Gone")), "listing the mailboxes again says so");
+    server.break_mailbox("INBOX");
+    let broken = server.session().sync(&scope("INBOX"), &held.state);
+    assert!(matches!(broken, Err(ServerError::Refused(_))), "{broken:?}");
+}
+
+#[test]
+fn mail_marked_to_be_deleted_is_gone_until_it_is_unmarked() {
+    let server = TestServer::new();
+    server.deliver("INBOX", &note(1), &["\\Deleted"]);
+    server.deliver("INBOX", &note(2), &[]);
+    let mut held = Held::default();
+    let mut session = server.session();
+    held.sync_through(&mut session, &scope("INBOX"));
+    assert_eq!(held.subjects(), ["Note 2"], "a first read passes it over");
+
+    server.deliver("INBOX", &note(3), &["\\Seen", "\\Deleted"]);
+    server.set_flags("INBOX", 2, &["\\Deleted"]);
+    let synced = held.sync(&mut session, &scope("INBOX"));
+    assert_eq!((synced.vanished, held.messages.len()), (vec![named("INBOX", 101, 2)], 0));
+
+    server.set_flags("INBOX", 1, &[]);
+    server.set_flags("INBOX", 2, &["\\Flagged"]);
+    held.sync(&mut session, &scope("INBOX"));
+    assert_eq!(held.subjects(), ["Note 2", "Note 1"], "unmarked elsewhere, each is mail again");
+    assert_eq!(held.messages[&named("INBOX", 101, 2)].flags, Flags::FLAGGED);
+}
+
+#[test]
+fn older_mail_marked_to_be_deleted_isnt_read_back() {
+    let (server, mut held) = read_through(210);
+    server.set_flags("INBOX", 4, &["\\Deleted"]);
+    let back = held.older(&mut server.session(), &scope("INBOX"));
+    assert_eq!(uids(&back.upserts), [1, 2, 3, 5, 6, 7, 8, 9, 10]);
+}
+
+#[test]
+fn mail_shown_late_is_listed_by_the_next_pass() {
+    let (server, mut held) = read_through(1);
+    let mut session = server.session();
+    let late = server.deliver("INBOX", &note(2), &[]);
+    server.trouble("INBOX", late, Some(Trouble::Unseen));
+    server.deliver("INBOX", &note(3), &[]);
+    held.sync(&mut session, &scope("INBOX"));
+    assert_eq!(held.subjects(), ["Note 3", "Note 1"], "the server hadn't shown it yet");
+
+    server.trouble("INBOX", late, None);
+    held.sync(&mut session, &scope("INBOX"));
+    assert_eq!(held.subjects(), ["Note 3", "Note 2", "Note 1"]);
+}
+
+#[test]
+fn mail_deleted_for_good_here_isnt_missed() {
+    let (server, held) = read_through(2);
+    let mut state = held.state.clone();
+    let deleted = named("INBOX", 101, 1);
+    state.known.remove(&deleted);
+    state.let_go.insert(deleted);
+    let synced = server.session().sync(&scope("INBOX"), &state).unwrap();
+    assert!(synced.upserts.is_empty(), "{:?}", synced.upserts);
+}
+
+#[test]
+fn a_message_the_server_wont_read_costs_the_others_nothing() {
+    let (server, mut held) = read_through(1);
+    let mut session = server.session();
+    for n in 2..=9 {
+        server.deliver("INBOX", &note(n), &[]);
+    }
+    server.trouble("INBOX", 5, Some(Trouble::Refused));
+    let synced = held.sync(&mut session, &scope("INBOX"));
+    assert_eq!(uids(&synced.upserts), [2, 3, 4, 6, 7, 8, 9]);
+    assert!(held.messages.values().all(|header| !header.preview.is_empty()));
+
+    server.trouble("INBOX", 5, None);
+    let synced = held.sync(&mut session, &scope("INBOX"));
+    assert_eq!(uids(&synced.upserts), [5], "it is asked for again until the server reads it");
+}
+
+#[test]
+fn a_mailbox_none_of_whose_new_mail_can_be_read_is_refused() {
+    let (server, held) = read_through(1);
+    for n in 2..=3 {
+        server.deliver("INBOX", &note(n), &[]);
+        server.trouble("INBOX", n, Some(Trouble::Refused));
+    }
+    let synced = server.session().sync(&scope("INBOX"), &held.state);
     assert!(matches!(synced, Err(ServerError::Refused(_))), "{synced:?}");
+}
+
+#[test]
+fn a_message_without_a_header_or_a_date_is_listed_all_the_same() {
+    let server = TestServer::new();
+    server.deliver("INBOX", &note(1), &["\\Seen"]);
+    server.trouble("INBOX", 1, Some(Trouble::Blank));
+    let mut held = Held::default();
+    held.sync_through(&mut server.session(), &scope("INBOX"));
+    let blank = &held.messages[&named("INBOX", 101, 1)];
+    assert_eq!((blank.subject.as_str(), blank.flags), ("", Flags::SEEN));
+    assert_eq!(blank.received, Timestamp::UNIX_EPOCH, "no one dates it");
+    assert_eq!(server.connections(), 1);
+}
+
+#[test]
+fn a_server_put_back_from_a_backup_has_every_flag_read_again() {
+    let (server, mut held) = read_through(2);
+    server.set_flags("INBOX", 1, &["\\Seen"]);
+    server.count_from("INBOX", 1);
+    held.sync(&mut server.session(), &scope("INBOX"));
+    assert_eq!(held.messages[&named("INBOX", 101, 1)].flags, Flags::SEEN);
 }
 
 /// A note with a file: its words quoted-printable, its file base64.

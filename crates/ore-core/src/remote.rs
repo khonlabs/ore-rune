@@ -187,7 +187,8 @@ pub struct Standing {
     /// Where it is filed; as [`Header::mailboxes`].
     pub mailboxes: Vec<RemoteMailboxId>,
     pub flags: Flags,
-    pub category: Category,
+    /// The tab of the Inbox its server sorts it into; none from a server that sorts none.
+    pub category: Option<Category>,
 }
 
 /// How all the mail an account's server holds stands. Read a list at a time while the mail goes on
@@ -196,6 +197,8 @@ pub struct Standing {
 pub struct Survey {
     /// How each message stands, by its name.
     pub standings: HashMap<RemoteRef, Standing>,
+    /// The messages Ore holds that the server wouldn't say of now, there or gone.
+    pub unsaid: HashSet<RemoteRef>,
     /// Those of them Ore lacked as it asked and should have, newest first: what came since the
     /// oldest message it read the account back to, and what is flagged, which Flagged shows however
     /// old it is.

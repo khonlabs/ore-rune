@@ -21,7 +21,7 @@ use super::{categories, messages};
 pub(super) fn survey(api: &Api, labels: &mut Labels, state: &SyncState) -> Result<Survey, ServerError> {
     let Standings { every, by_name: standings } = standings(api, labels)?;
     let caught_up = state.progress.cursor.as_ref().and_then(Cursor::of).filter(|cursor| cursor.left == Left::Nothing);
-    let Some(cursor) = caught_up else { return Ok(Survey { standings, lacking: Vec::new() }) };
+    let Some(cursor) = caught_up else { return Ok(Survey { standings, ..Survey::default() }) };
     let since: HashSet<RemoteRef> = match cursor.back {
         Some(back) if !state.progress.reached_end => {
             // Of the second the oldest message read came in, some may be older mail, not read yet.
@@ -34,7 +34,7 @@ pub(super) fn survey(api: &Api, labels: &mut Labels, state: &SyncState) -> Resul
         .into_iter()
         .filter(|message| !state.known.contains(message) && (since.contains(message) || starred(message)))
         .collect();
-    Ok(Survey { standings, lacking })
+    Ok(Survey { standings, lacking, ..Survey::default() })
 }
 
 /// How each of the account's messages stands, by the labels Gmail lists it under.
@@ -65,7 +65,7 @@ pub(super) fn standings(api: &Api, labels: &mut Labels) -> Result<Standings, Ser
     let standing = |labels: &[String]| Standing {
         mailboxes: places.filed(labels),
         flags: labels::flags(labels),
-        category: categories::of(labels),
+        category: Some(categories::of(labels)),
     };
     Ok(Standings {
         every: every.into_iter().map(RemoteRef::new).collect(),

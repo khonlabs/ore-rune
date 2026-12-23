@@ -26,7 +26,7 @@ sources:
     (`can_get_mail`) และ glyph เป็น loader ระหว่าง full pass ของ account ไหนก็ได้ (`is_checking_mail`) ที่นานถึง 1 s
     (`widgets::working_button`)
   - ทางไป server อาจเปิดอีกครั้ง (`app/sync/reconnecting`): เครื่องตื่นจาก sleep (`on_power`), network กลับมาหรือเปลี่ยน
-    (`on_network_change` ขณะ online) → connection จากก่อนนั้นอาจตายแล้วโดยไม่มีอะไรบอก: `Servers::let_go` ทิ้งที่เก็บไว้ใช้ซ้ำ,
+    (`on_network_change` ขณะ online) → connection จากก่อนนั้นอาจตายแล้วโดยไม่มีอะไรบอก: `Servers::let_go` ทิ้งที่เก็บไว้ใช้ซ้ำ (HTTP ของ API และ IMAP ของทุก session: `Way::reopened`),
     ทุก watch ถูกปล่อย (`Watcher::let_go`) แล้ว `Reconnect` ทุก account และปฏิทิน
   - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`Refused::told`): call ("… refused your change to a message, so it’s undone. …")
     และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); หยุดพักเงียบ ๆ (สถานะของ account

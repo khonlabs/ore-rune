@@ -47,3 +47,9 @@ fn a_set_holds_what_its_ranges_take_in() {
 fn the_largest_uid_ends_a_range() {
     assert_eq!(UidSet::of([u32::MAX - 1, u32::MAX]).to_string(), "4294967294:4294967295");
 }
+
+#[test]
+fn a_set_may_go_on_from_a_uid_however_new() {
+    assert_eq!(UidSet::of([3, 4]).and_from(9).to_string(), "3:4,9:4294967295");
+    assert_eq!(UidSet::default().and_from(0).to_string(), "1:4294967295");
+}

@@ -132,10 +132,17 @@ fn a_go_ahead_for_nothing_is_garbled() {
 
 #[test]
 fn sign_in_uses_plain_with_its_response_on_the_line_where_the_server_takes_it() {
-    let mut client = client("AUTH=PLAIN SASL-IR", "a1 OK [CAPABILITY IMAP4rev1 MOVE] Welcome\r\n");
+    let mut client = client("AUTH=PLAIN SASL-IR", "a1 OK Welcome\r\n");
     client.sign_in("me@icloud.com", "abcd-efgh").unwrap();
     assert_eq!(sent(&client), "a1 AUTHENTICATE PLAIN AG1lQGljbG91ZC5jb20AYWJjZC1lZmdo\r\n");
-    assert!(client.offers("MOVE"), "what the server offers once signed in is kept");
+}
+
+#[test]
+fn what_a_server_offers_is_asked_again_once_signed_in_though_it_said() {
+    let script = "a1 OK [CAPABILITY IMAP4rev1] Welcome\r\n* CAPABILITY IMAP4rev1 UIDPLUS\r\na2 OK\r\n";
+    let mut client = client("AUTH=PLAIN SASL-IR", script);
+    client.sign_in("me", "pw").unwrap();
+    assert_eq!(client.capabilities().unwrap(), ["IMAP4rev1", "UIDPLUS"]);
 }
 
 #[test]

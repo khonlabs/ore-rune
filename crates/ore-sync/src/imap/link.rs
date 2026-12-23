@@ -3,10 +3,13 @@
 //! for what doesn't need it read afresh. What the server answers is put in the store's terms
 //! ([`ServerError`]).
 
-use ore_core::{RemoteMailboxId, ServerError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use ore_core::{RemoteMailbox, RemoteMailboxId, ServerError};
 use ore_imap::{Client, Code, Error, Private, Selected};
 
-use super::folders;
+use super::folders::{self, Naming};
 
 /// How a session reaches its server: what makes a connection, private and signed in.
 pub trait Dial: Send {
@@ -14,6 +17,29 @@ pub trait Dial: Send {
 
     /// A connection to the server, private and signed in.
     fn dial(&mut self) -> Result<Client<Self::Connection>, ServerError>;
+
+    /// The way its connections go, which may close and open again under them.
+    fn way(&self) -> &Way;
+}
+
+/// The way to the mail servers from this computer, shared by all that reach them. It closes and
+/// opens again as the computer sleeps and wakes, or its network changes. A connection made before
+/// that may be dead with nothing to say so, and whatever is asked on it waits in vain until its
+/// time is up: so one kept from before isn't used again.
+#[derive(Clone, Debug, Default)]
+pub struct Way(Arc<AtomicU64>);
+
+impl Way {
+    /// The way may have closed and opened again: connections kept from before now are let go
+    /// before they are next used. Those in use go on.
+    pub fn reopened(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many times it has opened.
+    fn opening(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// Whether a mailbox is chosen afresh, for what it holds now (SELECT tells), or kept chosen.
@@ -28,20 +54,26 @@ pub(super) struct Link<D: Dial> {
     dial: D,
     client: Option<Client<D::Connection>>,
     selected: Option<(RemoteMailboxId, Selected)>,
+    /// The opening of the way the connection was made in.
+    opening: u64,
 }
 
 impl<D: Dial> Link<D> {
     pub fn new(dial: D) -> Self {
-        Self { dial, client: None, selected: None }
+        Self { dial, client: None, selected: None, opening: 0 }
     }
 
-    /// Does `call` on the connection. A server drops a connection that sits idle: when the one
-    /// kept from before broke, the call is made again, once, on a new one, told so (`again`).
-    /// What a call does is the same done twice, or checked when it is done again.
+    /// Does `call` on the connection, a new one where the way has opened again since the one kept
+    /// was made. A server drops a connection that sits idle: when the one kept from before broke,
+    /// the call is made again, once, on a new one, told so (`again`). What a call does is the same
+    /// done twice, or checked when it is done again.
     pub fn call<T>(
         &mut self,
         mut call: impl FnMut(&mut Self, bool) -> Result<T, ServerError>,
     ) -> Result<T, ServerError> {
+        if self.opening != self.dial.way().opening() {
+            self.let_go();
+        }
         let kept = self.client.is_some();
         match call(self, false) {
             Err(ServerError::Unavailable(_)) if kept && self.client.is_none() => call(self, true),
@@ -56,7 +88,10 @@ impl<D: Dial> Link<D> {
     ) -> Result<T, ServerError> {
         let client = match &mut self.client {
             Some(client) => client,
-            None => self.client.insert(self.dial.dial()?),
+            None => {
+                self.opening = self.dial.way().opening();
+                self.client.insert(self.dial.dial()?)
+            }
         };
         command(client).map_err(|error| self.failed(error))
     }
@@ -83,12 +118,44 @@ impl<D: Dial> Link<D> {
     pub fn open(&mut self, mailbox: &RemoteMailboxId, choose: Choose) -> Result<Option<Selected>, ServerError> {
         match self.select(mailbox, choose) {
             Err(ServerError::Refused(why)) => {
-                let listed = folders::mailboxes(self.run(|client| client.list())?)?;
-                let has_it = listed.iter().any(|listed| listed.id == *mailbox);
+                let has_it = self.mailboxes()?.iter().any(|listed| listed.id == *mailbox);
                 if has_it { Err(ServerError::Refused(why)) } else { Ok(None) }
             }
             selected => selected.map(Some),
         }
+    }
+
+    /// The account's mailboxes, as the server lists them now.
+    pub fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
+        let (listed, naming) = self.run(|client| Ok((client.list()?, Naming::of(client))))?;
+        folders::mailboxes(listed, naming)
+    }
+
+    /// Those an account is to have beside `listed`, its mailboxes on the server, that are yet to be
+    /// made there ([`filing_in`](Self::filing_in)).
+    pub fn missing(&mut self, listed: &[RemoteMailbox]) -> Result<Vec<RemoteMailbox>, ServerError> {
+        let (prefix, naming) = self.run(|client| Ok((client.prefix()?, Naming::of(client))))?;
+        Ok(folders::missing(listed, naming, &String::from_utf8_lossy(&prefix)))
+    }
+
+    /// Does `file`, which puts mail in `mailbox`. Refused by a server that has yet to have that
+    /// mailbox, it is done again once the mailbox is made: one the account is
+    /// [`missing`](Self::missing), not one of the person's own, which someone deleted.
+    pub fn filing_in<T>(
+        &mut self,
+        mailbox: &RemoteMailboxId,
+        mut file: impl FnMut(&mut Self) -> Result<T, ServerError>,
+    ) -> Result<T, ServerError> {
+        let refusal = match file(self) {
+            Err(ServerError::Refused(why)) => ServerError::Refused(why),
+            done => return done,
+        };
+        let listed = self.mailboxes()?;
+        if !self.missing(&listed)?.iter().any(|missing| missing.id == *mailbox) {
+            return Err(refusal);
+        }
+        self.run(|client| client.create(mailbox.as_str().as_bytes()))?;
+        file(self)
     }
 
     /// Whether the server offers `capability`.
@@ -103,10 +170,15 @@ impl<D: Dial> Link<D> {
     /// let go: where its next answer starts can't be told.
     fn failed(&mut self, error: Error) -> ServerError {
         if matches!(error, Error::Closed(_) | Error::Garbled(_) | Error::TooLarge) {
-            self.client = None;
-            self.selected = None;
+            self.let_go();
         }
         failure(error)
+    }
+
+    /// Lets the connection go, without a word to the server.
+    fn let_go(&mut self) {
+        self.client = None;
+        self.selected = None;
     }
 }
 
@@ -118,6 +190,7 @@ pub(super) fn failure(error: Error) -> ServerError {
         Error::Refused(state) | Error::Rejected(state) => match state.code {
             Some(Code::SignInRefused) => ServerError::SignInRefused(said),
             Some(Code::Unavailable) => ServerError::Unavailable(said),
+            Some(Code::Limit) => ServerError::RateLimited(said),
             _ => ServerError::Refused(said),
         },
         Error::Unsupported(_) => ServerError::Refused(said),

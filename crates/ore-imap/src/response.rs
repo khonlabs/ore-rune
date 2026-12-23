@@ -69,8 +69,10 @@ pub enum Code {
     /// The credentials were wrong (RFC 5530 AUTHENTICATIONFAILED), or right but not allowed in
     /// (AUTHORIZATIONFAILED), or they expired (EXPIRED).
     SignInRefused,
-    /// The server can't do it now, but may later (UNAVAILABLE, INUSE, LIMIT).
+    /// The server can't do it now, but may later (UNAVAILABLE, INUSE).
     Unavailable,
+    /// The account asked for more than the server gives it for now (LIMIT).
+    Limit,
     /// What was named doesn't exist (NONEXISTENT, TRYCREATE).
     NonExistent,
     /// The account is out of space (OVERQUOTA).
@@ -96,7 +98,10 @@ pub enum Data {
         modseq: Option<u64>,
     },
     Fetch(Fetch),
-    /// Data Ore doesn't read (RECENT, LSUB, NAMESPACE, ID, STATUS, …), named.
+    Status(Status),
+    /// What the names of the account's own mailboxes start with, where the server says.
+    Namespace(Option<Vec<u8>>),
+    /// Data Ore doesn't read (RECENT, LSUB, ID, …), named.
     Other(String),
 }
 
@@ -109,6 +114,22 @@ pub struct ListItem {
     pub delimiter: Option<char>,
     /// Its name as the server writes it, which commands give back as it is.
     pub name: Vec<u8>,
+}
+
+/// How a mailbox stands, chosen or not (STATUS): what tells one that changed from one that didn't.
+/// None of what the server didn't say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// The mailbox's name as the server writes it.
+    pub name: Vec<u8>,
+    /// How many messages it holds.
+    pub messages: Option<u32>,
+    /// How many of them are unread.
+    pub unseen: Option<u32>,
+    pub uid_next: Option<u32>,
+    pub uid_validity: Option<u32>,
+    /// The mod-sequence of its latest change (CONDSTORE).
+    pub highest_modseq: Option<u64>,
 }
 
 /// What a FETCH said of one message.
@@ -229,11 +250,11 @@ pub enum FetchItem {
     /// Gmail's id for the message, the same in each of its mailboxes the message shows in
     /// (X-GM-MSGID).
     GmailMessage(u64),
-    /// An item Ore didn't ask for, named.
+    /// An item Ore didn't ask for, or a date in words it can't read, named.
     Other(String),
-    /// A MIME tree Ore can't read, the last item of its response: where it ends can't be told, so
-    /// what follows it goes unread too. It costs this message alone, not the conversation: the
-    /// response was read off the connection whole.
+    /// An item Ore can't read, a MIME tree most often, the last of its response: where it ends
+    /// can't be told, so what follows it goes unread too. It costs this message alone, not the
+    /// conversation: the response was read off the connection whole.
     Unreadable,
 }
 
@@ -287,7 +308,15 @@ fn data(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
             cursor.space()?;
             list_item(cursor).map(Data::List)
         }
+        "NAMESPACE" => {
+            cursor.space()?;
+            Ok(Data::Namespace(namespace(cursor)))
+        }
         "SEARCH" => search(cursor),
+        "STATUS" => {
+            cursor.space()?;
+            status(cursor).map(Data::Status)
+        }
         _ => {
             cursor.rest();
             Ok(Data::Other(kind))
@@ -321,22 +350,29 @@ fn state_after(cursor: &mut Cursor<'_>, condition: Condition) -> Result<State, E
     if !cursor.eat(b' ') {
         return Ok(State { condition, code: None, text: cursor.rest() });
     }
-    let code = if cursor.eat(b'[') { Some(code(cursor)?) } else { None };
-    if code.is_some() {
-        cursor.eat(b' ');
-    }
+    // A bracket that opens no code Ore can follow is the start of the text.
+    let code = cursor.attempt(code);
     Ok(State { condition, code, text: cursor.rest().trim().to_owned() })
 }
 
+/// A code, brackets and all, and the space after it. One whose name Ore knows but not what it
+/// says goes by its name alone: it costs what it would have told, not the conversation.
 fn code(cursor: &mut Cursor<'_>) -> Result<Code, Error> {
+    cursor.expect(b'[')?;
     let name = cursor.atom()?.to_ascii_uppercase();
-    let code = match name.as_str() {
+    let code = cursor.attempt(|cursor| known(cursor, &name)).unwrap_or(Code::Other(name));
+    // Whatever else the code carries, Ore doesn't read.
+    cursor.past_bracket()?;
+    cursor.eat(b' ');
+    Ok(code)
+}
+
+/// The code named `name`, in capitals, with what it carries.
+fn known(cursor: &mut Cursor<'_>, name: &str) -> Result<Code, Error> {
+    Ok(match name {
         "ALERT" => Code::Alert,
         "CAPABILITY" => Code::Capability(cursor.atoms_to_end()?),
-        "PERMANENTFLAGS" => {
-            cursor.space()?;
-            Code::PermanentFlags(cursor.atom_list()?)
-        }
+        "PERMANENTFLAGS" => Code::PermanentFlags(spaced(cursor, Cursor::atom_list)?),
         "READ-ONLY" => Code::ReadOnly,
         "READ-WRITE" => Code::ReadWrite,
         "UIDNEXT" => Code::UidNext(spaced(cursor, Cursor::number32)?),
@@ -353,19 +389,12 @@ fn code(cursor: &mut Cursor<'_>) -> Result<Code, Error> {
             Code::CopyUid { validity, from, to: spaced(cursor, uid_set)? }
         }
         "AUTHENTICATIONFAILED" | "AUTHORIZATIONFAILED" | "EXPIRED" => Code::SignInRefused,
-        "UNAVAILABLE" | "INUSE" | "LIMIT" => Code::Unavailable,
+        "UNAVAILABLE" | "INUSE" => Code::Unavailable,
+        "LIMIT" => Code::Limit,
         "NONEXISTENT" | "TRYCREATE" => Code::NonExistent,
         "OVERQUOTA" => Code::OverQuota,
-        _ => Code::Other(name),
-    };
-    // Whatever else the code carries, Ore doesn't read.
-    while cursor.peek().is_some_and(|byte| byte != b']' && byte != b'\r' && byte != b'\n') {
-        if !cursor.eat(b' ') {
-            cursor.skip_value()?;
-        }
-    }
-    cursor.expect(b']')?;
-    Ok(code)
+        _ => Code::Other(name.to_owned()),
+    })
 }
 
 /// `read` after a space.
@@ -406,6 +435,41 @@ fn list_item(cursor: &mut Cursor<'_>) -> Result<ListItem, Error> {
     Ok(ListItem { attributes, delimiter, name })
 }
 
+/// What the names of the account's own mailboxes start with: the prefix of its first personal
+/// namespace. The rest of what the server says of them, as those shared with others, Ore doesn't
+/// need.
+fn namespace(cursor: &mut Cursor<'_>) -> Option<Vec<u8>> {
+    let prefix = cursor.attempt(|cursor| {
+        cursor.expect(b'(')?;
+        cursor.expect(b'(')?;
+        cursor.astring()
+    });
+    cursor.rest();
+    prefix
+}
+
+fn status(cursor: &mut Cursor<'_>) -> Result<Status, Error> {
+    let mut status = Status { name: cursor.astring()?, ..Status::default() };
+    cursor.space()?;
+    cursor.expect(b'(')?;
+    cursor.spaces();
+    while !cursor.eat(b')') {
+        let item = cursor.atom()?.to_ascii_uppercase();
+        cursor.space()?;
+        match item.as_str() {
+            "MESSAGES" => status.messages = Some(cursor.number32()?),
+            "UNSEEN" => status.unseen = Some(cursor.number32()?),
+            "UIDNEXT" => status.uid_next = Some(cursor.number32()?),
+            "UIDVALIDITY" => status.uid_validity = Some(cursor.number32()?),
+            "HIGHESTMODSEQ" => status.highest_modseq = Some(cursor.number()?),
+            _ => cursor.skip_value()?,
+        }
+        cursor.spaces();
+    }
+    cursor.spaces();
+    Ok(status)
+}
+
 fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
     let mut numbers = Vec::new();
     let mut modseq = None;
@@ -428,18 +492,16 @@ fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
 
 fn fetch_items(cursor: &mut Cursor<'_>) -> Result<Vec<FetchItem>, Error> {
     cursor.expect(b'(')?;
+    cursor.spaces();
     let mut items = Vec::new();
     while !cursor.eat(b')') {
-        if !items.is_empty() {
-            cursor.space()?;
-        }
-        let item = fetch_item(cursor)?;
-        let unreadable = item == FetchItem::Unreadable;
-        items.push(item);
-        if unreadable {
+        let Ok(item) = fetch_item(cursor) else {
+            items.push(FetchItem::Unreadable);
             cursor.rest();
             break;
-        }
+        };
+        items.push(item);
+        cursor.spaces();
     }
     Ok(items)
 }
@@ -458,12 +520,9 @@ fn fetch_item(cursor: &mut Cursor<'_>) -> Result<FetchItem, Error> {
         ("FLAGS", None) => FetchItem::Flags(cursor.atom_list()?),
         ("RFC822.SIZE", None) => FetchItem::Size(cursor.number()?),
         ("INTERNALDATE", None) => {
-            let date = cursor.string()?;
-            FetchItem::InternalDate(internal_date(&date).ok_or_else(|| cursor.garbled("a date and time"))?)
+            internal_date(&cursor.string()?).map_or(FetchItem::Other(name), FetchItem::InternalDate)
         }
-        ("BODYSTRUCTURE" | "BODY", None) => {
-            structure::structure(cursor).map_or(FetchItem::Unreadable, FetchItem::Structure)
-        }
+        ("BODYSTRUCTURE" | "BODY", None) => FetchItem::Structure(structure::structure(cursor)?),
         ("MODSEQ", None) => {
             cursor.expect(b'(')?;
             let modseq = cursor.number()?;

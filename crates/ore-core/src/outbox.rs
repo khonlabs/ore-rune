@@ -168,6 +168,8 @@ pub enum Event {
     Tick(Timestamp),
     /// The server took it.
     Sent,
+    /// The person says it arrived after all, in a try whose answer never came.
+    Arrived,
     /// The try failed at this time.
     Failed(Failure, Timestamp),
     /// The person took it back while it was held or scheduled: Undo.
@@ -220,7 +222,10 @@ pub fn step(phase: &mut Phase, event: Event) -> Effect {
             Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent },
             Failure::Uncertain(error) => Phase::Unsent { tries, error, maybe_sent: true },
         },
-        (Phase::Sending { .. }, Event::Sent) => return Effect::Delivered,
+        (Phase::Sending { .. }, Event::Sent)
+        | (Phase::Retrying { maybe_sent: true, .. } | Phase::Unsent { maybe_sent: true, .. }, Event::Arrived) => {
+            return Effect::Delivered;
+        }
         (Phase::Held { .. } | Phase::Scheduled { .. }, Event::TakeBack)
         | (Phase::Scheduled { .. } | Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Withdraw) => {
             return Effect::Removed;

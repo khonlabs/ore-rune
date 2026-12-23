@@ -1,5 +1,5 @@
 //! IMAP for Ore: a client that speaks IMAP4rev1 (RFC 3501) with the extensions Ore reads mail
-//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE, IDLE, and Gmail's labels
+//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE, LIST-STATUS, NAMESPACE, IDLE, and Gmail's labels
 //! and conversations, X-GM-EXT-1) over any connection that reads and writes bytes. It knows nothing
 //! of Ore's mail: it says what the server said, and the IMAP session in `ore-sync` makes Ore's
 //! sense of it.
@@ -27,10 +27,10 @@ mod utf7;
 use std::fmt;
 
 pub use client::Client;
-pub use mailbox::Selected;
+pub use mailbox::{Selected, Statuses};
 pub use message::{Appended, Moved, Searched, Store};
 pub use ore_net::stream::{Private, Wait};
-pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State};
+pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State, Status};
 pub use search::SearchKey;
 pub use structure::{Disposition, Single, Structure};
 pub use uids::{UidRange, UidSet};
