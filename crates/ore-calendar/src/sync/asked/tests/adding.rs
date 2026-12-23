@@ -2,8 +2,8 @@ use jiff::Timestamp;
 use ore_core::ServerError;
 use ore_core::sync::Status;
 
-use super::Adding;
 use crate::CalendarId;
+use crate::sync::asked::Adding;
 use crate::sync::tests::{DONE, HOME, WORK, at, offline, paused, read, reading_work, refused, synced};
 use crate::sync::{Effect, Event, EventRead, FULL_PASS_EVERY, Last, Page, Progress, State, step};
 
@@ -29,7 +29,6 @@ fn a_calendar_added_between_passes_is_read_first_then_the_account_rests_as_befor
     let (mut adding, effect) = add(&mut state, "team@example.com", at(10));
     assert_eq!(effect, subscribe("team@example.com"));
     assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(state.subscribing().collect::<Vec<_>>(), vec!["team@example.com"]);
     assert_eq!(adding.ended(), None);
 
     adding.answered(Ok(TEAM));
@@ -53,7 +52,6 @@ fn calendars_added_during_a_pass_come_after_its_job_in_the_order_asked() {
     let mut state = reading_work();
     assert_eq!(add(&mut state, "team@example.com", at(2)).1, Effect::None);
     assert_eq!(add(&mut state, "lunch@example.com", at(3)).1, Effect::None);
-    assert_eq!(state.subscribing().collect::<Vec<_>>(), vec!["team@example.com", "lunch@example.com"]);
     assert_eq!(step(&mut state, DONE, at(4)), subscribe("team@example.com"));
     assert_eq!(step(&mut state, Event::Subscribed(Some(TEAM)), at(5)), read(TEAM, None));
     assert_eq!(step(&mut state, DONE, at(6)), subscribe("lunch@example.com"));

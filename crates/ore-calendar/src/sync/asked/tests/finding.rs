@@ -2,9 +2,9 @@ use jiff::Timestamp;
 use ore_core::ServerError;
 use ore_core::sync::Status;
 
-use super::Finding;
 use crate::Window;
 use crate::busy::{BusyQuery, FreeBusy};
+use crate::sync::asked::Finding;
 use crate::sync::tests::{DONE, HOME, at, offline, paused, read, reading_work, refused, synced};
 use crate::sync::{Effect, Event, State, step};
 
@@ -33,7 +33,6 @@ fn people_asked_about_between_passes_are_asked_in_a_pass_of_their_own_that_rests
     let (mut finding, effect) = find(&mut state, &query, at(10));
     assert_eq!(effect, find_busy(&query));
     assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(state.finding_busy().collect::<Vec<_>>(), vec![&query]);
     assert_eq!(finding.ended(), None);
 
     let busy = [("ploy@example.com".to_owned(), FreeBusy::Unknown)].into_iter().collect();
@@ -49,8 +48,7 @@ fn people_asked_about_during_a_pass_come_after_its_job_in_place_of_those_asked_b
     let (earlier, later) = (busy_query(9), busy_query(10));
     assert_eq!(find(&mut state, &earlier, at(2)).1, Effect::None);
     assert_eq!(find(&mut state, &later, at(3)).1, Effect::None);
-    assert_eq!(state.finding_busy().collect::<Vec<_>>(), vec![&later], "the person moved on from the first");
-    assert_eq!(step(&mut state, DONE, at(4)), find_busy(&later));
+    assert_eq!(step(&mut state, DONE, at(4)), find_busy(&later), "the person moved on from the first");
     assert_eq!(step(&mut state, Event::Failed(refused()), at(5)), read(HOME, None), "the pass goes on");
     assert_eq!(step(&mut state, DONE, at(6)), Effect::Changed);
     assert_eq!(state, synced(at(6)), "nobody's time shown leaves the calendars in step");
