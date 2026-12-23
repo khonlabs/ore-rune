@@ -95,8 +95,9 @@ impl CalendarStore {
             if step(&mut request.stage, Signal::Tick(now)) != Effect::Ask {
                 continue;
             }
-            request.reached = true;
+            // The call says what came before it; from here on, it may reach the service too.
             let asked = request.clone();
+            request.reached = true;
             self.journal.requests.insert(id);
             if let Some(work) = self.brought_up_to_date(id, now) {
                 calls.push(self.call(account, Request { work, ..asked }));

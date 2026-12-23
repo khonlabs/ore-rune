@@ -82,7 +82,7 @@ fn a_change_shows_at_once_and_its_service_is_asked_once_its_hold_is_over() {
     assert_eq!(store.requests_due(ACCOUNT), Some(now() + HOLD));
     assert!(store.claim(ACCOUNT, later(4)).is_empty(), "held");
     let call = claim_one(&mut store, later(5));
-    assert_eq!((call.request, call.account, call.notify, call.reached), (request, ACCOUNT, false, true));
+    assert_eq!((call.request, call.account, call.notify, call.reached), (request, ACCOUNT, false, false));
     assert_eq!(call.calendars.get(&WORK).map(String::as_str), Some("work@example.com"));
     assert_eq!(call.rows.len(), 1);
     assert_eq!(call.rows[0].title, "Design review");
