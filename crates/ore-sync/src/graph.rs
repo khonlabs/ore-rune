@@ -57,6 +57,7 @@ const SCOPES: [&str; 5] = ["openid", "offline_access", "User.Read", "Mail.ReadWr
 /// Ore from their account's app permissions.
 pub fn client(id: String) -> Client {
     Client {
+        service: "Microsoft",
         authorize: AUTHORIZE.to_owned(),
         token: TOKEN.to_owned(),
         revoke: None,

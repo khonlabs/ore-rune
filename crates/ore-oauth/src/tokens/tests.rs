@@ -50,39 +50,80 @@ fn a_refresh_trades_the_refresh_token_and_may_keep_it() {
     assert_eq!(body, "grant_type=refresh_token&refresh_token=1%2F%2F0g&client_id=ore-desktop");
 }
 
-#[test]
-fn a_refusal_says_whether_signing_in_again_would_help() {
-    let read = |status, json| super::read(&answer(status, json)).unwrap_err();
-    assert_eq!(
-        read(400, r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#),
-        ServerError::SignInRefused("Token has been expired or revoked.".to_owned())
-    );
-    assert!(matches!(read(400, r#"{"error":"interaction_required"}"#), ServerError::SignInRefused(_)));
-    assert!(matches!(read(401, "{}"), ServerError::SignInRefused(_)));
-    assert!(matches!(read(429, ""), ServerError::RateLimited(_)));
-    assert_eq!(read(503, "<html>"), ServerError::Unavailable("The sign-in server answered 503.".to_owned()));
-    assert!(matches!(read(400, r#"{"error":"temporarily_unavailable"}"#), ServerError::Unavailable(_)));
-    let silent = refresh(&Server::answering(Vec::new()), &client(), &Secret::new("1//0g")).unwrap_err();
-    assert!(matches!(silent, ServerError::Unavailable(_)));
+/// What the token server answering `status`, saying `said`, comes to.
+fn refused(status: u16, said: &str) -> ServerError {
+    read("Microsoft", &answer(status, said)).unwrap_err()
 }
 
 #[test]
-fn a_refusal_that_isnt_the_accounts_is_the_sign_in_server_unavailable_for_now() {
-    let read = |status, said| super::read(&answer(status, said)).unwrap_err();
+fn a_refusal_is_told_by_its_kind_in_ores_own_words() {
+    let sign_in = |why: &str| ServerError::SignInRefused(why.to_owned());
+    let for_now = |why: &str| ServerError::Unavailable(why.to_owned());
+    // What Microsoft writes for whoever made the app, beside each code.
+    let written = r"AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication to access '00000003'.\r\nTrace ID: 0000aaaa\r\nCorrelation ID: aaaa0000\r\nTimestamp: 2026-01-09 02:02:12Z";
+    for (codes, told) in [
+        (r#""error":"invalid_grant""#, sign_in("Microsoft has ended this sign-in.")),
+        (
+            r#""error":"interaction_required","suberror":"basic_action""#,
+            sign_in("Microsoft wants another step from you on its page."),
+        ),
+        (r#""error":"login_required""#, sign_in("Microsoft wants another step from you on its page.")),
+        (r#""error":"consent_required""#, sign_in("Microsoft wants you, or your organization, to allow Ore first.")),
+        (
+            r#""error":"invalid_grant","suberror":"consent_required""#,
+            sign_in("Microsoft wants you, or your organization, to allow Ore first."),
+        ),
+        (
+            r#""error":"unauthorized_client""#,
+            for_now("Microsoft doesn’t let Ore in to this account: your organization may have to allow it."),
+        ),
+        (
+            r#""error":"access_denied""#,
+            for_now("Microsoft doesn’t let Ore in to this account: your organization may have to allow it."),
+        ),
+        (r#""error":"temporarily_unavailable""#, for_now("Microsoft can’t sign you in right now.")),
+        (r#""error":"server_error""#, for_now("Microsoft can’t sign you in right now.")),
+        (r#""error":"invalid_scope""#, for_now("Microsoft didn’t take the way Ore asked to sign in.")),
+    ] {
+        let said =
+            format!(r#"{{{codes},"error_description":"{written}","error_codes":[50076],"trace_id":"0000aaaa"}}"#);
+        assert_eq!(refused(400, &said), told, "{codes}");
+    }
+}
+
+#[test]
+fn only_the_token_servers_own_word_says_anything_of_the_account() {
+    assert!(matches!(refused(401, "{}"), ServerError::SignInRefused(_)));
     // The client Ore is there was turned down, whoever signed in.
     for status in [400, 401] {
-        let turned_down = read(status, r#"{"error":"invalid_client","error_description":"Unauthorized"}"#);
-        assert_eq!(turned_down, ServerError::Unavailable("Unauthorized".to_owned()));
+        let turned_down = refused(status, r#"{"error":"invalid_client","error_description":"Unauthorized"}"#);
+        assert_eq!(
+            turned_down,
+            ServerError::Unavailable("Microsoft didn’t take the way Ore asked to sign in.".to_owned())
+        );
     }
-    assert_eq!(
-        read(400, r#"{"error":"unauthorized_client"}"#),
-        ServerError::Unavailable("unauthorized_client".to_owned())
-    );
     // Nothing of the server's: a proxy's, or a network's that wants signing in to.
     for (status, said) in [(200, "<html>Sign in</html>"), (401, "<html>"), (403, ""), (408, ""), (404, "{}")] {
-        assert!(matches!(read(status, said), ServerError::Unavailable(_)), "{status} {said:?}");
+        let why = format!("Microsoft’s sign-in server answered {status}.");
+        assert_eq!(refused(status, said), ServerError::Unavailable(why), "{said:?}");
     }
-    assert!(matches!(read(200, r#"{"token_type":"Bearer"}"#), ServerError::Unavailable(_)), "no token in it");
+    let empty = refused(200, r#"{"token_type":"Bearer"}"#);
+    assert_eq!(empty, ServerError::Unavailable("Microsoft’s sign-in server handed out no access token.".to_owned()));
+}
+
+#[test]
+fn a_token_server_out_of_order_or_asked_too_much_is_so_for_now() {
+    assert_eq!(refused(503, "<html>"), ServerError::Unavailable("Microsoft’s sign-in server answered 503.".to_owned()));
+    assert_eq!(
+        refused(500, r#"{"error":"internal_failure"}"#),
+        ServerError::Unavailable("Microsoft can’t sign you in right now.".to_owned())
+    );
+    for said in ["", r#"{"error":"temporarily_unavailable"}"#] {
+        let slow_down = "Microsoft asked Ore to slow down for a while.".to_owned();
+        assert_eq!(refused(429, said), ServerError::RateLimited(slow_down));
+    }
+    let silent = refresh(&Server::answering(Vec::new()), &client(), &Secret::new("1//0g")).unwrap_err();
+    assert!(matches!(silent, ServerError::Unavailable(_)));
 }
 
 #[test]
@@ -100,7 +141,7 @@ fn an_id_token_says_who_only_where_it_reads() {
 fn an_id_token_names_the_directory_the_account_is_kept_in_where_it_says() {
     let tokens = |claims: &str| {
         let json = format!(r#"{{"access_token":"a","id_token":"{}"}}"#, id_token(claims));
-        super::read(&answer(200, &json)).unwrap()
+        read("Microsoft", &answer(200, &json)).unwrap()
     };
     let outlook = tokens(r#"{"preferred_username":"nok@outlook.com","tid":"9188040d-6c67-4c5b-b112-36a304b66dad"}"#);
     assert_eq!(outlook.tenant.as_deref(), Some("9188040d-6c67-4c5b-b112-36a304b66dad"));

@@ -77,6 +77,7 @@ const SHUT_OUT: [&str; 3] = ["domainPolicy", "accessNotConfigured", "SERVICE_DIS
 /// Google gave it, when it gave one.
 pub fn client(id: String, secret: Option<String>) -> Client {
     Client {
+        service: "Google",
         authorize: AUTHORIZE.to_owned(),
         token: TOKEN.to_owned(),
         revoke: Some(REVOKE.to_owned()),

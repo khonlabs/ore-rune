@@ -17,6 +17,7 @@ mod client;
 mod form;
 mod loopback;
 mod pkce;
+mod refusal;
 mod sign_in;
 #[cfg(test)]
 mod testing;

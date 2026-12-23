@@ -5,11 +5,14 @@ use std::fmt;
 use ore_core::ServerError;
 
 use crate::pkce::random_text;
+use crate::refusal::Refusal;
 use crate::{Client, Pkce, form};
 
 /// One sign-in: the page to send the person to, and what tells its answer from any other.
 #[derive(Clone, Debug)]
 pub struct Authorization {
+    /// The service whose page it is, as people know it.
+    service: &'static str,
     /// What the page sends back as it was given, so that an answer to another sign-in, or one made
     /// up, is told apart.
     state: String,
@@ -40,7 +43,7 @@ impl Authorization {
             pairs.push(("login_hint", hint));
         }
         let url = format!("{}?{}", client.authorize, form::encode(&pairs));
-        Self { state, pkce, redirect: redirect.to_owned(), url }
+        Self { service: client.service, state, pkce, redirect: redirect.to_owned(), url }
     }
 
     /// The page to open in the person's browser.
@@ -63,7 +66,7 @@ impl Authorization {
         if let Some(error) = value("error") {
             return Err(match error {
                 "access_denied" => SignInError::Declined,
-                _ => SignInError::Refused(value("error_description").unwrap_or(error).to_owned()),
+                _ => SignInError::Refused(Refusal::of(error, None).told(self.service)),
             });
         }
         if value("state") != Some(self.state.as_str()) {
@@ -81,7 +84,7 @@ impl Authorization {
 pub enum SignInError {
     /// The person didn't let Ore in.
     Declined,
-    /// The service wouldn't, saying why.
+    /// The service wouldn't, or didn't say what Ore needs to know: what to tell the person of it.
     Refused(String),
     /// What came back answers no sign-in Ore asked for.
     Mismatched,
@@ -99,7 +102,7 @@ impl fmt::Display for SignInError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Declined => f.write_str("Ore wasn’t given access."),
-            Self::Refused(why) => write!(f, "The sign-in didn’t go through: {why}"),
+            Self::Refused(why) => f.write_str(why),
             Self::Mismatched => f.write_str("The answer from the sign-in page doesn’t match this sign-in. Try again."),
             Self::Stopped => f.write_str("The sign-in was cancelled."),
             Self::NoRefreshToken => f.write_str(

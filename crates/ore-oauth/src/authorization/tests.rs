@@ -47,17 +47,20 @@ fn an_answer_to_another_sign_in_or_none_is_turned_away() {
 }
 
 #[test]
-fn a_person_who_says_no_declines_and_a_service_that_says_no_says_why() {
+fn a_person_who_says_no_declines_and_a_service_that_says_no_is_told_in_ores_own_words() {
     assert_eq!(
         sign_in().code(&answer(&[("error", "access_denied"), ("state", "the-state")])),
         Err(SignInError::Declined)
     );
-    assert_eq!(
-        sign_in().code(&answer(&[("error", "invalid_scope"), ("error_description", "Unknown scope.")])),
-        Err(SignInError::Refused("Unknown scope.".to_owned()))
-    );
-    assert_eq!(
-        sign_in().code(&answer(&[("error", "server_error")])),
-        Err(SignInError::Refused("server_error".to_owned()))
-    );
+    let written = "AADSTS65005: The app needs access to a service.\r\nTrace ID: 0000aaaa";
+    for (error, told) in [
+        ("consent_required", "Example wants you, or your organization, to allow Ore first."),
+        ("interaction_required", "Example wants another step from you on its page."),
+        ("unauthorized_client", "Example doesn’t let Ore in to this account: your organization may have to allow it."),
+        ("server_error", "Example can’t sign you in right now."),
+        ("invalid_scope", "Example didn’t take the way Ore asked to sign in."),
+    ] {
+        let refused = sign_in().code(&answer(&[("error", error), ("error_description", written)])).unwrap_err();
+        assert_eq!(refused.to_string(), told);
+    }
 }

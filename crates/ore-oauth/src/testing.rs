@@ -8,6 +8,7 @@ use crate::Client;
 
 pub(crate) fn client() -> Client {
     Client {
+        service: "Example",
         authorize: "https://accounts.example/authorize".to_owned(),
         token: "https://accounts.example/token".to_owned(),
         revoke: Some("https://accounts.example/revoke".to_owned()),
