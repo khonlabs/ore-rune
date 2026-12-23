@@ -1,5 +1,6 @@
 ---
 sources:
+  - crates/ore-calendar/src/search.rs
   - features/calendar/src/search.rs
   - features/calendar/src/keys.rs
   - features/calendar/src/sidebar.rs
@@ -7,81 +8,96 @@ sources:
   - features/calendar/src/color_picker.rs
 ---
 
-# ค้น คีย์ และตั้งค่าของปฏิทิน (`ore-feature-calendar`)
+# ค้น คีย์ และตั้งค่าของปฏิทิน
 
-เกี่ยวข้อง: [หน้าของปฏิทิน](views.md), [Event ในหน้าต่าง](event-details.md)
+เกี่ยวข้อง: [หน้าของปฏิทิน](views.md), [Event ในหน้าต่าง](event-details.md), [ค้นเมล](../mail/search.md),
+[Sync ปฏิทิน](sync.md)
 
-- **Search Options** (`search::options`) — ปุ่มกรวยข้างช่องค้นเปิดฟอร์มแบบ search options ของ Google Calendar: Has the
-  words, Who (ผู้จัดหรือแขก → `from:x OR to:x`), Doesn't have (`-คำ`), Date จาก–ถึง (`after:` วันแรก, `before:` วันหลังวันสุดท้าย).
-  เปิดมาอ่านจากช่องค้น (`ore_calendar::search::Criteria::read`) — สิ่งที่ฟอร์มพูดไม่ได้ (`subject:`, `filename:`, OR อื่น,
-  `newer_than:`) อยู่ใน Has the words ตามที่พิมพ์ — Search หรือ Return เขียนกลับเป็น operator (`Criteria::typed`) แล้วปิด, Reset ล้าง,
-  Escape ปิดโดยไม่เขียน. เขียนแล้วอ่านกลับต้องค้นเรื่องเดิม: คำที่พิมพ์ค้าง (`"` ไม่ปิด, `OR` ท้าย) ถูกปิดก่อนต่อช่องอื่น.
-  `Index::search` ใช้ `after:`/`before:` เป็นช่วงวันของ event (series ตามครั้งแรกในช่วง; วันอย่างเดียวไม่มีคำยังไม่หาอะไร)
-- **ค้น** (`search`) — ช่องค้น ("Search Events") อยู่หัว sidebar ของปฏิทิน เหนือ mini month กว้างเต็ม sidebar แบบเดิม (key
-  `calendar-search`) toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ; ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
-  aside): หัว "Coming Up" / "Past" ค้างบนสุด, แต่ละช่วงของวันมีบรรทัดวันจาง ๆ (เติมปีเมื่อไม่ใช่ปีนี้), แถวเป็น
-  `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิด event นั้นใน view ที่วาดมัน (`header::reveal`: เดือนกับปี →
-  Day) พร้อมรายละเอียด จบการค้น และเก็บ view ที่เปลี่ยนไว้ — ทางเดียวกับคลิกการแจ้งเตือน (`reveal_event`); ไม่เจอ →
-  "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล
-  ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
-  จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
-  นาที, zone, declined) ด้วย `Selector` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
-  (scene, ⌘F). คำเปลี่ยน = เริ่มอ่านจากบนสุดของผล (`show_from_top`)
-  - ท้ายผล (`search::services`, key `calendar-search-services`, ในระยะอ่านของแถว; ใต้ข้อความเมื่อไม่เจอ) — event ก่อนที่ sync
-    เก็บ: ยังไม่ถาม → ปุ่ม "Search Server for Older Events" (`calendar-search-older`) ที่ส่ง `service_searches` ให้
-    `CalendarHost::search_services`; ระหว่างค้น → spinner + "Searching {account}…"; account ที่ล้ม → หนึ่งบรรทัดต่อ account
-    ตามชนิด (ไปไม่ถึง, ขอถี่ไป, sign in ใหม่, ถูกปฏิเสธ, คำตอบอ่านไม่ได้) + "Try Again" (`calendar-search-again`); ครบ →
-    "Searched {accounts} for older events.". ไม่แสดงเมื่อไม่มีคำที่ถามได้หรือไม่มี account ที่มีปฏิทิน; สถานะอ่านจาก
-    `services_searched(words)` ทุก frame (คำใหม่ = ยังไม่ถาม). scene `calendar-search-older` (kickoff ของ demo)
-- **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
-  เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ตามแบบ Apple Calendar), Today (t; ⌘T เป็น New Tab ทุกที่), Go to Date… (g, ⇧⌘T), หน้าก่อน/
-  ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น, ← / →), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+
-  หรือ ⌘=, ⌘-, ⌘0; ทำเฉพาะ view ที่มีชั่วโมง), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ
-  event ใหม่, เปิดเมื่อ `Panel::can_save`), Next / Previous Event (↓ หรือ Tab / ↑ หรือ ⇧Tab; ไม่อยู่ในเมนู — เลือก event ถัดไป/
-  ก่อนหน้าในบรรดาที่หน้าวาดไว้ (`Shown`) ตามลำดับ `Drawn::step_from`: วันต่อวัน ทั้งวันก่อน แล้วตามเวลาเริ่มและชื่อ แต่ละ event
-  ครั้งเดียวในวันแรกที่มันอยู่, ยังไม่เลือก → ตัวแรก/ตัวสุดท้าย; `scroll_into_view` ที่ที่มันถูกวาดก่อน และรายละเอียดที่เปิดอยู่ตามไป
-  (`Browsing::pick_in_turn`); เลยปลาย → false แล้ว rune ส่ง Tab ต่อให้ focus เดินผ่าน control ของหน้าต่าง), Open Event (e, ⌘O,
-  Return; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด, เลื่อน event เข้ามาให้รายละเอียดห้อย), Edit Event (⌘E),
-  Duplicate Event (⌘D), Join Video Call (⇧⌘J), Email Guests…, Accept / Maybe / Decline (ไม่มีคีย์ของตัวเอง: อยู่ในเมนู Event,
-  `NONE` ไม่ขึ้นใน Settings), ย้าย (`Nudge`: ⌥↑ / ⌥↓ เร็ว/ช้าลง 15 นาที, ⌥← / ⌥→ วันก่อน/วันถัดไป ผ่าน `actions::nudge`
-  — เปิดเมื่อ `actions::nudged` ให้เวลาใหม่: event ทั้งวันไม่ย้ายด้วยนาที), Delete Event (Backspace, Delete, ⌘⌫), Deselect
-  Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event ทำกับ event ที่เลือกผ่าน `Actions::of` ตัวเดียวกับรายละเอียดและเมนูของ event
-  จึงเปิด/ปิดตรงกันทุกที่. ระหว่างค้น event ที่เลือกไว้อยู่หลังผลค้น มองไม่เห็น จึงไม่มีคีย์หรือเมนูไหนทำอะไรกับมัน (`CalendarHalf::picked`)
-  แต่ยังเลือกอยู่เมื่อหน้ากลับมา; view ที่แสดงอยู่เปิดในเมนูระหว่างค้น เพราะไปหามันคือจบการค้น. ระหว่าง editor เปิด สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (Open, คำตอบ, ย้าย, Delete) รอ — ⌫ บน
-  switch ที่ focus อยู่จึงไม่ลบ event; chord (⌘S) ทำงานแม้กำลังพิมพ์ คีย์เดี่ยวไม่ ส่วนคีย์ที่ไม่ได้กด ⌘ ⌃ หรือ ⌥ (ลูกศร, Tab,
-  Return, ⌫) เป็นของช่องที่กำลังพิมพ์ (`command_for` ไม่ตอบ) และ ⌥ + ลูกศรช่องก็เก็บไว้เลื่อน caret. `takes(keys)` บอกหน้าต่างว่าคีย์ไหนเป็นของปฏิทิน (⌘N ของ New Message เป็นของ New Event
-  ขณะครึ่งปฏิทินแสดง). `command_for(press, tx)`, `run(host, command, tx)`,
-  `offers(host)` (ชื่อตามที่จะทำ: `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น
-  tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
-- **ตัวเลือกสี** (`color_picker::ColorPicker`) — ที่เดียวที่ editor ของ event และ Calendar Settings เลือกสี: จุดสี 16 pt ในเป้า
-  24 pt (เท่าปุ่มเล็ก) ที่ขึ้นบรรทัดใหม่ตามความกว้าง (`flex_wrap`), วงสีหมึก 2 pt รอบจุดที่เลือกวาดในที่ที่เป้าเว้นไว้ทุกจุด การเลือก
-  จึงไม่ขยับจุดไหน, ทุกจุดบอกชื่อทั้ง tooltip และ screen reader (`radio` ใน `radiogroup`) ตามที่ Google Calendar เรียก
-  ("Graphite", "Tomato": `colors.get` ให้แต่ id กับ hex ชื่อจึงอยู่ใน `calendar.rs`, id ที่ Google เพิ่มทีหลังเป็น "Color 25"), และนำหน้าได้ด้วยสีของปฏิทิน
-  เอง (`lead`, key `…-color-own`: ไม่มี id ใน palette). ไม่มี `on_pick` = จุดจางและกดไม่ได้ (สิทธิ์ไม่ให้แก้สี)
-- **Calendar Settings…** (`sidebar::calendar_settings`) — เมนูของแถวปฏิทินใน sidebar (หลังเส้นคั่น ก่อน Hide from List)
-  เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง) ที่แก้ค่าในรายชื่อ
-  ของ account — ค่าเดียวกันบนเว็บและทุกเครื่อง: Name (ว่าง = ชื่อของมันเอง; Return บันทึก), Color (`ColorPicker` ด้วยสีของปฏิทินจาก
-  palette ของ service; สีของมันเองที่ palette ไม่มีนำหน้า ให้กลับไปเลือกได้หลังเลือกสีอื่น; palette ว่าง = ไม่มีแถวนี้), Notifications (สำหรับ event ที่ใช้ notification ของปฏิทิน: เมนู `Select` ต่อหนึ่งอัน + ปุ่ม × และ Add
-  Notification จนครบ 5 — อันใหม่ได้เวลาที่ยังไม่มีอันไหนใช้ `added_minutes`, email ที่ตั้งบนเว็บอยู่ครบ, อันที่ถูกตั้งให้ซ้ำวิธีและเวลากับอีกอันถูกบันทึก
-  ครั้งเดียว (`Draft::edited` เหมือน alert ของปฏิทินใน `CalendarEdit::changes`); ไม่มีเมื่อเห็นแค่เวลาว่าง),
-  คำอธิบายของปฏิทินท้ายสุด (Google ให้ยาวได้ 8192 ตัวอักษร: เลื่อนไปกับค่าอื่น ปุ่มค้างอยู่ในหน้าต่างเสมอ), แล้ว Remove Calendar… (เฉพาะปฏิทินของคนอื่น), Cancel, Save. กฎทั้งหมดอยู่ใน `CalendarEdit` (domain, test ได้โดยไม่มี UI):
-  Save ส่ง `ChangeCalendar` หนึ่งอันต่อค่าที่เปลี่ยนจริง; Cancel, Escape และ × ไม่เปลี่ยนอะไร. สถานะของ sheet เป็น enum เดียว
-  (`Stage`: Editing / Choosing(เมนูที่เปิด) / ConfirmingRemoval); Remove Calendar… ถามก่อน ("Remove “…”?", Cancel เป็น
-  default) แล้วส่ง `RemoveCalendar`; ปฏิทินหรือ account ที่หายระหว่างเปิด sheet พา sheet ไปด้วย (`follow`); ออกจากครึ่งปฏิทินปิด sheet.
-  scene `calendar-settings`, `calendar-settings-remove`
-- **Add Calendar** (`sidebar::add_calendar`) — ปุ่ม (`icons::ADD_CALENDAR`, key `add-calendar-button`) ท้าย sidebar ข้างเฟือง
-  Settings เปิด sheet (rune-kit `Dialog`, key `add-calendar`) ที่เพิ่มปฏิทินที่คนอื่นแชร์ให้ลงรายชื่อของ account ด้วย ID ที่ service
-  รู้จัก (email ของเพื่อนร่วมงาน หรือ ID ในค่าตั้งของปฏิทินบนเว็บ; key `add-calendar-id`, Return เพิ่ม). ปุ่มปิดเมื่อไม่มี account
-  ที่ Ore เก็บปฏิทินอยู่ (`calendar_status` เป็น `Some`); เมนู account (`add-calendar-account`) ขึ้นเมื่อมีมากกว่าหนึ่ง.
-  ไม่ใช่ local-first โดยตั้งใจ: มีแต่ service ที่รู้ว่ามีปฏิทินนั้นและ account เห็นได้หรือไม่ — Add ส่ง `CalendarHost::add_calendar(account,
-  id)` แล้วรอ ("Adding…" + loader, ช่องอ่านอย่างเดียว) จน app เรียก `calendar_added(account, id, result)`: ได้ → ปิด (ปฏิทินอยู่ใน
-  รายชื่อแล้วและถูกอ่านต่อทันที), ไม่ได้ → `Callout` "The calendar wasn’t added" พร้อมเหตุผล (`add-calendar-refused`, ช่อง
-  invalid) ลองใหม่ได้ และหายเมื่อพิมพ์. Cancel / Escape เลิกรอ ไม่ใช่เลิกขอ: ปฏิทินที่ service เพิ่มให้ภายหลังก็เข้ารายชื่อ; คำตอบที่
-  ไม่ใช่ของสิ่งที่รออยู่ (account หรือ ID อื่น, มาหลังปิด) ไม่ทำอะไร. สถานะเป็น enum เดียว (`State::{Closed, Open { account, phase
-  }}`, `Phase::{Typing { refused }, Choosing, Adding { remote }}`) กับ `step(&mut AddCalendar, Event) -> Effect`; ID ถูกตัดช่องว่าง
-  หัวท้าย ว่าง = เพิ่มไม่ได้; account ที่หายพา sheet ไปด้วย (`follow`). scene `add-calendar`, `add-calendar-refused`
-- **Go to Date…** (`go_to`) — กดชื่อหน้าใน toolbar (key `calendar-heading`, role button) g, ⇧⌘T หรือเมนู Calendar เปิดเดือนของ
-  rune-kit `DatePicker` ใน `Popover` ใต้ชื่อ เปิดที่วันที่หน้าสร้างรอบ ซึ่งรับคีย์บอร์ด (`focus_when_shown`) ลูกศรจึงเดินจากวันนั้น
-  และ Return เลือก; เลือกวัน → ปิดแล้ว `move_page(go_to(day))` ใน view เดิม; Escape หรือกดนอก popover ปิด. `GoToDate` ถือ
-  `DatePickerState` ไว้แม้ปิด (picker ได้ยิน blur หลังปิดแล้วต้องหา state เดิมและคงปิด) + `open`; `CalendarHalf::open_go_to_date`
-  เปิดโดยไม่ย้ายคีย์บอร์ดให้ scene `calendar-go-to-date`
+## ค้น
+
+### คำค้นหมายถึงอะไร (`ore_calendar::search`)
+
+คำค้นเป็น `SearchQuery` เดียวกับเมล และตัดสินด้วย `Matcher` ของ `ore-core` ผ่าน trait `Searchable`: ความหมายของ "คำนี้อยู่ในนั้น"
+จึงมีที่เดียวทั้งเมลและปฏิทิน.
+
+- คำเปล่าหาในชื่อ ที่ รายละเอียด ผู้จัด และแขก. `subject:` คือชื่อ, `from:` คือผู้จัด, `to:` และ `cc:` คือแขก, `filename:` คือไฟล์แนบ
+- `after:` และ `before:` เป็นช่วงวันของ event. mailbox และ flag ไม่มีความหมายกับ event จึงถูกข้าม
+- คำค้นที่ไม่มีคำที่ต้องการเลย (มีแต่ `-คำ`, วันที่ หรือ filter) ไม่เจออะไร
+
+แต่ละ event อยู่ในผลครั้งเดียว:
+
+- series อยู่ที่ครั้งถัดไปภายในสองปี ไม่งั้นครั้งสุดท้ายที่ผ่านมา; เมื่อระบุช่วงวัน อยู่ที่ครั้งแรกในช่วงนั้น. instance ที่แก้แยกมีแถวของตัวเอง series จึงข้ามมัน
+- สำเนาข้ามปฏิทินรวมเป็นอันเดียวตาม [Event](events.md)
+- คำเชิญที่ปฏิเสธอยู่ในผลเฉพาะเมื่อ Show declined events เปิดอยู่. หน้าไม่วาดมันเมื่อปิด กดผลแล้วจะกระโดดไปวันที่ไม่เห็นอะไร
+- ที่กำลังมาเร็วสุดก่อน; ที่ผ่านไปเก็บ 100 อันล่าสุด เรียงวันล่าสุดก่อน แต่ในวันเดียวกันเรียงตามเวลา
+
+`Index` สร้างครั้งเดียวต่อ revision ของ store และ fold แต่ละส่วนของ event ครั้งแรกที่มีการค้นมองมัน: พิมพ์ต่อจึงไม่ทำงานเดิมซ้ำ.
+
+### ในหน้าต่าง
+
+ช่องค้นอยู่หัว sidebar ไม่ใช่ใน toolbar: toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ. ระหว่างค้น ผลแทนที่หน้า.
+
+- กดผล → จบการค้น แล้วเปิด event ในวันของมันพร้อมรายละเอียด (`header::reveal`: Month และ Year เปลี่ยนเป็น Day) ทางเดียวกับการกดการแจ้งเตือน
+- ไปหน้าอื่น เปลี่ยน view หรือเลือกวันจบการค้นก่อนเสมอ (`header::move_page`) ผู้ใช้จึงเห็นหน้าที่ไปทันที
+- Escape ล้างช่อง แล้วจึงออกจากช่อง; Return ออกจากช่องโดยผลยังอยู่
+
+### Event ก่อนที่ Ore เก็บ
+
+Ore เก็บ event ย้อนหลังหนึ่งปี ที่เก่ากว่านั้นถาม service เมื่อผู้ใช้กด Search Server for Older Events ท้ายผล. สิ่งที่เจอเข้า store แล้วค้นในเครื่องเหมือน
+อันอื่น.
+
+- service รู้แค่ "มีทุกคำ": `service_searches` ถามด้วยคำที่ต้องมีทั้งหมด และแยกหนึ่งการค้นต่อทางเลือกของกลุ่ม OR แรก. `-คำ` และ `filename:` ไม่ถูกถาม
+- คำตอบจึงกว้างกว่าคำค้น แต่ผลที่แสดงยังผ่าน `Matcher` ในเครื่องเสมอ
+- ไม่มีคำที่ถามได้ หรือไม่มี account ที่มีปฏิทิน ก็ไม่มีปุ่ม. account ที่ล้มบอกเหตุผลของตัวเองพร้อม Try Again
+
+### Search Options
+
+ฟอร์มข้างช่องค้นแบบของ Google Calendar. มันอ่านจากช่องตอนเปิดและเขียนกลับเป็น operator ตอนกด Search (`Criteria::read` / `Criteria::typed`):
+ฟอร์มกับช่องจึงไม่พูดคนละเรื่อง.
+
+- เขียนแล้วอ่านกลับต้องค้นเรื่องเดิม. สิ่งที่ฟอร์มไม่มีช่องให้ (`subject:`, `filename:`, OR อื่น, `newer_than:`) อยู่ใน Has the words ตามที่พิมพ์
+- คำที่พิมพ์ค้าง (`"` ไม่ปิด, `OR` ท้าย) ถูกปิดก่อนต่อกับช่องอื่น ไม่งั้นมันกลืนช่องถัดไป
+- วันสุดท้ายในฟอร์มรวมวันนั้นด้วย แต่ `before:` ไม่รวม จึงเขียนเป็นวันถัดไป
+
+## คีย์และเมนู (`keys`)
+
+ตารางเดียวเป็นที่มาของทั้งคีย์ที่หน้าต่างอ่าน, รายการใน Settings และเมนู. คีย์ไหนทำอะไรอยู่ต้นไฟล์ `keys.rs`. กฎ:
+
+- ขณะครึ่งปฏิทินแสดง คีย์ในตารางเป็นของปฏิทิน (`takes`) แม้คำสั่งนั้นจะไม่ทำอะไร: ⌘N คือ New Event ไม่ใช่ New Message และ ⌘+ ไม่ขยาย
+  ตัวอักษรของเมลที่ซ่อนอยู่
+- ขณะพิมพ์ในช่อง คีย์ที่ไม่ได้กด ⌘ ⌃ หรือ ⌥ เป็นของช่อง และ ⌥ + ลูกศรเลื่อน caret. ⌘C ⌘X ⌘V เป็นของข้อความเมื่อกำลังพิมพ์หรือเลือกข้อความอยู่
+- คำสั่งของ event ทำกับ event ที่เลือก ผ่าน `Actions::of` ตัวเดียวกับรายละเอียดและเมนูของ event จึงเปิดปิดตรงกันทุกที่
+- ระหว่างค้น event ที่เลือกไว้มองไม่เห็น จึงไม่มีคำสั่งไหนทำอะไรกับมัน แต่ยังเลือกอยู่เมื่อหน้ากลับมา
+- ระหว่าง editor เปิด สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลังรอ: ⌫ บน switch ที่ focus อยู่จึงไม่ลบ event
+- ↓/↑ และ Tab/⇧Tab เดินตามที่หน้าวาดไว้: วันต่อวัน ทั้งวันก่อน แล้วตามเวลา แต่ละ event ครั้งเดียว. เลยปลายแล้ว Tab เดินต่อไปที่ control ของ
+  หน้าต่าง: ปฏิทินจึงไม่ขังคีย์บอร์ด
+
+## Go to Date…
+
+กดชื่อหน้า, g หรือ ⇧⌘T เปิดเดือนใต้ชื่อที่วันที่หน้าสร้างรอบ โดยวันนั้นรับคีย์บอร์ด. เลือกวันแล้วไปวันนั้นใน view เดิม. `GoToDate` เก็บ state ของ picker
+ไว้แม้ปิดแล้ว: picker ได้ยิน blur หลังปิด และต้องหา state เดิมให้คงปิดอยู่.
+
+## Calendar Settings… (`sidebar::calendar_settings`)
+
+sheet จากเมนูของแถวปฏิทิน แก้ค่าของปฏิทินในรายชื่อของ account: ชื่อ สี และ notification. เป็นค่าเดียวกันบนเว็บและทุกเครื่อง.
+กฎทั้งหมดอยู่ใน `CalendarEdit` (domain).
+
+- Save ส่งหนึ่ง intent ต่อค่าที่เปลี่ยนจริง. ชื่อว่างคือกลับไปใช้ชื่อของปฏิทินเอง
+- Notification คือ default ของ event ที่ใช้ค่าของปฏิทิน ไม่เกิน 5 อัน. อันใหม่ได้เวลาที่ยังไม่มีอันไหนใช้, อันที่ตั้งซ้ำกันบันทึกครั้งเดียว และ email ที่ตั้ง
+  บนเว็บอยู่ครบ. ปฏิทินที่เห็นแค่เวลาว่างไม่มีส่วนนี้
+- สีที่ปฏิทินมีแต่ palette ไม่มีนำหน้าตัวเลือก ให้กลับไปเลือกได้หลังลองสีอื่น
+- Remove Calendar… มีเฉพาะปฏิทินของคนอื่น และถามก่อน
+- ปฏิทินหรือ account ที่หายไประหว่างเปิดพา sheet ไปด้วย
+
+ตัวเลือกสี (`ColorPicker`) ใช้ร่วมกับ editor ของ event. ทุกจุดบอกชื่อตามที่ Google Calendar เรียก: API ให้แค่ id กับ hex ชื่อจึงอยู่ในโค้ด และ
+id ที่ Google เพิ่มทีหลังเป็น "Color 25".
+
+## Add Calendar (`sidebar::add_calendar`)
+
+เพิ่มปฏิทินที่คนอื่นแชร์ให้ลงรายชื่อของ account ด้วย ID ที่ service รู้จัก (email ของเพื่อนร่วมงาน หรือ ID ในค่าตั้งของปฏิทินบนเว็บ).
+
+**ไม่ใช่ local-first โดยตั้งใจ**: มีแต่ service ที่รู้ว่ามีปฏิทินนั้นและ account เห็นได้หรือไม่. sheet จึงส่งคำขอแล้วรอคำตอบ.
+
+- ได้ → ปิด ปฏิทินอยู่ในรายชื่อแล้วและถูกอ่านต่อทันที. ไม่ได้ → บอกเหตุผลใน sheet และลองใหม่ได้
+- Cancel เลิก*รอ* ไม่ใช่เลิกขอ: ปฏิทินที่ service เพิ่มให้ภายหลังก็เข้ารายชื่อ
+- คำตอบที่ไม่ใช่ของสิ่งที่รออยู่ (account หรือ ID อื่น หรือมาหลังปิด) ไม่ทำอะไร
