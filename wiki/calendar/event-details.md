@@ -69,7 +69,9 @@ sources:
   ผู้ใช้จัดและมีแขกถามว่าจะบอกแขกไหม (Cancel / Don't Send / Send); ไม่มีอะไรต้องถามได้ intent ทันที (event เดี่ยว = All Events).
   คำตอบที่ไม่ได้ถาม (`Notify` ระหว่างถาม scope) ไม่ทำอะไร, การเปลี่ยนใหม่แทนอันที่รอ, Cancel / Escape / ไปเมล (`dismiss`)
   ทิ้ง; intent ไปที่ `CalendarHost::change_calendars` — ทำแล้ว event ที่เพิ่มถูกเลือกเมื่อหน้าแสดงวันของมัน (ไม่ว่ามาจาก editor,
-  paste, duplicate หรือการลาก) และการลบปล่อย event ที่เลือก; ถูกปฏิเสธ ทุกอย่างอยู่อย่างเดิม. dialog `calendar-asking-scope-dialog` /
+  paste, duplicate หรือการลาก), การลบปล่อย event ที่เลือก และ event ที่เปลี่ยนยังถูกเลือก รายละเอียดเปิดอยู่อย่างเดิม (`Held`): instance
+  ชื่อตามเวลาเริ่ม, series ที่ตัดได้ id ใหม่ และการย้ายปฏิทินเปลี่ยนปฏิทินใน id จึงหามันใหม่จากชื่อและเวลาหลังการเปลี่ยน — ⌥ + ลูกศร
+  ซ้ำ ๆ บน series จึงไปต่อได้; ถูกปฏิเสธ ทุกอย่างอยู่อย่างเดิม. dialog `calendar-asking-scope-dialog` /
   `calendar-asking-notify-dialog` (ปุ่ม `calendar-asking-{this,following,all,cancel,send,dont-send}`; Cancel เป็นปุ่ม default
   ของคำถาม scope, Send ของคำถามแขก). scene `calendar-delete-series` (ลบ 1:1 รายสัปดาห์ของ demo)
 - **เมนูของ event** (`event_menu`) — คลิกขวา chip ใดก็ได้เลือก event นั้น (ปิดรายละเอียดของมัน) แล้ววาง `context_menu` ที่จุดกด
