@@ -96,6 +96,16 @@ fn a_day_alone_adds_a_whole_day_and_thai_reads_too() {
 }
 
 #[test]
+fn what_repeats_says_so_and_is_added_as_a_series() {
+    let mut rt = typed(Kind::Week, "Retro every Friday 9-9:15am until Dec 25");
+    assert!(shows(&rt, "Friday 11 December · 09:00 – 09:15 · Weekly on Friday, until 25 December 2026"));
+    press(&mut rt, Key::Enter);
+    let starts: Vec<_> = titled(&rt, "Retro").iter().map(|added| added.time.window(&TimeZone::UTC).start).collect();
+    let fridays = ["2026-12-11T09:00:00Z", "2026-12-18T09:00:00Z", "2026-12-25T09:00:00Z"].map(at);
+    assert_eq!(starts, fridays);
+}
+
+#[test]
 fn return_in_the_empty_field_adds_nothing_and_escape_lets_it_go() {
     let mut rt = typed(Kind::Week, "");
     press(&mut rt, Key::Enter);

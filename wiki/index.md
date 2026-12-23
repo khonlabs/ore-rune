@@ -80,6 +80,7 @@
 - [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule และ header
 - [ค้น คีย์ และตั้งค่าของปฏิทิน](calendar/finding-and-settings.md) — ช่องค้น, ตารางคีย์, สี, Calendar Settings, Add Calendar และ Go to Date
 - [Event ในหน้าต่าง](calendar/event-details.md) — รายละเอียด, สิ่งที่ทำได้, คำถามก่อนเปลี่ยน, เมนู และการลาก
+- [Quick Event](calendar/quick-event.md) — event ใหม่จากประโยคเดียว: คำไหนบอกเวลา คำไหนอยู่ในชื่อ ทั้งอังกฤษและไทย
 - [Editor ของ event](calendar/editor.md) — เพิ่มและแก้ event, Custom repeat, คำแนะนำแขก และ Find a Time
 - [แจ้งเตือนก่อน event](calendar/alerts.md) — reminder ที่ถึงเวลา, Snooze และการเก็บคืน
 

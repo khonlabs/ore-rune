@@ -1,11 +1,12 @@
 //! Quick Event: a new event in one sentence, as Apple Calendar's + makes one and Google Calendar's
 //! quick add did. The + in the toolbar, ⌥⌘N and the File menu open a field under the +; what is
 //! typed there reads as it is typed ("Lunch with Mai tomorrow at noon", "ประชุมทีม พรุ่งนี้ บ่าย 2"),
-//! the title and the time it makes showing under it ([`Sentence`]). Return adds the event on the
-//! calendar new events go on and shows it, its details open, where the page has it, else on its
-//! day. Escape, or a press anywhere else, lets it go.
+//! the title, the time and the repeats it makes showing under it ([`Sentence`]). Return adds the
+//! event on the calendar new events go on and shows it, its details open, where the page has it,
+//! else on its day. Escape, or a press anywhere else, lets it go.
 
 use jiff::civil::Date;
+use ore_calendar::describe::describe;
 use ore_calendar::event::EventId;
 use ore_calendar::layout::days_of;
 use ore_calendar::sentence::Sentence;
@@ -15,6 +16,7 @@ use rune::{El, TextEdit, Tx, col, text};
 use rune_kit::{Placement, Popover, TextInput};
 
 use crate::header::{move_page, reveal};
+use crate::look::UNTITLED;
 use crate::{CalendarHost, Kind, asking};
 
 /// The popover's key; the + it hangs from is its trigger.
@@ -107,14 +109,24 @@ fn content<H: CalendarHost>(host: &H, field: &TextEdit, scheme: &Scheme) -> El {
     )
 }
 
-/// What `typed` makes, in words: its title, "New Event" without one, and when it happens.
+/// What `typed` makes, in words: its title ("New Event" while nothing is typed), and when it
+/// happens, with how it repeats when it does.
 fn reading<H: CalendarHost>(host: &H, typed: &str) -> (String, String) {
     let half = host.calendar_half();
     let (now, zone) = (half.now(), half.zone());
     let sentence = Sentence::read(typed, now, zone);
-    let time = sentence.time(host.calendars(), now, zone);
-    let words = time.map_or_else(String::new, |time| when(&time, zone, half.browsing().today()));
-    let title = if sentence.title.is_empty() { "New Event".to_owned() } else { sentence.title };
+    let words = sentence.time(host.calendars(), now, zone).map_or_else(String::new, |time| {
+        let words = when(&time, zone, half.browsing().today());
+        match &sentence.repeats {
+            Some(rule) => format!("{words} · {}", describe(rule, days_of(&time, zone).0, zone)),
+            None => words,
+        }
+    });
+    let title = match sentence.title {
+        _ if typed.trim().is_empty() => "New Event".to_owned(),
+        title if title.is_empty() => UNTITLED.to_owned(),
+        title => title,
+    };
     (title, words)
 }
 

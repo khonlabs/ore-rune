@@ -5,7 +5,8 @@ sources:
 
 # ปฏิทิน (`ore-calendar`)
 
-เกี่ยวข้อง: [แก้ปฏิทิน](changing-events.md), [หน้าของปฏิทิน](views.md)
+เกี่ยวข้อง: [แก้ปฏิทิน](changing-events.md), [หน้าของปฏิทิน](views.md), [Quick Event](quick-event.md),
+[คำเชิญในเมล](../mail/invitations.md)
 
 domain ของปฏิทินแยกจากเมล (crate ของตัวเอง ใช้ `ore-core` แค่ `AccountId`) เพราะคนละเรื่องกันทั้งข้อมูลและกฎ: ไม่มี UI,
 disk, network หรือนาฬิกา (เวลา "ตอนนี้" เป็น argument เสมอ) feature ใช้ได้ (เหมือน `ore-core`). disk ของปฏิทินอยู่ใน

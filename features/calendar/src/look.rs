@@ -64,7 +64,7 @@ pub(crate) struct Look {
     /// The person may read what it says besides when it is: its calendar shows them more than free
     /// and busy times.
     pub readable: bool,
-    /// What its title says: its own, "(No title)", or "Busy" where only free and busy times can
+    /// What its title says: its own, [`UNTITLED`], or "Busy" where only free and busy times can
     /// be seen.
     pub title: String,
     /// What kind of time it is, for the few kinds with a mark of their own.
@@ -72,6 +72,9 @@ pub(crate) struct Look {
     /// The contrast the window is drawn at.
     pub contrast: Contrast,
 }
+
+/// What an event without a title is called.
+pub(crate) const UNTITLED: &str = "(No title)";
 
 /// When events that ended by then show faded: now, while the person dims past events; else
 /// never.
@@ -96,7 +99,7 @@ impl Look {
         let title = if !readable {
             "Busy".to_owned()
         } else if event.title.trim().is_empty() {
-            "(No title)".to_owned()
+            UNTITLED.to_owned()
         } else {
             event.title.clone()
         };
