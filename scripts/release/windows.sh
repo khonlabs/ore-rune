@@ -46,7 +46,7 @@ size_of() { wc -c <"$1" | tr -d ' '; }
 # trial build, without whole-program optimisation, is larger than the release, and main's own
 # release build (.github/workflows/release.yml) holds the release to it.
 within_max_size() {
-  local size max="$2"
+  local size
   size="$(size_of "$1")"
   echo "$(basename "$1"): $(awk -v s="$size" 'BEGIN { printf "%.1f MiB", s / 1048576 }')"
   (( size > MAX_SIZE * 1048576 )) || return 0
@@ -100,7 +100,7 @@ step "Zipping for the updater"
 # folder of what the zip holds.
 (cd "$BUILT" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ore.exe >/dev/null)
 (cd "$WORK" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ThirdPartyNotices.txt >/dev/null)
-within_max_size "$ZIP" "$MAX_ZIP"
+within_max_size "$ZIP"
 
 step "Building the installer"
 "$BUILT/ore-setup-pack.exe" "$(cygpath -w "$BUILT/ore-setup.exe")" "$(cygpath -w "$ZIP")" "$(cygpath -w "$SETUP")" \

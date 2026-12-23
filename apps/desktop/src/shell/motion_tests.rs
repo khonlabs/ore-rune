@@ -38,12 +38,17 @@ const ALLOW: &[AllowRow] = &[
         "composer-1-answer-forward",
         "the menu of ways to answer fades as it closes, floating over the forward that comes up under it",
     ),
+    // A tab made anew comes to rest under the pointer that asked for it, and then shows that it is
+    // there, as any tab does: a name drawn shorter, and the close button beside it.
+    AllowRow::new("never-settles", "/close", "browsing: new-tab", "the tab under the pointer can be closed").max(1),
+    AllowRow::new("never-settles", "status/ground-", "browsing: new-tab", "what lies under the close button").max(2),
+    AllowRow::new("never-settles", "rest/label", "browsing: new-tab", "the name as long as the tab").max(1),
+    AllowRow::new("never-settles", "title/hovered", "browsing: new-tab", "the name beside the close button").max(1),
     // What crosses for a moment as it moves.
     AllowRow::new("ink-overlap", "", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("remount", "message-rows/", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("ink-overlap", "", "add-calendar", "the calendar's sidebar crossfades in for the mail's"),
     AllowRow::new("ink-overlap", "title/label", "new-tab", "the kit fades a tab's name between its two inks"),
-    AllowRow::new("ink-overlap", "-header/", "close Chat", "messages' addresses and dates trade lines").max(2),
     AllowRow::new("ink-overlap", "overview-kept", "minimize List", "a card gives up a line as the page widens").max(2),
     AllowRow::new(
         "ink-overlap",
@@ -55,7 +60,7 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
     AllowRow::new(
         "ink-overlap",
-        "reader-message-",
+        "reader-body-",
         "composer-1-pop-out",
         "the conversation shows through the answer popped out as it fades in over it, in the corner",
     ),
@@ -111,15 +116,6 @@ const ALLOW: &[AllowRow] = &[
     .max(1),
     AllowRow::new("never-settles", "days/now", "add-calendar", "the line of now goes down a minute as one turns")
         .max(2),
-    // The kit draws a tab's name and its status slot twice, for the pointer on it and off it, and
-    // trades one for the other as it lets the hover go: the same words, a ground of the tab's own
-    // colour.
-    AllowRow::new("never-settles", "status/close", "browsing: new-tab", "a close button that is not shown").max(1),
-    AllowRow::new("never-settles", "status/ground-", "browsing: new-tab", "a slot's ground in its tab's own colour")
-        .max(2),
-    AllowRow::new("never-settles", "rest/label", "browsing: new-tab", "a tab's name traded for the same name").max(1),
-    AllowRow::new("never-settles", "title/hovered", "browsing: new-tab", "a tab's name traded for the same name")
-        .max(1),
     AllowRow::new(
         "appear-then-jump",
         "status/ground-rest",
@@ -128,7 +124,6 @@ const ALLOW: &[AllowRow] = &[
     )
     .max(1),
     AllowRow::new("overshoot", "reader-files", "message-4", "its body comes a frame later, as it fades in").max(1),
-    AllowRow::new("pixel-jitter", "", "message-4", "what is read goes from medium to regular, and its count changes"),
     // rune-kit's segmented control sets the label picked anew a pixel over as it is chosen, the Theme
     // picker beside it alike.
     AllowRow::new("pixel-jitter", "segment", "panes joined", "the label picked is set anew as it is chosen").max(2),

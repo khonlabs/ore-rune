@@ -7,7 +7,7 @@ sources:
 
 # Release
 
-เกี่ยวข้อง: [อัปเดต Ore](../app/updates.md), [Bump Rune](rune.md)
+เกี่ยวข้อง: [อัปเดต Ore](../app/updates.md), [Bump Rune](rune.md), [ขนาดของแอป](size.md)
 
 - **release (`.github/workflows/release.yml`)** — workflow เดียวของ repo: push เข้า main เป็น release ตาม Conventional Commits ตั้งแต่ tag `v<version>`
   ล่าสุด: `feat:` ขึ้น minor, `fix:` ขึ้น patch, `type!:` หรือ `BREAKING CHANGE:` ขึ้น major, อย่างอื่นไม่ release; ตั้ง version ตอน build ด้วย
@@ -43,6 +43,7 @@ sources:
     เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow commit + push repo updates (deploy key)
   - ไฟล์เกิน 100 MiB ไม่ปล่อย, ของ Windows เกิน 50 MiB: zip และ `setup.exe` มี Ore ชุดเดียวที่บีบแล้ว จึงหนักใกล้กัน (ราว 30 MiB) และ `setup.exe` ที่หนักกว่ามาก
     แปลว่ามี Ore ชุดที่สองติดมา
+  - `ore` ทุกระบบ build โดยไม่มีเครื่องมือของคนที่ทำ Ore และ profile ตัดชื่อ function ออกเอง ([ขนาดของแอป](size.md))
   - `scripts/release/linux.sh` — AppImage x86_64 บน Ubuntu 22.04 (glibc 2.35 ขึ้นไป) ซึ่ง updater ใช้ไฟล์เดียวกัน; ยังไม่ sign
   - `scripts/release/notices.sh <target> <file>` — third-party notices จาก `Cargo.lock` ด้วย cargo-about; licence ที่ `about.toml`
     ไม่รับ หรือไฟล์ licence ที่เปลี่ยนไปหลังอ่าน หยุด release

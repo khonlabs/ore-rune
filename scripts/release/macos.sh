@@ -141,14 +141,14 @@ NOTICES="$WORK/ThirdPartyNotices.txt"
 "$ROOT/scripts/release/notices.sh" "$TARGET" "$NOTICES"
 
 step "Building for $TARGET ($PROFILE)"
-(cd "$ROOT" && MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --profile "$PROFILE" --locked -p ore-desktop --bin ore --target "$TARGET")
+# Without the tools for looking at an app (`tools`, in apps/desktop/Cargo.toml).
+(cd "$ROOT" && MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --profile "$PROFILE" --locked -p ore-desktop --bin ore --no-default-features --target "$TARGET")
 
 step "Putting $APP_NAME.app together"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/target/$TARGET/$PROFILE/ore" "$APP/Contents/MacOS/ore"
 # A quick build is for trying the pipeline: publish.sh turns it away.
 [[ "$PROFILE" == release ]] || touch "$OUT/QUICK-macos"
-strip -x "$APP/Contents/MacOS/ore"
 cp "$ROOT/apps/desktop/bundle/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$NOTICES" "$APP/Contents/Resources/ThirdPartyNotices.txt"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUILD@/$BUILD/g" "$ROOT/apps/desktop/bundle/Info.plist" >"$APP/Contents/Info.plist"

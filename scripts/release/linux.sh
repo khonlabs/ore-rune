@@ -93,7 +93,8 @@ NOTICES="$WORK/ThirdPartyNotices.txt"
 "$ROOT/scripts/release/notices.sh" "$TARGET" "$NOTICES"
 
 step "Building for $TARGET ($PROFILE)"
-(cd "$ROOT" && cargo build --profile "$PROFILE" --locked -p ore-desktop --bin ore --target "$TARGET")
+# Without the tools for looking at an app (`tools`, in apps/desktop/Cargo.toml).
+(cd "$ROOT" && cargo build --profile "$PROFILE" --locked -p ore-desktop --bin ore --no-default-features --target "$TARGET")
 EXE="$ROOT/target/$TARGET/$PROFILE/ore"
 # A quick build is for trying the pipeline: publish.sh turns it away.
 [[ "$PROFILE" == release ]] || touch "$OUT/QUICK-linux"
@@ -103,8 +104,6 @@ APPDIR="$WORK/Ore.AppDir"
 BUNDLE="$ROOT/apps/desktop/bundle"
 ICON="usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
 install -Dm755 "$EXE" "$APPDIR/usr/bin/ore"
-# Without its local symbols, as macos.sh's `strip -x` leaves Ore for a Mac.
-strip --discard-all "$APPDIR/usr/bin/ore"
 install -Dm644 "$BUNDLE/$APP_ID.desktop" "$APPDIR/usr/share/applications/$APP_ID.desktop"
 install -Dm644 "$BUNDLE/$APP_ID.png" "$APPDIR/$ICON"
 install -Dm644 "$NOTICES" "$APPDIR/usr/share/doc/ore/ThirdPartyNotices.txt"
