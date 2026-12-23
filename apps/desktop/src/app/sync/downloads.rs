@@ -224,8 +224,9 @@ impl Downloads {
         }
     }
 
-    /// While the main lane is at a long message, hands the second lane what may pass it: what the
-    /// person waits for that isn't long itself, or is when no one waits for the message it passes.
+    /// While the main lane is at a message that may be long, hands the second lane what may pass it:
+    /// what the person waits for, unless it seems long itself and the message it would pass is
+    /// waited for too.
     /// The lane opens for the first of them, and closes once there is nothing to pass.
     fn pass(
         &mut self,
@@ -236,12 +237,14 @@ impl Downloads {
         if self.passing.at().is_some() {
             return Ok(());
         }
-        let Some(passed) = self.main.at.filter(|ask| is_long(store, ask.message)) else {
+        let of = |ask: &Ask| store.message(ask.message);
+        let Some(passed) = self.main.at.filter(|ask| of(ask).is_some_and(may_be_long)) else {
             self.passing = Passing::Closed;
             return Ok(());
         };
-        let may_pass =
-            |ask: &Ask| ask.wanted.is_waited_for() && (!passed.wanted.is_waited_for() || !is_long(store, ask.message));
+        let may_pass = |ask: &Ask| {
+            ask.wanted.is_waited_for() && (!passed.wanted.is_waited_for() || of(ask).is_none_or(fetches_ahead))
+        };
         if matches!(self.passing, Passing::Closed) && self.queue.has(may_pass) {
             let lane = store.account(self.account).and_then(session).map(|session| Lane::start(session, &self.wake));
             self.passing = match lane {
@@ -360,24 +363,32 @@ pub(super) fn worth_fetching(store: &MailStore, arrived: &[MessageId]) -> Vec<Me
     worth.into_iter().take(AHEAD).map(|(_, message)| message.id).collect()
 }
 
-/// Whether `message` may be fetched ahead of being shown: it isn't [long](LONG). A longer one
-/// downloads when shown.
+/// Whether `message` may be fetched ahead of being shown: it seems no [long](LONG) one, neither by
+/// what its server says of its length nor by carrying files of unknown size. Others download when
+/// shown.
 pub(super) fn fetches_ahead(message: &Message) -> bool {
-    match (message.size, &message.attachments) {
-        (Some(size), _) => size <= LONG,
-        (None, Attachments::Listed(listed) | Attachments::Read(listed)) => {
-            let files: u64 = listed.iter().map(|file| file.size).sum();
-            // As they are sent, four bytes for each three.
-            files.saturating_add(files / 3) <= LONG
-        }
-        // It says it carries files, of any size.
-        (None, Attachments::Unlisted { files }) => !files,
+    match length(message) {
+        Some(length) => length <= LONG,
+        None => !message.has_files(),
     }
 }
 
-/// Whether the store's `message` is [long](LONG), or may be: its server didn't say.
-fn is_long(store: &MailStore, message: MessageId) -> bool {
-    store.message(message).is_some_and(|message| !fetches_ahead(message))
+/// Whether `message` is [long](LONG), or may be for all its server said: one that lists no files of
+/// a message may still know of pictures and files sent among its text.
+fn may_be_long(message: &Message) -> bool {
+    length(message).is_none_or(|length| length > LONG)
+}
+
+/// About how many bytes `message` downloads as: what its server says of it, else its files as they
+/// are sent, four bytes for each three. None where neither is known.
+fn length(message: &Message) -> Option<u64> {
+    message.size.or_else(|| match &message.attachments {
+        Attachments::Listed(listed) | Attachments::Read(listed) => {
+            let files: u64 = listed.iter().map(|file| file.size).sum();
+            Some(files.saturating_add(files / 3))
+        }
+        Attachments::Unlisted { .. } => None,
+    })
 }
 
 /// Downloads a message through `session`: whole, read; or its source.

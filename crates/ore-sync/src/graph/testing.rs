@@ -86,6 +86,13 @@ struct Kept {
     files: Vec<File>,
 }
 
+impl Kept {
+    /// How many bytes it is kept in, with the files added to it.
+    fn size(&self) -> usize {
+        self.source.len() + self.files.iter().map(|file| file.data.len()).sum::<usize>()
+    }
+}
+
 /// A file added to a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct File {
@@ -373,6 +380,7 @@ impl State {
         let header = ore_mime::headers::Headers::parse(&kept.source[..ore_mime::part::header_boundary(&kept.source).0]);
         property("String 0x1045", header.get("List-Unsubscribe").map(str::to_owned));
         property("String {00020386-0000-0000-C000-000000000046} Name List-Id", summary.list_id.clone());
+        property("Integer 0xe08", Some(kept.size().to_string()));
         let preview =
             String::from_utf8_lossy(&kept.source[ore_mime::part::header_boundary(&kept.source).1..]).trim().to_owned();
         Some(json!({

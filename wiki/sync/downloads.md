@@ -44,8 +44,9 @@ sync บอกแค่หัวเมลกับโครงของมัน
   ([สิ่งที่ server มี](server-copy.md)) และ `Bodies` ซึ่งจำว่าถือ body ของ version ไหน ขอ disk ใหม่ ได้ว่าไม่มี จึงดาวน์โหลด. ระหว่างนั้นแสดงของเดิม
   (`Stage::Outdated`) ไม่ใช่หน้าว่าง; server ให้ไม่ได้ก็แสดงของเดิมต่อ (`Stale`) แล้วลองใหม่เมื่อถูกเปิดอีกครั้งหรือไปถึง server ใหม่.
   version ขยับระหว่างที่ worker กำลังดาวน์โหลด (`Downloads::take_in`) → ที่ได้มาอาจเป็นของก่อนแก้ จึงทิ้งแล้วขอใหม่
-- ความยาวของฉบับ (`fetches_ahead`): ขนาดที่ server บอก (`Message::size`), ไม่บอก → ผลรวมของไฟล์ที่บอก คิดแบบ base64, มีไฟล์แต่ไม่รู้ขนาด
-  (`Unlisted { files: true }`) → ถือว่ายาว
+- ความยาวของฉบับ (`length`): ขนาดที่ server บอก (`Message::size`), ไม่บอก → ผลรวมของไฟล์ที่บอก คิดแบบ base64, ไม่รู้ทั้งสอง (เมลจาก Outlook ที่เก็บก่อน Ore
+  ถามขนาด) → เดาตามว่าจะใช้ทำอะไร: ดึงล่วงหน้าและแซงได้ถ้า server ไม่ได้บอกว่ามีไฟล์ (`fetches_ahead`) แต่ถูกแซงได้เสมอ (`may_be_long`) เพราะ Outlook ไม่นับไฟล์ที่
+  ส่งแบบ inline ว่าเป็นไฟล์
 - ไม่ลองเลยระหว่างที่ account รอผู้ใช้ sign in ใหม่ (`State::waits_for_sign_in`: `SignedOut`, หยุดพักเพราะ `SignInRefused`)
   — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed(STOPPED)`;
   account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`

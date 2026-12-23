@@ -142,6 +142,35 @@ fn only_a_long_message_is_passed_and_only_by_what_someone_waits_for() {
 }
 
 #[test]
+fn a_message_of_a_length_its_server_didnt_say_is_passed_and_passes_unless_it_carries_files() {
+    let mut mail = downloading(&[("unsaid", 900), ("plain", 900), ("files", 900)]);
+    for (remote, files) in [("unsaid", false), ("plain", false), ("files", true)] {
+        let listed = ParsedMessage::parse(WHOLE).listed(RemoteRef::new(remote), Timestamp::UNIX_EPOCH);
+        let message_id = Some(format!("<{remote}@example.com>"));
+        let attachments = Attachments::Unlisted { files };
+        let header = Header {
+            mailboxes: vec![RemoteMailboxId::new("INBOX")],
+            subject: "Said less of".to_owned(),
+            message_id,
+            size: None,
+            attachments,
+            ..listed
+        };
+        let changes = ChangeSet { upserts: vec![header], ..ChangeSet::new(SyncScope::Account) };
+        mail.store.apply_changes(ACCOUNT, changes).unwrap();
+    }
+    let hold = mail.server.hold(RemoteRef::new("unsaid"));
+    mail.want("unsaid", Wanted::Now);
+    assert_eq!(mail.look(), [""; 0]);
+    mail.want("files", Wanted::Now);
+    assert_eq!(mail.look(), [""; 0]);
+    mail.want("plain", Wanted::Now);
+    assert_eq!(mail.next(), ["plain"]);
+    drop(hold);
+    assert_eq!(mail.rest(), ["unsaid", "files"]);
+}
+
+#[test]
 fn long_messages_someone_waits_for_go_one_after_the_other() {
     let mut mail = downloading(&[("big", 2 * LONG), ("bigger", 3 * LONG), ("small", 900)]);
     let hold = mail.server.hold(RemoteRef::new("big"));

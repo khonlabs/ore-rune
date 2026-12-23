@@ -32,7 +32,30 @@ mod property {
     /// `List-Id`, where Exchange keeps it among the internet header fields the message came with.
     pub const LIST_ID: &str = "String {00020386-0000-0000-C000-000000000046} Name List-Id";
 
-    pub const ALL: [&str; 5] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID];
+    /// How many bytes Exchange keeps the message in (PidTagMessageSize): its text and its files, as
+    /// they are rather than as they are sent, so somewhat fewer than its source is long.
+    pub const SIZE: &str = "Integer 0x0E08";
+
+    pub const ALL: [&str; 6] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID, SIZE];
+
+    /// Whether `answered` is the property `asked`: Graph writes a tag its own way in what it
+    /// answers, `Integer 0xe08` for `Integer 0x0E08`.
+    pub fn is_same(answered: &str, asked: &str) -> bool {
+        answered.eq_ignore_ascii_case(asked)
+            || match (tagged(answered), tagged(asked)) {
+                (Some((answered, its_tag)), Some((asked, tag))) => {
+                    its_tag == tag && answered.eq_ignore_ascii_case(asked)
+                }
+                _ => false,
+            }
+    }
+
+    /// A property's type and its tag, when it goes by a tag.
+    fn tagged(id: &str) -> Option<(&str, u32)> {
+        let (kind, tag) = id.split_once(' ')?;
+        let digits = tag.strip_prefix("0x").or_else(|| tag.strip_prefix("0X"))?;
+        Some((kind, u32::from_str_radix(digits, 16).ok()?))
+    }
 }
 
 /// A message as Graph describes it: as much as the request asked for of it.
@@ -118,7 +141,7 @@ impl Message {
     fn property(&self, id: &str) -> Option<&str> {
         self.single_value_extended_properties
             .iter()
-            .find(|property| property.id.eq_ignore_ascii_case(id))
+            .find(|property| property::is_same(&property.id, id))
             .and_then(|property| property.value.as_deref())
     }
 
@@ -205,7 +228,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         in_reply_to: first_id(message.property(property::IN_REPLY_TO)),
         references: message.property(property::REFERENCES).map(message_ids).map(trim_references).unwrap_or_default(),
         thread_hint: message.conversation_id.clone(),
-        size: None,
+        size: message.property(property::SIZE).and_then(|size| size.trim().parse().ok()),
         list_id: message.property(property::LIST_ID).map(single_line).filter(|id| !id.trim().is_empty()),
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),

@@ -20,7 +20,10 @@ sources:
   - เมล (`messages`) — header จาก field ของ Graph (ผู้ส่ง ผู้รับ subject preview, `isRead`/`flag`/`isDraft` → SEEN/FLAGGED/DRAFT)
     + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน (และ `List-Unsubscribe`, `0x1045`, ที่บอกว่าเป็นเมล
     bulk ให้เดาหมวด); Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
-    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ. draft ได้ `changeKey` เป็น `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
+    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ; เมลที่มีแต่ไฟล์แบบ inline (Apple Mail ส่ง PDF แบบนี้)
+    [`hasAttachments` เป็น false](https://learn.microsoft.com/en-us/graph/api/resources/message) จึงยังไม่มีคลิปและไม่เจอด้วย `has:attachment` จนกว่าจะถูกอ่าน.
+    Graph ไม่มี field บอกขนาด จึงขอ `PidTagMessageSize` (`Integer 0x0E08`; Graph ตอบ id เป็น `Integer 0xe08` จึงเทียบด้วยค่า tag: `property::is_same`)
+    เป็น `Header::size`: byte ที่ Exchange เก็บ ไฟล์ไม่ได้เป็น base64 จึงน้อยกว่า source ที่ดาวน์โหลดราวหนึ่งในสี่. draft ได้ `changeKey` เป็น `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
     [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag) จึงรู้ว่าไฟล์หรือท้ายข้อความ
     อาจต่างจากที่อ่านไว้ แม้ subject และ preview เหมือนเดิม
   - อ่าน (`reading`) — ทีละ folder (`SyncScope::Mailbox`; `Account` → `Refused`), cursor `graph1:` + JSON (`back` = เวลาของฉบับ

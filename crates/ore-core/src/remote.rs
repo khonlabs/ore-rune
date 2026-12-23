@@ -175,8 +175,9 @@ pub struct Header {
     pub references: Vec<String>,
     /// The server's own conversation id, when it has one (Gmail's `threadId`).
     pub thread_hint: Option<String>,
-    /// How many bytes the whole message takes on the server (IMAP's RFC822.SIZE, Gmail's
-    /// `sizeEstimate`); None from a server that doesn't say.
+    /// How many bytes the whole message takes on the server: as it is sent (IMAP's RFC822.SIZE,
+    /// Gmail's `sizeEstimate`) or as it is kept (Outlook's, whose files aren't encoded there). None
+    /// where a server doesn't say.
     pub size: Option<u64>,
     /// The mailing list it came through, as its `List-Id` header names it.
     pub list_id: Option<String>,

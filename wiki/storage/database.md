@@ -35,7 +35,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
     ทีละตัว) — ไม่มีรูปแบบคือ NULL
   - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
-    จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source; Outlook ไม่บอก
+    จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source, Outlook ขนาดที่ Exchange
+    เก็บ (`PidTagMessageSize`)
   - filter และ address ที่ block ของ account: column `account.filters` (JSON, `filters.rs`) และ `account.blocked` (list) (V24)
   - mailing list ของเมล: column `message.list_id` (header `List-Id`; NULL = ไม่ได้มาทาง list หรือเก็บก่อนมี column นี้) —
     Outlook ให้เฉพาะเมื่อ Exchange เก็บ header นั้นไว้เป็น MAPI property
