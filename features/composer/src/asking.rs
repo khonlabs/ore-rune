@@ -104,6 +104,19 @@ impl Questions {
         }
     }
 
+    /// Tells the person `alert`, in place of one under its title they haven't read yet: how things stood
+    /// then is no news any more.
+    pub(crate) fn tell_anew(&mut self, alert: Alert) {
+        let shown = self.asked.as_mut().and_then(|asked| match asked {
+            Asking::Alert(shown) => Some(shown),
+            _ => None,
+        });
+        match shown.into_iter().chain(&mut self.waiting).find(|unread| unread.title == alert.title) {
+            Some(unread) => *unread = alert,
+            None => self.tell(alert),
+        }
+    }
+
     /// What is asked is answered, or asked no more: what it was. The next thing there is to tell takes
     /// its place.
     pub(crate) fn settle(&mut self) -> Option<Asking> {
@@ -332,6 +345,14 @@ pub(crate) fn stop_asking<H: ComposerHost>(host: &mut H, id: ComposerId) {
 pub(crate) fn ask<H: ComposerHost>(host: &mut H, id: ComposerId, asking: Asking) {
     if let Some(composer) = host.dock_mut().composer_mut(id) {
         composer.questions.ask(asking);
+    }
+}
+
+/// Has composer `id` tell the person `alert`, in place of what it had to tell of the same before
+/// ([`Questions::tell_anew`]).
+pub(crate) fn tell_anew<H: ComposerHost>(host: &mut H, id: ComposerId, alert: Alert) {
+    if let Some(composer) = host.dock_mut().composer_mut(id) {
+        composer.questions.tell_anew(alert);
     }
 }
 

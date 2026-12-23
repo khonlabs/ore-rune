@@ -13,7 +13,7 @@
 use ore_core::{Account, AccountId, MailStore, MailboxRole, MessageId};
 
 use crate::answering::Carrying;
-use crate::asking::{Alert, Asking, stop_asking, tell};
+use crate::asking::{Alert, Asking, stop_asking, tell_anew};
 use crate::autosave::{Effect, Event};
 use crate::dock::{Composer, ComposerId, Opened};
 use crate::{ComposerHost, save, start};
@@ -62,7 +62,7 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
             (true, false) => moved.clone(),
             (false, _) => format!("The account of the message this one forwards has been removed. {without}"),
         };
-        tell(host, id, Alert::new("Account Removed", message));
+        tell_anew(host, id, Alert::new("Account Removed", message));
     }
 }
 
@@ -188,7 +188,7 @@ fn leave_what_went<H: ComposerHost>(host: &mut H) -> bool {
                 "{address} is no longer one of this account’s addresses. The message will be sent from {} instead.",
                 account.email
             );
-            tell(host, id, Alert::new("From Address Unavailable", message));
+            tell_anew(host, id, Alert::new("From Address Unavailable", message));
         }
     }
     changed

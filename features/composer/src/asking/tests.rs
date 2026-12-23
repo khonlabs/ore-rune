@@ -35,6 +35,20 @@ fn what_there_is_to_tell_waits_for_what_is_asked_and_comes_in_turn() {
 }
 
 #[test]
+fn what_changed_again_before_it_was_read_is_told_once_as_it_is_now() {
+    let told = |message: &str| Alert::new("Account Removed", message);
+    let mut questions = Questions::default();
+    questions.tell_anew(told("It goes from work instead."));
+    questions.tell(alert("Couldn’t Attach"));
+    questions.tell_anew(told("There is no other to send it from."));
+    let Some(Asking::Alert(first)) = questions.settle() else { panic!("an alert") };
+    assert_eq!(first, told("There is no other to send it from."));
+    assert_eq!(title(&questions), Some("Couldn’t Attach"), "what else there is to tell is still told");
+    questions.settle();
+    assert!(questions.asked().is_none());
+}
+
+#[test]
 fn an_alert_not_read_yet_comes_back_after_what_the_person_turned_to() {
     let mut questions = Questions::default();
     questions.tell(alert("First"));
