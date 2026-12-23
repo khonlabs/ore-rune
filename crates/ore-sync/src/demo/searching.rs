@@ -1,8 +1,8 @@
 //! Searching the demo server, as one part, the whole account: its own simple search, as a real
 //! server has its own, never Ore's. A word is found where its text holds it, in any case: its
-//! headers, or the words of its body. A page lists at most its limit of hits new to Ore, newest
-//! first; the hits Ore holds come with them. A message changed since the version sync has read up
-//! to that Ore lacks is new mail, left for sync to bring.
+//! headers, the names of its files, or the words of its body. A page lists at most its limit of
+//! hits new to Ore, newest first; the hits Ore holds come with them. A message changed since the
+//! version sync has read up to that Ore lacks is new mail, left for sync to bring.
 //!
 //! Where the next page starts is the last hit a page covered, written `<second> <name>`.
 
@@ -104,11 +104,12 @@ fn holds<'k>(kept: &Kept, term: &Term, body: &dyn Fn() -> &'k str) -> bool {
     let people = |addresses: &[ore_core::Address]| {
         addresses.iter().map(|a| format!("{} <{}>", a.name, a.email)).collect::<Vec<_>>().join(", ")
     };
+    let files = || header.attachments.listed().iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("\n");
     let text = match term.field {
         Field::Any => {
             let senders = people(std::slice::from_ref(&header.from));
             let recipients = people(&[header.to.as_slice(), &header.cc, &header.bcc].concat());
-            format!("{}\n{senders}\n{recipients}\n{}", header.subject, body())
+            format!("{}\n{senders}\n{recipients}\n{}\n{}", header.subject, files(), body())
         }
         Field::From => people(std::slice::from_ref(&header.from)),
         Field::To => people(&header.to),
@@ -116,7 +117,7 @@ fn holds<'k>(kept: &Kept, term: &Term, body: &dyn Fn() -> &'k str) -> bool {
         Field::Bcc => people(&header.bcc),
         Field::Subject => header.subject.clone(),
         Field::List => header.list_id.clone().unwrap_or_default(),
-        Field::Filename => header.attachments.listed().iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("\n"),
+        Field::Filename => files(),
     };
     let value = if term.field == Field::List { list_id(&term.value) } else { term.value.clone() };
     text.to_lowercase().contains(&value.to_lowercase())

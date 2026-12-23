@@ -15,13 +15,13 @@ pub fn fold(text: &str) -> String {
 
 /// Where each of `words` occurs in `text`, as byte ranges of `text`, in order of position.
 /// Overlapping matches are merged, so marking them never marks a character twice.
-pub fn word_ranges(words: &[String], text: &str) -> Vec<Range<usize>> {
+pub fn word_ranges(words: &[Needle], text: &str) -> Vec<Range<usize>> {
+    if words.is_empty() {
+        return Vec::new();
+    }
     let traced = Traced::new(text);
-    let mut ranges: Vec<Range<usize>> = words
-        .iter()
-        .filter_map(|w| Needle::new(w, Reach::Prefix))
-        .flat_map(|needle| traced.folded.find(&needle).map(|r| traced.original(r)).collect::<Vec<_>>())
-        .collect();
+    let mut ranges: Vec<Range<usize>> =
+        words.iter().flat_map(|needle| traced.folded.find(needle).map(|r| traced.original(r))).collect();
     ranges.sort_by_key(|r| r.start);
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {

@@ -152,6 +152,7 @@ fn flags_files_and_dates_narrow_what_is_found() {
     assert_eq!(found("is:flagged"), "m2");
     assert_eq!(found("has:attachment"), "m3");
     assert_eq!(found("filename:report"), "m3");
+    assert_eq!(found("report"), "m3", "a word finds what files are called, as Gmail’s does");
     assert_eq!(found("after:2026/12/06 before:2026/12/08"), "m2", "the days the mail came, in the person’s zone");
 }
 

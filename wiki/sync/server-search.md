@@ -28,7 +28,9 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   scope; Flagged = All Mail + `is:flagged`; `label:`/`in:` ที่ไม่ใช่ role = mailbox Custom ของ account ที่ `search::names` ตรง
 (ชื่อหรือ path, ไม่สนตัวพิมพ์, เว้นวรรค `/` `_` พิมพ์เป็น `-` แบบ Gmail); `larger:`/`smaller:` ส่งเป็น bytes
 (IMAP `LARGER`/`SMALLER`, Gmail `larger:`/`smaller:`, Outlook KQL `size:a..b`); store ตัดสินเองเมื่อรู้ขนาด — hit ของ server
-ที่ยังไม่รู้ขนาดผ่าน (`Matcher::admits`), เมลในเครื่องที่ไม่รู้ขนาดไม่ผ่าน (`matches`); None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent`
+ที่ยังไม่รู้ขนาดผ่าน (`Matcher::admits`), เมลในเครื่องที่ไม่รู้ขนาดมีแค่ขนาดของไฟล์ให้ตัดสิน (ดู [ค้นหา](../mail/search.md));
+คำธรรมดาหาในที่เดียวกับที่ store หา เท่าที่ server ทำได้: Gmail หาในชื่อไฟล์เองอยู่แล้ว, Outlook ต้องขอเพิ่ม (ดู [Outlook](outlook.md)), IMAP `TEXT`
+แล้วแต่ server ว่าจะหาใน header ของ part ไหม; None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent`
 ที่ไม่มี Sent บน server หรือ label ที่ไม่มี);
   query ที่ส่งมีเฉพาะสิ่งที่ server นั้นตัดสินได้ (`asked_of`): หมวดเฉพาะ server ที่จัดเมลเอง (`Provider::sorts_mail`: Gmail ทั้งสองทาง),
   importance เฉพาะ server แบบนั้นที่มี mailbox Important, ไม่ส่ง muted; hit ที่ได้มา store ตัดสินซ้ำด้วย query เต็ม (`stands`). None ด้วยเมื่อ
@@ -41,7 +43,7 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   (`Matcher::admits`: ยังไม่อ่าน, flag, ไฟล์, วันที่ — คำเป็นเรื่องของ server) กับผลของมันเอง ไม่เอาที่เก่ากว่า frontier
 - **`Session::search(search, found)`** — หน้าหนึ่ง ใหม่สุดก่อน ไม่เปลี่ยนอะไรบน server; query ที่ server ค้นไม่ได้ → `Refused`
   - IMAP: ดู [IMAP › ค้น](imap.md); demo: `DemoServer` ค้นเองแบบง่าย ๆ (ไม่ใช้ matcher ของ Ore — แบบที่ server จริงมีของมันเอง):
-    คำอยู่ใน header หรือคำของ body (ไม่สนตัวพิมพ์), ไม่รวม Trash/Junk เว้นแต่ `Anywhere`, หน้าละ `limit` hit ใหม่ ใหม่สุดก่อน,
+    คำอยู่ใน header, ชื่อไฟล์ หรือคำของ body (ไม่สนตัวพิมพ์), ไม่รวม Trash/Junk เว้นแต่ `Anywhere`, หน้าละ `limit` hit ใหม่ ใหม่สุดก่อน,
     token = hit สุดท้ายที่หน้าครอบ `<วินาที> <ชื่อ>`; เมลที่เปลี่ยนหลัง version ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync;
     token อ่านไม่ออก → `Garbled`
 - **app (`app/sync/searching`)** — `Searching`: การค้นปัจจุบัน + worker ค้นต่อ account (`Searcher`: session ของมันเอง จาก

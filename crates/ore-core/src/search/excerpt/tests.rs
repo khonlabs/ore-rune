@@ -1,7 +1,8 @@
 use super::*;
+use crate::search::Reach;
 
-fn words(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| (*w).to_owned()).collect()
+fn words(words: &[&str]) -> Vec<Needle> {
+    words.iter().map(|w| Needle::new(w, Reach::Prefix).expect("a word")).collect()
 }
 
 #[test]

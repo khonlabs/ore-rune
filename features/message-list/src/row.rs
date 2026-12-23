@@ -1,9 +1,11 @@
+mod found;
+
 use std::rc::Rc;
 
 use ore_core::density::Density;
-use ore_core::search::word_ranges;
+use ore_core::search::{Needle, word_ranges};
 use ore_core::selection::Event as Choice;
-use ore_core::{Gathered, MailStore, Message, MessageId, Scope, Timestamp};
+use ore_core::{Attachment, Gathered, MailStore, Message, MessageId, Scope, Timestamp};
 use ore_ui::face::{self, Face};
 use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{Color, El, Mods, PointerPress, TextStyle, Tx, col, el, icon, row, text};
@@ -11,17 +13,11 @@ use rune_kit::Kit;
 
 use crate::search::Marks;
 use crate::{MessageListHost, as_chosen, carrying, chosen_in, hover, row_height};
+use found::{Found, Line};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
     format!("message-{}", id.0)
-}
-
-/// What a search result marks: the words of each part in bold, and the excerpt of the body
-/// where it has them, once cut, in place of the preview.
-struct Found<'a> {
-    marks: &'a Marks,
-    excerpt: Option<&'a str>,
 }
 
 /// The row of `id`. A virtual row is built lazily, so it looks its message up again rather than
@@ -36,10 +32,6 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
         return el().h(row_height(density));
     };
     let list = host.message_list();
-    let found = list
-        .search
-        .shown()
-        .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
     // The message chosen of it: its own, or one of the conversation it stands for.
     let chosen_as = chosen_in(host, id);
     let chosen = chosen_as.is_some_and(|message| host.selection().contains(message));
@@ -68,12 +60,13 @@ pub(crate) fn build<H: MessageListHost>(host: &H, id: MessageId, scheme: &Rc<Sch
         .collect();
     let face = hover::face::<H>(id, face, face_size, look.checked, &scheme.kit);
     let actions = hover::actions(host, message, &gist, density, &scheme.kit);
+    let found = list.search.shown().map(|found| Found::new(message, &gist.sender, &found.marks, &list.excerpts));
     let said = Said { message, gist: &gist, found, scheme, now };
     let lines = match density {
         Density::Full => said.full(),
         Density::Compact => said.compact(),
     };
-    let content = frame::<H>(message, &gist, look, face, lines, density, &scheme.kit).child(actions);
+    let content = frame::<H>(id, said.name(), look, face, lines, density, &scheme.kit).child(actions);
     let row = carrying::source::<H>(content, id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
@@ -175,7 +168,8 @@ impl Said<'_> {
 
     /// Compact, one line, as Gmail's and Superhuman's: who wrote in a column of their own, the
     /// subject with the start of what it says after it in the faint ink, what it is marked as, and
-    /// when. The subject keeps its room; the preview has what is left.
+    /// when. The subject keeps its room and the preview has what is left; but the file a search
+    /// found it by, which says why it is here, keeps up to half of theirs.
     fn compact(&self) -> El {
         let m = self.message;
         let sender = row()
@@ -187,26 +181,45 @@ impl Said<'_> {
             .center_y()
             .child(self.sender().shrink())
             .children(self.count());
+        let preview = match self.file_found() {
+            Some(_) => self.preview().max_w_frac(FILE_SHARE),
+            None => self.preview().grow(1.0).min_w(0.0),
+        };
         let said = row()
             .grow(1.0)
             .min_w(0.0)
             .gap(space::SM)
             .center_y()
             .child(self.subject_line().shrink().min_w(0.0))
-            .child(self.preview().grow(1.0).min_w(0.0));
+            .child(preview);
         row().grow(1.0).shrink().min_w(0.0).gap(space::SM).center_y().child(sender).child(said).children(self.ends())
     }
 
-    /// The start of what it says, in the faint ink: where a search found its words in the body,
-    /// the excerpt round them in its place.
+    /// The file a search found it by, where the row names one.
+    fn file_found(&self) -> Option<&Attachment> {
+        match self.found.as_ref()?.line {
+            Line::File { file, .. } => Some(file),
+            Line::Says(_) => None,
+        }
+    }
+
+    /// The start of what it says, in the faint ink; or what a search found it by ([`Found`]).
     fn preview(&self) -> El {
         let k = &self.scheme.kit;
-        let body = self.found.as_ref().and_then(|found| found.excerpt).unwrap_or(&self.message.preview);
-        self.marked(|marks| &marks.body, body).font(k.ty.small).color(k.c.text_faint).truncate()
+        let faint = |line: El| line.font(k.ty.small).color(k.c.text_faint).truncate();
+        match self.found.as_ref().map(|found| &found.line) {
+            None => faint(text(self.message.preview.clone())),
+            Some(Line::Says(says)) => faint(self.marked(|marks| &marks.body, says)),
+            Some(Line::File { name, .. }) => row()
+                .gap(space::XS)
+                .center_y()
+                .child(icon(&icons::PAPERCLIP, MARK).color(k.c.icon_muted))
+                .child(faint(self.marked(|marks| &marks.files, name)).shrink().min_w(0.0)),
+        }
     }
 
     /// What closes the row's first line: a clock while any of it is scheduled, a paperclip while it
-    /// carries files, what it is marked as, and when it came.
+    /// carries files it doesn't name, what it is marked as, and when it came.
     fn ends(&self) -> impl Iterator<Item = El> {
         self.scheduled().into_iter().chain(self.files()).chain(self.marks()).chain([self.date()])
     }
@@ -270,10 +283,11 @@ impl Said<'_> {
             .child(self.marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate().shrink().min_w(0.0))
     }
 
-    /// A paperclip while it carries files.
+    /// A paperclip while it carries files, unless one stands by the file it names.
     fn files(&self) -> Option<El> {
         let c = &self.scheme.kit.c;
-        self.gist.files.then(|| icon(&icons::PAPERCLIP, MARK).color(c.icon_muted).label("Has attachments"))
+        (self.gist.files && self.file_found().is_none())
+            .then(|| icon(&icons::PAPERCLIP, MARK).color(c.icon_muted).label("Has attachments"))
     }
 
     fn date(&self) -> El {
@@ -287,8 +301,37 @@ impl Said<'_> {
         if self.gist.unread { (k.ty.ui_medium, k.c.text_base) } else { (k.ty.ui, k.c.text_muted) }
     }
 
+    /// What the row is called to assistive technology: who wrote and what about, and in words all
+    /// that its ring, its marks and its chips say to the eye.
+    fn name(&self) -> String {
+        let Gist { sender, count, unread, flagged, important, files, scheduled, labels } = self.gist;
+        let mut name = if *unread { "Unread, ".to_owned() } else { String::new() };
+        name.push_str(&format!("{sender}, {}", self.message.display_subject()));
+        if *count > 1 {
+            name.push_str(&format!(", {count} messages"));
+        }
+        match self.file_found() {
+            Some(file) => name.push_str(&format!(", has {}", file.name)),
+            None if *files => name.push_str(", has attachments"),
+            None => {}
+        }
+        if *important == Some(true) {
+            name.push_str(", important");
+        }
+        if *flagged {
+            name.push_str(", flagged");
+        }
+        if scheduled.is_some() {
+            name.push_str(", scheduled");
+        }
+        if !labels.is_empty() {
+            name.push_str(&format!(", labelled {}", labels.join(", ")));
+        }
+        name
+    }
+
     /// `line` with the words a search found in it, of the part `words` names, in bold.
-    fn marked(&self, words: fn(&Marks) -> &[String], line: &str) -> El {
+    fn marked(&self, words: fn(&Marks) -> &[Needle], line: &str) -> El {
         let marks = self.found.as_ref().map(|found| word_ranges(words(found.marks), line)).unwrap_or_default();
         widgets::marked_text(line.to_owned(), &marks)
     }
@@ -298,13 +341,16 @@ impl Said<'_> {
 const SENDER_COLUMN: f32 = 20.0 * space::GRID;
 /// The most of a compact row the sender's column takes, so a narrow list keeps room for subjects.
 const SENDER_SHARE: f32 = 1.0 / 3.0;
+/// The most of what a compact row says that the file a search found it by takes.
+const FILE_SHARE: f32 = 0.5;
 /// How large the glyphs at the end of a row's first line are: the paperclip and the marks.
 const MARK: f32 = 12.0;
 
-/// Row `m` as it looks, its `lines` beside its sender's `face`, standing out as `look` says.
+/// The row of `id`, called `name`, as it looks: its `lines` beside its sender's `face`, standing
+/// out as `look` says.
 fn frame<H: MessageListHost>(
-    m: &Message,
-    gist: &Gist,
+    id: MessageId,
+    name: String,
     look: Look,
     face: El,
     lines: El,
@@ -312,25 +358,6 @@ fn frame<H: MessageListHost>(
     k: &Kit,
 ) -> El {
     let c = &k.c;
-    let (sender, subject) = (gist.sender.as_str(), m.display_subject());
-    let id = m.id;
-    // The ring says a row is unread to the eye; its name says so to assistive technology.
-    let mut name = if gist.unread { format!("Unread, {sender}, {subject}") } else { format!("{sender}, {subject}") };
-    if gist.count > 1 {
-        name = format!("{name}, {} messages", gist.count);
-    }
-    if gist.important == Some(true) {
-        name = format!("{name}, important");
-    }
-    if gist.flagged {
-        name = format!("{name}, flagged");
-    }
-    if gist.scheduled.is_some() {
-        name = format!("{name}, scheduled");
-    }
-    if !gist.labels.is_empty() {
-        name = format!("{name}, labelled {}", gist.labels.join(", "));
-    }
     let mut r = row()
         .w_full()
         .h(row_height(density))

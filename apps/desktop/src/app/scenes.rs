@@ -275,6 +275,8 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // A search, its words found in bodies too, each row showing where.
     ("search", |s: &mut App| message_list::search_for(s, "providers")),
+    // A search that finds mail by what its files are called: each row names its file.
+    ("search-files", |s: &mut App| message_list::search_for(s, "pdf")),
     // Spam with a link that misleads and a picture on the web, both held back.
     ("junk", |s: &mut App| scene_reading(s, fixture::WORK_SPAM)),
     // A conversation opened up in full, its open message flagged.

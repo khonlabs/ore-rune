@@ -1,11 +1,11 @@
 //! (Tests only.) KQL, as far as Ore writes it, and what it finds: words and phrases in a message's
-//! sender, subject and text; the properties Ore names (`from:`, `to:`, `cc:`, `subject:`,
-//! `attachment:`, `hasAttachments:`); the days mail came from and before (`received>=`,
+//! sender, subject and body, and nowhere else; the properties Ore names (`from:`, `to:`, `cc:`,
+//! `recipients:`, `subject:`, `attachment:`, `hasAttachments:`); the days mail came from and before (`received>=`,
 //! `received<`, in UTC); groups in brackets; terms all of which find a message (`AND`, or nothing
 //! between), any of which do (`OR`), and those left out (`NOT`).
 
 use ore_core::{Address, TimeZone};
-use ore_mime::message::HeaderSummary;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_mime::part;
 
 use super::Kept;
@@ -141,9 +141,13 @@ fn found(property: &str, value: &str, kept: &Kept) -> bool {
         "from" => names(&summary.from),
         "to" => names(&summary.to),
         "cc" => names(&summary.cc),
+        "recipients" => names(&summary.to) || names(&summary.cc),
         "subject" => holds(&summary.subject),
         "attachment" => files.iter().any(|file| holds(file)),
-        "" => names(&summary.from) || holds(&summary.subject) || holds(&String::from_utf8_lossy(&kept.source)),
+        "" => {
+            let says = ParsedMessage::parse(&kept.source).content().body.plain;
+            names(&summary.from) || holds(&summary.subject) || holds(&says)
+        }
         property => panic!("a property Ore doesn't write: {property}"),
     }
 }

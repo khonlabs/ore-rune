@@ -78,7 +78,7 @@ impl Term {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Field {
-    /// Anywhere: subject, people, body.
+    /// Anywhere: subject, people, body, the names of files.
     Any,
     From,
     To,
@@ -208,18 +208,10 @@ impl SearchQuery {
             || (self.clauses.is_empty() && self.has_filters())
     }
 
-    /// The words a result marks as matched in `field` (`Any` for the body): each positive term's
-    /// words, a phrase whole. Free text counts in every field. One character would mark most of
-    /// a line, so it marks nothing.
-    pub fn shown_words(&self, field: Field) -> Vec<String> {
-        self.terms()
-            .filter(|t| !t.negated && (t.field == Field::Any || t.field == field))
-            .flat_map(
-                |t| {
-                    if t.phrase { vec![t.value.clone()] } else { text::words(&t.value).map(str::to_owned).collect() }
-                },
-            )
-            .filter(|w| w.chars().count() > 1)
-            .collect()
+    /// The words and phrases a result marks as found in `field` (`Any` for the body): what the
+    /// query looks for there, free text in every field. One character would mark most of a line,
+    /// so it marks nothing.
+    pub fn shown_words(&self, field: Field) -> Vec<Needle> {
+        matcher::shown_words(self, field)
     }
 }

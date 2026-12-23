@@ -602,9 +602,12 @@ pub fn found<H: MessageListHost>(host: &mut H, asked: BodySearch, hits: BodyHits
 }
 
 /// Takes in the excerpts cut for `request`, one for each of its messages. True when a row shows
-/// one it didn't.
+/// something else for it: an excerpt, or, where the body hasn't the words, the file that has them.
 pub fn excerpts_cut<H: MessageListHost>(host: &mut H, request: ExcerptRequest, cut: Vec<Option<String>>) -> bool {
-    host.message_list_mut().excerpts.cut(request, cut)
+    let store = host.store();
+    let has_files = |id: &MessageId| store.message(*id).is_some_and(Message::has_files);
+    let shows = request.messages().iter().zip(&cut).any(|(id, excerpt)| excerpt.is_some() || has_files(id));
+    host.message_list_mut().excerpts.cut(request, cut) && shows
 }
 
 /// Finds a search's words in bodies again when the store's text changed since they were found;

@@ -195,15 +195,14 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
     let mut held: Vec<String> = Vec::new();
     let mut left_out: Vec<String> = Vec::new();
     for group in &query.clauses {
-        match group.as_slice() {
-            [] => {}
-            [term] if term.negated => left_out.push(kql_term(term)?),
-            [term] => held.push(kql_term(term)?),
-            terms => {
-                let terms = terms.iter().map(kql_term).collect::<Result<Vec<_>, _>>()?;
-                held.push(format!("({})", terms.join(" OR ")));
-            }
-        }
+        let terms = group.iter().map(kql_terms).collect::<Result<Vec<_>, _>>()?.concat();
+        let any = match terms.as_slice() {
+            [] => continue,
+            [term] => term.clone(),
+            terms => format!("({})", terms.join(" OR ")),
+        };
+        // A word left out stands in a group of its own.
+        if group.iter().any(|term| term.negated) { left_out.push(any) } else { held.push(any) }
     }
     let day = |at: Timestamp, by: i64| {
         Timestamp::from_second(at.as_second() + by).ok().map(|at| at.to_zoned(TimeZone::UTC).date().to_string())
@@ -244,20 +243,22 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
     }))
 }
 
-/// `term` in KQL, without its sign: one excluded is said so by where it stands. Refused for a
-/// mailing list, which KQL has no word for.
-fn kql_term(term: &Term) -> Result<String, ServerError> {
-    let property = match term.field {
-        Field::Any => "",
-        Field::From => "from:",
-        Field::To => "to:",
-        Field::Cc => "cc:",
-        Field::Bcc => "bcc:",
-        Field::Subject => "subject:",
-        Field::Filename => "attachment:",
+/// `term` in KQL, any of these finding what it does, without its sign: one excluded is said so by
+/// where it stands. Refused for a mailing list, which KQL has no word for.
+fn kql_terms(term: &Term) -> Result<Vec<String>, ServerError> {
+    let properties: &[&str] = match term.field {
+        // Alone, a word is looked for in the sender, the subject and the body.
+        Field::Any => &["", "recipients:", "attachment:"],
+        Field::From => &["from:"],
+        Field::To => &["to:"],
+        Field::Cc => &["cc:"],
+        Field::Bcc => &["bcc:"],
+        Field::Subject => &["subject:"],
+        Field::Filename => &["attachment:"],
         Field::List => return Err(ServerError::Refused("Outlook can’t search by mailing list.".to_owned())),
     };
-    Ok(format!("{property}{}", kql_value(&term.value, term.phrase)))
+    let value = kql_value(&term.value, term.phrase);
+    Ok(properties.iter().map(|property| format!("{property}{value}")).collect())
 }
 
 /// `value` as KQL reads it as it is: quoted when it is a phrase, or holds what KQL would read
