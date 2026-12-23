@@ -6,14 +6,14 @@ use std::sync::mpsc::Receiver;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use ore_calendar::event::{Conference, EntryKind, EntryPoint, Reminder};
+use ore_calendar::event::{Conference, EntryKind, EntryPoint, Reminder, Reminders};
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::{Calendar, CalendarId, CalendarStore, Event, EventId, EventTime};
 use ore_core::AccountId;
 use rune::Runtime;
 use rune_notify::Notification;
 
-use super::{AHEAD, Alerts, Followed, SNOOZE};
+use super::{AHEAD, Alerts, Followed, SNOOZE, Standing};
 use crate::app::notify::{Asked, MemoryNotifier};
 use crate::app::{App, Half};
 use crate::testing::{demo, settle, window};
@@ -64,6 +64,11 @@ fn calendars(events: Vec<Event>) -> CalendarStore {
 /// What the alerts come to at `now`, on.
 fn follow(alerts: &mut Alerts, calendars: &CalendarStore, now: &str) -> Followed {
     alerts.follow(calendars, true, at(now), &TimeZone::UTC)
+}
+
+/// The person puts the alert of the meeting `remote` off at `now`.
+fn snooze(alerts: &mut Alerts, calendars: &CalendarStore, remote: &str, now: &str) {
+    alerts.snooze(&calendars.alerting(&id(remote)).unwrap(), at(now));
 }
 
 /// The alert of the meeting `remote`, saying `when` it is and how soon.
@@ -118,14 +123,14 @@ fn a_snoozed_alert_shows_again_saying_how_soon_its_event_starts_then() {
     follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
     assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
 
-    alerts.snooze(id("Stand-up"), at("2026-12-07T09:51:00Z"));
+    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
     let waiting = follow(&mut alerts, &calendars, "2026-12-07T09:51:00Z");
     assert_eq!(waiting.post, []);
     assert_eq!(waiting.next, Some(at("2026-12-07T09:51:00Z") + SNOOZE), "wakes for the alert put off");
     let shown = follow(&mut alerts, &calendars, "2026-12-07T09:56:00Z");
     assert_eq!(shown.post, [told("Stand-up", "10:00 – 10:30 · In 4 minutes")]);
 
-    alerts.snooze(id("Stand-up"), at("2026-12-07T10:30:00Z"));
+    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T10:30:00Z");
     assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T10:35:00Z").post, [], "over by then");
 }
 
@@ -135,17 +140,15 @@ fn an_alert_put_off_isnt_shown_again_for_an_event_deleted_or_declined_meanwhile(
     let mut alerts = Alerts::default();
     follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
     assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
-    alerts.snooze(id("Stand-up"), at("2026-12-07T09:51:00Z"));
+    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
     put(&mut calendars, Vec::new(), vec![id("Stand-up")]);
     assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:56:00Z").post, []);
 }
 
 #[test]
 fn an_alert_showing_is_taken_back_once_its_event_goes_or_moves_before_it_starts() {
-    let early = Event {
-        reminders: ore_calendar::event::Reminders::Own(vec![Reminder::popup(60)]),
-        ..meeting("Planning", "2026-12-07T11:00:00Z")
-    };
+    let early =
+        Event { reminders: Reminders::Own(vec![Reminder::popup(60)]), ..meeting("Planning", "2026-12-07T11:00:00Z") };
     let mut calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z"), early]);
     let mut alerts = Alerts::default();
     follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
@@ -173,11 +176,120 @@ fn hiding_a_calendar_takes_back_its_alerts_and_stops_them() {
 }
 
 #[test]
+fn an_event_moved_nearer_once_its_alert_shows_is_told_of_anew_in_its_place() {
+    let mut calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
+    let mut alerts = Alerts::default();
+    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
+
+    put(&mut calendars, vec![meeting("Stand-up", "2026-12-07T09:58:00Z")], Vec::new());
+    let moved = follow(&mut alerts, &calendars, "2026-12-07T09:52:00Z");
+    assert_eq!(moved.post, [told("Stand-up", "09:58 – 10:28 · In 6 minutes")]);
+    assert_eq!(moved.take_back, Vec::<String>::new(), "the new alert is posted under the name of the first");
+}
+
+#[test]
+fn an_event_met_after_its_reminder_went_off_is_told_of_late_once_unless_it_has_started() {
+    let mut calendars = calendars(Vec::new());
+    let mut alerts = Alerts::default();
+    follow(&mut alerts, &calendars, "2026-12-07T08:00:00Z");
+    // Another change has the calendars looked at after the meeting's reminder, and before it comes.
+    put(&mut calendars, vec![meeting("Lunch", "2026-12-07T12:00:00Z")], Vec::new());
+    follow(&mut alerts, &calendars, "2026-12-07T09:52:00Z");
+
+    let tomorrow = Event {
+        reminders: Reminders::Own(vec![Reminder::popup(24 * 60)]),
+        ..meeting("Workshop", "2026-12-08T08:00:00Z")
+    };
+    let met = vec![meeting("Review", "2026-12-07T10:00:00Z"), meeting("Under way", "2026-12-07T09:53:00Z"), tomorrow];
+    put(&mut calendars, met, Vec::new());
+    let late = follow(&mut alerts, &calendars, "2026-12-07T09:54:00Z");
+    assert_eq!(late.post, [told("Review", "10:00 – 10:30 · In 6 minutes")], "not one its reminder is hours past");
+
+    put(&mut calendars, vec![meeting("Dinner", "2026-12-07T19:00:00Z")], Vec::new());
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:55:00Z").post, [], "told once");
+}
+
+#[test]
+fn an_event_with_no_length_is_alerted_of_at_its_start_and_again_when_put_off() {
+    let start = at("2026-12-07T10:00:00Z");
+    let pill = Event {
+        reminders: Reminders::Own(vec![Reminder::popup(0)]),
+        ..Event::new(WORK, "Take the pill", EventTime::timed(start, start, None))
+    };
+    let calendars = calendars(vec![pill]);
+    let mut alerts = Alerts::default();
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z").next, Some(start));
+    let due = follow(&mut alerts, &calendars, "2026-12-07T10:00:00.01Z").post;
+    assert_eq!(due.len(), 1, "it hasn’t ended before anyone could be told");
+
+    snooze(&mut alerts, &calendars, "Take the pill", "2026-12-07T10:01:00Z");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T10:06:00Z").post.len(), 1, "the person asked for it");
+}
+
+#[test]
+fn a_clock_set_back_has_what_it_passed_go_off_when_its_moment_comes() {
+    let calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
+    let mut alerts = Alerts::default();
+    // The clock was a day ahead.
+    follow(&mut alerts, &calendars, "2026-12-08T09:30:00Z");
+    let right = follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+    assert_eq!(right.next, Some(at("2026-12-07T09:50:00Z")), "looked at again at once, by the clock as it is");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
+}
+
+#[test]
+fn an_alert_put_off_isnt_shown_again_for_an_event_moved_meanwhile() {
+    let mut calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
+    let mut alerts = Alerts::default();
+    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
+    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
+    put(&mut calendars, vec![meeting("Stand-up", "2026-12-08T10:00:00Z")], Vec::new());
+    let moved = follow(&mut alerts, &calendars, "2026-12-07T09:56:00Z");
+    assert_eq!((moved.post, moved.take_back), (Vec::new(), Vec::new()), "its own reminder tells of it tomorrow");
+}
+
+#[test]
+fn a_reminder_that_goes_off_shows_an_alert_put_off_and_it_isnt_shown_again() {
+    let twice = Event {
+        reminders: Reminders::Own(vec![Reminder::popup(10), Reminder::popup(5)]),
+        ..meeting("Stand-up", "2026-12-07T10:00:00Z")
+    };
+    let calendars = calendars(vec![twice]);
+    let mut alerts = Alerts::default();
+    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
+    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:50:03Z");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:55:01Z").post.len(), 1, "its second reminder");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:55:03Z").post, [], "not again two seconds later");
+}
+
+#[test]
+fn another_zone_has_the_reminders_of_whole_days_go_off_by_its_clocks_at_once() {
+    let holiday = Event {
+        reminders: Reminders::Own(vec![Reminder::popup(7 * 60)]),
+        ..Event::new(WORK, "Holiday", EventTime::day(jiff::civil::date(2026, 12, 8)))
+    };
+    let calendars = calendars(vec![holiday]);
+    let mut alerts = Alerts::default();
+    let [bangkok, tokyo] = ["Asia/Bangkok", "Asia/Tokyo"].map(|zone| TimeZone::get(zone).unwrap());
+    // 17:00 in Bangkok is 10:00 UTC, in Tokyo 08:00.
+    let first = alerts.follow(&calendars, true, at("2026-12-07T07:30:00Z"), &bangkok);
+    assert_eq!(first.next, Some(at("2026-12-07T07:30:00Z") + AHEAD));
+    let there = alerts.follow(&calendars, true, at("2026-12-07T07:40:00Z"), &tokyo);
+    assert_eq!(there.next, Some(at("2026-12-07T08:00:00Z")));
+    assert_eq!(alerts.follow(&calendars, true, at("2026-12-07T08:00:01Z"), &tokyo).post.len(), 1);
+    let back = alerts.follow(&calendars, true, at("2026-12-07T08:05:00Z"), &bangkok);
+    assert_eq!(back.take_back, Vec::<String>::new(), "it is on the same day still");
+}
+
+#[test]
 fn alerts_turned_off_forget_what_was_put_off_and_start_over_when_turned_on() {
     let calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
     let mut alerts = Alerts::default();
     follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
-    alerts.snooze(id("Stand-up"), at("2026-12-07T09:40:00Z"));
+    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:40:00Z");
     assert_eq!(alerts.follow(&calendars, false, at("2026-12-07T09:41:00Z"), &TimeZone::UTC), Followed::default());
     let back = follow(&mut alerts, &calendars, "2026-12-07T09:55:00Z");
     assert_eq!(back.post, [], "neither the snoozed alert nor the reminder that went off while off");
@@ -241,6 +353,7 @@ fn join_opens_the_events_call_and_snooze_puts_its_alert_off_ore_staying_where_it
     assert_eq!(rt.state.half(), Half::Mail, "Ore stays where it is");
 
     click(&mut rt, &woken, &notifier, &standup, Some("snooze"));
-    assert_eq!(rt.state.alerts.snoozed.iter().map(|snoozed| &snoozed.id).collect::<Vec<_>>(), [&standup]);
+    let put_off = rt.state.alerts.told.iter().filter(|told| matches!(told.standing, Standing::PutOff { .. }));
+    assert_eq!(put_off.map(|told| &told.id).collect::<Vec<_>>(), [&standup]);
     assert_eq!(rt.state.half(), Half::Mail);
 }

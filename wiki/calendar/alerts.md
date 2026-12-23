@@ -17,18 +17,23 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
     ของ event ทั้งวันนับถอยบนนาฬิกาจากเที่ยงคืนแรก ("1 day before at 09:00" คือ 09:00 แม้คืนนั้นนาฬิกาเลื่อน)
   - ไม่เตือน: ปฏิทินที่ไม่แสดง, event ที่ยกเลิกหรือ decline, คำเชิญที่ยังไม่ตอบเมื่อ account ตั้งให้เตือนเฉพาะที่ตอบแล้ว;
     `alerting(id)` = occurrence ที่ยังเตือนอยู่ (ใช้กับ Snooze และการเก็บคืน)
-  - `look(reminders, now, zone) -> Look { due, next }`: `due` = ที่ถึงเวลาก่อน `now` (นับตั้งแต่ look ก่อน), occurrence ละอัน
-    (อันที่ถึงเวลาล่าสุด ใกล้เวลาเริ่มที่สุด) และไม่เอา occurrence ที่จบแล้ว — look ที่มาช้าหลังเครื่องหลับจึงไม่ท่วม; event ยาวศูนย์
-    จบทันทีที่เริ่ม จึงยังบอกได้อีก `A_MOMENT` (5 นาที) ไม่งั้น reminder ณ เวลาเริ่มไม่มีวันดัง; `next` =
-    reminder ถัดไป
+  - `look(reminders, now, zone) -> Look { due, next }`: `due` = ที่ถึงเวลาก่อน `now`, occurrence ละอัน (อันที่ถึงเวลาล่าสุด
+    ใกล้เวลาเริ่มที่สุด) และไม่เอา occurrence ที่จบแล้ว — look ที่มาช้าหลังเครื่องหลับจึงไม่ท่วม; `next` = reminder ถัดไป.
+    event ที่สั้นมากหรือยาวศูนย์ยังถูกบอกได้อีก `A_MOMENT` (5 นาที) หลังเริ่ม: look มาหลังเวลาเริ่มเสี้ยววินาทีเสมอ ไม่งั้น reminder
+    "ตอนเริ่ม" ของมันไม่เคยถูกบอก
   - `lead(occurrence, now, zone) -> Lead`: `Minutes(n)` (ปัดเป็นนาทีใกล้สุด, ติดลบเมื่อเริ่มแล้ว) | `Days(n)` (all-day: วันถึงวันแรก)
     — คำนวณตอนที่แสดง ไม่ใช่จาก lead ของ reminder: alert ที่มาช้าหรือ Snooze จึงบอกถูก
-- **app (`app/alerts`)** — `Alerts { following, snoozed, posted }`
-  - `Following`: `Off` | `On { since, due, revision }` — `follow(store, on, now, zone) -> Followed { post, take_back, next }`
-    ดูปฏิทินเมื่อถึง `due` หรือ `store.revision()` เปลี่ยน: บอก reminder ใน `[since, now)`, หา `next` ภายใน `AHEAD` (1 ชม. —
-    ดูซ้ำทุกชั่วโมงอยู่ดีเผื่อนาฬิกาหรือ zone ถูกตั้ง); เปิดครั้งแรกบอกตั้งแต่ตอนนั้น; ปิด → ลืมทุกอย่าง (`Off`)
-  - Snooze: `snooze(id, now)` → แสดงอีกครั้งใน `SNOOZE` (5 นาที) ถ้า occurrence ยังเตือนอยู่และยังไม่จบ; ชื่อเดิมจึงแทนอันแรก
-  - เก็บคืน: alert ที่แสดงอยู่ของ occurrence ที่ยังไม่เริ่ม แต่หาย/decline/ปฏิทินถูกซ่อน หรือย้ายเวลา → `Remove`; ที่เริ่มแล้วอยู่ต่อ
+- **app (`app/alerts`)** — `Alerts { following, told }`: `told` มี occurrence ละรายการ — `Showing` หรือ `PutOff { until }`
+  - `Following`: `Off` | `On { began, looked, due, revision, zone }` — `follow(store, on, now, zone) -> Followed { post,
+    take_back, next }` ดูปฏิทินเมื่อถึง `due`, `store.revision()` หรือ zone เปลี่ยน หรือนาฬิกาถูกตั้งถอยหลัง (`now` ก่อน `looked`:
+    สิ่งที่นาฬิกาเก่าผ่านไปแล้วจะบอกอีกครั้งเมื่อถึงเวลาจริง), หา `next` ภายใน `AHEAD` (1 ชม.); เปิดครั้งแรกบอกตั้งแต่ตอนนั้น; ปิด → ลืมทุกอย่าง
+  - บอกสองกรณี: reminder ที่ถึงเวลาตั้งแต่ look ก่อน และ reminder ที่ถึงเวลาไปแล้วไม่เกิน `LATE` (1 ชม.) ของ occurrence ที่ยังไม่เริ่ม
+    และยังไม่เคยบอก — ประชุมที่คนอื่นเพิ่ม ย้าย หรือ sync มาถึงไม่กี่นาทีก่อนเริ่มจึงถูกบอกเสมอ ไม่ขึ้นกับว่ามีอะไรทำให้ดูปฏิทินไปก่อนหน้านั้นหรือไม่
+  - Snooze: `snooze(occurrence, now)` → แสดงอีกครั้งใน `SNOOZE` (5 นาที) ถ้า occurrence ยังเตือนอยู่ เริ่มเวลาเดิม และยังไม่จบ
+    (ยาวศูนย์ไม่มีวันจบ: กำหนดส่งที่เลื่อนออกไปต้องกลับมาเสมอ); ชื่อเดิมจึงแทนอันแรก. reminder อีกอันที่ถึงเวลาก่อนแสดงแทนไปเลย ไม่ดังซ้ำสองครั้งติดกัน.
+    `told` อยู่ใน memory เท่านั้น: เปิด Ore ใหม่บอกเฉพาะที่ถึงเวลาหลัง `began` จึงไม่บอกซ้ำสิ่งที่บอกไปแล้วก่อนปิด แม้ยังไม่พ้น `LATE`; Snooze ที่ค้างหายไป
+  - เก็บคืน: alert ที่แสดงอยู่ของ occurrence ที่ยังไม่เริ่ม แต่หาย/decline/ปฏิทินถูกซ่อน หรือเริ่มเวลาอื่น (`InstanceStart` — all-day ที่ย้าย
+    zone ยังเป็นวันเดิม) → `Remove`; ที่เริ่มแล้วอยู่ต่อ. ชื่อที่กำลัง post ไม่อยู่ใน `take_back`: ระบบลบแบบ async อาจลบอันใหม่แทน
   - เนื้อหา (`alerts/content`): ชื่อ `event.<calendar>.<instance key | ->.<event id>` (`alert_of` อ่านกลับ); title = ชื่อ event
     ("(No title)" ถ้าว่าง), body = `when::range` ของปฏิทิน + " · " + "Starting now" / "In 10 minutes" / "In 1 hour 30 minutes" /
     "Started 5 minutes ago" / "Today" / "Tomorrow" / "In 3 days" แล้วสถานที่บรรทัดถัดไป; เสียง; ปุ่ม Join (เมื่อมี video link)
