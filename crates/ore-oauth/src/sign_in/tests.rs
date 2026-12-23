@@ -37,7 +37,7 @@ fn sign_in(
     pairs: &'static [(&'static str, &'static str)],
     forged: bool,
 ) -> Result<Granted, SignInError> {
-    let sign_in = SignIn::begin(client(), Some("nok@ore.example")).unwrap();
+    let sign_in = SignIn::begin(client(), Purpose::Renew("nok@ore.example")).unwrap();
     let page = sign_in.page().to_owned();
     assert!(page.starts_with("https://accounts.example/authorize?") && page.contains("login_hint=nok%40ore.example"));
     let browser = thread::spawn(move || come_back(&page, pairs, forged));
@@ -86,7 +86,7 @@ fn a_declined_or_forged_answer_trades_nothing() {
 
 #[test]
 fn a_sign_in_stopped_ends_its_wait() {
-    let sign_in = SignIn::begin(client(), None).unwrap();
+    let sign_in = SignIn::begin(client(), Purpose::Add).unwrap();
     let stopper = sign_in.stopper();
     let waiting = thread::spawn(move || sign_in.finish(&Server::answering(Vec::new())));
     stopper.stop();

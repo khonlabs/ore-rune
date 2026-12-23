@@ -50,14 +50,14 @@ fn only_the_accounts_own_sign_in_renews_it() {
 }
 
 #[test]
-fn a_sign_in_that_renews_offers_the_accounts_address_and_takes_no_other() {
+fn a_sign_in_that_renews_takes_no_other_account_than_its_own_and_one_that_adds_takes_any() {
     let account = signed_in(AccountId(9), Provider::Gmail, "nok@gmail.com", None);
     let renew = WebSignIn::Renew(Renewal::of(&account).unwrap());
-    assert_eq!((renew.service(), renew.hint()), (Service::Google, Some("nok@gmail.com")));
+    assert_eq!(renew.service(), Service::Google);
     assert_eq!(renew.mismatch("nok@gmail.com"), None);
     assert!(renew.mismatch("ploy@gmail.com").is_some());
     let add = WebSignIn::Add(Service::Google);
-    assert_eq!((add.service(), add.hint(), add.mismatch("ploy@gmail.com")), (Service::Google, None, None));
+    assert_eq!((add.service(), add.mismatch("ploy@gmail.com")), (Service::Google, None));
 }
 
 #[test]

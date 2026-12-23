@@ -4,8 +4,12 @@ use super::*;
 use crate::testing::client;
 
 fn sign_in() -> Authorization {
+    sign_in_for(Purpose::Renew("nok@ore.example"))
+}
+
+fn sign_in_for(purpose: Purpose) -> Authorization {
     let pkce = Pkce::from_verifier(Secret::new("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
-    Authorization::with(&client(), "http://127.0.0.1:5000", Some("nok@ore.example"), "the-state".to_owned(), pkce)
+    Authorization::with(&client(), "http://127.0.0.1:5000", purpose, "the-state".to_owned(), pkce)
 }
 
 fn answer(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -13,22 +17,32 @@ fn answer(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[test]
-fn the_page_is_asked_for_a_code_against_the_challenge_with_the_persons_address() {
+fn the_page_is_asked_for_a_code_against_the_challenge() {
     assert_eq!(
         sign_in().url(),
         "https://accounts.example/authorize?client_id=ore-desktop&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000\
          &response_type=code&scope=openid%20mail&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\
          &code_challenge_method=S256&state=the-state&login_hint=nok%40ore.example"
     );
-    let unhinted = Authorization::with(&client(), "http://127.0.0.1:5000", Some(""), "s".to_owned(), Pkce::new());
-    assert!(!unhinted.url().contains("login_hint"));
+}
+
+#[test]
+fn an_account_added_is_chosen_on_the_page_and_one_renewed_is_offered_as_it_is() {
+    let asked = |purpose| {
+        let page = sign_in_for(purpose);
+        let pairs = form::decode(page.url().split_once('?').unwrap().1);
+        let of = |name: &str| pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone());
+        (of("prompt"), of("login_hint"))
+    };
+    assert_eq!(asked(Purpose::Add), (Some("select_account".to_owned()), None));
+    assert_eq!(asked(Purpose::Renew("nok@ore.example")), (None, Some("nok@ore.example".to_owned())));
 }
 
 #[test]
 fn each_sign_in_has_its_own_state_and_proof() {
     let (one, other) = (
-        Authorization::new(&client(), "http://127.0.0.1:1", None),
-        Authorization::new(&client(), "http://127.0.0.1:1", None),
+        Authorization::new(&client(), "http://127.0.0.1:1", Purpose::Add),
+        Authorization::new(&client(), "http://127.0.0.1:1", Purpose::Add),
     );
     assert_ne!(one.state, other.state);
     assert_ne!(one.pkce(), other.pkce());

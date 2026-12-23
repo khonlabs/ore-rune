@@ -29,7 +29,7 @@ sources:
   ส่วนตัวของ Microsoft ใช้ร่วมกัน, tenant อื่นหรือไม่รู้ → `Organization`; `already_in(store, email)` = account
   ที่มีอยู่แล้ว (รู้ได้หลัง sign in เท่านั้น เพราะ service เป็นคนบอกว่าใคร); `Renewal { service, account, email }` + `mismatch`
   (sign in เป็น account อื่น → ประโยคบอกให้ใช้ account ของมันเอง); `WebSignIn::Add(Service) | Renew(Renewal)` (`service`,
-  `hint` = address ของ account ที่ sign in ใหม่, `mismatch`); `Offer::Password(Kind) | Web(Service)`, `Offer::ALL` = iCloud
+  `mismatch`); `Offer::Password(Kind) | Web(Service)`, `Offer::ALL` = iCloud
   Mail, Gmail, Outlook, Other Mail Server; `Offer::instead` = อีกทางเพิ่มเมลเดียวกัน (Gmail บนหน้า Google ↔ app password)
 - **sign in (`ore_sync::sign_in`)** — IMAP ก่อนแล้ว SMTP, แต่ละ server ลองทีละ username: ถูกปฏิเสธ → username ถัดไป,
   อย่างอื่น (ไปไม่ถึง, คำตอบที่ไม่เข้าใจ) → จบเลยเพราะ username อื่นไม่ช่วย; connection ที่ sign in แล้ว LOGOUT/QUIT อย่างสุภาพ
@@ -70,8 +70,8 @@ sources:
     ด้วยรหัสที่เพิ่งเก็บ เพราะ `Credentials` อ่าน keychain ทุก connection; worker ที่หยุดไปเริ่มใหม่) — แม้ Cancel ไปแล้ว รหัสที่ server รับคือรหัสที่ผู้ใช้ให้
   - ไม่ผ่าน → ประโยคจาก `why_not` (หรือเก็บรหัสไม่ได้) ไปที่ sheet เฉพาะเมื่อ sheet รอผลนั้น
 - **app บนหน้าของ service (`app/signing_in/web`)** — `Outside.on_web: Arc<dyn OnWeb>`: `offers(service)` และ
-  `sign_in(service, hint, ready)` ที่ block บน worker — ส่ง `Page { address, stop }` ให้ `ready` ก่อนรอผู้ใช้; `Browser` ใช้
-  `ore_oauth::SignIn` กับ client ของ service ใน `Clients` (`ORE_GOOGLE_CLIENT_ID` + `ORE_GOOGLE_CLIENT_SECRET` ถ้า Google ให้,
+  `sign_in(web, ready)` ที่ block บน worker — ส่ง `Page { address, stop }` ให้ `ready` ก่อนรอผู้ใช้; `Browser` ใช้
+  `ore_oauth::SignIn` (`Purpose` ตาม `WebSignIn`: เพิ่มให้เลือก account, ต่ออายุเสนอ account ของมันเอง) กับ client ของ service ใน `Clients` (`ORE_GOOGLE_CLIENT_ID` + `ORE_GOOGLE_CLIENT_SECRET` ถ้า Google ให้,
   `ORE_MICROSOFT_CLIENT_ID`) ตอนเริ่ม หรือตอน build (ไม่มี → ไม่ offer service นั้น) แล้วถามว่าใคร sign in: Google ตาม ID
   token, Microsoft ตาม `graph::who`; `Nowhere` (demo, scene) offer แต่ sign in แล้วบอกว่า run นี้ไม่ไปถึง service. worker ส่ง
   `Report::Page` แล้ว `Report::Signed`; หน้าของ ticket ที่ sheet รอ → `tx.open_url_then` แล้ว `accounts::page_opened`

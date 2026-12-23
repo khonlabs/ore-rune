@@ -2,8 +2,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ore_core::adding::{Kind, Offer};
-use ore_core::{Directory, MailStore, Organization, Provider, Secret, fixture};
+use ore_core::adding::{Kind, Offer, Renewal};
+use ore_core::{AccountId, Directory, MailStore, Organization, Provider, Secret, fixture};
 use ore_feature_accounts::Purpose;
 use ore_keychain::Keychain;
 use ore_net::{FetchError, Request, Response};
@@ -28,20 +28,20 @@ struct Google {
     back: Mutex<Receiver<Back>>,
     /// What a stop says: that the person won't come back.
     stopped: Sender<Back>,
-    /// The account each sign-in offered first.
-    hints: Mutex<Vec<Option<String>>>,
+    /// What each sign-in was for.
+    asked: Mutex<Vec<WebSignIn>>,
 }
 
 impl Google {
     /// Google's page, and how the test has the person come back from it.
     fn new() -> (Arc<Self>, Sender<Back>) {
         let (back, wait) = mpsc::channel();
-        let google = Self { back: Mutex::new(wait), stopped: back.clone(), hints: Mutex::default() };
+        let google = Self { back: Mutex::new(wait), stopped: back.clone(), asked: Mutex::default() };
         (Arc::new(google), back)
     }
 
-    fn hints(&self) -> Vec<Option<String>> {
-        self.hints.lock().expect("never poisoned").clone()
+    fn asked(&self) -> Vec<WebSignIn> {
+        self.asked.lock().expect("never poisoned").clone()
     }
 }
 
@@ -50,8 +50,8 @@ impl OnWeb for Google {
         true
     }
 
-    fn sign_in(&self, _: Service, hint: Option<&str>, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
-        self.hints.lock().expect("never poisoned").push(hint.map(str::to_owned));
+    fn sign_in(&self, web: &WebSignIn, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
+        self.asked.lock().expect("never poisoned").push(web.clone());
         let stopped = self.stopped.clone();
         ready(Page {
             address: PAGE.to_owned(),
@@ -118,7 +118,7 @@ fn a_gmail_account_signed_in_on_googles_page_is_added_with_what_signs_it_in_kept
     sign_in_to_gmail(&mut rt, &woken);
     assert_eq!(rt.take_url_requests(), [PAGE], "the person's browser opens the page");
     assert!(shown(&rt, "account-sheet-open-page"), "and the sheet opens it again");
-    assert_eq!(google.hints(), [None]);
+    assert_eq!(google.asked(), [WebSignIn::Add(Service::Google)]);
 
     back.send(as_person("ploy@gmail.com", Some("Ploy Siri"))).unwrap();
     settle(&mut rt, &woken);
@@ -214,7 +214,8 @@ fn sign_in_required_signs_the_account_in_again_with_its_own_sign_in_only() {
     };
 
     again(&mut rt);
-    assert_eq!(google.hints(), [Some("nok@ore.example".to_owned())], "Google offers the account's own first");
+    let work = Renewal::of(fixture::demo().account(fixture::WORK).unwrap()).unwrap();
+    assert_eq!(google.asked(), [WebSignIn::Renew(work)], "for the account's own");
     back.send(as_person("ploy@gmail.com", None)).unwrap();
     settle(&mut rt, &woken);
     let why = "You signed in to Google as ploy@gmail.com. Sign in as nok@ore.example to keep its mail in step.";
@@ -244,7 +245,7 @@ fn a_run_that_reaches_no_service_offers_gmail_and_says_so_on_signing_in() {
 fn a_copy_given_no_client_at_a_service_doesnt_offer_its_page_and_offers_gmail_with_an_app_password() {
     let browser = Browser::new(Clients::default(), Arc::new(Offline));
     assert!(!browser.offers(Service::Google) && !browser.offers(Service::Microsoft));
-    let refused = browser.sign_in(Service::Microsoft, None, &mut |_| panic!("no page"));
+    let refused = browser.sign_in(&WebSignIn::Add(Service::Microsoft), &mut |_| panic!("no page"));
     assert_eq!(refused, Err("This copy of Ore wasn’t given a way to sign in to Microsoft.".to_owned()));
 
     let (mut rt, _) = ore(MailStore::new(), Arc::new(browser), Arc::new(Watched::default()));
@@ -254,6 +255,31 @@ fn a_copy_given_no_client_at_a_service_doesnt_offer_its_page_and_offers_gmail_wi
     click(&mut rt, "welcome-add-gmail");
     let adding = rt.state.account_sheet.form().map(|form| form.purpose().clone());
     assert_eq!(adding, Some(Purpose::Add(Offer::Password(Kind::Gmail))), "Gmail, with an app password");
+}
+
+#[test]
+fn an_account_added_is_chosen_on_its_services_page_and_one_renewed_is_offered_there() {
+    let clients = Clients {
+        google: Some(ore_sync::google::client("ore".to_owned(), None)),
+        microsoft: Some(ore_sync::graph::client("ore".to_owned())),
+    };
+    let browser = Browser::new(clients, Arc::new(Offline));
+    let page = |web: &WebSignIn| {
+        let mut address = String::new();
+        let stopped = browser.sign_in(web, &mut |page| {
+            address = page.address;
+            (page.stop)();
+        });
+        assert_eq!(stopped, Err("The sign-in was cancelled.".to_owned()));
+        address
+    };
+    for service in [Service::Google, Service::Microsoft] {
+        let added = page(&WebSignIn::Add(service));
+        assert!(added.contains("&prompt=select_account") && !added.contains("login_hint"), "{added}");
+        let renewal = Renewal { service, account: AccountId(9), email: "nok@ore.example".to_owned() };
+        let renewed = page(&WebSignIn::Renew(renewal));
+        assert!(renewed.contains("&login_hint=nok%40ore.example") && !renewed.contains("prompt"), "{renewed}");
+    }
 }
 
 /// Graph saying who signed in to Microsoft, as `/me` answers.

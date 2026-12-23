@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use ore_core::adding::Service;
+use ore_core::adding::{Service, WebSignIn};
 use ore_net::Http;
-use ore_oauth::{Granted, SignIn, SignedIn};
+use ore_oauth::{Granted, Purpose, SignIn, SignedIn};
 
 use super::Nowhere;
 use crate::app::outside::Clients;
@@ -27,10 +27,10 @@ pub(crate) trait OnWeb: Send + Sync {
     /// Whether people can sign in on `service`'s page.
     fn offers(&self, service: Service) -> bool;
 
-    /// Signs someone in on `service`'s page, offering `hint` as the account first: hands `ready`
-    /// the page, then waits for them to come back from it. Who signed in, as the service says, and
-    /// what keeps them signed in; or what to tell the person.
-    fn sign_in(&self, service: Service, hint: Option<&str>, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String>;
+    /// Signs someone in as `web` says, on its service's page: hands `ready` the page, then waits for
+    /// them to come back from it. Who signed in, as the service says, and what keeps them signed in;
+    /// or what to tell the person.
+    fn sign_in(&self, web: &WebSignIn, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String>;
 }
 
 /// The services' own pages, in the person's browser, with the clients this copy of Ore is at them.
@@ -51,11 +51,16 @@ impl OnWeb for Browser {
         self.clients.of(service).is_some()
     }
 
-    fn sign_in(&self, service: Service, hint: Option<&str>, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
+    fn sign_in(&self, web: &WebSignIn, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
+        let service = web.service();
         let Some(client) = self.clients.of(service) else {
             return Err(format!("This copy of Ore wasn’t given a way to sign in to {}.", service.name()));
         };
-        let sign_in = SignIn::begin(client.clone(), hint).map_err(|err| err.to_string())?;
+        let purpose = match web {
+            WebSignIn::Add(_) => Purpose::Add,
+            WebSignIn::Renew(renewal) => Purpose::Renew(&renewal.email),
+        };
+        let sign_in = SignIn::begin(client.clone(), purpose).map_err(|err| err.to_string())?;
         let stopper = sign_in.stopper();
         ready(Page { address: sign_in.page().to_owned(), stop: Arc::new(move || stopper.stop()) });
         let granted = sign_in.finish(&*self.http).map_err(|err| err.to_string())?;
@@ -81,8 +86,9 @@ impl OnWeb for Nowhere {
         true
     }
 
-    fn sign_in(&self, service: Service, _: Option<&str>, _: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
-        Err(format!("This run of Ore doesn’t reach {}: its accounts last as long as it does.", service.name()))
+    fn sign_in(&self, web: &WebSignIn, _: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
+        let service = web.service().name();
+        Err(format!("This run of Ore doesn’t reach {service}: its accounts last as long as it does."))
     }
 }
 

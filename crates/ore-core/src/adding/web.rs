@@ -98,14 +98,6 @@ impl WebSignIn {
         }
     }
 
-    /// The address the service's page offers first: the account's own, when one is renewed.
-    pub fn hint(&self) -> Option<&str> {
-        match self {
-            Self::Add(_) => None,
-            Self::Renew(renewal) => Some(&renewal.email),
-        }
-    }
-
     /// Why someone signed in as `email` can't do what the sign-in is for: they signed in to
     /// another account than the one renewed. None when they can.
     pub fn mismatch(&self, email: &str) -> Option<String> {

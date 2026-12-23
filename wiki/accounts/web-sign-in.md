@@ -15,7 +15,11 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   - app registration ใน Microsoft Entra ต้องตรงกับนี้: account ทุกชนิด, redirect URI `http://127.0.0.1` ใต้ Mobile and desktop
     applications (Microsoft ไม่ดู port ของ loopback), delegated permission ตาม scope ข้างบน
 - **`Authorization`** — หน้า sign in: `client_id`, `redirect_uri`, `response_type=code`, scope, `code_challenge` (S256 ของ `Pkce`
-  verifier 32 byte สุ่ม), `state` (32 byte สุ่ม), `login_hint` เมื่อรู้ address; `code(query)`: `error=access_denied` →
+  verifier 32 byte สุ่ม), `state` (32 byte สุ่ม) และสิ่งที่ `Purpose` ขอ: `Add` → `prompt=select_account` ให้ผู้ใช้เลือก account เสมอ (ถ้าไม่ขอ
+  หน้าจะ sign in เป็น account ที่ browser เปิดค้างอยู่โดยไม่ถาม account ที่สองจึงเพิ่มไม่ได้เลย), `Renew(address)` → `login_hint` โดยไม่มี `prompt` จึงผ่านไป
+  เลยถ้า browser ยัง sign in อยู่. ไม่ต้องขอ `prompt=consent` หรือ `access_type=offline` เพื่อให้ได้ refresh token: Google
+  [ให้ app บน desktop ทุกครั้ง](https://developers.google.com/identity/protocols/oauth2/native-app), Microsoft ให้ตาม scope
+  `offline_access`; `code(query)`: `error=access_denied` →
   `Declined`, error อื่น → `Refused(ประโยคของ Ore ตามชนิด)`, state ไม่ตรง → `Mismatched`, ไม่มี code → `Refused`
 - **`Loopback`** — `127.0.0.1:<port ที่ระบบเลือก>` ฟังเฉพาะขณะ sign in รอ (redirect `http://127.0.0.1:<port>`); request แรกที่
   `/?…` คือคำตอบ: ตอบหน้า "You’re signed in / Ore wasn’t signed in — close this tab" (ไม่แสดง code กลับ, `no-store`,
@@ -43,7 +47,7 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   | `ShutOut` | `unauthorized_client`, `access_denied` ตอน refresh, `admin_policy_enforced` (Google) | `Unavailable`: ผู้ใช้ sign in ใหม่ไม่ช่วย ผู้ดูแลต้องอนุญาต Ore ก่อน และ Ore ลองเองต่อไป |
   | `Busy` | `temporarily_unavailable`, `server_error`, 5xx ที่มี `error` ที่ไม่รู้จัก | `Unavailable` |
   | `Misasked` | ที่เหลือ (`invalid_client`, `invalid_scope` …): ผิดที่ Ore ไม่ใช่ที่ account | `Unavailable` |
-- **`SignIn`** — หนึ่งการ sign in: `begin(client, hint)` เปิด `Loopback` และสร้าง `Authorization`, `page()` = หน้าที่ให้ browser
+- **`SignIn`** — หนึ่งการ sign in: `begin(client, purpose)` เปิด `Loopback` และสร้าง `Authorization`, `page()` = หน้าที่ให้ browser
   เปิด, `stopper()`, `finish(http)` รอผู้ใช้กลับมา แลก code แล้วคืน `Granted { refresh, access, identity, tenant }`; ไม่มี refresh
   token → `NoRefreshToken`; คำตอบที่ถูกปฏิเสธหรือปลอม (state ไม่ตรง) ไม่แลกอะไร. `Granted::signed_in(identity)` =
   `SignedIn { email, name, tenant, refresh }` ตามคนที่ app ยืนยันว่า sign in (ไม่มี address → `Refused`): ID token ของ Google หรือ

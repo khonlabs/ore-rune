@@ -24,7 +24,7 @@ mod testing;
 mod tokens;
 
 pub use access::{AccessTokens, Clock, Keep};
-pub use authorization::{Authorization, SignInError};
+pub use authorization::{Authorization, Purpose, SignInError};
 pub use client::Client;
 pub use loopback::{Loopback, Stopper};
 pub use pkce::Pkce;

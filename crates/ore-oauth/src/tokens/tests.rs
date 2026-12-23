@@ -3,8 +3,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ore_core::Secret;
 
 use super::*;
-use crate::Pkce;
 use crate::testing::{Server, answer, client};
+use crate::{Pkce, Purpose};
 
 fn id_token(claims: &str) -> String {
     format!("eyJhbGciOiJSUzI1NiJ9.{}.signature", URL_SAFE_NO_PAD.encode(claims))
@@ -18,7 +18,7 @@ fn a_code_is_traded_with_its_proof_for_tokens_that_say_who_signed_in() {
     );
     let server = Server::answering(vec![answer(200, &json)]);
     let pkce = Pkce::from_verifier(Secret::new("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
-    let authorization = Authorization::with(&client(), "http://127.0.0.1:5000", None, "s".to_owned(), pkce);
+    let authorization = Authorization::with(&client(), "http://127.0.0.1:5000", Purpose::Add, "s".to_owned(), pkce);
     let secretive = Client { secret: Some("not-really".to_owned()), ..client() };
 
     let tokens = exchange(&server, &secretive, &authorization, "4/0Ab").unwrap();
