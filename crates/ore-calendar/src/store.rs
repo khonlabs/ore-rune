@@ -37,6 +37,7 @@ mod tests;
 
 pub use journal::{CalendarChanges, SavedCalendars};
 pub use listing::{CalendarList, EventPage, Listing};
+pub use overlay::made_over;
 pub use requests::Call;
 
 use families::Families;

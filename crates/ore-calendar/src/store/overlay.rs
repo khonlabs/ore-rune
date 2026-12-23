@@ -17,6 +17,22 @@ use crate::event::{Event, EventId, Series, Status};
 use crate::request::Work;
 use crate::time::{EventTime, InstanceStart};
 
+/// The events `work` changes, `rows`, as it makes them: what a calendar service that keeps `rows` has
+/// once it did it, each family's in order. One deleted is among them, cancelled; one no longer
+/// there isn't. `zone_of` gives the zone a series counts its instances in.
+pub fn made_over(
+    work: &Work,
+    rows: impl IntoIterator<Item = Arc<Event>>,
+    zone_of: &dyn Fn(&Event) -> TimeZone,
+) -> Vec<Arc<Event>> {
+    let mut families = Families::default();
+    for row in rows {
+        families.insert(row);
+    }
+    apply(work, &mut families, zone_of);
+    work.events().flat_map(|whole| families.family(&whole).cloned().collect::<Vec<_>>()).collect()
+}
+
 /// Makes `work` over `rows`. `zone_of` gives the zone a series counts its instances in.
 pub(super) fn apply(work: &Work, rows: &mut Families, zone_of: &dyn Fn(&Event) -> TimeZone) {
     match work {
