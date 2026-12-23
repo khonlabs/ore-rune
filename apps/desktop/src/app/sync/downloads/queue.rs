@@ -68,6 +68,11 @@ impl Queue {
         }
     }
 
+    /// Each that waits.
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Ask> {
+        self.0.iter_mut()
+    }
+
     /// Whether one `of` picks waits.
     pub(super) fn has(&self, of: impl Fn(&Ask) -> bool) -> bool {
         self.0.iter().any(of)

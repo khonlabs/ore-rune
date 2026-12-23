@@ -1,0 +1,238 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
+
+use ore_core::{MessageId, ServerError, fixture};
+use ore_sync::SendError;
+use rune::dirs::AppDirs;
+use rune::{QuitReason, QuitResponse, Runtime};
+use tempfile::TempDir;
+
+use super::*;
+use crate::app::disk::HeldUp;
+use crate::app::fake_web::FakeWeb;
+use crate::app::outbox::{OneQuiet, Server, note_from};
+use crate::app::{APP_ID, Folders};
+use crate::testing::{settle, shows, told, window};
+
+const SAYS: &str = "quit-waits-dialog";
+
+#[test]
+fn quitting_with_nothing_under_way_goes_on() {
+    let mut quitting = Quitting::No;
+    assert_eq!(quitting.step(Event::Asked { unfinished: false, now: 5.0 }), Effect::GoOn);
+    assert_eq!(quitting, Quitting::No);
+}
+
+#[test]
+fn quitting_waits_quietly_at_first_then_says_what_for() {
+    let mut quitting = Quitting::No;
+    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 5.0 }), Effect::LookAt(6.0));
+    assert_eq!(quitting.step(Event::Looked { unfinished: true, now: 5.9 }), Effect::None);
+    assert!(quitting.is_waiting() && !quitting.is_saying());
+    assert_eq!(quitting.step(Event::Looked { unfinished: true, now: 6.0 }), Effect::None);
+    assert!(quitting.is_saying());
+    assert_eq!(quitting.step(Event::Looked { unfinished: false, now: 60.0 }), Effect::GoOn);
+    assert_eq!(quitting, Quitting::No);
+}
+
+#[test]
+fn quitting_again_while_ore_waits_says_what_for_at_once() {
+    let mut quitting = Quitting::Waiting { says_at: 6.0 };
+    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 5.1 }), Effect::None);
+    assert!(quitting.is_saying());
+}
+
+#[test]
+fn what_goes_wrong_meanwhile_calls_quitting_off_once() {
+    let mut quitting = Quitting::Saying;
+    assert_eq!(quitting.step(Event::Told), Effect::None);
+    assert!(!quitting.is_saying(), "a notice says it, uncovered");
+    // Nothing is left to wait for, for it failed: that isn't a reason to go.
+    assert_eq!(quitting.step(Event::Looked { unfinished: false, now: 7.0 }), Effect::CallOff);
+    assert_eq!(quitting.step(Event::Looked { unfinished: false, now: 8.0 }), Effect::None);
+    assert_eq!(quitting.step(Event::Told), Effect::None);
+    assert_eq!(quitting, Quitting::No, "nothing keeps the next quit");
+}
+
+#[test]
+fn the_person_can_quit_without_waiting_or_stay() {
+    let mut quitting = Quitting::Saying;
+    assert_eq!(quitting.step(Event::QuitNow), Effect::GoOn);
+    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 9.0 }), Effect::GoOn, "it isn't asked again");
+    let mut quitting = Quitting::Saying;
+    assert_eq!(quitting.step(Event::Stay), Effect::CallOff);
+    assert_eq!(quitting, Quitting::No);
+}
+
+/// Ore with a message just sent, to be taken back for a while yet, from an account whose server
+/// keeps quiet until it is let go.
+fn sending_to_a_quiet_server(server: &Server) -> (Runtime<App>, Receiver<()>, Sender<()>) {
+    let (servers, let_go) = OneQuiet::until_let_go(server);
+    let mut app = App::demo(Arc::new(FakeWeb::default()), None).syncing_with(Box::new(servers));
+    app.choices.undo_send = Duration::from_secs(60);
+    let (mut rt, woken) = window(app);
+    rt.update(|app, _| {
+        let draft = note_from(app, fixture::WORK, "Plans for Friday");
+        app.send(draft);
+    });
+    settle(&mut rt, &woken);
+    (rt, woken, let_go)
+}
+
+/// Runs frames, as work done wakes the window, until quitting stands as `is` says.
+fn until(rt: &mut Runtime<App>, woken: &Receiver<()>, is: impl Fn(&Runtime<App>) -> bool) {
+    rt.frame(1.0 / 60.0);
+    while !is(rt) {
+        woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// Whether the window asked to go on quitting, rather than to call it off, and Ore lets it as Rune
+/// asks once more.
+fn quits(rt: &mut Runtime<App>) -> bool {
+    rt.core_mut().take_quit_consent().is_some_and(|asked| format!("{asked:?}").starts_with("Request"))
+        && rt.request_quit(QuitReason::User) == QuitResponse::Quit
+}
+
+#[test]
+fn quitting_waits_for_a_message_on_its_way_and_then_quits() {
+    let server = Server::default();
+    let (mut rt, woken, let_go) = sending_to_a_quiet_server(&server);
+    assert!(rt.state.quitting == Quitting::No && server.taken().is_empty(), "held");
+
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(SAYS).is_none(), "most are done in a moment: nothing flashes by");
+    assert!(told(&rt).is_empty(), "nothing offers to take it back any more: {:?}", told(&rt));
+
+    let_go.send(()).unwrap();
+    until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::No);
+    assert_eq!(server.taken().len(), 1);
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(quits(&mut rt));
+}
+
+#[test]
+fn ore_says_what_it_waits_for_and_the_person_quits_now() {
+    let server = Server::default();
+    let (mut rt, woken, _let_go) = sending_to_a_quiet_server(&server);
+    rt.update(|app, _| app.settings.open());
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    rt.frame(1.1);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(SAYS).is_some());
+    assert!(!rt.state.settings.is_open(), "nothing covers what it says");
+    assert!(shows(&rt, "Sending your message before quitting…") && shows(&rt, "“Plans for Friday”"));
+
+    rt.click("quit-now");
+    rt.frame(1.0 / 60.0);
+    assert!(quits(&mut rt));
+    let before = rune::time::now();
+    rt.update(|app, tx| app.close(tx));
+    assert!(rune::time::now() - before < Duration::from_secs(5), "closing waits for nothing either");
+    drop(woken);
+}
+
+#[test]
+fn staying_lets_the_message_go_on_and_ore_with_it() {
+    let server = Server::default();
+    let (mut rt, woken, let_go) = sending_to_a_quiet_server(&server);
+    for _ in 0..2 {
+        assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    }
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(SAYS).is_some(), "asked twice, it says why at once");
+    rt.click("quit-stay");
+    rt.frame(1.0 / 60.0);
+    let_go.send(()).unwrap();
+    settle(&mut rt, &woken);
+    assert_eq!(server.taken().len(), 1);
+    assert!(!quits(&mut rt));
+    assert!(rt.find(SAYS).is_none());
+}
+
+#[test]
+fn a_message_that_cant_go_yet_keeps_ore_open_and_says_so() {
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Unavailable("No connection.".to_owned())));
+    let (mut rt, woken, let_go) = sending_to_a_quiet_server(&server);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    rt.frame(1.0 / 60.0);
+    let_go.send(()).unwrap();
+    settle(&mut rt, &woken);
+    let told: Vec<String> = told(&rt).into_iter().map(|(_, said)| said).collect();
+    assert_eq!(told, ["“Plans for Friday” hasn’t been sent yet. No connection. Ore tries again while it’s open."]);
+    assert!(!quits(&mut rt), "read, not gone with the window");
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit, "told, the person goes when they like");
+}
+
+/// Ore as the person saves a file to `to`, which the disk doesn't come to yet.
+fn saving(root: &Path, to: PathBuf) -> (Runtime<App>, Receiver<()>, HeldUp) {
+    let folders = Folders::of(&AppDirs::rooted(root, APP_ID));
+    let (mut rt, woken) = window(App::demo(Arc::new(FakeWeb::default()), Some(folders)));
+    settle(&mut rt, &woken);
+    let (message, part) = file_named(&rt.state, "sync-notes.pdf");
+    let mut held = None;
+    rt.update(|app, tx| {
+        app.save_file(message, &part, tx);
+        held = Some(app.disk.hold_up());
+    });
+    rt.frame(1.0 / 60.0);
+    rt.resolve_file_dialog(Some(to)).unwrap();
+    rt.frame(1.0 / 60.0);
+    (rt, woken, held.expect("the disk is held up"))
+}
+
+/// The message in the demo that has the file `name`, and the file's part.
+fn file_named(app: &App, name: &str) -> (MessageId, String) {
+    let messages = app.store.messages_in(ore_core::Scope::Mailbox(fixture::RELEASE)).into_owned();
+    let found = messages.into_iter().find_map(|id| {
+        let file = app.store.message(id)?.attachments.listed().iter().find(|file| file.name == name)?;
+        Some((id, file.part.clone()))
+    });
+    found.expect("the demo has the file")
+}
+
+#[test]
+fn quitting_waits_for_a_file_being_saved() {
+    let root = TempDir::new().unwrap();
+    let to = root.path().join("notes.pdf");
+    let (mut rt, woken, held) = saving(root.path(), to.clone());
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    rt.frame(1.1);
+    rt.frame(1.0 / 60.0);
+    assert!(shows(&rt, "Saving your file before quitting…") && shows(&rt, "“sync-notes.pdf”"));
+
+    rt.update(|app, _| app.disk.let_go(held));
+    until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::No);
+    assert!(fs::read(&to).unwrap().starts_with(b"%PDF-"), "where it was saved to, whole");
+    assert!(quits(&mut rt));
+}
+
+#[test]
+fn a_file_that_cant_be_saved_keeps_ore_open_and_says_so() {
+    let root = TempDir::new().unwrap();
+    let (mut rt, woken, held) = saving(root.path(), root.path().join("Gone/notes.pdf"));
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    rt.update(|app, _| app.disk.let_go(held));
+    settle(&mut rt, &woken);
+    assert!(told(&rt)[0].1.starts_with("Couldn’t save “sync-notes.pdf”"), "{:?}", told(&rt));
+    assert!(!quits(&mut rt));
+}
+
+#[test]
+fn logging_out_doesnt_wait_but_closing_finishes_the_save() {
+    let root = TempDir::new().unwrap();
+    let to = root.path().join("notes.pdf");
+    let (mut rt, _woken, held) = saving(root.path(), to.clone());
+    assert_eq!(rt.request_quit(QuitReason::SessionEnd), QuitResponse::Quit, "the system would go on without it");
+    rt.update(|app, tx| {
+        app.disk.let_go(held);
+        app.close(tx);
+    });
+    assert!(fs::read(&to).unwrap().starts_with(b"%PDF-"), "where it was saved to before Ore closed");
+}

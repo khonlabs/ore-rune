@@ -27,7 +27,7 @@ use rune_notify::Permission;
 use super::accent::AlwaysChosen;
 use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
-use super::{App, DemoLinks, DemoUpdates, MAIL_FILE, Mail, Unopened, stamp};
+use super::{App, DemoLinks, DemoUpdates, MAIL_FILE, Mail, Notice, Unopened, stamp};
 
 mod adding;
 mod assistant;
@@ -310,6 +310,11 @@ pub(crate) const SCENES: &[Scene] = &[
             s.perform(MailIntent::one(Action::Archive, open));
         }
     }),
+    // A file that came once the person had gone on to other mail.
+    ("file-ready", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.notices.say(Notice::ready("site-photos.zip".to_owned(), PathBuf::from("site-photos.zip")));
+    }),
     // The question before a file that isn't what its sender says opens: the spam's page sent as
     // a PDF.
     ("open-file", |s: &mut App| {
@@ -366,6 +371,8 @@ pub(crate) const SCENES: &[Scene] = &[
             s.send(draft);
         }
     }),
+    // …and Ore quitting, which waits until it has gone.
+    ("quit-waits", composing::quitting),
     // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
     // the demo account's server refused to keep, and a message waiting for its next try.
     ("outbox", |s: &mut App| {

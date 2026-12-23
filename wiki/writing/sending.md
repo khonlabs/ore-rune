@@ -87,11 +87,10 @@ sources:
     สำเนา = `Refused`) — ถ้าปล่อยให้ worker ตาย ฉบับนั้นค้าง `Sending` และทุกฉบับหลังมันไม่ไปอีกเลยจนเปิด Ore ใหม่; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
     เป็น `Unavailable` (`Later`) ใน `handed` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out` ต่อ
     account) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
-  - ปิด Ore (`App::close` → `finish_sending`, ก่อน save สุดท้าย) — ฉบับที่ยัง Held ไปเลย (`send_held` → `start_on_their_way`, รอ disk ด้วย `noted_by`): ไม่มีใคร
-    undo ได้แล้ว และถ้ารอเปิดครั้งหน้ามันอาจออกช้าไปหลายวัน. ปิดรอผลของทุก job ที่ยังไม่กลับ (`Mailer::finish`, `Workers::wait`)
-    ไม่เกิน `CLOSE_WAIT` (10 s) แล้วเก็บผล (`take_in` ตัวเดียวกับ `take_handed` แต่ไม่ `Refresh`: เปิดครั้งหน้า sync เอง) — ฉบับที่
-    server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent"; สำเนาของฉบับที่เพิ่งไป file ใน Sent ของ server ต่อในเวลาที่เหลือ
-    (`file_due_copies`) ไม่รอเปิดครั้งหน้า; ที่ยังไม่กลับเมื่อหมดเวลาค้าง `Sending` → `reopened` รอผู้ใช้
+  - ปิด Ore — การออกรอทุกฉบับที่กำลังไป ([ออกจาก Ore](../app/quitting.md)); `App::close` จึงมีงานเฉพาะเมื่อระบบไม่รอ: ฉบับที่ยัง Held ไปเลย
+    (ถ้ารอเปิดครั้งหน้าอาจออกช้าไปหลายวัน), รับผลของทุก job ที่กลับมาทัน `CLOSE_WAIT` (`finish_sending_by`: `take_in` ตัวเดียวกับ
+    `take_handed` แต่ไม่ `Refresh` เพราะเปิดครั้งหน้า sync เอง) — ฉบับที่ server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent" —
+    แล้ว file สำเนาใน Sent ของ server ในเวลาที่เหลือ; ที่ยังไม่กลับค้าง `Sending` → `reopened` รอผู้ใช้
 - **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`): ฉบับที่ลองแล้วไม่ไป
   (`Phase::has_failed`) และ draft ที่ server ไม่ยอมเก็บ (`refused_drafts`), เรียงตามความเร่ง (`Kind`): ฉบับที่ไม่ได้ส่ง → draft
   ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,

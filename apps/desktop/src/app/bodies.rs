@@ -353,6 +353,15 @@ impl Bodies {
         self.loader.fetcher.drop_waiting(|job| job.of == Of::Message(message));
     }
 
+    /// Forgets the body of each message that `now` calls another, having given way to it: that one's
+    /// is read as its own, and nothing more comes for the one gone.
+    pub(crate) fn follow_successors(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        let gone: Vec<MessageId> = self.kept.keys().copied().filter(|&message| now(message) != message).collect();
+        for message in gone {
+            self.forget(message);
+        }
+    }
+
     /// Asks again, as each is shown, for the bodies their server couldn't give that `may_come` says
     /// it may now, told why it couldn't and when: the server is in reach again, or its account
     /// signed in. What is shown of an earlier version stays until then. True when there was any.

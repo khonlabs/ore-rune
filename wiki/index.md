@@ -19,7 +19,7 @@
 - [Conversation](mail/conversation.md) — การ์ดของแต่ละข้อความ พับ/ขยาย header และเนื้อหาที่ตัด
 - [Chat](mail/chat.md) — อ่าน conversation เป็น bubble, `fresh` ตัดประวัติและ signature, transcript
 - [Avatars](mail/avatars.md) — logo ของผู้ส่ง: domain ไหนถามได้ ถามเมื่อไร และจำนานแค่ไหน
-- [ไฟล์แนบ](mail/attachments.md) — ชื่อไฟล์ที่ปลอดภัย การเปิดและบันทึก ไฟล์เสี่ยง
+- [ไฟล์แนบ](mail/attachments.md) — ชื่อไฟล์ที่ปลอดภัย การเปิด บันทึก และพิมพ์ ไฟล์เสี่ยง
 - [ค้นหาเมลในเครื่อง](mail/search.md) — ช่องค้น operator แบบ Gmail, filter และ excerpt
 - [แท็บของ Inbox](mail/inbox-tabs.md) — หมวด Primary/Promotions/… เดาหรืออ่านจาก Gmail อย่างไร และการจัดผู้ส่งเอง
 - [เลือกเมล](mail/selection.md) — state machine ของแถวที่เลือก, reader ที่ตามไป และ context menu
@@ -85,6 +85,7 @@
 - [Settings และคีย์](app/settings.md) — `Choices`, ไอคอนของ app, ตารางคีย์ และคีย์บน layout ที่ไม่ใช่ละติน
 - [Menu bar](app/menu-bar.md) — เมนูของ Mac จากตารางคีย์เดียวกัน
 - [Notices](app/notices.md) — บอกว่าทำอะไรไป พร้อม Undo และอะไรผิดพลาด
+- [ออกจาก Ore](app/quitting.md) — สิ่งที่ต้องเสร็จก่อนปิด สิ่งที่ผู้ใช้เห็นระหว่างรอ และเมื่อระบบไม่รอ
 - [อัปเดต Ore](app/updates.md) — feed ที่ sign แล้ว และการใส่ update ต่อ OS
 - [ผู้ช่วย AI](app/assistant.md) — BYOK, request ต่อ provider, สรุป, แปล, เขียน และเขียนแบบฉัน
 - [แชตกับผู้ช่วย](app/assistant-chat.md) — แชตข้างเมล, เมลและไฟล์เป็น context, ประวัติ และ streaming

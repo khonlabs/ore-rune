@@ -16,7 +16,7 @@ use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 
 use super::room::{self, Room};
-use super::{keys, notices, unopened};
+use super::{keys, notices, quitting, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
 
@@ -100,6 +100,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Over Settings, which opens it too.
     accounts::overlay(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
+    quitting::dialog(s, scheme, &mut layer);
     // Hover snaps at once across controls, menus and row reveals, without spinning frames on a sweep.
     rune_kit::root(split, layer).hover_motion_within(Anim::INSTANT, Anim::INSTANT)
 }

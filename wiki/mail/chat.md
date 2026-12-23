@@ -60,9 +60,10 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ใน code, `<href>`), ตาราง pipe, รูปเป็น `[Image: alt]` ไม่ใส่ URL
   - Print All แบบ Gmail (`reader-print` ใน More ของ toolbar, ⌘P, File › Print All…): เมื่อ body ครบ
     `ReaderHost::print(conversation)` → `App::print` ทำ `ore_mime::printout::Printout` (หัวเรื่อง, account, ต่อฉบับ: ผู้ส่ง,
-    วันเวลา, To/Cc, preview, โหลดรูปจากเว็บไหม) → transfer แบบเปิด: disk อ่าน body จริงของทุกฉบับ, `printout::page`
+    วันเวลา, To/Cc, preview, ไฟล์แนบ, โหลดรูปจากเว็บไหม) → transfer แบบเปิด (ฉบับที่ยังไม่อยู่ที่นี่ดาวน์โหลดก่อน: ดู
+    [ไฟล์แนบ](attachments.md)): disk อ่าน body จริงของทุกฉบับ, `printout::page`
     เขียนหน้า HTML ลง `Opened/print-<id>/<หัวเรื่อง>.html` แล้วให้ระบบเปิดใน browser ซึ่งสั่งพิมพ์เอง. หน้านี้คือเมลจากใครก็ได้
     ที่เปิดนอก Ore จึงป้องกันตัวเองด้วย CSP: script เดียวที่ run คือที่สั่งพิมพ์ (nonce สุ่มต่อครั้ง), ไม่โหลดอะไรจากเว็บ
     ยกเว้นรูปเมื่อผู้ใช้โหลดรูปของทุกฉบับ, ไม่มี form/`<base>`; แต่ละฉบับผ่าน `document::enclosed` (scope `ore-page-{index}`)
-    style ของฉบับหนึ่งจึงไม่ถึงอีกฉบับหรือหัวของหน้า, รูปในเมล (`cid:`) ใส่เป็น `data:` เฉพาะชนิดรูป; body ที่ไม่มีใช้ preview
+    style ของฉบับหนึ่งจึงไม่ถึงอีกฉบับหรือหัวของหน้า, รูปในเมล (`cid:`) ใส่เป็น `data:` เฉพาะชนิดรูป; body ที่ดาวน์โหลดไม่ได้ใช้ preview ใต้เหตุผล
 - **แปลภาษา** — ผ่านผู้ช่วย AI บน key ของผู้ใช้ (ดู [ผู้ช่วย AI › แปล](../app/assistant.md)); ไม่มีการแปลอัตโนมัติ: ทุกครั้งคือผู้ใช้กดเอง

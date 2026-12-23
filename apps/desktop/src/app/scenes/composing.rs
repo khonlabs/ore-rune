@@ -1,5 +1,6 @@
 //! Messages being written and on their way: drafts, and what the Outbox lists.
 
+use jiff::SignedDuration;
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
 use ore_core::{Draft, OutboxId, Phase, Prefill, SaveOutcome, fixture};
@@ -8,7 +9,7 @@ use ore_ui::format;
 
 use super::scene_reading;
 use crate::app::sync::demo;
-use crate::app::{App, stamp};
+use crate::app::{App, Quitting, stamp};
 
 /// A draft open in its composer that has left Drafts since, sent from the person's phone say: the
 /// composer asks whether to go on with it.
@@ -30,6 +31,18 @@ pub(super) fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft>
     draft.subject = subject.to_owned();
     draft.text.insert_str(0, "Here it is, as we said.");
     Some(draft)
+}
+
+/// Ore quitting as a message is on its way, and saying so.
+pub(super) fn quitting(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(draft) = scene_draft(s, "Site photos, all 214", "Ploy Srisuk <ploy@ore.example>") else { return };
+    let now = format::now();
+    // Held longer than anyone looks at the scene.
+    if let Err(err) = s.store.queue(draft, stamp(now), now + SignedDuration::from_hours(1)) {
+        return s.report(err);
+    }
+    s.quitting = Quitting::Saying;
 }
 
 /// Three messages sent whose first tries failed: refused, lost on the way, and turned back for

@@ -5,16 +5,15 @@
 //! come, or why one couldn't.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_core::compose::forward_subject;
 use ore_core::{MessageId, OutgoingAttachment, Platform, Prefill, filename};
 use ore_feature_composer as composer;
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
 use super::App;
-use super::files::Event as FileEvent;
+use super::files::{Destination, Event as FileEvent};
 use super::sync::{Asked, Sourced};
 
 /// The sources asked for, each request waiting for its messages'.
@@ -38,7 +37,7 @@ struct Waiting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Wanted {
     /// To save the one message's at `to`, named `name`.
-    Save { to: PathBuf, name: String },
+    Save { to: Destination, name: String },
     /// To forward them all, each a file named as `names` says, in the order asked.
     Forward { names: Vec<String> },
 }
@@ -56,7 +55,7 @@ pub(crate) enum Event {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Save `data` at `to`, named `name`.
-    Save { name: String, data: Arc<[u8]>, to: PathBuf },
+    Save { name: String, data: Arc<[u8]>, to: Destination },
     /// Start a message forwarding `messages` as `files`, the first one's account writing it.
     Forward { messages: Vec<MessageId>, files: Vec<OutgoingAttachment> },
     /// Tell the person, in a sentence.
@@ -88,9 +87,25 @@ impl Sources {
         }
     }
 
+    /// Calls each message asked for as `now` calls it: one that gave way to another is that one from
+    /// then on (`MailStore::goes_on_as`).
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        for (message, _) in self.waiting.iter_mut().flat_map(|waiting| &mut waiting.messages) {
+            *message = now(*message);
+        }
+    }
+
     /// Whether `message`'s source is waited for: it comes once, for every request waiting.
     fn waits_for(&self, message: MessageId) -> bool {
         self.waiting.iter().any(|waiting| waiting.messages.iter().any(|(id, got)| *id == message && got.is_none()))
+    }
+
+    /// The names of the files messages are being saved as.
+    pub(crate) fn saving(&self) -> impl Iterator<Item = &str> {
+        self.waiting.iter().filter_map(|waiting| match &waiting.wanted {
+            Wanted::Save { name, .. } => Some(name.as_str()),
+            Wanted::Forward { .. } => None,
+        })
     }
 
     /// Whether nothing waits for a source.
@@ -163,16 +178,8 @@ impl App {
     pub(crate) fn download_message(&mut self, message: MessageId, tx: &mut Tx) {
         let Some(found) = self.store.message(message) else { return };
         let name = file_name(found.display_subject(), |_| false);
-        let options = FileDialogOptions {
-            title: "Download Message".to_owned(),
-            directory: self.files.transfers().downloads(),
-            file_name: Some(name.clone()),
-            ..FileDialogOptions::default()
-        };
-        tx.save_file(options, move |app: &mut App, chosen, tx| match chosen {
-            Ok(Some(to)) => app.ask_sources(vec![message], Wanted::Save { to, name }, tx),
-            Ok(None) => {}
-            Err(err) => app.tell(couldnt("download", &name, &err.to_string())),
+        self.ask_where("Download Message", name, tx, move |app, name, to, tx| {
+            app.ask_sources(vec![message], Wanted::Save { to, name }, tx);
         });
     }
 

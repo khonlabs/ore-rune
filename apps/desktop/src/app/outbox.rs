@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
-use std::time::Duration;
 
 use ore_core::outbox::Failure;
 use ore_core::selection::Cause;
@@ -35,9 +34,6 @@ use crate::App;
 
 /// The wake that starts a message on its way once its hold ends or its next try is due.
 const OUTBOX_DUE: WakeKey = WakeKey::new(3);
-
-/// The longest closing waits for the messages on their way to be handed to their servers.
-const CLOSE_WAIT: Duration = Duration::from_secs(10);
 
 /// What to do with message `id` of the outbox, from `account`, going as `message` says, stamped
 /// `stamp`, through `transport`, its account's.
@@ -239,22 +235,23 @@ impl App {
         }
     }
 
-    /// Ore is closing, and no one is left to take back what is held: it goes now, rather than when
-    /// Ore opens again, maybe days later. Closing waits up to [`CLOSE_WAIT`] for what is on its
-    /// way, so what came of it is kept: a message the server took is in Sent when Ore opens again,
-    /// not said to have maybe been sent, and in Sent on its server, where Ore files the copy. One
-    /// that hasn't come back by then waits for the person, as one Ore closed in the middle of
-    /// always does, and a copy not filed by then is filed when Ore opens again.
-    pub(crate) fn finish_sending(&mut self) {
-        self.finish_sending_by(rune::time::now() + CLOSE_WAIT);
-    }
-
-    /// [`App::finish_sending`], waiting until `deadline`.
-    fn finish_sending_by(&mut self, deadline: Instant) {
+    /// Has what is held for the person to take back go now: Ore is quitting, and no one is left to.
+    pub(super) fn send_held(&mut self) {
         let held = self.store.send_held();
         self.start_on_their_way(held);
-        let noted = self.disk.noted_by(deadline);
-        self.hand_over(noted);
+    }
+
+    /// Ore is closing: gives what is on its way until `deadline`, so what came of it is kept: a
+    /// message the server took is in Sent when Ore opens again, not said to have maybe been sent, and
+    /// in Sent on its server, where Ore files the copy. One that hasn't come back by then waits for
+    /// the person, as one Ore closed in the middle of always does, and a copy not filed by then is
+    /// filed when Ore opens again.
+    pub(super) fn finish_sending_by(&mut self, deadline: Instant, tx: &mut Tx) {
+        while self.disk.is_noting()
+            && let Some(done) = self.disk.finished_by(deadline)
+        {
+            self.take_done(done, tx);
+        }
         self.take_in_by(deadline);
         self.file_due_copies(format::now());
         self.take_in_by(deadline);
@@ -472,6 +469,11 @@ impl App {
                 self.tell(format!("“{subject}” may not have been sent. It waits in the Outbox."))
             }
             Phase::Unsent { .. } => self.tell(format!("Couldn’t send “{subject}”. It waits in the Outbox.")),
+            // Quitting waited for it, and would go on as if it had gone. One tried before was in the
+            // Outbox as the person quit.
+            Phase::Retrying { tries: 1, ref error, .. } if self.quitting.is_waiting() => {
+                self.tell(format!("“{subject}” hasn’t been sent yet. {error} Ore tries again while it’s open."));
+            }
             // Tried again on its own; the Outbox shows it waiting.
             _ => {}
         }
@@ -491,6 +493,9 @@ fn job(
     let transport = syncs.transport(account)?;
     Ok(Job { id, account: account.id, message, stamp, task, transport })
 }
+
+#[cfg(test)]
+pub(super) use tests::{OneQuiet, Server, note_from};
 
 #[cfg(test)]
 mod tests;

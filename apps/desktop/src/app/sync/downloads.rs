@@ -174,6 +174,7 @@ impl Downloads {
         session: impl FnOnce(&Account) -> Option<Box<dyn Session>>,
         finished: &mut Finished,
     ) -> Result<(), Stopped> {
+        self.follow_successors(store);
         self.cut_off = self.cut_off.filter(|&at| !reached_since(at, synced, format::now()));
         if let Some((ask, came)) = self.main.take()? {
             match &came.read {
@@ -195,6 +196,15 @@ impl Downloads {
         }
         self.go_on(store, finished)?;
         self.pass(store, session, finished)
+    }
+
+    /// Calls each message under way or waiting as `store` calls it now: whoever wants one that gave
+    /// way to another wants that one.
+    fn follow_successors(&mut self, store: &MailStore) {
+        let under_way = self.main.at.iter_mut().chain(self.passing.at_mut());
+        for ask in under_way.chain(self.queue.iter_mut()) {
+            ask.message = store.goes_on_as(ask.message);
+        }
     }
 
     /// Takes in what came of `ask`. A draft its server said is in another version meanwhile is asked

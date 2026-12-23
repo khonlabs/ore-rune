@@ -79,6 +79,9 @@ const STOPPED: &str = "Ore stopped keeping this account up to date after a probl
 /// Why a message the reader waits for didn't download, once the worker downloading it stopped.
 const DOWNLOADS_STOPPED: &str = "Ore stopped downloading this account’s mail after a problem of its own.";
 
+/// Why a message of an account removed meanwhile never came.
+const REMOVED: &str = "Its account was removed.";
+
 /// The wake that moves the accounts' syncing on when a pass or a request comes due, or a pause ends.
 const SYNC_DUE: WakeKey = WakeKey::new(4);
 
@@ -311,17 +314,19 @@ impl Syncs {
     /// Takes in what each account's downloads finished, keeping it in `store`, and starts the next.
     fn take_downloads(&mut self, store: &mut MailStore) -> Finished {
         let mut finished = Finished::default();
-        let mut stopped = Vec::new();
+        let mut over = Vec::new();
         for (&account, downloads) in &mut self.downloads {
             let synced = self.lines.get(&account).and_then(|line| line.syncing.state().synced_at());
             let session = |account: &Account| self.servers.session(account);
-            if downloads.poll(store, synced, session, &mut finished).is_err() {
-                stopped.push(account);
+            if store.account(account).is_none() {
+                over.push((account, ServerError::Refused(REMOVED.to_owned())));
+            } else if downloads.poll(store, synced, session, &mut finished).is_err() {
+                over.push((account, ServerError::Unavailable(DOWNLOADS_STOPPED.to_owned())));
             }
         }
-        for account in stopped {
+        for (account, why) in over {
             if let Some(downloads) = self.downloads.remove(&account) {
-                downloads.left(&ServerError::Unavailable(DOWNLOADS_STOPPED.to_owned()), &mut finished);
+                downloads.left(&why, &mut finished);
             }
         }
         finished
@@ -333,7 +338,6 @@ impl Syncs {
     fn follow(&mut self, store: &MailStore, now: Timestamp, problems: &mut Vec<String>) {
         let kept = |account: &AccountId| store.account(*account).is_some();
         self.lines.retain(|account, _| kept(account));
-        self.downloads.retain(|account, _| kept(account));
         self.searching.follow(kept);
         self.threads.follow(kept);
         self.surveys.follow(kept);
@@ -594,6 +598,8 @@ impl App {
         let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
         let mut changed = polled.changed | read | calendared | followed;
         for Downloaded { message, body } in polled.downloaded {
+            let came = body.as_ref().map(|_| ()).map_err(ToString::to_string);
+            self.fetched_for_files(message, came, tx);
             changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);
         }
@@ -634,7 +640,7 @@ impl App {
     /// `message` has no body here: asks its server for it, or shows that it can't be had. True when
     /// what the reader shows changed.
     pub(crate) fn body_missing(&mut self, message: MessageId) -> bool {
-        match self.syncs.download(&self.store, message, Wanted::Now) {
+        match self.download_whole(message) {
             Asked::Downloading => self.bodies.downloading(message),
             Asked::Failed(why) => self.bodies.downloaded(message, Err(why)),
             Asked::Nowhere => self.bodies.arrived(message, None),
@@ -649,7 +655,13 @@ impl App {
     /// Asks `message`'s server for it whole, for a composer that answers it or takes it up: whether
     /// it is on its way.
     pub(crate) fn download_original(&mut self, message: MessageId) -> bool {
-        matches!(self.syncs.download(&self.store, message, Wanted::Now), Asked::Downloading)
+        matches!(self.download_whole(message), Asked::Downloading)
+    }
+
+    /// Asks `message`'s server for it whole, now: its body and the files it carries. What comes of it
+    /// is said to all that wait for it, in [`App::poll_sync`].
+    pub(crate) fn download_whole(&mut self, message: MessageId) -> Asked {
+        self.syncs.download(&self.store, message, Wanted::Now)
     }
 
     /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the

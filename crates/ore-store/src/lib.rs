@@ -40,6 +40,7 @@ mod logos;
 mod mutes;
 mod outbox;
 mod pictures;
+mod private;
 mod requests;
 mod save;
 mod schema;
@@ -74,17 +75,16 @@ pub struct Database {
 }
 
 impl Database {
-    /// The database in the file at `path`, made with its folder if there is none, and brought up
-    /// to this version of Ore. Another Ore that has it open is given a moment to close it.
+    /// The database in the file at `path`, made with its folder if there is none, for the person
+    /// alone to read, and brought up to this version of Ore. Another Ore that has it open is given a
+    /// moment to close it.
     pub fn open(path: &Path) -> Result<Self, Error> {
         Self::open_within(path, holding::CLOSING)
     }
 
     /// [`Database::open`], another Ore that has it open given `patience` to close it.
     fn open_within(path: &Path, patience: Duration) -> Result<Self, Error> {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder).map_err(|err| Error::Folder(err.to_string()))?;
-        }
+        private::make_room(path).map_err(|err| Error::Folder(err.to_string()))?;
         let hold = Hold::take(path, patience)?;
         let connection = Connection::open(path)?;
         // Readers never wait on a write, and a write is safe on disk without waiting for it at

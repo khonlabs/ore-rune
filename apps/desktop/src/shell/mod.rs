@@ -6,6 +6,7 @@ mod menus;
 #[cfg(test)]
 mod motion_tests;
 mod notices;
+mod quitting;
 pub(crate) mod room;
 mod unopened;
 mod view;

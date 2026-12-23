@@ -48,7 +48,7 @@ fn a_source_not_to_be_had_is_said_and_the_rest_still_go() {
 #[test]
 fn one_source_serves_every_request_waiting_for_it() {
     let mut sources = Sources::default();
-    let to = PathBuf::from("/tmp/plans.eml");
+    let to = Destination::Chosen { path: "/tmp/plans.eml".into(), extension: None };
     let save = Wanted::Save { to: to.clone(), name: "Plans.eml".to_owned() };
     sources.step(Event::Asked { messages: vec![A], wanted: save });
     sources.step(Event::Asked { messages: vec![A], wanted: Wanted::Forward { names: vec!["Plans.eml".to_owned()] } });

@@ -24,10 +24,12 @@ use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, Session, Transport, Watch};
 use ore_ui::format;
+use rune::dirs::AppDirs;
 use rune::{Key, Runtime};
 
 use super::watching::Watcher;
 use super::{Providers, Revoker, Servers, demo, reached_since};
+use crate::app::files::{Files, Folders};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
@@ -1144,10 +1146,14 @@ fn welcomed() -> (Runtime<App>, Receiver<()>, DemoServer, MessageId) {
 #[test]
 fn download_message_saves_its_source_from_its_server_where_the_person_chooses() {
     let (mut rt, woken, server, welcome) = welcomed();
-    rt.update(|app, tx| app.download_message(welcome, tx));
+    let root = tempfile::TempDir::new().unwrap();
+    let folders = Folders::of(&AppDirs::rooted(root.path(), "ore"));
+    rt.update(|app, tx| {
+        app.files = Files::new(Some(folders), app.wake.clone());
+        app.download_message(welcome, tx);
+    });
     let (_, options) = rt.file_dialog().expect("the Save dialog");
     assert_eq!(options.file_name.as_deref(), Some("Welcome to your demo account.eml"));
-    let root = tempfile::TempDir::new().unwrap();
     let to = root.path().join("welcome.eml");
     let before = server.calls();
     rt.resolve_file_dialog(Some(to.clone())).unwrap();

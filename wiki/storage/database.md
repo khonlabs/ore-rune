@@ -98,7 +98,10 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     ไว้จนรวม segment) แล้ว `wal_checkpoint(TRUNCATE)` (WAL เก็บภาพของ page ก่อนลบ); มีโปรแกรมอื่นอ่านไฟล์อยู่ (checkpoint ไม่ครบ)
     → `SQLITE_BUSY` ไม่ใช่สำเร็จแบบเงียบ ๆ. scrub ที่ค้างอยู่ในไฟล์ (V15 `scrub_due`, แถวเดียวหรือไม่มี): save ที่ลบ account เขียน
     ใน transaction เดียวกัน, scrub ที่จบเอาออก — ล้มหรือถูกปิด Ore ตัดกลางทางก็ยังค้างเมื่อเปิดไฟล์ครั้งหน้า (`scrub_due()`)
-- **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
+  - **ใครอ่านได้ (`private.rs`)** — ไฟล์เมลเป็น `0600` ใน folder `0700` ที่ Ore สร้าง: home บน Linux หลายที่เปิดให้ทุกคนในเครื่องอ่าน และ SQLite สร้าง
+    ไฟล์ตาม umask. สร้างไฟล์ว่างก่อน SQLite เปิด เพราะ `-wal`/`-shm` ได้สิทธิ์ตามไฟล์หลัก; ไฟล์จาก Ore ก่อนหน้านี้ถูกปรับเมื่อเปิด.
+    ห้ามเปิดแล้วปิดไฟล์นี้เองใน process ที่ SQLite เปิดมันอยู่: POSIX ปล่อย lock ทั้งหมดของ process เมื่อ fd ใดของไฟล์ถูกปิด
+- **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Tidy → Save → Body
   → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ; logo (`RecallLogo` / `KeepLogo` / `ClearLogos`) ใช้ queue
   เดียวกัน
   - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ของ `MailStore` และ `CalendarStore` ไป save ใน job
@@ -113,7 +116,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     (`clear_calendars`) ให้อ่านใหม่จาก service, เมลเปิดตามปกติ และผู้ใช้ได้ notice ว่าการแก้ event ที่ยังไม่ได้ส่งหายไป
   - `on_quit` / `on_close` → `App::close`: ส่ง draft ที่เปิดอยู่ไป save ก่อนรอ server ใด ๆ (ถูกบังคับปิดระหว่างรอก็ไม่เสียสิ่งที่พิมพ์)
     แล้ว save สิ่งที่ server ตอบและรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk. ก่อนหน้านั้น
-    `on_quit_request` → `App::may_quit` ถามเมื่อข้อความที่เขียนอยู่จะหาย (ดู "ออกจาก Ore" ใน [Composer](../writing/composer.md))
+    `on_quit_request` → `App::may_quit` ถามและรอสิ่งที่ยังไม่เสร็จ (ดู [ออกจาก Ore](../app/quitting.md))
 - **เปิดเมล** — หน้าต่างเปิดด้วย `Mail::Opening` (store ว่าง, หน้าต่างว่างไว้แทนที่จะบอกว่าไม่มีเมล); disk thread เปิดไฟล์
   `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดและ restore แล้วส่ง store มา → `Mail::Open`;
   เปิดไม่ได้ → `Mail::Unopened { path, why }` แสดงเหตุผลแทนเมล โดยไม่แตะไฟล์ (เก็บเมลไม่ได้เลย เช่นไม่มี data folder
@@ -150,7 +153,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
 - **search text ทีละเมล** — `Database::search_text(id)` (`body.plain` หรือ preview) ให้ excerpt ตัดจาก text เดียวกับที่ค้น
 - **demo** — snapshot/scripted run (`rune::is_headless()`) และ `--demo` ใน debug build เปิด demo accounts
   ใน database ใน memory: ไม่อ่านหรือเปลี่ยนเมลจริงของใคร และไฟล์ที่เปิด/บันทึกอยู่ใน folder ของมันเอง (`DEMO_ID`: ตอนเริ่ม Ore
-  ล้าง folder ที่ run ก่อนเขียนไว้ ซึ่งของ Ore จริงอาจเปิดค้างอยู่ในแอปอื่น); store สร้างทันทีจึงใช้กับ scene ได้. `--demo` เพิ่ม demo account
+  ล้างไฟล์ที่การบันทึกครั้งก่อนค้างไว้ ซึ่ง Ore จริงที่เปิดอยู่พร้อมกันอาจกำลังเขียน); store สร้างทันทีจึงใช้กับ scene ได้. `--demo` เพิ่ม demo account
   (`add_demo_account`: "Demo", `Provider::Demo`) ข้าง account ของ fixture ซึ่ง sync กับ server ใน memory จริง ๆ;
   snapshot ไม่มี — scene ที่แสดงมัน (`demo-account`, `offline`, `sign-in`) เพิ่มเองในสภาพที่ run ก่อนทิ้งไว้ (sync แล้ว
   ยังไม่ดาวน์โหลด) ผ่าน `Syncing` + `ore_sync::run` เดียวกับ worker
