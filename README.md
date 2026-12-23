@@ -37,8 +37,8 @@ else (`docs:`, `chore:`, a plain title) releases nothing. The workflow builds as
 `ReleaseNotes/<version>.html` if a pull request wrote them, otherwise its `feat:` and `fix:` titles since the last tag:
 
 - `scripts/release/macos.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later): a DMG, and a zip for copies
-  of Ore to update from. For now it is signed ad hoc; once the signing secrets are set, it is signed with Khon Labs'
-  Developer ID and notarized, and from then on it should stay so.
+  of Ore to update from. It is signed with Khon Labs' Developer ID and notarized, and should stay so: without the
+  signing secrets it comes out signed ad hoc, which macOS asks about before a first open.
 - `scripts/release/windows.sh` builds Ore for 64-bit Windows: an installer that puts it in the person's own
   `%LOCALAPPDATA%\Programs\Ore` without an administrator (Rune's own, `rune bundle --format win-setup`: `ore.exe`
   carrying what it installs, which installs, uninstalls and updates itself), and a zip for copies of Ore to update
