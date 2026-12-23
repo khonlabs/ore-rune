@@ -6,7 +6,7 @@ use rune::{Color, ElementInfo, Runtime};
 
 use super::*;
 use crate::Kind;
-use crate::tests::{Host, TEAM, all_day, click, element, host, shown, store, window};
+use crate::tests::{Host, TEAM, all_day, click, element, host, settle, shown, store, window};
 
 /// What day `day`'s circle holds: its number, and a dot when it has events.
 fn circle(rt: &Runtime<Host>, day: Date) -> (ElementInfo, Vec<ElementInfo>) {
@@ -62,6 +62,17 @@ fn today_is_in_the_signal_colour_and_the_weeks_days_are_banded() {
 
     let rt = window(host(Kind::Month));
     assert_eq!(fill(&rt, date(2026, 12, 8)).a, 0.0, "a month is a page of its own, not a band");
+}
+
+#[test]
+fn the_pointer_on_a_day_shows_which_a_press_would_open() {
+    let mut rt = window(host(Kind::Month));
+    let hovered = |rt: &Runtime<Host>| circle(rt, date(2026, 12, 15)).0.effective_fill.is_some_and(|fill| fill.a > 0.0);
+    assert!(!hovered(&rt));
+    let [x, y, w, h] = element(&rt, "mini-month-2026-12-15").rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(hovered(&rt));
 }
 
 #[test]

@@ -78,11 +78,11 @@ fn day_cell<H: CalendarHost>(day: Date, today: bool, banded: bool, busy: bool, s
     let style = if today { TextStyle { weight: ore_ui::display::MEDIUM, ..k.ty.small } } else { k.ty.small };
     let number = text(day.day().to_string()).font(style).color(if today { k.c.white } else { k.c.text_base });
     let mut circle = el().size(DAY, DAY).radius(DAY / 2.0).center().child(number);
-    if today {
-        circle = circle.fill(scheme.signal);
-    } else if banded {
-        circle = circle.fill(k.c.hover);
-    }
+    circle = match (today, banded) {
+        (true, _) => circle.fill(scheme.signal),
+        (false, true) => circle.fill(k.c.hover).group_fill(k.c.pressed),
+        (false, false) => circle.group_fill(k.c.hover),
+    };
     // Today's circle says enough: a dot on it would be lost.
     if busy && !today {
         let dot = el().pin(Some((DAY - DOT) / 2.0), None, None, Some(DOT_RISE)).size(DOT, DOT).radius(DOT / 2.0);
@@ -92,6 +92,7 @@ fn day_cell<H: CalendarHost>(day: Date, today: bool, banded: bool, busy: bool, s
         .key(format!("mini-month-{day}"))
         .grow(1.0)
         .center()
+        .hover_group()
         .role("button")
         .label(when::spoken_day(day, today))
         .child(circle)
