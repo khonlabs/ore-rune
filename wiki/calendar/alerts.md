@@ -13,11 +13,13 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
 
 - **กฎ (`ore_calendar::alert`)**
   - `CalendarStore::reminders(window, zone)` = reminder ที่ถึงเวลาใน `window` (อ่าน occurrence เลยปลาย window ไป
-    `LONGEST_LEAD` = 4 สัปดาห์), เร็วสุดก่อน; ของ event เองหรือ default ของปฏิทิน, แบบ pop-up เท่านั้น, lead ซ้ำนับครั้งเดียว
+    `LONGEST_LEAD` = 4 สัปดาห์), เร็วสุดก่อน; ของ event เองหรือ default ของปฏิทิน, แบบ pop-up เท่านั้น, lead ซ้ำนับครั้งเดียว;
+    ของ event ทั้งวันนับถอยบนนาฬิกาจากเที่ยงคืนแรก ("1 day before at 09:00" คือ 09:00 แม้คืนนั้นนาฬิกาเลื่อน)
   - ไม่เตือน: ปฏิทินที่ไม่แสดง, event ที่ยกเลิกหรือ decline, คำเชิญที่ยังไม่ตอบเมื่อ account ตั้งให้เตือนเฉพาะที่ตอบแล้ว;
     `alerting(id)` = occurrence ที่ยังเตือนอยู่ (ใช้กับ Snooze และการเก็บคืน)
   - `look(reminders, now, zone) -> Look { due, next }`: `due` = ที่ถึงเวลาก่อน `now` (นับตั้งแต่ look ก่อน), occurrence ละอัน
-    (อันที่ถึงเวลาล่าสุด ใกล้เวลาเริ่มที่สุด) และไม่เอา occurrence ที่จบแล้ว — look ที่มาช้าหลังเครื่องหลับจึงไม่ท่วม; `next` =
+    (อันที่ถึงเวลาล่าสุด ใกล้เวลาเริ่มที่สุด) และไม่เอา occurrence ที่จบแล้ว — look ที่มาช้าหลังเครื่องหลับจึงไม่ท่วม; event ยาวศูนย์
+    จบทันทีที่เริ่ม จึงยังบอกได้อีก `A_MOMENT` (5 นาที) ไม่งั้น reminder ณ เวลาเริ่มไม่มีวันดัง; `next` =
     reminder ถัดไป
   - `lead(occurrence, now, zone) -> Lead`: `Minutes(n)` (ปัดเป็นนาทีใกล้สุด, ติดลบเมื่อเริ่มแล้ว) | `Days(n)` (all-day: วันถึงวันแรก)
     — คำนวณตอนที่แสดง ไม่ใช่จาก lead ของ reminder: alert ที่มาช้าหรือ Snooze จึงบอกถูก

@@ -19,14 +19,9 @@ pub fn week(day: Date, first: Weekday, weekends: bool) -> Vec<Date> {
 
 /// The weeks a month view shows: every week holding a day of the month, four to six.
 pub fn month_weeks(month: Date, first: Weekday) -> Vec<[Date; 7]> {
-    let last = month.last_of_month();
-    let mut start = week_start(month.first_of_month(), first);
-    let mut weeks = Vec::new();
-    while start <= last {
-        weeks.push(std::array::from_fn(|offset| add_days(start, offset as i32)));
-        start = add_days(start, 7);
-    }
-    weeks
+    let before = month.first_of_month().weekday().since(first);
+    let weeks = (before + month.days_in_month()).unsigned_abs().div_ceil(7);
+    six_weeks(month, first).into_iter().take(weeks.into()).collect()
 }
 
 /// The six weeks a year's month is drawn with, from the week holding its first day: every month

@@ -1,13 +1,14 @@
 //! A repeat of the person's own, as a sheet builds it: every so many days, weeks, months or years;
 //! the weekdays a weekly one falls on, and whether a monthly one keeps its first day's date or its
 //! weekday; and when it stops. Read from the rule a series has, it writes a rule back for the
-//! event's first day.
+//! event's first day: what it can't show of the rule it read ("the last weekday of the month") stays
+//! until the person chooses other days, so a rule read and written back is the same rule.
 
 use jiff::Span;
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 
-use super::{last_moment, place_in_month};
+use super::{ending_with, place_in_month};
 use crate::describe::{describe, ordinal, weekday_name};
 use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
 
@@ -56,11 +57,13 @@ pub struct CustomRepeat {
     week_start: Weekday,
     until: Date,
     times: u32,
+    /// The rule it was read from, and the first day of the series that has it.
+    read: Option<(Rule, Date)>,
 }
 
 impl CustomRepeat {
     /// The most days, weeks, months or years between two of its events.
-    pub const MOST_EVERY: u32 = 99;
+    pub const MOST_EVERY: u32 = 999;
     /// The most times it can happen when it stops after a number.
     pub const MOST_TIMES: u32 = 999;
     /// How many times it happens when the person first chooses to stop after a number.
@@ -79,39 +82,32 @@ impl CustomRepeat {
             week_start,
             until: start.checked_add(Span::new().months(3)).unwrap_or(start),
             times: Self::FIRST_TIMES,
+            read: None,
         };
         let Some(rule) = rule else { return first };
         let mut weekdays: Vec<Weekday> =
             rule.weekdays.iter().filter(|day| day.nth.is_none()).map(|day| day.weekday).collect();
         weekdays.sort_by_key(|day| day.since(rule.week_start));
         weekdays.dedup();
-        let mut custom = Self {
+        let (stop, until, times) = match rule.ends {
+            Ends::Never => (Stop::Never, first.until, first.times),
+            Ends::After(times) => (Stop::AfterTimes, first.until, times),
+            Ends::On(until) => (Stop::OnDate, until.day(zone), first.times),
+        };
+        Self {
             frequency: rule.frequency,
             monthly_on: match rule.weekdays.iter().any(|day| day.nth.is_some()) {
                 true => MonthlyOn::Weekday,
                 false => MonthlyOn::Date,
             },
-            every: rule.interval.clamp(1, Self::MOST_EVERY),
-            weekdays: if weekdays.is_empty() { first.weekdays.clone() } else { weekdays },
+            stop,
+            every: rule.interval,
+            weekdays: if weekdays.is_empty() { first.weekdays } else { weekdays },
             week_start: rule.week_start,
-            ..first
-        };
-        match rule.ends {
-            Ends::Never => {}
-            Ends::After(times) => {
-                custom.stop = Stop::AfterTimes;
-                custom.set_times(times);
-            }
-            Ends::On(until) => {
-                custom.stop = Stop::OnDate;
-                custom.until = match until {
-                    Until::Date(day) => day,
-                    Until::At(at) => zone.to_datetime(at).date(),
-                    Until::Local(at) => at.date(),
-                };
-            }
+            until,
+            times,
+            read: Some((rule.clone(), start)),
         }
-        custom
     }
 
     /// Every how many days, weeks, months or years it happens.
@@ -170,8 +166,9 @@ impl CustomRepeat {
 
     /// The rule for a series whose first day is `start`: a monthly one on that day's date or
     /// weekday, a weekly one on the weekdays chosen, in weeks that start on its week start. A last
-    /// day before `start` is `start`; a timed series stops at the end of it in `zone`, written as an
-    /// instant, as Google Calendar writes it.
+    /// day before `start` is `start`; a timed series stops at the end of it in `zone`. While the first
+    /// day stays, so do the days and the end of the rule it was read from, as they were written,
+    /// until the person chooses others.
     pub fn rule(&self, start: Date, all_day: bool, zone: &TimeZone) -> Rule {
         let mut rule = Rule { week_start: self.week_start, ..Rule::new(self.frequency, self.every) };
         match (self.frequency, self.monthly_on) {
@@ -185,15 +182,35 @@ impl CustomRepeat {
         rule.ends = match self.stop {
             Stop::Never => Ends::Never,
             Stop::AfterTimes => Ends::After(self.times),
-            Stop::OnDate => {
-                let last = self.until.max(start);
-                Ends::On(match all_day {
-                    true => Until::Date(last),
-                    false => Until::At(last_moment(last, zone)),
-                })
-            }
+            Stop::OnDate => ending_with(self.until.max(start), all_day, zone),
         };
-        rule
+        let Some((read, _)) = self.read.as_ref().filter(|(_, first)| *first == start) else { return rule };
+        let as_read = Self::of(Some(read), start, self.week_start, zone);
+        let ends = match read.ends {
+            // A moment may end the rule before that day's instance.
+            Ends::On(until) if self.ends_as(&as_read) && all_day == matches!(until, Until::Date(_)) => read.ends,
+            _ => rule.ends,
+        };
+        if self.falls_as(&as_read) {
+            Rule { interval: self.every, ends, ..read.clone() }
+        } else {
+            Rule { ends, ..rule }
+        }
+    }
+
+    /// Whether it stops on the day `other` does.
+    fn ends_as(&self, other: &Self) -> bool {
+        (self.stop, self.until) == (Stop::OnDate, other.until)
+    }
+
+    /// Whether it falls on the days `other` does, as a sheet shows both.
+    fn falls_as(&self, other: &Self) -> bool {
+        self.frequency == other.frequency
+            && match self.frequency {
+                Frequency::Weekly => self.weekdays == other.weekdays,
+                Frequency::Monthly => self.monthly_on == other.monthly_on,
+                Frequency::Daily | Frequency::Yearly => true,
+            }
     }
 }
 

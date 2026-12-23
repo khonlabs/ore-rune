@@ -133,6 +133,9 @@ impl CalendarStore {
             }
             Reach::Series(series) => {
                 let changes = intent::series_changes(&series, &shown.time, changes, &self.series_zone(&series));
+                if changes.is_empty() {
+                    return Err(IntentError::Unchanged);
+                }
                 let reversal =
                     changes.reverting(&series).map(|back| Work::Update { target: series.id(), changes: back });
                 (Some(notice), vec![(Work::Update { target: series.id(), changes }, notify, reversal)])
@@ -140,10 +143,15 @@ impl CalendarStore {
             Reach::Following { series, at } => {
                 let zone = self.series_zone(&series);
                 let calendar = self.calendars.get(&series.calendar).ok_or(IntentError::NotFound)?;
-                let rest = self.split_off(&series, at)?;
+                let (_, rest) = self.split(&series, at)?;
+                let rest = rest.ok_or(IntentError::CantSplit)?;
                 let following = intent::following_series(&series, at, rest, calendar, &zone, random);
-                let following = intent::series_changes(&following, &shown.time, changes, &zone).applied_to(&following);
-                let split = Work::Split { series: series.id(), at, following: Some(following) };
+                let changes = intent::series_changes(&following, &shown.time, changes, &zone);
+                if changes.is_empty() {
+                    return Err(IntentError::Unchanged);
+                }
+                let following = Some(changes.applied_to(&following));
+                let split = Work::Split { series: series.id(), at, following };
                 (Some(Notice::EventsChanged), vec![(split, notify, None)])
             }
         };
@@ -170,7 +178,7 @@ impl CalendarStore {
                 (Some(Notice::Deleted), vec![(Work::Delete { target: series.id() }, notify, None)])
             }
             Reach::Following { series, at } => {
-                self.split_off(&series, at)?;
+                self.split(&series, at)?;
                 let split = Work::Split { series: series.id(), at, following: None };
                 (Some(Notice::EventsDeleted), vec![(split, notify, None)])
             }
@@ -197,11 +205,8 @@ impl CalendarStore {
         let moved = EventId { calendar: to, ..whole.clone() };
         let back = Work::Move { event: moved.clone(), to: event.calendar };
         let mut planned = vec![(Work::Move { event: whole, to }, notify, Some(back))];
+        let changes = intent::series_changes(&event, &shown.time, changes, &self.series_zone(&event));
         if !changes.is_empty() {
-            let changes = match event.series {
-                Series::Recurring(_) => intent::series_changes(&event, &shown.time, changes, &self.series_zone(&event)),
-                Series::Single | Series::Instance { .. } => changes,
-            };
             let reversal = changes.reverting(&event).map(|back| Work::Update { target: moved.clone(), changes: back });
             planned.push((Work::Update { target: moved, changes }, notify, reversal));
         }
@@ -247,11 +252,12 @@ impl CalendarStore {
         }
     }
 
-    /// The lines that carry `series` on from its instance at `at`, once it is split there.
-    fn split_off(&self, series: &Event, at: InstanceStart) -> Result<Recurrence, IntentError> {
+    /// `series` split at its instance at `at`: the lines that end it before, and those that carry it
+    /// on from there, when any would ([`Recurrence::split`]).
+    fn split(&self, series: &Event, at: InstanceStart) -> Result<(Recurrence, Option<Recurrence>), IntentError> {
         let Series::Recurring(recurrence) = &series.series else { return Err(IntentError::CantSplit) };
         let split = recurrence.split(at, series.time.instance_start(), &self.series_zone(series));
-        split.map(|(_, following)| following).ok_or(IntentError::CantSplit)
+        split.ok_or(IntentError::CantSplit)
     }
 
     /// Calendar `id`, when the person can change its events.

@@ -63,7 +63,7 @@ pub fn grid_minutes(time: &EventTime, day: Date, zone: &TimeZone) -> Option<[i32
     if window.start >= next_day || !reaches {
         return None;
     }
-    let start = if window.start <= day_start { 0 } else { minute_of(window.start) };
+    let start = if window.start < day_start { 0 } else { minute_of(window.start) };
     let end = if window.end >= next_day { MINUTES_PER_DAY } else { minute_of(window.end) };
     Some([start, end.max(start)])
 }

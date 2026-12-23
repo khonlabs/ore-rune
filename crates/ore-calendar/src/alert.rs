@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use jiff::civil::{DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use ore_core::AccountId;
@@ -16,11 +17,15 @@ use crate::event::{EventId, Reminder, ReminderMethod, Response, Status};
 use crate::layout::days_of;
 use crate::occurrence::Occurrence;
 use crate::store::CalendarStore;
-use crate::time::Window;
+use crate::time::{EventTime, Window, instant};
 
 /// The longest a pop-up reminder comes before its event: how far past a window its occurrences
 /// are read for the reminders going off in it.
 pub const LONGEST_LEAD: SignedDuration = SignedDuration::from_mins(Reminder::LONGEST_MINUTES as i64);
+
+/// How long after its start an occurrence as short as this, or with no length at all, is still
+/// alerted of: a deadline's reminder at its own time is told by a look that comes just after it.
+const A_MOMENT: SignedDuration = SignedDuration::from_mins(5);
 
 /// A pop-up reminder of one occurrence: what an alert is set for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,7 +97,6 @@ pub fn due_reminders(
         if !alerts(occurrence, settings.get(&calendar.account).copied().unwrap_or_default()) {
             continue;
         }
-        let start = occurrence.time.window(zone).start;
         let reminders = event.reminders.effective(&calendar.default_reminders, occurrence.time.is_all_day());
         let mut leads: Vec<u32> = reminders
             .iter()
@@ -102,8 +106,7 @@ pub fn due_reminders(
         leads.sort_unstable();
         leads.dedup();
         for minutes in leads {
-            let lead = SignedDuration::from_mins(i64::from(minutes));
-            let Ok(at) = start.checked_sub(lead) else { continue };
+            let at = goes_off(&occurrence.time, minutes, zone);
             if window.contains(at) {
                 due.push(DueReminder { occurrence: occurrence.clone(), minutes, at });
             }
@@ -113,6 +116,19 @@ pub fn due_reminders(
         (a.at, &a.occurrence.event.remote, a.minutes).cmp(&(b.at, &b.occurrence.event.remote, b.minutes))
     });
     due
+}
+
+/// When a reminder `minutes` before something at `time` goes off: so long before a moment, but for
+/// whole days as far back on the clock of `zone` from their first midnight, so "the day before at
+/// 09:00" is at 09:00 whatever the clocks do that night.
+fn goes_off(time: &EventTime, minutes: u32, zone: &TimeZone) -> Timestamp {
+    let lead = SignedDuration::from_mins(minutes.into());
+    match time {
+        EventTime::AllDay { start, .. } => {
+            instant(start.to_datetime(Time::midnight()).checked_sub(lead).unwrap_or(DateTime::MIN), zone)
+        }
+        EventTime::Timed { start, .. } => start.checked_sub(lead).unwrap_or(Timestamp::MIN),
+    }
 }
 
 /// Whether `occurrence` calls for alerts, its account's `settings` as they are.
@@ -127,12 +143,17 @@ fn alerts(occurrence: &Occurrence, settings: Settings) -> bool {
 /// What a look at `now` finds in `reminders`, those going off from the look before on, as
 /// [`CalendarStore::reminders`] gives them: the alerts to tell, and when the next goes off. A
 /// look that comes late, as after a sleep, tells each occurrence's alert once, and none of an
-/// occurrence that has ended meanwhile.
+/// occurrence that has ended meanwhile; one with no length ends as it starts, and is told of for
+/// [`A_MOMENT`] more.
 pub fn look(reminders: Vec<DueReminder>, now: Timestamp, zone: &TimeZone) -> Look {
     let (gone_off, ahead): (Vec<DueReminder>, Vec<DueReminder>) =
         reminders.into_iter().partition(|reminder| reminder.at < now);
     let mut due: Vec<DueReminder> = Vec::new();
-    for reminder in gone_off.into_iter().filter(|reminder| reminder.occurrence.time.window(zone).end > now) {
+    let is_on = |reminder: &DueReminder| {
+        let Window { start, end } = reminder.occurrence.time.window(zone);
+        end.max(start.saturating_add(A_MOMENT).unwrap_or(start)) > now
+    };
+    for reminder in gone_off.into_iter().filter(is_on) {
         let id = reminder.occurrence.id();
         match due.iter_mut().find(|told| told.occurrence.is(&id)) {
             Some(told) => *told = reminder,

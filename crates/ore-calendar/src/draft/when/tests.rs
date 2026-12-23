@@ -192,7 +192,8 @@ fn a_repeat_of_the_persons_own_opens_on_the_series_rule_and_saves_for_the_first_
     let every_other: Rule = "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH".parse().unwrap();
     assert_eq!(rule_of(&draft), Some(every_other.clone()));
     assert_eq!(draft.repeating(&zone), Some(Repeating::Custom(describe(&every_other, date(2026, 12, 8), &zone))));
-    assert_eq!(draft.custom_repeat(Weekday::Monday, &zone), custom, "it opens again as it was left");
+    let again = draft.custom_repeat(Weekday::Monday, &zone);
+    assert_eq!(again.rule(date(2026, 12, 8), false, &zone), every_other, "it opens again as it was left");
     let mut monthly = custom.clone();
     monthly.frequency = crate::rule::Frequency::Monthly;
     draft.set_custom_repeat(&monthly, &zone);

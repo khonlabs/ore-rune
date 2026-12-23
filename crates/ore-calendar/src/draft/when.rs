@@ -229,7 +229,8 @@ impl Draft {
         if let Some(rule) = self.editable_rule(recurrence, zone) {
             let first = self.first_day(zone);
             let following = repeat::following(&rule, old, first);
-            let following = repeat::ending_no_sooner_than(following, first, &self.series_zone(zone));
+            let all_day = self.event.time.is_all_day();
+            let following = repeat::ending_no_sooner_than(following, first, all_day, &self.series_zone(zone));
             self.event.series = Series::Recurring(recurrence.replacing_rule(&following));
         }
     }

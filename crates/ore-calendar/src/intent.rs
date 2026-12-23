@@ -7,14 +7,13 @@
 
 use std::fmt;
 
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
 use crate::calendar::{Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges, RecurrenceChange};
 use crate::event::{Attendee, Conference, Event, EventId, Person, Response, Series, new_event_id};
-use crate::recurrence::Recurrence;
+use crate::recurrence::{Recurrence, SeriesMove};
 use crate::request::{RequestId, Work};
 use crate::time::{EventTime, InstanceStart};
 
@@ -221,21 +220,20 @@ pub fn copy_of(event: &Event, calendar: &Calendar, time: EventTime, random: &mut
     }
 }
 
-/// `changes`, made to one occurrence of `series` (at `occurrence`), as a change to the series: its
-/// time moved as the occurrence's was, and a rule that takes its day from the series' first day
-/// (weekly on one weekday, monthly on a date or a weekday's place) following it to its new day,
-/// unless the change says itself how the series repeats. `zone` is the one the series counts in.
+/// `changes`, made to one occurrence of `series` (at `occurrence`), as a change to the series: it
+/// moves whole as the occurrence did ([`SeriesMove`]), its time and its recurrence, or, when the
+/// change says itself how the series repeats, the dates that leaves out and adds. `zone` is the one
+/// the series counts in.
 pub fn series_changes(series: &Event, occurrence: &EventTime, changes: EventChanges, zone: &TimeZone) -> EventChanges {
-    let Some(moved) = &changes.time else { return changes };
-    let time = series.time.moved_by(occurrence, moved, zone);
-    let recurrence = match (&changes.recurrence, &series.series) {
-        (None, Series::Recurring(recurrence)) => {
-            let following = recurrence.moving_first_day(first_day(&series.time, zone), first_day(&time, zone));
-            (following != *recurrence).then_some(RecurrenceChange::Repeats(following))
-        }
-        (chosen, _) => chosen.clone(),
+    let (Some(moved), Series::Recurring(before)) = (&changes.time, &series.series) else { return changes };
+    let by = SeriesMove::new(&series.time, before, occurrence, moved, zone);
+    let recurrence = match changes.recurrence {
+        None => Some(by.recurrence()).filter(|after| after != before).map(RecurrenceChange::Repeats),
+        Some(RecurrenceChange::Repeats(chosen)) => Some(RecurrenceChange::Repeats(by.moving_dates(&chosen))),
+        Some(RecurrenceChange::Once) => Some(RecurrenceChange::Once),
     };
-    EventChanges { time: Some(time), recurrence, ..changes }
+    let time = Some(by.time().clone()).filter(|time| *time != series.time);
+    EventChanges { time, recurrence, ..changes }
 }
 
 /// The series `series` carried on from its instance at `at` by `recurrence`, the lines that carry
@@ -251,14 +249,6 @@ pub fn following_series(
 ) -> Event {
     let time = series.time.moved_to(at, zone);
     Event { series: Series::Recurring(recurrence), ..copy_of(series, calendar, time, random) }
-}
-
-/// The day `time` starts on: its own zone's, else `zone`'s.
-fn first_day(time: &EventTime, zone: &TimeZone) -> Date {
-    match time {
-        EventTime::AllDay { start, .. } => *start,
-        EventTime::Timed { start, .. } => start.to_zoned(time.zone().unwrap_or_else(|| zone.clone())).date(),
-    }
 }
 
 #[cfg(test)]

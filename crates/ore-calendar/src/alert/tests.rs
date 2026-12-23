@@ -186,3 +186,30 @@ fn an_occurrence_stops_alerting_once_declined_deleted_or_its_calendar_hidden() {
     hidden.apply_calendar_list(ACCOUNT, list);
     assert!(hidden.alerting(&id("standup")).is_none(), "its calendar isn't shown");
 }
+
+#[test]
+fn an_all_day_reminder_goes_off_at_its_hour_though_the_clocks_change_that_night() {
+    let new_york = TimeZone::get("America/New_York").unwrap();
+    // Monday 9 March 2026 in New York, reminded two days before at 09:00: on the Saturday, the
+    // clocks going forward on the Sunday between.
+    let holiday = Event { reminders: Reminders::Own(vec![Reminder::popup(39 * 60)]), ..all_day("h", date(2026, 3, 9)) };
+    let window = Window::days(date(2026, 3, 1), date(2026, 3, 9), &new_york);
+    let occurrences = [occurrence(holiday)];
+    let shown = work(true);
+    let calendars = HashMap::from([(WORK, &shown)]);
+    let due = due_reminders(&occurrences, &calendars, &HashMap::new(), window, &new_york);
+    assert_eq!(found(&due), [("h", 39 * 60, at("2026-03-07T14:00:00Z"))], "09:00, still in winter time");
+}
+
+#[test]
+fn a_moment_with_no_length_is_alerted_of_as_it_comes_and_not_long_after() {
+    let deadline = Event {
+        reminders: Reminders::Own(vec![Reminder::popup(0)]),
+        ..Event::new(WORK, "deadline", EventTime::timed(at("2026-12-07T10:00:00Z"), at("2026-12-07T10:00:00Z"), None))
+    };
+    let reminders = reminders_of(vec![deadline], &work(true), Settings::default(), day());
+    let told = |now: &str| look(reminders.clone(), at(now), &TimeZone::UTC).due.len();
+    assert_eq!(told("2026-12-07T10:00:00Z"), 0, "it goes off once the clock has passed it");
+    assert_eq!(told("2026-12-07T10:00:01Z"), 1);
+    assert_eq!(told("2026-12-07T11:00:00Z"), 0, "over long ago");
+}

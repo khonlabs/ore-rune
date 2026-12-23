@@ -44,7 +44,9 @@ fn a_rule_it_can_show_reads_into_the_sheet_and_writes_back_as_it_was() {
     let monday_and_wednesday =
         CustomRepeat::of(Some(&rule("FREQ=WEEKLY;BYDAY=WE,MO,WE")), tuesday, Weekday::Monday, &zone);
     assert!(monday_and_wednesday.falls_on(Weekday::Monday) && !monday_and_wednesday.falls_on(Weekday::Tuesday));
-    assert_eq!(monday_and_wednesday.rule(tuesday, false, &zone).to_string(), "FREQ=WEEKLY;BYDAY=MO,WE", "once each");
+    let mut and_friday = monday_and_wednesday;
+    and_friday.toggle(Weekday::Friday);
+    assert_eq!(and_friday.rule(tuesday, false, &zone).to_string(), "FREQ=WEEKLY;BYDAY=MO,WE,FR", "once each");
 }
 
 #[test]
@@ -126,7 +128,7 @@ fn a_weekly_repeat_always_falls_on_a_day_and_numbers_stay_in_reach() {
 
     custom.set_every(0);
     assert_eq!(custom.every(), 1);
-    custom.set_every(500);
+    custom.set_every(5000);
     assert_eq!(custom.every(), CustomRepeat::MOST_EVERY);
     custom.set_times(0);
     assert_eq!(custom.times(), 1);
@@ -145,4 +147,33 @@ fn it_says_itself_in_words_and_names_its_monthly_choices_from_the_first_day() {
     assert!(custom.words(start).starts_with("Every 2 weeks on Monday and Wednesday, until"), "{}", custom.words(start));
     assert_eq!(MonthlyOn::Date.label(start), "On day 29");
     assert_eq!(MonthlyOn::Weekday.label(start), "On the last Tuesday");
+}
+
+#[test]
+fn what_the_sheet_cant_show_of_a_rule_stays_until_other_days_are_chosen() {
+    let zone = bangkok();
+    // Thursday 31 December 2026.
+    let start = date(2026, 12, 31);
+    let open = |text: &str| CustomRepeat::of(Some(&rule(text)), start, Weekday::Monday, &zone);
+    for text in [
+        "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+        "FREQ=MONTHLY;BYMONTHDAY=-1",
+        "FREQ=YEARLY;BYMONTH=6,12;BYDAY=-1TH",
+        "FREQ=WEEKLY",
+        "FREQ=DAILY;INTERVAL=120;COUNT=1500",
+        // Seven in the morning of the last day in Bangkok: an event at nine doesn't happen on it.
+        "FREQ=DAILY;UNTIL=20270105T000000Z",
+    ] {
+        assert_eq!(open(text).rule(start, false, &zone), rule(text), "{text}");
+    }
+    let mut last_workday = open("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1");
+    last_workday.stop = Stop::AfterTimes;
+    last_workday.set_times(4);
+    assert_eq!(
+        last_workday.rule(start, false, &zone).to_string(),
+        "FREQ=MONTHLY;COUNT=4;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+        "its end changed, its days kept"
+    );
+    last_workday.monthly_on = MonthlyOn::Weekday;
+    assert_eq!(last_workday.rule(start, false, &zone).to_string(), "FREQ=MONTHLY;COUNT=4;BYDAY=-1TH");
 }

@@ -8,7 +8,7 @@ use jiff::tz::TimeZone;
 use crate::event::{Event, Series};
 use crate::invitation::Invitation;
 use crate::recurrence::Recurrence;
-use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
+use crate::rule::{Ends, Frequency, NthWeekday, Rule};
 use crate::time::EventTime;
 
 /// What a rule that no sentence below says is called.
@@ -27,14 +27,7 @@ pub fn describe(rule: &Rule, start: Date, zone: &TimeZone) -> String {
         Ends::Never => pattern,
         Ends::After(1) => format!("{pattern}, once"),
         Ends::After(count) => format!("{pattern}, {count} times"),
-        Ends::On(until) => {
-            let day = match until {
-                Until::Date(day) => day,
-                Until::At(at) => zone.to_datetime(at).date(),
-                Until::Local(at) => at.date(),
-            };
-            format!("{pattern}, until {}", long_date(day))
-        }
+        Ends::On(until) => format!("{pattern}, until {}", long_date(until.day(zone))),
     }
 }
 
@@ -135,7 +128,7 @@ fn monthly_day(rule: &Rule, start: Date) -> Option<String> {
 }
 
 /// Whether `days` are exactly Monday to Friday.
-fn is_workweek(days: &[Weekday]) -> bool {
+pub(crate) fn is_workweek(days: &[Weekday]) -> bool {
     days.len() == WORKWEEK.len() && WORKWEEK.iter().all(|day| days.contains(day))
 }
 

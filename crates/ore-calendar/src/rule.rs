@@ -11,6 +11,7 @@ use std::str::FromStr;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Weekday};
+use jiff::tz::TimeZone;
 
 mod expand;
 
@@ -67,6 +68,17 @@ pub enum Until {
     Local(DateTime),
 }
 
+impl Until {
+    /// The day it is on, an instant's on the clock of `zone`.
+    pub fn day(self, zone: &TimeZone) -> Date {
+        match self {
+            Self::Date(day) => day,
+            Self::At(at) => zone.to_datetime(at).date(),
+            Self::Local(at) => at.date(),
+        }
+    }
+}
+
 /// An RFC 5545 recurrence rule.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rule {
@@ -119,6 +131,19 @@ impl Rule {
     /// it: what a rule that takes dates out of a series (`EXRULE`) takes out.
     pub fn picked_dates(&self, start: Date) -> Dates<'_> {
         Dates::new(self, start, false)
+    }
+
+    /// Whether which dates it picks hangs on the day it starts from, not on the calendar alone: it
+    /// counts its dates or the periods between them from that day, or takes its own day from it.
+    pub fn counts_from_its_start(&self) -> bool {
+        let names_its_days = match self.frequency {
+            Frequency::Daily => true,
+            Frequency::Weekly => !self.weekdays.is_empty(),
+            Frequency::Monthly | Frequency::Yearly => {
+                !(self.weekdays.is_empty() && self.month_days.is_empty() && self.year_days.is_empty())
+            }
+        };
+        self.interval > 1 || matches!(self.ends, Ends::After(_)) || !names_its_days
     }
 }
 
@@ -296,7 +321,7 @@ fn read_until(value: &str) -> Result<Until, BadRule> {
     let unreadable = || bad(format!("UNTIL can’t be “{value}”"));
     if let Some(utc) = value.strip_suffix(['Z', 'z']) {
         let at = DateTime::strptime("%Y%m%dT%H%M%S", utc).map_err(|_| unreadable())?;
-        return at.to_zoned(jiff::tz::TimeZone::UTC).map(|at| Until::At(at.timestamp())).map_err(|_| unreadable());
+        return at.to_zoned(TimeZone::UTC).map(|at| Until::At(at.timestamp())).map_err(|_| unreadable());
     }
     if value.len() == 8 {
         return Date::strptime("%Y%m%d", value).map(Until::Date).map_err(|_| unreadable());

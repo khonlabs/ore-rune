@@ -10,9 +10,9 @@ use jiff::civil::{Date, Weekday};
 use super::{Ends, Frequency, NthWeekday, Rule};
 
 /// How many years past the last date it gave, times the rule's interval, a rule may go without
-/// giving another before it is taken to give none: the 29th of February every year skips at most
-/// seven years (across a century that isn't a leap year).
-const LONGEST_GAP_YEARS: i64 = 8;
+/// giving another before it is taken to give none: a 29th of February on a chosen weekday comes
+/// round after forty years at most (across a century that isn't a leap year).
+const LONGEST_GAP_YEARS: i64 = 40;
 
 /// The dates a rule repeats on, from an event's start: see [`Rule::dates`].
 #[derive(Debug)]
@@ -153,7 +153,8 @@ fn picked(rule: &Rule, start: Date, first: Date) -> Vec<Date> {
     at_positions(&rule.positions, dates)
 }
 
-/// What a monthly rule, or a yearly one by month, picks in the month that begins on `first`.
+/// What a monthly rule, or a yearly one by weekday and month, picks in the month that begins on
+/// `first`.
 fn in_month(rule: &Rule, start: Date, first: Date) -> Vec<Date> {
     if !rule.month_days.is_empty() {
         let days = rule.month_days.iter().filter_map(|&day| month_day(first, day));
@@ -165,35 +166,38 @@ fn in_month(rule: &Rule, start: Date, first: Date) -> Vec<Date> {
     month_day(first, start.day()).into_iter().collect()
 }
 
-/// What a yearly rule picks in the year that begins on `first`.
+/// What a yearly rule picks in the year that begins on `first`: the days its narrowest part names,
+/// those of them its other parts allow.
 fn in_year(rule: &Rule, start: Date, first: Date) -> Vec<Date> {
-    if !rule.weeks.is_empty() {
-        let weekdays = weekdays_or_start(rule, start);
+    let every_month = move || (1..=12).filter_map(move |month| Date::new(first.year(), month, 1).ok());
+    let named: Vec<Date> = if !rule.weeks.is_empty() {
         let weeks = rule.weeks.iter().filter_map(|&week| week_of_year(first.year(), week, rule.week_start));
-        return weeks
-            .flat_map(|monday| days(monday, 7))
-            .filter(|&date| in_months(rule, date) && weekdays.contains(&date.weekday()))
-            .collect();
-    }
-    if !rule.year_days.is_empty() {
-        let days = rule.year_days.iter().filter_map(|&day| year_day(first, day));
-        let scope = if rule.months.is_empty() { Scope::Year } else { Scope::Month };
-        return days
-            .filter(|&date| in_months(rule, date) && in_month_days(rule, date) && weekday_in(rule, date, scope))
-            .collect();
-    }
-    if !rule.months.is_empty() {
-        let months = rule.months.iter().filter_map(|&month| Date::new(first.year(), month, 1).ok());
-        return months.flat_map(|month| in_month(rule, start, month)).collect();
-    }
-    if !rule.month_days.is_empty() {
-        let months = (1..=12).filter_map(|month| Date::new(first.year(), month, 1).ok());
-        return months.flat_map(|month| in_month(rule, start, month)).collect();
-    }
-    if !rule.weekdays.is_empty() {
-        return rule.weekdays.iter().flat_map(|&day| weekdays_within(first, first.last_of_year(), day)).collect();
-    }
-    Date::new(first.year(), start.month(), start.day()).into_iter().collect()
+        let any_day = !(rule.weekdays.is_empty() && rule.month_days.is_empty() && rule.year_days.is_empty());
+        weeks.flat_map(|day| days(day, 7)).filter(|date| any_day || date.weekday() == start.weekday()).collect()
+    } else if !rule.year_days.is_empty() {
+        rule.year_days.iter().filter_map(|&day| year_day(first, day)).collect()
+    } else if !rule.month_days.is_empty() {
+        every_month().flat_map(|month| rule.month_days.iter().filter_map(move |&day| month_day(month, day))).collect()
+    } else if !rule.weekdays.is_empty() && rule.months.is_empty() {
+        rule.weekdays.iter().flat_map(|&day| weekdays_within(first, first.last_of_year(), day)).collect()
+    } else if !rule.weekdays.is_empty() {
+        let months = every_month().filter(|&month| in_months(rule, month));
+        months.flat_map(|month| in_month(rule, start, month)).collect()
+    } else if !rule.months.is_empty() {
+        every_month().filter_map(|month| month_day(month, start.day())).collect()
+    } else {
+        Date::new(first.year(), start.month(), start.day()).into_iter().collect()
+    };
+    let scope = if rule.months.is_empty() { Scope::Year } else { Scope::Month };
+    named
+        .into_iter()
+        .filter(|&date| {
+            in_months(rule, date)
+                && in_year_days(rule, date)
+                && in_month_days(rule, date)
+                && weekday_in(rule, date, scope)
+        })
+        .collect()
 }
 
 /// Where a weekday's `nth` counts from: its month or its year.
@@ -227,6 +231,10 @@ fn in_months(rule: &Rule, date: Date) -> bool {
 
 fn in_month_days(rule: &Rule, date: Date) -> bool {
     rule.month_days.is_empty() || rule.month_days.iter().any(|&day| month_day(date.first_of_month(), day) == Some(date))
+}
+
+fn in_year_days(rule: &Rule, date: Date) -> bool {
+    rule.year_days.is_empty() || rule.year_days.iter().any(|&day| year_day(date.first_of_year(), day) == Some(date))
 }
 
 /// Day `day` of the month that begins on `first`, counted from its end when negative; None when
