@@ -12,7 +12,7 @@ const MOST: usize = 4;
 
 /// The messages whose entries show.
 pub(crate) fn shown(glance: &Glance) -> impl Iterator<Item = MessageId> {
-    glance.kept.iter().take(MOST).copied()
+    glance.flagged.iter().take(MOST).copied()
 }
 
 /// What the person flagged, none while nothing is.
@@ -22,7 +22,7 @@ pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, scheme: &Scheme) 
     if entries.is_empty() {
         return None;
     }
-    Some(section(&scheme.kit, "overview-kept", "Flagged", glance.flagged, listing::card(scheme, entries)))
+    Some(section(&scheme.kit, "overview-kept", "Flagged", glance.flagged.len(), listing::card(scheme, entries)))
 }
 
 /// A flagged message: its sender's face, who they are over its subject, then when it came and

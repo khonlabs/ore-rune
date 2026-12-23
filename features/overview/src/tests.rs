@@ -87,7 +87,7 @@ fn press(rt: &mut Runtime<Host>, key: &str) {
 /// The demo with every message in its inboxes read.
 fn all_read() -> MailStore {
     let mut store = fixture::demo();
-    let all = store.messages_in(Scope::AllInboxes).into_owned();
+    let all = store.messages_in(Scope::AllInboxes);
     store.apply(&MailIntent::new(Action::MarkRead(true), all), Timestamp::UNIX_EPOCH).unwrap();
     store
 }
@@ -140,8 +140,8 @@ fn the_counts_under_the_figure_are_the_scopes_own_and_name_themselves() {
     let glance = glance(&rt.state);
 
     assert_eq!(label(&rt, "overview-today"), format!("{} Today", glance.today()));
-    assert_eq!(label(&rt, "overview-flagged"), format!("{} Flagged", glance.flagged));
-    assert_eq!(label(&rt, "overview-files"), format!("{} With files", glance.with_files));
+    assert_eq!(label(&rt, "overview-flagged"), format!("{} Flagged", glance.flagged.len()));
+    assert_eq!(label(&rt, "overview-files"), format!("{} With files", glance.with_files.len()));
     assert_eq!(label(&rt, "overview-total"), format!("{} Messages", glance.total));
 
     // Four across the hero, each as wide as the next.
@@ -206,10 +206,10 @@ fn everyone_who_waits_has_a_card_of_their_own_as_large_as_the_next() {
 fn a_press_on_what_was_flagged_opens_it() {
     let mut rt = demo();
     let glance = glance(&rt.state);
-    let kept = *glance.kept.first().expect("the demo has flagged mail");
+    let kept = *glance.flagged.first().expect("the demo has flagged mail");
     let key = format!("overview-kept-{}", kept.0);
 
-    assert_eq!(said(&rt, "overview-kept-count"), glance.flagged.to_string());
+    assert_eq!(said(&rt, "overview-kept-count"), glance.flagged.len().to_string());
     assert!(label(&rt, &key).ends_with(", flagged"));
     press(&mut rt, &key);
     assert_eq!(rt.state.opened, [kept]);
@@ -219,10 +219,10 @@ fn a_press_on_what_was_flagged_opens_it() {
 fn a_press_on_a_file_opens_the_message_it_came_with() {
     let mut rt = demo();
     let glance = glance(&rt.state);
-    let carrying = *glance.carrying.first().expect("the demo has mail with files");
+    let carrying = *glance.with_files.first().expect("the demo has mail with files");
     let key = format!("overview-file-{}", carrying.0);
 
-    assert_eq!(said(&rt, "overview-recent-files-count"), glance.with_files.to_string());
+    assert_eq!(said(&rt, "overview-recent-files-count"), glance.with_files.len().to_string());
     let message = rt.state.store.message(carrying).expect("the message");
     let file = message.files().next().expect("its first file").file_name(ore_core::Platform::current());
     assert_eq!(label(&rt, &key), format!("{file}, from {}", message.from.display_name()));
@@ -240,8 +240,9 @@ fn it_sums_up_the_scope_the_list_shows_and_no_other() {
     assert_eq!(label(&rt, "overview-total"), format!("{} Messages", store.messages_in(scope).len()));
     let listed = store.messages_in(scope);
     let glance = glance(&rt.state);
-    let shown = glance.waiting.iter().chain(&glance.kept).chain(&glance.carrying);
-    assert!(shown.into_iter().all(|id| listed.contains(id)), "all of it is in the list beside it");
+    let writers = glance.writers.iter().map(|writer| &writer.newest);
+    let mut shown = writers.chain(&glance.flagged).chain(&glance.with_files);
+    assert!(shown.all(|id| listed.contains(id)), "all of it is in the list beside it");
 }
 
 #[test]
@@ -250,7 +251,7 @@ fn the_scope_is_counted_once_until_its_mail_changes() {
     let before = glance(&rt.state);
     assert!(Rc::ptr_eq(&before, &glance(&rt.state)), "kept while nothing changes");
 
-    let unread = *before.waiting.first().expect("unread mail");
+    let unread = before.writers.first().expect("unread mail").newest;
     rt.update(|host, _| {
         host.store.apply(&MailIntent::new(Action::MarkRead(true), [unread]), Timestamp::UNIX_EPOCH).unwrap();
     });
@@ -268,7 +269,7 @@ fn the_faces_it_shows_are_those_of_who_waits_and_of_what_was_flagged() {
     let glance = glance(host);
     let from = |id: &MessageId| host.store.message(*id).map(|message| message.from.email.as_str());
     let expected: Vec<&str> =
-        glance.writers.iter().map(|writer| &writer.newest).chain(&glance.kept).filter_map(from).collect();
+        glance.writers.iter().map(|writer| &writer.newest).chain(&glance.flagged).filter_map(from).collect();
 
     assert!(!expected.is_empty());
     assert_eq!(faces(host), expected);

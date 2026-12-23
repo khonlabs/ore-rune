@@ -31,9 +31,9 @@ pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, days: Days, schem
         .center_y()
         .child(count(k, "overview-today", &icons::CLOCK, glance.today(), "Today"))
         .child(rule())
-        .child(count(k, "overview-flagged", &icons::FLAG, glance.flagged, "Flagged"))
+        .child(count(k, "overview-flagged", &icons::FLAG, glance.flagged.len(), "Flagged"))
         .child(rule())
-        .child(count(k, "overview-files", &icons::PAPERCLIP, glance.with_files, "With files"))
+        .child(count(k, "overview-files", &icons::PAPERCLIP, glance.with_files.len(), "With files"))
         .child(rule())
         .child(count(k, "overview-total", &icons::MAIL, glance.total, "Messages"));
     let line = el().w_full().h(1.0).fill(surface::hairline(k)).a11y_hidden();

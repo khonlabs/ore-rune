@@ -10,10 +10,9 @@ pane `Page` ตอนยังไม่เลือกเมล: แทนหน
 ยังแสดงทุกข้อความ
 
 - **`Glance` (ore-core, ล้วน)** — `Glance::of(store, scope, days)` นับจากสิ่งที่ `messages_in(scope)` แสดง: `total`, `unread`,
-  `flagged`, `with_files`, `by_day` (เมลต่อวันของ `DAYS` = 7 วัน: `days` คือเที่ยงคืนที่เริ่มแต่ละวัน ผู้เรียกให้มาเพราะ core ไม่อ่าน
-  นาฬิกาหรือ zone), `writers` (`Writer { newest, unread }`: ผู้ส่งของเมล unread คนละหนึ่ง รู้จักด้วยฉบับใหม่สุด เทียบ address ด้วย
-  `same_email`), `waiting` / `kept` / `carrying` (id ของ unread / flagged / มีไฟล์ ใหม่สุดก่อนตาม list); `today()`, `this_week()`,
-  `is_caught_up()`; test ใน `glance/tests.rs`
+  `by_day` (เมลต่อวันของ `DAYS` = 7 วัน: `days` คือเที่ยงคืนที่เริ่มแต่ละวัน ผู้เรียกให้มาเพราะ core ไม่อ่านนาฬิกาหรือ zone),
+  `writers` (`Writer { newest, unread }`: ผู้ส่งของเมล unread คนละหนึ่ง รู้จักด้วยฉบับใหม่สุด; address ที่ `same_email` ถือว่า
+  เท่ากันคือคนเดียว), `flagged` และ `with_files` (id ใหม่สุดก่อนตาม list; จำนวนคือความยาวของมัน)
 - **`Overview` (state ของ feature)** — `Selector<Glance>` ที่ key ด้วย `(scope, revision(), days)`: นับครั้งเดียวต่อการเปลี่ยนของ
   store, scope หรือวัน ไม่ว่าหน้าจะถามกี่ส่วน (`overview::glance(host)`)
 - **หน้า (`overview::view`)** — คอลัมน์กว้างไม่เกิน `MEASURE` (832 pt) กลาง pane เลื่อนได้: วันที่ (eyebrow) + "Good morning, {ชื่อแรก

@@ -164,6 +164,11 @@ pub fn same_email(a: &str, b: &str) -> bool {
     ascii_domain(a.trim()).eq_ignore_ascii_case(&ascii_domain(b.trim()))
 }
 
+/// What every way to write `email` has in common ([`same_email`]), to know a mailbox by.
+pub(crate) fn email_key(email: &str) -> String {
+    ascii_domain(email.trim()).to_ascii_lowercase()
+}
+
 /// Whether `email` can go verbatim into an SMTP forward- or reverse-path (`<email>`) and a header:
 /// a local part, one last `@` and a domain, at most 254 bytes, and none of what would end the
 /// command or the brackets early — whitespace, controls, `<` or `>` (the rest of the line would

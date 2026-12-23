@@ -1579,6 +1579,7 @@ name = "ore-core"
 version = "0.1.16"
 dependencies = [
  "encoding_rs",
+ "foldhash",
  "icu_normalizer",
  "icu_properties",
  "jiff",
