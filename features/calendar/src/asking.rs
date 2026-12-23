@@ -270,7 +270,7 @@ pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
 }
 
 /// The first time a new `event` happens: the event itself, or a series' first instance.
-fn first_occurrence(event: &CalendarEvent) -> EventId {
+pub(crate) fn first_occurrence(event: &CalendarEvent) -> EventId {
     let repeats = matches!(event.series, Series::Recurring(_));
     EventId { instance: repeats.then(|| event.time.instance_start()), ..event.id() }
 }

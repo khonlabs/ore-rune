@@ -121,6 +121,19 @@ fn what_repeats_says_so_and_is_added_as_a_series() {
 }
 
 #[test]
+fn one_that_repeats_shows_the_details_of_its_first() {
+    for (words, title) in [("Retro every Friday 9am", "Retro"), ("Bins every Friday", "Bins")] {
+        for kind in [Kind::Week, Kind::Month, Kind::Schedule] {
+            let mut rt = typed(kind, words);
+            press(&mut rt, Key::Enter);
+            let first = titled(&rt, title)[0].id();
+            assert_eq!(rt.state.half.browsing().details(), Some(&first), "{kind:?}: {words}");
+            assert!(shown(&rt, crate::details::KEY), "{kind:?}: {words}");
+        }
+    }
+}
+
+#[test]
 fn return_in_the_empty_field_adds_nothing_and_escape_lets_it_go() {
     let mut rt = typed(Kind::Week, "");
     press(&mut rt, Key::Enter);

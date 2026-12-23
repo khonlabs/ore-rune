@@ -141,7 +141,7 @@ pub(crate) fn add<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     let (now, zone) = (half.now(), half.zone().clone());
     let sentence = Sentence::read(typed, now, &zone);
     let Some(draft) = sentence.draft(host.calendars(), now, &zone, &mut || host.random()) else { return false };
-    let id = draft.event().id();
+    let id = asking::first_occurrence(draft.event());
     let (day, _) = days_of(&draft.event().time, &zone);
     host.calendar_half_mut().quick_event.close();
     if let Some(minutes) = grid_minutes(&draft.event().time, day, &zone) {
