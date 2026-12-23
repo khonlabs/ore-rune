@@ -313,13 +313,20 @@ fn a_calendar_in_the_list() {
     assert_eq!((mapped.access, mapped.primary, mapped.is_shown()), (AccessRole::Reader, false, true));
     assert_eq!(mapped.default_reminders, vec![Reminder { method: ReminderMethod::Email, minutes: 1440 }]);
     assert!(mapped.can_add_google_meet());
-    let roles: Vec<AccessRole> = ["owner", "writer", "freeBusyReader", "none", "other"]
+    let roles: Vec<AccessRole> = ["owner", "writerWithoutPrivateAccess", "writer", "freeBusyReader", "none", "other"]
         .iter()
         .map(|role| calendar(serde_json::from_value(json!({ "id": "c", "accessRole": role })).unwrap()).access)
         .collect();
     assert_eq!(
         roles,
-        [AccessRole::Owner, AccessRole::Writer, AccessRole::FreeBusyReader, AccessRole::None, AccessRole::None]
+        [
+            AccessRole::Owner,
+            AccessRole::WriterWithoutPrivate,
+            AccessRole::Writer,
+            AccessRole::FreeBusyReader,
+            AccessRole::None,
+            AccessRole::None
+        ]
     );
 }
 

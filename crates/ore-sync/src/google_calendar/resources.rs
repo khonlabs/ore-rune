@@ -26,7 +26,7 @@ pub(super) struct CalendarListEntry {
     pub time_zone: Option<String>,
     pub background_color: Option<String>,
     pub foreground_color: Option<String>,
-    /// `freeBusyReader`, `reader`, `writer` or `owner`.
+    /// `freeBusyReader`, `reader`, `writerWithoutPrivateAccess`, `writer` or `owner`.
     pub access_role: String,
     pub primary: bool,
     pub selected: bool,

@@ -32,7 +32,8 @@ sources:
     (ปฏิทินหายจาก Google = `Refused`): ปฏิทินที่หายถูกข้ามพร้อมเหตุผล ไม่ถูกอ่านใหม่ทั้งหมด
   - token ของรายชื่อไม่บอกสิ่งที่เจ้าของเปลี่ยนที่ตัวปฏิทินเอง (ชื่อ, สิทธิ์ของ account บนมัน):
     [reference ของ `calendarList.list`](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list)
-    ว่าไว้อย่างนั้น รายชื่อจึงต้องอ่านทั้งหมดเป็นระยะด้วย (`WHOLE_EVERY`, ดู [Sync ปฏิทิน](sync.md))
+    ว่าไว้อย่างนั้น รายชื่อจึงต้องอ่านทั้งหมดเป็นระยะด้วย (`WHOLE_EVERY`, ดู [Sync ปฏิทิน](sync.md)). `accessRole` มี
+    `writerWithoutPrivateAccess` (เขียนได้ แต่ event ส่วนตัวเห็นแค่ว่าไม่ว่าง) นอกจากที่คุ้นกัน; บทบาทที่ไม่รู้จัก = ไม่มีสิทธิ์
   - แปล (`mapping`) — event เดี่ยวหรือ series ที่ยกเลิก = `Removed(id)`, instance ที่ยกเลิก = แถวที่ยกเลิก เวลาจาก
     `originalStartTime`; id, เวลา หรือ `updated` ที่ขาดหรืออ่านไม่ได้ = `Garbled` (ไม่ลบหรือข้ามเงียบ ๆ; store ใช้ `updated`
     เรียงสำเนา) ส่วนค่า enum ที่ไม่รู้จักเป็นค่าปกติ (kind, การมองเห็น, คำตอบ …); reminder แบบ sms ไม่นับ, ไฟล์แนบต้องมี

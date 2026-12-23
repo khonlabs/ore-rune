@@ -113,6 +113,7 @@ pub(super) fn calendar(entry: CalendarListEntry) -> Calendar {
         access: match entry.access_role.as_str() {
             "owner" => AccessRole::Owner,
             "writer" => AccessRole::Writer,
+            "writerWithoutPrivateAccess" => AccessRole::WriterWithoutPrivate,
             "reader" => AccessRole::Reader,
             "freeBusyReader" => AccessRole::FreeBusyReader,
             _ => AccessRole::None,
