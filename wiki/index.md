@@ -74,7 +74,8 @@
 - [แก้ปฏิทิน](calendar/changing-events.md) — `CalendarStore`, คำขอถึง service, intent กับ scope ของ series และ Undo
 - [Event ที่กำลังเขียน](calendar/drafts.md) — `Draft`, การซ้ำแบบของผู้ใช้, หาเวลา และคนที่แขกอาจเป็น
 - [แก้ทั้ง series](calendar/series-changes.md) — สิ่งที่เกิดกับ instance ที่แก้หรือลบแยกเมื่อ series เปลี่ยน ที่ Google และใน Ore
-- [Sync ปฏิทิน](calendar/sync.md) — state machine ของ sync ปฏิทิน, `CalendarSession`, demo และ worker ใน app
+- [Sync ปฏิทิน](calendar/sync.md) — `CalendarSession`, สิ่งที่คำตอบของ service ทำกับ store, demo และ worker ใน app
+- [รอบของ sync ปฏิทิน](calendar/sync-passes.md) — state machine ต่อ account: อะไรถูกถามเมื่อไร ก่อนหลังอะไร และการหยุดพัก
 - [Google Calendar API](calendar/google-calendar.md) — การแปล event และคำขอไปมาระหว่าง Ore กับ Google Calendar
 - [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule และ header
 - [ค้น คีย์ และตั้งค่าของปฏิทิน](calendar/finding-and-settings.md) — ช่องค้น, ตารางคีย์, สี, Calendar Settings, Add Calendar และ Go to Date

@@ -2,27 +2,31 @@ use jiff::{SignedDuration, Timestamp};
 use ore_core::ServerError;
 use ore_core::sync::Status;
 
+use super::pass::{Pass, Standing};
 use super::{
-    Adding, Effect, Event, EventRead, FULL_PASS_EVERY, Finding, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Page, Progress,
-    Search, Searched, State, step,
+    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Page, Progress, State, step,
 };
-use crate::busy::{BusyQuery, FreeBusy};
 use crate::store::Listing;
 use crate::{CalendarId, Window};
 
-const WORK: CalendarId = CalendarId(1);
-const HOME: CalendarId = CalendarId(2);
+pub(super) const WORK: CalendarId = CalendarId(1);
+pub(super) const HOME: CalendarId = CalendarId(2);
 
-fn at(seconds: i64) -> Timestamp {
+pub(super) fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_796_428_800 + seconds).unwrap()
 }
 
-fn offline() -> ServerError {
+pub(super) fn offline() -> ServerError {
     ServerError::Unavailable("No connection.".to_owned())
 }
 
-fn refused() -> ServerError {
+pub(super) fn refused() -> ServerError {
     ServerError::Refused("Google Calendar no longer has the calendar “Home”.".to_owned())
+}
+
+/// Paused until `until` by `error`, the `failures`th like it in a row.
+pub(super) fn paused(until: i64, error: ServerError, failures: u32) -> State {
+    State::Paused { until: at(until), error, failures }
 }
 
 /// The next page of a read of what changed since `sync-1`.
@@ -43,7 +47,7 @@ fn read_past(calendar: CalendarId, window: Window, token: Option<&str>) -> Effec
     Effect::Read { calendar, page: Some(page) }
 }
 
-fn read(calendar: CalendarId, token: Option<&str>) -> Effect {
+pub(super) fn read(calendar: CalendarId, token: Option<&str>) -> Effect {
     Effect::Read { calendar, page: token.map(page) }
 }
 
@@ -51,10 +55,10 @@ fn more(token: Option<&str>) -> Event {
     Event::Read(Progress::More { page: token.map(page) })
 }
 
-const DONE: Event = Event::Read(Progress::Done);
+pub(super) const DONE: Event = Event::Read(Progress::Done);
 
 /// An account whose full pass, started at 0, has listed Work and Home and is reading Work.
-fn reading_work() -> State {
+pub(super) fn reading_work() -> State {
     let mut state = State::new(at(0));
     assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::List { hurry: true });
     assert_eq!(state.status(), Status::Checking);
@@ -68,7 +72,7 @@ fn finish(state: &mut State, end: Timestamp) {
     assert_eq!(step(state, DONE, end), Effect::Changed);
 }
 
-fn synced(end: Timestamp) -> State {
+pub(super) fn synced(end: Timestamp) -> State {
     State::Resting { next: end + FULL_PASS_EVERY, last: Last::Synced { at: end, skipped: vec![] } }
 }
 
@@ -200,7 +204,7 @@ fn asking_during_a_pass_that_listed_already_makes_another_after_it() {
     assert_eq!(step(&mut state, Event::Refresh, at(2)), Effect::None);
     assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(4)), Effect::List { hurry: true });
-    assert_eq!(state, State::Working(super::Pass::full(super::Standing::Answered)));
+    assert_eq!(state, State::Working(Pass::full(Standing::Answered)));
 
     // One that has yet to read the list is the pass asked for.
     let mut state = State::new(at(0));
@@ -220,8 +224,8 @@ fn an_invitation_not_on_the_calendars_yet_reads_them_now_unless_the_account_wait
     step(&mut state, DONE, at(3));
     assert_eq!(step(&mut state, DONE, at(4)), Effect::List { hurry: true }, "after the pass that listed already");
 
-    let mut paused = State::Paused { until: at(32), error: offline(), failures: 1 };
-    assert_eq!(step(&mut paused, Event::Invited, at(10)), Effect::None, "waits out its pause");
+    let mut waiting = paused(32, offline(), 1);
+    assert_eq!(step(&mut waiting, Event::Invited, at(10)), Effect::None, "waits out its pause");
     let mut signed_out = State::SignedOut;
     assert_eq!(step(&mut signed_out, Event::Invited, at(10)), Effect::None);
     assert_eq!(signed_out, State::SignedOut);
@@ -231,29 +235,29 @@ fn an_invitation_not_on_the_calendars_yet_reads_them_now_unless_the_account_wait
 fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
     let mut state = reading_work();
     assert_eq!(step(&mut state, Event::Failed(offline()), at(2)), Effect::Changed);
-    assert_eq!(state, State::Paused { until: at(32), error: offline(), failures: 1 });
+    assert_eq!(state, paused(32, offline(), 1));
     assert_eq!(state.status(), Status::Paused { why: offline(), until: at(32) });
     assert!(!state.heeds_due());
     assert_eq!(step(&mut state, Event::Look, at(40)), Effect::None, "a look asks nothing while paused");
 
     assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
     assert_eq!(step(&mut state, Event::Failed(offline()), at(33)), Effect::Changed);
-    assert_eq!(state, State::Paused { until: at(93), error: offline(), failures: 2 });
+    assert_eq!(state, paused(93, offline(), 2));
 
     // Once the service answers, the streak is over.
     step(&mut state, Event::Tick, at(93));
     step(&mut state, Event::Listed(vec![WORK]), at(94));
     assert_eq!(step(&mut state, Event::Failed(offline()), at(95)), Effect::Changed);
-    assert_eq!(state, State::Paused { until: at(125), error: offline(), failures: 1 });
+    assert_eq!(state, paused(125, offline(), 1));
 }
 
 #[test]
 fn a_pause_ends_early_when_the_person_asks_or_the_way_may_be_open_again() {
-    let mut state = State::Paused { until: at(30), error: offline(), failures: 1 };
+    let mut state = paused(30, offline(), 1);
     assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::List { hurry: true });
 
     let slowed = ServerError::RateLimited("Google Calendar asked Ore to slow down for a while.".to_owned());
-    let mut state = State::Paused { until: at(120), error: slowed, failures: 1 };
+    let mut state = paused(120, slowed, 1);
     assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::None, "the service asked to wait");
     assert_eq!(step(&mut state, Event::Due, at(6)), Effect::None);
     assert_eq!(step(&mut state, Event::Refresh, at(7)), Effect::List { hurry: true });
@@ -265,7 +269,7 @@ fn a_clock_set_back_makes_no_wait_longer_than_it_was_to_be() {
     assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
     assert_eq!(state.next_tick(), Some(at(0) + FULL_PASS_EVERY));
 
-    let mut state = State::Paused { until: at(3630), error: offline(), failures: 1 };
+    let mut state = paused(3630, offline(), 1);
     assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
     assert_eq!(state.next_tick(), Some(at(0) + offline().pause_after(1)));
 }
@@ -390,8 +394,7 @@ fn a_stretch_that_cant_be_read_leaves_the_calendar_in_step() {
 #[test]
 fn nothing_is_looked_back_on_while_paused_or_signed_out_or_asked_for() {
     let stretch = vec![(WORK, old_month(1))];
-    let paused = State::Paused { until: at(100), error: offline(), failures: 1 };
-    for before in [paused, State::SignedOut] {
+    for before in [paused(100, offline(), 1), State::SignedOut] {
         let mut state = before.clone();
         assert_eq!(step(&mut state, Event::LookBack(stretch.clone()), at(10)), Effect::None);
         assert_eq!(state, before);
@@ -400,313 +403,4 @@ fn nothing_is_looked_back_on_while_paused_or_signed_out_or_asked_for() {
     let mut resting = synced(at(0));
     assert_eq!(step(&mut resting, Event::LookBack(Vec::new()), at(10)), Effect::None);
     assert_eq!(resting, synced(at(0)));
-}
-
-/// Searching `calendar`'s service for `words`, from the first page.
-fn read_matching(calendar: CalendarId, words: &str) -> Effect {
-    Effect::Read { calendar, page: Some(Page { read: EventRead::Matching(words.to_owned()), token: None }) }
-}
-
-/// Asks for `words` on each of `calendars` in `state` at `now`: the search that follows it, and
-/// what the step asked.
-fn ask(state: &mut State, calendars: &[CalendarId], words: &str, now: Timestamp) -> (Search, Effect) {
-    let mut search = Search::new(vec![words.to_owned()]);
-    let searches = calendars.iter().map(|calendar| (*calendar, words.to_owned())).collect();
-    let effect = step(state, Event::Search(searches), now);
-    search.settle(state);
-    (search, effect)
-}
-
-#[test]
-fn a_search_between_passes_reads_each_calendar_quietly_and_rests_as_before() {
-    let mut state = synced(at(0));
-    let (mut search, effect) = ask(&mut state, &[WORK, HOME], "lunch", at(10));
-    assert_eq!(effect, read_matching(WORK, "lunch"));
-    assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(state.searching().collect::<Vec<_>>(), vec![(WORK, "lunch"), (HOME, "lunch")]);
-    assert_eq!(search.searched(), Searched::Searching);
-
-    assert_eq!(step(&mut state, DONE, at(11)), read_matching(HOME, "lunch"));
-    search.settle(&state);
-    assert_eq!(search.searched(), Searched::Searching);
-    assert_eq!(step(&mut state, DONE, at(12)), Effect::Changed);
-    search.settle(&state);
-    assert_eq!(search.searched(), Searched::Done);
-    assert_eq!(state, synced(at(0)));
-    assert!(search.is_for(&["lunch".to_owned()]));
-}
-
-#[test]
-fn a_search_during_a_pass_reads_after_its_jobs_in_place_of_one_yet_to_start() {
-    let mut state = reading_work();
-    let (_, effect) = ask(&mut state, &[HOME], "lunch", at(2));
-    assert_eq!(effect, Effect::None);
-    let (mut search, effect) = ask(&mut state, &[HOME], "dinner", at(3));
-    assert_eq!(effect, Effect::None);
-    assert_eq!(state.searching().collect::<Vec<_>>(), vec![(HOME, "dinner")]);
-    assert_eq!(step(&mut state, DONE, at(4)), read(HOME, None));
-    assert_eq!(step(&mut state, DONE, at(5)), read_matching(HOME, "dinner"));
-    assert_eq!(step(&mut state, DONE, at(6)), Effect::Changed);
-    search.settle(&state);
-    assert_eq!(search.searched(), Searched::Done);
-    assert_eq!(state, synced(at(6)));
-}
-
-#[test]
-fn a_calendar_that_cant_be_searched_fails_the_search_and_leaves_the_calendar_in_step() {
-    let mut state = synced(at(0));
-    let (mut search, _) = ask(&mut state, &[WORK, HOME], "lunch", at(10));
-    search.failed(&EventRead::Matching("lunch".to_owned()), &refused());
-    assert_eq!(step(&mut state, Event::Failed(refused()), at(11)), read_matching(HOME, "lunch"));
-    search.settle(&state);
-    assert_eq!(search.searched(), Searched::Searching, "until the other calendar answers");
-    assert_eq!(step(&mut state, DONE, at(12)), Effect::Changed);
-    search.settle(&state);
-    assert_eq!(search.searched(), Searched::Failed(refused()));
-    assert_eq!(state.unread(), &[], "searched again when the person asks");
-    assert_eq!(state, synced(at(0)));
-}
-
-#[test]
-fn a_failed_read_of_another_search_or_of_keeping_in_step_fails_no_search() {
-    let mut state = reading_work();
-    let (mut search, _) = ask(&mut state, &[HOME], "lunch", at(2));
-    search.failed(&EventRead::Matching("dinner".to_owned()), &refused());
-    search.failed(&EventRead::Since(at(0)), &refused());
-    for (event, now) in [(DONE, at(3)), (DONE, at(4)), (DONE, at(5))] {
-        step(&mut state, event, now);
-        search.settle(&state);
-    }
-    assert_eq!(search.searched(), Searched::Done);
-}
-
-#[test]
-fn a_search_fails_when_the_account_stops_before_it_ends_or_cant_be_asked() {
-    let mut state = reading_work();
-    let (mut search, _) = ask(&mut state, &[HOME], "lunch", at(2));
-    assert!(matches!(step(&mut state, Event::Failed(offline()), at(3)), Effect::Changed));
-    search.settle(&state);
-    assert_eq!(search.searched(), Searched::Failed(offline()), "its read was let go with the pass");
-
-    let paused = State::Paused { until: at(100), error: offline(), failures: 1 };
-    for (before, why) in [(paused, offline()), (State::SignedOut, ServerError::NoCredentials)] {
-        let mut state = before.clone();
-        let (search, effect) = ask(&mut state, &[WORK], "lunch", at(10));
-        assert_eq!(effect, Effect::None);
-        assert_eq!(state, before);
-        assert_eq!(search.searched(), Searched::Failed(why));
-    }
-}
-
-#[test]
-fn a_search_of_no_calendar_is_done_at_once() {
-    let mut state = synced(at(0));
-    let (search, effect) = ask(&mut state, &[], "lunch", at(10));
-    assert_eq!(effect, Effect::None);
-    assert_eq!(search.searched(), Searched::Done);
-}
-
-const TEAM: CalendarId = CalendarId(3);
-
-/// Adding the calendar known by `remote`.
-fn subscribe(remote: &str) -> Effect {
-    Effect::Subscribe { remote: remote.to_owned() }
-}
-
-/// Asks for the calendar known by `remote` on the list in `state` at `now`: the adding that follows
-/// it, and what the step asked.
-fn add(state: &mut State, remote: &str, now: Timestamp) -> (Adding, Effect) {
-    let mut adding = Adding::new(remote.to_owned());
-    let effect = step(state, Event::Subscribe(remote.to_owned()), now);
-    adding.settle(state);
-    (adding, effect)
-}
-
-#[test]
-fn a_calendar_added_between_passes_is_read_first_then_the_account_rests_as_before() {
-    let mut state = synced(at(0));
-    let (mut adding, effect) = add(&mut state, "team@example.com", at(10));
-    assert_eq!(effect, subscribe("team@example.com"));
-    assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(state.subscribing().collect::<Vec<_>>(), vec!["team@example.com"]);
-    assert_eq!(adding.ended(), None);
-
-    adding.answered(Ok(TEAM));
-    assert_eq!(step(&mut state, Event::Subscribed(Some(TEAM)), at(11)), read(TEAM, None));
-    assert_eq!(adding.ended(), Some(&Ok(TEAM)));
-    assert_eq!(step(&mut state, Event::Read(Progress::Later), at(12)), read(TEAM, None), "then the rest of it");
-    assert_eq!(step(&mut state, DONE, at(13)), Effect::Changed);
-    assert_eq!(state, synced(at(0)));
-}
-
-#[test]
-fn a_calendar_added_that_doesnt_show_is_left_unread() {
-    let mut state = synced(at(0));
-    add(&mut state, "team@example.com", at(10));
-    assert_eq!(step(&mut state, Event::Subscribed(None), at(11)), Effect::Changed);
-    assert_eq!(state, synced(at(0)));
-}
-
-#[test]
-fn calendars_added_during_a_pass_come_after_its_job_in_the_order_asked() {
-    let mut state = reading_work();
-    assert_eq!(add(&mut state, "team@example.com", at(2)).1, Effect::None);
-    assert_eq!(add(&mut state, "lunch@example.com", at(3)).1, Effect::None);
-    assert_eq!(state.subscribing().collect::<Vec<_>>(), vec!["team@example.com", "lunch@example.com"]);
-    assert_eq!(step(&mut state, DONE, at(4)), subscribe("team@example.com"));
-    assert_eq!(step(&mut state, Event::Subscribed(Some(TEAM)), at(5)), read(TEAM, None));
-    assert_eq!(step(&mut state, DONE, at(6)), subscribe("lunch@example.com"));
-    assert_eq!(step(&mut state, Event::Failed(refused()), at(7)), read(HOME, None));
-    assert_eq!(step(&mut state, DONE, at(8)), Effect::Changed);
-    assert_eq!(state, synced(at(8)), "a calendar not added leaves the others in step");
-}
-
-#[test]
-fn a_calendar_added_while_paused_is_tried_first_in_the_full_pass_it_brings() {
-    let mut state = State::Paused { until: at(100), error: offline(), failures: 2 };
-    let (_, effect) = add(&mut state, "team@example.com", at(10));
-    assert_eq!(effect, subscribe("team@example.com"));
-    assert_eq!(state.status(), Status::Checking);
-    assert_eq!(step(&mut state, Event::Refresh, at(11)), Effect::None, "the pass makes the one asked for");
-    assert_eq!(step(&mut state, Event::Failed(offline()), at(12)), Effect::Changed);
-    assert!(matches!(state, State::Paused { failures: 3, .. }), "the same failure again pauses longer");
-
-    let (_, effect) = add(&mut state, "team@example.com", at(20));
-    assert_eq!(effect, subscribe("team@example.com"));
-    assert_eq!(step(&mut state, Event::Subscribed(Some(TEAM)), at(21)), read(TEAM, None));
-    assert_eq!(step(&mut state, DONE, at(22)), Effect::List { hurry: true });
-    assert_eq!(step(&mut state, Event::Listed(vec![WORK]), at(23)), read(WORK, None));
-    assert_eq!(step(&mut state, DONE, at(24)), Effect::Changed);
-    assert_eq!(state, synced(at(24)));
-}
-
-#[test]
-fn nothing_is_added_while_signed_out() {
-    let mut state = State::SignedOut;
-    let (adding, effect) = add(&mut state, "team@example.com", at(10));
-    assert_eq!(effect, Effect::None);
-    assert_eq!(state, State::SignedOut);
-    assert_eq!(adding.ended(), Some(&Err(ServerError::NoCredentials)));
-}
-
-#[test]
-fn adding_fails_when_the_account_stops_before_its_service_is_asked() {
-    let mut state = reading_work();
-    let (mut adding, _) = add(&mut state, "team@example.com", at(2));
-    assert_eq!(step(&mut state, Event::Failed(offline()), at(3)), Effect::Changed);
-    adding.settle(&state);
-    assert_eq!(adding.ended(), Some(&Err(offline())));
-    adding.answered(Ok(TEAM));
-    assert_eq!(adding.ended(), Some(&Err(offline())), "it ended once");
-}
-
-#[test]
-fn what_the_person_asked_for_goes_on_after_a_pass_that_ends_short() {
-    let mut state = State::new(at(0));
-    step(&mut state, Event::Tick, at(0));
-    let (mut adding, _) = add(&mut state, "team@example.com", at(1));
-    step(&mut state, Event::Search(vec![(HOME, "lunch".to_owned())]), at(1));
-    let garbled = ServerError::Garbled("Google Calendar sent a calendar Ore couldn’t read.".to_owned());
-    assert_eq!(step(&mut state, Event::Failed(garbled.clone()), at(2)), subscribe("team@example.com"));
-    adding.settle(&state);
-    assert_eq!(adding.ended(), None, "still to be asked");
-    assert_eq!(state.status(), Status::Failed(garbled.clone()), "as the pass left it");
-    assert_eq!(step(&mut state, Event::Failed(refused()), at(3)), read_matching(HOME, "lunch"));
-    assert_eq!(step(&mut state, DONE, at(4)), Effect::Changed);
-    assert_eq!(state, State::Resting { next: at(2) + FULL_PASS_EVERY, last: Last::Failed { at: at(2), why: garbled } });
-}
-
-/// Asking when Ploy and Mika are busy over the hour `hour`.
-fn busy_query(hour: i64) -> BusyQuery {
-    let people = vec!["ploy@example.com".to_owned(), "mika@example.com".to_owned()];
-    BusyQuery { people, window: Window::new(at(hour * 3_600), at((hour + 1) * 3_600)) }
-}
-
-/// Asks `query` in `state` at `now`: the finding that follows it, and what the step asked.
-fn find(state: &mut State, query: &BusyQuery, now: Timestamp) -> (Finding, Effect) {
-    let mut finding = Finding::new(query.clone());
-    let effect = step(state, Event::FindBusy(query.clone()), now);
-    finding.settle(state);
-    (finding, effect)
-}
-
-fn find_busy(query: &BusyQuery) -> Effect {
-    Effect::FindBusy { query: query.clone() }
-}
-
-#[test]
-fn people_asked_about_between_passes_are_asked_in_a_pass_of_their_own_that_rests_as_before() {
-    let mut state = synced(at(0));
-    let query = busy_query(9);
-    let (mut finding, effect) = find(&mut state, &query, at(10));
-    assert_eq!(effect, find_busy(&query));
-    assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(state.finding_busy().collect::<Vec<_>>(), vec![&query]);
-    assert_eq!(finding.ended(), None);
-
-    let busy = [("ploy@example.com".to_owned(), FreeBusy::Unknown)].into_iter().collect();
-    finding.answered(Ok(busy));
-    assert_eq!(step(&mut state, Event::FoundBusy, at(11)), Effect::Changed);
-    assert!(finding.ended().is_some_and(Result::is_ok));
-    assert_eq!(state, synced(at(0)));
-}
-
-#[test]
-fn people_asked_about_during_a_pass_come_after_its_job_in_place_of_those_asked_before() {
-    let mut state = reading_work();
-    let (earlier, later) = (busy_query(9), busy_query(10));
-    assert_eq!(find(&mut state, &earlier, at(2)).1, Effect::None);
-    assert_eq!(find(&mut state, &later, at(3)).1, Effect::None);
-    assert_eq!(state.finding_busy().collect::<Vec<_>>(), vec![&later], "the person moved on from the first");
-    assert_eq!(step(&mut state, DONE, at(4)), find_busy(&later));
-    assert_eq!(step(&mut state, Event::Failed(refused()), at(5)), read(HOME, None), "the pass goes on");
-    assert_eq!(step(&mut state, DONE, at(6)), Effect::Changed);
-    assert_eq!(state, synced(at(6)), "nobody's time shown leaves the calendars in step");
-}
-
-#[test]
-fn a_question_under_way_is_answered_before_the_one_asked_after_it() {
-    let mut state = synced(at(0));
-    let (earlier, later) = (busy_query(9), busy_query(10));
-    find(&mut state, &earlier, at(1));
-    find(&mut state, &later, at(2));
-    assert_eq!(step(&mut state, Event::FoundBusy, at(3)), find_busy(&later));
-    assert_eq!(step(&mut state, Event::FoundBusy, at(4)), Effect::Changed);
-    assert_eq!(state, synced(at(0)));
-}
-
-#[test]
-fn nobody_is_asked_about_while_paused_or_signed_out() {
-    let paused = State::Paused { until: at(100), error: offline(), failures: 1 };
-    for (mut state, why) in [(paused, offline()), (State::SignedOut, ServerError::NoCredentials)] {
-        let before = state.clone();
-        let (finding, effect) = find(&mut state, &busy_query(9), at(10));
-        assert_eq!(effect, Effect::None);
-        assert_eq!(state, before, "a question doesn't end a pause");
-        assert_eq!(finding.ended(), Some(&Err(why)));
-    }
-}
-
-#[test]
-fn a_question_fails_when_the_account_stops_before_its_service_is_asked() {
-    let mut state = reading_work();
-    let query = busy_query(9);
-    let (mut finding, _) = find(&mut state, &query, at(2));
-    assert_eq!(step(&mut state, Event::Failed(offline()), at(3)), Effect::Changed);
-    finding.settle(&state);
-    assert_eq!(finding.ended(), Some(&Err(offline())));
-    finding.answered(Ok(Default::default()));
-    assert_eq!(finding.ended(), Some(&Err(offline())), "it ended once");
-}
-
-#[test]
-fn a_question_goes_on_after_a_pass_that_ends_short() {
-    let mut state = State::new(at(0));
-    step(&mut state, Event::Tick, at(0));
-    let query = busy_query(9);
-    let (mut finding, _) = find(&mut state, &query, at(1));
-    assert_eq!(step(&mut state, Event::Failed(refused()), at(2)), find_busy(&query));
-    finding.settle(&state);
-    assert_eq!(finding.ended(), None, "still to be asked");
-    assert_eq!(step(&mut state, Event::FoundBusy, at(3)), Effect::Changed);
 }

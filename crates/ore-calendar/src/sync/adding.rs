@@ -63,3 +63,6 @@ impl Adding {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -65,3 +65,6 @@ impl Finding {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
