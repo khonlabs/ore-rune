@@ -24,7 +24,7 @@ use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{move_page, show};
-use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event};
+use crate::{CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event, time_grid};
 
 /// What the calendar does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -399,9 +399,9 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
             true
         }),
         Command::Refresh => host.refresh_services(),
-        Command::ZoomIn => zoom(host, HourHeight::taller),
-        Command::ZoomOut => zoom(host, HourHeight::shorter),
-        Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE)),
+        Command::ZoomIn => zoom(host, HourHeight::taller, tx),
+        Command::ZoomOut => zoom(host, HourHeight::shorter, tx),
+        Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE), tx),
         Command::NextEvent => pick_in_turn(host, 1, tx),
         Command::PreviousEvent => pick_in_turn(host, -1, tx),
         // While the editor is open, what would change the event picked behind it waits.
@@ -491,14 +491,14 @@ fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
 }
 
 /// Makes an hour of the day and the week as tall as `to` says from what it is, while they show.
-fn zoom<H: CalendarHost>(host: &mut H, to: impl FnOnce(HourHeight) -> Option<HourHeight>) -> bool {
+fn zoom<H: CalendarHost>(host: &mut H, to: impl FnOnce(HourHeight) -> Option<HourHeight>, tx: &mut Tx) -> bool {
     if !host.calendar_half().browsing().kind().has_hours() {
         return false;
     }
     let height = host.calendar_choices().hour_height;
     match to(height).filter(|&next| next != height) {
         Some(to) => {
-            host.make_calendar_choice(CalendarChoice::HourHeight(to));
+            time_grid::zoom(host, to, tx);
             true
         }
         None => false,

@@ -6,6 +6,8 @@
 
 mod hours;
 
+pub(crate) use hours::zoom;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 

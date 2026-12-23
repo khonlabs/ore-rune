@@ -351,6 +351,9 @@ impl CalendarHalf {
 struct Seen {
     /// None until the person scrolls the hours.
     top_hour: Cell<Option<f32>>,
+    /// How far down the hours were last drawn, and how much of them showed, in points; none
+    /// before then.
+    scrolled: Cell<Option<[f32; 2]>>,
     /// The width of the grid's days together, in points; none before the grid is first laid out.
     days_width: Cell<Option<f32>>,
     /// Where the day and the week's all-day lane and hours were last laid out, in window points.

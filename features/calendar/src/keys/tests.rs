@@ -115,6 +115,23 @@ fn zooming_makes_the_hours_taller_or_shorter_while_the_day_or_the_week_shows() {
 }
 
 #[test]
+fn zooming_keeps_the_time_in_the_middle_of_the_hours_there() {
+    let mut rt = window(host(Kind::Week));
+    let middle = |rt: &Runtime<Host>| {
+        let ([_, top, _, height], days) = (element(rt, "hours").rect, element(rt, "day-columns").rect[1]);
+        (top + height / 2.0 - days) / rt.state.choices.hour_height.points()
+    };
+    // Far enough from midnight for the hours to scroll as far as it takes, however tall.
+    rt.update(|_, tx| tx.scroll_to_y("hours", 5.0 * 48.0));
+    settle(&mut rt);
+    let at = middle(&rt);
+    for zoom in ['+', '+', '-', '+', '+', '+', '0'] {
+        assert!(press(&mut rt, Key::Command(zoom), command()));
+        assert!((middle(&rt) - at).abs() < 0.05, "{zoom}: {at} became {}", middle(&rt));
+    }
+}
+
+#[test]
 fn the_menu_offers_what_would_do_something_now() {
     let mut rt = window(host(Kind::Week));
     let enabled =

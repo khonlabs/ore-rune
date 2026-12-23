@@ -27,10 +27,12 @@ use crate::details::Hang;
 use crate::dragging::{self, Edge, Grip, Scale, Spot};
 use crate::drawn::Drawn;
 use crate::look::{Look, faded_before};
-use crate::{CalendarHost, Kind, actions, keep, when};
+use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, actions, keep, when};
 
 /// The scroll viewport's key, which the hours are scrolled by.
 const HOURS: &str = "hours";
+/// Above the first hour and below the last, so their lines' names show whole.
+const INSET: f32 = space::SM;
 /// Left free on the right of a day's column, to press the hours behind its events.
 const TRAILING_ROOM: f32 = 8.0;
 /// How tall a block is, at least, for its top edge to make it start otherwise: room for its first
@@ -60,7 +62,7 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .py(space::SM)
+        .py(INSET)
         .scroll(ScrollSpec::default())
         .on_mount(move |host: &mut H, tx: &mut Tx| {
             match &revealed {
@@ -70,12 +72,23 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
             tx.live_only();
         })
         .on_scroll_offset(move |at: ScrollPos| {
+            seen.scrolled.set(Some([at.offset[1], at.viewport[1]]));
             // The person's own scrolling and the grid's opening, not a layout settling.
             if at.source != ScrollSource::None {
                 seen.top_hour.set(Some(at.offset[1] / hour));
             }
         })
         .child(ruled)
+}
+
+/// Makes an hour `to` tall, the time in the middle of the hours that show staying where it is.
+pub(crate) fn zoom<H: CalendarHost>(host: &mut H, to: HourHeight, tx: &mut Tx) {
+    let hour = host.calendar_choices().hour_height;
+    if let Some([offset, shown]) = host.calendar_half().seen.scrolled.get() {
+        let middle = shown / 2.0 - INSET;
+        tx.scroll_to_y(HOURS, (offset + middle) / hour.points() * to.points() - middle);
+    }
+    host.make_calendar_choice(CalendarChoice::HourHeight(to));
 }
 
 /// The hour the grid opens at, unless on the event whose details show: where the person left it;
