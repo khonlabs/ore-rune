@@ -33,6 +33,30 @@ enum Reach {
 /// A request to queue: its work, whether guests are told, and what takes it back once sent.
 type Planned = (Work, bool, Option<Vec<Work>>);
 
+/// The requests that change an occurrence, and the id it has after them, while there is one.
+type Changing = (Vec<Planned>, Option<EventId>);
+
+/// What an intent comes to.
+struct Plan {
+    notice: Option<Notice>,
+    requests: Vec<Planned>,
+    /// As [`Change::renamed`].
+    renamed: Option<(EventId, Option<EventId>)>,
+}
+
+impl Plan {
+    /// One request, that leaves every occurrence the id it had.
+    fn one(notice: Option<Notice>, work: Work, notify: bool, reversal: Option<Vec<Work>>) -> Self {
+        Self { notice, requests: vec![(work, notify, reversal)], renamed: None }
+    }
+
+    /// `requests`, made to the occurrence `before`, whose id is `now` after them, if it has one.
+    fn changing(before: &EventId, notice: Notice, (requests, now): Changing) -> Self {
+        let renamed = (now.as_ref() != Some(before)).then(|| (before.clone(), now));
+        Self { notice: Some(notice), requests, renamed }
+    }
+}
+
 impl CalendarStore {
     /// Carries out `intent` at `now`; what it takes to tell of it and take it back. `random`
     /// draws ids for what it makes (a series carried on from an instance, its call).
@@ -42,11 +66,11 @@ impl CalendarStore {
         now: Timestamp,
         mut random: impl FnMut() -> u128,
     ) -> Result<Change, IntentError> {
-        let (notice, planned) = match intent {
+        let Plan { notice, requests, renamed } = match intent {
             CalendarIntent::Create { event, notify } => {
                 self.writable(event.calendar)?;
                 let reversal = vec![Work::Delete { target: event.id() }];
-                (Some(Notice::Added), vec![(Work::Create(self.counting(*event)), notify, Some(reversal))])
+                Plan::one(Some(Notice::Added), Work::Create(self.counting(*event)), notify, Some(reversal))
             }
             CalendarIntent::Update { occurrence, scope, changes, notify } => {
                 self.update(&occurrence, scope, changes, notify, &mut random)?
@@ -57,14 +81,14 @@ impl CalendarStore {
             }
             CalendarIntent::Respond { target, response, comment } => {
                 self.invitation(&target, response, comment.as_deref())?;
-                (None, vec![(Work::Respond { target, response, comment }, false, None)])
+                Plan::one(None, Work::Respond { target, response, comment }, false, None)
             }
             CalendarIntent::ChangeCalendar { calendar, change } => {
                 let shown = self.calendars.get(&calendar).ok_or(IntentError::NotFound)?;
                 if change.applied_to(shown) == *shown {
                     return Err(IntentError::Unchanged);
                 }
-                (None, vec![(Work::ChangeCalendar { calendar, change }, false, None)])
+                Plan::one(None, Work::ChangeCalendar { calendar, change }, false, None)
             }
             CalendarIntent::RemoveCalendar { calendar } => {
                 let shown = self.calendars.get(&calendar).ok_or(IntentError::NotFound)?;
@@ -72,12 +96,12 @@ impl CalendarStore {
                     return Err(IntentError::OwnCalendar);
                 }
                 // Taken back only while its service hasn't heard of it.
-                (Some(Notice::CalendarRemoved), vec![(Work::Unsubscribe { calendar }, false, None)])
+                Plan::one(Some(Notice::CalendarRemoved), Work::Unsubscribe { calendar }, false, None)
             }
         };
-        let calendar = planned.first().map(|(work, ..)| work.calendar());
+        let calendar = requests.first().map(|(work, ..)| work.calendar());
         let account = calendar.and_then(|calendar| self.calendars.get(&calendar)).ok_or(IntentError::NotFound)?.account;
-        let steps = planned
+        let steps = requests
             .into_iter()
             .map(|(work, notify, reversal)| {
                 // Guests told by email of a change aren't told of it taken back: it isn't.
@@ -85,7 +109,7 @@ impl CalendarStore {
                 Step { request: self.queue(work, notify, now + HOLD), reversal }
             })
             .collect();
-        Ok(Change { notice, account, steps })
+        Ok(Change { notice, account, renamed, steps })
     }
 
     /// Takes `change` back at `now`: drops each request its service hasn't heard of, or refused, and
@@ -125,36 +149,39 @@ impl CalendarStore {
         changes: EventChanges,
         notify: bool,
         random: &mut impl FnMut() -> u128,
-    ) -> Result<(Option<Notice>, Vec<Planned>), IntentError> {
+    ) -> Result<Plan, IntentError> {
         if changes.is_empty() {
             return Err(IntentError::Unchanged);
         }
         let notice = if changes.only_moves() { Notice::Moved } else { Notice::Changed };
         let (shown, reach) = self.reach(occurrence, scope)?;
-        let planned = match reach {
+        let (notice, changing) = match reach {
             Reach::One { target, original } => {
                 if target.instance.is_some() && changes.recurrence.is_some() {
                     return Err(IntentError::RepeatsWholeSeries);
                 }
-                (Some(notice), vec![self.change_one(target, &original, changes, notify)])
+                (notice, self.change_one(target, &original, changes, notify))
             }
             Reach::Series(series) => {
                 let family = self.shown_family(&series.id());
-                (Some(notice), self.change_series(&family, &series, &shown, &changes, notify)?)
+                (notice, self.change_series(&family, &series, &shown, &changes, notify)?)
             }
             Reach::Following { series, at } => {
-                (Some(Notice::EventsChanged), self.split_series(&series, at, &shown, &changes, notify, random)?)
+                (Notice::EventsChanged, self.split_series(&series, at, &shown, &changes, notify, random)?)
             }
         };
-        Ok(planned)
+        Ok(Plan::changing(occurrence, notice, changing))
     }
 
-    /// The request that makes `changes` to the one row `target`, now `original`.
-    fn change_one(&self, target: EventId, original: &Event, changes: EventChanges, notify: bool) -> Planned {
+    /// The request that makes `changes` to the one row `target`, now `original`, and the id its
+    /// occurrence then has: one made to repeat is the first of its series.
+    fn change_one(&self, target: EventId, original: &Event, changes: EventChanges, notify: bool) -> Changing {
         let changes = self.counting_after(changes, original);
+        let after = Event { calendar: target.calendar, ..changes.applied_to(original) };
+        let occurrence = after.occurrence_at(after.time.instance_start(), &self.series_zone(&after));
         let reversal = changes.reverting(original);
         let reversal = reversal.map(|back| vec![Work::Update { target: target.clone(), changes: back }]);
-        (Work::Update { target, changes }, notify, reversal)
+        (vec![(Work::Update { target, changes }, notify, reversal)], occurrence)
     }
 
     /// `event` as its calendar can have it, in the zone it counts in ([`Event::counting_in`]).
@@ -175,8 +202,9 @@ impl CalendarStore {
     }
 
     /// The requests that make `changes`, made to the occurrence `shown`, to all the events of
-    /// `series`, whose rows are `family`. Its guests are told of the series' own change; what was
-    /// changed on its own is only put back as it was. All of it is taken back with the first.
+    /// `series`, whose rows are `family`, and the id the occurrence then has. Its guests are told of
+    /// the series' own change; what was changed on its own is only put back as it was. All of it is
+    /// taken back with the first.
     fn change_series(
         &self,
         family: &Families,
@@ -184,11 +212,11 @@ impl CalendarStore {
         shown: &Occurrence,
         changes: &EventChanges,
         notify: bool,
-    ) -> Result<Vec<Planned>, IntentError> {
+    ) -> Result<Changing, IntentError> {
         let zone_of = |event: &Event| self.series_zone(event);
         let whole = series.id();
         let edited = Edited { instance: shown.instance, time: &shown.time };
-        let wanted = series::wanted(family, series, &edited, changes, &zone_of);
+        let (wanted, occurrence) = series::wanted(family, series, &edited, changes, &zone_of);
         let steps = series::steps(&whole, family, &wanted, &zone_of);
         if steps.is_empty() {
             return Err(IntentError::Unchanged);
@@ -202,11 +230,11 @@ impl CalendarStore {
             let rest = reversal.as_ref().map(|_| Vec::new());
             (step, notify && place == 0, std::mem::replace(&mut reversal, rest))
         });
-        Ok(planned.collect())
+        Ok((planned.collect(), occurrence))
     }
 
     /// The requests that end `series` before its instance at `at` and carry it on as a new one, all of
-    /// whose events have `changes`, made to the occurrence `shown`.
+    /// whose events have `changes`, made to the occurrence `shown`, and the id that then has.
     fn split_series(
         &self,
         series: &Event,
@@ -215,7 +243,7 @@ impl CalendarStore {
         changes: &EventChanges,
         notify: bool,
         random: &mut impl FnMut() -> u128,
-    ) -> Result<Vec<Planned>, IntentError> {
+    ) -> Result<Changing, IntentError> {
         let zone_of = |event: &Event| self.series_zone(event);
         let zone = zone_of(series);
         let calendar = self.calendars.get(&series.calendar).ok_or(IntentError::NotFound)?;
@@ -224,7 +252,7 @@ impl CalendarStore {
         let carried = intent::following_series(series, at, rest, calendar, &zone, random);
         let family = series::carried_on(&self.shown_family(&series.id()), series, at, &carried, &zone);
         let edited = Edited { instance: Some(at), time: &shown.time };
-        let mut wanted = series::wanted(&family, &carried, &edited, changes, &zone_of);
+        let (mut wanted, occurrence) = series::wanted(&family, &carried, &edited, changes, &zone_of);
         if wanted == family {
             return Err(IntentError::Unchanged);
         }
@@ -237,7 +265,8 @@ impl CalendarStore {
         made.insert(following.clone());
         let own = series::steps(&whole, &made, &wanted, &zone_of);
         let split = Work::Split { series: series.id(), at, following: Some((*following).clone()) };
-        Ok(std::iter::once((split, notify, None)).chain(own.into_iter().map(|step| (step, false, None))).collect())
+        let own = own.into_iter().map(|step| (step, false, None));
+        Ok((std::iter::once((split, notify, None)).chain(own).collect(), occurrence))
     }
 
     /// The rows shown of the family `whole`.
@@ -249,12 +278,7 @@ impl CalendarStore {
         family
     }
 
-    fn delete(
-        &self,
-        occurrence: &EventId,
-        scope: Scope,
-        notify: bool,
-    ) -> Result<(Option<Notice>, Vec<Planned>), IntentError> {
+    fn delete(&self, occurrence: &EventId, scope: Scope, notify: bool) -> Result<Plan, IntentError> {
         let (_, reach) = self.reach(occurrence, scope)?;
         Ok(match reach {
             Reach::One { target, original } => {
@@ -263,15 +287,15 @@ impl CalendarStore {
                 let restorable =
                     target.instance.is_none() && original.series == Series::Single && original.is_organizer();
                 let reversal = restorable.then(|| vec![Work::Restore(*original)]);
-                (Some(Notice::Deleted), vec![(Work::Delete { target }, notify, reversal)])
+                Plan::one(Some(Notice::Deleted), Work::Delete { target }, notify, reversal)
             }
             Reach::Series(series) => {
-                (Some(Notice::Deleted), vec![(Work::Delete { target: series.id() }, notify, None)])
+                Plan::one(Some(Notice::Deleted), Work::Delete { target: series.id() }, notify, None)
             }
             Reach::Following { series, at } => {
                 self.split(&series, at)?;
                 let split = Work::Split { series: series.id(), at, following: None };
-                (Some(Notice::EventsDeleted), vec![(split, notify, None)])
+                Plan::one(Some(Notice::EventsDeleted), split, notify, None)
             }
         })
     }
@@ -282,7 +306,7 @@ impl CalendarStore {
         to: CalendarId,
         changes: EventChanges,
         notify: bool,
-    ) -> Result<(Option<Notice>, Vec<Planned>), IntentError> {
+    ) -> Result<Plan, IntentError> {
         let shown = self.occurrence(occurrence).ok_or(IntentError::NotFound)?;
         let whole = occurrence.whole();
         let event = self.event(&whole).cloned().ok_or(IntentError::NotFound)?;
@@ -302,21 +326,21 @@ impl CalendarStore {
         let going = Work::Move { event: whole.clone(), to };
         let mut family = self.shown_family(&whole);
         overlay::apply(&going, &mut family, &|event| self.series_zone(event));
-        let mut planned = vec![(going, notify, Some(vec![back]))];
-        match family.get(&moved) {
+        let mut requests = vec![(going, notify, Some(vec![back]))];
+        let changing = match family.get(&moved) {
             Some(series) if matches!(series.series, Series::Recurring(_)) => {
                 match self.change_series(&family, series, &shown, &changes, notify) {
-                    Ok(changed) => planned.extend(changed),
-                    Err(IntentError::Unchanged) => {}
-                    Err(error) => return Err(error),
+                    Err(IntentError::Unchanged) => None,
+                    changing => Some(changing?),
                 }
             }
-            _ if !changes.is_empty() => {
-                planned.push(self.change_one(moved, &event, changes, notify));
-            }
-            _ => {}
-        }
-        Ok((Some(Notice::MovedTo(to)), planned))
+            _ if !changes.is_empty() => Some(self.change_one(moved, &event, changes, notify)),
+            _ => None,
+        };
+        let there = || (Vec::new(), Some(EventId { calendar: to, ..occurrence.clone() }));
+        let (changed, now) = changing.unwrap_or_else(there);
+        requests.extend(changed);
+        Ok(Plan::changing(occurrence, Notice::MovedTo(to), (requests, now)))
     }
 
     /// Checks there is an invitation under `target` to answer so, on a calendar the person may

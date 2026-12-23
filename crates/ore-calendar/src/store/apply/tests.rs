@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
 use crate::calendar::{AccessRole, Calendar, CalendarId};
-use crate::change::{CalendarListChange, EventChanges};
+use crate::change::{CalendarListChange, EventChanges, RecurrenceChange};
 use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Series, Status, WorkPlace};
 use crate::intent::{CalendarIntent, IntentError, Notice, Scope, UndoError};
 use crate::recurrence::Recurrence;
@@ -276,6 +276,44 @@ fn an_edit_to_all_events_moves_the_series_as_the_occurrence_moved() {
         [at("2026-12-08T10:00:00Z"), at("2026-12-15T10:00:00Z"), at("2026-12-22T10:00:00Z")],
         "Tuesdays at 10:00 from the first week, the rule following"
     );
+}
+
+#[test]
+fn an_edit_says_which_id_its_occurrence_has_then() {
+    let hour = |start: &str| EventTime::timed(at(start), at(start) + jiff::SignedDuration::from_hours(1), Some("UTC"));
+    let moved = || EventChanges { time: Some(hour("2026-12-15T11:00:00Z")), ..EventChanges::default() };
+    let repeats = |recurrence| EventChanges { recurrence: Some(recurrence), ..EventChanges::default() };
+    let on = |rule: &str| repeats(RecurrenceChange::Repeats(Recurrence::of(&rule.parse().unwrap())));
+    let second = planning_on("2026-12-14");
+    let instance = |event: EventId, start| EventId { instance: Some(InstanceStart::At(at(start))), ..event };
+    let edit = |occurrence: &EventId, scope, changes| {
+        let mut store = store();
+        let intent = CalendarIntent::Update { occurrence: occurrence.clone(), scope, changes, notify: false };
+        let change = apply(&mut store, intent).unwrap();
+        if let Some((before, now)) = &change.renamed {
+            assert_eq!(before, occurrence);
+            assert!(now.as_ref().is_none_or(|now| store.occurrence(now).is_some()), "{now:?}");
+        }
+        change.renamed.map(|(_, now)| now)
+    };
+    assert_eq!(edit(&second, Scope::ThisEvent, moved()), None, "its series puts it where it did");
+    assert_eq!(edit(&second, Scope::AllEvents, retitled("Plans")), None);
+    let tuesday = Some(Some(instance(id(WORK, "planning"), "2026-12-15T11:00:00Z")));
+    assert_eq!(edit(&second, Scope::AllEvents, moved()), tuesday);
+    let following = edit(&second, Scope::ThisAndFollowing, moved()).flatten().unwrap();
+    assert_ne!(following.event, "planning");
+    assert_eq!(following.instance, Some(InstanceStart::At(at("2026-12-15T11:00:00Z"))));
+    let once = Some(Some(id(WORK, "planning")));
+    assert_eq!(edit(&second, Scope::AllEvents, repeats(RecurrenceChange::Once)), once);
+    assert_eq!(edit(&second, Scope::AllEvents, on("FREQ=WEEKLY;BYDAY=WE")), Some(None), "left out");
+    let review = id(WORK, "review");
+    let first = Some(Some(instance(review.clone(), "2026-12-07T09:00:00Z")));
+    assert_eq!(edit(&review, Scope::ThisEvent, on("FREQ=DAILY")), first);
+
+    let mut store = store();
+    let going = CalendarIntent::Move { occurrence: second.clone(), to: TEAM, changes: moved(), notify: false };
+    let there = instance(id(TEAM, "planning"), "2026-12-15T11:00:00Z");
+    assert_eq!(apply(&mut store, going).unwrap().renamed, Some((second, Some(there))));
 }
 
 #[test]

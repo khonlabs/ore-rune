@@ -160,6 +160,11 @@ fn a_repeat_picked_for_an_occurrence_puts_an_event_there() {
     assert_eq!(first("2026-12-14T02:00:00Z", every_other), second, "from the second on");
     assert_eq!(first("2026-12-28T02:00:00Z", every_other), second);
     assert_eq!(first("2026-12-28T02:00:00Z", "FREQ=WEEKLY;COUNT=2;BYDAY=MO"), None, "it is said to end before");
+    assert_eq!(first("2026-12-14T02:00:00Z", "FREQ=YEARLY"), second, "on its own day of the year");
+    let other_months = "FREQ=MONTHLY;INTERVAL=2;BYDAY=1MO";
+    let january = Some(an_hour_from("2027-01-04T02:00:00Z"));
+    assert_eq!(first("2027-01-04T02:00:00Z", other_months), january, "sooner in its month than the first was");
+    assert_eq!(first("2027-03-01T02:00:00Z", other_months), january);
 }
 
 #[test]

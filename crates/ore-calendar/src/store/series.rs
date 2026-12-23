@@ -24,15 +24,16 @@ pub(super) struct Edited<'a> {
 }
 
 /// The family of `series` as `changes`, made to all its events from its occurrence `edited`, is to
-/// leave it. An instance changed or deleted on its own stays so, where the series' events went; and
-/// the one edited is as the person left it, whatever was its own.
+/// leave it, and the id its occurrence edited then has, while it makes it. An instance changed or
+/// deleted on its own stays so, where the series' events went; and the one edited is as the person
+/// left it, whatever was its own.
 pub(super) fn wanted(
     family: &Families,
     series: &Event,
     edited: &Edited<'_>,
     changes: &EventChanges,
     zone_of: &dyn Fn(&Event) -> TimeZone,
-) -> Families {
+) -> (Families, Option<EventId>) {
     let zone = zone_of(series);
     let mut after = series_changes(series, edited.time, changes.clone(), &zone).applied_to(series);
     let after_zone = zone_of(&after);
@@ -46,12 +47,22 @@ pub(super) fn wanted(
         }
         _ => None,
     };
-    let place = |start: InstanceStart| by.as_ref().map_or(start, |by| by.place(start));
+    let put_at = changes.time.as_ref().unwrap_or(edited.time).instance_start();
+    // One moved on its own before is the one a repeat chosen for it makes there, not a second.
+    let is_chosen_for_it = changes.recurrence.is_some() && after.makes(put_at, &after_zone);
+    let place = |start: InstanceStart| match &by {
+        _ if is_chosen_for_it && is_edited(start) => put_at,
+        Some(by) => by.place(start),
+        None => start,
+    };
+    let now_at = edited.instance.map_or(put_at, place);
+    let edited_id = after.occurrence_at(now_at, &after_zone);
     let whole = series.id();
     let own = family.family(&whole).filter_map(|row| Some((row, row.series.instance_start()?)));
-    let mut placed: Vec<_> = own.map(|(row, from)| (row, from, place(from))).collect();
     // Where two would go to one place, the one edited has it, then one that stays.
-    placed.sort_by_key(|&(_, from, to)| (!is_edited(from), from != to));
+    let placed = own.map(|(row, from)| (row, from, place(from)));
+    let mut placed: Vec<_> = placed.filter(|&(_, from, to)| is_edited(from) || to != now_at).collect();
+    placed.sort_by_key(|&(_, from, to)| from != to);
     let mut wanted = Families::default();
     for (row, from, to) in placed.into_iter().filter(|&(_, _, to)| after.makes(to, &after_zone)) {
         let time = match &changes.time {
@@ -69,7 +80,7 @@ pub(super) fn wanted(
         }
     }
     wanted.insert(Arc::new(after));
-    wanted
+    (wanted, edited_id)
 }
 
 /// The changes that take the family `whole` from where `from` has it to where `to` does, as its

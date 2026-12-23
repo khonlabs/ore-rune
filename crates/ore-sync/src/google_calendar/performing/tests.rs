@@ -379,6 +379,27 @@ fn a_split_ends_the_series_and_starts_the_following_in_its_place() {
 }
 
 #[test]
+fn a_split_of_a_series_with_nothing_left_before_it_deletes_the_series() {
+    let google = google();
+    let mut split = splitting(&google);
+    // Moved elsewhere since, to begin no sooner than the split.
+    split.rows[0].status = Status::Cancelled;
+    google.answer_next(Method::Delete, refusing(403, "forbidden", "Forbidden"));
+    let refused = perform(&google, &split.call(false)).unwrap_err();
+    assert_eq!(refused, CallError::Server(ServerError::Refused("Forbidden".to_owned())));
+    assert_eq!(google.event(PRIMARY, &split.following.remote).unwrap()["status"], "cancelled", "taken back");
+
+    // The answer to its deletion lost, and asked again.
+    google.lose_answer_to(Method::Delete);
+    assert!(perform(&google, &split.call(true)).is_err());
+    let answer = perform(&google, &split.call(true)).unwrap();
+    assert_eq!(answer.removed, [split.rows[0].id()]);
+    assert_eq!(google.event(PRIMARY, "standup").unwrap()["status"], "cancelled");
+    assert_eq!(answer.events.len(), 1);
+    assert_eq!(kept(&google, PRIMARY, &split.following.remote).status, Status::Confirmed);
+}
+
+#[test]
 fn a_split_google_calendar_wont_take_leaves_the_series_whole() {
     // Turned down for what goes on: the series isn't touched.
     let google = google();

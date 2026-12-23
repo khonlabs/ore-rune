@@ -99,6 +99,14 @@ fn an_all_day_series_stops_on_its_last_day_and_exclusion_rules_take_dates_out() 
 }
 
 #[test]
+fn a_series_whose_rule_ends_before_it_starts_never_happens() {
+    let ended = recurrence(&["RRULE:FREQ=WEEKLY;UNTIL=20261206T165959Z"]);
+    let first = InstanceStart::At(at("2026-12-07T02:00:00Z"));
+    let window = Window::new(at("2026-12-01T00:00:00Z"), at("2027-02-01T00:00:00Z"));
+    assert_eq!(ended.starts(first, &zone("Asia/Bangkok"), hour(), window), []);
+}
+
+#[test]
 fn an_instance_starting_before_the_window_but_running_into_it_is_found() {
     let weekly = recurrence(&["RRULE:FREQ=WEEKLY"]);
     let first = InstanceStart::At(at("2026-11-30T20:00:00Z"));

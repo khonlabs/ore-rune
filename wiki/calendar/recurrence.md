@@ -22,6 +22,8 @@ sources:
 - `starts` ให้เวลาเริ่มในหน้าต่างหนึ่ง. กฎเลือก**วัน** แล้ว zone ของ series จึงให้ moment ของวันนั้น: ทุกการเทียบ (UNTIL, EXDATE, จุดที่
   split) ทำกับ moment ไม่ใช่เวลาบนนาฬิกา ซึ่งเทียบผิดในวันที่นาฬิกาเลื่อน. series ทั้งวันที่ UNTIL/EXDATE/RDATE เขียนเป็น
   moment: เที่ยงคืน UTC คือวันนั้นไม่ว่า series อยู่ zone ไหน, moment อื่นคือวันบนนาฬิกาของ series
+- UNTIL ก่อนเวลาเริ่มของ series = ไม่มี instance เลยและไม่แสดงที่ไหน แม้แต่อันแรก: Google Calendar เขียนแบบนี้เองเมื่อแก้ series และไม่แสดงมัน
+  ในปฏิทินที่ติดตามผ่าน URL ([sabre/vobject #371](https://github.com/sabre-io/vobject/pull/371)). แสดงอันแรกไว้จะพา event ที่ลบไปแล้วกลับมา
 - `last_start`: เวลาของ instance สุดท้ายจริง (ไม่ใช่วัน UNTIL) ให้การอ่านใหม่ทั้งหมดรู้ว่า series จบก่อนช่วงที่อ่านหรือไม่ —
   บอกช้าไป แถวของ series ที่จบแล้วถูกลบเพราะ service ไม่ list มัน
 

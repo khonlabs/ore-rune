@@ -17,7 +17,7 @@
 use ore_calendar::change::EventChanges;
 use ore_calendar::request::{Answer, Work};
 use ore_calendar::store::Call;
-use ore_calendar::{CalendarId, Event, EventId, InstanceStart, Series};
+use ore_calendar::{CalendarId, Event, EventId, InstanceStart, Series, Status};
 use ore_core::ServerError;
 
 use super::api::{Api, Reply, Telling};
@@ -212,7 +212,8 @@ fn update(
 /// Ends the series `series` before its instance at `at`, as the call's copy of it ends, deletes
 /// its instances changed on their own from there on, and makes `following` in their place. Each is
 /// a request of its own, and any may be the last that goes: `following` is made first, so that the
-/// series never ends without what goes on from there, and taken back when the series won't end.
+/// series never ends without what goes on from there, and taken back when the series won't end. A
+/// series the call deletes, moved since to start no sooner than the split, is deleted whole.
 fn split(
     api: &Api,
     call: &Call,
@@ -227,8 +228,16 @@ fn split(
     };
     let telling = Telling::guests(call.notify);
     let following = following.map(|following| carry_on(api, calendar, following, call)).transpose()?;
-    let ended = api.patch(calendar, &series.event, &body::recurrence(&ending.lines), telling, None);
-    let ended = match ended.map_err(CallError::from).and_then(changed) {
+    let ended = if master.status == Status::Cancelled {
+        api.delete(calendar, &series.event, telling).map_err(CallError::from).and_then(|reply| match reply {
+            Reply::Done(()) | Reply::Gone => Ok(None),
+            Reply::Conflict => Err(conflict()),
+        })
+    } else {
+        let ended = api.patch(calendar, &series.event, &body::recurrence(&ending.lines), telling, None);
+        ended.map_err(CallError::from).and_then(changed).map(Some)
+    };
+    let ended = match ended {
         Err(error @ (CallError::Gone | CallError::Server(ServerError::Refused(_)))) => {
             if let Some(following) = &following {
                 api.delete(calendar, &following.id, telling)?;
@@ -236,6 +245,9 @@ fn split(
             return Err(error);
         }
         ended => ended?,
+    };
+    let Some(ended) = ended else {
+        return answer(series.calendar, following.into_iter().collect(), vec![series.clone()]);
     };
     let mut removed = Vec::new();
     let later = call.rows.iter().filter(|row| {

@@ -268,13 +268,16 @@ impl CalendarStore {
         (unasked && replaces).then_some(latest.id)
     }
 
-    fn call(&self, account: AccountId, request: Request) -> Call {
+    fn call(&self, account: AccountId, mut request: Request) -> Call {
         let mut named: BTreeSet<CalendarId> = request.work.events().map(|whole| whole.calendar).collect();
         named.insert(request.work.calendar());
         let calendars =
             named.into_iter().filter_map(|id| Some((id, self.listed.get(&id)?.calendar.remote.clone()))).collect();
         let mut rows: Vec<Arc<Event>> = self.made_over_copies(&request.work).rows().cloned().collect();
-        if let Work::Split { series, at, .. } = &request.work {
+        if let Work::Split { series, at, .. } = &mut request.work
+            && let Some(master) = self.server.get(series)
+        {
+            *at = master.found_at(*at, &self.series_zone(master));
             // Those of its own the series ends before, for its service to be asked to delete.
             let ended = |row: &&Arc<Event>| row.series.instance_start().is_some_and(|start| start >= *at);
             let ended = self.server.family(series).filter(ended);

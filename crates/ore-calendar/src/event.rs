@@ -2,12 +2,12 @@
 //! changed or cancelled on its own. Shaped after Google Calendar's events, which carry the most of
 //! the calendars Ore talks to; what another calendar lacks stays at its default.
 
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::CalendarId;
 use crate::recurrence::{Recurrence, SeriesMove};
-use crate::time::{EventTime, InstanceStart, Window, add_days, start_of};
+use crate::time::{EventTime, InstanceStart, add_days, start_of};
 
 mod extras;
 mod people;
@@ -196,9 +196,23 @@ impl Event {
     /// in `zone`: not one it leaves out, nor one past its end.
     pub fn makes(&self, start: InstanceStart, zone: &TimeZone) -> bool {
         let Series::Recurring(recurrence) = &self.series else { return false };
-        let moment = start.first_moment(zone);
-        let around = Window::new(moment, moment.saturating_add(SignedDuration::from_secs(1)).unwrap_or(moment));
-        recurrence.starts(self.time.instance_start(), zone, SignedDuration::ZERO, around).contains(&start)
+        recurrence.makes(self.time.instance_start(), start, zone)
+    }
+
+    /// The id of the occurrence that starts at `start`, counted in `zone`: this event's own when it
+    /// doesn't repeat; none when it is a series that makes none there.
+    pub(crate) fn occurrence_at(&self, start: InstanceStart, zone: &TimeZone) -> Option<EventId> {
+        match self.series {
+            Series::Recurring(_) => self.makes(start, zone).then(|| EventId { instance: Some(start), ..self.id() }),
+            Series::Single | Series::Instance { .. } => Some(self.id()),
+        }
+    }
+
+    /// Where the instance of this series someone found at `at` is now, counted in `zone`: there while
+    /// the series makes one there, else, the series moved since, at its time on that day.
+    pub(crate) fn found_at(&self, at: InstanceStart, zone: &TimeZone) -> InstanceStart {
+        let Series::Recurring(recurrence) = &self.series else { return at };
+        recurrence.found_at(self.time.instance_start(), at, zone)
     }
 
     /// The row an instance of this series gets when it changes on its own: the series' copy,

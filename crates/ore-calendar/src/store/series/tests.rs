@@ -211,6 +211,35 @@ fn the_occurrence_moved_is_where_it_was_put_whatever_was_its_own() {
 }
 
 #[test]
+fn the_occurrence_moved_isnt_replaced_by_one_that_goes_to_the_same_day() {
+    // The first of each month goes to the 31st of the one before, and November hasn't one.
+    let monthly = Series::Recurring(Recurrence::of(&"FREQ=MONTHLY;BYMONTHDAY=1".parse().unwrap()));
+    let series = Event { series: monthly, time: hour("2026-12-01T09:00:00Z"), ..mondays() };
+    let first = series.instance_row(series.time.instance_start(), &TimeZone::UTC);
+    let first = Event { title: "Review".to_owned(), remote: "first".to_owned(), ..first };
+    let mut store = CalendarStore::new();
+    let work = Calendar { access: AccessRole::Owner, ..Calendar::new(CalendarId(0), ACCOUNT, "work", "Work") };
+    store.apply_calendar_list(ACCOUNT, CalendarList { calendars: vec![work], complete: true, ..Default::default() });
+    store.apply_events(read_all(vec![series, first]));
+    change(&mut store, "2027-01-01", Scope::AllEvents, moved_to("2026-12-31T09:00:00Z"));
+    assert_eq!(shown(&store), ["Planning 20261231T090000Z"]);
+}
+
+#[test]
+fn a_repeat_chosen_for_an_event_moved_on_its_own_makes_it_once() {
+    let mut store = store();
+    change(&mut store, "2026-12-14", Scope::ThisEvent, moved_to("2026-12-16T09:00:00Z"));
+    let weekdays = Recurrence::of(&"FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".parse().unwrap());
+    let repeat = EventChanges { recurrence: Some(RecurrenceChange::Repeats(weekdays)), ..EventChanges::default() };
+    let changed = change(&mut store, "2026-12-14", Scope::AllEvents, repeat);
+    let that_week: Vec<String> = shown(&store).into_iter().filter(|shown| shown.contains(" 2026121")).collect();
+    let days = [("Planning", 14), ("Planning", 15), ("Review", 16), ("Planning", 17), ("Planning", 18)];
+    let on = days.map(|(title, day)| format!("{title} 202612{day}T090000Z"));
+    assert_eq!(that_week[that_week.len() - 5..], on);
+    assert_eq!(changed.renamed, Some((planning_on("2026-12-14"), Some(planning_on("2026-12-16")))));
+}
+
+#[test]
 fn what_is_said_of_all_events_is_said_of_those_changed_on_their_own() {
     let mut store = store();
     let title = EventChanges { title: Some("Roadmap".to_owned()), ..EventChanges::default() };
@@ -333,4 +362,35 @@ fn the_instances_deleted_with_this_and_the_following_events_show_again_if_the_se
     let removed = own.map(|day| EventId { instance: None, event: own_row(day, |row| row).remote, ..planning_on(day) });
     store.apply_events(EventPage { removed: removed.to_vec(), ..read_all(vec![mondays()]) });
     assert_eq!(shown(&store).len(), 5, "{:?}", shown(&store));
+}
+
+#[test]
+fn this_and_the_following_events_go_though_another_device_moved_the_series_meanwhile() {
+    let moves: [(&str, &[&str]); 3] = [
+        ("2026-12-07T08:00:00Z", &["Planning 20261207T080000Z"]),
+        ("2026-12-07T11:00:00Z", &["Planning 20261207T110000Z"]),
+        // To begin where it was to end already.
+        ("2026-12-14T09:00:00Z", &[]),
+    ];
+    for (first, left) in moves {
+        let mut store = store();
+        let occurrence = planning_on("2026-12-14");
+        let deletion = CalendarIntent::Delete { occurrence, scope: Scope::ThisAndFollowing, notify: false };
+        store.apply(deletion, now(), || 0).unwrap();
+        let moved = Event { time: hour(first), ..mondays() };
+        let on_the_day = InstanceStart::At(at(&format!("2026-12-14T{}", &first[11..])));
+        let own = Event { remote: "own".to_owned(), ..moved.instance_row(on_the_day, &TimeZone::UTC) };
+        let gone = |day: &str| EventId { instance: None, event: own_row(day, |row| row).remote, ..planning_on(day) };
+        let removed = ["2026-12-14", "2026-12-21", "2026-12-28"].map(gone).to_vec();
+        store.apply_events(EventPage { removed, ..read_all(vec![moved, own.clone()]) });
+        assert_eq!(shown(&store), left, "moved to {first}");
+
+        let call = claim_one(&mut store);
+        let deleted = call.rows.iter().filter(|row| row.status == Status::Cancelled);
+        let deleted: BTreeSet<EventId> = deleted.map(|row| row.id()).collect();
+        assert!(deleted.contains(&own.id()), "its service is asked to: {deleted:?}");
+        assert_eq!(deleted.contains(&own.id().whole()), left.is_empty(), "with none left, the series is deleted");
+        store.answer(&call, Outcome::Done(Answer::default()), now() + HOLD);
+        assert_eq!(shown(&store), left, "moved to {first}, once done");
+    }
 }

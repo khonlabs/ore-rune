@@ -100,6 +100,11 @@ pub struct Change {
     pub notice: Option<Notice>,
     /// The account whose calendars it changed: a change reaches one account's, never two.
     pub account: AccountId,
+    /// The id the occurrence it was made to had, and the one it has since, when it hasn't that one
+    /// any more: an occurrence goes by where its series puts it, so it has another once the series
+    /// moves, and none once a repeat chosen for the series leaves it out, while another occurrence
+    /// may have the one it had. Taken back, it goes by the first again.
+    pub renamed: Option<(EventId, Option<EventId>)>,
     pub(crate) steps: Vec<Step>,
 }
 
@@ -263,17 +268,21 @@ fn starting_in_step(time: &EventTime, chosen: &Recurrence, edited: &EventTime, z
     };
     let parsed = chosen.parsed(time.is_all_day(), zone);
     let Some(rule) = parsed.editable_rule().filter(|_| !puts_one_there(time)) else { return time.clone() };
-    let first = time.first_day(zone);
-    let later = (1..i64::from(rule.interval)).find_map(|steps| {
-        let span = match rule.frequency {
-            Frequency::Daily => Span::new().try_days(steps),
-            Frequency::Weekly => Span::new().try_weeks(steps),
-            Frequency::Monthly => Span::new().try_months(steps),
-            Frequency::Yearly => Span::new().try_years(steps),
-        };
-        let start = rule.picked_dates(first.checked_add(span.ok()?).ok()?).next()?;
-        Some(time.moved_to(InstanceStart::Day(start), zone)).filter(puts_one_there)
-    });
+    let interval = i64::from(rule.interval);
+    let round = match rule.frequency {
+        Frequency::Daily => Span::new().try_days(interval),
+        Frequency::Weekly => Span::new().try_weeks(interval),
+        Frequency::Monthly => Span::new().try_months(interval),
+        Frequency::Yearly => Span::new().try_years(interval),
+    };
+    let (first, last) = (time.first_day(zone), edited.first_day(zone));
+    // Each day of one round of the rule: from the next round on, it only starts later in step.
+    let past = round.ok().and_then(|round| first.checked_add(round).ok()).unwrap_or(first);
+    let days = first.series(Span::new().days(1)).take_while(|day| *day < past && *day <= last);
+    let later = days
+        .filter(|day| rule.picked_dates(*day).next() == Some(*day))
+        .map(|day| time.moved_to(InstanceStart::Day(day), zone))
+        .find(puts_one_there);
     later.unwrap_or_else(|| time.clone())
 }
 
