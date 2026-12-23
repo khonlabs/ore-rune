@@ -26,7 +26,8 @@ sources:
 - `MailboxId` ก็เช่นกัน: ตาราง `last_mailbox` (V31) เก็บ id ล่าสุดที่เคยให้ เพราะ filter อ้าง label ด้วย id และอยู่ได้นานกว่า label;
   ถ้าใช้ซ้ำ filter ของ label ที่ลบไปแล้วจะไปติด label ที่สร้างใหม่. ไฟล์จากก่อน V31 เริ่มนับต่อจาก id สูงสุดใน `mailbox` และใน filter
 - สิ่งที่ทำกับทั้ง conversation ที่ยังทำไม่ครบ: ตาราง `deed` (V32, `deeds.rs`; action เป็น JSON) — ดู [conversation ที่เหลือ](../sync/rest-of-conversation.md)
-- รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22, `pictures.rs`)
+- รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22) — draft ข้างเมลและฉบับใน `outbox` เก็บสิ่งที่
+  เขียนไว้ใน column ชื่อเดียวกัน อ่านและเขียนที่เดียว (`drafts.rs`)
 - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
   ทีละตัว รูปมีช่องที่ห้าเป็นความกว้างเมื่อไม่ใช่ขนาดของมันเอง) — ไม่มีรูปแบบคือ NULL
 - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
@@ -65,8 +66,9 @@ sources:
 - server ของ account (V9): `account_server` (account + protocol `imap`/`smtp` → host, port, security, username);
   `account.provider` เก็บแค่ชนิด (`codec::provider_tag`: Outlook ส่วนตัวเป็น `microsoft-personal`, ของที่ทำงานหรือโรงเรียน
   เป็น `microsoft` ซึ่งเป็น tag ที่ Ore ก่อนนี้เขียนให้ทุก Outlook จึงอ่านเป็นของที่ทำงาน, Gmail ที่ sign in ด้วย app password เป็น `gmail-imap`) — iCloud/IMAP/`gmail-imap` ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
-  เกิน u16 → `Corrupt`; save account อีกครั้งเขียนแถวของมันใหม่ทั้งหมด. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
+  เกิน u16 → `Corrupt`. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
   แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
+- `address` ไม่มี index ตาม email (V39 เอาออก): การค้นคนทำใน memory ไม่มีใครถามไฟล์ และเมลทุกฉบับต้องเขียนมัน
 - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู [Avatars](../mail/avatars.md))
 - ไฟล์ที่ server ยังไม่ list (V12): `message.unlisted_files` — NULL = list แล้ว (แถว `attachment` คือไฟล์ทั้งหมด),
   0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`. `message.files_read` (V34): 1 = ไฟล์ตามที่เมลเอง

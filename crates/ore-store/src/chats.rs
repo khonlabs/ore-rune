@@ -5,28 +5,24 @@
 
 use ore_ai::{ChatChange, KeptChat, KeptExchange, Source};
 use ore_core::{AccountId, Address, MessageId};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, Transaction};
 use serde_json::Value;
 
-use crate::Error;
 use crate::codec::{id, key};
 use crate::json::{self, Fields, Object};
+use crate::rows::{put, remove};
+use crate::{Error, rows};
 
 /// Every chat kept, in the order of their numbers.
 pub(crate) fn load(connection: &Connection) -> Result<Vec<KeptChat>, Error> {
     let mut read = connection.prepare("SELECT account FROM chat_account WHERE chat = ?1 ORDER BY account")?;
-    let mut chats = connection.prepare("SELECT id, kept FROM chat ORDER BY id")?;
-    let mut rows = chats.query([])?;
-    let mut kept = Vec::new();
-    while let Some(row) = rows.next()? {
+    rows::read(connection, "SELECT id, kept FROM chat ORDER BY id", |row| {
         let chat: i64 = row.get(0)?;
         let accounts = read
-            .query_map([chat], |row| row.get::<_, i64>(0))?
-            .map(|account| Ok(AccountId(id(account?)?)))
-            .collect::<Result<Vec<AccountId>, Error>>()?;
-        kept.push(chat_of(id(chat)?, accounts, &json::parse(&row.get::<_, String>(1)?, "chat")?)?);
-    }
-    Ok(kept)
+            .query_and_then([chat], |row| Ok::<_, Error>(AccountId(id(row.get(0)?)?)))?
+            .collect::<Result<_, _>>()?;
+        chat_of(id(chat)?, accounts, &json::parse(&row.get::<_, String>(1)?, "chat")?)
+    })
 }
 
 /// Writes what became of the chats: each kept in place of what was under its number, or forgotten.
@@ -36,7 +32,7 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &[ChatChange]) -> Result<(), E
             ChatChange::Keep(chat) => keep(tx, chat)?,
             ChatChange::Forget(chat) => {
                 // The accounts it read go with it.
-                tx.prepare_cached("DELETE FROM chat WHERE id = ?1")?.execute([key(*chat)?])?;
+                remove(tx, "chat", &[("id", &key(*chat)?)])?;
             }
         }
     }
@@ -45,12 +41,10 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &[ChatChange]) -> Result<(), E
 
 fn keep(tx: &Transaction<'_>, chat: &KeptChat) -> Result<(), Error> {
     let id = key(chat.id)?;
-    tx.prepare_cached("INSERT INTO chat (id, kept) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET kept = ?2")?
-        .execute(params![id, json::text(&self::chat(chat))])?;
-    tx.prepare_cached("DELETE FROM chat_account WHERE chat = ?1")?.execute([id])?;
+    put(tx, "chat", &[("id", &id)], &[("kept", &json::text(&self::chat(chat)))])?;
+    remove(tx, "chat_account", &[("chat", &id)])?;
     for account in &chat.accounts {
-        tx.prepare_cached("INSERT OR IGNORE INTO chat_account (chat, account) VALUES (?1, ?2)")?
-            .execute(params![id, key(account.0)?])?;
+        put(tx, "chat_account", &[("chat", &id), ("account", &key(account.0)?)], &[])?;
     }
     Ok(())
 }

@@ -5,10 +5,11 @@
 use std::sync::Arc;
 
 use ore_core::avatar::Kept;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::Error;
 use crate::codec::{micros, timestamp};
+use crate::rows::put;
 
 /// What was learned of `domain`'s logo; none when nothing was.
 pub(crate) fn recall(connection: &Connection, domain: &str) -> Result<Option<Kept>, Error> {
@@ -22,11 +23,12 @@ pub(crate) fn recall(connection: &Connection, domain: &str) -> Result<Option<Kep
 
 /// Keeps `kept` as what was learned of `domain`'s logo, in place of what was.
 pub(crate) fn keep(connection: &Connection, domain: &str, kept: &Kept) -> Result<(), Error> {
-    connection.execute(
-        "INSERT OR REPLACE INTO logo (domain, image, checked) VALUES (?1, ?2, ?3)",
-        params![domain, kept.logo.as_deref(), micros(kept.checked)],
-    )?;
-    Ok(())
+    put(
+        connection,
+        "logo",
+        &[("domain", &domain)],
+        &[("image", &kept.logo.as_deref()), ("checked", &micros(kept.checked))],
+    )
 }
 
 /// Forgets every logo.

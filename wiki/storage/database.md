@@ -20,6 +20,12 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   draft ที่ถูก file ใหม่ใน save เดียวกันจึงไม่ชนกับแถวเดิมของมัน; account ที่ถูกลบออกหลังสุด: draft ที่ย้ายออกจากมันแล้วไม่ไปกับมัน),
   `load()` → `Saved` → `MailStore::restore`, `body(id)` อ่านทีละ body. ไฟล์ของ draft ที่ bytes หายไปถูกละไว้ตอน `load` (Ore
   เปิดได้ draft เปิดได้) แล้ว `restore` list ไฟล์ที่เหลือใหม่ตามที่มันอยู่ตอนนี้ (`list_files_left`) เพราะไฟล์ของ draft หากันด้วยลำดับ
+  - save ต้องไม่ช้าลงตามขนาดของเมลที่มี (sync ครั้งแรกคือ save ยาวครั้งเดียว; วัดด้วย test `speed` ของ `ore-store`) ซึ่งขึ้นกับสามอย่าง:
+    - record หนึ่งมาทั้งก้อนไม่ว่าอะไรของมันเปลี่ยน แต่ `rows::put` / `put_list` เขียนเฉพาะแถวที่ไม่เหมือนในไฟล์: เมลที่แค่อ่านแล้วแตะแถวเดียว
+    - search ถูก index ท้าย save ครั้งเดียว (`search::read_anew`): ก่อน statement ที่ย้อนตัวเองได้แต่ละอัน SQLite ให้ FTS5 เขียนสิ่งที่สะสมไว้ลงไฟล์ ถ้าสลับกัน
+      จะได้ segment ละเมลแล้วต้อง merge ทีหลัง
+    - statement ถูก parse ครั้งเดียว: cache ของ rusqlite ต้องใหญ่กว่าจำนวน statement ที่มี (`STATEMENTS`; default 16 น้อยกว่าที่เมลฉบับเดียวใช้) และเปิด
+      `ENABLE_QPSG` ไม่อย่างนั้น SQLite ที่ build แบบ `STAT4` parse ใหม่ทุกครั้งที่ค่าใน `WHERE` เปลี่ยน
   - ไฟล์แนบ: ตาราง `file` (message, part → BLOB) เป็นที่เดียวที่ bytes อยู่ ไม่ว่ามากับเมลทั้งฉบับ (ore-mime
     `Content::files`) หรือ provider ดึงทีละ part ภายหลัง; `write_file(id, part, &mut impl Write)` อ่านด้วย incremental
     blob I/O ทีละช่วง ไฟล์ใหญ่จึงไม่เคยอยู่ใน memory ทั้งก้อน; ลบเมล → ไฟล์ไปด้วย (`ON DELETE CASCADE`)
@@ -71,8 +77,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   "body มีคำนี้" นิยามครั้งเดียวที่ `ore-core` (`Folded` + `Reach`: Prefix/Whole ตามขอบคำ, ไทยหาได้ทุกที่ในคำ) และ
   `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(query.body_needles())` → `BodyHits`
   ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
-  - search text ของเมล = `body.plain` หรือ preview จนกว่า body จะมา; `save` index ใหม่เมื่อ preview เปลี่ยน (ไม่มี body)
-    หรือ body มาหรือถูกลืม, ลบเมลก็ลบจาก index; v2 migration index เมลที่มีอยู่แล้ว
+  - search text ของเมล = `body.plain` หรือ preview จนกว่า body จะมา; `save` จด id ของเมลที่ preview เปลี่ยน (ไม่มี body),
+    body มาหรือถูกลืม หรือตัวเมลถูกลบ แล้วท้าย save อ่าน text ของมันจากตารางมา index ใหม่ (ไม่มีแล้วก็แค่ออกจาก index); v2 migration index เมลที่มีอยู่แล้ว
   - `IndexText::of` (core) ให้ 2 อย่าง: คำที่ fold แล้วคั่นด้วย space → `search_words` (FTS5 contentless,
     tokenizer `ascii` ที่ตัดแค่ space จึงตัดคำตรงกับ core ทุกตัว) และ Thai runs → `search_thai` (FTS5 `trigram`)
   - `Needle::lookup` (core) บอกวิธีหา: `Word` (prefix/whole token) และ `Thai` (trigram ≥ 3 ตัวอักษร, สั้นกว่านั้น `instr`
