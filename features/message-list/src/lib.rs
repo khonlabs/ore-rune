@@ -74,7 +74,7 @@ use ore_core::{
 };
 use ore_ui::format::Period;
 use ore_ui::{Scheme, format, space, widgets};
-use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col};
 
 pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
@@ -122,7 +122,7 @@ pub trait MessageListHost: 'static {
     fn conversations(&self) -> bool;
     /// Does `act` to `row` alone, from a button of its own ([`RowAct`]): to the message, or the
     /// conversation the row stands for.
-    fn act(&mut self, row: MessageId, act: RowAct, tx: &mut Tx);
+    fn act(&mut self, row: MessageId, act: RowAct);
     /// Goes on with `message`, a draft: what a double-click on its row does.
     fn edit_draft(&mut self, message: MessageId);
     fn message_list(&self) -> &MessageList;
@@ -632,10 +632,9 @@ pub fn next_due<H: MessageListHost>(host: &H) -> Option<f64> {
     host.message_list().servers_due
 }
 
-/// When the rows' dates next change on their own, on the window's clock `now`: as the day ends.
-pub fn dates_due<H: MessageListHost>(host: &H, now: f64) -> Option<f64> {
-    let until = host.message_list().dates_until?;
-    Some(now + format::now().duration_until(until).as_secs_f64().max(0.0))
+/// When the rows' dates next change on their own: as the day ends.
+pub fn dates_due<H: MessageListHost>(host: &H) -> Option<Timestamp> {
+    host.message_list().dates_until
 }
 
 /// Counts the rows' dates from the day it is now. True when that is another day than they last

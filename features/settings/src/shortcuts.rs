@@ -5,10 +5,10 @@
 use ore_ui::keys::{Shortcut, single_chord};
 use ore_ui::space;
 use rune::{Chord, El, KeyPlatform, col, row, text};
-use rune_kit::{Keybind, KeybindVariant, Kit, Switch};
+use rune_kit::{Keybind, KeybindVariant, Kit};
 
 use crate::{Choice, SettingsHost};
-use ore_ui::settings::{section, setting};
+use ore_ui::settings::{Setting, section};
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let single_keys = host.choices().single_keys;
@@ -24,15 +24,13 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
 }
 
 fn single_keys_switch<H: SettingsHost>(on: bool, k: &Kit) -> El {
-    let control = Switch::new(on)
-        .label("Single-key shortcuts")
-        .hide_label()
-        .on_toggle(move |host: &mut H| host.make_choice(Choice::SingleKeys(!on)))
-        .build(k)
-        .key("settings-single-keys");
-    let detail = "Type one key to act, as in Gmail: E archives, R replies. Off, the dimmed keys below do nothing; \
-                  the rest still work.";
-    setting(k, "Single-key shortcuts", detail, control)
+    let single_keys = Setting {
+        key: "settings-single-keys",
+        name: "Single-key shortcuts",
+        detail: "Type one key to act, as in Gmail: E archives, R replies. Off, the dimmed keys below do \
+                 nothing; the rest still work.",
+    };
+    single_keys.switch(k, on, |host: &mut H, on| host.make_choice(Choice::SingleKeys(on)))
 }
 
 /// What `shortcut` does, beside its single key (after its lead, when it has one: G then I), dimmed

@@ -51,7 +51,7 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
   - **ถามเมื่อไร** — ฉบับที่เปิดเปลี่ยน (`moved`) หรือทำกับแถวสิ่งที่ `Action::needs_every_message` (archive, trash, junk, ย้าย,
     snooze, mute, อ่านแล้ว, เอาธง, important หรือ label ออก) และ account นั้นยังมีเมลเก่ากว่าที่อ่าน (`older_mail`)
   - **ทีละอันต่อ account** — ที่เปิดล่าสุดก่อน (`Turn::Opened`) แล้วที่ทำไว้ตามลำดับ (`Turn::ActedOn`) ซึ่งเว้นจากที่
-    ถามครั้งก่อนอย่างน้อย `APART` (5 วินาทีตามนาฬิกาของหน้าต่าง, `LOOKUP_DUE` ปลุก): archive ทีละร้อยแถวจึงไม่ถล่ม server และไม่
+    ถามครั้งก่อนอย่างน้อย `APART` (5 วินาทีตามนาฬิกาของหน้าต่าง, ปลุกตอน `next_lookup`): archive ทีละร้อยแถวจึงไม่ถล่ม server และไม่
     กินโควตาต่อนาทีของ account (`threads.get` ของ Gmail แพงสุด) ไปจาก sync และสิ่งที่ผู้ใช้ทำ
   - **ทำกับสิ่งที่มา** — ทุกอย่างที่ทำกับทั้ง conversation ก่อนคำตอบมา (การเปิดคือ `MarkRead(true)`) เป็น deed ใน `Ask::deeds`. เมลของ conversation
     มาได้หลายทางก่อนถึงตาถาม (Load Older, history, การค้น, survey) จึงไม่ผูกกับคำตอบ: `Threads::follow_mail` ดูทุกฉบับที่เข้า store หลังจากดู

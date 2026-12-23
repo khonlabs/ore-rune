@@ -163,13 +163,13 @@ impl ReaderHost for Host {
         self.conversation_view = view;
     }
 
-    fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
+    fn apply(&mut self, intent: MailIntent) {
         self.store.apply(&intent, fixture::DAY0).unwrap();
     }
 
-    fn apply_to_rows(&mut self, intent: MailIntent, tx: &mut Tx) {
+    fn apply_to_rows(&mut self, intent: MailIntent) {
         let reached = self.rows().reach(&self.store, &intent.action, &intent.messages);
-        self.apply(MailIntent::new(intent.action, reached), tx);
+        self.apply(MailIntent::new(intent.action, reached));
     }
 
     fn reader(&self) -> &Reader {

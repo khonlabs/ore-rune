@@ -9,9 +9,10 @@
 
 use ore_core::server_search::Search;
 use ore_core::{Account, AccountId, Scope, SearchQuery, ServerError};
-use ore_ui::{Scheme, space, widgets};
-use rune::{Align, El, col, row};
-use rune_kit::{Button, ControlSize, Kit, Loader};
+use ore_ui::widgets::{self, loader, note};
+use ore_ui::{Scheme, space};
+use rune::{El, col, row};
+use rune_kit::{Button, ControlSize, Kit};
 
 use crate::{MessageListHost, near_end};
 
@@ -249,16 +250,6 @@ fn names(names: &[&str]) -> String {
         [one] => (*one).to_owned(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// A line the footer tells, small and centred.
-fn note(k: &Kit, line: String) -> El {
-    rune::text(line).font(k.ty.small).color(k.c.text_muted).wrap().align(Align::Center)
-}
-
-/// A small spinner, read out as `label`.
-fn loader(k: &Kit, label: &str) -> El {
-    Loader::new().size(space::MD).color(k.c.icon_faint).build(k).label(label.to_owned())
 }
 
 /// The button that asks the servers for what the field holds, which typing didn't.

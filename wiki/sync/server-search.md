@@ -61,7 +61,7 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
     จบหน้า → `Ended` พร้อม frontier จาก `search_frontier`; account ที่ถูกลบ → `Gone`; ไม่นับว่า idle จนไม่มีหน้าค้างอยู่
 - **list (`features/message-list/src/servers.rs`)** — `MessageListHost::{can_search_servers, server_search, search_servers,
   more_results}`; การค้นของ server เป็นของผลที่แสดงอยู่เมื่อ `is_for(query, area)` เท่านั้น
-  - **ถามเมื่อไร** — พิมพ์: รอให้หยุดพิมพ์ 0.8 s (`PAUSE`, `servers_due` บนนาฬิกาของหน้าต่าง, app ปลุกด้วย `SEARCH_DUE` ที่
+  - **ถามเมื่อไร** — พิมพ์: รอให้หยุดพิมพ์ 0.8 s (`PAUSE`, `servers_due` บนนาฬิกาของหน้าต่าง, app ปลุกที่
     `next_due`) เฉพาะเมื่อมี server ให้ถามและคำค้นเจาะจงพอ (`is_specific_enough_for_server`: คำยาว ≥ 3 ตัว หรือ filter ล้วน);
     Return / `search_for` / ปุ่ม "Search on Server" ถามทันที (ถามแล้วและมีที่ล้ม → ขอที่ล้มอีกครั้ง); เปลี่ยน "Search in" ถามใหม่
     ทันที; ล้างช่อง / จบการค้น → `search_servers(None)`

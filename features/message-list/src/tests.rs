@@ -93,7 +93,7 @@ impl MessageListHost for Host {
         self.conversations
     }
 
-    fn act(&mut self, row: MessageId, act: RowAct, _: &mut rune::Tx) {
+    fn act(&mut self, row: MessageId, act: RowAct) {
         self.acts.push((row, act));
     }
 
@@ -843,11 +843,11 @@ fn rows_from_the_last_few_days_say_yesterday_and_the_weekday() {
 #[test]
 fn the_rows_dates_count_from_a_new_day_once_the_last_one_ends() {
     let mut host = host(Scope::AllInboxes);
-    assert_eq!(dates_due(&host, 0.0), None, "nothing counted yet");
+    assert_eq!(dates_due(&host), None, "nothing counted yet");
     refresh(&mut host, 0.0);
     let until = host.list.dates_until.expect("counted from today");
     assert_eq!(until, format::day_end(format::now()));
-    assert!(dates_due(&host, 5.0).is_some_and(|due| due > 5.0), "woken as the day ends");
+    assert_eq!(dates_due(&host), Some(until), "woken as the day ends");
     assert!(!refresh(&mut host, 1.0), "the same day shows the same");
 
     // As though the day it counted from had ended.

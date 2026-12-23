@@ -25,9 +25,6 @@ const LARGEST: u32 = 4096;
 /// The pictures pasted that are on their way.
 pub(crate) struct Pasting {
     workers: Workers<Wanted, FileRead>,
-    /// Those that never will be, there having been no worker to get them.
-    unasked: Vec<FileRead>,
-    wake: Wake,
 }
 
 /// A picture to get: `index` of those of `batch`, at `address`.
@@ -45,16 +42,14 @@ impl Pasting {
             index,
             read: got(&*web, &address).ok_or(Unattached::Unavailable),
         };
-        let workers = Workers::new("ore-paste-picture", AT_ONCE, wake.clone(), work);
-        Self { workers, unasked: Vec::new(), wake }
+        Self { workers: Workers::new("ore-paste-picture", AT_ONCE, wake, work) }
     }
 
     /// Gets the pictures at `addresses` for `batch`: each comes in [`Pasting::got`].
     pub(super) fn start(&mut self, batch: FileBatch, addresses: Vec<String>) {
         for (index, address) in addresses.into_iter().enumerate() {
             if self.workers.ask(Wanted { batch, index, address }).is_err() {
-                self.unasked.push(FileRead { batch, index, read: Err(Unattached::Unavailable) });
-                self.wake.wake();
+                self.workers.answer(FileRead { batch, index, read: Err(Unattached::Unavailable) });
             }
         }
     }
@@ -62,7 +57,7 @@ impl Pasting {
     /// The pictures got since the last look. Those `dock` no longer waits for aren't gone for any more.
     pub(super) fn got(&mut self, dock: &Dock) -> Vec<FileRead> {
         self.workers.drop_waiting(|wanted| dock.takes(wanted.batch, wanted.index).is_none());
-        self.unasked.drain(..).chain(self.workers.finished()).collect()
+        self.workers.finished().collect()
     }
 }
 

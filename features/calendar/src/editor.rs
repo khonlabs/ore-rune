@@ -29,9 +29,10 @@ use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::repeat::CustomRepeat;
 use ore_core::single_line;
+use ore_ui::widgets::{Answer, Confirm};
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, DateFieldState, Dialog, IconButton, IconButtonVariant, TimeFieldState};
+use rune_kit::{Button, ButtonVariant, DateFieldState, IconButton, IconButtonVariant, TimeFieldState};
 
 use crate::{CalendarHost, actions, asking, header, keys, values};
 pub(crate) use guests::type_guests;
@@ -729,25 +730,20 @@ fn discard_dialog<H: CalendarHost>(editing: &Editing, scheme: &Scheme, layer: &m
     if !matches!(editing, Editing::Discarding { .. }) {
         return;
     }
-    let k = &scheme.kit;
-    let keep = Button::new("Keep Editing")
-        .variant(ButtonVariant::Neutral)
-        .on_press(|host: &mut H| step(&mut host.calendar_half_mut().editor.editing, Event::Keep))
-        .build(k)
-        .key(format!("{KEY}-keep"))
-        .default_button()
-        .autofocus();
-    let discard = Button::new("Discard Changes")
-        .variant(ButtonVariant::Danger)
-        .on_press(|host: &mut H| step(&mut host.calendar_half_mut().editor.editing, Event::Discard))
-        .build(k)
-        .key(format!("{KEY}-discard"));
-    Dialog::new(format!("{KEY}-discarding"), "Discard your changes to this event?")
-        .footer(row().gap(space::SM).child(keep).child(discard))
-        .fit()
-        .open(true)
-        .on_close(|host: &mut H| step(&mut host.calendar_half_mut().editor.editing, Event::Keep))
-        .build(k, layer);
+    Confirm {
+        key: &format!("{KEY}-discarding"),
+        title: "Discard your changes to this event?".to_owned(),
+        body: None,
+        go: Answer { says: "Discard Changes", key: &format!("{KEY}-discard"), variant: ButtonVariant::Danger },
+        stay: Answer { says: "Keep Editing", key: &format!("{KEY}-keep"), variant: ButtonVariant::Neutral },
+        stay_first: true,
+    }
+    .build(
+        &scheme.kit,
+        |host: &mut H| step(&mut host.calendar_half_mut().editor.editing, Event::Discard),
+        |host: &mut H, _: &mut Tx| step(&mut host.calendar_half_mut().editor.editing, Event::Keep),
+        layer,
+    );
 }
 
 #[cfg(test)]

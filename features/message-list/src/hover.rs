@@ -89,7 +89,7 @@ fn act_button<H: MessageListHost>(id: MessageId, (key, glyph, label, act): Butto
         .variant(IconButtonVariant::GhostMuted)
         .label(label)
         .help(label)
-        .on_press(move |host: &mut H, tx: &mut Tx| host.act(id, act, tx))
+        .on_press(move |host: &mut H| host.act(id, act))
         .build(k)
         .focusable(false)
         .key(format!("message-{}-{key}", id.0))

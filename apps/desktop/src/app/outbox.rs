@@ -21,17 +21,14 @@ use ore_core::{AccountId, Draft, MailboxRole, OutboxId, Phase, Scope, ServerErro
 use ore_feature_composer as composer;
 use ore_sync::{Errand, Report, Transport, Upshot};
 use ore_ui::format;
+use rune::Tx;
 use rune::time::Instant;
-use rune::{Tx, WakeKey};
 
 use super::history::{Change, ChangeId};
 use super::wake::Wake;
 use super::workers::Workers;
 use super::{Notice, stamp};
 use crate::App;
-
-/// The wake that starts a message on its way once its hold ends or its next try is due.
-const OUTBOX_DUE: WakeKey = WakeKey::new(3);
 
 /// What a server is to be asked, through `transport`, its account's.
 struct Job {
@@ -45,69 +42,41 @@ struct Job {
 pub(crate) struct Mailer {
     /// Each account's worker, made when the account first sends.
     accounts: HashMap<AccountId, Workers<Job, Report>>,
-    /// What came of the errands no worker could start for: they failed for now.
-    unstarted: Vec<Report>,
-    /// How many of the errands given to it for each account have yet to come back, run or not.
-    out: HashMap<AccountId, usize>,
     wake: Wake,
 }
 
 impl Mailer {
     pub(crate) fn new(wake: Wake) -> Self {
-        Self { accounts: HashMap::new(), unstarted: Vec::new(), out: HashMap::new(), wake }
+        Self { accounts: HashMap::new(), wake }
     }
 
     /// Runs `job` on its account's worker, once those before it for the account have been. When no
     /// worker can start, what came of it comes with the next look, at once: it failed for now.
     fn run(&mut self, job: Job) {
-        let account = job.errand.account;
-        *self.out.entry(account).or_default() += 1;
         let wake = &self.wake;
-        let worker = self.accounts.entry(account).or_insert_with(|| Workers::new("ore-send", 1, wake.clone(), run));
+        let worker = self.accounts.entry(job.errand.account);
+        let worker = worker.or_insert_with(|| Workers::new("ore-send", 1, wake.clone(), run));
         if let Err(job) = worker.ask(job) {
             let why = ServerError::Unavailable("Ore couldn’t start sending.".to_owned());
-            self.unstarted.push(job.errand.failed(why));
-            self.wake.wake();
+            worker.answer(job.errand.failed(why));
         }
     }
 
     /// What came of the errands run since the last look.
-    fn reports(&mut self) -> Vec<Report> {
-        let mut reports = std::mem::take(&mut self.unstarted);
-        for worker in self.accounts.values() {
-            reports.extend(worker.finished());
-        }
-        self.came_back(&reports);
-        reports
+    fn reports(&self) -> Vec<Report> {
+        self.accounts.values().flat_map(Workers::finished).collect()
     }
 
     /// What came of every errand given to it, waiting until `deadline` for those still out: the
     /// window is closing, with no later look. The messages of those that haven't come back by then are
     /// left on their way.
-    fn finish(&mut self, deadline: Instant) -> Vec<Report> {
-        let mut reports = self.reports();
-        let mut waited = Vec::new();
-        for (account, worker) in &self.accounts {
-            let out = self.out.get(account).copied().unwrap_or_default();
-            waited.extend((0..out).map_while(|_| worker.wait(deadline)));
-        }
-        self.came_back(&waited);
-        reports.append(&mut waited);
-        reports
-    }
-
-    /// Counts `reports` back in.
-    fn came_back(&mut self, reports: &[Report]) {
-        for report in reports {
-            if let Some(out) = self.out.get_mut(&report.account) {
-                *out -= 1;
-            }
-        }
+    fn finish(&self, deadline: Instant) -> Vec<Report> {
+        self.accounts.values().flat_map(|worker| std::iter::from_fn(|| worker.wait(deadline))).collect()
     }
 
     /// Whether every errand given to it has come back, what came of it taken in.
     pub(crate) fn is_idle(&self) -> bool {
-        self.out.values().all(|&out| out == 0)
+        self.accounts.values().all(Workers::is_idle)
     }
 }
 
@@ -240,16 +209,6 @@ impl App {
         self.forget_sent(now);
         self.tidy_up(at);
         started
-    }
-
-    /// Wakes the window when the outbox next has something due, once all that moves it on this
-    /// poll has: a server reached again as its account syncs makes what waited for it due at once.
-    /// `now` is the window's clock.
-    pub(crate) fn wake_for_outbox(&self, now: f64, tx: &mut Tx) {
-        match self.store.outbox_due() {
-            Some(due) => tx.wake_at_key(OUTBOX_DUE, now + format::now().duration_until(due).as_secs_f64().max(0.0)),
-            None => tx.cancel_wake(OUTBOX_DUE),
-        }
     }
 
     /// Lets go of the sending of each message past taking back, its notice closing: on its way, by

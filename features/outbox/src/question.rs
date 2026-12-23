@@ -1,11 +1,10 @@
 //! The question before a message is sent again, when it may already have arrived, or before a
-//! message or a draft is thrown away. Doing nothing is the default: Cancel is the emphasised
-//! button, and Return, Space and Escape all keep things as they are.
+//! message or a draft is thrown away.
 
 use ore_core::{MailStore, display_subject};
-use ore_ui::{space, widgets};
-use rune::{El, row};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use ore_ui::widgets::{self, Answer, Confirm};
+use rune::{El, Tx};
+use rune_kit::{ButtonVariant, Kit};
 
 use crate::list::keeps_sent;
 use crate::{Event, Listed, OutboxHost, Question, act};
@@ -21,31 +20,15 @@ struct Asked {
 /// The dialog asking `asked`, laid in `layer`. Nothing, should what it is about be gone.
 pub(crate) fn view<H: OutboxHost>(store: &MailStore, asked: Question, k: &Kit, layer: &mut Vec<El>) {
     let Some(Asked { title, detail, yes, variant }) = said(store, asked) else { return };
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new(yes)
-                .variant(variant)
-                .on_press(|host: &mut H| act(host, Event::Confirm))
-                .build(k)
-                .key("outbox-question-confirm"),
-        )
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Submit)
-                .on_press(|host: &mut H| act(host, Event::Cancel))
-                .build(k)
-                .key("outbox-question-cancel")
-                .default_button()
-                .autofocus(),
-        );
-    Dialog::new("outbox-question", title)
-        .child(widgets::dialog_text(k, detail))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close(|host: &mut H| act(host, Event::Cancel))
-        .build(k, layer);
+    Confirm {
+        key: "outbox-question",
+        title,
+        body: Some(widgets::dialog_text(k, detail)),
+        go: Answer { says: yes, key: "outbox-question-confirm", variant },
+        stay: Answer { says: "Cancel", key: "outbox-question-cancel", variant: ButtonVariant::Submit },
+        stay_first: false,
+    }
+    .build(k, |host: &mut H| act(host, Event::Confirm), |host: &mut H, _: &mut Tx| act(host, Event::Cancel), layer);
 }
 
 /// What asking `asked` says, from what the store holds of what it is about.

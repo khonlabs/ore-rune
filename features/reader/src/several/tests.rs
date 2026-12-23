@@ -24,7 +24,7 @@ fn choosing(scope: Scope, n: usize) -> (Runtime<Host>, Vec<MessageId>) {
 
 fn run_now(rt: &mut Runtime<Host>, command: Command) -> bool {
     let mut ran = false;
-    rt.update(|host, tx| ran = triage::run(host, command, tx));
+    rt.update(|host, _| ran = triage::run(host, command));
     settle(rt);
     ran
 }

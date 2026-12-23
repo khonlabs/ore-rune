@@ -24,48 +24,23 @@ const ONE_CLICK: &str = "List-Unsubscribe=One-Click";
 const SAYS: &str = "Unsubscribe";
 
 /// The one-click posts under way.
-pub(crate) struct Unsubscribing {
-    posts: Workers<Post, Posted>,
-    /// How many posts are yet to be answered.
-    awaited: usize,
-}
+pub(crate) type Unsubscribing = Workers<Post, Posted>;
 
 /// A one-click post to `url`, leaving `sender`'s list.
-struct Post {
+pub(crate) struct Post {
     sender: String,
     url: String,
 }
 
 /// What came of a post: whether the list took it.
-struct Posted {
+pub(crate) struct Posted {
     sender: String,
     took: Result<(), String>,
 }
 
-impl Unsubscribing {
-    /// Posts through `http`, waking the window through `wake` with each answer.
-    pub(crate) fn new(http: Arc<dyn Http>, wake: Wake) -> Self {
-        Self { posts: Workers::new("ore-unsubscribe", 2, wake, move |post| run(&*http, post)), awaited: 0 }
-    }
-
-    /// Whether every post asked has been answered.
-    pub(crate) fn is_idle(&self) -> bool {
-        self.awaited == 0
-    }
-
-    /// Asks the list at `url` to stop sending `sender`'s mail; the sender back when that can't start.
-    fn post(&mut self, sender: String, url: String) -> Result<(), String> {
-        self.posts.ask(Post { sender, url }).map_err(|post| post.sender)?;
-        self.awaited += 1;
-        Ok(())
-    }
-
-    /// What the posts answered since the last look.
-    fn answered(&mut self) -> Vec<Posted> {
-        let posted: Vec<Posted> = self.posts.finished().collect();
-        self.awaited -= posted.len();
-        posted
-    }
+/// Posts through `http`, two at once, waking the window through `wake` with each answer.
+pub(crate) fn through(http: Arc<dyn Http>, wake: Wake) -> Unsubscribing {
+    Workers::new("ore-unsubscribe", 2, wake, move |post| run(&*http, post))
 }
 
 fn run(http: &dyn Http, Post { sender, url }: Post) -> Posted {
@@ -85,7 +60,7 @@ impl App {
         let Some(sender) = self.store.message(message).map(|m| m.from.display_name().to_owned()) else { return };
         match way {
             Unsubscribe::OneClick(url) => {
-                if let Err(sender) = self.unsubscribing.post(sender, url) {
+                if let Err(Post { sender, .. }) = self.unsubscribing.ask(Post { sender, url }) {
                     self.tell(format!("Couldn’t unsubscribe from {sender}: Ore couldn’t start asking."));
                 }
             }
@@ -121,7 +96,7 @@ impl App {
 
     /// Says what came of the one-click posts answered since the last look. True when one was.
     pub(crate) fn poll_unsubscribing(&mut self) -> bool {
-        let posted = self.unsubscribing.answered();
+        let posted: Vec<Posted> = self.unsubscribing.finished().collect();
         for Posted { sender, took } in &posted {
             match took {
                 Ok(()) => self.notices.say(Notice::Done(format!("Unsubscribed from {sender}"))),

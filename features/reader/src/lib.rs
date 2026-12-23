@@ -142,10 +142,10 @@ pub trait ReaderHost: 'static {
     /// keeps the choice between launches.
     fn choose_conversation_view(&mut self, view: ConversationView);
     /// Carries out `intent` on the messages it names and no others.
-    fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
+    fn apply(&mut self, intent: MailIntent);
     /// Carries out `intent` on the rows its messages stand for: on them, and as far into the
     /// conversation each lies in as what it does goes ([`MailStore::reach`]).
-    fn apply_to_rows(&mut self, intent: MailIntent, tx: &mut Tx);
+    fn apply_to_rows(&mut self, intent: MailIntent);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;
     /// How far `message`'s body has come, for the reader to show.

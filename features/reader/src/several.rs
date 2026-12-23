@@ -4,7 +4,7 @@
 
 use ore_core::Message;
 use ore_ui::{Scheme, space, widgets};
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::{Button, ControlSize, Kit};
 
 use crate::triage::{self, Command};
@@ -102,8 +102,8 @@ fn button<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static rune::Icon, label: 
     Button::new(label)
         .icon(glyph)
         .control_size(ControlSize::Small)
-        .on_press(move |host: &mut H, tx: &mut Tx| {
-            triage::run(host, command, tx);
+        .on_press(move |host: &mut H| {
+            triage::run(host, command);
         })
         .build(k)
         .key(format!("reader-several-{key}"))

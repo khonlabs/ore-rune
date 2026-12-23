@@ -7,8 +7,8 @@
 
 use ore_core::{Action, Labeled, MailIntent, Mailbox, MailboxId, Message, MessageId};
 use ore_ui::{icons, space};
-use rune::{El, Tx, icon, row};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune::{El, icon, row};
+use rune_kit::{Kit, Menu, MenuItem};
 
 use crate::triage::{self, Command, Extent};
 use crate::{Asking, ReaderHost};
@@ -33,19 +33,7 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Me
     }
     let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
     let open = matches!(host.reader().asking, Some(Asking::LabelAs));
-    let mut trigger = IconButton::new(&icons::LABEL)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Label as…")
-        .help("Label as…")
-        .on_press(|host: &mut H| host.reader_mut().asking = Some(Asking::LabelAs));
-    if let Some(hint) = triage::keys(Command::LabelAs).hint(host.single_keys()) {
-        trigger = trigger.shortcut(hint);
-    }
-    let menu = Menu::new("reader-label")
-        .label("Label as")
-        .trigger(trigger.build(k).key("reader-label"))
-        .open(open)
-        .on_close(triage::dismiss::<H>);
+    let menu = triage::menu(host, ("label", &icons::LABEL, "Label as…", Command::LabelAs), "Label as", open, k);
     Some(items::<H>(&labels, &ids, Extent::Rows, "label-as", k).into_iter().fold(menu, Menu::item))
 }
 
@@ -67,9 +55,9 @@ pub(crate) fn items<H: ReaderHost>(
                 .key(format!("{prefix}-{}", label.id.0))
                 .lead(lead(label, k))
                 .checked(labeled == Labeled::Every)
-                .on_select_tx(move |host: &mut H, tx: &mut Tx| {
+                .on_select(move |host: &mut H| {
                     triage::dismiss(host);
-                    extent.apply(host, intent.clone(), tx);
+                    extent.apply(host, intent.clone());
                 });
             match labeled {
                 Labeled::Some => item.description("On some"),

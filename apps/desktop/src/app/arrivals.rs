@@ -53,9 +53,7 @@ impl App {
                 }
                 self.calendars = calendars;
                 self.history.clear();
-                for why in calendars_unread.into_iter().chain(chats_unread) {
-                    self.tell(why);
-                }
+                self.tell_all(calendars_unread.into_iter().chain(chats_unread));
                 self.notifications.look_back();
                 // Where the person was in it as Ore closed.
                 self.arrive(self.workspace.tab().left().clone());

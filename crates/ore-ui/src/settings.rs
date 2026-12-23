@@ -4,7 +4,7 @@
 
 use crate::space;
 use rune::{El, col, row, text};
-use rune_kit::{Divider, Kit};
+use rune_kit::{Divider, Kit, SegmentedControl, Switch};
 
 /// A titled group of settings: the rows in one card, a hairline between each.
 pub fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
@@ -25,6 +25,48 @@ pub fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
 /// The card a group of settings lies in.
 pub fn card(k: &Kit, content: El) -> El {
     col().w_full().radius(k.radius.md).border(1.0, k.c.border_muted).child(content)
+}
+
+/// A setting the person changes with a control of the kit's: its name, which its control goes by
+/// too, and what it does. `key` is its control's.
+pub struct Setting<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub detail: &'a str,
+}
+
+impl Setting<'_> {
+    /// Turned `on` or off with a switch: `turn` is told which.
+    pub fn switch<S: 'static>(self, k: &Kit, on: bool, turn: impl Fn(&mut S, bool) + 'static) -> El {
+        let control = Switch::new(on).label(self.name).hide_label().on_toggle(move |s: &mut S| turn(s, !on)).build(k);
+        self.row(k, control)
+    }
+
+    /// One of `all`, `chosen` for now, picked from their titles side by side: `pick` is told which.
+    pub fn picker<S: 'static, T: Copy + PartialEq>(
+        self,
+        k: &Kit,
+        all: &'static [T],
+        title: fn(T) -> &'static str,
+        chosen: T,
+        pick: impl Fn(&mut S, T) + Clone + 'static,
+    ) -> El {
+        let titles: Vec<&str> = all.iter().map(|&one| title(one)).collect();
+        let control = SegmentedControl::new(&titles, all.iter().position(|&one| one == chosen))
+            .label(self.name)
+            .fit()
+            .on_pick(move |s: &mut S, picked, _| {
+                if let Some(&one) = all.get(picked) {
+                    pick(s, one);
+                }
+            })
+            .build(k);
+        self.row(k, control)
+    }
+
+    fn row(self, k: &Kit, control: El) -> El {
+        setting(k, self.name, self.detail, control.key(self.key.to_owned()))
+    }
 }
 
 /// A setting: its name, and what it does, beside the control that changes it.

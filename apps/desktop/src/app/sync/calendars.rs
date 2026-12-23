@@ -589,9 +589,7 @@ impl App {
     pub(super) fn poll_calendars(&mut self, now: Timestamp, tx: &Tx) -> bool {
         let Syncs { servers, calendars, wake, .. } = &mut self.syncs;
         let polled = calendars.poll(servers.as_mut(), &self.store, &mut self.calendars, now, wake);
-        for problem in polled.problems {
-            self.tell(problem);
-        }
+        self.tell_all(polled.problems);
         self.forget_saved(&polled.let_go, tx.clock());
         let changed = self.answer_added() | self.answer_found() | polled.changed;
         if changed {
@@ -604,9 +602,7 @@ impl App {
     /// list: Add Calendar hears how it went, now or once the service answers.
     pub(crate) fn add_calendar(&mut self, account: AccountId, remote: String) {
         let problems = self.syncs.calendars.add(&self.store, &mut self.calendars, account, remote, format::now());
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
         self.answer_added();
     }
 
@@ -625,9 +621,7 @@ impl App {
     /// it said, now or once it answers.
     pub(crate) fn find_busy(&mut self, account: AccountId, query: BusyQuery) {
         let problems = self.syncs.calendars.find_busy(&self.store, &mut self.calendars, account, query, format::now());
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
         self.answer_found();
     }
 
@@ -646,9 +640,7 @@ impl App {
     /// read over a minute ago ([`Event::Look`]).
     pub(crate) fn look_at_calendars(&mut self) {
         let problems = self.syncs.calendars.tell_all(&self.store, &mut self.calendars, &Event::Look, format::now());
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
     }
 
     /// When an account's calendars were last read whole.
@@ -660,18 +652,14 @@ impl App {
     /// isn't here yet, once.
     pub(crate) fn see_in_calendars(&mut self, window: Window) {
         let problems = self.syncs.calendars.see(&self.store, &mut self.calendars, window, format::now());
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
     }
 
     /// Asks each account's calendar service for the events its search finds for each of `words`,
     /// on the calendars the person sees: what they find joins the calendars.
     pub(crate) fn search_calendar_services(&mut self, words: &[String]) {
         let problems = self.syncs.calendars.search(&self.store, &mut self.calendars, words, format::now());
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
     }
 
     /// How asking for `words` stands at each account whose calendars are kept up to date, in the
@@ -691,9 +679,8 @@ impl App {
         if !self.syncs.calendars.can_refresh() {
             return false;
         }
-        for problem in self.syncs.refresh_calendars(&self.store, &mut self.calendars, format::now()) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.refresh_calendars(&self.store, &mut self.calendars, format::now());
+        self.tell_all(problems);
         true
     }
 
@@ -701,9 +688,7 @@ impl App {
     pub(crate) fn await_invitation(&mut self, account: AccountId) {
         let problems =
             self.syncs.calendars.tell(&self.store, &mut self.calendars, account, Event::Invited, format::now());
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
     }
 
     /// Where keeping `account`'s calendars in step with its calendar service stands; None when Ore

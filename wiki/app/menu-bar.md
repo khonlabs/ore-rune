@@ -14,7 +14,7 @@ sources:
   Choose All, Bigger/Smaller Text เมื่อยังมีขั้นให้ไป, Actual Size เมื่อไม่ได้อยู่ที่ 100 %)
   — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
   เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
-- **`menus::bar(s) -> Vec<Menu>`** — จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
+- **`menus::bar(s) -> Vec<Menu>`** — function ละเมนู หยิบรายการจาก `Offered` (สิ่งที่ทำได้ตอนนี้ แยกตามเจ้าของ) จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
   มีความหมายต่างกันในสองครึ่ง (⌘+, ⇧⌘N, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (ต่อจาก About: Check for Updates… หรือ
   Restart to Update เมื่อมีตัวใหม่ที่ดาวน์โหลดแล้ว เฉพาะ copy ที่อัปเดตตัวเอง, ─, Settings…), File (ครึ่งปฏิทิน:
   New Event ⌘N, New Message ไม่มีคีย์ — `keys::offer` ทิ้งคีย์ที่ `calendar::keys::takes` บอกว่าเป็นของปฏิทิน — ─, Save Event;
@@ -26,7 +26,8 @@ sources:
   หน้าต่างของมันเอง); File มี New Tab และ Close Tab (Close Window เมื่อเหลือแท็บเดียว);
   Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
-- **`MenuBar`** — `App::poll` คำนวณ bar ทุกครั้งแล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; `Unsupported` (Linux) เลิกถือ handle,
+- **`MenuBar`** — `App::poll` ให้ `menus::follow` คำนวณ bar ทุกครั้งที่มี handle (รายการอ่านแทบทุก state ของ app จึงไม่มี revision ไหนบอกว่าไม่ต้อง)
+  แล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; ไม่มี handle = ไม่คำนวณเลย; `Unsupported` (Linux) เลิกถือ handle,
   `NotRunning` ลองใหม่ครั้งหน้า; ไม่ attach บน Windows ที่จะกลายเป็นแถบเมนูใต้ title bar
 - **คีย์ของรายการ** — `Keys::menu_key()` คือ chord แรก (ไม่ใช่คีย์เดี่ยว ที่ปิดได้) แปลงด้วย `Chord` → `rune::Shortcut`;
   `MenuItem::keys_first`: หน้าต่างเห็นคีย์ก่อน (field ที่พิมพ์, composer, `shell::on_key`) รายการทำงานเมื่อไม่มีใครรับ หรือเมื่อถูกเลือก

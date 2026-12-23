@@ -43,7 +43,7 @@ use ore_feature_composer as composer;
 use ore_feature_reader as reader;
 use ore_sync::{Done, Job, Pace, Session, Syncing, Transport};
 use ore_ui::format;
-use rune::{Tx, WakeKey};
+use rune::Tx;
 
 use super::serving::serve;
 use super::wake::Wake;
@@ -81,9 +81,6 @@ const DOWNLOADS_STOPPED: &str = "Ore stopped downloading this account’s mail a
 
 /// Why a message of an account removed meanwhile never came.
 const REMOVED: &str = "Its account was removed.";
-
-/// The wake that moves the accounts' syncing on when a pass or a request comes due, or a pause ends.
-const SYNC_DUE: WakeKey = WakeKey::new(4);
 
 /// Each account's syncing, and the workers doing its jobs.
 pub(crate) struct Syncs {
@@ -211,7 +208,7 @@ impl Syncs {
 
     /// When an account's mail, in `store`, or its calendars, in `calendars`, next have something to
     /// do on their own.
-    fn next_wake(&self, store: &MailStore, calendars: &CalendarStore) -> Option<Timestamp> {
+    pub(super) fn next_wake(&self, store: &MailStore, calendars: &CalendarStore) -> Option<Timestamp> {
         let mail = self.lines.values().filter_map(|line| line.syncing.next_wake(store));
         mail.chain(self.calendars.next_wake(calendars)).min()
     }
@@ -590,9 +587,7 @@ impl App {
             self.syncs.read_again_only(&reader::shown(self));
         }
         let polled = self.syncs.poll(&mut self.store, at);
-        for problem in polled.problems {
-            self.tell(problem);
-        }
+        self.tell_all(polled.problems);
         let read = self.finish_threads();
         if polled.changed || read {
             self.follow_successors();
@@ -633,15 +628,6 @@ impl App {
         self.bodies.arrived(message, Some(body))
     }
 
-    /// Wakes the window when the accounts' syncing next has something to do, once all that changes
-    /// mail on this poll has: what changed here goes to its server. `now` is the window's clock.
-    pub(crate) fn wake_for_sync(&self, now: f64, tx: &mut Tx) {
-        match self.syncs.next_wake(&self.store, &self.calendars) {
-            Some(due) => tx.wake_at_key(SYNC_DUE, now + format::now().duration_until(due).as_secs_f64().max(0.0)),
-            None => tx.cancel_wake(SYNC_DUE),
-        }
-    }
-
     /// `message` has no body here: asks its server for it, or shows that it can't be had. True when
     /// what the reader shows changed.
     pub(crate) fn body_missing(&mut self, message: MessageId) -> bool {
@@ -672,9 +658,8 @@ impl App {
     /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
     /// account's credentials, which its syncing checks.
     pub(crate) fn refresh_account(&mut self, account: AccountId) {
-        for problem in self.syncs.tell(&mut self.store, account, Event::Refresh, format::now()) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.tell(&mut self.store, account, Event::Refresh, format::now());
+        self.tell_all(problems);
     }
 
     /// The person signed in to `account` again: its mail and its calendars are asked for now, with
@@ -684,9 +669,7 @@ impl App {
         let mut problems = self.syncs.signed_in(&mut self.store, account, now);
         let Syncs { servers, calendars, wake, .. } = &mut self.syncs;
         problems.extend(calendars.signed_in(servers.as_mut(), &self.store, &mut self.calendars, account, now, wake));
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
     }
 
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.
@@ -710,9 +693,8 @@ impl App {
         if !self.syncs.can_refresh() {
             return false;
         }
-        for problem in self.syncs.refresh(&mut self.store, &mut self.calendars, format::now()) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.refresh(&mut self.store, &mut self.calendars, format::now());
+        self.tell_all(problems);
         true
     }
 }
