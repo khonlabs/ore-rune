@@ -87,6 +87,15 @@ impl Search {
     }
 }
 
+/// The key of the list of what the search finds.
+const RESULTS: &str = "calendar-search-results";
+
+/// Shows what other words find from the first of it, however far down the last words' list was
+/// scrolled.
+fn show_from_top(tx: &mut Tx) {
+    tx.scroll_to_y(RESULTS, 0.0);
+}
+
 /// The search field, as wide as the sidebar it heads but for Search Options' button beside it,
 /// whose form hangs in `layer` while it is open.
 pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
@@ -106,6 +115,7 @@ pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
     }
     let input = input
         .on_edit(|host: &mut H| &mut host.calendar_half_mut().search.field)
+        .on_change(|_: &mut H, tx: &mut Tx| show_from_top(tx))
         .on_key(key::<H>)
         .on_submit(|_: &mut H, tx: &mut Tx| tx.blur())
         .build(&scheme.kit)
@@ -148,7 +158,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     }
     // Inset, so the headings' ground stays off the page's edge.
     col()
-        .key("calendar-search-results")
+        .key(RESULTS)
         .w_full()
         .h_full()
         .px(space::XS)

@@ -156,3 +156,24 @@ fn declined_invitations_are_found_only_while_the_person_shows_them_and_let_go_on
     type_in(&mut rt, "design");
     assert!(!shown(&rt, &found(&review)), "hidden from the search as from the page");
 }
+
+#[test]
+fn other_words_show_what_they_find_from_the_top() {
+    let mut busy = host(Kind::Week);
+    let on = |name: &str, day: i8| {
+        let (start, end) = (format!("2026-12-{day}T09:00:00Z"), format!("2026-12-{day}T10:00:00Z"));
+        meeting(TEAM, &format!("{name} {day}"), &start, &end)
+    };
+    let events = (10..=31).flat_map(|day| [on("Review", day), on("Retro", day)]).collect();
+    busy.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    let mut rt = window(busy);
+    type_in(&mut rt, "re");
+    rt.update(|_, tx| tx.scroll_to_y(RESULTS, 600.0));
+    settle(&mut rt);
+    let results = element(&rt, RESULTS).rect;
+    let first = |rt: &Runtime<Host>| element(rt, "calendar-search-coming").rect[1];
+    assert!(first(&rt) < results[1] - 500.0);
+    press(&mut rt, Key::Text("v".to_owned()));
+    assert!(shown(&rt, &found(&event(TEAM, "Review 10"))) && !shown(&rt, &found(&event(TEAM, "Retro 10"))));
+    assert_eq!(first(&rt), results[1], "nothing of what is found hidden above");
+}

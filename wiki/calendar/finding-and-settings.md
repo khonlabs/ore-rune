@@ -26,7 +26,7 @@ sources:
   ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
   จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
   นาที, zone, declined) ด้วย `Selector` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
-  (scene, ⌘F)
+  (scene, ⌘F). คำเปลี่ยน = เริ่มอ่านจากบนสุดของผล (`show_from_top`)
   - ท้ายผล (`search::services`, key `calendar-search-services`, ในระยะอ่านของแถว; ใต้ข้อความเมื่อไม่เจอ) — event ก่อนที่ sync
     เก็บ: ยังไม่ถาม → ปุ่ม "Search Server for Older Events" (`calendar-search-older`) ที่ส่ง `service_searches` ให้
     `CalendarHost::search_services`; ระหว่างค้น → spinner + "Searching {account}…"; account ที่ล้ม → หนึ่งบรรทัดต่อ account

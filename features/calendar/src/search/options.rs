@@ -160,12 +160,13 @@ pub(crate) fn open(half: &mut CalendarHalf) -> bool {
 }
 
 /// Writes what the form asks for into the search field, which searches for it, and closes it.
-pub(crate) fn search<H: CalendarHost>(host: &mut H) {
+pub(crate) fn search<H: CalendarHost>(host: &mut H, tx: &mut Tx) {
     let search = &mut host.calendar_half_mut().search;
     if search.options.open {
         search.options.close();
         let typed = search.options.form.criteria().typed();
         search.field.replace_text(&typed);
+        super::show_from_top(tx);
     }
 }
 
@@ -218,7 +219,7 @@ fn content<H: CalendarHost>(host: &H, form: &Form, k: &Kit, layer: &mut Vec<El>)
             .spellcheck(false)
             .width(None)
             .on_edit(move |host: &mut H| line.of_mut(form_mut(host.calendar_half_mut())))
-            .on_submit(|host: &mut H, _: &mut Tx| search(host))
+            .on_submit(search::<H>)
             .build(k)
             .key(format!("{KEY}-{}", line.name()));
         fields = fields.child(labelled(k, line.label(), input));
