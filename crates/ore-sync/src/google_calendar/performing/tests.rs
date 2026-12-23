@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::super::testing::{GoogleCalendar, session};
 use super::*;
 use crate::calendar::CalendarSession;
-use crate::google::testing::refusing;
+use crate::google::testing::{answer, refusing};
 
 const PRIMARY: &str = "me@gmail.com";
 const TEAM: &str = "team@group.calendar.google.com";
@@ -241,9 +241,11 @@ fn an_answer_to_an_invitation_is_the_calendars_alone() {
     let mut stranger = row;
     stranger.attendees.retain(|guest| !guest.is_self);
     assert!(matches!(
-        perform(&google, &call(respond, vec![stranger], false)),
+        perform(&google, &call(respond.clone(), vec![stranger], false)),
         Err(CallError::Server(ServerError::Refused(_)))
     ));
+    // Read since as deleted elsewhere: there is no invitation left to answer.
+    assert_eq!(perform(&google, &call(respond, Vec::new(), false)), Err(CallError::Gone));
 }
 
 #[test]
@@ -299,6 +301,21 @@ fn a_split_ends_the_series_and_starts_the_following_in_its_place() {
     assert_eq!(answer.removed, [late.id()]);
     assert_eq!(google.event(PRIMARY, "standup_20261221T023000Z").unwrap()["status"], "cancelled");
     assert_eq!(kept(&google, PRIMARY, &following.remote).time, following.time);
+}
+
+#[test]
+fn an_edit_of_an_event_deleted_meanwhile_finds_it_gone() {
+    let google = google();
+    google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
+    let target = EventId { calendar: MINE, event: "lunch".to_owned(), instance: None };
+    let edit = EventChanges { title: Some("Late lunch".to_owned()), ..EventChanges::default() };
+    let update = call(Work::Update { target, changes: edit }, Vec::new(), false);
+    // Google Calendar may take an edit of what it keeps of an event deleted, and leave it so.
+    let left = json!({ "id": "lunch", "status": "cancelled", "summary": "Late lunch" });
+    google.answer_next(Method::Patch, answer(200, &left.to_string()));
+    assert_eq!(perform(&google, &update), Err(CallError::Gone));
+    google.put(PRIMARY, json!({ "id": "lunch", "status": "cancelled" }));
+    assert_eq!(perform(&google, &update), Err(CallError::Gone));
 }
 
 #[test]

@@ -9,7 +9,9 @@ sources:
 
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`,
-  409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ. 403 `quotaExceeded` คือ
+  409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ — เฉพาะเมื่อ Google พูดเองใน
+  [รูปแบบ error ของมัน](https://developers.google.com/workspace/calendar/api/guides/errors): `Gone` ลบ event ที่นี่ด้วย
+  404 เปล่า ๆ ของ proxy หรือเครือข่ายจึงเป็น `Unavailable` (ลองใหม่ทีหลัง) ไม่ใช่คำว่า event หายไป. 403 `quotaExceeded` คือ
   account สร้างหรือเชิญเกินเพดานของ Google ในช่วงหนึ่ง: เรื่องของการเปลี่ยนนั้นอย่างเดียว จึงเป็น `Unavailable` ที่คำขออื่นยังไปต่อ
   ไม่ใช่ขอถี่ไปที่หยุดทั้ง account
   - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
@@ -41,10 +43,12 @@ sources:
     `supportsAttachments=true`:
     - create — เมื่อ `reached` อ่าน id ของ Ore ก่อน; 409 (id ถูกใช้โดยครั้งที่คำตอบหาย) → อ่าน event นั้น; ที่ถูกลบที่อื่นแล้ว
       = `Gone`
-    - update — patch ตรง ๆ; การแก้แขกอ่านฉบับล่าสุด → `GuestChanges::applied_to` รายชื่อนั้น → patch พร้อม `If-Match: etag`,
+    - update — patch ตรง ๆ; คำตอบที่เป็น event ที่ยกเลิก = `Gone` (Google เก็บสิ่งที่เหลือของ event ที่ลบไว้ระยะหนึ่ง และอาจรับการ
+      แก้ของมัน); การแก้แขกอ่านฉบับล่าสุด → `GuestChanges::applied_to` รายชื่อนั้น → patch พร้อม `If-Match: etag`,
       412 → ทำใหม่บนฉบับใหม่ (ไม่เกิน 3 ครั้ง แล้ว `Trouble`); รายชื่อไม่ครบ (`attendeesOmitted`) = `Refused`
     - instance ที่ยังไม่มี id ที่นี่หาจาก `instances?originalStart=…&showDeleted=true` (ไม่เดา id)
-    - respond — patch `attendeesOmitted: true` กับแขกที่เป็นปฏิทินนี้คนเดียว: คำตอบของคนอื่นไม่ถูกเขียนทับ
+    - respond — patch `attendeesOmitted: true` กับแขกที่เป็นปฏิทินนี้คนเดียว: คำตอบของคนอื่นไม่ถูกเขียนทับ; ไม่มีแถวของ event
+      เหลือที่นี่ = `Gone`
     - move — `move?destination=`; เมื่อ `reached` ค้นที่ปลายทางก่อน; คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
     - split — patch การซ้ำของ series ตามแถวของ call, ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`), สร้าง series ที่ต่อ
     - restore = patch `status: confirmed`; delete: 410 = `Gone`; เปลี่ยนรายชื่อ = patch `calendarList` (`colorRgbFormat=true`)

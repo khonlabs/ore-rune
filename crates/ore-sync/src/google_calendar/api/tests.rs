@@ -147,6 +147,21 @@ fn a_change_past_what_google_calendar_lets_an_account_make_fails_alone() {
 }
 
 #[test]
+fn what_isnt_in_google_calendars_words_says_nothing_of_an_event() {
+    // Something on the way answering for it: the event isn't taken for gone, nor changed since.
+    for status in [404, 410, 409, 412] {
+        for body in ["", "Not Found", "{}"] {
+            let google = Scripted::answering(vec![answer(status, body), answer(status, body)]);
+            let api = api(&google);
+            let event = api.event("c", "a");
+            assert!(matches!(event, Err(ServerError::Unavailable(_))), "{status} {body:?}: {event:?}");
+            let events = api.events("c", &EventRead::Changes("s1".to_owned()), None);
+            assert!(matches!(events, Err(ServerError::Unavailable(_))), "{status} {body:?}: {events:?}");
+        }
+    }
+}
+
+#[test]
 fn a_token_turned_down_is_put_in_google_calendars_words() {
     let google = Scripted::answering(vec![answer(401, "{}"), answer(401, "{}")]);
     assert_eq!(

@@ -5,9 +5,11 @@
 //! Besides the refusals every Google API gives, three answers say something of what was asked:
 //! nothing there (404, or 410 for an event deleted or a sync token run out), an id already taken
 //! by an event made or a calendar already on the list (409), and an event changed since the
-//! version a change was made on (412). A read of a calendar's events tells the two kinds of nothing
-//! apart: a calendar gone (404) is not a sync token run out (410). Asking when people are busy, a
-//! refusal for what the person didn't allow Ore when they signed in stops only that question.
+//! version a change was made on (412). They count only in Google Calendar's own words: an event it is
+//! said to have nothing of goes from here too, so anything else on the way saying so isn't taken for
+//! it. A read of a calendar's events tells the two kinds of nothing apart: a calendar gone (404) is
+//! not a sync token run out (410). Asking when people are busy, a refusal for what the person didn't
+//! allow Ore when they signed in stops only that question.
 
 use std::sync::Arc;
 
@@ -151,13 +153,12 @@ impl Api {
         pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));
         pairs.extend(page.map(|page| ("pageToken", page)));
         let response = self.send(Request::get(format!("{}{}", events(calendar), query(&pairs))))?;
-        if response.status == 410 && matches!(read, EventRead::Changes(_)) {
-            return Ok(Events::Expired);
+        match response.status {
+            200..=299 => Ok(Events::Page(google::read(&CALENDAR, &response.body)?)),
+            410 if is_said(&response) && matches!(read, EventRead::Changes(_)) => Ok(Events::Expired),
+            404 if is_said(&response) => Ok(Events::Missing),
+            status => Err(self.google.refusal(status, &response.body)),
         }
-        Ok(match self.status(&response)? {
-            Reply::Done(()) => Events::Page(google::read(&CALENDAR, &response.body)?),
-            Reply::Gone | Reply::Conflict => Events::Missing,
-        })
     }
 
     /// The event `id` on `calendar`, cancelled when it was deleted not long ago.
@@ -261,18 +262,23 @@ impl Api {
         })
     }
 
-    /// What `response`'s status says; any other refusal, its error.
+    /// What `response` says of what was asked; any other refusal, its error.
     fn status(&self, response: &Response) -> Result<Reply<()>, ServerError> {
         match response.status {
             200..=299 => Ok(Reply::Done(())),
-            404 | 410 => Ok(Reply::Gone),
-            409 | 412 => Ok(Reply::Conflict),
+            404 | 410 if is_said(response) => Ok(Reply::Gone),
+            409 | 412 if is_said(response) => Ok(Reply::Conflict),
             403 if google::reasons(&response.body).is_some_and(|said| said.has_any(&[USED_UP])) => {
                 Err(ServerError::Unavailable(TOO_MANY_CHANGES.to_owned()))
             }
             status => Err(self.google.refusal(status, &response.body)),
         }
     }
+}
+
+/// Whether Google Calendar turned a request down itself, saying so in its own words.
+fn is_said(response: &Response) -> bool {
+    google::reasons(&response.body).is_some()
 }
 
 /// Where `calendar`'s events are.

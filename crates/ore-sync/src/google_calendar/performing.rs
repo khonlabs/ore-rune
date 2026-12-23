@@ -43,13 +43,14 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
             }
         }
         Work::Respond { target, response, comment } => {
-            let row = row(call, target);
-            let event = remote_id(api, calendar, target, row)?;
-            let guest = row.and_then(Event::self_attendee).ok_or_else(|| {
+            let row = row(call, target).ok_or(CallError::Gone)?;
+            let event = remote_id(api, calendar, target, Some(row))?;
+            let guest = row.self_attendee().ok_or_else(|| {
                 refused("Ore can’t tell which of the event’s guests this calendar is, so it can’t answer for it.")
             })?;
             let body = body::response(&guest.email, *response, comment.as_deref());
-            patched(id, api.patch(calendar, &event, &body, call.notify, None)?)
+            let answered = changed(api.patch(calendar, &event, &body, call.notify, None)?)?;
+            answer(id, vec![answered], Vec::new())
         }
         Work::Move { event, to } => {
             let destination = remote_calendar(call, *to)?;
@@ -69,10 +70,10 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
             let target = event.id();
             let remote = remote_id(api, calendar, &target, Some(event))?;
             match api.patch(calendar, &remote, &body::restored(), call.notify, None)? {
-                Reply::Done(restored) if restored.status == "cancelled" => {
+                Reply::Done(restored) if is_cancelled(&restored) => {
                     Err(refused("Google Calendar wouldn’t put the event back."))
                 }
-                reply => patched(id, reply),
+                reply => answer(id, vec![changed(reply)?], Vec::new()),
             }
         }
         Work::ChangeCalendar { change, .. } => match api.patch_calendar(calendar, &body::calendar_change(change))? {
@@ -133,7 +134,7 @@ fn make(api: &Api, calendar: &str, event: &Event, call: &Call) -> Result<resourc
 /// elsewhere is gone.
 fn made(api: &Api, calendar: &str, id: &str) -> Result<Option<resources::Event>, CallError> {
     match api.event(calendar, id)? {
-        Reply::Done(event) if event.status == "cancelled" => Err(CallError::Gone),
+        Reply::Done(event) if is_cancelled(&event) => Err(CallError::Gone),
         Reply::Done(event) => Ok(Some(event)),
         Reply::Gone | Reply::Conflict => Ok(None),
     }
@@ -152,7 +153,8 @@ fn update(
     let instance = target.instance.is_some();
     let Some(guests) = &changes.guests else {
         let body = body::changes(changes, None, instance);
-        return patched(target.calendar, api.patch(calendar, &event, &body, call.notify, None)?);
+        let edited = changed(api.patch(calendar, &event, &body, call.notify, None)?)?;
+        return answer(target.calendar, vec![edited], Vec::new());
     };
     for _ in 0..MOST_RACES {
         let Some(latest) = made(api, calendar, &event)? else { return Err(CallError::Gone) };
@@ -162,9 +164,8 @@ fn update(
         }
         let body = body::changes(changes, Some(&guests.applied_to(&latest.attendees)), instance);
         match api.patch(calendar, &event, &body, call.notify, latest.etag.as_deref())? {
-            Reply::Done(changed) => return answer(target.calendar, vec![changed], Vec::new()),
-            Reply::Gone => return Err(CallError::Gone),
             Reply::Conflict => continue,
+            reply => return answer(target.calendar, vec![changed(reply)?], Vec::new()),
         }
     }
     Err(CallError::Trouble(
@@ -209,13 +210,18 @@ fn split(
     answer(series.calendar, events, removed)
 }
 
-/// What an edit gave back.
-fn patched(calendar: CalendarId, reply: Reply<resources::Event>) -> Result<Answer, CallError> {
+/// The event an edit left; gone when there was none, or only what is kept of one deleted.
+fn changed(reply: Reply<resources::Event>) -> Result<resources::Event, CallError> {
     match reply {
-        Reply::Done(event) => answer(calendar, vec![event], Vec::new()),
+        Reply::Done(event) if is_cancelled(&event) => Err(CallError::Gone),
+        Reply::Done(event) => Ok(event),
         Reply::Gone => Err(CallError::Gone),
         Reply::Conflict => Err(conflict()),
     }
+}
+
+fn is_cancelled(event: &resources::Event) -> bool {
+    event.status == "cancelled"
 }
 
 /// Google Calendar's copies of `events`, on the calendar `calendar` is here, and the rows it
