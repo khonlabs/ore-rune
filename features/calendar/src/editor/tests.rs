@@ -83,6 +83,29 @@ fn a_new_event_opens_on_the_day_shown_at_the_next_half_hour_and_add_saves_it() {
 }
 
 #[test]
+fn the_page_stays_where_it_was_scrolled_as_the_editor_opens_and_closes_beside_it() {
+    let mut host = host(Kind::Schedule);
+    // More on one day than the window shows at once.
+    let events = (0..40)
+        .map(|n| meeting(OWN, &format!("Meeting {n}"), "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z"))
+        .collect();
+    host.store.apply_events(EventPage { calendar: OWN, events, removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    let day = "schedule-day-2026-12-10";
+    let [x, y, ..] = element(&rt, day).rect;
+    rt.wheel(x + 20.0, y + 20.0, -400.0);
+    settle(&mut rt);
+    let scrolled = element(&rt, day).rect[1];
+    assert!(scrolled < y);
+    act(&mut rt, actions::new_event);
+    assert!(shown(&rt, KEY));
+    assert_eq!(element(&rt, day).rect[1], scrolled);
+    click(&mut rt, &key("cancel"));
+    assert!(!shown(&rt, KEY));
+    assert_eq!(element(&rt, day).rect[1], scrolled);
+}
+
+#[test]
 fn enter_in_the_title_saves_too() {
     let mut rt = window(host(Kind::Week));
     act(&mut rt, actions::new_event);

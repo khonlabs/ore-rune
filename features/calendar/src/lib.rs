@@ -58,7 +58,7 @@ use ore_core::document::{Href, LinkCheck, Text};
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, Address, Prefill, ServerError};
 use ore_ui::Scheme;
-use rune::{El, Selector, Tx, col, row};
+use rune::{Edge, El, Selector, Transition, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
@@ -656,10 +656,11 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
         details::popover(host, &drawn, scheme, layer);
         (page, aside)
     };
-    match editor::view(host, scheme, layer).or(aside) {
-        Some(beside) => row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).child(beside),
-        None => page,
-    }
+    // The page stays where it is among the elements, whether anything is beside it or not; what is
+    // comes and goes past the page's edge, which moves with it.
+    let beside = editor::view(host, scheme, layer).or(aside);
+    let beside = beside.map(|beside| beside.transition(Transition::move_edge(Edge::Trailing)));
+    row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).children(beside)
 }
 
 #[cfg(test)]

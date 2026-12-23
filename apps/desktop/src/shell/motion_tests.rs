@@ -81,6 +81,13 @@ const ALLOW: &[AllowRow] = &[
         "a pane goes far on the spring all in the window moves on",
     ),
     AllowRow::new(
+        "jerk",
+        "calendar-editor",
+        "calendar-schedule",
+        "the editor goes as far as it is wide on the spring all in the window moves on",
+    )
+    .max(1),
+    AllowRow::new(
         "appear-then-jump",
         "panes/",
         "side-by-side: new-tab",
@@ -235,6 +242,15 @@ fn played(name: &'static str, keys: &'static [&'static str]) -> (String, Job) {
         played.run.rec
     };
     (format!("{name}: {}", keys.join(", ")), Box::new(job))
+}
+
+/// The editor open on a new event beside the calendar's page, and let go again.
+fn event_beside_the_page() -> Recording {
+    let mut played = Played::at("calendar-schedule");
+    played.act("new event", |rt| rt.key(KeyEvent { key: Key::Command('n'), mods: command() }));
+    played.play(REST);
+    tap(&mut played, "calendar-editor-cancel");
+    played.run.rec
 }
 
 /// The pane of `shows` in the tab that shows.
@@ -445,6 +461,7 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         played("reading", &["reader-reply", "composer-1-kind", "composer-1-answer-forward"]),
         ("browsing: newer mail".into(), Box::new(newer_mail)),
         ("compose: attach files".into(), Box::new(files_attached)),
+        ("calendar-schedule: new event beside it".into(), Box::new(event_beside_the_page)),
     ];
     motion_gate::gate_rows(cells, ALLOW);
 }

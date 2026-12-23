@@ -10,7 +10,8 @@ sources:
 - **Editor** (`editor`, key `calendar-editor`) — panel กว้าง 43 grid ข้างหน้า (แทน list ข้างหน้า) ที่เพิ่มหรือแก้ event: แสดง
   `Draft` และส่งการแก้ของผู้ใช้ให้มัน กฎอยู่ใน domain ทั้งหมด. เปิดจากปุ่ม + ใน toolbar (`header::new_event_button`, key
   `calendar-new-event`, tooltip บอกคีย์), c / ⌘N, ปุ่ม Edit / Duplicate ในรายละเอียด, เมนูของ event และเมนู Event; เปิดแล้ว
-  รายละเอียดปิด
+  รายละเอียดปิด. panel เลื่อนเข้าและออกทางขอบขวาพร้อมกับขอบของหน้า (`move_edge` ใน `lib.rs`: list ข้างหน้าด้วย) และหน้าอยู่ที่เดิม
+  ใน tree ของ element ไม่ว่ามีอะไรอยู่ข้างหรือไม่ — ที่ที่เลื่อนไว้ (Schedule) จึงไม่กลับไปบนสุดเมื่อ editor เปิดหรือปิด
   - **เปิดอยู่ไหม** — state machine `Editing` (`Closed` / `Open(editor)` / `Discarding { editor, then }`) กับ `step`: เปิด event
     อื่นหรือปิดขณะมีการแก้ ถาม "Discard your changes to this event?" (Discard Changes / Keep Editing) ก่อน `then` (`Close` หรือ
     `Open(next)`); `Done` (intent ที่ทำแล้วบันทึกหรือลบ event ของมัน: `Panel::settle`) ปิด; ไปเมล (`dismiss`) คงการแก้ไว้
