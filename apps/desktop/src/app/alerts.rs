@@ -171,7 +171,7 @@ impl Alerts {
             start < end && end <= now
         };
         for told in self.told.extract_if(.., ready).collect::<Vec<_>>() {
-            if let Some(occurrence) = calendars.alerting(&told.id).filter(|occurrence| !is_over(occurrence)) {
+            if let Some(occurrence) = calendars.alerting(&told.id, zone).filter(|occurrence| !is_over(occurrence)) {
                 self.tell(&occurrence, now, zone, followed);
             }
         }
@@ -198,7 +198,7 @@ impl Alerts {
             if showing && told.start.first_moment(zone) <= now {
                 return false;
             }
-            let alerting = calendars.alerting(&told.id);
+            let alerting = calendars.alerting(&told.id, zone);
             let stands = alerting.is_some_and(|occurrence| occurrence.time.instance_start() == told.start);
             if showing && !stands {
                 followed.take_back.push(content::name(&told.id));
@@ -238,7 +238,7 @@ impl App {
             None => self.show_event(id),
             Some(Act::Join) => self.join_call(&id, tx),
             Some(Act::Snooze) => {
-                if let Some(occurrence) = self.calendars.alerting(&id) {
+                if let Some(occurrence) = self.calendars.alerting(&id, &format::zone()) {
                     self.alerts.snooze(&occurrence, format::now());
                 }
             }

@@ -161,12 +161,13 @@ fn one_invitation_on_two_calendars_shows_once_the_organizers_copy_or_the_first_c
         Occurrence::new(Arc::new(event), time.clone(), None)
     };
     let order = HashMap::from([(WORK, 0), (HOME, 1)]);
+    let on = |occurrence: &Occurrence| -> Vec<CalendarId> { occurrence.copies().map(|copy| copy.calendar).collect() };
     let merged = merging_copies(vec![copy(WORK, "w", false), copy(HOME, "h", false)], &order);
     assert_eq!(merged.len(), 1);
-    assert_eq!((merged[0].event.calendar, merged[0].also_on.clone()), (WORK, vec![HOME]));
+    assert_eq!(on(&merged[0]), [WORK, HOME]);
 
     let merged = merging_copies(vec![copy(WORK, "w", false), copy(HOME, "h", true)], &order);
-    assert_eq!((merged[0].event.calendar, merged[0].also_on.clone()), (HOME, vec![WORK]), "the organizer's");
+    assert_eq!(on(&merged[0]), [HOME, WORK], "the organizer's");
 
     let mut other = copy(HOME, "x", false);
     Arc::make_mut(&mut other.event).uid = None;

@@ -68,7 +68,7 @@ fn follow(alerts: &mut Alerts, calendars: &CalendarStore, now: &str) -> Followed
 
 /// The person puts the alert of the meeting `remote` off at `now`.
 fn snooze(alerts: &mut Alerts, calendars: &CalendarStore, remote: &str, now: &str) {
-    alerts.snooze(&calendars.alerting(&id(remote)).unwrap(), at(now));
+    alerts.snooze(&calendars.alerting(&id(remote), &TimeZone::UTC).unwrap(), at(now));
 }
 
 /// The alert of the meeting `remote`, saying `when` it is and how soon.

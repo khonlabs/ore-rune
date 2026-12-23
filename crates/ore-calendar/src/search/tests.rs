@@ -242,8 +242,8 @@ fn copies_of_one_event_on_two_calendars_are_found_once() {
     };
     let found = find(&[copy(HOME), copy(WORK)], "kickoff");
     assert_eq!(found.coming.len(), 1);
-    assert_eq!(found.coming[0].event.calendar, WORK, "the calendar first in order stands for the others");
-    assert_eq!(found.coming[0].also_on, [HOME]);
+    let on: Vec<CalendarId> = found.coming[0].copies().map(|copy| copy.calendar).collect();
+    assert_eq!(on, [WORK, HOME], "the calendar first in order stands for the others");
 }
 
 #[test]
