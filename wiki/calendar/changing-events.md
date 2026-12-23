@@ -61,7 +61,7 @@ sources:
   step พร้อม reversal
   - `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้วและทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step หลังสุด;
     ไม่มี reversal = ไม่ทำอะไรเลย (`UndoError::AlreadySaved` "That change has already been saved.")
-  - reversal: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่
-    แจ้งแขกทางเมลแล้วไม่มี
+  - reversal: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง, กลับมา
+    ทุกอย่างรวมสถานะ tentative); การแก้ที่แจ้งแขกทางเมลแล้วไม่มี
   - ปฏิทินที่หายไป (พร้อม account หรือออกจากรายชื่อ) ไม่ได้รับ reversal และการย้ายจากปฏิทินนั้นก็ไม่ย้ายกลับ (`Work::calendars`:
     move นับทั้งต้นทางและปลายทาง; `UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว และ event ไม่หายระหว่างทางกลับ

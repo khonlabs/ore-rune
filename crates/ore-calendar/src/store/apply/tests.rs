@@ -4,7 +4,7 @@ use ore_core::AccountId;
 
 use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges};
-use crate::event::{Attendee, Event, EventId, Person, Response, Series};
+use crate::event::{Attendee, Event, EventId, Person, Response, Series, Status};
 use crate::intent::{CalendarIntent, IntentError, Notice, Scope, UndoError};
 use crate::recurrence::Recurrence;
 use crate::request::{HOLD, Outcome, Work};
@@ -324,6 +324,19 @@ fn a_deleted_event_of_ones_own_comes_back_with_undo_and_an_invitation_doesnt_onc
     assert!(store.event(&id(WORK, "planning")).is_none(), "all events of the series");
     send_all(&mut store);
     assert_eq!(store.undo(&series, now()), Err(UndoError::AlreadySaved));
+}
+
+#[test]
+fn a_deleted_event_comes_back_as_sure_to_happen_as_it_was() {
+    let mut store = store();
+    let maybe = Event { status: Status::Tentative, ..meeting(WORK, "review") };
+    store.apply_events(EventPage { calendar: WORK, events: vec![maybe], removed: Vec::new(), listing: None });
+    let review = id(WORK, "review");
+    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::AllEvents, notify: false };
+    let change = apply(&mut store, delete).unwrap();
+    send_all(&mut store);
+    store.undo(&change, now()).unwrap();
+    assert_eq!(store.event(&review).map(|event| event.status), Some(Status::Tentative));
 }
 
 #[test]
