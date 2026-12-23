@@ -14,7 +14,7 @@ use rune_kit::{
 };
 
 use crate::keys::{Command, QUICK_EVENT, REFRESH, stepping};
-use crate::{Browsing, CalendarHost, Kind, go_to, quick_event};
+use crate::{Browsing, CalendarHost, Kind, go_to, quick_event, schedule, time_grid, year};
 
 /// The key of the button that opens a new event: the editor hands the keyboard back to it as it
 /// closes.
@@ -199,8 +199,7 @@ fn moving<H: CalendarHost>(browsing: &Browsing, k: &Kit) -> El {
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Large)
         .help("Go to Today")
-        .disabled(browsing.is_on_today())
-        .on_press(|host: &mut H| move_page(host, Browsing::go_to_today))
+        .on_press(go_to_today::<H>)
         .build(k)
         .key("calendar-today");
     widgets::track(
@@ -263,6 +262,31 @@ pub(crate) fn move_page<H: CalendarHost, R>(host: &mut H, go: impl FnOnce(&mut B
     half.search.end();
     half.editor.close_quick();
     go(half.browsing_mut())
+}
+
+/// Goes to `day` in the view shown, and brings it into sight where the page is scrolled away from
+/// it.
+pub(crate) fn show_day<H: CalendarHost>(host: &mut H, day: Date, tx: &mut Tx) {
+    move_page(host, |browsing| browsing.go_to(day));
+    let page = host.calendar_half().browsing().page();
+    match page.kind() {
+        // Hours hold every day of theirs, and a month its page.
+        Kind::Day | Kind::Week | Kind::Month => {}
+        Kind::Year => year::show_month(day, tx),
+        Kind::Schedule => schedule::show_first_day(page, tx),
+    }
+}
+
+/// Goes to today, and among the hours of the day and the week to the time it is now.
+pub(crate) fn go_to_today<H: CalendarHost>(host: &mut H, tx: &mut Tx) {
+    let half = host.calendar_half();
+    if half.is_searching() {
+        // The hours open again under the search as it ends: near now, wherever they were left.
+        half.seen.top_hour.set(None);
+    }
+    let today = half.browsing().today();
+    show_day(host, today, tx);
+    time_grid::show_now(tx);
 }
 
 /// Shows `kind`, kept for the next time the calendar opens. False when it shows already.

@@ -130,9 +130,39 @@ fn a_page_too_short_for_the_year_scrolls_rather_than_crowd_its_weeks() {
     rt.set_viewport((720.0, 480.0), 1.0);
     settle(&mut rt);
     let page = element(&rt, "year").rect;
-    let december = element(&rt, "year-month-2026-12").rect;
-    assert!(december[1] + december[3] > page[1] + page[3], "December is further down: {page:?} {december:?}");
+    let [january, december] = ["01", "12"].map(|month| element(&rt, &format!("year-month-2026-{month}")).rect);
+    assert!(december[1] + december[3] - january[1] > page[3], "taller than the page: {page:?} {december:?}");
     assert!(element(&rt, "year-2026-01-05").rect[3] >= SMALLEST_WEEK, "a week no shorter than a line");
+}
+
+#[test]
+fn a_year_too_tall_for_the_page_opens_on_the_month_the_person_is_in_and_keeps_the_day_listed_in_sight() {
+    let mut rt = window(host(Kind::Week));
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    rt.update(|host, _| {
+        host.half.browsing_mut().show(Kind::Year);
+    });
+    settle(&mut rt);
+    let in_sight = |rt: &Runtime<Host>, month: &str| {
+        let ([_, top, _, height], [_, y, _, h]) =
+            (element(rt, "year").rect, element(rt, &format!("year-month-{month}")).rect);
+        y >= top - 0.5 && y + h <= top + height + 0.5
+    };
+    assert!(in_sight(&rt, "2026-12"), "today's, though the last");
+
+    rt.update(|_, tx| tx.scroll_to_y(YEAR, 0.0));
+    settle(&mut rt);
+    assert!(!in_sight(&rt, "2026-12"));
+    rt.update(crate::header::go_to_today);
+    settle(&mut rt);
+    assert!(in_sight(&rt, "2026-12"), "Today brings it back");
+
+    rt.update(|_, tx| tx.scroll_to_y(YEAR, 0.0));
+    settle(&mut rt);
+    click(&mut rt, "year-2026-02-10");
+    settle(&mut rt);
+    assert!(shown(&rt, "aside") && in_sight(&rt, "2026-02"), "beside its list, in fewer columns");
 }
 
 #[test]

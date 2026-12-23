@@ -23,7 +23,7 @@ use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::actions::{self, Actions};
-use crate::header::{move_page, show};
+use crate::header::{go_to_today, move_page, show};
 use crate::{CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event, time_grid};
 
 /// What the calendar does from a key or from the menu bar.
@@ -332,7 +332,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
                 _ => (command.title(), half.editor.can_save()),
             },
             Command::Show(kind) => (kind.title(), kind != browsing.kind()),
-            Command::Today => (command.title(), !browsing.is_on_today() || half.is_searching()),
+            Command::Today => (command.title(), true),
             Command::GoToDate => (command.title(), !half.go_to.is_open()),
             Command::Previous => (stepping(browsing.page(), -1), true),
             Command::Next => (stepping(browsing.page(), 1), true),
@@ -384,10 +384,8 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::Save => editor::save(host),
         Command::Show(kind) => show(host, kind),
         Command::Today => {
-            let half = host.calendar_half();
-            let moves = !half.browsing().is_on_today() || half.is_searching();
-            move_page(host, |browsing| browsing.go_to_today());
-            moves
+            go_to_today(host, tx);
+            true
         }
         Command::GoToDate => go_to::open(host, tx),
         Command::Previous => move_page(host, |browsing| {

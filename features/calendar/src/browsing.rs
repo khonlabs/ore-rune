@@ -103,11 +103,6 @@ impl Browsing {
         self.month = Some(month_start(self.month(), months));
     }
 
-    /// Whether Today would change nothing: the page is made around today, and shows it.
-    pub fn is_on_today(&self) -> bool {
-        self.anchor() == self.today && self.page.contains(self.today)
-    }
-
     /// Shows `kind`, around the same day.
     /// - Returns: whether it was another view, for the host to keep the new one.
     pub fn show(&mut self, kind: Kind) -> bool {
@@ -129,10 +124,6 @@ impl Browsing {
         }
         self.aside = Aside::Nothing;
         self.set_page(page);
-    }
-
-    pub fn go_to_today(&mut self) {
-        self.go_to(self.today);
     }
 
     /// Moves `steps` pages on, back when negative: a day, a week, a month, a year or the

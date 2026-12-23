@@ -31,6 +31,8 @@ use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, actions, keep, when}
 
 /// The scroll viewport's key, which the hours are scrolled by.
 const HOURS: &str = "hours";
+/// The key of the line at the time it is now.
+const NOW: &str = "now";
 /// Above the first hour and below the last, so their lines' names show whole.
 const INSET: f32 = space::SM;
 /// Left free on the right of a day's column, to press the hours behind its events.
@@ -89,6 +91,12 @@ pub(crate) fn zoom<H: CalendarHost>(host: &mut H, to: HourHeight, tx: &mut Tx) {
         tx.scroll_to_y(HOURS, (offset + middle) / hour.points() * to.points() - middle);
     }
     host.make_calendar_choice(CalendarChoice::HourHeight(to));
+}
+
+/// Brings the time it is now into sight, once today shows: where the hours show it already, they
+/// stay as they are.
+pub(crate) fn show_now(tx: &mut Tx) {
+    tx.scroll_center_unless_visible_in(HOURS, NOW);
 }
 
 /// The hour the grid opens at, unless on the event whose details show: where the person left it;
@@ -369,7 +377,7 @@ fn now_line<H: CalendarHost>(host: &H, hour: f32, scheme: &Scheme) -> Option<El>
         .fill(scheme.signal);
     Some(
         row()
-            .key("now")
+            .key(NOW)
             .pin(Some(0.0), Some(top), Some(0.0), None)
             .h(NOW_LINE)
             .a11y_hidden()

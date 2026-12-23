@@ -4,7 +4,7 @@ use ore_calendar::event::EventId;
 use ore_calendar::store::EventPage;
 
 use super::*;
-use crate::tests::{OWN, TEAM, click, element, host, meeting, settle, shown, shows, texts, window};
+use crate::tests::{Host, OWN, TEAM, all_day, click, element, host, meeting, settle, shown, shows, texts, window};
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
     EventId { calendar, event: remote.to_owned(), instance: None }
@@ -97,4 +97,21 @@ fn each_page_opens_at_its_top() {
     rt.update(|host, _| host.half.browsing_mut().step(-1));
     settle(&mut rt);
     assert_eq!(element(&rt, first).rect[1], top);
+}
+
+#[test]
+fn today_goes_back_to_the_top_of_the_schedule_it_starts() {
+    let mut busy = host(Kind::Schedule);
+    let away = |day| all_day(TEAM, &format!("Away {day}"), date(2026, 12, day), date(2026, 12, day));
+    let events = (10..=30).map(away).collect();
+    busy.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    let mut rt = window(busy);
+    let first = |rt: &rune::Runtime<Host>| element(rt, "schedule-day-2026-12-09").rect[1];
+    let top = first(&rt);
+    rt.update(|host, tx| tx.scroll_to_y(list_key(host.half.browsing().page()), 400.0));
+    settle(&mut rt);
+    assert!(first(&rt) < top);
+    rt.update(crate::header::go_to_today);
+    settle(&mut rt);
+    assert_eq!(first(&rt), top);
 }

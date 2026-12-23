@@ -5,10 +5,10 @@
 use jiff::civil::Date;
 use ore_calendar::grid::month_weeks;
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Icon, TextStyle, col, el, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
-use crate::header::move_page;
+use crate::header::show_day;
 use crate::page::month_and_year;
 use crate::{CalendarHost, when};
 
@@ -95,7 +95,7 @@ fn day_cell<H: CalendarHost>(day: Date, today: bool, banded: bool, busy: bool, s
         .role("button")
         .label(when::weekday_and_date(day))
         .child(circle)
-        .on_press(move |host: &mut H| move_page(host, |browsing| browsing.go_to(day)));
+        .on_press(move |host: &mut H, tx: &mut Tx| show_day(host, day, tx));
     if busy {
         cell = cell.a11y_value("Has events");
     }

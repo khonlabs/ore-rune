@@ -7,18 +7,28 @@ use ore_calendar::describe::long_date;
 use ore_calendar::occurrence::Occurrence;
 use ore_ui::widgets::empty_state;
 use ore_ui::{Scheme, space, surface};
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 
 use crate::day::day_number;
 use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::{Look, faded_before};
-use crate::{CalendarHost, Kind, listing, when};
+use crate::{CalendarHost, Kind, Page, listing, when};
 
 /// How wide an event's row grows: room for its time, title, place and answer together, which a
 /// wide window would otherwise pull apart.
 pub(crate) const MEASURE: f32 = 90.0 * space::GRID;
+
+/// The key of the list of `page`'s days: another for each page, which opens at its top.
+fn list_key(page: &Page) -> String {
+    format!("schedule-from-{}", page.first())
+}
+
+/// Goes back to the first day of the schedule's `page`.
+pub(crate) fn show_first_day(page: &Page, tx: &mut Tx) {
+    tx.scroll_to_y(list_key(page), 0.0);
+}
 
 /// The schedule page.
 pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) -> El {
@@ -36,15 +46,9 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         let detail = format!("No events until {}.", long_date(page.last()));
         return empty_state(&scheme.kit, "Nothing Scheduled", &detail).key("schedule-empty");
     }
-    // Keyed by the page, so each page opens at its top. Inset, so the headings' tiles stay off the
-    // page's edge.
-    let mut list = col()
-        .key(format!("schedule-from-{}", page.first()))
-        .w_full()
-        .h_full()
-        .px(space::XS)
-        .pb(space::LG)
-        .scroll(ScrollSpec::default());
+    // Inset, so the headings' tiles stay off the page's edge.
+    let mut list =
+        col().key(list_key(page)).w_full().h_full().px(space::XS).pb(space::LG).scroll(ScrollSpec::default());
     for (day, events) in days {
         list = list.child(day_events(host, day, &events, scheme));
     }

@@ -7,7 +7,7 @@ use ore_ui::Scheme;
 use rune::{El, Tx};
 use rune_kit::{DatePicker, DatePickerState, DateValue, Placement, Popover};
 
-use crate::header::move_page;
+use crate::header::show_day;
 use crate::values::{date, date_value, weekday};
 use crate::{CalendarHalf, CalendarHost};
 
@@ -70,7 +70,7 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, trigger: El, scheme: &Scheme, l
             .label("Go to Date")
             .first_day_of_week(weekday(browsing.weeks().first))
             .on_edit(|host: &mut H| &mut host.calendar_half_mut().go_to.picker)
-            .on_select(|host: &mut H, day: DateValue| pick(host, day))
+            .on_select_tx(pick::<H>)
             .on_escape(|host: &mut H, _: &mut Tx| host.calendar_half_mut().go_to.close());
         if let Some(today) = date_value(browsing.today()) {
             picker = picker.today(today);
@@ -81,10 +81,10 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, trigger: El, scheme: &Scheme, l
 }
 
 /// Shows `day` in the view the calendar is in, and closes the month.
-fn pick<H: CalendarHost>(host: &mut H, day: DateValue) {
+fn pick<H: CalendarHost>(host: &mut H, day: DateValue, tx: &mut Tx) {
     host.calendar_half_mut().go_to.close();
     if let Some(day) = date(day) {
-        move_page(host, |browsing| browsing.go_to(day));
+        show_day(host, day, tx);
     }
 }
 

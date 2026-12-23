@@ -17,7 +17,7 @@ use crate::busyness::{Counts, Heat};
 use crate::day::DAY_NUMBER;
 use crate::header::show;
 use crate::page::month_and_year;
-use crate::{Aside, CalendarHost, Kind, when};
+use crate::{Aside, CalendarHost, Kind, keep, when};
 
 /// Months across, four first as calendars lay a year out: whole divisors of twelve, so each year
 /// fills its rows, down to one under the other on a page too narrow for two.
@@ -67,6 +67,18 @@ impl DayPress {
     }
 }
 
+/// The scroll viewport's key, which the months are scrolled by.
+const YEAR: &str = "year";
+
+/// The key of the month `day` is in.
+fn month_key(day: Date) -> String {
+    format!("year-month-{}", day.strftime("%Y-%m"))
+}
+
+/// Brings the month `day` is in into sight, on a page too short to show the whole year.
+pub(crate) fn show_month(day: Date, tx: &mut Tx) {
+    tx.scroll_center_unless_visible_in(YEAR, month_key(day));
+}
 
 /// The year page.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
@@ -75,6 +87,11 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let year = half.browsing().anchor().year();
     let seen = half.seen.clone();
     let anchor = half.browsing().anchor();
+    // What the person looks at, for a year too tall for the page to keep in sight.
+    let looked_at = match half.browsing().aside() {
+        Aside::Day(day) => *day,
+        Aside::Nothing => anchor,
+    };
     let choices = host.calendar_choices();
     let busy = match choices.busy_year {
         true => half.busy.year(host.calendars(), anchor, &half.zone, choices.declined),
@@ -82,11 +99,20 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     };
     // The months fill the page while they fit, and scroll once the page is too short for them.
     let mut months = col()
-        .key("year")
+        .key(YEAR)
         .w_full()
         .h_full()
         .scroll(ScrollSpec::default())
-        .on_layout_any(move |[_, _, width, height], _: &mut Tx| seen.year_size.set(Some([width, height])))
+        .on_mount(move |_: &mut H, tx: &mut Tx| {
+            tx.scroll_center_unless_visible_in_instant(YEAR, month_key(looked_at));
+            tx.live_only();
+        })
+        // Another size sets the months out otherwise, moving the one looked at.
+        .on_layout_any(move |[_, _, width, height], tx: &mut Tx| {
+            if keep(&seen.year_size, [width, height], tx) {
+                tx.scroll_center_unless_visible_in_instant(YEAR, month_key(looked_at));
+            }
+        })
         .on_any_press(open_doubled::<H>);
     for first in (1..=12).step_by(layout.columns) {
         let mut months_row = row().key(format!("year-row-{first}")).w_full().grow(1.0);
@@ -155,7 +181,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
     let browsing = host.calendar_half().browsing();
     let today = browsing.today();
     let this_month = (month.year(), month.month()) == (today.year(), today.month());
-    let key = format!("year-month-{}", month.strftime("%Y-%m"));
+    let key = month_key(month);
     let name_font = TextStyle { size: MONTH_NAME.0, line_height: MONTH_NAME.1, ..k.ty.ui };
     let ink = if this_month { scheme.signal } else { k.c.text_base };
     // As wide as the name, so its hover hugs it; cut short rather than run into the next month.
