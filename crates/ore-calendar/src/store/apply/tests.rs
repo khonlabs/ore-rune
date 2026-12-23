@@ -153,13 +153,38 @@ fn a_change_its_guests_were_told_of_by_email_isnt_taken_back_once_sent() {
 }
 
 #[test]
+fn a_change_is_past_taking_back_once_its_service_is_asked_for_what_nothing_reverses() {
+    let mut store = store();
+    let update = |changes, notify| CalendarIntent::Update {
+        occurrence: id(WORK, "review"),
+        scope: Scope::AllEvents,
+        changes,
+        notify,
+    };
+    let told = apply(&mut store, update(retitled("Design review"), true)).unwrap();
+    let quiet = apply(&mut store, update(retitled("Design review 2"), false)).unwrap();
+    assert_eq!(store.undo(&told, now()), Err(UndoError::AlreadySaved), "a later change waits on it");
+    assert!(!store.is_past_undo(&told), "it can be, once the later one is");
+
+    let calls = store.claim(ACCOUNT, now() + HOLD);
+    assert!(store.is_past_undo(&told), "its guests are being told");
+    assert!(!store.is_past_undo(&quiet), "it waits for the first");
+    store.answer(&calls[0], Outcome::Done(Default::default()), now() + HOLD);
+    send_all(&mut store);
+    assert!(store.is_past_undo(&told));
+    assert!(!store.is_past_undo(&quiet), "the title it had goes back");
+    store.remove_account(ACCOUNT);
+    assert!(store.is_past_undo(&quiet), "there is no calendar to change back");
+}
+
+#[test]
 fn a_change_its_service_refused_is_let_go_when_taken_back() {
     let mut store = store();
     let lunch = meeting(WORK, "lunch");
     let change = apply(&mut store, CalendarIntent::Create { event: Box::new(lunch.clone()), notify: true }).unwrap();
     let calls = store.claim(ACCOUNT, now() + HOLD);
     store.answer(&calls[0], Outcome::Refused("Forbidden".to_owned()), now() + HOLD);
-    assert!(store.event(&lunch.id()).is_some(), "kept to try again");
+    assert!(store.event(&lunch.id()).is_some() && !store.is_past_undo(&change), "kept to try again");
     assert_eq!(store.undo(&change, now() + HOLD), Ok(()));
     assert!(store.event(&lunch.id()).is_none() && waiting(&store).is_empty(), "nothing is left to ask");
 }

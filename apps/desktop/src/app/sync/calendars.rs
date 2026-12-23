@@ -448,7 +448,7 @@ fn worker_stopped() -> ServerError {
 /// kind of setback in a sentence or two: none when every change did.
 fn told(account: &str, setbacks: &[Setback]) -> Vec<String> {
     let mut told = Vec::new();
-    let elsewhere = setbacks.iter().filter(|setback| matches!(setback, Setback::DeletedElsewhere)).count();
+    let elsewhere = setbacks.iter().filter(|setback| matches!(setback, Setback::DeletedElsewhere { .. })).count();
     match elsewhere {
         0 => {}
         1 => told.push(format!("An event you changed in {account} was deleted elsewhere, so your change is let go.")),
@@ -483,7 +483,7 @@ fn told(account: &str, setbacks: &[Setback]) -> Vec<String> {
     let refused: Vec<(&Work, &str)> = setbacks
         .iter()
         .filter_map(|setback| match setback {
-            Setback::Refused { work, reason } => Some((work.as_ref(), reason.as_str())),
+            Setback::Refused { work, reason, .. } => Some((work.as_ref(), reason.as_str())),
             _ => None,
         })
         .collect();

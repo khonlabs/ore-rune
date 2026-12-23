@@ -300,7 +300,7 @@ pub struct Answer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setback {
     /// The event was deleted elsewhere: the change is let go.
-    DeletedElsewhere,
+    DeletedElsewhere { request: RequestId },
     /// The service refused to save the change. It stays shown, kept until the person tries it
     /// again or lets it go.
     NotSaved { request: RequestId, reason: String },
@@ -308,7 +308,17 @@ pub enum Setback {
     /// isn't offered again. Kept like [`Setback::NotSaved`].
     UnsupportedKind { request: RequestId, kind: String, reason: String },
     /// The service refused the change, which is let go: what the service has shows again.
-    Refused { work: Box<Work>, reason: String },
+    Refused { request: RequestId, work: Box<Work>, reason: String },
+}
+
+impl Setback {
+    /// The request let go of, with nothing of it left to take back; none while it is kept.
+    pub fn let_go(&self) -> Option<RequestId> {
+        match self {
+            Self::DeletedElsewhere { request } | Self::Refused { request, .. } => Some(*request),
+            Self::NotSaved { .. } | Self::UnsupportedKind { .. } => None,
+        }
+    }
 }
 
 #[cfg(test)]

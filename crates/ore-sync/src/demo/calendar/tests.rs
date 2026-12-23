@@ -161,7 +161,7 @@ fn a_change_to_an_event_deleted_elsewhere_is_let_go() {
     service.delete(MINE, "review");
 
     let setbacks = pass(&mut syncing, &mut store, &service, now() + HOLD);
-    assert_eq!(setbacks, [Setback::DeletedElsewhere]);
+    assert!(matches!(setbacks[..], [Setback::DeletedElsewhere { .. }]), "{setbacks:?}");
     assert!(store.event(&review).is_none());
 }
 

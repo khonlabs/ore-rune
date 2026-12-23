@@ -125,7 +125,7 @@ impl CalendarStore {
             }
             Outcome::Gone => {
                 self.deleted_elsewhere(call.request);
-                return Some(Setback::DeletedElsewhere);
+                return Some(Setback::DeletedElsewhere { request: call.request });
             }
             Outcome::Unreachable => Signal::Unreachable(now),
             Outcome::Trouble(reason) => Signal::Trouble { now, reason },
@@ -380,7 +380,7 @@ impl CalendarStore {
                 if let Work::Move { event, to } = &work {
                     self.turn_back(id, event, *to);
                 }
-                Some(Setback::Refused { work: Box::new(work), reason })
+                Some(Setback::Refused { request: id, work: Box::new(work), reason })
             }
         }
     }

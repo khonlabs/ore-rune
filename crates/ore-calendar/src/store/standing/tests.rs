@@ -154,7 +154,7 @@ fn an_edit_refused_is_tried_again_with_the_next_change_and_makes_way_for_it() {
     let again = claim_one(&mut store);
     assert_eq!(vec![again.request], requests(&refused));
     let work = Work::Update { target: review.clone(), changes: room };
-    let let_go = Setback::Refused { work: Box::new(work), reason: "Forbidden".to_owned() };
+    let let_go = Setback::Refused { request: again.request, work: Box::new(work), reason: "Forbidden".to_owned() };
     assert_eq!(refuse(&mut store, &again), Some(let_go));
     take_next(&mut store);
     assert!(store.requests.is_empty(), "the title was saved without it");

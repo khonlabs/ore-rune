@@ -193,7 +193,14 @@ fn a_deletion_refused_is_let_go_and_the_event_shows_again() {
     assert!(store.event(&target).is_none() && store.occurrence(&target).is_none());
     let call = claim_one(&mut store, later(5));
     let setback = store.answer(&call, Outcome::Refused("Forbidden".to_owned()), later(5));
-    assert_eq!(setback, Some(Setback::Refused { work: Box::new(call.work.clone()), reason: "Forbidden".to_owned() }));
+    assert_eq!(
+        setback,
+        Some(Setback::Refused {
+            request: call.request,
+            work: Box::new(call.work.clone()),
+            reason: "Forbidden".to_owned()
+        })
+    );
     assert_eq!(store.event(&target).map(|row| row.status), Some(Status::Confirmed));
     assert!(store.failed_requests().next().is_none());
 }
@@ -217,7 +224,7 @@ fn a_change_to_an_event_deleted_elsewhere_goes_with_the_event() {
     let mut store = store();
     store.queue(retitle("review", "Design review"), false, now() + HOLD);
     let call = claim_one(&mut store, later(5));
-    assert_eq!(store.answer(&call, Outcome::Gone, later(5)), Some(Setback::DeletedElsewhere));
+    assert_eq!(store.answer(&call, Outcome::Gone, later(5)), Some(Setback::DeletedElsewhere { request: call.request }));
     assert!(store.event(&id(WORK, "review")).is_none());
     assert!(store.request(call.request).is_none());
 }
@@ -351,7 +358,7 @@ fn a_calendar_on_its_way_off_its_list_goes_with_its_events_and_comes_back_when_r
     assert_eq!(call.calendars.get(&WORK).map(String::as_str), Some("work@example.com"));
     let refused = store.answer(&call, Outcome::Refused("Forbidden".to_owned()), later(6));
     let work = Box::new(Work::Unsubscribe { calendar: WORK });
-    assert_eq!(refused, Some(Setback::Refused { work, reason: "Forbidden".to_owned() }));
+    assert_eq!(refused, Some(Setback::Refused { request: call.request, work, reason: "Forbidden".to_owned() }));
     assert_eq!(store.calendar(WORK).map(|calendar| calendar.title()), Some("Work"));
     assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("review"));
 }

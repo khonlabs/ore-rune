@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 use jiff::SignedDuration;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::event::Conference;
-use ore_calendar::request::{HOLD, Setback, Work};
+use ore_calendar::request::{HOLD, RequestId, Setback, Work};
 use ore_calendar::store::CalendarList;
 use ore_calendar::sync::EventRead;
 use ore_calendar::time::{add_days, instant};
@@ -373,11 +373,13 @@ fn a_demo_account_keeps_its_calendars_with_the_demo_service() {
 
 #[test]
 fn setbacks_are_told_a_sentence_for_each_kind() {
-    let refused = |work: Work| Setback::Refused { work: Box::new(work), reason: "No.".to_owned() };
+    let refused =
+        |work: Work| Setback::Refused { request: RequestId(1), work: Box::new(work), reason: "No.".to_owned() };
+    let elsewhere = |request: u64| Setback::DeletedElsewhere { request: RequestId(request) };
     let review = EventId { calendar: CalendarId(1), event: "review".to_owned(), instance: None };
     assert!(told("Work", &[]).is_empty());
     assert_eq!(
-        told("Work", &[Setback::DeletedElsewhere, Setback::DeletedElsewhere]),
+        told("Work", &[elsewhere(1), elsewhere(2)]),
         ["2 events you changed in Work were deleted elsewhere, so your changes are let go."]
     );
     assert_eq!(
@@ -389,11 +391,11 @@ fn setbacks_are_told_a_sentence_for_each_kind() {
         ["Work refused 2 of your changes to events, so they’re undone. No."]
     );
     let unsupported = |request: u64| Setback::UnsupportedKind {
-        request: ore_calendar::request::RequestId(request),
+        request: RequestId(request),
         kind: "focusTime".to_owned(),
         reason: "Not on this calendar.".to_owned(),
     };
-    let unsaved = Setback::NotSaved { request: ore_calendar::request::RequestId(3), reason: "Too long.".to_owned() };
+    let unsaved = Setback::NotSaved { request: RequestId(3), reason: "Too long.".to_owned() };
     assert_eq!(
         told("Work", &[unsupported(1), unsupported(2), unsaved]),
         [

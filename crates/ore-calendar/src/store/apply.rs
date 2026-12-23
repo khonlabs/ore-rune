@@ -16,7 +16,7 @@ use crate::event::{Event, EventId, Response, Series};
 use crate::intent::{self, CalendarIntent, Change, IntentError, Notice, Scope, Step, UndoError};
 use crate::occurrence::Occurrence;
 use crate::recurrence::Recurrence;
-use crate::request::{HOLD, Work};
+use crate::request::{HOLD, Request, Work};
 use crate::time::InstanceStart;
 
 /// What a change to an occurrence reaches.
@@ -104,6 +104,17 @@ impl CalendarStore {
             self.queue(work, false, now);
         }
         Ok(())
+    }
+
+    /// Whether nothing takes `change` back any more, whatever the person does next: one of its
+    /// requests is with its service, and nothing reverses it, or not on a calendar still here.
+    pub fn is_past_undo(&self, change: &Change) -> bool {
+        let gone = |calendar: CalendarId| !self.calendars.contains_key(&calendar);
+        change.steps.iter().any(|step| {
+            let droppable = self.requests.get(&step.request).is_some_and(Request::is_droppable);
+            let reversal = step.reversal.as_ref();
+            !droppable && reversal.is_none_or(|works| works.iter().flat_map(Work::calendars).any(gone))
+        })
     }
 
     fn update(
