@@ -695,7 +695,7 @@ fn find_a_time_shows_each_guests_day_as_their_service_tells_it() {
     find_a_time(&mut rt, &woken);
     assert!(day_of(&rt, PLOY).ends_with("busy 09:00 – 10:00"), "{}", day_of(&rt, PLOY));
     assert!(day_of(&rt, ANAN).ends_with("not shared"), "{}", day_of(&rt, ANAN));
-    assert!(shows(&rt, "Everyone is free"));
+    assert!(shows(&rt, "Everyone whose calendar you can see is free"));
     assert!(notices(&rt).is_empty(), "{:?}", notices(&rt));
 }
 

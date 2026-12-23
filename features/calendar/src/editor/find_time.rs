@@ -395,8 +395,8 @@ fn slot_words(slot: Window, zone: &TimeZone) -> String {
     format!("{} – {}", when::time(slot.start, zone), when::time(slot.end, zone))
 }
 
-/// The first times everyone is free within the working hours, once each guest's day is known:
-/// none before now on today; each moves the event there.
+/// The first times everyone whose day can be seen is free within the working hours, once the
+/// calendar service has answered: none before now on today; each moves the event there.
 fn suggestions<H: CalendarHost>(
     host: &H,
     draft: &Draft,
@@ -427,7 +427,11 @@ fn suggestions<H: CalendarHost>(
     let length = draft.length_to_find(host.calendars());
     let after = (finding.day <= today).then(|| half.now());
     let slots = free_slots(&busy, finding.day, working, length, zone, SUGGESTED, after);
-    let heading = if slots.is_empty() { "No time everyone is free in these hours." } else { "Everyone is free" };
+    let heading = match slots.is_empty() {
+        true if finding.day < today => "This day has passed.",
+        true => "No time everyone is free in these hours.",
+        false => who_is_free(people),
+    };
     let pills = slots.into_iter().map(|slot| {
         let chosen = draft.is_at(slot);
         Button::new(slot_words(slot, zone))
@@ -443,6 +447,17 @@ fn suggestions<H: CalendarHost>(
         .gap(space::XS)
         .child(text(heading).font(k.ty.small_medium).color(k.c.text_muted).role("heading").level(3))
         .child(row().gap(space::XS).children(pills))
+}
+
+/// Who is free at the times suggested among `people`, the person first: a guest whose calendar
+/// isn't shared may be busy at any of them.
+fn who_is_free(people: &[Person]) -> &'static str {
+    let unseen = people.iter().filter(|person| matches!(person.busy, Some(FreeBusy::Unknown))).count();
+    match unseen {
+        0 => "Everyone is free",
+        _ if unseen + 1 == people.len() => "You are free",
+        _ => "Everyone whose calendar you can see is free",
+    }
 }
 
 /// What the sheet can show, then Done.

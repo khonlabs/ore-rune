@@ -61,8 +61,8 @@ sources:
     shared with you"), ยังไม่รู้เป็นแถบว่าง, เวลาของ event ตีกรอบทับ; ป้ายของแถบบอก assistive technology เป็นคำ ("Ploy Srisuk:
     busy 09:00 – 10:00", "not shared", "free all day", "not known yet"). ใต้แถว (`suggestions`, สูงคงที่): loader ระหว่างถาม,
     เหตุผลเมื่อถามไม่ได้ (`role alert`), ไม่งั้น "Everyone is free" กับช่องแรกที่ทุกคนว่าง 4 ช่อง (`free_slots`; วันนี้ไม่ก่อน
-    ตอนนี้) เป็นปุ่ม pill (key `slot-{วินาที}`, ช่องที่ event อยู่เป็นปุ่มหลักและ pressed) หรือ "No time everyone is free in these
-    hours."; กดแล้ว event ย้ายไปที่นั่น (`move_to`) โดย sheet อยู่ต่อให้ลองวันอื่นจน Done / Escape / ×. ท้าย: "Times show as
+    ตอนนี้; แขกที่ไม่แชร์ปฏิทินอาจไม่ว่าง หัวข้อจึงบอกแค่ที่รู้: `who_is_free`) เป็นปุ่ม pill (key `slot-{วินาที}`, ช่องที่ event อยู่เป็นปุ่มหลักและ pressed) หรือ "No time everyone is free in these
+    hours." (วันก่อนวันนี้: "This day has passed."); กดแล้ว event ย้ายไปที่นั่น (`move_to`) โดย sheet อยู่ต่อให้ลองวันอื่นจน Done / Escape / ×. ท้าย: "Times show as
     busy only for calendars shared with you."
     - state machine `FindingTime { account, day, guests: Guests::{Asking(query), Known(times), Failed(why)} }` กับ
       `step(&mut FindingTime, Event::{Show { day, query }, Answered { query, result }}) -> Effect::{None, Ask { account, query }}`:
