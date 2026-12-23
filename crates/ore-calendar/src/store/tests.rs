@@ -15,6 +15,8 @@ use crate::request::{Request, RequestId, Stage, Tries, Work};
 use crate::rule::Rule;
 use crate::time::{EventTime, InstanceStart, Window};
 
+mod random;
+
 const ACCOUNT: AccountId = AccountId(1);
 
 fn at(text: &str) -> Timestamp {
