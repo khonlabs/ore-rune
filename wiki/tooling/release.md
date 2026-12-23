@@ -22,6 +22,7 @@ sources:
     - runner เป็น Mac แบบ Intel เพราะ GitHub มีเครื่อง Apple silicon ไม่พอ และยกเลิก job ที่รอเครื่องครบ 15 นาที (`The job was not acquired by Runner`:
       [community #211885](https://github.com/orgs/community/discussions/211885)) release จึงล้มทั้งที่โค้ดไม่ผิด. ไม่เสียอะไร: script บอก target เอง และไม่มีขั้นไหนเปิดแอป
       — ที่ลองคือการติดตั้ง ไม่ใช่การเปิด (เครื่อง Intel เปิดแอป arm64 ไม่ได้)
+      ใช้ได้ถึงปี 2027: GitHub เลิก image ของ macOS 15 วันที่ 29 พ.ย. 2027 ([runner-images #15456](https://github.com/actions/runner-images/issues/15456))
     - อยู่ที่ macOS 15 เพื่อ link กับ SDK เดิม: สิ่งที่ระบบวาดให้แอป (ขอบหน้าต่าง, เมนู, dialog) เปลี่ยนหน้าตาเมื่อ link กับ SDK 26
   - `scripts/release/windows.sh` (runner `windows-2022`, Git Bash) — build `x86_64-pc-windows-msvc`, zip ของ `ore.exe` ให้
     updater, installer ของ Rune (`rune bundle --format win-setup`, ต้องมี marker `RNWININSTALL_V1` ใน `ore.exe`); ยังไม่ sign; C runtime อยู่ใน `ore.exe` เอง (`+crt-static` ใน
@@ -34,7 +35,8 @@ sources:
     ไปที่ asset) และ `stable/latest.json` ที่ `rune-update-sign` sign ด้วย secret `ORE_UPDATE_SIGNING_KEY` เป็นอย่างสุดท้าย
     (ไม่มี key ไม่ publish) และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
     เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow commit + push repo updates (deploy key)
-  - ไฟล์เกิน 100 MiB ไม่ปล่อย
+  - ไฟล์เกิน 100 MiB ไม่ปล่อย ยกเว้นตัวติดตั้งของ Windows ซึ่งได้ถึง 150 MiB: มันมี Ore สองชุด (`ore.exe` ที่รันเป็นตัวติดตั้ง และ zip ของ `ore.exe` ที่มันติดตั้ง)
+    จึงใหญ่ราวสามเท่าครึ่งของ zip (v0.32.0: 99.7 กับ 28.9 MiB) แต่ดาวน์โหลดครั้งเดียว — อัปเดตหลังจากนั้นใช้ zip
   - `scripts/release/linux.sh` — AppImage x86_64 บน Ubuntu 22.04 (glibc 2.35 ขึ้นไป) ซึ่ง updater ใช้ไฟล์เดียวกัน; ยังไม่ sign
   - `scripts/release/notices.sh <target> <file>` — third-party notices จาก `Cargo.lock` ด้วย cargo-about; licence ที่ `about.toml`
     ไม่รับ หรือไฟล์ licence ที่เปลี่ยนไปหลังอ่าน หยุด release
