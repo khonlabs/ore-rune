@@ -271,6 +271,20 @@ fn an_accounts_calendars_come_in_and_follow_what_changes_on_their_service() {
 }
 
 #[test]
+fn a_pass_that_finds_nothing_new_draws_the_window_again_only_as_it_ends() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let mut drawn = 0;
+    rt.update(|app, _| assert!(app.refresh_all_calendars()));
+    while !rt.state.is_settled() {
+        woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
+        rt.update(|app, tx| drawn += usize::from(app.poll_calendars(format::now(), tx)));
+    }
+    assert_eq!(drawn, 1, "not for its list, nor for each calendar");
+}
+
+#[test]
 fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
     let service = service();
     // Midsummer the year before last: past what is kept in step, and months from the start of last

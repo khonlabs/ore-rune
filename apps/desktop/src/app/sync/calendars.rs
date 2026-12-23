@@ -84,7 +84,8 @@ impl Found {
 /// What moving the accounts' calendar syncing on came to.
 #[derive(Debug, Default)]
 pub(super) struct Polled {
-    /// Whether the calendars changed, or where an account's stand.
+    /// Whether what the window shows did: the calendars, or where keeping an account's in step
+    /// stands.
     pub(super) changed: bool,
     /// What to tell the person, each a sentence or two.
     pub(super) problems: Vec<String>,
@@ -136,18 +137,20 @@ impl CalendarSyncs {
         wake: &Wake,
     ) -> Polled {
         let mut polled = Polled::default();
+        let kept = store.revision();
         self.follow(servers, mail, store, now, wake, &mut polled.problems);
         let mut stopped = Vec::new();
         for (&account, line) in &mut self.lines {
             let mut setbacks = Vec::new();
+            let stood = line.syncing.standing();
             match line.poll(store, now, &mut setbacks) {
-                Ok(moved) => polled.changed |= moved,
+                Ok(()) => polled.changed |= line.syncing.standing() != stood,
                 Err(Stopped) => stopped.push(account),
             }
             polled.problems.extend(told(title(mail, account), store, &setbacks));
             polled.let_go.extend(setbacks.iter().filter_map(Setback::let_go));
         }
-        polled.changed |= !stopped.is_empty();
+        polled.changed |= !stopped.is_empty() || store.revision() != kept;
         polled.problems.extend(self.stop(mail, store, stopped, now));
         polled
     }
@@ -439,30 +442,20 @@ impl Line {
     }
 
     /// Takes in what the worker finished, gathering the changes that didn't go through in
-    /// `setbacks`, then what came due by `now`, handing the worker its next job. Whether the
-    /// syncing moved.
-    fn poll(
-        &mut self,
-        store: &mut CalendarStore,
-        now: Timestamp,
-        setbacks: &mut Vec<Setback>,
-    ) -> Result<bool, Stopped> {
-        let mut moved = false;
+    /// `setbacks`, then what came due by `now`, handing the worker its next job.
+    fn poll(&mut self, store: &mut CalendarStore, now: Timestamp, setbacks: &mut Vec<Setback>) -> Result<(), Stopped> {
         loop {
             let done = match self.done.try_recv() {
                 Ok(done) => done,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Err(Stopped),
             };
-            moved = true;
             let turn = self.syncing.finished(store, done, now);
             setbacks.extend(turn.setbacks);
             self.hand_over(store, turn.job, now)?;
         }
         let job = self.syncing.wake(store, now);
-        moved |= job.is_some();
-        self.hand_over(store, job, now)?;
-        Ok(moved)
+        self.hand_over(store, job, now)
     }
 
     /// Moves the syncing on by `event` at `now`, handing the worker the job it starts.

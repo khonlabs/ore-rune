@@ -191,6 +191,12 @@ impl Syncing {
         self.search.as_ref().filter(|search| search.is_for(words)).map(Search::searched)
     }
 
+    /// What the person is shown of it beside the calendars themselves: where it stands, the
+    /// calendars the last full pass couldn't read, and how the last search stands.
+    pub fn standing(&self) -> impl PartialEq + use<> {
+        (self.state.status(), self.state.unread().to_vec(), self.search.as_ref().map(Search::searched))
+    }
+
     /// The person asked at `now` for the calendar the account's service knows by `remote` on its
     /// list. The job for the worker, when one starts.
     pub fn add(&mut self, store: &mut CalendarStore, remote: String, now: Timestamp) -> Option<Job> {
