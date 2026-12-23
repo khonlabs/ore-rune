@@ -110,7 +110,8 @@ impl Recurrence {
     /// a day to spare either side for the zones all-day instances are read in. The caller checks
     /// each against the window exactly.
     ///
-    /// `first` is the series' start, always its first instance; `zone` is the one it counts in.
+    /// `first` is the series' start, its first instance unless its rule ends sooner, as Google
+    /// Calendar leaves a series with none left; `zone` is the one it counts in.
     pub fn starts(
         &self,
         first: InstanceStart,
