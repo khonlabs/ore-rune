@@ -1,4 +1,4 @@
-use super::{Disposition, Single, Structure, structure};
+use super::{Disposition, Parameters, Single, Structure, structure};
 use crate::Error;
 use crate::parse::Cursor;
 use crate::response::{Data, Response, parse};
@@ -11,8 +11,8 @@ fn read(written: &str) -> Result<Structure, Error> {
     Ok(structure)
 }
 
-fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
-    list.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
+fn pairs(list: &[(&str, &str)]) -> Parameters {
+    list.iter().map(|(name, value)| ((*name).to_owned(), value.as_bytes().to_vec())).collect()
 }
 
 fn single(structure: &Structure) -> &Single {
@@ -126,7 +126,7 @@ fn what_servers_write_loosely_is_read_as_they_mean_it() {
     .unwrap();
 
     let Structure::Multipart { parts, params, .. } = &structure else { panic!("{structure:?}") };
-    assert_eq!(params[1], ("START".to_owned(), "<root@x>".to_owned()));
+    assert_eq!(params[1], ("START".to_owned(), b"<root@x>".to_vec()));
     assert_eq!(single(&parts[0]).encoding, "7bit");
     let image = single(&parts[1]);
     assert_eq!(
@@ -146,4 +146,17 @@ fn parts_nested_past_any_mail_program_are_refused() {
 fn a_part_cut_short_is_garbled() {
     assert!(matches!(read(r#"("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT")"#), Err(Error::Garbled(_))));
     assert!(matches!(read(r#"("TEXT" "PLAIN" ("CHARSET") NIL NIL "7BIT" 1 1)"#), Err(Error::Garbled(_))));
+}
+
+/// Older Thai mail names its files in raw TIS-620, and a server hands the bytes on as they are.
+#[test]
+fn a_name_in_no_charset_the_server_says_is_kept_as_its_bytes() {
+    // "ใบเสนอราคา.pdf" in TIS-620.
+    let name = b"\xE3\xBA\xE0\xCA\xB9\xCD\xC3\xD2\xA4\xD2.pdf";
+    let mut line = b"* 3 FETCH (UID 7 BODYSTRUCTURE (\"APPLICATION\" \"PDF\" (\"NAME\" {14}\r\n".to_vec();
+    line.extend_from_slice(name);
+    line.extend_from_slice(b") NIL NIL \"BASE64\" 100 NIL NIL NIL))\r\n");
+    let Ok(Response::Untagged(Data::Fetch(fetch))) = parse(&line) else { panic!("a FETCH") };
+    let params = &single(fetch.structure().unwrap()).params;
+    assert_eq!(params, &[("NAME".to_owned(), name.to_vec())]);
 }

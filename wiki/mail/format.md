@@ -6,14 +6,19 @@ sources:
 
 # Mail format (`ore-mime`)
 
-เมลที่เข้ามาเป็นข้อมูลจากใครก็ได้ที่ส่งเมลได้ ทุก reader จึง lenient (อ่านเมลพัง ๆ ในโลกจริงได้) และ **linear ใน
+เกี่ยวข้อง: [เมลที่ผู้ส่งเขียนผิด](careless-senders.md), [ไฟล์แนบ](attachments.md)
+
+เมลที่เข้ามาเป็นข้อมูลจากใครก็ได้ที่ส่งเมลได้ ทุก reader จึง lenient (อ่านเมลพัง ๆ ในโลกจริงได้ ดู [เมลที่ผู้ส่งเขียนผิด](careless-senders.md)) และ **linear ใน
 ขนาด input เสมอ** ไม่ว่าจะถูกประดิษฐ์มาอย่างไร (encoded words ที่ไม่ปิด, tag ที่ไม่ปิด, multipart นับแสน part,
 grapheme ที่มี combining mark นับแสน) — test ของแต่ละ module มี input แบบนี้ขนาด 1 MB
 
 - **อ่าน:** `ParsedMessage::parse(&bytes)` → `part::parse` (tree ที่ยืม body จาก bytes ไม่ copy; จำกัด
-  `MAX_DEPTH` 24 ชั้น, `MAX_PARTS` 1,000 node) → `Layout` ตัดสินจาก `Outline` (tree ที่ไม่มี body) ว่าแสดงอะไรและ
+  `MAX_DEPTH` 24 ชั้น, `MAX_PARTS` 1,000 node) → `packed::unpack` เปิด part ที่ห่อของอื่นไว้
+  ([`winmail.dat`, `smime.p7m`](careless-senders.md#part-ที่ห่อของอื่นไว้)) → `Layout` ตัดสินจาก `Outline` (tree ที่ไม่มี body) ว่าแสดงอะไรและ
   อะไรเป็นไฟล์ → `content()` คืน `ore_core::Body` + preview + `Attachment` ที่ชื่อไฟล์ถูก sanitize แล้ว
-  - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes
+  - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes.
+    outline บอกไม่ได้ว่าหน้าแสดงรูปไหนด้วย `cid:` จึงเดา (รูปที่มี Content-ID ใน `related` = แสดง); HTML เท่านั้นที่บอกจริง เมลที่อ่านทั้งฉบับ
+    จึง list ไฟล์ของมันใหม่ทับของ server
   - `HeaderSummary::of_message` อ่านแค่ header block (sync ไม่ต้อง parse ไฟล์แนบ); `traits` คือส่งมาอย่างไร
     (`ore_core::Traits`: `List-Post` → discussion, `List-Id` / `List-Unsubscribe` / `Precedence: bulk|list|junk` → bulk,
     `Auto-Submitted` ที่ไม่ใช่ `no` → automated) ที่ `listed` ใช้เดาหมวดของเมล (ดู [แท็บของ Inbox](inbox-tabs.md))

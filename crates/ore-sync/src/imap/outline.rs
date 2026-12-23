@@ -3,10 +3,12 @@
 //! before its body is read. And IMAP's flags in the store's terms.
 
 use ore_core::Flags;
+use ore_core::charset::decode_unlabeled;
 use ore_imap::{Fetch, Selected, Single, Structure};
 use ore_mime::content_id;
 use ore_mime::headers::Params;
 use ore_mime::layout::{Leaf, Outline};
+use ore_mime::part::sent_filename;
 use ore_mime::transfer::TransferEncoding;
 
 /// The IMAP flag each of the store's flags is kept as.
@@ -68,6 +70,18 @@ pub(super) fn part<'s>(structure: &'s Structure, part_id: &str) -> Option<&'s Si
     }
 }
 
+/// `single`'s Content-Type.
+pub(super) fn content_type(single: &Single) -> Params {
+    field(&single.mime_type, &single.params)
+}
+
+/// The header field `value` with the parameters a server lists of it. Older Thai mail names its
+/// files in raw TIS-620: each value is text in no charset it says.
+fn field(value: &str, parameters: &[(String, Vec<u8>)]) -> Params {
+    let attributes = parameters.iter().map(|(name, value)| (name.clone(), decode_unlabeled(value)));
+    Params::from_attributes(value.to_owned(), attributes)
+}
+
 /// How `single`'s body is encoded as sent.
 pub(super) fn encoding(single: &Single) -> TransferEncoding {
     TransferEncoding::from_header(Some(&single.encoding))
@@ -77,7 +91,7 @@ fn node(structure: &Structure, id: &str) -> Outline {
     match structure {
         Structure::Multipart { subtype, params, parts } => Outline::Multipart {
             subtype: subtype.clone(),
-            start: Params::from_attributes(String::new(), params.clone()).get("start").map(str::to_owned),
+            start: field(subtype, params).get("start").map(str::to_owned),
             parts: parts
                 .iter()
                 .enumerate()
@@ -92,12 +106,9 @@ fn node(structure: &Structure, id: &str) -> Outline {
 }
 
 fn leaf(single: &Single, part_id: &str) -> Leaf {
-    let content_type = Params::from_attributes(single.mime_type.clone(), single.params.clone());
-    let disposition = single
-        .disposition
-        .as_ref()
-        .map(|disposition| Params::from_attributes(disposition.value.clone(), disposition.params.clone()));
-    let filename = disposition.as_ref().and_then(|d| d.get("filename")).or_else(|| content_type.get("name"));
+    let disposition = single.disposition.as_ref().map(|disposition| field(&disposition.value, &disposition.params));
+    let content_type = content_type(single);
+    let filename = sent_filename(disposition.as_ref(), &content_type);
     let content_id = single.id.as_deref().map(content_id::bare);
     let disposition = disposition.as_ref().map(|d| d.value.as_str());
     Leaf::new(part_id, &single.mime_type, disposition, filename, content_id, decoded_size(single))

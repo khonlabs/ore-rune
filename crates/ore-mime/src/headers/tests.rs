@@ -109,7 +109,11 @@ fn a_windows_path_in_quotes_keeps_its_separators() {
         written(r#"attachment; filename="C:\Users\bob\report.pdf""#).as_deref(),
         Some(r"C:\Users\bob\report.pdf")
     );
-    // What quoting is for still works.
+    // Quoted as it should be, and what quoting is for.
+    assert_eq!(
+        written(r#"attachment; filename="C:\\Users\\bob\\report.pdf""#).as_deref(),
+        Some(r"C:\Users\bob\report.pdf")
+    );
     assert_eq!(written(r#"attachment; filename="a \"b\".pdf""#).as_deref(), Some(r#"a "b".pdf"#));
 }
 
@@ -122,8 +126,17 @@ fn sloppy_quotes_leave_the_name_alone() {
         "attachment; filename=\"report.pdf\" size=12",
         "attachment; filename=\"report.pdf\" (scanned)",
         "attachment filename=\"report.pdf\"",
+        "attachment;; filename=report.pdf ;",
+        "attachment; read-only; filename=report.pdf",
     ] {
         let params = Params::parse(raw);
         assert_eq!((params.value.as_str(), params.get("filename")), ("attachment", Some("report.pdf")), "{raw}");
+    }
+}
+
+#[test]
+fn hostile_parameters_are_read_in_one_pass() {
+    for raw in ["; a=\"", "; a=\"\\\"", "=", "; a*1=\"b", "; a=\"=?a?q?"] {
+        Params::parse(&format!("attachment{}", raw.repeat(200_000)));
     }
 }

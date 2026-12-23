@@ -181,6 +181,43 @@ fn splits_at_delimiter_lines_only() {
     assert!(split_multipart(b"no delimiters", "b", usize::MAX).is_empty());
 }
 
+/// A script that gives an inner multipart its outer one's boundary closes the inner one first: what
+/// follows is the outer one's still. An epilogue is not.
+#[test]
+fn parts_go_on_past_a_close_delimiter_when_another_opens_one() {
+    let body = b"--b\r\nfirst\r\n--b--\r\n\r\n--b\r\nsecond\r\n--b--\r\nepilogue\r\n";
+    assert_eq!(split_multipart(body, "b", usize::MAX), [b"first".as_slice(), b"second"]);
+}
+
+/// A multipart whose boundary is missing, or stands nowhere in it, has something to say all the same.
+#[test]
+fn a_multipart_that_cannot_be_split_is_text() {
+    for content_type in ["multipart/mixed", "multipart/mixed; boundary=never", "multipart/mixed; boundary=\"\""] {
+        let source = format!("Content-Type: {content_type}\r\n\r\nPlease call me back.\r\n");
+        let root = parse(source.as_bytes());
+        assert_eq!(root.text().as_deref(), Some("Please call me back.\r\n"), "{content_type}");
+    }
+    // One that holds nothing says nothing; a boundary never ends in the space some mailers leave there.
+    let empty = parse(b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b--\r\n");
+    assert!(empty.is_multipart() && empty.leaves().is_empty());
+    let spaced = parse(b"Content-Type: multipart/mixed; boundary=\"b \"\r\n\r\n--b\r\n\r\nHi\r\n--b--\r\n");
+    assert_eq!(spaced.leaves().len(), 1);
+}
+
+/// The name is read wherever its sender put it, when it isn't where it should be.
+#[test]
+fn a_file_name_is_found_in_either_field() {
+    for (headers, name) in [
+        ("Content-Type: x/y; name=a.pdf\r\nContent-Disposition: attachment; filename=b.pdf", Some("b.pdf")),
+        ("Content-Type: x/y; name=a.pdf\r\nContent-Disposition: attachment; filename=\"\"", Some("a.pdf")),
+        ("Content-Type: x/y; filename=a.pdf\r\nContent-Disposition: attachment; name=b.pdf", Some("b.pdf")),
+        ("Content-Type: x/y; filename=a.pdf", Some("a.pdf")),
+        ("Content-Type: x/y; name=\" . \"\r\nContent-Disposition: attachment", None),
+    ] {
+        assert_eq!(parse(format!("{headers}\r\n\r\n").as_bytes()).sent_filename(), name, "{headers}");
+    }
+}
+
 #[test]
 fn a_flood_of_parts_splits_in_one_pass() {
     let flood = format!("{}--b--", "--b\nContent-Type: x/y\n\n".repeat(100_000));

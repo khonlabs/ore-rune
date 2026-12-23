@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use memchr::memmem;
+
 use crate::charset;
 use crate::content_id;
 use crate::flowed;
@@ -18,14 +20,15 @@ pub const MAX_PARTS: usize = 1_000;
 /// One node of a MIME tree, borrowing its body from the message's bytes.
 #[derive(Clone, Debug)]
 pub struct Part<'a> {
-    /// IMAP's part path, "1" or "1.2"; empty for the root.
+    /// IMAP's part path, "1" or "1.2"; empty for the root. What was packed in part "2" is "2-1",
+    /// which no server knows.
     pub id: String,
     pub headers: Headers,
     /// `Content-Type`, `text/plain; charset=us-ascii` when there is none (RFC 2045 §5.2).
     pub content_type: Params,
     pub disposition: Option<Params>,
     /// The body, still transfer-encoded. Empty for a multipart, whose content is its children.
-    pub body: &'a [u8],
+    pub body: Cow<'a, [u8]>,
     pub children: Vec<Part<'a>>,
 }
 
@@ -56,8 +59,8 @@ impl Role {
     }
 }
 
-/// The name `disposition` and `content_type` give a part: `filename`, else `name`, else either where the other
-/// belongs. An empty one, or one with nothing left once cleaned, names nothing.
+/// The name a part's `disposition` and `content_type` give it: `filename`, else `name`, else either
+/// where the other belongs. One with nothing left once cleaned names nothing.
 pub fn sent_filename<'p>(disposition: Option<&'p Params>, content_type: &'p Params) -> Option<&'p str> {
     let of_disposition = |name| disposition.and_then(|d| d.get(name));
     [of_disposition("filename"), content_type.get("name"), of_disposition("name"), content_type.get("filename")]
@@ -78,6 +81,12 @@ pub fn is_inline_image(mime_type: &str) -> bool {
 pub fn parse(source: &[u8]) -> Part<'_> {
     let mut budget = MAX_PARTS;
     parse_part(source, String::new(), 0, &mut budget)
+}
+
+/// The MIME tree of `source`, a message found inside a part of another, as the part `id` of that
+/// one, `budget` parts at most.
+pub(crate) fn parse_inside(source: &[u8], id: String, budget: &mut usize) -> Part<'static> {
+    parse_part(source, id, 0, budget).into_owned()
 }
 
 impl<'a> Part<'a> {
@@ -110,13 +119,13 @@ impl<'a> Part<'a> {
     }
 
     /// The body with its transfer encoding undone.
-    pub fn decoded(&self) -> Cow<'a, [u8]> {
-        self.transfer_encoding().decode(self.body)
+    pub fn decoded(&self) -> Cow<'_, [u8]> {
+        self.transfer_encoding().decode(&self.body)
     }
 
     /// The size of [`decoded`](Self::decoded), counted rather than decoded where possible.
     pub fn decoded_len(&self) -> usize {
-        self.transfer_encoding().decoded_len(self.body)
+        self.transfer_encoding().decoded_len(&self.body)
     }
 
     /// The text of a `text/*` part, in its declared charset, its paragraphs whole ([`flowed`]).
@@ -135,6 +144,23 @@ impl<'a> Part<'a> {
     /// The part's id as a store records it: the root of a single-part message is "1".
     pub fn part_id(&self) -> &str {
         if self.id.is_empty() { "1" } else { &self.id }
+    }
+
+    /// How many parts it is, containers and leaves together.
+    pub(crate) fn count(&self) -> usize {
+        1 + self.children.iter().map(Part::count).sum::<usize>()
+    }
+
+    /// The part with bytes of its own.
+    fn into_owned(self) -> Part<'static> {
+        Part {
+            id: self.id,
+            headers: self.headers,
+            content_type: self.content_type,
+            disposition: self.disposition,
+            body: Cow::Owned(self.body.into_owned()),
+            children: self.children.into_iter().map(Part::into_owned).collect(),
+        }
     }
 
     /// Every leaf in document order.
@@ -176,15 +202,20 @@ fn parse_part<'a>(bytes: &'a [u8], id: String, depth: usize, budget: &mut usize)
     *budget = budget.saturating_sub(1);
     let (header_end, body_start) = header_boundary(bytes);
     let headers = Headers::parse(&bytes[..header_end]);
-    let content_type =
-        headers.get("Content-Type").map(Params::parse).unwrap_or_else(|| Params::parse("text/plain; charset=us-ascii"));
+    let default_type = || Params::parse("text/plain; charset=us-ascii");
+    let content_type = headers.get("Content-Type").map_or_else(default_type, Params::parse);
     let disposition = headers.get("Content-Disposition").map(Params::parse);
     let body = &bytes[body_start..];
     if !content_type.value.starts_with("multipart/") {
-        return Part { id, headers, content_type, disposition, body, children: Vec::new() };
+        return Part { id, headers, content_type, disposition, body: body.into(), children: Vec::new() };
     }
     let mut children = Vec::new();
-    if let Some(boundary) = content_type.get("boundary").filter(|_| depth < MAX_DEPTH) {
+    if depth < MAX_DEPTH {
+        let boundary = content_type.get("boundary").map(str::trim_end);
+        let Some(boundary) = boundary.filter(|boundary| has_delimiter(body, boundary)) else {
+            // Nothing says where its parts are: what it says is still there to read.
+            return Part { id, headers, content_type: default_type(), disposition, body: body.into(), children };
+        };
         for (index, child) in split_multipart(body, boundary, *budget).into_iter().enumerate() {
             if *budget == 0 {
                 break;
@@ -193,13 +224,13 @@ fn parse_part<'a>(bytes: &'a [u8], id: String, depth: usize, budget: &mut usize)
             children.push(parse_part(child, child_id, depth + 1, budget));
         }
     }
-    if children.is_empty() && depth < MAX_DEPTH && *budget > 0 {
-        // Nothing to split it at: what it says is read as text (RFC 2045 §5.2's default).
-        let content_type = Params::parse("text/plain; charset=us-ascii");
-        return Part { id, headers, content_type, disposition, body, children };
-    }
     // A container keeps no body: only leaves are decoded.
-    Part { id, headers, content_type, disposition, body: &[], children }
+    Part { id, headers, content_type, disposition, body: Cow::default(), children }
+}
+
+/// Whether anything in a multipart's `body` may be a delimiter of its `boundary`.
+fn has_delimiter(body: &[u8], boundary: &str) -> bool {
+    memmem::find(body, format!("--{boundary}").as_bytes()).is_some()
 }
 
 /// Where a part's header block ends and its body starts, around the first empty line (CRLF CRLF or
@@ -225,7 +256,9 @@ pub fn header_boundary(bytes: &[u8]) -> (usize, usize) {
 
 /// A multipart body split at its `--boundary` delimiter lines (RFC 2046 §5.1.1), at most `limit`
 /// parts. The line break before a delimiter belongs to the delimiter; a missing close delimiter
-/// keeps what came after the last one. The preamble and epilogue are dropped.
+/// keeps what came after the last one. The preamble is dropped, and so is what follows a close
+/// delimiter up to another delimiter: a script that gives an inner multipart its outer one's
+/// boundary goes on after closing the inner one.
 pub fn split_multipart<'a>(body: &'a [u8], boundary: &str, limit: usize) -> Vec<&'a [u8]> {
     let delimiter = format!("--{boundary}");
     let mut parts = Vec::new();
@@ -243,8 +276,6 @@ pub fn split_multipart<'a>(body: &'a [u8], boundary: &str, limit: usize) -> Vec<
                     let end = body[..end].strip_suffix(b"\r").map_or(end, <[u8]>::len);
                     parts.push(&body[start..end.max(start)]);
                 }
-                // Only another delimiter opens a part past the close: a script that gives an inner multipart its
-                // outer one's boundary goes on after closing the inner one.
                 current = (!closes).then_some((line_end + 1).min(body.len()));
             }
         }

@@ -11,6 +11,7 @@ pub mod avatar;
 mod body;
 pub mod category;
 mod change;
+pub mod charset;
 pub mod chat;
 pub mod compose;
 pub mod density;

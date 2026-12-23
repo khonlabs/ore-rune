@@ -20,10 +20,9 @@ pub enum TransferEncoding {
 impl TransferEncoding {
     /// The encoding a `Content-Transfer-Encoding` value names; unknown ones are read as identity.
     pub fn from_header(value: Option<&str>) -> Self {
-        // One word (RFC 2045 §6.1): what some mailers write after or around it says nothing.
-        let word =
-            value.and_then(|value| value.trim_start_matches([' ', '\t', '"']).split([' ', '\t', '"', ';', '(']).next());
-        match word {
+        // One word (RFC 2045 §6.1), whatever some mailers write around it: quotes, a `;`, a comment.
+        let is_around = |c| matches!(c, ' ' | '\t' | '"' | ';' | '(');
+        match value.and_then(|value| value.trim_start_matches(is_around).split(is_around).next()) {
             Some(name) if name.eq_ignore_ascii_case("base64") => Self::Base64,
             Some(name) if name.eq_ignore_ascii_case("quoted-printable") => Self::QuotedPrintable,
             _ => Self::Identity,
@@ -56,6 +55,8 @@ impl TransferEncoding {
 /// - characters outside the alphabet (line breaks, junk) are skipped;
 /// - `=` closes the current quantum, so chunks padded separately and glued together ("QQ==QQ==")
 ///   decode as written instead of shifting every later sextet;
+/// - past the first `=`, a line that isn't base64 ends it: words a list or a virus scanner added
+///   below the file;
 /// - a cut-off tail keeps every whole byte it holds. Only a lone sextet, less than a byte, is lost.
 ///
 /// Well-formed input decodes exactly as a strict decoder decodes it.
@@ -161,17 +162,12 @@ impl<'t> Base64Decoder<'t> {
         count + self.take_partial()
     }
 
-    /// `bytes` up to the first line after a `=` that isn't base64: words a list or a virus scanner added below the file.
+    /// `bytes` up to the first line past a `=` that isn't base64.
     fn without_footer<'b>(&self, bytes: &'b [u8]) -> &'b [u8] {
         let Some(padding) = memchr::memchr(b'=', bytes) else { return bytes };
-        let mut start = padding;
-        for line in bytes[padding..].split_inclusive(|&byte| byte == b'\n') {
-            if line.trim_ascii_end().iter().any(|&byte| self.table[usize::from(byte)] == SKIPPED) {
-                return &bytes[..start];
-            }
-            start += line.len();
-        }
-        bytes
+        let is_base64 = |line: &&[u8]| line.trim_ascii().iter().all(|&byte| self.table[usize::from(byte)] != SKIPPED);
+        let lines = bytes[padding..].split_inclusive(|&byte| byte == b'\n');
+        &bytes[..padding + lines.take_while(is_base64).map(<[u8]>::len).sum::<usize>()]
     }
 
     /// Writes the whole bytes of a partial quantum: two sextets hold one byte, three hold two.

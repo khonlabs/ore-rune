@@ -12,6 +12,7 @@
 ## Mail
 
 - [Mail format](mail/format.md) — `ore-mime`: อ่านและสร้าง RFC 5322/MIME แบบ lenient และ linear, โดเมน IDN
+- [เมลที่ผู้ส่งเขียนผิด](mail/careless-senders.md) — ใครส่งเมลไม่ตรง RFC อย่างไร และ Ore อ่านมันอย่างไรโดยไม่มีไฟล์หาย
 - [Document](mail/document.md) — HTML ในเมล → `Document` ที่แสดงได้อย่างปลอดภัย: กล่อง ตาราง CSS ลิงก์ เบอร์โทร
 - [หน้าเมลที่วาด](mail/page.md) — `ore-page` วาด `Document`, การโหลด body และรูปใน app, ขีดจำกัดของ request ไปเว็บ
 - [Original Layout](mail/original-layout.md) — เมลตามที่ผู้ส่งวาง ใน web view ของระบบที่ล็อกไว้ (ยังไม่เปิดใช้)

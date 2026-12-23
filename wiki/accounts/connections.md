@@ -30,7 +30,7 @@ sources:
     list ซ้อนไม่เกิน 32 ชั้น, ค่าใน list ติดกันได้หรือห่างกันหลายช่องว่างได้ (address ใน envelope และ part ของ multipart ติดกัน,
     บาง server เว้นเกิน); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
     `decode_name` (modified UTF-7) ไว้แสดงเท่านั้น; BODYSTRUCTURE → `Structure` (`structure`: Multipart | Single — ชนิด,
-    parameter ที่ยัง encode อยู่, Content-ID, transfer encoding, ขนาด, `Disposition`; ซ้อนไม่เกิน 24 ชั้น, ข้ามโครงของเมลที่แนบมา
+    parameter เป็น bytes ตามที่ส่งมา, Content-ID, transfer encoding, ขนาด, `Disposition`; ซ้อนไม่เกิน 24 ชั้น, ข้ามโครงของเมลที่แนบมา
     และ extension data, ทนช่องว่างระหว่าง part และ encoding เป็น NIL); item ใดก็ตามของ FETCH ที่อ่านไม่ออก = `FetchItem::Unreadable`
     และ response นั้นจบตรงนั้น (`Fetch::is_cut_short`: ไม่รู้ว่ามันจบตรงไหน) — เสียแค่เมลฉบับนั้น ไม่ใช่ connection เพราะ response ถูกอ่าน
     มาทั้งก้อนแล้ว: ถ้าถือว่าทั้งคำตอบ Garbled เมลฉบับเดียวจะทำให้ mailbox นั้น sync ไม่ผ่านตลอดไป; INTERNALDATE ที่ผิดรูปข้ามไปเฉย ๆ

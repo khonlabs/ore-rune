@@ -278,71 +278,39 @@ fn a_name_without_an_extension_gets_its_types() {
     assert_eq!(got, cases.map(|(_, name)| name));
 }
 
-/// The name is read wherever the sender put it, when it isn't where it should be.
-#[test]
-fn a_name_is_found_wherever_the_sender_put_it() {
-    let got: Vec<String> = [
-        "Content-Type: application/pdf; name=\"report.pdf\"\r\nContent-Disposition: attachment; filename=\"\"",
-        "Content-Type: application/pdf\r\nContent-Disposition: attachment; name=\"report.pdf\"",
-        "Content-Type: application/pdf; filename=\"report.pdf\"\r\nContent-Disposition: attachment",
-    ]
-    .iter()
-    .map(|headers| file_named(headers))
-    .collect();
-    assert_eq!(got, ["report.pdf"; 3]);
-}
-
 /// The parts of a bounce and a read receipt are text to read.
 #[test]
 fn the_parts_of_a_report_open_as_text() {
-    let got: Vec<String> = ["message/delivery-status", "message/disposition-notification", "text/rfc822-headers"]
-        .iter()
-        .map(|mime_type| file_named(&format!("Content-Type: {mime_type}")))
-        .collect();
-    assert!(got.iter().all(|name| name.ends_with(".txt")), "{got:?}");
+    let named = |mime_type: &str| file_named(&format!("Content-Type: {mime_type}"));
+    assert_eq!(named("message/delivery-status"), "delivery-status.txt");
+    assert_eq!(named("message/disposition-notification"), "receipt.txt");
+    assert_eq!(named("text/rfc822-headers"), "headers.txt");
 }
 
-/// A message listed as its server describes it, then read whole and kept, as the app does: its
-/// files are those its page doesn't show.
+/// Only its HTML says which of a message's pictures its page shows: read whole, the rest are files,
+/// and one sent as an attachment isn't when the page shows it.
 #[test]
-fn once_read_whole_a_message_lists_the_files_its_page_doesnt_show() {
-    use ore_core::{
-        Account, AccountId, ChangeSet, MailStore, MailboxRole, Provider, RemoteMailbox, RemoteMailboxId, SyncScope,
-    };
-    let files_kept = |part: &str| {
+fn a_message_read_whole_lists_the_files_its_page_doesnt_show() {
+    let listed = |part: &str| {
         let source = format!(
-            "From: a@x.com\r\nSubject: s\r\nContent-Type: multipart/related; boundary=b\r\n\r\n--b\r\n\
-             Content-Type: text/html\r\n\r\n<p>Hi <img src=\"cid:logo@x\"></p>\r\n--b\r\n{part}\r\n\r\nx\r\n--b--\r\n"
+            "Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n\
+             <p>Hi <img src=\"cid:logo@x\"></p>\r\n--b\r\n{part}\r\n\r\nx\r\n--b--\r\n"
         );
         let message = ParsedMessage::parse(source.as_bytes());
-        let (home, inbox) = (AccountId(1), RemoteMailboxId::new("INBOX"));
-        let mut store = MailStore::new();
-        let provider = Provider::Imap(ore_core::fixture::servers());
-        store.add_account(Account::new(home, provider, "me@home.example", "Me"), Vec::new()).unwrap();
-        store.replace_mailboxes(home, vec![RemoteMailbox::new(inbox.clone(), MailboxRole::Inbox, "INBOX")]).unwrap();
-        // As IMAP and Gmail list it, from its outline.
-        let mut header = crate::listing::listed(
-            &source.as_bytes()[..part::header_boundary(source.as_bytes()).1],
-            &message.root().outline(),
-            String::new(),
-            RemoteRef::new("1"),
-            Timestamp::from_second(1_792_118_000).unwrap(),
-        );
-        header.mailboxes = vec![inbox.clone()];
-        let changes = ChangeSet { upserts: vec![header], ..ChangeSet::new(SyncScope::Mailbox(inbox)) };
-        store.apply_changes(home, changes).unwrap();
-        let id = store.message_named(home, &RemoteRef::new("1")).unwrap();
-        // As `take_whole` (apps/desktop/src/app/sync/downloads.rs) keeps it once downloaded.
-        let content = message.content();
-        store.set_body(id, content.body).unwrap();
-        store.read_files(id, content.attachments).unwrap();
-        store.message(id).unwrap().files().map(|file| file.name.clone()).collect::<Vec<_>>()
+        let names = |files: Vec<ore_core::Attachment>| -> Vec<String> {
+            files.into_iter().filter(|file| !file.inline).map(|file| file.name).collect()
+        };
+        let outlined = message.layout().attachments().iter().map(stored_attachment).collect();
+        (names(outlined), names(message.content().attachments))
     };
-    let pdf = files_kept("Content-Type: application/octet-stream; name=\"invoice.pdf\"");
-    let photo = files_kept("Content-Type: image/jpeg; name=\"photo.jpg\"\r\nContent-ID: <photo@x>");
-    // As nodemailer before 6.9.9 sends every embedded picture.
-    let logo = files_kept(
-        "Content-Type: image/png; name=\"logo.png\"\r\nContent-ID: <logo@x>\r\nContent-Disposition: attachment; filename=\"logo.png\"",
-    );
-    assert_eq!([pdf, photo, logo], [vec!["invoice.pdf".to_owned()], vec!["photo.jpg".to_owned()], Vec::new()]);
+    let (none, photo, logo) = (Vec::<String>::new(), vec!["photo.jpg".to_owned()], vec!["logo.png".to_owned()]);
+    let part = "Content-Type: image/jpeg; name=photo.jpg\r\nContent-ID: <photo@x>";
+    assert_eq!(listed(part), (none.clone(), photo));
+    // As nodemailer 6 sends every picture of a page.
+    let part = "Content-Type: image/png; name=logo.png\r\nContent-ID: <logo@x>\r\nContent-Disposition: attachment";
+    assert_eq!(listed(part), (logo, none));
+    // Nothing can show it: its server's word is enough.
+    let invoice = vec!["invoice.pdf".to_owned()];
+    let part = "Content-Type: application/octet-stream; name=invoice.pdf";
+    assert_eq!(listed(part), (invoice.clone(), invoice));
 }
