@@ -73,7 +73,7 @@ fn a_calendar_that_couldnt_be_read_says_why() {
 #[test]
 fn a_press_on_a_calendar_hides_its_events_and_another_shows_them_again() {
     let mut rt = window(host(Kind::Week));
-    let offsite = "event-2-Offsite";
+    let offsite = "event-2-Offsite-on-2026-12-10";
     assert!(shown(&rt, offsite));
     click(&mut rt, &calendar_key(TEAM));
     assert!(!selected(&rt, TEAM));

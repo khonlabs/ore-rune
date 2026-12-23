@@ -153,10 +153,11 @@ fn escape_closes_the_details_and_the_event_stays_picked() {
 fn a_press_on_another_event_shows_its_details_and_one_on_an_empty_hour_lets_go() {
     let mut rt = with_planning(Kind::Week);
     click(&mut rt, &planning_block());
-    click(&mut rt, &when::event_key(&id(TEAM, "Offsite")));
+    click(&mut rt, &when::event_key_on(&id(TEAM, "Offsite"), date(2026, 12, 10)));
     assert_eq!(rt.state.half.browsing().details(), Some(&id(TEAM, "Offsite")));
     assert!(shows(&rt, "Offsite") && !shows(&rt, "Join with Google Meet"));
-    let (bar, details) = (element(&rt, &when::event_key(&id(TEAM, "Offsite"))).rect, element(&rt, KEY).rect);
+    let (bar, details) =
+        (element(&rt, &when::event_key_on(&id(TEAM, "Offsite"), date(2026, 12, 10))).rect, element(&rt, KEY).rect);
     assert!(details[1] >= bar[1] + bar[3], "under a bar across days: {bar:?} {details:?}");
 
     click(&mut rt, "hours-2026-12-13");

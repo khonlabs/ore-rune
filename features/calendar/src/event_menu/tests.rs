@@ -61,7 +61,7 @@ fn a_calendar_that_can_only_be_read_offers_only_to_open_its_events_or_copy_them(
     rt.update(|host, _| host.half.browsing_mut().go_to(page));
     settle(&mut rt);
     let holiday = id(HOLIDAYS, "New Year’s Day");
-    let (x, y) = rt.find(&when::event_key(&holiday)).expect("the holiday's bar is drawn");
+    let (x, y) = rt.find(&when::event_key_on(&holiday, page)).expect("the holiday's bar is drawn");
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     settle(&mut rt);

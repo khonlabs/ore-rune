@@ -41,7 +41,7 @@ fn where_the_person_works_is_cut_short_in_a_narrow_day_and_stays_in_it() {
 fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
     let rt = window(host(Kind::Week));
     let standup = element(&rt, &when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8)));
-    let offsite = element(&rt, &when::event_key(&event(TEAM, "Offsite")));
+    let offsite = element(&rt, &when::event_key_on(&event(TEAM, "Offsite"), date(2026, 12, 10)));
     let lane = element(&rt, "all-day");
     assert!(offsite.rect[1] >= lane.rect[1] && offsite.rect[1] < lane.rect[1] + lane.rect[3], "in the lane");
     let tuesday = element(&rt, "day-2026-12-08").rect;
@@ -111,7 +111,7 @@ fn a_press_on_a_day_shows_it_alone_and_keeps_the_view() {
 fn a_press_on_an_event_picks_it_and_opens_its_details() {
     let mut rt = window(host(Kind::Week));
     let offsite = event(TEAM, "Offsite");
-    click(&mut rt, &when::event_key(&offsite));
+    click(&mut rt, &when::event_key_on(&offsite, date(2026, 12, 10)));
     assert_eq!(rt.state.half.browsing().details(), Some(&offsite));
     let standup = event(OWN, "Standup");
     click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
@@ -163,6 +163,29 @@ fn all_day_lanes_past_three_fold_into_counts_until_opened() {
 }
 
 #[test]
+fn many_all_day_lanes_opened_scroll_and_leave_the_hours_most_of_the_page() {
+    let mut crowded = host(Kind::Week);
+    let thursday = date(2026, 12, 10);
+    let events = (1..=40).map(|n| all_day(TEAM, &format!("Away {n}"), thursday, thursday)).collect();
+    crowded.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    crowded.half.all_lanes = true;
+    let mut rt = window(crowded);
+    let (lane, hours) = (element(&rt, "all-day").rect, element(&rt, "hours").rect);
+    assert!(hours[3] > 2.0 * lane[3], "{lane:?} {hours:?}");
+
+    let last = |rt: &rune::Runtime<Host>| {
+        let bars =
+            (1..=40).map(|n| element(rt, &when::event_key_on(&event(TEAM, &format!("Away {n}")), thursday)).rect);
+        bars.fold(0.0, |low: f32, bar| low.max(bar[1] + bar[3]))
+    };
+    assert!(last(&rt) > lane[1] + lane[3], "the last is further down");
+    rt.wheel(lane[0] + 20.0, lane[1] + 20.0, -40.0 * LANE);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "all-day").rect, lane, "the lane stays where it is, its bars scrolled");
+    assert!(last(&rt) <= lane[1] + lane[3], "{} {lane:?}", last(&rt));
+}
+
+#[test]
 fn a_second_zone_runs_its_own_hours_beside_the_grids() {
     let mut beside = host(Kind::Week);
     beside.choices.second_zone = Some("Asia/Bangkok".to_owned());
@@ -176,19 +199,25 @@ fn a_second_zone_runs_its_own_hours_beside_the_grids() {
 }
 
 #[test]
-fn folded_bars_are_counted_on_each_day_they_cross() {
-    let bar = |lane, first, last| SpanPlaced { id: event(TEAM, &format!("{lane}-{first}")), lane, first, last };
-    let placed = [bar(0, 0, 6), bar(1, 2, 3), bar(2, 3, 4), bar(3, 3, 3)];
-    assert_eq!(folded(&placed, 2, 3), 2);
-    assert_eq!(folded(&placed, 2, 4), 1);
-    assert_eq!(folded(&placed, 2, 0), 0);
+fn a_day_shows_as_many_bars_as_it_has_room_for_beside_a_crowded_one() {
+    let mut crowded = host(Kind::Week);
+    let [wednesday, thursday] = [date(2026, 12, 9), date(2026, 12, 10)];
+    let away = (1..=2).map(|n| all_day(TEAM, &format!("Away {n}"), wednesday, thursday));
+    let events = away.chain([all_day(TEAM, "Visit", thursday, thursday)]).collect();
+    crowded.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    let rt = window(crowded);
+    assert!(shows(&rt, "+2"), "two of Thursday's four, the rest counted: {:?}", texts(&rt));
+    assert!(!shown(&rt, "more-2026-12-11"));
+    let offsite = |day| when::event_key_on(&event(TEAM, "Offsite"), day);
+    assert!(!shown(&rt, &offsite(thursday)));
+    assert!(shown(&rt, &offsite(date(2026, 12, 11))), "Friday has room for it, on from Thursday");
 }
 
 #[test]
 fn a_bar_of_the_all_day_lane_moves_across_the_week_and_not_across_a_day_alone() {
     let mut rt = window(host(Kind::Week));
     let offsite = event(TEAM, "Offsite");
-    let [x, y, _, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let [x, y, _, h] = element(&rt, &when::event_key_on(&offsite, date(2026, 12, 10))).rect;
     let at_offsite = (x + 12.0, y + h / 2.0);
     let by = [element(&rt, "hours-2026-12-08").rect[2], 0.0];
     carry(&mut rt, at_offsite, by);
@@ -199,7 +228,7 @@ fn a_bar_of_the_all_day_lane_moves_across_the_week_and_not_across_a_day_alone() 
     let mut day = host(Kind::Day);
     day.half.browsing_mut().go_to(date(2026, 12, 11));
     let mut rt = window(day);
-    let [x, y, w, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let [x, y, w, h] = element(&rt, &when::event_key_on(&offsite, date(2026, 12, 11))).rect;
     let at_offsite = (x + 12.0, y + h / 2.0);
     carry(&mut rt, at_offsite, [w, 0.0]);
     assert!(!shown(&rt, "lifted-all-day"), "a day alone has no other day to move it to");
@@ -269,7 +298,7 @@ fn an_event_carried_from_the_hours_into_the_lane_becomes_one_of_that_whole_day()
 fn an_event_of_whole_days_carried_into_the_hours_takes_an_hour_there() {
     let mut rt = window(host(Kind::Week));
     let offsite = event(TEAM, "Offsite");
-    let [x, y, _, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let [x, y, _, h] = element(&rt, &when::event_key_on(&offsite, date(2026, 12, 10))).rect;
     let from = (x + 12.0, y + h / 2.0);
     let tuesday = date(2026, 12, 8);
     let [column_x, column_y, column_w, _] = element(&rt, &format!("hours-{tuesday}")).rect;
@@ -290,7 +319,7 @@ fn in_a_day_alone_a_bar_moves_into_its_hours() {
     day.half.browsing_mut().go_to(date(2026, 12, 11));
     let mut rt = window(day);
     let offsite = event(TEAM, "Offsite");
-    let [x, y, _, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let [x, y, _, h] = element(&rt, &when::event_key_on(&offsite, date(2026, 12, 11))).rect;
     let friday = date(2026, 12, 11);
     let [column_x, column_y, _, _] = element(&rt, &format!("hours-{friday}")).rect;
     let hour = rt.state.choices.hour_height.points();

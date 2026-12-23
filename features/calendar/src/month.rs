@@ -198,8 +198,7 @@ fn ghost_shape(
 ) -> Option<([usize; 3], El)> {
     let scheme = month.scheme;
     if let Some(span) = span_items(std::slice::from_ref(ghost), week, zone).first() {
-        let (first, last) = days_of(&ghost.time, zone);
-        let continues = Continues { before: first < week[span.first], after: last > week[span.last] };
+        let continues = Continues { before: span.continues_before, after: span.continues_after };
         let columns = [span.first, span.last + 1 - span.first, week.len()];
         return Some((columns, chips::bar_shape(ghost, look, continues, zone, scheme)));
     }
@@ -216,18 +215,9 @@ fn lay_out<'a>(
     rows: usize,
     zone: &TimeZone,
 ) -> (MonthRow, HashMap<EventId, &'a Occurrence>) {
-    let (first, last) = (week[0], week[week.len() - 1]);
     let spans = span_items(&drawn.spanning, week, zone);
-    let mut by_id: HashMap<EventId, &Occurrence> = HashMap::new();
-    let mut continuing = HashMap::new();
-    for occurrence in &drawn.spanning {
-        let id = occurrence.id();
-        if spans.iter().any(|span| span.id == id) {
-            let (from, to) = days_of(&occurrence.time, zone);
-            continuing.insert(id.clone(), (from < first, to > last));
-            by_id.insert(id, occurrence);
-        }
-    }
+    let mut by_id: HashMap<EventId, &Occurrence> =
+        drawn.spanning.iter().map(|occurrence| (occurrence.id(), occurrence)).collect();
     let mut singles = Vec::with_capacity(week.len());
     for (column, day) in week.iter().enumerate() {
         let starting =
@@ -240,7 +230,7 @@ fn lay_out<'a>(
             .collect();
         singles.push(ids);
     }
-    (place_month_row(spans, &continuing, &singles, rows), by_id)
+    (place_month_row(spans, &singles, rows), by_id)
 }
 
 /// A day of the month's page, as its cell draws it.

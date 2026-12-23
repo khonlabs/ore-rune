@@ -77,7 +77,7 @@ fn edit_opens_the_event_in_the_editor_and_delete_takes_it_away() {
 fn an_event_of_whole_days_moves_by_days_alone() {
     let mut rt = window(host(Kind::Week));
     let offsite = id(TEAM, "Offsite");
-    let key = when::event_key(&offsite);
+    let key = when::event_key_on(&offsite, date(2026, 12, 10));
     assert_eq!(names(&rt, &key), ["Edit", "Move to the Day Before", "Move to the Day After", "Delete"]);
 
     perform(&mut rt, &key, "Move to the Day After");
@@ -90,5 +90,5 @@ fn an_event_on_a_calendar_that_can_only_be_read_offers_nothing_more_than_opening
     rt.update(|host, _| host.half.browsing_mut().go_to(date(2027, 1, 1)));
     settle(&mut rt);
     let holiday = id(HOLIDAYS, "New Year’s Day");
-    assert!(names(&rt, &when::event_key(&holiday)).is_empty());
+    assert!(names(&rt, &when::event_key_on(&holiday, date(2027, 1, 1))).is_empty());
 }
