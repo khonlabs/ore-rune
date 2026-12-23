@@ -58,7 +58,8 @@ sources:
   ลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน), `email_guests` ปิดรายละเอียดให้ composer
 - **ถามก่อนเปลี่ยน** (`asking`) — `Pending::{Delete, Respond, Save(Save)}`: การบันทึกจาก editor ถามแบบเดียวกับการลบ — event
   ใหม่ถามแค่ "Send invitations to the guests?" เมื่อมีแขก, แก้ instance ของ series ถาม This / This and Following / All Events
-  (เปลี่ยนการซ้ำ: This and Following / All Events), ย้ายปฏิทินย้ายทั้ง series; แขกถูกถามเมื่อ `Draft::concerns_guests`.
+  (เปลี่ยนการซ้ำ: This and Following / All Events), ย้ายปฏิทินย้ายทั้ง series จึงถาม "Move every event in the series to the
+  other calendar?" ที่มีแค่ All Events: คนที่เปิด instance เดียวต้องรู้ก่อนว่าทั้ง series ไป; แขกถูกถามเมื่อ `Draft::concerns_guests`.
   state machine `Asking` (`Nothing` / `Scope { pending, then_notify }` / `Notify { pending, scope }`)
   กับ `step(&mut Asking, Event) -> Option<CalendarIntent>`: `Start { pending, repeats, guests }` → event ซ้ำถาม scope ก่อน
   (ลบ: This / This and Following / All Events; ตอบ: This / All Events ซึ่งตอบทั้ง series ภายใต้ `EventId::whole`), ลบ event ที่

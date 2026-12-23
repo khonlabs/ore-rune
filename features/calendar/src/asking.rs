@@ -33,8 +33,9 @@ pub(crate) enum Pending {
 impl Pending {
     /// The scopes the person chooses from, in the order the question offers them: an answer goes
     /// to one event or to the whole series, as Google Calendar answers; a change to how a series
-    /// repeats reaches this event and those after it, or all of them; a series moves whole, and a
-    /// new event is one of its own.
+    /// repeats reaches this event and those after it, or all of them; a series moves whole, which
+    /// is asked all the same, as the person opened one event of it; and a new event is one of its
+    /// own.
     fn scopes(&self) -> &'static [Scope] {
         const EVERY: &[Scope] = &[Scope::ThisEvent, Scope::ThisAndFollowing, Scope::AllEvents];
         match self {
@@ -53,6 +54,7 @@ impl Pending {
         match self {
             Self::Delete(_) => "Delete this event only, or every event in the series?",
             Self::Respond(..) => "Answer for this event only, or for every event in the series?",
+            Self::Save(Save::Move { .. }) => "Move every event in the series to the other calendar?",
             Self::Save(_) => "Change this event only, or every event in the series?",
         }
     }
@@ -132,11 +134,11 @@ pub(crate) fn step(asking: &mut Asking, event: Event) -> Option<CalendarIntent> 
     match (std::mem::take(asking), event) {
         (_, Event::Start { pending, repeats, guests }) => {
             let then_notify = guests && pending.notify_question().is_some();
-            if repeats && pending.scopes().len() > 1 {
+            if repeats {
                 *asking = Asking::Scope { pending, then_notify };
                 None
             } else if then_notify {
-                // A single event is changed whole, whatever the scope, and a series moves whole.
+                // A single event is changed whole, whatever the scope.
                 *asking = Asking::Notify { pending, scope: Scope::AllEvents };
                 None
             } else {
