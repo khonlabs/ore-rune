@@ -52,7 +52,7 @@ pub(crate) fn set_aside(path: &Path, stamp: &str) -> Result<Option<PathBuf>, Err
 }
 
 /// The names of the database's file and of its companions.
-fn files(name: &OsStr) -> impl Iterator<Item = OsString> + '_ {
+pub(crate) fn files(name: &OsStr) -> impl Iterator<Item = OsString> + '_ {
     std::iter::once(name.to_owned()).chain(COMPANIONS.iter().map(move |suffix| {
         let mut companion = name.to_owned();
         companion.push(suffix);
