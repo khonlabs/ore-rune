@@ -70,6 +70,14 @@ pub(crate) fn answer(status: u16, json: &str) -> Response {
     }
 }
 
+/// One of Google's APIs turning a request down with `status` for `reason`, saying `message`, in the
+/// words they all say it in.
+pub(crate) fn refusing(status: u16, reason: &str, message: &str) -> Response {
+    let why = serde_json::json!({ "domain": "global", "reason": reason, "message": message });
+    let error = serde_json::json!({ "code": status, "message": message, "errors": [why] });
+    answer(status, &serde_json::json!({ "error": error }).to_string())
+}
+
 /// The access token `request` carries.
 pub(crate) fn authorization(request: &Request) -> Option<&str> {
     request.headers.iter().find(|(name, _)| *name == "Authorization").map(|(_, value)| value.as_str())

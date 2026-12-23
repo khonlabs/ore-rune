@@ -4,7 +4,7 @@ use ore_calendar::Window;
 use serde_json::json;
 
 use super::*;
-use crate::google::testing::{Scripted, answer, authorization, tokens};
+use crate::google::testing::{Scripted, answer, authorization, refusing, tokens};
 use crate::quota::testing::Stopwatch;
 
 const CALENDAR_URL: &str =
@@ -107,13 +107,13 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
 
 #[test]
 fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
-    let throttled = answer(403, r#"{"error":{"code":403,"errors":[{"reason":"rateLimitExceeded"}]}}"#);
+    let throttled = refusing(403, "rateLimitExceeded", "Rate Limit Exceeded");
     let mut answers = vec![
-        answer(404, "{}"),
-        answer(410, r#"{"error":{"code":410,"message":"Resource has been deleted"}}"#),
-        answer(409, "{}"),
-        answer(412, "{}"),
-        answer(403, r#"{"error":{"code":403,"message":"You need to have writer access to this calendar."}}"#),
+        refusing(404, "notFound", "Not Found"),
+        refusing(410, "deleted", "Resource has been deleted"),
+        refusing(409, "duplicate", "The requested identifier already exists."),
+        refusing(412, "conditionNotMet", "Precondition Failed"),
+        refusing(403, "requiredAccessLevel", "You need to have writer access to this calendar."),
     ];
     // Asked again while Google Calendar turns it down for asking too much, up to the last try.
     answers.extend(std::iter::repeat_n(throttled, crate::quota::TRIES as usize));

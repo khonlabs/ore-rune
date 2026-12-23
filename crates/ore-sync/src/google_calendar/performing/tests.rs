@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::super::testing::{GoogleCalendar, session};
 use super::*;
 use crate::calendar::CalendarSession;
+use crate::google::testing::refusing;
 
 const PRIMARY: &str = "me@gmail.com";
 const TEAM: &str = "team@group.calendar.google.com";
@@ -99,7 +100,7 @@ fn an_event_is_made_under_ores_id_with_the_call_it_asks_for() {
 fn an_event_whose_answer_was_lost_is_made_once() {
     let google = google();
     let event = review();
-    google.lose_next_answer();
+    google.lose_answer_to(Method::Post);
     let lost = perform(&google, &call(Work::Create(event.clone()), Vec::new(), false));
     assert!(matches!(lost, Err(CallError::Server(ServerError::Unavailable(_)))), "{lost:?}");
 
@@ -157,7 +158,7 @@ fn guests_change_over_the_latest_list_written_only_if_nobody_changed_it_since() 
     let edit = EventChanges { guests: Some(added), ..EventChanges::default() };
     let target = EventId { calendar: MINE, event: "party".to_owned(), instance: None };
     let update = call(Work::Update { target, changes: edit }, Vec::new(), false);
-    google.fail_next(Method::Patch, 412, r#"{"error":{"code":412,"message":"Precondition Failed"}}"#);
+    google.answer_next(Method::Patch, refusing(412, "conditionNotMet", "Precondition Failed"));
     let answer = perform(&google, &update).unwrap();
     let emails: Vec<&str> = answer.events[0].attendees.iter().map(|guest| guest.email.as_str()).collect();
     assert_eq!(emails, ["ploy@example.com", "som@example.com", "anan@example.com"]);
@@ -165,7 +166,7 @@ fn guests_change_over_the_latest_list_written_only_if_nobody_changed_it_since() 
     assert!(patch.headers.iter().any(|(name, _)| *name == "If-Match"));
 
     for _ in 0..MOST_RACES {
-        google.fail_next(Method::Patch, 412, "{}");
+        google.answer_next(Method::Patch, refusing(412, "conditionNotMet", "Precondition Failed"));
     }
     assert!(matches!(perform(&google, &update), Err(CallError::Trouble(_))));
 
@@ -258,7 +259,7 @@ fn an_event_moves_to_another_calendar_once() {
 
     google.put(PRIMARY, json!({ "id": "dinner", "summary": "Dinner", "start": { "date": "2026-12-08" } }));
     let dinner = EventId { calendar: MINE, event: "dinner".to_owned(), instance: None };
-    google.lose_next_answer();
+    google.lose_answer_to(Method::Post);
     let moving = Work::Move { event: dinner, to: SHARED };
     assert!(perform(&google, &call(moving.clone(), Vec::new(), false)).is_err());
     let answer = perform(&google, &call(moving, Vec::new(), true)).unwrap();

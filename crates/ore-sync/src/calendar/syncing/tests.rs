@@ -15,6 +15,7 @@ use serde_json::json;
 
 use super::{EXTRAS_EVERY, Syncing, Turn};
 use crate::calendar::{CalendarSession, Job, run};
+use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session};
 
 const ACCOUNT: AccountId = AccountId(1);
@@ -232,7 +233,7 @@ fn a_change_google_calendar_refuses_is_kept_for_the_person_and_said_why() {
     let event = new_event(&calendar, time, &mut || 9);
     store.apply(CalendarIntent::Create { event: Box::new(event), notify: false }, now(), || 7).unwrap();
     let why = "You need to have writer access to this calendar.";
-    google.fail_next(Method::Post, 403, &json!({ "error": { "code": 403, "message": why } }).to_string());
+    google.answer_next(Method::Post, refusing(403, "requiredAccessLevel", why));
     let job = syncing.wake(&mut store, now() + HOLD);
     let setbacks = drive(&mut syncing, &mut store, &mut session(&google), job, now() + HOLD);
     assert!(matches!(&setbacks[..], [Setback::NotSaved { reason, .. }] if reason == why), "{setbacks:?}");
@@ -246,7 +247,7 @@ fn a_calendar_that_cant_be_read_lets_the_others_be_and_says_why() {
     let list = syncing.wake(&mut store, later).unwrap();
     let mut session = session(&google);
     let read_mine = syncing.finished(&mut store, run(&mut session, list), later).job.unwrap();
-    google.fail_next(Method::Get, 404, "{}");
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
     let rest = syncing.finished(&mut store, run(&mut session, read_mine), later).job;
     assert!(matches!(&rest, Some(Job::Read { calendar, .. }) if calendar.id == SHARED));
     drive(&mut syncing, &mut store, &mut session, rest, later);
@@ -264,7 +265,7 @@ fn a_failure_that_stops_everything_pauses_with_the_changes_asked_again_later() {
     let time = EventTime::timed(at("2026-12-10T07:00:00Z"), at("2026-12-10T08:00:00Z"), None);
     let event = new_event(&calendar, time, &mut || 11);
     store.apply(CalendarIntent::Create { event: Box::new(event), notify: false }, now(), || 7).unwrap();
-    google.fail_next(Method::Post, 503, r#"{"error":{"code":503,"message":"Backend Error"}}"#);
+    google.answer_next(Method::Post, refusing(503, "backendError", "Backend Error"));
     let asked_at = now() + HOLD;
     let job = syncing.wake(&mut store, asked_at);
     assert!(drive(&mut syncing, &mut store, &mut session(&google), job, asked_at).is_empty());
@@ -321,7 +322,7 @@ fn a_stretch_that_cant_be_read_is_asked_again_when_the_person_goes_back() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
     let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
-    google.fail_next(Method::Get, 404, "{}");
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
     let job = syncing.look_back(&mut store, week, now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert_eq!(syncing.state().unread(), [], "the calendar is no less in step");
@@ -390,7 +391,7 @@ fn a_search_asks_once_for_each_run_of_words() {
 fn a_calendar_that_cant_be_searched_fails_the_search_and_its_calendar_stays_in_step() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
-    google.fail_next(Method::Get, 404, "{}");
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
     let job = syncing.search(&mut store, kickoff(), now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert!(matches!(syncing.searched(&kickoff()), Some(Searched::Failed(ServerError::Refused(_)))));
@@ -408,7 +409,7 @@ fn a_calendar_that_cant_be_searched_fails_the_search_and_its_calendar_stays_in_s
 fn a_search_while_the_account_cant_reach_google_calendar_fails_at_once_with_why() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
-    google.fail_next(Method::Get, 503, "{}");
+    google.answer_next(Method::Get, refusing(503, "backendError", "Backend Error"));
     let job = syncing.search(&mut store, kickoff(), now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     let paused = syncing.searched(&kickoff());
@@ -464,7 +465,7 @@ fn a_calendar_google_wont_add_leaves_the_others_in_step_and_says_why() {
 fn a_calendar_added_while_paused_is_tried_again_and_while_signed_out_fails_at_once() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
-    google.fail_next(Method::Get, 503, "{}");
+    google.answer_next(Method::Get, refusing(503, "backendError", "Backend Error"));
     let job = syncing.handle(&mut store, SyncEvent::Refresh, now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert!(matches!(syncing.state(), State::Paused { .. }));

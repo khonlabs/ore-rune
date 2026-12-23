@@ -8,7 +8,8 @@ sources:
 เกี่ยวข้อง: [Sync ปฏิทิน](sync.md), [Gmail API](../sync/gmail.md)
 
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
-  ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
+  ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`,
+  409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
   - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
     `calendar.calendarlist` (รายชื่อ สี การซ่อน การแจ้งเตือนของปฏิทิน), `calendar.settings.readonly` (ความยาว event ตั้งต้น
     ฯลฯ), `calendar.events.freebusy` (เวลาไม่ว่างของคนที่เชิญ บนปฏิทินที่ account เห็นได้) — แคบกว่า `calendar` ที่แชร์และลบ
@@ -49,6 +50,12 @@ sources:
     ครั้ง); `mapping::busy` อ่านคำตอบตาม id ที่ถาม (ไม่สนตัวพิมพ์): มี `errors` หรือไม่มีในคำตอบ = `Unknown`, เวลาที่อ่านไม่ได้ =
     `Garbled`. 403 ที่ไม่อนุญาต (sign in ก่อนมี scope) = `Refused("Google didn’t let Ore see when people are busy: sign in
     again, and allow it.")`: หยุดแค่คำถามนี้ ปฏิทินทำงานต่อ
-  - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http`: รายชื่อ, event ต่อปฏิทิน, เลขการ
-    เปลี่ยนเป็น sync token (`forget_tokens`), instance ที่ series สร้าง (`<series>_<start>`), patch แบบ merge + etag, move,
-    `page_by`, `fail_next(method, …)`, `lose_next_answer`
+  - event ที่ซ้ำต้องบอก zone ที่มันนับ (`timeZone` ของทั้งเริ่มและจบ) ไม่งั้น Google ปฏิเสธ ("Missing time zone definition for start
+    time."): store เติมให้ตอน event เริ่มซ้ำหรือเปลี่ยนเวลา (ดู [แก้ปฏิทิน](changing-events.md))
+  - สิ่งที่เอกสารไม่บอกและ Ore (กับ `testing::GoogleCalendar`) ทำตามที่เชื่อ — ลองกับ service จริงเมื่อมีโอกาส แล้วแก้ที่นี่: คำตอบต่อ
+    ทั้ง series ไปถึงทุก instance ที่ยังอยู่ รวมที่ตอบแยกไว้
+  - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http` ที่ตั้งใจให้เข้มเท่าของจริง: ปฏิเสธ event ที่ Google
+    ไม่รับด้วยเหตุผลของมัน (`testing/checks.rs`: id, zone ของ series, ชนิดของ `UNTIL`, การเตือน, kind บนปฏิทินที่ไม่ใช่ primary …),
+    token ของรายชื่อไม่บอกสิ่งที่เจ้าของเปลี่ยน (`change_calendar`), event ที่ยกเลิกมาแค่ id กับที่ของมัน, series ที่
+    เปลี่ยนทิ้งแถวของ instance ที่ไม่วางแล้ว (มาเป็นยกเลิกที่มีแค่ id), หน้าของ list ชี้ตำแหน่ง และ sync token นับจากหน้าแรก.
+    ของ test เอง: `answer_next(method, …)`, `lose_answer_to(method)` (ทำแล้วแต่คำตอบไม่มา), `forget_tokens`

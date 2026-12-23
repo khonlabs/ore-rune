@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::testing::{GoogleCalendar, session};
 use super::*;
+use crate::google::testing::{answer, refusing};
 
 const PRIMARY: &str = "me@gmail.com";
 
@@ -91,13 +92,13 @@ fn calendars_not_allowed_wait_for_sign_in_and_settings_not_allowed_are_gone_with
         "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
     let google = GoogleCalendar::new();
     let mut session = session(&google);
-    google.fail_next(Method::Get, 403, denied);
+    google.answer_next(Method::Get, answer(403, denied));
     let refused = session.calendars(None).unwrap_err();
     let allow = "Google didn’t let Ore see and change this account’s calendars: sign in again, and allow it.";
     assert_eq!(refused, ServerError::SignInRefused(allow.to_owned()));
     assert!(refused.stops_all());
 
-    google.fail_next(Method::Get, 403, denied);
+    google.answer_next(Method::Get, answer(403, denied));
     let refused = session.settings().unwrap_err();
     assert_eq!(refused, ServerError::Refused("Google didn’t let Ore see this account’s calendar settings.".to_owned()));
     assert!(!refused.stops_all(), "the calendar goes on without them");
@@ -193,7 +194,7 @@ fn a_calendar_google_has_none_of_by_that_id_is_refused_for_the_person() {
     let google = GoogleCalendar::new();
     let refused = session(&google).subscribe("nobody@example.com").unwrap_err();
     assert_eq!(refused, ServerError::Refused(crate::calendar::NOT_FOUND.to_owned()));
-    google.fail_next(Method::Post, 503, r#"{"error":{"code":503,"message":"Backend Error"}}"#);
+    google.answer_next(Method::Post, refusing(503, "backendError", "Backend Error"));
     assert!(session(&google).subscribe("nobody@example.com").unwrap_err().stops_all());
 }
 
@@ -236,7 +237,7 @@ fn busy_times_not_allowed_are_refused_without_stopping_the_calendars() {
     let denied = r#"{"error":{"code":403,"message":"Request had insufficient authentication scopes.",
         "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
     let google = GoogleCalendar::new();
-    google.fail_next(Method::Post, 403, denied);
+    google.answer_next(Method::Post, answer(403, denied));
     let window = Window::new(at("2026-12-07T02:00:00Z"), at("2026-12-07T09:00:00Z"));
     let query = BusyQuery { people: vec![PRIMARY.to_owned()], window };
     let refused = session(&google).busy(&query).unwrap_err();
