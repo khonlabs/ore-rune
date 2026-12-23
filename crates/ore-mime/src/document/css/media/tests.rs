@@ -1,9 +1,16 @@
+use super::super::conditions::MAX_DEPTH;
 use super::*;
 
-/// Where `list` holds: in a light reading, then in a dark one.
+/// Where `list` holds: in a light window 700 pixels wide, then in a dark one.
 fn holds(list: &str) -> (bool, bool) {
     let media = Media::of(list);
-    (media.holds(ColorScheme::Light), media.holds(ColorScheme::Dark))
+    let window = |scheme| Window { scheme, width: Px::new(700.0) };
+    (media.holds(window(ColorScheme::Light)), media.holds(window(ColorScheme::Dark)))
+}
+
+/// Whether `list` holds in a light window `width` pixels wide.
+fn holds_at(list: &str, width: f32) -> bool {
+    Media::of(list).holds(Window { scheme: ColorScheme::Light, width: Px::new(width) })
 }
 
 const LIGHT: (bool, bool) = (true, false);
@@ -39,20 +46,44 @@ fn the_medium_and_a_scheme_alone_hold_in_either() {
 }
 
 #[test]
-fn a_query_asking_what_a_page_read_for_any_width_doesnt_know_never_holds() {
+fn a_narrow_layout_applies_to_narrow_windows_alone() {
+    for list in ["only screen and (max-width: 600px)", "(width <= 600px)", "(max-device-width:37.5em)"] {
+        assert!(holds_at(list, 600.0) && !holds_at(list, 600.5), "{list}");
+    }
+    assert!(!holds_at("(width < 600px)", 600.0) && holds_at("(width < 600px)", 599.5));
+    for list in ["screen and (min-width:480px)", "(480px <= width)", "not (max-width: 479.98px)"] {
+        assert!(holds_at(list, 480.0) && !holds_at(list, 479.9), "{list}");
+    }
+    let between = "(min-width: 480px) and (max-width: 700px)";
+    for list in [between, "(480px <= width <= 700px)"] {
+        assert_eq!([400.0, 480.0, 700.0, 701.0].map(|width| holds_at(list, width)), [false, true, true, false]);
+    }
+    assert_eq!(holds("(prefers-color-scheme: dark) and (max-width: 700px)"), DARK);
+    let widths: Vec<f32> = Media::of(between).widths().into_iter().map(Px::get).collect();
+    assert_eq!(widths, [480.0, 700.0 + 1.0 / 64.0], "where windows are told apart");
+}
+
+#[test]
+fn a_window_is_a_screen_with_a_mouse_and_a_sharp_still_display() {
+    for list in
+        ["(hover)", "(pointer: fine)", "(-webkit-min-device-pixel-ratio: 2)", "(prefers-reduced-motion: no-preference)"]
+    {
+        assert_eq!(holds(list), EITHER, "{list}");
+    }
+    for list in
+        ["(hover: none)", "(pointer: coarse)", "(prefers-reduced-motion)", "print", "not screen", "(monochrome)"]
+    {
+        assert_eq!(holds(list), NEVER, "{list}");
+    }
+}
+
+#[test]
+fn a_query_that_cant_be_read_never_holds_turned_round_or_not() {
     for list in [
-        // A phone's layout, an older mail program's, or a printout.
-        "only screen and (max-width: 600px)",
-        "screen and (min-width:480px)",
-        "(width >= 600px)",
-        "(prefers-color-scheme: dark) and (max-width: 600px)",
-        "screen and (-webkit-min-device-pixel-ratio: 2)",
-        "print",
-        "not screen",
-        // Unknown stays unknown when turned round.
-        "not all and (max-width: 600px)",
-        "not (max-width: 600px)",
-        // What can't be read.
+        "(aspect-lunch: 2)",
+        "not (aspect-lunch: 2)",
+        "not all and (aspect-lunch: 2)",
+        "(max-width: 600)",
         "(prefers-color-scheme: dim)",
         "(prefers-color-scheme: dark",
         "screen and",
@@ -68,18 +99,22 @@ fn a_query_asking_what_a_page_read_for_any_width_doesnt_know_never_holds() {
 
 #[test]
 fn an_unknown_feature_beside_a_true_one_in_an_or_holds() {
-    assert_eq!(holds("(max-width: 600px) or (prefers-color-scheme: dark)"), DARK);
-    assert_eq!(holds("(max-width: 600px), (prefers-color-scheme: dark)"), DARK);
-    assert_eq!(holds("(max-width: 600px) and (prefers-color-scheme: dark)"), NEVER);
+    assert_eq!(holds("(aspect-lunch: 2) or (prefers-color-scheme: dark)"), DARK);
+    assert_eq!(holds("(aspect-lunch: 2), (prefers-color-scheme: dark)"), DARK);
+    assert_eq!(holds("(aspect-lunch: 2) and (prefers-color-scheme: dark)"), NEVER);
     // False beside unknown in an `and` is false, and turned round holds.
-    assert_eq!(holds("not ((max-width: 600px) and (prefers-color-scheme: dark))"), LIGHT);
+    assert_eq!(holds("not ((aspect-lunch: 2) and (prefers-color-scheme: dark))"), LIGHT);
 }
 
 #[test]
 fn nested_media_hold_where_both_do() {
     let dark = Media::of("(prefers-color-scheme: dark)");
-    assert_eq!(Media::of("screen").within(dark), dark);
-    assert!(Media::of("(prefers-color-scheme: light)").within(dark).never());
+    let both = Media::of("(max-width: 600px)").within(&dark);
+    let window = |scheme, width| Window { scheme, width: Px::new(width) };
+    assert!(both.holds(window(ColorScheme::Dark, 400.0)));
+    assert!(!both.holds(window(ColorScheme::Light, 400.0)) && !both.holds(window(ColorScheme::Dark, 800.0)));
+    assert!(dark.holds_at_any_width(ColorScheme::Dark) && !both.holds_at_any_width(ColorScheme::Dark));
+    assert!(Media::of("(prefers-color-scheme: light)").within(&dark).never());
     assert!(!Media::ALL.never());
 }
 

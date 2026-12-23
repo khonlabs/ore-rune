@@ -1,0 +1,8 @@
+page 640 60
+box 8 8 624 44
+box 420 8 200 44
+text 428 27 175 14 "Written first, drawn at the"
+text 428 41 32.2 14 "right"
+box 20 8 400 44
+text 28 27 369.61 14 "Written second, and drawn at the left where there is room"
+text 28 41 105.7 14 "for both of them"

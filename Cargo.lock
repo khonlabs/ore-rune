@@ -1771,6 +1771,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-layout"
+version = "0.1.16"
+dependencies = [
+ "ore-core",
+ "ore-mime",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "ore-mime"
 version = "0.1.16"
 dependencies = [
@@ -1814,6 +1823,8 @@ name = "ore-page"
 version = "0.1.16"
 dependencies = [
  "ore-core",
+ "ore-layout",
+ "ore-mime",
  "ore-ui",
  "rune",
  "rune-kit",

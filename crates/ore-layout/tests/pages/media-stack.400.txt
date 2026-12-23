@@ -1,0 +1,7 @@
+page 400 100
+box 8 8 384 84
+box 8 8 384 58
+text 8 38 161.02 28 "First column"
+text 8 57 71.41 14 "Words of it"
+box 8 66 384 26
+text 8 83 90.31 14 "Second column"

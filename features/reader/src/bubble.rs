@@ -16,6 +16,7 @@ use std::f32::consts::PI;
 use ore_core::chat::{Bubble, Side};
 use ore_core::document::fresh;
 use ore_core::{Message, MessageId};
+use ore_page::{Amount, Room};
 use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
@@ -30,13 +31,28 @@ const BRIEF: usize = 1_200;
 /// reader.
 const GUTTER: f32 = 12.0 * space::GRID;
 
+/// The room between a bubble's sides and what is in it.
+const INSET: f32 = space::MD;
+
+/// How wide what a bubble says may be in a row `width` wide: the person's `own` has no face beside it.
+fn room(width: f32, own: bool) -> f32 {
+    let face = if own { 0.0 } else { widgets::AVATAR + space::SM };
+    (width - face - space::SM - GUTTER - 2.0 * INSET).max(0.0)
+}
+
 /// The key of `message`'s bubble, as the chat's rows know it.
 pub(crate) fn key(message: MessageId) -> String {
     format!("reader-bubble-{}", message.0)
 }
 
-/// `bubble`'s row in the chat of `open`.
-pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, scheme: &Scheme) -> El {
+/// `bubble`'s row in the chat of `open`, `width` points wide, or not laid out yet.
+pub(crate) fn view<H: ReaderHost>(
+    host: &H,
+    bubble: Bubble,
+    open: MessageId,
+    width: Option<f32>,
+    scheme: &Scheme,
+) -> El {
     let Some(message) = host.store().message(bubble.message) else { return el().key(key(bubble.message)) };
     let k = &scheme.kit;
     let id = message.id;
@@ -50,14 +66,16 @@ pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, sch
     if unfold == Some(Unfold::Whole) {
         inside = inside.children(card::addresses(message, k)).children(scheduled::banner(host, message, scheme));
     }
-    inside =
-        inside.child(content(host, message, unfold, scheme)).child(footer(host, message, outgoing, unfold, scheme));
+    let room = width.map(|width| room(width, outgoing));
+    inside = inside
+        .child(content(host, message, unfold, room, scheme))
+        .child(footer(host, message, outgoing, unfold, scheme));
 
     let balloon = col()
         .key(format!("reader-bubble-{}-balloon", id.0))
         .shrink()
         .min_w(0.0)
-        .px(space::MD)
+        .px(INSET)
         .py(space::SM)
         .radius(k.radius.lg)
         .child(inside);
@@ -116,8 +134,15 @@ fn sender<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Op
     line
 }
 
-/// What `message` says, as far as `unfold` goes, and the files it came with.
-fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, scheme: &Scheme) -> El {
+/// What `message` says, as far as `unfold` goes and in the `room` its bubble has once that is known,
+/// and the files it came with.
+fn content<H: ReaderHost>(
+    host: &H,
+    message: &Message,
+    unfold: Option<Unfold>,
+    room: Option<f32>,
+    scheme: &Scheme,
+) -> El {
     let k = &scheme.kit;
     let id = message.id;
     let mut content = col().w_full().gap(space::SM).children(crate::blocking::banner(host, message, scheme));
@@ -134,7 +159,8 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
             if document.has_remote_images() && !crate::loads_remote_images(host, id) {
                 content = content.child(card::remote_images_withheld::<H>(id, scheme));
             }
-            let page = body::shown(document, k);
+            let Some(room) = room else { return content };
+            let page = body::shown(host, document, room, k);
             let said = fresh(page);
             if said.is_empty() && !message.has_files() {
                 content = content.child(
@@ -142,13 +168,11 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
                 );
             } else if !said.is_empty() {
                 // Unfolded either way, all it says shows.
-                match unfold.map_or_else(|| said.brief(BRIEF), |_| None) {
-                    Some(brief) => {
-                        content = content
-                            .child(body::view_blocks(host, id, page, said.blocks().take(brief), scheme))
-                            .child(show_more::<H>(id, k));
-                    }
-                    None => content = content.child(body::view_fresh(host, id, page, &said, scheme)),
+                let brief = if unfold.is_none() { said.brief(BRIEF) } else { None };
+                let amount = brief.map_or(Amount::Fresh, Amount::Brief);
+                content = content.child(body::view(host, id, document, amount, Room::Within(room), scheme));
+                if brief.is_some() {
+                    content = content.child(show_more::<H>(id, k));
                 }
             }
         }

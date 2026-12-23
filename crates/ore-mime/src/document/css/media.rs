@@ -1,229 +1,271 @@
-//! Media queries (`@media screen and (prefers-color-scheme: dark)`): in which colour schemes the
-//! rules inside one apply.
+//! Media queries (`@media screen and (max-width: 600px)`): in which windows the rules inside one
+//! apply.
 //!
-//! A page is read once for every width the reader can take, on a screen, in a colour scheme. A
-//! query holds where everything it asks is known then: the medium (`all`, `screen`) and the colour
-//! scheme the page is read in (`prefers-color-scheme`). Anything else it asks (width, height,
-//! orientation, resolution, pointer…) is unknown, as Media Queries Level 4 has a feature it doesn't
-//! know be, and so is a query that can't be read; a query that comes to unknown doesn't hold. Such
-//! rules lay a page out for a phone or for one mail program, not for the page as read here.
-//!
-//! Reading is linear in the query's length: brackets are looked into at most [`MAX_DEPTH`] deep.
+//! A page is read on a screen, in a window's colour scheme and at its width ([`Window`]), by someone
+//! with a mouse and a still, sharp display. A query is read once and asked for each window the page
+//! is read for; what it asks that Ore doesn't know is neither true nor false ([`Condition`]), and a
+//! query that comes to neither doesn't hold.
 
-use ore_core::document::ColorScheme;
+use std::rc::Rc;
 
+use ore_core::document::{ColorScheme, Px, Window};
+
+use super::conditions::{self, Condition, Piece, Truth};
 use super::split_outside;
+use super::values::{Dimension, Scale, WINDOW_HEIGHT, dimension, number};
 
-/// The deepest brackets in a query are looked into; deeper ones are unknown.
-const MAX_DEPTH: usize = 8;
+/// The size `em` is in a query, whatever the page's own text: a browser's.
+const EM: Scale = Scale { font: 16.0, window: 0.0 };
 
-/// In which colour schemes a media query list holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The longest query list read, in bytes, many times any page's: the widths it names are each asked
+/// of every query in it.
+const MAX_LENGTH: usize = 2048;
+
+/// A media query list, and those of the `@media` rules it is inside: it holds where they all do.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Media {
-    light: bool,
-    dark: bool,
+    lists: Vec<Rc<[Condition<Feature>]>>,
+}
+
+/// What a query asks of the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Feature {
+    Scheme(ColorScheme),
+    /// Its width is at least so wide.
+    AtLeast(Px),
+    /// It is narrower than that.
+    Under(Px),
 }
 
 impl Media {
-    /// Outside every `@media`: in either scheme.
-    pub const ALL: Self = Self { light: true, dark: true };
+    /// Outside every `@media`: in any window.
+    pub const ALL: Self = Self { lists: Vec::new() };
 
-    /// The media query list `list`: an `@media` rule's prelude.
+    /// The media query list `list`: an `@media` rule's prelude. An empty one narrows nothing.
     pub fn of(list: &str) -> Self {
         let list = list.to_ascii_lowercase();
-        Self { light: holds(&list, ColorScheme::Light), dark: holds(&list, ColorScheme::Dark) }
+        if list.trim().is_empty() {
+            return Self::ALL;
+        }
+        if list.len() > MAX_LENGTH {
+            return Self { lists: vec![Rc::from([Condition::Is(Truth::Unknown)])] };
+        }
+        Self { lists: vec![split_outside(&list, ',').map(query).collect()] }
     }
 
     /// An `@media` of `self` inside one of `outer`: where both hold.
-    pub fn within(self, outer: Self) -> Self {
-        Self { light: self.light && outer.light, dark: self.dark && outer.dark }
+    pub fn within(self, outer: &Self) -> Self {
+        Self { lists: outer.lists.iter().cloned().chain(self.lists).collect() }
     }
 
-    pub fn holds(self, scheme: ColorScheme) -> bool {
-        match scheme {
-            ColorScheme::Light => self.light,
-            ColorScheme::Dark => self.dark,
+    pub fn holds(&self, window: Window) -> bool {
+        let holds = |feature: &Feature| match *feature {
+            Feature::Scheme(scheme) => window.scheme == scheme,
+            Feature::AtLeast(width) => window.width >= width,
+            Feature::Under(width) => window.width < width,
+        };
+        self.lists.iter().all(|list| list.iter().any(|query| query.truth(&holds) == Truth::True))
+    }
+
+    /// Whether it holds in a window of `scheme`, however wide.
+    pub fn holds_at_any_width(&self, scheme: ColorScheme) -> bool {
+        self.widths()
+            .into_iter()
+            .chain([Px::ZERO, Window::wide(scheme).width])
+            .all(|width| self.holds(Window { scheme, width }))
+    }
+
+    /// Whether it holds in no window: the rules inside never apply.
+    pub fn never(&self) -> bool {
+        let widths = self.widths().into_iter().chain([Px::ZERO]);
+        let mut windows =
+            widths.flat_map(|width| [ColorScheme::Light, ColorScheme::Dark].map(|scheme| Window { scheme, width }));
+        !windows.any(|window| self.holds(window))
+    }
+
+    /// The widths it tells windows apart at: the narrowest of each that is on the wide side.
+    pub fn widths(&self) -> Vec<Px> {
+        let mut widths = Vec::new();
+        for query in self.lists.iter().flat_map(|list| list.iter()) {
+            query.each_feature(&mut |feature| match feature {
+                Feature::AtLeast(width) | Feature::Under(width) => widths.push(*width),
+                Feature::Scheme(_) => {}
+            });
         }
+        widths
     }
-
-    /// Whether it holds in no scheme: the rules inside never apply.
-    pub fn never(self) -> bool {
-        !self.light && !self.dark
-    }
-}
-
-/// Whether the query list `list` (in lowercase) holds for a page read in `scheme`: one of its
-/// queries does. An empty list holds, as no query narrows it.
-fn holds(list: &str, scheme: ColorScheme) -> bool {
-    list.trim().is_empty() || split_outside(list, ',').any(|query| self::query(query, scheme) == Truth::True)
-}
-
-/// What a media query comes to: true, false, or unknown where it asks what isn't known or can't be
-/// read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Truth {
-    True,
-    False,
-    Unknown,
-}
-
-impl Truth {
-    fn of(value: bool) -> Self {
-        if value { Self::True } else { Self::False }
-    }
-
-    fn not(self) -> Self {
-        match self {
-            Self::True => Self::False,
-            Self::False => Self::True,
-            Self::Unknown => Self::Unknown,
-        }
-    }
-
-    fn and(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::False, _) | (_, Self::False) => Self::False,
-            (Self::True, Self::True) => Self::True,
-            _ => Self::Unknown,
-        }
-    }
-
-    fn or(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::True, _) | (_, Self::True) => Self::True,
-            (Self::False, Self::False) => Self::False,
-            _ => Self::Unknown,
-        }
-    }
-}
-
-/// A word of a query, or what a pair of brackets holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Piece<'a> {
-    Word(&'a str),
-    Group(&'a str),
 }
 
 /// One query: `[not | only] <medium> [and <condition>]`, or a condition alone.
-fn query(text: &str, scheme: ColorScheme) -> Truth {
-    let Some(pieces) = pieces(text) else { return Truth::Unknown };
+fn query(text: &str) -> Condition<Feature> {
+    let Some(pieces) = conditions::pieces(text) else { return Condition::Is(Truth::Unknown) };
     match pieces.as_slice() {
         [Piece::Word(modifier @ ("not" | "only")), Piece::Word(medium), rest @ ..] => {
-            let truth = self::medium(medium).and(after_medium(rest, scheme));
-            if *modifier == "not" { truth.not() } else { truth }
+            let query = Condition::All(vec![self::medium(medium), after_medium(rest)]);
+            if *modifier == "not" { Condition::Not(Box::new(query)) } else { query }
         }
-        [Piece::Word(medium), rest @ ..] if *medium != "not" => self::medium(medium).and(after_medium(rest, scheme)),
-        _ => condition(&pieces, true, scheme, 0),
+        [Piece::Word(medium), rest @ ..] if *medium != "not" => {
+            Condition::All(vec![self::medium(medium), after_medium(rest)])
+        }
+        _ => conditions::condition(&pieces, true, &feature, 0),
     }
 }
 
 /// Whether the reader is the medium `name`: a screen, which `all` takes in too.
-fn medium(name: &str) -> Truth {
-    match name {
+fn medium(name: &str) -> Condition<Feature> {
+    Condition::Is(match name {
         "all" | "screen" => Truth::True,
         // Words that can't name one: the query is not one.
         "not" | "only" | "and" | "or" | "layer" => Truth::Unknown,
         _ => Truth::False,
-    }
+    })
 }
 
 /// What follows the medium: nothing, or `and` and a condition without `or`.
-fn after_medium(pieces: &[Piece], scheme: ColorScheme) -> Truth {
+fn after_medium(pieces: &[Piece]) -> Condition<Feature> {
     match pieces {
-        [] => Truth::True,
-        [Piece::Word("and"), rest @ ..] => condition(rest, false, scheme, 0),
-        _ => Truth::Unknown,
+        [] => Condition::Is(Truth::True),
+        [Piece::Word("and"), rest @ ..] => conditions::condition(rest, false, &feature, 0),
+        _ => Condition::Is(Truth::Unknown),
     }
 }
 
-/// `not (…)`, or bracketed tests joined all by `and` or, where `or` is allowed, all by `or`.
-fn condition(pieces: &[Piece], or: bool, scheme: ColorScheme, depth: usize) -> Truth {
-    let (first, rest) = match pieces {
-        [Piece::Word("not"), Piece::Group(inner)] => return in_brackets(inner, scheme, depth).not(),
-        [Piece::Group(first), rest @ ..] => (in_brackets(first, scheme, depth), rest),
-        _ => return Truth::Unknown,
+/// A media feature: `prefers-color-scheme: dark`, `max-width: 600px`, `400px <= width <= 700px`, or
+/// a name alone, which holds where it is anything but none.
+fn feature(text: &str) -> Condition<Feature> {
+    if text.contains(['<', '>', '=']) {
+        return range(text).unwrap_or(Condition::Is(Truth::Unknown));
+    }
+    let (name, value) = match text.split_once(':') {
+        Some((name, value)) => (name.trim(), Some(value.trim())),
+        None => (text.trim(), None),
     };
-    let joiner = match rest.first() {
-        None => return first,
-        Some(Piece::Word(joiner @ "and")) => *joiner,
-        Some(Piece::Word(joiner @ "or")) if or => *joiner,
-        Some(_) => return Truth::Unknown,
+    let is = |truth: bool| Condition::Is(Truth::of(truth));
+    let one_of = |held: &str, others: &[&str]| match value {
+        None => is(held != "none"),
+        Some(value) if value == held => is(true),
+        Some(value) if others.contains(&value) => is(false),
+        Some(_) => Condition::Is(Truth::Unknown),
     };
-    let mut truth = first;
-    for pair in rest.chunks(2) {
-        // Joiners mixed, or one without its test: the condition can't be read.
-        let [Piece::Word(word), Piece::Group(inner)] = pair else { return Truth::Unknown };
-        if *word != joiner {
-            return Truth::Unknown;
-        }
-        let next = in_brackets(inner, scheme, depth);
-        truth = if joiner == "and" { truth.and(next) } else { truth.or(next) };
-    }
-    truth
-}
-
-/// What a pair of brackets holds: a condition of its own, or a media feature.
-fn in_brackets(inner: &str, scheme: ColorScheme, depth: usize) -> Truth {
-    if depth >= MAX_DEPTH {
-        return Truth::Unknown;
-    }
-    match pieces(inner) {
-        Some(pieces) if matches!(pieces.first(), Some(Piece::Group(_) | Piece::Word("not"))) => {
-            condition(&pieces, true, scheme, depth + 1)
-        }
-        Some(_) => feature(inner, scheme),
-        None => Truth::Unknown,
-    }
-}
-
-/// A media feature: `prefers-color-scheme: dark`, or its name alone, which holds whatever the
-/// scheme. Every other feature, and every range, is unknown.
-fn feature(text: &str, scheme: ColorScheme) -> Truth {
-    match text.split_once(':') {
-        Some((name, value)) if name.trim() == "prefers-color-scheme" => match value.trim() {
-            "light" => Truth::of(scheme == ColorScheme::Light),
-            "dark" => Truth::of(scheme == ColorScheme::Dark),
-            _ => Truth::Unknown,
+    match name {
+        "prefers-color-scheme" => match value {
+            None => is(true),
+            Some("light") => Condition::Feature(Feature::Scheme(ColorScheme::Light)),
+            Some("dark") => Condition::Feature(Feature::Scheme(ColorScheme::Dark)),
+            Some(_) => Condition::Is(Truth::Unknown),
         },
-        None if text.trim() == "prefers-color-scheme" => Truth::True,
-        _ => Truth::Unknown,
+        "width" | "device-width" => match value {
+            None => is(true),
+            Some(value) => width(value).map_or(Condition::Is(Truth::Unknown), exactly),
+        },
+        "min-width" | "min-device-width" => bound(value, at_least),
+        "max-width" | "max-device-width" => bound(value, at_most),
+        "min-height" | "min-device-height" => {
+            bound(value, |least| Condition::Is(Truth::of(least.get() <= WINDOW_HEIGHT)))
+        }
+        "max-height" | "max-device-height" => {
+            bound(value, |most| Condition::Is(Truth::of(most.get() >= WINDOW_HEIGHT)))
+        }
+        "orientation" => one_of("landscape", &["portrait"]),
+        "hover" | "any-hover" => one_of("hover", &["none"]),
+        "pointer" | "any-pointer" => one_of("fine", &["none", "coarse"]),
+        "scripting" => one_of("none", &["enabled", "initial-only"]),
+        "prefers-reduced-motion" | "prefers-contrast" | "prefers-reduced-transparency" => {
+            // Said alone it asks whether the person prefers less of it.
+            if value.is_none() { is(false) } else { one_of("no-preference", &["reduce", "more", "less", "custom"]) }
+        }
+        "forced-colors" | "inverted-colors" => one_of("none", &["active", "inverted"]),
+        "display-mode" => one_of("browser", &["standalone", "fullscreen", "minimal-ui"]),
+        "color" | "min-color" | "color-gamut" => is(true),
+        "monochrome" | "grid" => is(value == Some("0")),
+        "min-resolution" | "min-device-pixel-ratio" | "-webkit-min-device-pixel-ratio" => {
+            sharpness(value, |n| n <= 2.0)
+        }
+        "max-resolution" | "max-device-pixel-ratio" | "-webkit-max-device-pixel-ratio" => {
+            sharpness(value, |n| n >= 2.0)
+        }
+        _ => Condition::Is(Truth::Unknown),
     }
 }
 
-/// `text`'s words and bracketed groups, in order; `None` when its brackets don't pair.
-fn pieces(text: &str) -> Option<Vec<Piece<'_>>> {
-    let mut pieces = Vec::new();
-    let mut rest = text.trim_start();
-    while !rest.is_empty() {
-        if let Some(inner) = rest.strip_prefix('(') {
-            let close = closing(inner)?;
-            pieces.push(Piece::Group(&inner[..close]));
-            rest = &inner[close + 1..];
-        } else {
-            let end = rest.find(|c: char| c.is_whitespace() || c == '(' || c == ')').unwrap_or(rest.len());
-            if end == 0 {
-                return None;
-            }
-            pieces.push(Piece::Word(&rest[..end]));
-            rest = &rest[end..];
-        }
-        rest = rest.trim_start();
-    }
-    Some(pieces)
+/// `value`, how many pixels of the display there are to one of the page's, tested by `holds`.
+fn sharpness(value: Option<&str>, holds: fn(f32) -> bool) -> Condition<Feature> {
+    let ratio = value.and_then(|value| {
+        let units = [("dppx", 1.0), ("x", 1.0), ("dpi", 96.0), ("dpcm", 96.0 / 2.54)];
+        let unit = units.iter().find_map(|(unit, one)| Some((value.strip_suffix(unit)?, *one)));
+        let (written, one) = unit.unwrap_or((value, 1.0));
+        Some(number(written)? / one)
+    });
+    Condition::Is(ratio.map_or(Truth::Unknown, |ratio| Truth::of(holds(ratio))))
 }
 
-/// Where the bracket opened just before `text` closes, as an index into `text`.
-fn closing(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    for (index, c) in text.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 0 => return Some(index),
-            ')' => depth -= 1,
-            _ => {}
-        }
+/// `[length <] width < length` and its like.
+fn range(text: &str) -> Option<Condition<Feature>> {
+    let mut sides: Vec<&str> = Vec::new();
+    let mut signs: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['<', '>', '=']) {
+        let after = &rest[at + 1..];
+        let length = if after.starts_with('=') { 2 } else { 1 };
+        sides.push(rest[..at].trim());
+        signs.push(&rest[at..at + length]);
+        rest = &rest[at + length..];
     }
-    None
+    sides.push(rest.trim());
+    let is_width = |side: &str| matches!(side, "width" | "device-width");
+    let turned = |sign: &str| match sign {
+        "<" => ">",
+        "<=" => ">=",
+        ">" => "<",
+        ">=" => "<=",
+        _ => "=",
+    };
+    match (sides.as_slice(), signs.as_slice()) {
+        ([name, value], [sign]) if is_width(name) => compared(sign, width(value)?),
+        ([value, name], [sign]) if is_width(name) => compared(turned(sign), width(value)?),
+        ([least, name, most], [first, second]) if is_width(name) => {
+            Some(Condition::All(vec![compared(turned(first), width(least)?)?, compared(second, width(most)?)?]))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the window's width is `sign` `width`.
+fn compared(sign: &str, width: Px) -> Option<Condition<Feature>> {
+    Some(match sign {
+        "<" => Condition::Feature(Feature::Under(width)),
+        "<=" => at_most(width),
+        ">" => Condition::Not(Box::new(at_most(width))),
+        ">=" => at_least(width),
+        "=" => exactly(width),
+        _ => return None,
+    })
+}
+
+fn at_least(width: Px) -> Condition<Feature> {
+    Condition::Feature(Feature::AtLeast(width))
+}
+
+fn at_most(width: Px) -> Condition<Feature> {
+    Condition::Feature(Feature::Under(just_over(width)))
+}
+
+fn exactly(width: Px) -> Condition<Feature> {
+    Condition::All(vec![at_least(width), at_most(width)])
+}
+
+/// The narrowest width wider than `width`.
+fn just_over(width: Px) -> Px {
+    Px::new(width.get() + 1.0 / 64.0)
+}
+
+fn bound(value: Option<&str>, feature: fn(Px) -> Condition<Feature>) -> Condition<Feature> {
+    value.and_then(width).map_or(Condition::Is(Truth::Unknown), feature)
+}
+
+/// A width a query names. One without its unit isn't one, unless it is zero.
+fn width(value: &str) -> Option<Px> {
+    dimension(value).filter(|value| *value != Dimension::Auto)?.in_px(EM).map(Px::new)
 }
 
 #[cfg(test)]

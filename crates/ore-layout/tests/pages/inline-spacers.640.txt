@@ -1,0 +1,10 @@
+page 640 209
+box 8 8 300 139
+text 8 19 36.41 14 "Above"
+text 8 53 86.11 14 "Under twenty"
+text 8 79 83.31 14 "Under twelve"
+box 8 82 300 1
+text 8 94 60.91 14 "Under one"
+text 8 116 72.11 14 "Under eight"
+text 8 144 215.61 14 "Under a line, as six is less than one"
+text 8 198 72.11 14 "After them"

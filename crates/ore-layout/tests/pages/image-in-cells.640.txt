@@ -1,0 +1,16 @@
+page 640 323
+box 8 8 284.7 307
+image 8 8 200 40
+text 208 33.5 53.91 14 "beside it"
+image 8 51 200 41
+text 208 75.5 60.2 14 "as a block"
+image 8 92 200 42
+text 208 117 54.61 14 "in no line"
+image 8 134 200 43
+text 208 159.5 63 14 "at the top"
+image 8 177 200 44
+text 208 203 79.81 14 "in the middle"
+image 58 221 100 45
+text 208 247.5 84.7 14 "centred block"
+image 108 266 100 46
+text 208 294.5 74.2 14 "to the right"

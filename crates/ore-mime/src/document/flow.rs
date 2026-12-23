@@ -1,317 +1,280 @@
-//! The paragraph being written: text appended a piece at a time as a page lays it out, with the
-//! style each piece is set in, the link it is part of, the pictures standing among its words and
-//! the runs its page keeps on one line.
+//! The lines being written in one of a page's boxes: text appended a piece at a time as a page lays
+//! it out, with the style each piece is set in, the link it is part of, the pictures and boxes
+//! standing among its words, and the boxes and unbroken runs its page draws round stretches of it.
+//!
+//! Spaces collapse as CSS collapses them: one where they are written first, across every element
+//! and past the end of none, and none where a line starts or ends. A line break ends its line: the
+//! last one of a box starts no other.
 
 use std::ops::Range;
 
 use ore_core::document::{
-    Atom, Frame, Href, Image, LineHeight, LinkSpan, Style, Styled, Text, TextBox, TextPicture, TextSize, web_addresses,
+    Atom, Block, Border, Heading, Href, Length, LinkSpan, Look, Margin, Stretch, Style, Styled, Text, TextAtom,
+    TextBox, web_addresses,
 };
 
-/// What sets how tall a line of text is: its size and line height.
-type Metrics = (Option<TextSize>, Option<LineHeight>);
+use super::css::WhiteSpace;
 
-fn metrics(style: Style) -> Metrics {
-    (style.size, style.line)
+/// The most inline boxes drawn inside one another: more than any line of mail needs, and a bound on
+/// what every paragraph written inside them all repeats.
+const MAX_BOXES: usize = 8;
+
+/// What a line drawn with nothing on it is written as: as tall as its text, and nothing to see.
+const BLANK: &str = "\u{a0}";
+
+/// The block a run of lines makes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LinesKind {
+    #[default]
+    Paragraph,
+    Heading(u8),
+    Preformatted,
 }
 
-/// What a paragraph comes to once written: see [`Flow::take`].
-#[derive(Debug, PartialEq)]
-pub(crate) enum Written {
-    /// Words, and the pictures and inline boxes standing among them.
-    Text(Text),
-    /// A line that shows nothing but is held open, as a paragraph of a no-break space is: as tall
-    /// as its text.
-    Blank(Text),
-    /// Pictures and inline boxes on a line of their own, with no words beside them.
-    Atoms(Vec<Atom>),
+/// What lines of one paragraph share: how the box they fill is set. Lines set any other way are
+/// another paragraph's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Setting {
+    pub kind: LinesKind,
+    pub base: Style,
+    pub indent: Length,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum AtomKind {
-    Picture(usize),
-    Box(usize),
+/// A place among what is written: so many bytes in, after so many atoms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Mark {
+    byte: usize,
+    atom: usize,
+}
+
+impl Mark {
+    fn to(self, end: Self) -> Stretch {
+        Stretch { bytes: self.byte.min(end.byte)..end.byte, atoms: self.atom..end.atom }
+    }
+}
+
+/// An inline element's box, not closed yet.
+#[derive(Clone, Debug)]
+pub(crate) struct OpenBox {
+    look: Look,
+    /// How the element's own text is set.
+    style: Style,
+    from: Mark,
+    /// Its place among the boxes opened here: those outside it opened before it.
+    order: usize,
+    /// Part of it is in a paragraph before: its first edge is drawn there.
+    goes_on: bool,
 }
 
 /// A paragraph in progress.
 #[derive(Debug, Default)]
 pub(crate) struct Flow {
+    setting: Setting,
     content: String,
     styles: Vec<Styled>,
     links: Vec<LinkSpan>,
-    /// The pictures set among the words, by where they stand.
-    pictures: Vec<TextPicture>,
-    /// Inline boxes (`display: inline-block`) set among the words, by where they stand.
-    boxes: Vec<TextBox>,
-    /// Arrival order of pictures and inline boxes when no words stand beside them.
-    atom_order: Vec<AtomKind>,
-    /// Where the run in `style` started.
-    run_start: usize,
+    atoms: Vec<TextAtom>,
+    /// The boxes closed, each with its place among those opened.
+    boxes: Vec<(usize, TextBox)>,
+    unbroken: Vec<Stretch>,
+    /// The style of what is written now, and where the run in it started.
     style: Style,
+    run_start: usize,
     /// The link open now, and where in this paragraph it started.
     link: Option<(usize, Href)>,
-    /// The runs kept on one line, by where they start.
-    unbroken: Vec<Range<usize>>,
     /// Where the run kept on one line open now started.
-    unbroken_from: Option<usize>,
-    /// Whitespace met since the last text: one space before the next text on the line.
-    space_before: bool,
-    /// Whether anything written shows: see [`Flow::has_text`].
-    shows: bool,
-    /// Whether anything written holds a line open, showing or not: a no-break space or padding
-    /// that takes no room does, as collapsed whitespace doesn't.
-    holds_line: bool,
-    /// The metrics of the text that starts the last line that shows anything.
-    line_metrics: Option<Metrics>,
+    unbroken_from: Option<Mark>,
+    open_boxes: Vec<OpenBox>,
+    opened: usize,
+    /// Something stands on the line being written, so spaces after it show.
+    line_open: bool,
+    /// The last of what stands on it is a space that another falls into.
+    after_space: bool,
 }
 
 impl Flow {
-    /// Appends `text` in `style`. Whitespace shows as one space between words and none at the start
-    /// of a line, unless `keeps_whitespace`; a line break written as CR LF or CR is one `\n` either
-    /// way.
-    pub fn push(&mut self, text: &str, style: Style, keeps_whitespace: bool) {
+    /// How the lines written now are set.
+    pub fn setting(&self) -> Setting {
+        self.setting
+    }
+
+    /// Sets the lines written from now on: before anything is written.
+    pub fn set(&mut self, setting: Setting) {
+        self.setting = setting;
+    }
+
+    /// Whether nothing is written yet that a paragraph would keep: a box with nothing in it is kept
+    /// where its sides take room.
+    pub fn is_empty(&self) -> bool {
+        let takes_room = |look: &Look| {
+            let sides = [(look.border.left, look.padding.left, look.margin.left)];
+            let sides = sides.into_iter().chain([(look.border.right, look.padding.right, look.margin.right)]);
+            sides.into_iter().any(|(border, padding, margin)| {
+                !border.width.is_zero() || !padding.is_zero() || margin != Margin::NONE
+            })
+        };
+        self.content.is_empty() && self.atoms.is_empty() && !self.boxes.iter().any(|(_, boxed)| takes_room(&boxed.look))
+    }
+
+    /// Whether anything stands on the line being written.
+    pub fn is_line_open(&self) -> bool {
+        self.line_open
+    }
+
+    /// Whether `text` written now with `white_space` would come to nothing: spaces between boxes.
+    pub fn drops(&self, text: &str, white_space: WhiteSpace) -> bool {
+        !self.line_open
+            && !white_space.keeps_spaces()
+            && text.chars().all(|c| is_collapsible(c) && !(white_space.keeps_lines() && matches!(c, '\n' | '\r')))
+    }
+
+    /// Appends `text` in `style`, its spaces and line ends as `white_space` has them. A line end
+    /// written as CR LF or CR is one `\n`.
+    pub fn push(&mut self, text: &str, style: Style, white_space: WhiteSpace) {
         self.restyle(style);
-        let visible = text.chars().any(shows);
-        if visible && (self.at_line_start() || self.line_metrics.is_none()) {
-            self.line_metrics = Some(metrics(style));
-        }
-        self.shows |= visible;
-        self.holds_line |= text.chars().any(|c| !is_collapsible(c) || keeps_whitespace && matches!(c, ' ' | '\t'));
-        if keeps_whitespace {
-            let mut chars = text.chars().peekable();
-            while let Some(c) = chars.next() {
-                match c {
-                    '\r' if chars.peek() == Some(&'\n') => {}
-                    '\r' => self.content.push('\n'),
-                    c => self.content.push(c),
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            let c = match c {
+                '\r' if chars.peek() == Some(&'\n') => continue,
+                '\r' => '\n',
+                c => c,
+            };
+            match c {
+                '\n' if white_space.keeps_lines() => self.break_line(!white_space.keeps_spaces()),
+                c if is_collapsible(c) && !white_space.keeps_spaces() => {
+                    if self.line_open && !self.after_space {
+                        self.content.push(' ');
+                        self.after_space = true;
+                    }
+                }
+                c => {
+                    match c {
+                        '\t' => self.content.push_str(tab(&self.content)),
+                        c => self.content.push(c),
+                    }
+                    (self.line_open, self.after_space) = (true, false);
                 }
             }
-            self.space_before = false;
-            return;
-        }
-        for (index, word) in text.split(is_collapsible).enumerate() {
-            // Whitespace before every word but the first.
-            self.space_before |= index > 0;
-            if word.is_empty() {
-                continue;
-            }
-            if self.space_before && !self.at_line_start() {
-                self.push_space();
-            }
-            self.content.push_str(word);
-            self.space_before = false;
         }
     }
 
-    /// The space between two words. It belongs to neither a run nor a link that starts at it: a
-    /// space before a link is not underlined with it.
-    fn push_space(&mut self) {
-        let at = self.content.len();
-        self.content.push(' ');
-        if self.run_start == at {
-            self.run_start += 1;
-        }
-        // Nor to a run kept on one line: the line may still break before it.
-        if self.unbroken_from == Some(at) {
-            self.unbroken_from = Some(at + 1);
-        }
-        if let Some((start, _)) = &mut self.link
-            && *start == at
-        {
-            *start += 1;
-        }
+    /// `<br>`, set in `style`: every one ends its line, one with nothing on it included.
+    pub fn line_break(&mut self, style: Style) {
+        self.drop_space();
+        self.restyle(style);
+        self.break_line(false);
     }
 
-    /// `<br>`: every one starts a new line.
-    pub fn line_break(&mut self) {
-        self.content.push('\n');
-        self.space_before = false;
-        // A line break holds its line open, as in a browser: `<p><br></p>` is a blank line.
-        self.holds_line = true;
-    }
-
-    /// The edge of a block that sits on lines of its own (`div`): the text before it ends its line,
-    /// once.
+    /// The edge of a block with no box of its own (`div`): the text before it ends its line, once.
     pub fn end_line(&mut self) {
-        if !self.at_line_start() {
-            self.content.push('\n');
+        if self.line_open {
+            self.break_line(true);
         }
-        self.space_before = false;
     }
 
-    /// Starts a link to `href` here, ending any link open now.
-    pub fn open_link(&mut self, href: Href) {
-        self.close_link();
-        self.link = Some((self.content.len(), href));
+    fn break_line(&mut self, drops_space: bool) {
+        if drops_space {
+            self.drop_space();
+        }
+        self.content.push('\n');
+        (self.line_open, self.after_space) = (false, false);
     }
 
-    pub fn close_link(&mut self) {
+    /// Sets `atom` here, among the words of the line. One out of the page's flow leaves the line as
+    /// it is.
+    pub fn atom(&mut self, atom: Atom) {
+        if atom.look().flows() {
+            (self.line_open, self.after_space) = (true, false);
+        }
+        self.atoms.push(TextAtom { at: self.content.len(), atom });
+    }
+
+    /// Whether what is written from here is part of a link, and to where.
+    pub fn within_link(&mut self, link: Option<&Href>) {
         if let Some((start, href)) = self.link.take() {
             self.links.push(LinkSpan { range: start..self.content.len(), href });
         }
+        self.link = link.map(|href| (self.content.len(), href.clone()));
     }
 
-    /// Starts a run its lines may not break inside here (`white-space: nowrap`), ending any open
-    /// now.
-    pub fn open_unbroken(&mut self) {
-        self.close_unbroken();
-        self.unbroken_from = Some(self.content.len());
+    /// Whether the lines written from here break only where written.
+    pub fn keep_unbroken(&mut self, unbroken: bool) {
+        if let Some(from) = self.unbroken_from.take() {
+            self.unbroken.push(from.to(self.here()));
+        }
+        self.unbroken_from = unbroken.then(|| self.here());
     }
 
-    pub fn close_unbroken(&mut self) {
-        if let Some(start) = self.unbroken_from.take() {
-            self.unbroken.push(start..self.content.len());
+    /// Starts an inline element's box, drawn round what is written until it closes: whether there is
+    /// room for it.
+    pub fn open_box(&mut self, look: Look, style: Style) -> bool {
+        if self.open_boxes.len() >= MAX_BOXES {
+            return false;
+        }
+        let open = OpenBox { look, style, from: self.here(), order: self.opened, goes_on: false };
+        self.opened += 1;
+        self.open_boxes.push(open);
+        true
+    }
+
+    pub fn close_box(&mut self) {
+        if let Some(open) = self.open_boxes.pop() {
+            self.draw(&open, true);
         }
     }
 
-    /// The link open now: where a picture inside it goes.
-    pub fn link(&self) -> Option<&Href> {
-        self.link.as_ref().map(|(_, href)| href)
-    }
-
-    /// Sets `image` here, among the words of the line, as a page sets a picture in a line of text:
-    /// a space before it shows, and the line goes on after it.
-    pub fn picture(&mut self, image: Image) {
-        if self.space_before && !self.at_line_start() {
-            self.push_space();
+    /// Takes the inline boxes open here out of the way of a block written inside them, which they
+    /// aren't drawn round: what to [`resume`](Self::resume) after it.
+    pub fn suspend(&mut self) -> Vec<OpenBox> {
+        let mut open = std::mem::take(&mut self.open_boxes);
+        for open in &mut open {
+            open.goes_on |= self.draw(open, false);
         }
-        self.space_before = false;
-        self.atom_order.push(AtomKind::Picture(self.pictures.len()));
-        self.pictures.push(TextPicture { at: self.content.len(), image });
+        open
     }
 
-    /// Sets `frame` here, among the words of the line, as an inline badge or pill:
-    /// a space before it shows, and the line goes on after it.
-    pub fn inline_box(&mut self, frame: Frame) {
-        if self.space_before && !self.at_line_start() {
-            self.push_space();
+    pub fn resume(&mut self, open: Vec<OpenBox>) {
+        let from = self.here();
+        self.opened = self.opened.max(open.last().map_or(0, |last| last.order + 1));
+        self.open_boxes = open.into_iter().map(|open| OpenBox { from, ..open }).collect();
+    }
+
+    /// Adds the part of `open` that is written here, its last where it `closes`: whether there is
+    /// any.
+    fn draw(&mut self, open: &OpenBox, closes: bool) -> bool {
+        let over = open.from.to(self.here());
+        if over.is_empty() && !closes {
+            return false;
         }
-        self.space_before = false;
-        self.atom_order.push(AtomKind::Box(self.boxes.len()));
-        self.boxes.push(TextBox { at: self.content.len(), frame });
-    }
-
-    /// Whether anything shows yet: text other than whitespace and characters that take no room.
-    pub fn has_text(&self) -> bool {
-        self.shows
-    }
-
-    /// Whether all that is written is pictures and/or inline boxes, with no words beside them.
-    pub fn has_only_atoms(&self) -> bool {
-        !self.shows && (!self.pictures.is_empty() || !self.boxes.is_empty())
-    }
-
-    /// Whether nothing is on the line being written yet: no word and no picture.
-    pub fn starts_line(&self) -> bool {
-        self.at_line_start()
-    }
-
-    /// Whether `text` in `style` would start the line now in other metrics than the line before
-    /// it. Each line of a page is as tall as its own text, which the lines of one paragraph can't
-    /// be, so such a line starts a paragraph of its own: see [`Flow::take_before_line`].
-    pub fn changes_metrics(&self, text: &str, style: Style) -> bool {
-        self.shows
-            && self.at_line_start()
-            && text.chars().any(shows)
-            && self.line_metrics.is_some_and(|line| line != metrics(style))
-    }
-
-    /// The paragraph before a line in other metrics, as [`Flow::take`] gives it, but with the
-    /// blank lines that end it kept, as lines of a no-break space in the style before them.
-    pub fn take_before_line(&mut self) -> Option<Written> {
-        let breaks = self.content.len() - self.content.trim_end_matches('\n').len();
-        if breaks > 1 {
-            self.content.truncate(self.content.len() - breaks);
-            (1..breaks).for_each(|_| self.content.push_str("\n\u{a0}"));
+        let mut look = open.look.clone();
+        if open.goes_on {
+            (look.border.left, look.padding.left, look.margin.left) = (Border::default(), Length::ZERO, Margin::NONE);
         }
-        self.take()
-    }
-
-    /// The paragraph written so far, without blank lines at either end or whitespace after it, its
-    /// web addresses made links and its pictures where they stand. Pictures with no words beside
-    /// them are a line of pictures; else when nothing in it shows but something holds a line open,
-    /// as a paragraph of a no-break space does, it is that blank line, as tall as its text; `None`
-    /// when it holds nothing. A link, style or run kept on one line open now carries on into the
-    /// next paragraph.
-    pub fn take(&mut self) -> Option<Written> {
-        let style = self.style;
-        self.restyle(Style::default());
-        let link = self.link.as_ref().map(|(_, href)| href.clone());
-        self.close_link();
-        let unbroken_open = self.unbroken_from.is_some();
-        self.close_unbroken();
-        let content = std::mem::take(&mut self.content);
-        let styles = std::mem::take(&mut self.styles);
-        let links = std::mem::take(&mut self.links);
-        let pictures = std::mem::take(&mut self.pictures);
-        let boxes = std::mem::take(&mut self.boxes);
-        let atom_order = std::mem::take(&mut self.atom_order);
-        let unbroken = std::mem::take(&mut self.unbroken);
-        self.run_start = 0;
-        self.space_before = false;
-        self.style = style;
-        self.link = link.map(|href| (0, href));
-        self.unbroken_from = unbroken_open.then_some(0);
-        let holds_line = std::mem::take(&mut self.holds_line);
-        self.line_metrics = None;
-        if !std::mem::take(&mut self.shows) {
-            if !atom_order.is_empty() {
-                let mut pic_opts: Vec<Option<Image>> = pictures.into_iter().map(|p| Some(p.image)).collect();
-                let mut box_opts: Vec<Option<Frame>> = boxes.into_iter().map(|b| Some(b.frame)).collect();
-                let atoms = atom_order
-                    .into_iter()
-                    .filter_map(|kind| match kind {
-                        AtomKind::Picture(i) => pic_opts.get_mut(i).and_then(Option::take).map(Atom::Image),
-                        AtomKind::Box(i) => box_opts.get_mut(i).and_then(Option::take).map(Atom::Frame),
-                    })
-                    .collect();
-                return Some(Written::Atoms(atoms));
-            }
-            return holds_line.then(|| Written::Blank(blank_line(&content, &styles)));
+        if !closes {
+            (look.border.right, look.padding.right, look.margin.right) =
+                (Border::default(), Length::ZERO, Margin::NONE);
         }
-
-        // Blank lines go from the start, the first line's indent stays; whitespace that shows as
-        // nothing goes from the end, but for the blank lines held there, as a line of a no-break
-        // space stays. A picture or inline box
-        // keeps its place on its line.
-        let leading = content.len() - content.trim_start().len();
-        let start = content[..leading].rfind('\n').map_or(0, |line_break| line_break + 1);
-        let start = pictures.first().map_or(start, |picture| start.min(picture.at));
-        let start = boxes.first().map_or(start, |b| start.min(b.at));
-        let end = content.trim_end_matches(is_collapsible).len();
-        let end = pictures.last().map_or(end, |picture| end.max(picture.at));
-        let end = boxes.last().map_or(end, |b| end.max(b.at));
-        let shift = |range: Range<usize>| range.start.clamp(start, end) - start..range.end.clamp(start, end) - start;
-        let mut trimmed = content[start..end].to_owned();
-        // The last line break ends the last line; each one after it holds a blank line, as
-        // `<div><br></div>` after a line does in a browser.
-        let blank_lines = content[end..].matches('\n').count().saturating_sub(1);
-        trimmed.push_str(&"\n\u{a0}".repeat(blank_lines));
-        let styles = styles.into_iter().map(|styled| Styled { range: shift(styled.range), ..styled }).collect();
-        let mut links: Vec<LinkSpan> = links
-            .into_iter()
-            .map(|link| LinkSpan { range: shift(link.range), ..link })
-            .filter(|l| !l.range.is_empty())
-            .collect();
-        links.extend(text_links(&trimmed, &links));
-        let pictures =
-            pictures.into_iter().map(|picture| TextPicture { at: picture.at.clamp(start, end) - start, ..picture });
-        let boxes = boxes.into_iter().map(|b| TextBox { at: b.at.clamp(start, end) - start, ..b });
-        let unbroken = unbroken.into_iter().map(shift).collect();
-        let text = Text::new(trimmed, styles, links)
-            .with_pictures(pictures.collect())
-            .with_boxes(boxes.collect())
-            .with_unbroken(unbroken);
-        Some(Written::Text(text))
+        // Closed with nothing left in it, it draws at most the edges it has yet to.
+        let draws = look.shows() && (!over.is_empty() || !open.goes_on);
+        if draws || self.holds_other(open, &over) {
+            self.boxes.push((open.order, TextBox { over, look, style: open.style }));
+        }
+        true
     }
 
-    /// Whether nothing is on the line being written yet: it is the first, or follows a line break,
-    /// and no picture or inline box stands on it.
-    fn at_line_start(&self) -> bool {
-        let line_start = self.content.is_empty() || self.content.ends_with('\n');
-        line_start
-            && self.pictures.last().is_none_or(|picture| picture.at < self.content.len())
-            && self.boxes.last().is_none_or(|b| b.at < self.content.len())
+    /// Whether anything but the element's own text is `over` in the box `open`, or nothing: only then
+    /// does it say more of its lines than its text does.
+    fn holds_other(&self, open: &OpenBox, over: &Stretch) -> bool {
+        let from = over.bytes.start;
+        let written = self.styles.iter().rev().take_while(|styled| styled.range.end > from);
+        let written = written.map(|styled| &styled.style);
+        let now = (self.content.len() > self.run_start.max(from)).then_some(&self.style);
+        let is_other = |style: &Style| !stands_alike(style, &open.style);
+        over.bytes.is_empty() || !over.atoms.is_empty() || now.into_iter().chain(written).any(is_other)
+    }
+
+    fn here(&self) -> Mark {
+        Mark { byte: self.content.len(), atom: self.atoms.len() }
     }
 
     /// Ends the run in the current style when `style` differs from it.
@@ -325,16 +288,126 @@ impl Flow {
         self.run_start = self.content.len();
         self.style = style;
     }
+
+    /// Takes back the space a line would end in, with everything that ends or stands after it. What
+    /// is written ends no earlier than what was before it, so each is looked at once a space.
+    fn drop_space(&mut self) {
+        if !std::mem::take(&mut self.after_space) {
+            return;
+        }
+        self.content.pop();
+        let end = self.content.len();
+        shorten(self.styles.iter_mut().rev().map(|styled| &mut styled.range), end);
+        shorten(self.links.iter_mut().rev().map(|link| &mut link.range), end);
+        shorten(self.boxes.iter_mut().rev().map(|(_, boxed)| &mut boxed.over.bytes), end);
+        shorten(self.unbroken.iter_mut().rev().map(|run| &mut run.bytes), end);
+        self.atoms.iter_mut().rev().take_while(|atom| atom.at > end).for_each(|atom| atom.at = end);
+        self.run_start = self.run_start.min(end);
+        let marks = self.unbroken_from.iter_mut().chain(self.open_boxes.iter_mut().rev().map(|open| &mut open.from));
+        marks.take_while(|mark| mark.byte > end).for_each(|mark| mark.byte = end);
+        if let Some((start, _)) = &mut self.link {
+            *start = (*start).min(end);
+        }
+    }
+
+    /// The paragraph written so far, as the block it makes, its web addresses made links: `None`
+    /// when nothing stands on any line of it. A link, style, box or run kept on one line open now
+    /// carries on into the next paragraph.
+    pub fn take(&mut self) -> Option<Block> {
+        self.drop_space();
+        let (style, link) = (self.style, self.link.as_ref().map(|(_, href)| href.clone()));
+        let is_unbroken = self.unbroken_from.is_some();
+        let open = self.suspend();
+        self.within_link(None);
+        self.keep_unbroken(false);
+        // What is written last is set as its line's end is.
+        if self.content.len() > self.run_start {
+            self.styles.push(Styled { range: self.run_start..self.content.len(), style });
+        }
+        let written = std::mem::take(self);
+        let opened = written.opened;
+        self.setting = written.setting;
+        self.style = style;
+        self.link = link.map(|href| (0, href));
+        self.unbroken_from = is_unbroken.then(Mark::default);
+        self.opened = opened;
+        self.resume(open);
+        written.block()
+    }
+
+    /// The block this makes, written whole.
+    fn block(mut self) -> Option<Block> {
+        if self.is_empty() {
+            return None;
+        }
+        // The last line's end starts no line after it.
+        if !self.line_open && self.content.ends_with('\n') {
+            self.content.pop();
+            // One with nothing on it is still a line.
+            let end = self.content.len();
+            let mut standing = self.atoms.iter().rev().take_while(|standing| standing.at == end);
+            let holds = standing.any(|standing| standing.atom.look().flows());
+            if !holds && (self.content.is_empty() || self.content.ends_with('\n')) {
+                self.blank_line();
+            }
+        }
+        let shows = self.content.chars().any(|c| !c.is_whitespace() && !is_invisible(c));
+        if !shows && self.atoms.is_empty() && self.boxes.is_empty() && !self.content.contains('\n') {
+            self.content.clear();
+            self.links.clear();
+            self.unbroken.clear();
+            self.styles.truncate(1);
+            self.blank_line();
+        }
+        let end = self.content.len();
+        let within = |range: &mut Range<usize>| (range.start, range.end) = (range.start.min(end), range.end.min(end));
+        self.styles.iter_mut().for_each(|styled| within(&mut styled.range));
+        self.links.iter_mut().for_each(|link| within(&mut link.range));
+        self.boxes.iter_mut().for_each(|(_, it)| within(&mut it.over.bytes));
+        self.unbroken.iter_mut().for_each(|it| within(&mut it.bytes));
+        self.links.retain(|link| !link.range.is_empty());
+        let addresses = text_links(&self.content, &self.links);
+        self.links.extend(addresses);
+        // A box outside another comes before it.
+        self.boxes.sort_by_key(|(order, boxed)| (boxed.over.bytes.start, boxed.over.atoms.start, *order));
+        let text = Text::new(self.content, self.styles, self.links)
+            .with_base(self.setting.base)
+            .with_indent(self.setting.indent)
+            .with_atoms(self.atoms)
+            .with_boxes(self.boxes.into_iter().map(|(_, boxed)| boxed).collect())
+            .with_unbroken(self.unbroken);
+        Some(match self.setting.kind {
+            LinesKind::Paragraph => Block::Paragraph(text),
+            LinesKind::Heading(level) => Block::Heading(Heading { level, text }),
+            LinesKind::Preformatted => Block::Preformatted(text),
+        })
+    }
+
+    /// Ends what is written in a line that shows nothing, set as what is written before it is.
+    fn blank_line(&mut self) {
+        let start = self.content.len();
+        self.content.push_str(BLANK);
+        let end = self.content.len();
+        match self.styles.last_mut() {
+            Some(last) => {
+                last.range.end = end;
+                last.range.start = last.range.start.min(start);
+            }
+            None => self.styles.push(Styled { range: start..end, style: self.style }),
+        }
+    }
 }
 
-/// A line that shows nothing, as tall as the text of `styles` that holds it open in `content`.
-fn blank_line(content: &str, styles: &[Styled]) -> Text {
-    let holder = content.find(|c| !is_collapsible(c)).unwrap_or(0);
-    let held =
-        styles.iter().find(|styled| styled.range.contains(&holder)).map_or_else(Style::default, |styled| styled.style);
-    let style = Style { size: held.size, line: held.line, ..Style::default() };
-    let line = "\u{a0}";
-    Text::new(line.to_owned(), vec![Styled { range: 0..line.len(), style }], Vec::new())
+/// Whether text in either style stands as far above its line's baseline and below it as in the other.
+pub(crate) fn stands_alike(a: &Style, b: &Style) -> bool {
+    (a.size, a.line, a.raised, a.code, a.family) == (b.size, b.line, b.raised, b.code, b.family)
+}
+
+/// Cuts each of `ranges` that runs past `end` there: those that end last come first.
+fn shorten<'a>(ranges: impl Iterator<Item = &'a mut Range<usize>>, end: usize) {
+    for range in ranges.take_while(|range| range.end > end) {
+        (range.start, range.end) = (range.start.min(end), end);
+    }
 }
 
 /// The web addresses written as text in `content`, outside its `links`, as links to themselves.
@@ -353,13 +426,16 @@ fn text_links(content: &str, links: &[LinkSpan]) -> Vec<LinkSpan> {
         .collect()
 }
 
-/// Whether `c` shows: neither whitespace nor a character that takes no room.
-fn shows(c: char) -> bool {
-    !c.is_whitespace() && !is_invisible(c)
+/// The spaces a tab written after `text` goes on for: to the next of the stops a browser sets eight
+/// letters apart.
+pub(crate) fn tab(text: &str) -> &'static str {
+    const STOP: &str = "        ";
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    &STOP[line.chars().count() % STOP.len()..]
 }
 
 /// Whitespace a page shows as one space: HTML's ASCII whitespace. A no-break space is not.
-fn is_collapsible(c: char) -> bool {
+pub(crate) fn is_collapsible(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{C}')
 }
 

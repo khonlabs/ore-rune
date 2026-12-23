@@ -1,5 +1,5 @@
 use super::super::{
-    Cell, Frame, Heading, Href, Image, LinkSpan, List, Look, Row, SourceId, Space, Styled, TextPicture,
+    Cell, Flex, Frame, Heading, Href, Image, Item, LinkSpan, List, Look, Px, SourceId, Space, Styled, TextAtom,
 };
 use super::*;
 
@@ -11,21 +11,8 @@ fn styled(range: Range<usize>, style: Style) -> Styled {
     Styled { range, style }
 }
 
-const PLAIN: Style = Style {
-    bold: false,
-    italic: false,
-    underline: false,
-    strike: false,
-    code: false,
-    color: None,
-    background: None,
-    size: None,
-    line: None,
-    unlined: false,
-    case: None,
-    tracking: None,
-};
-const BOLD: Style = Style { bold: true, ..PLAIN };
+const PLAIN: Style = Style::PLAIN;
+const BOLD: Style = Style { weight: Weight::BOLD, ..PLAIN };
 const ITALIC: Style = Style { italic: true, ..PLAIN };
 const CODE: Style = Style { code: true, ..PLAIN };
 
@@ -77,14 +64,16 @@ fn links_read_as_markdown_writes_them_and_an_address_as_itself() {
 
 #[test]
 fn headings_lists_quotes_and_code_blocks() {
+    let item = Item::new;
     let blocks = [
         Block::Heading(Heading { level: 2, text: Text::plain("Plan") }),
         Block::List(List {
             kind: ListKind::Numbers { start: 9 },
-            items: vec![vec![paragraph("Core")], vec![paragraph("Features"), paragraph("then providers")]],
+            items: vec![item(vec![paragraph("Core")]), item(vec![paragraph("Features"), paragraph("then providers")])],
+            ..List::default()
         }),
-        Block::List(List { kind: ListKind::Bullets, items: vec![vec![paragraph("One")]] }),
-        Block::Quote(vec![paragraph("Is it out?"), Block::Quote(vec![paragraph("Soon")])]),
+        Block::List(List { items: vec![item(vec![paragraph("One")])], ..List::default() }),
+        Block::quote(vec![paragraph("Is it out?"), Block::quote(vec![paragraph("Soon")])]),
         Block::Preformatted(Text::plain("cargo test\n")),
         Block::Rule,
     ];
@@ -113,7 +102,7 @@ fn a_table_has_its_first_row_as_its_head() {
 #[test]
 fn pictures_are_their_words_never_their_addresses() {
     let image = |alt: &str| Image { source: SourceId(0), alt: alt.to_owned(), ..Image::default() };
-    let line = |images: Vec<Image>| Block::Inline(images.into_iter().map(Atom::Image).collect());
+    let line = |images: Vec<Image>| Block::Paragraph(Text::of_atoms(images.into_iter().map(Atom::Image).collect()));
     let blocks = [
         line(vec![image("Chart"), image(""), image("Key")]),
         line(vec![image(" ")]),
@@ -126,9 +115,9 @@ fn pictures_are_their_words_never_their_addresses() {
 #[test]
 fn pictures_among_words_are_their_words_where_they_stand() {
     let image = |alt: &str| Image { source: SourceId(0), alt: alt.to_owned(), ..Image::default() };
-    let at = |at: usize, alt: &str| TextPicture { at, image: image(alt) };
-    let bold = Styled { range: 0..6, style: Style { bold: true, ..Style::default() } };
-    let text = Text::new("Notice Support".to_owned(), vec![bold], Vec::new()).with_pictures(vec![
+    let at = |at: usize, alt: &str| TextAtom { at, atom: Atom::Image(image(alt)) };
+    let bold = Styled { range: 0..6, style: Style { weight: Weight::BOLD, ..Style::default() } };
+    let text = Text::new("Notice Support".to_owned(), vec![bold], Vec::new()).with_atoms(vec![
         at(0, "Shield"),
         at(6, ""),
         at(7, "Dot"),
@@ -145,12 +134,12 @@ fn a_designed_page_is_its_words_in_reading_order() {
     let blocks = [
         Block::Frame(Frame { look: Look::default(), blocks: vec![paragraph("Your month")], ..Frame::default() }),
         Block::Space(Space::PARAGRAPH),
-        Block::Row(Row { items: vec![frame("Clicks 12"), frame("Views 30")], ..Row::default() }),
-        Block::Space(Space::px(super::super::Px::new(24.0))),
-        Block::Inline(vec![
+        Block::Flex(Flex { items: vec![frame("Clicks 12"), frame("Views 30")], ..Flex::default() }),
+        Block::Space(Space::px(Px::new(24.0))),
+        Block::Paragraph(Text::of_atoms(vec![
             Atom::Frame(frame("Top page")),
             Atom::Image(Image { alt: "Trophy".to_owned(), ..Image::default() }),
-        ]),
+        ])),
     ];
     assert_eq!(plain(&blocks), "Your month\n\nClicks 12\n\nViews 30\n\nTop page\n\n[Image: Trophy]");
 }

@@ -1,0 +1,7 @@
+page 640 154
+text 48 25 138.61 14 "As a browser sets one"
+box 13.59 42 618.41 14
+text 21.59 53 250.61 14 "As mail programs set what they answer"
+box 8 72 624 38
+text 32 95 515.91 14 "Drawn as a box, with words enough in it to go on over a second line of a narrow one"
+text 28 137 89.61 14 "One in another"

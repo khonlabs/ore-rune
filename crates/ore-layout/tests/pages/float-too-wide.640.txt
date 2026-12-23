@@ -1,0 +1,41 @@
+page 640 343
+box 8 8 200 28
+box 8 8 150 14
+text 8 19 33.61 14 "Aside"
+text 8 33 118.31 14 "Unbreakable words"
+box 8 36 200 54
+image 8 36 150 40
+text 8 87 75.61 14 "Unbreakable"
+box 8 90 200 63
+image 8 90 150 40
+image 8 130 120 20
+box 8 153 200 28
+box 8 153 120 14
+text 8 164 24.5 14 "One"
+box 88 167 120 14
+text 88 178 28.7 14 "Two"
+box 8 181 120 14
+text 8 192 39.91 14 "Three"
+text 128 164 75.61 14 "Unbreakable"
+text 8 178 39.2 14 "words"
+box 8 195 200 14
+box 8 195 150 14
+text 8 206 33.61 14 "Aside"
+text 158 206 68.61 14 "Nobreaking"
+box 8 209 200 42
+text 8 220 34.31 14 "A line"
+box 8 223 150 14
+text 8 234 33.61 14 "Aside"
+text 8 248 118.31 14 "Unbreakable words"
+box 8 251 200 28
+box 8 251 240 14
+text 8 262 125.31 14 "Wider than its room"
+text 8 276 116.91 14 "and words under it"
+box 8 279 200 14
+box 8 293 150 14
+text 8 304 33.61 14 "Aside"
+text 8 290 154.02 14 "Words first Unbreakable"
+box 8 307 200 28
+box 8 307 150 14
+text 8 318 33.61 14 "Aside"
+text 8 332 164.5 14 "Words kept on a single line"

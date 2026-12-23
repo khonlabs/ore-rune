@@ -1,0 +1,32 @@
+page 640 152
+box 8 8 624 42
+box 8 8 100 14
+text 8 19 50.41 14 "Hundred"
+box 108 8 200 14
+text 108 19 79.11 14 "Two hundred"
+box 8 22 100 28
+text 8 33 72.11 14 "Second row"
+box 108 22 200 28
+text 108 33 32.2 14 "again"
+text 108 47 58.11 14 "two lines"
+box 8 60 624 14
+box 8 60 156 14
+text 8 71 39.91 14 "A part"
+box 164 60 312 14
+text 164 71 65.11 14 "Two parts"
+box 476 60 156 14
+text 476 71 75.61 14 "A part more"
+box 8 84 624 36
+box 8 84 120 14
+text 8 95 33.61 14 "Label"
+box 140 84 492 14
+text 140 95 143.5 14 "What is left of the line"
+box 8 106 120 14
+text 8 117 62.31 14 "Label two"
+box 140 106 492 14
+text 140 117 33.61 14 "Value"
+box 8 130 624 14
+box 8 130 265.8 14
+text 8 141 36.41 14 "Short"
+box 273.8 130 358.2 14
+text 273.8 141 128.81 14 "Rather longer words"

@@ -1,0 +1,10 @@
+page 640 204
+text 8 19 49.7 14 "Hi Boon,"
+text 8 47 515.91 14 "Friday works. I will bring the projector, and Chai says the room is free from nine."
+text 8 75 22.41 14 "Ada"
+text 8 103 361.22 14 "On Tue, 12 May at 09:14, Boon <boon@example.com> wrote:"
+box 13.59 106 618.41 84
+text 21.59 117 66.5 14 "Hello both,"
+text 21.59 145 328.31 14 "Could we move it to Friday? Ten would suit me best."
+text 61.59 173 66.5 14 "the budget"
+text 61.59 187 126.7 14 "who opens the doors"

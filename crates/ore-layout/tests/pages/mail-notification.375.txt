@@ -1,0 +1,20 @@
+page 375 323
+image 8 14 20 20
+text 31.5 27.5 238.72 14 "ada left a comment (garden/shed#42)"
+text 8 59 329 14 "I tried this on the smaller machine and it holds. Two"
+text 8 73 149.81 14 "things before it goes in:"
+box 109.61 89 66.5 17
+text 48 101 58.11 14 "The name"
+text 113.61 101 58.5 13 "open_door"
+text 179.59 101 177.13 14 "says the opposite of what it"
+text 48 115 32.2 14 "does."
+text 48 129 220.5 14 "There is no test for an empty shed."
+box 8 146 359 71
+text 24 172 207.36 13 "fn open_door(shed: &Shed) -> bool {"
+text 37 185 130.02 13 "shed.tools.is_empty()"
+text 24 198 6.5 13 "}"
+box 8 231 359 14
+text 27 242 189.7 14 "Should the door lock by itself?"
+text 8 270 203 14 "No, I would leave that for later."
+text 8 297 6.02 12 "—"
+text 8 309 336.66 12 "Reply to this email directly, view it there, or mute the thread."

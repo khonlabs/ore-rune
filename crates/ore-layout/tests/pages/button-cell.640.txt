@@ -1,0 +1,8 @@
+page 640 166
+box 238.59 8 162.81 38
+text 262.59 31 114.81 14 "Confirm address"
+box 8 62 154.7 36
+box 8 62 154.7 36
+text 29 84 112.7 14 "Padding in the link"
+box 8 114 624 44
+text 259.09 140 121.81 14 "As wide as the page"

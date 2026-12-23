@@ -1,0 +1,7 @@
+page 320 176
+box 8 8 304 42
+text 110.3 33 99.41 14 "Across the page"
+box 70 70 180 44
+text 113.09 96 93.81 14 "Forty four tall"
+box 8 134 200 34
+text 84.19 155 47.61 14 "Framed"

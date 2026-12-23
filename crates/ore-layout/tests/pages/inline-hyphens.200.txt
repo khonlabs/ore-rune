@@ -1,0 +1,7 @@
+page 200 126
+text 8 25 161 14 "A state-of-the-art well-"
+text 8 39 166.61 14 "known long-running up-to-"
+text 8 53 154 14 "date company-wide plan."
+text 8 81 153.31 14 "Dashes — like these — and"
+text 8 95 173.61 14 "ranges, 10–20 of them, stay"
+text 8 109 112 14 "with their words."

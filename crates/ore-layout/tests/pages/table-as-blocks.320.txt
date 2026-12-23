@@ -1,0 +1,9 @@
+page 320 58.5
+box 8 8 304 14
+text 8 19 105.7 14 "First, on its own"
+box 8 22 304 14
+text 8 33 96.61 14 "Second under it"
+box 8 36.5 120 14
+text 8 47.5 40.61 14 "Beside"
+box 128 36.5 120 14
+text 128 47.5 66.5 14 "each other"

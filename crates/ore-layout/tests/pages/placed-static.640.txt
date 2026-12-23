@@ -1,0 +1,11 @@
+page 640 108
+box 8 8 624 14
+text 8 19 43.41 14 "Before"
+box 8 22 89.61 14
+text 8 33 89.61 14 "Takes no room"
+box 8 22 624 14
+text 158 33 156.81 14 "Starts at the same place"
+box 8 46 624 54
+box 33 71 91 14
+text 33 82 91 14 "By its margins"
+text 28 77 29.41 14 "Text"

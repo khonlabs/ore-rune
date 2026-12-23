@@ -1,0 +1,7 @@
+page 320 170
+box 8 8 304 120
+box 8 8 280 50
+text 8 37 80.5 14 "First column"
+box 32 58 280 70
+text 32 97 90.31 14 "Second column"
+text 8 153 89.61 14 "After the two"

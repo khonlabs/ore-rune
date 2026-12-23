@@ -1,0 +1,5 @@
+page 640 84
+text 8 25 33.61 14 "Name"
+text 48 39 89.61 14 "What it means"
+text 8 53 50.41 14 "Another"
+text 48 67 106.41 14 "What that means"

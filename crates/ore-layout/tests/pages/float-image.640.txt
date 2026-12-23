@@ -1,0 +1,9 @@
+page 640 130
+image 8 14 100 60
+text 108 25 504 14 "Words beside a picture at the left, which go on for long enough to come out from"
+text 108 39 506.81 14 "under it and take all of the room there is again, as they do in a letter that starts"
+text 108 53 368.91 14 "with a portrait of whoever is writing, and then a bit more."
+image 532 70 100 50
+text 108 81 396.2 14 "Words beside a picture at the right, with some room of its own"
+text 8 95 493.5 14 "left and below, going on for long enough as well to take all of the width again in"
+text 8 109 49.7 14 "the end."

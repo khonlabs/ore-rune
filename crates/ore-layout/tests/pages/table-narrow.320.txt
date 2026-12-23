@@ -1,0 +1,13 @@
+page 320 74
+box 8 8 128.39 36
+text 12 23 90.31 14 "Description of"
+text 12 37 35 14 "goods"
+box 136.39 8 107.22 36
+text 140.39 23 54.61 14 "Quantity"
+text 140.39 37 49 14 "ordered"
+box 243.61 8 68.39 36
+text 247.61 23 33.61 14 "Price"
+text 247.61 37 28 14 "each"
+text 12 59 117.61 14 "Coffee beans, dark"
+text 140.39 59 7 14 "2"
+text 247.61 59 32.2 14 "12.00"

@@ -60,7 +60,8 @@ fn window(panes: &[(&'static str, f32)]) -> Runtime<Desk> {
 }
 
 fn window_with(seam: Seam, panes: &[(&'static str, f32)]) -> Runtime<Desk> {
-    let desk = Desk { set: "panes", joined: true, seam, panes: panes.to_vec(), carry: Carry::default(), covered: false };
+    let desk =
+        Desk { set: "panes", joined: true, seam, panes: panes.to_vec(), carry: Carry::default(), covered: false };
     let mut rt = Runtime::new(desk, view, (WIDTH, HEIGHT), Env::default());
     rt.frame(0.0);
     // The row reads its width as it was last laid out.

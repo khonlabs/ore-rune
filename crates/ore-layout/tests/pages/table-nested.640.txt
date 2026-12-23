@@ -1,0 +1,7 @@
+page 640 136
+box 8 8 624 120
+box 70 28 500 80
+text 86 55 131.61 14 "Left of the inner one"
+text 520.39 55 33.61 14 "Right"
+box 86 70 110.5 22
+text 94 85 94.5 14 "As wide as this"

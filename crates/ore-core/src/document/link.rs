@@ -13,7 +13,7 @@ const MAX_LEN: usize = 8192;
 pub struct Href(String);
 
 /// What kind of place a link goes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Destination {
     /// A web page (`http:` or `https:`).
     Web,
@@ -166,7 +166,7 @@ impl std::fmt::Display for Href {
 
 /// Why a link is shown to the person before it opens. A message has no address bar, so these are
 /// the links whose real destination they could take for another; any other link opens at once.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LinkRisk {
     /// A user name or password ahead of the host: `https://bank.example@203.0.113.7/` goes to
     /// 203.0.113.7. The user name, as written.
@@ -194,7 +194,7 @@ impl std::fmt::Display for LinkRisk {
 
 /// A link the person pressed, held because something about it could mislead them, until they say
 /// whether to open it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LinkCheck {
     href: Href,
     risks: Vec<LinkRisk>,

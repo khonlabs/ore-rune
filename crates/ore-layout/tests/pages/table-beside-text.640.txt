@@ -1,0 +1,7 @@
+page 640 178.75
+box 8 8 300 162.75
+text 16 45.38 107.98 16.38 "Title in a cell"
+text 16 75.75 177.11 14 "Its margins stay in the cell."
+text 16 103.75 79.11 14 "Loose words"
+text 16 117.75 75.61 14 "on two lines"
+text 16 145.75 95.91 14 "Last paragraph"

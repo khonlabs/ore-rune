@@ -1,0 +1,9 @@
+page 640 92
+box 8 8 584 14
+text 8 19 79.81 14 "All but forty"
+box 8 22 352 34
+text 18 43 100.81 14 "Half and twenty"
+box 8 56 300 14
+text 8 67 142.11 14 "At most three hundred"
+box 8 70 156 14
+text 8 81 145.61 14 "A quarter, or a hundred"

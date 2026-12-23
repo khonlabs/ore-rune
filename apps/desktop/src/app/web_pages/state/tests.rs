@@ -127,10 +127,7 @@ fn links_and_menus_come_from_the_page_open_alone() {
     let mut state = loading();
     step(&mut state, WIDE, said(1, measured(600.0, 1000.0)));
     let href = Href::parse("https://shop.example/order").expect("a link");
-    assert_eq!(
-        step(&mut state, WIDE, said(1, PageEvent::Link(href.clone()))),
-        [Effect::Follow { href: href.clone(), window: ColorScheme::Light }]
-    );
+    assert_eq!(step(&mut state, WIDE, said(1, PageEvent::Link(href.clone()))), [Effect::Follow(href.clone())]);
     let menu = over(None);
     assert_eq!(step(&mut state, WIDE, said(1, menu.clone())), [Effect::Menu { x: 210.0, y: 120.0, picture: None }]);
     // Shrunk, a point of the page is nearer the pane's corner.

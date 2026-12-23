@@ -1,0 +1,17 @@
+page 640 218
+box 8 8 100 60
+text 8 19 29.41 14 "Left"
+box 532 8 100 90
+text 532 19 33.61 14 "Right"
+text 108 19 90.31 14 "Between them"
+box 8 68 624 14
+text 8 79 114.11 14 "Under the left one"
+box 8 98 624 14
+text 8 109 67.91 14 "Under both"
+box 8 112 80 30
+text 8 123 33.61 14 "Again"
+text 8 153 159.61 14 "After a break that clears"
+box 8 156 80 40
+text 8 167 43.41 14 "Margin"
+box 8 196 624 14
+text 8 207 275.81 14 "A margin above it counts from where it was"

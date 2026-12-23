@@ -1,0 +1,38 @@
+page 640 184
+box 8 8 109.42 44
+box 8 8 109.42 22
+text 12 23 86.81 14 "Over all three"
+box 8 30 30.41 22
+text 12 45 22.41 14 "One"
+box 38.41 30 34.61 22
+text 42.41 45 26.61 14 "Two"
+box 73.02 30 44.41 22
+text 77.02 45 36.41 14 "Three"
+box 8 60 348.52 44
+box 8 60 304.11 22
+text 12 75 296.11 14 "A title longer than both of the columns under it"
+box 312.11 60 44.41 22
+text 316.11 75 22.41 14 "End"
+box 8 82 113.02 22
+text 12 97 22.41 14 "One"
+box 121.02 82 191.09 22
+text 125.02 97 43.41 14 "Second"
+text 316.11 97 36.41 14 "Three"
+box 8 112 400 14
+text 8 123 82.61 14 "Two of three"
+box 408 112 200 14
+text 408 123 79.11 14 "Two hundred"
+box 8 126 100 14
+text 8 137 60.91 14 "A hundred"
+box 108 126 300 14
+text 108 137 29.41 14 "Rest"
+text 408 137 7 14 "x"
+box 8 148 546.42 14
+text 8 159 149.11 14 "Three hundred over two"
+box 554.42 148 53.58 14
+text 554.42 159 29.41 14 "Rest"
+box 8 162 101.03 14
+text 8 173 15.41 14 "Aa"
+box 109.03 162 445.39 14
+text 109.03 173 67.91 14 "Longer one"
+text 554.42 173 7 14 "x"

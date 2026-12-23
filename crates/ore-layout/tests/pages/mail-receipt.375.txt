@@ -1,0 +1,28 @@
+page 375 752.38
+box 0 0 375 752.38
+text 121.89 38 131.2 16 "Corner Roastery"
+box 0 66 375 553.5
+text 24 108 239.81 22 "Thanks for your order"
+text 24 142 304.02 16 "This is the receipt for your purchase of 12"
+text 24 168 224.02 16 "May. No payment is due with it."
+text 24 226 95.2 14 "Receipt 20417"
+text 304.09 226 46.91 14 "12 May"
+box 24 244 261.59 28.5
+text 24 257 69.02 12 "Description"
+box 285.59 244 65.41 28.5
+text 306.59 257 44.41 12 "Amount"
+text 24 295.5 243.02 15 "Highland beans, one kilogram, ground"
+text 24 313.5 98.27 15 "for a moka pot"
+text 316.48 304.5 34.52 15 "18.00"
+text 24 351.5 89.27 15 "Paper filters"
+text 323.98 351.5 27.02 15 "4.50"
+box 24 366.5 261.59 42
+text 228.19 400.5 42.41 16 "Total"
+box 285.59 366.5 65.41 42
+text 310.19 400.5 40.81 16 "22.50"
+box 111.89 458.5 151.2 36
+text 129.89 481.5 115.2 16 "View your order"
+text 24 542.5 310.41 16 "Questions? Answer this message and one of"
+text 24 568.5 104.81 16 "us will read it."
+text 139.06 673.69 96.86 13 "Corner Roastery"
+text 133.55 694.81 107.91 13 "12 Example Street"

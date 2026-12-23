@@ -1,0 +1,9 @@
+page 640 87
+box 8 8 300 29
+box 8 8 50 14
+text 58 19 126.7 14 "Beside an empty cell"
+box 8 22 300 1
+box 8 23 50 14
+text 58 34 83.31 14 "Padding alone"
+box 8 37 300 8
+text 8 70 72.11 14 "After them"

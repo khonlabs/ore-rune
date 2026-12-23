@@ -1,11 +1,8 @@
 //! The layout a message's body is shown in: drawn by Ore from its [`Document`], or the sender's
 //! own page laid out as a browser lays it out.
 //!
-//! Ore draws most mail as well as a browser does, and in its own type and colours: conversations,
-//! and designed mail built of the boxes, tables, rows and text a [`Document`] holds. Some pages lean
-//! on what a drawing can only come near ([`Approximation`]): boxes placed over others, set beside
-//! the text that flows round them or on a grid, fills that blend from one colour into another, or a
-//! page too large for Ore to read whole. Such a page reads as its sender laid it out only in a
+//! Ore lays a page out as a browser does, so its drawing comes near it only where the page is too
+//! large to read whole ([`Approximation`]). Such a page reads as its sender laid it out only in a
 //! browser, so [`LayoutChoice::Automatic`] shows it [`Layout::Original`]. A reply stays drawn even
 //! then: Ore trims the history it quotes ([`fresh`]), which a browser would show whole.
 
@@ -46,21 +43,10 @@ impl LayoutChoice {
     }
 }
 
-/// What Ore's drawing of a page can only come near, which a browser lays out as the page asks.
+/// What Ore leaves out of a page too large to read whole, which a browser shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Approximation {
-    /// A box placed by coordinates (`position: absolute` or `fixed`), drawn where it stands in
-    /// the page's flow instead.
-    Positioned,
-    /// A box set to one side with the page flowing round it (`float`, or a table or picture
-    /// `align`ed left or right), drawn on lines of its own instead.
-    Floated,
-    /// Boxes set on a grid (`display: grid`), drawn one under another instead.
-    Grid,
-    /// A fill that blends from one colour into another (`linear-gradient()` and the like), left
-    /// out.
-    Gradient,
     /// Styles past the most a page's style sheets are matched against its elements, left out from
     /// there on.
     StylesCut,

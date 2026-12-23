@@ -1,0 +1,11 @@
+page 640 158
+box 235.19 14 169.61 44
+text 263.19 41 113.61 16 "Open the report"
+box 40.91 72 57 24
+text 51.91 88 35 14 "Small"
+text 8 88 29.41 14 "Then"
+text 101.39 88 81.92 14 "among words"
+box 8 110 200 34
+text 75.09 131 65.81 14 "Of a width"
+box 219.5 110 87.31 34
+text 235.5 131 55.31 14 "Beside it"

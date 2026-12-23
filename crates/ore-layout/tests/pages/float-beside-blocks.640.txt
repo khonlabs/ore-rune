@@ -1,0 +1,10 @@
+page 640 126
+box 8 8 150 90
+text 8 19 68.61 14 "At the left"
+box 8 8 624 22
+text 158 23 177.11 14 "Under it, its words beside it"
+box 158 30 474 14
+text 158 41 115.5 14 "Apart, so beside it"
+box 158 44 141 22
+text 162 59 133 14 "A table goes beside it"
+text 8 109 51.11 14 "Under it"

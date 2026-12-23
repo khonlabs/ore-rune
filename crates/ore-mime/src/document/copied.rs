@@ -5,12 +5,9 @@ use ore_core::copied::{CopiedPicture, Shows, is_emoji};
 use ore_core::document::ImageSource;
 
 use super::MAX_IMAGES;
-use super::css::{self, Declared};
-use super::html::{attribute_dimension, image_source};
+use super::css::{Declared, Dimension, Scale, attribute_dimension};
+use super::html::image_source;
 use super::tree::{Tag, Tree};
-
-/// How large a page's text is, for sizes said in it: a browser's own.
-const FONT: f32 = 16.0;
 
 /// The narrowest a picture shows anything, in pixels: a spacer or a tracking pixel is no more.
 const LEAST: f32 = 2.0;
@@ -34,9 +31,9 @@ pub fn picture_source(address: &str) -> Option<ImageSource> {
 /// What the `<img>` of `tag` shows.
 fn shows(tag: &Tag) -> Shows {
     let style = tag.attribute("style").map(Declared::read).unwrap_or_default();
-    let size = |styled: Option<css::Dimension>, name: &str| {
+    let size = |styled: Option<Dimension>, name: &str| {
         let said = styled.or_else(|| tag.attribute(name).and_then(attribute_dimension))?;
-        said.px(FONT)
+        said.in_px(Scale::ROOT)
     };
     let (width, height) = (size(style.width, "width"), size(style.height, "height"));
     if style.hidden() || [width, height].into_iter().flatten().any(|side| side <= LEAST) {

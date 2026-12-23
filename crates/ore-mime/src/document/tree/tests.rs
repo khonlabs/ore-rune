@@ -165,3 +165,13 @@ fn a_page_nested_deeper_than_mail_goes_is_read_as_deep_as_mail_goes() {
     Tree::parse(&html).read(&mut count);
     assert_eq!(count.text, "deepestafter");
 }
+
+#[test]
+fn a_table_ends_the_paragraph_before_it_whatever_the_pages_doctype() {
+    let old = "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 3.2//EN\">";
+    for doctype in ["", "<!doctype html>", old] {
+        let tree = Tree::parse(&format!("{doctype}<p>a<table><tr><td>b</table>"));
+        let paragraphs: Vec<String> = tree.elements("p").map(|(_, text)| text).collect();
+        assert_eq!(paragraphs, ["a"], "{doctype}");
+    }
+}

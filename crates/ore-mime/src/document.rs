@@ -54,4 +54,4 @@ pub fn from_text(text: &str) -> Document {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

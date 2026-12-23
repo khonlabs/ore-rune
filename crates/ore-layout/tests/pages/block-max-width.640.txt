@@ -1,0 +1,11 @@
+page 640 140
+box 80 8 480 68
+text 100 39 406.7 14 "A column of four hundred and eighty at most, as wide as its room"
+text 100 53 118.31 14 "where that is less."
+box 8 76 260 14
+text 8 87 192.5 14 "Two hundred and sixty at most"
+box 8 90 100 28
+text 8 101 89.61 14 "A hundred, not"
+text 8 115 25.2 14 "two"
+box 8 118 312 14
+text 8 129 79.81 14 "Half at most"

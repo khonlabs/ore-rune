@@ -1,0 +1,11 @@
+page 640 118
+box 220 8 200 14
+text 220 19 84 14 "In the middle"
+box 432 22 200 14
+text 432 33 75.61 14 "At the right"
+box 48 46 200 14
+text 48 57 51.11 14 "Forty in"
+box 263.25 70 113.5 26
+text 269.25 87 101.5 14 "By what holds it"
+box 569 96 63 14
+text 569 107 63 14 "By its cell"

@@ -1,0 +1,9 @@
+page 640 111
+box 8 8 624 20
+text 8 19 59.5 14 "First line"
+text 8 33 151.2 14 "Second line, past its box"
+box 8 48 624 14
+text 8 59 252 14 "What follows starts where the box ends"
+box 8 62 624 1
+box 8 63 624 40
+text 8 87 140 14 "In the middle of forty"

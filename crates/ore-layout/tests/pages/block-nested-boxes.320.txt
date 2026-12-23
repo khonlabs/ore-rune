@@ -1,0 +1,11 @@
+page 320 191
+box 8 8 304 106
+box 25 25 270 72
+text 40 47 230.31 14 "Inside two frames, with words that"
+text 40 61 207.91 14 "wrap in what is left of the room."
+box 40 72 240 14
+text 54 83 126 14 "Beside a line of four"
+box 8 130 304 25
+text 8 141 111.31 14 "Over a dashed line"
+box 8 155 304 28
+text 8 180 60.91 14 "Under ten"

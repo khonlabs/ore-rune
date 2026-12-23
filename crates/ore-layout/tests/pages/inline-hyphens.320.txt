@@ -1,0 +1,5 @@
+page 320 98
+text 8 25 282.11 14 "A state-of-the-art well-known long-running"
+text 8 39 196 14 "up-to-date company-wide plan."
+text 8 67 298.91 14 "Dashes — like these — and ranges, 10–20 of them,"
+text 8 81 143.5 14 "stay with their words."

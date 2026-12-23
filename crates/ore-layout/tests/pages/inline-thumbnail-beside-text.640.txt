@@ -1,0 +1,9 @@
+page 640 159
+image 32.02 18 180 90
+box 228.02 28 379.95 60
+text 228.02 42 360.77 15 "Words long enough to take more than one line however"
+text 228.02 62 359.27 15 "wide the box they are in may be, as it is no wider than"
+text 228.02 82 150.02 15 "two thirds of its row."
+box 228.02 98 93.77 43
+box 228.02 98 93.77 43
+text 246.02 124 57.77 15 "A button"

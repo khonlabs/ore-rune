@@ -1,0 +1,15 @@
+page 640 467.41
+text 8 40.75 184.81 28 "First heading"
+text 8 76.5 588 14 "Words below the first heading, enough of them to go on over a second line in a narrow window."
+text 8 113.92 154.36 21 "Second heading"
+text 8 146.34 93.11 14 "One paragraph."
+text 8 178.72 107.98 16.38 "Third heading"
+text 8 211.33 102.91 14 "Fourth heading"
+text 8 242.72 76.63 11.62 "Fifth heading"
+text 8 274.56 61.89 9.38 "Sixth heading"
+text 48 309.41 536.2 14 "Quoted words stand in from both sides of the page, forty of them each way, and wrap"
+text 48 323.41 39.2 14 "there."
+image 48 340.41 120 40
+text 48 394.41 58.11 14 "A caption"
+text 8 422.41 116.2 14 "12 Example Street"
+text 8 450.41 72.11 14 "Last words"

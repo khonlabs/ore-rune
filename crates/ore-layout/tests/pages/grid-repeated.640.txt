@@ -1,0 +1,17 @@
+page 640 102
+box 8 8 201.33 14
+text 8 19 48.31 14 "Cell one"
+box 219.33 8 201.33 14
+text 219.33 19 52.5 14 "Cell two"
+box 430.66 8 201.33 14
+text 430.66 19 62.31 14 "Cell three"
+box 8 32 201.33 14
+text 8 43 55.31 14 "Cell four"
+box 8 56 201.33 14
+text 8 67 45.5 14 "Fill one"
+box 219.33 56 201.33 14
+text 219.33 67 49.7 14 "Fill two"
+box 8 80 307 14
+text 8 91 44.11 14 "Fit one"
+box 325 80 307 14
+text 325 91 48.31 14 "Fit two"

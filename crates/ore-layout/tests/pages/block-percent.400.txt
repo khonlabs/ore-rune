@@ -1,0 +1,12 @@
+page 400 139.72
+box 8 8 192 14
+text 8 19 77 14 "Half as wide"
+box 8 22 326.38 52.38
+text 27.19 52.19 154 14 "Padding by the width too"
+box 46.39 82.05 307.22 14
+text 46.39 93.05 132.31 14 "Margins by the width"
+box 8 103.72 307.19 14
+box 84.8 103.72 153.59 14
+text 84.8 114.72 113.41 14 "A share of a share"
+box 8 117.72 127.98 14
+text 8 128.72 44.11 14 "A third"

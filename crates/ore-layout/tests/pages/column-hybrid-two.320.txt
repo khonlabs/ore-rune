@@ -1,0 +1,7 @@
+page 320 118
+box 8 8 304 102
+box 20 18 280 48
+text 30 39 249.91 14 "First column, with a few more words in"
+text 30 53 137.2 14 "it than the second has"
+box 20 66 280 34
+text 30 87 90.31 14 "Second column"

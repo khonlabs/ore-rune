@@ -1,0 +1,7 @@
+page 640 170
+image 8 8 300 120
+box 16 16 34.81 16
+text 22 28 22.81 12 "New"
+box 8 94 300 34
+text 18 115 96.61 14 "Across its foot"
+text 8 153 51.11 14 "After it"
