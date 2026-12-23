@@ -48,7 +48,13 @@ pub(super) fn wanted(
         _ => None,
     };
     let put_at = changes.time.as_ref().unwrap_or(edited.time).instance_start();
-    let place = |start: InstanceStart| by.as_ref().map_or(start, |by| by.place(start));
+    // One moved on its own before is the one a repeat chosen for it makes there, not a second.
+    let is_chosen_for_it = changes.recurrence.is_some() && after.makes(put_at, &after_zone);
+    let place = |start: InstanceStart| match &by {
+        _ if is_chosen_for_it && is_edited(start) => put_at,
+        Some(by) => by.place(start),
+        None => start,
+    };
     let now_at = edited.instance.map_or(put_at, place);
     let edited_id = after.occurrence_at(now_at, &after_zone);
     let whole = series.id();
