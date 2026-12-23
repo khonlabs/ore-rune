@@ -14,7 +14,8 @@
 //! here go to the service as they come due: before the next job of a pass, or in a short pass of
 //! their own between full passes. A calendar that can't be read lets the pass go on; a failure
 //! that stops everything (no connection, too many requests, a sign-in turned down) pauses the
-//! account's calendars, longer each time it happens again in a row. The way to the service opening
+//! account's calendars, longer each time it happens again in a row. A service out of reach only
+//! as one calendar is read, time after time, fails at that calendar: it is passed over too. The way to the service opening
 //! again starts that count afresh ([`Event::Reconnect`]), as does the person signing in to it again
 //! ([`Event::SignedIn`]).
 //!
@@ -92,8 +93,16 @@ pub enum State {
     Working(Pass),
     /// Failures that stop everything paused syncing from `since` until `until`: `error` is the
     /// `failures`th like it in a row, none of them counting once the way to the service may have
-    /// opened again. The pass after it goes in `order`.
-    Paused { since: Timestamp, until: Timestamp, error: ServerError, failures: u32, order: Order },
+    /// opened again. The pass after it goes in `order`, and passes over the calendars `failing`,
+    /// which couldn't be read lately, if they fail once more.
+    Paused {
+        since: Timestamp,
+        until: Timestamp,
+        error: ServerError,
+        failures: u32,
+        order: Order,
+        failing: Vec<CalendarId>,
+    },
     /// Ore has no credentials for the account. Nothing is tried until the person gives some.
     SignedOut,
 }
@@ -110,7 +119,7 @@ impl State {
     /// keeps from the person what changed at the service.
     pub fn restarted(now: Timestamp) -> Self {
         let error = ServerError::Unavailable("Ore’s calendar worker for this account stopped.".to_owned());
-        Self::Paused { since: now, until: now, error, failures: 0, order: Order::ReadFirst }
+        Self::Paused { since: now, until: now, error, failures: 0, order: Order::ReadFirst, failing: Vec::new() }
     }
 
     /// Where it stands, as the person is shown it. Handing over requests between full passes, it
@@ -289,6 +298,14 @@ impl Last {
         }
     }
 
+    /// The calendars it couldn't read.
+    fn failing(&self) -> Vec<CalendarId> {
+        match self {
+            Self::Synced { skipped, .. } => skipped.iter().map(|(calendar, _)| *calendar).collect(),
+            Self::Never | Self::Failed { .. } => Vec::new(),
+        }
+    }
+
     /// Whether it ended longer than `age` before `now`, or none has.
     fn older_than(&self, age: SignedDuration, now: Timestamp) -> bool {
         match self {
@@ -400,12 +417,17 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
     }
     match state {
         State::Resting { next, last } => match event {
-            Event::Tick if *next <= now => enter(state, State::Working(Pass::full(Standing::Answered))),
+            Event::Tick if *next <= now => {
+                let pass = Pass::full(Standing::Answered).passing_over(last.failing());
+                enter(state, State::Working(pass))
+            }
             Event::Look if last.older_than(LOOKED_AFTER, now) => {
-                enter(state, State::Working(Pass::full(Standing::Answered)))
+                let pass = Pass::full(Standing::Answered).passing_over(last.failing());
+                enter(state, State::Working(pass))
             }
             Event::Refresh | Event::SignedIn | Event::Reconnect | Event::Invited => {
-                enter(state, State::Working(Pass::full(Standing::Answered)))
+                let pass = Pass::full(Standing::Answered).passing_over(last.failing());
+                enter(state, State::Working(pass))
             }
             Event::Due => {
                 let pass = Pass::between(*next, last.clone());
@@ -480,7 +502,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 pass.standing = Standing::Renewed;
                 Effect::None
             }
-            Event::Failed(error) if error.stops_all() => {
+            Event::Failed(error) if error.stops_all() && !pass.passes_over(&error) => {
                 let pass = mem::replace(pass, Pass::full(Standing::Answered));
                 enter(state, pass.stopped(error, now))
             }
@@ -493,7 +515,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 }
             },
         },
-        State::Paused { since, until, error, failures, order } => {
+        State::Paused { since, until, error, failures, order, failing } => {
             let in_a_row = || Standing::Failing(Streak { error: error.clone(), failures: *failures });
             let pass = match event {
                 Event::Tick if *until <= now => Pass::resumed(in_a_row(), *order, false),
@@ -513,6 +535,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 }
                 _ => return Effect::None,
             };
+            let pass = pass.passing_over(mem::take(failing));
             enter(state, State::Working(pass))
         }
         State::SignedOut => match event {

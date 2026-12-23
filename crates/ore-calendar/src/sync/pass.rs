@@ -26,6 +26,9 @@ pub struct Pass {
     pub(super) standing: Standing,
     /// The calendars this pass couldn't read, each with why.
     skipped: Vec<(CalendarId, ServerError)>,
+    /// The calendars that couldn't be read lately, by the last full pass or one that stopped at them
+    /// since ([`Self::passes_over`]).
+    failing: Vec<CalendarId>,
 }
 
 /// What a pass is for.
@@ -162,6 +165,28 @@ impl Pass {
             again: false,
             standing,
             skipped: Vec::new(),
+            failing: Vec::new(),
+        }
+    }
+
+    /// It passing over the calendars `failing` lately if they fail once more.
+    pub(super) fn passing_over(self, failing: Vec<CalendarId>) -> Self {
+        Self { failing, ..self }
+    }
+
+    /// Whether `error`, its job's, is that of the calendar being read alone, though one like it stops
+    /// everything: the service couldn't be reached as it was last read either, and answered since.
+    pub(super) fn passes_over(&self, error: &ServerError) -> bool {
+        matches!(error, ServerError::Unavailable(_))
+            && self.standing == Standing::Answered
+            && self.reading().is_some_and(|calendar| self.failing.contains(&calendar))
+    }
+
+    /// The calendar being read to keep it in step.
+    fn reading(&self) -> Option<CalendarId> {
+        match &self.job {
+            Job::Read { calendar, .. } if self.job.aside().is_none() => Some(*calendar),
+            _ => None,
         }
     }
 
@@ -273,6 +298,8 @@ impl Pass {
         if error == ServerError::NoCredentials {
             return State::SignedOut;
         }
+        let stopped_at = self.reading().filter(|calendar| !self.failing.contains(calendar));
+        self.failing.extend(stopped_at);
         let failures = match self.standing {
             Standing::Reopened | Standing::Renewed if matches!(error, ServerError::Unavailable(_)) => 0,
             Standing::Failing(streak) if streak.error.is_like(&error) => streak.failures + 1,
@@ -280,7 +307,7 @@ impl Pass {
         };
         let pause = if failures == 0 { TRY_AGAIN_AFTER } else { error.pause_after(failures) };
         let order = if self.job == Job::Perform { Order::ReadFirst } else { self.order };
-        State::Paused { since: now, until: now + pause, error, failures, order }
+        State::Paused { since: now, until: now + pause, error, failures, order, failing: self.failing }
     }
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in
@@ -289,15 +316,15 @@ impl Pass {
     pub(super) fn end(self, now: Timestamp, failure: Option<ServerError>) -> State {
         let asked = self.plan.into_iter().filter(Job::is_asked);
         let due = matches!(&self.kind, Kind::Between { next, .. } if *next <= now);
-        if self.again || due {
-            let mut full = Pass::full(Standing::Answered);
-            full.plan.extend(asked);
-            return State::Working(full);
-        }
         let (next, last) = match self.kind {
             Kind::Full => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }),
             Kind::Between { next, last } => (next, last),
         };
+        if self.again || due {
+            let mut full = Pass::full(Standing::Answered).passing_over(last.failing());
+            full.plan.extend(asked);
+            return State::Working(full);
+        }
         let last = match failure {
             Some(why) => Last::Failed { at: now, why },
             None => last,

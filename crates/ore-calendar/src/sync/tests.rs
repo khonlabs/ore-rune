@@ -30,8 +30,14 @@ pub(super) fn refused() -> ServerError {
 /// Paused until `until` by `error`, the `failures`th like it in a row, before a pass that hands over
 /// first.
 pub(super) fn paused(until: i64, error: ServerError, failures: u32) -> State {
+    paused_reading(&[], until, error, failures)
+}
+
+/// [`paused`], the calendars `failing` having failed to be read lately.
+fn paused_reading(failing: &[CalendarId], until: i64, error: ServerError, failures: u32) -> State {
     let since = at(until) - error.pause_after(failures);
-    State::Paused { since, until: at(until), error, failures, order: Order::HandOverFirst }
+    let failing = failing.to_vec();
+    State::Paused { since, until: at(until), error, failures, order: Order::HandOverFirst, failing }
 }
 
 /// The next page of a read of what changed since `sync-1`.
@@ -240,20 +246,20 @@ fn an_invitation_not_on_the_calendars_yet_reads_them_now_unless_the_account_wait
 fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
     let mut state = reading_work();
     assert_eq!(step(&mut state, Event::Failed(offline()), at(2)), Effect::Changed);
-    assert_eq!(state, paused(32, offline(), 1));
+    assert_eq!(state, paused_reading(&[WORK], 32, offline(), 1));
     assert_eq!(state.status(), Status::Paused { why: offline(), until: at(32) });
     assert!(!state.heeds_due());
     assert_eq!(step(&mut state, Event::Look, at(40)), Effect::None, "a look asks nothing while paused");
 
     assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
     assert_eq!(step(&mut state, Event::Failed(offline()), at(33)), Effect::Changed);
-    assert_eq!(state, paused(93, offline(), 2));
+    assert_eq!(state, paused_reading(&[WORK], 93, offline(), 2));
 
     // Once the service answers, the streak is over.
     step(&mut state, Event::Tick, at(93));
-    step(&mut state, Event::Listed(vec![WORK]), at(94));
+    step(&mut state, Event::Listed(vec![HOME]), at(94));
     assert_eq!(step(&mut state, Event::Failed(offline()), at(95)), Effect::Changed);
-    assert_eq!(state, paused(125, offline(), 1));
+    assert_eq!(state, paused_reading(&[WORK, HOME], 125, offline(), 1));
 }
 
 #[test]
@@ -283,7 +289,7 @@ fn a_failure_on_the_way_that_closed_is_tried_again_soon_on_the_way_there_is() {
     assert_eq!(state.next_tick(), Some(at(12) + TRY_AGAIN_AFTER));
     assert_eq!(step(&mut state, Event::Tick, at(17)), Effect::List { hurry: true });
     assert_eq!(step(&mut state, Event::Failed(offline()), at(18)), Effect::Changed);
-    assert_eq!(state, paused(48, offline(), 1), "the first failure on the way there is now");
+    assert_eq!(state, paused_reading(&[WORK], 48, offline(), 1), "the first failure on the way there is now");
 
     // Coming back over and over, it has a service that is down tried no oftener.
     assert_eq!(step(&mut state, Event::Reconnect, at(19)), Effect::Changed);
@@ -330,6 +336,26 @@ fn an_account_whose_worker_stopped_reads_first_and_hands_over_last() {
     step(&mut state, Event::Refresh, at(4));
     step(&mut state, Event::Due, at(4));
     assert_eq!(step(&mut state, Event::Listed(vec![WORK]), at(5)), Effect::Perform, "handed over first again");
+}
+
+#[test]
+fn a_calendar_out_of_reach_time_after_time_never_keeps_the_others_from_being_read() {
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(2)), Effect::Changed, "perhaps the way is closed");
+    assert_eq!(state.next_tick(), Some(at(32)));
+    step(&mut state, Event::Tick, at(32));
+    assert_eq!(step(&mut state, Event::Listed(vec![WORK, HOME]), at(33)), read(WORK, None));
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(34)), read(HOME, None), "the service answered since");
+    assert_eq!(step(&mut state, DONE, at(35)), Effect::Changed);
+    assert_eq!(state.unread(), [(WORK, offline())]);
+    assert_eq!(state.next_tick(), Some(at(35) + FULL_PASS_EVERY));
+
+    let next = at(35) + FULL_PASS_EVERY;
+    step(&mut state, Event::Tick, next);
+    step(&mut state, Event::Listed(vec![WORK, HOME]), next);
+    assert_eq!(step(&mut state, Event::Failed(offline()), next), read(HOME, None), "nor does the next pass stop");
+    assert_eq!(step(&mut state, Event::Failed(offline()), next), Effect::Changed, "but for one that was read");
+    assert!(matches!(state, State::Paused { .. }), "{state:?}");
 }
 
 #[test]
