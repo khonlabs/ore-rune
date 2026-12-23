@@ -123,7 +123,9 @@ fn ios_photos_show_where_they_were_typed() {
         let listed: Vec<(Option<&str>, bool)> =
             body.attachments.iter().map(|a| (a.content_id.as_deref(), a.inline)).collect();
         assert_eq!(listed, [(Some(shown_as), false)]);
-        assert_eq!(message.inline_images().get(shown_as).map(|part| part.mime_type()), Some("image/jpeg"));
+        let images = message.content().body.images;
+        let shown: Vec<_> = images.iter().map(|image| (image.content_id.as_str(), image.mime_type.as_str())).collect();
+        assert_eq!(shown, [(crate::content_id::normalized(shown_as).as_str(), "image/jpeg")]);
         assert_eq!(file_names(&message), ["IMG_0001.jpg"]);
     }
 }

@@ -102,7 +102,7 @@ fn mail_whose_pictures_are_too_large_for_a_request_is_given_them_too() {
     let source = ParsedMessage::parse(&sent[0].source);
     let html = source.body().html.as_deref().unwrap_or_default();
     assert!(html.contains("cid:small@ore") && html.contains("cid:large@ore"), "shown where they were: {html}");
-    assert!(source.inline_images().is_empty(), "too large to go with it");
+    assert!(source.body().attachments.is_empty(), "too large to go with it");
     let given: Vec<_> = sent[0].files.iter().map(|f| (f.name.as_str(), f.shown_as.as_deref(), f.data.len())).collect();
     let large = ("image.png", Some("large@ore"), 5_000_000);
     assert_eq!(given, [("image.png", Some("small@ore"), 2_000), large, ("terms.pdf", None, 1_000)]);
@@ -117,7 +117,7 @@ fn mail_too_large_for_its_files_alone_goes_with_its_pictures_in_it() {
     sent(&graph, &note);
 
     let sent = graph.sent();
-    assert_eq!(ParsedMessage::parse(&sent[0].source).inline_images().len(), 1);
+    assert_eq!(ParsedMessage::parse(&sent[0].source).content().body.images.len(), 1);
     assert_eq!(sent[0].files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["large.pdf"]);
 }
 
