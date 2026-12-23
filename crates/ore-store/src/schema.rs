@@ -2,11 +2,11 @@
 //! records how far it has come in SQLite's `user_version`; each step runs in the same transaction
 //! as the record that it ran, so a file is always at one version or the next.
 
-use ore_core::{Address, Category, Traits};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
-use crate::codec::{Field, Tagged};
 use crate::{Error, search};
+
+mod categories;
 
 /// A step that brings a file from one version to the next.
 type Step = fn(&Connection) -> Result<(), Error>;
@@ -723,34 +723,10 @@ fn v2(connection: &Connection) -> Result<(), Error> {
     search::index_all(connection)
 }
 
-/// Each message's category, where mail kept before has one: Ore's guess from what was kept of it,
-/// who sent it about what, and whether its body said how to leave its list.
+/// Each message's category, where mail kept before has one.
 fn v25(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(V25)?;
-    let mut statement = connection.prepare(
-        "SELECT message.id, message.subject, address.name, address.email, body.unsubscribe IS NOT NULL
-         FROM message
-         LEFT JOIN address ON address.message = message.id AND address.field = ?1 AND address.position = 0
-         LEFT JOIN body ON body.message = message.id",
-    )?;
-    let mut sorted = Vec::new();
-    let mut rows = statement.query([Field::From.code()])?;
-    while let Some(row) = rows.next()? {
-        let from = Address {
-            name: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-            email: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-        };
-        let traits = Traits { bulk: row.get(4)?, ..Traits::default() };
-        let category = Category::guess(&from, &row.get::<_, String>(1)?, traits);
-        if category != Category::Primary {
-            sorted.push((row.get::<_, i64>(0)?, category));
-        }
-    }
-    let mut sort = connection.prepare("UPDATE message SET category = ?2 WHERE id = ?1")?;
-    for (id, category) in sorted {
-        sort.execute(params![id, category.tag()])?;
-    }
-    Ok(())
+    categories::guess_all(connection)
 }
 
 /// Brings the database up to the last step's version, refusing a file a newer Ore made: this one
