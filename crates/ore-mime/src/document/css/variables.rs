@@ -18,10 +18,18 @@ const MAX_SUBSTITUTION_DEPTH: usize = 8;
 /// Maximum expanded length of one declaration value, keeping crafted expansions bounded.
 const MAX_EXPANDED_BYTES: usize = 4096;
 
+/// The most text read to expand one declaration value, whatever becomes of it: properties that name
+/// each other many times over can take without end to come to nothing.
+const MAX_READ_BYTES: usize = 4 * MAX_EXPANDED_BYTES;
+
+/// The most custom properties an element has, its own and those it inherits: many times what a
+/// design's own set of them holds. An element that sets one copies the list of them all.
+const MAX_VARIABLES: usize = 2048;
+
 /// Inherited CSS custom properties (`--name` -> raw value).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Variables {
-    values: Rc<HashMap<String, String>>,
+    values: Rc<HashMap<Rc<str>, Rc<str>>>,
 }
 
 impl Variables {
@@ -47,9 +55,9 @@ impl Variables {
             for decl in iter {
                 // If `--x` references `var(--x)` itself, resolve that against the parent value
                 // before overwriting `--x` so it does not turn into a self-cycle.
-                let value = if contains_var(&decl.value) && decl.value.contains(&decl.property) {
-                    match parent.expand(&decl.value, 0) {
-                        Some(expanded) => expanded.into_owned(),
+                let value = if contains_var(&decl.value) && decl.value.contains(&*decl.property) {
+                    match parent.resolve(&decl.value) {
+                        Some(expanded) => expanded.into(),
                         None => {
                             map.remove(&decl.property);
                             continue;
@@ -58,7 +66,9 @@ impl Variables {
                 } else {
                     decl.value.clone()
                 };
-                map.insert(decl.property.clone(), value);
+                if map.len() < MAX_VARIABLES || map.contains_key(&decl.property) {
+                    map.insert(decl.property.clone(), value);
+                }
             }
         }
     }
@@ -66,13 +76,13 @@ impl Variables {
     /// Substitutes every `var(…)` in `value`, returning `None` when a `var(…)` without fallback
     /// names an unset property (making the declaration invalid at computed-value time, per CSS).
     pub fn resolve<'a>(&self, value: &'a str) -> Option<Cow<'a, str>> {
-        if !contains_var(value) {
-            return Some(Cow::Borrowed(value));
-        }
-        self.expand(value, 0)
+        let mut left = MAX_READ_BYTES;
+        self.expand(value, 0, &mut left)
     }
 
-    fn expand<'a>(&self, value: &'a str, depth: usize) -> Option<Cow<'a, str>> {
+    /// `value` with what each `var(…)` in it names in its place, `depth` of them around it, reading
+    /// at most `left` bytes of what they name.
+    fn expand<'a>(&self, value: &'a str, depth: usize, left: &mut usize) -> Option<Cow<'a, str>> {
         if !contains_var(value) {
             return Some(Cow::Borrowed(value));
         }
@@ -86,7 +96,7 @@ impl Variables {
             let after_open = &rest[at + 4..];
             let close = closing(after_open, '(', ')')?;
             let inside = &after_open[..close];
-            let substituted = self.substitute_one(inside, depth + 1)?;
+            let substituted = self.substitute_one(inside, depth + 1, left)?;
             if out.len() + substituted.len() > MAX_EXPANDED_BYTES {
                 return None;
             }
@@ -97,22 +107,18 @@ impl Variables {
         Some(Cow::Owned(out))
     }
 
-    fn substitute_one(&self, inside: &str, depth: usize) -> Option<String> {
+    fn substitute_one(&self, inside: &str, depth: usize, left: &mut usize) -> Option<String> {
         let name = split_outside(inside, ',').next().unwrap_or(inside);
         let fallback = inside.get(name.len() + 1..).map(str::trim);
         let name = name.trim();
         if !name.starts_with("--") {
             return None;
         }
-        if let Some(stored) = self.values.get(name)
-            && let Some(expanded) = self.expand(stored, depth)
-        {
-            return Some(expanded.into_owned());
-        }
-        match fallback {
-            Some(fallback) => self.expand(fallback, depth).map(Cow::into_owned),
-            None => None,
-        }
+        let mut read = |text: &str| {
+            *left = left.checked_sub(text.len())?;
+            self.expand(text, depth, left).map(Cow::into_owned)
+        };
+        self.values.get(name).and_then(|stored| read(stored)).or_else(|| read(fallback?))
     }
 }
 
@@ -128,3 +134,6 @@ fn find_var(value: &str) -> Option<usize> {
         named && !bytes[..at].last().is_some_and(|before| before.is_ascii_alphanumeric() || *before == b'-')
     })
 }
+
+#[cfg(test)]
+mod tests;

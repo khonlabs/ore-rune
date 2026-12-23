@@ -35,8 +35,8 @@ fn values_in(
         .element
         .into_iter()
         .flatten()
-        .filter(|declaration| declaration.property == property)
-        .map(|declaration| declaration.value.clone())
+        .filter(|declaration| &*declaration.property == property)
+        .map(|declaration| declaration.value.to_string())
         .collect()
 }
 
@@ -101,7 +101,9 @@ fn a_page_that_spends_its_matching_budget_matches_no_more() {
     let view = sheet.view(Window::wide(ColorScheme::Light));
     let matched = view.matching(&b, &none, &around, &mut Budget::default());
     assert!(matched.is_some_and(|matched| matched.element.len() == 1));
-    assert_eq!(view.matching(&b, &none, &around, &mut Budget(1)), None, "out of budget, the sheet is given up");
+    for mut left in [Budget { tests: 1, ..Budget::default() }, Budget { bytes: 7, ..Budget::default() }] {
+        assert_eq!(view.matching(&b, &none, &around, &mut left), None, "out of budget, the sheet is given up");
+    }
 }
 
 #[test]
@@ -184,7 +186,7 @@ fn what_a_sheet_writes_beside_an_element_is_apart_from_what_styles_it() {
     let view = sheet.view(Window::wide(ColorScheme::Light));
     let new = element("span", &["new"], None);
     let matched = view.matching(&new, &VecDeque::new(), &[], &mut Budget::default()).expect("within the budget");
-    let first = |rules: &[&[Declaration]]| rules.iter().map(|rule| rule[0].value.clone()).collect::<Vec<_>>();
+    let first = |rules: &[&[Declaration]]| rules.iter().map(|rule| rule[0].value.to_string()).collect::<Vec<_>>();
     assert_eq!((first(&matched.element), first(&matched.before)), (vec!["red".to_owned()], vec!["'New'".to_owned()]));
     assert_eq!(first(&matched.after), ["'!'"]);
 }
@@ -225,7 +227,7 @@ fn attribute_structural_sibling_and_negation_selectors_match_as_css_specifies() 
     let around = [table_entry, tr_entry];
     let matched_td = view.matching(&td_right, &VecDeque::new(), &around, &mut Budget::default()).unwrap();
     let props: Vec<(&str, &str)> =
-        matched_td.element.iter().flat_map(|d| d.iter()).map(|d| (d.property.as_str(), d.value.as_str())).collect();
+        matched_td.element.iter().flat_map(|d| d.iter()).map(|d| (&*d.property, &*d.value)).collect();
     assert!(props.contains(&("border-top", "1px solid #eee")), "{props:?}");
     assert!(props.contains(&("text-align", "right")), "{props:?}");
     assert!(props.contains(&("background", "#fafafa")), "{props:?}");
@@ -242,7 +244,7 @@ fn attribute_structural_sibling_and_negation_selectors_match_as_css_specifies() 
             .element
             .into_iter()
             .flatten()
-            .map(|d| d.value.as_str())
+            .map(|d| &*d.value)
             .collect::<Vec<_>>(),
         ["navy"]
     );

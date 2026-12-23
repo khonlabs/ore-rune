@@ -85,7 +85,9 @@ HTML ──ore-mime──▶ Document ──ore-layout──▶ Fragment ──o
 - **whitespace** (`flow.rs`) — ยุบแบบ CSS ข้าม element; ย่อหน้าที่มีแต่ nbsp ซึ่ง Outlook ใช้เว้นบรรทัดเป็นบรรทัดว่างหนึ่งบรรทัด; tab ในข้อความที่เก็บช่องว่างไว้เป็น space จนถึง
   ช่องละ 8 ตัว
 - **ขีดจำกัด** — อ่านเป็น linear ในขนาด input. เกินแล้วหน้ายังอ่านได้แต่ขาดบางอย่าง: กล่องซ้อน `MAX_NESTING` 32,
-  รูป `MAX_IMAGES` 256 source, การ match selector ทั้งหน้า `MATCHING_BUDGET` 4,000,000 ครั้ง. ใน release build ใช้ราว 0.1 ms ต่อ KB (เมลทั่วไป 1–4 ms,
+  รูป `MAX_IMAGES` 256 source, การ match selector ทั้งหน้า `MATCHING_BUDGET` 4,000,000 ครั้ง, declaration ที่ rule ให้ element ทั้งหน้ารวมกัน
+  `STYLING_BUDGET` 128 MiB (หมดแล้ว sheet เลิกมีผล), custom property `MAX_VARIABLES` 2,048 ตัวต่อ element และค่าที่มี `var()` ตามไปอ่านไม่เกิน `MAX_READ_BYTES`
+  16 KB (property ที่เรียกกันต่อเป็นทอดโตแบบยกกำลัง), attribute `MAX_ATTRIBUTES` 256 ตัวต่อ element. ใน release build ใช้ราว 0.1 ms ต่อ KB (เมลทั่วไป 1–4 ms,
   หน้า 1.4 MB ราว 0.3 s) ที่ยาวกว่า 16 KB จึงอ่านบน worker ([app/bodies](page.md))
 - web address ที่เขียนเป็นข้อความกลายเป็นลิงก์
 

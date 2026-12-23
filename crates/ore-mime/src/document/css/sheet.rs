@@ -8,8 +8,8 @@
 //! Reading is linear in the sheet's length. Rules are filed by what the element itself must be
 //! (its id, a class, its name), so an element is tried only against rules that can match it; a
 //! selector looks at most [`MAX_ANCESTORS`] elements up; and matching a whole page does at most
-//! [`MATCHING_BUDGET`] tests, after which its sheets stop applying, so no page can make reading it
-//! slow.
+//! [`MATCHING_BUDGET`] tests, and gives its elements at most [`STYLING_BUDGET`] of declarations,
+//! after which its sheets stop applying, so no page can make reading it slow.
 
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -30,6 +30,10 @@ pub(crate) const MAX_SIBLINGS: usize = 64;
 /// The most compound tests matching one page's elements does: many times what a long newsletter
 /// with a large sheet needs.
 pub(crate) const MATCHING_BUDGET: usize = 4_000_000;
+
+/// The most bytes of declarations one page's elements are given, a rule's again for each element that
+/// matches it: many times what a long newsletter needs whose every element a rule resets.
+const STYLING_BUDGET: usize = 128 << 20;
 
 /// The most rules kept from a page's sheets: far more than any message needs, and a bound on the
 /// work of matching every element against them.
@@ -82,21 +86,32 @@ pub(crate) struct Sheet {
     uses_siblings: bool,
 }
 
-/// What matching a page's elements has left to spend, of [`MATCHING_BUDGET`].
+/// What matching a page's elements has left to spend.
 #[derive(Debug)]
-pub(crate) struct Budget(usize);
+pub(crate) struct Budget {
+    /// Of [`MATCHING_BUDGET`].
+    tests: usize,
+    /// Of [`STYLING_BUDGET`].
+    bytes: usize,
+}
 
 impl Default for Budget {
     fn default() -> Self {
-        Self(MATCHING_BUDGET)
+        Self { tests: MATCHING_BUDGET, bytes: STYLING_BUDGET }
     }
 }
 
 impl Budget {
     /// Spends one test; false once there is none left.
     pub fn spend(&mut self) -> bool {
-        self.0 = self.0.saturating_sub(1);
-        self.0 > 0
+        self.tests = self.tests.saturating_sub(1);
+        self.tests > 0
+    }
+
+    /// Spends the `bytes` of a rule's declarations; false once there are none left.
+    fn give(&mut self, bytes: usize) -> bool {
+        self.bytes = self.bytes.saturating_sub(bytes);
+        self.bytes > 0
     }
 }
 
@@ -106,6 +121,8 @@ struct Rule {
     /// The place in the sheet's list of where it applies: where the `@media` rules it is in hold.
     media: usize,
     declarations: Rc<[Declaration]>,
+    /// How many bytes its declarations are.
+    bytes: usize,
 }
 
 impl Sheet {
@@ -146,6 +163,7 @@ impl Sheet {
             if declarations.is_empty() {
                 continue;
             }
+            let bytes = declarations.iter().map(|declared| declared.property.len() + declared.value.len()).sum();
             let place = *place.get_or_insert_with(|| {
                 self.media.iter().position(|known| *known == media).unwrap_or_else(|| {
                     self.media.push(media.clone());
@@ -154,7 +172,7 @@ impl Sheet {
             });
             for selector in selectors.into_iter().flatten().take(MAX_RULES - self.rules.len()) {
                 self.uses_siblings |= selector.uses_siblings();
-                self.file(Rule { selector, media: place, declarations: declarations.clone() });
+                self.file(Rule { selector, media: place, declarations: declarations.clone(), bytes });
             }
         }
     }
@@ -271,6 +289,9 @@ impl<'s> View<'s> {
         let mut found: Vec<&'s Rule> = Vec::new();
         for rule in candidates.into_iter().map(|place| &sheet.rules[place]).filter(|rule| self.holds[rule.media]) {
             if rule.selector.matches(element, siblings, ancestors, budget)? {
+                if !budget.give(rule.bytes) {
+                    return None;
+                }
                 found.push(rule);
             }
         }

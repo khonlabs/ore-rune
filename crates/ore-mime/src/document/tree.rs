@@ -29,6 +29,10 @@ use ore_core::document::Direction;
 /// hundred replies inside one another.
 const MAX_OPEN: usize = 512;
 
+/// The most attributes an element keeps: many times what any mail writes on one. Each is looked for
+/// among those before it, as of a repeated name the first wins.
+const MAX_ATTRIBUTES: usize = 256;
+
 /// How much of a page the parser reads between looks at what it holds open: it opens at most a
 /// third as many elements meanwhile, an element taking three bytes or more.
 const READ_AT_ONCE: usize = 1024;
@@ -61,6 +65,18 @@ pub(crate) struct Tag {
 impl Tag {
     pub fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
+
+    /// Adds those of `attributes` whose names it has none of.
+    fn add_missing(&mut self, attributes: Vec<Attribute>) {
+        for Attribute { name, value } in attributes {
+            if self.attributes.len() >= MAX_ATTRIBUTES {
+                return;
+            }
+            if self.attribute(&name.local).is_none() {
+                self.attributes.push((name.local.to_string(), value.to_string()));
+            }
+        }
     }
 }
 
@@ -448,14 +464,8 @@ impl TreeSink for Builder {
     }
 
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> usize {
-        let mut attributes: Vec<(String, String)> = Vec::with_capacity(attrs.len());
-        for attribute in attrs {
-            let key = attribute.name.local.to_string();
-            if !attributes.iter().any(|(written, _)| *written == key) {
-                attributes.push((key, attribute.value.to_string()));
-            }
-        }
-        let tag = Tag { name: name.local.to_string(), attributes, meta: TagMeta::default() };
+        let mut tag = Tag { name: name.local.to_string(), ..Tag::default() };
+        tag.add_missing(attrs);
         let element = self.add(Data::Element(tag), name);
         if flags.template {
             let contents = self.add(Data::Other, unnamed());
@@ -504,12 +514,7 @@ impl TreeSink for Builder {
 
     fn add_attrs_if_missing(&self, target: &usize, attrs: Vec<Attribute>) {
         if let Data::Element(tag) = &mut self.nodes.borrow_mut()[*target].data {
-            for attribute in attrs {
-                let key = attribute.name.local.to_string();
-                if tag.attribute(&key).is_none() {
-                    tag.attributes.push((key, attribute.value.to_string()));
-                }
-            }
+            tag.add_missing(attrs);
         }
     }
 

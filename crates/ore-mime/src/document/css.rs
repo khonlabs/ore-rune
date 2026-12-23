@@ -17,6 +17,8 @@ mod sheet;
 mod values;
 mod variables;
 
+use std::rc::Rc;
+
 pub(crate) use colors::{Ink, legacy_color};
 pub(crate) use declared::{
     Areas, Around, BorderSide, CaseValue, Declared, Display, FamilyValue, FontSize, LayerPaint, LayerSizeValue,
@@ -36,9 +38,9 @@ pub(crate) use variables::Variables;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Declaration {
     /// In lowercase, but for a custom property's (`--Brand`), whose case counts.
-    pub property: String,
+    pub property: Rc<str>,
     /// Trimmed, as written: a picture's address keeps its case.
-    pub value: String,
+    pub value: Rc<str>,
     pub important: bool,
 }
 
@@ -64,7 +66,8 @@ fn declaration(written: &str) -> Option<Declaration> {
         Some((before, word)) if word.trim().eq_ignore_ascii_case("important") => (before.trim_end(), true),
         _ => (value, false),
     };
-    (!property.is_empty() && !value.is_empty()).then(|| Declaration { property, value: value.to_owned(), important })
+    let is_whole = !property.is_empty() && !value.is_empty();
+    is_whole.then(|| Declaration { property: property.into(), value: value.into(), important })
 }
 
 /// The characters of `text` outside its strings (`"…"`, `'…'`), with where each is: in one, a bracket
