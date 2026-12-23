@@ -1,11 +1,11 @@
 use jiff::civil::date;
 use ore_calendar::event::{Event as CalendarEvent, EventId, Series};
 use ore_calendar::store::EventPage;
-use ore_calendar::time::EventTime;
+use ore_calendar::time::{EventTime, zone_named};
 use rune::{Key, Runtime};
 
 use crate::editor::tests::{act, draft, key, press, save, type_into};
-use crate::tests::{Host, OWN, all_day, at, click, host, meeting, shown, time_of, window};
+use crate::tests::{Host, OWN, all_day, at, click, host, meeting, now, shown, time_of, window};
 use crate::{Kind, actions};
 
 /// The editor open on `event`, one of the account's own.
@@ -82,6 +82,20 @@ fn days_switched_to_a_time_and_back_are_the_same_days() {
     click(&mut rt, &key("all-day"));
     assert_eq!(drafted(&rt), trip.time);
     assert!(!draft(&rt).unwrap().has_changes(), "nothing to save, or to ask about");
+}
+
+#[test]
+fn a_new_time_zone_shows_the_events_time_on_its_clocks_and_saving_leaves_the_time_alone() {
+    let call = meeting(OWN, "Call", "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z");
+    let (mut rt, id) = editing(call.clone());
+    // One end typed and its field not yet left, as the person’s clock turns to another zone’s.
+    type_time(&mut rt, "ends-time", "11");
+    act(&mut rt, |host| host.half.keep_time(now(), zone_named("Asia/Bangkok").unwrap()));
+    let fields = &rt.state.half.editor.editor().unwrap().fields;
+    assert_eq!(fields.starts.value(false), Some(date(2026, 12, 10).at(16, 0, 0, 0)));
+    assert_eq!(fields.ends.value(false), Some(date(2026, 12, 10).at(18, 0, 0, 0)));
+    save(&mut rt);
+    assert_eq!(time_of(&rt, &id), utc("2026-12-10T09:00:00Z", "2026-12-10T11:00:00Z"));
 }
 
 #[test]

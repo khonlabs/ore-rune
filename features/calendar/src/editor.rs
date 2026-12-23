@@ -332,6 +332,20 @@ impl Panel {
         step(&mut self.editing, Event::Done);
     }
 
+    /// Shows when its event is on the clocks of `to`, the person's zone after `from`. A time typed
+    /// and not yet taken was meant on the clocks of `from`.
+    pub(crate) fn turn_clocks(&mut self, from: &TimeZone, to: &TimeZone) {
+        let editors = match &mut self.editing {
+            Editing::Closed => [None, None],
+            Editing::Open(editor) | Editing::Discarding { editor, then: Then::Close } => [Some(editor), None],
+            Editing::Discarding { editor, then: Then::Open(next) } => [Some(editor), Some(next)],
+        };
+        for editor in editors.into_iter().flatten() {
+            editor.take_times(from);
+            editor.fields.show(&editor.draft, to);
+        }
+    }
+
     /// The open editor's fields, for a field to edit.
     fn fields_mut(&mut self) -> &mut Fields {
         match &mut self.editing {
