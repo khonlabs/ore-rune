@@ -17,6 +17,7 @@ use ore_calendar::{
     Scope, Settings, Window,
 };
 use ore_core::{Account, AccountId, ServerError, Timestamp};
+use ore_feature_calendar::sidebar::calendar_key;
 use ore_feature_settings::Removal;
 use ore_sync::calendar::NOT_FOUND;
 use ore_sync::demo::{DemoCalendar, DemoCalendarSession};
@@ -291,6 +292,21 @@ fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
     let read = rt.state.calendars.event(&kickoff).map(|row| row.title.as_str());
     assert_eq!(read, Some("kickoff"), "last year's page reads the year before it too");
     assert!(notices(&rt).is_empty(), "{:?}", notices(&rt));
+}
+
+#[test]
+fn a_calendar_shown_for_the_first_time_has_its_events_read_at_once() {
+    let unseen = Calendar { selected: false, ..Calendar::new(CalendarId::default(), SYNCED, LUNCH, "Lunch Club") };
+    let service = DemoCalendar::new(vec![unseen], format::now);
+    service.put(LUNCH, meeting("khao soi", 2 * 60));
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Calendar");
+    let lunch = event_id(&rt, LUNCH, "khao soi");
+    assert!(rt.state.calendars.event(&lunch).is_none(), "nobody sees it");
+
+    click(&mut rt, &woken, &calendar_key(lunch.calendar));
+    assert!(rt.state.calendars.event(&lunch).is_some());
 }
 
 #[test]

@@ -417,6 +417,29 @@ fn a_calendars_listing_says_how_it_is_read_and_how_far_once_it_is() {
 }
 
 #[test]
+fn a_calendar_shown_for_the_first_time_is_read_next_unless_the_pass_reads_it() {
+    let mut state = synced(at(0));
+    assert_eq!(step(&mut state, Event::Shown(vec![WORK]), at(10)), read(WORK, None));
+    assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
+    assert_eq!(step(&mut state, Event::Read(Progress::Later), at(11)), read(WORK, None), "the rest of it");
+    assert_eq!(step(&mut state, DONE, at(12)), Effect::Changed);
+    assert_eq!(state, synced(at(0)));
+
+    let other = CalendarId(3);
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Shown(vec![WORK, HOME, other]), at(2)), Effect::None);
+    assert_eq!(step(&mut state, DONE, at(3)), read(other, None), "before what was read before");
+    assert_eq!(step(&mut state, DONE, at(4)), read(HOME, None));
+    assert_eq!(step(&mut state, DONE, at(5)), Effect::Changed, "each once");
+
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    step(&mut state, Event::Shown(vec![WORK]), at(1));
+    assert_eq!(step(&mut state, Event::Listed(vec![WORK]), at(2)), read(WORK, None), "as the list gives it");
+    assert_eq!(step(&mut state, DONE, at(3)), Effect::Changed);
+}
+
+#[test]
 fn looking_back_between_passes_reads_each_stretch_quietly_and_rests_as_before() {
     let (work, home) = (old_month(2), old_month(5));
     let mut state = synced(at(0));

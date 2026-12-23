@@ -42,9 +42,10 @@ service, สิ่งที่คำตอบทำกับ store และใ�
   notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
   `Syncing::restarted` = worker ใหม่แทนตัวที่หยุดเอง: อ่านก่อนส่งคำขอ ([รอบของ sync](sync-passes.md)).
   รายชื่อทั้งหมด สีและค่าตั้งอ่านด้วยกันในรอบแรก, เมื่อผู้ใช้สั่งหรือ sign in ใหม่, เมื่อนาฬิกาถูกตั้งถอย และทุก `WHOLE_EVERY` (1 ชั่วโมง)
-  รอบที่เหลืออ่านแค่สิ่งที่เปลี่ยน: token ของรายชื่อไม่บอกสิทธิ์หรือชื่อที่เจ้าของปฏิทินเปลี่ยน. `look_back(store, window, now)` = ผู้ใช้ไปที่
-  `window`: ปฏิทินของ account ที่แสดง (`to_read` ∩ `is_shown`) ได้ `LookBack` ของสิ่งที่ `Past::wanted` ให้ (ลบที่
-  `looking_back` อ่านอยู่); `Past` ของ `Syncing` จดเมื่อ `Past` read จบ. `search(store, words, now)` = ทุกปฏิทินที่แสดง ×
+  รอบที่เหลืออ่านแค่สิ่งที่เปลี่ยน: token ของรายชื่อไม่บอกสิทธิ์หรือชื่อที่เจ้าของปฏิทินเปลี่ยน. `see(store, window, now)` = ผู้ใช้เห็น
+  `window` ของปฏิทินที่แสดง (`to_read` ∩ `is_shown`): ปฏิทินที่ยังไม่เคยอ่านได้ `Shown` (เว้นที่ full pass ก่อนอ่านไม่ได้ ซึ่งรอ
+  รอบหน้า) และทุกปฏิทินได้ `LookBack` ของสิ่งที่ `Past::wanted` ให้ (ลบที่ `looking_back` อ่านอยู่); `Past` ของ `Syncing` จดเมื่อ
+  `Past` read จบ. `search(store, words, now)` = ทุกปฏิทินที่แสดง ×
   ทุกคำ เป็น `Search` ใหม่ (แทนอันก่อน), `searched(words)` บอกผลเมื่อคำตรงกัน; event ที่เจอลง store ด้วย `apply_events` แบบ
   read อื่น ๆ (ไม่เปลี่ยน listing) การค้นในเครื่องจึงเจอมันทันที. `add(store, id, now)` = ผู้ใช้ขอปฏิทินนั้น (`Adding` ใหม่ +
   `Subscribe`); ปฏิทินที่ service ให้ลง store ด้วย `CalendarStore::take_added` (จับคู่กับแถวในรายชื่อแบบ `apply_calendar_list`
@@ -76,9 +77,9 @@ service, สิ่งที่คำตอบทำกับ store และใ�
     ที่มีอยู่ → `refresh_calendars(account)`
   - ผู้ใช้ดูปฏิทิน (สลับมาครึ่งปฏิทิน หรือหน้าต่างกลับมา focus ขณะครึ่งปฏิทินแสดง) → `Look` ทุก account
     (`look_at_calendars`) และ zone ถูกถามระบบใหม่ (`format::reread_zone`: jiff จำคำตอบไว้หลายนาที เครื่องที่ย้าย zone ระหว่าง
-    ที่ผู้ใช้ไม่อยู่จึงเห็น "วันนี้" ใหม่ทันทีที่กลับมา ไม่ใช่อีกหลายนาที); ทุก poll ขณะครึ่งปฏิทินแสดง ถ้า `reading_window` ของหน้าเปลี่ยนจากที่ขอครั้งก่อน → `look_back` ทุก
-    account (`look_back_in_calendars`) — ขอเฉพาะเมื่อหน้าเลื่อน ไม่ใช่ทุก frame: ช่วงที่อ่านไม่ได้จึงไม่ถูกขอรัว; สลับไปเมล
-    ลืมหน้าที่ขอแล้ว กลับมาจึงขอสิ่งที่อ่านไม่ได้อีกครั้ง
+    ที่ผู้ใช้ไม่อยู่จึงเห็น "วันนี้" ใหม่ทันทีที่กลับมา ไม่ใช่อีกหลายนาที); ทุก poll ขณะครึ่งปฏิทินแสดง ถ้าสิ่งที่ผู้ใช้เห็น (`Seen`: `reading_window`
+    ของหน้า และปฏิทินที่แสดง) เปลี่ยนจากที่ขอครั้งก่อน → `see` ทุก account (`see_in_calendars`) — ขอเฉพาะเมื่อเปลี่ยน ไม่ใช่ทุก frame:
+    ช่วงที่อ่านไม่ได้จึงไม่ถูกขอรัว; สลับไปเมลลืมสิ่งที่ขอแล้ว กลับมาจึงขอสิ่งที่อ่านไม่ได้อีกครั้ง
   - ค้นบน service — `search_calendar_services(words)` ให้ `Syncing::search` ของทุก account (ปัญหาเป็น notice),
     `calendar_services_searched(words)` ให้ `(account, Searched)` ตามลำดับ account เฉพาะ account ที่มีปฏิทิน;
     `follow_calendars_now` (scene, test) ทำงานของปฏิทินจนนิ่งบน thread ที่เรียก

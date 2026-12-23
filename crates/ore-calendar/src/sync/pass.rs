@@ -101,7 +101,7 @@ impl Job {
         }
     }
 
-    fn read(calendar: CalendarId) -> Self {
+    pub(super) fn read(calendar: CalendarId) -> Self {
         Self::Read { calendar, page: None }
     }
 
@@ -188,6 +188,22 @@ impl Pass {
             return Some(Job::Perform);
         }
         self.plan.pop_front()
+    }
+
+    /// Reads each of `calendars` right after the job under way that it doesn't read already, or
+    /// won't once it has the list.
+    pub(super) fn read_next(&mut self, calendars: Vec<CalendarId>) {
+        if self.covers_full_pass() {
+            return;
+        }
+        for calendar in calendars.into_iter().rev() {
+            let reads = |job: &Job| {
+                matches!(job, Job::Read { calendar: read, .. } if *read == calendar) && job.aside().is_none()
+            };
+            if !reads(&self.job) && !self.plan.iter().any(reads) {
+                self.plan.push_front(Job::read(calendar));
+            }
+        }
     }
 
     /// Adds the calendar its service knows by `remote` next, after the job under way and any other

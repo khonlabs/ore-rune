@@ -2,7 +2,7 @@
 //! person's choices of how it looks, kept between launches.
 
 use ore_calendar::request::RequestId;
-use ore_calendar::{CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
+use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
 use ore_core::people::People;
 use ore_core::{Account, Address};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
@@ -50,11 +50,20 @@ pub(crate) struct Calendar {
     /// The system's languages, most preferred first: their region says which day weeks start on
     /// when the person leaves that to the system.
     languages: Vec<String>,
-    /// What the page read when the calendars were last asked to look back: they are asked again
-    /// once it moves, or the calendar shows again.
-    looked_back: Option<Window>,
+    /// What the person saw when the calendars were last read for it: they are again once it is
+    /// something else, or the calendar shows again.
+    seen: Option<Seen>,
     /// Whether it showed as the window last followed its panes.
     showing: bool,
+}
+
+/// What the person sees of the calendars, as far as their services are asked for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Seen {
+    /// What the page reads.
+    window: Window,
+    /// The calendars whose events show, every account's.
+    shown: Vec<CalendarId>,
 }
 
 impl Calendar {
@@ -63,7 +72,7 @@ impl Calendar {
         let languages = rune::system_languages();
         let weeks = weeks(&choices, &languages);
         let half = CalendarHalf::new(view, format::now(), format::zone(), weeks);
-        Self { half, choices, languages, looked_back: None, showing: false }
+        Self { half, choices, languages, seen: None, showing: false }
     }
 
     fn weeks(&self) -> Weeks {
@@ -132,26 +141,34 @@ impl App {
         } else {
             self.calendar.half.dismiss();
             // What couldn't be read of the past is asked for again when the calendar shows.
-            self.calendar.looked_back = None;
+            self.calendar.seen = None;
         }
     }
 
     /// Moves the calendar on with the clock while it shows, waking for the next minute, and has the
-    /// calendars read for what its page reaches back to before the horizon; `now` is the window's
-    /// clock. True when what it shows changed.
+    /// calendars read for what its page shows and isn't here yet; `now` is the window's clock. True
+    /// when what it shows changed.
     pub(super) fn poll_calendar(&mut self, now: f64, tx: &mut Tx) -> bool {
         if !self.shows_calendar() {
             tx.cancel_wake(MINUTE_DUE);
             return false;
         }
         let changed = self.calendar.keep_time();
-        let window = self.calendar.half.reading_window();
-        if self.calendar.looked_back.replace(window) != Some(window) {
-            self.look_back_in_calendars(window);
-        }
+        self.read_what_is_seen();
         let wait = format::now().duration_until(self.calendar.half.next_minute());
         tx.wake_at_key(MINUTE_DUE, now + wait.as_secs_f64().max(0.0));
         changed
+    }
+
+    /// Has the calendars read for what the person sees of them, once it isn't what they saw.
+    fn read_what_is_seen(&mut self) {
+        let window = self.calendar.half.reading_window();
+        let shown = self.calendars.calendars().into_iter().filter(|calendar| calendar.is_shown());
+        let seen = Seen { window, shown: shown.map(|calendar| calendar.id).collect() };
+        if self.calendar.seen.as_ref() != Some(&seen) {
+            self.calendar.seen = Some(seen);
+            self.see_in_calendars(window);
+        }
     }
 
     /// Makes the change to the calendars the person asked for; the store hands it to their services

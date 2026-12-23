@@ -104,7 +104,7 @@ impl Run {
 
     /// Something happens that no job is behind.
     fn happen(&mut self, dice: &mut Dice) {
-        let event = match dice.below(12) {
+        let event = match dice.below(13) {
             0 => Event::Due,
             1 => Event::Refresh,
             2 => Event::SignedIn,
@@ -122,7 +122,8 @@ impl Run {
                 let people = vec![format!("guest{}@example.com", dice.below(9))];
                 Event::FindBusy(BusyQuery { people, window: old_month(0) })
             }
-            10 => {
+            10 => Event::Shown(vec![HOME, CalendarId(3)]),
+            11 => {
                 self.now -= SignedDuration::from_hours(24);
                 Event::Tick
             }

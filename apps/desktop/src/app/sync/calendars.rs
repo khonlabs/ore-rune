@@ -280,16 +280,10 @@ impl CalendarSyncs {
         self.move_each(mail, store, now, |syncing, store| syncing.handle(store, event.clone(), now))
     }
 
-    /// The person went to `window` at `now`: each account's calendars they see are read for what
-    /// of it lies before the horizon, as far as they weren't since Ore opened.
-    fn look_back(
-        &mut self,
-        mail: &MailStore,
-        store: &mut CalendarStore,
-        window: Window,
-        now: Timestamp,
-    ) -> Vec<String> {
-        self.move_each(mail, store, now, |syncing, store| syncing.look_back(store, window, now))
+    /// The person sees `window` of the calendars shown at `now`: each account's are read for what
+    /// of it isn't here yet ([`Syncing::see`]).
+    fn see(&mut self, mail: &MailStore, store: &mut CalendarStore, window: Window, now: Timestamp) -> Vec<String> {
+        self.move_each(mail, store, now, |syncing, store| syncing.see(store, window, now))
     }
 
     /// The person asked at `now` for the events each account's calendar service finds for each of
@@ -659,10 +653,10 @@ impl App {
         }
     }
 
-    /// The person went to `window` in the calendar: each account's calendars they see are read
-    /// for what of it lies before the horizon, once.
-    pub(crate) fn look_back_in_calendars(&mut self, window: Window) {
-        let problems = self.syncs.calendars.look_back(&self.store, &mut self.calendars, window, format::now());
+    /// The person sees `window` of the calendars shown: each account's are read for what of it
+    /// isn't here yet, once.
+    pub(crate) fn see_in_calendars(&mut self, window: Window) {
+        let problems = self.syncs.calendars.see(&self.store, &mut self.calendars, window, format::now());
         for problem in problems {
             self.tell(problem);
         }

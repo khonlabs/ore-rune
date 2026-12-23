@@ -23,6 +23,7 @@
 //! and hands over last ([`Order`]): one change the service keeps failing at never keeps from the
 //! person what changed there.
 //!
+//! A calendar not shown that was never read waits until the person shows it ([`Event::Shown`]).
 //! Events are kept in step from [`HORIZON`] back on. When the person goes further back, the
 //! calendars they see are read for that stretch ([`Event::LookBack`]): between passes, or after
 //! the jobs of the pass under way. What of it they were read for, a month at a time, is kept
@@ -320,6 +321,10 @@ pub enum Event {
     /// The person looks at their calendars: a full pass, when the last ended over
     /// [`LOOKED_AFTER`] ago. Nothing is asked of the service while paused or signed out.
     Look,
+    /// The person shows these calendars, never read while nobody saw them: each that the pass under
+    /// way doesn't read is read after the job under way, or in a pass of its own between full
+    /// passes. Paused or signed out, the full pass after reads them.
+    Shown(Vec<CalendarId>),
     /// The person went back past the horizon: each calendar is read for its stretch before it
     /// ([`Past::wanted`]), between passes or after the jobs of the pass under way. Paused or signed
     /// out, they are not.
@@ -406,6 +411,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 let pass = Pass::between(*next, last.clone());
                 enter(state, State::Working(pass))
             }
+            Event::Shown(calendars) => ask(state, calendars.into_iter().map(Job::read)),
             Event::LookBack(stretches) => {
                 let reads = stretches.into_iter().map(|(calendar, window)| (calendar, EventRead::Past(window)));
                 ask(state, reads.map(Job::read_aside))
@@ -433,6 +439,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::Due => {
                 pass.due = true;
+                Effect::None
+            }
+            Event::Shown(calendars) => {
+                pass.read_next(calendars);
                 Effect::None
             }
             Event::LookBack(stretches) => {
