@@ -33,7 +33,7 @@ sources:
   - **คีย์บอร์ด** — Escape (`El::on_escape` ของ panel) ปิด (ถามก่อนเมื่อมีการแก้); ปิดแล้ว focus กลับไปที่ปุ่ม + (`focus_return`)
     ไม่ใช่ช่องค้นข้าง ๆ คีย์ของปฏิทินจึงใช้ได้ทันที (⌘Z เอาการเพิ่มคืน). ช่องที่ได้คีย์บอร์ด (กด, Tab, แขกเพิ่มขึ้นจนดันมันลง)
     เข้ามาในจอทั้งช่องพร้อมกรอบ focus: Rune พาแค่บรรทัดที่พิมพ์เข้ามา (`reveal_caret_on_focus`) ส่วนที่เหลือของช่องได้จาก
-    `scroll_margin` ของ panel. handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
+    `scroll_margin` ของ panel; Return ที่ช่องแขกพาเหตุผลใต้ช่องเข้ามาด้วย (`guests::show_field`). handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
     `edit` ยก editor ออกจาก host ระหว่างแก้ (`mem::take`)
   - **สิ่งที่วางเหนือหน้าต่าง** — `Over::{Nothing, Menu(menu), CustomRepeat(repeat), FindingTime(finding)}`: เมนูที่เปิด, sheet
     ที่สร้างการซ้ำ หรือ Find a Time อย่างใดอย่างหนึ่ง (ไม่ใช่ `Option` หลายตัว); ระหว่างนั้น `is_asking` และไปเมล (`dismiss`)

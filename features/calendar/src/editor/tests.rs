@@ -242,6 +242,9 @@ fn a_field_half_under_the_footer_comes_whole_into_sight_as_it_is_pressed_typed_i
         press(&mut rt, Key::Enter);
         assert!(whole(&rt, "guests-field"), "{guest} invited");
     }
+    press(&mut rt, Key::Text("someone".to_owned()));
+    press(&mut rt, Key::Enter);
+    assert!(whole(&rt, "guests-field") && whole(&rt, "guests-error"), "what is wrong with it too");
     rt.wheel(x, top, 100_000.0);
     settle(&mut rt);
     assert!(!whole(&rt, "guests-field"), "back at the top");

@@ -576,7 +576,7 @@ pub(crate) fn save<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     });
     let Some(editor) = host.calendar_half().editor.editor() else { return false };
     if editor.guest_error.is_some() {
-        guests::show_error(tx);
+        guests::show_field(tx);
         return false;
     }
     if !editor.draft.can_save() {

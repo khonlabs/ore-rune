@@ -27,9 +27,9 @@ fn typed_key() -> String {
     format!("{KEY}-guests-typed")
 }
 
-/// Takes the person to the field guests are typed in, which says what is wrong with them, wherever
-/// the editor is scrolled.
-pub(super) fn show_error(tx: &mut Tx) {
+/// Takes the person to the field guests are typed in and what it says is wrong with them under it,
+/// wherever the editor is scrolled.
+pub(super) fn show_field(tx: &mut Tx) {
     tx.focus(field_key(), false);
     tx.scroll_into_view(typed_key());
 }
@@ -61,11 +61,14 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
             .on_change(|host: &mut H, _: &mut Tx| take(host, Field::Guests))
             .on_input_paste(|host: &mut H, content, _: &mut Tx| paste(host, Field::Guests, content.text()))
             .on_key(suggestions::key::<H>)
-            .on_submit(|host: &mut H, _: &mut Tx| edit(host, add_typed))
+            .on_submit(|host: &mut H, tx: &mut Tx| {
+                edit(host, add_typed);
+                show_field(tx);
+            })
             .build(k)
             .key(field_key());
         let error = editor.guest_error.as_ref().map(|error| {
-            let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap();
+            let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap_anywhere();
             says.key(format!("{KEY}-guests-error"))
         });
         parts.push(col().key(typed_key()).w_full().gap(space::SM).child(field).children(error));

@@ -558,7 +558,7 @@ impl<H: CalendarHost> Details<'_, H> {
     /// A quiet line under the calendar's name.
     fn secondary(&self, words: String) -> El {
         let k = &self.scheme.kit;
-        text(words).font(k.ty.small).color(k.c.text_muted).wrap()
+        text(words).font(k.ty.small).color(k.c.text_muted).wrap_anywhere()
     }
 
     /// A link reading `shown` to `link`, a `mark` before it.
