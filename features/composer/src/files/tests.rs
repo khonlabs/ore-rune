@@ -68,7 +68,7 @@ fn a_picture_that_comes_while_the_assistant_writes_waits_until_it_is_done() {
     });
     comes(&mut rt, file("doi.jpg", "image/jpeg"));
     assert_eq!(only(&rt).draft.text, "our trip was lovely", "the words hold still for its answer");
-    assert!(!only(&rt).coming.is_empty(), "and the picture is still on its way");
+    assert!(only(&rt).awaits_files(), "and the picture is still on its way");
 
     let answer = Ok("Our trip was wonderful.".to_owned());
     rt.update(|host, tx| assert!(assisted(host, ask, answer, tx.clock())));
@@ -148,7 +148,7 @@ fn a_file_that_cant_be_read_is_said() {
     rt.update(|host, tx| attach(host, batch, 0, Err(Unattached::Unreadable("locked.pdf".to_owned())), tx.clock()));
     settle(&mut rt);
     assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
-    assert!(only(&rt).coming.is_empty());
+    assert!(!only(&rt).awaits_files());
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn files_left_out_for_either_reason_are_said_together() {
     let said = "Couldn’t read “locked.pdf” and “pipe”, so they aren’t attached. “film.mov” and “backup.zip” would \
                 take the message past 150 MB, the most any mail service takes, so they aren’t attached.";
     assert!(texts(&rt).iter().any(|text| text == said), "{:?}", texts(&rt));
-    assert!(only(&rt).coming.is_empty());
+    assert!(!only(&rt).awaits_files());
 }
 
 #[test]
@@ -223,5 +223,5 @@ fn stopping_the_last_file_to_come_says_those_that_couldnt_be_attached() {
 
     click(&mut rt, "composer-1-file-0-remove");
     assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
-    assert!(only(&rt).coming.is_empty());
+    assert!(!only(&rt).awaits_files());
 }

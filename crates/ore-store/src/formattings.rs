@@ -1,7 +1,9 @@
 //! How the person formatted a draft's text ([`Formatting`]), kept in one column of the draft's or
 //! the outbox message's row: nothing when it formats nothing, else a list ([`list`]) of what each
-//! line is, then each mark, itself a list of its start, its end, its kind and, for a link or a
-//! colour, its value.
+//! line is, then each mark, itself a list of its start, its end, its kind and, for a link, a colour
+//! or a picture, its value; then how wide a picture shows, where that isn't its own size.
+
+use std::ops::Range;
 
 use ore_core::Formatting;
 use ore_core::formatting::{Line, Mark, Marked};
@@ -24,10 +26,13 @@ pub(crate) fn column(formatting: &Formatting) -> Option<String> {
             Mark::Strike => ("strike", None),
             Mark::Link(href) => ("link", Some(href.clone())),
             Mark::Color(color) => ("color", Some(color.clone())),
-            Mark::Picture(id) => ("picture", Some(id.clone())),
+            Mark::Picture { id, .. } => ("picture", Some(id.clone())),
         };
         let mut mark = vec![marked.range.start.to_string(), marked.range.end.to_string(), kind.to_owned()];
         mark.extend(value);
+        if let Mark::Picture { width: Some(width), .. } = marked.mark {
+            mark.push(width.to_string());
+        }
         list(&mark)
     }));
     Some(list(&fields))
@@ -71,7 +76,7 @@ fn mark_of(column: &str) -> Result<Marked, Error> {
         field.and_then(|field| field.parse().ok()).ok_or_else(|| corrupt("where a mark is"))
     };
     let (start, end) = (at(fields.first())?, at(fields.get(1))?);
-    let value = fields.get(3).cloned();
+    let (value, width) = (fields.get(3).cloned(), fields.get(4));
     let mark = match (fields.get(2).map(String::as_str), value) {
         (Some("bold"), None) => Mark::Bold,
         (Some("italic"), None) => Mark::Italic,
@@ -79,13 +84,21 @@ fn mark_of(column: &str) -> Result<Marked, Error> {
         (Some("strike"), None) => Mark::Strike,
         (Some("link"), Some(href)) => Mark::Link(href),
         (Some("color"), Some(color)) => Mark::Color(color),
-        (Some("picture"), Some(id)) => Mark::Picture(id),
+        (Some("picture"), Some(id)) => {
+            let width = width.map(|width| width.parse().map_err(|_| corrupt("how wide a picture is"))).transpose()?;
+            return marked(start..end, fields.len() <= 5, Mark::Picture { id, width });
+        }
         _ => return Err(corrupt("a mark of nothing known")),
     };
-    if start >= end || fields.len() > 4 {
+    marked(start..end, fields.len() <= 4, mark)
+}
+
+/// `mark` over `range`, when it is over anything and its column says `no_more` than it takes.
+fn marked(range: Range<usize>, no_more: bool, mark: Mark) -> Result<Marked, Error> {
+    if range.is_empty() || !no_more {
         return Err(corrupt("a mark over nothing"));
     }
-    Ok(Marked { range: start..end, mark })
+    Ok(Marked { range, mark })
 }
 
 fn corrupt(what: &str) -> Error {

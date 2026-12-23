@@ -65,3 +65,9 @@ X-GM-MSGID จึงได้ชื่อใหม่เมื่อเข้า
 
 ทั้งหมดข้างบนลองกับ server ใน memory และ headless บน Linux เท่านั้น. ที่ยังต้องลองจริง: Outlook (`changeKey` เปลี่ยนเมื่อไร, property ขนาด, upload session, ชื่อไฟล์ภาษาไทยและการค้นชื่อไฟล์),
 ตัวเลข `SIZE` ของ SMTP แต่ละเจ้า, จำนวน connection ที่ iCloud ยอมให้เปิดพร้อมกัน, และการเปิด บันทึก และเครื่องหมายไฟล์จากที่อื่นบน macOS กับ Windows
+
+## [2026-12-23] query | วางรูปจากข้างนอกลง draft แบบ Gmail ได้แค่ไหน
+
+Rune ที่ pin อยู่รองรับพอแล้ว (clipboard ที่เป็นรูป ไฟล์ และ HTML กับรูปในบรรทัดของกล่องพิมพ์) จึงไม่ต้องขยับ rev. ที่ทำได้ ที่เอามาไม่ได้ และเหตุผล อยู่ใน [รูปในเนื้อความ](writing/pictures.md)
+
+ที่ยังต้องลองจริง: clipboard ของ Windows และ macOS (Copy Image จาก Chrome, Edge และ Safari, screenshot, คำพร้อมรูปจาก Google Docs และ Word) เพราะที่นี่ลองแบบ headless บน Linux เท่านั้น

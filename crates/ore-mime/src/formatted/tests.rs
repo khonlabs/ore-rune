@@ -78,7 +78,7 @@ fn web_addresses_typed_outside_a_link_are_links_and_text_is_escaped() {
 fn a_picture_goes_as_an_image_of_its_content_id_in_place_of_its_name() {
     let text = "See [image: cat & dog.png] here";
     let formatting = Formatting {
-        marks: vec![marked(4..26, Mark::Picture("ore_1_d1".to_owned())), marked(0..12, Mark::Bold)],
+        marks: vec![marked(4..26, Mark::Picture { id: "ore_1_d1".to_owned(), width: None }), marked(0..12, Mark::Bold)],
         lines: Vec::new(),
     };
     assert_eq!(
@@ -88,11 +88,21 @@ fn a_picture_goes_as_an_image_of_its_content_id_in_place_of_its_name() {
 }
 
 #[test]
+fn a_picture_goes_as_wide_as_the_person_made_it() {
+    let mark = Mark::Picture { id: "ore_1_d1".to_owned(), width: Some(320) };
+    let formatting = Formatting { marks: vec![marked(0..16, mark)], lines: Vec::new() };
+    assert_eq!(
+        html("[image: cat.png]", &formatting),
+        "<div><img src=\"cid:ore_1_d1\" alt=\"cat.png\" width=\"320\" style=\"max-width:100%\"></div>"
+    );
+}
+
+#[test]
 fn a_picture_under_a_link_opens_it() {
     let text = "[image: logo.png] Ore";
     let link = Mark::Link("https://ore.example/?a=1&b=2".to_owned());
     let formatting = Formatting {
-        marks: vec![marked(0..17, Mark::Picture("ore_1_d1".to_owned())), marked(0..21, link)],
+        marks: vec![marked(0..17, Mark::Picture { id: "ore_1_d1".to_owned(), width: None }), marked(0..21, link)],
         lines: Vec::new(),
     };
     assert_eq!(

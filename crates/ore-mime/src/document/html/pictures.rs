@@ -114,7 +114,7 @@ impl Builder<'_> {
 }
 
 /// A picture's `width` or `height` attribute: pixels, or a percentage.
-fn attribute_dimension(value: &str) -> Option<Dimension> {
+pub(in crate::document) fn attribute_dimension(value: &str) -> Option<Dimension> {
     let value = value.trim();
     match value.strip_suffix('%') {
         Some(percent) => css::length(percent).map(Dimension::Percent),

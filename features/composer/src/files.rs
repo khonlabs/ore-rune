@@ -17,6 +17,7 @@ use crate::ComposerHost;
 use crate::asking::{Alert, tell};
 use crate::dock::{ComposerId, Stage};
 use crate::leaving::go_on_closing;
+use crate::pictures;
 use crate::preparing::{self, Given};
 
 pub(crate) mod coming;
@@ -43,6 +44,9 @@ pub enum Unattached {
     /// With it the message would be larger than any service takes
     /// ([`OutgoingMessage::MOST_FILES`]).
     TooLarge(String),
+    /// A picture pasted along with words couldn't be had from where they were copied: its name stands for
+    /// it among them.
+    Unavailable,
 }
 
 /// Asks the person for files to attach to composer `id`, in the system's file dialog.
@@ -111,6 +115,7 @@ pub(crate) fn came<H: ComposerHost>(
 ) {
     let Some(writing) = host.dock_mut().writing_mut(batch.composer) else { return };
     let unattached = writing.came(batch.attempt, index, read, now);
+    pictures::bring_along(host, batch.composer, now);
     waited_less(host, batch.composer, &unattached);
 }
 
@@ -140,19 +145,22 @@ pub(crate) fn take_in<H: ComposerHost>(host: &mut H, id: ComposerId, now: f64) -
 /// said together, and a composer the person was closing goes on.
 fn waited_less<H: ComposerHost>(host: &mut H, id: ComposerId, unattached: &[Unattached]) {
     if !unattached.is_empty() {
-        tell(host, id, Alert::new("Couldn’t Attach", said(unattached)));
+        let only_pictures = unattached.iter().all(|file| matches!(file, Unattached::Unavailable));
+        let title = if only_pictures { "Couldn’t Paste Pictures" } else { "Couldn’t Attach" };
+        tell(host, id, Alert::new(title, said(unattached)));
     }
     go_on_closing(host, id);
 }
 
 /// Why each of `unattached` isn't attached, a sentence or two for each reason.
 fn said(unattached: &[Unattached]) -> String {
-    let (mut unreadable, mut folders, mut too_large) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut unreadable, mut folders, mut too_large, mut unavailable) = (Vec::new(), Vec::new(), Vec::new(), 0);
     for file in unattached {
         match file {
             Unattached::Unreadable(name) => unreadable.push(name.clone()),
             Unattached::Folder(name) => folders.push(name.clone()),
             Unattached::TooLarge(name) => too_large.push(name.clone()),
+            Unattached::Unavailable => unavailable += 1,
         }
     }
     let left_out = |names: &[String]| if names.len() == 1 { "it isn’t attached" } else { "they aren’t attached" };
@@ -173,6 +181,18 @@ fn said(unattached: &[Unattached]) -> String {
             format::file_size(OutgoingMessage::MOST_FILES),
             left_out(&too_large)
         ));
+    }
+    match unavailable {
+        0 => {}
+        1 => sentences.push(
+            "One picture couldn’t be downloaded from where you copied it, so its name is in its place. Copy it on its \
+             own to add it."
+                .to_owned(),
+        ),
+        many => sentences.push(format!(
+            "{many} pictures couldn’t be downloaded from where you copied them, so their names are in their places. \
+             Copy each on its own to add it."
+        )),
     }
     sentences.join(" ")
 }

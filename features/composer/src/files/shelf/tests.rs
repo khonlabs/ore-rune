@@ -3,8 +3,8 @@ use rune::Runtime;
 
 use crate::start::Original;
 use crate::tests::{
-    Host, attached, click, command, drop_on, file, holding_keys, message, offering, only, press_space, rect, says,
-    settle, type_text, window, writing_new,
+    Host, attached, click, command, drop_on, file, holding_keys, message, offering, only, press_space, rect, rest,
+    says, settle, type_text, window, writing_new,
 };
 use crate::writing::Field;
 use crate::{Request, attach, open, read};
@@ -17,13 +17,6 @@ fn files(count: usize, size: usize) -> Vec<OutgoingAttachment> {
             ..file(&format!("ใบแจ้งค่าบริการประจำเดือน {n}.pdf"), "application/pdf")
         })
         .collect()
-}
-
-/// Waits until nothing moves any more.
-fn rest(rt: &mut Runtime<Host>) {
-    for _ in 0..90 {
-        rt.frame(1.0 / 60.0);
-    }
 }
 
 /// What the line over the files says.
@@ -197,6 +190,6 @@ fn a_file_comes_in_the_tile_it_was_on_its_way_in_and_leaves_the_keys_where_they_
     rt.update(|_, tx| tx.focus("composer-1-file-1-remove", true));
     settle(&mut rt);
     press_space(&mut rt);
-    assert!(only(&rt).coming.is_empty(), "the other is waited for no longer");
+    assert!(!only(&rt).awaits_files(), "the other is waited for no longer");
     assert_eq!(holding_keys(&mut rt).as_deref(), Some("composer-1-file-0-remove"), "the one before it");
 }

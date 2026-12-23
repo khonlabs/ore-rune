@@ -16,7 +16,7 @@ fn link(address: &str) -> Mark {
 }
 
 fn picture(id: &str) -> Mark {
-    Mark::Picture(id.to_owned())
+    Mark::Picture { id: id.to_owned(), width: None }
 }
 
 /// What `answer` over all of `text` reads as, and the words each mark is over in it.

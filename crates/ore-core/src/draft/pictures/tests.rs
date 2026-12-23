@@ -11,12 +11,13 @@ fn picture(content_id: &str) -> InlineImage {
 fn each_picture_set_has_an_id_of_its_own() {
     let account = Account::new(AccountId(1), Provider::Imap(fixture::servers()), "me@home.example", "Me");
     let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), &account);
-    assert_eq!(draft.new_picture_id(), "ore_1_d1");
+    assert_eq!(draft.new_picture_ids().take(2).collect::<Vec<_>>(), ["ore_1_d1", "ore_2_d1"]);
     draft.pictures.push(picture("ore_1_d1"));
     let mut quote = fixture::quote("On Fri, Ploy wrote:", "Lunch?");
     quote.images.push(picture("ore_2_d1"));
     draft.enclosure = Some(quote);
-    assert_eq!(draft.new_picture_id(), "ore_3_d1", "nor one the message it encloses shows");
+    let next = draft.new_picture_ids().next();
+    assert_eq!(next.as_deref(), Some("ore_3_d1"), "nor one the message it encloses shows");
 }
 
 #[test]

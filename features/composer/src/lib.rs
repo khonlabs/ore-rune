@@ -40,6 +40,7 @@ mod keys;
 mod leaving;
 mod link;
 mod panel;
+mod picked;
 mod pictures;
 mod preparing;
 mod quitting;
@@ -51,6 +52,7 @@ mod suggestions;
 mod writing;
 
 use ore_ai::{AskId, Setup, Task};
+use ore_core::copied::CopiedPicture;
 use ore_core::document::SourceId;
 use ore_core::{AccountId, Address, Document, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
 use ore_page::Picture;
@@ -86,6 +88,12 @@ pub trait ComposerHost: 'static {
     /// [`Dock::takes`] says as its turn comes, and one no longer waited for gives its turn to the next:
     /// a file on a server that stopped answering holds up none of the rest once the person stops it.
     fn read_files(&mut self, batch: FileBatch, paths: Vec<std::path::PathBuf>);
+    /// The pictures among the words of `html`, which the person pasted, in the order they come.
+    fn copied_pictures(&self, html: &str) -> Vec<CopiedPicture>;
+    /// Gets the pictures at `addresses`, which the person pasted along with words
+    /// ([`copied_pictures`](Self::copied_pictures)), off the UI thread; hands each back with [`attach`] as it
+    /// comes, one of a kind mail shows, or [`Unattached::Unavailable`].
+    fn fetch_pictures(&mut self, batch: FileBatch, addresses: Vec<String>);
     /// Opens `file`, attached to a message being written, in the app the system opens its kind with: a copy,
     /// as what is attached stays as it is.
     fn open_file(&mut self, file: OutgoingAttachment, tx: &mut Tx);
@@ -224,7 +232,11 @@ pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
 pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     let asked = follow_drafts(host);
     let open: Vec<ComposerId> = host.dock().composers().iter().map(|composer| composer.id).collect();
-    let took = open.into_iter().filter(|&id| files::take_in(host, id, now)).count() > 0;
+    let mut took = false;
+    for id in open {
+        took |= files::take_in(host, id, now);
+        took |= pictures::bring_along(host, id, now);
+    }
     let due: Vec<ComposerId> = host
         .dock_mut()
         .composers_mut()
