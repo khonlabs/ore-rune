@@ -326,6 +326,22 @@ fn the_details_close_for_the_editor_and_its_menus_ask_over_the_window() {
     assert!(!rt.state.half.is_asking() && rt.state.half.is_editing(), "leaving the calendar keeps the editor");
 }
 
+#[test]
+fn deleting_an_event_deleted_elsewhere_meanwhile_closes_the_editor() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    act(&mut rt, |host| actions::edit(host, &standup));
+    type_into(&mut rt, "location", "Room 5");
+    rt.update(|host, _| {
+        let page = EventPage { calendar: OWN, events: Vec::new(), removed: vec![standup.clone()], listing: None };
+        host.store.apply_events(page);
+        crate::follow(host);
+    });
+    settle(&mut rt);
+    click(&mut rt, &key("delete"));
+    assert!(!shown(&rt, KEY) && !shown(&rt, &key("keep")), "gone, as asked");
+}
+
 /// The custom repeat sheet's part `name`.
 fn sheet(name: &str) -> String {
     custom_repeat::key(name)

@@ -523,6 +523,17 @@ pub(crate) fn save<H: CalendarHost>(host: &mut H) -> bool {
     true
 }
 
+/// Deletes `occurrence`, the event in the editor, asking what deleting asks. One deleted elsewhere
+/// meanwhile is gone as the person wants it: the editor closes on it.
+fn delete<H: CalendarHost>(host: &mut H, occurrence: &EventId) {
+    match host.calendars().occurrence(occurrence) {
+        Some(_) => {
+            actions::delete(host, occurrence);
+        }
+        None => host.calendar_half_mut().editor.done(),
+    }
+}
+
 /// Changes the open editor by `change`, which reads the calendars and the clock through `host`.
 fn edit<H: CalendarHost>(host: &mut H, change: impl FnOnce(&mut Editor, &H)) {
     let editing = std::mem::take(&mut host.calendar_half_mut().editor.editing);
@@ -641,9 +652,7 @@ fn delete_button<H: CalendarHost>(occurrence: EventId, scheme: &Scheme) -> El {
         .variant(IconButtonVariant::GhostDanger)
         .label("Delete Event")
         .help("Delete Event")
-        .on_press(move |host: &mut H| {
-            actions::delete(host, &occurrence);
-        })
+        .on_press(move |host: &mut H| delete(host, &occurrence))
         .build(&scheme.kit)
         .key(format!("{KEY}-delete"))
 }
