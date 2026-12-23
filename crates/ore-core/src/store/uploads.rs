@@ -97,10 +97,17 @@ impl MailStore {
         refused
     }
 
-    /// Whether the draft filed as message `id` waits to be uploaded, is on its way, or was
-    /// refused: whether its latest save is here alone.
+    /// Whether the server lacks the latest save of the draft filed as message `id`: it waits to be
+    /// uploaded, is on its way, or was refused.
     pub(super) fn is_uploading(&self, id: MessageId) -> bool {
         self.servers.uploads.contains_key(&id)
+    }
+
+    /// Whether the draft filed as message `id` waits to be uploaded or is on its way, for what
+    /// changes of it meanwhile to be asked of the copy that comes of that. One refused stays here
+    /// until it is saved again: nothing is on its way to wait for.
+    pub(super) fn awaits_upload(&self, id: MessageId) -> bool {
+        matches!(self.servers.uploads.get(&id), Some(Upload::Going { .. }))
     }
 
     /// Whether the draft filed as message `id` is here alone as it was last saved: on no server, or

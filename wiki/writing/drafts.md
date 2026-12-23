@@ -104,8 +104,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     upload นั้นไป และคำตอบของมันไม่แตะ upload ของ account ใหม่), `Later` → ลองใหม่ทีหลัง, `Refused`
     ของ save ล่าสุด → `Upload::Refused { why }`: draft อยู่ที่นี่ตามที่ save ไว้ ไม่มีใครแจกหรือเร่งมัน (`stage()` เป็น `None`)
     จน save ครั้งถัดไปซึ่ง upload ใหม่; `Refused` ของ save ที่มี save ใหม่กว่าตามมาแล้ว → save ใหม่นั้นไปต่อ (อาจถูกเก็บ).
-    draft ที่ถูกปฏิเสธนับเป็น "กำลัง upload" (`is_uploading`) เพราะ
-    save ล่าสุดของมันอยู่ที่นี่เท่านั้น: สำเนาเก่าบน server (ถ้ามี) จึงไม่ทับมัน. `refused_drafts()` = draft ที่ถูกปฏิเสธและยัง file
+    server ยังขาด save ล่าสุดของ draft ที่ถูกปฏิเสธเหมือนตอนกำลัง upload (`is_uploading`): สำเนาเก่าบน server (ถ้ามี) จึงไม่ทับมัน. แต่ไม่มีอะไรกำลังไป
+    ให้รอ (`awaits_upload`): ทิ้งหรือติดดาวมันแล้วขอกับสำเนาเก่านั้นได้เลย ไม่งั้นค้างไว้ตลอด. `refused_drafts()` = draft ที่ถูกปฏิเสธและยัง file
     ใน Drafts ของ account ใหม่สุดก่อน (`RefusedDraft { message, draft, why }`) — ย้ายออกจาก Drafts (เช่นลง Trash) คือปล่อยมันแล้ว
     draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
   - **รอเท่าไรก่อน upload (`Hold`, `store/uploads/holding.rs`)** — ทุกบริการรับ draft ทั้งฉบับทุกครั้ง ข้อความที่แนบหนัง 20 MB จึงส่งหนังนั้น
@@ -117,7 +117,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     - ใหญ่กว่าที่บริการรับ → `Refused` ทันทีโดยไม่ส่งอะไร ทุก save จนกว่าจะเล็กลง; ขีดที่ผู้ดูแลองค์กรตั้งได้ (Microsoft 365) ถาม server
       หนึ่งครั้ง แล้วคำตอบนั้นใช้ต่อจนกว่าจะเล็กลง
     - `Hold` ไม่ลง disk: ไม่มีใครเขียนอะไรอยู่ตอน Ore เปิด เวลาใน `stage` ที่เก็บไว้พอแล้ว
-  - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
+  - ระหว่าง upload: การเปลี่ยนรอสำเนาที่ upload จะทำ (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
     `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
 - **`mailto:`** — `ore_mime::mailto::parse` อ่านแค่ to/cc/bcc/subject/body (ไม่รับ attach: ลิงก์ส่งไฟล์ออกจากเครื่องไม่ได้;
   control character ใน field ผู้รับทิ้งทั้ง field จึงเริ่ม header เองไม่ได้) → `App::write_to`:

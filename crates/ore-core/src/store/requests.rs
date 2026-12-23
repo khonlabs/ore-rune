@@ -477,7 +477,7 @@ impl MailStore {
 
     /// `account`'s changes that wait, each since when, that no request or upload is ahead of.
     fn releasable(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {
-        self.waiting_of(account).filter(|(id, _)| !self.servers.requests.contains_key(id) && !self.is_uploading(*id))
+        self.waiting_of(account).filter(|(id, _)| !self.servers.requests.contains_key(id) && !self.awaits_upload(*id))
     }
 
     fn waiting_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {

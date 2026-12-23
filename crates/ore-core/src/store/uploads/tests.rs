@@ -242,6 +242,24 @@ fn a_refused_draft_stays_as_it_is_whatever_its_server_says_of_its_earlier_copy()
 }
 
 #[test]
+fn what_is_done_with_a_refused_draft_is_done_with_its_earlier_copy() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    save(&mut store, "Friday, with the video", 20);
+    let second = claim(&mut store, 25);
+    store.apply(&MailIntent::one(Action::Trash, id), at(26)).unwrap();
+    assert_eq!(store.claim(HOME, at(40)), [], "it waits for the copy the upload is to make");
+    refused(&mut store, &second, 41);
+
+    let thrown_away = store.claim(HOME, at(41));
+    let trash = Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(Refile::To(vec![name("Trash")])) };
+    assert_eq!(thrown_away.iter().map(|call| &call.work).collect::<Vec<_>>(), [&Work::Change(trash)]);
+    assert_eq!(thrown_away[0].references, [reference("D1")]);
+    store.answer(&thrown_away[0], Outcome::Done { renamed: Vec::new() }, at(42));
+    assert!(!store.has_unsent(HOME), "or it would count as unsent for good");
+}
+
+#[test]
 fn refused_drafts_are_listed_newest_first_until_let_go() {
     let mut store = store();
     let older = save(&mut store, "Friday?", 0);
