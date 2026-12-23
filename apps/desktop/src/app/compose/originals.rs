@@ -131,6 +131,19 @@ impl<C: Copy + Ord> Originals<C> {
         }
     }
 
+    /// Calls each message a composer starts from as `now` calls it: one that gave way to another
+    /// comes from its server as that one (`MailStore::goes_on_as`).
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        for reading in self.waiting.values_mut() {
+            match reading {
+                Reading::Disk { message, .. }
+                | Reading::Overtaken { message, .. }
+                | Reading::Server { message, .. } => *message = now(*message),
+                Reading::Downloaded => {}
+            }
+        }
+    }
+
     /// Forgets the composers that no longer wait, by `waits`: those closed while they did.
     pub(crate) fn retain(&mut self, waits: impl Fn(C) -> bool) {
         self.waiting.retain(|&composer, _| waits(composer));

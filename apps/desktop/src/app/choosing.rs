@@ -166,6 +166,7 @@ impl App {
         self.reader.rename(now);
         self.workspace.rename_left(now);
         self.dock.rename(now);
+        self.originals.rename(now);
         self.bodies.follow_successors(now);
         self.files.rename(now);
         self.sources.rename(now);

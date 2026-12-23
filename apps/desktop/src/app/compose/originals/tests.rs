@@ -167,3 +167,15 @@ fn a_composer_closed_while_it_waited_is_forgotten() {
     assert_eq!(effects, [Effect::Read { composer: kept, message: PLANS, files: true }]);
     assert!(originals.step(Event::Read(closed, whole())).is_empty(), "nothing awaited of the disk for it");
 }
+
+#[test]
+fn a_message_said_anew_while_it_downloads_starts_its_composer_once_the_new_one_came() {
+    let (composer, anew) = (1, MessageId(9));
+    let mut originals = Originals::default();
+    opened(&mut originals, composer, PLANS);
+    originals.step(Event::Read(composer, Original::default()));
+    originals.rename(|message| if message == PLANS { anew } else { message });
+    let read = Effect::Read { composer, message: anew, files: true };
+    assert_eq!(originals.step(Event::Downloaded { message: anew, came: true }), [read]);
+    assert_eq!(originals.step(Event::Read(composer, whole())), [Effect::Start(composer, whole())]);
+}
