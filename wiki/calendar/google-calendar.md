@@ -35,8 +35,10 @@ sources:
     ว่าไว้อย่างนั้น รายชื่อจึงต้องอ่านทั้งหมดเป็นระยะด้วย (`WHOLE_EVERY`, ดู [Sync ปฏิทิน](sync.md)). `accessRole` มี
     `writerWithoutPrivateAccess` (เขียนได้ แต่ event ส่วนตัวเห็นแค่ว่าไม่ว่าง) นอกจากที่คุ้นกัน; บทบาทที่ไม่รู้จัก = ไม่มีสิทธิ์
   - แปล (`mapping`) — event เดี่ยวหรือ series ที่ยกเลิก = `Removed(id)`, instance ที่ยกเลิก = แถวที่ยกเลิก เวลาจาก
-    `originalStartTime`; id, เวลา หรือ `updated` ที่ขาดหรืออ่านไม่ได้ = `Garbled` (ไม่ลบหรือข้ามเงียบ ๆ; store ใช้ `updated`
-    เรียงสำเนา) ส่วนค่า enum ที่ไม่รู้จักเป็นค่าปกติ (kind, การมองเห็น, คำตอบ …); reminder แบบ sms ไม่นับ, ไฟล์แนบต้องมี
+    `originalStartTime`; ที่ยกเลิกโดยไม่บอกทั้ง `recurringEventId` และ `originalStartTime` = `Removed(id ของมันเอง)`: ของ event
+    ที่ลบไปแล้ว Google [รับประกันแค่ id](https://developers.google.com/workspace/calendar/api/v3/reference/events#resource) และ
+    instance ที่ series ซึ่งเปลี่ยนไปไม่วางแล้วมาแบบนั้น (store หาแถวจาก `remote`); id, เวลา หรือ
+    `updated` ที่ขาดหรืออ่านไม่ได้ = `Garbled` (ไม่ลบหรือข้ามเงียบ ๆ; store ใช้ `updated` เรียงสำเนา) ส่วนค่า enum ที่ไม่รู้จักเป็นค่าปกติ (kind, การมองเห็น, คำตอบ …); reminder แบบ sms ไม่นับ, ไฟล์แนบต้องมี
     `fileUrl`
   - เขียน (`body`) — event ใหม่เป็น body เต็มพร้อม id ของ Ore และขอ Google Meet (`createRequest`) เมื่อ call ยัง Pending;
     การแก้เป็น patch เฉพาะ field ที่เปลี่ยน (`null` = เอาออก: เวลาเขียน `date`/`dateTime` พร้อม null ของอีกแบบ, สีกลับเป็นของ
@@ -79,7 +81,8 @@ sources:
   - event ที่ซ้ำต้องบอก zone ที่มันนับ (`timeZone` ของทั้งเริ่มและจบ) ไม่งั้น Google ปฏิเสธ ("Missing time zone definition for start
     time."): store เติมให้ตอน event เริ่มซ้ำหรือเปลี่ยนเวลา (ดู [แก้ปฏิทิน](changing-events.md))
   - สิ่งที่เอกสารไม่บอกและ Ore (กับ `testing::GoogleCalendar`) ทำตามที่เชื่อ — ลองกับ service จริงเมื่อมีโอกาส แล้วแก้ที่นี่: คำตอบต่อ
-    ทั้ง series ไปถึงทุก instance ที่ยังอยู่ รวมที่ตอบแยกไว้; `externalOnly` ไปถึงผู้จัดนอก Google ตามที่ว่าข้างบน
+    ทั้ง series ไปถึงทุก instance ที่ยังอยู่ รวมที่ตอบแยกไว้; series ที่เปลี่ยนทิ้งแถวของ instance ที่มันไม่วางแล้ว และเขียน field ที่แก้ทับแถวที่
+    เหลือ (ดู [แก้ปฏิทิน](changing-events.md)); `externalOnly` ไปถึงผู้จัดนอก Google ตามที่ว่าข้างบน
   - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http` ที่ตั้งใจให้เข้มเท่าของจริง: ปฏิเสธ event ที่ Google
     ไม่รับด้วยเหตุผลของมัน (`testing/checks.rs`: id, zone ของ series, ชนิดของ `UNTIL`, การเตือน, kind บนปฏิทินที่ไม่ใช่ primary …),
     token ของรายชื่อไม่บอกสิ่งที่เจ้าของเปลี่ยน (`change_calendar`), event ที่ยกเลิกมาแค่ id กับที่ของมัน, series ที่

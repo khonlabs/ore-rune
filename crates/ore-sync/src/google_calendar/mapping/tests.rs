@@ -200,10 +200,13 @@ fn a_series_and_its_instances_changed_on_their_own() {
 }
 
 #[test]
-fn a_single_event_or_series_cancelled_is_gone() {
+fn what_is_cancelled_with_no_place_in_a_series_is_gone() {
     for json in [
         json!({ "id": "lunch", "status": "cancelled" }),
         json!({ "id": "standup", "status": "cancelled", "recurrence": ["RRULE:FREQ=DAILY"] }),
+        // An instance its series no longer makes.
+        json!({ "id": "standup_20261214", "status": "cancelled" }),
+        json!({ "id": "standup_20261221", "status": "cancelled", "recurringEventId": "standup" }),
     ] {
         let id = json["id"].as_str().unwrap().to_owned();
         assert_eq!(read(json).unwrap(), Mapped::Removed(EventId { calendar: WORK, event: id, instance: None }));
