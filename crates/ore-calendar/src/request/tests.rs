@@ -87,7 +87,7 @@ fn hurrying_asks_at_once_what_waits_and_reopening_asks_again_what_was_on_its_way
     let tries = Tries { asked: 1, troubles: 0 };
     assert_eq!(stage.clone().reopened(), Stage::Due { at: now, tries });
     let failed = Stage::Failed { reason: "No".to_owned() };
-    assert_eq!(failed.clone().reopened(), failed);
+    assert_eq!(failed.reopened().due(), Some(Timestamp::MIN), "refused as Ore closed, no one was told");
 }
 
 #[test]

@@ -163,6 +163,14 @@ impl Work {
             Key::Calendar(_) => None,
         })
     }
+
+    /// Whether it changes occurrence `id`: that one alone, or with the whole it is of.
+    pub(crate) fn changes_occurrence(&self, id: &EventId) -> bool {
+        match self {
+            Self::Update { target, .. } if target.instance.is_some() => target == id,
+            _ => self.events().any(|changed| changed == id.whole()),
+        }
+    }
 }
 
 /// Where asking for a request stands.
@@ -172,7 +180,8 @@ pub enum Stage {
     Due { at: Timestamp, tries: Tries },
     /// Asked at `since`; the answer not yet come.
     Asked { since: Timestamp, tries: Tries },
-    /// Refused. Kept, the change still shown, until the person tries again or lets it go.
+    /// Refused. Kept, the change still shown, until the person tries again or lets it go, or Ore opens
+    /// again.
     Failed { reason: String },
 }
 
@@ -198,11 +207,13 @@ impl Stage {
     }
 
     /// The stage one saved in this one is in when Ore opens again: a try on its way when Ore
-    /// closed is asked again at once, since its answer will never come.
+    /// closed is asked again at once, since its answer will never come, and so is one refused, which
+    /// may have been as Ore closed, no one hearing of it.
     pub fn reopened(self) -> Self {
         match self {
             Self::Asked { since, tries } => Self::Due { at: since, tries },
-            other => other,
+            Self::Failed { .. } => Self::first(Timestamp::MIN),
+            Self::Due { .. } => self,
         }
     }
 }

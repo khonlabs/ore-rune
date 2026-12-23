@@ -45,6 +45,15 @@ impl CalendarStore {
         self.requests.values().filter(|request| matches!(request.stage, Stage::Failed { .. }))
     }
 
+    /// The change to occurrence `id`, or to the whole it is of, that its service refused and that is
+    /// kept for the person to try again or let go, and why it was refused.
+    pub fn unsaved(&self, id: &EventId) -> Option<(RequestId, &str)> {
+        self.requests.values().find_map(|request| match &request.stage {
+            Stage::Failed { reason } if request.work.changes_occurrence(id) => Some((request.id, reason.as_str())),
+            _ => None,
+        })
+    }
+
     /// Queues `work`, shown at once and asked from `due` on. A later answer to the same
     /// invitation, or a later change of the same setting of a calendar, takes the place of an
     /// earlier one its service hasn't been asked yet; and a change to the event refused before is

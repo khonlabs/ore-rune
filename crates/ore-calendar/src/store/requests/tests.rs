@@ -3,10 +3,11 @@ use ore_core::AccountId;
 
 use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges};
-use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Status};
+use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Series, Status};
+use crate::recurrence::Recurrence;
 use crate::request::{Answer, HOLD, MOST_TROUBLES, Outcome, RequestId, Setback, Work};
 use crate::store::{CalendarList, CalendarStore, Call, EventPage, Listing};
-use crate::time::EventTime;
+use crate::time::{EventTime, InstanceStart};
 
 const ACCOUNT: AccountId = AccountId(1);
 const WORK: CalendarId = CalendarId(1);
@@ -418,4 +419,31 @@ fn what_was_asked_of_a_service_whose_answer_is_lost_is_asked_again_later() {
 
     let call = claim_one(&mut store, due);
     assert_eq!((call.request, call.reached), (request, true), "its service looks first for what it did");
+}
+
+#[test]
+fn an_edit_refused_is_found_by_the_occurrence_it_changes_and_a_series_by_each_of_its_own() {
+    let mut store = store();
+    let daily = Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=DAILY".to_owned()] });
+    let events = vec![Event { series: daily, ..meeting(WORK, "standup") }];
+    store.apply_events(EventPage { calendar: WORK, events, removed: Vec::new(), listing: None });
+    let of = |instance: Option<&str>| {
+        let instance = instance.map(|start| InstanceStart::At(at(start)));
+        EventId { instance, ..id(WORK, "standup") }
+    };
+    let (monday, tuesday) = (of(Some("2026-12-07T09:00:00Z")), of(Some("2026-12-08T09:00:00Z")));
+    let refuse = |store: &mut CalendarStore, target: EventId| {
+        let changes = EventChanges { title: Some("Sprint".to_owned()), ..EventChanges::default() };
+        let edit = store.queue(Work::Update { target, changes }, false, now());
+        let call = claim_one(store, now());
+        store.answer(&call, Outcome::Refused("Forbidden".to_owned()), now());
+        edit
+    };
+    let one = refuse(&mut store, monday.clone());
+    assert_eq!(store.unsaved(&monday), Some((one, "Forbidden")));
+    assert_eq!((store.unsaved(&tuesday), store.unsaved(&id(WORK, "lunch"))), (None, None));
+    store.discard(one);
+    assert_eq!(store.unsaved(&monday), None);
+    let all = refuse(&mut store, of(None));
+    assert_eq!(store.unsaved(&tuesday), Some((all, "Forbidden")), "changed with its series");
 }
