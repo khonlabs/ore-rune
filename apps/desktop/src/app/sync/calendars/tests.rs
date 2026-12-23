@@ -13,8 +13,8 @@ use ore_calendar::store::CalendarList;
 use ore_calendar::sync::EventRead;
 use ore_calendar::time::{add_days, instant};
 use ore_calendar::{
-    AccessRole, Attendee, Calendar, CalendarId, CalendarIntent, Event, EventId, EventTime, Palette, Scope, Settings,
-    Window,
+    AccessRole, Attendee, Calendar, CalendarId, CalendarIntent, CalendarStore, Event, EventId, EventTime, Palette,
+    Scope, Settings, Window,
 };
 use ore_core::{Account, AccountId, ServerError, Timestamp};
 use ore_feature_settings::Removal;
@@ -327,6 +327,67 @@ fn a_change_its_service_refused_is_told_and_undone() {
     assert!(service.event(MINE, "review").is_some());
 }
 
+/// Whether the details open say their event isn't saved.
+fn says_unsaved(rt: &Runtime<App>) -> bool {
+    rt.elements().iter().any(|element| element.key.as_deref() == Some("calendar-details-unsaved"))
+}
+
+/// The title of the event `review` changed to what its service refuses to keep.
+fn refuse_a_change(rt: &mut Runtime<App>, woken: &Receiver<()>, service: &DemoCalendar) -> EventId {
+    let review = event_id(rt, MINE, "review");
+    let retitle = CalendarIntent::Update {
+        occurrence: review.clone(),
+        scope: Scope::ThisEvent,
+        changes: EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() },
+        notify: false,
+    };
+    assert!(rt.state.change_calendars(retitle));
+    service.fail_with(Some(ServerError::Refused("The title is too long.".to_owned())));
+    end_hold(rt, woken);
+    service.fail_with(None);
+    review
+}
+
+#[test]
+fn a_change_not_saved_waits_in_its_events_details_to_be_tried_again() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let review = refuse_a_change(&mut rt, &woken, &service);
+    assert!(
+        said(&rt).contains(
+            &"Demo didn’t save your change to “Design review”. Open it to try again or discard it. The title is too long."
+                .to_owned()
+        ),
+        "{:?}",
+        said(&rt)
+    );
+
+    press_tab(&mut rt, &woken, "Calendar");
+    rt.update(|app, _| ore_feature_calendar::reveal_event(app, review));
+    settle(&mut rt, &woken);
+    assert!(says_unsaved(&rt));
+    click(&mut rt, &woken, "calendar-details-save-again");
+    assert_eq!(service.event(MINE, "review").map(|event| event.title).as_deref(), Some("Design review"));
+    assert!(!says_unsaved(&rt));
+}
+
+#[test]
+fn a_change_not_saved_is_discarded_from_its_events_details_with_its_undo() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let review = refuse_a_change(&mut rt, &woken, &service);
+    press_tab(&mut rt, &woken, "Calendar");
+    let shown = review.clone();
+    rt.update(|app, _| ore_feature_calendar::reveal_event(app, shown));
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "calendar-details-discard");
+    assert_eq!(rt.state.calendars.event(&review).map(|event| event.title.as_str()), Some("review"));
+    assert!(!says_unsaved(&rt) && !said(&rt).contains(&"Event changed".to_owned()));
+    assert_eq!(rt.state.history.latest(), None, "there is nothing to take back");
+}
+
 #[test]
 fn a_change_past_taking_back_leaves_undo_to_the_one_before_it() {
     let service = service();
@@ -464,17 +525,22 @@ fn setbacks_are_told_a_sentence_for_each_kind() {
         |work: Work| Setback::Refused { request: RequestId(1), work: Box::new(work), reason: "No.".to_owned() };
     let elsewhere = |request: u64| Setback::DeletedElsewhere { request: RequestId(request) };
     let review = EventId { calendar: CalendarId(1), event: "review".to_owned(), instance: None };
-    assert!(told("Work", &[]).is_empty());
+    let nothing = CalendarStore::new();
+    assert!(told("Work", &nothing, &[]).is_empty());
     assert_eq!(
-        told("Work", &[elsewhere(1), elsewhere(2)]),
+        told("Work", &nothing, &[elsewhere(1), elsewhere(2)]),
         ["2 events you changed in Work were deleted elsewhere, so your changes are let go."]
     );
     assert_eq!(
-        told("Work", &[refused(Work::Move { event: review.clone(), to: CalendarId(2) })]),
+        told("Work", &nothing, &[refused(Work::Move { event: review.clone(), to: CalendarId(2) })]),
         ["Work refused to move an event, so it’s back where it was. No."]
     );
     assert_eq!(
-        told("Work", &[refused(Work::Delete { target: review.clone() }), refused(Work::Delete { target: review })]),
+        told(
+            "Work",
+            &nothing,
+            &[refused(Work::Delete { target: review.clone() }), refused(Work::Delete { target: review })]
+        ),
         ["Work refused 2 of your changes to events, so they’re undone. No."]
     );
     let unsupported = |request: u64| Setback::UnsupportedKind {
@@ -484,9 +550,9 @@ fn setbacks_are_told_a_sentence_for_each_kind() {
     };
     let unsaved = Setback::NotSaved { request: RequestId(3), reason: "Too long.".to_owned() };
     assert_eq!(
-        told("Work", &[unsupported(1), unsupported(2), unsaved]),
+        told("Work", &nothing, &[unsupported(1), unsupported(2), unsaved]),
         [
-            "Work didn’t save your change to an event, so it’s kept here to try again. Too long.",
+            "Work didn’t save your change to an event. Open it to try again or discard it. Too long.",
             "Work can’t keep focus time events, so Ore won’t offer them there again. Not on this calendar.",
         ]
     );

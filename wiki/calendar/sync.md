@@ -95,7 +95,7 @@ service, สิ่งที่คำตอบทำกับ store และใ�
     (`CalendarSyncs::take_found` → `Found { account, query, result }`: ของแต่ละ line + `unasked` ของ line ที่หยุด ซึ่ง
     `give_up` ก่อน) ให้ `busy_found` ของ feature: Find a Time ได้คำตอบเสมอ ไม่ค้างรอ
   - `Setback` → notice ต่อ account หนึ่งประโยคต่อชนิด (`told`): ถูกลบที่อื่น ("… was deleted elsewhere, so your change is let
-    go."), ไม่ถูกบันทึก (เก็บไว้ลองใหม่), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
+    go."), ไม่ถูกบันทึก (บอกชื่อ event ให้เปิดไป Try Again หรือ Discard), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
   - worker ที่หยุดเอง → บอกผู้ใช้ ("Ore stopped keeping …’s calendars up to date …"), account อยู่ใน `stopped` จน Get Mail;
     คำขอที่ถามไปแล้วแต่คำตอบไม่มีวันมา (worker หยุดกลาง `Perform`) กลับไปรอ (`store.lose_answers` = `Unreachable`; call

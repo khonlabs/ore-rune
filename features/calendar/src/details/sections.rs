@@ -14,7 +14,9 @@ use ore_ui::prose::{self, TextScale};
 use ore_ui::widgets::{avatar, selectable};
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, Icon, Link, LinkPaint, Span, Tx, col, el, icon, rich, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Link as TextLink, SegmentedControl};
+use rune_kit::{
+    Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Link as TextLink, SegmentedControl,
+};
 
 use super::{KEY, press, words};
 use crate::CalendarHost;
@@ -45,11 +47,11 @@ pub(super) struct Details<'a, H> {
 }
 
 impl<H: CalendarHost> Details<'_, H> {
-    /// The parts the event has, top to bottom: what it is and when, then, when the person may read
-    /// them, how to join its call, where it is, who is coming, its notes and its files; then its
-    /// calendar and its reminders.
+    /// The parts the event has, top to bottom: what it is and when, that it isn't saved, then, when
+    /// the person may read them, how to join its call, where it is, who is coming, its notes and its
+    /// files; then its calendar and its reminders.
     pub(super) fn sections(&self) -> Vec<El> {
-        let mut sections = vec![self.header()];
+        let mut sections: Vec<El> = [self.header()].into_iter().chain(self.unsaved()).collect();
         if self.look.readable {
             let readable = [self.join(), self.location(), self.guests(), self.notes(), self.attachments()];
             sections.extend(readable.into_iter().flatten());
@@ -210,6 +212,27 @@ impl<H: CalendarHost> Details<'_, H> {
         let square =
             el().size(SQUARE, SQUARE).radius(k.radius.xs).fill(look.tint).mt(beside(style.line_height, SQUARE));
         row().w_full().items_start().gap(space::SM).child(square).child(lines)
+    }
+
+    /// That its service refused to save the person's change to it, and why, with the ways out: until
+    /// one is taken, what shows is here alone.
+    fn unsaved(&self) -> Option<El> {
+        let k = &self.scheme.kit;
+        let (request, why) = self.host.calendars().unsaved(&self.occurrence.id())?;
+        let again = Button::new("Try Again")
+            .control_size(ControlSize::Small)
+            .on_press(move |host: &mut H| host.retry_change(request))
+            .build(k)
+            .key(format!("{KEY}-save-again"));
+        let discard = Button::new("Discard")
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(move |host: &mut H, tx: &mut Tx| host.discard_change(request, tx))
+            .build(k)
+            .key(format!("{KEY}-discard"));
+        let title = self.calendar.map_or("Not saved".to_owned(), |to| format!("Not saved to {}", to.title()));
+        let said = Callout::warning().title(title).description(why).action(again).action(discard);
+        Some(said.build(k).key(format!("{KEY}-unsaved")))
     }
 
     /// The button that joins its video call, standing out from shortly before it starts until it

@@ -25,7 +25,8 @@ sources:
   - **ส่วนต่าง ๆ** (`details/sections.rs`) จากบนลงล่าง: สีและชื่อ (ขีดฆ่าเมื่อปฏิเสธ, เลือกข้อความได้), เมื่อไร (`words::when`:
     "Tuesday 8 December · 09:00 – 09:15", เติมปีเมื่อไม่ใช่ปีนี้ — หลายวันด้วย: "3 – 5 Mar 2027"; `words::range` ของ chip และ
     การเตือนไม่เติม เพราะวันอยู่ในบริบทแล้ว), ซ้ำอย่างไร (`describe::repeats` ใน zone ของ series), zone ของ
-    มันเองเมื่อ offset ต่างจากของผู้ใช้; แล้วเฉพาะเมื่ออ่านได้ (`Look::readable`: ปฏิทินให้มากกว่าว่าง/ไม่ว่าง — กฎเดียวกับที่
+    มันเองเมื่อ offset ต่างจากของผู้ใช้; callout "Not saved to {ปฏิทิน}" (`{KEY}-unsaved`) พร้อมเหตุผล Try Again และ Discard ตราบที่
+    service ปฏิเสธการแก้ของมัน — ที่แสดงอยู่มีแค่ที่นี่ จึงต้องบอกแม้ปิด notice ไปแล้ว; แล้วเฉพาะเมื่ออ่านได้ (`Look::readable`: ปฏิทินให้มากกว่าว่าง/ไม่ว่าง — กฎเดียวกับที่
     block เขียน "Busy" และไม่เขียนที่): ปุ่ม Join (เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ) + ที่อยู่ของ call + เบอร์ dial-in
     เป็นลิงก์ที่โทร (PIN ต่อท้ายเป็นข้อความจาง ไม่ใช่ส่วนของลิงก์), ที่ (ลิงก์เมื่อเป็นที่อยู่ web, mail หรือ tel: web แสดง host,
     mail และ tel แสดงที่อยู่ — `words::address`; ไม่งั้นข้อความกับปุ่มแผนที่ Apple Maps บน Mac / Google Maps ที่อื่น), แขก (สรุปคำตอบ, 8 คนแรก + "and N more", ห้อง
@@ -45,7 +46,7 @@ sources:
     ของ event ในสัปดาห์ที่แสดงอยู่แต่เลื่อนไปที่อื่น); ถ้า grid ชั่วโมง mount ใน frame เดียวกัน (มาจากผลค้น เดือน หรือปี) grid จัดกลาง
     เอง — rune ทำคำขอ reveal ตามลำดับ tree ก่อนคำขอ offset ทั้งหมด `scroll_to_y` ของ grid จึงจะทับ reveal ของรายละเอียด
   - scene `calendar-details` (design review ของ demo ห้อยข้าง block ในสัปดาห์ของมัน), `calendar-details-invitation` (planning ที่
-    ยังไม่ตอบ: Going? ท้ายรายละเอียด)
+    ยังไม่ตอบ: Going? ท้ายรายละเอียด), `calendar-details-unsaved` (การแก้ที่ service ปฏิเสธ)
 - **สิ่งที่ทำกับ event ได้** (`actions`) — `Actions::new(occurrence, calendar)` / `Actions::of(store, id)` ตัดสินครั้งเดียวจาก
   `Permissions::of` ว่าทำอะไรได้: `call` (ที่อยู่ของ video call ที่อ่านได้), `email` (`Prefill` ถึงแขก), `answer` (คำตอบตอนนี้
   เมื่อปฏิทินนี้ตอบได้), `may_delete`, `may_edit` (แก้รายละเอียด หรือแค่สีและการเตือนของตัวเอง), `may_duplicate` (อ่านได้และมี

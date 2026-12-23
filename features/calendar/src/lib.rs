@@ -50,6 +50,7 @@ use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::layout::days_of;
 use ore_calendar::occurrence::Occurrence;
+use ore_calendar::request::RequestId;
 use ore_calendar::store::CalendarStore;
 use ore_calendar::sync::Searched;
 use ore_calendar::time::Window;
@@ -89,6 +90,10 @@ pub trait CalendarHost: 'static {
     /// Makes the change the person asked for. False when it is refused, the person told why: the
     /// event it changes is gone, or they may no longer change it.
     fn change_calendars(&mut self, intent: CalendarIntent) -> bool;
+    /// Asks its service again for the change `request`, which it refused.
+    fn retry_change(&mut self, request: RequestId);
+    /// Lets go of the change `request`, which its service refused: what the service has shows again.
+    fn discard_change(&mut self, request: RequestId, tx: &mut Tx);
     /// Opens the way to sign `account` in again, whose calendar service waits for it: its
     /// password, or its service's page.
     fn reconnect(&mut self, account: AccountId);

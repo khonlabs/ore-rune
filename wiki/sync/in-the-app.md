@@ -83,7 +83,7 @@ sources:
     พร้อมกัน (`Wake::wait_past`: worker ไหนเสร็จก่อนได้งานถัดไปก่อน server ที่เงียบจึงไม่กันของ account อื่น) ไม่เกิน `CLOSE_WAIT` (3 s) จนไม่มีอะไรค้าง
     (`has_unsent`) และไม่ได้กำลังส่งอะไรให้ server (`Syncing::is_handing_over`: upload ของ draft ที่ส่งหรือทิ้งไปแล้วทิ้งสำเนาไว้บน server ซึ่งต้องลบ;
     การอ่านเมลที่สงสัยใหม่ไม่นับ); ที่ยังไม่ถูกรับอยู่ใน database และไปเมื่อเปิดครั้งหน้า. สิ่งที่ server ปฏิเสธตอนนี้ไม่มีใครให้บอกแล้ว: คืนที่นี่และ save
-    ตามปกติ, draft รอใน Outbox พร้อมเหตุผล
+    ตามปกติ, draft รอใน Outbox พร้อมเหตุผล, การแก้ event ถูกถามใหม่เมื่อเปิดครั้งหน้าแล้วบอกตอนนั้น
 - **เทียบทั้ง account (`app/sync/surveys`)** — `Surveys` ต่อ account: `Asking(Receiver)` | `Asked { since, after }` | `Unsaid`; เมื่อ full
   pass ของ account ไปถึง server แล้ว (พัก และ `synced_at`) ถาม `Session::survey` บน worker ของมันเอง ("ore-survey", session ใหม่, งานเดียว
   แล้วจบ) ครั้งแรกหลังเปิด Ore แล้ววันละครั้ง (`EVERY`); ถามไม่ได้ → อีก 10 นาที (`SOONEST`); Get Mail (`hurry`) ถามใหม่ถ้าถามไปเกิน 10 นาที

@@ -11,7 +11,10 @@
 //! unread everywhere else, and a meeting made here known to no one.
 //!
 //! What a server refuses as Ore closes, no one is left to be told: it is undone here and saved like
-//! any other, a draft refused waits in the Outbox with why, and an event refused is kept to try again.
+//! any other, a draft refused waits in the Outbox with why, and a change to an event is asked again
+//! when Ore opens ([`Stage::reopened`]), its refusal told then.
+//!
+//! [`Stage::reopened`]: ore_calendar::request::Stage::reopened
 
 use std::time::{Duration, Instant};
 

@@ -186,6 +186,15 @@ impl App {
         }
     }
 
+    /// Lets go of the change `request`, which its service refused, and of taking it back: what the
+    /// service has shows again. `now` is the window's clock.
+    pub(crate) fn discard_calendar_change(&mut self, request: RequestId, now: f64) {
+        if self.calendars.discard(request) {
+            ore_feature_calendar::follow(self);
+            self.forget_saved(&[request], now);
+        }
+    }
+
     /// Lets go of the changes to calendars past taking back, their notices closing by the window's
     /// clock, `now`: those their services were asked for and nothing reverses, and those of the
     /// requests `let_go`, already as they were.

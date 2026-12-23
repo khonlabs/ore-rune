@@ -139,7 +139,7 @@ impl CalendarSyncs {
                 Ok(moved) => polled.changed |= moved,
                 Err(Stopped) => stopped.push(account),
             }
-            polled.problems.extend(told(title(mail, account), &setbacks));
+            polled.problems.extend(told(title(mail, account), store, &setbacks));
             polled.let_go.extend(setbacks.iter().filter_map(Setback::let_go));
         }
         polled.changed |= !stopped.is_empty();
@@ -461,8 +461,9 @@ fn worker_stopped() -> ServerError {
 }
 
 /// What to tell the person of the changes to `account`'s calendars that didn't go through, each
-/// kind of setback in a sentence or two: none when every change did.
-fn told(account: &str, setbacks: &[Setback]) -> Vec<String> {
+/// kind of setback in a sentence or two: none when every change did. An event `store` keeps unsaved
+/// is named, for them to find it.
+fn told(account: &str, store: &CalendarStore, setbacks: &[Setback]) -> Vec<String> {
     let mut told = Vec::new();
     let elsewhere = setbacks.iter().filter(|setback| matches!(setback, Setback::DeletedElsewhere { .. })).count();
     match elsewhere {
@@ -472,20 +473,25 @@ fn told(account: &str, setbacks: &[Setback]) -> Vec<String> {
             "{count} events you changed in {account} were deleted elsewhere, so your changes are let go."
         )),
     }
-    let unsaved: Vec<&str> = setbacks
+    let unsaved: Vec<(RequestId, &str)> = setbacks
         .iter()
         .filter_map(|setback| match setback {
-            Setback::NotSaved { reason, .. } => Some(reason.as_str()),
+            Setback::NotSaved { request, reason } => Some((*request, reason.as_str())),
             _ => None,
         })
         .collect();
-    if let Some(why) = unsaved.first() {
-        told.push(match unsaved.len() {
-            1 => format!("{account} didn’t save your change to an event, so it’s kept here to try again. {why}"),
-            count => format!(
-                "{account} didn’t save {count} of your changes to events, so they’re kept here to try again. {why}"
-            ),
-        });
+    match unsaved.as_slice() {
+        [] => {}
+        [(request, why)] => {
+            let event = event_named(store, *request);
+            told.push(format!(
+                "{account} didn’t save your change to {event}. Open it to try again or discard it. {why}"
+            ));
+        }
+        [(_, why), ..] => told.push(format!(
+            "{account} didn’t save {} of your changes to events. Open each to try again or discard it. {why}",
+            unsaved.len()
+        )),
     }
     let mut kinds = BTreeSet::new();
     for setback in setbacks {
@@ -510,6 +516,19 @@ fn told(account: &str, setbacks: &[Setback]) -> Vec<String> {
             .push(format!("{account} refused {} of your changes to events, so they’re undone. {why}", refused.len())),
     }
     told
+}
+
+/// The event `request` changes, by its title in a sentence.
+fn event_named(store: &CalendarStore, request: RequestId) -> String {
+    let changed = store.request(request).and_then(|request| match &request.work {
+        Work::Update { target, .. } => Some(target.clone()),
+        work => work.events().next(),
+    });
+    let title = changed.as_ref().and_then(|event| store.event(event)).map(|event| event.title.trim());
+    match title.filter(|title| !title.is_empty()) {
+        Some(title) => format!("“{title}”"),
+        None => "an event".to_owned(),
+    }
 }
 
 /// What `account` did, said after its name, when it refused `work`: what the change did is undone.

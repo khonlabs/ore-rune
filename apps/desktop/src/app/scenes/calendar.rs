@@ -1,7 +1,10 @@
 //! The calendar's scenes: the half in each of its views on the demo account's calendars, as read
 //! from its calendar service, and what opens over it.
 
-use ore_calendar::EventId;
+use ore_calendar::change::EventChanges;
+use ore_calendar::intent::Scope;
+use ore_calendar::request::Outcome;
+use ore_calendar::{CalendarIntent, EventId};
 use ore_feature_calendar::Kind as CalendarView;
 use ore_sync::calendar::{self as calendar_sync};
 use ore_ui::format;
@@ -26,6 +29,21 @@ pub(super) fn scene_details_in(s: &mut App, view: CalendarView, event: &str) {
     let browsing = s.calendar.half.browsing_mut();
     browsing.go_to(day);
     browsing.open(id);
+}
+
+/// The details of the demo account's design review, its new title refused by its service.
+pub(super) fn scene_refused(s: &mut App) {
+    scene_details(s, "review");
+    let Some(review) = s.calendar.half.browsing().picked().cloned() else { return };
+    let title = Some("Design review: Calendar and alerts".to_owned());
+    let changes = EventChanges { title, ..EventChanges::default() };
+    s.change_calendars(CalendarIntent::Update { occurrence: review, scope: Scope::ThisEvent, changes, notify: false });
+    let now = format::now();
+    s.calendars.end_hold(now);
+    for call in s.calendars.claim(demo::ACCOUNT, now) {
+        let why = "You need permission to change this event.".to_owned();
+        s.calendars.answer(&call, Outcome::Refused(why), now);
+    }
 }
 
 /// The week, the settings of the holidays the demo account follows open over it; with `removing`,

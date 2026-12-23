@@ -137,6 +137,15 @@ impl CalendarHost for Host {
         }
     }
 
+    fn retry_change(&mut self, request: RequestId) {
+        self.store.retry(request, now());
+    }
+
+    fn discard_change(&mut self, request: RequestId, _: &mut Tx) {
+        self.store.discard(request);
+        crate::follow(self);
+    }
+
     fn reconnect(&mut self, account: AccountId) {
         self.signing_in.push(account);
     }
