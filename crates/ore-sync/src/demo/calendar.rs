@@ -72,7 +72,6 @@ struct Service {
     /// Tokens of versions before this one have run out.
     oldest_token: u64,
     palette: Palette,
-    settings: Settings,
     /// What every call meets while it can't be reached or turns Ore away.
     failure: Option<ServerError>,
     clock: Clock,
@@ -101,7 +100,6 @@ impl DemoCalendar {
             version: 0,
             oldest_token: 0,
             palette: Palette::default(),
-            settings: Settings::default(),
             failure: None,
             clock: Arc::new(clock),
         };
@@ -111,12 +109,6 @@ impl DemoCalendar {
     /// The service, giving `palette` as its colours.
     pub fn with_palette(self, palette: Palette) -> Self {
         lock(&self.service).palette = palette;
-        self
-    }
-
-    /// The service, giving `settings` as the account's.
-    pub fn with_settings(self, settings: Settings) -> Self {
-        lock(&self.service).settings = settings;
         self
     }
 
@@ -183,9 +175,8 @@ impl CalendarSession for DemoCalendarSession {
     }
 
     fn settings(&mut self) -> Result<Settings, ServerError> {
-        let service = lock(&self.service);
-        service.check()?;
-        Ok(service.settings)
+        lock(&self.service).check()?;
+        Ok(Settings::default())
     }
 
     fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError> {
@@ -233,6 +224,14 @@ impl Service {
         self.events.get(calendar).into_iter().flat_map(BTreeMap::values)
     }
 
+    /// The events on `calendar`, cancelled ones among them, not those deleted.
+    fn events_on(&self, calendar: &str) -> impl Iterator<Item = &Event> {
+        self.rows(calendar).filter_map(|kept| match &kept.row {
+            Row::Live(event) => Some(event),
+            Row::Deleted(_) => None,
+        })
+    }
+
     /// Puts the calendar known by `remote` on the account's list, shown with its events: one shared
     /// with the account, or on the list already.
     fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
@@ -264,13 +263,7 @@ impl Service {
     /// When the events of `calendar` have its owner busy in `window`, its days read in its zone.
     fn busy_on(&self, calendar: &Calendar, window: Window) -> Vec<Window> {
         let zone = calendar.time_zone().unwrap_or(TimeZone::UTC);
-        let events: Vec<Arc<Event>> = self
-            .rows(&calendar.remote)
-            .filter_map(|kept| match &kept.row {
-                Row::Live(event) => Some(Arc::new(event.clone())),
-                Row::Deleted(_) => None,
-            })
-            .collect();
+        let events: Vec<Arc<Event>> = self.events_on(&calendar.remote).cloned().map(Arc::new).collect();
         let occurrences = occurrences(&events, window, &zone, |_| Some(zone.clone()));
         busy_times(&occurrences, window, &zone)
     }
@@ -285,10 +278,8 @@ impl Service {
 
     /// The row of its own that the instance of `series` at `start` has on `calendar`, if any.
     fn instance(&self, calendar: &str, series: &str, start: InstanceStart) -> Option<&Event> {
-        self.rows(calendar).find_map(|kept| match &kept.row {
-            Row::Live(event) if event.series == (Series::Instance { series: series.to_owned(), start }) => Some(event),
-            Row::Live(_) | Row::Deleted(_) => None,
-        })
+        let instance = Series::Instance { series: series.to_owned(), start };
+        self.events_on(calendar).find(|event| event.series == instance)
     }
 
     /// Whether what `target` names is on `calendar`: the event, or the instance of a series that
@@ -310,11 +301,8 @@ impl Service {
 
     /// The event or series `whole` on `calendar`, with the instances that have rows of their own.
     fn family(&self, calendar: &str, whole: &EventId) -> Vec<Arc<Event>> {
-        let rows = self.rows(calendar).filter_map(|kept| match &kept.row {
-            Row::Live(event) => Some(Event { calendar: whole.calendar, ..event.clone() }),
-            Row::Deleted(_) => None,
-        });
-        rows.filter(|event| event.id().whole() == *whole).map(Arc::new).collect()
+        let events = self.events_on(calendar).map(|event| Event { calendar: whole.calendar, ..event.clone() });
+        events.filter(|event| event.id().whole() == *whole).map(Arc::new).collect()
     }
 
     /// Keeps `event` on `calendar` as it is now, at the next version: named when an instance
@@ -362,12 +350,7 @@ impl Service {
         }
         let zone = calendar.time_zone().unwrap_or(TimeZone::UTC);
         let shown = |event: &Event| Event { calendar: calendar.id, ..event.clone() };
-        let live = || {
-            self.rows(&calendar.remote).filter_map(|kept| match &kept.row {
-                Row::Live(event) => Some(event),
-                Row::Deleted(_) => None,
-            })
-        };
+        let live = || self.events_on(&calendar.remote);
         // A series reaches into any time: which of its instances do, the reader works out.
         let reaches = |event: &Event, start: Timestamp, end: Timestamp| {
             matches!(event.series, Series::Recurring(_))
