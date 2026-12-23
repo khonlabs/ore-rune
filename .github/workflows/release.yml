@@ -379,7 +379,7 @@ jobs:
             fail "the uninstaller left Ore in Settings › Apps"
           fi
           if MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1; then
-            echo "::warning::the uninstaller left Ore among Default apps"
+            fail "the uninstaller left Ore among Default apps"
           fi
           echo "Ore $version installs, opens and uninstalls"
 

@@ -154,7 +154,7 @@ fn register_mail_app(exe: &Path) -> Result<(), String> {
 
 /// Takes Ore out of the mail apps Windows offers. What is already gone stays gone.
 fn unregister_mail_app() {
-    if let Ok(apps) = CURRENT_USER.open(REGISTERED_APPLICATIONS) {
+    if let Ok(apps) = CURRENT_USER.open_write(REGISTERED_APPLICATIONS) {
         apps.delete_value("Ore").ok();
     }
     CURRENT_USER.delete_tree(MAILTO_CLASS).ok();
