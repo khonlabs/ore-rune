@@ -1,7 +1,7 @@
-//! Where the person is in the calendar: the view, the day it is made around, the event picked in
-//! it and whether its details show, a day of the month or the year listed beside it, and the month
-//! the sidebar shows. The app
-//! holds it rather than a view, so switching to mail and back finds the calendar where it was.
+//! Where the person is in the calendar: the view, the day it is made around, the event picked in it
+//! and whether its details show, a day of the month or the year listed beside it, and the month the
+//! sidebar shows. The app holds it rather than a view, so switching to mail and back finds the
+//! calendar where it was.
 
 use jiff::civil::Date;
 use ore_calendar::event::EventId;
@@ -161,6 +161,17 @@ impl Browsing {
             Picked::Details(_) => Picked::Details(id),
             Picked::Nothing | Picked::Event(_) => Picked::Event(id),
         };
+    }
+
+    /// The event that went by `before` goes by `now`, or is nowhere, since a change to it: the one in
+    /// hand stays so, its details open as they were.
+    pub(crate) fn rename(&mut self, before: &EventId, now: Option<&EventId>) {
+        if self.picked() == Some(before) {
+            match now {
+                Some(now) => self.pick_in_turn(now.clone()),
+                None => self.pick(None),
+            }
+        }
     }
 
     /// Picks `id` and opens its details.

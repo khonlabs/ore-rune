@@ -71,7 +71,7 @@
 
 ## Calendar
 
-- [Event](calendar/events.md) — domain ของปฏิทิน: ตัวตน, เวลาและ zone, occurrence, ค้น, layout, เวลาว่าง และสิทธิ์
+- [Event](calendar/events.md) — domain ของปฏิทิน: ตัวตน, เวลาและ zone, occurrence, layout, เวลาว่าง และสิทธิ์
 - [การซ้ำของ event](calendar/recurrence.md) — กฎ RRULE เป็นวันและเวลาจริง, ตัด series, ย้ายทั้ง series และการซ้ำเป็นคำ
 - [iCalendar และคำเชิญ](calendar/icalendar.md) — อ่านไฟล์ .ics ที่คนอื่นเขียน, zone ของมัน และคำเชิญอยู่ตรงไหนบนปฏิทิน
 - [แก้ปฏิทิน](calendar/changing-events.md) — `CalendarStore`, คำขอถึง service, intent กับ scope ของ series และ Undo
@@ -80,12 +80,12 @@
 - [Sync ปฏิทิน](calendar/sync.md) — `CalendarSession`, สิ่งที่คำตอบของ service ทำกับ store, demo และ worker ใน app
 - [รอบของ sync ปฏิทิน](calendar/sync-passes.md) — state machine ต่อ account: อะไรถูกถามเมื่อไร ก่อนหลังอะไร และการหยุดพัก
 - [Google Calendar API](calendar/google-calendar.md) — การแปล event และคำขอไปมาระหว่าง Ore กับ Google Calendar
-- [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule และ header
-- [ค้น คีย์ และตั้งค่าของปฏิทิน](calendar/finding-and-settings.md) — ช่องค้น, ตารางคีย์, สี, Calendar Settings, Add Calendar และ Go to Date
-- [Event ในหน้าต่าง](calendar/event-details.md) — รายละเอียด, สิ่งที่ทำได้, คำถามก่อนเปลี่ยน, เมนู และการลาก
+- [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule, สีของ event และ header
+- [ค้น คีย์ และตั้งค่าของปฏิทิน](calendar/finding-and-settings.md) — ค้นที่นี่และที่ service, กฎของคีย์, Calendar Settings, Add Calendar และ Go to Date
+- [Event ในหน้าต่าง](calendar/event-details.md) — รายละเอียด, สิ่งที่ทำได้, เมนู, Copy/Paste, คำถามก่อนเปลี่ยน และการลาก
 - [Quick Event](calendar/quick-event.md) — event ใหม่จากประโยคเดียว: คำไหนบอกเวลา คำไหนอยู่ในชื่อ ทั้งอังกฤษและไทย
 - [Editor ของ event](calendar/editor.md) — เพิ่มและแก้ event, Custom repeat, คำแนะนำแขก และ Find a Time
-- [แจ้งเตือนก่อน event](calendar/alerts.md) — reminder ที่ถึงเวลา, Snooze และการเก็บคืน
+- [แจ้งเตือนก่อน event](calendar/alerts.md) — reminder ไหนถึงเวลาเมื่อไร, Snooze และการเก็บคืน
 
 ## App
 

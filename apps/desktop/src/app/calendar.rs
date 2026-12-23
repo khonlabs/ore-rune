@@ -130,7 +130,7 @@ impl App {
     }
 
     /// Has the calendar take up where the clock, the machine's zone and its servers got to while
-    /// it was out of sight, once it shows, and let go of what was picked in it once it doesn't.
+    /// it was out of sight, once it shows, and close what it laid over the window once it doesn't.
     pub(super) fn follow_calendar_pane(&mut self) {
         let shows = self.shows_calendar();
         if std::mem::replace(&mut self.calendar.showing, shows) == shows {
@@ -188,7 +188,7 @@ impl App {
                 return false;
             }
         };
-        ore_feature_calendar::follow(self);
+        ore_feature_calendar::follow_change(self, &change);
         if let Some(notice) = change.notice {
             let what = said(&self.calendars, notice);
             let change = self.history.record(Change::Calendar(change));
@@ -202,7 +202,7 @@ impl App {
     pub(super) fn take_back_calendars(&mut self, change: ChangeId, calendars: &ore_calendar::Change, now: f64) {
         self.notices.withdraw(change, now);
         match self.calendars.undo(calendars, format::now()) {
-            Ok(()) => ore_feature_calendar::follow(self),
+            Ok(()) => ore_feature_calendar::follow_undo(self, calendars),
             Err(err) => self.tell(err.to_string()),
         }
     }

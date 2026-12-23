@@ -125,8 +125,8 @@ impl CalendarHost for Host {
     /// a change refused is noted, for the person to be told.
     fn change_calendars(&mut self, intent: CalendarIntent) -> bool {
         match self.store.apply(intent, now(), || 1) {
-            Ok(_) => {
-                crate::follow(self);
+            Ok(change) => {
+                crate::follow_change(self, &change);
                 true
             }
             Err(IntentError::Unchanged) => true,

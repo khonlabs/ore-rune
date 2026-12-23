@@ -10,7 +10,6 @@ use ore_calendar::draft::{Draft, Save};
 use ore_calendar::event::{Event as CalendarEvent, EventId, Response, Series};
 use ore_calendar::intent::{CalendarIntent, Scope};
 use ore_calendar::layout::days_of;
-use ore_calendar::time::{EventTime, Window};
 use ore_ui::{Scheme, space};
 use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, Dialog};
@@ -181,12 +180,8 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
         _ => None,
     };
     let closes_editor = half.editor.is_done_by(&intent);
-    let held = Held::by(host, &intent);
     if !host.change_calendars(intent) {
         return;
-    }
-    if let Some(held) = held {
-        held.pick_again(host);
     }
     let half = host.calendar_half_mut();
     if deletes || added.is_some() {
@@ -194,62 +189,6 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     }
     if closes_editor {
         half.editor.done();
-    }
-}
-
-/// The event picked as a change to it is made, by what tells it after. A series moved in time names
-/// its instances by their new starts, one split in two gives those that follow to another series,
-/// and an event on another calendar is that calendar's: the event the person has in hand goes on
-/// under another id.
-struct Held {
-    event: EventId,
-    title: String,
-    time: EventTime,
-    details: bool,
-}
-
-impl Held {
-    /// The event `intent` changes, as it will be after, when it is the one picked.
-    fn by<H: CalendarHost>(host: &H, intent: &CalendarIntent) -> Option<Self> {
-        let (occurrence, calendar, changes) = match intent {
-            CalendarIntent::Update { occurrence, changes, .. } => (occurrence, occurrence.calendar, changes),
-            CalendarIntent::Move { occurrence, to, changes, .. } => (occurrence, *to, changes),
-            _ => return None,
-        };
-        let browsing = host.calendar_half().browsing();
-        let picked = browsing.picked().filter(|&picked| picked == occurrence)?;
-        let was = host.calendars().occurrence(picked)?;
-        Some(Self {
-            event: EventId { calendar, ..picked.clone() },
-            title: changes.title.clone().unwrap_or_else(|| was.event.title.clone()),
-            time: changes.time.clone().unwrap_or(was.time),
-            details: browsing.details().is_some(),
-        })
-    }
-
-    /// Picks it again where the change let it go: the same event at its time, else the one its
-    /// title and time tell.
-    fn pick_again<H: CalendarHost>(self, host: &mut H) {
-        let half = host.calendar_half();
-        if half.browsing().picked().is_some() {
-            return;
-        }
-        let zone = half.zone();
-        let (first, last) = days_of(&self.time, zone);
-        let there = host.calendars().occurrences(Window::days(first, last, zone), zone).into_iter();
-        let same = there.filter(|occurrence| {
-            let event = &occurrence.event;
-            event.calendar == self.event.calendar && event.title == self.title && occurrence.time == self.time
-        });
-        let Some(id) = same.map(|occurrence| occurrence.id()).min_by_key(|id| id.event != self.event.event) else {
-            return;
-        };
-        let browsing = host.calendar_half_mut().browsing_mut();
-        if self.details {
-            browsing.open(id);
-        } else {
-            browsing.pick(Some(id));
-        }
     }
 }
 

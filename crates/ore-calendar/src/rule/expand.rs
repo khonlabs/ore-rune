@@ -8,6 +8,7 @@ use jiff::Span;
 use jiff::civil::{Date, Weekday};
 
 use super::{Ends, Frequency, NthWeekday, Rule};
+use crate::time::days_between;
 
 /// How many years past the last date it gave, times the rule's interval, a rule may go without
 /// giving another before it is taken to give none: a 29th of February on a chosen weekday comes
@@ -55,8 +56,8 @@ impl<'a> Dates<'a> {
             return self;
         }
         let units = match self.rule.frequency {
-            Frequency::Daily => i64::from(from.since(self.base).map_or(0, |span| span.get_days())),
-            Frequency::Weekly => i64::from(from.since(self.base).map_or(0, |span| span.get_days())) / 7,
+            Frequency::Daily => i64::from(days_between(self.base, from)),
+            Frequency::Weekly => i64::from(days_between(self.base, from)) / 7,
             Frequency::Monthly => {
                 (i64::from(from.year()) - i64::from(self.base.year())) * 12 + i64::from(from.month())
                     - i64::from(self.base.month())
@@ -255,9 +256,8 @@ fn year_day(first: Date, day: i16) -> Option<Date> {
 /// The dates from `first` to `last` that are `day`: every one, or its nth from either end.
 fn weekdays_within(first: Date, last: Date, day: NthWeekday) -> Vec<Date> {
     let offset = (day.weekday.to_monday_zero_offset() - first.weekday().to_monday_zero_offset()).rem_euclid(7);
-    let every = days(first, i64::from(last.since(first).map_or(0, |span| span.get_days())) + 1)
-        .skip(usize::try_from(offset).unwrap_or(0))
-        .step_by(7);
+    let every =
+        days(first, i64::from(days_between(first, last)) + 1).skip(usize::try_from(offset).unwrap_or(0)).step_by(7);
     match day.nth {
         None => every.collect(),
         Some(nth) => {

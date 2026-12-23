@@ -506,7 +506,7 @@ impl<H: CalendarHost> Details<'_, H> {
         Some(section)
     }
 
-    /// When its alerts come, each lead once: an email and an alert at the same time read the same.
+    /// When its alerts come, each lead once. An email its calendar service sends isn't one.
     fn reminders(&self) -> Option<El> {
         let event = &self.occurrence.event;
         let all_day = event.time.is_all_day();

@@ -9,8 +9,8 @@ use ore_calendar::store::{CalendarList, CalendarStore, EventPage};
 use ore_calendar::time::{EventTime, InstanceStart};
 use ore_core::AccountId;
 
-use super::{Asking, Event, Pending, act, step};
-use crate::tests::{OWN, TEAM, at, host, meeting, settle, shown, window};
+use super::{Asking, Event, Pending, step};
+use crate::tests::{Host, OWN, TEAM, at, host, meeting, now, settle, shown, window};
 use crate::{Kind, actions};
 
 /// The standup of Wednesday 9 December 2026, one of a weekly series.
@@ -288,27 +288,36 @@ fn a_question_goes_with_its_event_but_for_one_about_what_was_written() {
     }
 }
 
+/// A change to one event leaves it in hand, its details as they were, and so does taking that back:
+/// though its series moving, splitting or going to another calendar gives it another id, and though
+/// the one it had is another event's since.
 #[test]
 fn an_event_changed_with_its_series_or_moved_to_another_calendar_stays_in_hand() {
-    let on = |hour| {
-        let (start, end) = (format!("2026-12-09T{hour}:00:00Z"), format!("2026-12-09T{hour}:30:00Z"));
+    let on = |day, hour| {
+        let (start, end) = (format!("2026-12-{day}T{hour}:00:00Z"), format!("2026-12-{day}T{hour}:30:00Z"));
         EventTime::timed(at(&start), at(&end), Some("UTC"))
     };
     let daily = ore_calendar::Event {
         series: Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=DAILY".to_owned()] }),
         ..meeting(OWN, "Daily", "2026-12-07T09:00:00Z", "2026-12-07T09:30:00Z")
     };
-    let id = EventId { instance: Some(on("09").instance_start()), ..daily.id() };
-    let later = EventChanges { time: Some(on("10")), ..EventChanges::default() };
-    let later = Save::Update { occurrence: id.clone(), changes: Box::new(later) };
-    let to_team = Save::Move { occurrence: id.clone(), to: TEAM, changes: Box::default() };
+    let id = EventId { instance: Some(on("09", "09").instance_start()), ..daily.id() };
+    let to = |time, scope| CalendarIntent::Update {
+        occurrence: id.clone(),
+        scope,
+        changes: EventChanges { time: Some(time), ..EventChanges::default() },
+        notify: false,
+    };
+    let to_team =
+        CalendarIntent::Move { occurrence: id.clone(), to: TEAM, changes: EventChanges::default(), notify: false };
     let cases = [
-        (&later, Scope::ThisEvent, OWN, "10"),
-        (&later, Scope::ThisAndFollowing, OWN, "10"),
-        (&later, Scope::AllEvents, OWN, "10"),
-        (&to_team, Scope::AllEvents, TEAM, "09"),
+        (to(on("09", "10"), Scope::ThisEvent), OWN, on("09", "10")),
+        (to(on("09", "10"), Scope::ThisAndFollowing), OWN, on("09", "10")),
+        (to(on("09", "10"), Scope::AllEvents), OWN, on("09", "10")),
+        (to(on("10", "09"), Scope::AllEvents), OWN, on("10", "09")),
+        (to_team, TEAM, on("09", "09")),
     ];
-    for (save, scope, calendar, hour) in cases {
+    for (intent, calendar, time) in cases {
         for details in [false, true] {
             let mut host = host(Kind::Week);
             let events = vec![daily.clone()];
@@ -319,13 +328,20 @@ fn an_event_changed_with_its_series_or_moved_to_another_calendar_stays_in_hand()
             } else {
                 browsing.pick(Some(id.clone()));
             }
-            act(&mut host, start(Pending::Save(save.clone()), true, false));
-            act(&mut host, Event::Scope(scope));
-            let browsing = host.half.browsing();
-            let picked = browsing.picked().and_then(|id| host.store.occurrence(id));
-            let picked = picked.map(|occurrence| (occurrence.event.calendar, occurrence.time));
-            assert_eq!(picked, Some((calendar, on(hour))), "{save:?}, {scope:?}");
-            assert_eq!(browsing.details().is_some(), details, "{save:?}, {scope:?}");
+            let in_hand = |host: &Host| {
+                let browsing = host.half.browsing();
+                let picked = browsing.picked().and_then(|id| host.store.occurrence(id));
+                let picked = picked.map(|occurrence| (occurrence.event.calendar, occurrence.time));
+                (picked, browsing.details().is_some())
+            };
+
+            let change = host.store.apply(intent.clone(), now(), || 1).unwrap();
+            crate::follow_change(&mut host, &change);
+            assert_eq!(in_hand(&host), (Some((calendar, time.clone())), details), "{intent:?}");
+
+            host.store.undo(&change, now()).unwrap();
+            crate::follow_undo(&mut host, &change);
+            assert_eq!(in_hand(&host), (Some((OWN, on("09", "09"))), details), "{intent:?} taken back");
         }
     }
 }

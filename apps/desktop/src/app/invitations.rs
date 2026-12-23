@@ -2,12 +2,13 @@
 //! ([`Attachments::invitation`](ore_core::Attachments::invitation)).
 //!
 //! A message's invitation is read once its body is, as the files of a message read whole come with
-//! its body: its calendar file from the disk, then read as an [`Invitation`] in the person's zone on
-//! a worker, as a file can be as large as [`LARGEST_INVITATION`](ore_core::LARGEST_INVITATION).
+//! its body: its calendar file from the disk, then read as an [`Invitation`] in the person's zone
+//! on a worker, as a file can be as large as [`LARGEST_INVITATION`](ore_core::LARGEST_INVITATION).
 //! Where it stands on their calendars ([`Invitation::standing`]) is worked out as it is read, and
-//! again whenever the calendars change; one their calendars don't show, or show at another time, has
-//! its account's read again, once ([`take_awaited`](Invitations::take_awaited)). What the reader no longer keeps the
-//! body of is let go; when the person chooses another zone, every invitation is read again in it.
+//! again whenever the calendars change; one their calendars don't show, or show at another time,
+//! has its account's read again, once ([`take_awaited`](Invitations::take_awaited)). What the
+//! reader no longer keeps the body of is let go; when the person chooses another zone, every
+//! invitation is read again in it.
 
 use std::collections::HashMap;
 use std::sync::Arc;

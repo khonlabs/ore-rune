@@ -47,7 +47,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::calendar::{Calendar, CalendarId};
 use ore_calendar::event::EventId;
-use ore_calendar::intent::CalendarIntent;
+use ore_calendar::intent::{CalendarIntent, Change};
 use ore_calendar::layout::days_of;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::request::RequestId;
@@ -623,6 +623,23 @@ pub fn follow<H: CalendarHost>(host: &mut H) {
     if host.calendar_half().browsing.picked().is_some_and(|id| !shows(host, id)) {
         host.calendar_half_mut().browsing.pick(None);
     }
+}
+
+/// Follows `change`, just made: the event it was made to stays in hand though it goes by another id
+/// since, and what went out of sight with it is put away ([`follow`]).
+pub fn follow_change<H: CalendarHost>(host: &mut H, change: &Change) {
+    if let Some((before, now)) = &change.renamed {
+        host.calendar_half_mut().browsing.rename(before, now.as_ref());
+    }
+    follow(host);
+}
+
+/// Follows `change` taken back, as [`follow_change`] did it made.
+pub fn follow_undo<H: CalendarHost>(host: &mut H, change: &Change) {
+    if let Some((before, Some(now))) = &change.renamed {
+        host.calendar_half_mut().browsing.rename(now, Some(before));
+    }
+    follow(host);
 }
 
 /// Whether event `id` is in the calendar, on a calendar whose events show, and one the person
