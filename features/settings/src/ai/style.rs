@@ -8,9 +8,10 @@ use ore_ai::{AskId, Change, Failure, Offer, Provider, style};
 use ore_core::{Account, AccountId};
 use ore_ui::settings::{section, setting_with_detail};
 use ore_ui::space;
-use rune::{El, TextEdit, Tx, col, row, text};
+use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Loader, State as Enabled, TextArea};
 
+use super::caption;
 use crate::SettingsHost;
 
 /// How many lines of a guide show at once: about what a model writes.
@@ -270,10 +271,6 @@ fn editor<H: SettingsHost>(editing: &Editing, k: &Kit) -> El {
     let foot =
         row().w_full().gap(space::MD).center_y().child(caption(k, detail, false).grow(1.0).min_w(0.0)).child(remove);
     col().w_full().gap(space::SM).px(space::MD).pb(space::MD).child(area).child(foot)
-}
-
-fn caption(k: &Kit, words: impl Into<String>, warns: bool) -> El {
-    text(words.into()).font(k.ty.caption()).color(if warns { k.c.warning.fg } else { k.c.text_muted }).wrap()
 }
 
 impl std::fmt::Display for Unlearned {
