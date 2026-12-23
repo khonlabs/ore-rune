@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use ore_calendar::busy::{BusyQuery, FreeBusy};
+use ore_calendar::change::CalendarListChange;
 use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, Setback};
 use ore_calendar::store::Listing;
@@ -314,8 +315,8 @@ fn going_back_past_the_horizon_reads_the_months_there_once_for_each_calendar_sho
     let listing = store.listing(MINE).cloned();
     let from = google.asked().len();
     let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
-    let job = syncing.look_back(&mut store, week, now());
-    assert_eq!(syncing.look_back(&mut store, week, now()), None, "being read already");
+    let job = syncing.see(&mut store, week, now());
+    assert_eq!(syncing.see(&mut store, week, now()), None, "being read already");
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     let (start, end) = ("2024-10-01T00:00:00Z", "2024-12-01T00:00:00Z");
     assert_eq!(
@@ -331,10 +332,10 @@ fn going_back_past_the_horizon_reads_the_months_there_once_for_each_calendar_sho
     assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
 
     let day = Window::new(at("2024-11-01T00:00:00Z"), at("2024-11-02T00:00:00Z"));
-    assert_eq!(syncing.look_back(&mut store, day, now()), None, "read once");
+    assert_eq!(syncing.see(&mut store, day, now()), None, "read once");
     let from = google.asked().len();
     let years = Window::new(at("2024-01-01T00:00:00Z"), at("2027-01-01T00:00:00Z"));
-    let job = syncing.look_back(&mut store, years, now());
+    let job = syncing.see(&mut store, years, now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     let horizon = (now() - HORIZON).to_string();
     let (january, october, december) = ("2024-01-01T00:00:00Z", "2024-10-01T00:00:00Z", "2024-12-01T00:00:00Z");
@@ -356,20 +357,59 @@ fn a_stretch_that_cant_be_read_is_asked_again_when_the_person_goes_back() {
     let (mut syncing, mut store) = synced(&google);
     let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
     google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
-    let job = syncing.look_back(&mut store, week, now());
+    let job = syncing.see(&mut store, week, now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert_eq!(syncing.state().unread(), [], "the calendar is no less in step");
     assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
     assert_eq!(titles(&store, MINE), ["offsite", "review"]);
 
-    let job = syncing.look_back(&mut store, week, now());
+    let job = syncing.see(&mut store, week, now());
     assert!(
         matches!(&job, Some(Job::Read { calendar, read: EventRead::Past(_), .. }) if calendar.id == MINE),
         "{job:?}"
     );
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert_eq!(titles(&store, MINE), ["kickoff", "offsite", "review"]);
-    assert_eq!(syncing.look_back(&mut store, week, now()), None);
+    assert_eq!(syncing.see(&mut store, week, now()), None);
+}
+
+#[test]
+fn a_calendar_shown_for_the_first_time_is_read_and_for_the_page_seen_too() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
+    let job = syncing.see(&mut store, week, now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+
+    let holidays = store.calendar_named(ACCOUNT, "holidays").unwrap().id;
+    let change = CalendarListChange::Selected(true);
+    store.apply(CalendarIntent::ChangeCalendar { calendar: holidays, change }, now(), || 7).unwrap();
+    let from = google.asked().len();
+    let job = syncing.see(&mut store, week, now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    let horizon = (now() - HORIZON).to_string();
+    assert_eq!(
+        asked(&google, from),
+        [
+            "GET calendars/holidays/events timeMin=2026-10-25T03:00:00Z timeMax=2027-02-14T03:00:00Z".to_owned(),
+            "GET calendars/holidays/events timeMin=2024-10-01T00:00:00Z timeMax=2024-12-01T00:00:00Z".to_owned(),
+            format!("GET calendars/holidays/events timeMin={horizon}"),
+        ]
+    );
+    assert_eq!(syncing.see(&mut store, week, now()), None, "all of it is here");
+}
+
+#[test]
+fn a_calendar_the_last_full_pass_couldnt_read_waits_for_the_next_though_the_person_sees_it() {
+    let google = google();
+    let (mut syncing, mut store) = (Syncing::new(ACCOUNT, now()), CalendarStore::new());
+    let list = syncing.wake(&mut store, now()).unwrap();
+    let read_mine = syncing.finished(&mut store, run(&mut session(&google), list), now()).job;
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
+    drive(&mut syncing, &mut store, &mut session(&google), read_mine, now());
+    assert_eq!(store.listing(MINE), Some(&Listing::Unread));
+    let week = Window::new(at("2026-12-07T00:00:00Z"), at("2026-12-14T00:00:00Z"));
+    assert_eq!(syncing.see(&mut store, week, now()), None);
 }
 
 /// The words "kickoff" asks a calendar service's search for.

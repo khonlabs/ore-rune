@@ -3,6 +3,7 @@
 //! back is dropped before its services hear of it, or, after, undone by the requests that reverse
 //! it.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -17,7 +18,7 @@ use crate::intent::{self, CalendarIntent, Change, IntentError, Notice, Scope, St
 use crate::occurrence::Occurrence;
 use crate::permissions::Permissions;
 use crate::recurrence::Recurrence;
-use crate::request::{HOLD, Request, Work};
+use crate::request::{HOLD, Request, RequestId, Work};
 use crate::time::InstanceStart;
 
 /// What a change to an occurrence reaches.
@@ -116,19 +117,44 @@ impl CalendarStore {
     /// queues what reverses each one sent, latest first; all of it, or none when nothing reverses one
     /// that was sent. Nothing is taken back of a change to a calendar that has gone, with its account
     /// or from its list, nor of a move from one: the event would go back to a calendar no longer here.
+    /// Nor is it of a change to an event deleted since; of one to a series, what it did to instances
+    /// deleted since is left be.
     pub fn undo(&mut self, change: &Change, now: Timestamp) -> Result<(), UndoError> {
-        let unsent = self.droppable(change.requests());
-        let sent = change.steps.iter().rev().filter(|step| !unsent.contains(&step.request));
-        let reversals: Option<Vec<Vec<Work>>> = sent.map(|step| step.reversal.clone()).collect();
-        let reversals = reversals.ok_or(UndoError::AlreadySaved)?.concat();
-        if reversals.iter().flat_map(Work::calendars).any(|calendar| !self.calendars.contains_key(&calendar)) {
-            return Err(UndoError::NotFound);
-        }
+        let (unsent, reversals) = self.undoing(change)?;
         unsent.into_iter().rev().for_each(|id| self.drop_request(id));
         for work in reversals {
             self.queue(work, false, now);
         }
         Ok(())
+    }
+
+    /// Whether [`undo`](Self::undo) takes `change` back as things stand.
+    pub fn can_undo(&self, change: &Change) -> bool {
+        self.undoing(change).is_ok()
+    }
+
+    /// What taking `change` back drops, and what it queues in turn.
+    fn undoing(&self, change: &Change) -> Result<(BTreeSet<RequestId>, Vec<Work>), UndoError> {
+        let unsent = self.droppable(change.requests());
+        let sent = change.steps.iter().rev().filter(|step| !unsent.contains(&step.request));
+        let reversals: Option<Vec<Vec<Work>>> = sent.map(|step| step.reversal.clone()).collect();
+        let mut reversals = reversals.ok_or(UndoError::AlreadySaved)?.concat();
+        if reversals.is_empty() {
+            return Ok((unsent, reversals));
+        }
+        if reversals.iter().flat_map(Work::calendars).any(|calendar| !self.calendars.contains_key(&calendar)) {
+            return Err(UndoError::NotFound);
+        }
+        let families = self.changed_together(reversals.iter().flat_map(Work::events));
+        let left = self.requests.values().filter(|request| !unsent.contains(&request.id));
+        let mut rows = self.shown_with(&families, left);
+        let zone_of = |event: &Event| self.series_zone(event);
+        reversals.retain(|work| {
+            let is_here = overlay::finds(work, &rows, &zone_of);
+            overlay::apply(work, &mut rows, &zone_of);
+            is_here
+        });
+        if reversals.is_empty() { Err(UndoError::NotFound) } else { Ok((unsent, reversals)) }
     }
 
     /// Whether nothing takes `change` back any more, whatever the person does next: one of its

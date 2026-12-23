@@ -87,6 +87,16 @@ impl History {
         forgotten
     }
 
+    /// Lets go of the newest changes for as long as the newest is `stuck`, one that can't be taken
+    /// back with nothing newer left to take back first. Gives them, for their notices to close.
+    pub(crate) fn forget_newest(&mut self, stuck: impl Fn(&Change) -> bool) -> Vec<ChangeId> {
+        let mut forgotten = Vec::new();
+        while let Some((id, _)) = self.changes.pop_back_if(|(_, change)| stuck(change)) {
+            forgotten.push(id);
+        }
+        forgotten
+    }
+
     /// Lets every change go: the mail they changed is no longer the mail open.
     pub(crate) fn clear(&mut self) {
         self.changes.clear();

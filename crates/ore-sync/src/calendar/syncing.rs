@@ -157,17 +157,20 @@ impl Syncing {
         self.read_whole.is_some_and(|read| read <= now && now < read + WHOLE_EVERY)
     }
 
-    /// The person went to `window` at `now`: each calendar of the account they see is read for
-    /// what of it lies before the horizon, as far as it wasn't since Ore opened. The job for the
-    /// worker, when one starts.
-    pub fn look_back(&mut self, store: &mut CalendarStore, window: Window, now: Timestamp) -> Option<Job> {
-        let calendars = self.shown(store);
+    /// The person sees `window` of the calendars shown at `now`: a calendar of the account not read
+    /// yet, as nobody saw it, is read, and each for what of `window` lies before the horizon, as far
+    /// as it wasn't since Ore opened. One the last full pass couldn't read waits for the next. The
+    /// job for the worker, when one starts.
+    pub fn see(&mut self, store: &mut CalendarStore, window: Window, now: Timestamp) -> Option<Job> {
+        let shown = self.shown(store);
+        let failed: Vec<CalendarId> = self.state.unread().iter().map(|(calendar, _)| *calendar).collect();
+        let is_new = |id: &CalendarId| store.listing(*id) == Some(&Listing::Unread) && !failed.contains(id);
+        let new: Vec<CalendarId> = shown.iter().copied().filter(is_new).collect();
+        let first = if new.is_empty() { None } else { self.handle(store, Event::Shown(new), now) };
         let reading: Vec<(CalendarId, Window)> = self.state.looking_back().collect();
-        let wanted = self.past.wanted(&calendars, window, now, &reading);
-        if wanted.is_empty() {
-            return None;
-        }
-        self.handle(store, Event::LookBack(wanted), now)
+        let wanted = self.past.wanted(&shown, window, now, &reading);
+        let back = if wanted.is_empty() { None } else { self.handle(store, Event::LookBack(wanted), now) };
+        first.or(back)
     }
 
     /// The person asked the account's calendar service at `now` for the events its search finds
@@ -186,6 +189,12 @@ impl Syncing {
     /// How the last search of the account's calendar service stands, when it asked for `words`.
     pub fn searched(&self, words: &[String]) -> Option<Searched> {
         self.search.as_ref().filter(|search| search.is_for(words)).map(Search::searched)
+    }
+
+    /// What the person is shown of it beside the calendars themselves: where it stands, the
+    /// calendars the last full pass couldn't read, and how the last search stands.
+    pub fn standing(&self) -> impl PartialEq + use<> {
+        (self.state.status(), self.state.unread().to_vec(), self.search.as_ref().map(Search::searched))
     }
 
     /// The person asked at `now` for the calendar the account's service knows by `remote` on its

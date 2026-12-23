@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -6,7 +5,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
-use super::{DueReminder, Lead, Look, due_reminders, lead, look};
+use super::{DueReminder, Lead, Look, lead, look};
 use crate::calendar::{Calendar, CalendarId, Settings};
 use crate::event::{Attendee, Event, EventId, Person, Reminder, ReminderMethod, Reminders, Response, Status};
 use crate::occurrence::Occurrence;
@@ -28,10 +27,24 @@ fn work(shown: bool) -> Calendar {
     }
 }
 
-fn reminders_of(events: Vec<Event>, calendar: &Calendar, settings: Settings, window: Window) -> Vec<DueReminder> {
-    let occurrences: Vec<Occurrence> = events.into_iter().map(occurrence).collect();
-    let calendars = HashMap::from([(WORK, calendar)]);
-    due_reminders(&occurrences, &calendars, &HashMap::from([(ACCOUNT, settings)]), window, &TimeZone::UTC)
+/// A store with `calendars` listed, their ids counting from 1, and `events` on them.
+fn store_with(calendars: Vec<Calendar>, events: Vec<Event>) -> CalendarStore {
+    let mut store = CalendarStore::new();
+    let ids: Vec<CalendarId> = calendars.iter().map(|calendar| calendar.id).collect();
+    let list = CalendarList { calendars, removed: Vec::new(), complete: true, token: None };
+    store.apply_calendar_list(ACCOUNT, list);
+    for calendar in ids {
+        let events = events.iter().filter(|event| event.calendar == calendar).cloned().collect();
+        store.apply_events(EventPage { calendar, events, removed: Vec::new(), listing: None });
+    }
+    store
+}
+
+/// The reminders of `events` on `calendar` that go off on the 7th.
+fn reminders_of(events: Vec<Event>, calendar: Calendar, settings: Settings) -> Vec<DueReminder> {
+    let mut store = store_with(vec![calendar], events);
+    store.set_settings(ACCOUNT, settings);
+    store.reminders(day(), &TimeZone::UTC)
 }
 
 fn occurrence(event: Event) -> Occurrence {
@@ -71,8 +84,7 @@ fn each_occurrence_reminds_by_its_own_pop_ups_or_its_calendars_soonest_first() {
         reminders: Reminders::Own(vec![Reminder::popup(60), Reminder::popup(60), Reminder::popup(5)]),
         ..meeting("own", "2026-12-07T10:00:00Z")
     };
-    let due =
-        reminders_of(vec![own, meeting("default", "2026-12-07T09:30:00Z")], &work(true), Settings::default(), day());
+    let due = reminders_of(vec![own, meeting("default", "2026-12-07T09:30:00Z")], work(true), Settings::default());
     assert_eq!(
         found(&due),
         [
@@ -86,9 +98,8 @@ fn each_occurrence_reminds_by_its_own_pop_ups_or_its_calendars_soonest_first() {
 
 #[test]
 fn nothing_reminds_of_what_wont_be_attended_or_isnt_shown() {
-    let none = |events: Vec<Event>, shown: bool, settings: Settings| {
-        reminders_of(events, &work(shown), settings, day()).is_empty()
-    };
+    let none =
+        |events: Vec<Event>, shown: bool, settings: Settings| reminders_of(events, work(shown), settings).is_empty();
     let cancelled = Event { status: Status::Cancelled, ..meeting("c", "2026-12-07T10:00:00Z") };
     assert!(none(vec![cancelled, invitation(Response::Declined)], true, Settings::default()));
     assert!(none(vec![meeting("hidden", "2026-12-07T10:00:00Z")], false, Settings::default()));
@@ -106,8 +117,7 @@ fn a_look_tells_what_went_off_since_the_last_and_says_when_the_next_goes_off() {
         reminders: Reminders::Own(vec![Reminder::popup(60), Reminder::popup(10)]),
         ..meeting("standup", "2026-12-07T10:00:00Z")
     };
-    let reminders =
-        reminders_of(vec![own, meeting("review", "2026-12-07T11:00:00Z")], &work(true), Settings::default(), day());
+    let reminders = reminders_of(vec![own, meeting("review", "2026-12-07T11:00:00Z")], work(true), Settings::default());
     let Look { due, next } = look(reminders.clone(), at("2026-12-07T09:00:30Z"), &TimeZone::UTC);
     assert_eq!(found(&due), [("standup", 60, at("2026-12-07T09:00:00Z"))]);
     assert_eq!(next, Some(at("2026-12-07T09:50:00Z")), "the stand-up's second reminder");
@@ -123,7 +133,7 @@ fn a_late_look_tells_each_occurrence_once_and_nothing_of_what_has_ended() {
         ..meeting("standup", "2026-12-07T10:00:00Z")
     };
     let early = meeting("early", "2026-12-07T07:00:00Z");
-    let reminders = reminders_of(vec![own, early], &work(true), Settings::default(), day());
+    let reminders = reminders_of(vec![own, early], work(true), Settings::default());
     // The computer slept from 06:00 until 10:30.
     let Look { due, next } = look(reminders, at("2026-12-07T10:30:00Z"), &TimeZone::UTC);
     assert_eq!(
@@ -151,22 +161,13 @@ fn an_alert_says_how_soon_its_occurrence_starts_as_of_when_it_shows() {
     assert_eq!(lead(&holiday, at("2026-12-09T18:00:00Z"), &bangkok), Lead::Days(0), "already the 10th in Bangkok");
 }
 
-/// A store with the calendar `work` listed and `events` on it.
-fn store_with(events: Vec<Event>) -> CalendarStore {
-    let mut store = CalendarStore::new();
-    let list = CalendarList { calendars: vec![work(true)], removed: Vec::new(), complete: true, token: None };
-    store.apply_calendar_list(ACCOUNT, list);
-    store.apply_events(EventPage { calendar: WORK, events, removed: Vec::new(), listing: None });
-    store
-}
-
 #[test]
 fn the_store_finds_reminders_going_off_weeks_before_their_events() {
     let far = Event {
         reminders: Reminders::Own(vec![Reminder::popup(Reminder::LONGEST_MINUTES)]),
         ..meeting("far", "2027-01-04T09:00:00Z")
     };
-    let store = store_with(vec![far, meeting("soon", "2026-12-07T10:00:00Z")]);
+    let store = store_with(vec![work(true)], vec![far, meeting("soon", "2026-12-07T10:00:00Z")]);
     let due = store.reminders(day(), &TimeZone::UTC);
     assert_eq!(
         found(&due),
@@ -177,14 +178,15 @@ fn the_store_finds_reminders_going_off_weeks_before_their_events() {
 #[test]
 fn an_occurrence_stops_alerting_once_declined_deleted_or_its_calendar_hidden() {
     let id = |remote: &str| EventId { calendar: WORK, event: remote.to_owned(), instance: None };
-    let store = store_with(vec![meeting("standup", "2026-12-07T10:00:00Z"), invitation(Response::Declined)]);
-    assert!(store.alerting(&id("standup")).is_some());
-    assert!(store.alerting(&id("invite")).is_none(), "declined");
-    assert!(store.alerting(&id("gone")).is_none());
+    let store =
+        store_with(vec![work(true)], vec![meeting("standup", "2026-12-07T10:00:00Z"), invitation(Response::Declined)]);
+    assert!(store.alerting(&id("standup"), &TimeZone::UTC).is_some());
+    assert!(store.alerting(&id("invite"), &TimeZone::UTC).is_none(), "declined");
+    assert!(store.alerting(&id("gone"), &TimeZone::UTC).is_none());
     let mut hidden = store.clone();
     let list = CalendarList { calendars: vec![work(false)], removed: Vec::new(), complete: true, token: None };
     hidden.apply_calendar_list(ACCOUNT, list);
-    assert!(hidden.alerting(&id("standup")).is_none(), "its calendar isn't shown");
+    assert!(hidden.alerting(&id("standup"), &TimeZone::UTC).is_none(), "its calendar isn't shown");
 }
 
 #[test]
@@ -194,10 +196,7 @@ fn an_all_day_reminder_goes_off_at_its_hour_though_the_clocks_change_that_night(
     // clocks going forward on the Sunday between.
     let holiday = Event { reminders: Reminders::Own(vec![Reminder::popup(39 * 60)]), ..all_day("h", date(2026, 3, 9)) };
     let window = Window::days(date(2026, 3, 1), date(2026, 3, 9), &new_york);
-    let occurrences = [occurrence(holiday)];
-    let shown = work(true);
-    let calendars = HashMap::from([(WORK, &shown)]);
-    let due = due_reminders(&occurrences, &calendars, &HashMap::new(), window, &new_york);
+    let due = store_with(vec![work(true)], vec![holiday]).reminders(window, &new_york);
     assert_eq!(found(&due), [("h", 39 * 60, at("2026-03-07T14:00:00Z"))], "09:00, still in winter time");
 }
 
@@ -207,9 +206,36 @@ fn a_moment_with_no_length_is_alerted_of_as_it_comes_and_not_long_after() {
         reminders: Reminders::Own(vec![Reminder::popup(0)]),
         ..Event::new(WORK, "deadline", EventTime::timed(at("2026-12-07T10:00:00Z"), at("2026-12-07T10:00:00Z"), None))
     };
-    let reminders = reminders_of(vec![deadline], &work(true), Settings::default(), day());
+    let reminders = reminders_of(vec![deadline], work(true), Settings::default());
     let told = |now: &str| look(reminders.clone(), at(now), &TimeZone::UTC).due.len();
     assert_eq!(told("2026-12-07T10:00:00Z"), 0, "it goes off once the clock has passed it");
     assert_eq!(told("2026-12-07T10:00:01Z"), 1);
     assert_eq!(told("2026-12-07T11:00:00Z"), 0, "over long ago");
+}
+
+#[test]
+fn a_meeting_on_two_calendars_alerts_once_by_the_reminders_of_each_copy_that_calls_for_them() {
+    const TEAM: CalendarId = CalendarId(2);
+    // Made on the team's calendar, which reminds of nothing; the person is invited on their own.
+    let team = Calendar::new(TEAM, ACCOUNT, "team", "Team");
+    let made = Event {
+        calendar: TEAM,
+        organizer: Some(Person { is_self: true, ..Person::default() }),
+        ..meeting("invite", "2026-12-07T11:00:00Z")
+    };
+    let copies = |response: Response| -> Vec<Event> {
+        let uid = Some("invite@example.com".to_owned());
+        vec![Event { uid: uid.clone(), ..made.clone() }, Event { uid, ..invitation(response) }]
+    };
+    let store = store_with(vec![work(true), team.clone()], copies(Response::Accepted));
+    let due = store.reminders(day(), &TimeZone::UTC);
+    assert_eq!(found(&due), [("invite", 10, at("2026-12-07T10:50:00Z"))]);
+    assert_eq!(due[0].occurrence.event.calendar, TEAM, "under the copy the calendar shows");
+    let told = due[0].occurrence.id();
+    assert_eq!(store.alerting(&told, &TimeZone::UTC).as_ref(), Some(&due[0].occurrence));
+    let other = EventId { calendar: WORK, ..told };
+    assert!(store.alerting(&other, &TimeZone::UTC).is_none(), "one copy alerts for both");
+
+    let store = store_with(vec![work(true), team], copies(Response::Declined));
+    assert!(store.reminders(day(), &TimeZone::UTC).is_empty(), "the copy that reminds was declined");
 }

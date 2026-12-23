@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
-use ore_calendar::change::EventChanges;
 use ore_calendar::event::Conference;
 use ore_calendar::request::{HOLD, RequestId, Setback, Work};
 use ore_calendar::store::CalendarList;
@@ -17,6 +16,7 @@ use ore_calendar::{
     Scope, Settings, Window,
 };
 use ore_core::{Account, AccountId, ServerError, Timestamp};
+use ore_feature_calendar::sidebar::calendar_key;
 use ore_feature_settings::Removal;
 use ore_sync::calendar::NOT_FOUND;
 use ore_sync::demo::{DemoCalendar, DemoCalendarSession};
@@ -30,6 +30,8 @@ use crate::app::{App, sync};
 use crate::testing::{
     click, command, press, press_tab, settle, shift_command, shows, tab_to, told as notices, type_text, window,
 };
+
+mod changes;
 
 /// The demo account, whose calendars the tests keep up to date.
 const SYNCED: AccountId = sync::demo::ACCOUNT;
@@ -270,6 +272,20 @@ fn an_accounts_calendars_come_in_and_follow_what_changes_on_their_service() {
 }
 
 #[test]
+fn a_pass_that_finds_nothing_new_draws_the_window_again_only_as_it_ends() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let mut drawn = 0;
+    rt.update(|app, _| assert!(app.refresh_all_calendars()));
+    while !rt.state.is_settled() {
+        woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
+        rt.update(|app, tx| drawn += usize::from(app.poll_calendars(format::now(), tx)));
+    }
+    assert_eq!(drawn, 1, "not for its list, nor for each calendar");
+}
+
+#[test]
 fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
     let service = service();
     // Midsummer the year before last: past what is kept in step, and months from the start of last
@@ -294,6 +310,45 @@ fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
 }
 
 #[test]
+fn a_page_of_the_past_not_read_for_want_of_a_connection_comes_in_once_there_is_one() {
+    let service = service();
+    let zone = format::zone();
+    let years_ago = format::now().to_zoned(zone.clone()).year() - 3;
+    let midsummer = instant(jiff::civil::date(years_ago, 6, 15).at(12, 0, 0, 0), &zone);
+    service.put(TEAM, meeting("kickoff", format::now().duration_until(midsummer).as_mins()));
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Calendar");
+    press_tab(&mut rt, &woken, "Year");
+    service.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    for _ in 0..3 {
+        click(&mut rt, &woken, "calendar-previous");
+    }
+    let kickoff = event_id(&rt, TEAM, "kickoff");
+    assert!(rt.state.calendars.event(&kickoff).is_none());
+
+    service.fail_with(None);
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&kickoff).is_some(), "the page still shows that year");
+}
+
+#[test]
+fn a_calendar_shown_for_the_first_time_has_its_events_read_at_once() {
+    let unseen = Calendar { selected: false, ..Calendar::new(CalendarId::default(), SYNCED, LUNCH, "Lunch Club") };
+    let service = DemoCalendar::new(vec![unseen], format::now);
+    service.put(LUNCH, meeting("khao soi", 2 * 60));
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Calendar");
+    let lunch = event_id(&rt, LUNCH, "khao soi");
+    assert!(rt.state.calendars.event(&lunch).is_none(), "nobody sees it");
+
+    click(&mut rt, &woken, &calendar_key(lunch.calendar));
+    assert!(rt.state.calendars.event(&lunch).is_some());
+}
+
+#[test]
 fn an_account_removed_takes_its_calendars_with_it() {
     let service = service();
     let (mut rt, woken) = calendars_of(&service);
@@ -304,162 +359,6 @@ fn an_account_removed_takes_its_calendars_with_it() {
     settle(&mut rt, &woken);
     assert!(rt.state.calendars.accounts().is_empty());
     assert!(titles(&rt).is_empty());
-}
-
-#[test]
-fn a_change_its_service_refused_is_told_and_undone() {
-    let service = service();
-    let (mut rt, woken) = calendars_of(&service);
-    settle(&mut rt, &woken);
-    let review = event_id(&rt, MINE, "review");
-
-    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
-    assert!(rt.state.change_calendars(delete));
-    assert!(rt.state.calendars.event(&review).is_none(), "gone at once, here");
-    service.fail_with(Some(ServerError::Refused("This calendar keeps its events.".to_owned())));
-    end_hold(&mut rt, &woken);
-
-    assert_eq!(
-        said(&rt),
-        ["Demo refused to delete an event, so it’s back. This calendar keeps its events."],
-        "in place of “Event deleted”, which no longer holds"
-    );
-    assert_eq!(rt.state.history.latest(), None, "there is nothing to take back");
-    assert!(rt.state.calendars.event(&review).is_some(), "back as its service has it");
-    assert!(service.event(MINE, "review").is_some());
-}
-
-/// Whether the details open say their event isn't saved.
-fn says_unsaved(rt: &Runtime<App>) -> bool {
-    rt.elements().iter().any(|element| element.key.as_deref() == Some("calendar-details-unsaved"))
-}
-
-/// The title of the event `review` changed to what its service refuses to keep.
-fn refuse_a_change(rt: &mut Runtime<App>, woken: &Receiver<()>, service: &DemoCalendar) -> EventId {
-    let review = event_id(rt, MINE, "review");
-    let retitle = CalendarIntent::Update {
-        occurrence: review.clone(),
-        scope: Scope::ThisEvent,
-        changes: EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() },
-        notify: false,
-    };
-    assert!(rt.state.change_calendars(retitle));
-    service.fail_with(Some(ServerError::Refused("The title is too long.".to_owned())));
-    end_hold(rt, woken);
-    service.fail_with(None);
-    review
-}
-
-#[test]
-fn a_change_not_saved_waits_in_its_events_details_to_be_tried_again() {
-    let service = service();
-    let (mut rt, woken) = calendars_of(&service);
-    settle(&mut rt, &woken);
-    let review = refuse_a_change(&mut rt, &woken, &service);
-    assert!(
-        said(&rt).contains(
-            &"Demo didn’t save your change to “Design review”. Open it to try again or discard it. The title is too long."
-                .to_owned()
-        ),
-        "{:?}",
-        said(&rt)
-    );
-
-    press_tab(&mut rt, &woken, "Calendar");
-    rt.update(|app, _| ore_feature_calendar::reveal_event(app, review));
-    settle(&mut rt, &woken);
-    assert!(says_unsaved(&rt));
-    click(&mut rt, &woken, "calendar-details-save-again");
-    assert_eq!(service.event(MINE, "review").map(|event| event.title).as_deref(), Some("Design review"));
-    assert!(!says_unsaved(&rt));
-}
-
-#[test]
-fn a_change_not_saved_is_discarded_from_its_events_details_with_its_undo() {
-    let service = service();
-    let (mut rt, woken) = calendars_of(&service);
-    settle(&mut rt, &woken);
-    let review = refuse_a_change(&mut rt, &woken, &service);
-    press_tab(&mut rt, &woken, "Calendar");
-    let shown = review.clone();
-    rt.update(|app, _| ore_feature_calendar::reveal_event(app, shown));
-    settle(&mut rt, &woken);
-    click(&mut rt, &woken, "calendar-details-discard");
-    assert_eq!(rt.state.calendars.event(&review).map(|event| event.title.as_str()), Some("review"));
-    assert!(!says_unsaved(&rt) && !said(&rt).contains(&"Event changed".to_owned()));
-    assert_eq!(rt.state.history.latest(), None, "there is nothing to take back");
-}
-
-#[test]
-fn a_change_past_taking_back_leaves_undo_to_the_one_before_it() {
-    let service = service();
-    let (mut rt, woken) = calendars_of(&service);
-    settle(&mut rt, &woken);
-    let review = event_id(&rt, MINE, "review");
-    let lunch = Event { calendar: event_id(&rt, TEAM, "lunch").calendar, ..meeting("lunch", 3 * 60) };
-    let cancel = CalendarIntent::Delete { occurrence: review, scope: Scope::ThisEvent, notify: true };
-    assert!(rt.state.change_calendars(CalendarIntent::Create { event: Box::new(lunch), notify: false }));
-    assert!(rt.state.change_calendars(cancel));
-    rt.frame(1.0 / 60.0);
-    assert_eq!(said(&rt), ["Event deleted"], "with Undo, while its guests don't know");
-
-    end_hold(&mut rt, &woken);
-    assert!(service.event(MINE, "review").is_none() && service.event(TEAM, "lunch").is_some());
-    assert_eq!(said(&rt), Vec::<String>::new(), "its guests were told: there is no Undo to offer");
-    press(&mut rt, Key::Text("z".to_owned()), command());
-    settle(&mut rt, &woken);
-    assert!(service.event(TEAM, "lunch").is_none(), "⌘Z takes back what still can be");
-    assert_eq!(said(&rt), Vec::<String>::new());
-}
-
-#[test]
-fn closing_has_the_calendar_service_take_what_was_just_changed() {
-    let service = service();
-    let (mut rt, woken) = calendars_of(&service);
-    settle(&mut rt, &woken);
-    let review = event_id(&rt, MINE, "review");
-    let lunch = Event { calendar: review.calendar, ..meeting("lunch", 3 * 60) };
-    let intents = [
-        CalendarIntent::Create { event: Box::new(lunch.clone()), notify: true },
-        CalendarIntent::Update {
-            occurrence: lunch.id(),
-            scope: Scope::ThisEvent,
-            changes: EventChanges { title: Some("Khao soi".to_owned()), ..EventChanges::default() },
-            notify: true,
-        },
-        CalendarIntent::Delete { occurrence: review, scope: Scope::ThisEvent, notify: true },
-    ];
-    for intent in intents {
-        assert!(rt.state.change_calendars(intent));
-    }
-    rt.frame(1.0 / 60.0);
-    assert!(service.event(MINE, "lunch").is_none(), "held for the person to take back");
-
-    rt.update(|app, tx| app.close(tx));
-    assert_eq!(
-        service.event(MINE, "lunch").map(|event| event.title).as_deref(),
-        Some("Khao soi"),
-        "one after the other"
-    );
-    assert!(service.event(MINE, "review").is_none());
-    assert_eq!(rt.state.calendars.requests_due(SYNCED), None, "and its answers are kept");
-}
-
-#[test]
-fn a_change_the_calendar_service_couldnt_take_before_closing_is_kept_for_when_ore_opens_again() {
-    let service = service();
-    let (mut rt, woken) = calendars_of(&service);
-    settle(&mut rt, &woken);
-    let review = event_id(&rt, MINE, "review");
-    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: true };
-    assert!(rt.state.change_calendars(delete));
-    service.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
-
-    let started = rune::time::now();
-    rt.update(|app, tx| app.close(tx));
-    assert!(rune::time::now() - started < Duration::from_secs(2), "it isn't waited for once it can't be reached");
-    assert!(service.event(MINE, "review").is_some());
-    assert!(rt.state.calendars.event(&review).is_none() && rt.state.calendars.requests_due(SYNCED).is_some());
 }
 
 #[test]

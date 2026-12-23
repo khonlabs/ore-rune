@@ -5,15 +5,14 @@
 //! off since the one before ([`look`]), and says when the next goes off, for the caller to look
 //! again then.
 
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 
 use jiff::civil::{DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use ore_core::AccountId;
 
-use crate::calendar::{Calendar, CalendarId, Settings};
-use crate::event::{EventId, Reminder, ReminderMethod, Response, Status};
+use crate::calendar::Calendar;
+use crate::event::{Event, EventId, Reminder, ReminderMethod, Response};
 use crate::layout::days_of;
 use crate::occurrence::Occurrence;
 use crate::store::CalendarStore;
@@ -62,60 +61,55 @@ impl CalendarStore {
     /// events' days are read in `zone`.
     pub fn reminders(&self, window: Window, zone: &TimeZone) -> Vec<DueReminder> {
         let reading = Window::new(window.start, window.end.checked_add(LONGEST_LEAD).unwrap_or(Timestamp::MAX));
-        let occurrences = self.occurrences(reading, zone);
-        let calendars = self.calendars().into_iter().map(|calendar| (calendar.id, calendar)).collect();
-        let settings = self.accounts().into_iter().map(|account| (account, self.settings(account))).collect();
-        due_reminders(&occurrences, &calendars, &settings, window, zone)
-    }
-
-    /// The occurrence `id` names while it still calls for alerts: on a calendar shown, neither
-    /// cancelled nor declined, and answered where its account reminds only of what was.
-    pub fn alerting(&self, id: &EventId) -> Option<Occurrence> {
-        let occurrence = self.occurrence(id)?;
-        let calendar = self.calendar(occurrence.event.calendar).filter(|calendar| calendar.is_shown())?;
-        alerts(&occurrence, self.settings(calendar.account)).then_some(occurrence)
-    }
-}
-
-/// The pop-up reminders `occurrences` call for that go off in `window`, soonest first: each
-/// event's own, or its calendar's when it uses those. None for events that no longer call for
-/// alerts (cancelled, declined, or unanswered where the account reminds only of invitations
-/// answered), or on calendars the person doesn't show. All-day events' days are read in `zone`.
-pub fn due_reminders(
-    occurrences: &[Occurrence],
-    calendars: &HashMap<CalendarId, &Calendar>,
-    settings: &HashMap<AccountId, Settings>,
-    window: Window,
-    zone: &TimeZone,
-) -> Vec<DueReminder> {
-    let mut due = Vec::new();
-    for occurrence in occurrences {
-        let event = &occurrence.event;
-        let Some(calendar) = calendars.get(&event.calendar).filter(|calendar| calendar.is_shown()) else {
-            continue;
-        };
-        if !alerts(occurrence, settings.get(&calendar.account).copied().unwrap_or_default()) {
-            continue;
-        }
-        let reminders = event.reminders.effective(&calendar.default_reminders, occurrence.time.is_all_day());
-        let mut leads: Vec<u32> = reminders
-            .iter()
-            .filter(|reminder| reminder.method == ReminderMethod::Popup)
-            .map(|reminder| reminder.minutes)
-            .collect();
-        leads.sort_unstable();
-        leads.dedup();
-        for minutes in leads {
-            let at = goes_off(&occurrence.time, minutes, zone);
-            if window.contains(at) {
-                due.push(DueReminder { occurrence: occurrence.clone(), minutes, at });
+        let mut due = Vec::new();
+        for occurrence in self.occurrences(reading, zone) {
+            for minutes in self.leads(&occurrence) {
+                let at = goes_off(&occurrence.time, minutes, zone);
+                if window.contains(at) {
+                    due.push(DueReminder { occurrence: occurrence.clone(), minutes, at });
+                }
             }
         }
+        due.sort_by(|a, b| {
+            (a.at, &a.occurrence.event.remote, a.minutes).cmp(&(b.at, &b.occurrence.event.remote, b.minutes))
+        });
+        due
     }
-    due.sort_by(|a, b| {
-        (a.at, &a.occurrence.event.remote, a.minutes).cmp(&(b.at, &b.occurrence.event.remote, b.minutes))
-    });
-    due
+
+    /// The occurrence `id` names while alerts of it still stand: shown under that name, one of its
+    /// copies calling for them. All-day events' days are read in `zone`.
+    pub fn alerting(&self, id: &EventId, zone: &TimeZone) -> Option<Occurrence> {
+        let on = alerted_of(&self.occurrence(id)?.time, zone);
+        let mut shown = self.occurrences(on, zone).into_iter();
+        shown.find(|occurrence| occurrence.is(id) && self.calling(occurrence).next().is_some())
+    }
+
+    /// How long before `occurrence` its alerts come, in minutes, each once: by the pop-up
+    /// reminders of every copy that calls for alerts, its own or its calendar's when it uses
+    /// those. The copy shown needn't be the one that reminds: a meeting made on a team's calendar
+    /// shows as that one, and the person's invitation to it, on their own, has the reminders.
+    fn leads(&self, occurrence: &Occurrence) -> BTreeSet<u32> {
+        let all_day = occurrence.time.is_all_day();
+        self.calling(occurrence)
+            .flat_map(|(copy, calendar)| copy.reminders.effective(&calendar.default_reminders, all_day))
+            .filter(|reminder| reminder.method == ReminderMethod::Popup)
+            .map(|reminder| reminder.minutes)
+            .collect()
+    }
+
+    /// The copies of `occurrence` that call for alerts, each with its calendar: those not declined,
+    /// and answered where the account reminds only of what was.
+    fn calling<'a>(&'a self, occurrence: &'a Occurrence) -> impl Iterator<Item = (&'a Event, &'a Calendar)> {
+        occurrence.copies().filter_map(|copy| {
+            let calendar = self.calendar(copy.calendar)?;
+            let calls = match copy.my_response() {
+                Some(Response::Declined) => false,
+                Some(Response::NeedsAction) => !self.settings(calendar.account).reminds_answered_only,
+                Some(Response::Accepted | Response::Tentative) | None => true,
+            };
+            calls.then_some((copy, calendar))
+        })
+    }
 }
 
 /// When a reminder `minutes` before something at `time` goes off: so long before a moment, but for
@@ -131,13 +125,10 @@ fn goes_off(time: &EventTime, minutes: u32, zone: &TimeZone) -> Timestamp {
     }
 }
 
-/// Whether `occurrence` calls for alerts, its account's `settings` as they are.
-fn alerts(occurrence: &Occurrence, settings: Settings) -> bool {
-    let event = &occurrence.event;
-    let response = event.my_response();
-    !(event.status == Status::Cancelled
-        || response == Some(Response::Declined)
-        || (settings.reminds_answered_only && response == Some(Response::NeedsAction)))
+/// The stretch something at `time` is alerted of in: while it is on, and for [`A_MOMENT`] at least.
+fn alerted_of(time: &EventTime, zone: &TimeZone) -> Window {
+    let Window { start, end } = time.window(zone);
+    Window::new(start, end.max(start.saturating_add(A_MOMENT).unwrap_or(start)))
 }
 
 /// What a look at `now` finds in `reminders`, those going off from the look before on, as
@@ -149,10 +140,7 @@ pub fn look(reminders: Vec<DueReminder>, now: Timestamp, zone: &TimeZone) -> Loo
     let (gone_off, ahead): (Vec<DueReminder>, Vec<DueReminder>) =
         reminders.into_iter().partition(|reminder| reminder.at < now);
     let mut due: Vec<DueReminder> = Vec::new();
-    let is_on = |reminder: &DueReminder| {
-        let Window { start, end } = reminder.occurrence.time.window(zone);
-        end.max(start.saturating_add(A_MOMENT).unwrap_or(start)) > now
-    };
+    let is_on = |reminder: &DueReminder| alerted_of(&reminder.occurrence.time, zone).end > now;
     for reminder in gone_off.into_iter().filter(is_on) {
         let id = reminder.occurrence.id();
         match due.iter_mut().find(|told| told.occurrence.is(&id)) {

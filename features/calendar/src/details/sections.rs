@@ -494,8 +494,8 @@ impl<H: CalendarHost> Details<'_, H> {
                     .help_when_truncated(calendar.title()),
             );
         let mut section = col().key(format!("{KEY}-calendar")).w_full().gap(space::XS).child(name);
-        let others: Vec<&str> =
-            self.occurrence.also_on.iter().filter_map(|&id| store.calendar(id)).map(Calendar::title).collect();
+        let also_on = self.occurrence.also_on.iter();
+        let others: Vec<&str> = also_on.filter_map(|copy| store.calendar(copy.calendar)).map(Calendar::title).collect();
         if !others.is_empty() {
             section = section.child(self.secondary(format!("Also on {}", listed(&others))));
         }

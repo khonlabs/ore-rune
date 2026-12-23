@@ -84,7 +84,8 @@ impl Found {
 /// What moving the accounts' calendar syncing on came to.
 #[derive(Debug, Default)]
 pub(super) struct Polled {
-    /// Whether the calendars changed, or where an account's stand.
+    /// Whether what the window shows did: the calendars, or where keeping an account's in step
+    /// stands.
     pub(super) changed: bool,
     /// What to tell the person, each a sentence or two.
     pub(super) problems: Vec<String>,
@@ -106,6 +107,11 @@ impl CalendarSyncs {
     /// Where keeping `account`'s calendars in step stands; None when Ore doesn't keep them.
     fn status(&self, account: AccountId) -> Option<Status> {
         self.lines.get(&account).map(|line| line.syncing.state().status())
+    }
+
+    /// When an account's calendars were last read whole, of those that stand where that left them.
+    fn synced_at(&self) -> Option<Timestamp> {
+        self.lines.values().filter_map(|line| line.syncing.state().synced_at()).max()
     }
 
     /// Why calendar `id` of `account` couldn't be read in the last full pass, when it couldn't.
@@ -131,18 +137,20 @@ impl CalendarSyncs {
         wake: &Wake,
     ) -> Polled {
         let mut polled = Polled::default();
+        let kept = store.revision();
         self.follow(servers, mail, store, now, wake, &mut polled.problems);
         let mut stopped = Vec::new();
         for (&account, line) in &mut self.lines {
             let mut setbacks = Vec::new();
+            let stood = line.syncing.standing();
             match line.poll(store, now, &mut setbacks) {
-                Ok(moved) => polled.changed |= moved,
+                Ok(()) => polled.changed |= line.syncing.standing() != stood,
                 Err(Stopped) => stopped.push(account),
             }
             polled.problems.extend(told(title(mail, account), store, &setbacks));
             polled.let_go.extend(setbacks.iter().filter_map(Setback::let_go));
         }
-        polled.changed |= !stopped.is_empty();
+        polled.changed |= !stopped.is_empty() || store.revision() != kept;
         polled.problems.extend(self.stop(mail, store, stopped, now));
         polled
     }
@@ -280,16 +288,10 @@ impl CalendarSyncs {
         self.move_each(mail, store, now, |syncing, store| syncing.handle(store, event.clone(), now))
     }
 
-    /// The person went to `window` at `now`: each account's calendars they see are read for what
-    /// of it lies before the horizon, as far as they weren't since Ore opened.
-    fn look_back(
-        &mut self,
-        mail: &MailStore,
-        store: &mut CalendarStore,
-        window: Window,
-        now: Timestamp,
-    ) -> Vec<String> {
-        self.move_each(mail, store, now, |syncing, store| syncing.look_back(store, window, now))
+    /// The person sees `window` of the calendars shown at `now`: each account's are read for what
+    /// of it isn't here yet ([`Syncing::see`]).
+    fn see(&mut self, mail: &MailStore, store: &mut CalendarStore, window: Window, now: Timestamp) -> Vec<String> {
+        self.move_each(mail, store, now, |syncing, store| syncing.see(store, window, now))
     }
 
     /// The person asked at `now` for the events each account's calendar service finds for each of
@@ -440,30 +442,20 @@ impl Line {
     }
 
     /// Takes in what the worker finished, gathering the changes that didn't go through in
-    /// `setbacks`, then what came due by `now`, handing the worker its next job. Whether the
-    /// syncing moved.
-    fn poll(
-        &mut self,
-        store: &mut CalendarStore,
-        now: Timestamp,
-        setbacks: &mut Vec<Setback>,
-    ) -> Result<bool, Stopped> {
-        let mut moved = false;
+    /// `setbacks`, then what came due by `now`, handing the worker its next job.
+    fn poll(&mut self, store: &mut CalendarStore, now: Timestamp, setbacks: &mut Vec<Setback>) -> Result<(), Stopped> {
         loop {
             let done = match self.done.try_recv() {
                 Ok(done) => done,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Err(Stopped),
             };
-            moved = true;
             let turn = self.syncing.finished(store, done, now);
             setbacks.extend(turn.setbacks);
             self.hand_over(store, turn.job, now)?;
         }
         let job = self.syncing.wake(store, now);
-        moved |= job.is_some();
-        self.hand_over(store, job, now)?;
-        Ok(moved)
+        self.hand_over(store, job, now)
     }
 
     /// Moves the syncing on by `event` at `now`, handing the worker the job it starts.
@@ -659,10 +651,15 @@ impl App {
         }
     }
 
-    /// The person went to `window` in the calendar: each account's calendars they see are read
-    /// for what of it lies before the horizon, once.
-    pub(crate) fn look_back_in_calendars(&mut self, window: Window) {
-        let problems = self.syncs.calendars.look_back(&self.store, &mut self.calendars, window, format::now());
+    /// When an account's calendars were last read whole.
+    pub(crate) fn calendars_synced_at(&self) -> Option<Timestamp> {
+        self.syncs.calendars.synced_at()
+    }
+
+    /// The person sees `window` of the calendars shown: each account's are read for what of it
+    /// isn't here yet, once.
+    pub(crate) fn see_in_calendars(&mut self, window: Window) {
+        let problems = self.syncs.calendars.see(&self.store, &mut self.calendars, window, format::now());
         for problem in problems {
             self.tell(problem);
         }

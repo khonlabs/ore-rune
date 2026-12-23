@@ -81,6 +81,24 @@ pub(super) fn apply(work: &Work, rows: &mut Families, zone_of: &dyn Fn(&Event) -
     }
 }
 
+/// Whether what `work` changes is still there among `rows`, not deleted; what it makes, or brings
+/// back whole, needn't be. `zone_of` gives the zone a series counts its instances in.
+pub(super) fn finds(work: &Work, rows: &Families, zone_of: &dyn Fn(&Event) -> TimeZone) -> bool {
+    let target = match work {
+        Work::Update { target, .. } | Work::Delete { target } | Work::Respond { target, .. } => target.clone(),
+        Work::Move { event, .. } => event.clone(),
+        Work::Split { series, .. } => series.clone(),
+        // An instance comes back to its series.
+        Work::Restore(event) if event.series.instance_start().is_some() => event.id().whole(),
+        Work::Create(_) | Work::Restore(_) | Work::ChangeCalendar { .. } | Work::Unsubscribe { .. } => return true,
+    };
+    match (rows.get(&target), target.instance) {
+        (Some(row), _) => row.status != Status::Cancelled,
+        (None, Some(start)) => rows.get(&target.whole()).is_some_and(|series| series.makes(start, &zone_of(series))),
+        (None, None) => false,
+    }
+}
+
 /// Makes `work` over `calendar`, when it is a change to it.
 pub(super) fn apply_to_calendar(work: &Work, calendar: &mut Calendar) {
     if let Work::ChangeCalendar { calendar: id, change } = work
