@@ -116,6 +116,32 @@ fn escape_empties_the_field_then_leaves_it() {
 }
 
 #[test]
+fn the_keyboard_goes_from_the_field_through_what_it_finds_and_shows_one() {
+    let focused = |rt: &Runtime<Host>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    let (offsite, standup) = (event(TEAM, "Offsite"), event(OWN, "Standup"));
+    for into in [Key::Enter, Key::Down] {
+        let mut rt = window(host(Kind::Week));
+        type_in(&mut rt, "offsite OR standup");
+        press(&mut rt, into.clone());
+        assert_eq!(focused(&rt), Some(found(&offsite)), "{into:?}: the first, coming up");
+        press(&mut rt, Key::Down);
+        assert_eq!(focused(&rt), Some(found(&standup)), "then the last past");
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.half.search.field.focused && rt.state.half.is_searching(), "back in the field, as it was");
+        press(&mut rt, into.clone());
+        press(&mut rt, Key::Enter);
+        assert!(!rt.state.half.is_searching());
+        assert_eq!(rt.state.half.browsing().details(), Some(&offsite));
+        assert_eq!(focused(&rt), None, "the calendar's keys act on it, no control the focus fell back to");
+    }
+
+    let mut rt = window(host(Kind::Week));
+    type_in(&mut rt, "nothing like it");
+    press(&mut rt, Key::Enter);
+    assert!(!rt.state.half.search.field.focused, "nowhere to go on to: Return leaves the field");
+}
+
+#[test]
 fn the_clear_button_ends_the_search() {
     let mut rt = window(host(Kind::Week));
     rt.update(|host, _| host.half.search_for("offsite"));

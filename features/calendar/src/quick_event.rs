@@ -8,7 +8,7 @@
 use jiff::civil::Date;
 use ore_calendar::describe::describe;
 use ore_calendar::event::EventId;
-use ore_calendar::layout::days_of;
+use ore_calendar::layout::{days_of, grid_minutes};
 use ore_calendar::sentence::Sentence;
 use ore_calendar::words::when;
 use ore_ui::{Scheme, space};
@@ -17,7 +17,7 @@ use rune_kit::{Placement, Popover, TextInput};
 
 use crate::header::{move_page, reveal};
 use crate::look::UNTITLED;
-use crate::{CalendarHost, Kind, asking};
+use crate::{CalendarHost, Kind, asking, time_grid};
 
 /// The popover's key; the + it hangs from is its trigger.
 pub(crate) const KEY: &str = "calendar-quick-event";
@@ -94,8 +94,8 @@ fn content<H: CalendarHost>(host: &H, field: &TextEdit, scheme: &Scheme) -> El {
         .spellcheck(false)
         .width(None)
         .on_edit(|host: &mut H| &mut host.calendar_half_mut().quick_event.field)
-        .on_submit(|host: &mut H, _: &mut Tx| {
-            add(host);
+        .on_submit(|host: &mut H, tx: &mut Tx| {
+            add(host, tx);
         })
         .build(k)
         .key(FIELD)
@@ -132,7 +132,7 @@ fn reading<H: CalendarHost>(host: &H, typed: &str) -> (String, String) {
 
 /// Adds the event the field's words make, closes the field and shows the event. False when the
 /// field holds nothing, or there is no calendar to add an event to.
-pub(crate) fn add<H: CalendarHost>(host: &mut H) -> bool {
+pub(crate) fn add<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     let half = host.calendar_half();
     let typed = half.quick_event.field.text.trim();
     if typed.is_empty() {
@@ -141,9 +141,12 @@ pub(crate) fn add<H: CalendarHost>(host: &mut H) -> bool {
     let (now, zone) = (half.now(), half.zone().clone());
     let sentence = Sentence::read(typed, now, &zone);
     let Some(draft) = sentence.draft(host.calendars(), now, &zone, &mut || host.random()) else { return false };
-    let id = draft.event().id();
+    let id = asking::first_occurrence(draft.event());
     let (day, _) = days_of(&draft.event().time, &zone);
     host.calendar_half_mut().quick_event.close();
+    if let Some(minutes) = grid_minutes(&draft.event().time, day, &zone) {
+        time_grid::show_minutes(host, minutes, tx);
+    }
     asking::act(host, asking::Event::saving(draft));
     show(host, id, day);
     true

@@ -156,7 +156,7 @@ pub(crate) fn overlay<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) {
             widgets::selectable(k, text(details.to_owned()).font(k.ty.ui).color(k.c.text_muted).wrap_anywhere());
         fields.push(Field::new().label("Description").control(words.key(format!("{KEY}-description"))).build(k));
     }
-    Dialog::new(KEY, calendar.summary.clone())
+    Dialog::new(KEY, widgets::dialog_title(&calendar.summary))
         .width(WIDTH)
         .child(widgets::dialog_body(k, col().w_full().gap(space::MD).children(fields)))
         .body_scrollable(true)
@@ -317,7 +317,8 @@ fn confirm_removal<H: CalendarHost>(calendar: &Calendar, k: &Kit, layer: &mut Ve
         .on_press(remove::<H>)
         .build(k)
         .key(format!("{KEY}-remove-confirm"));
-    Dialog::new(format!("{KEY}-removal"), format!("Remove “{}”?", calendar.title()))
+    let title = widgets::dialog_title(&format!("Remove “{}”?", calendar.title()));
+    Dialog::new(format!("{KEY}-removal"), title)
         .child(widgets::dialog_text(k, said))
         .footer(row().gap(space::SM).child(cancel).child(remove))
         .fit()

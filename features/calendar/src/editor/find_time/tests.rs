@@ -30,8 +30,13 @@ fn planning_id() -> EventId {
 
 /// The window, Planning on the calendar and open in the editor.
 fn editing_planning() -> Runtime<Host> {
+    editing(planning())
+}
+
+/// The window, `planning` on the calendar and open in the editor.
+fn editing(planning: CalendarEvent) -> Runtime<Host> {
     let mut host = host(Kind::Week);
-    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning()], removed: Vec::new(), listing: None });
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
     let mut rt = window(host);
     rt.update(|host, _| assert!(actions::edit(host, &planning_id())));
     crate::tests::settle(&mut rt);
@@ -114,6 +119,24 @@ fn the_guests_days_are_asked_for_and_the_times_everyone_is_free_suggested() {
     click(&mut rt, &key("done"));
     assert!(!shown(&rt, &key("dialog")));
     assert!(draft(&rt).unwrap().is_at(slots[0]), "Done keeps the time chosen");
+}
+
+#[test]
+fn more_guests_than_fit_scroll_between_the_hours_and_the_times_suggested() {
+    let mut event = planning();
+    event.attendees.extend((0..30).map(|guest| Attendee::new(format!("guest-{guest}@ore.example"))));
+    let mut rt = editing(event);
+    rt.update(|host, _| assert!(open(host)));
+    crate::tests::settle(&mut rt);
+    let rect = |rt: &Runtime<Host>, part: &str| crate::tests::element(rt, &key(part)).rect;
+    let (people, suggested, done) = (rect(&rt, "people"), rect(&rt, "suggestions"), rect(&rt, "done"));
+    assert!(people[1] + people[3] <= suggested[1] && suggested[1] + suggested[3] <= done[1], "all in sight");
+    let last = "guest-guest-29@ore.example";
+    assert!(rect(&rt, last)[1] > people[1] + people[3], "more than fit");
+    rt.wheel(people[0] + 20.0, people[1] + 20.0, -2000.0);
+    crate::tests::settle(&mut rt);
+    let shown = rect(&rt, last);
+    assert!(shown[1] + shown[3] <= people[1] + people[3], "down to the last");
 }
 
 #[test]

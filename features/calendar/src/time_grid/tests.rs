@@ -24,6 +24,7 @@ fn the_week_heads_a_column_for_each_day_and_says_where_the_person_works() {
     assert!(shows(&rt, "Bangkok HQ"), "Monday at the office");
     assert!(!shows(&rt, "works-2026-12-07"), "not drawn as an event");
     assert_eq!(element(&rt, "day-2026-12-09").label.as_deref(), Some("Wed 9 Dec, today"));
+    assert_eq!(element(&rt, "day-2026-12-07").label.as_deref(), Some("Mon 7 Dec, Bangkok HQ"));
 }
 
 #[test]
@@ -52,6 +53,29 @@ fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
     let (friday, saturday) =
         (when::event_key_on(&late, date(2026, 12, 11)), when::event_key_on(&late, date(2026, 12, 12)));
     assert!(shown(&rt, &friday) && shown(&rt, &saturday), "past midnight, on both days, keyed by each");
+}
+
+#[test]
+fn a_bar_says_when_it_starts_but_for_whole_days_as_all_day_out_of_office_is_kept() {
+    let mut host = host(Kind::Week);
+    let away = meeting(OWN, "Away", "2026-12-09T00:00:00Z", "2026-12-10T00:00:00Z");
+    let trip = meeting(OWN, "Trip", "2026-12-10T13:00:00Z", "2026-12-12T01:00:00Z");
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![away, trip], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    let key = |name: &str, day| when::event_key_on(&event(OWN, name), date(2026, 12, day));
+    let starts = |rt: &rune::Runtime<Host>, key: &str| {
+        let bar = element(rt, key).path;
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.path.starts_with(&bar))
+            .filter_map(|e| e.text)
+            .skip(1)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(starts(&rt, &key("Trip", 10)), ["13:00"]);
+    assert_eq!(starts(&rt, &key("Away", 9)), Vec::<String>::new());
+    click(&mut rt, &key("Away", 9));
+    assert!(shows(&rt, "Wednesday 9 December"), "{:?}", texts(&rt));
 }
 
 #[test]

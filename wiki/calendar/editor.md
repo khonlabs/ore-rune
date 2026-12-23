@@ -8,9 +8,8 @@ sources:
 เกี่ยวข้อง: [Event ที่กำลังเขียน](drafts.md), [แก้ปฏิทิน](changing-events.md), [Event ในหน้าต่าง](event-details.md)
 
 - **Editor** (`editor`, key `calendar-editor`) — panel กว้าง 43 grid ข้างหน้า (แทน list ข้างหน้า) ที่เพิ่มหรือแก้ event: แสดง
-  `Draft` และส่งการแก้ของผู้ใช้ให้มัน กฎอยู่ใน domain ทั้งหมด. เปิดจากปุ่ม + ใน toolbar (`header::new_event_button`, key
-  `calendar-new-event`, tooltip บอกคีย์), c / ⌘N, ปุ่ม Edit / Duplicate ในรายละเอียด, เมนูของ event และเมนู Event; เปิดแล้ว
-  รายละเอียดปิด. panel เลื่อนเข้าและออกทางขอบขวาพร้อมกับขอบของหน้า (`move_edge` ใน `lib.rs`: list ข้างหน้าด้วย) และหน้าอยู่ที่เดิม
+  `Draft` และส่งการแก้ของผู้ใช้ให้มัน กฎอยู่ใน domain ทั้งหมด. เปิดด้วย c / ⌘N, More Options ของช่องชื่อบนหน้า, ปุ่ม Edit / Duplicate ในรายละเอียด,
+  เมนูของ event และเมนู Event (ปุ่ม + ใน toolbar คือ [Quick Event](quick-event.md)); เปิดแล้วรายละเอียดปิด. panel เลื่อนเข้าและออกทางขอบขวาพร้อมกับขอบของหน้า (`move_edge` ใน `lib.rs`: list ข้างหน้าด้วย) และหน้าอยู่ที่เดิม
   ใน tree ของ element ไม่ว่ามีอะไรอยู่ข้างหรือไม่ — ที่ที่เลื่อนไว้ (Schedule) จึงไม่กลับไปบนสุดเมื่อ editor เปิดหรือปิด
   - **เปิดอยู่ไหม** — state machine `Editing` (`Closed` / `Open(editor)` / `Discarding { editor, then }`) กับ `step`: เปิด event
     อื่นหรือปิดขณะมีการแก้ ถาม "Discard your changes to this event?" (Discard Changes / Keep Editing) ก่อน `then` (`Close` หรือ
@@ -32,7 +31,9 @@ sources:
     คำถามได้โดย editor ยังอยู่; เปิดเมื่อ
     `Editor::can_save` = ใหม่ มีการแก้ หรือมีแขกที่พิมพ์ค้าง — ปุ่มและ Save Event ในเมนูอ่านจากที่เดียวกัน)
   - **คีย์บอร์ด** — Escape (`El::on_escape` ของ panel) ปิด (ถามก่อนเมื่อมีการแก้); ปิดแล้ว focus กลับไปที่ปุ่ม + (`focus_return`)
-    ไม่ใช่ช่องค้นข้าง ๆ คีย์ของปฏิทินจึงใช้ได้ทันที (⌘Z เอาการเพิ่มคืน). handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
+    ไม่ใช่ช่องค้นข้าง ๆ คีย์ของปฏิทินจึงใช้ได้ทันที (⌘Z เอาการเพิ่มคืน). ช่องที่ได้คีย์บอร์ด (กด, Tab, แขกเพิ่มขึ้นจนดันมันลง)
+    เข้ามาในจอทั้งช่องพร้อมกรอบ focus: Rune พาแค่บรรทัดที่พิมพ์เข้ามา (`reveal_caret_on_focus`) ส่วนที่เหลือของช่องได้จาก
+    `scroll_margin` ของ panel; Return ที่ช่องแขกพาเหตุผลใต้ช่องเข้ามาด้วย (`guests::show_field`). handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
     `edit` ยก editor ออกจาก host ระหว่างแก้ (`mem::take`)
   - **สิ่งที่วางเหนือหน้าต่าง** — `Over::{Nothing, Menu(menu), CustomRepeat(repeat), FindingTime(finding)}`: เมนูที่เปิด, sheet
     ที่สร้างการซ้ำ หรือ Find a Time อย่างใดอย่างหนึ่ง (ไม่ใช่ `Option` หลายตัว); ระหว่างนั้น `is_asking` และไปเมล (`dismiss`)
@@ -60,7 +61,8 @@ sources:
     `hours_on`; เกิน 12 ชั่วโมงเขียนป้ายเป็นระยะ), แถวละคน — You (`my_busy`) แล้วแขกแต่ละคน (key `you`, `guest-{email}`) เป็น
     แถบของวัน (`{row}-day`): เวลาไม่ว่างเป็นสีเน้นจาง, ไม่ได้แชร์เป็นลายทาง (`look::striped`, tooltip "Their calendar isn’t
     shared with you"), ยังไม่รู้เป็นแถบว่าง, เวลาของ event ตีกรอบทับ; ป้ายของแถบบอก assistive technology เป็นคำ ("Ploy Srisuk:
-    busy 09:00 – 10:00", "not shared", "free all day", "not known yet"). ใต้แถว (`suggestions`, สูงคงที่): loader ระหว่างถาม,
+    busy 09:00 – 10:00", "not shared", "free all day", "not known yet"). แขกมากกว่าที่หน้าต่างมีที่ให้: มีแต่แถวของคนที่เลื่อน ชั่วโมงข้างบนกับเวลาที่แนะนำ
+    ข้างล่างอยู่ในจอเสมอ. ใต้แถว (`suggestions`, สูงคงที่): loader ระหว่างถาม,
     เหตุผลเมื่อถามไม่ได้ (`role alert`), ไม่งั้น "Everyone is free" กับช่องแรกที่ทุกคนว่าง 4 ช่อง (`free_slots`; วันนี้ไม่ก่อน
     ตอนนี้; แขกที่ไม่แชร์ปฏิทินอาจไม่ว่าง หัวข้อจึงบอกแค่ที่รู้: `who_is_free`) เป็นปุ่ม pill (key `slot-{วินาที}`, ช่องที่ event อยู่เป็นปุ่มหลักและ pressed) หรือ "No time everyone is free in these
     hours." (วันก่อนวันนี้: "This day has passed."); กดแล้ว event ย้ายไปที่นั่น (`move_to`) โดย sheet อยู่ต่อให้ลองวันอื่นจน Done / Escape / ×. ท้าย: "Times show as

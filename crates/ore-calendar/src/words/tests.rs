@@ -69,6 +69,23 @@ fn an_all_day_event_says_so_or_names_its_days() {
 }
 
 #[test]
+fn an_event_from_midnight_to_midnight_is_whole_days_where_its_midnights_are() {
+    let today = date(2026, 12, 6);
+    let away = EventTime::timed(at("2026-12-08T17:00:00Z"), at("2026-12-09T17:00:00Z"), None);
+    assert_eq!(range(&away, &bangkok()), "All day");
+    assert_eq!(when(&away, &bangkok(), today), "Wednesday 9 December");
+    assert_eq!(range(&away, &TimeZone::UTC), "Tue 8 Dec 17:00 – Wed 9 Dec 17:00");
+    let longer = EventTime::timed(at("2026-12-08T17:00:00Z"), at("2026-12-11T17:00:00Z"), None);
+    assert_eq!(when(&longer, &bangkok(), today), "9 – 11 Dec");
+    // Clocks in Cairo go from midnight to 01:00 on 24 April 2026.
+    let cairo = zone_named("Africa/Cairo").unwrap();
+    let short = EventTime::timed(at("2026-04-23T22:00:00Z"), at("2026-04-24T21:00:00Z"), None);
+    assert_eq!(range(&short, &cairo), "All day");
+    let evening = EventTime::timed(at("2026-12-09T20:00:00Z"), at("2026-12-10T00:00:00Z"), None);
+    assert_eq!(range(&evening, &TimeZone::UTC), "20:00 – 00:00");
+}
+
+#[test]
 fn a_run_of_days_names_its_month_and_year_once_unless_it_crosses_them() {
     assert_eq!(days(date(2026, 12, 9), date(2026, 12, 11)), "9 – 11 Dec");
     assert_eq!(days(date(2026, 11, 30), date(2026, 12, 2)), "30 Nov – 2 Dec");

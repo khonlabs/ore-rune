@@ -349,11 +349,12 @@ impl Panel {
         }
     }
 
-    /// The open editor's fields, for a field to edit.
+    /// The fields of the editor shown, for a field to edit: behind the question about its changes
+    /// too, which takes the keyboard from one of them.
     fn fields_mut(&mut self) -> &mut Fields {
         match &mut self.editing {
-            Editing::Open(editor) => &mut editor.fields,
-            Editing::Closed | Editing::Discarding { .. } => {
+            Editing::Open(editor) | Editing::Discarding { editor, .. } => &mut editor.fields,
+            Editing::Closed => {
                 self.nowhere = Fields::default();
                 &mut self.nowhere
             }
@@ -576,7 +577,7 @@ pub(crate) fn save<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     });
     let Some(editor) = host.calendar_half().editor.editor() else { return false };
     if editor.guest_error.is_some() {
-        guests::show_error(tx);
+        guests::show_field(tx);
         return false;
     }
     if !editor.draft.can_save() {
@@ -653,6 +654,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
         .padding(space::MD)
         .gap(space::LG)
         .scroll(ScrollSpec::default())
+        // Rune brings the line typed on into sight: the field around it, and its ring, come with it.
+        .scroll_margin(space::MD)
         .children(sections.all(layer));
     custom_repeat::view(host, editor, k, layer);
     find_time::view(host, editor, scheme, layer);

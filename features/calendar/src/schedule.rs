@@ -1,6 +1,6 @@
 //! The schedule: the page's days that have events, one after another, each under a heading on a
-//! tile of its own that stays at the top while its events scroll under it. Days without events are left out, an event
-//! over several days is listed under each of them, and a page with none says so.
+//! tile of its own that stays at the top while its events scroll under it. Days without events are
+//! left out, an event over several days is listed under each of them, and a page with none says so.
 
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;
@@ -12,7 +12,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use crate::day::day_number;
 use crate::details::Hang;
 use crate::drawn::Drawn;
-use crate::header::show;
+use crate::header::show_on;
 use crate::look::{Look, faded_before};
 use crate::{CalendarHost, Kind, Page, listing, when};
 
@@ -64,10 +64,7 @@ fn day_events<H: CalendarHost>(host: &H, day: Date, events: &[&Occurrence], sche
     let zone = half.zone();
     let key = format!("schedule-day-{day}");
     let heading = surface::tile(k, row().w_full().px(space::SM).py(space::XS)).sticky_top(0.0).child(
-        heading(day, day == browsing.today(), &key, scheme).on_press(move |host: &mut H| {
-            show(host, Kind::Day);
-            host.calendar_half_mut().browsing_mut().go_to(day);
-        }),
+        heading(day, day == browsing.today(), &key, scheme).on_press(move |host: &mut H| show_on(host, Kind::Day, day)),
     );
     let mut section = col().key(key).w_full().child(heading);
     for occurrence in events {

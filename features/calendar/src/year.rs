@@ -12,10 +12,11 @@ use ore_calendar::grid::{is_weekend, six_weeks};
 use ore_ui::{Scheme, space};
 use rune::time::Instant;
 use rune::{El, PointerButton, PointerEvent, PointerPress, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune_kit::over;
 
 use crate::busyness::{Counts, Heat};
 use crate::day::DAY_NUMBER;
-use crate::header::show;
+use crate::header::show_on;
 use crate::page::month_and_year;
 use crate::{Aside, CalendarHost, Kind, keep, when};
 
@@ -40,6 +41,8 @@ const USUAL_PAGE: [f32; 2] = [1000.0, 700.0];
 const NUMBER_ROOM: [f32; 2] = [2.0, 1.5];
 /// Between a day's circle and the next, where the days are packed close.
 const DAY_GAP: f32 = 2.0;
+/// The ring of the day listed beside the year, where it is shaded.
+const LISTED_RING: f32 = 1.5;
 /// The smallest a day's number gets in a small page, still easy to read.
 const SMALLEST_NUMBER: f32 = 10.0;
 /// The least a week is tall: a line of the smallest number. A page too short for the year at
@@ -193,10 +196,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
         .role("button")
         .help(format!("Show {}", month_and_year(month)))
         .child(text(ore_calendar::describe::month_name(month.month())).font(name_font).color(ink).truncate());
-    let name = k.interactive(name).on_press(move |host: &mut H| {
-        show(host, Kind::Month);
-        host.calendar_half_mut().browsing_mut().go_to(month);
-    });
+    let name = k.interactive(name).on_press(move |host: &mut H| show_on(host, Kind::Month, month));
     let heading = row().w_full().pl((layout.inset() - space::XS).max(0.0)).child(name);
     let weeks = six_weeks(month, browsing.weeks().first);
     let initials = weeks[0].iter().map(|day| {
@@ -247,7 +247,8 @@ enum Stands {
     Outside,
     /// One of the month's own days, shaded by how busy it is.
     Plain,
-    /// The day listed beside the year, on the ground the kit marks a chosen row with.
+    /// The day listed beside the year: on the ground the kit marks a chosen row with, or, shaded by
+    /// how busy it is, ringed, as that ground would look a quieter day's.
     Listed,
     /// Today, in a circle of the signal colour.
     Today,
@@ -263,21 +264,24 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
     if stands == Stands::Outside {
         return cell.a11y_hidden().child(number.font(layout.number(k.ty.ui)).color(k.c.text_faint));
     }
+    let shade = match stands {
+        Stands::Today => None,
+        _ => Heat::of(events).map(|heat| k.c.bg_accent.alpha(heat.alpha())),
+    };
     let (font, ink) = match stands {
         Stands::Today => (k.ty.ui_medium, k.c.white),
-        _ if is_weekend(day) => (k.ty.ui, k.c.text_muted),
+        // Quieter by its weight alone on a shade, which a grey would sink into.
+        _ if is_weekend(day) => (k.ty.ui, if shade.is_some() { k.c.text_base } else { k.c.text_muted }),
         _ => (k.ty.ui_medium, k.c.text_base),
     };
     let side = layout.circle();
     let circle = el().size(side, side).radius(side / 2.0).center().child(number.font(layout.number(font)).color(ink));
-    let circle = match stands {
-        Stands::Today => circle.fill(scheme.signal),
-        Stands::Listed => circle.fill(k.c.pressed),
-        Stands::Plain => match Heat::of(events) {
-            Some(heat) => circle.fill(k.c.bg_accent.alpha(heat.alpha())).group_fill(k.c.hover),
-            None => circle.group_fill(k.c.hover),
-        },
-        Stands::Outside => circle,
+    let circle = match (stands, shade) {
+        (Stands::Today, _) => circle.fill(scheme.signal),
+        (Stands::Listed, None) => circle.fill(k.c.pressed),
+        (Stands::Listed, Some(shade)) => circle.fill(shade).border(LISTED_RING, k.c.text_base),
+        (_, None) => circle.group_fill(k.c.hover),
+        (_, Some(shade)) => circle.fill(shade).group_fill(over(k.c.hover, shade)),
     };
     let cell = match events {
         0 => cell,
@@ -305,8 +309,7 @@ fn open_doubled<H: CalendarHost>(host: &mut H, button: PointerButton, at: Pointe
     match first.filter(|first| button == PointerButton::Primary && doubled(first)) {
         Some(DayPress { day, .. }) => {
             tx.cancel_pointer();
-            show(host, Kind::Day);
-            host.calendar_half_mut().browsing_mut().go_to(day);
+            show_on(host, Kind::Day, day);
         }
         None => tx.live_only(),
     }

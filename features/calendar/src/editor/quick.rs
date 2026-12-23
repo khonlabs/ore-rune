@@ -7,13 +7,12 @@
 use ore_calendar::words::when;
 use ore_ui::{Scheme, space};
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Placement, popover};
+use rune_kit::{Button, ButtonVariant};
 
 use super::sections::Sections;
 use super::{Editor, KEY, close, expand, save};
-use crate::details::Hang;
 use crate::look::calendar_tint;
-use crate::{CalendarHost, keys};
+use crate::{CalendarHost, details, keys};
 
 /// The quick editor's key; its parts are keyed under it (`calendar-quick-save`).
 pub(crate) const QUICK: &str = "calendar-quick";
@@ -55,12 +54,7 @@ pub(super) fn popover<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Schem
         .on_escape(|host: &mut H, _: &mut Tx| close(host))
         .child(col().w_full().padding(space::MD).child(lines))
         .child(footer::<H>(editor, scheme));
-    let placement = match place.hang {
-        Hang::Beside => Placement::RightStart,
-        Hang::Under => Placement::BottomStart,
-    };
-    let surface = popover::raised(k, surface.clip_rounded(k.radius.lg), k.radius.lg);
-    layer.push(popover::anchored(k, surface, &place.key, placement, space::XS));
+    details::hang(k, surface, &place, layer);
 }
 
 /// More Options, which carries the event on beside the page; and Save, which adds it.

@@ -22,7 +22,7 @@ use crate::day::{DAY_NUMBER, month_day_number};
 use crate::details::Hang;
 use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
-use crate::header::show;
+use crate::header::show_on;
 use crate::look::{Look, faded_before};
 use crate::{CalendarHost, Kind, actions, when};
 
@@ -253,10 +253,7 @@ fn day_cell<H: CalendarHost>(cell: Cell, draws: bool, scheme: &Scheme) -> El {
         .label(when::spoken_day(day, today))
         .help(format!("Show {}", when::weekday_and_date(day)))
         .child(month_day_number(day, today, in_month, scheme));
-    let number = k.interactive(number).on_press(move |host: &mut H| {
-        show(host, Kind::Day);
-        host.calendar_half_mut().browsing_mut().go_to(day);
-    });
+    let number = k.interactive(number).on_press(move |host: &mut H| show_on(host, Kind::Day, day));
     let mut head = row().w_full().h(NUMBERED).px(space::XS).gap(space::XS).center_y().child(number);
     if let Some(week) = week {
         head =

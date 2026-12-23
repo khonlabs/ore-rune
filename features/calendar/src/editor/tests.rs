@@ -162,6 +162,12 @@ fn escape_closes_it_wherever_the_keyboard_is() {
     type_into(&mut rt, "title", "Gym");
     press(&mut rt, Key::Escape);
     assert!(shown(&rt, &key("keep")), "a change made: it asks first");
+    // A field that never hears the keyboard left it is drawn from an empty one: its hint over
+    // what was typed.
+    assert!(!rt.state.half.editor.editor().unwrap().fields.title.focused);
+    press(&mut rt, Key::Enter);
+    press(&mut rt, Key::Text("nastics".to_owned()));
+    assert_eq!(draft(&rt).unwrap().event().title, "Gymnastics", "kept, and typed on");
 }
 
 #[test]
@@ -213,6 +219,46 @@ fn saving_with_a_guest_that_isnt_an_address_out_of_sight_goes_to_the_field_that_
     press(&mut rt, Key::Text("@ore.example".to_owned()));
     save(&mut rt);
     assert!(shown(&rt, "calendar-asking-send"), "typed on where it was: {:?}", texts(&rt));
+}
+
+#[test]
+fn a_field_half_under_the_footer_comes_whole_into_sight_as_it_is_pressed_typed_in_and_reached() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    let body = element(&rt, &key("body")).rect;
+    let field = element(&rt, &key("guests-field")).rect;
+    // The window made as low as has the footer cut the field across its middle.
+    let (width, height) = rt.viewport();
+    rt.set_viewport((width, height - (body[1] + body[3] - field[1] - field[3] / 2.0)), 1.0);
+    settle(&mut rt);
+    let whole = |rt: &Runtime<Host>, name: &str| {
+        let [_, y, _, height] = element(rt, &key("body")).rect;
+        let [_, top, _, tall] = element(rt, &key(name)).rect;
+        top >= y && top + tall <= y + height
+    };
+    assert!(!whole(&rt, "guests-field"));
+    let [x, top, ..] = element(&rt, &key("guests-field")).rect;
+    rt.pointer_down(x + space::GRID, top + 2.0);
+    rt.pointer_up(x + space::GRID, top + 2.0);
+    settle(&mut rt);
+    assert!(whole(&rt, "guests-field"), "pressed");
+    // Each guest invited pushes the field down.
+    for guest in ["ploy@ore.example", "mika@ore.example", "anan@ore.example"] {
+        press(&mut rt, Key::Text(guest.to_owned()));
+        press(&mut rt, Key::Enter);
+        assert!(whole(&rt, "guests-field"), "{guest} invited");
+    }
+    press(&mut rt, Key::Text("someone".to_owned()));
+    press(&mut rt, Key::Enter);
+    assert!(whole(&rt, "guests-field") && whole(&rt, "guests-error"), "what is wrong with it too");
+    rt.wheel(x, top, 100_000.0);
+    settle(&mut rt);
+    assert!(!whole(&rt, "guests-field"), "back at the top");
+    // Off the field and back to it.
+    let shift = Mods { shift: true, ..Mods::default() };
+    rt.key(KeyEvent { key: Key::Tab, mods: shift });
+    press(&mut rt, Key::Tab);
+    assert!(whole(&rt, "guests-field"), "reached");
 }
 
 #[test]

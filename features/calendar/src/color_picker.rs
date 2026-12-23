@@ -63,7 +63,14 @@ impl<'a, H: 'static> ColorPicker<'a, H> {
             Some(self.dot(k, Some(id), tint, name))
         });
         let dots: Vec<El> = lead.into_iter().chain(palette).collect();
-        row().key(format!("{}-colors", self.key)).role("radiogroup").label("Color").w_full().flex_wrap().children(dots)
+        row()
+            .key(format!("{}-colors", self.key))
+            .role("radiogroup")
+            .label("Color")
+            .focus_group()
+            .w_full()
+            .flex_wrap()
+            .children(dots)
     }
 
     /// The dot of `tint`, named `name`, standing for `id`.
@@ -85,6 +92,9 @@ impl<'a, H: 'static> ColorPicker<'a, H> {
             .child(dot);
         let Some(pick) = self.pick.clone() else { return k.disabled_dim(target.disabled(true), true) };
         let id = id.map(str::to_owned);
-        k.interactive(target).on_press(move |host: &mut H| pick(host, id.as_deref()))
+        k.interactive(target.focusable(true)).on_press(move |host: &mut H| pick(host, id.as_deref()))
     }
 }
+
+#[cfg(test)]
+mod tests;

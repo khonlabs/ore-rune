@@ -81,7 +81,7 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
 fn headline(invitation: &Invitation, k: &Kit) -> El {
     let line = headline_words(invitation);
     let title = titled(&invitation.title);
-    let words = widgets::selectable(k, text(line.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap());
+    let words = widgets::selectable(k, text(line.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap_anywhere());
     if invitation.cancelled { words.strike(line.len() - title.len(), line.len(), None) } else { words }
 }
 
@@ -185,7 +185,8 @@ fn answer_choice<H: ReaderHost>(answer: Response, target: &EventId, key: &str, k
         .child(choice)
 }
 
-/// A quiet line of `words` in `ink`, a `mark` before it on its first line.
+/// A quiet line of `words` in `ink`, a `mark` before it on its first line. An address longer than the
+/// line, as a call's often is, goes on under itself.
 fn marked(mark: &'static Icon, words: String, ink: Color, k: &Kit) -> El {
     let style: TextStyle = k.ty.small;
     row()
@@ -193,7 +194,7 @@ fn marked(mark: &'static Icon, words: String, ink: Color, k: &Kit) -> El {
         .items_start()
         .gap(space::SM)
         .child(icon(mark, LINE_MARK).color(ink).mt(beside(style.line_height, LINE_MARK)))
-        .child(widgets::selectable(k, text(words).font(style).color(ink).wrap().grow(1.0).min_w(0.0)))
+        .child(widgets::selectable(k, text(words).font(style).color(ink).wrap_anywhere().grow(1.0).min_w(0.0)))
 }
 
 /// `title`, or what an event without one is called.

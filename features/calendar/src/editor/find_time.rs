@@ -20,7 +20,7 @@ use ore_calendar::draft::Draft;
 use ore_calendar::time::{Window, add_days, instant, start_of};
 use ore_core::{AccountId, ServerError};
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{El, col, el, row, text};
+use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Loader};
 
 use super::{Editor, KEY, Over, edit};
@@ -252,13 +252,16 @@ pub(super) fn view<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme, 
         busy: finding.busy(&guest.email, saved),
     }));
     let event = draft.event().time.window(zone);
-    let mut rows = vec![day_stepper::<H>(finding.day, k), hour_scale(k, hours.clone())];
-    rows.extend(people.iter().map(|person| person_row(k, person, event, span, zone)));
+    // More people than the window has room for scroll, the hours over them and the times suggested
+    // under them staying in sight.
+    let rows = fitted(space::SM)
+        .key(key("people"))
+        .scroll(ScrollSpec::default())
+        .children(people.iter().map(|person| person_row(k, person, event, span, zone)));
+    let days = fitted(space::SM).child(day_stepper::<H>(finding.day, k)).child(hour_scale(k, hours)).child(rows);
     let suggestions = suggestions::<H>(host, draft, finding, &people, working, k);
-    let body = col()
-        .w_full()
-        .gap(space::MD)
-        .child(col().w_full().gap(space::SM).children(rows))
+    let body = fitted(space::MD)
+        .child(days)
         .child(col().key(key("suggestions")).w_full().min_h(SUGGESTIONS_HEIGHT).child(suggestions));
     Dialog::new(key(""), "Find a Time")
         .width(WIDTH)
@@ -268,6 +271,11 @@ pub(super) fn view<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme, 
         .open(true)
         .on_close(done::<H>)
         .build(k, layer);
+}
+
+/// A column as tall as what is in it, or as there is room for.
+fn fitted(gap: f32) -> El {
+    col().w_full().min_h(0.0).shrink().gap(gap)
 }
 
 /// The person's working hours, where times are suggested.

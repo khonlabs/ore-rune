@@ -259,14 +259,17 @@ fn a_place_that_gives_an_address_and_more_shows_both_and_its_address_is_a_link()
 }
 
 #[test]
-fn an_address_longer_than_a_line_goes_on_under_itself_in_the_place_and_the_notes() {
+fn an_address_longer_than_a_line_goes_on_under_itself_wherever_the_details_write_one() {
     let address = format!("https://docs.example.com/{}", "document".repeat(20));
-    let planning = Event { location: format!("Room 5 {address}"), details: address, ..planning() };
+    // The organizer of an event of a shared calendar is the calendar itself.
+    let calendar = Person { email: Some(format!("{}@group.example", "c0de".repeat(32))), name: None, is_self: false };
+    let planning =
+        Event { location: format!("Room 5 {address}"), details: address, organizer: Some(calendar), ..planning() };
     let mut host = host(Kind::Week);
     host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
     let mut rt = window(host);
     click(&mut rt, &planning_block());
-    for part in ["place", "notes"] {
+    for part in ["place", "notes", "calendar"] {
         let height = element(&rt, &format!("{KEY}-{part}")).rect[3];
         assert!(height > 80.0, "the {part} on lines enough to show it whole: {height}");
     }

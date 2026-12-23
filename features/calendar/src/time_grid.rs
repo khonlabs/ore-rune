@@ -6,19 +6,20 @@
 
 mod hours;
 
-pub(crate) use hours::{show_now, zoom};
+pub(crate) use hours::{show_minutes, show_now, zoom};
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ore_calendar::draft::work_place_title;
 use ore_calendar::event::{EventId, WorkPlace};
 use ore_calendar::layout::{SpanItem, place_month_row, span_items};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::{start_of, zone_named};
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 
 use crate::chips::{self, BAR, Continues, GAP, LANE, across};
@@ -26,7 +27,7 @@ use crate::day::day_number;
 use crate::details::Hang;
 use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
-use crate::header::show;
+use crate::header::show_on;
 use crate::look::{Look, faded_before};
 use crate::{CalendarHalf, CalendarHost, Kind, actions, when};
 
@@ -113,6 +114,10 @@ fn day_header<H: CalendarHost>(
         .center_y()
         .child(text(weekday).font(k.ty.ui).color(k.c.text_muted))
         .child(day_number(day, today, scheme));
+    let mut said = when::spoken_day(day, today);
+    if let Some(place) = place {
+        said = format!("{said}, {}", work_place_title(place));
+    }
     let mut header = col()
         .key(format!("day-{day}"))
         .grow(1.0)
@@ -122,28 +127,22 @@ fn day_header<H: CalendarHost>(
         .gap(2.0)
         .items_center()
         .role("button")
-        .label(when::spoken_day(day, today))
+        .label(said)
         .help(format!("Show {}", when::weekday_and_date(day)))
         .child(date);
     if let Some(place) = place {
         header = header.child(work_place(place, scheme));
     }
-    k.interactive(header).radius(k.radius.md).on_press(move |host: &mut H| {
-        show(host, Kind::Day);
-        host.calendar_half_mut().browsing_mut().go_to(day);
-    })
+    k.interactive(header).radius(k.radius.md).on_press(move |host: &mut H| show_on(host, Kind::Day, day))
 }
 
 /// Where the person works on a day: home, an office, or elsewhere.
 fn work_place(place: &WorkPlace, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let named = |label: &Option<String>, otherwise: &str| {
-        label.as_deref().map(str::trim).filter(|label| !label.is_empty()).unwrap_or(otherwise).to_owned()
-    };
-    let (mark, name): (&'static Icon, String) = match place {
-        WorkPlace::Home => (&icons::HOME, "Home".to_owned()),
-        WorkPlace::Office { label } => (&icons::OFFICE, named(label, "Office")),
-        WorkPlace::Elsewhere { label } => (&icons::PLACE, named(label, "Elsewhere")),
+    let mark = match place {
+        WorkPlace::Home => &icons::HOME,
+        WorkPlace::Office { .. } => &icons::OFFICE,
+        WorkPlace::Elsewhere { .. } => &icons::PLACE,
     };
     // As wide as its day, the name cut short in a narrow one rather than running into the next.
     row()
@@ -154,7 +153,7 @@ fn work_place(place: &WorkPlace, scheme: &Scheme) -> El {
         .center_y()
         .px(space::XS)
         .child(icon(mark, 12.0).color(k.c.text_muted))
-        .child(text(name).font(k.ty.small).color(k.c.text_muted).truncate())
+        .child(text(work_place_title(place)).font(k.ty.small).color(k.c.text_muted).truncate())
 }
 
 /// How wide one of the page's days is, in points: as the grid was last laid out, or as wide as a

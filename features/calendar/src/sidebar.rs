@@ -1,8 +1,8 @@
-//! The calendar's sidebar: the search field and a month to pick days from, then each account's calendars under its
-//! address, a box in a calendar's colour showing or hiding its events, then the calendars hidden
-//! from the list, then the accounts whose calendars wait for the person to sign in again. Showing
-//! and hiding go to the calendars' services as any change does ([`CalendarHost::change_calendars`]),
-//! the same on the web and every device.
+//! The calendar's sidebar: the search field and a month to pick days from, then each account's
+//! calendars under its address, a box in a calendar's colour showing or hiding its events, then the
+//! calendars hidden from the list, then the accounts whose calendars wait for the person to sign in
+//! again. Showing and hiding go to the calendars' services as any change does
+//! ([`CalendarHost::change_calendars`]), the same on the web and every device.
 
 pub mod add_calendar;
 pub mod calendar_settings;

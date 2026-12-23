@@ -34,8 +34,8 @@ const ROUNDING: f32 = 0.5;
 const CHEVRON: f32 = 12.0;
 
 /// The + that adds an event in a sentence, as Apple Calendar's does: Quick Event's field hangs
-/// under it, laid in `layer` ([`quick_event`]). It stands beside the
-/// page's title; its tooltip names its key. Off while there is no calendar to add an event to.
+/// under it, laid in `layer` ([`quick_event`]). It stands beside the page's title; its tooltip
+/// names its key. Off while there is no calendar to add an event to.
 pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let title = Command::QuickEvent.title();
     let mut button = IconButton::new(&icons::ADD)
@@ -54,9 +54,9 @@ pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut 
 }
 
 /// The button that asks every account's calendar service what changed, now: Refresh Calendars,
-/// where the top bar has Get Mail while the mail shows. Its glyph turns into
-/// a loader while calendars are read long enough to notice, Ore's own reads every few minutes too.
-/// Off while there is no calendar service to ask.
+/// where the top bar has Get Mail while the mail shows. Its glyph turns into a loader while
+/// calendars are read long enough to notice, Ore's own reads every few minutes too. Off while there
+/// is no calendar service to ask.
 pub fn refresh_button<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let title = Command::Refresh.title();
@@ -296,6 +296,12 @@ pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) -> bool {
         host.keep_view(kind);
     }
     shown
+}
+
+/// Shows `day` in `kind`, kept as [`show`] keeps it.
+pub(crate) fn show_on<H: CalendarHost>(host: &mut H, kind: Kind, day: Date) {
+    show(host, kind);
+    host.calendar_half_mut().browsing_mut().go_to(day);
 }
 
 /// Shows event `id` on `day`, picked, in the view that draws it ([`Browsing::reveal`]), kept for
