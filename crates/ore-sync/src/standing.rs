@@ -8,6 +8,10 @@ use std::time::Duration;
 /// the minute an API counts over.
 pub(crate) const LONGEST_HOLD: Duration = Duration::from_secs(64);
 
+/// The longest a refusal holds them back for the API's word on how long having proved too short: it is
+/// asked again as soon as it may take more.
+const LONGEST_PAST_ITS_WORD: Duration = Duration::from_secs(16);
+
 /// Whether an API is holding an account's requests back. Moments are by the account's
 /// [`Timer`](crate::Timer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +26,7 @@ pub(crate) enum Standing {
 
 impl Standing {
     /// How it stands once the API turned down, at `now`, a request that went at `sent`, for asking
-    /// too much: held as long as it `asked` for, where it did, else longer each time in a row.
+    /// too much: held as long as it `asked` for, where it did, and longer each time in a row.
     pub fn throttled(self, sent: Duration, asked: Option<Duration>, now: Duration) -> Self {
         let strikes = match self {
             // It went before this hold began: the hold covers it already.
@@ -51,11 +55,17 @@ impl Standing {
 }
 
 /// How long the API's `strikes`th refusal in a row, at `now`, holds an account back: as long as it
-/// `asked`, or a second, doubling with each, up to [`LONGEST_HOLD`]. Plus part of a second, taken
-/// from the moment it came, so that copies of Ore turned down together don't ask again together.
+/// `asked`, or a second, doubling with each, up to [`LONGEST_HOLD`]. What it asked having proved too short,
+/// the longer of the two. Plus part of a second, taken from the moment it came, so that copies of Ore turned
+/// down together don't ask again together.
 fn hold(strikes: u32, asked: Option<Duration>, now: Duration) -> Duration {
-    let doubled = Duration::from_secs(1 << strikes.saturating_sub(1).min(6));
-    asked.unwrap_or(doubled.min(LONGEST_HOLD)) + Duration::from_millis(u64::from(now.subsec_millis()))
+    let doubled = Duration::from_secs(1 << strikes.saturating_sub(1).min(6)).min(LONGEST_HOLD);
+    let held = match asked {
+        Some(asked) if strikes == 1 => asked,
+        Some(asked) => asked.max(doubled.min(LONGEST_PAST_ITS_WORD)),
+        None => doubled,
+    };
+    held + Duration::from_millis(u64::from(now.subsec_millis()))
 }
 
 #[cfg(test)]

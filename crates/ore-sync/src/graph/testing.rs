@@ -245,6 +245,16 @@ impl Graph {
         state.folders.retain(|folder| folder.id != id);
     }
 
+    /// The id of the account's Archive: the one Graph names, or the folder at the top called so.
+    pub fn archive(&self) -> Option<String> {
+        let state = self.lock();
+        let is_archive = |folder: &&Folder| {
+            let is_called_so = folder.name == "Archive" && folder.parent.as_deref() == Some("f-msgfolderroot");
+            folder.well_known == Some("archive") || is_called_so
+        };
+        state.folders.iter().find(is_archive).map(|folder| folder.id.clone())
+    }
+
     /// Takes `source` in at `received`, unread, into `folder`, as mail arriving: its id.
     pub fn put(&self, source: &[u8], folder: &str, received: Timestamp) -> String {
         let kept = Kept {

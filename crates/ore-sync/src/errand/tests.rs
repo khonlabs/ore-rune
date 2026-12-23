@@ -349,6 +349,8 @@ fn a_message_outlook_wont_send_says_why_leaves_no_draft_and_goes_once_it_may() {
 
     assert!(ore.store.send_now(id, ore.now));
     ore.save();
+    let Some(Ok(Errand { ask: Ask::Prepare { left, .. }, .. })) = Errand::of(&ore.store, id) else { panic!() };
+    assert_eq!(left, Left::Unnamed, "looked for all the same, for it never to go twice");
     assert_eq!(ore.ask(id), Some(Upshot::Goes));
     ore.ask(id);
     ore.went_once("sent again by the person");

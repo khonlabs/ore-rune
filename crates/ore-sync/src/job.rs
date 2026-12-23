@@ -11,10 +11,10 @@ use ore_mime::builder::{Purpose, build};
 
 use crate::{Answered, Fate, Session};
 
-/// How many tries that end in an answer Ore can't read it takes for one to stand for a refusal: about
-/// half an hour of them, each later than the last, by when whatever stood between Ore and the server
-/// would have passed.
-const TRIES_UNREAD: u32 = 8;
+/// How many tries that end in an answer Ore can't read, or in the server failing at that alone, it takes
+/// for one to stand for a refusal: hours of them, by when whatever stood between Ore and the server, or
+/// ailed the server, would have passed. Giving up undoes what the person did, and trying costs little.
+const TRIES_UNREAD: u32 = 100;
 
 /// How many parts a call the server refused for several messages is asked again in: each message on
 /// its own, for as many as most changes name.

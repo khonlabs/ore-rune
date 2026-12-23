@@ -190,6 +190,9 @@ pub struct RemoteMailbox {
     pub path: Vec<String>,
     /// As [`Mailbox::within`](crate::Mailbox::within).
     pub within: Option<Discarded>,
+    /// What the server called it while it was yet to be made, where Ore offers one the server makes only
+    /// as mail first goes there ([`once_called`](Self::once_called)).
+    pub formerly: Option<RemoteMailboxId>,
 }
 
 impl RemoteMailbox {
@@ -197,18 +200,24 @@ impl RemoteMailbox {
     pub fn new(id: RemoteMailboxId, role: MailboxRole, name: impl Into<String>) -> Self {
         let name = name.into();
         let path = if role == MailboxRole::Custom { vec![name.clone()] } else { Vec::new() };
-        Self { id, role, name, path, within: None }
+        Self { id, role, name, path, within: None, formerly: None }
     }
 
     /// A folder of the person's own under parents: `["Projects", "2026"]` is named "2026".
     pub fn nested(id: RemoteMailboxId, path: Vec<String>) -> Self {
         let name = path.last().cloned().unwrap_or_default();
-        Self { id, role: MailboxRole::Custom, name, path, within: None }
+        Self { id, role: MailboxRole::Custom, name, path, within: None, formerly: None }
     }
 
     /// It, thrown away `within` Junk or Trash, where it is.
     pub fn lying_in(self, within: Option<Discarded>) -> Self {
         Self { within, ..self }
+    }
+
+    /// It, listed as `formerly` as long as it was yet to be made: it is the same mailbox, with what was
+    /// filed there and what still is to be.
+    pub fn once_called(self, formerly: RemoteMailboxId) -> Self {
+        Self { formerly: Some(formerly), ..self }
     }
 
     /// Where mail filed in it lies thrown away; as [`Mailbox::discarded`](crate::Mailbox::discarded).

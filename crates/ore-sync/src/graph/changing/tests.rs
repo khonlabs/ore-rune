@@ -225,6 +225,17 @@ fn only_a_message_still_where_it_was_to_be_moved_from_is_moved() {
 }
 
 #[test]
+fn where_a_message_lies_is_as_outlook_says_and_asked_for_where_it_doesnt() {
+    let (inbox, archive) = (RemoteMailboxId::new("f-inbox"), RemoteMailboxId::new("f-archive"));
+    let lies = |said: &str| lying(said.as_bytes(), Some(&inbox), &archive);
+    assert_eq!(lies(r#"{"parentFolderId":"f-inbox"}"#), Lying::There);
+    assert_eq!(lies(r#"{"parentFolderId":"f-archive"}"#), Lying::Moved);
+    assert_eq!(lies(r#"{"parentFolderId":"f-deleteditems"}"#), Lying::Elsewhere);
+    assert_eq!(lies("{}"), Lying::Unsaid);
+    assert!(matches!(lies("<html>"), Lying::Unread(_)));
+}
+
+#[test]
 fn outlook_keeps_a_message_in_one_folder_and_has_no_labels() {
     let graph = Graph::new();
     let ids = arrived(&graph, 1);

@@ -121,7 +121,12 @@ impl Errand {
             written.map_err(|err| format!("It can’t go as it is: {}.", StoreError::Unsendable(err)))
         };
         let ask = match &queued.phase {
-            Phase::Preparing { left, .. } => written().map(|written| Ask::Prepare { written, left: left.clone() }),
+            // What an earlier try may have come to is looked for before another is made, whatever that try was
+            // said to come to: a look more keeps the message from going twice.
+            Phase::Preparing { tries, left, .. } => {
+                let left = if *tries > 1 { left.clone().unheard() } else { left.clone() };
+                written().map(|written| Ask::Prepare { written, left })
+            }
             Phase::Sending { draft: None, .. } => written().map(Ask::Send),
             Phase::Sending { draft: Some(draft), .. } => Ok(Ask::SendDraft { draft: draft.clone(), message_id }),
             Phase::Settling { draft, .. } => Ok(Ask::Settle { draft: draft.clone(), message_id }),

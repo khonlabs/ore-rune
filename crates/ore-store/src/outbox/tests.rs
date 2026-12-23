@@ -390,3 +390,18 @@ fn a_file_from_before_a_messages_draft_was_kept_has_what_outlook_may_have_of_it_
     let db = Database::open(&path).unwrap();
     assert!(matches!(phase(&db), Phase::Unsent { maybe_sent: false, left: Left::Unnamed, .. }));
 }
+
+/// It closed as Outlook was asked to send the message, and that Ore kept no name to ask after it by.
+#[test]
+fn a_message_such_an_ore_was_sending_as_it_closed_may_have_gone_and_is_looked_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, id, mut db) = preparing(Database::open(&path).unwrap());
+    store.prepared(id, RemoteRef::new("AAk1"), at(1));
+    db.save(&store.take_changes()).unwrap();
+    drop(db);
+    as_left_by(&path, 35);
+
+    let db = Database::open(&path).unwrap();
+    assert!(matches!(phase(&db), Phase::Unsent { maybe_sent: true, left: Left::Unnamed, .. }));
+}

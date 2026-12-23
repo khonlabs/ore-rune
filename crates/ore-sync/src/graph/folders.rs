@@ -65,6 +65,14 @@ struct Folder {
     counts: Counts,
 }
 
+impl Folder {
+    /// Whether it is called as an Archive is, in whatever case: Exchange holds two names alike that differ
+    /// in no more, and makes no second folder of them.
+    fn is_called_archive(&self) -> bool {
+        self.display_name.as_deref().is_some_and(|name| name.trim().eq_ignore_ascii_case(ARCHIVE_NAME))
+    }
+}
+
 /// How many messages a folder holds, and how many of them are unread: what moves when mail comes,
 /// goes or is read anywhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -115,10 +123,13 @@ struct Kept {
 }
 
 impl Cabinet {
-    /// The account's folders, listed now.
+    /// The account's folders, listed now. Those Graph listed nowhere stay so while it goes on not to:
+    /// each is looked for once, however many there are.
     pub fn list(&self, api: &Api) -> Result<Arc<Folders>, ServerError> {
         let folders = Arc::new(list(api)?);
-        *self.kept() = Kept { folders: Some(Arc::clone(&folders)), nowhere: HashSet::new() };
+        let mut kept = self.kept();
+        kept.folders = Some(Arc::clone(&folders));
+        kept.nowhere.retain(|folder| folders.shows(folder).is_none());
         Ok(folders)
     }
 
@@ -241,8 +252,8 @@ fn mailboxes(folders: &[Folder], named: HashMap<&'static str, String>) -> Result
         named.filter(|name| !name.is_empty()).unwrap_or("Folder").to_owned()
     };
     if !named.contains_key(ARCHIVE) {
-        let is_archive = |folder: &&Folder| path_ids(folder, &by_id).len() == 1 && name(&folder.id) == ARCHIVE_NAME;
-        role_of.extend(folders.iter().find(is_archive).map(|folder| (folder.id.as_str(), MailboxRole::Archive)));
+        let stands_in = |folder: &&Folder| path_ids(folder, &by_id).len() == 1 && folder.is_called_archive();
+        role_of.extend(folders.iter().find(stands_in).map(|folder| (folder.id.as_str(), MailboxRole::Archive)));
     }
     let mut listed =
         Folders { left_out: names_left_out.iter().map(|id| RemoteMailboxId::new(*id)).collect(), ..Folders::default() };
@@ -255,7 +266,10 @@ fn mailboxes(folders: &[Folder], named: HashMap<&'static str, String>) -> Result
         }
         let mut path: Vec<String> = ids.iter().map(name).collect();
         let mailbox = match role_of.get(folder.id.as_str()) {
-            Some(&role) => RemoteMailbox::new(id, role, path.pop().unwrap_or_default()),
+            Some(&role) => {
+                let mailbox = RemoteMailbox::new(id, role, path.pop().unwrap_or_default());
+                if role == MailboxRole::Archive { mailbox.once_called(RemoteMailboxId::new(ARCHIVE)) } else { mailbox }
+            }
             None => {
                 // A folder under the Inbox sits as one at the top, as on any server.
                 if path.len() > 1 && role_of.get(ids[0].as_str()) == Some(&MailboxRole::Inbox) {
@@ -286,8 +300,7 @@ pub(super) fn is_yet_to_be(folder: &RemoteMailboxId) -> bool {
 /// The id of the Archive of an account that had none as its folders were listed: the folder called so
 /// since then, or the one made now.
 pub(super) fn find_or_make_archive(api: &Api) -> Result<String, ServerError> {
-    let is_archive = |folder: &Folder| folder.display_name.as_deref().map(str::trim) == Some(ARCHIVE_NAME);
-    if let Some(folder) = whole(api, first_level(api)?)?.into_iter().find(is_archive) {
+    if let Some(folder) = whole(api, first_level(api)?)?.into_iter().find(Folder::is_called_archive) {
         return Ok(folder.id);
     }
     let made = [Item::post("/me/mailFolders".to_owned(), json!({ "displayName": ARCHIVE_NAME }))];

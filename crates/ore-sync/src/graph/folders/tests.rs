@@ -14,7 +14,7 @@ fn system() -> Vec<RemoteMailbox> {
         RemoteMailbox::new(id("f-drafts"), MailboxRole::Drafts, "Drafts"),
         RemoteMailbox::new(id("f-deleteditems"), MailboxRole::Trash, "Deleted Items"),
         RemoteMailbox::new(id("f-junkemail"), MailboxRole::Junk, "Junk Email"),
-        RemoteMailbox::new(id("f-archive"), MailboxRole::Archive, "Archive"),
+        RemoteMailbox::new(id("f-archive"), MailboxRole::Archive, "Archive").once_called(id("archive")),
     ]
 }
 
@@ -106,8 +106,10 @@ fn a_mailbox_without_an_archive_is_offered_one_or_has_the_folder_called_so() {
 
     graph.folder("f-nested", "Archive", "f-inbox");
     assert!(is_yet_to_be(&archive()[0].id), "one of the person's own, further down");
-    graph.folder("f-made", "Archive", "f-msgfolderroot");
-    assert_eq!(archive(), vec![RemoteMailbox::new(id("f-made"), MailboxRole::Archive, "Archive")]);
+    // Exchange makes no Archive beside it, whichever its case.
+    graph.folder("f-made", "archive", "f-msgfolderroot");
+    let made = RemoteMailbox::new(id("f-made"), MailboxRole::Archive, "archive").once_called(id("archive"));
+    assert_eq!(archive(), vec![made]);
 }
 
 #[test]
@@ -152,7 +154,13 @@ fn a_folder_the_last_listing_lacks_is_looked_for_once() {
     let looked = graph.asked().len();
     assert!(looked > asked);
     assert_eq!(other.shows(&api, &id("f-nowhere")), Ok(false));
-    assert_eq!(graph.asked().len(), looked, "not again until the folders are next listed");
+    assert_eq!(graph.asked().len(), looked, "not again");
+    assert_eq!(cabinet.shows(&api, &id("f-hidden")), Ok(false));
+    let looked = graph.asked().len();
+    for folder in ["f-nowhere", "f-hidden", "f-nowhere", "f-hidden"] {
+        assert_eq!(cabinet.shows(&api, &id(folder)), Ok(false));
+    }
+    assert_eq!(graph.asked().len(), looked, "nor for looking for another");
 
     graph.folder("f-trips", "Trips", "f-msgfolderroot");
     assert_eq!(cabinet.shows(&api, &id("f-trips")), Ok(true));

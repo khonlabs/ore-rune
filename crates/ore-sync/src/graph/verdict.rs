@@ -12,9 +12,6 @@
 use ore_net::Response;
 use serde::Deserialize;
 
-/// Codes Graph gives a request it wasn't allowed: one the person who signed in, or their
-/// organization, didn't allow Ore, or one for a message Exchange keeps where Ore can't reach it.
-const DENIED: [&str; 3] = ["ErrorAccessDenied", "AccessDenied", "Authorization_RequestDenied"];
 /// Codes Graph gives an account it keeps no mailbox of: a work account whose organization keeps
 /// its mail elsewhere, or none.
 const NO_MAILBOX: [&str; 3] = ["MailboxNotEnabledForRESTAPI", "MailboxNotSupportedForRESTAPI", "MailboxNotFound"];
@@ -48,8 +45,8 @@ pub(super) enum Verdict {
     /// It failed with this status, partway or before it began: whether it was done isn't said. It
     /// may do better soon.
     Failed(u16),
-    /// It isn't allowed, in these words: the account's sign-in, or that one message, which nothing in
-    /// the answer tells.
+    /// It isn't allowed, in these words, whichever the code: the account, which its organization or
+    /// Microsoft may have closed, its sign-in, or that one message. Nothing in the answer tells.
     Denied(String),
     /// It won't, for this reason.
     Refused(String),
@@ -82,7 +79,7 @@ pub(super) fn judge(response: &Response) -> Verdict {
         }
         _ if is_coded(&DELETED_ALREADY) => Verdict::Missing,
         404 if said.is_some() => Verdict::Missing,
-        403 if is_coded(&DENIED) => Verdict::Denied(why()),
+        403 if said.is_some() => Verdict::Denied(why()),
         // Its own servers turn away what is too large without a word from Graph.
         413 => refused("The message is larger than Outlook takes."),
         409 | 412 | 423 => Verdict::InTheWay(why()),

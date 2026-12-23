@@ -240,7 +240,8 @@ impl MailStore {
         self.mailboxes_of(account)
             .filter_map(|m| {
                 let id = m.remote.clone()?;
-                Some(RemoteMailbox { id, role: m.role, name: m.name.clone(), path: m.path.clone(), within: m.within })
+                let (name, path) = (m.name.clone(), m.path.clone());
+                Some(RemoteMailbox { id, role: m.role, name, path, within: m.within, formerly: None })
             })
             .collect()
     }

@@ -107,12 +107,12 @@ pub(super) fn as_saved(api: &Api, reference: RemoteRef) -> SavedCopy {
 }
 
 /// Whether `message`, read whole, is a draft still, saying what it said in version `known`; being a draft
-/// is enough where that isn't known.
-pub(super) fn is_as_known(message: &Message, known: Option<&DraftVersion>) -> bool {
+/// is enough where that isn't known. None where Outlook wouldn't say now all that it carries.
+pub(super) fn is_as_known(message: &Message, known: Option<&DraftVersion>) -> Option<bool> {
     match (message.version(), known) {
-        (None, _) => false,
-        (Some(_), None) => true,
-        (Some(version), Some(known)) => version.says_as(known) == Some(true),
+        (None, _) => Some(false),
+        (Some(_), None) => Some(true),
+        (Some(version), Some(known)) => version.says_as(known).or_else(|| message.says.as_ref().map(|_| false)),
     }
 }
 

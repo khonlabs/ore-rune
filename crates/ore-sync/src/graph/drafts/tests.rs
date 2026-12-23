@@ -6,6 +6,7 @@ use ore_net::{FetchError, Method};
 use serde_json::json;
 
 use super::{is_as_known, read_whole};
+use crate::graph::messages::Message;
 use crate::graph::testing::in_step::{ACCOUNT, InStep};
 use crate::graph::testing::{Dropped, Failure, Graph, account};
 
@@ -190,13 +191,20 @@ fn html_says_its_words() {
 
 #[test]
 fn what_was_sent_is_no_draft_in_any_version() {
-    let read = |is_draft: bool| {
+    let read = |is_draft: bool| -> Message {
         serde_json::from_value(json!({ "id": "m1", "changeKey": "CQAAABYA7", "isDraft": is_draft })).unwrap()
     };
-    let known = DraftVersion::new("CQAAABYA7");
-    assert!(is_as_known(&read(true), Some(&known)) && is_as_known(&read(true), None));
-    assert!(!is_as_known(&read(true), Some(&DraftVersion::new("CQAAABYA6"))), "which may say anything");
-    assert!(!is_as_known(&read(false), Some(&known)) && !is_as_known(&read(false), None));
+    let (known, before) = (DraftVersion::new("CQAAABYA7"), DraftVersion::new("CQAAABYA6 says"));
+    assert_eq!(is_as_known(&read(true), Some(&known)), Some(true));
+    assert_eq!(is_as_known(&read(true), None), Some(true));
+    assert_eq!(is_as_known(&read(false), Some(&known)), Some(false));
+    assert_eq!(is_as_known(&read(false), None), Some(false));
+
+    assert_eq!(is_as_known(&read(true), Some(&before)), None, "what it carries now isn't said");
+    let whole = |says: &str| Message { says: Some(says.to_owned()), ..read(true) };
+    assert_eq!(is_as_known(&whole("says"), Some(&before)), Some(true));
+    assert_eq!(is_as_known(&whole("else"), Some(&before)), Some(false));
+    assert_eq!(is_as_known(&whole("says"), Some(&DraftVersion::new("CQAAABYA6"))), Some(false), "never told");
 }
 
 #[test]

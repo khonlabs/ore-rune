@@ -121,7 +121,10 @@ impl MailStore {
         let state = self.sync_state(account, scope);
         let mut turns = turns(now);
         let beside = |doubt: &Doubt| match doubt {
-            Doubt::Beside { scope: beside, as_of } if beside == scope => Some(as_of.clone()),
+            // One of the whole account, where that is read a mailbox at a time, is any of theirs.
+            Doubt::Beside { scope: beside, as_of } if beside == scope || *beside == SyncScope::Account => {
+                Some(as_of.clone())
+            }
             _ => None,
         };
         let doubts = self.servers.doubts.iter().filter(|((of, _), _)| *of == account);

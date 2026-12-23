@@ -352,3 +352,16 @@ fn messages_in_doubt_are_asked_for_a_few_at_a_time() {
     assert_eq!(store.requests_due(HOME), Some(next), "the rest in their turn");
     assert_eq!(store.claim_doubtful(HOME, next).len(), 10);
 }
+
+/// What an account is read back beside sync goes by no mailbox.
+#[test]
+fn messages_left_out_of_what_was_read_back_are_asked_for_once_any_mailbox_is_read_on() {
+    let mut store = listed();
+    store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 1)])).unwrap();
+    let left_out = ChangeSet { left_out: vec![reference("1")], ..ChangeSet::new(SyncScope::Account) };
+    store.apply_changes(HOME, left_out).unwrap();
+    assert_eq!(store.claim_doubtful(HOME, at(9)), []);
+
+    store.read_on(HOME, &inbox(), at(10));
+    assert_eq!(store.claim_doubtful(HOME, at(10)), [reference("1")]);
+}

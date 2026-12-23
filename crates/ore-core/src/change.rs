@@ -88,17 +88,18 @@ impl<M> Change<M> {
         first.iter().chain(second)
     }
 
-    /// What of it can still be made once the mailboxes `gone` picks are no more: all but filing in
-    /// one of them, which leaves a message filed as it was. Taking a message out of one is done.
-    /// None when nothing is left.
-    pub fn without(self, gone: impl Fn(&M) -> bool) -> Option<Self> {
+    /// What of it can still be made once each mailbox is what `now` says of it, none where it is no more:
+    /// all but filing in one that is no more, which leaves a message filed as it was. Taking a message out
+    /// of one is done. None when nothing is left.
+    pub fn over(self, now: impl Fn(&M) -> Option<M>) -> Option<Self> {
+        let every = |mailboxes: &[M]| mailboxes.iter().map(&now).collect::<Option<Vec<M>>>();
         let refile = match self.refile {
-            Some(Refile::To(to)) if !to.iter().any(&gone) => Some(Refile::To(to)),
-            Some(Refile::Labels { add, mut remove }) if !add.iter().any(&gone) => {
-                remove.retain(|mailbox| !gone(mailbox));
+            Some(Refile::To(to)) => every(&to).map(Refile::To),
+            Some(Refile::Labels { add, remove }) => every(&add).and_then(|add| {
+                let remove: Vec<M> = remove.iter().filter_map(&now).collect();
                 (!add.is_empty() || !remove.is_empty()).then_some(Refile::Labels { add, remove })
-            }
-            _ => None,
+            }),
+            None => None,
         };
         let left = Change { refile, ..self };
         (!left.is_empty()).then_some(left)
@@ -107,7 +108,7 @@ impl<M> Change<M> {
     /// What of it the mailboxes `there` picks allow, each part of it for itself: a label that isn't
     /// among them is neither put on nor taken off, and a move to a folder that isn't leaves a message
     /// where it is. None when nothing is left. This takes a change back as far as can be; one that
-    /// goes forward is made of a piece ([`without`](Self::without)).
+    /// goes forward is made of a piece ([`over`](Self::over)).
     pub fn within(self, there: impl Fn(&M) -> bool) -> Option<Self> {
         let refile = match self.refile {
             Some(Refile::Labels { mut add, mut remove }) => {

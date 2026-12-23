@@ -825,3 +825,13 @@ fn a_clock_set_back_makes_no_wait_longer_than_it_was_to_be() {
     assert_eq!(pause_left(&state, at(0)), offline().pause_after(1));
     assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::List { hurry: true }, "tried again soon");
 }
+
+/// The Archive Ore offered was made meanwhile, say, and is called otherwise now.
+#[test]
+fn a_scope_listed_no_more_is_read_no_more_and_nothing_failed() {
+    let mut state = reading_inbox();
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(2)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Unlisted, at(3)), Effect::List { hurry: false });
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(4)), Effect::Changed);
+    assert_eq!(state.status(), Status::Updated(Some(at(4))));
+}

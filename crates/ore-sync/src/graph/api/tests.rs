@@ -154,6 +154,7 @@ fn an_account_outlook_wont_hear_of_for_a_while_waits() {
     assert_eq!(stopwatch.waits(), [1, 2, 4, 8, 16].map(secs));
 
     graph.heal();
+    api.get::<Value>("/me/mailFolders/inbox").unwrap();
     graph.fail(Failure::refusing(429, "TooManyRequests").retry_after(3).times(1));
     api.get::<Value>("/me/mailFolders/inbox").unwrap();
     assert_eq!(stopwatch.waits().last(), Some(&secs(3)), "a request alone goes again too");

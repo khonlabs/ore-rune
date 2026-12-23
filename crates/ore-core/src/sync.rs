@@ -13,10 +13,9 @@
 //! is read back the same way, a batch at a time, before the pass's other scopes. A scope whose new mail
 //! is in, with much left to say of old mail all the same, says the rest of it once every other has
 //! given its own new mail. A failure of one thing (a scope the server won't read) lets the pass go on.
-//! A failure that stops everything (no connection, too many requests, a sign-in turned down) pauses
-//! the account, longer each time it happens again in a row. The way to the server opening again
-//! starts that count afresh ([`Event::Reconnect`]), so an outage behind it no longer holds it up, as
-//! does the person signing in again ([`Event::SignedIn`]).
+//! One that stops everything (no connection, too many requests, a sign-in turned down) pauses the
+//! account, longer each time in a row. The way to the server opening again starts that count afresh
+//! ([`Event::Reconnect`]), as does the person signing in again ([`Event::SignedIn`]).
 //!
 //! Handing over goes before reading, so that the server has what changed here before it says how the
 //! mail stands. Where handing over is what stopped everything, the pass after reads first and hands
@@ -350,6 +349,15 @@ enum Read {
     Back(SyncScope),
 }
 
+impl Read {
+    /// The scope it reads.
+    fn scope(&self) -> &SyncScope {
+        match self {
+            Self::On(scope) | Self::Rest(scope) | Self::Back(scope) => scope,
+        }
+    }
+}
+
 impl Job {
     /// What starting it asks.
     fn effect(&self) -> Effect {
@@ -518,8 +526,11 @@ impl Pass {
                 self.plan.extend(scopes.into_iter().map(Job::sync));
                 None
             }
-            (Job::Relist(read), Event::Listed(_)) => {
-                self.plan.push_front(Job::Read { read: read.clone(), relisted: true });
+            (Job::Relist(read), Event::Listed(scopes)) => {
+                // One listed no more, gone or called otherwise by now, has nothing to be read.
+                if scopes.contains(read.scope()) {
+                    self.plan.push_front(Job::Read { read: read.clone(), relisted: true });
+                }
                 None
             }
             (Job::Read { read: Read::On(scope) | Read::Rest(scope), relisted }, Event::Synced { rest }) => {

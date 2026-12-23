@@ -21,3 +21,18 @@ fn an_api_that_says_how_long_is_left_alone_as_long() {
     let again = held.throttled(secs(11), None, secs(12));
     assert_eq!(again.holds(secs(12)), Some(secs(2)), "the second in a row");
 }
+
+#[test]
+fn an_api_that_asks_for_too_little_each_time_is_left_alone_longer() {
+    let mut standing = Standing::Clear;
+    let mut now = secs(0);
+    let held: Vec<u64> = (0..6)
+        .map(|_| {
+            standing = standing.throttled(now, Some(secs(1)), now);
+            let held = standing.holds(now).unwrap();
+            now += held;
+            held.as_secs()
+        })
+        .collect();
+    assert_eq!(held, [1, 2, 4, 8, 16, 16]);
+}

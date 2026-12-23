@@ -64,6 +64,10 @@ const LOOKS_FOR_NOTHING: u32 = 5;
 /// person to deal with: a day's worth.
 const LOOKS_AT_ONE_GOING: u32 = 29;
 
+/// How many looks in a row a server gives no answer to, unreachable or its account signed out, before the
+/// message is given back to the person: a day's worth. Nothing of it can be changed or saved until then.
+const LOOKS_UNANSWERED: u32 = 32;
+
 /// How long to wait before the next look for a message, after `looks` that didn't tell.
 fn look_after(looks: u32) -> SignedDuration {
     (FIRST_LOOK * 3_i32.pow(looks.min(6))).min(LONGEST_LOOK)
@@ -498,6 +502,13 @@ fn settle(phase: &mut Phase, event: Event) -> Effect {
         Event::Tick(now) => request::step(stage, request::Event::Tick(now)),
         // One not looked for yet, or whose last look was answered, waits for its server's sake.
         Event::Hurry(now) if stage.tries() > 0 => request::step(stage, request::Event::Hurry(now)),
+        Event::Looked(Look::Unanswered, _)
+            if matches!(stage, Stage::Asked { .. }) && stage.tries() >= LOOKS_UNANSWERED =>
+        {
+            let (error, left) = (std::mem::take(error), Left::Spoiled(draft.clone()));
+            *phase = Phase::Unsent { tries, error, maybe_sent: true, left };
+            return Effect::Changed;
+        }
         Event::Looked(Look::Unanswered, now) => request::step(stage, request::Event::Later(now)),
         Event::Looked(look, now) if matches!(stage, Stage::Asked { .. }) => {
             *looks += 1;

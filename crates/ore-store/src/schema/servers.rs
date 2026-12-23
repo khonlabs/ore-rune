@@ -168,7 +168,7 @@ pub(super) const V35: &str = "ALTER TABLE server_copy ADD COLUMN version TEXT;";
 /// What there may be of each message in the outbox among the drafts on its server, where that sends the
 /// drafts it keeps (ore_core's `Left`), and of those that left the outbox, until it is taken away
 /// (`Leftover`). A large message an Ore before this sent through Outlook may have left one whose name
-/// it didn't keep.
+/// it didn't keep. One that Ore was sending as it closed, which it kept as such, may have gone besides.
 pub(super) const V36: &str = "
 -- What is there ('unnamed', 'spoiled' or 'ready', NULL for nothing), and its name on the server.
 ALTER TABLE outbox ADD COLUMN left_as TEXT;
@@ -177,6 +177,9 @@ ALTER TABLE outbox ADD COLUMN left_name TEXT;
 -- was asked since the last.
 ALTER TABLE outbox ADD COLUMN looks INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE outbox ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
+UPDATE outbox SET stage = 'unsent', error = 'Ore closed before the server answered.', maybe_sent = 1
+WHERE stage = 'sending'
+    AND account IN (SELECT id FROM account WHERE provider IN ('microsoft', 'microsoft-personal'));
 UPDATE outbox SET left_as = 'unnamed'
 WHERE stage IN ('retrying', 'unsent')
     AND account IN (SELECT id FROM account WHERE provider IN ('microsoft', 'microsoft-personal'));

@@ -343,6 +343,24 @@ fn a_message_its_server_is_at_is_given_a_day() {
     assert!(matches!(phase, Phase::Unsent { maybe_sent: true, .. }), "never sent again beside it: {phase:?}");
 }
 
+/// Its account is signed out, say, and stays so: the text is the person's, to change or to keep.
+#[test]
+fn a_message_no_one_can_ask_after_for_a_day_is_given_back_to_the_person() {
+    let (mut phase, _) = stepped(sending_draft(1, false), Event::Failed(lost("No answer."), at(0)));
+    let mut now = at(0);
+    while let Phase::Settling { .. } = phase {
+        assert!(!phase.takes_requests());
+        now = phase.due().unwrap();
+        step(&mut phase, Event::Tick(now));
+        step(&mut phase, Event::Looked(Look::Unanswered, now));
+    }
+    let hours = now.duration_since(at(0)).as_hours();
+    assert!((23..26).contains(&hours), "{hours}");
+    let error = "No answer.".to_owned();
+    assert_eq!(phase, Phase::Unsent { tries: 1, error, maybe_sent: true, left: Left::Spoiled(name()) });
+    assert!(phase.takes_requests());
+}
+
 #[test]
 fn a_look_that_couldnt_be_made_tells_nothing_and_is_made_again_once_the_way_is_open() {
     let (offline, _) = stepped(settling(4), Event::Looked(Look::Unanswered, at(100)));

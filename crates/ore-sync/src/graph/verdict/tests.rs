@@ -31,8 +31,9 @@ fn what_graph_keeps_nothing_of_or_forgot_says_so() {
 #[test]
 fn a_refusal_of_what_was_asked_is_told_from_one_that_passes() {
     assert_eq!(judged(400, "ErrorInvalidRequest"), Verdict::Refused(told("detail")));
-    assert_eq!(judged(403, "ErrorSendAsDenied"), Verdict::Refused(told("detail")));
-    assert_eq!(judged(403, "ErrorAccessDenied"), Verdict::Denied(told("detail")));
+    for code in ["ErrorAccessDenied", "ErrorSendAsDenied", "ErrorAccountSuspend"] {
+        assert_eq!(judged(403, code), Verdict::Denied(told("detail")), "the account's or its own: {code}");
+    }
     assert_eq!(judged(401, "InvalidAuthenticationToken"), Verdict::TokenRefused);
     for status in [409, 412, 423] {
         assert_eq!(judged(status, "ErrorIrresolvableConflict"), Verdict::InTheWay(told("detail")), "{status}");

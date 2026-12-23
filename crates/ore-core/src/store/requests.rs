@@ -460,18 +460,28 @@ impl MailStore {
     }
 
     /// Drops message `id`'s request, which its server won't make: it shows again what the server
-    /// has, with what waits made over it. Back in its inbox by that, it is neither snoozed nor muted
-    /// any more: it never left.
+    /// has, with what waits made over it.
     fn drop_request(&mut self, id: MessageId) {
-        let in_inbox =
-            |store: &Self| store.message(id).is_some_and(|message| store.lies_in(message, MailboxRole::Inbox));
-        let was_out = !in_inbox(self);
+        let was_out = !self.is_in_inbox(id);
         let waiting = self.waiting_change(id);
         if self.servers.requests.remove(&id).is_some() {
             self.journal.messages.insert(id);
         }
         self.show_over(id, waiting);
-        if was_out && in_inbox(self) {
+        if was_out {
+            self.let_back_in(id);
+        }
+    }
+
+    /// Whether message `id` lies in its account's Inbox.
+    pub(super) fn is_in_inbox(&self, id: MessageId) -> bool {
+        self.message(id).is_some_and(|message| self.lies_in(message, MailboxRole::Inbox))
+    }
+
+    /// Notes that what took message `id` out of its Inbox isn't done after all: back there, it is neither
+    /// snoozed nor muted any more, as it never left.
+    pub(super) fn let_back_in(&mut self, id: MessageId) {
+        if self.is_in_inbox(id) {
             self.set_snooze(id, None);
             self.set_muted(id, false);
         }

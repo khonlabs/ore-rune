@@ -70,22 +70,28 @@ impl Steps<'_> {
         if let Some(done) = done_with(change.set) {
             self.note(&done)?;
         }
+        let fields = flag_fields(change.set, change.clear);
         // Outlook answers a change with the message as it is then, and so with where it is.
+        let mut is_told = fields.is_some();
         let from = self.from;
-        let settle = |_: &RemoteRef, answer: Option<Vec<u8>>| match answer {
-            Some(message) => to.and_then(|to| lying(&message, from, to)),
-            None => Some(Fate::Gone),
-        };
-        match (flag_fields(change.set, change.clear), to) {
-            (Some(fields), _) => self.ask(|message| Item::patch(message.to_owned(), fields.clone()), settle)?,
-            (None, Some(_)) => {
-                let look = query(&[("$select", "parentFolderId")]);
-                self.ask(|message| Item::get(format!("{message}{look}")), settle)?;
-            }
-            (None, None) => {}
+        if let Some(fields) = fields {
+            let patch = |message: &str| Item::patch(message.to_owned(), fields.clone());
+            self.ask(patch, |_, answer| {
+                let Some(message) = answer else { return Some(Fate::Gone) };
+                let lying = to.map(|to| lying(&message, from, to))?;
+                is_told &= lying != Lying::Unsaid;
+                lying.fate()
+            })?;
         }
-        if let Some(folder) = to {
-            self.move_to(folder)?;
+        if let Some(to) = to {
+            if !is_told {
+                let look = query(&[("$select", "parentFolderId")]);
+                let look = |message: &str| Item::get(format!("{message}{look}"));
+                self.ask(look, |_, answer| {
+                    answer.map_or(Some(Fate::Gone), |message| lying(&message, from, to).fate())
+                })?;
+            }
+            self.move_to(to)?;
         }
         for fate in &mut self.fates {
             fate.get_or_insert(Fate::DONE);
@@ -102,8 +108,14 @@ impl Steps<'_> {
         for (fate, found) in self.fates.iter_mut().zip(drafts::read_whole(self.api, &ids)?) {
             *fate = match found {
                 Ok(None) => Some(Fate::Gone),
-                Ok(Some(copy)) if drafts::is_as_known(&copy, known) => None,
-                Ok(Some(_)) => Some(Fate::Elsewhere),
+                Ok(Some(copy)) => match drafts::is_as_known(&copy, known) {
+                    Some(true) => None,
+                    Some(false) => Some(Fate::Elsewhere),
+                    None => {
+                        let why = "Outlook didn’t say what a draft carries.".to_owned();
+                        Some(Fate::Refused(ServerError::Garbled(why)))
+                    }
+                },
                 Err(why) => Some(Fate::Refused(why)),
             };
         }
@@ -152,7 +164,7 @@ impl Steps<'_> {
     fn ask(
         &mut self,
         item: impl Fn(&str) -> Item,
-        settle: impl Fn(&RemoteRef, Option<Vec<u8>>) -> Option<Fate>,
+        mut settle: impl FnMut(&RemoteRef, Option<Vec<u8>>) -> Option<Fate>,
     ) -> Result<(), ServerError> {
         let open: Vec<usize> = (0..self.messages.len()).filter(|&at| self.fates[at].is_none()).collect();
         let items: Vec<Item> = open.iter().map(|&at| item(&path(&self.messages[at]))).collect();
@@ -171,24 +183,50 @@ fn path(message: &RemoteRef) -> String {
     format!("/me/messages/{}", segment(message.as_str()))
 }
 
-/// What becomes of a message to be moved out of folder `from` into `to`, for where `message`, as Outlook
-/// describes it, says it is: none when it is still to be moved. A try before this one may have moved
-/// it, and what comes to lie anywhere else was put there since.
-fn lying(message: &[u8], from: Option<&RemoteMailboxId>, to: &RemoteMailboxId) -> Option<Fate> {
+/// Where a message to be moved lies.
+#[derive(Debug, PartialEq)]
+enum Lying {
+    /// Where it is to be moved from, as far as Ore knows.
+    There,
+    /// In the folder it is to go to: a try before this one may have moved it.
+    Moved,
+    /// Anywhere else: it was put there since.
+    Elsewhere,
+    /// Outlook didn't say.
+    Unsaid,
+    /// What it said can't be read.
+    Unread(ServerError),
+}
+
+impl Lying {
+    /// What becomes of the message for it: none when it is still to be moved.
+    fn fate(self) -> Option<Fate> {
+        match self {
+            Self::There | Self::Unsaid => None,
+            Self::Moved => Some(Fate::DONE),
+            Self::Elsewhere => Some(Fate::Elsewhere),
+            Self::Unread(why) => Some(Fate::Refused(why)),
+        }
+    }
+}
+
+/// Where a message to be moved out of folder `from` into `to` lies, as `message`, Outlook's word on it,
+/// says.
+fn lying(message: &[u8], from: Option<&RemoteMailboxId>, to: &RemoteMailboxId) -> Lying {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Lying {
+    struct Said {
         parent_folder_id: Option<String>,
     }
-    let lying: Lying = match read(message) {
-        Ok(lying) => lying,
-        Err(unread) => return Some(Fate::Refused(unread)),
-    };
-    let folder = lying.parent_folder_id?;
-    if folder == to.as_str() {
-        return Some(Fate::DONE);
+    match read::<Said>(message) {
+        Ok(Said { parent_folder_id: None }) => Lying::Unsaid,
+        Ok(Said { parent_folder_id: Some(folder) }) if folder == to.as_str() => Lying::Moved,
+        Ok(Said { parent_folder_id: Some(folder) }) if from.is_some_and(|from| from.as_str() != folder) => {
+            Lying::Elsewhere
+        }
+        Ok(_) => Lying::There,
+        Err(unread) => Lying::Unread(unread),
     }
-    from.is_some_and(|from| from.as_str() != folder).then_some(Fate::Elsewhere)
 }
 
 /// What became of `message`, which Outlook answered a move of with `answer`.

@@ -12,8 +12,9 @@ use std::sync::Arc;
 use jiff::SignedDuration;
 use ore_core::sync::{Event, Last, State};
 use ore_core::{
-    Account, AccountId, Action, ChangeSet, Cursors, Directory, Flags, MailIntent, MailStore, Message, MessageId,
-    Placement, Provider, RemoteMailboxId, RemoteRef, Scope, Survey, SyncScope, ThreadSearch, Timestamp,
+    Account, AccountId, Action, Call, ChangeSet, Cursors, Directory, Flags, MailIntent, MailStore, MailboxId,
+    MailboxRole, Message, MessageId, Placement, Provider, RemoteMailboxId, RemoteRef, Scope, ServerError, Survey,
+    SyncScope, ThreadSearch, Timestamp, Work,
 };
 use ore_net::{FetchError, Method};
 
@@ -32,6 +33,8 @@ const PAST_A_FIRST_READ: usize = 215;
 const BURST: usize = 60;
 /// How many messages a page of a round names: few enough that a round takes several.
 const ROUND_PAGE: usize = 7;
+/// The Archive in what a run says and compares, whatever Outlook calls it by now.
+const ARCHIVE: &str = "f-archive";
 /// Where mail lies as it comes, and where other devices file it.
 const FOLDERS: [&str; 6] = ["f-inbox", "f-archive", "f-deleteditems", "f-junkemail", "f-travel", "f-plans"];
 
@@ -43,6 +46,9 @@ enum Besides {
     /// The person's folders made, thrown away with what is in them, put back and deleted for good on
     /// other devices.
     Folders,
+    /// No Archive to begin with, for Ore to make; one made on other devices too, and deleted for good
+    /// there.
+    Archives,
     /// Mail arriving many at a time, which takes several reads to list.
     Bursts,
     /// Conversations looked up beside sync, Graph forgetting its rounds now and then.
@@ -59,7 +65,7 @@ impl Besides {
     /// both ends at once, and that some are found beside sync alone.
     fn changing(self) -> usize {
         match self {
-            Self::Nothing | Self::Folders | Self::Unsaid | Self::Trouble => usize::MAX,
+            Self::Nothing | Self::Folders | Self::Archives | Self::Unsaid | Self::Trouble => usize::MAX,
             Self::Bursts => 4,
             Self::Threads => 20,
         }
@@ -115,6 +121,8 @@ struct Run {
     made: usize,
     /// The person's folders there are, and those of them that were thrown away.
     folders: BTreeMap<String, bool>,
+    /// The Archives there were, deleted for good since.
+    archives_gone: BTreeSet<RemoteMailboxId>,
     /// How Outlook is to have a message for the person, but for what other devices changed of it since.
     meant: BTreeMap<(String, Part), String>,
     /// The messages that came since the account was first read, and how often each was told of.
@@ -131,6 +139,9 @@ impl Run {
         graph.page_rounds_by(ROUND_PAGE);
         graph.folder("f-travel", "Travel", "f-msgfolderroot");
         graph.folder("f-plans", "Plans", "f-travel");
+        if besides == Besides::Archives {
+            graph.remove_folder(ARCHIVE);
+        }
         let outlook = account(&graph);
         let now = Timestamp::from_second(1_796_600_000).unwrap();
         let mut store = MailStore::new();
@@ -149,6 +160,7 @@ impl Run {
             now,
             made: 0,
             folders: BTreeMap::new(),
+            archives_gone: BTreeSet::new(),
             meant: BTreeMap::new(),
             came: BTreeMap::new(),
             log: Vec::new(),
@@ -158,7 +170,8 @@ impl Run {
             run.now += SignedDuration::from_mins(1);
             let id = run.arrive(n % CONVERSATIONS);
             run.graph.set_read(&id, n % 3 != 0);
-            run.graph.move_to(&id, FOLDERS[if n % 4 == 0 { n % FOLDERS.len() } else { 0 }]);
+            let folder = FOLDERS[if n % 4 == 0 { n % FOLDERS.len() } else { 0 }];
+            run.graph.move_to(&id, &run.called_there(folder).unwrap_or_else(|| "f-inbox".to_owned()));
         }
         run.settle();
         run.came.clear();
@@ -239,6 +252,7 @@ impl Run {
         match (self.besides, dice.below(4)) {
             (Besides::Nothing | Besides::Unsaid, _) => self.toggle(id, Part::Flagged),
             (Besides::Folders, _) => self.folders_change(dice),
+            (Besides::Archives, _) => self.archive_changes(),
             (Besides::Bursts, _) => {
                 self.log.push(format!("there: {BURST} arrive"));
                 self.tick();
@@ -296,6 +310,40 @@ impl Run {
         self.folders.insert(folder, !thrown_away);
     }
 
+    /// The Archive is made, or deleted for good with what is in it, once Ore has heard of it: what Ore filed
+    /// in one gone before that, only a survey finds.
+    fn archive_changes(&mut self) {
+        let Some(archive) = self.graph.archive() else {
+            self.made += 1;
+            let archive = format!("f-made{}", self.made);
+            self.log.push(format!("there: an Archive made, {archive}"));
+            self.graph.folder(&archive, "Archive", "f-msgfolderroot");
+            return;
+        };
+        if self.store.mailbox_named(ACCOUNT, &RemoteMailboxId::new(archive.as_str())).is_none() {
+            return;
+        }
+        self.log.push(format!("there: the Archive, {archive}, deleted for good"));
+        for id in self.graph.ids_in(&archive) {
+            self.forget(&id);
+        }
+        self.graph.remove_folder(&archive);
+        // What was on its way there may be turned down for it.
+        self.meant.retain(|_, meant| *meant != ARCHIVE);
+        self.archives_gone.insert(RemoteMailboxId::new(archive));
+    }
+
+    /// What Outlook calls `folder` now; none for an Archive it hasn't.
+    fn called_there(&self, folder: &str) -> Option<String> {
+        if folder == ARCHIVE { self.graph.archive() } else { Some(folder.to_owned()) }
+    }
+
+    /// The folder Outlook has message `id` in, its Archive called [`ARCHIVE`].
+    fn folder_there(&self, id: &str) -> Option<String> {
+        let folder = self.graph.folder_of(id)?;
+        Some(if Some(&folder) == self.graph.archive().as_ref() { ARCHIVE.to_owned() } else { folder })
+    }
+
     fn toggle(&mut self, id: &str, part: Part) {
         let Some((read, flagged)) = self.graph.flags_of(id) else { return };
         let now = match part {
@@ -315,7 +363,7 @@ impl Run {
             return;
         }
         let folders: Vec<&str> = FOLDERS.into_iter().chain(self.folders.keys().map(String::as_str)).collect();
-        let folder = (*dice.one_of(&folders)).to_owned();
+        let Some(folder) = self.called_there(dice.one_of(&folders)) else { return };
         self.log.push(format!("there: {id} to {folder}"));
         self.graph.move_to(id, &folder);
         self.meant.remove(&(id.to_owned(), Part::Folder));
@@ -347,6 +395,9 @@ impl Run {
                 Action::DeleteForever,
             ])
             .clone();
+        // One after another, as an Inbox is cleared: the first makes the Archive the rest go to.
+        let archives = self.besides == Besides::Archives && dice.below(2) == 0;
+        let action = if archives { Action::Archive } else { action };
         let name = self.store.server_copy(message).unwrap().reference.to_string();
         self.log.push(format!("here: {action:?} {name}"));
         let before = self.shown(message);
@@ -365,7 +416,10 @@ impl Run {
             self.store.undo(&undo, self.now);
         }
         let (after, asked) = (self.shown(message), self.asked(message));
-        let lies_where_ore_has_it = self.graph.folder_of(&name).as_ref() == Some(&asked.folder);
+        let lies_where_ore_has_it = self.folder_there(&name).as_ref() == Some(&asked.folder);
+        let archive = self.store.mailbox_with_role(ACCOUNT, MailboxRole::Archive).and_then(|kept| kept.remote.as_ref());
+        let goes_nowhere =
+            after.folder == ARCHIVE && archive.is_some_and(|archive| self.archives_gone.contains(archive));
         for part in [Part::Read, Part::Flagged, Part::Folder] {
             if before.part(part) == after.part(part) {
                 continue;
@@ -374,8 +428,9 @@ impl Run {
             // Back to what Outlook has, as far as Ore knows, there is nothing to ask of it. Nor may there be
             // once an answer on its way comes, which says how it stood before.
             let is_asked = after.part(part) != asked.part(part) && matches!(self.worker, Worker::Idle);
-            // Filed elsewhere before the person had heard of it, it stays there.
-            if !is_asked || (part == Part::Folder && !lies_where_ore_has_it) {
+            // Filed elsewhere before the person had heard of it, it stays there; and it goes to no Archive that
+            // is gone, which Ore has yet to hear.
+            if !is_asked || (part == Part::Folder && (!lies_where_ore_has_it || goes_nowhere)) {
                 self.meant.remove(&changed);
             } else {
                 self.meant.insert(changed, after.part(part));
@@ -396,8 +451,11 @@ impl Run {
     }
 
     fn standing(&self, placement: &Placement) -> Standing {
-        let name = |mailbox| self.store.mailbox(mailbox).unwrap().remote.clone().unwrap().to_string();
-        let folders: Vec<String> = placement.mailboxes.iter().map(|mailbox| name(*mailbox)).collect();
+        let called = |mailbox: &MailboxId| match self.store.mailbox(*mailbox).unwrap() {
+            mailbox if mailbox.role == MailboxRole::Archive => ARCHIVE.to_owned(),
+            mailbox => mailbox.remote.clone().unwrap().to_string(),
+        };
+        let folders: Vec<String> = placement.mailboxes.iter().map(called).collect();
         let flags = placement.flags;
         Standing {
             read: flags.contains(Flags::SEEN),
@@ -431,9 +489,16 @@ impl Run {
             }
             Worker::Done(done) => {
                 self.log.push(format!("sync: takes {}", takes(&done)));
-                self.pass_over_what_was_there(&done);
+                let was_there = self.was_there(&done);
                 let turn = self.syncing.finished(&mut self.store, done, self.now);
-                self.refused.extend(turn.refused.iter().map(|(call, why)| format!("{call:?} refused: {why}")));
+                // A change set naming a folder yet to be listed is refused, and read again.
+                let is_taken = |name: &&RemoteRef| self.store.message_named(ACCOUNT, name).is_some();
+                for name in was_there.iter().filter(is_taken) {
+                    self.came.remove(name.as_str());
+                }
+                let is_unforeseen = |(call, _): &&(Call, ServerError)| !matches!(&call.work, Work::Change(change) if change.mailboxes().any(|to| self.archives_gone.contains(to)));
+                let refused = turn.refused.iter().filter(is_unforeseen);
+                self.refused.extend(refused.map(|(call, why)| format!("{call:?} refused: {why}")));
                 // One gone since it came is told of by no one.
                 for copy in turn.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
                     *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
@@ -443,15 +508,13 @@ impl Run {
         };
     }
 
-    /// What a folder new to Ore holds as it is first read was there already: no one is told of it.
-    fn pass_over_what_was_there(&mut self, done: &Done) {
-        if let Done::Synced(Ok(changes)) = done
-            && !self.store.sync_state(ACCOUNT, &changes.scope).progress.has_caught_up()
-        {
-            for header in &changes.upserts {
-                self.came.remove(header.reference.as_str());
-            }
-        }
+    /// What a folder new to Ore holds as it is first read was there already, and what is no newer than that
+    /// was put there by hand: no one is told of either.
+    fn was_there(&self, done: &Done) -> Vec<RemoteRef> {
+        let Done::Synced(Ok(changes)) = done else { return Vec::new() };
+        let read = self.store.sync_state(ACCOUNT, &changes.scope).progress;
+        let was_there = changes.upserts.iter().filter(|header| !read.is_new(header.received));
+        was_there.map(|header| header.reference.clone()).collect()
     }
 
     /// The watch, or the person, has sync ask what changed, when it isn't at it.
@@ -543,7 +606,7 @@ impl Run {
                 Some(told) => differ.push(format!("{id} came and was told of {told} times")),
             }
             let (read, flagged) = self.graph.flags_of(id).unwrap();
-            let there = Standing { read, flagged, folder: self.graph.folder_of(id).unwrap() };
+            let there = Standing { read, flagged, folder: self.folder_there(id).unwrap() };
             let here = self.shown(message);
             if here != there {
                 differ.push(format!("{id} is {here:?} here, {there:?} there"));
@@ -627,7 +690,10 @@ fn play(runs: u64, count: usize, besides: Besides) {
                 0..=2 => run.change_there(&mut dice),
                 3 | 4 => run.change_here(&mut dice),
                 5 => run.now += SignedDuration::from_secs(1 + i64::try_from(dice.below(6)).unwrap()),
-                6 => run.refresh(Event::Pushed(SyncScope::Mailbox(RemoteMailboxId::new(*dice.one_of(&FOLDERS))))),
+                6 => {
+                    let folder = run.called_there(dice.one_of(&FOLDERS)).unwrap_or_else(|| "archive".to_owned());
+                    run.refresh(Event::Pushed(SyncScope::Mailbox(RemoteMailboxId::new(folder))));
+                }
                 7 if besides == Besides::Threads => run.look_up(&mut dice),
                 7 if besides == Besides::Unsaid => run.survey(),
                 8 => run.refresh(Event::Refresh),
@@ -655,6 +721,11 @@ fn mail_changed_at_both_ends_ends_up_as_outlook_has_it() {
 #[test]
 fn mail_in_folders_made_thrown_away_and_put_back_ends_up_as_outlook_has_it() {
     play(80, 12, Besides::Folders);
+}
+
+#[test]
+fn mail_in_an_archive_ore_makes_or_finds_ends_up_as_outlook_has_it() {
+    play(80, 12, Besides::Archives);
 }
 
 #[test]
