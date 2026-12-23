@@ -191,10 +191,10 @@ pub fn owner(calendar: &Calendar) -> Person {
     Person { email: calendar.primary.then(|| calendar.remote.clone()), name: None, is_self: true }
 }
 
-/// A new event like `event` on `calendar` at `time`: what it says and who comes, the guests invited
-/// anew (their answers to `event` don't carry over), with a new call of its own when `event` had
-/// one and its calendar can make one. How a series carried on from an instance starts, and how an
-/// event is duplicated. `random` draws the ids it needs.
+/// A new event like `event` on `calendar` at `time`: what it says, its files and who comes, the
+/// guests invited anew (their answers to `event` don't carry over), with a new call of its own when
+/// `event` had one and its calendar can make one. How a series carried on from an instance starts,
+/// and how an event is duplicated. `random` draws the ids it needs.
 pub fn copy_of(event: &Event, calendar: &Calendar, time: EventTime, random: &mut impl FnMut() -> u128) -> Event {
     let attendees = event
         .attendees
@@ -219,6 +219,7 @@ pub fn copy_of(event: &Event, calendar: &Calendar, time: EventTime, random: &mut
         creator: event.creator.clone(),
         attendees,
         conference,
+        attachments: event.attachments.clone(),
         ..Event::new(calendar.id, new_event_id(random()), time)
     }
 }
@@ -274,8 +275,8 @@ fn starting_in_step(time: &EventTime, chosen: &Recurrence, edited: &EventTime, z
 }
 
 /// The series `series` carried on from its instance at `at` by `recurrence`, the lines that carry
-/// it on: a new series on the same calendar whose first instance is where `series` put that
-/// instance.
+/// it on: a new series on the same calendar, of the same kind and as sure to happen, whose first
+/// instance is where `series` put that instance.
 pub fn following_series(
     series: &Event,
     at: InstanceStart,
@@ -285,7 +286,12 @@ pub fn following_series(
     random: &mut impl FnMut() -> u128,
 ) -> Event {
     let time = series.time.moved_to(at, zone);
-    Event { series: Series::Recurring(recurrence), ..copy_of(series, calendar, time, random) }
+    Event {
+        series: Series::Recurring(recurrence),
+        status: series.status,
+        kind: series.kind.clone(),
+        ..copy_of(series, calendar, time, random)
+    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,9 @@ use ore_core::AccountId;
 use super::{copy_of, following_series, new_event, series_changes};
 use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{EventChanges, RecurrenceChange};
-use crate::event::{Attendee, Conference, Event, Person, Reminders, Response, Series};
+use crate::event::{
+    Attachment, Attendee, Conference, Event, Kind, KindDetails, Person, Reminders, Response, Series, Status,
+};
 use crate::recurrence::Recurrence;
 use crate::rule::Rule;
 use crate::time::{EventTime, InstanceStart};
@@ -55,6 +57,8 @@ fn a_copy_invites_the_guests_anew_with_a_call_of_its_own_where_its_calendar_make
         comment: Some("Away".to_owned()),
         ..Attendee::new("ploy@example.com")
     };
+    let link = "https://example.com/plan".to_owned();
+    let plan = Attachment { title: "Plan".to_owned(), link, mime_type: None, icon: None };
     let event = Event {
         title: "Review".to_owned(),
         location: "Room 4".to_owned(),
@@ -63,12 +67,14 @@ fn a_copy_invites_the_guests_anew_with_a_call_of_its_own_where_its_calendar_make
         organizer: Some(Person { is_self: true, ..Person::default() }),
         attendees: vec![me.clone(), guest],
         conference: Some(Conference::new_google_meet("old")),
+        attachments: vec![plan],
         ..mondays("FREQ=WEEKLY")
     };
     let time = EventTime::day(date(2026, 12, 9));
     let copy = copy_of(&event, &calendar(true), time.clone(), &mut counter());
     assert_eq!((copy.title.as_str(), copy.location.as_str(), &copy.time), ("Review", "Room 4", &time));
     assert_eq!((copy.uid.clone(), copy.etag.clone(), copy.series.clone()), (None, None, Series::Single));
+    assert_eq!(copy.attachments, event.attachments, "its files with it");
     assert_ne!(copy.remote, event.remote);
     assert_eq!(copy.attendees[0], me, "the calendar's own answer stands");
     assert_eq!((copy.attendees[1].response, copy.attendees[1].comment.clone()), (Response::NeedsAction, None));
@@ -158,13 +164,14 @@ fn a_repeat_picked_for_an_occurrence_puts_an_event_there() {
 
 #[test]
 fn a_series_carried_on_starts_where_the_series_put_the_instance_it_carries_on_from() {
-    let series = mondays("FREQ=WEEKLY");
+    let away = Kind::OutOfOffice(KindDetails::default());
+    let series = Event { kind: away.clone(), status: Status::Tentative, ..mondays("FREQ=WEEKLY") };
     let rest = Recurrence::of(&"FREQ=WEEKLY".parse().unwrap());
     let third = InstanceStart::At(at("2026-12-21T02:00:00Z"));
     let following = following_series(&series, third, rest.clone(), &calendar(false), &bangkok(), &mut counter());
     assert_eq!(following.time.window(&bangkok()).start, at("2026-12-21T02:00:00Z"));
     assert_eq!(following.series, Series::Recurring(rest));
-    assert_eq!(following.title, "Planning");
+    assert_eq!((following.title.as_str(), following.kind, following.status), ("Planning", away, Status::Tentative));
     assert_ne!(following.remote, series.remote);
 }
 
