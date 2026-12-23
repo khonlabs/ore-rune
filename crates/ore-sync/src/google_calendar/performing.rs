@@ -174,7 +174,9 @@ fn update(
 }
 
 /// Ends the series `series` before its instance at `at`, as the call's copy of it ends, deletes
-/// its instances changed on their own from there on, and makes `following` in their place.
+/// its instances changed on their own from there on, and makes `following` in their place. Each is
+/// a request of its own, and any may be the last that goes: `following` is made first, so that the
+/// series never ends without what goes on from there, and taken back when the series won't end.
 fn split(
     api: &Api,
     call: &Call,
@@ -183,13 +185,20 @@ fn split(
     at: InstanceStart,
     following: Option<&Event>,
 ) -> Result<Answer, CallError> {
-    let Some(Series::Recurring(ending)) = row(call, series).map(|master| &master.series) else {
+    let master = row(call, series).ok_or(CallError::Gone)?;
+    let Series::Recurring(ending) = &master.series else {
         return Err(refused("The event doesn’t repeat any more on Google Calendar."));
     };
-    let ended = match api.patch(calendar, &series.event, &body::recurrence(&ending.lines), call.notify, None)? {
-        Reply::Done(ended) => ended,
-        Reply::Gone => return Err(CallError::Gone),
-        Reply::Conflict => return Err(conflict()),
+    let following = following.map(|following| carry_on(api, calendar, following, call)).transpose()?;
+    let ended = api.patch(calendar, &series.event, &body::recurrence(&ending.lines), call.notify, None);
+    let ended = match ended.map_err(CallError::from).and_then(changed) {
+        Err(error @ (CallError::Gone | CallError::Server(ServerError::Refused(_)))) => {
+            if let Some(following) = &following {
+                api.delete(calendar, &following.id, call.notify)?;
+            }
+            return Err(error);
+        }
+        ended => ended?,
     };
     let mut removed = Vec::new();
     let later = call.rows.iter().filter(|row| {
@@ -203,11 +212,18 @@ fn split(
             Reply::Conflict => return Err(conflict()),
         }
     }
-    let mut events = vec![ended];
-    if let Some(following) = following {
-        events.push(make(api, calendar, following, call)?);
+    answer(series.calendar, std::iter::once(ended).chain(following).collect(), removed)
+}
+
+/// Makes `following`, what a series split goes on as: again when it was made before and taken back,
+/// or deleted elsewhere since, as the series still goes on in its place.
+fn carry_on(api: &Api, calendar: &str, following: &Event, call: &Call) -> Result<resources::Event, CallError> {
+    match make(api, calendar, following, call) {
+        Err(CallError::Gone) => {
+            changed(api.patch(calendar, &following.remote, &body::event(following), call.notify, None)?)
+        }
+        made => made,
     }
-    answer(series.calendar, events, removed)
 }
 
 /// The event an edit left; gone when there was none, or only what is kept of one deleted.

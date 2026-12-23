@@ -270,10 +270,25 @@ fn an_event_moves_to_another_calendar_once() {
     assert_eq!(moves, 2, "looked for where it was going before moving it again");
 }
 
-#[test]
-fn a_split_ends_the_series_and_starts_the_following_in_its_place() {
-    let google = google();
-    standup(&google);
+/// A weekly series on Google Calendar with an instance changed on its own, and what splits it at
+/// that instance: the rows it goes by, how it ends, and the series it goes on as.
+struct Splitting {
+    work: Work,
+    rows: Vec<Event>,
+    ending: Recurrence,
+    late: EventId,
+    following: Event,
+}
+
+impl Splitting {
+    /// The split asked for, `reached` when an earlier try may have got through.
+    fn call(&self, reached: bool) -> Call {
+        call(self.work.clone(), self.rows.clone(), reached)
+    }
+}
+
+fn splitting(google: &GoogleCalendar) -> Splitting {
+    standup(google);
     google.put(
         PRIMARY,
         json!({ "id": "standup_20261221T023000Z", "recurringEventId": "standup", "summary": "Standup (late)",
@@ -281,9 +296,9 @@ fn a_split_ends_the_series_and_starts_the_following_in_its_place() {
                 "start": { "dateTime": "2026-12-21T03:00:00Z" }, "end": { "dateTime": "2026-12-21T03:15:00Z" } }),
     );
     let ending = Recurrence { lines: vec!["RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261220T165959Z".to_owned()] };
-    let mut master = kept(&google, PRIMARY, "standup");
+    let mut master = kept(google, PRIMARY, "standup");
     master.series = Series::Recurring(ending.clone());
-    let mut late = kept(&google, PRIMARY, "standup_20261221T023000Z");
+    let mut late = kept(google, PRIMARY, "standup_20261221T023000Z");
     late.status = Status::Cancelled;
     let at_split = InstanceStart::At(at("2026-12-21T02:30:00Z"));
     let mut following = Event::new(
@@ -292,15 +307,65 @@ fn a_split_ends_the_series_and_starts_the_following_in_its_place() {
         EventTime::timed(at("2026-12-21T03:00:00Z"), at("2026-12-21T03:15:00Z"), Some("Asia/Bangkok")),
     );
     following.series = Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY;BYDAY=MO".to_owned()] });
-    let series = master.id();
-    let split = Work::Split { series, at: at_split, following: Some(following.clone()) };
-    let answer = perform(&google, &call(split, vec![master, late.clone()], false)).unwrap();
+    let work = Work::Split { series: master.id(), at: at_split, following: Some(following.clone()) };
+    Splitting { work, late: late.id(), rows: vec![master, late], ending, following }
+}
 
-    assert_eq!(answer.events[0].series, Series::Recurring(ending));
-    assert_eq!(answer.events[1].remote, following.remote);
-    assert_eq!(answer.removed, [late.id()]);
+#[test]
+fn a_split_ends_the_series_and_starts_the_following_in_its_place() {
+    let google = google();
+    let split = splitting(&google);
+    let answer = perform(&google, &split.call(false)).unwrap();
+    assert_eq!(answer.events[0].series, Series::Recurring(split.ending));
+    assert_eq!(answer.events[1].remote, split.following.remote);
+    assert_eq!(answer.removed, [split.late]);
     assert_eq!(google.event(PRIMARY, "standup_20261221T023000Z").unwrap()["status"], "cancelled");
-    assert_eq!(kept(&google, PRIMARY, &following.remote).time, following.time);
+    assert_eq!(kept(&google, PRIMARY, &split.following.remote).time, split.following.time);
+}
+
+#[test]
+fn a_split_google_calendar_wont_take_leaves_the_series_whole() {
+    // Turned down for what goes on: the series isn't touched.
+    let google = google();
+    let split = splitting(&google);
+    let whole = google.event(PRIMARY, "standup").unwrap();
+    google.answer_next(Method::Post, refusing(400, "invalid", "Invalid attendee email."));
+    let refused = perform(&google, &split.call(false)).unwrap_err();
+    assert_eq!(refused, CallError::Server(ServerError::Refused("Invalid attendee email.".to_owned())));
+    assert_eq!(google.event(PRIMARY, "standup").unwrap(), whole);
+
+    // Turned down for how the series ends: what goes on is taken back.
+    google.answer_next(Method::Patch, refusing(403, "forbidden", "Forbidden"));
+    let refused = perform(&google, &split.call(false)).unwrap_err();
+    assert_eq!(refused, CallError::Server(ServerError::Refused("Forbidden".to_owned())));
+    assert_eq!(google.event(PRIMARY, "standup").unwrap(), whole);
+    assert_eq!(google.event(PRIMARY, &split.following.remote).unwrap()["status"], "cancelled");
+
+    // Asked again, both go through, what was taken back made anew.
+    let answer = perform(&google, &split.call(true)).unwrap();
+    assert_eq!(answer.events[0].series, Series::Recurring(split.ending.clone()));
+    assert_eq!(kept(&google, PRIMARY, &split.following.remote).time, split.following.time);
+    assert_eq!(kept(&google, PRIMARY, &split.following.remote).status, Status::Confirmed);
+}
+
+#[test]
+fn a_split_whose_answers_are_lost_is_done_once() {
+    // Of its three requests, the answer to each in turn never comes.
+    for lost in [Method::Post, Method::Patch, Method::Delete] {
+        let google = google();
+        let split = splitting(&google);
+        google.lose_answer_to(lost);
+        let unanswered = perform(&google, &split.call(false));
+        assert!(matches!(unanswered, Err(CallError::Server(ServerError::Unavailable(_)))), "{unanswered:?}");
+        let gone_on = google.event(PRIMARY, &split.following.remote);
+        assert!(gone_on.is_some(), "the series never ends with nothing going on in its place");
+
+        let answer = perform(&google, &split.call(true)).unwrap();
+        assert_eq!(answer.events[0].series, Series::Recurring(split.ending.clone()), "{lost:?}");
+        assert_eq!(answer.events[1].remote, split.following.remote);
+        assert_eq!(answer.removed, std::slice::from_ref(&split.late));
+        assert_eq!(google.ids(PRIMARY).len(), 3, "the series, its instance, and one that goes on");
+    }
 }
 
 #[test]

@@ -72,6 +72,7 @@ fn whole_days_are_written_as_dates() {
     assert_eq!(body["start"], json!({ "date": "2026-12-24", "dateTime": null, "timeZone": null }));
     assert_eq!(body["end"], json!({ "date": "2026-12-27", "dateTime": null, "timeZone": null }));
     assert_eq!(body["reminders"], json!({ "useDefault": true, "overrides": null }));
+    assert_eq!(body["status"], "confirmed");
     assert!(body.get("summary").is_none() && body.get("attendees").is_none() && body.get("eventType").is_none());
 }
 

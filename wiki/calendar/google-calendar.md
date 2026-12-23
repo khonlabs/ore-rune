@@ -54,7 +54,9 @@ sources:
     - respond — patch `attendeesOmitted: true` กับแขกที่เป็นปฏิทินนี้คนเดียว: คำตอบของคนอื่นไม่ถูกเขียนทับ; ไม่มีแถวของ event
       เหลือที่นี่ = `Gone`
     - move — `move?destination=`; เมื่อ `reached` ค้นที่ปลายทางก่อน; คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
-    - split — patch การซ้ำของ series ตามแถวของ call, ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`), สร้าง series ที่ต่อ
+    - split — สาม request ที่อันไหนก็อาจเป็นอันสุดท้ายที่ไปถึง ลำดับจึงเป็น: สร้าง series ที่ต่อ → patch การซ้ำของ series เดิมตามแถวของ
+      call → ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`). ค้างกลางทางจึงเห็น event ซ้ำชั่วคราวแทนที่จะเสียส่วนที่เหลือของ
+      series; series เดิมถูกปฏิเสธ = series ที่ต่อถูกเอาออก และครั้งใหม่ทำให้มันกลับมา (patch ทั้ง body: id ที่เคยใช้สร้างใหม่ไม่ได้)
     - restore = patch `status: confirmed`; delete: 410 = `Gone`; เปลี่ยนรายชื่อ = patch `calendarList` (`colorRgbFormat=true`)
   - เพิ่มปฏิทิน (`subscribe`) — `POST users/me/calendarList` ด้วย `{ id, selected: true, hidden: false }` (Google เพิ่มแบบไม่แสดง
     event ถ้าไม่บอก); 409 = อยู่ในรายชื่อแล้ว (อาจซ่อนอยู่) → patch ให้แสดงอีกครั้ง; 404 = `Refused(NOT_FOUND)`. อยู่ใน scope

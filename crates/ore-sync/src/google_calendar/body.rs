@@ -18,9 +18,7 @@ use serde_json::{Map, Value, json};
 pub(super) fn event(event: &Event) -> Value {
     let mut body = Map::new();
     body.insert("id".to_owned(), event.remote.clone().into());
-    if event.status == Status::Tentative {
-        body.insert("status".to_owned(), "tentative".into());
-    }
+    body.insert("status".to_owned(), standing(event.status).into());
     put_text(&mut body, "summary", &event.title);
     put_text(&mut body, "description", &event.details);
     put_text(&mut body, "location", &event.location);
@@ -189,6 +187,14 @@ fn moment(at: jiff::Timestamp, zone: Option<&str>) -> Value {
         moment["timeZone"] = zone.into();
     }
     moment
+}
+
+/// The status of an event that is on: deleting one is asked for in its own way.
+fn standing(status: Status) -> &'static str {
+    match status {
+        Status::Tentative => "tentative",
+        Status::Confirmed | Status::Cancelled => "confirmed",
+    }
 }
 
 fn transparency(availability: Availability) -> &'static str {
