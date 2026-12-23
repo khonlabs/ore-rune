@@ -341,8 +341,8 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// Whether the reader, the calendar, a composer or the Outbox asks something over the window (a
-/// menu, a month, a list, a question), or Settings or the account sheet is open: nothing behind it
-/// moves, by key or from the menu bar, but the sidebar.
+/// menu, a month, a list, a question), Settings or the account sheet is open, or the window says
+/// what quitting waits for: nothing behind it moves, by key or from the menu bar, but the sidebar.
 pub(super) fn asking(s: &App) -> bool {
     s.reader.is_asking()
         || s.calendar.half.is_asking()
@@ -350,6 +350,7 @@ pub(super) fn asking(s: &App) -> bool {
         || s.outbox.is_open()
         || s.settings.is_open()
         || s.account_sheet.is_open()
+        || s.quitting.is_saying()
 }
 
 /// `action` as the menu bar offers it now, with its keys: Settings… as a Mac names the item that

@@ -80,6 +80,7 @@
 - [Settings และคีย์](app/settings.md) — `Choices`, ไอคอนของ app, ตารางคีย์ และคีย์บน layout ที่ไม่ใช่ละติน
 - [Menu bar](app/menu-bar.md) — เมนูของ Mac จากตารางคีย์เดียวกัน
 - [Notices](app/notices.md) — บอกว่าทำอะไรไป พร้อม Undo และอะไรผิดพลาด
+- [ออกจาก Ore](app/quitting.md) — สิ่งที่ต้องเสร็จก่อนปิด สิ่งที่ผู้ใช้เห็นระหว่างรอ และเมื่อระบบไม่รอ
 - [อัปเดต Ore](app/updates.md) — feed ที่ sign แล้ว และการใส่ update ต่อ OS
 - [ผู้ช่วย AI](app/assistant.md) — BYOK, request ต่อ provider, สรุป, แปล, เขียน และเขียนแบบฉัน
 - [แชตกับผู้ช่วย](app/assistant-chat.md) — แชตข้างเมล, เมลและไฟล์เป็น context, ประวัติ และ streaming

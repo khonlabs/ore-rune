@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ use crate::testing::{self, click, command, press, reading, settle, shift_command
 /// A server that takes every message, or gives the answers it was told to give, one per message.
 /// It sends the mail of every account, and syncs none.
 #[derive(Clone, Default)]
-struct Server {
+pub(in crate::app) struct Server {
     script: Arc<Mutex<Script>>,
 }
 
@@ -40,7 +40,7 @@ struct Script {
 
 impl Server {
     /// Turns the next message away with `error`.
-    fn refuse_next(&self, error: SendError) {
+    pub(in crate::app) fn refuse_next(&self, error: SendError) {
         self.script().answers.push_back(error);
     }
 
@@ -49,7 +49,7 @@ impl Server {
         self.script().filing_answers.push_back(error);
     }
 
-    fn taken(&self) -> Vec<String> {
+    pub(in crate::app) fn taken(&self) -> Vec<String> {
         self.script().taken.clone()
     }
 
@@ -366,7 +366,7 @@ fn note(app: &mut App, words: &str) -> Draft {
 }
 
 /// A new message from `account` to Ploy, saying `words`.
-fn note_from(app: &mut App, account: AccountId, words: &str) -> Draft {
+pub(in crate::app) fn note_from(app: &mut App, account: AccountId, words: &str) -> Draft {
     let account = app.store.account(account).expect("the account").clone();
     let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
     draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
@@ -416,9 +416,19 @@ impl Transport for Quiet {
 
 /// Servers that send the work account's mail through `quiet`, and every other account's through
 /// `server`. They sync none.
-struct OneQuiet {
+pub(in crate::app) struct OneQuiet {
     quiet: Quiet,
     server: Server,
+}
+
+impl OneQuiet {
+    /// The work account's server keeps quiet until let go through what is returned, or until that is
+    /// dropped; it takes mail as `server` does.
+    pub(in crate::app) fn until_let_go(server: &Server) -> (Self, Sender<()>) {
+        let (let_go, waiting) = mpsc::channel();
+        let quiet = Quiet { let_go: Arc::new(Mutex::new(waiting)), server: server.clone() };
+        (Self { quiet, server: server.clone() }, let_go)
+    }
 }
 
 impl Servers for OneQuiet {
@@ -450,9 +460,8 @@ impl Servers for OneQuiet {
 #[test]
 fn a_server_that_keeps_quiet_holds_back_its_own_accounts_mail_alone() {
     let server = Server::default();
-    let (let_go, waiting) = mpsc::channel();
-    let quiet = Quiet { let_go: Arc::new(Mutex::new(waiting)), server: server.clone() };
-    let (mut rt, woken, _) = sending_through(Box::new(OneQuiet { quiet, server: server.clone() }), Duration::ZERO);
+    let (servers, let_go) = OneQuiet::until_let_go(&server);
+    let (mut rt, woken, _) = sending_through(Box::new(servers), Duration::ZERO);
     rt.update(|app, _| {
         let work = note_from(app, fixture::WORK, "From work, to a server that keeps quiet");
         app.send(work);
@@ -521,11 +530,12 @@ fn a_message_is_handed_to_its_server_once_the_disk_has_it_on_its_way() {
 fn closing_sends_nothing_the_disk_doesnt_have_on_its_way() {
     let server = Server::default();
     let (mut rt, _woken, _) = sending(&server, Duration::from_secs(60));
-    rt.update(|app, _| {
+    rt.update(|app, tx| {
         let draft = note(app, "As the disk hangs");
         app.send(draft);
         let _held = app.disk.hold_up();
-        app.finish_sending_by(rune::time::now() + Duration::from_millis(50));
+        app.send_held();
+        app.finish_sending_by(rune::time::now() + Duration::from_millis(50), tx);
         assert!(app.mailer.is_idle());
     });
     assert!(server.taken().is_empty(), "it goes when Ore opens again, once");
@@ -534,14 +544,13 @@ fn closing_sends_nothing_the_disk_doesnt_have_on_its_way() {
 #[test]
 fn closing_waits_for_a_server_that_keeps_quiet_no_longer_than_it_can() {
     let server = Server::default();
-    let (let_go, waiting) = mpsc::channel();
-    let quiet = Quiet { let_go: Arc::new(Mutex::new(waiting)), server: server.clone() };
-    let (mut rt, _woken, _) =
-        sending_through(Box::new(OneQuiet { quiet, server: server.clone() }), Duration::from_secs(60));
-    rt.update(|app, _| {
+    let (servers, let_go) = OneQuiet::until_let_go(&server);
+    let (mut rt, _woken, _) = sending_through(Box::new(servers), Duration::from_secs(60));
+    rt.update(|app, tx| {
         let work = note_from(app, fixture::WORK, "To a server that keeps quiet");
         app.send(work);
-        app.finish_sending_by(rune::time::now() + Duration::from_millis(50));
+        app.send_held();
+        app.finish_sending_by(rune::time::now() + Duration::from_millis(50), tx);
         // Known on the disk before the wait: a quit cut short in it leaves nothing to go twice.
         assert!(app.store.take_changes().is_empty(), "the disk has it on its way");
     });

@@ -199,6 +199,22 @@ impl Transfers {
         })
     }
 
+    /// The names of the files being saved.
+    pub(crate) fn saving(&self) -> impl Iterator<Item = &str> {
+        self.live.values().filter(|transfer| transfer.is_save()).map(|transfer| transfer.name.as_str())
+    }
+
+    /// Whether the disk is writing out a file the person saves.
+    pub(super) fn is_writing_save(&self) -> bool {
+        let writing = |step: &Step| matches!(step, Step::Writing | Step::Rewriting { .. });
+        self.live.values().any(|transfer| transfer.is_save() && writing(&transfer.step))
+    }
+
+    /// Whether a file is on its way to where the person chose.
+    pub(super) fn is_placing(&self) -> bool {
+        self.live.values().any(|transfer| transfer.step == Step::Placing)
+    }
+
     /// Whether no file is opening or being saved.
     pub(crate) fn is_idle(&self) -> bool {
         self.live.is_empty()

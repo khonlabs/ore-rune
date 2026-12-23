@@ -106,7 +106,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     (`clear_calendars`) ให้อ่านใหม่จาก service, เมลเปิดตามปกติ และผู้ใช้ได้ notice ว่าการแก้ event ที่ยังไม่ได้ส่งหายไป
   - `on_quit` / `on_close` → `App::close`: ส่ง draft ที่เปิดอยู่ไป save ก่อนรอ server ใด ๆ (ถูกบังคับปิดระหว่างรอก็ไม่เสียสิ่งที่พิมพ์)
     แล้ว save สิ่งที่ server ตอบและรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk. ก่อนหน้านั้น
-    `on_quit_request` → `App::may_quit` ถามเมื่อข้อความที่เขียนอยู่จะหาย (ดู "ออกจาก Ore" ใน [Composer](../writing/composer.md))
+    `on_quit_request` → `App::may_quit` ถามและรอสิ่งที่ยังไม่เสร็จ (ดู [ออกจาก Ore](../app/quitting.md))
 - **เปิดเมล** — หน้าต่างเปิดด้วย `Mail::Opening` (store ว่าง, หน้าต่างว่างไว้แทนที่จะบอกว่าไม่มีเมล); disk thread เปิดไฟล์
   `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดและ restore แล้วส่ง store มา → `Mail::Open`;
   เปิดไม่ได้ → `Mail::Unopened { path, why }` แสดงเหตุผลแทนเมล โดยไม่แตะไฟล์ (เก็บเมลไม่ได้เลย เช่นไม่มี data folder

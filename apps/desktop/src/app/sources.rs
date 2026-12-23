@@ -91,6 +91,14 @@ impl Sources {
         self.waiting.iter().any(|waiting| waiting.messages.iter().any(|(id, got)| *id == message && got.is_none()))
     }
 
+    /// The names of the files messages are being saved as.
+    pub(crate) fn saving(&self) -> impl Iterator<Item = &str> {
+        self.waiting.iter().filter_map(|waiting| match &waiting.wanted {
+            Wanted::Save { name, .. } => Some(name.as_str()),
+            Wanted::Forward { .. } => None,
+        })
+    }
+
     /// Whether nothing waits for a source.
     pub(crate) fn is_idle(&self) -> bool {
         self.waiting.is_empty()

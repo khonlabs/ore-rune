@@ -364,6 +364,8 @@ pub(crate) const SCENES: &[Scene] = &[
             s.send(draft);
         }
     }),
+    // …and Ore quitting, which waits until it has gone.
+    ("quit-waits", composing::quitting),
     // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
     // the demo account's server refused to keep, and a message waiting for its next try.
     ("outbox", |s: &mut App| {

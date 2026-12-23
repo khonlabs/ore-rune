@@ -28,6 +28,7 @@ mod outbox;
 mod outside;
 mod phone;
 mod prefs;
+mod quitting;
 mod random;
 mod scenes;
 mod scheduled;
@@ -77,7 +78,7 @@ pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals};
 use disk::{Disk, Source};
 use files::Files;
-pub(crate) use files::Folders;
+pub(crate) use files::{Folders, listed};
 pub(crate) use history::History;
 use history::{Change, ChangeId};
 use icon::Icon;
@@ -94,6 +95,7 @@ use outbox::Mailer;
 pub(crate) use outside::Outside;
 use phone::Phone;
 use prefs::{Preference, Preferences};
+pub(crate) use quitting::{Quitting, Unfinished};
 pub(crate) use random::random_number;
 use random::{random_bytes, stamp};
 pub(crate) use scenes::SCENES;
@@ -267,6 +269,8 @@ pub struct App {
     preferences: Preferences,
     /// Where the window is on the desktop, since it first showed, or was last left.
     frame: Option<Frame>,
+    /// Where quitting stands, while it waits for what isn't finished.
+    pub(crate) quitting: Quitting,
 }
 
 impl App {
@@ -405,6 +409,7 @@ impl App {
             arrangement: kept.arrangement,
             preferences,
             frame: kept.layout.frame,
+            quitting: Quitting::default(),
         };
         if let Some(setting) = accent {
             app.follow_accent(setting);
@@ -493,7 +498,7 @@ impl App {
         if composer::comes_up(self) {
             tx.animated();
         }
-        self.follow_quit(tx);
+        let quitting = self.follow_quit(now, tx);
         let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_threads(now, tx);
@@ -517,6 +522,7 @@ impl App {
             | ticked
             | accented
             | assisted
+            | quitting
     }
 
     /// Takes in what the keychain's worker said: a secret forgotten is listed to forget no more,
@@ -530,18 +536,18 @@ impl App {
         }
     }
 
-    /// Keeps every draft being written as it stands, saved at once, sends what is held for the
-    /// person to take back, has the servers take what changed and was written here, saves what came
-    /// of it and closes the mail file, waiting for that, keeps how the window is laid out and puts in
-    /// place an update downloaded: the window is going, or the app quitting.
-    pub(crate) fn close(&mut self, _: &mut Tx) {
+    /// Keeps every draft being written as it stands, saved at once, finishes what is under way, has
+    /// the servers take what changed and was written here, saves what came of it and closes the mail
+    /// file, waiting for that, keeps how the window is laid out and puts in place an update
+    /// downloaded: the window is going, or the app quitting.
+    pub(crate) fn close(&mut self, tx: &mut Tx) {
         // What Settings has written, first: the composers then follow it as they are left.
         self.close_settings();
         composer::leave_all(self);
         // Before each wait for the servers, so that whoever forces Ore to quit meanwhile loses
         // nothing typed, nor what a server said of a message sent.
         self.save_changes();
-        self.finish_sending();
+        self.finish_under_way(tx);
         self.save_changes();
         self.finish_changes();
         // The last passwords forgotten first, so the file lists only those still kept.
@@ -730,6 +736,7 @@ impl App {
     /// Tells the person what went wrong, until they close it.
     fn tell(&mut self, problem: String) {
         self.notices.say(Notice::Problem(problem));
+        self.told_while_quitting();
     }
 }
 

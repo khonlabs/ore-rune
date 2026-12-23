@@ -102,6 +102,7 @@ fn a_saved_file_is_written_then_put_where_the_person_chose() {
     assert_eq!(transfers.state(MessageId(7), "3"), FileState::Idle);
     // Saved twice, to two places, it is two saves.
     let (second, _) = started(transfers.step(save(7, "2", "Plan.pdf")));
+    assert_eq!(transfers.saving().collect::<Vec<_>>(), ["Plan.pdf", "Plan.pdf"]);
 
     let to = chosen("/home/ann/Plan.pdf");
     assert_eq!(only(transfers.step(at(id, &written))), Effect::Place { id, from: path(&written), to });

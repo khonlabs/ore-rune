@@ -38,8 +38,8 @@ fn hearing(app: rune::App<App>) -> rune::App<App> {
         .on_power(App::power)
         // So it does as its network comes up or changes.
         .on_network_change(App::network)
-        // A message that would be lost by quitting is asked about first.
-        .on_quit_request(App::may_quit)
+        // What quitting would lose is asked about first, and what it would cut short waited for.
+        .on_quit_request_with_reason(App::may_quit)
         // Whichever comes first writes what is left to save; the other finds the mail closed.
         .on_quit(App::close)
         .on_close(App::close)

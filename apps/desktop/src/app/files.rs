@@ -38,6 +38,7 @@ use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Instant;
 
 use ore_core::{Attachment, MessageId, Platform};
 use ore_feature_reader::{self as reader, FileState};
@@ -122,6 +123,12 @@ impl Files {
     fn placed(&self) -> impl Iterator<Item = Event> + '_ {
         self.placed.try_iter()
     }
+
+    /// The next save to finish, waited for until `deadline`.
+    fn placed_by(&self, deadline: Instant) -> Option<Event> {
+        let left = deadline.checked_duration_since(rune::time::now())?;
+        self.placed.recv_timeout(left).ok()
+    }
 }
 
 /// `said`, a sentence without its full stop, and `why`: a server's own sentence after it, anything
@@ -131,7 +138,7 @@ fn because(said: &str, why: &str) -> String {
 }
 
 /// `names` as a sentence lists files: each in quotes, the first two of many.
-fn listed(names: &[String]) -> String {
+pub(crate) fn listed(names: &[String]) -> String {
     let quoted = |names: &[String]| names.iter().map(|name| format!("“{name}”")).collect::<Vec<_>>().join(", ");
     match names {
         [] => String::new(),
@@ -249,6 +256,21 @@ impl App {
     /// `message` was downloaded, or couldn't be, for the transfers that wait for it.
     pub(super) fn fetched_for_files(&mut self, message: MessageId, came: Result<(), String>, tx: &mut Tx) {
         self.step_files(Event::Fetched { message, came }, tx);
+    }
+
+    /// Ore is closing: gives the files being saved until `deadline` to be where the person chose. One
+    /// still to come from its server isn't waited for: there is no window left to hear of it.
+    pub(super) fn finish_saving_by(&mut self, deadline: Instant, tx: &mut Tx) {
+        while self.files.transfers().is_writing_save()
+            && let Some(done) = self.disk.finished_by(deadline)
+        {
+            self.take_done(done, tx);
+        }
+        while self.files.transfers().is_placing()
+            && let Some(placed) = self.files.placed_by(deadline)
+        {
+            self.step_files(placed, tx);
+        }
     }
 
     /// Moves the transfers of files on by `event`, and does what that asks.

@@ -17,12 +17,12 @@ use ore_core::{
     AccountId, Answer, Draft, DraftId, Message, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk,
 };
 use ore_feature_assistant::Drafted;
-use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Quit, Request, Unattached};
+use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request, Unattached};
 use ore_feature_message_list as message_list;
 use ore_feature_workspace::Shows;
 use ore_mime::{content_id, mailto};
 use ore_ui::format;
-use rune::{QuitResponse, Tx};
+use rune::Tx;
 
 use super::disk::{FileWanted, OriginalWanted};
 use super::wake::Wake;
@@ -132,27 +132,6 @@ impl App {
             && self.store.message(open).is_some()
             && self.store.message(message).is_some()
             && self.store.is_in_conversation(message, open)
-    }
-
-    /// Whether the app may quit now, asked as the person or the system quits it: not while what is
-    /// being written would lose something by it. The composer asks about that first, Settings
-    /// closing not to cover it, and [`App::follow_quit`] takes the answer.
-    pub(crate) fn may_quit(&mut self, _: &mut Tx) -> QuitResponse {
-        if composer::may_quit(self) {
-            return QuitResponse::Quit;
-        }
-        self.close_settings();
-        QuitResponse::Defer
-    }
-
-    /// Goes on quitting, or calls it off, once the person answered what a composer asked about it:
-    /// a restart into an update waits for this as well.
-    pub(super) fn follow_quit(&mut self, tx: &mut Tx) {
-        match composer::quit_answered(self) {
-            Some(Quit::GoOn) => tx.request_quit(),
-            Some(Quit::Stay) => tx.cancel_quit(),
-            None => {}
-        }
     }
 
     /// Whether there is an account to write from.

@@ -295,22 +295,6 @@ impl Disk {
         !self.noting.is_empty()
     }
 
-    /// The messages that may go now that the disk has them on their way, those waiting for it given
-    /// until `deadline`: Ore is closing, and no one waits for anything else it finishes meanwhile.
-    pub(crate) fn noted_by(&mut self, deadline: Instant) -> Vec<OutboxId> {
-        let mut noted = Vec::new();
-        while self.is_noting()
-            && let Some(left) = deadline.checked_duration_since(rune::time::now())
-            && let Ok(done) = self.finished.recv_timeout(left)
-        {
-            if let Done::Noted(going) = done {
-                self.noting.retain(|id| !going.contains(id));
-                noted.extend(going);
-            }
-        }
-        noted
-    }
-
     /// Reads `message`'s body; it comes as [`Done::Body`].
     pub(crate) fn body(&mut self, message: MessageId) {
         self.send(Job::Body(message));
@@ -381,11 +365,15 @@ impl Disk {
     /// What the disk finished since the last look.
     pub(crate) fn finished(&mut self) -> impl Iterator<Item = Done> {
         let Self { finished, noting, .. } = self;
-        finished.try_iter().inspect(|done| {
-            if let Done::Noted(going) = done {
-                noting.retain(|id| !going.contains(id));
-            }
-        })
+        finished.try_iter().inspect(|done| let_go_of_noted(noting, done))
+    }
+
+    /// The next thing the disk finishes, waited for until `deadline`: Ore is closing.
+    pub(crate) fn finished_by(&mut self, deadline: Instant) -> Option<Done> {
+        let left = deadline.checked_duration_since(rune::time::now())?;
+        let done = self.finished.recv_timeout(left).ok()?;
+        let_go_of_noted(&mut self.noting, &done);
+        Some(done)
     }
 
     /// Writes the stores' final changes and closes the file, waiting up to [`CLOSE_WAIT`] for
@@ -427,6 +415,13 @@ impl Disk {
         if self.is_noting() {
             self.answers.send(Done::Noted(self.noting.clone())).ok();
         }
+    }
+}
+
+/// The messages `done` says may go wait for the disk no more.
+fn let_go_of_noted(noting: &mut Vec<OutboxId>, done: &Done) {
+    if let Done::Noted(going) = done {
+        noting.retain(|id| !going.contains(id));
     }
 }
 
