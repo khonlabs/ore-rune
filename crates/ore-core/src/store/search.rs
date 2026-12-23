@@ -5,6 +5,9 @@
 //! ([`thread_search`](crate::thread_search)), and what it has kept here too.
 
 use std::collections::HashSet;
+use std::num::NonZero;
+use std::sync::LazyLock;
+use std::thread;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -16,6 +19,29 @@ use crate::{
     AccountId, Categories, ChangeSet, Cursors, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox,
     RemoteRef, Scope, SearchQuery, SearchToken, StoreError, ThreadId, normalize_message_id,
 };
+
+/// How many threads the machine runs at once.
+static THREADS: LazyLock<usize> = LazyLock::new(|| thread::available_parallelism().map_or(1, NonZero::get));
+
+/// How many messages one thread looks through before another is worth starting.
+const PART: usize = 2_000;
+
+/// Those of `ids` that `is` says, in their order. A search reads every message where it looks, at each
+/// letter typed, and the list waits for it: every processor there is reads its part of them.
+fn those_that(ids: &[MessageId], is: impl Fn(MessageId) -> bool + Sync) -> Vec<MessageId> {
+    let look = |ids: &[MessageId]| -> Vec<MessageId> { ids.iter().copied().filter(|&id| is(id)).collect() };
+    let part = ids.len().div_ceil(*THREADS).max(PART);
+    if ids.len() <= part {
+        return look(ids);
+    }
+    let mut found = vec![Vec::new(); ids.len().div_ceil(part)];
+    thread::scope(|scope| {
+        for (ids, found) in ids.chunks(part).zip(&mut found) {
+            scope.spawn(|| *found = look(ids));
+        }
+    });
+    found.concat()
+}
 
 impl MailStore {
     /// The messages `query` finds, newest first: in `scope`, or wherever its `in:` says, asking
@@ -33,7 +59,7 @@ impl MailStore {
         servers: ServerHits<'_>,
     ) -> Vec<MessageId> {
         let matcher = query.matcher(now, tz);
-        let mut found = match &query.location {
+        let looked_in = match &query.location {
             None => self.messages_in(scope),
             Some(Location::Role(role)) => self.in_any_of(self.with_role(*role)),
             Some(Location::Snoozed) => self.messages_in(Scope::Snoozed),
@@ -43,15 +69,13 @@ impl MailStore {
             }
         };
         let hits: HashSet<MessageId> = servers.hits.iter().copied().collect();
-        let shown = |id: &MessageId| {
-            self.message(*id).is_some_and(|m| {
+        those_that(&looked_in, |id| {
+            self.message(id).is_some_and(|m| {
                 servers.frontier.is_none_or(|frontier| m.received >= frontier)
                     && self.stands(query, m)
-                    && if hits.contains(id) { matcher.admits(m) } else { matcher.matches(m, bodies) }
+                    && if hits.contains(&id) { matcher.admits(m) } else { matcher.matches(m, bodies) }
             })
-        };
-        found.retain(shown);
-        found
+        })
     }
 
     /// Whether `message` is sorted, marked and muted as `query` asks (`category:`, `is:important`,

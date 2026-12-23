@@ -233,11 +233,11 @@ impl<'a> Document<'a> {
         let m = self.message;
         match part {
             Held::Subject => Cow::Borrowed(&m.subject),
-            Held::Sender => people(std::slice::from_ref(&m.from)),
-            Held::Recipients => people(&[m.to.as_slice(), &m.cc, &m.bcc].concat()),
+            Held::Sender => people([&m.from]),
+            Held::Recipients => people(m.to.iter().chain(&m.cc).chain(&m.bcc)),
             Held::Copied => people(&m.cc),
             Held::Blind => people(&m.bcc),
-            Held::Files => Cow::Owned(m.files().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\n")),
+            Held::Files => m.files().flat_map(|file| [file.name.as_str(), "\n"]).collect(),
             Held::List => Cow::Borrowed(m.list_id.as_deref().unwrap_or_default()),
         }
     }
@@ -250,6 +250,6 @@ impl Searchable for Document<'_> {
 }
 
 /// Names and addresses, each its own word run.
-fn people(addresses: &[Address]) -> Cow<'static, str> {
-    Cow::Owned(addresses.iter().map(|a| format!("{} <{}>", a.name, a.email)).collect::<Vec<_>>().join(", "))
+fn people<'a>(addresses: impl IntoIterator<Item = &'a Address>) -> Cow<'a, str> {
+    addresses.into_iter().flat_map(|address| [address.name.as_str(), " <", &address.email, ">, "]).collect()
 }
