@@ -12,7 +12,7 @@ use crate::layout::days_of;
 use crate::recurrence::Recurrence;
 use crate::repeat::{self, CustomRepeat, Repeat};
 use crate::rule::Rule;
-use crate::time::{EventTime, add_days, instant, zone_named};
+use crate::time::{EventTime, InstanceStart, add_days, days_between, instant, zone_named};
 
 /// How an event repeats, as an editor offers it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,22 +86,11 @@ impl Draft {
     /// Moves the start to `at` on the clocks of `zone`, keeping the event's length: an all-day
     /// event's start to the day of `at`, over as many days as before.
     pub fn set_start(&mut self, at: DateTime, zone: &TimeZone) {
-        let time = match &self.event.time {
-            EventTime::AllDay { start, end } => {
-                let days = end.since(*start).map_or(1, |span| span.get_days()).max(1);
-                EventTime::AllDay { start: at.date(), end: add_days(at.date(), days) }
-            }
-            EventTime::Timed { start, end, zone: start_zone, end_zone } => {
-                let moved = instant(at, zone);
-                EventTime::Timed {
-                    start: moved,
-                    end: moved.saturating_add(end.duration_since(*start)).unwrap_or(moved),
-                    zone: start_zone.clone(),
-                    end_zone: end_zone.clone(),
-                }
-            }
+        let start = match &self.event.time {
+            EventTime::AllDay { .. } => InstanceStart::Day(at.date()),
+            EventTime::Timed { .. } => InstanceStart::At(instant(at, zone)),
         };
-        self.set_time(time, zone);
+        self.set_time(self.event.time.moved_to(start, zone), zone);
     }
 
     /// Moves the end to `at` on the clocks of `zone`, never before the start: an all-day event's
@@ -262,11 +251,6 @@ fn over_days(time: EventTime, first: Date, last: Date, zone: &TimeZone) -> Event
         zone: start_zone.clone(),
         end_zone: end_zone.clone(),
     }
-}
-
-/// The days from `from` to `to`, negative when `to` comes first.
-fn days_between(from: Date, to: Date) -> i32 {
-    from.until(to).map_or(0, |span| span.get_days())
 }
 
 /// The first moment at or after `start`, to the minute, at the time of day `time`.

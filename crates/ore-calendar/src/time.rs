@@ -96,7 +96,7 @@ impl EventTime {
 
     /// The days from its first to its end: at least one for whole days.
     fn length_in_days(start: Date, end: Date) -> i32 {
-        end.since(start).map_or(1, |span| span.get_days()).max(1)
+        days_between(start, end).max(1)
     }
 
     /// The same length, starting at `start`: an instance of the series this is the time of.
@@ -135,7 +135,7 @@ impl EventTime {
     /// different days.
     pub fn moved_by(&self, occurrence: &EventTime, moved: &EventTime, zone: &TimeZone) -> EventTime {
         let to_zone = moved.zone().unwrap_or_else(|| zone.clone());
-        let days = moved.first_day(&to_zone).since(occurrence.first_day(zone)).map_or(0, |span| span.get_days());
+        let days = days_between(occurrence.first_day(zone), moved.first_day(&to_zone));
         let day = add_days(self.first_day(zone), days);
         match moved {
             Self::AllDay { start, end } => {
@@ -269,6 +269,11 @@ pub fn instant(local: DateTime, zone: &TimeZone) -> Timestamp {
     } else {
         Timestamp::MAX
     })
+}
+
+/// How many days after `from` `to` is, negative when it comes first.
+pub(crate) fn days_between(from: Date, to: Date) -> i32 {
+    from.until(to).map_or(0, |span| span.get_days())
 }
 
 /// `days` days after `day`, as far as there are days.

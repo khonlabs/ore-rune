@@ -378,7 +378,7 @@ impl CalendarStore {
         let gone: Vec<RequestId> = self
             .requests
             .values()
-            .filter(|request| request.work.calendar() == id || request.work.events().any(|whole| whole.calendar == id))
+            .filter(|request| request.work.calendars().any(|calendar| calendar == id))
             .map(|request| request.id)
             .collect();
         // Families elsewhere a dropped change reached (an event moving in) show without it again.

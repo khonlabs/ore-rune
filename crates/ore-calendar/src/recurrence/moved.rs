@@ -10,7 +10,7 @@ use super::{LineKind, Recurrence, date_list, kind_of, rule_of};
 use crate::describe::is_workweek;
 use crate::repeat;
 use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
-use crate::time::{EventTime, InstanceStart, add_days, instant};
+use crate::time::{EventTime, InstanceStart, add_days, days_between, instant};
 
 /// Where each instance of a series goes when all its events are moved as one of them was: to the
 /// time of day that one was given, on the day as its rule goes ([`Way`]). The instances stay as
@@ -261,10 +261,6 @@ fn add_months(day: Date, months: i32) -> Date {
 
 fn months_between(from: Date, to: Date) -> i32 {
     (i32::from(to.year()) - i32::from(from.year())) * 12 + i32::from(to.month()) - i32::from(from.month())
-}
-
-fn days_between(from: Date, to: Date) -> i32 {
-    to.since(from).map_or(0, |span| span.get_days())
 }
 
 /// `recurrence`, each line as `rewrite` gives it, or as written where it gives none.
