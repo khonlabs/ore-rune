@@ -41,8 +41,8 @@ sources:
     ไปที่ asset) และ `stable/latest.json` ที่ `rune-update-sign` sign ด้วย secret `ORE_UPDATE_SIGNING_KEY` เป็นอย่างสุดท้าย
     (ไม่มี key ไม่ publish) และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
     เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow commit + push repo updates (deploy key)
-  - ไฟล์เกิน 100 MiB ไม่ปล่อย, ของ Windows เกิน 50 MiB: zip และ `setup.exe` มี Ore ชุดเดียวที่บีบแล้ว จึงหนักใกล้กัน (ราว 30 MiB) และ `setup.exe` ที่หนักกว่ามาก
-    แปลว่ามี Ore ชุดที่สองติดมา
+  - ไฟล์เกิน 100 MiB ไม่ปล่อย ยกเว้น `setup.exe` ซึ่งได้ถึง 150 MiB. zip และ `setup.exe` มี Ore ชุดเดียวที่บีบแล้ว จึงหนักใกล้กัน (ราว 26 MiB):
+    `setup.exe` ที่หนักกว่า zip มาก แปลว่ามี Ore ชุดที่สองติดมา
   - `ore` ทุกระบบ build โดยไม่มีเครื่องมือของคนที่ทำ Ore และ profile ตัดชื่อ function ออกเอง ([ขนาดของแอป](size.md))
   - `scripts/release/linux.sh` — AppImage x86_64 บน Ubuntu 22.04 (glibc 2.35 ขึ้นไป) ซึ่ง updater ใช้ไฟล์เดียวกัน; ยังไม่ sign
   - `scripts/release/notices.sh <target> <file>` — third-party notices จาก `Cargo.lock` ด้วย cargo-about; licence ที่ `about.toml`

@@ -32,9 +32,10 @@ PROFILE="${CARGO_PROFILE:-release}"
 # The download names' word for the computers this build is for, as the feed's targets name them too
 # (publish.sh: windows-x64, windows-x64-setup).
 ARCH="x64"
-# The largest either download may be, in MiB: a person waits for it. Both hold Ore once, compressed, so
-# they are about as large as each other.
-MAX_SIZE=50
+# The largest each download may be, in MiB: a person waits for it. The installer is downloaded once; every
+# update after that is the zip.
+MAX_ZIP=100
+MAX_SETUP=150
 
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -42,16 +43,16 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # The size of file `$1` in bytes.
 size_of() { wc -c <"$1" | tr -d ' '; }
 
-# Holds download `$1` to MAX_SIZE, as linux.sh holds its AppImage. Only a release is published: a
-# trial build, without whole-program optimisation, is larger than the release, and main's own
-# release build (.github/workflows/release.yml) holds the release to it.
+# Holds download `$1` to `$2` MiB, as linux.sh holds its AppImage to its own. Only a release is
+# published: a trial build, without whole-program optimisation, is larger than the release, and main's
+# own release build (.github/workflows/release.yml) holds the release to it.
 within_max_size() {
-  local size
+  local size max="$2"
   size="$(size_of "$1")"
   echo "$(basename "$1"): $(awk -v s="$size" 'BEGIN { printf "%.1f MiB", s / 1048576 }')"
-  (( size > MAX_SIZE * 1048576 )) || return 0
-  [[ "$PROFILE" != release ]] || fail "$(basename "$1") is over $MAX_SIZE MiB"
-  echo "warning: this trial build is over $MAX_SIZE MiB; a release must be under it" >&2
+  (( size > max * 1048576 )) || return 0
+  [[ "$PROFILE" != release ]] || fail "$(basename "$1") is over $max MiB"
+  echo "warning: this trial build is over $max MiB; a release must be under it" >&2
 }
 
 step "Checking prerequisites"
@@ -100,12 +101,12 @@ step "Zipping for the updater"
 # folder of what the zip holds.
 (cd "$BUILT" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ore.exe >/dev/null)
 (cd "$WORK" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ThirdPartyNotices.txt >/dev/null)
-within_max_size "$ZIP"
+within_max_size "$ZIP" "$MAX_ZIP"
 
 step "Building the installer"
 "$BUILT/ore-setup-pack.exe" "$(cygpath -w "$BUILT/ore-setup.exe")" "$(cygpath -w "$ZIP")" "$(cygpath -w "$SETUP")" \
   || fail "$(basename "$SETUP") wasn't put together"
-within_max_size "$SETUP"
+within_max_size "$SETUP" "$MAX_SETUP"
 
 rm -rf "$WORK"
 step "Done: $OUT"
