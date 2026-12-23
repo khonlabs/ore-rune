@@ -6,7 +6,7 @@
 //! longer hold what sync read is left until sync reads it anew. A mailbox the server won't search
 //! is passed over, unless it won't search any.
 //!
-//! Where the next page starts is written mailbox by mailbox: each with more to give, under its
+//! Where the next page starts is kept mailbox by mailbox: each with more to give, under its
 //! UIDVALIDITY, and the UID its next hits are below.
 
 use std::collections::HashSet;
@@ -14,24 +14,26 @@ use std::collections::HashSet;
 use ore_core::search::{Field, list_id};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    ChangeSet, Header, Reached, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken,
-    ServerError, ServerSearch, SyncScope, Timestamp,
+    ChangeSet, Header, Reached, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, ServerError,
+    ServerSearch, SyncScope, Timestamp,
 };
 use ore_imap::SearchKey;
+use serde::{Deserialize, Serialize};
 
 use files::Files;
 
 use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, Name};
 use super::reading::list;
+use crate::searching::{read_token, write_token};
 use crate::session::mailbox_scopes;
 
 mod files;
 
 /// Where a mailbox's next page starts: its UIDVALIDITY then, and the UID its next hits are below.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Place {
-    pub mailbox: RemoteMailboxId,
+    pub mailbox: String,
     validity: u32,
     below: u32,
 }
@@ -66,6 +68,41 @@ impl Synced {
             Some(Some(cursor)) => Self::To { validity: cursor.validity, next: cursor.next },
         }
     }
+}
+
+/// What a search found in a mailbox: its UIDVALIDITY, and the UID of each message, newest first, with
+/// whether Ore holds it.
+pub(super) struct Found {
+    pub validity: u32,
+    pub uids: Vec<(u32, bool)>,
+}
+
+/// What the server finds in `mailbox` by `keys`, Ore holding `known`. What Ore lacks is found only below
+/// where sync stopped reading it: mail past that is new, and sync's to bring. Nothing is found in one
+/// whose UIDs no longer hold what sync read, or read in words this session doesn't write, until sync
+/// reads it anew.
+pub(super) fn find<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    synced: Synced,
+    keys: &[SearchKey],
+    known: &HashSet<RemoteRef>,
+) -> Result<Found, ServerError> {
+    let validity = link.select(mailbox, Choose::Afresh)?.uid_validity;
+    let unread_from = match synced {
+        Synced::To { validity: read_under, next } if read_under == validity => Some(next),
+        Synced::To { .. } | Synced::Unreadable => return Ok(Found { validity, uids: Vec::new() }),
+        Synced::Never => None,
+    };
+    let mut uids = link.run(|client| client.uid_search_keys(keys))?.uids;
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.dedup();
+    let uids = uids
+        .into_iter()
+        .map(|uid| (uid, known.contains(&Name::new(mailbox, validity, uid).reference())))
+        .filter(|&(uid, known)| known || unread_from.is_none_or(|next| uid < next))
+        .collect();
+    Ok(Found { validity, uids })
 }
 
 /// How a search lists the hits Ore lacks: the messages a mailbox, chosen under a UIDVALIDITY,
@@ -128,9 +165,10 @@ pub(super) fn search<D: Dial>(
     };
     let looked: Vec<(Looked, Option<Place>)> = match &search.after {
         None => searched(search).into_iter().map(|mailbox| (looked(mailbox), None)).collect(),
-        Some(token) => {
-            read_token(token)?.into_iter().map(|place| (looked(place.mailbox.clone()), Some(place))).collect()
-        }
+        Some(token) => read_token(token)?
+            .into_iter()
+            .map(|place: Place| (looked(RemoteMailboxId::new(place.mailbox.as_str())), Some(place)))
+            .collect(),
     };
     search_in(link, search, looked, found, &mut |link, mailbox, validity, uids| list(link, mailbox, validity, uids))
 }
@@ -170,7 +208,7 @@ pub(super) fn search_in<D: Dial>(
     if let (false, Some(refusal)) = (answered, refusal) {
         return Err(refusal);
     }
-    page.next = (!next.is_empty()).then(|| write_token(&next));
+    page.next = write_token(&next);
     Ok(page)
 }
 
@@ -202,39 +240,20 @@ fn search_mailbox<D: Dial>(
     place: Option<&Place>,
     list: &mut Lister<'_, D>,
 ) -> Result<Part, ServerError> {
-    let none = || Part { hits: SearchHits::default(), more: None };
     let mailbox = &looked.mailbox;
-    let selected = link.select(mailbox, Choose::Afresh)?;
-    let validity = selected.uid_validity;
-    let unread_from = match looked.synced {
-        // Read under UIDs that no longer hold, or in words this session doesn't write: sync reads
-        // it anew before anything in it is named.
-        Synced::To { validity: read_under, .. } if read_under != validity => return Ok(none()),
-        Synced::Unreadable => return Ok(none()),
-        Synced::To { next, .. } => Some(next),
-        Synced::Never => None,
-    };
-    if place.is_some_and(|place| place.validity != validity) {
-        return Ok(none());
-    }
     let keys: Vec<SearchKey> = looked.keys.iter().cloned().chain([SearchKey::Undeleted]).collect();
-    let mut uids = link.run(|client| client.uid_search_keys(&keys))?.uids;
-    uids.sort_unstable_by(|a, b| b.cmp(a));
-    uids.dedup();
-    let named = |uid: u32| Name::new(mailbox, validity, uid).reference();
+    let Found { validity, mut uids } = find(link, mailbox, looked.synced, &keys, &search.known)?;
     // A server asked for nothing it has a key for finds every message, and the store has looked
     // through those it holds itself.
     let is_asked = !looked.keys.is_empty();
-    let found: Vec<(u32, bool)> = uids
-        .into_iter()
-        .filter(|&uid| place.is_none_or(|place| uid < place.below))
-        .map(|uid| (uid, search.known.contains(&named(uid))))
-        .filter(|&(uid, known)| if known { is_asked } else { unread_from.is_none_or(|next| uid < next) })
-        .collect();
+    uids.retain(|&(uid, known)| {
+        (is_asked || !known) && place.is_none_or(|place| place.validity == validity && uid < place.below)
+    });
+    let named = |uid: u32| Name::new(mailbox, validity, uid).reference();
 
     let covered = match &looked.files {
-        None => Covered::first(&found, search.limit),
-        Some(files) => files.cover(link, &found, search.limit)?,
+        None => Covered::first(&uids, search.limit),
+        Some(files) => files.cover(link, &uids, search.limit)?,
     };
     let unknown: Vec<u32> = covered.hits.iter().filter(|(_, known)| !known).map(|&(uid, _)| uid).collect();
     let headers = list(link, mailbox, validity, &unknown)?;
@@ -249,7 +268,7 @@ fn search_mailbox<D: Dial>(
         .collect();
     let more = covered.last.map(|Last { uid, came }| {
         let oldest = || Reached::Hit(refs.last().cloned().unwrap_or_else(|| named(uid)));
-        (Place { mailbox: mailbox.clone(), validity, below: uid }, came.map_or_else(oldest, Reached::Mail))
+        (Place { mailbox: mailbox.as_str().to_owned(), validity, below: uid }, came.map_or_else(oldest, Reached::Mail))
     });
     let mut changes = Vec::new();
     if !headers.is_empty() {
@@ -295,32 +314,6 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
 
 /// Why a search for mail with a file of some name or with something else isn't made.
 const EITHER: &str = "IMAP servers can’t look for a file’s name or something else at once. Search for each alone.";
-
-/// What every token starts with, so one written by an older session reads as garbled.
-const VERSION: &str = "imap-search1";
-
-/// `places`, one a line after the version: `<validity> <below> <mailbox>`.
-fn write_token(places: &[Place]) -> SearchToken {
-    let lines = places.iter().map(|place| format!("{} {} {}", place.validity, place.below, place.mailbox));
-    SearchToken::new(std::iter::once(VERSION.to_owned()).chain(lines).collect::<Vec<_>>().join("\n"))
-}
-
-pub(super) fn read_token(token: &SearchToken) -> Result<Vec<Place>, ServerError> {
-    let garbled = || ServerError::Garbled("Ore couldn’t read where the search stopped.".to_owned());
-    let mut lines = token.as_str().split('\n');
-    if lines.next() != Some(VERSION) {
-        return Err(garbled());
-    }
-    lines
-        .map(|line| {
-            let mut fields = line.splitn(3, ' ');
-            let validity = fields.next().and_then(|v| v.parse().ok()).ok_or_else(garbled)?;
-            let below = fields.next().and_then(|b| b.parse().ok()).ok_or_else(garbled)?;
-            let mailbox = fields.next().filter(|m| !m.is_empty()).ok_or_else(garbled)?;
-            Ok(Place { mailbox: RemoteMailboxId::new(mailbox), validity, below })
-        })
-        .collect()
-}
 
 #[cfg(test)]
 mod tests;
