@@ -255,7 +255,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
             block = dragging::held(block);
             held = Some(slot.clone());
         }
-        column = column.child(placed(&slot, grid.hour, block));
+        column = column.child(placed(&key, &slot, grid.hour, block));
     }
     if let Some(ghost) = &grid.ghost
         && let Some(minutes) = grid_minutes(&ghost.time, day, zone)
@@ -269,7 +269,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
             _ => half.drew_ghost(&key, Hang::Beside),
         }
         let shape = chips::block_shape(ghost, &look, size, zone, scheme, &key);
-        column = column.child(placed(&slot, grid.hour, chips::lifted(shape, &scheme.kit)));
+        column = column.child(placed(&key, &slot, grid.hour, chips::lifted(shape, &scheme.kit)));
     }
     column
 }
@@ -345,11 +345,13 @@ fn top(start: i32, hour: f32) -> f32 {
     start as f32 / 60.0 * hour + GAP / 2.0
 }
 
-/// `block` where `slot` places it in its day: by its minutes down the hours, and by its columns
-/// among those it overlaps, as fractions of a row across the day.
-fn placed(slot: &GridPlaced, hour: f32, block: El) -> El {
+/// `block`, keyed `key`, where `slot` places it in its day: by its minutes down the hours, and by
+/// its columns among those it overlaps, as fractions of a row across the day. The row is keyed by
+/// the block, so events coming and going before it leave it who it is.
+fn placed(key: &str, slot: &GridPlaced, hour: f32, block: El) -> El {
     let fraction = |columns: usize| columns as f32 / slot.columns.max(1) as f32;
     row()
+        .key(format!("{key}-placed"))
         .pin(Some(0.0), Some(top(slot.start, hour)), Some(TRAILING_ROOM), None)
         .h(height([slot.start, slot.end], hour))
         .child(el().w_frac(fraction(slot.column)))
