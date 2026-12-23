@@ -315,6 +315,9 @@ impl CalendarStore {
         }
         let mut changed: BTreeSet<EventId> = request.work.events().collect();
         self.take_in(&request.work, &mut changed);
+        if answer.is_some() {
+            self.note_kept(&request.work);
+        }
         let answer = answer.unwrap_or_default();
         for event in answer.events {
             if self.listed.contains_key(&event.calendar) {
@@ -405,8 +408,7 @@ impl CalendarStore {
     }
 
     /// The services' copies take in `work`, done by their service, noting the families in
-    /// `changed`. A single event or a series it cancels is gone, with its instances. The rows it
-    /// leaves are the service's now, so a reading of their calendar under way keeps them.
+    /// `changed`. A single event or a series it cancels is gone, with its instances.
     fn take_in(&mut self, work: &Work, changed: &mut BTreeSet<EventId>) {
         let mut copies = self.made_over_copies(work);
         copies.drop_deleted();
@@ -417,10 +419,20 @@ impl CalendarStore {
         }
         for row in copies.rows() {
             let id = row.id();
-            self.note_listed(&id);
             self.journal.events.insert(id.clone());
             changed.insert(id.whole());
             self.server.insert(row.clone());
+        }
+    }
+
+    /// The rows `work` left are its service's now that it did it, so a reading of their calendar under
+    /// way keeps them.
+    fn note_kept(&mut self, work: &Work) {
+        for whole in work.events() {
+            let left: Vec<EventId> = self.server.family(&whole).map(|row| row.id()).collect();
+            for id in left {
+                self.note_listed(&id);
+            }
         }
     }
 }

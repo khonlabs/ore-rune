@@ -404,6 +404,34 @@ fn an_event_made_while_its_calendar_is_read_again_stays_when_the_reading_ends() 
 }
 
 #[test]
+fn a_series_gone_when_its_calendar_is_read_again_goes_though_an_instance_of_it_was_to_be_changed() {
+    let series = Event {
+        series: Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY".to_owned()] }),
+        ..meeting(WORK, "standup")
+    };
+    let instance = EventId { instance: Some(series.time.instance_start()), ..id(WORK, "standup") };
+    let answer = Work::Respond { target: instance.clone(), response: Response::Accepted, comment: None };
+    for work in [answer, Work::Delete { target: instance }] {
+        let mut store = store();
+        store.apply_events(EventPage {
+            calendar: WORK,
+            events: vec![series.clone()],
+            removed: Vec::new(),
+            listing: None,
+        });
+        store.begin_rereading(WORK, now() - SignedDuration::from_hours(24 * 365));
+        store.queue(work, false, now() + HOLD);
+        let call = claim_one(&mut store, later(5));
+        store.answer(&call, Outcome::Gone, later(6));
+
+        let listing = Some(Listing::Read { token: "t".to_owned() });
+        let events = vec![meeting(WORK, "review")];
+        store.apply_events(EventPage { calendar: WORK, events, removed: Vec::new(), listing });
+        assert!(store.event(&id(WORK, "standup")).is_none(), "its service has it no more: {:?}", call.work);
+    }
+}
+
+#[test]
 fn what_was_asked_of_a_service_whose_answer_is_lost_is_asked_again_later() {
     let mut store = store();
     let request = store.queue(retitle("review", "Design review"), false, now() + HOLD);
