@@ -331,16 +331,18 @@ impl Draft {
 
     /// Whether guests besides the person would hear of saving it, were they emailed: a new event's
     /// invitations; for an event the person organizes, a move, or a change to what, when or where
-    /// it is or to who else comes.
+    /// it is or to who else comes, those taken off it among them.
     pub fn concerns_guests(&self) -> bool {
         let edited = self.edited();
-        let has_guests = edited.guests().next().is_some();
+        let has_guests = |event: &Event| event.guests().next().is_some();
         if self.is_new() {
-            return has_guests;
+            return has_guests(&edited);
         }
         let moved = edited.calendar != self.original.calendar;
         let changes = EventChanges::between(&self.original, &edited);
-        self.original.is_organizer() && has_guests && (moved || changes.concerns_guests())
+        self.original.is_organizer()
+            && (has_guests(&edited) || has_guests(&self.original))
+            && (moved || changes.concerns_guests())
     }
 
     /// The change saving makes.

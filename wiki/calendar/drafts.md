@@ -42,7 +42,7 @@ sources:
   การเตือน (ของปฏิทิน หรือของ event เอง),
   ว่าง/ไม่ว่าง, ใครเห็น, video call. `permissions(store)` / `read_only_reason` ตามสิทธิ์ของต้นฉบับ (คำเชิญแก้ชื่อไม่ได้ แต่สี
   และการเตือนเป็นของผู้ใช้). `has_changes` เทียบกับตอนเปิด, `can_save` = ใหม่ หรือมีการเปลี่ยน, `changes_a_series` (instance
-  ของ series), `concerns_guests` (แขกจะได้ยินไหม);
+  ของ series), `concerns_guests` (แขกจะได้ยินไหม รวมถึงคนที่ถูกเอาออก: แขกที่อยู่คนละ service ไม่รู้ถ้าไม่ได้เมล);
   `save()` → `Save::Create(event)` / `Update { occurrence, changes }` / `Move { occurrence, to, changes }`
   ให้ผู้เรียกถามก่อนแล้วส่งเป็น intent
 - **หาเวลาของ draft** (`draft/finding.rs`) — สิ่งที่ Find a Time ต้องรู้จาก event ที่กำลังแก้: `guests_to_ask()` (แขกที่ไม่ใช่

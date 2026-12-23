@@ -371,7 +371,7 @@ fn guests_hear_of_invitations_and_of_what_changes_for_them_on_an_event_the_perso
     assert!(moved.concerns_guests(), "a move");
     let mut alone = Draft::of(&occurrence(&self::review()));
     alone.remove_guest("nok@ore.example");
-    assert!(!alone.concerns_guests(), "no guest left to hear of it");
+    assert!(alone.concerns_guests(), "the one taken off, who won't be expected any more");
 
     let mut offsite = Draft::of(&occurrence(&Event { guest_permissions: Default::default(), ..invitation() }));
     offsite.set_title("Retreat".to_owned());
