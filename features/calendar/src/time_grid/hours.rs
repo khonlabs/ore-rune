@@ -305,7 +305,8 @@ fn movable<H: CalendarHost>(block: El, id: EventId, copies: bool, edges: Edges, 
         let held = id.clone();
         let grip =
             el().key(format!("{key}-{name}")).pin(Some(0.0), top, Some(0.0), bottom).h(reach).cursor(Cursor::ResizeNs);
-        let grip = chips::presses::<H>(grip, id.clone());
+        // The pointer's alone: a screen reader has the event itself, and what may be done with it.
+        let grip = chips::presses::<H>(grip, id.clone()).a11y_hidden();
         block = block.child(dragging::draggable::<H>(grip, move |_| Grip::Edge(held.clone(), edge)));
     }
     dragging::movable::<H>(block, id, copies)
