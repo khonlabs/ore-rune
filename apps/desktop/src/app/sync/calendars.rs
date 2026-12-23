@@ -108,6 +108,11 @@ impl CalendarSyncs {
         self.lines.get(&account).map(|line| line.syncing.state().status())
     }
 
+    /// When an account's calendars were last read whole, of those that stand where that left them.
+    fn synced_at(&self) -> Option<Timestamp> {
+        self.lines.values().filter_map(|line| line.syncing.state().synced_at()).max()
+    }
+
     /// Why calendar `id` of `account` couldn't be read in the last full pass, when it couldn't.
     fn unread(&self, account: AccountId, id: CalendarId) -> Option<ServerError> {
         let line = self.lines.get(&account)?;
@@ -651,6 +656,11 @@ impl App {
         for problem in problems {
             self.tell(problem);
         }
+    }
+
+    /// When an account's calendars were last read whole.
+    pub(crate) fn calendars_synced_at(&self) -> Option<Timestamp> {
+        self.syncs.calendars.synced_at()
     }
 
     /// The person sees `window` of the calendars shown: each account's are read for what of it

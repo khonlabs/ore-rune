@@ -295,6 +295,30 @@ fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
 }
 
 #[test]
+fn a_page_of_the_past_not_read_for_want_of_a_connection_comes_in_once_there_is_one() {
+    let service = service();
+    let zone = format::zone();
+    let years_ago = format::now().to_zoned(zone.clone()).year() - 3;
+    let midsummer = instant(jiff::civil::date(years_ago, 6, 15).at(12, 0, 0, 0), &zone);
+    service.put(TEAM, meeting("kickoff", format::now().duration_until(midsummer).as_mins()));
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Calendar");
+    press_tab(&mut rt, &woken, "Year");
+    service.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    for _ in 0..3 {
+        click(&mut rt, &woken, "calendar-previous");
+    }
+    let kickoff = event_id(&rt, TEAM, "kickoff");
+    assert!(rt.state.calendars.event(&kickoff).is_none());
+
+    service.fail_with(None);
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&kickoff).is_some(), "the page still shows that year");
+}
+
+#[test]
 fn a_calendar_shown_for_the_first_time_has_its_events_read_at_once() {
     let unseen = Calendar { selected: false, ..Calendar::new(CalendarId::default(), SYNCED, LUNCH, "Lunch Club") };
     let service = DemoCalendar::new(vec![unseen], format::now);

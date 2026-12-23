@@ -237,7 +237,7 @@ impl Pass {
                 None
             }
             (job @ Job::Read { calendar, .. }, Event::Failed(error)) => {
-                // A stretch before the horizon is asked again when the person goes back to it, a
+                // A stretch before the horizon is asked again for as long as the person sees it, a
                 // search when they ask again: the calendar is no less in step for either.
                 if job.aside().is_none() {
                     self.skipped.push((*calendar, error));

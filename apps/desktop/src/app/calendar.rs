@@ -4,7 +4,7 @@
 use ore_calendar::request::RequestId;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
 use ore_core::people::People;
-use ore_core::{Account, Address};
+use ore_core::{Account, Address, Timestamp};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
 use ore_feature_workspace::Shows;
 use ore_ui::format;
@@ -64,6 +64,8 @@ struct Seen {
     window: Window,
     /// The calendars whose events show, every account's.
     shown: Vec<CalendarId>,
+    /// When an account's were last read whole: what couldn't be read before then may be now.
+    synced: Option<Timestamp>,
 }
 
 impl Calendar {
@@ -160,11 +162,13 @@ impl App {
         changed
     }
 
-    /// Has the calendars read for what the person sees of them, once it isn't what they saw.
+    /// Has the calendars read for what the person sees of them, once it isn't what they saw, or
+    /// may be read though it couldn't be.
     fn read_what_is_seen(&mut self) {
         let window = self.calendar.half.reading_window();
         let shown = self.calendars.calendars().into_iter().filter(|calendar| calendar.is_shown());
-        let seen = Seen { window, shown: shown.map(|calendar| calendar.id).collect() };
+        let shown = shown.map(|calendar| calendar.id).collect();
+        let seen = Seen { window, shown, synced: self.calendars_synced_at() };
         if self.calendar.seen.as_ref() != Some(&seen) {
             self.calendar.seen = Some(seen);
             self.see_in_calendars(window);
