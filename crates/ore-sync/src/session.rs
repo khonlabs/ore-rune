@@ -2,8 +2,10 @@
 //! Graph, the demo server) gives a [`Session`] that speaks its own protocol and answers in the
 //! store's terms: the server's names for its mailboxes and messages, and change sets.
 
+use std::collections::HashMap;
+
 use ore_core::{
-    Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias,
+    Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SavedCopy, SearchHits, SearchPage, SenderAlias,
     ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
@@ -59,18 +61,16 @@ pub trait Session: Send {
     /// next sync resets the scope.
     fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError>;
 
-    /// Does what `call` asks, of each message it names, giving each one it renamed doing so: the
-    /// name the call gave with the new one, as an IMAP move gives a message a new UID. A message
-    /// the server no longer has is passed over: the next sync says it vanished. A call past its
-    /// first try may have been done already: where doing it twice isn't the same as once, the
-    /// session checks first.
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError>;
+    /// Does what `call` asks, of each message it names, and says what became of each, as far as it
+    /// came. A call past its first try may have been done already: where doing it twice isn't the
+    /// same as once, the session checks first.
+    fn perform(&mut self, call: &Call) -> Answered;
 
     /// Keeps `message`, the draft `save` uploads, in the server's Drafts (`save.mailbox`), flagged
     /// `save.flags` as far as the server takes flags with one
-    /// ([`Provider::flags_kept`](ore_core::Provider::flags_kept)): the name it keeps it under. A save
-    /// past its first try may have left a copy already: sync finds it by the draft's id.
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError>;
+    /// ([`Provider::flags_kept`](ore_core::Provider::flags_kept)): the copy it keeps. A save past its
+    /// first try may have left a copy already: sync finds it by the draft's id.
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError>;
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
     /// change set with each one the server has as an upsert, and each one it hasn't as vanished.
@@ -105,6 +105,67 @@ pub trait Session: Send {
     /// every mailbox but Trash and Junk, by the server's own id for the conversation where it has
     /// one, else by the Message-IDs it names. New mail is left to sync as [`Self::search`] leaves it.
     fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError>;
+}
+
+/// How a server answered a call: message by message where it does so, or for all of them as one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answered {
+    /// What became of each message it answered for.
+    pub each: Vec<(RemoteRef, Fate)>,
+    /// Why it didn't answer for the rest of them, when there is a rest. When that stops everything
+    /// ([`ServerError::stops_all`]), they wait for a later try, whatever became of them. Otherwise
+    /// it is what the server said of the rest as one: which of them it is about, only asking apart
+    /// tells.
+    pub rest: Option<ServerError>,
+}
+
+/// What became of one message of a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// What was asked was done of it, or was so already. It has the name `renamed` from now on, when
+    /// that gave it a new one, as an IMAP move gives a message a new UID.
+    Done { renamed: Option<RemoteRef> },
+    /// The server has it no more. One that can't tell says it is done: the next sync says it vanished.
+    Gone,
+    /// It was changed elsewhere since Ore last heard of it, so nothing more was done: one to be filed is
+    /// in another mailbox than Ore had it ([`Call::from`]), and the copy of a draft to be let go of was
+    /// sent or written on ([`Work::LetGo`](ore_core::Work::LetGo)). What it is now is to be heard first.
+    Elsewhere,
+    /// The server won't do it of this one, or didn't answer for it so that Ore could read it. Part of
+    /// what was asked may be done.
+    Refused(ServerError),
+}
+
+impl Fate {
+    /// Done, its name as it was.
+    pub(crate) const DONE: Self = Self::Done { renamed: None };
+}
+
+impl Answered {
+    /// How a server that answers for a call as one answered `call`: done of all its messages, those of
+    /// `renamed` having new names doing so, or of none it can name.
+    pub(crate) fn as_one(call: &Call, renamed: Result<Vec<(RemoteRef, RemoteRef)>, ServerError>) -> Self {
+        let mut renamed: HashMap<RemoteRef, RemoteRef> = match renamed {
+            Ok(renamed) => renamed.into_iter().collect(),
+            Err(why) => return Self { each: Vec::new(), rest: Some(why) },
+        };
+        let done = |reference: &RemoteRef| (reference.clone(), Fate::Done { renamed: renamed.remove(reference) });
+        Self { each: call.references.iter().map(done).collect(), rest: None }
+    }
+
+    /// The new names given, once it was done of every message; else why it wasn't.
+    #[cfg(test)]
+    pub(crate) fn renamed(self) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        let mut names = Vec::new();
+        for (reference, fate) in self.each {
+            match fate {
+                Fate::Done { renamed } => names.extend(renamed.map(|new| (reference, new))),
+                Fate::Gone | Fate::Elsewhere => {}
+                Fate::Refused(why) => return Err(why),
+            }
+        }
+        self.rest.map_or(Ok(names), Err)
+    }
 }
 
 /// The scopes of a server whose `mailboxes` are each read by itself, in [`READ_ORDER`]: one each,

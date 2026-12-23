@@ -3,6 +3,10 @@
 //! upload saved is its copy on the server. While an upload waits, the draft is the one to keep:
 //! what the server says of its copy changes neither what it says nor that it is here, and a change
 //! of its flags waits to go with the upload.
+//!
+//! A copy is let go of once the draft has another, was sent or was thrown away: on a server that
+//! changes drafts in place, only as Ore last knew it, as what the person sent or wrote on elsewhere
+//! since has the same name there ([`Deletion::LettingGo`]).
 
 use std::cmp::Reverse;
 
@@ -10,8 +14,8 @@ use jiff::Timestamp;
 
 use crate::request::{Effect, Event, step};
 use crate::{
-    AccountId, Deletion, DraftSave, Hold, MailStore, MailboxRole, MessageId, RefusedDraft, RemoteMailboxId, RemoteRef,
-    SaveOutcome, ServerCopy, Stage, Stamp, StoreError, Upload,
+    AccountId, Deletion, DraftSave, Hold, MailStore, MailboxRole, MessageId, RefusedDraft, RemoteMailboxId,
+    SaveOutcome, SavedCopy, ServerCopy, Stage, Stamp, StoreError, Upload,
 };
 
 mod holding;
@@ -48,10 +52,10 @@ impl MailStore {
     /// saved for a draft that moved to another account, whose own upload is another server's to
     /// answer.
     pub fn answer_save(&mut self, save: &DraftSave, outcome: SaveOutcome, now: Timestamp) {
-        if let Some(draft) = save.copy.draft.clone() {
+        if let Some(upload) = save.as_try() {
             match &outcome {
-                SaveOutcome::Saved(_) | SaveOutcome::Refused(_) => self.upload_answered((save.account, draft)),
-                SaveOutcome::Later => self.upload_lost((save.account, draft), now),
+                SaveOutcome::Saved(_) | SaveOutcome::Refused(_) => self.upload_answered(upload),
+                SaveOutcome::Later => self.upload_lost(upload, now),
             }
         }
         let stayed = self.messages.get(&save.message).is_some_and(|message| message.account == save.account);
@@ -62,8 +66,8 @@ impl MailStore {
             _ => None,
         };
         match (asked, outcome) {
-            (Some((stamp, hold, _)), SaveOutcome::Saved(reference)) => self.saved(save, stamp, hold, reference, now),
-            (None, SaveOutcome::Saved(reference)) => self.let_go_of_copy(save.account, reference, now),
+            (Some((stamp, hold, _)), SaveOutcome::Saved(copy)) => self.saved(save, stamp, hold, copy, now),
+            (None, SaveOutcome::Saved(copy)) => self.let_go_of_saved(save.account, copy, now),
             (Some((stamp, hold, mut stage)), SaveOutcome::Later) => {
                 step(&mut stage, Event::Later(now));
                 self.hold_upload(save.message, stamp, hold, stage);
@@ -97,10 +101,17 @@ impl MailStore {
         refused
     }
 
-    /// Whether the draft filed as message `id` waits to be uploaded, is on its way, or was
-    /// refused: whether its latest save is here alone.
+    /// Whether the server lacks the latest save of the draft filed as message `id`: it waits to be
+    /// uploaded, is on its way, or was refused.
     pub(super) fn is_uploading(&self, id: MessageId) -> bool {
         self.servers.uploads.contains_key(&id)
+    }
+
+    /// Whether the draft filed as message `id` waits to be uploaded or is on its way, for what
+    /// changes of it meanwhile to be asked of the copy that comes of that. One refused stays here
+    /// until it is saved again: nothing is on its way to wait for.
+    pub(super) fn awaits_upload(&self, id: MessageId) -> bool {
+        matches!(self.servers.uploads.get(&id), Some(Upload::Going { .. }))
     }
 
     /// Whether the draft filed as message `id` is here alone as it was last saved: on no server, or
@@ -115,22 +126,23 @@ impl MailStore {
         self.mailbox_with_role(account, MailboxRole::Drafts)?.remote.clone()
     }
 
-    /// Has the copy `account`'s server calls `reference`, of a draft that no longer is one there,
-    /// deleted from the server at `now`, and from here where it was listed meanwhile.
-    fn let_go_of_copy(&mut self, account: AccountId, reference: RemoteRef, now: Timestamp) {
-        let listed = self.servers.named(account, &reference);
+    /// Lets go, at `now`, of the copy on its server of message `id`, a draft that goes from here or
+    /// from the account.
+    pub(super) fn let_go_of_copy(&mut self, id: MessageId, now: Timestamp) {
+        let (Some(message), Some(copy)) = (self.messages.get(&id), self.servers.copy(id)) else { return };
+        let (account, reference) = (message.account, copy.reference.clone());
+        let deletion = Deletion::letting_go(copy.version.clone(), now);
+        self.doom_named(account, reference, deletion);
+    }
+
+    /// Lets go, at `now`, of `copy`, which `account`'s server saved of a draft that no longer is one
+    /// there, and of the message it was listed as meanwhile.
+    fn let_go_of_saved(&mut self, account: AccountId, copy: SavedCopy, now: Timestamp) {
+        let listed = self.servers.named(account, &copy.reference);
         if let Some(listed) = listed.filter(|listed| !self.drafts.contains_key(listed)) {
             self.remove(listed);
         }
-        self.doom_named(account, reference, now);
-    }
-
-    /// Notes that the copy `account`'s server calls `reference`, which no message here is, is to
-    /// be deleted from the server from `at` on.
-    pub(super) fn doom_named(&mut self, account: AccountId, reference: RemoteRef, at: Timestamp) {
-        let key = (account, reference);
-        self.servers.doomed.insert(key.clone(), Deletion::first(at));
-        self.journal.doomed.insert(key);
+        self.doom_named(account, copy.reference, Deletion::letting_go(copy.version, now));
     }
 
     /// Takes back where uploading the draft filed as message `id` stood, as it was saved.
@@ -169,27 +181,29 @@ impl MailStore {
             flags: message.flags,
             tries: stage.tries(),
         };
-        let key = (account, draft.id.clone());
-        self.await_upload(key, now);
+        if let Some(upload) = save.as_try() {
+            self.await_upload(upload, now);
+        }
         self.set_upload(id, Upload::Going { stamp, hold: hold.handed_out(now), stage });
         Some(save)
     }
 
-    /// The draft `save` uploaded was saved on its server as `reference`, its latest save being
-    /// `stamp`'s, at `now`: that is its copy on the server from now on, and any other goes. A later
-    /// save waits out `hold`.
-    fn saved(&mut self, save: &DraftSave, stamp: Stamp, hold: Hold, reference: RemoteRef, now: Timestamp) {
+    /// The draft `save` uploaded was saved on its server as `kept`, its latest save being `stamp`'s, at
+    /// `now`: that is its copy on the server from now on, and any other is let go of. A later save waits
+    /// out `hold`.
+    fn saved(&mut self, save: &DraftSave, stamp: Stamp, hold: Hold, kept: SavedCopy, now: Timestamp) {
         let (account, id) = (save.account, save.message);
         let Some(mailbox) = self.mailbox_named(account, &save.mailbox).map(|mailbox| mailbox.id) else {
             // Drafts is gone from the server's list: the copy is in no mailbox known here.
-            self.let_go_of_copy(account, reference, now);
+            self.let_go_of_saved(account, kept, now);
             self.drop_upload(id);
             return;
         };
+        let SavedCopy { reference, version, wording } = kept;
         // The copy it takes the place of goes. One sync found left by a try before may be this one.
-        let had = self.servers.forget_copy(account, id).map(|copy| copy.reference);
-        if let Some(had) = had.filter(|had| *had != reference) {
-            self.doom_named(account, had, now);
+        let had = self.servers.forget_copy(account, id);
+        if let Some(had) = had.filter(|had| had.reference != reference) {
+            self.doom_named(account, had.reference, Deletion::letting_go(had.version, now));
         }
         // Listed before its upload was answered, it was taken for a draft written elsewhere.
         if let Some(listed) = self.servers.named(account, &reference) {
@@ -198,11 +212,7 @@ impl MailStore {
         // Or, an upload before it never having been answered, for a copy that one left there.
         self.undoom(account, &reference);
         let flags = self.account(account).map_or(save.flags, |account| account.provider.flags_kept(save.flags));
-        self.keep_copy(
-            account,
-            id,
-            ServerCopy { reference, mailboxes: vec![mailbox], flags, wording: None, version: None },
-        );
+        self.keep_copy(account, id, ServerCopy { reference, mailboxes: vec![mailbox], flags, wording, version });
         if stamp == save.stamp {
             self.drop_upload(id);
         } else {

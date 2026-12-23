@@ -65,11 +65,12 @@ sources:
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
   `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `older(scope, state)` → batch ใหม่สุดของเมลที่เก่ากว่า
   ฉบับเก่าสุดที่อ่านถึง (`Reading::Back`; ชื่อที่ server เปลี่ยนชุดแล้วหรือ cursor ที่อ่านไม่ออก → ชุดว่าง: sync ถัดไปอ่านใหม่),
-  `perform(call)` → ชื่อใหม่, `refetch(refs)` → เมลตามชื่อ อ่านใหม่ (`vanished` เฉพาะที่ server บอกว่าไม่มีแล้ว; server ที่ไม่ยอมบอก
+  `perform(call)` → `Answered`: ชะตาของแต่ละฉบับที่ server ตอบถึง (`Fate`: `Done` พร้อมชื่อใหม่ | `Gone` | `Elsewhere` | `Refused`) และเหตุที่ไม่ได้ตอบถึงที่เหลือ
+  (`rest`; server ที่ตอบทั้งชุดเป็นคำเดียว — IMAP, Gmail — ใช้ `Answered::as_one`), `refetch(refs)` → เมลตามชื่อ อ่านใหม่ (`vanished` เฉพาะที่ server บอกว่าไม่มีแล้ว; server ที่ไม่ยอมบอก
   → `Refused` ไม่ใช่หายไป), `survey()` → `Survey` ว่าเมลทั้งหมดบน server เป็นอย่างไรตอนนี้ (`None` = server
   แบบนี้ไม่บอก: ค่า default; Gmail ทั้งสองทาง, IMAP และ demo บอก), `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, message)` → เก็บ draft
-  ใน Drafts ด้วย flag เท่าที่ server รับพร้อม draft (`Provider::flags_kept`) คืนชื่อใหม่ (IMAP APPEND, Gmail drafts); สำเนาที่มันแทนถูกลบด้วย `perform`,
+  ใน Drafts ด้วย flag เท่าที่ server รับพร้อม draft (`Provider::flags_kept`) คืน `SavedCopy`: ชื่อใหม่ (IMAP APPEND, Gmail drafts) และ version ที่ server แก้ draft ในที่เก็บไว้ (Outlook); สำเนาที่มันแทนถูกลบด้วย `perform`,
   `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู [ค้นบน server](server-search.md)), `search_thread(thread)` → สิ่งที่ server
   มีของ conversation หนึ่งซึ่ง Ore ไม่มี (ดู [conversation ที่เหลือจาก server](rest-of-conversation.md)), `senders` → address ที่ account ส่งในนามได้
   ตามที่ server จด (`None` = server แบบนี้ไม่ list: ค่า default; `Provider::lists_senders`: Gmail)
@@ -85,16 +86,17 @@ sources:
   ไม่หยุดทุกอย่างเป็น `None` ให้ alias ที่มีอยู่คงไว้; ที่หยุดทุกอย่างทำให้ list ล้ม); `Perform { calls, saves }` ส่งทีละ
   call แล้ว upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเสีย server ไป (`Reach`):
   `Unavailable` ครั้งเดียวยังสงสัยอยู่ (อาจล้มเพราะสิ่งนั้นเอง) สิ่งถัดไปเป็นตัวบอก, สองครั้งติดกันหรือความล้มเหลวอื่นที่หยุดทุกอย่าง →
-  ที่เหลือเป็น `Later` โดยไม่ได้ลอง; call ของหลายฉบับที่ถูกปฏิเสธถูกขอใหม่แยกกัน (`apart`: ทีละ `PARTS` = 16 ส่วน ส่วนที่ยังถูกปฏิเสธแบ่งต่อจนถึงทีละฉบับ;
-  ถูกปฏิเสธทุกส่วน = ปฏิเสธสิ่งที่ขอ ไม่แบ่งต่อ) ฉบับที่ server ไม่ยอมเปลี่ยนจึงไม่ถอนสิ่งที่ทำกับฉบับอื่น; draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธถูกอ่านกลับ
-  (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จักที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อย
-  อ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ; `Reread(refs)` อ่านเมลที่สงสัยใหม่พร้อมกันทีเดียว ถูกปฏิเสธ → ทีละฉบับ ให้ฉบับที่ server
+  ที่เหลือเป็น `Later` โดยไม่ได้ลอง; call หนึ่งกลายเป็น `Answer` หนึ่งต่อแบบที่ฉบับของมันออกมา จึงไม่มีฉบับไหนถูกขอซ้ำเพราะฉบับข้าง ๆ; ชุดที่ server ปฏิเสธเป็น
+  คำเดียวถูกขอใหม่แยกกัน (`apart`: ทีละ `PARTS` = 16 ส่วน ส่วนที่ยังถูกปฏิเสธแบ่งต่อจนถึงทีละฉบับ; ถูกปฏิเสธทุกส่วน = ปฏิเสธสิ่งที่ขอ ไม่แบ่งต่อ); draft ได้ `SaveReply`: `Saved(SavedCopy)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธ และฉบับที่ถูก
+  ปฏิเสธเป็นรายฉบับ (server อาจทำไปแล้วบางส่วน เช่น flag) ถูกอ่านกลับ (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จักที่ที่มัน file) — การลบที่อ่านกลับ
+  ไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อยอ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ; `Reread(refs)` อ่านเมลที่สงสัยใหม่พร้อมกันทีเดียว ถูกปฏิเสธ → ทีละฉบับ ให้ฉบับที่ server
   ไม่ยอมบอกไม่ขวางฉบับอื่น (`Reread { answers: Vec<DoubtAnswer>, failure }`: `Read(ReadBack)` | `Later` | `Refused`)
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
   `claim` + `claim_saves` → `Perform`, ว่างทั้งคู่ → `claim_doubtful` → `Reread`, ว่างอีกก็ `Performed` ทันที, `read_on`),
   `finished(store, done, now) -> Turn` (เอาผลเข้า store: `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `answer`, `answer_save`; ทุก change set ไม่ว่าจากการอ่านต่อ
   อ่านกลับ หรืออ่านที่สงสัยใหม่ เข้าทางเดียว (`Syncing::take`: `apply_changes` → `keep_muted_out` → `apply_filters` → `wake_answered`) — `UnknownRemoteMailbox` ของการอ่าน scope คือ
-  `Unlisted`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
+  `Unlisted`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป แต่หลังส่งไปแล้ว
+  หนึ่ง lot ที่ยังเหลือสลับกับสิ่งที่ pass ต้องอ่าน: เมลใหม่ไม่รอหลังเมลเป็นพันที่ผู้ใช้ archive) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
   (ที่มาถึง: อาจเป็น new mail; ทั้งคู่ให้ทีละชุดที่มาด้วยกัน: [บอกเมื่อไร](new-mail.md)) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล — เฉพาะเมื่อ store รับการปฏิเสธนั้น: save
   ใหม่ระหว่างทางไปต่อแทน ไม่มีอะไรต้องบอก);

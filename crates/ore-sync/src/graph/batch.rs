@@ -34,6 +34,10 @@ impl Item {
         Self { method: Method::Post, path, body: Some(body) }
     }
 
+    pub fn delete(path: String) -> Self {
+        Self { method: Method::Delete, path, body: None }
+    }
+
     /// A request to do what `path` names, sending nothing with it.
     pub fn post_empty(path: String) -> Self {
         Self { method: Method::Post, path, body: None }

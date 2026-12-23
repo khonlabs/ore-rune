@@ -124,12 +124,13 @@ impl Provider {
         }
     }
 
-    /// The flags the account's server has no word for, and so never says of a message: Gmail keeps
-    /// no mark of one answered or forwarded. They stay here as Ore has them.
+    /// The flags a message may have though the account's server doesn't say so: one it doesn't say of
+    /// a message stays as Ore has it. Gmail keeps no mark of a message answered or forwarded; Outlook
+    /// keeps the last of the two, and says it only of a message read whole.
     pub fn flags_unsaid(&self) -> Flags {
         match self {
-            Self::Gmail => Flags::ANSWERED.union(Flags::FORWARDED),
-            Self::Demo | Self::GmailImap(_) | Self::Microsoft(_) | Self::Icloud(_) | Self::Imap(_) => Flags::empty(),
+            Self::Gmail | Self::Microsoft(_) => Flags::ANSWERED.union(Flags::FORWARDED),
+            Self::Demo | Self::GmailImap(_) | Self::Icloud(_) | Self::Imap(_) => Flags::empty(),
         }
     }
 
@@ -137,6 +138,17 @@ impl Provider {
     /// moved goes from the one and comes to the other under a name of its own there.
     pub fn names_by_mailbox(&self) -> bool {
         matches!(self, Self::Icloud(_) | Self::Imap(_))
+    }
+
+    /// How many messages the account's server is asked to change at a time, as many as it does in a
+    /// few seconds: what the person does next, and mail that comes, wait no longer than that behind
+    /// thousands. Gmail changes a thousand in one request, and an IMAP server a set of them in one
+    /// command. Outlook is asked for each by itself, and runs four of an account's requests at once.
+    pub(crate) fn changes_at_once(&self) -> usize {
+        match self {
+            Self::Demo | Self::Gmail | Self::GmailImap(_) | Self::Icloud(_) | Self::Imap(_) => 1_000,
+            Self::Microsoft(_) => 100,
+        }
     }
 
     /// Whether the account's server keeps in its Trash what Ore asks it to delete for good, until

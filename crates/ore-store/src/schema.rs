@@ -51,6 +51,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V34)?),
     |c| Ok(c.execute_batch(V35)?),
     |c| Ok(c.execute_batch(V36)?),
+    |c| Ok(c.execute_batch(V37)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -746,6 +747,25 @@ CREATE TABLE leftover (
     tries INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX leftover_account ON leftover (account);
+";
+
+/// Which of what is gone from here for good are copies of drafts Ore lets go of, and in which version it
+/// last knew each (ore_core's `Deletion::LettingGo`): those before are deleted as the person's own
+/// deletions are. And each try at an upload that may have left one, by the Message-ID its copy went with
+/// (ore_core's `UploadTry`), where a draft had one row for all: '' for those.
+const V37: &str = "
+ALTER TABLE doomed ADD COLUMN draft_copy INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE doomed ADD COLUMN version TEXT;
+CREATE TABLE upload_try (
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    draft TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    PRIMARY KEY (account, draft, message_id)
+) STRICT, WITHOUT ROWID;
+INSERT INTO upload_try (account, draft, message_id, since) SELECT account, draft, '', since FROM stray;
+DROP TABLE stray;
+ALTER TABLE upload_try RENAME TO stray;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

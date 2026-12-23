@@ -1,10 +1,10 @@
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Draft, DraftId,
-    DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress,
-    Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope,
-    Work,
+    Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Directory, Draft,
+    DraftId, DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization,
+    Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor,
+    SyncScope, Work,
 };
 
 use crate::fixture;
@@ -171,19 +171,36 @@ fn a_message_already_here_keeps_its_place_while_its_flags_filing_and_preview_cha
 }
 
 #[test]
-fn what_gmail_keeps_no_mark_of_stays_marked_when_a_message_is_listed_again() {
+fn what_a_server_keeps_no_mark_of_stays_marked_whichever_way_it_says_how_a_message_is_flagged() {
     let mut store = store();
-    let changed = |change| ChangeSet { changed: vec![(reference("1"), change)], ..ChangeSet::new(SyncScope::Account) };
-    let listed = || Header { flags: Flags::FLAGGED, ..header("1", &["INBOX"], 10) };
-    for account in [HOME, WORK] {
-        store.apply_changes(account, upserts(SyncScope::Account, vec![header("1", &["INBOX"], 10)])).unwrap();
-        let answered = Change { set: Flags::ANSWERED | Flags::SEEN, clear: Flags::empty(), refile: None };
-        store.apply_changes(account, changed(answered)).unwrap();
-        store.apply_changes(account, upserts(SyncScope::Account, vec![listed()])).unwrap();
+    let outlook = AccountId(3);
+    let account = Account::new(outlook, Provider::Microsoft(Directory::Personal), "me@outlook.com", "Me");
+    store.add_account(account, Vec::new()).unwrap();
+    store.replace_mailboxes(outlook, home_listing()).unwrap();
+    let scope = |account| if account == WORK { SyncScope::Account } else { inbox() };
+    let empty = |account| ChangeSet::new(scope(account));
+    let answered = Change { set: Flags::ANSWERED | Flags::SEEN, clear: Flags::empty(), refile: None };
+    let flagged = || Header { flags: Flags::FLAGGED, ..header("1", &["INBOX"], 10) };
+    let unread = Change { set: Flags::FLAGGED, clear: Flags::SEEN, refile: None };
+    let flags = |store: &MailStore, account| store.message(named(store, account, "1")).unwrap().flags;
+
+    for account in [HOME, WORK, outlook] {
+        let words = [
+            ("listed", upserts(scope(account), vec![flagged()])),
+            ("its flags", ChangeSet { flags: vec![(reference("1"), Flags::FLAGGED)], ..empty(account) }),
+            ("what changed", ChangeSet { changed: vec![(reference("1"), unread.clone())], ..empty(account) }),
+        ];
+        for (way, said) in words {
+            store.apply_changes(account, upserts(scope(account), vec![header("1", &["INBOX"], 10)])).unwrap();
+            let changed = vec![(reference("1"), answered.clone())];
+            store.apply_changes(account, ChangeSet { changed, ..empty(account) }).unwrap();
+            store.apply_changes(account, said).unwrap();
+            // IMAP says it of a message where it says its flags, so there it isn't any more.
+            let is_said = account == HOME && way != "what changed";
+            let kept = if is_said { Flags::empty() } else { Flags::ANSWERED };
+            assert_eq!(flags(&store, account), Flags::FLAGGED | kept, "{account:?}: {way}");
+        }
     }
-    let flags = |account| store.message(named(&store, account, "1")).unwrap().flags;
-    assert_eq!(flags(WORK), Flags::FLAGGED | Flags::ANSWERED, "Gmail doesn't say, and has the rest its way");
-    assert_eq!(flags(HOME), Flags::FLAGGED, "IMAP does, and it isn't");
 }
 
 #[test]
@@ -687,7 +704,8 @@ fn a_draft_on_a_server_discarded_here_goes_from_it_and_one_taken_up_is_replaced_
     assert_eq!(saved, Ok(taken), "the one message, written here now");
 
     assert_eq!(store.server_copy(taken).map(|copy| &copy.reference), Some(&reference("2")), "until it is replaced");
-    let delete = Call { account: HOME, work: Work::DeleteForever, references: vec![reference("1")], tries: 1 };
+    let delete =
+        Call { account: HOME, work: Work::LetGo(None), references: vec![reference("1")], from: None, tries: 1 };
     assert_eq!(store.claim(HOME, at(25)), [delete]);
     let saves = store.claim_saves(HOME, at(25));
     assert_eq!(saves.iter().map(|save| save.message).collect::<Vec<_>>(), [taken]);

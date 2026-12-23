@@ -14,7 +14,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 use serde_json::{Value, json};
 
 use super::describing::Asked;
-use super::{DUMPSTER, File, JSON, Kept, State, UPLOADS, Upload, failing, listing, sending};
+use super::{DUMPSTER, Dropped, File, JSON, Kept, State, UPLOADS, Upload, failing, listing, sending};
 use crate::graph::api::ROOT;
 
 /// The most bytes a request carries.
@@ -165,6 +165,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
         }
         (Method::Post, ["me", "messages", id, "move"]) => move_to(state, id, body),
         (Method::Post, ["me", "messages", id, "send"]) => sending::take_on(state, id),
+        (Method::Get, ["me", "messages", id, "attachments"]) => attached(state, id),
         (Method::Post, ["me", "messages", id, "attachments"]) => attach(state, id, body),
         (Method::Post, ["me", "messages", id, "attachments", "createUploadSession"]) => open_upload(state, id, body),
         _ => refused(400, "BadRequest", "Unsupported segment type."),
@@ -208,20 +209,30 @@ fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]
         Err(refusal) => return refusal,
     };
     let Some(folder) = state.folder_id(folder) else { return not_found() };
+    let received = dated(&source);
+    let source =
+        if state.drops.contains(&Dropped::MessageId) { renamed(&source, state.messages.len()) } else { source };
     let kept = Kept {
         folder,
-        received: dated(&source),
+        received,
         source,
         read: true,
         flagged: false,
         draft: true,
         submitted: false,
         verb: None,
-        names_draft: true,
+        icon: None,
+        names_draft: !state.drops.contains(&Dropped::DraftId),
         files: Vec::new(),
     };
     let id = state.add(kept);
     made(state.describe(&id, &Asked::whole()).unwrap())
+}
+
+/// `source` with a Message-ID of Exchange's own, its `count`th.
+fn renamed(source: &[u8], count: usize) -> Vec<u8> {
+    let given = format!("<{}>", HeaderSummary::of_message(source).message_id.unwrap());
+    String::from_utf8_lossy(source).replacen(&given, &format!("<DB9P{count}@outlook.example>"), 1).into_bytes()
 }
 
 /// Deletes message `id`, as from Deleted Items: one deleted already isn't there to be.
@@ -245,13 +256,18 @@ fn flag(state: &mut State, id: &str, body: &[u8]) -> Reply {
         let asked = properties?.iter().find(|property| property["id"] == id)?;
         asked["value"].as_str()?.parse::<i64>().ok()
     };
-    let verb = property("Integer 0x1081");
-    let changes = [("isRead", read.is_some()), ("flag", flagged.is_some()), ("properties", verb.is_some())];
+    let (verb, icon) = (property("Integer 0x1081"), property("Integer 0x1080"));
+    let is_draft = state.messages.get(id).is_some_and(|kept| kept.draft);
+    if properties.is_some() && state.only_drafts_properties && !is_draft {
+        return refused(400, "ErrorInvalidPropertySet", "The property can only be set on a draft.");
+    }
+    let changes = [("isRead", read.is_some()), ("flag", flagged.is_some()), ("properties", properties.is_some())];
     let fields: Vec<&'static str> = changes.iter().filter(|(_, asked)| *asked).map(|(field, _)| *field).collect();
     let changed = state.change(id, &fields, |kept| {
         kept.read = read.unwrap_or(kept.read);
         kept.flagged = flagged.unwrap_or(kept.flagged);
         kept.verb = verb.or(kept.verb);
+        kept.icon = icon.or(kept.icon);
     });
     if changed { ok(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }
@@ -267,6 +283,13 @@ fn move_to(state: &mut State, id: &str, body: &[u8]) -> Reply {
     };
     let Some(folder) = state.folder_id(folder) else { return not_found() };
     if state.file(id, &folder) { made(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
+}
+
+/// The files added to message `id`, those its source carries left out.
+fn attached(state: &State, id: &str) -> Reply {
+    let Some(kept) = state.messages.get(id) else { return not_found() };
+    let files = kept.files.iter().map(|file| json!({ "name": file.name, "size": file.data.len() }));
+    ok(json!({ "value": files.collect::<Vec<_>>() }))
 }
 
 fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {
@@ -405,7 +428,7 @@ fn batch(state: &mut State, body: &[u8]) -> Reply {
 
 /// What a request within a batch is answered: what fails it, or what it would be on its own.
 fn answer_item(state: &mut State, request: &Request) -> Response {
-    match failing::meet(&mut state.failures, &request.url, true) {
+    match failing::meet(&mut state.failures, request, true) {
         Some(met) => {
             if met.done {
                 answer(state, request);

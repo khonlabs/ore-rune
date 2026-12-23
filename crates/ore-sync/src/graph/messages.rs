@@ -3,6 +3,8 @@
 //! its MAPI properties, read alongside. It never says how the message is made up: whether it carries
 //! files, but not which, nor their parts. Its files are listed once it is read whole.
 
+use std::mem;
+
 use ore_core::{
     Address, Attachments, Category, DraftId, DraftVersion, Flags, Header, RemoteMailboxId, RemoteRef, ServerError,
     Traits, single_line,
@@ -10,9 +12,11 @@ use ore_core::{
 use ore_mime::address::{message_ids, trim_references};
 use ore_mime::text;
 use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json};
 
 use super::api::{Api, query, read, segment};
 use super::batch::Item;
+use super::drafts::{self, ItemBody};
 
 /// Graph's fields a message is listed by.
 const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,subject,from,toRecipients,ccRecipients,\
@@ -36,7 +40,13 @@ mod property {
     /// they are rather than as they are sent, so somewhat fewer than its source is long.
     pub const SIZE: &str = "Integer 0x0E08";
 
-    pub const ALL: [&str; 6] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID, SIZE];
+    /// What was done with it last (PidTagLastVerbExecuted), one of [`verb`](super::verb)'s. A delta
+    /// round can't be asked for it.
+    pub const LAST_VERB: &str = "Integer 0x1081";
+    /// The icon Outlook shows it by (PidTagIconIndex), kept in step with what was done with it last.
+    pub const ICON: &str = "Integer 0x1080";
+
+    pub const ALL: [&str; 7] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID, SIZE, LAST_VERB];
 
     /// Whether `answered` is the property `asked`: Graph writes a tag its own way in what it
     /// answers, `Integer 0xe08` for `Integer 0x0E08`.
@@ -56,6 +66,17 @@ mod property {
         let digits = tag.strip_prefix("0x").or_else(|| tag.strip_prefix("0X"))?;
         Some((kind, u32::from_str_radix(digits, 16).ok()?))
     }
+}
+
+/// What Outlook keeps as done with a message last ([MS-OXOMSG] 2.2.1.4), and the icon that goes with it
+/// ([MS-OXOMSG] 2.2.1.5).
+mod verb {
+    pub const ANSWERED: i64 = 102;
+    pub const ANSWERED_ALL: i64 = 103;
+    pub const FORWARDED: i64 = 104;
+
+    pub const ANSWERED_ICON: i64 = 261;
+    pub const FORWARDED_ICON: i64 = 262;
 }
 
 /// A message as Graph describes it: as much as the request asked for of it.
@@ -97,9 +118,15 @@ pub(super) struct Message {
     pub flag: Option<FollowUp>,
     #[serde(default, deserialize_with = "nullable")]
     pub single_value_extended_properties: Vec<Property>,
+    /// What it says, where that was asked for ([`drafts`]).
+    #[serde(default)]
+    pub body: Option<ItemBody>,
+    /// What stands for all a draft says, once it was read whole ([`drafts`]).
+    #[serde(skip)]
+    pub says: Option<String>,
     /// Set on an entry of a delta round for a message gone from the folder: deleted, or moved out.
     #[serde(rename = "@removed", default)]
-    pub removed: Option<serde_json::Value>,
+    pub removed: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -107,6 +134,14 @@ pub(super) struct Message {
 pub(super) struct Recipient {
     #[serde(default)]
     pub email_address: Option<EmailAddress>,
+}
+
+impl Recipient {
+    /// Their address: none where Outlook has none.
+    pub fn email(&self) -> Option<&str> {
+        let written = self.email_address.as_ref()?.address.as_deref()?;
+        Some(written.trim()).filter(|email| !email.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -145,8 +180,9 @@ impl Message {
             .and_then(|property| property.value.as_deref())
     }
 
-    /// Its flags: read, flagged for follow-up (one marked complete is no longer flagged), and a
-    /// draft. Graph says nothing of whether it was answered or forwarded.
+    /// Its flags: read, flagged for follow-up (one marked complete is no longer flagged), a draft, and
+    /// answered or forwarded, whichever was done last, where its properties were asked for
+    /// ([`Provider::flags_unsaid`](ore_core::Provider::flags_unsaid)).
     pub fn flags(&self) -> Flags {
         let mut flags = Flags::empty();
         if self.is_read == Some(true) {
@@ -159,7 +195,19 @@ impl Message {
         if self.is_draft == Some(true) {
             flags = flags.union(Flags::DRAFT);
         }
-        flags
+        let last = self.property(property::LAST_VERB).and_then(|verb| verb.trim().parse::<i64>().ok());
+        flags.union(match last {
+            Some(verb::ANSWERED | verb::ANSWERED_ALL) => Flags::ANSWERED,
+            Some(verb::FORWARDED) => Flags::FORWARDED,
+            _ => Flags::empty(),
+        })
+    }
+
+    /// Which version of a draft it is, saying what it says where it was read whole: none of what is no
+    /// draft.
+    pub fn version(&self) -> Option<DraftVersion> {
+        let version = DraftVersion::new(self.change_key.as_deref().filter(|_| self.is_draft == Some(true))?);
+        Some(self.says.as_ref().map(|says| version.saying(says)).unwrap_or(version))
     }
 
     /// The folder it is filed in.
@@ -168,18 +216,42 @@ impl Message {
     }
 }
 
+/// The fields that have Outlook keep what `set` says was done with a message as the last thing done
+/// with it: none when it says nothing of that. Answered goes before forwarded, as Outlook keeps one of
+/// them.
+pub(super) fn done_with(set: Flags) -> Option<Value> {
+    let (verb, icon) = if set.contains(Flags::ANSWERED) {
+        (verb::ANSWERED, verb::ANSWERED_ICON)
+    } else if set.contains(Flags::FORWARDED) {
+        (verb::FORWARDED, verb::FORWARDED_ICON)
+    } else {
+        return None;
+    };
+    let kept = |id: &str, value: i64| json!({ "id": id, "value": value.to_string() });
+    Some(json!({ "singleValueExtendedProperties": [kept(property::LAST_VERB, verb), kept(property::ICON, icon)] }))
+}
+
 /// What a request for a message, or a listing of messages, asks Graph for to list each: its fields,
 /// and the properties beside them.
 pub(super) fn listed_fields() -> Vec<(&'static str, String)> {
+    selecting(FIELDS.to_owned())
+}
+
+/// [`listed_fields`], asking for the field `more` besides.
+pub(super) fn listed_with(more: &str) -> Vec<(&'static str, String)> {
+    selecting(format!("{FIELDS},{more}"))
+}
+
+fn selecting(fields: String) -> Vec<(&'static str, String)> {
     let properties: Vec<String> = property::ALL.iter().map(|id| format!("id eq '{id}'")).collect();
     vec![
-        ("$select", FIELDS.to_owned()),
+        ("$select", fields),
         ("$expand", format!("singleValueExtendedProperties($filter={})", properties.join(" or "))),
     ]
 }
 
 /// The messages `ids` names that Graph has, described as far as Ore lists them, many at a time in
-/// batches; and the ids of those it hasn't.
+/// batches, the drafts among them read whole ([`drafts`]); and the ids of those it hasn't.
 pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<String>), ServerError> {
     let fields = listed_fields();
     let pairs: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
@@ -191,6 +263,12 @@ pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<Stri
             Some(body) => messages.push(read::<Message>(&body)?),
             None => missing.push(id.clone()),
         }
+    }
+    let mut listed: Vec<&mut Message> = messages.iter_mut().filter(|m| m.is_draft == Some(true)).collect();
+    let ids: Vec<String> = listed.iter().map(|draft| draft.id.clone()).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    for (draft, whole) in listed.iter_mut().zip(drafts::read_whole(api, &ids)?) {
+        **draft = whole.unwrap_or_else(|| mem::take(draft));
     }
     Ok((messages, missing))
 }
@@ -233,7 +311,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         list_id: message.property(property::LIST_ID).map(single_line).filter(|id| !id.trim().is_empty()),
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
-        version: message.change_key.as_deref().filter(|_| message.is_draft == Some(true)).map(DraftVersion::new),
+        version: message.version(),
         category,
     })
 }
@@ -245,8 +323,7 @@ fn addresses(recipients: &[Recipient]) -> Vec<Address> {
 /// `recipient` as an address: without its name when that is only the address again. None without
 /// an address.
 fn address(recipient: &Recipient) -> Option<Address> {
-    let written = recipient.email_address.as_ref()?;
-    let email = written.address.as_deref().map(str::trim).filter(|email| !email.is_empty())?;
+    let (written, email) = (recipient.email_address.as_ref()?, recipient.email()?);
     let name = written.name.as_deref().map(single_line).map(|name| name.trim().to_owned()).unwrap_or_default();
     Some(if name.eq_ignore_ascii_case(email) { Address::email(email) } else { Address::new(name, email) })
 }

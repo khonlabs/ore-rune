@@ -299,7 +299,7 @@ struct Microsoft {
 const NOK: (u16, &str) =
     (200, r#"{"displayName":"Nok","mail":"nok@chaiyo.example","userPrincipalName":"nok@chaiyo.onmicrosoft.com"}"#);
 /// Graph out of service for now.
-const BUSY: (u16, &str) = (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#);
+const BUSY: (u16, &str) = (503, r#"{"error":{"code":"ServiceUnavailable","message":"UnknownError"}}"#);
 
 impl Microsoft {
     fn answering(me: impl IntoIterator<Item = (u16, &'static str)>) -> Arc<Self> {
@@ -392,7 +392,7 @@ fn a_sign_in_done_on_the_page_outlives_a_moment_without_the_service() {
 fn who_signed_in_is_asked_again_a_few_times_and_only_while_that_may_help() {
     let microsoft = Microsoft::answering([BUSY; 6]);
     let (signed, waits) = told(Service::Microsoft, &microsoft);
-    assert_eq!(signed, Err("Back soon.".to_owned()));
+    assert_eq!(signed, Err("Outlook isn’t answering right now (503).".to_owned()));
     assert_eq!((waits, microsoft.left()), (ASKED_AGAIN_AFTER.to_vec(), 1));
 
     let denied = (403, r#"{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}"#);

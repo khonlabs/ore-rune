@@ -6,12 +6,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::Timestamp;
 
-use crate::{AccountId, Deletion, MessageId, Progress, RemoteRef, Request, ServerCopy, SyncScope, Upload};
+use crate::{AccountId, Deletion, MessageId, Progress, RemoteRef, Request, ServerCopy, SyncScope, Upload, UploadTry};
 
 use super::doubt::Doubt;
 use super::journal::{NameKey, ScopeKey};
 use super::renaming::Renamed;
-use super::strays::{DraftKey, Stray};
+use super::strays::Stray;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Servers {
@@ -33,10 +33,10 @@ pub(super) struct Servers {
     pub(super) uploads: BTreeMap<MessageId, Upload>,
     /// The messages that may stand otherwise on their servers than here, by their names there.
     pub(super) doubts: BTreeMap<NameKey, Doubt>,
-    /// The drafts written here whose uploads may have left a copy on the account's server that no
-    /// one here was told of, which goes once it is listed; one that has left the account since,
-    /// sent or thrown away, among them.
-    pub(super) strays: BTreeMap<DraftKey, Stray>,
+    /// The tries at uploading drafts written here that may have left a copy on the account's server that
+    /// no one here was told of, which goes once it is listed; those of drafts that have left the account
+    /// since, sent or thrown away, among them.
+    pub(super) strays: BTreeMap<UploadTry, Stray>,
     /// The Message-IDs of messages sent that their servers have changed since Ore opened.
     pub(super) renamed: Renamed,
     /// The messages that came here beside sync, found by a search or asked for again, by their names
@@ -51,8 +51,8 @@ pub(super) struct Forgotten {
     pub scopes: Vec<ScopeKey>,
     /// The messages deleted for good.
     pub doomed: Vec<NameKey>,
-    /// The drafts whose uploads may have left a copy.
-    pub strays: Vec<DraftKey>,
+    /// The uploads that may have left a copy.
+    pub strays: Vec<UploadTry>,
 }
 
 impl Servers {
@@ -120,7 +120,7 @@ impl Servers {
         Forgotten {
             scopes: self.forget_progress(|key| key.0 == account),
             doomed: self.doomed.extract_if(.., |key, _| key.0 == account).map(|(key, _)| key).collect(),
-            strays: self.strays.extract_if(.., |key, _| key.0 == account).map(|(key, _)| key).collect(),
+            strays: self.strays.extract_if(.., |key, _| key.account == account).map(|(key, _)| key).collect(),
         }
     }
 

@@ -9,11 +9,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Body, Deed, DeedId, Deletion, Draft, DraftId, Leftover, Mailbox, MailboxId, Message, MessageId,
-    OutboxId, Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload,
+    Account, AccountId, Body, Deed, DeedId, Deletion, Draft, Leftover, Mailbox, MailboxId, Message, MessageId,
+    OutboxId, Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload, UploadTry,
 };
-
-use super::strays::DraftKey;
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
 /// meanwhile: the store keeps neither itself, so each waits here until it is taken.
@@ -32,7 +30,7 @@ pub(super) struct Journal {
     /// The deeds noted or over.
     pub deeds: BTreeSet<DeedId>,
     /// The drafts whose uploads may have left a copy on their server, or no longer may.
-    pub strays: BTreeSet<DraftKey>,
+    pub strays: BTreeSet<UploadTry>,
     /// The accounts whose secret was listed to forget, or is listed no more.
     pub secrets_to_forget: BTreeSet<AccountId>,
 }
@@ -106,8 +104,8 @@ pub struct Changes {
     progress: BTreeMap<ScopeKey, Option<Progress>>,
     doomed: BTreeMap<NameKey, Option<Deletion>>,
     deeds: BTreeMap<DeedId, Option<Deed>>,
-    /// When the last upload of each went that may have left a copy; none once none may have.
-    strays: BTreeMap<DraftKey, Option<Timestamp>>,
+    /// When each upload that may have left a copy went or was lost; none once it may have no more.
+    strays: BTreeMap<UploadTry, Option<Timestamp>>,
     /// Whether each account's secret is now listed to forget.
     secrets_to_forget: BTreeMap<AccountId, bool>,
     /// The last id a mailbox was given, where accounts are among them.
@@ -294,16 +292,15 @@ impl Changes {
         self.deeds.iter().filter(|(_, deed)| deed.is_none()).map(|(id, _)| *id)
     }
 
-    /// Drafts written here whose uploads may have left a copy on their account's server that no one
-    /// here was told of, each with when the last went.
-    pub fn strays(&self) -> impl Iterator<Item = (AccountId, &DraftId, Timestamp)> {
-        self.strays.iter().filter_map(|((account, draft), since)| Some((*account, draft, (*since)?)))
+    /// Uploads of drafts written here that may have left a copy on their account's server that no one
+    /// here was told of, each with when it went or was lost.
+    pub fn strays(&self) -> impl Iterator<Item = (&UploadTry, Timestamp)> {
+        self.strays.iter().filter_map(|(upload, since)| Some((upload, (*since)?)))
     }
 
-    /// Drafts whose uploads left no such copy, or none that is there any more, or whose account is
-    /// gone.
-    pub fn no_strays(&self) -> impl Iterator<Item = (AccountId, &DraftId)> {
-        self.strays.iter().filter(|(_, since)| since.is_none()).map(|((account, draft), _)| (*account, draft))
+    /// Uploads that left no such copy, or none that is there any more, or whose account is gone.
+    pub fn no_strays(&self) -> impl Iterator<Item = &UploadTry> {
+        self.strays.iter().filter(|(_, since)| since.is_none()).map(|(upload, _)| upload)
     }
 
     /// Accounts not here whose secret the system's credential store may still keep, newly listed
@@ -386,7 +383,7 @@ impl Changes {
         self.deeds.insert(id, deed);
     }
 
-    pub(super) fn record_stray(&mut self, stray: DraftKey, since: Option<Timestamp>) {
+    pub(super) fn record_stray(&mut self, stray: UploadTry, since: Option<Timestamp>) {
         self.strays.insert(stray, since);
     }
 

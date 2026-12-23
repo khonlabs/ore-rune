@@ -11,6 +11,7 @@
 mod describing;
 mod failing;
 mod finding;
+pub(crate) mod in_step;
 mod listing;
 mod routes;
 mod sending;
@@ -78,6 +79,10 @@ struct State {
     /// How many requests of a batch Graph runs, turning the rest away as too many at once: all, for
     /// none.
     at_once: Option<usize>,
+    /// MAPI properties can be set on drafts only.
+    only_drafts_properties: bool,
+    /// What Exchange drops of a draft as it is made.
+    drops: Vec<Dropped>,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -94,6 +99,15 @@ struct Folder {
     searches: bool,
 }
 
+/// A header of a draft made from MIME that Exchange may not keep: Microsoft doesn't say of either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dropped {
+    /// `X-Ore-Draft-ID`, as one it keeps of mail that was delivered alone.
+    DraftId,
+    /// Its Message-ID, for one of its own.
+    MessageId,
+}
+
 /// A message as Graph keeps it.
 struct Kept {
     folder: String,
@@ -106,6 +120,8 @@ struct Kept {
     submitted: bool,
     /// What was last done with it (PidTagLastVerbExecuted): 102 answered, 104 forwarded.
     verb: Option<i64>,
+    /// The icon it is shown by (PidTagIconIndex): 261 answered, 262 forwarded.
+    icon: Option<i64>,
     /// Outlook kept the `X-Ore-Draft-ID` it was made with.
     names_draft: bool,
     /// The files added to it after it was made.
@@ -189,6 +205,8 @@ impl Graph {
             asked: Vec::new(),
             failures: Vec::new(),
             at_once: None,
+            only_drafts_properties: false,
+            drops: Vec::new(),
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -245,6 +263,7 @@ impl Graph {
             draft: false,
             submitted: false,
             verb: None,
+            icon: None,
             names_draft: true,
             files: Vec::new(),
         };
@@ -269,6 +288,12 @@ impl Graph {
     /// Has draft `id` say `source` instead, as another device writing on in it does: it keeps its id.
     pub fn rewrite(&self, id: &str, source: &[u8]) {
         self.lock().change(id, &["subject", "bodyPreview", "toRecipients"], |kept| kept.source = source.to_vec());
+    }
+
+    /// Has message `id` be another version, nothing of it changed, as something Exchange does of its own
+    /// accord may.
+    pub fn touch(&self, id: &str) {
+        self.lock().change(id, &["changeKey"], |_| {});
     }
 
     /// Notes that message `id` was answered (102) or forwarded (104), as another device does.
@@ -318,6 +343,22 @@ impl Graph {
     /// What was last done with message `id`: 102 answered, 104 forwarded.
     pub fn verb_of(&self, id: &str) -> Option<i64> {
         self.lock().messages.get(id).and_then(|kept| kept.verb)
+    }
+
+    /// The icon message `id` is shown by: 261 answered, 262 forwarded.
+    pub fn icon_of(&self, id: &str) -> Option<i64> {
+        self.lock().messages.get(id).and_then(|kept| kept.icon)
+    }
+
+    /// Has MAPI properties be set on drafts only, as one of Microsoft's pages has it and another
+    /// doesn't.
+    pub fn keep_properties_of_drafts_only(&self) {
+        self.lock().only_drafts_properties = true;
+    }
+
+    /// Has every draft made from now on lose what `dropped` names.
+    pub fn drop_of_drafts(&self, dropped: &[Dropped]) {
+        self.lock().drops = dropped.to_vec();
     }
 
     pub fn source_of(&self, id: &str) -> Option<Vec<u8>> {
@@ -476,7 +517,7 @@ impl Http for Graph {
             });
         }
         state.asked.push(request.clone());
-        let met = failing::meet(&mut state.failures, &request.url, false);
+        let met = failing::meet(&mut state.failures, request, false);
         if let Some(met) = met {
             if met.done {
                 routes::answer(&mut state, request);

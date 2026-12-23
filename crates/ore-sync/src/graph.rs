@@ -18,6 +18,7 @@ mod api;
 mod attaching;
 mod batch;
 mod changing;
+mod drafts;
 mod folders;
 mod gate;
 mod making;
@@ -35,15 +36,15 @@ mod watching;
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, Left, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, Secret,
-    ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, Left, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
+    Secret, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
 use ore_oauth::{AccessTokens, Client, Identity};
 
 use crate::session::mailbox_scopes;
-use crate::{Prepared, SendError, Session, Settled, Timer, Transport, Unfinished};
+use crate::{Answered, Prepared, SendError, Session, Settled, Timer, Transport, Unfinished};
 use api::Api;
 use folders::Folders;
 pub use watching::GraphWatch;
@@ -157,11 +158,11 @@ impl Session for GraphSession {
         reading::older(&api, self.folders()?, folder(scope)?, state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, call: &Call) -> Answered {
         changing::perform(&self.api, call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         changing::save_draft(&self.api, save, message)
     }
 

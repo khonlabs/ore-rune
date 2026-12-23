@@ -56,7 +56,7 @@ const EARLIER: usize = 20;
 pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Result<(), ServerError> {
     let messages = match &call.work {
         Work::Change(_) => Cow::Borrowed(&call.references),
-        Work::DeleteForever => Cow::Owned(delete_drafts(api, &call.references)?),
+        Work::DeleteForever | Work::LetGo(_) => Cow::Owned(delete_drafts(api, &call.references)?),
     };
     let relabel = Relabel::of(&call.work, labels.listed()?);
     let refused = match relabel.make(api, &messages) {
@@ -81,7 +81,7 @@ struct Relabel {
 impl Relabel {
     fn of(work: &Work, labels: &[Label]) -> Self {
         let change = match work {
-            Work::DeleteForever => {
+            Work::DeleteForever | Work::LetGo(_) => {
                 return Self { add: vec![TRASH.to_owned()], remove: vec![SPAM.to_owned(), INBOX.to_owned()] };
             }
             Work::Change(change) => change,

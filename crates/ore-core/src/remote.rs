@@ -65,12 +65,44 @@ name!(
     SearchToken
 );
 name!(
-    /// What a draft says and carries on a server that changes drafts in place
-    /// ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)), in the
-    /// provider's own words: another whenever it is changed, whether in what it says or only in how
-    /// it stands.
+    /// Which version of a draft a server that changes drafts in place has
+    /// ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): the server's
+    /// own mark, without a space in it, which is another whenever anything of the draft changes, were it
+    /// how it is flagged or something the server did itself; and, where the draft was read whole, what
+    /// it says and carries, in the provider's own words ([`saying`](Self::saying)).
     DraftVersion
 );
+
+impl DraftVersion {
+    /// This version, read whole: it says and carries what `says` stands for, which is the same of two
+    /// versions that a person writing on finds the same.
+    pub fn saying(&self, says: impl fmt::Display) -> Self {
+        Self::new(format!("{} {says}", self.mark()))
+    }
+
+    /// Whether this version says and carries what `other` does: none when that can't be told, the server
+    /// having marked them apart and one never having been read whole.
+    pub fn says_as(&self, other: &Self) -> Option<bool> {
+        match (self.says(), other.says()) {
+            (Some(one), Some(other)) => Some(one == other),
+            _ => self.is_marked_as(other).then_some(true),
+        }
+    }
+
+    /// Whether nothing at all changed of the draft between this version and `other`.
+    pub(crate) fn is_marked_as(&self, other: &Self) -> bool {
+        self.mark() == other.mark()
+    }
+
+    /// What it says and carries, where it was read whole.
+    pub(crate) fn says(&self) -> Option<&str> {
+        self.as_str().split_once(' ').map(|(_, says)| says)
+    }
+
+    fn mark(&self) -> &str {
+        self.as_str().split_once(' ').map_or(self.as_str(), |(mark, _)| mark)
+    }
+}
 
 /// What one sync reads: the whole account at once (Gmail's history, the demo server), or one of
 /// its mailboxes (an IMAP folder).
@@ -349,10 +381,10 @@ pub struct ServerCopy {
     pub flags: Flags,
     /// What it says, in its server's words, of a draft written here that the server would change in
     /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): none
-    /// until the server lists it since its latest save was uploaded.
+    /// where the server wasn't heard say so since its latest save was uploaded.
     pub wording: Option<Wording>,
     /// Which version of a draft its server changes in place this is: what was read of another is no
-    /// longer what it says.
+    /// longer what it says. Of a draft written here, the last that was known to say what Ore uploaded.
     pub version: Option<DraftVersion>,
 }
 
@@ -372,7 +404,7 @@ impl Wording {
         &self.0
     }
 
-    pub(crate) fn of(header: &Header) -> Self {
+    pub fn of(header: &Header) -> Self {
         let named = |addresses: &[Address]| addresses.iter().map(|to| to.email.as_str()).collect::<Vec<_>>().join(" ");
         let lines =
             [named(&header.to), named(&header.cc), named(&header.bcc), header.subject.clone(), header.preview.clone()];

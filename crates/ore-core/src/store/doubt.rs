@@ -225,10 +225,10 @@ impl MailStore {
             let key = (account, reference.clone());
             let Some(stage) = self.servers.doubts.get_mut(&key).and_then(Doubt::stage_mut) else { continue };
             match outcome {
-                Outcome::Later => {
+                Outcome::Later | Outcome::Elsewhere => {
                     step(stage, Event::Later(now));
                 }
-                Outcome::Done { .. } | Outcome::Refused => {
+                Outcome::Done { .. } | Outcome::Gone | Outcome::Refused => {
                     self.servers.doubts.remove(&key);
                 }
             }
