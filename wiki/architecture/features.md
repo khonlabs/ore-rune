@@ -11,7 +11,7 @@ feature ทุกตัวหน้าตาเดียวกัน:
 pub trait SidebarHost: 'static {               // สิ่งที่ feature ต้องการจาก app — เท่านั้น
     fn store(&self) -> &MailStore;
     fn selected_scope(&self) -> Scope;
-    fn select_scope(&mut self, scope: Scope, tx: &mut Tx);
+    fn select_scope(&mut self, scope: Scope);
 }
 
 pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El   // generic เฉพาะที่ขอบ callback ของ El
@@ -19,7 +19,7 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 
 (`SidebarHost` จริงมี `arrangement` / `arrangement_mut` / `keep_arrangement` ด้วย ดู [Sidebar](../app/sidebar.md))
 
-- handler ใน view เป็น `move |host: &mut H, tx| host.select_scope(scope, tx)` — feature ไม่รู้ว่า `H` คือ `App`
+- handler ใน view เป็น `move |host: &mut H, _| host.select_scope(scope)` — feature ไม่รู้ว่า `H` คือ `App`
 - state ที่เป็นของ feature เอง (เมื่อมี) อยู่ใน struct ของ feature แล้ว host trait คืน `&FooState` / `&mut FooState`
 - feature ไม่รู้จักกัน app เป็นคนประกอบ: `outbox::view` คืน El ที่ `shell/view.rs` ส่งให้ `sidebar::view` เป็น footer;
   overlay ของแต่ละ feature (`composer::overlays`, `outbox::overlays`, `settings::overlay`, `accounts::overlay`) วางใน layer

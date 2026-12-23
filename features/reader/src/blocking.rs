@@ -5,7 +5,7 @@
 
 use ore_core::{Action, MailIntent, Message, MessageId};
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Tx, row};
+use rune::{El, row};
 use rune_kit::{Button, Callout, ControlSize, MenuItem};
 
 use crate::{ReaderHost, triage};
@@ -54,7 +54,7 @@ pub(crate) fn banner<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme
     if !store.is_junk(message) {
         let junk = Button::new("Move to Junk")
             .control_size(ControlSize::Small)
-            .on_press(move |host: &mut H, tx: &mut Tx| host.apply_to_rows(MailIntent::one(Action::MarkJunk, id), tx))
+            .on_press(move |host: &mut H| host.apply_to_rows(MailIntent::one(Action::MarkJunk, id)))
             .build(k)
             .key(format!("reader-blocked-junk-{}", id.0));
         buttons = buttons.child(junk);

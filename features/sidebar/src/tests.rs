@@ -43,7 +43,7 @@ impl SidebarHost for Host {
         self.scope
     }
 
-    fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
+    fn select_scope(&mut self, scope: Scope) {
         self.scope = scope;
     }
 

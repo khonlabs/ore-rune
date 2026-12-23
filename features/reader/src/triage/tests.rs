@@ -13,7 +13,7 @@ fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
 
 fn run_now(rt: &mut Runtime<Host>, command: Command) -> bool {
     let mut ran = false;
-    rt.update(|host, tx| ran = run(host, command, tx));
+    rt.update(|host, _| ran = run(host, command));
     settle(rt);
     ran
 }
@@ -209,7 +209,7 @@ fn a_conversation_in_trash_is_deleted_whole_but_for_what_was_put_back_meanwhile(
     let shown = whole.len();
     let ask = |rt: &mut Runtime<Host>| {
         let mut ran = false;
-        rt.update(|host, tx| ran = run_on(host, Command::DeleteForever, &[received], tx));
+        rt.update(|host, _| ran = run_on(host, Command::DeleteForever, &[received]));
         settle(rt);
         assert!(ran && rt.find("reader-delete-dialog").is_some());
     };

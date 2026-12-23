@@ -7,7 +7,7 @@
 
 use ore_core::{Action, Labeled, MailIntent, Mailbox, MailboxId, Message, MessageId};
 use ore_ui::{icons, space};
-use rune::{El, Tx, icon, row};
+use rune::{El, icon, row};
 use rune_kit::{Kit, Menu, MenuItem};
 
 use crate::triage::{self, Command, Extent};
@@ -55,9 +55,9 @@ pub(crate) fn items<H: ReaderHost>(
                 .key(format!("{prefix}-{}", label.id.0))
                 .lead(lead(label, k))
                 .checked(labeled == Labeled::Every)
-                .on_select_tx(move |host: &mut H, tx: &mut Tx| {
+                .on_select(move |host: &mut H| {
                     triage::dismiss(host);
-                    extent.apply(host, intent.clone(), tx);
+                    extent.apply(host, intent.clone());
                 });
             match labeled {
                 Labeled::Some => item.description("On some"),

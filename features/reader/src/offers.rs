@@ -71,7 +71,7 @@ pub(crate) fn act_for(press: Press<'_>, tx: &Tx) -> Option<Act> {
 pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
     match act {
         Act::Answer(answer) => answer::answer(host, answer),
-        Act::Run(command) => triage::run(host, command, tx),
+        Act::Run(command) => triage::run(host, command),
         Act::ExpandAll => conversation::expand_all(host, true),
         Act::CollapseAll => conversation::expand_all(host, false),
         Act::Summarize => summary::ask_or_set_up(host),

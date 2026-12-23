@@ -5,7 +5,7 @@
 
 use ore_core::{Action, Category, MailIntent, MailboxRole, Message, MessageId};
 use ore_ui::icons;
-use rune::{Icon, Tx};
+use rune::Icon;
 use rune_kit::MenuItem;
 
 use crate::ReaderHost;
@@ -26,9 +26,9 @@ pub(crate) fn items<H: ReaderHost>(host: &H, messages: &[&Message], prefix: &str
                 .key(format!("{prefix}-{}", category.name()))
                 .icon(glyph(category))
                 .checked(messages.iter().all(|message| store.tab_of(message, tabs) == category))
-                .on_select_tx(move |host: &mut H, tx: &mut Tx| {
+                .on_select(move |host: &mut H| {
                     triage::dismiss(host);
-                    host.apply(intent.clone(), tx);
+                    host.apply(intent.clone());
                 })
         })
         .collect()

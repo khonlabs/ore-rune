@@ -81,10 +81,10 @@ impl Extent {
     }
 
     /// Has the host carry out `intent`, this far.
-    pub(crate) fn apply<H: ReaderHost>(self, host: &mut H, intent: MailIntent, tx: &mut Tx) {
+    pub(crate) fn apply<H: ReaderHost>(self, host: &mut H, intent: MailIntent) {
         match self {
-            Self::Rows => host.apply_to_rows(intent, tx),
-            Self::Messages => host.apply(intent, tx),
+            Self::Rows => host.apply_to_rows(intent),
+            Self::Messages => host.apply(intent),
         }
     }
 }
@@ -168,17 +168,17 @@ pub(crate) fn offer(
 
 /// Runs `command` on the chosen messages. False when none is chosen, or the command has nothing
 /// to do with them: Delete Forever on mail that is kept, Move to… with nowhere to go.
-pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
+pub fn run<H: ReaderHost>(host: &mut H, command: Command) -> bool {
     let chosen: Vec<MessageId> = chosen(host).iter().map(|m| m.id).collect();
-    run_on(host, command, &chosen, tx)
+    run_on(host, command, &chosen)
 }
 
 /// Runs `command` on `messages`, chosen or not, which stand for rows of the list: what a context menu
 /// opened on them does, and a row's own buttons. It goes as far into the conversation each lies in as
 /// what it does goes ([`MailStore::reach`]). False when none is in the store, or the command has
 /// nothing to do with them.
-pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
-    run_within(host, Extent::Rows, command, messages, tx)
+pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId]) -> bool {
+    run_within(host, Extent::Rows, command, messages)
 }
 
 /// Runs `command` on `messages`, as far into their conversations as `extent` says: Mute always on
@@ -188,13 +188,12 @@ pub(crate) fn run_within<H: ReaderHost>(
     extent: Extent,
     command: Command,
     messages: &[MessageId],
-    tx: &mut Tx,
 ) -> bool {
     let extent = if command == Command::Mute { Extent::Rows } else { extent };
     let messages = newest_first(host.store(), messages.iter().copied());
     match outcome(host.store(), command, &messages, &extent.marked(host, &messages)) {
         Outcome::Apply(intent) => {
-            extent.apply(host, intent, tx);
+            extent.apply(host, intent);
             true
         }
         Outcome::Ask(asking) => {
@@ -368,8 +367,8 @@ pub(crate) fn marking(marked: &[Vec<&Message>]) -> [Filing; 2] {
 /// The toolbar's button that runs `command`; its tooltip names the key that does too.
 pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, single_keys: bool, k: &Kit) -> El {
     let mut button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press(
-        move |host: &mut H, tx: &mut Tx| {
-            run(host, command, tx);
+        move |host: &mut H| {
+            run(host, command);
         },
     );
     if let Some(hint) = keys(command).hint(single_keys) {
@@ -417,7 +416,7 @@ pub(crate) fn move_items<H: ReaderHost>(
             MenuItem::new(target.title())
                 .key(format!("{prefix}-{}", to.0))
                 .lead(mailbox_lead(target, k))
-                .on_select_tx(move |host: &mut H, tx: &mut Tx| move_to(host, extent, &moved, to, tx))
+                .on_select(move |host: &mut H| move_to(host, extent, &moved, to))
         })
         .collect()
 }
@@ -446,10 +445,10 @@ fn mailbox_icon(role: MailboxRole) -> &'static Icon {
 
 /// Moves `messages` to `to`, as far into their conversations as `extent` says: what `to` is for is
 /// done to them, as dropping them on it in the sidebar does ([`MailStore::move_to`]).
-fn move_to<H: ReaderHost>(host: &mut H, extent: Extent, messages: &[MessageId], to: MailboxId, tx: &mut Tx) {
+fn move_to<H: ReaderHost>(host: &mut H, extent: Extent, messages: &[MessageId], to: MailboxId) {
     dismiss(host);
     if let Some(intent) = host.store().move_to(messages, to, host.scope()) {
-        extent.apply(host, intent, tx);
+        extent.apply(host, intent);
     }
 }
 
@@ -498,17 +497,12 @@ fn delete_dialog<H: ReaderHost>(messages: &[&Message], k: &Kit, layer: &mut Vec<
         stay: Answer { says: "Cancel", key: "reader-delete-cancel", variant: ButtonVariant::Submit },
         stay_first: false,
     }
-    .build(
-        k,
-        move |host: &mut H, tx: &mut Tx| delete_forever(host, &ids, tx),
-        |host: &mut H, _: &mut Tx| dismiss(host),
-        layer,
-    );
+    .build(k, move |host: &mut H| delete_forever(host, &ids), |host: &mut H, _: &mut Tx| dismiss(host), layer);
 }
 
-fn delete_forever<H: ReaderHost>(host: &mut H, messages: &[MessageId], tx: &mut Tx) {
+fn delete_forever<H: ReaderHost>(host: &mut H, messages: &[MessageId]) {
     dismiss(host);
-    host.apply(MailIntent::new(Action::DeleteForever, messages.iter().copied()), tx);
+    host.apply(MailIntent::new(Action::DeleteForever, messages.iter().copied()));
 }
 
 #[cfg(test)]

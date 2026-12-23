@@ -93,7 +93,7 @@ impl MessageListHost for Host {
         self.conversations
     }
 
-    fn act(&mut self, row: MessageId, act: RowAct, _: &mut rune::Tx) {
+    fn act(&mut self, row: MessageId, act: RowAct) {
         self.acts.push((row, act));
     }
 

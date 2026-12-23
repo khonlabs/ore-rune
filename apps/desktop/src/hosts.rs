@@ -308,7 +308,7 @@ impl MessageListHost for App {
         self.choices.group_conversations
     }
 
-    fn act(&mut self, row: MessageId, act: RowAct, tx: &mut Tx) {
+    fn act(&mut self, row: MessageId, act: RowAct) {
         let messages = message_list::stood_for(self, [row]);
         let command = match act {
             RowAct::Archive => reader::Command::Archive,
@@ -323,7 +323,7 @@ impl MessageListHost for App {
                 reader::Command::MarkImportant(!message_list::marked_together(self, [row]).iter().any(important))
             }
         };
-        reader::run_on(self, command, &messages, tx);
+        reader::run_on(self, command, &messages);
     }
 
     fn menu_messages(&self) -> &[MessageId] {
@@ -470,11 +470,11 @@ impl ReaderHost for App {
         self.make_choice(Choice::ConversationView(view));
     }
 
-    fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
+    fn apply(&mut self, intent: MailIntent) {
         self.perform(intent);
     }
 
-    fn apply_to_rows(&mut self, intent: MailIntent, _: &mut Tx) {
+    fn apply_to_rows(&mut self, intent: MailIntent) {
         self.perform_on_rows(intent);
     }
 

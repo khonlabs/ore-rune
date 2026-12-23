@@ -9,7 +9,7 @@
 use ore_core::later::Snooze;
 use ore_core::{Action, MailIntent, Message, MessageId};
 use ore_ui::{Scheme, format, icons};
-use rune::{El, PointerPress, Tx, el};
+use rune::{El, PointerPress, el};
 use rune_kit::{Kit, Menu, MenuItem};
 
 use crate::triage::{self, Command, Extent};
@@ -62,9 +62,9 @@ pub(crate) fn items<H: ReaderHost>(messages: &[MessageId], extent: Extent, prefi
             MenuItem::new(snooze.title())
                 .key(format!("reader-{prefix}-{}", key(snooze)))
                 .description(format::coming(until, now))
-                .on_select_tx(move |host: &mut H, tx: &mut Tx| {
+                .on_select(move |host: &mut H| {
                     triage::dismiss(host);
-                    extent.apply(host, intent.clone(), tx);
+                    extent.apply(host, intent.clone());
                 })
         })
         .collect()

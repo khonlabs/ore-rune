@@ -364,7 +364,7 @@ fn what_is_done_to_a_conversation_while_it_is_asked_about_is_done_to_what_comes(
     rt.update(|app, tx| {
         app.open_message(answer);
         app.look_up_threads(tx.clock());
-        app.act(answer, RowAct::Archive, tx);
+        app.act(answer, RowAct::Archive);
         assert_ne!(app.selection.open(), Some(answer), "the next conversation opened");
     });
     settle(&mut rt, &woken);
@@ -398,7 +398,7 @@ fn what_is_undone_before_the_server_answers_isnt_done_to_what_comes() {
     list(&mut rt, &woken, MailboxRole::Inbox);
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     rt.update(|app, tx| {
-        app.act(answer, RowAct::Archive, tx);
+        app.act(answer, RowAct::Archive);
         app.look_up_threads(tx.clock());
         assert!(app.undo(0.0));
     });
@@ -685,7 +685,7 @@ fn open_in(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, messa
 
 /// Does `act` to the row of `message`, from a button of its own.
 fn act(rt: &mut Runtime<App>, message: MessageId, act: RowAct) {
-    rt.update(|app, tx| app.act(message, act, tx));
+    rt.update(|app, _| app.act(message, act));
 }
 
 /// The conversations asked about or to be, in order.
