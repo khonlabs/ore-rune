@@ -204,3 +204,13 @@ fn an_event_carried_into_a_month_week_takes_the_first_row_free_on_its_days() {
     assert_eq!(crowded.free_row(1, 1, 2, &id("moved")), None, "the trip and \"N more\" take Tuesday's two rows");
     assert_eq!(crowded.free_row(4, 4, 2, &id("moved")), Some(0));
 }
+
+#[test]
+fn an_event_as_a_day_without_a_midnight_begins_sits_at_its_own_hour() {
+    // Santiago's clocks go from midnight to 01:00 as 6 September 2026 begins.
+    let santiago = TimeZone::get("America/Santiago").unwrap();
+    let first_thing = EventTime::timed(at("2026-09-06T04:00:00Z"), at("2026-09-06T05:00:00Z"), None);
+    assert_eq!(grid_minutes(&first_thing, date(2026, 9, 6), &santiago), Some([60, 120]));
+    let through_it = EventTime::timed(at("2026-09-06T03:00:00Z"), at("2026-09-06T05:00:00Z"), None);
+    assert_eq!(grid_minutes(&through_it, date(2026, 9, 6), &santiago), Some([0, 120]));
+}
