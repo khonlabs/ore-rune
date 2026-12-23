@@ -1831,6 +1831,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-setup"
+version = "0.1.16"
+dependencies = [
+ "ore-update",
+ "winresource",
+]
+
+[[package]]
 name = "ore-smtp"
 version = "0.1.16"
 dependencies = [

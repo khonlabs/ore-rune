@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "apps/desktop",
+    "apps/setup",
     "crates/ore-ai",
     "crates/ore-calendar",
     "crates/ore-core",
@@ -151,7 +152,7 @@ socket2 = { version = "0.6", features = ["all"] }
 tempfile = "3"
 unicode-segmentation = "1"
 ureq = { version = "3.6", default-features = false }
-# Ore's icon and version in its Windows program (apps/desktop/build.rs).
+# Ore's icon and version in its Windows programs (apps/desktop/build.rs).
 winresource = { version = "0.1.34", default-features = false }
 # The system's web view, for mail shown as its sender laid it out (crates/ore-webview): WKWebView
 # and WebView2. Its defaults are WebKitGTK's on Linux, where Ore draws every message.

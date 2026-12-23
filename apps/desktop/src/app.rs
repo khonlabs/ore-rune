@@ -116,7 +116,7 @@ use welcome::Mark;
 use crate::shell::{self, MenuBar};
 
 /// Ore's id among the system's apps: where its files are kept is named after it.
-const APP_ID: &str = "com.khonlabs.ore";
+const APP_ID: &str = ore_update::BUNDLE_ID;
 /// The demo as the system knows it: its own app, beside the person's Ore.
 const DEMO_ID: &str = "com.khonlabs.ore.demo";
 

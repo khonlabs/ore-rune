@@ -7,11 +7,7 @@ use rune_update::trust::{MacTeamPolicy, SignatureMode, WindowsPublisherPolicy};
 use super::{CHANNEL, Copy, FEED, PUBLIC_KEYS, trust};
 
 fn copy() -> Copy {
-    Copy {
-        bundle_id: "com.khonlabs.ore".to_owned(),
-        version: "0.4.2".to_owned(),
-        updates: PathBuf::from("/tmp/ore-updates"),
-    }
+    Copy { version: "0.4.2".to_owned(), updates: PathBuf::from("/tmp/ore-updates") }
 }
 
 #[test]

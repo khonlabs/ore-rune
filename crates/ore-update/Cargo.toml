@@ -7,12 +7,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-rune-update.workspace = true
+# With its per-user installer for Windows, which a release is put together with on any system.
+rune-update = { workspace = true, features = ["win-install"] }
 
-# On Windows Ore installs itself (Rune's per-user installer) and registers as a mail app.
+# On Windows Ore registers as a mail app.
 [target.'cfg(windows)'.dependencies]
 rune-core.workspace = true
-rune-update = { workspace = true, features = ["win-install"] }
 
 [lints]
 workspace = true
