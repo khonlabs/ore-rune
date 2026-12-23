@@ -768,7 +768,7 @@ impl Default for App {
 }
 
 /// Whether this run asks for the demo: `--demo`, in a debug build. What ships has neither it nor the
-/// [`SCENES`], and leaves both out of its file.
+/// [`SCENES`] built on it.
 fn asks_for_demo() -> bool {
     cfg!(debug_assertions) && rune::extra_args().iter().any(|arg| arg == "--demo")
 }

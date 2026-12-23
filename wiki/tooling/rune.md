@@ -6,7 +6,7 @@ sources:
 
 # Bump Rune
 
-เกี่ยวข้อง: [Release](release.md)
+เกี่ยวข้อง: [ขนาดของแอป](size.md), [Release](release.md)
 
 1. ดู `git show <rev>:Cargo.toml` ใน repo Rune → เทียบรายการ `[patch.crates-io]`
 2. เปลี่ยน rev ทุกบรรทัดใน root `Cargo.toml` และใน `README.md` + toolchain ใน `rust-toolchain.toml` ให้ตรงกับ Rune

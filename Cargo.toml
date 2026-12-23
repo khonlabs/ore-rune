@@ -180,9 +180,9 @@ opt-level = 3
 [profile.dev.package.rune-deflate]
 opt-level = 3
 
-# What ships: one program, built for its size but for what runs in a tight loop, as Rune builds its own.
-# Less code to read from the disk and hold in memory, at no cost a person's hand can feel
-# (wiki/tooling/speed.md).
+# What ships: one program, built for its size but for what runs in a tight loop: the crates Rune builds
+# for speed itself, SQLite, laying out a page, and what goes through all of the mail
+# (wiki/tooling/size.md).
 [profile.release]
 opt-level = "s"
 lto = "fat"
@@ -191,6 +191,8 @@ incremental = false
 strip = "symbols"
 
 [profile.release.package.libsqlite3-sys]
+opt-level = 3
+[profile.release.package.ore-core]
 opt-level = 3
 [profile.release.package.ore-layout]
 opt-level = 3
