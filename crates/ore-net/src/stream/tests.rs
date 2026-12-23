@@ -3,7 +3,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
-use super::{ConnectError, Hang, Wait, broke, connect};
+use super::{ConnectError, Hang, Wait, broke, connect, too_large};
 
 /// A server on this computer that runs `serve` on the one connection it takes: its port.
 fn local(serve: impl FnOnce(std::net::TcpStream) + Send + 'static) -> u16 {
@@ -137,4 +137,16 @@ fn a_connection_hung_up_from_another_thread_stops_waiting_at_once() {
     let read = waiting.join().unwrap();
     assert!(matches!(read, Ok(0) | Err(_)), "the wait ended without the server: {read:?}");
     handle.hang_up();
+}
+
+#[test]
+fn a_message_too_large_says_by_how_much() {
+    for (size, limit, why) in [
+        (31_200_000, 25_000_000, "The message is 31 MB, more than the 25 MB the server takes."),
+        (9_960_000, 2_500_000, "The message is 10 MB, more than the 2.5 MB the server takes."),
+        (36_700_160, 35_882_577, "The message is 37 MB, more than the 36 MB the server takes."),
+        (25_100_000, 25_000_000, "The message is a little larger than the 25 MB the server takes."),
+    ] {
+        assert_eq!(too_large(size, limit), why);
+    }
 }

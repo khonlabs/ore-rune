@@ -1,4 +1,4 @@
-use super::{dot_stuffed, goes_in_a_command};
+use super::{goes_in_a_command, size_of, write_data};
 use crate::testing::{client, sent};
 use crate::{Error, Reply};
 
@@ -56,6 +56,22 @@ fn addresses_outside_ascii_need_a_server_that_takes_them() {
     let mut client = crate::testing::client(&["SMTPUTF8"], "250 OK\r\n250 OK\r\n354 Go\r\n250 OK\r\n");
     client.send("me@example.com", &to(&["ploy@ตัวอย่าง.th"]), MESSAGE).unwrap();
     assert!(sent(&client).starts_with("MAIL FROM:<me@example.com> SMTPUTF8\r\nRCPT TO:<ploy@ตัวอย่าง.th>\r\n"));
+}
+
+/// A message attached to this one in letters of its own is never encoded, so the message is more
+/// than 7-bit text: the server is told, or it never goes (RFC 6152 §3).
+#[test]
+fn a_message_beyond_seven_bits_goes_only_where_it_is_taken() {
+    let message = "Subject: Hi\r\n\r\nสวัสดี\r\n".as_bytes();
+    let mut client = crate::testing::client(&["SIZE", "8bitmime"], "250 OK\r\n250 OK\r\n354 Go\r\n250 OK\r\n");
+    client.send("me@example.com", &to(&["a@example.com"]), message).unwrap();
+    assert_eq!(sent(&client).lines().next(), Some("MAIL FROM:<me@example.com> SIZE=35 BODY=8BITMIME"));
+    assert!(sent(&client).contains("\r\n\r\nสวัสดี\r\n.\r\n"), "as it is");
+
+    let mut client = crate::testing::client(&["SIZE"], "");
+    assert!(!client.takes_eight_bit());
+    assert!(matches!(client.send("me@example.com", &to(&["a@example.com"]), message), Err(Error::Unsendable(_))));
+    assert_eq!(sent(&client), "");
 }
 
 #[test]
@@ -149,10 +165,15 @@ fn one_message_follows_another() {
 
 #[test]
 fn dots_are_stuffed_and_lines_end_in_crlf() {
-    let stuffed = |message: &[u8]| dot_stuffed(message).0;
+    let stuffed = |message: &[u8]| {
+        let mut data = Vec::new();
+        write_data(message, &mut data).unwrap();
+        data
+    };
     assert_eq!(stuffed(b".start\r\nmid.dle\r\n..two\r\n"), b"..start\r\nmid.dle\r\n...two\r\n.\r\n");
     assert_eq!(stuffed(b"bare\nlf\n"), b"bare\r\nlf\r\n.\r\n");
     assert_eq!(stuffed(b"no end"), b"no end\r\n.\r\n");
+    assert_eq!(stuffed(b"one\r\n.two\nthree\r\n.\n\n.four"), b"one\r\n..two\r\nthree\r\n..\r\n\r\n..four\r\n.\r\n");
     assert_eq!(stuffed(b"a\rb\r\n"), b"a\rb\r\n.\r\n", "a lone CR is data");
     assert_eq!(stuffed(b"."), b"..\r\n.\r\n");
     assert_eq!(stuffed(b""), b".\r\n");
@@ -161,9 +182,9 @@ fn dots_are_stuffed_and_lines_end_in_crlf() {
 
 #[test]
 fn the_size_counts_the_message_not_its_stuffing() {
-    assert_eq!(dot_stuffed(b".a\r\n.b\r\n").1, 8);
-    assert_eq!(dot_stuffed(b"bare\nlf").1, 10, "each line ending counts as CRLF");
-    assert_eq!(dot_stuffed(b"").1, 0);
+    assert_eq!(size_of(b".a\r\n.b\r\n"), 8);
+    assert_eq!(size_of(b"bare\nlf"), 10, "each line ending counts as CRLF");
+    assert_eq!(size_of(b""), 0);
 }
 
 #[test]

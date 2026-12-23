@@ -14,29 +14,41 @@ pub const MAX_LINE: usize = 8 << 20;
 /// The most bytes one literal holds: a message whole, files and all.
 pub const MAX_LITERAL: usize = 256 << 20;
 
-/// Reads one response from `reader`, CRLF and literals included.
-pub(crate) fn read_response(reader: &mut impl BufRead) -> Result<Vec<u8>, Error> {
-    let mut response = Vec::new();
+/// A response as it came. Its literals are apart from its line, so that a message, files and all,
+/// is handed on as it was read, never copied.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Received {
+    /// Its line, CRLF included, as if nothing came between a literal's `{n}`, with the line end
+    /// after it, and the rest of the line.
+    pub line: Vec<u8>,
+    /// Each literal, with where in the line it came, in order.
+    pub literals: Vec<(usize, Vec<u8>)>,
+}
+
+/// Reads one response from `reader`.
+pub(crate) fn read_response(reader: &mut impl BufRead) -> Result<Received, Error> {
+    let mut response = Received::default();
     loop {
-        let start = response.len();
-        let read = reader.take(MAX_LINE as u64 + 1).read_until(b'\n', &mut response).map_err(broken)?;
+        let line = &mut response.line;
+        let start = line.len();
+        let read = reader.take(MAX_LINE as u64 + 1).read_until(b'\n', line).map_err(broken)?;
         if read == 0 {
             return Err(Error::Closed("The server closed the connection.".to_owned()));
         }
-        if !response.ends_with(b"\n") {
+        if !line.ends_with(b"\n") {
             return Err(if read > MAX_LINE {
                 Error::TooLarge
             } else {
                 Error::Closed("The server closed the connection mid-answer.".to_owned())
             });
         }
-        let Some(size) = announced_literal(&response[start..]) else { return Ok(response) };
+        let Some(size) = announced_literal(&line[start..]) else { return Ok(response) };
         if size > MAX_LITERAL {
             return Err(Error::TooLarge);
         }
-        let at = response.len();
-        response.resize(at + size, 0);
-        reader.read_exact(&mut response[at..]).map_err(broken)?;
+        let mut literal = vec![0; size];
+        reader.read_exact(&mut literal).map_err(broken)?;
+        response.literals.push((line.len(), literal));
     }
 }
 

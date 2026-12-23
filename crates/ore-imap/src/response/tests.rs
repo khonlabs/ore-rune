@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 
-use super::{Code, Condition, Data, Fetch, FetchItem, ListItem, Response, State, parse};
+use super::{Code, Condition, Data, Fetch, FetchItem, ListItem, Response, State};
+use crate::testing::parse;
 use crate::{Error, UidSet};
 
 fn untagged(line: &str) -> Data {
@@ -170,8 +171,18 @@ fn searches_give_their_numbers_and_modseq() {
 }
 
 #[test]
+fn a_status_says_how_large_a_message_the_mailbox_takes() {
+    let limit = |line: &str| match untagged(line) {
+        Data::Status(status) => (String::from_utf8(status.name).unwrap(), status.append_limit),
+        other => panic!("“{line}” is a status, not {other:?}"),
+    };
+    assert_eq!(limit("* STATUS INBOX (APPENDLIMIT 257890)\r\n"), ("INBOX".to_owned(), Some(257_890)));
+    assert_eq!(limit("* STATUS \"Sent Mail\" (MESSAGES 2 appendlimit NIL) \r\n"), ("Sent Mail".to_owned(), None));
+    assert_eq!(limit("* STATUS {4}\r\nSent (X-NEW (1 \"a\") APPENDLIMIT 0)\r\n"), ("Sent".to_owned(), Some(0)));
+}
+
+#[test]
 fn data_ore_doesnt_read_is_named() {
-    assert_eq!(untagged("* STATUS blurdybloop (MESSAGES 231 UIDNEXT 44292)\r\n"), Data::Other("STATUS".into()));
     assert_eq!(untagged("* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n"), Data::Other("NAMESPACE".into()));
 }
 

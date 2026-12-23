@@ -260,7 +260,7 @@ pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Resu
         return Err(gone());
     }
     let fetched = link.run(|client| client.uid_fetch(&UidSet::of([name.uid]), "(UID BODY.PEEK[])", None))?;
-    fetched.iter().find_map(|fetch| fetch.body("")).map(<[u8]>::to_vec).ok_or_else(gone)
+    fetched.into_iter().find_map(|fetch| fetch.into_body("")).ok_or_else(gone)
 }
 
 /// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them, filed

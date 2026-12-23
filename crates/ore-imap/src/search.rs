@@ -85,7 +85,7 @@ impl SearchKey {
     }
 
     /// `command` with this key after a space.
-    fn write(&self, command: Command) -> Command {
+    fn write<'a>(&self, command: Command<'a>) -> Command<'a> {
         match self {
             Self::All => command.arg("ALL"),
             Self::Text(text) => command.arg("TEXT").string(text.as_bytes()),

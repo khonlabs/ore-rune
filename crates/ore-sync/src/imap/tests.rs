@@ -141,6 +141,15 @@ fn a_message_goes_through_smtp_and_its_copy_is_filed_in_sent_once_bcc_and_all() 
 }
 
 #[test]
+fn a_copy_larger_than_the_server_takes_is_refused_before_any_of_it_goes() {
+    let (server, smtp) = (TestServer::new().offering("APPENDLIMIT=100"), TestSmtp::new(PASSWORD));
+    let filed = transport(&server, &smtp).file_sent(&sent_note(Address::email("anan@example.org")), &mailbox("Sent"));
+    assert!(matches!(&filed, Err(ServerError::Refused(why)) if why.contains("the server takes")), "{filed:?}");
+    assert!(server.uids("Sent").is_empty());
+    assert!(server.take_commands().iter().all(|command| !command.contains("APPEND")), "nothing was sent for nothing");
+}
+
+#[test]
 fn a_copy_a_server_filed_itself_is_left_as_it_is_and_one_only_like_it_is_another() {
     let (server, smtp) = (TestServer::new(), TestSmtp::new(PASSWORD));
     let message = sent_note(Address::email("anan@example.org"));

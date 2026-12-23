@@ -1,6 +1,6 @@
 //! IMAP for Ore: a client that speaks IMAP4rev1 (RFC 3501) with the extensions Ore reads mail
-//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE, IDLE, and Gmail's labels
-//! and conversations, X-GM-EXT-1) over any connection that reads and writes bytes. It knows nothing
+//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE, IDLE, APPENDLIMIT, and
+//! Gmail's labels and conversations, X-GM-EXT-1) over any connection that reads and writes bytes. It knows nothing
 //! of Ore's mail: it says what the server said, and the IMAP session in `ore-sync` makes Ore's
 //! sense of it.
 //!
@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+mod append;
 mod client;
 mod command;
 mod mailbox;
@@ -26,11 +27,14 @@ mod utf7;
 
 use std::fmt;
 
+use ore_net::stream;
+
+pub use append::Appended;
 pub use client::Client;
 pub use mailbox::Selected;
-pub use message::{Appended, Moved, Searched, Store};
+pub use message::{Moved, Searched, Store};
 pub use ore_net::stream::{Private, Wait};
-pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State};
+pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State, Status};
 pub use search::SearchKey;
 pub use structure::{Disposition, Single, Structure};
 pub use uids::{UidRange, UidSet};
@@ -51,6 +55,8 @@ pub enum Error {
     Garbled(String),
     /// The server's answer is bigger than Ore reads.
     TooLarge,
+    /// The message to file is `size` bytes, more than the `limit` the server takes: none of it went.
+    MessageTooLarge { size: u64, limit: u64 },
 }
 
 impl fmt::Display for Error {
@@ -63,6 +69,9 @@ impl fmt::Display for Error {
             Self::Refused(state) | Self::Rejected(state) => write!(f, "The server said: {}", state.text),
             Self::Garbled(at) => write!(f, "The server’s answer didn’t make sense. {at}"),
             Self::TooLarge => f.write_str("The server’s answer was too large to read."),
+            // As a server that takes none says it (RFC 7889 §2).
+            Self::MessageTooLarge { limit: 0, .. } => f.write_str("The server keeps no messages it is handed."),
+            Self::MessageTooLarge { size, limit } => f.write_str(&stream::too_large(*size, *limit)),
         }
     }
 }

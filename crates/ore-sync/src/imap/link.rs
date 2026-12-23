@@ -4,13 +4,13 @@
 //! ([`ServerError`]).
 
 use ore_core::{RemoteMailboxId, ServerError};
-use ore_imap::{Client, Code, Error, Private, Selected};
+use ore_imap::{Client, Code, Error, Private, Selected, Wait};
 
 use super::folders;
 
 /// How a session reaches its server: what makes a connection, private and signed in.
 pub trait Dial: Send {
-    type Connection: Private + Send;
+    type Connection: Private + Wait + Send;
 
     /// A connection to the server, private and signed in.
     fn dial(&mut self) -> Result<Client<Self::Connection>, ServerError>;
@@ -120,7 +120,7 @@ pub(super) fn failure(error: Error) -> ServerError {
             Some(Code::Unavailable) => ServerError::Unavailable(said),
             _ => ServerError::Refused(said),
         },
-        Error::Unsupported(_) | Error::TooLarge => ServerError::Refused(said),
+        Error::Unsupported(_) | Error::TooLarge | Error::MessageTooLarge { .. } => ServerError::Refused(said),
         Error::Garbled(_) => ServerError::Garbled(said),
     }
 }

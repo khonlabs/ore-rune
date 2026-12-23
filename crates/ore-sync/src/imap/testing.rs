@@ -193,6 +193,12 @@ impl TestServer {
         self
     }
 
+    /// The same server, offering `capability` as well.
+    pub(crate) fn offering(self, capability: &'static str) -> Self {
+        self.lock().capabilities.push(capability);
+        self
+    }
+
     /// A session with it, signed in with the password the account keeps.
     pub(crate) fn session(&self) -> ImapSession<TestDial> {
         self.session_with(keeping(Some(PASSWORD)))

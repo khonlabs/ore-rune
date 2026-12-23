@@ -1,6 +1,4 @@
-use jiff::Timestamp;
-
-use super::{Appended, Moved, Searched, Store, internal_date};
+use super::{Moved, Searched, Store};
 use crate::UidSet;
 use crate::testing::{client, sent};
 
@@ -152,31 +150,6 @@ fn deleting_expunges_the_whole_mailbox_where_the_server_cant_by_uid() {
     let mut client = client("", "a1 OK\r\na2 OK\r\n");
     client.uid_expunge(&UidSet::of([5])).unwrap();
     assert_eq!(sent(&client), "a1 UID STORE 5 +FLAGS.SILENT (\\Deleted)\r\na2 EXPUNGE\r\n");
-}
-
-#[test]
-fn append_files_a_message_flagged_and_dated() {
-    let mut client = client("LITERAL+ UIDPLUS", "a1 OK [APPENDUID 38505 3955] APPEND completed\r\n");
-    let date: Timestamp = "2026-02-07T03:04:05Z".parse().unwrap();
-    let appended = client.append(b"Drafts", &["\\Draft", "\\Seen"], Some(date), b"Subject: x\r\n\r\nHi").unwrap();
-    assert_eq!(
-        sent(&client),
-        "a1 APPEND \"Drafts\" (\\Draft \\Seen) \" 7-Feb-2026 03:04:05 +0000\" {16+}\r\nSubject: x\r\n\r\nHi\r\n"
-    );
-    assert_eq!(appended, Some(Appended { validity: 38505, uid: 3955 }));
-}
-
-#[test]
-fn append_without_flags_or_date() {
-    let mut client = client("", "+ Ready\r\na1 OK APPEND completed\r\n");
-    assert_eq!(client.append(b"Sent", &[], None, b"x").unwrap(), None);
-    assert_eq!(sent(&client), "a1 APPEND \"Sent\" {1}\r\nx\r\n");
-}
-
-#[test]
-fn internal_dates_pad_their_day_with_a_space() {
-    assert_eq!(internal_date("2026-12-25T23:59:59Z".parse().unwrap()), "25-Dec-2026 23:59:59 +0000");
-    assert_eq!(internal_date("2026-01-01T00:00:00Z".parse().unwrap()), " 1-Jan-2026 00:00:00 +0000");
 }
 
 #[test]

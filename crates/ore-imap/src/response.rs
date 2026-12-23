@@ -7,6 +7,7 @@ use jiff::Timestamp;
 
 use crate::Error;
 use crate::parse::Cursor;
+use crate::reader::Received;
 use crate::structure::{self, Structure};
 use crate::uids::{UidRange, UidSet};
 
@@ -96,7 +97,8 @@ pub enum Data {
         modseq: Option<u64>,
     },
     Fetch(Fetch),
-    /// Data Ore doesn't read (RECENT, LSUB, NAMESPACE, ID, STATUS, …), named.
+    Status(Status),
+    /// Data Ore doesn't read (RECENT, LSUB, NAMESPACE, ID, …), named.
     Other(String),
 }
 
@@ -109,6 +111,15 @@ pub struct ListItem {
     pub delimiter: Option<char>,
     /// Its name as the server writes it, which commands give back as it is.
     pub name: Vec<u8>,
+}
+
+/// What a mailbox is, chosen or not, as asked (STATUS): none of what the server didn't say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// The mailbox's name as the server writes it.
+    pub name: Vec<u8>,
+    /// The largest message it takes, in bytes (APPENDLIMIT); none too where it has no limit.
+    pub append_limit: Option<u64>,
 }
 
 /// What a FETCH said of one message.
@@ -203,6 +214,14 @@ impl Fetch {
             _ => None,
         })
     }
+
+    /// [`body`](Self::body), handed over whole: a message may be tens of megabytes.
+    pub fn into_body(self, section: &str) -> Option<Vec<u8>> {
+        self.items.into_iter().rev().find_map(|item| match item {
+            FetchItem::Body { section: sent, data: Some(data) } if sent.eq_ignore_ascii_case(section) => Some(data),
+            _ => None,
+        })
+    }
 }
 
 /// One item of a FETCH.
@@ -237,9 +256,9 @@ pub enum FetchItem {
     Unreadable,
 }
 
-/// Reads `bytes`, one whole response as the reader read it.
-pub fn parse(bytes: &[u8]) -> Result<Response, Error> {
-    let mut cursor = Cursor::new(bytes);
+/// What `received` says.
+pub(crate) fn parse(received: Received) -> Result<Response, Error> {
+    let mut cursor = Cursor::new(&received.line, received.literals);
     let response = if cursor.eat(b'+') {
         cursor.eat(b' ');
         Response::Continue(cursor.rest())
@@ -288,6 +307,10 @@ fn data(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
             list_item(cursor).map(Data::List)
         }
         "SEARCH" => search(cursor),
+        "STATUS" => {
+            cursor.space()?;
+            status(cursor).map(Data::Status)
+        }
         _ => {
             cursor.rest();
             Ok(Data::Other(kind))
@@ -404,6 +427,24 @@ fn list_item(cursor: &mut Cursor<'_>) -> Result<ListItem, Error> {
         cursor.skip_value()?;
     }
     Ok(ListItem { attributes, delimiter, name })
+}
+
+fn status(cursor: &mut Cursor<'_>) -> Result<Status, Error> {
+    let mut status = Status { name: cursor.astring()?, ..Status::default() };
+    cursor.space()?;
+    cursor.expect(b'(')?;
+    while !cursor.eat(b')') {
+        let item = cursor.atom()?.to_ascii_uppercase();
+        cursor.space()?;
+        match item.as_str() {
+            "APPENDLIMIT" => status.append_limit = if cursor.eat_word(b"NIL") { None } else { Some(cursor.number()?) },
+            _ => cursor.skip_value()?,
+        }
+        cursor.eat(b' ');
+    }
+    // Some servers write a space after it.
+    cursor.eat(b' ');
+    Ok(status)
 }
 
 fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
