@@ -215,6 +215,16 @@ pub fn working_button(k: &Kit, glyph: &'static Icon, working: bool) -> IconButto
     IconButton::from_el(glyph).variant(IconButtonVariant::GhostMuted)
 }
 
+/// A line that a list's foot tells, small and centred.
+pub fn note(k: &Kit, line: impl Into<String>) -> El {
+    text(line.into()).font(k.ty.small).color(k.c.text_muted).wrap().align(Align::Center)
+}
+
+/// A small spinner, read out as `label`.
+pub fn loader(k: &Kit, label: &str) -> El {
+    Loader::new().size(space::MD).color(k.c.icon_faint).build(k).label(label.to_owned())
+}
+
 /// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its
 /// height, ringed as it is: buttons that read as one row with tabs beside them, the calendar's
 /// ‹ Today › with its views. Each control is as tall as the track: `ControlSize::Large`.

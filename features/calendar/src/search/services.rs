@@ -7,9 +7,10 @@
 use ore_calendar::describe::list;
 use ore_calendar::sync::Searched;
 use ore_core::{AccountId, ServerError};
+use ore_ui::widgets::{loader, note};
 use ore_ui::{Scheme, space};
-use rune::{Align, El, col, row, text};
-use rune_kit::{Button, ControlSize, Kit, Loader};
+use rune::{El, col, row};
+use rune_kit::{Button, ControlSize, Kit};
 
 use crate::CalendarHost;
 
@@ -84,16 +85,6 @@ fn failure(name: &str, why: &ServerError) -> String {
 /// The name Ore shows for `account`.
 fn title<H: CalendarHost>(host: &H, account: AccountId) -> &str {
     host.accounts().iter().find(|shown| shown.id == account).map_or("an account", |shown| shown.title())
-}
-
-/// A line the foot tells, small and centred.
-fn note(k: &Kit, line: String) -> El {
-    text(line).font(k.ty.small).color(k.c.text_muted).wrap().align(Align::Center)
-}
-
-/// A small spinner, read out as `label`.
-fn loader(k: &Kit, label: &str) -> El {
-    Loader::new().size(space::MD).color(k.c.icon_faint).build(k).label(label.to_owned())
 }
 
 #[cfg(test)]

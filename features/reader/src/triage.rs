@@ -378,6 +378,16 @@ pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, single
     button.build(k).key(format!("reader-{key}"))
 }
 
+/// A menu of the toolbar's, called `label`, with nothing in it yet: the button that opens it runs
+/// `filing`'s command, as its key does.
+pub(crate) fn menu<H: ReaderHost>(host: &H, filing: Filing, label: &str, open: bool, k: &Kit) -> Menu {
+    Menu::new(format!("reader-{}", filing.0))
+        .label(label)
+        .trigger(button::<H>(filing, host.single_keys(), k))
+        .open(open)
+        .on_close(dismiss::<H>)
+}
+
 /// Move to…: a button that opens the list of the mailboxes the chosen messages, whose rows show
 /// `rows` whole, can be moved to, as the sidebar lists them. `None` when they can go nowhere together.
 pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>], k: &Kit) -> Option<Menu> {
@@ -387,19 +397,7 @@ pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Ve
     }
     let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
     let open = matches!(host.reader().asking, Some(Asking::MoveTo));
-    let mut trigger = IconButton::new(&icons::FOLDER)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Move to…")
-        .help("Move to…")
-        .on_press(|host: &mut H| host.reader_mut().asking = Some(Asking::MoveTo));
-    if let Some(hint) = keys(Command::MoveTo).hint(host.single_keys()) {
-        trigger = trigger.shortcut(hint);
-    }
-    let menu = Menu::new("reader-move")
-        .label("Move to")
-        .trigger(trigger.build(k).key("reader-move"))
-        .open(open)
-        .on_close(dismiss::<H>);
+    let menu = menu(host, ("move", &icons::FOLDER, "Move to…", Command::MoveTo), "Move to", open, k);
     Some(move_items::<H>(&targets, &ids, Extent::Rows, "move-to", k).into_iter().fold(menu, Menu::item))
 }
 

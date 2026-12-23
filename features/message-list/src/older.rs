@@ -5,8 +5,8 @@
 
 use ore_core::ServerError;
 use ore_ui::{Scheme, space, widgets};
-use rune::{Align, El, col, el};
-use rune_kit::{Button, ControlSize, Kit, Loader};
+use rune::{El, col, el};
+use rune_kit::{Button, ControlSize, Kit};
 
 use crate::{MessageListHost, near_end};
 
@@ -52,13 +52,7 @@ pub(crate) fn footer<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
             .w_full()
             .center()
             .gap(space::SM)
-            .child(
-                rune::text(format!("Couldn’t load older messages. {why}"))
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .align(Align::Center),
-            )
+            .child(widgets::note(k, format!("Couldn’t load older messages. {why}")))
             .child(try_again::<H>(k)),
     };
     col().key(FOOTER).w_full().center().px(space::MD).py(space::MD).child(content)
@@ -84,7 +78,7 @@ pub(crate) const FOOTER: &str = "message-older";
 
 /// A spinner saying that older messages are on their way.
 fn loader(k: &Kit) -> El {
-    Loader::new().size(space::MD).color(k.c.icon_faint).build(k).label("Loading older messages")
+    widgets::loader(k, "Loading older messages")
 }
 
 /// The button that asks the servers again for the older mail they couldn't give.
