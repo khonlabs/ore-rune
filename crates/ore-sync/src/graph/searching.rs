@@ -11,8 +11,8 @@
 use ore_core::search::{DateBound, Field, Term};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    Flags, MailboxRole, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch,
-    TimeZone, Timestamp,
+    Flags, MailboxRole, Reached, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
+    ServerSearch, TimeZone, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -83,7 +83,7 @@ pub(super) fn search(
         }
         if let Some((place, oldest)) = part.more {
             next.push(place);
-            page.frontier.push(oldest);
+            page.frontier.push(Reached::Hit(oldest));
         }
     }
     page.next = (!next.is_empty()).then(|| write_token(&next));

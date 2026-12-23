@@ -75,8 +75,8 @@ pub use outbox::{Phase, Queued, Receipt, SentCopy};
 pub use outgoing::{DraftId, Enclosed, Enclosure, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
 pub use platform::Platform;
 pub use remote::{
-    Applied, ChangeSet, Cursors, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchToken,
-    ServerCopy, Standing, Survey, SyncCursor, SyncScope, SyncState, Wording,
+    Applied, ChangeSet, Cursors, DraftVersion, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef,
+    SearchToken, ServerCopy, Standing, Survey, SyncCursor, SyncScope, SyncState, Wording,
 };
 pub use request::{Call, Deletion, Outcome, Request, Stage, Work};
 pub use scope::Scope;
@@ -84,7 +84,7 @@ pub use search::{Location, SearchQuery};
 pub use secret::Secret;
 pub use selection::{Carried, Selection};
 pub use server::{Protocol, Security, Server, Servers};
-pub use server_search::{SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
+pub use server_search::{Reached, SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
     AccountRecord, Changes, Deed, DeedId, Gathered, Gathering, MailStore, PendingWork, Saved, Seen, StoreError,
     TabCounts, Undo, base_subject, normalize_message_id,

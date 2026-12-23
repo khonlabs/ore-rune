@@ -1,17 +1,17 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
 
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Attachment, Attachments, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message,
-    MessageId, NewMessage, OutboxId, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
+    Account, AccountId, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, OutboxId,
+    Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
 };
 
 mod accounts;
 mod apply;
+mod contents;
 mod conversations;
 mod copies;
 mod deeds;
@@ -298,58 +298,6 @@ impl MailStore {
         joined.thread
     }
 
-    /// Takes `body` as `message`'s content, passing it on to whatever keeps bodies, which the
-    /// reader reads it from.
-    pub fn set_body(&mut self, message: MessageId, body: Body) -> Result<(), StoreError> {
-        if !self.messages.contains_key(&message) {
-            return Err(StoreError::UnknownMessage(message));
-        }
-        self.journal.bodies.insert(message, body);
-        self.revision += 1;
-        self.text_revision += 1;
-        Ok(())
-    }
-
-    /// Takes `files` as `message`'s own, as it reads whole, in place of whatever was known of them
-    /// from its server: they can then be kept, opened and saved.
-    pub fn read_files(&mut self, message: MessageId, files: Vec<Attachment>) -> Result<(), StoreError> {
-        let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
-        let read = Attachments::Read(files);
-        if known.attachments != read {
-            self.put(Message { attachments: read, ..known.clone() });
-        }
-        Ok(())
-    }
-
-    /// Whether what is known of `message`'s files falls short of what the message itself says of
-    /// them, and its server has it to be read whole. What is written here says them itself.
-    pub fn may_read_more(&self, message: MessageId) -> bool {
-        let read = |message: &Message| matches!(message.attachments, Attachments::Read(_));
-        self.messages.get(&message).is_some_and(|message| !read(message))
-            && self.server_copy(message).is_some()
-            && self.draft(message).is_none()
-    }
-
-    /// Takes `data` as the bytes of `message`'s file `part`, passing them on to whatever keeps
-    /// files, which they are read from when the person opens or saves the file. The store keeps
-    /// none itself, and shows nothing different for having them.
-    pub fn set_file(&mut self, message: MessageId, part: &str, data: Arc<[u8]>) -> Result<(), StoreError> {
-        self.attachment(message, part)?;
-        self.journal.files.insert((message, part.to_owned()), data);
-        Ok(())
-    }
-
-    /// `message`'s file or inline part `part`.
-    pub fn attachment(&self, message: MessageId, part: &str) -> Result<&Attachment, StoreError> {
-        let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
-        known
-            .attachments
-            .listed()
-            .iter()
-            .find(|attachment| attachment.part == part)
-            .ok_or_else(|| StoreError::UnknownPart { message, part: part.to_owned() })
-    }
-
     /// A number that moves on every change to what the store shows: equal revisions mean equal
     /// contents. What only its servers' copies, and what they are asked, hold changes no revision.
     pub fn revision(&self) -> u64 {
@@ -357,8 +305,8 @@ impl MailStore {
     }
 
     /// A number that moves when what search reads in place of a body changes: a message comes,
-    /// its preview changes, or its body comes. What was found in bodies at one text revision
-    /// holds until the next, whatever else changes (a message read, flagged or filed).
+    /// its preview changes, or its body comes or is forgotten. What was found in bodies at one text
+    /// revision holds until the next, whatever else changes (a message read, flagged or filed).
     pub fn text_revision(&self) -> u64 {
         self.text_revision
     }

@@ -418,7 +418,7 @@ fn described<D: Dial>(link: &mut Link<D>, uids: &[u32], extra: &str) -> Result<V
 /// one message refuses the whole command: the messages are asked about in halves then, down to the
 /// one it refuses, which is left out. Where it refuses each of several, it is the mailbox it can't
 /// read, and all of it is refused.
-fn fetch_each<D: Dial>(link: &mut Link<D>, uids: &UidSet, items: &str) -> Result<Vec<Fetch>, ServerError> {
+pub(super) fn fetch_each<D: Dial>(link: &mut Link<D>, uids: &UidSet, items: &str) -> Result<Vec<Fetch>, ServerError> {
     let asked: Vec<u32> = uids.uids().collect();
     let several = asked.len() > 1;
     let mut fetched = Vec::new();

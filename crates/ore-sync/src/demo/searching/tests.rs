@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    Attachment, Change, Flags, Header, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch,
-    SyncCursor, SyncScope, TimeZone, Timestamp,
+    Attachment, Change, Flags, Header, Reached, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
+    ServerSearch, SyncCursor, SyncScope, TimeZone, Timestamp,
 };
 
 use super::super::DemoServer;
@@ -93,14 +93,13 @@ fn a_page_lists_its_limit_of_new_hits_and_the_next_goes_on_below_them() {
     let mut pages = Vec::new();
     loop {
         let (parts, page) = search(&server, &asked);
-        let frontier: Vec<String> = page.frontier.iter().map(|hit| hit.as_str().to_owned()).collect();
-        pages.push((hits(&parts).join(" "), frontier));
+        pages.push((hits(&parts).join(" "), page.frontier));
         asked.after = page.next;
         if asked.after.is_none() {
             break;
         }
     }
-    let at = |hit: &str| vec![hit.to_owned()];
+    let at = |hit: &str| vec![Reached::Hit(reference(hit))];
     assert_eq!(pages, [("m5 m4".to_owned(), at("m4")), ("m3 m2".to_owned(), at("m2")), ("m1".to_owned(), Vec::new())]);
 }
 

@@ -49,6 +49,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V32)?),
     |c| Ok(c.execute_batch(V33)?),
     |c| Ok(c.execute_batch(V34)?),
+    |c| Ok(c.execute_batch(V35)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -710,6 +711,11 @@ WHERE upload.tries > 0;
 /// lost some: each is read again as it is next opened. A later step that sets it back to 0 has every
 /// message read again by an Ore that makes more of them.
 const V34: &str = "ALTER TABLE message ADD COLUMN files_read INTEGER NOT NULL DEFAULT 0;";
+
+/// Which version of a draft its server changes in place each copy is (ore_core's
+/// `ServerCopy::version`). NULL of all kept before: each is read again once its server next tells of
+/// it, as it may have changed unseen.
+const V35: &str = "ALTER TABLE server_copy ADD COLUMN version TEXT;";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

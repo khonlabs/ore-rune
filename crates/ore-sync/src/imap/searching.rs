@@ -1,6 +1,7 @@
 //! Searching an IMAP server, a mailbox at a time, in the order they are read, each by the keys its
 //! query comes to. A page lists at most its limit of hits new to Ore in each mailbox, newest first
-//! by UID; the hits Ore holds come with them, costing nothing. A hit past what sync has read of
+//! by UID; the hits Ore holds come with them, costing nothing. IMAP has no key for files: what the
+//! query asks of them is looked for in what the rest of it finds ([`files`]). A hit past what sync has read of
 //! its mailbox that Ore lacks is new mail, left for sync to bring, and a mailbox whose UIDs no
 //! longer hold what sync read is left until sync reads it anew. A mailbox the server won't search
 //! is passed over, unless it won't search any.
@@ -8,18 +9,24 @@
 //! Where the next page starts is written mailbox by mailbox: each with more to give, under its
 //! UIDVALIDITY, and the UID its next hits are below.
 
+use std::collections::HashSet;
+
 use ore_core::search::{Field, list_id};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    ChangeSet, Header, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
-    ServerSearch, SyncScope, Timestamp,
+    ChangeSet, Header, Reached, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken,
+    ServerError, ServerSearch, SyncScope, Timestamp,
 };
 use ore_imap::SearchKey;
+
+use files::Files;
 
 use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, Name};
 use super::reading::list;
 use crate::session::mailbox_scopes;
+
+mod files;
 
 /// Where a mailbox's next page starts: its UIDVALIDITY then, and the UID its next hits are below.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,11 +36,12 @@ pub(super) struct Place {
     below: u32,
 }
 
-/// A mailbox a search looks in: the keys it is searched by, how far sync has read it, and the
-/// scope what it lists goes under.
+/// A mailbox a search looks in: the keys it is searched by, what files are looked for in what they
+/// find, how far sync has read it, and the scope what it lists goes under.
 pub(super) struct Looked {
     pub mailbox: RemoteMailboxId,
     pub keys: Vec<SearchKey>,
+    pub files: Option<Files>,
     pub synced: Synced,
     pub scope: SyncScope,
 }
@@ -68,8 +76,40 @@ pub(super) type Lister<'l, D> =
 /// What a mailbox's page came to.
 struct Part {
     hits: SearchHits,
-    /// Where its next page starts, and the oldest hit this one covers, when it has more.
-    more: Option<(Place, RemoteRef)>,
+    /// Where its next page starts, and how far back this one looked, when it has more.
+    more: Option<(Place, Reached)>,
+}
+
+/// What a page covers of the messages a mailbox's server found.
+#[derive(Debug, Default)]
+struct Covered {
+    /// The hits among them, newest first, each with whether Ore holds it.
+    hits: Vec<(u32, bool)>,
+    /// The last it looked at, when it left some for the next page.
+    last: Option<Last>,
+}
+
+/// The last message a page looked at.
+#[derive(Debug)]
+struct Last {
+    uid: u32,
+    /// When it came, where the page asked: it may be no hit.
+    came: Option<Timestamp>,
+}
+
+impl Covered {
+    /// The first of `found`, up to `limit` new to Ore, all of them hits.
+    fn first(found: &[(u32, bool)], limit: usize) -> Self {
+        let mut new = 0;
+        let within = |&(_, known): &(u32, bool)| {
+            let room = new < limit;
+            new += usize::from(!known);
+            room
+        };
+        let hits: Vec<(u32, bool)> = found.iter().copied().take_while(within).collect();
+        let last = hits.last().filter(|_| hits.len() < found.len()).map(|&(uid, _)| Last { uid, came: None });
+        Self { hits, last }
+    }
 }
 
 /// One page of what the server finds for `search`, each mailbox's hits to `found` as soon as they
@@ -80,10 +120,11 @@ pub(super) fn search<D: Dial>(
     found: &mut dyn FnMut(SearchHits),
 ) -> Result<SearchPage, ServerError> {
     let keys = keys(&search.query, search.now, &search.tz)?;
+    let files = Files::of(&search.query, search.now, &search.tz);
     let looked = |mailbox: RemoteMailboxId| {
         let scope = SyncScope::Mailbox(mailbox.clone());
         let synced = Synced::of(search.cursors.get(&scope).map(Cursor::of));
-        Looked { mailbox, keys: keys.clone(), synced, scope }
+        Looked { mailbox, keys: keys.clone(), files: files.clone(), synced, scope }
     };
     let looked: Vec<(Looked, Option<Place>)> = match &search.after {
         None => searched(search).into_iter().map(|mailbox| (looked(mailbox), None)).collect(),
@@ -121,9 +162,9 @@ pub(super) fn search_in<D: Dial>(
         if !part.hits.hits.is_empty() {
             found(part.hits);
         }
-        if let Some((place, oldest)) = part.more {
+        if let Some((place, reached)) = part.more {
             next.push(place);
-            page.frontier.push(oldest);
+            page.frontier.push(reached);
         }
     }
     if let (false, Some(refusal)) = (answered, refusal) {
@@ -179,36 +220,35 @@ fn search_mailbox<D: Dial>(
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.dedup();
     let named = |uid: u32| Name::new(mailbox, validity, uid).reference();
-    let hits: Vec<(u32, bool)> = uids
+    // A server asked for nothing it has a key for finds every message, and the store has looked
+    // through those it holds itself.
+    let is_asked = !looked.keys.is_empty();
+    let found: Vec<(u32, bool)> = uids
         .into_iter()
         .filter(|&uid| place.is_none_or(|place| uid < place.below))
         .map(|uid| (uid, search.known.contains(&named(uid))))
-        .filter(|&(uid, known)| known || unread_from.is_none_or(|next| uid < next))
+        .filter(|&(uid, known)| if known { is_asked } else { unread_from.is_none_or(|next| uid < next) })
         .collect();
 
-    let mut covered = Vec::new();
-    let mut unknown = Vec::new();
-    for &(uid, known) in &hits {
-        if unknown.len() == search.limit {
-            break;
-        }
-        covered.push(uid);
-        if !known {
-            unknown.push(uid);
-        }
-    }
-    let headers = list(link, mailbox, validity, &unknown)?;
-    // Gone between the search and the listing: no hit any more.
-    let listed: Vec<RemoteRef> = headers.iter().map(|header| header.reference.clone()).collect();
-    let gone = |uid: &u32| unknown.contains(uid) && !listed.contains(&named(*uid));
-    let more = match (hits.len() > covered.len(), covered.last()) {
-        (true, Some(&last)) => {
-            let oldest = covered.iter().rev().find(|uid| !gone(uid)).map_or_else(|| named(last), |&uid| named(uid));
-            Some((Place { mailbox: mailbox.clone(), validity, below: last }, oldest))
-        }
-        _ => None,
+    let covered = match &looked.files {
+        None => Covered::first(&found, search.limit),
+        Some(files) => files.cover(link, &found, search.limit)?,
     };
-    let refs = covered.iter().filter(|uid| !gone(uid)).map(|&uid| named(uid)).collect();
+    let unknown: Vec<u32> = covered.hits.iter().filter(|(_, known)| !known).map(|&(uid, _)| uid).collect();
+    let headers = list(link, mailbox, validity, &unknown)?;
+    let listed: HashSet<&RemoteRef> = headers.iter().map(|header| &header.reference).collect();
+    let refs: Vec<RemoteRef> = covered
+        .hits
+        .iter()
+        .map(|&(uid, known)| (named(uid), known))
+        // Gone between the search and the listing: no hit any more.
+        .filter(|(hit, known)| *known || listed.contains(hit))
+        .map(|(hit, _)| hit)
+        .collect();
+    let more = covered.last.map(|Last { uid, came }| {
+        let oldest = || Reached::Hit(refs.last().cloned().unwrap_or_else(|| named(uid)));
+        (Place { mailbox: mailbox.clone(), validity, below: uid }, came.map_or_else(oldest, Reached::Mail))
+    });
     let mut changes = Vec::new();
     if !headers.is_empty() {
         changes.push(ChangeSet { upserts: headers, ..ChangeSet::new(looked.scope.clone()) });
@@ -216,15 +256,13 @@ fn search_mailbox<D: Dial>(
     Ok(Part { hits: SearchHits { hits: refs, changes }, more })
 }
 
-/// `query` as IMAP search keys: each group of terms one key, of ORs between them. Dates are the
-/// days they fall on in `tz`, the closest IMAP comes. Refused for what IMAP has no key for: files.
+/// `query` as IMAP search keys, but for what it asks of files: each group of terms one key, of ORs
+/// between them. Dates are the days they fall on in `tz`, the closest IMAP comes. Refused for a
+/// file's name beside another term in one group: what has either, neither the server nor what it
+/// says of a message can tell.
 fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<Vec<SearchKey>, ServerError> {
-    let no_files = || ServerError::Refused("IMAP servers can’t search for files.".to_owned());
-    if query.attachment.is_some() {
-        return Err(no_files());
-    }
     let mut keys = Vec::new();
-    for group in &query.clauses {
+    for group in query.clauses.iter().filter(|group| !files::is_of_names(group)) {
         let mut terms = group.iter().rev().map(|term| {
             let value = term.value.clone();
             let key = match term.field {
@@ -235,7 +273,7 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
                 Field::Bcc => SearchKey::Bcc(value),
                 Field::Subject => SearchKey::Subject(value),
                 Field::List => SearchKey::Header("LIST-ID", list_id(&term.value)),
-                Field::Filename => return Err(no_files()),
+                Field::Filename => return Err(ServerError::Refused(EITHER.to_owned())),
             };
             Ok(if term.negated { SearchKey::Not(Box::new(key)) } else { key })
         });
@@ -252,6 +290,9 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
     keys.extend(query.smaller.map(SearchKey::Smaller));
     Ok(keys)
 }
+
+/// Why a search for mail with a file of some name or with something else isn't made.
+const EITHER: &str = "IMAP servers can’t look for a file’s name or something else at once. Search for each alone.";
 
 /// What every token starts with, so one written by an older session reads as garbled.
 const VERSION: &str = "imap-search1";

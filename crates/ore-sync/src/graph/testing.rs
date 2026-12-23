@@ -87,6 +87,13 @@ struct Kept {
     files: Vec<File>,
 }
 
+impl Kept {
+    /// How many bytes it is kept in, with the files added to it.
+    fn size(&self) -> usize {
+        self.source.len() + self.files.iter().map(|file| file.data.len()).sum::<usize>()
+    }
+}
+
 /// A file added to a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct File {
@@ -196,6 +203,16 @@ impl Graph {
     /// Flags message `id` for follow-up or clears it, as another device does.
     pub fn set_flagged(&self, id: &str, flagged: bool) {
         self.lock().change(id, |kept| kept.flagged = flagged);
+    }
+
+    /// Makes message `id` a draft, as one the account is writing.
+    pub fn set_draft(&self, id: &str) {
+        self.lock().change(id, |kept| kept.draft = true);
+    }
+
+    /// Has draft `id` say `source` instead, as another device writing on in it does: it keeps its id.
+    pub fn rewrite(&self, id: &str, source: &[u8]) {
+        self.lock().change(id, |kept| kept.source = source.to_vec());
     }
 
     /// Moves message `id` to `folder`, as another device does: it keeps its id.
@@ -338,6 +355,12 @@ impl State {
         self.changes.push(Change { seq: self.seq, id: id.to_owned(), folders });
     }
 
+    /// The version message `id` is, another with each change to it.
+    fn version(&self, id: &str) -> Option<String> {
+        let last = self.changes.iter().rev().find(|change| change.id == id)?;
+        Some(format!("CQAAABYA{}", last.seq))
+    }
+
     /// Message `id` as Graph describes it, with every field Ore asks for.
     fn describe(&self, id: &str) -> Option<Value> {
         let kept = self.messages.get(id)?;
@@ -358,6 +381,7 @@ impl State {
         let header = ore_mime::headers::Headers::parse(&kept.source[..ore_mime::part::header_boundary(&kept.source).0]);
         property("String 0x1045", header.get("List-Unsubscribe").map(str::to_owned));
         property("String {00020386-0000-0000-C000-000000000046} Name List-Id", summary.list_id.clone());
+        property("Integer 0xe08", Some(kept.size().to_string()));
         let preview =
             String::from_utf8_lossy(&kept.source[ore_mime::part::header_boundary(&kept.source).1..]).trim().to_owned();
         Some(json!({
@@ -376,6 +400,7 @@ impl State {
             "hasAttachments": summary.likely_has_attachments || !kept.files.is_empty(),
             "isRead": kept.read,
             "isDraft": kept.draft,
+            "changeKey": self.version(id),
             "flag": { "flagStatus": if kept.flagged { "flagged" } else { "notFlagged" } },
             "singleValueExtendedProperties": properties,
         }))

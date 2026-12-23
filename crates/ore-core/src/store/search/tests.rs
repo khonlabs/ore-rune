@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::tz::TimeZone;
 
 use crate::search::BodyTexts;
-use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits};
+use crate::server_search::{PAGE, Reached, SearchArea, SearchHits, ServerHits};
 use crate::store::sync::tests::{
     HOME, WORK, at, header, home_listing, inbox, mailbox, name, named, reference, store, upserts, work_listing,
 };
@@ -128,10 +128,11 @@ fn hits_naming_a_mailbox_the_server_hasnt_listed_are_refused() {
 }
 
 #[test]
-fn a_pages_frontier_is_the_newest_of_its_parts_oldest_hits() {
+fn a_pages_frontier_is_the_newest_of_how_far_back_it_looked_in_each_part() {
     let store = filed();
-    let frontier = [reference("in-1"), reference("ar-1"), reference("gone")];
-    assert_eq!(store.search_frontier(HOME, &frontier), Some(at(30)));
+    let hits = ["in-1", "ar-1", "gone"].map(|name| Reached::Hit(reference(name)));
+    assert_eq!(store.search_frontier(HOME, &hits), Some(at(30)));
+    assert_eq!(store.search_frontier(HOME, &[hits[0].clone(), Reached::Mail(at(15))]), Some(at(15)));
     assert_eq!(store.search_frontier(HOME, &[]), None);
 }
 

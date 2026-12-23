@@ -1,11 +1,12 @@
 use ore_core::{
-    AccountId, Address, Attachments, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header, MailboxRole,
-    MessageId, OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp,
-    SyncCursor, SyncScope, SyncState, Timestamp, Work,
+    AccountId, Address, Attachment, Attachments, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header,
+    MailboxRole, MessageId, OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError,
+    Stamp, SyncCursor, SyncScope, SyncState, Timestamp, Work,
 };
 use ore_mime::builder::{self, Built, Purpose};
+use ore_mime::message::ParsedMessage;
 
-use super::DemoServer;
+use super::{DemoServer, listed};
 use crate::{SendError, Session, Transport};
 
 pub(crate) fn name(remote: &str) -> RemoteMailboxId {
@@ -48,6 +49,7 @@ pub(crate) fn header(remote: &str, mailbox: &str, seconds: i64) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: ore_core::Category::Primary,
     }
@@ -238,6 +240,21 @@ fn it_gives_each_message_whole_as_it_was_put_until_it_is_deleted() {
     assert!(matches!(session.source(&reference("m4")), Err(ServerError::Refused(_))));
 }
 
+#[test]
+fn it_lists_files_by_the_mime_tree_and_leaves_what_the_page_shows_of_them_to_the_message_itself() {
+    let source = b"Subject: Logo\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+        --b\r\nContent-Type: text/html\r\n\r\n<p>Ours: <img src=\"cid:logo\"></p>\r\n\
+        --b\r\nContent-Type: image/png; name=logo.png\r\nContent-ID: <logo>\r\n\
+        Content-Disposition: attachment\r\n\r\npng\r\n--b--\r\n";
+    let listed = listed(source, reference("m1"), Timestamp::UNIX_EPOCH);
+    let shown = |inline: bool| ("logo.png".to_owned(), inline);
+    let files = |files: &[Attachment]| files.iter().map(|f| (f.name.clone(), f.inline)).collect::<Vec<_>>();
+    assert_eq!(files(listed.attachments.listed()), [shown(false)]);
+
+    let read = ParsedMessage::parse(source).content();
+    assert_eq!(files(&read.attachments), [shown(true)], "a picture of the page, once it is read");
+}
+
 /// The folders a server sending mail lists: [`listing`] and Sent.
 fn sending_listing() -> Vec<RemoteMailbox> {
     listing().into_iter().chain([RemoteMailbox::new(name("Sent"), MailboxRole::Sent, "Sent")]).collect()
@@ -259,6 +276,29 @@ pub(crate) fn note(blind: Address) -> Built {
 
 fn anan() -> Address {
     Address::new("Anan", "anan@example.org")
+}
+
+#[test]
+fn a_source_held_back_comes_once_it_is_let_go_and_holds_up_no_other_session() {
+    let server = server();
+    server.put_whole(header("m4", "INBOX", 9), *b"Hello.");
+    let hold = server.hold(reference("m4"));
+    let waiting = std::thread::spawn({
+        let mut session = server.session();
+        move || session.source(&reference("m4"))
+    });
+    assert_eq!(server.session().source(&reference("m1")).unwrap(), b"");
+    drop(hold);
+    assert_eq!(waiting.join().unwrap().unwrap(), b"Hello.");
+
+    let _hold = server.hold(reference("m4"));
+    let lost = ServerError::Unavailable("No connection.".to_owned());
+    let waiting = std::thread::spawn({
+        let mut session = server.session();
+        move || session.source(&reference("m4"))
+    });
+    server.fail_with(Some(lost.clone()));
+    assert_eq!(waiting.join().unwrap(), Err(lost));
 }
 
 /// The one message the server files in `mailbox`, as a sync from the start gives it, and its source.

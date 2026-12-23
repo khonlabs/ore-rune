@@ -1,9 +1,10 @@
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, Applied, Attachment, Attachments, Call, Change, ChangeSet, Draft, DraftId, Flags,
-    Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress, Provider, Reading,
-    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope, Work,
+    Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Draft, DraftId,
+    DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress,
+    Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope,
+    Work,
 };
 
 use crate::fixture;
@@ -96,6 +97,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: crate::Category::Primary,
     }
@@ -134,7 +136,13 @@ fn a_change_set_brings_mail_filed_where_its_server_files_it() {
     assert_eq!(message.preview, "What 1 says");
     assert_eq!(
         store.server_copy(one),
-        Some(&ServerCopy { reference: reference("1"), mailboxes: vec![inbox], flags: Flags::empty(), wording: None })
+        Some(&ServerCopy {
+            reference: reference("1"),
+            mailboxes: vec![inbox],
+            flags: Flags::empty(),
+            wording: None,
+            version: None
+        })
     );
 }
 
@@ -854,4 +862,71 @@ fn a_message_kept_before_mailing_lists_were_learns_its_list_when_listed_again() 
     store.apply_changes(HOME, upserts(inbox(), vec![named_by_its_server])).unwrap();
     assert_eq!(store.message(id).unwrap().list_id, list);
     assert!(store.revision() > revision, "a search by it is made again");
+}
+
+/// A draft Outlook calls "d1", in `version`, saying only whether it carries files.
+fn outlook_draft(version: &str, files: bool) -> Header {
+    Header {
+        flags: Flags::DRAFT.union(Flags::SEEN),
+        attachments: Attachments::Unlisted { files },
+        version: Some(DraftVersion::new(version)),
+        ..header("d1", &["Drafts"], 10)
+    }
+}
+
+/// [`outlook_draft`] in version 1, read here whole with nothing attached: all of it saved.
+fn draft_read() -> (MailStore, MessageId) {
+    let mut store = store();
+    let drafts = SyncScope::Mailbox(name("Drafts"));
+    store.apply_changes(HOME, upserts(drafts, vec![outlook_draft("1", false)])).unwrap();
+    let draft = named(&store, HOME, "d1");
+    store.set_body(draft, Body::text("The terms so far.")).unwrap();
+    store.read_files(draft, Vec::new()).unwrap();
+    store.take_changes();
+    (store, draft)
+}
+
+/// Outlook changes a draft in place: under its name, with nothing but its version to say so when
+/// what changed is a file attached to it.
+#[test]
+fn a_draft_changed_elsewhere_in_place_is_read_anew() {
+    let (mut store, draft) = draft_read();
+    let drafts = SyncScope::Mailbox(name("Drafts"));
+    assert!(!store.may_read_more(draft));
+
+    let applied = store.apply_changes(HOME, upserts(drafts.clone(), vec![outlook_draft("2", true)])).unwrap();
+    assert_eq!(applied, Applied::default(), "the message it was");
+    assert!(store.message(draft).unwrap().has_files(), "the file attached to it since");
+    assert!(store.may_read_more(draft));
+    assert_eq!(store.take_changes().forgotten_bodies().collect::<Vec<_>>(), [draft]);
+
+    let file = attached("2", "contract.pdf");
+    store.set_body(draft, Body::text("The final terms.")).unwrap();
+    store.read_files(draft, vec![file.clone()]).unwrap();
+    store.take_changes();
+    store.apply_changes(HOME, upserts(drafts, vec![outlook_draft("2", true)])).unwrap();
+    assert_eq!(store.message(draft).unwrap().attachments, Attachments::Read(vec![file]), "it says what it said");
+    assert!(store.take_changes().is_empty());
+}
+
+#[test]
+fn a_draft_sent_elsewhere_after_it_was_read_here_is_read_as_it_went() {
+    let (mut store, draft) = draft_read();
+    let sent = Header { flags: Flags::SEEN, version: None, ..outlook_draft("2", true) };
+    store.apply_changes(HOME, upserts(SyncScope::Mailbox(name("Drafts")), vec![sent])).unwrap();
+    assert!(store.may_read_more(draft));
+    assert_eq!(store.take_changes().forgotten_bodies().collect::<Vec<_>>(), [draft]);
+}
+
+/// Mail received comes with no version, however it is marked and filed.
+#[test]
+fn a_message_marked_or_listed_again_keeps_what_was_read_of_it() {
+    let mut store = store();
+    store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10)])).unwrap();
+    let one = named(&store, HOME, "1");
+    store.set_body(one, Body::text("Noon?")).unwrap();
+    store.take_changes();
+    let marked = Header { flags: Flags::FLAGGED, ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![marked])).unwrap();
+    assert_eq!(store.take_changes().forgotten_bodies().count(), 0);
 }

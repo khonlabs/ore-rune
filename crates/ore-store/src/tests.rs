@@ -4,12 +4,13 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::formatting::{Line, Mark, Marked};
+use ore_core::search::BodyIndex;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
-    Directory, Draft, DraftId, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent, MailStore,
-    Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading,
-    RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, Security, Server, Servers, Stamp, SyncCursor,
-    SyncScope, Unsubscribe, fixture,
+    Directory, Draft, DraftId, DraftVersion, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent,
+    MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider,
+    Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SearchQuery, Security, Server, Servers,
+    Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -59,6 +60,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE deed;",
     "DROP TABLE stray;",
     "ALTER TABLE message DROP COLUMN files_read;",
+    "ALTER TABLE server_copy DROP COLUMN version;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -286,6 +288,46 @@ fn a_message_saved_again_keeps_its_body_and_files() {
     assert_eq!(loaded.messages, [(m, NewMessage::from(store.message(m).unwrap().clone()))]);
     assert_eq!(db.body(m).unwrap(), Some(Body::text("Noon?")));
     assert_eq!(written(&db, m, "2").as_deref(), Some(&b"%PDF"[..]), "and its file");
+}
+
+#[test]
+fn a_draft_changed_on_its_server_leaves_nothing_of_what_was_read_of_it() {
+    let mut store = store();
+    let listing = [("INBOX", MailboxRole::Inbox), ("Drafts", MailboxRole::Drafts)];
+    let listing = listing.map(|(name, role)| RemoteMailbox::new(remote(name), role, name));
+    store.replace_mailboxes(HOME, listing.into()).unwrap();
+    let listed = |version: &str| Header {
+        flags: Flags::SEEN.union(Flags::DRAFT),
+        preview: "Dear Ploy".to_owned(),
+        version: Some(DraftVersion::new(version)),
+        ..header("D1", "Drafts")
+    };
+    let changes = |version| ChangeSet { upserts: vec![listed(version)], ..ChangeSet::new(SyncScope::Account) };
+    store.apply_changes(HOME, changes("1")).unwrap();
+    let draft = store.message_named(HOME, &RemoteRef::new("D1")).unwrap();
+    let file = Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), ..Attachment::default() };
+    let picture =
+        InlineImage { content_id: "1".to_owned(), mime_type: "image/png".to_owned(), data: Arc::from(&b"cat"[..]) };
+    store.set_body(draft, Body { images: vec![picture], ..Body::text("The old terms") }).unwrap();
+    store.read_files(draft, vec![file]).unwrap();
+    store.set_file(draft, "2", Arc::from(&b"%PDF"[..])).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    store.apply_changes(HOME, changes("2")).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.body(draft).unwrap(), None);
+    assert_eq!(db.without_bodies(&[draft]).unwrap(), [draft], "to be read from its server");
+    for table in ["attachment", "body", "inline_image", "file"] {
+        assert_eq!(rows(&db, table, draft), 0, "{table}");
+    }
+    let finds = |word: &str| {
+        let needles = SearchQuery::parse(word).body_needles();
+        db.search_bodies(&needles).unwrap().has(draft, &needles[0])
+    };
+    assert!(!finds("terms") && finds("Dear"), "search reads how it starts until it is read again");
+    let loaded = db.load().unwrap();
+    assert_eq!(MailStore::restore(loaded).unwrap().message(draft), store.message(draft));
 }
 
 #[test]
@@ -663,12 +705,14 @@ fn what_a_server_said_a_draft_says_reads_back() {
     let listed = Header {
         flags: Flags::SEEN.union(Flags::DRAFT),
         draft_id: Some(DraftId::new("D-1")),
+        version: Some(DraftVersion::new("CQAAABYA")),
         ..header("D1", "Drafts")
     };
     let mut save = store.claim_saves(HOME, Timestamp::MAX);
     store.answer_save(&save.remove(0), SaveOutcome::Saved(RemoteRef::new("D1")), Timestamp::UNIX_EPOCH);
     store.apply_changes(HOME, ChangeSet { upserts: vec![listed], ..ChangeSet::new(SyncScope::Account) }).unwrap();
-    assert!(store.server_copy(id).unwrap().wording.is_some());
+    let copy = store.server_copy(id).unwrap();
+    assert!(copy.wording.is_some() && copy.version.is_some());
 
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
@@ -840,6 +884,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         size: Some(4_286),
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: ore_core::Category::Primary,
     }
@@ -979,7 +1024,7 @@ fn a_file_from_before_ore_kept_since_when_mail_is_new_takes_its_newest_mail_for_
         .apply_changes(HOME, ChangeSet { upserts: vec![kept, scheduled], ..ChangeSet::new(SyncScope::Account) })
         .unwrap();
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
-    as_left_by(&path, 33);
+    as_left_by(&path, 29);
 
     let loaded = Database::open(&path).unwrap().load().unwrap();
     let new_since: Vec<_> = loaded.progress.iter().map(|(_, scope, read)| (scope, read.new_since)).collect();

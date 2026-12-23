@@ -64,6 +64,13 @@ name!(
     /// back with the ask for that page ([`ServerSearch::after`](crate::ServerSearch::after)).
     SearchToken
 );
+name!(
+    /// What a draft says and carries on a server that changes drafts in place
+    /// ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)), in the
+    /// provider's own words: another whenever it is changed, whether in what it says or only in how
+    /// it stands.
+    DraftVersion
+);
 
 /// What one sync reads: the whole account at once (Gmail's history, the demo server), or one of
 /// its mailboxes (an IMAP folder).
@@ -187,14 +194,18 @@ pub struct Header {
     pub references: Vec<String>,
     /// The server's own conversation id, when it has one (Gmail's `threadId`).
     pub thread_hint: Option<String>,
-    /// How many bytes the whole message takes on the server (IMAP's RFC822.SIZE, Gmail's
-    /// `sizeEstimate`); None from a server that doesn't say.
+    /// How many bytes the whole message takes on the server: as it is sent (IMAP's RFC822.SIZE,
+    /// Gmail's `sizeEstimate`) or as it is kept (Outlook's, whose files aren't encoded there). None
+    /// where a server doesn't say.
     pub size: Option<u64>,
     /// The mailing list it came through, as its `List-Id` header names it.
     pub list_id: Option<String>,
     pub attachments: Attachments,
     /// The draft written in Ore it is a copy of (`X-Ore-Draft-ID`), when it is one.
     pub draft_id: Option<DraftId>,
+    /// Which version of the draft it is, one its server changes in place. None of any other
+    /// message: what it says never changes.
+    pub version: Option<DraftVersion>,
     /// The tab of the Inbox it belongs in: the server's word where it sorts mail itself (Gmail's
     /// categories), else Ore's guess from its header block ([`Category::guess`]).
     pub category: Category,
@@ -245,7 +256,7 @@ pub struct ChangeSet {
     pub reset: bool,
     /// Messages new to Ore, or changed on the server. One already here keeps its place in Ore
     /// while only its flags, filing or preview change; one that says something else is another
-    /// message now and takes the old one's place.
+    /// message now and takes the old one's place. A draft in another version stays, to be read anew.
     pub upserts: Vec<Header>,
     /// Flags changed on the server, for messages already here.
     pub flags: Vec<(RemoteRef, Flags)>,
@@ -340,6 +351,9 @@ pub struct ServerCopy {
     /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): none
     /// until the server lists it since its latest save was uploaded.
     pub wording: Option<Wording>,
+    /// Which version of a draft its server changes in place this is: what was read of another is no
+    /// longer what it says.
+    pub version: Option<DraftVersion>,
 }
 
 /// What a server's listing says a message says: who it is to, what about and how it starts, as

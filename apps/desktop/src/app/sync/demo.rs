@@ -1,6 +1,6 @@
 //! The demo provider: a mail server in Ore's memory for each demo account, holding sample mail as
 //! a real server holds mail. Each message is built whole, as RFC 5322 source, and listed from that
-//! source, so what the list shows of it is what it says once downloaded. Mail the account sends
+//! source as a real server lists it, files and all. Mail the account sends
 //! goes through the same server, which keeps it in Sent and delivers what the account sends itself.
 //! Like a real server's first page, its first read lists only the newest mail; the older mail comes
 //! as the person scrolls to it. It sorts mail into the Inbox's tabs as Gmail does, each sample
@@ -16,8 +16,7 @@ use ore_core::{
     RemoteMailbox, RemoteMailboxId, RemoteRef, Stamp,
 };
 use ore_mime::builder::{self, Purpose};
-use ore_mime::message::ParsedMessage;
-use ore_sync::demo::DemoServer;
+use ore_sync::demo::{self, DemoServer};
 
 mod calendar;
 
@@ -80,7 +79,7 @@ pub(crate) fn server(owner: &Account) -> DemoServer {
         let whole =
             builder::build(&message, Purpose::Transmission, Stamp { date: received, unique: STAMP + u128::from(n) });
         let source = whole.bytes();
-        let listed = ParsedMessage::parse(&source).listed(RemoteRef::new(format!("demo-{n}")), received);
+        let listed = demo::listed(&source, RemoteRef::new(format!("demo-{n}")), received);
         let header = Header {
             mailboxes: vec![RemoteMailboxId::new(sample.mailbox)],
             flags: sample.flags,

@@ -12,7 +12,8 @@ use std::cmp::Reverse;
 use ore_core::search::{Field, Term, list_id};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    ChangeSet, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch, SyncScope,
+    ChangeSet, Reached, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch,
+    SyncScope,
 };
 use ore_mime::message::ParsedMessage;
 
@@ -51,7 +52,7 @@ impl Server {
         }
         let mut page = SearchPage::default();
         if let (true, Some(last)) = (hits.len() > covered.len(), covered.last()) {
-            page.frontier.push(last.header.reference.clone());
+            page.frontier.push(Reached::Hit(last.header.reference.clone()));
             let age = Age::of(last);
             page.next = Some(SearchToken::new(format!("{} {}", age.second, age.reference)));
         }

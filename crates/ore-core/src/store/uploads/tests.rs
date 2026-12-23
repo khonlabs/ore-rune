@@ -4,9 +4,9 @@ use crate::store::sync::tests::{
 };
 use crate::store::tests::{delete_forever, saved};
 use crate::{
-    Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
-    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider, Refile,
-    RemoteMailbox, SaveOutcome, ServerCopy, Stage, Stamp, SyncScope, Upload, Work,
+    Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, DraftVersion,
+    Flags, Header, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider,
+    Refile, RemoteMailbox, SaveOutcome, ServerCopy, Stage, Stamp, SyncScope, Upload, Work,
 };
 
 fn draft(store: &MailStore, text: &str) -> Draft {
@@ -114,7 +114,7 @@ fn once_its_server_has_it_the_copy_saved_is_the_drafts_copy_there() {
     let flags = Flags::SEEN.union(Flags::DRAFT);
     assert_eq!(
         store.server_copy(id),
-        Some(&ServerCopy { reference: reference("D1"), mailboxes: vec![drafts], flags, wording: None })
+        Some(&ServerCopy { reference: reference("D1"), mailboxes: vec![drafts], flags, wording: None, version: None })
     );
     assert_eq!(store.upload(id), None);
     assert_eq!(store.waiting_since(id), None, "nothing else to ask");
@@ -500,6 +500,21 @@ fn a_draft_written_over_elsewhere_in_place_gives_way() {
     assert_eq!((store.draft(other), store.message(id)), (None, None), "a draft written elsewhere now");
     assert_eq!(read(&mut store, written_over), other, "listed again, it is the same message");
     assert_eq!(store.claim(HOME, at(60)), [], "nothing goes from the server");
+}
+
+/// A flag alone moves its version there, and so does what Ore uploads.
+#[test]
+fn a_draft_written_here_keeps_what_it_says_in_whatever_version_its_server_has_it() {
+    let mut store = outlook();
+    let id = uploaded(&mut store);
+    store.take_changes();
+    for version in ["1", "2"] {
+        let listed = Header { version: Some(DraftVersion::new(version)), ..copy_in_drafts("D1", Some("D-1"), 6) };
+        store.apply_changes(HOME, account_changes(vec![listed], vec![])).unwrap();
+        assert_eq!(named(&store, HOME, "D1"), id);
+        assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Friday?"));
+        assert_eq!(store.take_changes().forgotten_bodies().count(), 0, "it says what was written here");
+    }
 }
 
 #[test]

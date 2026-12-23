@@ -27,7 +27,9 @@
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept. One kept by an earlier Ore is shown so, while its server is
 //! asked for the message again ([`App::body_here`](super::App::body_here)): what this Ore reads in
-//! it takes its place where that says otherwise.
+//! it takes its place where that says otherwise. The exception is a draft its server changes in
+//! place: once it is there in another [version](DraftVersion), the store has forgotten what it
+//! said, and the reader shows it as it was until it is read anew.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -35,7 +37,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::document::{Document, Href, ImageSource, SourceId};
-use ore_core::{Body, InlineImage, MessageId, ServerError, Timestamp, Unsubscribe};
+use ore_core::{Body, DraftVersion, InlineImage, MessageId, ServerError, Timestamp, Unsubscribe};
 use ore_feature_composer::ComposerId;
 use ore_feature_reader::{self as reader, Picture, Reading};
 use ore_mime::document::of_body;
@@ -96,6 +98,8 @@ struct ReadBody {
 /// What is kept of one message's body.
 struct Kept {
     stage: Stage,
+    /// The version of the draft it was asked for as, when it is one its server changes in place.
+    version: Option<DraftVersion>,
     /// The body, once it came: its HTML is what its web page is made from, and it has the pictures
     /// the message carries for its page to show.
     body: Option<Arc<Body>>,
@@ -115,6 +119,11 @@ enum Stage {
     /// Being turned into its document on a worker.
     Parsing,
     Read(Document),
+    /// Read, of a draft that is in another version on its server now: shown so until that is read.
+    Outdated(Document),
+    /// [`Outdated`](Self::Outdated), and its server couldn't give what it says now, for this reason,
+    /// as of then.
+    Stale(Document, ServerError, Timestamp),
     /// None was saved and none is on a server Ore reaches, or it couldn't be read.
     Unavailable,
     /// Its server couldn't give it, for this reason, as of then.
@@ -184,7 +193,9 @@ impl Bodies {
     /// How far `message`'s body has come.
     pub(crate) fn reading(&self, message: MessageId) -> Reading<'_> {
         match self.kept.get(&message).map(|kept| &kept.stage) {
-            Some(Stage::Read(document)) => Reading::Read(document),
+            Some(Stage::Read(document) | Stage::Outdated(document) | Stage::Stale(document, ..)) => {
+                Reading::Read(document)
+            }
             Some(Stage::Unavailable) => Reading::Unavailable,
             Some(Stage::Failed(why, _)) => Reading::Failed(why),
             Some(Stage::Fetching | Stage::Downloading | Stage::Parsing) | None => Reading::Pending,
@@ -209,18 +220,16 @@ impl Bodies {
     /// `message`'s body and its document, once it is read and has HTML: what its web page is made
     /// from.
     pub(crate) fn page(&self, message: MessageId) -> Option<(&Arc<Body>, &Document)> {
-        match self.kept.get(&message)? {
-            Kept { stage: Stage::Read(document), body: Some(body), .. } if body.html.is_some() => {
-                Some((body, document))
-            }
-            _ => None,
-        }
+        let kept = self.kept.get(&message)?;
+        let (document, body) = (kept.stage.document()?, kept.body.as_ref()?);
+        body.html.is_some().then_some((body, document))
     }
 
     /// Names `sources` the pictures of `message`'s web page, which start with its document's: the
     /// rest load with them from now on, their ids after the document's.
     pub(crate) fn name_pictures(&mut self, message: MessageId, sources: &[ImageSource]) {
-        let Some(Kept { stage: Stage::Read(document), extra, .. }) = self.kept.get_mut(&message) else { return };
+        let Some(Kept { stage, extra, .. }) = self.kept.get_mut(&message) else { return };
+        let Some(document) = stage.document() else { return };
         if let Some(rest) = sources.strip_prefix(document.sources()) {
             rest.clone_into(extra);
         }
@@ -241,49 +250,57 @@ impl Bodies {
             pictures.values().all(|slot| matches!(slot, Slot::Decoded(..) | Slot::Missing))
         };
         self.kept.values().all(|kept| {
-            matches!(kept.stage, Stage::Read(_) | Stage::Unavailable | Stage::Failed(..)) && settled(&kept.pictures)
+            let stands =
+                matches!(kept.stage, Stage::Read(_) | Stage::Stale(..) | Stage::Unavailable | Stage::Failed(..));
+            stands && settled(&kept.pictures)
         }) && self.enclosed.values().all(|enclosed| enclosed.is_settled(settled))
             && self.drafted.iter().all(|(_, slot)| matches!(slot, Slot::Decoded(..) | Slot::Missing))
     }
 
     /// Brings the bodies of the `shown` messages up to date, and those of the messages `read`
     /// for their words alone: takes in what workers finished, asks the disk for each body not
-    /// kept, loads the pictures of those shown and read (from the web only where `allows_web`
-    /// says so), and lets go of what is no longer kept. True when anything the reader draws
-    /// changed.
+    /// kept as the `version` its message is in now, loads the pictures of those shown and read
+    /// (from the web only where `allows_web` says so), and lets go of what is no longer kept. True
+    /// when anything the reader draws changed.
     pub(crate) fn refresh(
         &mut self,
         disk: &mut Disk,
         shown: &[MessageId],
         read: &[MessageId],
+        version: impl Fn(MessageId) -> Option<DraftVersion>,
         allows_web: impl Fn(MessageId) -> bool,
     ) -> bool {
         let mut changed = self.take_finished();
         for &message in shown {
             self.remember(message);
-            self.ask(disk, message);
+            self.ask(disk, message, version(message));
             changed |= self.load_pictures(message, allows_web(message));
         }
         for &message in read {
-            self.ask(disk, message);
+            self.ask(disk, message, version(message));
         }
         self.let_go(|message| shown.contains(&message) || read.contains(&message));
         changed
     }
 
-    /// Asks `disk` for `message`'s body, unless it is kept or on its way.
-    fn ask(&mut self, disk: &mut Disk, message: MessageId) {
-        if let Entry::Vacant(unasked) = self.kept.entry(message) {
-            disk.body(message);
-            unasked.insert(Kept::new(Stage::Fetching, None));
+    /// Asks `disk` for `message`'s body, unless it is kept or on its way as the `version` it is now.
+    fn ask(&mut self, disk: &mut Disk, message: MessageId, version: Option<DraftVersion>) {
+        match self.kept.entry(message) {
+            Entry::Vacant(unasked) => {
+                unasked.insert(Kept::new(Stage::Fetching, version, None));
+            }
+            Entry::Occupied(mut kept) if kept.get().version != version => kept.get_mut().outdate(version),
+            Entry::Occupied(_) => return,
         }
+        disk.body(message);
     }
 
     /// `message`'s body came from the disk: `None` when it has none. It is read here when short,
     /// else on a worker. True when that changed what the reader draws.
     pub(crate) fn arrived(&mut self, message: MessageId, body: Option<Body>) -> bool {
+        let awaits = |kept: &Kept| matches!(kept.stage, Stage::Fetching | Stage::Outdated(_));
         // Let go of meanwhile, or asked for twice in between and come already.
-        if !self.is_at(message, |stage| matches!(stage, Stage::Fetching)) {
+        if !self.kept.get(&message).is_some_and(awaits) {
             return false;
         }
         self.settle(message, body)
@@ -304,14 +321,27 @@ impl Bodies {
     pub(crate) fn downloaded(&mut self, message: MessageId, body: Result<Body, ServerError>) -> bool {
         // Not shown since, or downloaded ahead of being shown.
         let Some(kept) = self.kept.get_mut(&message) else { return false };
-        match (&kept.stage, body) {
+        match (&mut kept.stage, body) {
             (Stage::Fetching | Stage::Downloading, Ok(body)) => self.settle(message, Some(body)),
             (Stage::Fetching | Stage::Downloading, Err(why)) => {
                 kept.stage = Stage::Failed(why, format::now());
                 true
             }
-            // Read again, as an earlier Ore made something else of it.
-            (Stage::Read(_), Ok(body)) if kept.body.as_deref() != Some(&body) => self.settle(message, Some(body)),
+            // Read again, as an earlier Ore made something else of it, or its server has changed it.
+            (Stage::Read(_) | Stage::Outdated(_) | Stage::Stale(..), Ok(body))
+                if kept.body.as_deref() != Some(&body) =>
+            {
+                self.settle(message, Some(body))
+            }
+            // Only how it stands there changed.
+            (Stage::Outdated(document) | Stage::Stale(document, ..), Ok(_)) => {
+                kept.stage = Stage::Read(std::mem::take(document));
+                false
+            }
+            (Stage::Outdated(document), Err(why)) => {
+                kept.stage = Stage::Stale(std::mem::take(document), why, format::now());
+                false
+            }
             _ => false,
         }
     }
@@ -323,24 +353,27 @@ impl Bodies {
         self.loader.fetcher.drop_waiting(|job| job.of == Of::Message(message));
     }
 
-    /// Forgets each body its server couldn't give that `may_come` says it may now, told why it
-    /// couldn't and when, as [`forget`](Self::forget) does: the server is in reach again, or its
-    /// account signed in. True when there was any.
+    /// Asks again, as each is shown, for the bodies their server couldn't give that `may_come` says
+    /// it may now, told why it couldn't and when: the server is in reach again, or its account
+    /// signed in. What is shown of an earlier version stays until then. True when there was any.
     pub(crate) fn forget_failed(&mut self, may_come: impl Fn(MessageId, &ServerError, Timestamp) -> bool) -> bool {
-        let failed = self.kept.iter().filter_map(|(&message, kept)| match &kept.stage {
-            Stage::Failed(why, at) if may_come(message, why, *at) => Some(message),
-            _ => None,
-        });
-        let failed: Vec<MessageId> = failed.collect();
+        let mut failed = Vec::new();
+        let mut stale = false;
+        for (&message, kept) in &mut self.kept {
+            match &kept.stage {
+                Stage::Failed(why, at) if may_come(message, why, *at) => failed.push(message),
+                Stage::Stale(_, why, at) if may_come(message, why, *at) => {
+                    // Not the version its message is in: that is asked for.
+                    kept.version = None;
+                    stale = true;
+                }
+                _ => {}
+            }
+        }
         for &message in &failed {
             self.forget(message);
         }
-        !failed.is_empty()
-    }
-
-    /// Whether `message`'s body is kept, at a stage `at` accepts.
-    fn is_at(&self, message: MessageId, at: impl Fn(&Stage) -> bool) -> bool {
-        self.kept.get(&message).is_some_and(|kept| at(&kept.stage))
+        stale || !failed.is_empty()
     }
 
     /// Takes `body`, `message`'s body come at last (`None` when it has none to be had): read here
@@ -350,7 +383,7 @@ impl Bodies {
         let stage = body.as_ref().map_or(Stage::Unavailable, |body| self.read(message, body));
         let shows = !matches!(stage, Stage::Parsing);
         if let Some(kept) = self.kept.get_mut(&message) {
-            *kept = Kept::new(stage, body);
+            *kept = Kept::new(stage, kept.version.take(), body);
         }
         shows
     }
@@ -421,9 +454,8 @@ impl Bodies {
     /// the web only when `allows_web`, and notes those that finished decoding. True when one
     /// changed how it is drawn.
     fn load_pictures(&mut self, message: MessageId, allows_web: bool) -> bool {
-        let Some(Kept { stage: Stage::Read(document), body, extra, pictures }) = self.kept.get_mut(&message) else {
-            return false;
-        };
+        let Some(Kept { stage, body, extra, pictures, .. }) = self.kept.get_mut(&message) else { return false };
+        let Some(document) = stage.document() else { return false };
         let images = body.as_ref().map_or(&[][..], |body| &body.images);
         let mut changed = false;
         for (id, source) in (0..).map(SourceId).zip(document.sources().iter().chain(extra.iter())) {
@@ -453,12 +485,12 @@ impl Bodies {
     }
 
     /// Lets go of every body neither `wanted` nor shown lately, with the fetches of its pictures
-    /// still waiting. One its server couldn't give is let go once not wanted, so that showing it
-    /// again tries again.
+    /// still waiting. One its server couldn't give, or not as it is there now, is let go once not
+    /// wanted, so that showing it again tries again.
     fn let_go(&mut self, wanted: impl Fn(MessageId) -> bool) {
         let (recent, fetcher) = (&self.recent, &self.loader.fetcher);
         self.kept.retain(|message, kept| {
-            let failed = matches!(kept.stage, Stage::Failed(..));
+            let failed = matches!(kept.stage, Stage::Failed(..) | Stage::Stale(..));
             let keep = wanted(*message) || (recent.contains(message) && !failed);
             if !keep {
                 fetcher.drop_waiting(|job| job.of == Of::Message(*message));
@@ -469,9 +501,31 @@ impl Bodies {
 }
 
 impl Kept {
-    /// `body` come so far as `stage` says, none of its pictures asked for yet.
-    fn new(stage: Stage, body: Option<Arc<Body>>) -> Self {
-        Self { stage, body, extra: Vec::new(), pictures: HashMap::new() }
+    /// `body`, of the draft in `version` where it is one, come so far as `stage` says, none of its
+    /// pictures asked for yet.
+    fn new(stage: Stage, version: Option<DraftVersion>, body: Option<Arc<Body>>) -> Self {
+        Self { stage, version, body, extra: Vec::new(), pictures: HashMap::new() }
+    }
+
+    /// Its message is in `version` now, asked of the disk again: what was read of it stays shown.
+    fn outdate(&mut self, version: Option<DraftVersion>) {
+        self.version = version;
+        self.stage = match std::mem::replace(&mut self.stage, Stage::Fetching) {
+            Stage::Read(document) | Stage::Outdated(document) | Stage::Stale(document, ..) => Stage::Outdated(document),
+            Stage::Fetching | Stage::Downloading | Stage::Parsing | Stage::Unavailable | Stage::Failed(..) => {
+                Stage::Fetching
+            }
+        };
+    }
+}
+
+impl Stage {
+    /// The document read, of what its message says now or said before.
+    fn document(&self) -> Option<&Document> {
+        match self {
+            Self::Read(document) | Self::Outdated(document) | Self::Stale(document, ..) => Some(document),
+            Self::Fetching | Self::Downloading | Self::Parsing | Self::Unavailable | Self::Failed(..) => None,
+        }
     }
 }
 
@@ -487,7 +541,9 @@ impl App {
         let mut changed = false;
         loop {
             let read = self.read_for_assistant();
-            changed |= self.bodies.refresh(&mut self.disk, &shown, &read, |message| from_web.contains(&message));
+            let version = |message| self.store.server_copy(message)?.version.clone();
+            let allows_web = |message| from_web.contains(&message);
+            changed |= self.bodies.refresh(&mut self.disk, &shown, &read, version, allows_web);
             if !self.take_read_for_assistant() {
                 break;
             }

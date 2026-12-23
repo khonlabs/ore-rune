@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use super::*;
 use crate::fixture::DAY0;
 use crate::search::BodyTexts;
-use crate::{Action, Address, Flags, MailIntent, Organization, Provider, SearchQuery, ServerHits};
+use crate::{Action, Address, Body, Flags, MailIntent, Organization, Provider, SearchQuery, ServerHits};
 
 const FOLDERS: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);

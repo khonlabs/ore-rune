@@ -65,6 +65,10 @@ fn references(ids: &[&String]) -> Vec<RemoteRef> {
     ids.iter().map(|id| RemoteRef::new(id.as_str())).collect()
 }
 
+fn reached(hit: &str) -> Vec<Reached> {
+    vec![Reached::Hit(RemoteRef::new(hit))]
+}
+
 fn listed(part: &SearchHits) -> Vec<String> {
     part.changes.iter().flat_map(|changes| changes.upserts.iter().map(|header| header.subject.clone())).collect()
 }
@@ -113,7 +117,7 @@ fn a_page_lists_its_limit_of_hits_ore_lacks_and_goes_on_from_there() {
 
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits, references(&[&ids[4], &ids[3]]));
-    assert_eq!(page.frontier, references(&[&ids[3]]));
+    assert_eq!(page.frontier, reached(&ids[3]));
     asked.after = page.next;
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits, references(&[&ids[2], &ids[1]]));
@@ -135,7 +139,7 @@ fn hits_ore_holds_cost_nothing_however_many_pages_of_gmails_they_take() {
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits.len(), 104);
     assert_eq!(listed(&parts[0]), ["Invoice 2", "Invoice 1"]);
-    assert_eq!(page.frontier, references(&[&ids[1]]));
+    assert_eq!(page.frontier, reached(&ids[1]));
     asked.after = page.next;
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits, references(&[&ids[0]]));

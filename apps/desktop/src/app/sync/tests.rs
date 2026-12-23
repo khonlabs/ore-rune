@@ -134,6 +134,7 @@ fn header(remote: &str, minutes: i64) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: ore_core::Category::Primary,
     }
@@ -178,17 +179,17 @@ pub(super) fn save_plans_at(rt: &mut Runtime<App>, at: Timestamp) -> MessageId {
 }
 
 /// A message the server calls `remote`, in its Trash: mail no one fetches ahead.
-fn trashed(remote: &str) -> Header {
+pub(super) fn trashed(remote: &str) -> Header {
     Header { mailboxes: vec![name("Trash")], ..header(remote, 2) }
 }
 
 /// The whole of a message that `says` it.
-fn saying(says: &str) -> Vec<u8> {
+pub(super) fn saying(says: &str) -> Vec<u8> {
     format!("Subject: Hello\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{says}\r\n").into_bytes()
 }
 
 /// Opens the message the server calls `remote`, in the mailbox of the synced account's with `role`.
-fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, remote: &str) -> MessageId {
+pub(super) fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, remote: &str) -> MessageId {
     let message = named(&rt.state, remote).unwrap();
     open_in(rt, woken, (SYNCED, role), message);
     message
@@ -260,7 +261,7 @@ fn marked(rt: &Runtime<App>) -> Option<String> {
     Some(mark.help.unwrap_or_default())
 }
 
-fn told_texts(rt: &Runtime<App>) -> Vec<String> {
+pub(super) fn told_texts(rt: &Runtime<App>) -> Vec<String> {
     told(rt).into_iter().map(|(_, text)| text).collect()
 }
 
@@ -750,7 +751,7 @@ impl Hooked {
     }
 }
 
-fn offline() -> ServerError {
+pub(super) fn offline() -> ServerError {
     ServerError::Unavailable("No connection.".to_owned())
 }
 

@@ -76,11 +76,21 @@ pub struct SearchHits {
 /// Where a page of one account's search ended, once every part gave its hits.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchPage {
-    /// For each part with more to give, the oldest hit the page covers there: mail older than the
+    /// For each part with more to give, how far back the page looked there: mail older than the
     /// newest of them may have hits on the server that no page has reached yet.
-    pub frontier: Vec<RemoteRef>,
+    pub frontier: Vec<Reached>,
     /// Where the next page starts; none once the server has given every hit.
     pub next: Option<SearchToken>,
+}
+
+/// How far back a page looked in a part of an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reached {
+    /// As far as this hit, the oldest it covers.
+    Hit(RemoteRef),
+    /// As far as mail that came then, hit or not: where Ore looks through what the server found
+    /// for what it can't be asked for, and may come far without a hit.
+    Mail(Timestamp),
 }
 
 /// What the servers found for a search, to show with what the store finds itself
