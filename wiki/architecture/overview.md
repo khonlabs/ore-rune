@@ -44,6 +44,8 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-update ──▶ rune-update (+ rune-core บน Windows; rev เดียวกับ rune)
       ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
+
+apps/setup ──▶ crates/ore-update
 ```
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง

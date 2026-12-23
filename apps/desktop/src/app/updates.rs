@@ -27,11 +27,10 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// updater wakes the window for each step only while the person's own look is on its way.
 const PROGRESS_STEP: f64 = 0.25;
 
-/// This copy, as the updater knows it: Ore's bundle identifier and version, downloading into
-/// Ore's cache. None without a cache folder, and the row is left out.
+/// This copy, as the updater knows it: Ore's version, downloading into Ore's cache. None without a cache folder, and the row is left out.
 pub(crate) fn this_copy() -> Option<Copy> {
     let updates = rune::dirs::AppDirs::new(super::APP_ID)?.cache().join("Updates");
-    Some(Copy { bundle_id: super::APP_ID.to_owned(), version: VERSION.to_owned(), updates })
+    Some(Copy { version: VERSION.to_owned(), updates })
 }
 
 /// Where Ore keeps the person's data, which an uninstall the person asked to purge removes.
@@ -238,11 +237,7 @@ pub(crate) struct Demo;
 impl Demo {
     /// The demo's updater, quitting for Restart to Update unasked.
     pub(crate) fn start(waker: Waker) -> UpdaterService {
-        let copy = Copy {
-            bundle_id: super::APP_ID.to_owned(),
-            version: VERSION.to_owned(),
-            updates: std::env::temp_dir().join("ore-demo-updates"),
-        };
+        let copy = Copy { version: VERSION.to_owned(), updates: std::env::temp_dir().join("ore-demo-updates") };
         let approve: QuitRequester = Arc::new(|_, reply| reply(QuitDecision::Approved));
         ore_update::start_with(&copy, Box::new(|| Some(Arc::new(Demo) as Arc<dyn Platform>)), approve, waker)
     }

@@ -1,13 +1,13 @@
 # Ore's release, for Macs, Windows and Linux, on GitHub's runners: scripts/release/macos.sh builds the
 # DMG and the Mac updater's zip (signed and notarized once the signing secrets are set, ad hoc until
-# then); scripts/release/windows.sh builds the installer (Rune's own, `rune bundle --format win-setup`)
-# and the Windows updater's zip; scripts/release/linux.sh builds the AppImage, which is Linux's updater
+# then); scripts/release/windows.sh builds the Windows updater's zip, and the installer that carries it
+# (apps/setup); scripts/release/linux.sh builds the AppImage, which is Linux's updater
 # download as well; they go up as the assets of ore-rune's GitHub release v<version>, and
 # scripts/release/publish.sh points the release feeds in khonlabs/updates at them, which this pushes, and
 # the self-hosted site (Dokploy) then serves: https://updates.khonlabs.com/ore/stable/latest.json, the
 # manifest rune-update-sign builds and signs with Khon Labs' update key, which Ore reads, and
 # https://updates.khonlabs.com/ore/release.json, which copies from before rune-update read. The feeds
-# hold only the latest release. Rune's tools are installed at the rev Cargo.toml pins
+# hold only the latest release. rune-update-sign is installed at the Rune rev Cargo.toml pins
 # (scripts/release/rune-rev.sh).
 #
 #   A push to main      is a release when it brings Conventional Commits, as khonlabs' other repos do:
@@ -51,6 +51,8 @@ on:
       - scripts/release/**
       - apps/desktop/bundle/**
       - apps/desktop/build.rs
+      - apps/setup/**
+      - crates/ore-update/**
 
 permissions:
   contents: read
@@ -316,23 +318,20 @@ jobs:
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
-      # Rune's CLI at the rev Cargo.toml pins, for its installer (rune bundle --format win-setup).
-      - name: Rune CLI
-        run: cargo install --locked --git https://github.com/anomalyco/rune --rev "$(scripts/release/rune-rev.sh)" rune-cli
-
       - name: Build and package
         run: scripts/release/windows.sh "$(cygpath -u "$RUNNER_TEMP")/dist"
 
-      # What a person does with the installer, then what the uninstaller undoes. setup.exe is ore.exe
-      # carrying what it installs (rune-update's win-install): --quiet --no-launch installs without a
-      # word and without opening Ore; ore.exe --uninstall --quiet takes it out again, the files from a
-      # helper in %TEMP% once ore.exe has closed.
+      # What a person does with the installer, then what the uninstaller undoes. setup.exe is a small
+      # program carrying the updater's zip (apps/setup): --quiet --no-launch installs without a word and
+      # without opening Ore; ore.exe --uninstall --quiet takes it out again, the files from a helper in
+      # %TEMP% once ore.exe has closed.
       - name: Install, open and uninstall
         run: |
           fail() { echo "::error::$*"; exit 1; }
           version="$(scripts/release/version.sh)"
           dist="$(cygpath -u "$RUNNER_TEMP")/dist"
           zip="$dist/Ore-$version-windows-x64.zip"
+          setup="$dist/Ore-$version-windows-x64-setup.exe"
           app="$(cygpath -u "$LOCALAPPDATA")/Programs/Ore"
           start="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Ore.lnk"
           entry='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.khonlabs.ore'
@@ -340,7 +339,7 @@ jobs:
           [[ "$zipped" == "ThirdPartyNotices.txt ore.exe" ]] \
             || fail "the updater's zip should hold ore.exe and ThirdPartyNotices.txt, not: $zipped"
 
-          "$dist/Ore-$version-windows-x64-setup.exe" --quiet --no-launch || fail "the installer failed (exit $?)"
+          "$setup" --quiet --no-launch || fail "the installer failed (exit $?)"
           # Where installed copies have always been, which the updater swaps in place.
           [[ -f "$app/ore.exe" ]] || fail "no ore.exe in $app"
           [[ -s "$app/ThirdPartyNotices.txt" ]] || fail "no third-party notices beside ore.exe"
@@ -349,9 +348,11 @@ jobs:
           [[ -f "$start" ]] || fail "no Ore in the Start menu"
           MSYS_NO_PATHCONV=1 reg query "$entry" /v UninstallString || fail "Ore isn't in Settings › Apps"
           MSYS_NO_PATHCONV=1 reg query "$entry" /v DisplayVersion | grep -qF "$version" || fail "Settings › Apps doesn't list Ore as $version"
-          if grep -aqi 'vcruntime140' "$app/ore.exe"; then
-            fail "ore.exe needs VCRUNTIME140.dll, which a fresh Windows may not have"
-          fi
+          for program in "$setup" "$app/ore.exe"; do
+            if grep -aqi 'vcruntime140' "$program"; then
+              fail "$(basename "$program") needs VCRUNTIME140.dll, which a fresh Windows may not have"
+            fi
+          done
 
           # Opening it on a runner (no GPU of its own) only warns: Ore may not get a window here.
           "$app/ore.exe" &
@@ -379,7 +380,7 @@ jobs:
             fail "the uninstaller left Ore in Settings › Apps"
           fi
           if MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1; then
-            echo "::warning::the uninstaller left Ore among Default apps"
+            fail "the uninstaller left Ore among Default apps"
           fi
           echo "Ore $version installs, opens and uninstalls"
 

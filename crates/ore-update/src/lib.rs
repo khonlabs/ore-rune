@@ -6,18 +6,19 @@
 //!   whose release sequence goes back, is turned away. scripts/release/publish.sh writes and signs
 //!   it.
 //! - **Each system's copy** ([`platform`]): Ore.app on a Mac, swapped whole for the newer one Rune
-//!   downloads and checks; on Windows the folder Ore's own installer put it in (Rune's per-user
-//!   installer, [`windows`]); on Linux Ore's AppImage. Anywhere else, or a copy built from source,
+//!   downloads and checks; on Windows the folder Ore's own installer put it in ([`setup`],
+//!   [`windows`]); on Linux Ore's AppImage. Anywhere else, or a copy built from source,
 //!   doesn't keep itself current: the updater says so ([`View::Disabled`]).
 //! - **The work** runs on the updater's worker; the window drives [`UpdaterService`] from its poll
 //!   and draws its [`Snapshot`].
 //! - **The helper**: putting a newer Ore in place happens in a copy of Ore started for it after Ore
-//!   quits (`--apply-update`), and on Windows installing and uninstalling are Ore's too
-//!   (`--install-windows`, `--uninstall`): [`run_if_asked`] takes them, first thing in `main`.
+//!   quits (`--apply-update`), and on Windows uninstalling is Ore's too (`--uninstall`):
+//!   [`run_if_asked`] takes them, first thing in `main`.
 
 #![forbid(unsafe_code)]
 
 mod platform;
+pub mod setup;
 #[cfg(windows)]
 mod windows;
 
@@ -34,6 +35,11 @@ use rune_update::trust::{SignatureMode, TrustPolicy};
 pub use rune_update::machine::{Target, View};
 pub use rune_update::platform::{Platform, Report, StageStep};
 pub use rune_update::service::{Answer, Progress, QuitDecision, QuitRequester, Snapshot, Ticket, UpdaterService};
+
+/// Ore's id among a system's apps: a Mac's bundle identifier, which a newer Ore.app must carry too, and
+/// on Windows its entry among installed programs. Never change it: another id is another app, which a
+/// PC would install beside the Ore it has.
+pub const BUNDLE_ID: &str = "com.khonlabs.ore";
 
 /// Ore's name in the feed: the manifest names the app, the artifact and the channel it is for, and
 /// a copy takes only its own.
@@ -71,8 +77,6 @@ const INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// This copy of Ore, as the updater needs to know it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Copy {
-    /// Ore's bundle identifier, which a Mac's newer Ore.app must carry too.
-    pub bundle_id: String,
     /// This copy's version.
     pub version: String,
     /// Where the updater downloads into and keeps what it knows, outside wherever Ore is installed.
@@ -89,7 +93,7 @@ impl Copy {
             .with_trust(trust())
             .with_updates_dir(&self.updates);
         config.app_slug = APP.to_owned();
-        config.bundle_id = self.bundle_id.clone();
+        config.bundle_id = BUNDLE_ID.to_owned();
         config.initial_delay = FIRST_LOOK;
         config.check_interval = INTERVAL;
         config.auto_check = true;
@@ -132,7 +136,7 @@ pub fn start_with(copy: &Copy, make: MakePlatform, quit: QuitRequester, waker: W
 }
 
 /// Takes over this process when it was started as the updater's helper or, on Windows, as Ore's
-/// installer or uninstaller, and exits once that is done; returns at once otherwise. First thing
+/// uninstaller, and exits once that is done; returns at once otherwise. First thing
 /// in `main`, before any window. `data` is where Ore keeps the person's data, which an uninstall
 /// asked to purge removes.
 pub fn run_if_asked(copy: &Copy, data: impl FnOnce() -> Option<PathBuf>) {

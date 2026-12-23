@@ -17,6 +17,8 @@ sources:
   - `src/shell/` — หน้าต่าง: แถบบน, sidebar, ตารางคีย์, เมนู ([แท็บและ pane](../app/workspace.md))
   - `src/testing.rs` — Ore ในหน้าต่าง headless สำหรับ test
   - `bundle/` — `Info.plist`, ไอคอน และ desktop entry ที่ release ใส่ในแต่ละ platform
+- `apps/setup` (`ore-setup`) — ตัวติดตั้งของ Windows: โปรแกรมเล็กที่ติดตั้ง Ore จาก zip ที่ต่อท้ายมันอยู่ กับ `ore-setup-pack` ที่ประกอบทั้งสองเป็น `setup.exe`;
+  ไม่มีหน้าต่าง ไม่ depend feature ใด ([Release](../tooling/release.md))
 
 ## features
 
