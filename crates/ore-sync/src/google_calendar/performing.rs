@@ -9,7 +9,10 @@
 //!
 //! A call whose answer was lost may have been done. Asked again, an edit, a deletion or an answer
 //! does no more than it did; making an event looks first for the one an earlier try made, under
-//! Ore's id for it, and moving one looks for it where it was going.
+//! Ore's id for it, and moving one finds it where it was going, there being nothing to move any more.
+//!
+//! An event is gone only when Google Calendar says so of the event itself: it goes from here too, so
+//! a calendar gone, or one the account may no longer change, refuses the change instead.
 
 use ore_calendar::change::EventChanges;
 use ore_calendar::request::{Answer, Work};
@@ -27,10 +30,13 @@ use crate::calendar::CallError;
 /// changes the event meanwhile, before it waits for a later try.
 const MOST_RACES: usize = 3;
 
+/// Why an event can't go on a calendar Google Calendar doesn't have.
+const NO_CALENDAR: &str = "Google Calendar no longer has the calendar the event was to be on.";
+
 /// Carries out `call` on Google Calendar: its copies of what the call changed.
 pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
     let id = call.work.calendar();
-    let calendar = remote_calendar(call, id)?;
+    let calendar = remote_calendar(call, id).ok_or(CallError::Gone)?;
     match &call.work {
         Work::Create(event) => answer(id, vec![make(api, calendar, event, call)?], Vec::new()),
         Work::Update { target, changes } => update(api, call, calendar, target, changes),
@@ -53,17 +59,9 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
             answer(id, vec![answered], Vec::new())
         }
         Work::Move { event, to } => {
-            let destination = remote_calendar(call, *to)?;
-            if call.reached
-                && let Some(moved) = made(api, destination, &event.event)?
-            {
-                return answer(*to, vec![moved], vec![event.whole()]);
-            }
-            match api.move_to(calendar, &event.event, destination, call.notify)? {
-                Reply::Done(moved) => answer(*to, vec![moved], vec![event.whole()]),
-                Reply::Gone => Err(CallError::Gone),
-                Reply::Conflict => Err(conflict()),
-            }
+            let destination = remote_calendar(call, *to).ok_or_else(|| refused(NO_CALENDAR))?;
+            let moved = move_to(api, calendar, &event.event, destination, call.notify)?;
+            answer(*to, vec![moved], vec![event.whole()])
         }
         Work::Split { series, at, following } => split(api, call, calendar, series, *at, following.as_ref()),
         Work::Restore(event) => {
@@ -91,10 +89,10 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
     }
 }
 
-/// Google Calendar's id for calendar `id`, which the call names; a calendar gone from the list
-/// meanwhile is gone.
-fn remote_calendar(call: &Call, id: CalendarId) -> Result<&str, CallError> {
-    call.calendars.get(&id).map(String::as_str).ok_or(CallError::Gone)
+/// Google Calendar's id for calendar `id`, which the call names; none for one gone from the list
+/// meanwhile.
+fn remote_calendar(call: &Call, id: CalendarId) -> Option<&str> {
+    call.calendars.get(&id).map(String::as_str)
 }
 
 /// The row `target` names, as the call makes it.
@@ -126,7 +124,7 @@ fn make(api: &Api, calendar: &str, event: &Event, call: &Call) -> Result<resourc
         Reply::Done(made) => Ok(made),
         // Taken by the try whose answer was lost: Ore's ids are its own.
         Reply::Conflict => made(api, calendar, &event.remote)?.ok_or(CallError::Gone),
-        Reply::Gone => Err(CallError::Gone),
+        Reply::Gone => Err(refused(NO_CALENDAR)),
     }
 }
 
@@ -137,6 +135,37 @@ fn made(api: &Api, calendar: &str, id: &str) -> Result<Option<resources::Event>,
         Reply::Done(event) if is_cancelled(&event) => Err(CallError::Gone),
         Reply::Done(event) => Ok(Some(event)),
         Reply::Gone | Reply::Conflict => Ok(None),
+    }
+}
+
+/// Moves the event `id` from `calendar` to `destination`: as it is there. When Google Calendar won't,
+/// an earlier try whose answer was lost may have moved it already; the copy an invitation puts on a
+/// calendar, someone else's event, isn't one moved there.
+fn move_to(
+    api: &Api,
+    calendar: &str,
+    id: &str,
+    destination: &str,
+    notify: bool,
+) -> Result<resources::Event, CallError> {
+    let error = match api.move_to(calendar, id, destination, notify) {
+        Ok(Reply::Done(moved)) => return Ok(moved),
+        Ok(Reply::Conflict) => return Err(conflict()),
+        Ok(Reply::Gone) => None,
+        Err(ServerError::Refused(why)) => Some(refused(&why)),
+        Err(error) => return Err(error.into()),
+    };
+    if let Reply::Done(event) = api.event(destination, id)?
+        && !is_cancelled(&event)
+        && event.organizer.as_ref().is_some_and(|organizer| organizer.is_self)
+    {
+        return Ok(event);
+    }
+    match error {
+        Some(error) => Err(error),
+        // Still where it was: it is the calendar it was to go to that isn't there.
+        None if made(api, calendar, id)?.is_some() => Err(refused(NO_CALENDAR)),
+        None => Err(CallError::Gone),
     }
 }
 

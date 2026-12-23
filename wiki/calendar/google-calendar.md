@@ -44,7 +44,8 @@ sources:
     Google [ไม่รับสองอย่างพร้อมกัน](https://github.com/googleapis/google-api-go-client/issues/281), instance ไม่ส่งการซ้ำ); kind พิเศษเขียน property ของมัน (working location บังคับ public +
     transparent)
   - ทำคำขอ (`performing`) — ทุกการเขียนส่ง `sendUpdates=all|none` ตาม `notify`, `conferenceDataVersion=1` และ
-    `supportsAttachments=true`:
+    `supportsAttachments=true`. `Gone` คือ event เองไม่อยู่แล้วเท่านั้น (มันถูกลบที่นี่ด้วย): ปฏิทินปลายทางที่หายไปหรือไม่ให้เขียน
+    ปฏิเสธการเปลี่ยนแทน (`NO_CALENDAR`) event จึงอยู่ที่เดิม
     - create — เมื่อ `reached` อ่าน id ของ Ore ก่อน; 409 (id ถูกใช้โดยครั้งที่คำตอบหาย) → อ่าน event นั้น; ที่ถูกลบที่อื่นแล้ว
       = `Gone`
     - update — patch ตรง ๆ; คำตอบที่เป็น event ที่ยกเลิก = `Gone` (Google เก็บสิ่งที่เหลือของ event ที่ลบไว้ระยะหนึ่ง และอาจรับการ
@@ -53,7 +54,9 @@ sources:
     - instance ที่ยังไม่มี id ที่นี่หาจาก `instances?originalStart=…&showDeleted=true` (ไม่เดา id)
     - respond — patch `attendeesOmitted: true` กับแขกที่เป็นปฏิทินนี้คนเดียว: คำตอบของคนอื่นไม่ถูกเขียนทับ; ไม่มีแถวของ event
       เหลือที่นี่ = `Gone`
-    - move — `move?destination=`; เมื่อ `reached` ค้นที่ปลายทางก่อน; คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
+    - move — `move?destination=` ก่อนเสมอ: การดูปลายทางก่อนบอกอะไรไม่ได้ เพราะปฏิทินที่ event เคยอยู่มีสำเนาที่ยกเลิกของมัน
+      และปฏิทินที่ถูกเชิญมีสำเนาของคำเชิญ. ไม่รับ → event ที่ยังอยู่และปลายทางเป็นผู้จัด = ครั้งก่อนย้ายไปแล้ว (คำตอบหาย);
+      คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
     - split — สาม request ที่อันไหนก็อาจเป็นอันสุดท้ายที่ไปถึง ลำดับจึงเป็น: สร้าง series ที่ต่อ → patch การซ้ำของ series เดิมตามแถวของ
       call → ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`). ค้างกลางทางจึงเห็น event ซ้ำชั่วคราวแทนที่จะเสียส่วนที่เหลือของ
       series; series เดิมถูกปฏิเสธ = series ที่ต่อถูกเอาออก และครั้งใหม่ทำให้มันกลับมา (patch ทั้ง body: id ที่เคยใช้สร้างใหม่ไม่ได้)

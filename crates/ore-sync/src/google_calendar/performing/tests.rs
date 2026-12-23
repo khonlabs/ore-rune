@@ -266,8 +266,61 @@ fn an_event_moves_to_another_calendar_once() {
     assert!(perform(&google, &call(moving.clone(), Vec::new(), false)).is_err());
     let answer = perform(&google, &call(moving, Vec::new(), true)).unwrap();
     assert_eq!(answer.events[0].calendar, SHARED);
-    let moves = google.asked().iter().filter(|request| request.url.contains("/move?")).count();
-    assert_eq!(moves, 2, "looked for where it was going before moving it again");
+    assert_eq!(kept(&google, TEAM, "dinner").title, "Dinner");
+}
+
+#[test]
+fn an_event_moves_back_to_a_calendar_it_left() {
+    let google = google();
+    google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
+    let on = |calendar| EventId { calendar, event: "lunch".to_owned(), instance: None };
+    perform(&google, &call(Work::Move { event: on(MINE), to: SHARED }, Vec::new(), false)).unwrap();
+    // What it left behind is cancelled there: it says nothing of the move back.
+    let back = perform(&google, &call(Work::Move { event: on(SHARED), to: MINE }, Vec::new(), true)).unwrap();
+    assert_eq!((back.events[0].calendar, back.events[0].status), (MINE, Status::Confirmed));
+    assert_eq!(google.event(PRIMARY, "lunch").unwrap()["status"], "confirmed");
+    assert_eq!(google.event(TEAM, "lunch").unwrap()["status"], "cancelled");
+}
+
+#[test]
+fn a_copy_an_invitation_put_on_a_calendar_isnt_an_event_moved_there() {
+    let google = google();
+    let party = json!({ "id": "party", "summary": "Party", "start": { "date": "2026-12-24" } });
+    google.put(PRIMARY, party.clone());
+    google.put(TEAM, party.merged(json!({ "organizer": { "email": PRIMARY } })));
+    let party = EventId { calendar: MINE, event: "party".to_owned(), instance: None };
+    let moving = Work::Move { event: party, to: SHARED };
+    google.answer_next(Method::Post, refusing(403, "forbidden", "Forbidden"));
+    let refused = perform(&google, &call(moving, Vec::new(), true));
+    assert_eq!(refused, Err(CallError::Server(ServerError::Refused("Forbidden".to_owned()))));
+}
+
+#[test]
+fn an_event_stays_when_the_calendar_it_was_to_go_to_is_gone() {
+    let google = google();
+    google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
+    let lunch = EventId { calendar: MINE, event: "lunch".to_owned(), instance: None };
+    let mut moving = call(Work::Move { event: lunch.clone(), to: SHARED }, Vec::new(), false);
+    moving.calendars.insert(SHARED, "gone@group.calendar.google.com".to_owned());
+    let refused = Err(CallError::Server(ServerError::Refused(NO_CALENDAR.to_owned())));
+    assert_eq!(perform(&google, &moving), refused, "the event isn't gone: only where it was to go");
+    // Gone from the account's list already.
+    moving.calendars.remove(&SHARED);
+    assert_eq!(perform(&google, &moving), refused);
+    assert_eq!(google.event(PRIMARY, "lunch").unwrap()["status"], "confirmed");
+
+    google.put(PRIMARY, json!({ "id": "lunch", "status": "cancelled" }));
+    let moving = call(Work::Move { event: lunch, to: SHARED }, Vec::new(), false);
+    assert_eq!(perform(&google, &moving), Err(CallError::Gone), "deleted elsewhere since");
+}
+
+#[test]
+fn an_event_isnt_made_on_a_calendar_that_is_gone() {
+    let google = google();
+    let mut making = call(Work::Create(review()), Vec::new(), false);
+    making.calendars.insert(MINE, "gone@group.calendar.google.com".to_owned());
+    let refused = Err(CallError::Server(ServerError::Refused(NO_CALENDAR.to_owned())));
+    assert_eq!(perform(&google, &making), refused);
 }
 
 /// A weekly series on Google Calendar with an instance changed on its own, and what splits it at
