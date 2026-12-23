@@ -5,7 +5,7 @@ use rune::Runtime;
 
 use super::*;
 use crate::CalendarChoice;
-use crate::tests::{Host, click, element, host, settle, shown, shows, texts, window};
+use crate::tests::{Host, click, contrast, element, host, settle, shown, shows, texts, window};
 
 /// The numbers drawn inside the element keyed `key`, in the order they read.
 fn numbers_in(rt: &Runtime<Host>, key: &str) -> Vec<String> {
@@ -201,4 +201,25 @@ fn each_day_is_shaded_by_how_busy_it_is_once_chosen_and_a_free_day_is_not() {
     }
     assert!(!busy.contains_key(&date(2026, 12, 14)));
     assert_eq!(circle(&rt, date(2026, 12, 14)).a, 0.0, "a free day stays plain");
+
+    let shade = circle(&rt, date(2026, 12, 11));
+    click(&mut rt, "year-2026-12-11");
+    assert_eq!(circle(&rt, date(2026, 12, 11)), shade, "as busy with its list open beside the year");
+}
+
+#[test]
+fn a_days_number_reads_on_every_shade_in_either_appearance() {
+    let theme = Theme::ore();
+    for dark in [false, true] {
+        let scheme = theme.scheme(dark, Contrast::Standard, PaneStyle::Separate);
+        let c = &scheme.kit.c;
+        // The page is of the panes' lightness or the window's, as the person has its panes meet.
+        for page in [c.bg_base, scheme.ground()] {
+            for heat in [Heat::One, Heat::Two, Heat::Few, Heat::Many] {
+                let hovered = over(c.hover, c.bg_accent.alpha(heat.alpha()));
+                let reads = contrast(c.text_base, over(hovered, page));
+                assert!(reads >= 4.5, "{heat:?}, dark: {dark}: {reads:.2}");
+            }
+        }
+    }
 }

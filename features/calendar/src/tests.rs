@@ -383,6 +383,12 @@ pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
     rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
 
+/// How far `ink` stands out from `on`, as WCAG counts it.
+pub(crate) fn contrast(ink: rune::Color, on: rune::Color) -> f32 {
+    let (ink, on) = (ink.luminance(), on.luminance());
+    (ink.max(on) + 0.05) / (ink.min(on) + 0.05)
+}
+
 /// Presses at `from` and carries the pointer `by` points, not letting go yet.
 pub(crate) fn carry(rt: &mut Runtime<Host>, (x, y): (f32, f32), [dx, dy]: [f32; 2]) {
     rt.pointer_move(x, y);

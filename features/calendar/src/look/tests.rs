@@ -6,7 +6,7 @@ use ore_calendar::time::Window;
 use ore_ui::{Contrast, PaneStyle, Theme};
 
 use super::*;
-use crate::tests::{ACCOUNT, OWN, invited, meeting, now, store};
+use crate::tests::{ACCOUNT, OWN, contrast, invited, meeting, now, store};
 
 /// The event titled `title` in December 2026 and January 2027.
 fn occurrence(store: &CalendarStore, title: &str) -> Occurrence {
@@ -155,12 +155,6 @@ fn an_events_words_read_whatever_its_colour_and_however_far_it_steps_back() {
         }
     }
     assert!(lost.is_empty(), "{}", lost.join("\n"));
-}
-
-/// How far `ink` stands out from `on`, as WCAG counts it.
-fn contrast(ink: Color, on: Color) -> f32 {
-    let (ink, on) = (ink.luminance(), on.luminance());
-    (ink.max(on) + 0.05) / (ink.min(on) + 0.05)
 }
 
 #[test]
