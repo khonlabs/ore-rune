@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use ore_core::unescape_quoted_pairs;
+use ore_core::charset::decode_unlabeled;
 
 use crate::transfer::hex_pair;
 use crate::{charset, encoded_word};
@@ -72,6 +72,12 @@ impl Headers {
     }
 }
 
+impl FromIterator<Field> for Headers {
+    fn from_iter<I: IntoIterator<Item = Field>>(fields: I) -> Self {
+        Self { fields: fields.into_iter().collect() }
+    }
+}
+
 /// A header block as text: as UTF-8 when it is, as nearly every block is. Otherwise line by line,
 /// so raw 8-bit text in one field (an unencoded TIS-620 subject, common in older Thai mail) reads
 /// as what it most likely is and garbles no other field.
@@ -79,7 +85,7 @@ fn block_text(block: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(block) {
         Ok(text) => Cow::Borrowed(text),
         Err(_) => {
-            let lines: Vec<String> = block.split(|&b| b == b'\n').map(charset::decode_unlabeled).collect();
+            let lines: Vec<String> = block.split(|&b| b == b'\n').map(decode_unlabeled).collect();
             Cow::Owned(lines.join("\n"))
         }
     }
@@ -97,18 +103,10 @@ pub struct Params {
 
 impl Params {
     pub fn parse(raw: &str) -> Self {
-        let mut segments = split_outside_quotes(raw, ';').into_iter();
-        let value = segments.next().unwrap_or_default().trim().to_lowercase();
-        let attributes = segments.filter_map(|segment| {
-            let (name, value) = segment.split_once('=')?;
-            let value = value.trim();
-            let value = match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
-                Some(quoted) => unescape_quoted_pairs(quoted),
-                None => value.to_owned(),
-            };
-            Some((name.trim().to_owned(), value))
-        });
-        Self::from_attributes(value, attributes)
+        let raw = raw.trim_start();
+        // The value is one word: what follows it is parameters, even where their `;` is left out.
+        let end = raw.find([';', ' ', '\t']).unwrap_or(raw.len());
+        Self::from_attributes(raw[..end].to_lowercase(), attributes(&raw[end..]))
     }
 
     /// Resolves already split, unquoted `name`/`value` pairs, as an IMAP BODYSTRUCTURE lists them.
@@ -134,8 +132,7 @@ impl Params {
                 params.insert(name.clone(), charset::decode(&percent_decoded(text), Some(charset.unwrap_or("utf-8"))));
                 extended.insert(name, charset.map(str::to_owned));
             } else if !extended.contains_key(&name) {
-                let decoded = encoded_word::decode(&text).into_owned();
-                params.insert(name, decoded);
+                params.insert(name, text);
             }
         }
         for (name, mut pieces) in continuations {
@@ -159,6 +156,11 @@ impl Params {
             let charset = charset.or_else(|| extended.get(&name).and_then(Option::as_deref)).unwrap_or("utf-8");
             params.insert(name, charset::decode(&bytes, Some(charset)));
         }
+        // Many mailers write encoded-words where RFC 2231 has its own encoding, and cut them anywhere
+        // between continuations: they are read once each value is whole.
+        for value in params.values_mut().filter(|value| encoded_word::looks_encoded(value)) {
+            *value = encoded_word::decode_parameter(value).into_owned();
+        }
         Self { value, params }
     }
 
@@ -166,6 +168,43 @@ impl Params {
     pub fn get(&self, name: &str) -> Option<&str> {
         self.params.get(&name.to_lowercase()).map(String::as_str)
     }
+}
+
+/// The `name=value` pairs of `raw`, separated by `;`. A quoted value ends at its closing quote,
+/// whatever follows it up to the next `;`; one never closed ends at that `;` too.
+fn attributes(raw: &str) -> Vec<(String, String)> {
+    let mut attributes = Vec::new();
+    let mut rest = raw;
+    while let Some(end) = rest.find(['=', ';']) {
+        let (name, after) = (rest[..end].trim(), &rest[end + 1..]);
+        if rest.as_bytes()[end] == b';' {
+            rest = after;
+            continue;
+        }
+        let after = after.trim_start();
+        let (value, after) = after.strip_prefix('"').and_then(quoted).unwrap_or_else(|| {
+            let end = after.find(';').unwrap_or(after.len());
+            (after[..end].trim().trim_start_matches('"').to_owned(), &after[end..])
+        });
+        attributes.push((name.to_owned(), value));
+        rest = after.find(';').map_or("", |next| &after[next + 1..]);
+    }
+    attributes
+}
+
+/// The quoted string `text` starts inside, and what follows its closing quote. A `\` escapes only a
+/// quote or another `\`: any other is itself, as in a path a sender on Windows wrote.
+fn quoted(text: &str) -> Option<(String, &str)> {
+    let mut value = String::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        match c {
+            '"' => return Some((value, &text[index + 1..])),
+            '\\' => value.push(chars.next_if(|(_, next)| matches!(next, '"' | '\\')).map_or(c, |(_, next)| next)),
+            _ => value.push(c),
+        }
+    }
+    None
 }
 
 /// One section of a parameter split across several (`name*N` or `name*N*`).
@@ -204,28 +243,6 @@ pub(crate) fn percent_decoded(text: &str) -> Vec<u8> {
         }
     }
     bytes
-}
-
-/// `raw` split at every `separator` outside a quoted-string.
-pub(crate) fn split_outside_quotes(raw: &str, separator: char) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut quoted = false;
-    let mut escaped = false;
-    for (index, c) in raw.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '"' => quoted = !quoted,
-            _ if c == separator && !quoted => {
-                parts.push(&raw[start..index]);
-                start = index + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    parts.push(&raw[start..]);
-    parts
 }
 
 #[cfg(test)]

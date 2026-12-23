@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use ore_core::{DraftSave, Flags, RemoteMailboxId, ServerError};
 use ore_imap::UidSet;
-use ore_mime::message::HeaderSummary;
+use ore_mime::builder::Built;
 
 use super::super::changing::{filed, identified};
 use super::super::link::{Choose, Dial, Link};
@@ -41,7 +41,7 @@ impl Filing {
 }
 
 impl Filings {
-    /// Files `source`, the draft `save` uploads, in Gmail's Drafts, unless a try before may have
+    /// Files `message`, the draft `save` uploads, in Gmail's Drafts, unless a try before may have
     /// (`again`) and did: its name in `all_mail`. One Gmail took and doesn't show yet is looked for
     /// again by the next tries.
     pub fn file<D: Dial>(
@@ -49,37 +49,36 @@ impl Filings {
         link: &mut Link<D>,
         all_mail: &RemoteMailboxId,
         save: &DraftSave,
-        source: &[u8],
+        message: &Built,
         again: bool,
     ) -> Result<Name, ServerError> {
-        let message_id = HeaderSummary::of_message(source).message_id;
-        let message_id = message_id
-            .ok_or_else(|| ServerError::Garbled("The draft has no Message-ID for Ore to find it by.".to_owned()))?;
-        let before = self.0.get(&message_id).copied();
+        let message_id = &message.message_id;
+        let before = self.0.get(message_id).copied();
         let mut kept = match before {
-            Some(filing) => newest_since(link, all_mail, filing.since(), &message_id)?,
-            None if again => filed(link, all_mail, source)?,
+            Some(filing) => newest_since(link, all_mail, filing.since(), message_id)?,
+            None if again => filed(link, all_mail, message)?,
             None => None,
         };
         if kept.is_none() && !matches!(before, Some(Filing::Taken { .. })) {
             let since = before.map_or_else(|| uid_next(link, all_mail), |filing| Ok(filing.since()))?;
             self.0.insert(message_id.clone(), Filing::Asked { since });
-            append(link, save, source)?;
+            append(link, save, message)?;
             self.0.insert(message_id.clone(), Filing::Taken { since });
-            kept = newest_since(link, all_mail, since, &message_id)?;
+            kept = newest_since(link, all_mail, since, message_id)?;
         }
         if kept.is_none() && save.tries < LOOKS {
             return Err(ServerError::Unavailable("Gmail kept the draft, and doesn’t show where yet.".to_owned()));
         }
-        self.0.remove(&message_id);
+        self.0.remove(message_id);
         kept.ok_or_else(|| ServerError::Garbled("Gmail kept the draft where Ore can’t find it.".to_owned()))
     }
 }
 
-/// Has Gmail file `source` in Drafts, flagged as `save` says.
-fn append<D: Dial>(link: &mut Link<D>, save: &DraftSave, source: &[u8]) -> Result<(), ServerError> {
+/// Has Gmail file `message` in Drafts, flagged as `save` says.
+fn append<D: Dial>(link: &mut Link<D>, save: &DraftSave, message: &Built) -> Result<(), ServerError> {
     let flags = outline::flag_names(save.flags.union(Flags::DRAFT));
-    link.run(|client| client.append(save.mailbox.as_str().as_bytes(), &flags, Some(save.stamp.date), source)).map(drop)
+    let source = message.bytes();
+    link.run(|client| client.append(save.mailbox.as_str().as_bytes(), &flags, Some(save.stamp.date), &source)).map(drop)
 }
 
 /// The newest message of `all_mail` from UID `since` on whose Message-ID is `message_id`.

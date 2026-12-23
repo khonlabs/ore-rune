@@ -25,6 +25,10 @@ use socket2::{SockRef, TcpKeepalive};
 /// The longest a connection waits for its server to answer, or to take what is sent.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
 
+/// The longest a server handed a message whole takes to answer: it may check it for spam and viruses
+/// first (RFC 5321 §4.5.3.2.6), or write tens of megabytes to disk.
+pub const MESSAGE_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// The longest connecting to one of a server's addresses takes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -42,8 +46,8 @@ pub trait Private: Read + Write {}
 /// A connection that can be told to wait longer for its server to answer.
 pub trait Wait {
     /// Waits up to `limit` for each read from now on, as a server told to say when mail comes
-    /// (IMAP IDLE) stays quiet for long, or one handed a whole message (SMTP) checks it before it
-    /// answers; [`TIMEOUT`] again with `None`.
+    /// (IMAP IDLE) stays quiet for long, or one handed a whole message is let think about it
+    /// ([`MESSAGE_TIMEOUT`]); [`TIMEOUT`] again with `None`.
     fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()>;
 }
 
@@ -184,6 +188,21 @@ pub fn broke(error: &io::Error) -> String {
         io::ErrorKind::UnexpectedEof => "The server closed the connection mid-answer.".to_owned(),
         _ => format!("The connection to the server broke: {error}"),
     }
+}
+
+/// Why a message of `size` bytes never went to a server that takes at most `limit`, in a sentence.
+pub fn too_large(size: u64, limit: u64) -> String {
+    let (size, limit) = (megabytes(size), megabytes(limit));
+    if size == limit {
+        return format!("The message is a little larger than the {limit} the server takes.");
+    }
+    format!("The message is {size}, more than the {limit} the server takes.")
+}
+
+/// `bytes` in megabytes, one decimal under ten: `2.5 MB`, `25 MB`.
+fn megabytes(bytes: u64) -> String {
+    let tenths = (bytes + 50_000) / 100_000;
+    if tenths < 100 { format!("{}.{} MB", tenths / 10, tenths % 10) } else { format!("{} MB", (tenths + 5) / 10) }
 }
 
 impl Read for Plain {

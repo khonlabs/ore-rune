@@ -1,10 +1,10 @@
 //! Pictures: at the size their page gave them, or their own, never wider than their room, in the
-//! box their page drew round them; pictures standing among the words of a line; and pictures
-//! that are links.
+//! box their page drew round them; pictures standing among the words of a line; pictures that are
+//! links; and the menu of those the page's message carries.
 
 use ore_core::document::{Href, Image, ImageSource, Length, Look, Margin, SourceId, VerticalAlign};
 use ore_ui::space;
-use rune::{Align, Cursor, El, InlineAlign, InlineBox, Tx, col, el, row, text};
+use rune::{Align, Cursor, El, InlineAlign, InlineBox, PointerPress, Tx, col, el, row, text};
 
 use super::{Page, Setting, corners};
 use crate::{Picture, Source};
@@ -14,6 +14,10 @@ use crate::{Picture, Source};
 /// wider stands among words in any line; a wider one has a line of its own, never wider than its
 /// room, as a browser keeps a picture to its column.
 pub(super) const NARROWEST_LINE: f32 = 25.0 * space::GRID;
+
+/// The largest a picture is as an icon, in points either way: it keeps its size however narrow
+/// its column is.
+const ICON: f32 = 8.0 * space::GRID;
 
 /// The room inside the frame of the words standing in for a picture, either side and above and
 /// below: the half step, so the words have what they can of a slot the size of an icon.
@@ -84,11 +88,11 @@ impl<H: 'static, S: Source<H>> Page<'_, H, S> {
         let drawn = self.drawn(image)?;
         let across = if drawn.boxed { inset(&image.look)[0] } else { 0.0 };
         let element = drawn.size.fit(self.face(image, &drawn, setting, Lines::Wrapped), across);
-        Some(self.linked(element, image))
+        Some(self.answering(element, image, &drawn))
     }
 
     /// `[min_content, max_content]` width in points of `image` when drawn as a block or atom.
-    /// Icons (up to 64 pt) keep their full size as their floor; wider banners may scale down to
+    /// Icons (up to [`ICON`]) keep their full size as their floor; wider banners may scale down to
     /// fit narrow columns while still asking for their full width as `max_content`.
     pub(super) fn picture_widths(&self, image: &Image) -> [f32; 2] {
         let Some(drawn) = self.drawn(image) else { return [0.0, 0.0] };
@@ -105,13 +109,13 @@ impl<H: 'static, S: Source<H>> Page<'_, H, S> {
             Face::Picture(_) | Face::Coming | Face::Room => match drawn.size {
                 Size { points: Some([w, _]), .. } => {
                     let full = w + across;
-                    [full.min(64.0) + margins, full + margins]
+                    [full.min(ICON) + margins, full + margins]
                 }
                 Size { share: Some(_), .. } | Size { points: None, .. } => {
                     let w = set_width(image);
                     if w > 0.0 {
                         let full = w + across;
-                        [full.min(64.0) + margins, full + margins]
+                        [full.min(ICON) + margins, full + margins]
                     } else {
                         [across + margins, across + margins]
                     }
@@ -157,7 +161,7 @@ impl<H: 'static, S: Source<H>> Page<'_, H, S> {
         let element = match self.drawn(image) {
             Some(drawn) => {
                 let face = self.face(image, &drawn, setting, Lines::One).w_full().h_full();
-                room.child(self.linked(face, image))
+                room.child(self.answering(face, image, &drawn))
             }
             // Only its room shows.
             None => room,
@@ -221,6 +225,22 @@ impl<H: 'static, S: Source<H>> Page<'_, H, S> {
         }
         .key(key);
         if drawn.boxed { self.dressed(col(), look, setting).corners(rounded).child(element.w_full()) } else { element }
+    }
+
+    /// `element`, standing for `image` as it is `drawn`, doing what the person asks of it: it
+    /// follows its link where the picture is one, and opens its menu where the page's message
+    /// carries it, here or not to be shown.
+    fn answering(&self, element: El, image: &Image, drawn: &Drawn<'_>) -> El {
+        let element = self.linked(element, image);
+        let carried = self.document.source(image.source).filter(|source| matches!(source, ImageSource::Attached(_)));
+        let Some(picture) = carried.filter(|_| self.source.has_picture_menu()).cloned() else { return element };
+        let source = self.source;
+        // The keys stop at a picture to look at, not at the icons and spacers a page is built of.
+        let seen = drawn.size.points.is_none_or(|points| points.iter().all(|length| *length > ICON));
+        let element = if seen { element.focusable(true) } else { element };
+        element.on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| {
+            source.open_picture_menu(host, &picture, at);
+        })
     }
 
     /// `element`, standing for `image`, as a link where the picture is one.

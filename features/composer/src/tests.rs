@@ -22,6 +22,10 @@ pub(crate) struct Host {
     pub(crate) file_reads: Vec<(FileBatch, Vec<PathBuf>)>,
     /// How many times a draft was kept.
     pub(crate) saves: usize,
+    /// Each draft whose composer the person was done with.
+    pub(crate) finished: Vec<DraftId>,
+    /// Each file attached that the person opened.
+    pub(crate) opened: Vec<OutgoingAttachment>,
     pub(crate) sent: Vec<Draft>,
     /// Each message scheduled, with when it goes.
     pub(crate) scheduled: Vec<(Draft, Timestamp)>,
@@ -47,6 +51,8 @@ impl Host {
             reads: Vec::new(),
             file_reads: Vec::new(),
             saves: 0,
+            finished: Vec::new(),
+            opened: Vec::new(),
             sent: Vec::new(),
             scheduled: Vec::new(),
             assistant: ore_ai::Setup::default(),
@@ -89,6 +95,10 @@ impl ComposerHost for Host {
         Some(self.store.save_draft(draft, filed, fixture::stamp(fixture::DAY0)).unwrap())
     }
 
+    fn finish_draft(&mut self, id: &DraftId) {
+        self.finished.push(id.clone());
+    }
+
     fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {
         self.store.discard_draft(id, filed, fixture::DAY0);
     }
@@ -103,6 +113,10 @@ impl ComposerHost for Host {
 
     fn assistant(&self) -> &ore_ai::Setup {
         &self.assistant
+    }
+
+    fn open_file(&mut self, file: OutgoingAttachment, _: &mut Tx) {
+        self.opened.push(file);
     }
 
     fn assist(&mut self, task: ore_ai::Task) -> ore_ai::AskId {
@@ -211,6 +225,51 @@ pub(crate) fn click(rt: &mut Runtime<Host>, key: &str) {
     assert!(rt.find(key).is_some(), "no {key} to click");
     rt.click(key);
     settle(rt);
+}
+
+/// A file the host read, named `name`.
+pub(crate) fn file(name: &str, mime_type: &str) -> OutgoingAttachment {
+    OutgoingAttachment { name: name.to_owned(), mime_type: mime_type.to_owned(), data: Arc::from(&b"bytes"[..]) }
+}
+
+/// Lets go of files at `paths` over element `key`.
+pub(crate) fn drop_on(rt: &mut Runtime<Host>, key: &str, paths: &[&str]) {
+    let at = rt.find(key);
+    assert!(at.is_some(), "no {key}");
+    rt.drop_files(paths.iter().map(PathBuf::from).collect(), at);
+    settle(rt);
+}
+
+/// Attaches `files` to the composer in the dock, as if they had been read, and has them laid out.
+pub(crate) fn attached(rt: &mut Runtime<Host>, files: Vec<OutgoingAttachment>) {
+    let id = rt.state.dock.composers()[0].id;
+    rt.update(|host, tx| host.dock.writing_mut(id).unwrap().attach(files, tx.clock()));
+    settle(rt);
+    settle(rt);
+}
+
+/// Where element `key` is: its left, its top, its width and its height.
+pub(crate) fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+    let found = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
+    found.unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+/// The key of what has the keys' focus.
+pub(crate) fn holding_keys(rt: &mut Runtime<Host>) -> Option<String> {
+    let mut found = None;
+    rt.update(|_, tx| found = tx.focused().map(str::to_owned));
+    found
+}
+
+/// Presses what has the keys' focus, with the space bar.
+pub(crate) fn press_space(rt: &mut Runtime<Host>) {
+    type_text(rt, " ");
+    settle(rt);
+}
+
+/// Whether `said` shows, all of a text.
+pub(crate) fn says(rt: &Runtime<Host>, said: &str) -> bool {
+    texts(rt).iter().any(|text| text == said)
 }
 
 /// The composer in the dock, when there is one.
@@ -766,139 +825,14 @@ pub(crate) fn read_original(host: &mut Host, composer: ComposerId, text: String)
     read(host, composer, Original { text: Some(text), ..Original::default() });
 }
 
-#[test]
-fn files_dropped_on_a_composer_attach_once_read() {
-    let mut rt = writing_new();
-    let (x, y) = rt.find("composer-1-panel").unwrap();
-    rt.drop_files(vec![PathBuf::from("/tmp/plan.pdf")], Some((x, y)));
-    settle(&mut rt);
-    let [(batch, paths)] = rt.state.file_reads.as_slice() else { panic!("one batch") };
-    let batch = *batch;
-    assert_eq!(paths, &[PathBuf::from("/tmp/plan.pdf")]);
-    assert!(texts(&rt).iter().any(|text| text == "plan.pdf"), "its name stands in for it");
-
-    let file = OutgoingAttachment {
-        name: "plan.pdf".to_owned(),
-        mime_type: "application/pdf".to_owned(),
-        data: Arc::from(&b"%PDF"[..]),
-    };
-    rt.update(|host, tx| attach(host, batch, 0, Ok(file), tx.clock()));
-    settle(&mut rt);
-    assert_eq!(only(&rt).draft.files.len(), 1);
-    assert!(rt.find("composer-1-file-0").is_some());
-
-    click(&mut rt, "composer-1-file-0-remove");
-    assert!(only(&rt).draft.files.is_empty());
-    assert!(rt.find("composer-1-files").is_none());
-}
-
-#[test]
-fn a_file_that_cant_be_read_is_said() {
-    let mut rt = writing_new();
-    let (x, y) = rt.find("composer-1-panel").unwrap();
-    rt.drop_files(vec![PathBuf::from("/tmp/locked.pdf")], Some((x, y)));
-    settle(&mut rt);
-    let batch = rt.state.file_reads[0].0;
-    rt.update(|host, tx| attach(host, batch, 0, Err(Unattached::Unreadable("locked.pdf".to_owned())), tx.clock()));
-    settle(&mut rt);
-    assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
-    assert!(only(&rt).coming.is_empty());
-}
-
-#[test]
-fn files_left_out_for_either_reason_are_said_together() {
-    let mut rt = writing_new();
-    let (x, y) = rt.find("composer-1-panel").unwrap();
-    let dropped = ["Photos", "pipe", "film.mov", "backup.zip"].map(|name| PathBuf::from("/tmp").join(name));
-    rt.drop_files(dropped.to_vec(), Some((x, y)));
-    settle(&mut rt);
-    let batch = rt.state.file_reads[0].0;
-    let unattached = [
-        Unattached::Unreadable("Photos".to_owned()),
-        Unattached::TooLarge("film.mov".to_owned()),
-        Unattached::Unreadable("pipe".to_owned()),
-        Unattached::TooLarge("backup.zip".to_owned()),
-    ];
-    for (index, unattached) in unattached.into_iter().enumerate() {
-        rt.update(|host, tx| attach(host, batch, index, Err(unattached), tx.clock()));
-        settle(&mut rt);
-        assert_eq!(asked(&rt), index == 3, "said once the last has come, not one alert after another");
-    }
-    let said = "Couldn’t read “Photos” and “pipe”, so they aren’t attached. “film.mov” and “backup.zip” are too \
-                large to send by email, so they aren’t attached.";
-    assert!(texts(&rt).iter().any(|text| text == said), "{:?}", texts(&rt));
-    assert!(only(&rt).coming.is_empty());
-}
-
-#[test]
-fn a_file_slow_to_come_can_be_stopped_and_sending_waits_for_it_no_longer() {
-    let mut rt = writing_new();
-    type_text(&mut rt, "ploy@ore.example");
-    let (x, y) = rt.find("composer-1-panel").unwrap();
-    rt.drop_files(vec![PathBuf::from("/tmp/notes.txt"), PathBuf::from("/Volumes/Far/film.mov")], Some((x, y)));
-    settle(&mut rt);
-    let batch = rt.state.file_reads[0].0;
-    let file = OutgoingAttachment {
-        name: "notes.txt".to_owned(),
-        mime_type: "text/plain".to_owned(),
-        data: Arc::from(&b"step one"[..]),
-    };
-    rt.update(|host, tx| attach(host, batch, 0, Ok(file), tx.clock()));
-    settle(&mut rt);
-    assert_eq!(only(&rt).draft.files.len(), 1, "each comes as it is read");
-    assert!(!can_send(&rt), "the other is still on its way");
-
-    let [coming] = coming_keys(&rt).try_into().expect("one file on its way");
-    click(&mut rt, &format!("{coming}-stop"));
-    assert!(can_send(&rt), "stopped, it holds sending up no longer");
-    assert!(rt.find(&coming).is_none());
-    assert!(!asked(&rt), "the person stopped it: nothing to say");
-
-    // Read at last, it is let go.
-    let late =
-        OutgoingAttachment { name: "film.mov".to_owned(), mime_type: "video/quicktime".to_owned(), ..file_of(&rt) };
-    rt.update(|host, tx| attach(host, batch, 1, Ok(late), tx.clock()));
-    settle(&mut rt);
-    assert_eq!(only(&rt).draft.files.len(), 1);
-}
-
-#[test]
-fn stopping_the_last_file_to_come_says_those_that_couldnt_be_attached() {
-    let mut rt = writing_new();
-    let (x, y) = rt.find("composer-1-panel").unwrap();
-    rt.drop_files(vec![PathBuf::from("/tmp/locked.pdf"), PathBuf::from("/Volumes/Far/film.mov")], Some((x, y)));
-    settle(&mut rt);
-    let batch = rt.state.file_reads[0].0;
-    rt.update(|host, tx| attach(host, batch, 0, Err(Unattached::Unreadable("locked.pdf".to_owned())), tx.clock()));
-    settle(&mut rt);
-    assert!(!asked(&rt), "one is still on its way");
-
-    let [coming] = coming_keys(&rt).try_into().expect("one file on its way");
-    click(&mut rt, &format!("{coming}-stop"));
-    assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
-    assert!(only(&rt).coming.is_empty());
-}
-
-/// The keys of the chips of the files on their way.
-fn coming_keys(rt: &Runtime<Host>) -> Vec<String> {
-    let is_chip = |key: &str| key.starts_with("composer-1-coming-") && !key.ends_with("-stop");
-    let shown = rt.elements().into_iter().filter(|element| !element.exiting);
-    shown.filter_map(|element| element.key).filter(|key| is_chip(key)).collect()
-}
-
 /// Whether the menu bar offers to send the message in front.
 pub(crate) fn can_send(rt: &Runtime<Host>) -> bool {
     offers(&rt.state).iter().any(|offer| offer.title == "Send" && offer.enabled)
 }
 
 /// Whether the composer asks the person something.
-fn asked(rt: &Runtime<Host>) -> bool {
+pub(crate) fn asked(rt: &Runtime<Host>) -> bool {
     rt.state.dock.is_asking()
-}
-
-/// The first file attached, to make another like it.
-fn file_of(rt: &Runtime<Host>) -> OutgoingAttachment {
-    only(rt).draft.files[0].clone()
 }
 
 #[test]

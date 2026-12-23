@@ -14,7 +14,8 @@
 //! written elsewhere, by Ore on another computer or on the server's own page, and is a draft of its
 //! own ([`DraftsCopy`]). Once its server has its latest save, the draft goes when its copy does,
 //! deleted, sent or written over elsewhere: under another name, as most servers do, or in place
-//! ([`Wording`]).
+//! ([`Wording`]). One written elsewhere that its server changes in place stays the message it is, but
+//! what was read of it is forgotten as it comes in another version ([`DraftVersion`]), and read anew.
 //!
 //! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
 //! up to the present ([`Progress::has_caught_up`]): a first read and a reset read what was there
@@ -259,6 +260,7 @@ impl MailStore {
             mailboxes: mailboxes.clone(),
             flags: header.flags,
             wording: None,
+            version: header.version.clone(),
         };
         match self.drafts_copy(account, &header, &mailboxes, &vanished.names) {
             DraftsCopy::Of(id) => {
@@ -285,19 +287,26 @@ impl MailStore {
             // Filed as a draft written here, it is that draft's copy no more, whatever it says.
             Some(message) if !self.drafts.contains_key(&message.id) && says_the_same(message, &new) => {
                 let id = message.id;
+                let changed = self.servers.copy(id).is_some_and(|before| before.version != copy.version);
                 // A server may say a message anew, and sorts it again where it sorts mail itself. Its
                 // size, its list and its Message-ID as written it says each time it lists it: one
-                // Ore kept before it kept those learns them so.
+                // Ore kept before it kept those learns them so. What files it has is Ore's reading
+                // of what the server says, which a later Ore reads better, but of a draft in another
+                // version, whose files may be others now.
                 let said = Message {
                     message_id: message_id(new.message_id),
                     preview: new.preview,
                     size: new.size.or(message.size),
                     list_id: new.list_id.or_else(|| message.list_id.clone()),
                     category: new.category,
+                    attachments: if changed { new.attachments } else { message.attachments.told(new.attachments) },
                     ..message.clone()
                 };
                 if said != *message {
                     self.put(said);
+                }
+                if changed {
+                    self.forget_body(id);
                 }
                 let unsaid = self.account(account).map_or(Flags::empty(), |account| account.provider.flags_unsaid());
                 let marked = self.servers.copy(id).map_or(Flags::empty(), |copy| copy.flags.intersection(unsaid));
@@ -646,7 +655,7 @@ struct Vanishing<'c> {
 
 /// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags,
 /// preview and size (said by one server, not another) may differ, as they change on a server while
-/// the message stays itself, and a server that lists no files leaves those listed here as they are.
+/// the message stays itself, and so may its files, which are what Ore made of what it was told.
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
     message.from == new.from
         && message.to == new.to
@@ -662,7 +671,6 @@ fn says_the_same(message: &Message, new: &NewMessage) -> bool {
         && message.in_reply_to == new.in_reply_to
         && message.references == new.references
         && message.thread_hint == new.thread_hint
-        && message.attachments.agrees_with(&new.attachments)
 }
 
 #[cfg(test)]

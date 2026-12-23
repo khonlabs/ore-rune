@@ -2,22 +2,25 @@
 //! and anything else (a line break, 8-bit bytes, a message whole) as a literal that goes once
 //! the server is ready for it, or at once where it takes literals unasked (LITERAL+).
 
+use std::borrow::Cow;
+
 /// One command, its tag aside, as the pieces it goes in: text, and the literals between.
 ///
 /// It has no `Debug`: a command may carry a password.
-pub(crate) struct Command {
-    pieces: Vec<Piece>,
+pub(crate) struct Command<'a> {
+    pieces: Vec<Piece<'a>>,
 }
 
-pub(crate) enum Piece {
+pub(crate) enum Piece<'a> {
     Text(Vec<u8>),
-    /// Bytes announced on the line before them, `{n}`.
-    Literal(Vec<u8>),
+    /// Bytes announced on the line before them, `{n}`: lent when they are a message, which may be
+    /// tens of megabytes.
+    Literal(Cow<'a, [u8]>),
     /// A line sent once the server asks for it, as AUTHENTICATE's response is.
     Continuation(Vec<u8>),
 }
 
-impl Command {
+impl<'a> Command<'a> {
     /// The command called `name` (`SELECT`, `UID FETCH`), its arguments to follow.
     pub(crate) fn new(name: &str) -> Self {
         Self { pieces: vec![Piece::Text(name.as_bytes().to_vec())] }
@@ -59,9 +62,10 @@ impl Command {
     }
 
     /// A space and `bytes` as a literal, whatever they hold: a message, as APPEND sends it.
-    pub(crate) fn literal(mut self, bytes: &[u8]) -> Self {
+    pub(crate) fn literal(mut self, bytes: &'a [u8]) -> Self {
         self.text(b" ");
-        self.push_literal(bytes)
+        self.pieces.push(Piece::Literal(Cow::Borrowed(bytes)));
+        self
     }
 
     /// `line`, sent on a line of its own once the server asks for more: AUTHENTICATE's response,
@@ -71,7 +75,7 @@ impl Command {
         self
     }
 
-    pub(crate) fn pieces(&self) -> &[Piece] {
+    pub(crate) fn pieces(&self) -> &[Piece<'a>] {
         &self.pieces
     }
 
@@ -99,13 +103,9 @@ impl Command {
             self.text(&quoted);
             self
         } else {
-            self.push_literal(bytes)
+            self.pieces.push(Piece::Literal(Cow::Owned(bytes.to_vec())));
+            self
         }
-    }
-
-    fn push_literal(mut self, bytes: &[u8]) -> Self {
-        self.pieces.push(Piece::Literal(bytes.to_vec()));
-        self
     }
 
     fn text(&mut self, bytes: &[u8]) {

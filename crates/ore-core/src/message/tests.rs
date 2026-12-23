@@ -1,4 +1,6 @@
-use super::{Attachment, Attachments, LARGEST_INVITATION};
+use super::{Attachment, Attachments, LARGEST_INVITATION, Message};
+use crate::document::ImageSource;
+use crate::{MessageId, fixture};
 
 fn file(part: &str, inline: bool) -> Attachment {
     Attachment { part: part.to_owned(), inline, ..Attachment::default() }
@@ -18,15 +20,31 @@ fn files_are_listed_or_only_known_to_be_there() {
 }
 
 #[test]
-fn files_listed_here_agree_with_a_server_that_lists_none() {
+fn a_picture_a_page_shows_is_the_part_its_sender_named_so_in_whatever_case() {
+    let logo = Attachment { content_id: Some("Logo@Shop.Example".to_owned()), ..file("1.2", true) };
+    let message = Message {
+        attachments: Attachments::Read(vec![file("2", false), logo.clone()]),
+        ..fixture::demo().message(MessageId(1)).expect("the demo has one").clone()
+    };
+    assert_eq!(message.pictured(&ImageSource::Attached("logo@shop.example".to_owned())), Some(&logo));
+    assert_eq!(message.pictured(&ImageSource::Attached("other@shop.example".to_owned())), None);
+}
+
+#[test]
+fn what_is_known_best_of_the_files_stands_against_what_a_server_says_next() {
+    let read = Attachments::Read(vec![file("2", true)]);
     let listed = Attachments::Listed(vec![file("2", false)]);
-    assert!(listed.agrees_with(&Attachments::Unlisted { files: true }));
-    assert!(listed.agrees_with(&Attachments::Unlisted { files: false }), "the server's word on files isn't Ore's");
-    assert!(listed.agrees_with(&listed.clone()));
-    assert!(!listed.agrees_with(&Attachments::Listed(vec![file("3", false)])));
-    let none = Attachments::Unlisted { files: false };
-    assert!(!none.agrees_with(&listed), "a list is news where there was none");
-    assert!(!none.agrees_with(&Attachments::Unlisted { files: true }));
+    let anew = Attachments::Listed(vec![file("2", false), file("3", false)]);
+    let [some, none] = [true, false].map(|files| Attachments::Unlisted { files });
+    for said in [&listed, &some, &none] {
+        assert_eq!(read.told(said.clone()), read, "the message itself was read");
+    }
+    for said in [&some, &none] {
+        assert_eq!(listed.told(said.clone()), listed, "a server that lists none says less");
+    }
+    assert_eq!(listed.told(anew.clone()), anew);
+    assert_eq!(none.told(listed.clone()), listed);
+    assert_eq!(none.told(some.clone()), some);
 }
 
 fn calendar_file(part: &str, mime_type: &str, name: &str, size: u64) -> Attachment {

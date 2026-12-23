@@ -16,9 +16,14 @@ use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 
 use super::room::{self, Room};
-use super::{keys, notices, unopened};
+use super::{keys, notices, quitting, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
+
+/// How wide the ring round what has the keys' focus is, and how far off its edge it stands: as the
+/// kit's own.
+const FOCUS_RING: f32 = 2.0;
+const FOCUS_GAP: f32 = 1.0;
 
 /// The window: the top bar over the sidebar and the panes of the tab that shows, the composers
 /// docked over the foot of the panes. The bar starts with the switch between the mail and the
@@ -36,6 +41,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.keyboard_focus_only();
     let dark = s.choices.appearance.is_dark(cx.system_dark());
     let scheme = s.theme.scheme(dark, Contrast::of(cx), s.choices.panes);
+    // What Ore draws itself, such as a message's file, shows the keys' focus as the kit's controls
+    // beside it do.
+    cx.focus_ring(FOCUS_RING, FOCUS_GAP, scheme.kit.c.border_focus);
     let width = cx.window_size().0;
 
     // Dialogs and other layers over the window.
@@ -100,6 +108,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Over Settings, which opens it too.
     accounts::overlay(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
+    quitting::dialog(s, scheme, &mut layer);
     // Hover snaps at once across controls, menus and row reveals, without spinning frames on a sweep.
     rune_kit::root(split, layer).hover_motion_within(Anim::INSTANT, Anim::INSTANT)
 }

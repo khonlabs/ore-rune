@@ -1,7 +1,7 @@
 //! What each composer that answers a message, or takes up a draft written elsewhere, waits for
 //! while what it starts from is read. The disk is asked first; a message whose body isn't on this
-//! computer is asked of its server, and read from the disk again once it came. The composer starts
-//! from the last read, or from the first should its server not give it.
+//! computer, or a file it carries, is asked of its server, and read from the disk again once it
+//! came. The composer starts from the last read, or from the first should its server not give it.
 
 use std::collections::BTreeMap;
 
@@ -16,8 +16,8 @@ enum Reading {
     /// The same, its server having given the message since the disk was asked: a read that missed
     /// it is made again, rather than the server asked twice.
     Overtaken { message: MessageId, files: bool },
-    /// Its server to give the message, whose body the disk didn't have. `read` is what the disk
-    /// did have, which the composer starts from should the server not give it.
+    /// Its server to give the message, which the disk didn't have whole. `read` is what the disk did
+    /// have, which the composer starts from should the server not give it.
     Server { message: MessageId, files: bool, read: Original },
     /// The disk to read the message again, once its server gave it: the composer starts from what
     /// this read gives.
@@ -78,7 +78,7 @@ impl Reading {
         match self {
             // The disk wasn't asked: nothing it says is awaited.
             server @ Self::Server { .. } => (Some(server), None),
-            _ if original.text.is_some() => (None, Some(Effect::Start(composer, original))),
+            _ if original.is_whole() => (None, Some(Effect::Start(composer, original))),
             Self::Disk { message, files } => {
                 (Some(Self::Server { message, files, read: original }), Some(Effect::Download(message)))
             }
@@ -127,6 +127,19 @@ impl<C: Copy + Ord> Originals<C> {
                     .into_iter()
                     .flat_map(|composer| self.moved(composer, |reading| reading.downloaded(composer, came)))
                     .collect()
+            }
+        }
+    }
+
+    /// Calls each message a composer starts from as `now` calls it: one that gave way to another
+    /// comes from its server as that one (`MailStore::goes_on_as`).
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        for reading in self.waiting.values_mut() {
+            match reading {
+                Reading::Disk { message, .. }
+                | Reading::Overtaken { message, .. }
+                | Reading::Server { message, .. } => *message = now(*message),
+                Reading::Downloaded => {}
             }
         }
     }

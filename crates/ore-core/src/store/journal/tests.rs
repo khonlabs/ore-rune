@@ -115,6 +115,28 @@ fn a_message_gone_for_good_takes_its_files_with_it() {
 }
 
 #[test]
+fn a_body_forgotten_takes_the_files_that_came_before_it_and_not_those_after() {
+    let mut store = store();
+    let m = arrive_with_file(&mut store);
+    store.set_body(m, Body::text("first")).unwrap();
+    store.set_file(m, "2", Arc::from(&b"first"[..])).unwrap();
+    let mut changes = store.take_changes();
+    store.forget_body(m);
+    changes.merge(store.take_changes());
+    assert_eq!(changes.forgotten_bodies().collect::<Vec<_>>(), [m]);
+    assert_eq!((changes.bodies().count(), changes.files().count()), (0, 0));
+
+    store.set_file(m, "2", Arc::from(&b"first"[..])).unwrap();
+    store.forget_body(m);
+    store.set_body(m, Body::text("second")).unwrap();
+    store.set_file(m, "2", Arc::from(&b"second"[..])).unwrap();
+    changes.merge(store.take_changes());
+    assert_eq!(changes.forgotten_bodies().count(), 0, "read again");
+    assert_eq!(changes.body(m), Some(&Body::text("second")));
+    assert_eq!(changes.file(m, "2").map(|data| &data[..]), Some(&b"second"[..]));
+}
+
+#[test]
 fn a_drafts_later_record_stands_and_goes_with_it() {
     let mut store = store();
     let drafts = Mailbox::new(MailboxId(2), AccountId(9), MailboxRole::Drafts, "Drafts");

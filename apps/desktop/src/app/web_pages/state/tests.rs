@@ -1,4 +1,4 @@
-use ore_core::document::{Color, ColorScheme};
+use ore_core::document::{Color, ColorScheme, SourceId};
 use ore_mime::document::Original;
 
 use super::*;
@@ -44,6 +44,11 @@ fn said(number: u64, event: PageEvent) -> Event<View> {
 
 fn measured(needed_width: f32, height: f32) -> PageEvent {
     PageEvent::Measured { needed_width, height }
+}
+
+/// The person asking for a menu 10 across and 20 down the page, on `picture`.
+fn over(picture: Option<SourceId>) -> PageEvent {
+    PageEvent::Menu { x: 10.0, y: 20.0, link: None, picture, selection: String::new() }
 }
 
 #[test]
@@ -126,17 +131,27 @@ fn links_and_menus_come_from_the_page_open_alone() {
         step(&mut state, WIDE, said(1, PageEvent::Link(href.clone()))),
         [Effect::Follow { href: href.clone(), window: ColorScheme::Light }]
     );
-    let menu = PageEvent::Menu { x: 10.0, y: 20.0, link: None, selection: String::new() };
-    assert_eq!(step(&mut state, WIDE, said(1, menu.clone())), [Effect::Menu { x: 210.0, y: 120.0 }]);
+    let menu = over(None);
+    assert_eq!(step(&mut state, WIDE, said(1, menu.clone())), [Effect::Menu { x: 210.0, y: 120.0, picture: None }]);
     // Shrunk, a point of the page is nearer the pane's corner.
     let narrow = Room { frame: [200.0, 100.0, 450.0, 600.0], ..WIDE };
     step(&mut state, narrow, Event::Moved);
-    assert_eq!(step(&mut state, narrow, said(1, menu.clone())), [Effect::Menu { x: 207.5, y: 115.0 }]);
+    assert_eq!(step(&mut state, narrow, said(1, menu.clone())), [Effect::Menu { x: 207.5, y: 115.0, picture: None }]);
     // A web view let go of says nothing that counts.
     for event in [PageEvent::Link(href), menu, measured(10.0, 10.0), PageEvent::Gone] {
         assert!(step(&mut state, narrow, said(7, event)).is_empty());
     }
     assert_eq!(state.shows(), Shows::Page { height: 750.0 });
+}
+
+#[test]
+fn a_menu_over_a_picture_says_which_of_its_pages_it_is() {
+    let mut state = loading();
+    step(&mut state, WIDE, said(1, measured(600.0, 1000.0)));
+    for (id, picture) in [(SourceId(0), Some(ImageSource::Attached("logo".to_owned()))), (SourceId(9), None)] {
+        let effects = step(&mut state, WIDE, said(1, over(Some(id))));
+        assert_eq!(effects, [Effect::Menu { x: 210.0, y: 120.0, picture }], "{id:?}");
+    }
 }
 
 #[test]

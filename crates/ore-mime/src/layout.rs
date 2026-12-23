@@ -1,19 +1,24 @@
 //! What a message shows and what it lists as files, decided once from its MIME tree for every
 //! provider, so a message reads the same whichever account it came through:
 //! - `multipart/alternative` shows one version: the last one the reader can show, as the sender
-//!   ranks them, and for the plain text the last plain one. The others are neither shown nor files
-//!   (an AMP or Apple Watch version), except an invitation (`text/calendar`), which the invitation
-//!   card reads as a file.
-//! - `multipart/related` shows its root (`start`, else its first part); its images are what the
-//!   root shows by `cid:`.
+//!   ranks them, and for the plain text the last plain one. The other versions of the text are
+//!   neither shown nor files (an AMP or Apple Watch one), unless none can be shown. What is no
+//!   version of the text is a file wherever it stands: many senders put their files there, and
+//!   calendars an invitation (`text/calendar`), which the invitation card reads.
+//! - `multipart/related` shows its root (`start`, else its first part that can be a page); its
+//!   images with a Content-ID are what the root shows by `cid:`.
+//! - `multipart/appledouble` is one file in two halves (RFC 1740): the half only a Mac reads isn't
+//!   one of its own.
 //! - Any other multipart shows all its parts in order: Apple Mail and iOS Mail send the text before
 //!   a file or a photo and the text after it as parts of their own.
 //! - A part sent as an attachment, a text part with a file name, and any type the reader doesn't
-//!   show are files.
+//!   show are files. Text with a name is shown too when the message says nothing else.
 //!
 //! No part is left with no way to see it: an image the page shows in place is also listed as a
 //! file, so it can be saved, and a `related` image the HTML doesn't show after all is listed. Only
 //! an image the HTML shows by `cid:` isn't.
+
+mod walk;
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +26,7 @@ use crate::content_id;
 use crate::linkify;
 use crate::part::is_inline_image;
 use crate::text;
+use walk::{Named, Reading, Side};
 
 /// One leaf of a message's MIME tree, as the parsed source, IMAP's BODYSTRUCTURE and Gmail's
 /// payload each describe it.
@@ -58,6 +64,16 @@ impl Leaf {
             content_id: present(content_id),
             size,
         }
+    }
+
+    /// Whether its sender says it is a file, whatever its type.
+    fn is_attached(&self) -> bool {
+        self.disposition.as_deref() == Some("attachment")
+    }
+
+    /// Whether HTML can show it by `cid:`.
+    fn can_show_by_cid(&self) -> bool {
+        self.content_id.is_some() && is_inline_image(&self.mime_type)
     }
 
     /// The Content-ID the page shows this image by: its own, else one made from its part id.
@@ -129,10 +145,14 @@ pub struct Body {
 
 impl Layout {
     pub fn new(outline: &Outline) -> Self {
+        let read = |named| [Side::Page, Side::PlainText].map(|side| Reading { side, named }.of(outline));
+        let [mut page, mut plain_text] = read(Named::File);
+        // The two show different versions of the same text, so both have some or neither has.
+        if !page.shows_text() {
+            [page, plain_text] = read(Named::Text);
+        }
         let mut leaves = Vec::new();
         collect_leaves(outline, &mut leaves);
-        let page = walk(outline, Side::Page, false);
-        let plain_text = walk(outline, Side::PlainText, false);
         Self {
             files: page.files.into_iter().chain(plain_text.files).collect(),
             resources: page.resources.into_iter().collect(),
@@ -176,7 +196,7 @@ impl Layout {
         self.leaves.iter().filter(|leaf| {
             self.is_image_in_place(&leaf.part_id)
                 || self.resources.contains(&leaf.part_id)
-                || (self.files.contains(&leaf.part_id) && leaf.content_id.is_some() && is_inline_image(&leaf.mime_type))
+                || (self.files.contains(&leaf.part_id) && leaf.can_show_by_cid())
         })
     }
 
@@ -308,126 +328,10 @@ fn cid_url(id: &str) -> String {
     url
 }
 
-// MARK: - Walking the tree
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Page,
-    PlainText,
-}
-
-/// What one side of a subtree shows and lists.
-#[derive(Default)]
-struct Walk {
-    pieces: Vec<Piece>,
-    files: Vec<String>,
-    resources: Vec<String>,
-}
-
-impl Walk {
-    /// Shows text or HTML: a version an alternative can choose.
-    fn shows_text(&self) -> bool {
-        self.pieces.iter().any(|piece| !matches!(piece, Piece::Image(_)))
-    }
-
-    fn shows_plain_text(&self) -> bool {
-        self.pieces.iter().any(|piece| matches!(piece, Piece::Text(_)))
-    }
-
-    fn append(&mut self, other: Self) {
-        self.pieces.extend(other.pieces);
-        self.files.extend(other.files);
-        self.resources.extend(other.resources);
-    }
-}
-
 fn collect_leaves(node: &Outline, leaves: &mut Vec<Leaf>) {
     match node {
         Outline::Leaf(leaf) => leaves.push(leaf.clone()),
         Outline::Multipart { parts, .. } => parts.iter().for_each(|part| collect_leaves(part, leaves)),
-    }
-}
-
-fn walk(node: &Outline, side: Side, as_resources: bool) -> Walk {
-    let (subtype, start, parts) = match node {
-        Outline::Leaf(leaf) => return walk_leaf(leaf, side, as_resources),
-        Outline::Multipart { subtype, start, parts } => (subtype.as_str(), start.as_deref(), parts),
-    };
-    match subtype {
-        "alternative" => {
-            let versions: Vec<Walk> = parts.iter().map(|part| walk(part, side, as_resources)).collect();
-            let chosen = match side {
-                Side::Page => versions.iter().rposition(Walk::shows_text),
-                Side::PlainText => versions
-                    .iter()
-                    .rposition(Walk::shows_plain_text)
-                    .or_else(|| versions.iter().rposition(Walk::shows_text)),
-            };
-            let mut invitations = Vec::new();
-            for (_, part) in parts.iter().enumerate().filter(|(index, _)| Some(*index) != chosen) {
-                collect_invitations(part, &mut invitations);
-            }
-            let mut walk = chosen.and_then(|index| versions.into_iter().nth(index)).unwrap_or_default();
-            walk.files.extend(invitations);
-            walk
-        }
-        "related" => {
-            let root = start
-                .and_then(|start| {
-                    let start = content_id::normalized(start);
-                    parts.iter().position(|part| match part {
-                        Outline::Leaf(leaf) => {
-                            leaf.content_id.as_deref().is_some_and(|id| content_id::normalized(id) == start)
-                        }
-                        Outline::Multipart { .. } => false,
-                    })
-                })
-                .unwrap_or(0);
-            let mut walk = Walk::default();
-            for (index, part) in parts.iter().enumerate() {
-                walk.append(self::walk(part, side, as_resources || index != root));
-            }
-            walk
-        }
-        _ => {
-            let mut walk = Walk::default();
-            for part in parts {
-                walk.append(self::walk(part, side, as_resources));
-            }
-            walk
-        }
-    }
-}
-
-fn walk_leaf(leaf: &Leaf, side: Side, as_resource: bool) -> Walk {
-    let mut walk = Walk::default();
-    let id = leaf.part_id.clone();
-    let is_body_text = !as_resource && leaf.filename.is_none();
-    if leaf.disposition.as_deref() == Some("attachment") {
-        walk.files.push(id);
-    } else if as_resource && is_inline_image(&leaf.mime_type) {
-        walk.resources.push(id);
-    } else if is_body_text && leaf.mime_type == "text/html" {
-        walk.pieces.push(Piece::Html(id));
-    } else if is_body_text && leaf.mime_type == "text/plain" {
-        walk.pieces.push(Piece::Text(id));
-    } else if leaf.mime_type.starts_with("image/") {
-        // The page shows it in place; the plain text has no images.
-        if side == Side::Page {
-            walk.pieces.push(Piece::Image(id));
-        }
-    } else {
-        walk.files.push(id);
-    }
-    walk
-}
-
-/// Invitations among an alternative's versions not shown: the invitation card reads them as files.
-fn collect_invitations(node: &Outline, invitations: &mut Vec<String>) {
-    match node {
-        Outline::Leaf(leaf) if leaf.mime_type == "text/calendar" => invitations.push(leaf.part_id.clone()),
-        Outline::Leaf(_) => {}
-        Outline::Multipart { parts, .. } => parts.iter().for_each(|part| collect_invitations(part, invitations)),
     }
 }
 

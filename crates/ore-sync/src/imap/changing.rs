@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Timestamp, Work};
 use ore_imap::{Appended, Fetch, SearchKey, Selected, Store, UidSet};
+use ore_mime::builder::Built;
 use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
 
@@ -233,69 +234,68 @@ fn with_message_id<D: Dial>(link: &mut Link<D>, message_id: &str) -> Result<Vec<
     Ok(same)
 }
 
-/// Files `source`, the draft `save` uploads, in the server's Drafts, flagged as a draft: the name it
+/// Files `message`, the draft `save` uploads, in the server's Drafts, flagged as a draft: the name it
 /// is kept under. It isn't filed again where a try before this one, on this connection (`again`) or
 /// an earlier one, filed it and never heard so.
 pub(super) fn save_draft<D: Dial>(
     link: &mut Link<D>,
     save: &DraftSave,
-    source: &[u8],
+    message: &Built,
     again: bool,
 ) -> Result<RemoteRef, ServerError> {
-    let filed_before = if again || save.tries > 1 { filed(link, &save.mailbox, source)? } else { None };
+    let filed_before = if again || save.tries > 1 { filed(link, &save.mailbox, message)? } else { None };
     let kept = match filed_before {
         Some(kept) => kept,
-        None => file_draft(link, save, source)?,
+        None => file_draft(link, save, message)?,
     };
     Ok(kept.reference())
 }
 
-/// Files `copy`, the copy its sender keeps of a message that went as `message_id`, in `mailbox`,
-/// read and dated when it went: unless a message with that Message-ID is there already, which a
-/// try before this one, or a server that keeps what it sends, filed.
+/// Files `copy`, the copy its sender keeps of a message that went, in `mailbox`, read and dated
+/// when it went: unless a message with its Message-ID is there already, which a try before this
+/// one, or a server that keeps what it sends, filed.
 pub(super) fn file_sent<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
-    copy: &[u8],
-    message_id: &str,
+    copy: &Built,
 ) -> Result<(), ServerError> {
-    if link.open(mailbox, Choose::Afresh)?.is_some() && !with_message_id(link, message_id)?.is_empty() {
+    if link.open(mailbox, Choose::Afresh)?.is_some() && !with_message_id(link, &copy.message_id)?.is_empty() {
         return Ok(());
     }
-    append(link, mailbox, Flags::SEEN, HeaderSummary::of_message(copy).date, copy).map(drop)
+    append(link, mailbox, Flags::SEEN, HeaderSummary::of_message(&copy.header()).date, copy).map(drop)
 }
 
-/// Files `source`, the draft `save` uploads, in the server's Drafts: the name it is kept under.
-fn file_draft<D: Dial>(link: &mut Link<D>, save: &DraftSave, source: &[u8]) -> Result<Name, ServerError> {
-    match append(link, &save.mailbox, save.flags.union(Flags::DRAFT), Some(save.stamp.date), source)? {
+/// Files `message`, the draft `save` uploads, in the server's Drafts: the name it is kept under.
+fn file_draft<D: Dial>(link: &mut Link<D>, save: &DraftSave, message: &Built) -> Result<Name, ServerError> {
+    match append(link, &save.mailbox, save.flags.union(Flags::DRAFT), Some(save.stamp.date), message)? {
         Some(appended) => Ok(Name::new(&save.mailbox, appended.validity, appended.uid)),
-        None => filed(link, &save.mailbox, source)?
+        None => filed(link, &save.mailbox, message)?
             .ok_or_else(|| ServerError::Garbled("The server kept the draft where Ore can’t find it.".to_owned())),
     }
 }
 
-/// Files `source` in `mailbox`, flagged `flags` and dated `date`: where it went, when the server says.
+/// Files `message` in `mailbox`, flagged `flags` and dated `date`: where it went, when the server says.
 fn append<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
     flags: Flags,
     date: Option<Timestamp>,
-    source: &[u8],
+    message: &Built,
 ) -> Result<Option<Appended>, ServerError> {
     let flags = outline::flag_names(flags);
-    link.filing_in(mailbox, |link| link.run(|client| client.append(mailbox.as_str().as_bytes(), &flags, date, source)))
+    let source = message.bytes();
+    link.filing_in(mailbox, |link| link.run(|client| client.append(mailbox.as_str().as_bytes(), &flags, date, &source)))
 }
 
-/// Where in `mailbox` the server keeps `source`: the newest message there with its Message-ID,
+/// Where in `mailbox` the server keeps `message`: the newest message there with its Message-ID,
 /// which each save of a draft has its own of. None when it isn't there.
 pub(super) fn filed<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
-    source: &[u8],
+    message: &Built,
 ) -> Result<Option<Name>, ServerError> {
-    let Some(message_id) = HeaderSummary::of_message(source).message_id else { return Ok(None) };
     let Some(selected) = link.open(mailbox, Choose::Afresh)? else { return Ok(None) };
-    let newest = with_message_id(link, &message_id)?.pop();
+    let newest = with_message_id(link, &message.message_id)?.pop();
     Ok(newest.map(|newest| Name::new(mailbox, selected.uid_validity, newest.uid)))
 }
 

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ore_core::{Flags, RemoteMailboxId, ServerError};
+use ore_net::FetchError;
 
 use super::*;
 use crate::graph::folders;
@@ -184,6 +185,25 @@ fn a_draft_changed_in_place_is_read_again_whole() {
     assert_eq!(read[0].upserts[0].flags, Flags::SEEN.union(Flags::FLAGGED).union(Flags::DRAFT));
 }
 
+/// Its listing says nothing of what changed past how it starts: its version says that something did.
+#[test]
+fn a_draft_written_on_in_elsewhere_comes_in_another_version() {
+    let graph = Graph::new();
+    let mut held = Held::of("f-drafts");
+    let plans = message("Me <me@outlook.com>", "Plans", "d@x");
+    let id = graph.put(&plans, "f-drafts", at(0));
+    graph.set_draft(&id);
+    let first = held.sync(&graph)[0].upserts[0].clone();
+    assert!(first.version.is_some());
+
+    graph.rewrite(&id, &plans);
+    let read = held.sync(&graph);
+    assert_eq!(upserted(&read), vec![id]);
+    let second = read[0].upserts[0].clone();
+    assert_ne!(second.version, first.version);
+    assert_eq!(Header { version: None, ..second }, Header { version: None, ..first });
+}
+
 #[test]
 fn a_draft_sent_elsewhere_is_read_again_whole_where_it_went() {
     let graph = Graph::new();
@@ -308,4 +328,9 @@ fn a_message_is_read_whole_as_its_source() {
 
     assert_eq!(source(&api, &RemoteRef::new(ids[0].as_str())).unwrap(), graph.source_of(&ids[0]).unwrap());
     assert!(matches!(source(&api, &RemoteRef::new("gone")), Err(ServerError::Refused(_))));
+
+    assert_eq!(graph.asked()[0].takes, LONGEST_SOURCE);
+    graph.cut_off(FetchError::TooLarge);
+    let refused = source(&api, &RemoteRef::new(ids[0].as_str()));
+    assert_eq!(refused, Err(ServerError::Refused("It’s larger than Ore reads.".to_owned())));
 }

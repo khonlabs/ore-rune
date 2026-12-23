@@ -20,7 +20,9 @@ pub enum TransferEncoding {
 impl TransferEncoding {
     /// The encoding a `Content-Transfer-Encoding` value names; unknown ones are read as identity.
     pub fn from_header(value: Option<&str>) -> Self {
-        match value.map(str::trim) {
+        // One word (RFC 2045 §6.1), whatever some mailers write around it: quotes, a `;`, a comment.
+        let is_around = |c| matches!(c, ' ' | '\t' | '"' | ';' | '(');
+        match value.and_then(|value| value.trim_start_matches(is_around).split(is_around).next()) {
             Some(name) if name.eq_ignore_ascii_case("base64") => Self::Base64,
             Some(name) if name.eq_ignore_ascii_case("quoted-printable") => Self::QuotedPrintable,
             _ => Self::Identity,
@@ -53,6 +55,8 @@ impl TransferEncoding {
 /// - characters outside the alphabet (line breaks, junk) are skipped;
 /// - `=` closes the current quantum, so chunks padded separately and glued together ("QQ==QQ==")
 ///   decode as written instead of shifting every later sextet;
+/// - past the first `=`, a line that isn't base64 ends it: words a list or a virus scanner added
+///   below the file;
 /// - a cut-off tail keeps every whole byte it holds. Only a lone sextet, less than a byte, is lost.
 ///
 /// Well-formed input decodes exactly as a strict decoder decodes it.
@@ -66,20 +70,37 @@ pub fn decode_base64_url(bytes: &[u8]) -> Vec<u8> {
     Base64Decoder::new(&URL_SEXTETS).decode(bytes)
 }
 
+/// How many bytes a line of base64 carries: 76 characters, the most a line may have.
+const LINE_BYTES: usize = 57;
+
 /// Base64 in lines of 76 characters joined by CRLF, as a MIME body carries it.
 pub fn encode_base64_lines(bytes: &[u8]) -> String {
-    const LINE: usize = 76;
-    let encoded = STANDARD.encode(bytes);
-    let mut lines = String::with_capacity(encoded.len() + encoded.len() / LINE * 2);
-    let mut rest = encoded.as_str();
-    while rest.len() > LINE {
-        let (line, tail) = rest.split_at(LINE);
-        lines.push_str(line);
-        lines.push_str("\r\n");
-        rest = tail;
-    }
-    lines.push_str(rest);
+    let mut lines = String::with_capacity(base64_lines_len(bytes.len()));
+    each_base64_line(bytes, |piece| lines.push_str(piece));
     lines
+}
+
+/// Writes [`encode_base64_lines`] of `bytes` at the end of `out`, with no copy of it on the way.
+pub(crate) fn write_base64_lines(bytes: &[u8], out: &mut Vec<u8>) {
+    each_base64_line(bytes, |piece| out.extend_from_slice(piece.as_bytes()));
+}
+
+/// How long [`encode_base64_lines`] of `len` bytes is.
+pub(crate) fn base64_lines_len(len: usize) -> usize {
+    len.div_ceil(3) * 4 + len.div_ceil(LINE_BYTES).saturating_sub(1) * 2
+}
+
+/// Hands `put` the lines of `bytes` as base64, and the breaks between them.
+fn each_base64_line(bytes: &[u8], mut put: impl FnMut(&str)) {
+    let mut line = String::new();
+    for (index, chunk) in bytes.chunks(LINE_BYTES).enumerate() {
+        if index > 0 {
+            put("\r\n");
+        }
+        line.clear();
+        STANDARD.encode_string(chunk, &mut line);
+        put(&line);
+    }
 }
 
 /// Plain base64 on one line, for encoded-words.
@@ -120,7 +141,7 @@ impl<'t> Base64Decoder<'t> {
 
     fn decode(mut self, bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(bytes.len() / 4 * 3 + 2);
-        for &byte in bytes {
+        for &byte in self.without_footer(bytes) {
             match self.table[usize::from(byte)] {
                 SKIPPED => {}
                 PADDING => self.flush(&mut out),
@@ -142,7 +163,7 @@ impl<'t> Base64Decoder<'t> {
     /// `decode(bytes).len()`, counted in the same pass without writing a byte.
     fn count(mut self, bytes: &[u8]) -> usize {
         let mut count = 0;
-        for &byte in bytes {
+        for &byte in self.without_footer(bytes) {
             match self.table[usize::from(byte)] {
                 SKIPPED => {}
                 PADDING => count += self.take_partial(),
@@ -156,6 +177,14 @@ impl<'t> Base64Decoder<'t> {
             }
         }
         count + self.take_partial()
+    }
+
+    /// `bytes` up to the first line past a `=` that isn't base64.
+    fn without_footer<'b>(&self, bytes: &'b [u8]) -> &'b [u8] {
+        let Some(padding) = memchr::memchr(b'=', bytes) else { return bytes };
+        let is_base64 = |line: &&[u8]| line.trim_ascii().iter().all(|&byte| self.table[usize::from(byte)] != SKIPPED);
+        let lines = bytes[padding..].split_inclusive(|&byte| byte == b'\n');
+        &bytes[..padding + lines.take_while(is_base64).map(<[u8]>::len).sum::<usize>()]
     }
 
     /// Writes the whole bytes of a partial quantum: two sextets hold one byte, three hold two.

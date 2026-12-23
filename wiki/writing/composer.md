@@ -5,7 +5,7 @@ sources:
 
 # Composer ในหน้าต่าง (`features/composer`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ตั้งเวลาส่ง](scheduling.md)
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์และรูปในข้อความ](files.md), [ตั้งเวลาส่ง](scheduling.md)
 
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง แต่ละอันมีที่ (`Seat`): `Corner` เกาะมุมล่างด้านท้าย หรือ `Inline` ใต้ conversation ที่มัน
   ตอบ. `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` | `Inline(id)` คืออันที่อยู่ข้างหน้า (กำลังเขียน: `front()`; key,
@@ -50,15 +50,19 @@ sources:
   - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
     `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
     (quote ได้แค่ preview, ไฟล์ที่หาไม่เจอ) composer บอก
-  - **`Originals` (`app/compose/originals.rs`)** — state machine ต่อ composer ที่ยัง `Preparing`: `Disk` → body ไม่อยู่ที่นี่ →
+  - สิ่งที่มีของผู้ใช้ตั้งแต่เริ่มถูกเก็บทันที (`start::keep`): ที่พิมพ์ไว้ก่อน, ที่ผู้ช่วยเขียนให้, เมลที่ Forward as Attachment — ปิดโดยไม่แตะก็อยู่ใน Drafts.
+    ที่ `mailto:` หรือคำตอบเติมให้ไม่นับ
+  - **`Originals` (`app/compose/originals.rs`)** — state machine ต่อ composer ที่ยัง `Preparing`: `Disk` → body หรือไฟล์ไม่อยู่ที่นี่ →
     `Server { read }` (ขอ server ทั้งฉบับ `Wanted::Now`, เก็บสิ่งที่ disk อ่านได้ไว้) → มาแล้ว → `Downloaded` (อ่าน disk อีกครั้ง
     หลัง save: body และไฟล์ที่เพิ่ง list เช่นของ Graph) → เริ่ม; server ให้ไม่ได้หรือไม่มี server (เมลที่อยู่ที่นี่อย่างเดียว,
     account รอ sign in) → เริ่มจาก `read` ทันที (preview + บอกว่าไม่ครบ). เมลที่มาถึงขณะ disk ยังอ่านอยู่ (reader ขอไว้ก่อน)
     → `Overtaken`: อ่านซ้ำแทนการขอ server รอบสอง; composer ที่ปิดระหว่างรอ (รวมของ account ที่ลบ) ถูกลืม
     (`Dock::is_preparing`)
-  - `Asking` ทีละอย่างทับหน้าต่างขณะ composer ขยาย: เมนู From, ถามก่อนทิ้ง draft ที่มีเนื้อหา, ถามก่อนปิดข้อความที่ไม่มีที่เก็บ
-    (ขยาย composer ที่ย่ออยู่ให้เห็นคำถาม), สิ่งที่ต้องบอก (เช่นส่งไม่ได้เพราะไม่มีผู้รับ แล้วพาไปที่ field นั้น); ระหว่างถาม
-    คีย์ของหน้าต่างไม่ทำงาน (`Dock::is_asking`)
+  - **ถามทีละอย่าง (`asking::Questions`)** — `Asking` คือสิ่งที่ถามอยู่ทับหน้าต่างขณะ composer อยู่ข้างหน้า: เมนู, dialog ที่ผู้ใช้เปิด, คำถามก่อนทิ้ง
+    หรือปิด (ขยาย composer ที่ย่ออยู่ให้เห็น) และ `Alert` สิ่งที่ต้องบอก (อ่านแล้วอาจพาไป field ที่ต้องแก้); ระหว่างถามคีย์ของหน้าต่างไม่ทำงาน
+    (`Dock::is_asking`). สิ่งที่ Ore มีจะบอกเองมาทาง `tell` และ**รอคิว**จนที่ถามอยู่ตอบแล้ว: ไฟล์ที่แนบไม่ได้ต้องไม่ทับ link ที่กำลังพิมพ์หรือคำถามที่กำลังจะตอบ;
+    `ask` คือสิ่งที่ผู้ใช้หันไปเปิดเอง จึงมาแทนที่ถามอยู่ และ alert ที่ยังไม่ได้อ่านกลับมาทีหลัง. เรื่องเดิมที่เปลี่ยนอีกก่อนอ่าน (account ที่ลบต่อ ๆ กัน) บอกครั้งเดียวตามที่เป็นตอนนี้ (`tell_anew`). composer ที่รอปิดเมื่อไฟล์มาครบ
+    (`CloseWithoutFiles`) ไม่ปิดเองถ้ามีเรื่องที่ยังไม่ได้บอก
   - **From ที่หายไป (`following.rs`)** — ที่เขียนไว้ไม่หาย: ข้อความย้ายไปที่ที่เหลือแล้วบอก (ข้อความเดียวกับ Ore เดิม)
     - `composer::account_removed(host, id)` (ก่อน store ลบ account): composer ที่เขียนจากมันไป account แรกที่เหลือและมี Drafts
       (`Writing::moved_to` → `Event::Changed` เก็บทันที — `save_draft` ของ store ย้าย draft ฉบับเดิมไป Drafts ของ account นั้น)
@@ -79,7 +83,7 @@ sources:
     ปิดโดยไม่แตะ store (`let_go`). ส่งหรือตั้งเวลาขณะนั้นถามก่อนเสมอ (`leaving::ready`); ปิดหรือออกจาก Ore ก่อนตอบเก็บเฉพาะที่แก้หลังจากมันไป
     (`changed`: ส่วนนั้นอยู่ที่นี่ที่เดียว) และไม่ลบสำเนาใน Trash ถาวร. เรียกต้น `composer::poll` ทุกครั้ง (ก่อนเก็บอะไร) และหลัง sync ที่เปลี่ยน store. ถูกแก้หรือลบไม่แยกบอก:
     server บอกแค่ว่าสำเนาหายไป
-  - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
+  - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⌘Z เอาไฟล์ที่เพิ่งเอาออกคืน ([ไฟล์](files.md)), ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
     ทำงานจากใน composer ด้วย. คีย์รูปแบบของ Gmail ทำงานเมื่ออยู่ในข้อความ: ⌘B/⌘I/⌘U, ⇧⌘X ขีดฆ่า, ⇧⌘7 / ⇧⌘8 รายการเลข /
     จุด, ⇧⌘9 quote, ⌘[ / ⌘] indent, ⌘\\ ล้างรูปแบบ, ⌘K ลิงก์
   - field ที่ได้ keyboard (⌥⌘1–4, alert, Tab) เลื่อนกลับมาให้เห็นแม้ข้อความยาวเลื่อนมันออกไป; คำที่ยาวกว่าบรรทัดใน body
@@ -110,8 +114,8 @@ sources:
 - **ส่งและปิดรอไฟล์ของ Forward (`Dock::can_send`, `Composer::awaits_files`)** — composer ที่เปลี่ยนเป็น Forward ขณะไฟล์ของต้นทาง
   ยังมาไม่ถึง ส่งไม่ได้จนมาครบ (ปุ่ม, คีย์, ตั้งเวลา ถามที่เดียวกัน); ปิดก็รอ: `Asking::CloseWithoutFiles` แล้วปิดเองเมื่อมาครบ
 - **ออกจาก Ore (`quitting.rs`)** — `leaving::loses` ตอบที่เดียวว่าปิด composer แล้วอะไรหาย (ข้อความที่ไม่มีที่เก็บ, ไฟล์ที่ยังมาไม่ถึง)
-  ทั้งตอนกดปิดและตอนออก. ⌘Q, ปิดหน้าต่าง, logout และ Restart to Update ถาม `App::may_quit` ก่อน: มีอะไรจะหาย → composer
-  นั้นขึ้นหน้าแล้วถามคำถามเดียวกับตอนปิด, Settings ปิดไม่ให้บัง, `QuitResponse::Defer`; `App::poll` → `composer::quit_answered`:
+  ทั้งตอนกดปิดและตอนออก. `App::may_quit` ถาม `composer::may_quit` ก่อนสิ่งอื่น ([ออกจาก Ore](../app/quitting.md)): มีอะไรจะหาย → composer
+  นั้นขึ้นหน้าแล้วถามคำถามเดียวกับตอนปิด, Settings ปิดไม่ให้บัง, `QuitResponse::Defer`; `App::follow_quit` → `composer::quit_answered`:
   `GoOn` → `Tx::request_quit` (ถาม composer ถัดไปต่อ), `Stay` → `Tx::cancel_quit`. composer อื่นหรือสิ่งที่ต้องบอก (`Composer::is_telling`) ขึ้นมาแทนคำถาม = `Stay`
   ไม่ให้ Ore ปิดตัวเองทีหลัง และไม่ทิ้งการปิดให้ค้างไร้คำตอบ. ปิดเครื่องบน Windows ไม่รอคำตอบ
 - **กลับมาเขียนต่อ (`composer::go_on(host, draft)`)** — Undo Send, Edit จาก Outbox และการส่งที่ถูกปฏิเสธ เปิด `Draft` ที่ถือไว้

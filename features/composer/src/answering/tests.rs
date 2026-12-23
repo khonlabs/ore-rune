@@ -280,7 +280,7 @@ fn an_answer_whose_files_are_on_their_way_waits_for_its_conversation_too() {
     let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
     rt.update(|host, _| {
         let writing = host.dock.writing_mut(composer).expect("writing");
-        writing.expect(vec!["menu.txt".to_owned()], crate::writing::Place::Files);
+        writing.expect(vec!["menu.txt".to_owned()], crate::files::Place::Files);
     });
     leave(&mut rt);
     assert_eq!(rt.state.dock.composers().len(), 1);

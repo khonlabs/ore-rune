@@ -19,7 +19,7 @@ use crate::leaving::schedule;
 
 /// The button beside Send and the menu of times it opens, laid in `layer`: off while Send is.
 pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, k: &Kit, layer: &mut Vec<El>) -> El {
-    let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::Schedule));
+    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::Schedule));
     let mut trigger = IconButton::new(&icons::CLOCK)
         .variant(IconButtonVariant::GhostMuted)
         .label("Schedule Send")

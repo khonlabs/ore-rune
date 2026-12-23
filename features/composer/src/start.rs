@@ -2,6 +2,8 @@
 //! it for an answer to a message or a draft written elsewhere. What it starts with that falls
 //! short of what was asked for (a quote of the preview alone, a file left behind), it says.
 
+use std::path::PathBuf;
+
 use ore_core::{
     Account, AccountId, Answer, Attachment, Draft, DraftId, InlineImage, MailStore, Message, MessageId,
     OutgoingAttachment, Prefill, compose,
@@ -9,11 +11,12 @@ use ore_core::{
 use ore_ui::format;
 
 use crate::answering::{self, Carrying};
-use crate::asking::Asking;
+use crate::asking::{Alert, tell};
 use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened, Seat, Stage};
-use crate::preparing::Preparing;
-use crate::writing::Writing;
+use crate::files::{self, Place};
+use crate::preparing::{Given, Preparing};
+use crate::writing::{Field, Writing};
 use crate::{ComposerHost, following, inline, save};
 
 /// What a composer is opened for.
@@ -46,6 +49,16 @@ pub struct Original {
     pub missing: Vec<String>,
 }
 
+impl Original {
+    /// Whether all that was asked for was read: what is missing may yet come from its server.
+    pub fn is_whole(&self) -> bool {
+        self.text.is_some() && self.missing.is_empty()
+    }
+}
+
+/// How a composer starts: what it writes, and what there is to tell of what it started without.
+type Started = (Writing, Option<Alert>);
+
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
 /// there is nothing to write from: no account, or no message to answer.
 pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
@@ -70,7 +83,8 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
     }
     match request {
         Request::New(mut prefill) => {
-            if !saying.is_empty() {
+            let written = !saying.is_empty();
+            if written {
                 prefill.body = saying;
             }
             let id = host.new_draft_id();
@@ -80,11 +94,14 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
                 return false;
             };
             let draft = Draft::start(id, &prefill, account);
-            add_writing(host, Opened::New, Writing::new(draft, None), None);
+            let id = add_writing(host, Opened::New, Writing::new(draft, None));
+            if written {
+                keep(host, id);
+            }
         }
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => {
-                add_writing(host, Opened::Edit(message), Writing::new(draft, Some(message)), None);
+                add_writing(host, Opened::Edit(message), Writing::new(draft, Some(message)));
                 // Its address may be one its account sent from when it was written, and no more.
                 following::follow_accounts(host);
             }
@@ -113,8 +130,14 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
 
 /// Opens a composer going on with `draft`, kept in Drafts no longer, and puts it back there at once.
 pub(crate) fn go_on<H: ComposerHost>(host: &mut H, draft: Draft) {
-    let id = add_writing(host, Opened::New, Writing::new(draft, None), None);
+    let id = add_writing(host, Opened::New, Writing::new(draft, None));
     following::follow_accounts(host);
+    keep(host, id);
+}
+
+/// Keeps composer `id`'s draft at once, as it holds something of the person's from its start that is
+/// kept nowhere yet: closed without a word more, it is in Drafts.
+fn keep<H: ComposerHost>(host: &mut H, id: ComposerId) {
     if host.dock_mut().writing_mut(id).map(|writing| writing.saving.step(Event::Changed)) == Some(Effect::Save) {
         save(host, id);
     }
@@ -134,12 +157,13 @@ pub(crate) fn open_with_files<H: ComposerHost>(
     };
     let mut draft = Draft::start(id, prefill, account);
     draft.files = files;
-    add_writing(host, Opened::New, Writing::new(draft, None), None);
+    let id = add_writing(host, Opened::New, Writing::new(draft, None));
+    keep(host, id);
     true
 }
 
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
-/// it, and what the person typed ahead, kept at once as theirs; or has one the person made a
+/// it, and what the person had it hold meanwhile ([`start`]); or has one the person made a
 /// forward of carry it ([`answering::carry`]). Nothing happens once it has started, waiting for
 /// nothing more, or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {
@@ -148,8 +172,7 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
         return answering::carry(host, id, original);
     }
     let Stage::Preparing(preparing) = &composer.stage else { return };
-    let Preparing { saying, ahead } = &**preparing;
-    let (opened_for, saying, ahead) = (composer.opened_for, saying.clone(), ahead.clone());
+    let (opened_for, saying) = (composer.opened_for, preparing.saying.clone());
     let draft_id = host.new_draft_id();
     let store = host.store();
     let started = match opened_for {
@@ -157,52 +180,82 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
         Opened::Edit(message) => taken_up(store, message, draft_id, original),
         Opened::New => return,
     };
-    let dock = host.dock_mut();
     match started {
-        Some((mut writing, alert)) => {
-            let effect = opened_for.ahead_field().map_or(Effect::None, |field| writing.take_up(field, ahead));
+        Some((writing, alert)) => {
             let carrying = match opened_for {
                 Opened::Answer(_, Answer::Forward) => Carrying::Carried(writing.draft.files.clone()),
                 Opened::Answer(..) | Opened::Edit(_) | Opened::New => Carrying::Nothing,
             };
-            dock.start(id, writing);
-            if let Some(composer) = dock.composer_mut(id) {
-                composer.asking = alert;
+            // It goes on apart from the draft it was opened for: opening that again opens that one.
+            let is_apart = matches!(opened_for, Opened::Edit(_)) && writing.filed.is_none();
+            if let Some(composer) = host.dock_mut().composer_mut(id) {
                 composer.carrying = carrying;
+                if is_apart {
+                    composer.opened_for = Opened::New;
+                }
             }
-            if effect == Effect::Save {
-                save(host, id);
+            start(host, id, writing, opened_for.ahead_field());
+            if let Some(alert) = alert {
+                tell(host, id, alert);
             }
         }
         // No account left to write from.
         None => {
-            dock.remove(id);
+            host.dock_mut().remove(id);
         }
     }
 }
 
 /// What composer `id` waits for won't come, its message gone with `account`, of the host's still:
-/// what was written ahead in it goes on as a new message from there, in the corner. With nothing
-/// written it closes.
+/// what it held ahead goes on as a new message from there, in the corner. Holding nothing, it
+/// closes.
 pub(crate) fn go_on_without<H: ComposerHost>(host: &mut H, id: ComposerId, account: &Account) {
     let Some(composer) = host.dock().composer(id) else { return };
     let Stage::Preparing(preparing) = &composer.stage else { return };
-    let (field, Preparing { saying, ahead }) = (composer.opened_for.ahead_field(), (**preparing).clone());
+    let (field, saying) = (composer.opened_for.ahead_field(), preparing.saying.clone());
     if !composer.holds_theirs() {
         host.dock_mut().remove(id);
         return;
     }
     let prefill = Prefill { body: saying, ..Prefill::default() };
-    let mut writing = Writing::new(Draft::start(host.new_draft_id(), &prefill, account), None);
-    let effect = field.map_or(Effect::None, |field| writing.take_up(field, ahead));
+    let writing = Writing::new(Draft::start(host.new_draft_id(), &prefill, account), None);
     let dock = host.dock_mut();
     if let Some(composer) = dock.composer_mut(id) {
         composer.opened_for = Opened::New;
     }
     dock.pop_out(id);
-    dock.start(id, writing);
-    if effect == Effect::Save {
-        save(host, id);
+    start(host, id, writing, field);
+}
+
+/// Composer `id`, which waited for this, starts writing `writing`, and takes up what the person had it
+/// hold meanwhile: what they typed ahead goes on in `field`, where they typed it, and what they attached
+/// goes in after. What is theirs of it is kept at once.
+fn start<H: ComposerHost>(host: &mut H, id: ComposerId, mut writing: Writing, field: Option<Field>) {
+    let Some(Stage::Preparing(preparing)) = host.dock_mut().composer_mut(id).map(|composer| &mut composer.stage) else {
+        return;
+    };
+    let mut theirs = !preparing.saying.is_empty();
+    if let Some(field) = field {
+        theirs |= writing.take_up(field, preparing.ahead.clone());
+    }
+    let given = std::mem::take(&mut preparing.given);
+    let mut paths: Vec<(PathBuf, Place)> = Vec::new();
+    for given in given {
+        match given {
+            Given::File(path, into) => paths.push((path, into)),
+            Given::Picture(picture, into) => {
+                writing.give(picture, into);
+                theirs = true;
+            }
+        }
+    }
+    host.dock_mut().start(id, writing);
+    for each in paths.chunk_by(|(_, one), (_, next)| one == next) {
+        let into = each[0].1;
+        files::expect(host, id, each.iter().map(|(path, _)| path.clone()).collect(), into);
+    }
+    if theirs {
+        keep(host, id);
     }
 }
 
@@ -218,18 +271,8 @@ fn already_open<H: ComposerHost>(host: &H, request: &Request) -> Option<Composer
     }
 }
 
-fn add_writing<H: ComposerHost>(
-    host: &mut H,
-    opened_for: Opened,
-    writing: Writing,
-    alert: Option<Asking>,
-) -> ComposerId {
-    let dock = host.dock_mut();
-    let id = dock.add(opened_for, Seat::Corner, Stage::Writing(Box::new(writing)));
-    if let Some(composer) = dock.composer_mut(id) {
-        composer.asking = alert;
-    }
-    id
+fn add_writing<H: ComposerHost>(host: &mut H, opened_for: Opened, writing: Writing) -> ComposerId {
+    host.dock_mut().add(opened_for, Seat::Corner, Stage::Writing(Box::new(writing)))
 }
 
 /// An answer to `message`, quoting what `original` read of it, or its preview without that, and
@@ -241,7 +284,7 @@ fn answered(
     id: DraftId,
     original: Original,
     saying: String,
-) -> Option<(Writing, Option<Asking>)> {
+) -> Option<Started> {
     let found = store.message(message);
     let text = original.text.as_deref().or(found.map(|found| found.preview.as_str())).unwrap_or_default();
     let html = original.html.as_deref();
@@ -266,13 +309,10 @@ fn answered(
 }
 
 /// The draft written elsewhere `message` is, taken up as draft `id` with what `original` read of
-/// it. When its body can't be read, a blank message starts instead, apart from it, and says so.
-fn taken_up(
-    store: &MailStore,
-    message: MessageId,
-    id: DraftId,
-    original: Original,
-) -> Option<(Writing, Option<Asking>)> {
+/// it. Its first save takes that one's place, here and on the server, so it does so only when it
+/// holds all of it. A file of it that couldn't be read stays where it is: a copy starts without
+/// it, apart from the draft, and says so. When its body can't be read, so does a blank message.
+fn taken_up(store: &MailStore, message: MessageId, id: DraftId, original: Original) -> Option<Started> {
     let found = store.message(message);
     let account = found.and_then(|found| store.account(found.account));
     let (Some(found), Some(account), Some(text)) = (found, account, original.text.as_deref()) else {
@@ -281,12 +321,10 @@ fn taken_up(
     let mut files = original.files;
     files.extend(original.images.into_iter().map(|image| as_file(image, found)));
     let draft = Draft::take_up(id, found, account, text, files);
-    let alert = if original.missing.is_empty() {
-        original.html.is_some().then(formatting_not_kept)
-    } else {
-        Some(draft_incomplete(&original.missing))
-    };
-    Some((Writing::new(draft, Some(message)), alert))
+    if !original.missing.is_empty() {
+        return Some((Writing::new(draft, None), Some(draft_incomplete(&original.missing))));
+    }
+    Some((Writing::new(draft, Some(message)), original.html.is_some().then(formatting_not_kept)))
 }
 
 /// `image`, which the page of `message` shows, as a file of its own, under the name the message
@@ -304,13 +342,7 @@ fn as_file(image: InlineImage, message: &Message) -> OutgoingAttachment {
 
 /// A message from `account`, else the first account, that says `saying` alone, and `alert` over it;
 /// none without an account.
-fn blank(
-    store: &MailStore,
-    account: Option<AccountId>,
-    id: DraftId,
-    saying: String,
-    alert: Asking,
-) -> Option<(Writing, Option<Asking>)> {
+fn blank(store: &MailStore, account: Option<AccountId>, id: DraftId, saying: String, alert: Alert) -> Option<Started> {
     let account = account.and_then(|a| store.account(a)).or_else(|| store.accounts().first())?;
     let draft = Draft::start(id, &Prefill { body: saying, ..Prefill::default() }, account);
     Some((Writing::new(draft, None), Some(alert)))
@@ -318,58 +350,55 @@ fn blank(
 
 /// What a forward says it left out: the original's text, read only as far as its preview, or its
 /// files that couldn't be read.
-pub(crate) fn forward_incomplete(text_missing: bool, missing: &[String]) -> Option<Asking> {
+pub(crate) fn forward_incomplete(text_missing: bool, missing: &[String]) -> Option<Alert> {
     let said = match (text_missing, missing.is_empty()) {
         (false, true) => return None,
         (true, true) => "The original message couldn’t be read in full, so only its preview is included.".to_owned(),
-        (false, false) => format!("Couldn’t attach {} from the original message.", listed(missing)),
+        (false, false) => format!("Couldn’t attach {} from the original message.", format::quoted(missing)),
         (true, false) => format!(
             "The original message couldn’t be read in full, so only its preview is included, and {} couldn’t be attached.",
-            listed(missing)
+            format::quoted(missing)
         ),
     };
-    Some(Asking::alert("Forward Incomplete", format!("{said} Check your connection, then forward it again.")))
+    Some(Alert::new("Forward Incomplete", format!("{said} Check your connection, then forward it again.")))
 }
 
-/// `names`, each in quotes, as a sentence lists them: “a”, “b” and “c”.
-pub(crate) fn listed(names: &[String]) -> String {
-    let quoted: Vec<String> = names.iter().map(|name| format!("“{name}”")).collect();
-    match quoted.split_last() {
-        None => String::new(),
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-fn original_unavailable() -> Asking {
-    Asking::alert(
+fn original_unavailable() -> Alert {
+    Alert::new(
         "Original Message Unavailable",
         "The message couldn’t be opened. It may have been deleted meanwhile, so this one starts empty.",
     )
 }
 
-fn reply_incomplete() -> Asking {
-    Asking::alert(
+fn reply_incomplete() -> Alert {
+    Alert::new(
         "Reply Incomplete",
         "The original message couldn’t be read in full, so only its preview is quoted. Check your connection, then \
          reply again.",
     )
 }
 
-fn draft_unavailable() -> Asking {
-    Asking::alert(
+fn draft_unavailable() -> Alert {
+    Alert::new(
         "Draft Unavailable",
         "The draft couldn’t be opened to edit, so this message starts empty. Check your connection, then open it \
          again.",
     )
 }
 
-fn draft_incomplete(missing: &[String]) -> Asking {
-    Asking::alert("Draft Incomplete", format!("Couldn’t open {} from the draft.", listed(missing)))
+fn draft_incomplete(missing: &[String]) -> Alert {
+    let it = if missing.len() == 1 { "it" } else { "them" };
+    Alert::new(
+        "Draft Incomplete",
+        format!(
+            "Couldn’t open {}, so this is a copy of the draft without {it}. The draft itself stays in Drafts as it was.",
+            format::quoted(missing)
+        ),
+    )
 }
 
-fn formatting_not_kept() -> Asking {
-    Asking::alert(
+fn formatting_not_kept() -> Alert {
+    Alert::new(
         "Formatting Not Kept",
         "This draft was written with formatting, which Ore doesn’t edit. It opens as plain text, its pictures as \
          files, and saving a change replaces the formatted copy.",

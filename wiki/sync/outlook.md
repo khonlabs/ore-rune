@@ -7,7 +7,7 @@ sources:
 
 เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
-- **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens)` →
+- **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens, timer)` →
   `session()` + `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token และขอ id ที่ไม่เปลี่ยนเมื่อ
   เมลย้าย (`Prefer: IdType="ImmutableId"`), 401 → แลก token ใหม่แล้วขออีกครั้ง (`api`); request หลายฉบับเป็น JSON batch
   (`$batch`) ทีละ 20 จับคู่คำตอบด้วย id, ฉบับที่ Outlook ปัดไปก่อน (429 ใน batch) ขอใน batch ถัดไปตราบที่แต่ละ batch ได้งาน
@@ -20,7 +20,12 @@ sources:
   - เมล (`messages`) — header จาก field ของ Graph (ผู้ส่ง ผู้รับ subject preview, `isRead`/`flag`/`isDraft` → SEEN/FLAGGED/DRAFT)
     + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน (และ `List-Unsubscribe`, `0x1045`, ที่บอกว่าเป็นเมล
     bulk ให้เดาหมวด); Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
-    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ
+    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ; เมลที่มีแต่ไฟล์แบบ inline (Apple Mail ส่ง PDF แบบนี้)
+    [`hasAttachments` เป็น false](https://learn.microsoft.com/en-us/graph/api/resources/message) จึงยังไม่มีคลิปและไม่เจอด้วย `has:attachment` จนกว่าจะถูกอ่าน.
+    Graph ไม่มี field บอกขนาด จึงขอ `PidTagMessageSize` (`Integer 0x0E08`; Graph ตอบ id เป็น `Integer 0xe08` จึงเทียบด้วยค่า tag: `property::is_same`)
+    เป็น `Header::size`: byte ที่ Exchange เก็บ ไฟล์ไม่ได้เป็น base64 จึงน้อยกว่า source ที่ดาวน์โหลดราวหนึ่งในสี่. draft ได้ `changeKey` เป็น `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
+    [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag) จึงรู้ว่าไฟล์หรือท้ายข้อความ
+    อาจต่างจากที่อ่านไว้ แม้ subject และ preview เหมือนเดิม
   - อ่าน (`reading`) — ทีละ folder (`SyncScope::Mailbox`; `Account` → `Refused`), cursor `graph1:` + JSON (`back` = เวลาของฉบับ
     เก่าสุดที่อ่าน, phase `Listing`/`FirstRound`/`Sweeping`/`Rounds`): ครั้งแรก list ใหม่สุดทีละ 50 จนครบ 200 แล้ว delta รอบแรก
     (ทุกฉบับใน folder: เอาที่มาระหว่าง list เข้า, ตั้ง flag ของที่มี) ตามด้วย sweep ทีละ 100 หาฉบับที่ออกจาก folder ไปโดยไม่เห็น;
@@ -32,17 +37,24 @@ sources:
     `Refile::To` ต้องมี folder เดียว, label → `Refused`; `DeleteForever` → `permanentDelete`; เมลที่หายข้ามไป, ซ้ำได้ไม่เกินครั้ง
     เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
     (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
-  - `GraphTransport` — ส่ง source พร้อม Bcc ของ envelope (`adding_bcc`) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี
+  - `GraphTransport` — ส่งสำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี
     อะไรต้องทำ); request หนึ่งรับไม่เกิน `MOST_INLINE` (3 MB, base64 แล้วราว 4 MB): ข้อความที่ใหญ่กว่า → ลบ draft ที่การลองครั้งก่อน
-    ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จาก source ที่ไม่มีไฟล์ (`ore_mime::builder::detach_files`: byte เท่ากับข้อความ
-    เดียวกันที่สร้างโดยไม่มีไฟล์) และถ้ายังใหญ่เกินก็ไม่มีรูปที่ HTML แสดง (`detach_pictures`, `cid:` ใน HTML คงเดิม), เพิ่มรูป
-    แล้วไฟล์ทีละชิ้น (`attaching::Part`: รูปไปพร้อม `isInline` + `contentId`; ไม่เกิน 3 MB ใน request เดียว, ใหญ่กว่า → upload
-    session ทีละ 3.75 MiB ไป address ของมันโดยไม่มี token ของ account; ระหว่าง 3 MB กับ `LEAST_UPLOAD` 3 MiB ซึ่งเอกสารของ Outlook
-    ไม่บอกว่านับหน่วยไหน session ถูกปฏิเสธ → ส่งใน request เดียว) แล้ว `send` draft นั้น; ไปไม่ครบ → ลบ draft
-    (`TurnedBack`), `send` ไม่มีคำตอบ → `Uncertain`, ไม่มีทั้งไฟล์และรูปแล้วยังใหญ่เกิน → `Refused` โดยไม่ถาม Outlook; ไปแล้ว
-    คืน id ของ draft นั้น (immutable id: คงเดิมเมื่อ Outlook ย้ายมันไป Sent) เป็นชื่อสำเนา. draft ที่ save ไปทางเดียวกัน
+    ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จากข้อความที่ไม่มีไฟล์ (`take_files`) และถ้ายังใหญ่เกินก็ไม่มีรูปที่ HTML แสดง
+    (`take_pictures`, `cid:` ใน HTML คงเดิม), เพิ่มรูปแล้วไฟล์ทีละชิ้น (`attaching::Part`: รูปไปพร้อม `isInline` + `contentId`; ไม่เกิน
+    3 MB ใน request เดียว, ใหญ่กว่า → upload session; ระหว่าง 3 MB กับ `LEAST_UPLOAD` 3 MiB ซึ่งเอกสารของ Outlook ไม่บอกว่านับ
+    หน่วยไหน session ถูกปฏิเสธ → ส่งใน request เดียว) แล้ว `send` draft นั้น; ไปไม่ครบ → ลบ draft (`TurnedBack`), `send` ไม่มีคำตอบ →
+    `Uncertain`, ไม่มีทั้งไฟล์และรูปแล้วยังใหญ่เกิน → `Refused` โดยไม่ถาม Outlook; ไปแล้วคืน id ของ draft นั้น (immutable id: คงเดิม
+    เมื่อ Outlook ย้ายมันไป Sent) เป็นชื่อสำเนา. draft ที่ save ไปทางเดียวกัน
+  - **upload session** (`uploading`) — ทีละ 3.75 MiB ตามลำดับ ไป address ของมันเองโดยไม่มี token ของ account. state machine
+    `Putting` ⇄ `Asking`: ชิ้นที่ขาด, 408, 5xx หรือ 416 (Outlook มีชิ้นนั้นแล้ว: คำตอบครั้งก่อนหาย) → รอ 1, 4, 16 s แล้ว GET address เดิม
+    ถามว่าถึงไหน (`nextExpectedRanges`) และส่งต่อจากตรงนั้น จึงเสียไม่เกินชิ้นเดียว; ได้คืบหน้าเมื่อไหร่เริ่มนับการรอใหม่, ถอยหลังหรือไม่บอก = จบ
+    ทุก upload จึงมีจุดจบ. เอกสารของ Outlook ไม่พูดถึง GET นี้ แต่ session ของ OneDrive มี และ SDK ของ Microsoft เอง (.NET, JS) ทำกับของ
+    Outlook เหมือนกัน; Outlook เขียนชื่อ field ขึ้นต้นด้วยตัวเล็กหรือใหญ่ก็ได้ และเลขมีหรือไม่มี `-` ก็ได้. 401/403/404 = session หมดอายุ → `Unavailable`
+    ลองใหม่ทั้งฉบับทีหลัง. **คำตอบรับชิ้นสุดท้าย (201) เท่านั้นที่แปลว่าไฟล์อยู่ในข้อความ**: คำตอบนั้นหายแล้วถามไม่ได้อีก (session จบ → 404) จึงถือว่าไม่ถึงและ
+    ทำข้อความใหม่ ดีกว่าส่งเมลที่ขาดไฟล์
   - ค้น (`searching`) — `SearchQuery` เป็น KQL ใน `$search` (Outlook เรียงใหม่สุดก่อน ไม่เกิน 1,000 ฉบับ): field เป็น property
-    (`from:`, `subject:`, `attachment:` …), กลุ่ม OR ในวงเล็บ, ที่ไม่เอาต่อท้ายด้วย `NOT` (ไม่เอาอย่างเดียว → `Refused`), ค่าที่มี
+    (`from:`, `subject:`, `attachment:` …); คำธรรมดาเป็น `(คำ OR recipients:คำ OR attachment:คำ)` เพราะ KQL หาคำที่ไม่บอก property แค่ใน
+    [from, subject และ body](https://learn.microsoft.com/graph/search-query-parameter), กลุ่ม OR ในวงเล็บ, ที่ไม่เอาต่อท้ายด้วย `NOT` (ไม่เอาอย่างเดียว → `Refused`), ค่าที่มี
     syntax ของ KQL ใส่ quote (คำในภาษาใดก็ได้ไม่ต้อง); วันที่ขยายข้างละวัน (KQL เป็นวันเต็ม) แล้วตรวจถึงวินาทีที่แต่ละ hit, อ่าน/flag
     ค้นไม่ได้จึงตรวจที่ hit, query ที่มีแค่สองอย่างนั้น → `$filter` + `$orderby`; AllMail ทั้ง account ไม่รวม Junk/Deleted Items,
     Anywhere รวม, Mailboxes ทีละ folder เป็น part ของตัวเอง; เมลใน folder ที่ไม่แสดงไม่ใช่ hit; hit ที่ไม่มีที่นี่ใน range ที่ sync

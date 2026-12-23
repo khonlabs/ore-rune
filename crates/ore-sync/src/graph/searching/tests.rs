@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::{RemoteMailboxId, SyncCursor, SyncScope, SyncState};
+use ore_core::{OutgoingAttachment, RemoteMailboxId, SyncCursor, SyncScope, SyncState};
 
 use super::*;
 use crate::Session;
 use crate::graph::GraphSession;
 use crate::graph::reading::FIRST_READ;
-use crate::graph::testing::{Graph, account, message};
+use crate::graph::testing::{Graph, account, message, note};
 
 const INBOX: &str = "f-inbox";
 
@@ -77,6 +77,10 @@ fn references(ids: &[&String]) -> Vec<RemoteRef> {
     ids.iter().map(|id| RemoteRef::new(id.as_str())).collect()
 }
 
+fn reached(hit: &str) -> Vec<Reached> {
+    vec![Reached::Hit(RemoteRef::new(hit))]
+}
+
 fn listed(part: &SearchHits) -> Vec<String> {
     part.changes.iter().flat_map(|changes| changes.upserts.iter().map(|header| header.subject.clone())).collect()
 }
@@ -107,7 +111,7 @@ fn a_query_is_said_in_kql_its_days_widened_to_take_in_every_time_zone() {
 
     assert_eq!(wanted.pairs, vec![(
         "$search",
-        r#""(from:ploy@example.com AND (invoice OR receipt) AND subject:\"lunch plans\" AND attachment:report.pdf AND received>=2026-11-29 AND hasAttachments:true) NOT spam""#
+        r#""(from:ploy@example.com AND (invoice OR recipients:invoice OR attachment:invoice OR receipt OR recipients:receipt OR attachment:receipt) AND subject:\"lunch plans\" AND attachment:report.pdf AND received>=2026-11-29 AND hasAttachments:true) NOT (spam OR recipients:spam OR attachment:spam)""#
             .to_owned()
     )]);
     assert_eq!(wanted.after, Some("2026-11-30T17:00:00Z".parse().unwrap()), "checked on each hit to the second");
@@ -207,7 +211,7 @@ fn a_page_lists_its_limit_of_hits_ore_lacks_and_goes_on_from_there() {
 
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits, references(&[&ids[4], &ids[3]]));
-    assert_eq!(page.frontier, references(&[&ids[3]]));
+    assert_eq!(page.frontier, reached(&ids[3]));
     asked.after = page.next;
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits, references(&[&ids[2], &ids[1]]));
@@ -227,7 +231,7 @@ fn hits_ore_holds_cost_nothing_and_mail_older_than_sync_read_is_listed() {
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits.len(), FIRST_READ + 2);
     assert_eq!(listed(&parts[0]), ["Invoice 4", "Invoice 3"]);
-    assert_eq!(page.frontier, references(&[&ids[3]]));
+    assert_eq!(page.frontier, reached(&ids[3]));
     asked.after = page.next;
     let (parts, page) = search(&mut session, &asked);
     assert_eq!(parts[0].hits, references(&[&ids[2], &ids[1]]));
@@ -295,6 +299,30 @@ fn mail_in_folders_ore_doesnt_show_is_no_hit() {
     let (parts, _) = search(&mut session, &asking("invoice", SearchArea::Anywhere));
 
     assert_eq!(parts[0].hits, references(&[&ids[1]]));
+}
+
+#[test]
+fn a_word_is_found_in_who_mail_is_to_and_what_its_files_are_called() {
+    let graph = Graph::new();
+    let quotation = OutgoingAttachment {
+        name: "ใบเสนอราคา Siam-Cement.pdf".to_owned(),
+        mime_type: "application/pdf".to_owned(),
+        data: Arc::from(&b"%PDF-1.7"[..]),
+    };
+    let id = graph.put(&note(vec![quotation]).bytes(), INBOX, at(0));
+    let mut session = account(&graph).session();
+    for (input, found) in [
+        ("ploy", true),
+        ("ใบเสนอราคา", true),
+        ("siam-cement", true),
+        ("receipt OR siam-cement", true),
+        ("lunch -siam-cement", false),
+        ("mika", false),
+    ] {
+        let (parts, _) = search(&mut session, &asking(input, SearchArea::AllMail));
+        let hits: Vec<RemoteRef> = parts.into_iter().flat_map(|part| part.hits).collect();
+        assert_eq!(hits, if found { references(&[&id]) } else { Vec::new() }, "{input:?}");
+    }
 }
 
 #[test]

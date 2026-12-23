@@ -10,23 +10,26 @@ use jiff::SignedDuration;
 use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
-    Account, AccountId, Action, Address, Attachments, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
-    MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    Account, AccountId, Action, Address, Attachments, Body, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags,
+    Header, MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_composer as composer;
 use ore_feature_settings::Removal;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Keychain, MemoryKeychain};
+use ore_mime::builder::Built;
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, Session, Transport, Watch};
 use ore_ui::format;
+use rune::dirs::AppDirs;
 use rune::{Key, Runtime};
 
 use super::watching::Watcher;
 use super::{Providers, Revoker, Servers, demo, reached_since};
+use crate::app::files::{Files, Folders};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
@@ -82,7 +85,7 @@ impl Session for Panics {
         panic!("a bug in the session")
     }
 
-    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
         panic!("a bug in the session")
     }
 
@@ -133,6 +136,7 @@ fn header(remote: &str, minutes: i64) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: ore_core::Category::Primary,
     }
@@ -177,17 +181,17 @@ pub(super) fn save_plans_at(rt: &mut Runtime<App>, at: Timestamp) -> MessageId {
 }
 
 /// A message the server calls `remote`, in its Trash: mail no one fetches ahead.
-fn trashed(remote: &str) -> Header {
+pub(super) fn trashed(remote: &str) -> Header {
     Header { mailboxes: vec![name("Trash")], ..header(remote, 2) }
 }
 
 /// The whole of a message that `says` it.
-fn saying(says: &str) -> Vec<u8> {
+pub(super) fn saying(says: &str) -> Vec<u8> {
     format!("Subject: Hello\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{says}\r\n").into_bytes()
 }
 
 /// Opens the message the server calls `remote`, in the mailbox of the synced account's with `role`.
-fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, remote: &str) -> MessageId {
+pub(super) fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, remote: &str) -> MessageId {
     let message = named(&rt.state, remote).unwrap();
     open_in(rt, woken, (SYNCED, role), message);
     message
@@ -259,7 +263,7 @@ fn marked(rt: &Runtime<App>) -> Option<String> {
     Some(mark.help.unwrap_or_default())
 }
 
-fn told_texts(rt: &Runtime<App>) -> Vec<String> {
+pub(super) fn told_texts(rt: &Runtime<App>) -> Vec<String> {
     told(rt).into_iter().map(|(_, text)| text).collect()
 }
 
@@ -749,7 +753,7 @@ impl Hooked {
     }
 }
 
-fn offline() -> ServerError {
+pub(super) fn offline() -> ServerError {
     ServerError::Unavailable("No connection.".to_owned())
 }
 
@@ -807,9 +811,9 @@ impl Session for HookedSession {
         self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
         (self.before)(Errand::SaveDraft);
-        self.session.save_draft(save, source)
+        self.session.save_draft(save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
@@ -883,6 +887,48 @@ fn a_message_opened_without_its_body_here_downloads_it_from_its_server_once() {
     settle(&mut rt, &woken);
     assert!(shows(&rt, "Hello from the server."));
     assert_eq!(server.calls(), before + 1, "kept");
+}
+
+/// An earlier Ore kept this message as it read it, without the invoice sent among its versions: it
+/// shows at once, and then as its server has it.
+#[test]
+fn a_message_an_earlier_ore_read_is_read_again_from_its_server_once_opened() {
+    const WHOLE: &str = "Subject: Hello\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n\
+        --b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nYour invoice is attached.\r\n\
+        --b\r\nContent-Type: application/pdf; name=\"invoice.pdf\"\r\n\
+        Content-Disposition: attachment; filename=\"invoice.pdf\"\r\n\r\n%PDF-\r\n--b--\r\n";
+    let server = server();
+    server.put_whole(trashed("m3"), WHOLE.as_bytes());
+    let (mut rt, woken) = synced(&server);
+    let m3 = named(&rt.state, "m3").unwrap();
+    rt.update(|app, _| app.store.set_body(m3, Body::text("Your invoice is")).unwrap());
+    settle(&mut rt, &woken);
+    let before = server.calls();
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Your invoice is attached."));
+    assert!(shows(&rt, "invoice.pdf"));
+    assert_eq!(server.calls(), before + 1);
+
+    rt.update(|app, _| app.bodies.forget(m3));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Your invoice is attached."));
+    assert_eq!(server.calls(), before + 1, "once");
+}
+
+#[test]
+fn a_message_an_earlier_ore_read_shows_as_it_was_kept_while_its_server_cant_give_it() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    let m3 = named(&rt.state, "m3").unwrap();
+    rt.update(|app, _| app.store.set_body(m3, Body::text("Hello, as it was kept.")).unwrap());
+    settle(&mut rt, &woken);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Hello, as it was kept."));
+    assert!(!shows(&rt, "Couldn’t download this message."));
 }
 
 #[test]
@@ -1100,10 +1146,14 @@ fn welcomed() -> (Runtime<App>, Receiver<()>, DemoServer, MessageId) {
 #[test]
 fn download_message_saves_its_source_from_its_server_where_the_person_chooses() {
     let (mut rt, woken, server, welcome) = welcomed();
-    rt.update(|app, tx| app.download_message(welcome, tx));
+    let root = tempfile::TempDir::new().unwrap();
+    let folders = Folders::of(&AppDirs::rooted(root.path(), "ore"));
+    rt.update(|app, tx| {
+        app.files = Files::new(Some(folders), app.wake.clone());
+        app.download_message(welcome, tx);
+    });
     let (_, options) = rt.file_dialog().expect("the Save dialog");
     assert_eq!(options.file_name.as_deref(), Some("Welcome to your demo account.eml"));
-    let root = tempfile::TempDir::new().unwrap();
     let to = root.path().join("welcome.eml");
     let before = server.calls();
     rt.resolve_file_dialog(Some(to.clone())).unwrap();
@@ -1131,7 +1181,7 @@ fn forward_as_attachment_starts_a_message_carrying_the_message_as_a_file_or_says
     assert!(rt.find("composer-2-page").is_none(), "nothing to forward");
     let said: Vec<String> = told(&rt).into_iter().map(|(_, said)| said).collect();
     assert!(
-        said.iter().any(|said| said == "Couldn’t forward “Welcome to your demo account.eml”: No connection."),
+        said.iter().any(|said| said == "Couldn’t forward “Welcome to your demo account.eml”. No connection."),
         "{said:?}"
     );
 }

@@ -33,10 +33,10 @@ use ore_net::{FetchError, Http, Request, Response, TAKING_IN};
 use ore_oauth::{AccessTokens, Client};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
 use crate::SendError;
 use crate::quota::{Budget, Priority, Quota, Sent, TRIES, Timer, Units};
+use crate::session::too_long;
 
 /// Google's page people sign in on.
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -208,7 +208,7 @@ impl Google {
     /// down for asking too much. A page in the API's place is no answer: it wasn't asked.
     fn spend(&self, request: &Request, units: Units) -> Result<(Response, Sent), SendError> {
         let sent = self.quota.spend(units, self.priority);
-        let response = self.http.send(request).map_err(|error| self.unanswered(error))?;
+        let response = self.http.send(request).map_err(|error| self.unanswered(request, error))?;
         if is_page(&response) {
             return Err(SendError::TurnedBack(ServerError::Unavailable(format!(
                 "Something on the way to {} answered in its place: your network may want you to sign in to it.",
@@ -277,14 +277,12 @@ impl Google {
         }
     }
 
-    /// What no answer from the API means: not asked, unavailable for now; asked, with the answer
+    /// What no answer from the API to `request` means: not asked, unavailable for now; asked, with the answer
     /// lost on the way, uncertain; answered at a length Ore won't read, refused.
-    fn unanswered(&self, error: FetchError) -> SendError {
+    fn unanswered(&self, request: &Request, error: FetchError) -> SendError {
         let name = self.service.name;
         match error {
-            FetchError::TooLarge => {
-                SendError::TurnedBack(ServerError::Refused(format!("{name}’s answer is larger than Ore reads.")))
-            }
+            FetchError::TooLarge => SendError::TurnedBack(too_long(name, request)),
             FetchError::Unanswered(why) => SendError::Uncertain(format!("{name}’s answer never came: {why}")),
             error => SendError::TurnedBack(ServerError::Unavailable(error.to_string())),
         }
@@ -292,7 +290,7 @@ impl Google {
 }
 
 /// `body`, JSON `service` answered, read as `T`.
-pub(crate) fn read<T: DeserializeOwned>(service: &Service, body: &[u8]) -> Result<T, ServerError> {
+pub(crate) fn read<'a, T: Deserialize<'a>>(service: &Service, body: &'a [u8]) -> Result<T, ServerError> {
     serde_json::from_slice(body)
         .map_err(|_| ServerError::Garbled(format!("{} answered in a way Ore couldn’t read.", service.name)))
 }

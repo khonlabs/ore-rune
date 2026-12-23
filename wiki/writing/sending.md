@@ -10,10 +10,11 @@ sources:
 
 # ส่งเมล (`ore_core::outbox`, `store/outbox.rs`, `app/outbox`, `features/outbox`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ตั้งเวลาส่ง](scheduling.md)
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์และรูปในข้อความ](files.md), [ตั้งเวลาส่ง](scheduling.md)
 
 เมลที่ส่งออกจาก Drafts ไปรอใน outbox ของ store แต่ละฉบับมี `Phase` และเปลี่ยนได้ทาง `outbox::step(&mut Phase, Event) -> Effect`
-ทางเดียว; store เก็บสิ่งที่ step ทิ้งไว้ app ทำ effect
+ทางเดียว; store เก็บสิ่งที่ step ทิ้งไว้ app ทำ effect. ที่ถามผู้ใช้ก่อนส่ง (ใหญ่เกิน, ว่าง, ลืมแนบ) composer ถามจบก่อนเมลมาถึงที่นี่ ทั้ง Send และ
+Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที่ใหญ่เกินจึงบอกได้ตอนที่ผู้ใช้ยังอยู่ ไม่ใช่วันจันทร์แปดโมงที่ตั้งเวลาไว้
 
 - **`Phase`** — `Held { until }` (รอให้ undo) → `Sending { tries, maybe_sent }` → ไปแล้ว (ออกจาก outbox, file สำเนาใน Sent ต่อ
   conversation) | `Retrying { at, tries, error, maybe_sent }` | `Unsent { tries, error, maybe_sent }`. `maybe_sent` ติดแล้วติดเลย:
@@ -60,7 +61,7 @@ sources:
       draft ย้ายเข้า conversation ของสำเนา. composer ที่เปิดค้างถือ draft เดิม จึงแปลงชื่อเมื่อมัน save หรือส่ง (`named_anew`; จำไว้เท่าที่ Ore เปิดอยู่).
       ฉบับที่ออกไปก่อนสำเนามาถึงแก้ไม่ได้แล้ว
   - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
-    error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่ไม่จำกัด; ปฏิเสธ → ลองใหม่จนครบ `FILING_TRIES` (5) เพราะ
+    error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่ไม่จำกัด; ปฏิเสธ (เช่นใหญ่กว่าที่ server รับ) → ลองใหม่จนครบ `FILING_TRIES` (5) เพราะ
     NO ของ IMAP มักเป็นเรื่องชั่วคราวที่ server ไม่บอก code แล้วจึงทิ้งและคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
     ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน; ผู้ใช้ลบฉบับใน Sent ที่นี่ถาวรก่อน (`SentCopy::filed_as`) →
     ไม่ file แล้ว (`leave_unfiled`) ไม่งั้นมันกลับมาจาก server
@@ -83,20 +84,20 @@ sources:
     ฉบับก่อนจาก account เดียวกัน และ server ที่ตอบช้าหรือเงียบจน connection ยอมแพ้ (`ore_net::stream`: 60 s ต่อการอ่าน
     รวมทุกขั้นของการจับมือ TLS) ถ่วงแค่เมลของ account ตัวเอง ไม่ถ่วง account อื่น; `Job` ถือ `OutgoingMessage`, `Task`
     (`Send` | `File(ชื่อ Sent บน server)`) และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน); `run` บน worker: `build`
-    (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; panic ระหว่างทำเป็นผลของ job นั้น (`Task::lost`: เมล = `Uncertain`,
+    (`Purpose::Transmission`; `Built` ยืมไฟล์จาก job ไม่ copy, ดู [Mail format](../mail/format.md)) แล้ว `Transport::send` หรือ `file_sent`; panic ระหว่างทำเป็นผลของ job นั้น (`Task::lost`: เมล = `Uncertain`,
     สำเนา = `Refused`) — ถ้าปล่อยให้ worker ตาย ฉบับนั้นค้าง `Sending` และทุกฉบับหลังมันไม่ไปอีกเลยจนเปิด Ore ใหม่; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
     เป็น `Unavailable` (`Later`) ใน `handed` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out` ต่อ
     account) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
-  - ปิด Ore (`App::close` → `finish_sending`, ก่อน save สุดท้าย) — ฉบับที่ยัง Held ไปเลย (`send_held` → `start_on_their_way`, รอ disk ด้วย `noted_by`): ไม่มีใคร
-    undo ได้แล้ว และถ้ารอเปิดครั้งหน้ามันอาจออกช้าไปหลายวัน. ปิดรอผลของทุก job ที่ยังไม่กลับ (`Mailer::finish`, `Workers::wait`)
-    ไม่เกิน `CLOSE_WAIT` (10 s) แล้วเก็บผล (`take_in` ตัวเดียวกับ `take_handed` แต่ไม่ `Refresh`: เปิดครั้งหน้า sync เอง) — ฉบับที่
-    server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent"; สำเนาของฉบับที่เพิ่งไป file ใน Sent ของ server ต่อในเวลาที่เหลือ
-    (`file_due_copies`) ไม่รอเปิดครั้งหน้า; ที่ยังไม่กลับเมื่อหมดเวลาค้าง `Sending` → `reopened` รอผู้ใช้
+  - ปิด Ore — การออกรอทุกฉบับที่กำลังไป ([ออกจาก Ore](../app/quitting.md)); `App::close` จึงมีงานเฉพาะเมื่อระบบไม่รอ: ฉบับที่ยัง Held ไปเลย
+    (ถ้ารอเปิดครั้งหน้าอาจออกช้าไปหลายวัน), รับผลของทุก job ที่กลับมาทัน `CLOSE_WAIT` (`finish_sending_by`: `take_in` ตัวเดียวกับ
+    `take_handed` แต่ไม่ `Refresh` เพราะเปิดครั้งหน้า sync เอง) — ฉบับที่ server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent" —
+    แล้ว file สำเนาใน Sent ของ server ในเวลาที่เหลือ; ที่ยังไม่กลับค้าง `Sending` → `reopened` รอผู้ใช้
 - **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`): ฉบับที่ลองแล้วไม่ไป
   (`Phase::has_failed`) และ draft ที่ server ไม่ยอมเก็บ (`refused_drafts`), เรียงตามความเร่ง (`Kind`): ฉบับที่ไม่ได้ส่ง → draft
   ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,
   accessible name คือทั้งหมด ("1 Unsent Message, 1 Draft Not Saved, 2 Messages Waiting to Send") → popover ของ rune-kit
-  (Escape ปิด): ประโยคเดียวที่บอกสิ่งที่ทุกแถวมีร่วมกัน แล้วแต่ละแถว: หัวเรื่อง ผู้รับ เหตุผล (เวลาที่จะลองใหม่ด้วย
+  (Escape ปิด): ประโยคเดียวที่บอกสิ่งที่ทุกแถวมีร่วมกัน แล้วแต่ละแถว: หัวเรื่อง (คลิปกับขนาดรวมของไฟล์เมื่อมีไฟล์: ไฟล์ใหญ่คือเหตุที่
+  server ไม่รับหรือส่งช้าบ่อยที่สุด) ผู้รับ เหตุผล (เวลาที่จะลองใหม่ด้วย
   `format::time_of_day`) และปุ่ม — เมล: Send Again / Try Now · Edit · Discard… และเฉพาะ `maybe_sent` (ซึ่งบอก
   ทั้งว่าอาจไปแล้วและเหตุผลล่าสุดของ server แม้ตอนที่ Ore ลองอีกครั้งเอง): Show Sent เมื่อ server เก็บสำเนาเอง, Mark as Sent เมื่อไม่เก็บ
   (iCloud, IMAP อื่น: `keeps_sent`) เพราะ Sent ของมันไม่มีวันบอกอะไร ผู้รับเท่านั้นที่รู้; draft: Discard… · Open. draft ที่รอเพราะต่อ server ไม่ได้ชั่วคราวไม่อยู่ในรายการ: สถานะของ account ใน sidebar บอกอยู่แล้ว และมันไป

@@ -313,37 +313,43 @@ fn open_upload(state: &mut State, id: &str, body: &[u8]) -> Reply {
     made(json!({ "uploadUrl": format!("{UPLOADS}{session}?authtoken=t"), "nextExpectedRanges": ["0-"] }))
 }
 
-/// What an upload session answers a piece of its file. A piece that carries the account's token
-/// is turned down, as Outlook turns it down.
+/// What an upload session answers a piece of its file, or a question of how far it has come. One that
+/// carries the account's token is turned down, as Outlook turns it down; so is a piece that doesn't
+/// go on from where the file stands, as one it already has.
 pub(super) fn upload(state: &mut State, request: &Request, authorized: bool) -> Response {
     if authorized {
         return respond(refused(401, "InvalidAuthenticationToken", "Upload sessions carry their own token."));
     }
     let session = request.url.strip_prefix(UPLOADS).and_then(|rest| rest.split('?').next()).unwrap_or_default();
+    let Some(upload) = state.uploads.get_mut(session) else { return respond(not_found()) };
+    if request.method == Method::Get {
+        return respond(ok(json!({ "nextExpectedRanges": [format!("{}-", upload.file.data.len())] })));
+    }
     let range = header(request, "Content-Range").and_then(|range| range.strip_prefix("bytes ")).and_then(|range| {
         let (span, size) = range.split_once('/')?;
         let (first, last) = span.split_once('-')?;
         Some((first.parse::<usize>().ok()?, last.parse::<usize>().ok()?, size.parse::<usize>().ok()?))
     });
-    let Some(upload) = state.uploads.get_mut(session) else { return respond(not_found()) };
-    let fits = range.is_some_and(|(first, last, size)| {
-        let piece = request.body.len();
-        first == upload.file.data.len()
+    let piece = request.body.len();
+    let Some((first, _, _)) = range.filter(|&(first, last, size)| {
+        request.method == Method::Put
             && last + 1 - first == piece
             && size == upload.size
             && piece <= MOST_REQUEST
             && (piece.is_multiple_of(PIECE) || last + 1 == size)
-    });
-    if request.method != Method::Put || !fits {
-        return respond(refused(400, "InvalidRange", "The range doesn't follow on."));
+    }) else {
+        return respond(refused(400, "InvalidRange", "The range isn't one of the file's."));
+    };
+    if first != upload.file.data.len() {
+        return respond(refused(416, "InvalidRange", "The range doesn't follow on."));
     }
     upload.file.data.extend_from_slice(&request.body);
     if upload.file.data.len() < upload.size {
-        return respond(ok(json!({ "nextExpectedRanges": [format!("{}-", upload.file.data.len())] })));
+        return respond(ok(json!({ "nextExpectedRanges": [upload.file.data.len().to_string()] })));
     }
     let upload = state.uploads.remove(session).unwrap();
     state.change(&upload.message, |kept| kept.files.push(upload.file));
-    respond(made(json!({})))
+    respond(Reply { status: 201, body: Vec::new() })
 }
 
 /// The answers to a batch's requests, in reverse order, as Graph answers in whatever order it got

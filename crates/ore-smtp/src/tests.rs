@@ -1,16 +1,7 @@
-use super::{Error, Reply, megabytes};
+use super::{Error, Reply};
 
 fn reply(code: u16, text: &str) -> Reply {
     Reply { code, lines: vec![text.to_owned()] }
-}
-
-#[test]
-fn sizes_read_in_megabytes() {
-    assert_eq!(megabytes(2_500_000), "2.5 MB");
-    assert_eq!(megabytes(9_960_000), "10 MB");
-    assert_eq!(megabytes(25_000_000), "25 MB");
-    assert_eq!(megabytes(36_700_160), "37 MB");
-    assert_eq!(megabytes(40_000), "0.0 MB");
 }
 
 #[test]

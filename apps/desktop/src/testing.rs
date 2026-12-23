@@ -73,6 +73,7 @@ pub(crate) fn arriving(remote: &str) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: Category::Primary,
     }
@@ -95,8 +96,10 @@ pub(crate) fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
 /// [`window`], `size` points wide and tall.
 pub(crate) fn window_sized(app: App, size: (f32, f32)) -> (Runtime<App>, mpsc::Receiver<()>) {
     let env = Env { system_dark: false, scale: 2.0 };
-    let mut rt =
-        rune::App::new(crate::spec()).init(move || app).on_quit_request(App::may_quit).headless_runtime(size, env);
+    let mut rt = rune::App::new(crate::spec())
+        .init(move || app)
+        .on_quit_request_with_reason(App::may_quit)
+        .headless_runtime(size, env);
     let (wake, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
     rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));
@@ -242,6 +245,12 @@ pub(crate) fn sent_from(rt: &Runtime<App>, id: u32) -> String {
     let key = format!("composer-{id}-from-trigger");
     let (_, node) = tree.nodes.iter().find(|(_, node)| node.author_id() == Some(key.as_str())).expect("a From menu");
     node.value().expect("the address chosen").to_owned()
+}
+
+/// A grey picture `width` by `height` pixels, as a PNG.
+pub(crate) fn photograph(width: u32, height: u32) -> Vec<u8> {
+    let pixels = vec![0x80; width as usize * height as usize * 4];
+    rune::Pixels::from_rgba(width, height, pixels).to_png().unwrap()
 }
 
 /// What the notices showing say, oldest first, each with its id.

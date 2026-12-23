@@ -3,11 +3,11 @@
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
 //! afresh. What went is taken out first, but for an account: one removed goes with all it still
 //! holds once the messages that left it are written, and leaves a scrub owed. What search reads of
-//! a message follows it: its preview until its body comes, then its body. A file is written once it comes, and goes
-//! with its message or its part. A draft is written with the message it is filed as, and goes
-//! when that is no draft any more; a server's copy of a message likewise, when the message is
-//! known here alone. How far a scope was read is written with the messages that read brought,
-//! in the same transaction. The outbox is written as [`outbox`](crate::outbox) says, and what
+//! a message follows it: its preview until its body comes, then its body. A file is written once it
+//! comes, and goes with its message or its part, or as its message's body is forgotten. A draft is
+//! written with the message it is filed as, and goes when that is no draft any more; a server's copy
+//! of a message likewise, when the message is known here alone. How far a scope was read is written
+//! with the messages that read brought, in the same transaction. The outbox is written as [`outbox`](crate::outbox) says, and what
 //! each server is yet to be asked as [`requests`](crate::requests) does, and the secrets to forget
 //! as [`secrets`](crate::secrets) does.
 
@@ -52,6 +52,9 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     }
     if let Some(last) = changes.last_message() {
         last_given(tx, "last_message", last.0)?;
+    }
+    for id in changes.forgotten_bodies() {
+        forget_body(tx, id)?;
     }
     for (id, record) in changes.bodies() {
         body(tx, id, record)?;
@@ -153,7 +156,7 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
 /// carries files, while they aren't listed.
 fn unlisted_files(attachments: &Attachments) -> Option<bool> {
     match attachments {
-        Attachments::Listed(_) => None,
+        Attachments::Listed(_) | Attachments::Read(_) => None,
         Attachments::Unlisted { files } => Some(*files),
     }
 }
@@ -164,11 +167,11 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         tx.prepare_cached("SELECT preview FROM message WHERE id = ?1")?.query_row([id], |row| row.get(0)).optional()?;
     tx.prepare_cached(
         "INSERT INTO message (id, account, subject, preview, received, flags, message_id, in_reply_to, refs,
-             thread_hint, unlisted_files, size, category, list_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             thread_hint, unlisted_files, size, category, list_id, files_read)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT (id) DO UPDATE SET account = ?2, subject = ?3, preview = ?4, received = ?5, flags = ?6,
              message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10, unlisted_files = ?11, size = ?12,
-             category = ?13, list_id = ?14",
+             category = ?13, list_id = ?14, files_read = ?15",
     )?
     .execute(params![
         id,
@@ -186,6 +189,7 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         message.size.and_then(|size| i64::try_from(size).ok()),
         message.category.tag(),
         message.list_id,
+        matches!(message.attachments, Attachments::Read(_)),
     ])?;
     // Search reads a new preview, until there is a body to read instead.
     if preview.as_ref() != Some(&message.preview) {
@@ -295,14 +299,15 @@ fn server_copy(tx: &Transaction<'_>, message: MessageId, copy: Option<&ServerCop
         return Ok(());
     };
     tx.prepare_cached(
-        "INSERT INTO server_copy (message, name, flags, wording) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (message) DO UPDATE SET name = ?2, flags = ?3, wording = ?4",
+        "INSERT INTO server_copy (message, name, flags, wording, version) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (message) DO UPDATE SET name = ?2, flags = ?3, wording = ?4, version = ?5",
     )?
     .execute(params![
         id,
         copy.reference.as_str(),
         copy.flags.bits(),
         copy.wording.as_ref().map(|wording| wording.as_str()),
+        copy.version.as_ref().map(|version| version.as_str()),
     ])?;
     tx.prepare_cached("DELETE FROM server_filed WHERE message = ?1")?.execute([id])?;
     let mut filed = tx.prepare_cached("INSERT INTO server_filed (message, mailbox) VALUES (?1, ?2)")?;
@@ -325,6 +330,18 @@ fn progress(tx: &Transaction<'_>, account: AccountId, read: &SyncScope, progress
         progress.reached_end,
         progress.new_since.map(micros),
     ])?;
+    Ok(())
+}
+
+/// Takes out `message`'s body, with the pictures it shows, and the bytes of its files: search reads
+/// its preview again.
+fn forget_body(tx: &Transaction<'_>, message: MessageId) -> Result<(), Error> {
+    let id = key(message.0)?;
+    tx.prepare_cached("DELETE FROM body WHERE message = ?1")?.execute([id])?;
+    tx.prepare_cached("DELETE FROM file WHERE message = ?1")?.execute([id])?;
+    if let Some(preview) = search::text(tx, message)? {
+        search::index(tx, id, &preview)?;
+    }
     Ok(())
 }
 

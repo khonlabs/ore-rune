@@ -11,6 +11,8 @@ fn printout(remote: [bool; 2]) -> Printout {
         to: "Ploy Srisuk <ploy@ore.example>".to_owned(),
         cc: String::new(),
         preview: "See you <there>".to_owned(),
+        missing: None,
+        files: Vec::new(),
         remote_images,
     };
     Printout {
@@ -35,6 +37,27 @@ fn each_message_prints_under_who_sent_it_when_and_to_whom_its_words_escaped() {
     assert!(!page.contains("Cc:"), "no one had a copy");
     assert!(page.contains("Hi &lt;b&gt;all&lt;/b&gt;<br>See you"), "text as its lines");
     assert!(page.contains("See you &lt;there&gt;"), "a body not here by its preview");
+}
+
+#[test]
+fn a_message_that_couldnt_be_had_says_why_over_its_preview() {
+    let mut printout = printout([false, false]);
+    printout.messages[1].missing = Some("This message couldn’t be downloaded: <offline>.".to_owned());
+    let page = page(&printout, &[Some(Body::text("Hi")), None], "n0nce");
+    let why = page.find("This message couldn’t be downloaded: &lt;offline&gt;.").expect("it says why");
+    assert!(why < page.find("See you &lt;there&gt;").unwrap(), "over the line it has of it: {page}");
+}
+
+#[test]
+fn each_message_names_the_files_it_carries_under_what_it_says() {
+    let mut printout = printout([false, false]);
+    printout.messages[0].files = vec!["Plan <2>.pdf, 81 KB".to_owned(), "photo.jpg, 2 MB".to_owned()];
+    let bodies = [Some(Body::text("Hi, all")), Some(Body::text("Thanks"))];
+    let page = page(&printout, &bodies, "n0nce");
+    let at = |part: &str| page.find(part).unwrap_or_else(|| panic!("{part} is on the page: {page}"));
+    assert!(at("Hi, all") < at("<b>2 files</b>") && at("<b>2 files</b>") < at("Plan &lt;2&gt;.pdf, 81 KB"));
+    assert!(at("photo.jpg, 2 MB") < at("Mika &lt;mika@ore.example&gt;"), "with the message that carries them");
+    assert_eq!(page.matches("class=\"ore-files\"").count(), 1, "one that carries none lists none");
 }
 
 #[test]

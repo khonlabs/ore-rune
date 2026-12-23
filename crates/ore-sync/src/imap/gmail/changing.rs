@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_imap::{Store, UidSet};
+use ore_mime::builder::Built;
 
 use super::super::changing::{Copies, move_to, store};
 use super::super::link::{Choose, Dial, Link};
@@ -200,7 +201,7 @@ fn delete_through_trash<D: Dial>(
     Ok(carried)
 }
 
-/// Files `source`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft: the name it is
+/// Files `message`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft: the name it is
 /// kept under, in All Mail. One a try before may have filed (`again`) is filed only if it isn't
 /// there.
 pub(super) fn save_draft<D: Dial>(
@@ -208,11 +209,11 @@ pub(super) fn save_draft<D: Dial>(
     places: &Places,
     underway: &mut Underway,
     save: &DraftSave,
-    source: &[u8],
+    message: &Built,
     again: bool,
 ) -> Result<RemoteRef, ServerError> {
     let all_mail = places.of_folder(Folder::All).ok_or_else(|| Folder::All.unshown())?;
-    let kept = underway.drafts.file(link, all_mail, save, source, again)?;
+    let kept = underway.drafts.file(link, all_mail, save, message, again)?;
     Ok(kept.reference())
 }
 

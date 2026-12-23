@@ -1,7 +1,8 @@
 //! A conversation on paper, as Gmail's Print All sets it out: a page of HTML the person's browser
 //! opens and prints. At its top who it is for, then the subject and how many messages, then each
 //! message, oldest first, under who sent it, when, and to whom, saying what it says as it was
-//! written: its HTML, else its text, else its preview while its body isn't here.
+//! written: its HTML, else its text, or its preview and why there is no more where its body
+//! couldn't be had; then the files it carries, by name, for a record of what was sent.
 //!
 //! The page is mail from anyone, opened where Ore doesn't guard it, so it guards itself
 //! ([`POLICY`]): no script runs but the one that asks to print, which carries the page's own
@@ -42,6 +43,10 @@ pub struct Printed {
     pub cc: String,
     /// What it says in short, for when its body isn't here.
     pub preview: String,
+    /// Why its body isn't here, a sentence, when it couldn't be had.
+    pub missing: Option<String>,
+    /// The files it carries, each as the page lists it: "Plan.pdf, 81 KB".
+    pub files: Vec<String>,
     /// Whether the person loads its pictures from the web.
     pub remote_images: bool,
 }
@@ -57,7 +62,9 @@ border-bottom:2px solid #202124;padding-bottom:6px}.ore-top b{font-size:16px}.or
 font-weight:bold;margin:20px 0 2px}.ore-count{color:#5f6368;margin-bottom:12px}.ore-message{border-top:1px solid \
 #dadce0;padding:12px 0 16px}.ore-head{display:flex;justify-content:space-between;gap:16px}.ore-from{font-weight:bold}\
 .ore-date{color:#5f6368;white-space:nowrap}.ore-to{color:#5f6368}.ore-body{margin-top:12px;overflow-wrap:anywhere}\
-.ore-body img{max-width:100%;height:auto}.ore-preview{color:#5f6368;font-style:italic}";
+.ore-body img{max-width:100%;height:auto}.ore-preview{color:#5f6368;font-style:italic}\
+.ore-missing{margin-bottom:6px}.ore-files{margin-top:12px;padding-top:8px;border-top:1px solid #dadce0;\
+overflow-wrap:anywhere}.ore-files b{display:block}";
 
 /// The page that prints `printout`, each message's body as `bodies` gives it, in the same order
 /// (`None` where it isn't here); `nonce`, letters and digits, lets its one script run.
@@ -89,12 +96,15 @@ pub fn page(printout: &Printout, bodies: &[Option<Body>], nonce: &str) -> String
         match bodies.get(index).and_then(Option::as_ref) {
             Some(body) => said(body, index, &mut html),
             None => {
-                html.push_str("<div class=\"ore-preview\">");
-                escape_into(&message.preview, &mut html);
-                html.push_str("</div>");
+                if let Some(why) = &message.missing {
+                    line("ore-missing", why, &mut html);
+                }
+                line("ore-preview", &message.preview, &mut html);
             }
         }
-        html.push_str("</div></div>");
+        html.push_str("</div>");
+        files(&message.files, &mut html);
+        html.push_str("</div>");
     }
     html.push_str("</body></html>");
     html
@@ -123,6 +133,29 @@ fn head(message: &Printed, html: &mut String) {
         escape_into(people, html);
         html.push_str("</div>");
     }
+}
+
+/// `text` as a line of its own, of class `class`.
+fn line(class: &str, text: &str, html: &mut String) {
+    html.push_str("<div class=\"");
+    html.push_str(class);
+    html.push_str("\">");
+    escape_into(text, html);
+    html.push_str("</div>");
+}
+
+/// The files a message carries, under what it says, a line each; nothing where it carries none.
+fn files(files: &[String], html: &mut String) {
+    if files.is_empty() {
+        return;
+    }
+    html.push_str("<div class=\"ore-files\"><b>");
+    html.push_str(&if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) });
+    html.push_str("</b>");
+    for file in files {
+        line("ore-file", file, html);
+    }
+    html.push_str("</div>");
 }
 
 /// What `body`, the `place`th message's, says: its HTML with its styles kept to it and its pictures

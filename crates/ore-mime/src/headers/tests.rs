@@ -87,3 +87,56 @@ fn plain_values_undo_quoting_and_encoded_words() {
     assert_eq!(Params::parse(r#"attachment; filename="a\\b \"c\".txt""#).get("filename"), Some(r#"a\b "c".txt"#));
     assert_eq!(Params::parse("attachment; filename=\"=?UTF-8?B?4LiB?=.pdf\"").get("filename"), Some("ก.pdf"));
 }
+
+/// Mailers that split an encoded name at a line's length without RFC 2231's own encoding.
+#[test]
+fn encoded_words_split_into_continuations_decode() {
+    for raw in [
+        "attachment; filename*0=\"=?UTF-8?B?4Lij4Liy4Lii4LiH4Liy4LiZ?=\"; filename*1=\".pdf\"",
+        "attachment; filename*0=\"=?UTF-8?B?4Lij4Liy4Lii\"; filename*1=\"4LiH4Liy4LiZ?=.pdf\"",
+        // Encoded twice, as Mozilla once sent (bugzilla 193439).
+        "attachment; filename*=UTF-8''%3D%3FUTF-8%3FB%3F4Lij4Liy4Lii4LiH4Liy4LiZ%3F%3D.pdf",
+    ] {
+        assert_eq!(Params::parse(raw).get("filename"), Some("รายงาน.pdf"), "{raw}");
+    }
+}
+
+/// Senders on Windows write a path unescaped, its separators taken for quoting.
+#[test]
+fn a_windows_path_in_quotes_keeps_its_separators() {
+    let written = |raw: &str| Params::parse(raw).get("filename").map(str::to_owned);
+    assert_eq!(
+        written(r#"attachment; filename="C:\Users\bob\report.pdf""#).as_deref(),
+        Some(r"C:\Users\bob\report.pdf")
+    );
+    // Quoted as it should be, and what quoting is for.
+    assert_eq!(
+        written(r#"attachment; filename="C:\\Users\\bob\\report.pdf""#).as_deref(),
+        Some(r"C:\Users\bob\report.pdf")
+    );
+    assert_eq!(written(r#"attachment; filename="a \"b\".pdf""#).as_deref(), Some(r#"a "b".pdf"#));
+}
+
+/// Quoting left open, or followed by what isn't a parameter, ends the name where the name ends.
+#[test]
+fn sloppy_quotes_leave_the_name_alone() {
+    for raw in [
+        "attachment; filename=\"report.pdf",
+        "attachment; filename=\"report.pdf; size=12",
+        "attachment; filename=\"report.pdf\" size=12",
+        "attachment; filename=\"report.pdf\" (scanned)",
+        "attachment filename=\"report.pdf\"",
+        "attachment;; filename=report.pdf ;",
+        "attachment; read-only; filename=report.pdf",
+    ] {
+        let params = Params::parse(raw);
+        assert_eq!((params.value.as_str(), params.get("filename")), ("attachment", Some("report.pdf")), "{raw}");
+    }
+}
+
+#[test]
+fn hostile_parameters_are_read_in_one_pass() {
+    for raw in ["; a=\"", "; a=\"\\\"", "=", "; a*1=\"b", "; a=\"=?a?q?"] {
+        Params::parse(&format!("attachment{}", raw.repeat(200_000)));
+    }
+}

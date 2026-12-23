@@ -13,12 +13,10 @@
 //! shows when it is still too large, which are then added to it one at a time ([`attaching`]),
 //! before that draft is sent.
 
-use std::borrow::Cow;
-
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
-use ore_mime::builder::{Built, adding_bcc, detach_files, detach_pictures};
+use ore_mime::builder::Built;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -95,20 +93,19 @@ fn flag_fields(set: Flags, clear: Flags) -> Option<Value> {
     (!fields.is_empty()).then_some(Value::Object(fields))
 }
 
-/// Makes `source`, the draft `save` uploads, a draft in Drafts: the name Outlook keeps it under,
+/// Makes `message`, the draft `save` uploads, a draft in Drafts: the name Outlook keeps it under,
 /// read and unflagged.
-pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-    make(api, &save.mailbox, &fit(source)?).map_err(asked_again)
+pub(super) fn save_draft(api: &Api, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    make(api, &save.mailbox, &fit(message.clone())?).map_err(asked_again)
 }
 
 /// Has Outlook send `message` to its envelope's recipients, those its To and Cc don't name as Bcc.
 /// Gives the name of the copy Outlook keeps in Sent where it is known: one sent as a draft keeps
 /// the draft's, as ids outlive moves; of one sent whole, Outlook says nothing but that it took it.
 pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-    let source = adding_bcc(&message.bytes, &message.envelope);
-    let fitted = fit(&source).map_err(SendError::TurnedBack)?;
+    let fitted = fit(message.senders_copy()).map_err(SendError::TurnedBack)?;
     if fitted.parts.is_empty() {
-        api.create("/me/sendMail", "text/plain", STANDARD.encode(&fitted.source).into_bytes())?;
+        api.create("/me/sendMail", "text/plain", STANDARD.encode(fitted.message.bytes()).into_bytes())?;
         return Ok(None);
     }
     // A try before this one may have left its draft: it never went, as this one goes now.
@@ -124,43 +121,37 @@ pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, Send
 }
 
 /// A message as requests carry it.
-struct Fitted<'a> {
-    /// Its source, without `parts`.
-    source: Cow<'a, [u8]>,
+struct Fitted {
+    /// The message, without `parts`.
+    message: Built,
     /// What it is too large with, to be added to it: its pictures, then its files.
     parts: Vec<Part>,
 }
 
-/// `source` fitted to requests, too large for one going without its files, then without its
+/// `message` fitted to requests, too large for one going without its files, then without its
 /// pictures: refused when it is too large even so.
-fn fit(source: &[u8]) -> Result<Fitted<'_>, ServerError> {
-    let mut fitted = Fitted { source: Cow::Borrowed(source), parts: Vec::new() };
-    if fitted.source.len() > MOST_INLINE
-        && let Some(detached) = detach_files(&fitted.source)
-    {
-        fitted.source = Cow::Owned(detached.bytes);
-        fitted.parts = detached.parts.into_iter().map(Part::File).collect();
+fn fit(mut message: Built) -> Result<Fitted, ServerError> {
+    let mut parts = Vec::new();
+    if message.size() > MOST_INLINE {
+        parts.extend(message.take_files().into_iter().map(Part::File));
     }
-    if fitted.source.len() > MOST_INLINE
-        && let Some(detached) = detach_pictures(&fitted.source)
-    {
-        fitted.source = Cow::Owned(detached.bytes);
-        fitted.parts.splice(0..0, detached.parts.into_iter().map(Part::Picture));
+    if message.size() > MOST_INLINE {
+        parts.splice(0..0, message.take_pictures().into_iter().map(Part::Picture));
     }
-    if fitted.source.len() > MOST_INLINE {
+    if message.size() > MOST_INLINE {
         return Err(ServerError::Refused("The message is larger than Outlook takes.".to_owned()));
     }
-    Ok(fitted)
+    Ok(Fitted { message, parts })
 }
 
-/// Makes `message` a draft in `folder`, then adds its parts to it: the name Outlook keeps it
-/// under. Uncertain when the answer making it never came: it may be there.
-fn make(api: &Api, folder: &RemoteMailboxId, message: &Fitted) -> Result<RemoteRef, SendError> {
+/// Makes `fitted` a draft in `folder`, then adds its parts to it: the name Outlook keeps it under.
+/// Uncertain when the answer making it never came: it may be there.
+fn make(api: &Api, folder: &RemoteMailboxId, fitted: &Fitted) -> Result<RemoteRef, SendError> {
     let path = format!("/me/mailFolders/{}/messages", segment(folder.as_str()));
-    let made: Made = read(&api.create(&path, "text/plain", STANDARD.encode(&message.source).into_bytes())?)
+    let made: Made = read(&api.create(&path, "text/plain", STANDARD.encode(fitted.message.bytes()).into_bytes())?)
         .map_err(SendError::TurnedBack)?;
     let draft = RemoteRef::new(made.id);
-    if let Err(error) = message.parts.iter().try_for_each(|part| attaching::attach(api, &draft, part)) {
+    if let Err(error) = fitted.parts.iter().try_for_each(|part| attaching::attach(api, &draft, part)) {
         // Half made, it would linger in the folder: it is made again, whole, on the next try.
         api.delete(&format!("/me/messages/{}", segment(draft.as_str()))).ok();
         return Err(SendError::TurnedBack(error));

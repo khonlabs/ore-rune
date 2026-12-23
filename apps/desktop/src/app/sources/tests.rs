@@ -37,7 +37,7 @@ fn a_source_not_to_be_had_is_said_and_the_rest_still_go() {
     let effects = sources.step(Event::Sourced(Sourced { message: B, source: source("b") }));
     assert_eq!(effects.len(), 2, "{effects:?}");
     assert!(matches!(&effects[0], Effect::Forward { messages, .. } if messages == &[B]));
-    assert_eq!(effects[1], Effect::Tell("Couldn’t forward “Plans.eml”: No connection.".to_owned()));
+    assert_eq!(effects[1], Effect::Tell("Couldn’t forward “Plans.eml”. No connection.".to_owned()));
 
     forwarding(&mut sources);
     sources.step(Event::Sourced(Sourced { message: A, source: Err("Gone".to_owned()) }));
@@ -48,7 +48,7 @@ fn a_source_not_to_be_had_is_said_and_the_rest_still_go() {
 #[test]
 fn one_source_serves_every_request_waiting_for_it() {
     let mut sources = Sources::default();
-    let to = PathBuf::from("/tmp/plans.eml");
+    let to = Destination::Chosen { path: "/tmp/plans.eml".into(), extension: None };
     let save = Wanted::Save { to: to.clone(), name: "Plans.eml".to_owned() };
     sources.step(Event::Asked { messages: vec![A], wanted: save });
     sources.step(Event::Asked { messages: vec![A], wanted: Wanted::Forward { names: vec!["Plans.eml".to_owned()] } });
@@ -60,8 +60,17 @@ fn one_source_serves_every_request_waiting_for_it() {
 
 #[test]
 fn a_message_file_is_named_for_its_subject_and_apart_from_the_others() {
-    assert_eq!(file_name("Plans", &[]), "Plans.eml");
-    assert_eq!(file_name("  ", &[]), "Message.eml");
-    assert_eq!(file_name("Plans", &["Plans.eml".to_owned()]), "Plans (2).eml");
-    assert!(!file_name("Q3/Q4: plans", &[]).contains('/'), "a name the disk takes");
+    assert_eq!(
+        file_names(&["Plans", "  ", "Plans", "plans"]),
+        ["Plans.eml", "Message.eml", "Plans (2).eml", "plans (3).eml"]
+    );
+    assert!(!file_names(&["Q3/Q4: plans"])[0].contains('/'), "a name the disk takes");
+}
+
+/// Messages of one conversation share its subject, also one longer than a name may be.
+#[test]
+fn messages_of_one_long_subject_are_each_named_apart() {
+    let subject = "ก".repeat(300);
+    let names = file_names(&[&subject, &subject, &subject]);
+    assert!(names[1].ends_with(" (2).eml") && names[2].ends_with(" (3).eml"), "{names:?}");
 }

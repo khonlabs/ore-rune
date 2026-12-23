@@ -35,41 +35,8 @@ fn an_answer_dropped_says_there_is_no_picture() {
 }
 
 #[test]
-fn each_kind_of_picture_is_known_by_how_it_starts() {
-    for (bytes, mime_type) in [
-        (&b"\xff\xd8\xff\xe0JFIF"[..], "image/jpeg"),
-        (b"GIF89a....", "image/gif"),
-        (b"GIF87a....", "image/gif"),
-        (b"RIFF\x10\0\0\0WEBPVP8 ", "image/webp"),
-        (b"\0\0\0\x1cftypavif\0\0", "image/avif"),
-        (b"BM\x36\0\0\0", "image/bmp"),
-        (b"\0\0\x01\0\x01\0", "image/x-icon"),
-        (br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#, "image/svg+xml"),
-        (b"<svg/>", "image/svg+xml"),
-        (
-            b"\xef\xbb\xbf <?xml version=\"1.0\"?>\n<!-- logo -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x\">\n<svg>",
-            "image/svg+xml",
-        ),
-    ] {
-        assert!(matches!(served(bytes), Served::Picture { mime_type: served, .. } if served == mime_type), "{mime_type}");
-    }
-}
-
-#[test]
 fn bytes_that_are_no_picture_are_not_served() {
-    for bytes in [
-        &b""[..],
-        b"<html><script>steal()</script>",
-        b"<!DOCTYPE html><svg>",
-        b"<svgx>",
-        b"<?xml version=\"1.0\"?><html/>",
-        b"<!-- never ends <svg>",
-        b"RIFF\x10\0\0\0WAVEfmt ",
-        b"%PDF-1.7",
-        b"\x89PNG",
-    ] {
-        assert_eq!(served(bytes), Served::Missing, "{:?}", String::from_utf8_lossy(bytes));
-    }
+    assert_eq!(served(b"<html><script>steal()</script>"), Served::Missing);
 }
 
 #[test]

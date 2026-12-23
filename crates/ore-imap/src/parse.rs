@@ -3,6 +3,8 @@
 //! means is the response's to say ([`response`](crate::response)); a piece Ore doesn't read is
 //! passed over whole ([`Cursor::skip_value`]).
 
+use std::mem;
+
 use crate::Error;
 
 /// How deep parenthesized lists nest before Ore stops reading them.
@@ -12,11 +14,14 @@ const MAX_DEPTH: usize = 32;
 pub(crate) struct Cursor<'a> {
     bytes: &'a [u8],
     at: usize,
+    /// The literals not read yet, each by where in the line it comes ([`Received`](crate::reader::Received)).
+    literals: Vec<(usize, Vec<u8>)>,
 }
 
 impl<'a> Cursor<'a> {
-    pub(crate) fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, at: 0 }
+    /// The start of a line that `literals` come in, as the reader set them apart.
+    pub(crate) fn new(bytes: &'a [u8], literals: Vec<(usize, Vec<u8>)>) -> Self {
+        Self { bytes, at: 0, literals }
     }
 
     pub(crate) fn peek(&self) -> Option<u8> {
@@ -113,7 +118,7 @@ impl<'a> Cursor<'a> {
     pub(crate) fn string(&mut self) -> Result<Vec<u8>, Error> {
         match self.peek() {
             Some(b'"') => self.quoted(),
-            Some(b'{') => self.literal().map(<[u8]>::to_vec),
+            Some(b'{') => self.literal(),
             _ => Err(self.garbled("a string")),
         }
     }
@@ -274,19 +279,19 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// A literal: `{n}`, its line end, and `n` bytes, which the reader has already read in.
-    pub(crate) fn literal(&mut self) -> Result<&'a [u8], Error> {
+    /// A literal: `{n}` and its line end, then the bytes the reader read there, which are handed
+    /// over.
+    fn literal(&mut self) -> Result<Vec<u8>, Error> {
         self.expect(b'{')?;
-        let size = usize::try_from(self.number()?).map_err(|_| self.garbled("a literal’s size"))?;
+        self.number()?;
         self.eat(b'+');
         self.expect(b'}')?;
         self.eat(b'\r');
         self.expect(b'\n')?;
-        let end = self.at.checked_add(size).filter(|&end| end <= self.bytes.len());
-        let end = end.ok_or_else(|| self.garbled("as many bytes as the literal said"))?;
-        let literal = &self.bytes[self.at..end];
-        self.at = end;
-        Ok(literal)
+        match self.literals.binary_search_by_key(&self.at, |(at, _)| *at) {
+            Ok(index) => Ok(mem::take(&mut self.literals[index].1)),
+            Err(_) => Err(self.garbled("the bytes a literal said come")),
+        }
     }
 
     fn text(&self, start: usize) -> Result<&'a str, Error> {

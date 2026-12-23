@@ -4,16 +4,16 @@
 //! ([`App::download_source`]): [`Sources`] waits for them, and says what to do once every one has
 //! come, or why one couldn't.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ore_core::compose::forward_subject;
 use ore_core::{MessageId, OutgoingAttachment, Platform, Prefill, filename};
 use ore_feature_composer as composer;
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
 use super::App;
-use super::files::Event as FileEvent;
+use super::files::{Destination, Event as FileEvent, couldnt};
 use super::sync::{Asked, Sourced};
 
 /// The sources asked for, each request waiting for its messages'.
@@ -37,7 +37,7 @@ struct Waiting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Wanted {
     /// To save the one message's at `to`, named `name`.
-    Save { to: PathBuf, name: String },
+    Save { to: Destination, name: String },
     /// To forward them all, each a file named as `names` says, in the order asked.
     Forward { names: Vec<String> },
 }
@@ -55,7 +55,7 @@ pub(crate) enum Event {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Save `data` at `to`, named `name`.
-    Save { name: String, data: Arc<[u8]>, to: PathBuf },
+    Save { name: String, data: Arc<[u8]>, to: Destination },
     /// Start a message forwarding `messages` as `files`, the first one's account writing it.
     Forward { messages: Vec<MessageId>, files: Vec<OutgoingAttachment> },
     /// Tell the person, in a sentence.
@@ -87,9 +87,25 @@ impl Sources {
         }
     }
 
+    /// Calls each message asked for as `now` calls it: one that gave way to another is that one from
+    /// then on (`MailStore::goes_on_as`).
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        for (message, _) in self.waiting.iter_mut().flat_map(|waiting| &mut waiting.messages) {
+            *message = now(*message);
+        }
+    }
+
     /// Whether `message`'s source is waited for: it comes once, for every request waiting.
     fn waits_for(&self, message: MessageId) -> bool {
         self.waiting.iter().any(|waiting| waiting.messages.iter().any(|(id, got)| *id == message && got.is_none()))
+    }
+
+    /// The names of the files messages are being saved as.
+    pub(crate) fn saving(&self) -> impl Iterator<Item = &str> {
+        self.waiting.iter().filter_map(|waiting| match &waiting.wanted {
+            Wanted::Save { name, .. } => Some(name.as_str()),
+            Wanted::Forward { .. } => None,
+        })
     }
 
     /// Whether nothing waits for a source.
@@ -105,7 +121,7 @@ impl Waiting {
         match self.wanted {
             Wanted::Save { to, name } => match got.into_iter().next() {
                 Some((_, Ok(data))) => vec![Effect::Save { name, data, to }],
-                Some((_, Err(why))) => vec![Effect::Tell(couldnt("download", &name, &why))],
+                Some((_, Err(why))) => vec![Effect::Tell(couldnt("download", &[name], &why))],
                 None => Vec::new(),
             },
             Wanted::Forward { names } => {
@@ -117,7 +133,7 @@ impl Waiting {
                             messages.push(message);
                             files.push(OutgoingAttachment { name, mime_type: "message/rfc822".to_owned(), data });
                         }
-                        Err(why) => effects.push(Effect::Tell(couldnt("forward", &name, &why))),
+                        Err(why) => effects.push(Effect::Tell(couldnt("forward", &[name], &why))),
                     }
                 }
                 if !files.is_empty() {
@@ -129,24 +145,25 @@ impl Waiting {
     }
 }
 
-/// What went wrong `doing` something to `name`, in a sentence.
-fn couldnt(doing: &str, name: &str, why: &str) -> String {
-    format!("Couldn’t {doing} “{name}”: {}.", why.trim_end().trim_end_matches('.'))
-}
-
-/// The file `subject`'s message is saved or forwarded as, taken by none of `taken`: `<subject>.eml`,
-/// or `<subject> (2).eml` after another of that name.
-pub(crate) fn file_name(subject: &str, taken: &[String]) -> String {
+/// The file `subject`'s message is saved or forwarded as, which `is_taken` says no other has:
+/// `<subject>.eml`, or `<subject> (2).eml` after another of that name.
+fn file_name(subject: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let subject = subject.trim();
     let subject = if subject.is_empty() { "Message" } else { subject };
-    let platform = Platform::current();
-    let mut name = filename::on_disk(&format!("{subject}.eml"), platform);
-    let mut nth = 1;
-    while taken.contains(&name) {
-        nth += 1;
-        name = filename::on_disk(&format!("{subject} ({nth}).eml"), platform);
+    filename::free(subject, "eml", Platform::current(), is_taken)
+}
+
+/// The files the messages of `subjects` are forwarded as, each apart from the others: also where a
+/// folder takes "Plans" and "plans" for one name, as they do on macOS and Windows.
+fn file_names(subjects: &[&str]) -> Vec<String> {
+    let mut given = HashSet::new();
+    let mut names = Vec::with_capacity(subjects.len());
+    for subject in subjects {
+        let name = file_name(subject, |name| given.contains(&name.to_lowercase()));
+        given.insert(name.to_lowercase());
+        names.push(name);
     }
-    name
+    names
 }
 
 /// Messages as files, from the window.
@@ -155,29 +172,18 @@ impl App {
     /// its source there once its server has given it.
     pub(crate) fn download_message(&mut self, message: MessageId, tx: &mut Tx) {
         let Some(found) = self.store.message(message) else { return };
-        let name = file_name(found.display_subject(), &[]);
-        let options = FileDialogOptions {
-            title: "Download Message".to_owned(),
-            directory: self.files.transfers().downloads(),
-            file_name: Some(name.clone()),
-            ..FileDialogOptions::default()
-        };
-        tx.save_file(options, move |app: &mut App, chosen, tx| match chosen {
-            Ok(Some(to)) => app.ask_sources(vec![message], Wanted::Save { to, name }, tx),
-            Ok(None) => {}
-            Err(err) => app.tell(couldnt("download", &name, &err.to_string())),
+        let name = file_name(found.display_subject(), |_| false);
+        self.ask_where("Download Message", name, tx, move |app, name, to, tx| {
+            app.ask_sources(vec![message], Wanted::Save { to, name }, tx);
         });
     }
 
     /// Starts a new message carrying `messages` as files, once their servers have given them.
     pub(crate) fn forward_as_attachment(&mut self, messages: Vec<MessageId>, tx: &mut Tx) {
-        let mut names = Vec::new();
-        let messages: Vec<MessageId> =
-            messages.into_iter().filter(|&message| self.store.message(message).is_some()).collect();
-        for &message in &messages {
-            let subject = self.store.message(message).map(|found| found.display_subject()).unwrap_or_default();
-            names.push(file_name(subject, &names));
-        }
+        let found = messages.into_iter().filter_map(|message| self.store.message(message));
+        let (messages, subjects): (Vec<MessageId>, Vec<&str>) =
+            found.map(|message| (message.id, message.display_subject())).unzip();
+        let names = file_names(&subjects);
         if !messages.is_empty() {
             self.ask_sources(messages, Wanted::Forward { names }, tx);
         }
@@ -213,7 +219,7 @@ impl App {
     fn run_sources(&mut self, effects: Vec<Effect>, tx: &mut Tx) {
         for effect in effects {
             match effect {
-                Effect::Save { name, data, to } => self.step_files(FileEvent::Put { name, data, to }, tx),
+                Effect::Save { name, data, to } => self.step_files(FileEvent::SaveHeld { name, data, to }, tx),
                 Effect::Forward { messages, files } => {
                     let account = messages.first().and_then(|&message| self.store.message(message)).map(|m| m.account);
                     // One message forwards under its subject, as a forward does; several under none.

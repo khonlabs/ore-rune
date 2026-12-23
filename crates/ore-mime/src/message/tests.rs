@@ -251,3 +251,66 @@ fn the_mailing_list_a_message_came_through_is_read_from_its_list_id() {
     let thai = list("List-Id: =?UTF-8?B?4LiC4LmI4Liy4Lin?= <news.example>\r\n");
     assert_eq!(thai.as_deref(), Some("ข่าว <news.example>"));
 }
+
+/// The name of the one file of a message whose file part has `headers`.
+fn file_named(headers: &str) -> String {
+    let source = format!(
+        "Subject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
+         --b\r\n{headers}\r\n\r\nx\r\n--b--\r\n"
+    );
+    let content = ParsedMessage::parse(source.as_bytes()).content();
+    content.attachments.first().map(|file| file.name.clone()).unwrap_or_default()
+}
+
+/// The system picks the app that opens a file by its extension: a name without one gets its type's.
+#[test]
+fn a_name_without_an_extension_gets_its_types() {
+    let cases = [
+        ("Content-Type: application/pdf; name=\"invoice\"", "invoice.pdf"),
+        ("Content-Type: application/pdf; name=\"Invoice No. 123\"", "Invoice No. 123.pdf"),
+        ("Content-Type: application/pdf; name=\"Statement 12.2025\"", "Statement 12.2025.pdf"),
+        ("Content-Type: message/rfc822; name=\"Budget 2026\"", "Budget 2026.eml"),
+        ("Content-Type: application/zip", "attachment.zip"),
+        ("Content-Type: image/heic\r\nContent-Disposition: attachment", "image.heic"),
+        ("Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "attachment.xlsx"),
+    ];
+    let got: Vec<String> = cases.iter().map(|(headers, _)| file_named(headers)).collect();
+    assert_eq!(got, cases.map(|(_, name)| name));
+}
+
+/// The parts of a bounce and a read receipt are text to read.
+#[test]
+fn the_parts_of_a_report_open_as_text() {
+    let named = |mime_type: &str| file_named(&format!("Content-Type: {mime_type}"));
+    assert_eq!(named("message/delivery-status"), "delivery-status.txt");
+    assert_eq!(named("message/disposition-notification"), "receipt.txt");
+    assert_eq!(named("text/rfc822-headers"), "headers.txt");
+}
+
+/// Only its HTML says which of a message's pictures its page shows: read whole, the rest are files,
+/// and one sent as an attachment isn't when the page shows it.
+#[test]
+fn a_message_read_whole_lists_the_files_its_page_doesnt_show() {
+    let listed = |part: &str| {
+        let source = format!(
+            "Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n\
+             <p>Hi <img src=\"cid:logo@x\"></p>\r\n--b\r\n{part}\r\n\r\nx\r\n--b--\r\n"
+        );
+        let message = ParsedMessage::parse(source.as_bytes());
+        let names = |files: Vec<ore_core::Attachment>| -> Vec<String> {
+            files.into_iter().filter(|file| !file.inline).map(|file| file.name).collect()
+        };
+        let outlined = message.layout().attachments().iter().map(stored_attachment).collect();
+        (names(outlined), names(message.content().attachments))
+    };
+    let (none, photo, logo) = (Vec::<String>::new(), vec!["photo.jpg".to_owned()], vec!["logo.png".to_owned()]);
+    let part = "Content-Type: image/jpeg; name=photo.jpg\r\nContent-ID: <photo@x>";
+    assert_eq!(listed(part), (none.clone(), photo));
+    // As nodemailer 6 sends every picture of a page.
+    let part = "Content-Type: image/png; name=logo.png\r\nContent-ID: <logo@x>\r\nContent-Disposition: attachment";
+    assert_eq!(listed(part), (logo, none));
+    // Nothing can show it: its server's word is enough.
+    let invoice = vec!["invoice.pdf".to_owned()];
+    let part = "Content-Type: application/octet-stream; name=invoice.pdf";
+    assert_eq!(listed(part), (invoice.clone(), invoice));
+}

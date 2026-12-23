@@ -21,6 +21,7 @@
 //! holds up none of the others: it is asked for again with each sync, or, one there all along, by
 //! the survey of the account ([`surveying`](super::surveying)).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use base64::Engine;
@@ -28,19 +29,22 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ore_core::{ChangeSet, Header, Reading, RemoteRef, ServerError, SyncScope, SyncState};
 use serde::Deserialize;
 
-use super::api::{Api, cost, query};
+use super::api::{Api, cost, query, read};
 use super::cursor::{Cursor, Failing, Left};
 use super::history::{BATCH, Batch, Fold, Record, history_now, history_since};
 use super::labels::{self, Labels};
 use super::messages::{self, LISTING, Listed};
 use super::surveying::{self, Standings};
 use super::{batch, categories};
+use crate::session::LONGEST_SOURCE;
 
 /// How many of the account's newest messages a first read lists: a list's worth several times
 /// over. Older ones are read back when asked for.
 const FIRST_READ: usize = 200;
 /// How many messages may wait to be described at most: more failing is Gmail failing, and not they.
 const FAILING: usize = 50;
+/// The longest a message's source is as Gmail gives it, in JSON as base64.
+const LONGEST_RAW: u64 = LONGEST_SOURCE.div_ceil(3) * 4 + 1024;
 
 /// What changed in the account since `state`, as one change set: see the module's description.
 pub(super) fn sync(api: &Api, labels: &mut Labels, state: &SyncState) -> Result<ChangeSet, ServerError> {
@@ -99,13 +103,16 @@ pub(super) fn refetch(api: &Api, labels: &mut Labels, references: &[RemoteRef]) 
 /// The whole of message `reference`, as its RFC 5322 source.
 pub(super) fn source(api: &Api, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
     #[derive(Deserialize)]
-    struct Raw {
-        raw: String,
+    struct Raw<'a> {
+        // Lent by the answer, which holds a whole message: base64 has nothing JSON escapes.
+        #[serde(borrow)]
+        raw: Cow<'a, str>,
     }
     let path = format!("/messages/{}{}", reference, query(&[("format", "raw"), ("fields", "raw")]));
-    let raw: Raw = api
-        .get(&path, cost::MESSAGE)?
+    let answer = api
+        .bytes(&path, LONGEST_RAW, cost::MESSAGE)?
         .ok_or_else(|| ServerError::Refused("Gmail no longer has that message.".to_owned()))?;
+    let raw: Raw<'_> = read(&answer)?;
     // Base64 for addresses, padded or not.
     URL_SAFE_NO_PAD
         .decode(raw.raw.trim_end_matches('='))

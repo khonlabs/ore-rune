@@ -43,10 +43,12 @@ pub(crate) struct Found {
 /// The words a result marks as matched, part by part.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Marks {
-    pub(crate) sender: Vec<String>,
-    pub(crate) subject: Vec<String>,
+    pub(crate) sender: Vec<Needle>,
+    pub(crate) subject: Vec<Needle>,
     /// In the preview, or the excerpt of the body.
-    pub(crate) body: Vec<String>,
+    pub(crate) body: Vec<Needle>,
+    /// In what a file is called.
+    pub(crate) files: Vec<Needle>,
 }
 
 impl Marks {
@@ -55,6 +57,7 @@ impl Marks {
             sender: query.shown_words(Field::From),
             subject: query.shown_words(Field::Subject),
             body: query.shown_words(Field::Any),
+            files: query.shown_words(Field::Filename),
         }
     }
 }

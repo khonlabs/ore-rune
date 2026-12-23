@@ -9,6 +9,7 @@
 pub mod address;
 pub mod builder;
 pub mod charset;
+mod cms;
 pub mod content_id;
 pub mod date;
 pub mod document;
@@ -23,8 +24,10 @@ pub mod linkify;
 pub mod listing;
 pub mod mailto;
 pub mod message;
+mod packed;
 pub mod part;
 pub mod printout;
 mod safety;
 pub mod text;
+mod tnef;
 pub mod transfer;

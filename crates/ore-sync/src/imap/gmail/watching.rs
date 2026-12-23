@@ -104,6 +104,7 @@ fn as_chosen(name: &[u8], chosen: &Selected) -> Status {
         uid_next: chosen.uid_next,
         uid_validity: Some(chosen.uid_validity),
         highest_modseq: chosen.highest_modseq,
+        append_limit: None,
     }
 }
 

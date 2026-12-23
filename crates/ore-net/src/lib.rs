@@ -11,9 +11,9 @@
 //! proxy. A picture is given up after [`TIMEOUT`] and read up to [`MAX_PICTURE`] bytes. What goes
 //! to an API and what it answers can carry a whole message, which takes a slow connection as long
 //! as it takes: it is given up only once the connection stands still ([`STUCK`]) or the service has
-//! kept quiet for longer than was asked ([`Request::quiet`]), and an answer read up to
-//! [`MAX_ANSWER`]. A request tells the server as little as it can: no cookies, no
-//! referrer, and the most common user agent rather than Ore and its version.
+//! kept quiet for longer than was asked ([`Request::quiet`]). An answer is read up to what the
+//! request takes of it ([`Request::takes`]). A request tells the server as little as it can: no
+//! cookies, no referrer, and the most common user agent rather than Ore and its version.
 
 #![forbid(unsafe_code)]
 
@@ -21,7 +21,7 @@ mod http;
 mod reaching;
 pub mod stream;
 
-pub use http::{Http, MAX_ANSWER, Method, QUIET, Request, Response, STUCK, TAKING_IN, THINKING};
+pub use http::{ANSWER, Http, Method, QUIET, Request, Response, STUCK, TAKING_IN, THINKING};
 
 use std::fmt;
 use std::sync::{PoisonError, RwLock};
@@ -30,7 +30,7 @@ use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
 
-use reaching::NotReached;
+use reaching::NotAsked;
 
 /// The longest a request takes, from connecting to its last byte.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
@@ -143,13 +143,15 @@ pub enum FetchError {
     NotSecure,
     /// The server answered with this status instead.
     Status(u16),
-    /// More than [`MAX_PICTURE`] bytes of a picture, or [`MAX_ANSWER`] of an API's answer.
+    /// More than [`MAX_PICTURE`] bytes of a picture, or than the request took of an API's answer
+    /// ([`Request::takes`]).
     TooLarge,
-    /// Not asked: no such server, no connection to it, or an untrusted one. Says why, for a log.
+    /// Not asked: no such server, no connection to it, an untrusted one, or one that broke before the
+    /// request had gone whole. Says why, for a log.
     Unreachable(String),
-    /// No answer: the connection broke, or was too slow, once made, so the server may have had the
-    /// request, whole. A request that does something the server doesn't do twice as once (sending a
-    /// message) may have done it. Says why, for a log.
+    /// No answer: the connection broke, or was too slow, once the request had gone, so the server may
+    /// have had it, whole. A request that does something the server doesn't do twice as once (sending
+    /// a message) may have done it. Says why, for a log.
     Unanswered(String),
 }
 
@@ -159,24 +161,27 @@ impl From<ureq::Error> for FetchError {
             ureq::Error::RequireHttpsOnly(_) => Self::NotSecure,
             ureq::Error::StatusCode(status) => Self::Status(status),
             ureq::Error::BodyExceedsLimit(_) => Self::TooLarge,
+            ureq::Error::Other(why) if why.is::<NotAsked>() => Self::Unreachable(why.to_string()),
             err if was_not_asked(&err) => Self::Unreachable(err.to_string()),
             err => Self::Unanswered(err.to_string()),
         }
     }
 }
 
-/// Whether `err` stopped a request before the server it names could do anything with it: no server
-/// was reached ([`NotReached`]), the request couldn't be made, or the server only said to ask
-/// elsewhere. Any other failure, the connection broken or standing still once made, may have come
-/// after the server had the request.
+/// Whether `err`, no failure of the way there ([`NotAsked`]), stopped a request before the server it
+/// names could do anything with it: the request couldn't be made, or the server only said to ask
+/// elsewhere. Any other, the connection broken or standing still, may have come after the server
+/// had the request.
 fn was_not_asked(err: &ureq::Error) -> bool {
-    match err {
-        ureq::Error::Other(why) => why.is::<NotReached>(),
-        ureq::Error::BadUri(_) | ureq::Error::Http(_) => true,
-        ureq::Error::ConnectionFailed | ureq::Error::TlsRequired => true,
-        ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => true,
-        _ => false,
-    }
+    matches!(
+        err,
+        ureq::Error::BadUri(_)
+            | ureq::Error::Http(_)
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::TlsRequired
+            | ureq::Error::RedirectFailed
+            | ureq::Error::TooManyRedirects
+    )
 }
 
 impl fmt::Display for FetchError {

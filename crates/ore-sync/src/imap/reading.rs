@@ -21,7 +21,7 @@ use ore_core::{
     Timestamp,
 };
 use ore_imap::{Fetch, FetchItem, Selected, Structure, UidSet};
-use ore_mime::headers::{Headers, Params};
+use ore_mime::headers::Headers;
 use ore_mime::layout::{Layout, Outline};
 use ore_mime::listing;
 use ore_mime::message::HeaderSummary;
@@ -349,7 +349,7 @@ pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Resu
         return Err(gone());
     }
     let fetched = link.run(|client| client.uid_fetch(&UidSet::of([name.uid]), "(UID BODY.PEEK[])", None))?;
-    fetched.iter().find_map(|fetch| fetch.body("")).map(<[u8]>::to_vec).ok_or_else(gone)
+    fetched.into_iter().find_map(|fetch| fetch.into_body("")).ok_or_else(gone)
 }
 
 /// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them, filed
@@ -418,7 +418,7 @@ fn described<D: Dial>(link: &mut Link<D>, uids: &[u32], extra: &str) -> Result<V
 /// one message refuses the whole command: the messages are asked about in halves then, down to the
 /// one it refuses, which is left out. Where it refuses each of several, it is the mailbox it can't
 /// read, and all of it is refused.
-fn fetch_each<D: Dial>(link: &mut Link<D>, uids: &UidSet, items: &str) -> Result<Vec<Fetch>, ServerError> {
+pub(super) fn fetch_each<D: Dial>(link: &mut Link<D>, uids: &UidSet, items: &str) -> Result<Vec<Fetch>, ServerError> {
     let asked: Vec<u32> = uids.uids().collect();
     let several = asked.len() > 1;
     let mut fetched = Vec::new();
@@ -510,11 +510,10 @@ impl<'f> Found<'f> {
 
 fn preview_part(structure: &Structure, part_id: &str) -> Option<PreviewPart> {
     let single = outline::part(structure, part_id)?;
-    let content_type = Params::from_attributes(single.mime_type.clone(), single.params.clone());
     Some(PreviewPart {
         section: part_id.to_owned(),
         encoding: outline::encoding(single),
-        charset: content_type.get("charset").map(str::to_owned),
+        charset: outline::content_type(single).get("charset").map(str::to_owned),
         html: single.mime_type == "text/html",
     })
 }

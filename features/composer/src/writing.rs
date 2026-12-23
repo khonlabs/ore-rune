@@ -6,15 +6,18 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ore_core::{
-    Account, Address, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, Prefill, Typed, parse_typed,
+    Account, Address, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
+    parse_typed,
 };
 use rune::TextEdit;
-use rune::machine::{Attempt, Seq};
+use rune::machine::Attempt;
 
 use crate::answering::Carrying;
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
-use crate::files::Unattached;
+use crate::files::coming::{Come, Coming};
+use crate::files::removed::{Removed, Says, Taken};
+use crate::files::{Place, Unattached};
 use crate::suggestions::Suggesting;
 use crate::{formatting, recipients};
 
@@ -46,39 +49,6 @@ impl Field {
     pub(crate) fn takes_people(self) -> bool {
         matches!(self, Self::To | Self::Cc | Self::Bcc)
     }
-}
-
-/// Files picked or dropped on a composer together, being read one after the other: their names
-/// show in their place until each comes, and sending waits for them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Coming {
-    pub(crate) attempt: Attempt,
-    /// The files still to come, by their place among those picked, with their names: one comes, or
-    /// the person stops it, and it leaves.
-    pub(crate) files: Vec<(usize, String)>,
-    /// Those that came but couldn't be attached: said together once the last has come, rather than
-    /// one alert after another.
-    unattached: Vec<Unattached>,
-    /// Where they go.
-    pub(crate) into: Place,
-}
-
-/// Where files on their way into a composer go.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place {
-    /// Attached to the message.
-    Files,
-    /// Set among its words where the caret is, as Gmail's Insert Photo sets them: those that are
-    /// pictures mail shows; anything else is attached.
-    Text,
-}
-
-/// The kinds of picture every mail program shows among a message's words.
-const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-/// Whether a file of `mime_type` can be set among a message's words.
-pub(crate) fn is_picture(mime_type: &str) -> bool {
-    PICTURES.iter().any(|kind| mime_type.eq_ignore_ascii_case(kind))
 }
 
 /// Whom a message goes to and what it is about, as its header fields hold them.
@@ -158,8 +128,9 @@ pub(crate) struct Writing {
     /// The person asked for the Bcc row. It shows anyway while it holds anyone.
     pub(crate) asked_for_bcc: bool,
     pub(crate) saving: Saving,
-    pub(crate) coming: Vec<Coming>,
-    attempts: Seq,
+    pub(crate) coming: Coming,
+    /// The files the person took off, for ⌘Z to give back.
+    removed: Removed,
     pub(crate) assist: Assist,
     /// The people the address field being typed in suggests.
     pub(crate) suggesting: Suggesting,
@@ -202,8 +173,8 @@ impl Writing {
             resume,
             asked_for_bcc: false,
             saving: Saving::Saved,
-            coming: Vec::new(),
-            attempts: Seq::default(),
+            coming: Coming::default(),
+            removed: Removed::default(),
             assist: Assist::default(),
             suggesting: Suggesting::default(),
             shows_enclosure,
@@ -322,6 +293,9 @@ impl Writing {
             Field::Body => &mut self.draft.text,
         };
         let changed = *into != typed;
+        if changed && field == Field::Body {
+            self.coming.follow(into, &typed);
+        }
         *into = typed;
         let reformatted = field == Field::Body && self.take_formatting();
         changed || reformatted
@@ -388,12 +362,12 @@ impl Writing {
     }
 
     /// Takes up what the person typed ahead of its start in `ahead`: it goes on in `field`, where they
-    /// typed it, the caret where it was in it. Kept at once ([`Event::Changed`]), as it was kept
-    /// nowhere yet. A word they still compose there is finished, as in any field left.
-    pub(crate) fn take_up(&mut self, field: Field, mut ahead: TextEdit) -> Effect {
+    /// typed it, the caret where it was in it. A word they still compose there is finished, as in any
+    /// field left. True when that changed it: it is kept nowhere yet.
+    pub(crate) fn take_up(&mut self, field: Field, mut ahead: TextEdit) -> bool {
         ahead.finish_composition();
         if ahead.text.is_empty() {
-            return Effect::None;
+            return false;
         }
         let edit = self.edit_mut(field);
         let (start, _) = edit.range();
@@ -403,7 +377,7 @@ impl Writing {
             recipients::chip(self.edit_mut(field), false);
         }
         self.resume = field;
-        if self.take(field) { self.saving.step(Event::Changed) } else { Effect::None }
+        self.take(field)
     }
 
     /// Puts `text` in the message over `target` at `now`, as one step ⌘Z takes back, and selects
@@ -465,6 +439,7 @@ impl Writing {
             return false;
         }
         if self.body.text != self.draft.text {
+            self.coming.follow(&self.body.text, &self.draft.text);
             let (caret, _) = self.body.range();
             let focused = self.body.focused;
             self.body = formatting::edit(&self.draft.text, &self.draft.formatting);
@@ -543,33 +518,144 @@ impl Writing {
         }
     }
 
-    /// Takes off the file holding `data` at `now`.
+    /// Takes off the file holding `data` at `now`: ⌘Z gives it back.
     pub(crate) fn remove_file(&mut self, data: &Arc<[u8]>, now: f64) {
-        if let Some(at) = self.draft.files.iter().position(|file| Arc::ptr_eq(&file.data, data)) {
-            self.draft.files.remove(at);
+        if let Some(index) = self.draft.files.iter().position(|file| Arc::ptr_eq(&file.data, data)) {
+            let file = self.draft.files.remove(index);
+            self.removed.add(Taken { file, index, says: self.says() });
             self.edited(now);
         }
     }
 
-    /// Files named `names` are on their way in, `into` the message as that says: the attempt that
-    /// brings them.
-    pub(crate) fn expect(&mut self, names: Vec<String>, into: Place) -> Attempt {
-        let attempt = self.attempts.next();
-        let files = names.into_iter().enumerate().collect();
-        self.coming.push(Coming { attempt, files, unattached: Vec::new(), into });
-        attempt
+    /// Gives back at `now` the file taken off last, where it was, when that is the last thing the person did
+    /// here: false when it isn't, for ⌘Z to be the field's. A file there is no room for any more is why it
+    /// can't come back.
+    pub(crate) fn undo_removal(&mut self, now: f64) -> Result<bool, Unattached> {
+        let says = self.says();
+        let Some(Taken { file, index, .. }) = self.removed.undo(&says) else { return Ok(false) };
+        if file.data.len() as u64 > self.room() {
+            self.removed.redo(&says);
+            return Err(Unattached::TooLarge(file.name));
+        }
+        self.draft.files.insert(index.min(self.draft.files.len()), file);
+        self.edited(now);
+        Ok(true)
     }
 
-    /// Sets `picture`, a file read, among the message's words at `now`: where the caret is, in
-    /// place of what is selected, as one step ⌘Z takes back. It goes as a picture of its own,
-    /// named in plain text as Gmail names one (`[image: name]`).
-    pub(crate) fn set_picture(&mut self, picture: OutgoingAttachment, now: f64) {
+    /// Takes off again at `now` the file [`undo_removal`](Self::undo_removal) gave back last: false when
+    /// that isn't the last thing the person did here.
+    pub(crate) fn redo_removal(&mut self, now: f64) -> bool {
+        let Some(taken) = self.removed.redo(&self.says()) else { return false };
+        self.draft.files.retain(|file| !Arc::ptr_eq(&file.data, &taken.file.data));
+        self.edited(now);
+        true
+    }
+
+    /// What its fields hold now.
+    fn says(&self) -> Says {
+        Says { fields: Field::ALL.map(|field| self.edit(field).text.clone()), formatting: formatting::of(&self.body) }
+    }
+
+    /// Files named `names` are on their way in, `into` the message as that says: the attempt that
+    /// brings them. Pictures set among the words go where the caret is now, after what is selected.
+    pub(crate) fn expect(&mut self, names: Vec<String>, into: Place) -> Attempt {
+        let at = match into {
+            Place::Files => None,
+            Place::Text => Some(self.body.range().1),
+        };
+        self.coming.expect(names, at)
+    }
+
+    /// How many more bytes of files it takes: what is left of the most any message carries.
+    pub(crate) fn room(&self) -> u64 {
+        OutgoingMessage::MOST_FILES.saturating_sub(self.draft.files_size() + self.coming.held())
+    }
+
+    /// File `index` of those `attempt` brings was `read` at `now`, or couldn't be: it goes in the message
+    /// as soon as it can ([`take_in`](Self::take_in), which this gives what comes of), if there is still
+    /// room for it. Nothing happens for a file the person stopped, nor one the composer doesn't expect.
+    pub(crate) fn came(
+        &mut self,
+        attempt: Attempt,
+        index: usize,
+        read: Result<OutgoingAttachment, Unattached>,
+        now: f64,
+    ) -> Vec<Unattached> {
+        let fits = |file: &OutgoingAttachment| file.data.len() as u64 <= self.room();
+        let read = read.and_then(|file| if fits(&file) { Ok(file) } else { Err(Unattached::TooLarge(file.name)) });
+        self.coming.came(attempt, index, read);
+        self.take_in(now)
+    }
+
+    /// The person stopped file `index` of those `attempt` brings at `now`: it is waited for no longer, and
+    /// let go should it come. Gives what comes of it, as [`take_in`](Self::take_in) does.
+    pub(crate) fn stop(&mut self, attempt: Attempt, index: usize, now: f64) -> Vec<Unattached> {
+        self.coming.stop(attempt, index);
+        self.take_in(now)
+    }
+
+    /// Puts what has come in the message at `now`: attached, or set among its words, once those hold
+    /// still. A picture put there while the assistant writes over them would have its answer thrown
+    /// away, and one while an input method composes a word would break the word. Gives the files that
+    /// couldn't be attached, once none picked with them is left to come.
+    pub(crate) fn take_in(&mut self, now: f64) -> Vec<Unattached> {
+        let still = !self.assist.is_working() && !self.body.is_composing();
+        while let Some(Come { attempt, file, at }) = self.coming.next(still) {
+            match at {
+                Some(at) => self.set_picture_at(attempt, at, file, now),
+                None => self.attach(vec![file], now),
+            }
+        }
+        self.coming.left_out()
+    }
+
+    /// Takes `picture`, which the person pasted at `now`, as `into` says ([`give`](Self::give)).
+    pub(crate) fn take_pasted(&mut self, picture: OutgoingAttachment, into: Place, now: f64) {
+        self.give(picture, into);
+        self.edited(now);
+    }
+
+    /// Takes `picture` as `into` says: a file of its own, or set among the words where the caret is, in
+    /// place of what is selected, as one step ⌘Z takes back.
+    pub(crate) fn give(&mut self, picture: OutgoingAttachment, into: Place) {
+        match into {
+            Place::Files => self.draft.files.push(picture),
+            Place::Text => {
+                let (start, end) = self.body.range();
+                self.put_picture(start..end, picture);
+                self.take(Field::Body);
+            }
+        }
+    }
+
+    /// Sets `picture`, which `attempt` brought, at `at` among the message's words at `now`, as one step
+    /// ⌘Z takes back. The person is elsewhere in them by now: what they selected stays selected, and
+    /// the caret where it was between the words, or after the picture where they went nowhere.
+    fn set_picture_at(&mut self, attempt: Attempt, at: usize, picture: OutgoingAttachment, now: f64) {
+        // Not in the name of a picture that has come to stand there since, which it would replace.
+        let at = self.body.pills().find(|(pill, _)| pill.start < at && at < pill.end).map_or(at, |(pill, _)| pill.end);
+        let (start, end) = self.body.range();
+        let (backwards, was) = (self.body.focus < self.body.anchor, self.body.text.len());
+        self.put_picture(at..at, picture);
+        let len = self.body.text.len() - was;
+        let start = if start >= at { start + len } else { start };
+        let end = if end > at { end + len } else { end.max(start) };
+        let (anchor, focus) = if backwards { (end, start) } else { (start, end) };
+        self.body.set_selection(anchor, focus);
+        self.coming.set(attempt, at, len);
+        self.draft.text.clone_from(&self.body.text);
+        self.take_formatting();
+        self.edited(now);
+    }
+
+    /// Puts `picture` in the message over `target`. It goes as a picture of its own, named in plain text
+    /// as Gmail names one (`[image: name]`).
+    fn put_picture(&mut self, target: Range<usize>, picture: OutgoingAttachment) {
         let content_id = self.draft.new_picture_id();
         let label = ore_core::picture_label(&picture.name);
-        self.body.insert_pill(formatting::picture_pill(&content_id), &label);
+        self.body.replace_with_pill(target, formatting::picture_pill(&content_id), &label);
         let OutgoingAttachment { mime_type, data, .. } = picture;
         self.draft.pictures.push(ore_core::InlineImage { content_id, mime_type, data });
-        self.typed(Field::Body, now);
     }
 
     /// Leaves of the pictures `lost` the names they are set over, as words: there is no picture to show.
@@ -583,50 +669,6 @@ impl Writing {
         let kept = self.body.marks().iter().filter(|marked| !is_lost(&marked.mark)).cloned().collect();
         self.body.set_marks(kept);
         self.take_formatting();
-    }
-
-    /// File `index` of those `attempt` brings came at `now`: attached when it was read, kept to be
-    /// said when it couldn't be. Nothing happens for a file the person stopped, nor one the
-    /// composer doesn't expect. Gives the files that couldn't be attached once the last has come.
-    pub(crate) fn came(
-        &mut self,
-        attempt: Attempt,
-        index: usize,
-        read: Result<OutgoingAttachment, Unattached>,
-        now: f64,
-    ) -> Vec<Unattached> {
-        let Some(at) = self.awaited(attempt, index) else { return Vec::new() };
-        self.coming[at].files.retain(|(file, _)| *file != index);
-        match read {
-            Ok(file) if self.coming[at].into == Place::Text && is_picture(&file.mime_type) => {
-                self.set_picture(file, now);
-            }
-            Ok(file) => self.attach(vec![file], now),
-            Err(unattached) => self.coming[at].unattached.push(unattached),
-        }
-        self.left_out(at)
-    }
-
-    /// The person stopped file `index` of those `attempt` brings: it is waited for no longer, and
-    /// let go when it comes. Gives the files that couldn't be attached when it was the last to come.
-    pub(crate) fn stop(&mut self, attempt: Attempt, index: usize) -> Vec<Unattached> {
-        let Some(at) = self.awaited(attempt, index) else { return Vec::new() };
-        self.coming[at].files.retain(|(file, _)| *file != index);
-        self.left_out(at)
-    }
-
-    /// Where among the batches on their way is the one `attempt` brings, while it still brings file
-    /// `index`.
-    fn awaited(&self, attempt: Attempt, index: usize) -> Option<usize> {
-        self.coming
-            .iter()
-            .position(|coming| coming.attempt == attempt && coming.files.iter().any(|(file, _)| *file == index))
-    }
-
-    /// The files of batch `at` that couldn't be attached, once none is left to come: the batch is
-    /// done with. Nothing while some are.
-    fn left_out(&mut self, at: usize) -> Vec<Unattached> {
-        if self.coming[at].files.is_empty() { self.coming.remove(at).unattached } else { Vec::new() }
     }
 
     /// The title bar's words: the subject, once there is one.

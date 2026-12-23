@@ -23,7 +23,6 @@
 //! The demo accounts' calendars keep in step with a calendar service in memory of their own
 //! ([`DemoCalendar`]).
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -32,8 +31,9 @@ use ore_core::{
     RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
     Timestamp, Work, same_email,
 };
-use ore_mime::builder::{Built, adding_bcc};
-use ore_mime::message::ParsedMessage;
+use ore_mime::builder::Built;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
+use ore_mime::{listing, part};
 
 use crate::{SendError, Session, Transport};
 
@@ -54,13 +54,22 @@ const BATCH: usize = 50;
 #[derive(Clone)]
 pub struct DemoServer {
     server: Arc<Mutex<Server>>,
-    /// Told each time the server changes from elsewhere, or starts failing: what wakes its watches.
+    /// Told each time the server changes from elsewhere, starts failing, or lets go of a message it
+    /// held: what wakes its watches, and the sessions waiting for that message.
     changed: Arc<Condvar>,
 }
 
 /// A session with a [`DemoServer`].
 pub struct DemoSession {
     server: Arc<Mutex<Server>>,
+    changed: Arc<Condvar>,
+}
+
+/// A message's source a [`DemoServer`] holds back ([`DemoServer::hold`]): it comes once this goes.
+#[must_use]
+pub struct DemoHold {
+    server: DemoServer,
+    reference: RemoteRef,
 }
 
 /// What sends mail through a [`DemoServer`].
@@ -78,6 +87,8 @@ struct Server {
     version: u64,
     /// The messages it won't change or delete.
     protected: HashSet<RemoteRef>,
+    /// The messages whose source it holds back.
+    held: HashSet<RemoteRef>,
     /// The account's own address, which mail sent to arrives in its Inbox.
     address: Option<String>,
     /// What every call meets while it can't be reached or turns Ore away.
@@ -120,6 +131,7 @@ impl DemoServer {
             changed: BTreeMap::new(),
             version: 0,
             protected: HashSet::new(),
+            held: HashSet::new(),
             address: None,
             failure: None,
             calls: 0,
@@ -159,7 +171,7 @@ impl DemoServer {
 
     /// A session with it, as an account's worker holds one.
     pub fn session(&self) -> DemoSession {
-        DemoSession { server: self.server.clone() }
+        DemoSession { server: self.server.clone(), changed: self.changed.clone() }
     }
 
     /// What sends mail through it, as the worker sending mail holds one.
@@ -220,6 +232,14 @@ impl DemoServer {
     /// a mailbox Ore may only read.
     pub fn protect(&self, reference: RemoteRef) {
         lock(&self.server).protected.insert(reference);
+    }
+
+    /// Holds back the source of the message it calls `reference` until what this returns goes: a
+    /// session that asks for it waits, as for a long message over a slow connection, unless the
+    /// server fails meanwhile. The rest go on.
+    pub fn hold(&self, reference: RemoteRef) -> DemoHold {
+        lock(&self.server).held.insert(reference.clone());
+        DemoHold { server: self.clone(), reference }
     }
 
     /// Answers every call with `failure` from now on, as a server out of reach or turning Ore away;
@@ -284,10 +304,10 @@ impl Server {
             .is_some_and(|address| message.envelope.recipients.iter().any(|recipient| same_email(recipient, address)));
         let inbox = to_itself.then(|| self.role(MailboxRole::Inbox).ok_or_else(|| refused("The server has no Inbox.")));
         let inbox = inbox.transpose()?;
-        let (copy, received) = senders_copy(message)?;
-        self.file(&copy, sent, Flags::SEEN, received);
+        let received = sent_at(message)?;
+        self.file(&message.senders_copy().bytes(), sent, Flags::SEEN, received);
         if let Some(inbox) = inbox {
-            self.file(&message.bytes, inbox, Flags::empty(), received);
+            self.file(&message.bytes(), inbox, Flags::empty(), received);
         }
         Ok(())
     }
@@ -302,18 +322,18 @@ impl Server {
         let filed =
             |kept: &Kept| kept.header.message_id.as_deref() == message_id && kept.header.mailboxes.contains(sent);
         if !self.messages.values().any(filed) {
-            let (copy, received) = senders_copy(message)?;
-            self.file(&copy, sent.clone(), Flags::SEEN, received);
+            let received = sent_at(message)?;
+            self.file(&message.senders_copy().bytes(), sent.clone(), Flags::SEEN, received);
         }
         Ok(())
     }
 
-    /// Keeps `source` as a draft in `save.mailbox`: the name it keeps it under.
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+    /// Keeps `message` as a draft in `save.mailbox`: the name it keeps it under.
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
         if !self.lists(&save.mailbox) {
             return Err(ServerError::Refused(format!("The server has no mailbox “{}”.", save.mailbox)));
         }
-        Ok(self.file(source, save.mailbox.clone(), save.flags, save.stamp.date))
+        Ok(self.file(&message.bytes(), save.mailbox.clone(), save.flags, save.stamp.date))
     }
 
     /// Keeps `source` as a message of its own, filed in `mailbox` and flagged `flags`, which came
@@ -321,7 +341,7 @@ impl Server {
     fn file(&mut self, source: &[u8], mailbox: RemoteMailboxId, flags: Flags, received: Timestamp) -> RemoteRef {
         // Named by the version it comes at, it takes a name no message ever had.
         let reference = RemoteRef::new(format!("filed-{}", self.version + 1));
-        let listed = ParsedMessage::parse(source).listed(reference.clone(), received);
+        let listed = listed(source, reference.clone(), received);
         self.put(Header { mailboxes: vec![mailbox], flags, ..listed }, source.into());
         reference
     }
@@ -355,6 +375,13 @@ impl Server {
             Work::DeleteForever => "The server won’t delete that message.",
         };
         protected.then(|| ServerError::Refused(why.to_owned()))
+    }
+}
+
+impl Drop for DemoHold {
+    fn drop(&mut self) {
+        lock(&self.server.server).held.remove(&self.reference);
+        self.server.changed.notify_all();
     }
 }
 
@@ -412,8 +439,8 @@ impl Session for DemoSession {
         Ok(Vec::new())
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        self.call()?.save_draft(save, source)
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+        self.call()?.save_draft(save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
@@ -434,6 +461,11 @@ impl Session for DemoSession {
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
         let server = self.call()?;
+        let is_held = |server: &mut Server| server.held.contains(reference) && server.failure.is_none();
+        let server = self.changed.wait_while(server, is_held).unwrap_or_else(PoisonError::into_inner);
+        if let Some(lost) = &server.failure {
+            return Err(lost.clone());
+        }
         match server.messages.get(reference) {
             Some(kept) => Ok(kept.source.to_vec()),
             None => Err(ServerError::Refused("The server no longer has that message.".to_owned())),
@@ -472,13 +504,18 @@ fn call(server: &Mutex<Server>) -> Result<MutexGuard<'_, Server>, ServerError> {
     }
 }
 
-/// The copy of `message` its sender keeps, naming its Bcc recipients, and when it was sent.
-fn senders_copy(message: &Built) -> Result<(Cow<'_, [u8]>, Timestamp), ServerError> {
-    let copy = adding_bcc(&message.bytes, &message.envelope);
-    let date = ParsedMessage::parse(&copy).summary().date;
-    let received =
-        date.ok_or_else(|| ServerError::Refused("The server takes no message without a date.".to_owned()))?;
-    Ok((copy, received))
+/// When `message` was sent, as it says.
+fn sent_at(message: &Built) -> Result<Timestamp, ServerError> {
+    let date = HeaderSummary::of_message(&message.header()).date;
+    date.ok_or_else(|| ServerError::Refused("The server takes no message without a date.".to_owned()))
+}
+
+/// `source` as the server lists it under `reference`, having come at `received`: with the files its
+/// MIME tree says it has, as real servers do. None reads a page for the pictures it shows, nor
+/// opens what is packed in a file: Ore learns that as it reads the message whole.
+pub fn listed(source: &[u8], reference: RemoteRef, received: Timestamp) -> Header {
+    let attachments = listing::attachments(&part::parse(source).outline());
+    Header { attachments: attachments.into(), ..ParsedMessage::parse(source).listed(reference, received) }
 }
 
 /// The server, even if a thread panicked holding it: each change leaves it whole.

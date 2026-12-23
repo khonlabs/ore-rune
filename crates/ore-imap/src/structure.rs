@@ -10,6 +10,11 @@ use crate::parse::Cursor;
 /// server can't exhaust the stack.
 const MAX_DEPTH: usize = 24;
 
+/// The parameters of a header field, in order: their names as sent, and their values unquoted but
+/// otherwise as sent, in whatever charset and encoding (RFC 2231, RFC 2047 or none) their sender
+/// wrote them.
+pub type Parameters = Vec<(String, Vec<u8>)>;
+
 /// One node of a message's MIME tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Structure {
@@ -17,8 +22,8 @@ pub enum Structure {
     Multipart {
         /// In lowercase: `mixed`, `alternative`, `related`.
         subtype: String,
-        /// Its Content-Type parameters (`boundary`, `start`), names as sent.
-        params: Vec<(String, String)>,
+        /// Its Content-Type's (`boundary`, `start`).
+        params: Parameters,
         parts: Vec<Structure>,
     },
     Single(Single),
@@ -29,9 +34,8 @@ pub enum Structure {
 pub struct Single {
     /// `type/subtype`, in lowercase.
     pub mime_type: String,
-    /// Its Content-Type parameters (`charset`, `name`), names as sent and values unquoted, still
-    /// encoded as RFC 2231 or RFC 2047 encodes them.
-    pub params: Vec<(String, String)>,
+    /// Its Content-Type's (`charset`, `name`).
+    pub params: Parameters,
     /// Its Content-ID, as sent.
     pub id: Option<String>,
     /// Its Content-Transfer-Encoding, in lowercase.
@@ -46,8 +50,8 @@ pub struct Single {
 pub struct Disposition {
     /// `attachment` or `inline`, in lowercase.
     pub value: String,
-    /// Its parameters (`filename`), names as sent and values still encoded, as a part's are.
-    pub params: Vec<(String, String)>,
+    /// Its own (`filename`).
+    pub params: Parameters,
 }
 
 /// A body structure, at its opening parenthesis.
@@ -138,7 +142,7 @@ fn disposition_of(cursor: &mut Cursor<'_>) -> Result<Option<Disposition>, Error>
 }
 
 /// `("charset" "utf-8" "name" "a.pdf")`, or NIL for none.
-fn parameters(cursor: &mut Cursor<'_>) -> Result<Vec<(String, String)>, Error> {
+fn parameters(cursor: &mut Cursor<'_>) -> Result<Parameters, Error> {
     if cursor.eat_word(b"NIL") {
         return Ok(Vec::new());
     }
@@ -150,14 +154,13 @@ fn parameters(cursor: &mut Cursor<'_>) -> Result<Vec<(String, String)>, Error> {
         }
         let name = text(cursor.string()?);
         cursor.space()?;
-        let value = cursor.nstring()?.map(text).unwrap_or_default();
+        let value = cursor.nstring()?.unwrap_or_default();
         params.push((name, value));
     }
     Ok(params)
 }
 
-/// Bytes a server sent as a string, as text: raw 8-bit text in a parameter is read as UTF-8 as far
-/// as it is.
+/// Bytes a server sent as a string that should be ASCII, as text.
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }

@@ -2,7 +2,7 @@ use ore_core::{Draft, DraftId, Prefill, fixture};
 
 use super::*;
 use crate::autosave::{Effect, Event, PAUSE};
-use crate::writing::Place;
+use crate::files::Place;
 
 fn writing(id: &str) -> Stage {
     let store = fixture::demo();
@@ -58,7 +58,7 @@ fn sending_waits_for_someone_to_send_to_and_for_every_file_on_its_way() {
 
     let attempt = dock.writing_mut(id).unwrap().expect(vec!["film.mov".to_owned()], Place::Files);
     assert!(!dock.can_send(id), "one the person attached");
-    dock.writing_mut(id).unwrap().stop(attempt, 0);
+    dock.writing_mut(id).unwrap().stop(attempt, 0, 1.0);
     assert!(dock.can_send(id));
 
     dock.composer_mut(id).unwrap().carrying = Carrying::Asked;
@@ -128,7 +128,7 @@ fn the_window_wakes_for_the_draft_due_first() {
 fn only_the_composer_in_front_asks_over_the_window() {
     let mut dock = Dock::default();
     let first = dock.add(Opened::New, Seat::Corner, writing("D-1"));
-    dock.composer_mut(first).unwrap().asking = Some(Asking::Discard);
+    dock.composer_mut(first).unwrap().questions.ask(Asking::Discard);
     assert!(dock.is_asking());
     let _second = dock.add(Opened::New, Seat::Corner, writing("D-2"));
     assert!(!dock.is_asking(), "its question waits until it is in front again");
@@ -171,7 +171,7 @@ fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
     dock.start(answer, *started);
     assert!(dock.is_settled());
 
-    let attempt = dock.writing_mut(answer).unwrap().expect(vec!["notes.pdf".to_owned()], crate::writing::Place::Files);
+    let attempt = dock.writing_mut(answer).unwrap().expect(vec!["notes.pdf".to_owned()], Place::Files);
     assert!(!dock.is_settled(), "a file is on its way");
     let unreadable = Err(crate::Unattached::Unreadable("notes.pdf".to_owned()));
     assert_eq!(dock.writing_mut(answer).unwrap().came(attempt, 0, unreadable, 1.0).len(), 1);

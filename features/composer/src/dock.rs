@@ -9,7 +9,9 @@ use rune::TextEdit;
 use rune_kit::DateTimeFieldState;
 
 use crate::answering::Carrying;
-use crate::asking::Asking;
+use crate::asking::{Asking, Questions};
+use crate::dropping::Held;
+use crate::files::FileBatch;
 use crate::preparing::Preparing;
 use crate::writing::{Field, Writing};
 
@@ -73,9 +75,9 @@ pub(crate) struct Composer {
     pub(crate) seat: Seat,
     pub(crate) stage: Stage,
     /// What it asks of the person, over the window while it is expanded.
-    pub(crate) asking: Option<Asking>,
-    /// Whether files are being dragged over it.
-    pub(crate) dropping: bool,
+    pub(crate) questions: Questions,
+    /// Whether files are held over it, and where they would go.
+    pub(crate) held: Held,
     /// The files of the message it forwards it carries, or waits for.
     pub(crate) carrying: Carrying,
 }
@@ -112,13 +114,13 @@ impl Composer {
     /// Whether it asks whether to close, something of its message being lost by it
     /// ([`loses`](crate::leaving::loses)).
     pub(crate) fn is_closing(&self) -> bool {
-        matches!(self.asking, Some(Asking::Close | Asking::CloseWithoutFiles))
+        matches!(self.questions.asked(), Some(Asking::Close | Asking::CloseWithoutFiles))
     }
 
     /// Whether it tells the person something they are yet to read: a file that couldn't be attached,
     /// or what it started without.
     pub(crate) fn is_telling(&self) -> bool {
-        matches!(self.asking, Some(Asking::Alert { .. }))
+        self.questions.is_telling()
     }
 
     /// Whether Send is offered: someone is typed to send it to, and all it is to carry has come.
@@ -134,7 +136,7 @@ impl Composer {
     /// write.
     pub(crate) fn holds_theirs(&self) -> bool {
         let writing = match &self.stage {
-            Stage::Preparing(preparing) => return preparing.says_anything(),
+            Stage::Preparing(preparing) => return preparing.holds_theirs(),
             Stage::Writing(writing) => writing,
         };
         let draft = &writing.draft;
@@ -232,7 +234,7 @@ impl Dock {
     /// Whether the composer in front asks the person something over the window: what nothing
     /// behind it moves for.
     pub fn is_asking(&self) -> bool {
-        self.front().and_then(|id| self.composer(id)).is_some_and(|composer| composer.asking.is_some())
+        self.front().and_then(|id| self.composer(id)).is_some_and(|composer| composer.questions.asked().is_some())
     }
 
     /// Whether a composer in the corner covers the foot of the window, expanded or minimized to its
@@ -285,6 +287,14 @@ impl Dock {
                 Opened::Edit(message) => Opened::Edit(now(message)),
             };
         }
+    }
+
+    /// The most bytes file `index` of `batch` may have to go in its message, for the host to read it no
+    /// further ([`ComposerHost::read_files`](crate::ComposerHost::read_files)): what is left of what any
+    /// message carries. None once it isn't waited for: the person stopped it, or its composer closed.
+    pub fn takes(&self, batch: FileBatch, index: usize) -> Option<u64> {
+        let writing = self.writing(batch.composer)?;
+        writing.coming.awaits(batch.attempt, index).then(|| writing.room())
     }
 
     pub(crate) fn composers(&self) -> &[Composer] {
@@ -361,7 +371,8 @@ impl Dock {
         self.next += 1;
         let id = ComposerId(self.next);
         let carrying = Carrying::Nothing;
-        self.composers.push(Composer { id, opened_for, seat, stage, asking: None, dropping: false, carrying });
+        let questions = Questions::default();
+        self.composers.push(Composer { id, opened_for, seat, stage, questions, held: Held::default(), carrying });
         self.bring_forward(id);
         id
     }
@@ -460,8 +471,8 @@ impl Dock {
         if let Some(writing) = composer.writing_mut() {
             writing.comes_up = false;
         }
-        if matches!(composer.asking, Some(Asking::Answering)) {
-            composer.asking = None;
+        if matches!(composer.questions.asked(), Some(Asking::Answering)) {
+            composer.questions.settle();
         }
         if self.shown == Shown::Inline(id) {
             self.listing_more = false;
@@ -503,7 +514,7 @@ impl Dock {
     /// The time composer `id` asks for, to send it then, for its field to edit; one asked for by no
     /// composer edits nothing that stays.
     pub(crate) fn when_mut(&mut self, id: ComposerId) -> &mut DateTimeFieldState {
-        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(|c| c.asking.as_mut()) {
+        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(|c| c.questions.asked_mut()) {
             Some(Asking::PickTime(when)) => when,
             _ => {
                 self.nowhen = DateTimeFieldState::default();
@@ -515,7 +526,7 @@ impl Dock {
     /// The address composer `id` asks a link to go to, for its field to edit; one asked for by no
     /// composer edits nothing that stays.
     pub(crate) fn address_mut(&mut self, id: ComposerId) -> &mut TextEdit {
-        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(|c| c.asking.as_mut()) {
+        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(|c| c.questions.asked_mut()) {
             Some(Asking::Link(address)) => address,
             _ => {
                 self.nowhere = TextEdit::default();

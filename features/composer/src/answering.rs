@@ -11,7 +11,7 @@ use ore_core::{Answer, OutgoingAttachment, compose};
 use ore_ui::format;
 
 use crate::ComposerHost;
-use crate::asking::stop_asking;
+use crate::asking::{stop_asking, tell};
 use crate::autosave::Effect;
 use crate::dock::{ComposerId, Opened};
 use crate::leaving::go_on_closing;
@@ -109,14 +109,24 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
     let alert = forward_incomplete(original.text.is_none(), &original.missing);
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     composer.carrying = Carrying::Carried(original.files.clone());
-    if alert.is_some() {
-        composer.asking = alert;
-    }
     let carried = composer.writing_mut().map(|writing| writing.carry(enclosure, original.files));
     if carried == Some(Effect::Save) {
         crate::save(host, id);
     }
+    if let Some(alert) = alert {
+        tell(host, id, alert);
+    }
     go_on_closing(host, id);
+}
+
+/// The person waits no longer for the files composer `id` came to carry: it forwards its message without
+/// them, and goes on closing, if that waited for them.
+pub(crate) fn carry_none<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let Some(composer) = host.dock_mut().composer_mut(id) else { return };
+    if composer.carrying == Carrying::Asked {
+        composer.carrying = Carrying::Carried(Vec::new());
+        go_on_closing(host, id);
+    }
 }
 
 #[cfg(test)]

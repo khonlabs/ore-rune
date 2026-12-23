@@ -17,6 +17,8 @@ mod testing;
 
 use std::fmt;
 
+use ore_net::stream;
+
 pub use client::Client;
 pub use ore_net::stream::{Private, Wait};
 pub use reply::Reply;
@@ -59,9 +61,7 @@ impl fmt::Display for Error {
             Self::TooManyRecipients { most } => {
                 write!(f, "The server takes a message for {most} recipients at most. Send it to fewer at a time.")
             }
-            Self::TooLarge { size, limit } => {
-                write!(f, "The message is {}, more than the {} the server takes.", megabytes(*size), megabytes(*limit))
-            }
+            Self::TooLarge { size, limit } => f.write_str(&stream::too_large(*size, *limit)),
             Self::Garbled(at) => write!(f, "The server’s answer didn’t make sense. {at}"),
             Self::Uncertain(why) => {
                 write!(f, "The message reached the server, but its answer never came, so it may have gone. {why}")
@@ -71,12 +71,6 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
-
-/// `bytes` in megabytes, one decimal under ten: `2.5 MB`, `25 MB`.
-fn megabytes(bytes: u64) -> String {
-    let tenths = (bytes + 50_000) / 100_000;
-    if tenths < 100 { format!("{}.{} MB", tenths / 10, tenths % 10) } else { format!("{} MB", (tenths + 5) / 10) }
-}
 
 #[cfg(test)]
 mod tests;

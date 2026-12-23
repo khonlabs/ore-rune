@@ -27,12 +27,13 @@ use rune_notify::Permission;
 use super::accent::AlwaysChosen;
 use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
-use super::{App, DemoLinks, DemoUpdates, MAIL_FILE, Mail, Unopened, stamp};
+use super::{App, DemoLinks, DemoUpdates, MAIL_FILE, Mail, Notice, Unopened, stamp};
 
 mod adding;
 mod assistant;
 mod calendar;
 mod composing;
+mod files;
 mod listing;
 mod reconnecting;
 mod scheduled;
@@ -110,6 +111,16 @@ pub(crate) const SCENES: &[Scene] = &[
     ("settings-joined", workspace::settings_joined),
     ("side-by-side-joined", workspace::side_by_side_joined),
     ("minimized", workspace::minimized),
+    // Mail that came with files, their names long and short: one, ten, forty with the first of them
+    // showing and then all; ten read larger, and ten in a chat's bubble.
+    ("reading-file", files::one),
+    ("reading-files", files::ten),
+    ("reading-files-many", files::forty),
+    ("reading-files-all", files::forty_shown),
+    ("reading-files-bigger-text", files::ten_larger),
+    ("reading-files-chat", files::in_a_bubble),
+    // …and a message whose server says only that it has some, and couldn't give it.
+    ("reading-files-offline", files::offline),
     // An answer the person scheduled on Gmail, in its conversation: it waits to be sent there.
     ("reading-scheduled", scheduled::reading),
     ("reading-scheduled-chat", scheduled::reading_as_chat),
@@ -269,6 +280,8 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // A search, its words found in bodies too, each row showing where.
     ("search", |s: &mut App| message_list::search_for(s, "providers")),
+    // A search that finds mail by what its files are called: each row names its file.
+    ("search-files", |s: &mut App| message_list::search_for(s, "pdf")),
     // Spam with a link that misleads and a picture on the web, both held back.
     ("junk", |s: &mut App| scene_reading(s, fixture::WORK_SPAM)),
     // A conversation opened up in full, its open message flagged.
@@ -297,6 +310,8 @@ pub(crate) const SCENES: &[Scene] = &[
             reader::open_menu(s, second, PointerPress { x: 600.0, y: 170.0 });
         }
     }),
+    // The menu of a picture a message carries, shown in its page.
+    ("picture-menu", files::picture_menu),
     // The mailboxes a message can be moved to, a folder within a folder among them.
     ("move-to", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
@@ -309,6 +324,11 @@ pub(crate) const SCENES: &[Scene] = &[
         if let Some(open) = s.selection.open() {
             s.perform(MailIntent::one(Action::Archive, open));
         }
+    }),
+    // A file that came once the person had gone on to other mail.
+    ("file-ready", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.notices.say(Notice::ready("site-photos.zip".to_owned(), PathBuf::from("site-photos.zip")));
     }),
     // The question before a file that isn't what its sender says opens: the spam's page sent as
     // a PDF.
@@ -343,6 +363,10 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // …its writing assistant open, the keyboard in it.
     ("compose-assist", assistant::writing),
+    // …with a few files of different kinds.
+    ("compose-files", |s: &mut App| composing::with_files(s, 5, 400_000)),
+    // …with more files than show at once, and more than its account takes in one message.
+    ("compose-files-many", |s: &mut App| composing::with_files(s, 40, 40_000)),
     // …going on with a draft that has left Drafts since, sent from the person's phone say.
     ("compose-draft-left", composing::draft_left),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
@@ -366,6 +390,8 @@ pub(crate) const SCENES: &[Scene] = &[
             s.send(draft);
         }
     }),
+    // …and Ore quitting, which waits until it has gone.
+    ("quit-waits", composing::quitting),
     // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
     // the demo account's server refused to keep, and a message waiting for its next try.
     ("outbox", |s: &mut App| {
@@ -692,9 +718,15 @@ enum Here {
 /// each call with `failure` from now on, when there is one. The fixture's accounts are closed in
 /// the sidebar, for the demo account's to show. Its server.
 fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) -> DemoServer {
+    let server = demo::server(&demo::account());
+    scene_demo_account_on(s, &server, failure, here);
+    server
+}
+
+/// The demo account as [`scene_demo_account`] has it, its mail on `server`.
+fn scene_demo_account_on(s: &mut App, server: &DemoServer, failure: Option<ServerError>, here: Here) {
     s.add_demo_account();
     s.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
-    let server = demo::server(&demo::account());
     let now = format::now();
     let mut syncing = Syncing::new(demo::ACCOUNT, now);
     let mut session = server.session();
@@ -710,8 +742,7 @@ fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) -> 
         }
     }
     server.fail_with(failure);
-    s.syncs = Syncs::new(Box::new(Providers::default().serving(demo::ACCOUNT, &server)), s.wake.clone());
-    server
+    s.syncs = Syncs::new(Box::new(Providers::default().serving(demo::ACCOUNT, server)), s.wake.clone());
 }
 
 /// The demo account as its first pass left it, searched for "lease" there and on its server,

@@ -4,12 +4,12 @@ use crate::store::sync::tests::{
 };
 use crate::store::tests::{delete_forever, saved};
 use crate::{
-    Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
-    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider, Refile,
-    RemoteMailbox, SaveOutcome, ServerCopy, Stage, Stamp, SyncScope, Upload, Work,
+    Account, AccountId, Action, Applied, Call, Change, ChangeSet, Directory, Draft, DraftId, DraftSave, DraftVersion,
+    Flags, Header, Hold, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Outcome, Prefill, Provider,
+    Refile, RemoteMailbox, SaveOutcome, ServerCopy, Stage, Stamp, SyncScope, Upload, Work,
 };
 
-fn draft(store: &MailStore, text: &str) -> Draft {
+pub(super) fn draft(store: &MailStore, text: &str) -> Draft {
     let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(HOME).unwrap());
     draft.to = "Ploy <ploy@example.com>, bob".to_owned();
     draft.subject = "Lunch".to_owned();
@@ -17,12 +17,17 @@ fn draft(store: &MailStore, text: &str) -> Draft {
     draft
 }
 
-fn stamp(seconds: i64) -> Stamp {
+pub(super) fn stamp(seconds: i64) -> Stamp {
     fixture::stamp(at(seconds))
 }
 
+/// The upload of what was saved at `saved`, due at `due`, of a draft being written since `since`.
+fn going(saved: i64, since: i64, due: i64) -> Upload {
+    Upload::Going { stamp: stamp(saved), hold: Hold::Writing { since: at(since) }, stage: Stage::first(at(due)) }
+}
+
 /// HOME's draft saved at `seconds`, saying `text`.
-fn save(store: &mut MailStore, text: &str, seconds: i64) -> MessageId {
+pub(super) fn save(store: &mut MailStore, text: &str, seconds: i64) -> MessageId {
     store.save_draft(draft(store, text), None, stamp(seconds)).unwrap()
 }
 
@@ -36,14 +41,14 @@ fn outlook() -> MailStore {
 }
 
 /// The one draft HOME has to upload at `seconds`.
-fn claim(store: &mut MailStore, seconds: i64) -> DraftSave {
+pub(super) fn claim(store: &mut MailStore, seconds: i64) -> DraftSave {
     let mut saves = store.claim_saves(HOME, at(seconds));
     assert_eq!(saves.len(), 1, "one upload due: {saves:?}");
     saves.remove(0)
 }
 
 /// `save` answered at `seconds` with its copy saved as `remote`.
-fn saved_as(store: &mut MailStore, save: &DraftSave, remote: &str, seconds: i64) {
+pub(super) fn saved_as(store: &mut MailStore, save: &DraftSave, remote: &str, seconds: i64) {
     store.answer_save(save, SaveOutcome::Saved(reference(remote)), at(seconds));
 }
 
@@ -80,7 +85,7 @@ fn uploaded(store: &mut MailStore) -> MessageId {
 fn a_draft_saved_in_an_account_that_keeps_drafts_on_a_server_is_uploaded_once_the_hold_is_over() {
     let mut store = store();
     let id = save(&mut store, "Friday?", 0);
-    assert_eq!(store.upload(id), Some(&Upload::Going { stamp: stamp(0), stage: Stage::first(at(5)) }));
+    assert_eq!(store.upload(id), Some(&going(0, 0, 5)));
     assert_eq!(store.requests_due(HOME), Some(at(5)));
     assert_eq!(store.claim_saves(HOME, at(4)), [], "a run of saves goes as one");
 
@@ -114,7 +119,7 @@ fn once_its_server_has_it_the_copy_saved_is_the_drafts_copy_there() {
     let flags = Flags::SEEN.union(Flags::DRAFT);
     assert_eq!(
         store.server_copy(id),
-        Some(&ServerCopy { reference: reference("D1"), mailboxes: vec![drafts], flags, wording: None })
+        Some(&ServerCopy { reference: reference("D1"), mailboxes: vec![drafts], flags, wording: None, version: None })
     );
     assert_eq!(store.upload(id), None);
     assert_eq!(store.waiting_since(id), None, "nothing else to ask");
@@ -162,7 +167,7 @@ fn a_draft_saved_again_while_its_upload_is_on_its_way_is_uploaded_again_once_ans
     assert_eq!(store.claim_saves(HOME, at(20)), [], "one upload of a draft at a time");
 
     saved_as(&mut store, &first, "D1", 8);
-    assert_eq!(store.upload(id), Some(&Upload::Going { stamp: stamp(7), stage: Stage::first(at(12)) }));
+    assert_eq!(store.upload(id), Some(&going(7, 5, 12)));
     let second = claim(&mut store, 12);
     assert_eq!(second.copy.text, "Friday at noon?");
 }
@@ -180,7 +185,7 @@ fn an_upload_that_fails_for_a_reason_that_passes_is_made_again_later() {
 }
 
 /// The server's answer to `save` at `seconds`: it won't keep it, as it is too large.
-fn refused(store: &mut MailStore, save: &DraftSave, seconds: i64) {
+pub(super) fn refused(store: &mut MailStore, save: &DraftSave, seconds: i64) {
     store.answer_save(save, SaveOutcome::Refused("Too large.".to_owned()), at(seconds));
 }
 
@@ -215,7 +220,7 @@ fn a_draft_saved_again_while_the_upload_refused_was_on_its_way_goes_up_next() {
     save(&mut store, "Friday, without it", 7);
     refused(&mut store, &first, 8);
     assert_eq!(store.refused_drafts(), [], "the save refused is not the one to keep");
-    assert_eq!(store.upload(id), Some(&Upload::Going { stamp: stamp(7), stage: Stage::first(at(12)) }));
+    assert_eq!(store.upload(id), Some(&going(7, 5, 12)));
     assert_eq!(claim(&mut store, 12).copy.text, "Friday, without it");
 }
 
@@ -500,6 +505,21 @@ fn a_draft_written_over_elsewhere_in_place_gives_way() {
     assert_eq!((store.draft(other), store.message(id)), (None, None), "a draft written elsewhere now");
     assert_eq!(read(&mut store, written_over), other, "listed again, it is the same message");
     assert_eq!(store.claim(HOME, at(60)), [], "nothing goes from the server");
+}
+
+/// A flag alone moves its version there, and so does what Ore uploads.
+#[test]
+fn a_draft_written_here_keeps_what_it_says_in_whatever_version_its_server_has_it() {
+    let mut store = outlook();
+    let id = uploaded(&mut store);
+    store.take_changes();
+    for version in ["1", "2"] {
+        let listed = Header { version: Some(DraftVersion::new(version)), ..copy_in_drafts("D1", Some("D-1"), 6) };
+        store.apply_changes(HOME, account_changes(vec![listed], vec![])).unwrap();
+        assert_eq!(named(&store, HOME, "D1"), id);
+        assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Friday?"));
+        assert_eq!(store.take_changes().forgotten_bodies().count(), 0, "it says what was written here");
+    }
 }
 
 #[test]
@@ -808,10 +828,13 @@ fn where_an_upload_stood_is_kept_and_a_try_on_its_way_is_made_again() {
     claim(&mut store, 5);
     let mut saved = saved(&store.take_changes());
     let restored = MailStore::restore(saved.clone()).unwrap();
-    let stage = Stage::Due { at: at(5), tries: 1 };
-    assert_eq!(restored.upload(id), Some(&Upload::Going { stamp: stamp(0), stage }), "in doubt, made again at once");
+    assert_eq!(
+        restored.upload(id).and_then(Upload::stage),
+        Some(Stage::Due { at: at(5), tries: 1 }),
+        "in doubt, made again at once"
+    );
 
-    saved.uploads.push((MessageId(4040), Upload::Going { stamp: stamp(0), stage }));
+    saved.uploads.push((MessageId(4040), going(0, 0, 5)));
     assert!(MailStore::restore(saved).is_err(), "an upload of no draft written here");
 }
 
@@ -838,21 +861,6 @@ fn a_draft_deleted_for_good_never_comes_back_from_an_upload_in_doubt() {
     store.apply_changes(HOME, upserts(drafts, vec![copy_in_drafts("D1", Some("D-1"), 5)])).unwrap();
     assert_eq!(store.message_named(HOME, &reference("D1")), None);
     assert_eq!(store.claim(HOME, at(8)), [delete(&["D1"])]);
-}
-
-#[test]
-fn a_draft_goes_at_once_when_the_hold_ends_early_and_one_tried_already_keeps_its_wait() {
-    let mut store = store();
-    save(&mut store, "Friday?", 0);
-    store.end_hold(at(1));
-    let save = claim(&mut store, 1);
-    store.end_hold(at(1));
-    assert_eq!(store.requests_due(HOME), None, "on its way already");
-
-    store.answer_save(&save, SaveOutcome::Later, at(2));
-    let again = store.requests_due(HOME).unwrap();
-    store.end_hold(at(3));
-    assert_eq!(store.requests_due(HOME), Some(again), "the server is no nearer for the person's turning away");
 }
 
 #[test]

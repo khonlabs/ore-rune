@@ -36,11 +36,12 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ร้อยกว่าฉบับจึงอ่าน body แค่ที่ใกล้จอ
 - **bubble** (`bubble.rs`) — ขาเข้าซ้าย (กรอบ `border_muted`), ของคนเองขวา (พื้น `layer_01`), ฝั่งตรงข้ามเว้น
   `GUTTER`; สถานะ `Unfold`: brief (ไม่มีค่าใน map) → `fresh` และเมื่อยาวเกิน `BRIEF` (1,200 ตัว) แสดง block แรก ๆ + Show
-  More (`More`) | `Whole` (To/Cc, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron (Show Details) หรือ Return; เมื่อที่พูดแสดงครบ (`More`/`Whole`
+  More (`More`) | `Whole` (To/Cc, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron (Show Details) หรือ Return เมื่อ bubble เองมี focus (บนลิงก์หรือไฟล์ข้างใน Return เป็นของสิ่งนั้น); เมื่อที่พูดแสดงครบ (`More`/`Whole`
   หรือสั้นพอ) จุดสามจุดอยู่ตรงที่ตัดแบบเดียวกับ Thread (ดู [Conversation](conversation.md)); ↑/↓ ย้าย
-  focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุดของที่ไม่อ่านหรือใหม่สำหรับผู้ใช้ (`OpenConversation`), ธง; ไฟล์เป็น chip; ไม่มีข้อความและไม่มี
-  ไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
-  ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
+  focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุดของที่ไม่อ่านหรือใหม่สำหรับผู้ใช้ (`OpenConversation`), ธง; ไฟล์เป็น
+  tile เดียวกับ thread แต่พับเร็วกว่า (ดู [ไฟล์แนบ](attachments.md)); ไม่มีข้อความและไม่มีไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้
+  loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
+  ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Message }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
   Read/Flag) ปิดท้ายด้วย Copy (`plain(fresh)`); "Star" ของ spec คือ Flag. เมนูของข้อความเดียว (bubble และ ⋮) ทำกับข้อความนั้น
   ข้อความเดียว ไม่ใช่ทั้ง conversation (`Opened::extent` → `Extent::Messages`) เว้นแต่ Mute ซึ่งเป็นของ conversation
 - **ปุ่ม More (⋮) ของแต่ละข้อความ** (`menu::more_button`, key `reader-message-{id}-more`) แบบ Gmail — เมนูเดียวกับแถว
@@ -60,9 +61,10 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ใน code, `<href>`), ตาราง pipe, รูปเป็น `[Image: alt]` ไม่ใส่ URL
   - Print All แบบ Gmail (`reader-print` ใน More ของ toolbar, ⌘P, File › Print All…): เมื่อ body ครบ
     `ReaderHost::print(conversation)` → `App::print` ทำ `ore_mime::printout::Printout` (หัวเรื่อง, account, ต่อฉบับ: ผู้ส่ง,
-    วันเวลา, To/Cc, preview, โหลดรูปจากเว็บไหม) → transfer แบบเปิด: disk อ่าน body จริงของทุกฉบับ, `printout::page`
+    วันเวลา, To/Cc, preview, ไฟล์แนบ, โหลดรูปจากเว็บไหม) → transfer แบบเปิด (ฉบับที่ยังไม่อยู่ที่นี่ดาวน์โหลดก่อน: ดู
+    [ไฟล์แนบ](attachments.md)): disk อ่าน body จริงของทุกฉบับ, `printout::page`
     เขียนหน้า HTML ลง `Opened/print-<id>/<หัวเรื่อง>.html` แล้วให้ระบบเปิดใน browser ซึ่งสั่งพิมพ์เอง. หน้านี้คือเมลจากใครก็ได้
     ที่เปิดนอก Ore จึงป้องกันตัวเองด้วย CSP: script เดียวที่ run คือที่สั่งพิมพ์ (nonce สุ่มต่อครั้ง), ไม่โหลดอะไรจากเว็บ
     ยกเว้นรูปเมื่อผู้ใช้โหลดรูปของทุกฉบับ, ไม่มี form/`<base>`; แต่ละฉบับผ่าน `document::enclosed` (scope `ore-page-{index}`)
-    style ของฉบับหนึ่งจึงไม่ถึงอีกฉบับหรือหัวของหน้า, รูปในเมล (`cid:`) ใส่เป็น `data:` เฉพาะชนิดรูป; body ที่ไม่มีใช้ preview
+    style ของฉบับหนึ่งจึงไม่ถึงอีกฉบับหรือหัวของหน้า, รูปในเมล (`cid:`) ใส่เป็น `data:` เฉพาะชนิดรูป; body ที่ดาวน์โหลดไม่ได้ใช้ preview ใต้เหตุผล
 - **แปลภาษา** — ผ่านผู้ช่วย AI บน key ของผู้ใช้ (ดู [ผู้ช่วย AI › แปล](../app/assistant.md)); ไม่มีการแปลอัตโนมัติ: ทุกครั้งคือผู้ใช้กดเอง

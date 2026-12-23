@@ -28,6 +28,7 @@ mod outbox;
 mod outside;
 mod phone;
 mod prefs;
+mod quitting;
 mod random;
 mod scenes;
 mod scheduled;
@@ -94,6 +95,7 @@ use outbox::Mailer;
 pub(crate) use outside::Outside;
 use phone::Phone;
 use prefs::{Preference, Preferences};
+pub(crate) use quitting::{Quitting, Unfinished};
 pub(crate) use random::random_number;
 use random::{random_bytes, stamp};
 pub(crate) use scenes::SCENES;
@@ -271,6 +273,8 @@ pub struct App {
     preferences: Preferences,
     /// Where the window is on the desktop, since it first showed, or was last left.
     frame: Option<Frame>,
+    /// Where quitting stands, while it waits for what isn't finished.
+    pub(crate) quitting: Quitting,
 }
 
 impl App {
@@ -281,8 +285,8 @@ impl App {
     pub fn new() -> Self {
         let web = Arc::new(Web::new());
         if rune::is_headless() || asks_for_demo() {
-            // Starting empties the folders files open from: the demo's are its own, for the files
-            // the person has open from their mail to stay.
+            // Starting clears away the saves cut off as Ore last closed: the demo's folders are its
+            // own, for a save under way in the person's own Ore to go on.
             let mut app = Self::demo(web, AppDirs::new(DEMO_ID).as_ref().map(Folders::of));
             // Snapshots leave the demo account out: each scene that shows it adds it.
             if !rune::is_headless() {
@@ -350,7 +354,7 @@ impl App {
         let workspace = kept.workspace.restored();
         let mut disk = Disk::start(source, wake.clone());
         if let Some(folders) = &folders {
-            disk.empty(folders.written());
+            disk.tidy(folders.clone());
         }
         let mut app = Self {
             theme: Theme::ore(),
@@ -410,6 +414,7 @@ impl App {
             arrangement: kept.arrangement,
             preferences,
             frame: kept.layout.frame,
+            quitting: Quitting::default(),
         };
         if let Some(setting) = accent {
             app.follow_accent(setting);
@@ -435,12 +440,10 @@ impl App {
         let list = self.list_on_screen();
         let accented = self.take_accent();
         self.follow_appearance(tx);
-        let saving = self.files.transfers().saving();
+        let tiles = self.files.transfers().shown();
         let changed = self.take_disk(tx);
-        self.take_moved(tx);
         let attached = self.take_attached(now);
-        // A file's Save button shows whether it is being saved.
-        let changed = changed || attached || self.files.transfers().saving() != saving;
+        self.take_files(tx);
         let kept = composer::poll(self, now);
         match self.dock.next_due() {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
@@ -497,21 +500,26 @@ impl App {
             | reader::poll_translations(self);
         // After all that moved what the panes show.
         self.follow_calendar_pane();
+        // What the reader asks about mail gone meanwhile goes with it: the window's keys wait on it.
+        let closed = reader::follow_store(self);
         // An answer written under a conversation the reader no longer shows moves on from it.
         let answers_followed = composer::follow_reader(self);
-        if composer::comes_up(self) {
+        if attached || composer::comes_up(self) {
             tx.animated();
         }
-        self.follow_quit(tx);
+        let quitting = self.follow_quit(now, tx);
         let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_threads(now, tx);
         self.move_list(list, tx);
-        read | self.refresh_invitations()
+        read | (self.files.transfers().shown() != tiles)
+            | self.refresh_invitations()
             | faces
             | scheduled
             | changed
+            | attached
             | kept
+            | closed
             | answers_followed
             | mailed
             | signed
@@ -525,6 +533,7 @@ impl App {
             | ticked
             | accented
             | assisted
+            | quitting
     }
 
     /// Takes in what the keychain's worker said: a secret forgotten is listed to forget no more,
@@ -538,18 +547,18 @@ impl App {
         }
     }
 
-    /// Keeps every draft being written as it stands, saved at once, sends what is held for the
-    /// person to take back, has the servers take what changed and was written here, saves what came
-    /// of it and closes the mail file, waiting for that, keeps how the window is laid out and puts in
-    /// place an update downloaded: the window is going, or the app quitting.
-    pub(crate) fn close(&mut self, _: &mut Tx) {
+    /// Keeps every draft being written as it stands, saved at once, finishes what is under way, has
+    /// the servers take what changed and was written here, saves what came of it and closes the mail
+    /// file, waiting for that, keeps how the window is laid out and puts in place an update
+    /// downloaded: the window is going, or the app quitting.
+    pub(crate) fn close(&mut self, tx: &mut Tx) {
         // What Settings has written, first: the composers then follow it as they are left.
         self.close_settings();
         composer::leave_all(self);
         // Before each wait for the servers, so that whoever forces Ore to quit meanwhile loses
         // nothing typed, nor what a server said of a message sent.
         self.save_changes();
-        self.finish_sending();
+        self.finish_under_way(tx);
         self.save_changes();
         self.finish_changes();
         self.finish_threads();
@@ -742,6 +751,7 @@ impl App {
     /// Tells the person what went wrong, until they close it.
     fn tell(&mut self, problem: String) {
         self.notices.say(Notice::Problem(problem));
+        self.told_while_quitting();
     }
 }
 

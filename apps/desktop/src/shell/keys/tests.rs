@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::mpsc;
 
-use ore_core::{MailboxId, MessageId, Scope, fixture};
+use ore_core::{Action as Filed, MailIntent, MailboxId, MessageId, Scope, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_settings::{Choice, Page};
 use ore_ui::keys::{Keys, Shortcut};
@@ -156,6 +156,28 @@ fn backspace_moves_to_trash_and_there_asks_before_deleting_for_good() {
     click(&mut rt, &woken, "reader-delete-confirm");
     assert!(rt.state.store.message(open).is_none());
     assert_ne!(rt.state.selection.open(), Some(open));
+}
+
+#[test]
+fn the_keys_work_again_once_the_message_a_question_was_about_is_gone() {
+    let (mut rt, woken, open) = reading_inbox();
+    press(&mut rt, Key::Backspace, Mods::default());
+    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
+    click(&mut rt, &woken, &format!("message-{}", open.0));
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert!(rt.find("reader-delete-dialog").is_some());
+
+    // Deleted for good on the person's phone, meanwhile.
+    rt.update(|app, _| {
+        let deleted = MailIntent::new(Filed::DeleteForever, [open]);
+        app.store.apply(&deleted, fixture::DAY0).unwrap();
+    });
+    settle(&mut rt, &woken);
+    assert!(rt.state.store.message(open).is_none());
+    assert!(rt.find("reader-delete-dialog").is_none());
+    press(&mut rt, Key::Text("n".to_owned()), command());
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_some(), "New Message by its keys");
 }
 
 #[test]

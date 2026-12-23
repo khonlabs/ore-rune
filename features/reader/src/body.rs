@@ -5,20 +5,21 @@
 //! as Gmail trims them: three dots on a quiet pill stand where they were, and show them there,
 //! and hide them again, as the reader remembers for the open conversation. A link opens at once
 //! when nothing about it could mislead, else once the person has seen where it goes
-//! ([`links::press`]). Pictures on the web wait for the person, as the message allows.
+//! ([`links::press`]). Pictures on the web wait for the person, as the message allows; one the
+//! message carries opens and saves from its menu ([`menu::open_on_message`]).
 //!
 //! The body is keyed `reader-body-<message>`; each picture `reader-picture-<message>-<n>`, the
 //! n-th in reading order, as [`Document::images`] lists them; the pill `reader-trimmed-<message>`
 //! and what it shows `reader-trimmed-<message>-content`.
 
-use ore_core::document::{ColorScheme, Fresh, Href, SourceId};
+use ore_core::document::{ColorScheme, Fresh, Href, ImageSource, SourceId};
 use ore_core::{Document, MessageId, document::Block};
 use ore_page::{Picture, Source};
 use ore_ui::Scheme;
-use rune::{El, Tx};
+use rune::{El, PointerPress, Tx};
 use rune_kit::Kit;
 
-use crate::{ReaderHost, links};
+use crate::{ReaderHost, links, menu};
 
 /// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`:
 /// whole, but for what it trims, which shows under its toggle while the person asks.
@@ -84,6 +85,14 @@ impl<H: ReaderHost> Source<H> for Body {
 
     fn follow(self, host: &mut H, window: ColorScheme, href: &Href, tx: &mut Tx) {
         links::press(host, self.0, window, href, tx);
+    }
+
+    fn has_picture_menu(self) -> bool {
+        true
+    }
+
+    fn open_picture_menu(self, host: &mut H, picture: &ImageSource, at: PointerPress) {
+        menu::open_on_message(host, self.0, Some(picture), at);
     }
 
     fn shows_trimmed(self, host: &H) -> bool {

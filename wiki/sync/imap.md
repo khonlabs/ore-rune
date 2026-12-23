@@ -79,20 +79,28 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
 - **ค้น (`searching`)** — ทีละ mailbox ตามลำดับที่ sync อ่าน (All Mail/Flagged ไม่ค้น: เป็นสำเนาของที่อื่น; `AllMail` ไม่รวม
   Junk/Trash), ด้วย key ที่ query กลายเป็น (`UID SEARCH`): กลุ่มคำละ key (OR ระหว่างคำในกลุ่ม), คำ → `TEXT`/`FROM`/`TO`/`CC`/
   `SUBJECT`, คำที่เอาออก → `NOT`, วันที่ → `SINCE`/`BEFORE` เป็นวันใน `tz` (ใกล้สุดที่ IMAP ทำได้), `UNSEEN`/`SEEN`,
-  `FLAGGED`/`UNFLAGGED`; ไฟล์ → `Refused` (IMAP ไม่มี key ให้); หน้าละไม่เกิน `limit` hit ใหม่ต่อ mailbox ใหม่สุดก่อนตาม UID,
+  `FLAGGED`/`UNFLAGGED`; หน้าละไม่เกิน `limit` hit ใหม่ต่อ mailbox ใหม่สุดก่อนตาม UID,
   hit ที่ Ore มีมาด้วยฟรี; hit ที่เลย UID ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync, mailbox ที่ UIDVALIDITY ไม่ตรงกับที่ sync อ่าน
   ข้ามจน sync อ่านใหม่; mailbox ที่ server ไม่ยอมค้นข้ามไป เว้นแต่ไม่ยอมเลยสักที่ (→ `Refused`); token = `imap-search1` แล้ว
   บรรทัดละ mailbox ที่ยังมีอีก `<validity> <below> <mailbox>`
+  - ไฟล์ (`searching/files`): IMAP ไม่มี key สำหรับ `has:attachment` และ `filename:` จึงถาม server ด้วยส่วนที่เหลือของ query แล้วขอ
+    `BODYSTRUCTURE` ของที่เจอทีละ 100 ฉบับ ใหม่สุดก่อน ตัดสินด้วยไฟล์ที่เมลจะถูก list ด้วย (`listing::attachments`; รูปในเนื้อความไม่นับ) และชื่อแบบเดียวกับที่
+    store เทียบ (`Matcher`) — list ต่อเฉพาะที่ผ่าน. หน้าหนึ่งดูไม่เกิน 500 ฉบับต่อ mailbox จึงจบโดยไม่มี hit ได้: frontier เป็นเวลาของฉบับสุดท้ายที่ดู
+    (`Reached::Mail`) และหน้าถัดไปดูต่อใต้นั้น. ถามแค่ไฟล์ล้วน → ไล่ทั้ง mailbox ทีละหน้า ข้ามฉบับที่ Ore มี เพราะ store ตัดสินเองแล้ว; มีคำด้วย → ฉบับที่ Ore มีก็ถูก
+    ดู เพราะคำอาจอยู่ใน body ที่ยังไม่ได้ดาวน์โหลด. โครงอ่านไม่ออก → ไม่เจอด้วยชื่อ แต่ `has:attachment` ปล่อยให้ store ตัดสินจาก Content-Type.
+    `filename:a OR คำ` → `Refused`: ฝั่งหนึ่ง server รู้ อีกฝั่งโครงรู้ ไม่มีใครตอบได้ทั้งสอง. กล่องใหญ่ที่หาชื่อซึ่งไม่มีอยู่ถูกไล่จนหมดตราบที่ผู้ใช้ยังรอผล (หน้าละ
+    ~5 command) — ไม่มีทางลัด: key ที่ใกล้สุด (`HEADER Content-Type multipart/mixed`) พลาดเมลที่เป็นไฟล์ล้วน
 - **draft** — APPEND ลง Drafts (ไม่มีก็สร้าง) พร้อม flag + `\Draft` ลงวันที่ที่ save; ชื่อจาก APPENDUID, ไม่มี → เมลใหม่สุดที่ Message-ID ตรงกัน;
   ลองซ้ำ (connection หลุดหลัง APPEND หรือ `tries > 1`) → หาด้วย Message-ID ใน Drafts ก่อน: เก็บไว้แล้วก็ไม่ APPEND อีก; สำเนาที่มันแทนถูกลบทีหลังด้วย `perform`
-  ของมันเอง ไม่ได้ลบในการเก็บ ลบไม่ได้จึงไม่ทำให้การเก็บล้ม
+  ของมันเอง ไม่ได้ลบในการเก็บ ลบไม่ได้จึงไม่ทำให้การเก็บล้ม; ใหญ่กว่าที่ server รับ (APPENDLIMIT, ดู
+  [คุยกับ mail server](../accounts/connections.md)) → `Refused` ก่อน upload เหมือนสำเนาใน Sent
 - **ส่งเมล (`ImapTransport<S: Submission, D: Dial>`)** — `send` ผ่าน SMTP (`smtp::submit`): connection ใหม่ต่อฉบับ (Ore ส่งไม่
   บ่อย, connection ที่เก็บไว้มีแต่จะเจอ server ที่ตัดทิ้ง) TLS หรือ STARTTLS ตาม `Servers.smtp` (`SmtpServer`), sign in ด้วย
   `Credentials`, QUIT เมื่อ connection ยังคุยกันรู้เรื่อง (server ตอบรับ/ปฏิเสธ, ตรวจไม่ผ่านก่อนพูด); คำตอบ → `ServerError`:
   หลุด → `Unavailable`, 530/534/535 → `SignInRefused`, 4xx (MAIL/RCPT/หลังข้อความ/AUTH 454) → `Unavailable`, 5xx/
   Unsupported/Unsendable/TooLarge → `Refused`, อ่านไม่ออก → `Garbled`, ไม่มีคำตอบหลังข้อความ → `SendError::Uncertain`;
   `file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
-  (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND (ไม่มี Sent ก็สร้าง) สำเนา `adding_bcc` พร้อม `\Seen` ลงวันที่จาก Date
+  (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND (ไม่มี Sent ก็สร้าง) สำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) พร้อม `\Seen` ลงวันที่จาก Date
 - **watch (`ImapWatch<D: Dial>`)** — connection ของตัวเอง (dial เมื่อเริ่ม บน thread ของ watch), ลงทะเบียน `HangUp` กับ
   `WatchHandle`; LIST หา Inbox (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) และ mailbox อื่นที่ sync อ่าน →
   EXAMINE → บอกข่าวของ scope หนึ่งครั้ง (เมลที่มาระหว่าง pass อ่าน mailbox กับ watch เริ่มอยู่ในนั้นแล้ว IDLE ไม่บอก) →

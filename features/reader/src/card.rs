@@ -5,7 +5,7 @@
 use std::f32::consts::PI;
 
 use ore_core::adding::Reconnection;
-use ore_core::{Account, Address, Attachment, Message, MessageId, ServerError};
+use ore_core::{Account, Address, Message, MessageId, ServerError};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
@@ -245,11 +245,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
             content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
         }
     }
-    let files: Vec<&Attachment> = message.files().collect();
-    if !files.is_empty() {
-        content = content.child(files::chips(host, id, &files, scheme));
-    }
-    content
+    content.children(files::view(host, message, files::Room::CARD, scheme))
 }
 
 /// The start of what `message` says, where its body can't be had, as large as the body would be.
@@ -275,13 +271,15 @@ pub(crate) fn loading(message: MessageId, scheme: &Scheme) -> El {
 
 /// Why `message`'s server couldn't give its body, and the way to have it after all: Reconnect…
 /// when the server no longer lets its account in, which asking again can't change, and the
-/// account signs in with something Ore keeps; Try Again otherwise. Once the account signs in
-/// again, the body comes on its own.
+/// account signs in with something Ore keeps; none when it never will be given (it is gone, or
+/// larger than Ore reads); Try Again otherwise. Once the account signs in again, the body comes on
+/// its own.
 pub(crate) fn download_failed<H: ReaderHost>(host: &H, message: &Message, why: &ServerError, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let id = message.id;
     let reconnects = |account: &&Account| why.wants_sign_in() && Reconnection::of(account).is_some();
-    let (said, action) = match host.store().account(message.account).filter(reconnects) {
+    let failed = Callout::warning();
+    let failed = match host.store().account(message.account).filter(reconnects) {
         Some(account) => {
             let said = format!("Couldn’t download this message. {why} Reconnect {} to read it.", account.email);
             let account = account.id;
@@ -290,7 +288,10 @@ pub(crate) fn download_failed<H: ReaderHost>(host: &H, message: &Message, why: &
                 .on_press(move |host: &mut H| host.reconnect(account))
                 .build(k)
                 .key(format!("reader-reconnect-{}", id.0));
-            (said, reconnect)
+            failed.description(said).trailing(reconnect)
+        }
+        None if matches!(why, ServerError::Refused(_)) => {
+            failed.description(format!("Couldn’t download this message. {why}"))
         }
         None => {
             let again = Button::new("Try Again")
@@ -298,10 +299,10 @@ pub(crate) fn download_failed<H: ReaderHost>(host: &H, message: &Message, why: &
                 .on_press(move |host: &mut H| host.download_again(id))
                 .build(k)
                 .key(format!("reader-download-again-{}", id.0));
-            (format!("Couldn’t download this message. {why}"), again)
+            failed.description(format!("Couldn’t download this message. {why}")).trailing(again)
         }
     };
-    Callout::warning().description(said).trailing(action).build(k).key(format!("reader-download-failed-{}", id.0))
+    failed.build(k).key(format!("reader-download-failed-{}", id.0))
 }
 
 /// Why `message`'s pictures from the web don't show, and the button that loads them.

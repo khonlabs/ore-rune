@@ -24,6 +24,16 @@ const MAX_WORD_BYTES: usize = 39;
 /// Linear in the length of `value`, however many unclosed `=?` it holds: each scan for the end of
 /// an encoded text is reused by the probes that start inside it.
 pub fn decode(value: &str) -> Cow<'_, str> {
+    decode_in(Place::Text, value)
+}
+
+/// [`decode`], of a parameter's value, where some mailers leave a file name's spaces as they are
+/// (`=?UTF-8?Q?my file.pdf?=`), which ends a word anywhere else.
+pub fn decode_parameter(value: &str) -> Cow<'_, str> {
+    decode_in(Place::Parameter, value)
+}
+
+fn decode_in(place: Place, value: &str) -> Cow<'_, str> {
     if !value.contains("=?") {
         return Cow::Borrowed(value);
     }
@@ -35,7 +45,7 @@ pub fn decode(value: &str) -> Cow<'_, str> {
     let mut copied = 0;
     let mut index = 0;
     while index < bytes.len() {
-        let Some(word) = Word::at(bytes, index, &mut scan) else {
+        let Some(word) = Word::at(bytes, index, place, &mut scan) else {
             index += 1;
             continue;
         };
@@ -125,6 +135,15 @@ impl<'v> Pending<'v> {
     }
 }
 
+/// What an encoded-word stands in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// A header's text, words with whitespace between them.
+    Text,
+    /// A parameter's value, which quotes hold together.
+    Parameter,
+}
+
 /// One encoded-word, decoded to bytes.
 struct Word<'v> {
     /// Without an RFC 2231 `*language` suffix.
@@ -134,20 +153,20 @@ struct Word<'v> {
     end: usize,
 }
 
-/// Where the first `?=` or whitespace at or after `start` is: an encoded text runs to its `?=`, and
-/// never holds whitespace.
+/// Where an encoded text that starts at `start` ends: at its `?=`, or before what it can't hold,
+/// whitespace in a header's text and the start of another word in a parameter's value.
 #[derive(Clone, Copy)]
 struct TextScan {
     start: usize,
     end: usize,
-    /// `end` is the `?` of a `?=`. Otherwise it is whitespace or the end of the input, and no
-    /// encoded text starting between `start` and `end` closes.
+    /// `end` is the `?` of a `?=`. Otherwise it is what an encoded text can't hold or the end of the
+    /// input, and no encoded text starting between `start` and `end` closes.
     closes: bool,
 }
 
 impl<'v> Word<'v> {
     /// The encoded-word starting at `start`, if one does.
-    fn at(bytes: &'v [u8], start: usize, scan: &mut Option<TextScan>) -> Option<Self> {
+    fn at(bytes: &'v [u8], start: usize, place: Place, scan: &mut Option<TextScan>) -> Option<Self> {
         let rest = bytes.get(start..)?;
         let after_prefix = rest.strip_prefix(b"=?")?;
         // charset[*language] runs to the next "?": at the latest the one of the next "=?", so the
@@ -167,7 +186,7 @@ impl<'v> Word<'v> {
         let text_start = rest;
         let current = match *scan {
             Some(previous) if previous.start <= text_start && text_start <= previous.end => previous,
-            _ => *scan.insert(TextScan::from(bytes, text_start)),
+            _ => *scan.insert(TextScan::from(bytes, text_start, place)),
         };
         if !current.closes {
             return None;
@@ -186,13 +205,16 @@ impl<'v> Word<'v> {
 }
 
 impl TextScan {
-    fn from(bytes: &[u8], start: usize) -> Self {
-        let mut index = start;
-        while index < bytes.len() {
-            match bytes[index] {
-                b' ' | b'\t' | b'\r' | b'\n' => return Self { start, end: index, closes: false },
-                b'?' if bytes.get(index + 1) == Some(&b'=') => return Self { start, end: index, closes: true },
-                _ => index += 1,
+    fn from(bytes: &[u8], start: usize, place: Place) -> Self {
+        for end in start..bytes.len() {
+            match (&bytes[end..], place) {
+                ([b'?', b'=', ..], _) => return Self { start, end, closes: true },
+                // Base64's padding before the `?=`.
+                ([b'=', b'?', b'=', ..], _) => {}
+                ([b' ' | b'\t' | b'\r' | b'\n', ..], Place::Text) | ([b'=', b'?', ..], Place::Parameter) => {
+                    return Self { start, end, closes: false };
+                }
+                _ => {}
             }
         }
         Self { start, end: bytes.len(), closes: false }

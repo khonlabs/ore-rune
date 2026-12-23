@@ -139,7 +139,7 @@ impl Setup {
             }
         }
         let remote = self.remote;
-        self.bodies.refresh(&mut self.disk, shown, &[], |_| remote);
+        self.bodies.refresh(&mut self.disk, shown, &[], |_| None, |_| remote);
         self.pages.refresh(&mut self.bodies, shown, 1.0, |_| remote)
     }
 
@@ -257,9 +257,12 @@ fn a_link_followed_is_checked_by_the_reader_and_a_menu_is_the_messages() {
     let href = Href::parse("https://shop.example/sale").expect("a link");
     let (_, heard) = s.say(message, 0, PageEvent::Link(href.clone()));
     assert_eq!(heard, [Heard::Follow { message, window: ColorScheme::Light, href }]);
-    let menu = PageEvent::Menu { x: 40.0, y: 10.0, link: None, selection: String::new() };
-    let (_, heard) = s.say(message, 0, menu);
-    assert_eq!(heard, [Heard::Menu { message, at: PointerPress { x: 340.0, y: 130.0 } }]);
+    // Over its logo, which the message carries, and beside its pictures.
+    for (id, picture) in [(Some(SourceId(0)), Some(ImageSource::Attached("logo".to_owned()))), (None, None)] {
+        let menu = PageEvent::Menu { x: 40.0, y: 10.0, link: None, picture: id, selection: String::new() };
+        let (_, heard) = s.say(message, 0, menu);
+        assert_eq!(heard, [Heard::Menu { message, picture, at: PointerPress { x: 340.0, y: 130.0 } }]);
+    }
 }
 
 #[test]

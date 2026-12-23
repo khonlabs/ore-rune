@@ -5,20 +5,21 @@
 use std::collections::HashMap;
 
 use ore_core::MessageId;
+use ore_core::search::Needle;
 
 /// Words to cut excerpts around and the messages to cut them from: what the list asks the host
 /// for ([`MessageListHost::cut_excerpts`](crate::MessageListHost::cut_excerpts)), and hands back
 /// with what was cut ([`excerpts_cut`](crate::excerpts_cut)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExcerptRequest {
-    words: Vec<String>,
+    words: Vec<Needle>,
     messages: Vec<MessageId>,
 }
 
 impl ExcerptRequest {
     /// What to cut each excerpt around: from just before the first of them, as
     /// [`excerpt`](ore_core::search::excerpt) cuts it.
-    pub fn words(&self) -> &[String] {
+    pub fn words(&self) -> &[Needle] {
         &self.words
     }
 
@@ -27,10 +28,21 @@ impl ExcerptRequest {
     }
 }
 
+/// What has come of a result's excerpt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Round<'a> {
+    /// It is still to be cut.
+    Coming,
+    /// The words are in the body, and this is round them.
+    Words(&'a str),
+    /// The body doesn't hold the words.
+    Nothing,
+}
+
 /// The excerpts asked for and cut around one search's words.
 #[derive(Debug, Default)]
 pub(crate) struct Excerpts {
-    words: Vec<String>,
+    words: Vec<Needle>,
     excerpts: HashMap<MessageId, Excerpt>,
 }
 
@@ -47,7 +59,7 @@ impl Excerpts {
     /// around other words are let go. `None` when there is nothing new to ask.
     pub(crate) fn ask(
         &mut self,
-        words: &[String],
+        words: &[Needle],
         messages: impl IntoIterator<Item = MessageId>,
     ) -> Option<ExcerptRequest> {
         if self.words != words {
@@ -64,28 +76,25 @@ impl Excerpts {
         (!asked.is_empty()).then(|| ExcerptRequest { words: words.to_vec(), messages: asked })
     }
 
-    /// Takes in what was cut for `request`, an excerpt or `None` for each of its messages. True
-    /// when a row has an excerpt to show for it.
+    /// Takes in what was cut for `request`, an excerpt or `None` for each of its messages. False
+    /// when it is around words no longer looked for, and is let go.
     pub(crate) fn cut(&mut self, request: ExcerptRequest, cut: Vec<Option<String>>) -> bool {
         if request.words != self.words {
             return false;
         }
-        let mut shows = false;
-        for (message, excerpt) in request.messages.into_iter().zip(cut) {
-            shows |= excerpt.is_some();
-            self.excerpts.insert(message, Excerpt::Cut(excerpt));
-        }
-        shows
+        self.excerpts.extend(request.messages.into_iter().zip(cut.into_iter().map(Excerpt::Cut)));
+        true
     }
 
-    /// `message`'s excerpt around `words`, once cut.
-    pub(crate) fn get(&self, words: &[String], message: MessageId) -> Option<&str> {
-        if self.words != words {
-            return None;
+    /// What has come of `message`'s excerpt around `words`; there is none to come around no words.
+    pub(crate) fn get(&self, words: &[Needle], message: MessageId) -> Round<'_> {
+        if words.is_empty() {
+            return Round::Nothing;
         }
-        match self.excerpts.get(&message)? {
-            Excerpt::Cut(Some(excerpt)) => Some(excerpt),
-            Excerpt::Cut(None) | Excerpt::Asked => None,
+        match self.excerpts.get(&message).filter(|_| self.words == words) {
+            None | Some(Excerpt::Asked) => Round::Coming,
+            Some(Excerpt::Cut(Some(excerpt))) => Round::Words(excerpt),
+            Some(Excerpt::Cut(None)) => Round::Nothing,
         }
     }
 

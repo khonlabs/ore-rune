@@ -112,13 +112,56 @@ mod pasting {
     }
 
     #[test]
+    fn a_picture_copied_in_a_browser_goes_in_as_the_picture_not_as_its_address() {
+        // WebKit's Copy Image puts the address beside the picture; Chrome's, an `<img>` of it.
+        let address = "https://ore.example/cat.png";
+        let img = format!("<meta charset='utf-8'><img src=\"{address}\"/>");
+        let copied = ClipboardContent::new(address).with_image(screenshot());
+        for copied in [copied.clone(), copied.with_html(img), ClipboardContent::new("\n").with_image(screenshot())] {
+            let mut rt = writing_in_the_message();
+            rt.paste_content(copied);
+            settle(&mut rt);
+            assert_eq!(only(&rt).draft.text, "Here: [image: image.png]");
+        }
+    }
+
+    #[test]
+    fn an_address_copied_out_of_a_sheet_goes_in_as_the_words_it_is() {
+        let cell = "<table><tr><td>https://ore.example</td></tr></table>";
+        let mut rt = writing_in_the_message();
+        rt.paste_content(ClipboardContent::new("https://ore.example").with_html(cell).with_image(screenshot()));
+        settle(&mut rt);
+        assert_eq!(only(&rt).draft.text, "Here: https://ore.example");
+        assert!(only(&rt).draft.pictures.is_empty());
+    }
+
+    #[test]
+    fn what_is_pasted_in_a_header_field_attaches() {
+        for field in [Field::To, Field::Cc, Field::Bcc, Field::Subject] {
+            let mut rt = writing_new();
+            rt.update(|host, _| {
+                let id = host.dock.composers()[0].id;
+                host.dock.writing_mut(id).unwrap().focus(field);
+            });
+            settle(&mut rt);
+            rt.paste_content(ClipboardContent::new("plan.pdf").with_files([PathBuf::from("/tmp/plan.pdf")]));
+            rt.paste_content(ClipboardContent::new("").with_image(screenshot()));
+            settle(&mut rt);
+            let [(_, paths)] = rt.state.file_reads.as_slice() else { panic!("{field:?}: one batch read") };
+            assert_eq!(paths, &[PathBuf::from("/tmp/plan.pdf")]);
+            let writing = only(&rt);
+            assert_eq!(writing.draft.files.len(), 1, "{field:?}: the screenshot, a file there");
+            assert_eq!(writing.edit(field).text, "", "{field:?} holds only words");
+        }
+    }
+
+    #[test]
     fn files_pasted_are_read_to_be_set_or_attached() {
         let mut rt = writing_in_the_message();
         rt.paste_content(ClipboardContent::new("cat.png").with_files([PathBuf::from("/tmp/cat.png")]));
         settle(&mut rt);
         let [(_, paths)] = rt.state.file_reads.as_slice() else { panic!("one batch read") };
         assert_eq!(paths, &[PathBuf::from("/tmp/cat.png")]);
-        assert_eq!(only(&rt).coming[0].into, crate::writing::Place::Text);
         assert!(!only(&rt).draft.text.contains("cat.png"), "not its name as words");
     }
 

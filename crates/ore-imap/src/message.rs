@@ -1,13 +1,10 @@
-//! The messages of the chosen mailbox, named by UID: finding them, reading them, flagging,
-//! moving and deleting them, and filing new ones. A set of UIDs too long for a line a server reads
-//! goes in as many commands as it takes ([`UidSet::per_command`]).
+//! The messages of the chosen mailbox, named by UID: finding them, reading them, flagging, moving
+//! and deleting them. A set of UIDs too long for a line a server reads goes in as many commands as
+//! it takes ([`UidSet::per_command`]).
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io::{Read, Write};
-
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 use crate::command::Command;
 use crate::response::{Code, Data, Fetch};
@@ -35,14 +32,6 @@ pub struct Moved {
     pub validity: u32,
     /// Each UID moved, with the one its message has now.
     pub uids: Vec<(u32, u32)>,
-}
-
-/// The UID an append gave the message it filed, where the server says (UIDPLUS).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Appended {
-    /// The UIDVALIDITY of the mailbox it went to.
-    pub validity: u32,
-    pub uid: u32,
 }
 
 impl<S: Read + Write> Client<S> {
@@ -157,31 +146,8 @@ impl<S: Read + Write> Client<S> {
     }
 
     /// Runs what `command` writes for each part of `uids` one command names, in turn.
-    fn run_on(&mut self, uids: &UidSet, command: impl Fn(&str) -> Command) -> Result<(), Error> {
+    fn run_on(&mut self, uids: &UidSet, command: impl Fn(&str) -> Command<'static>) -> Result<(), Error> {
         uids.per_command().try_for_each(|set| self.run(&command(&set.to_string())).map(drop))
-    }
-
-    /// Files `message`, its RFC 5322 source, in `mailbox` flagged `flags`, dated `date` when
-    /// given (when it was received, as the server sorts by).
-    pub fn append(
-        &mut self,
-        mailbox: &[u8],
-        flags: &[&str],
-        date: Option<Timestamp>,
-        message: &[u8],
-    ) -> Result<Option<Appended>, Error> {
-        let mut command = Command::new("APPEND").string(mailbox);
-        if !flags.is_empty() {
-            command = command.arg(&format!("({})", flags.join(" ")));
-        }
-        if let Some(date) = date {
-            command = command.arg(&format!("\"{}\"", internal_date(date)));
-        }
-        let answer = self.run(&command.literal(message))?;
-        Ok(match answer.done.code {
-            Some(Code::AppendUid { validity, uid }) => Some(Appended { validity, uid }),
-            _ => None,
-        })
     }
 }
 
@@ -189,11 +155,6 @@ impl<S: Read + Write> Client<S> {
 fn moved(code: &Code) -> Option<Moved> {
     let Code::CopyUid { validity, from, to } = code else { return None };
     Some(Moved { validity: *validity, uids: from.uids().zip(to.uids()).collect() })
-}
-
-/// `date` as INTERNALDATE writes it: ` 7-Jul-1996 02:44:25 +0000`.
-fn internal_date(date: Timestamp) -> String {
-    date.to_zoned(TimeZone::UTC).strftime("%e-%b-%Y %H:%M:%S %z").to_string()
 }
 
 #[cfg(test)]

@@ -32,9 +32,30 @@ fn base64_decodes_sloppy_mail() {
     assert_eq!(decode_base64(b"QU!J D\nRA=="), b"ABCD");
 }
 
+/// What a virus scanner or a list adds under a file's base64 is not part of the file.
+#[test]
+fn a_footer_below_base64_is_not_part_of_the_file() {
+    let file = decode_base64(b"UEsDBBQAAAAIAA==");
+    let footer = "\r\n\r\n_______________________________\r\nThis email was scanned by Example AV.\r\n";
+    assert_eq!(decode_base64(format!("UEsDBBQAAAAIAA=={footer}").as_bytes()), file);
+    // Chunks padded apart go on, indented or not.
+    assert_eq!(decode_base64(b"QQ==\r\n\r\n  QQ==\r\n"), b"AA");
+}
+
 #[test]
 fn base64_counts_match_decoding() {
-    for encoded in ["JVBERi0x\r\nLjQ=", "QQ==QQ==", "QUJD", "QUJ", "QU", "Q", "", "QU!J D\nRA==", "4LiB4Liy4Lij"] {
+    for encoded in [
+        "JVBERi0x\r\nLjQ=",
+        "QQ==QQ==",
+        "QUJD",
+        "QUJ",
+        "QU",
+        "Q",
+        "",
+        "QU!J D\nRA==",
+        "4LiB4Liy4Lij",
+        "QQ==\r\nScanned by Example AV.",
+    ] {
         let bytes = encoded.as_bytes();
         assert_eq!(TransferEncoding::Base64.decoded_len(bytes), decode_base64(bytes).len(), "{encoded:?}");
     }
@@ -66,6 +87,14 @@ fn encodings_are_named_without_case() {
     assert_eq!(TransferEncoding::from_header(Some("Quoted-Printable")), TransferEncoding::QuotedPrintable);
     assert_eq!(TransferEncoding::from_header(Some("8bit")), TransferEncoding::Identity);
     assert_eq!(TransferEncoding::from_header(None), TransferEncoding::Identity);
+}
+
+/// Some mailers write more than the one word an encoding is.
+#[test]
+fn an_encoding_is_named_whatever_stands_around_it() {
+    for value in ["base64;", "\"base64\"", "base64 (RFC 2045)", "Base64\t"] {
+        assert_eq!(TransferEncoding::from_header(Some(value)), TransferEncoding::Base64, "{value:?}");
+    }
 }
 
 #[test]

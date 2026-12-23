@@ -142,9 +142,9 @@ impl Scheme {
         }
     }
 
-    /// The tint that stands for `name`, a sender's address or a kind of file: the same one however
-    /// the name is cased, on every launch and every computer, so that what it stands for is known
-    /// by its colour wherever it shows.
+    /// The tint that stands for `name`, such as a sender's address: the same one however the name is
+    /// cased, on every launch and every computer, so that what it stands for is known by its colour
+    /// wherever it shows.
     pub fn tint_of(&self, name: &str) -> Tint {
         // FNV-1a over the name's bytes, folded to ASCII lower case.
         const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -153,6 +153,17 @@ impl Scheme {
         let hash = name.trim().bytes().fold(OFFSET, fold);
         let which = usize::try_from(hash % TINTS as u64).unwrap_or(0);
         self.tints[which]
+    }
+
+    /// The tint that stands for files with `extension`: the colour people know a kind by, where
+    /// they know it by one, as a sheet is green and a PDF red wherever its files show. Any other
+    /// kind takes one as a name does.
+    pub fn tint_of_kind(&self, extension: &str) -> Tint {
+        let known = |(_, extensions): &&(usize, &[&str])| extensions.iter().any(|e| e.eq_ignore_ascii_case(extension));
+        match KINDS.iter().find(known) {
+            Some(&(tint, _)) => self.tints[tint],
+            None => self.tint_of(extension),
+        }
     }
 
     /// What fills the window behind everything: the window's own grey round panes set apart, the
@@ -198,12 +209,30 @@ impl Pages {
     }
 }
 
-/// How many colours faces take between them.
+/// How many colours faces and kinds of file take between them.
 const TINTS: usize = 8;
 
-/// The colours of one person's face: a disc of `fill`, one flat colour, their initials on it in
-/// `ink`. Vivid enough to tell one sender from the next at a glance down the list, in either
-/// appearance.
+/// Which of [`Tint::HUES`] the kinds of file take that people know by a colour, by extension.
+const KINDS: [(usize, &[&str]); 7] = [
+    // Coral: pages as they print.
+    (0, &["pdf"]),
+    // Amber: slides.
+    (1, &["key", "odp", "pot", "potx", "pps", "ppsx", "ppt", "pptx"]),
+    // Green: sheets.
+    (2, &["csv", "numbers", "ods", "tsv", "xls", "xlsm", "xlsx"]),
+    // Sky: writing.
+    (4, &["doc", "docm", "docx", "odt", "pages", "rtf"]),
+    // Indigo: files packed into one.
+    (5, &["7z", "bz2", "gz", "rar", "tar", "tgz", "xz", "zip"]),
+    // Violet: pictures.
+    (6, &["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp"]),
+    // Rose: sound and film.
+    (7, &["aac", "aiff", "avi", "flac", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "ogg", "wav", "webm"]),
+];
+
+/// The colours of one person's face, or of a kind of file: a disc or a tile of `fill`, one flat
+/// colour, the initials or the extension on it in `ink`. Vivid enough to tell one sender from the
+/// next at a glance down the list, in either appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tint {
     pub fill: Color,
@@ -211,7 +240,7 @@ pub struct Tint {
 }
 
 impl Tint {
-    /// The hues the faces take, in degrees round OKLCH's wheel: coral, amber, green, teal, sky,
+    /// The hues they take, in degrees round OKLCH's wheel: coral, amber, green, teal, sky,
     /// indigo, violet, rose.
     const HUES: [f32; TINTS] = [30.0, 70.0, 150.0, 190.0, 235.0, 275.0, 310.0, 355.0];
 

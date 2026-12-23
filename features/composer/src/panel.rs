@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 use crate::dock::{Composer, ComposerId, Dock, Seat, Stage};
 use crate::leaving::close;
-use crate::{ComposerHost, Layers, fields, keys, preparing, sheet};
+use crate::{ComposerHost, Layers, dropping, fields, files, keys, preparing, sheet};
 
 /// The message's least height in lines: enough to fill a composer in the corner below its
 /// fields, so a press anywhere there lands in it.
@@ -20,6 +20,11 @@ const MINIMIZED_WIDTH: f32 = 30.0 * space::GRID;
 /// The narrowest a minimized composer gets where room is short: its title cut short, its buttons
 /// whole.
 const MINIMIZED_MIN_WIDTH: f32 = 15.0 * space::GRID;
+/// The least height of what is written in, which scrolls: a few lines under its fields. Where the composer is
+/// shorter than all it holds, this gives its room up first, down to that, and the files after.
+const LEAST_PAGE: f32 = 18.0 * space::GRID;
+/// How much sooner that gives its room up than the files do.
+const PAGE_YIELDS: f32 = 1000.0;
 /// The space between composers side by side.
 const GAP: f32 = space::MD;
 /// The title bar's height: a large control's.
@@ -208,18 +213,15 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                     .on_key_preview(move |host: &mut H, ev: &rune::KeyEvent, tx: &mut Tx| {
                         keys::on_key(host, id, ev, tx)
                     })
-                    .child(message.grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
+                    .child(message.grow(1.0).shrink_by(PAGE_YIELDS).min_h(LEAST_PAGE).scroll(ScrollSpec::default()))
                     .children(sheet::foot(host, id, writing, scheme, layer))
             }
-            Stage::Preparing(preparing) => {
-                panel.child(preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k))
-            }
+            Stage::Preparing(preparing) => panel
+                .child(preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(0.0))
+                .children(files::shelf::view(host, id, scheme)),
         };
     }
-    if composer.writing().is_some() {
-        panel = sheet::takes_files::<H>(panel, id, composer.dropping, k);
-    }
-    k.elevate(panel, &k.elevation.floating)
+    k.elevate(dropping::frame::<H>(panel, id, composer.held, k), &k.elevation.floating)
 }
 
 /// Clicking the bar itself minimizes or expands the composer, as the title bars it imitates do.

@@ -4,9 +4,13 @@
 //! A change's notice closes on its own once it has been up a while, though not while the pointer
 //! rests on it or the window is hidden, and the next change's takes its place. A message's being
 //! sent is told for as long as it is held, which the app ends; a problem stays until the person
-//! closes it, and those that come up together are told of as one. rune-kit's [`ToastStack`] keeps
-//! the time. A notice is said where it comes up, a clock at hand or not, and shows from the next
-//! poll, which runs before the frame that follows draws.
+//! closes it, and those that come up together are told of as one; a file that came late stays until
+//! they open it or close it. rune-kit's [`ToastStack`] keeps the time. A notice is said where it
+//! comes up, a clock at hand or not, and shows from the next poll, which runs before the frame that
+//! follows draws.
+
+use std::borrow::Cow;
+use std::path::PathBuf;
 
 use ore_core::{Action, MailStore};
 use rune_kit::{ToastEffect, ToastEvent, ToastPage, ToastStack};
@@ -25,15 +29,23 @@ pub(crate) enum Notice {
     Sending { change: ChangeId },
     /// What was done that can't be taken back ("Unsubscribed from Acme"), a sentence.
     Done(String),
+    /// A file the person asked to open or print, named `name`, came once they had gone on to
+    /// something else ("“Plan.pdf” is ready"): it opens from here, at `path`.
+    Ready { what: String, name: String, path: PathBuf },
     /// What went wrong, a sentence.
     Problem(String),
 }
 
 impl Notice {
+    /// Says the file named `name`, at `path`, is ready to open.
+    pub(crate) fn ready(name: String, path: PathBuf) -> Self {
+        Self::Ready { what: format!("“{name}” is ready"), name, path }
+    }
+
     /// What it says.
     pub(crate) fn text(&self) -> &str {
         match self {
-            Self::Changed { what, .. } => what,
+            Self::Changed { what, .. } | Self::Ready { what, .. } => what,
             Self::Sending { .. } => "Sending…",
             Self::Problem(why) | Self::Done(why) => why,
         }
@@ -43,23 +55,26 @@ impl Notice {
     pub(crate) fn change(&self) -> Option<ChangeId> {
         match self {
             Self::Changed { change, .. } | Self::Sending { change } => Some(*change),
-            Self::Problem(_) | Self::Done(_) => None,
+            Self::Problem(_) | Self::Done(_) | Self::Ready { .. } => None,
         }
     }
 
-    /// Notices of one kind take each other's place: a change and a problem show at most.
-    fn kind(&self) -> &'static str {
+    /// Notices of one kind take each other's place: a change and a problem show at most, and one for
+    /// each file that is ready.
+    fn kind(&self) -> Cow<'static, str> {
         match self {
-            Self::Changed { .. } | Self::Sending { .. } | Self::Done(_) => "change",
-            Self::Problem(_) => "problem",
+            Self::Changed { .. } | Self::Sending { .. } | Self::Done(_) => "change".into(),
+            Self::Ready { path, .. } => format!("ready {}", path.display()).into(),
+            Self::Problem(_) => "problem".into(),
         }
     }
 
-    /// How long it stays up; a message sent stays while it is held, and a problem until closed.
+    /// How long it stays up; a message sent stays while it is held, and a problem and a file that is
+    /// ready until closed.
     fn secs(&self) -> Option<f64> {
         match self {
             Self::Changed { .. } | Self::Done(_) => Some(CHANGE_SECS),
-            Self::Sending { .. } | Self::Problem(_) => None,
+            Self::Sending { .. } | Self::Ready { .. } | Self::Problem(_) => None,
         }
     }
 
@@ -94,7 +109,7 @@ impl Notices {
         }
         let said = !self.said.is_empty();
         for notice in told_together(std::mem::take(&mut self.said)) {
-            let (key, secs) = (notice.kind().to_owned(), notice.secs());
+            let (key, secs) = (notice.kind().into_owned(), notice.secs());
             self.step(ToastEvent::Shown { key, options: notice, secs, now });
         }
         self.step(ToastEvent::Tick { now }) || said

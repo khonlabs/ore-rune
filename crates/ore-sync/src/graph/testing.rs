@@ -20,6 +20,7 @@ use ore_oauth::{AccessTokens, Clock, Keep};
 use serde_json::{Value, json};
 
 use super::{GraphAccount, client};
+use crate::quota::testing::Stopwatch;
 
 /// Where upload sessions take files: a host of their own, as Outlook's are.
 pub(crate) const UPLOADS: &str = "https://uploads.outlook.test/sessions/";
@@ -84,6 +85,13 @@ struct Kept {
     draft: bool,
     /// The files added to it after it was made.
     files: Vec<File>,
+}
+
+impl Kept {
+    /// How many bytes it is kept in, with the files added to it.
+    fn size(&self) -> usize {
+        self.source.len() + self.files.iter().map(|file| file.data.len()).sum::<usize>()
+    }
 }
 
 /// A file added to a message.
@@ -195,6 +203,16 @@ impl Graph {
     /// Flags message `id` for follow-up or clears it, as another device does.
     pub fn set_flagged(&self, id: &str, flagged: bool) {
         self.lock().change(id, |kept| kept.flagged = flagged);
+    }
+
+    /// Makes message `id` a draft, as one the account is writing.
+    pub fn set_draft(&self, id: &str) {
+        self.lock().change(id, |kept| kept.draft = true);
+    }
+
+    /// Has draft `id` say `source` instead, as another device writing on in it does: it keeps its id.
+    pub fn rewrite(&self, id: &str, source: &[u8]) {
+        self.lock().change(id, |kept| kept.source = source.to_vec());
     }
 
     /// Moves message `id` to `folder`, as another device does: it keeps its id.
@@ -337,6 +355,12 @@ impl State {
         self.changes.push(Change { seq: self.seq, id: id.to_owned(), folders });
     }
 
+    /// The version message `id` is, another with each change to it.
+    fn version(&self, id: &str) -> Option<String> {
+        let last = self.changes.iter().rev().find(|change| change.id == id)?;
+        Some(format!("CQAAABYA{}", last.seq))
+    }
+
     /// Message `id` as Graph describes it, with every field Ore asks for.
     fn describe(&self, id: &str) -> Option<Value> {
         let kept = self.messages.get(id)?;
@@ -357,6 +381,7 @@ impl State {
         let header = ore_mime::headers::Headers::parse(&kept.source[..ore_mime::part::header_boundary(&kept.source).0]);
         property("String 0x1045", header.get("List-Unsubscribe").map(str::to_owned));
         property("String {00020386-0000-0000-C000-000000000046} Name List-Id", summary.list_id.clone());
+        property("Integer 0xe08", Some(kept.size().to_string()));
         let preview =
             String::from_utf8_lossy(&kept.source[ore_mime::part::header_boundary(&kept.source).1..]).trim().to_owned();
         Some(json!({
@@ -375,6 +400,7 @@ impl State {
             "hasAttachments": summary.likely_has_attachments || !kept.files.is_empty(),
             "isRead": kept.read,
             "isDraft": kept.draft,
+            "changeKey": self.version(id),
             "flag": { "flagStatus": if kept.flagged { "flagged" } else { "notFlagged" } },
             "singleValueExtendedProperties": properties,
         }))
@@ -436,6 +462,11 @@ const JSON: &str = "application/json; charset=utf-8";
 
 /// The account on `graph`, signed in with a refresh token kept in memory.
 pub(crate) fn account(graph: &Arc<Graph>) -> GraphAccount {
+    account_over(graph.clone(), Stopwatch::new())
+}
+
+/// The account on the Outlook `http` leads to, signed in as [`account`] is, whose waits `timer` counts.
+pub(crate) fn account_over(http: Arc<dyn Http>, timer: Arc<Stopwatch>) -> GraphAccount {
     struct Kept;
     impl Keep for Kept {
         fn read(&self) -> Result<Secret, ServerError> {
@@ -446,8 +477,8 @@ pub(crate) fn account(graph: &Arc<Graph>) -> GraphAccount {
         }
     }
     let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
-    let tokens = AccessTokens::new(client("ore".to_owned()), graph.clone(), Kept, clock);
-    GraphAccount::new(graph.clone(), Arc::new(tokens))
+    let tokens = AccessTokens::new(client("ore".to_owned()), http.clone(), Kept, clock);
+    GraphAccount::new(http, Arc::new(tokens), timer)
 }
 
 /// A message the account sends to Ploy, blind copied to Anan, carrying `files`, as built to go.

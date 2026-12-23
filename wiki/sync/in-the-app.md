@@ -6,7 +6,7 @@ sources:
 
 # Sync ในหน้าต่าง (`app/sync`)
 
-เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sync ปฏิทิน](../calendar/sync.md), [เมลเก่า: Load Older](older-mail.md), [ค้นบน server](server-search.md), [Conversation ที่เหลือจาก server](rest-of-conversation.md)
+เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sync ปฏิทิน](../calendar/sync.md), [เมลเก่า: Load Older](older-mail.md), [ค้นบน server](server-search.md), [ดาวน์โหลดเมลทั้งฉบับ](downloads.md), [Conversation ที่เหลือจาก server](rest-of-conversation.md)
 
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
@@ -61,35 +61,7 @@ sources:
     ก่อนเที่ยงและ talk ตอนบ่ายวันอังคาร — วันของ design review ที่ Find a Time หลบให้) และ Lunch Club
     (`lunch.club@group.calendar.demo.example`: กินข้าวทุกวันพุธ) — ID อื่นถูกปฏิเสธด้วยคำของ `NOT_FOUND`; ปฏิทินของสองคนแรกบอก
     เวลาไม่ว่างของเขา ส่วน Anan (`example.org`) ไม่ได้แชร์
-- **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
-  ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
-  แสดงหรือ composer ตอบก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย
-  ore-mime (`ParsedMessage::content`) นอก UI thread
-  - source ของเมลตามที่ server เก็บ (`Downloads::want_source`, คิว `sources` มาก่อน body ทุกฉบับเพราะผู้ใช้รออยู่) คืนเป็น
-    `Sourced` (bytes หรือเหตุผล) ไม่เก็บลง store — สำหรับ Download Message และ Forward as Attachment (`app/sources.rs`)
-  - ทุกฉบับที่ขอได้ `Downloaded` กลับเสมอ (body หรือเหตุผล): เก็บไม่ได้, หายจาก server หรือจากที่นี่ระหว่างรอคิว (`GONE`),
-    worker หยุด (`DOWNLOADS_STOPPED`) — reader และ composer ที่รอจึงไม่ค้าง
-  - เก็บ: `set_body` + `set_file` เฉพาะไฟล์ที่ header ของ server บอก — header ของ server คือความจริงของแถวและไฟล์
-    (`says_the_same` เทียบ attachments: ถ้าเอาของเมลทั้งฉบับมาแทน upsert ครั้งหน้าจะกลายเป็นเมลอื่นและ body หาย)
-  - server ที่อธิบาย MIME tree ไม่ได้ (Microsoft Graph) ให้ header ที่ไฟล์ยังไม่ list (`Attachments::Unlisted { files }`:
-    รู้แค่ว่ามีไฟล์ไหม — แถวยังแสดงคลิปได้); เมลทั้งฉบับ list ไฟล์ให้ครั้งเดียว (`MailStore::list_files` → `Listed`
-    แล้วเก็บ bytes ทุกไฟล์) และ upsert ครั้งหน้าที่ยัง `Unlisted` ไม่ลบ listing นั้น (`agrees_with`). ดึงล่วงหน้าข้ามเมลที่มีไฟล์
-    แต่ไม่รู้ขนาด (`Unlisted { files: true }`) เหมือนเมลที่ไฟล์ใหญ่
-  - ไม่ลองเลยระหว่างที่ account รอผู้ใช้ sign in ใหม่ (`State::waits_for_sign_in`: `SignedOut`, หยุดพักเพราะ `SignInRefused`)
-    — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed(STOPPED)`;
-    account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`
-  - ดึงล่วงหน้า: เมลใหม่ที่ `Syncing` ให้มาแต่ละชุด (`Turn::inserted`, เวลาเดียวกับที่บอก: [เมลใหม่](new-mail.md)) ผ่าน
-    `worth_fetching`: ไม่เกิน 15 ฉบับ, ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือไฟล์รวมเกิน 2 MB;
-    pass ที่จบสั้นไม่ดึง (server ก็คงไม่ให้) เมลใหม่ของมันรอ pass ถัดไปที่ไปถึง server (ที่มาถึงยังถูกบอกทันที)
-  - connection หลุดระหว่างดาวน์โหลด — error ที่หยุดทุกอย่าง (`stops_all`) ถูกลองใหม่เองเมื่อ sync ไปถึง server ของ account หลังจากนั้น
-    (`State::synced_at` ใหม่กว่าตอนล้ม) จึงไม่เกินครั้งละ full pass: ที่ดึงล่วงหน้าหยุดทั้งคิวแล้วต่อจากฉบับเดิม (`Downloads::cut_off`),
-    ที่ reader แสดงอยู่ถูกขอใหม่โดยไม่ต้องกด Try Again (`Bodies::forget_failed`). ที่ server ปฏิเสธเฉพาะฉบับนั้นไม่ลองเอง. ทุกที่ที่เทียบสองเวลานี้ผ่าน
-    `reached_since`: เวลาที่มาทีหลังตอนนี้คือจากก่อนนาฬิกาถูกตั้งถอย จึงไม่รอมันและไม่ถามวน
-  - ข้าง ๆ ฉบับที่เปิด (`sync/nearby`): ทุกครั้งที่ฉบับที่ reader เปิดเปลี่ยน (`Nearby::moved`) ถาม disk (`Job::WithoutBodies`)
-    ว่าแถวข้าง ๆ ข้างละไม่เกิน 2 แถว (ใกล้ก่อน ถัดลงก่อนถัดขึ้น: +1, −1, +2, −2 ตามแถวที่ list แสดงอยู่ รวมผลค้น) ฉบับไหนยังไม่มี
-    body แล้วดึงล่วงหน้า (`Wanted::Ahead`) เฉพาะที่ไฟล์ไม่ใหญ่ (`fetches_ahead`: เกณฑ์เดียวกับเมลใหม่) — เดินไปฉบับถัดไปจึงเปิดทันที
-    และเปิดได้แม้ offline; ใน Trash/Junk ก็ดึง (คนกำลังอ่านอยู่ตรงนั้น); disk ตอบไม่ได้ก็เงียบ เพราะ reader ยังดาวน์โหลดเองเมื่อแสดง
-  - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
+- **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync ด้วย worker และ session ของมันเอง: [ดาวน์โหลดเมลทั้งฉบับ](downloads.md)
 - **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
   `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail ด้วย app password → `GmailImapWatch`, Gmail → `GmailWatch` ของ
   `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ → `None`); `Watcher` ต่อ account ข้าง worker:
@@ -104,8 +76,8 @@ sources:
     watch ไม่นับใน `is_settled` (มันรอเสมอ) — test ที่ต้องการข่าวรอด้วย `until(...)`, test ที่ต้องไม่มีข่าวใช้ `DemoServer::silent()`
 - **ผู้ใช้มา หันไป และปิด (`app/sync/leaving`)** — `App::focus` → `attend(here)`: กลับมา → ทุก watch เป็น `Pace::CLOSE` (ถามทันที:
   สิ่งที่เพิ่งทำบนมือถือหรือหน้า Gmail เห็นที่นี่เลย) และ account ที่หยุดพักได้ `Reconnect`; หันไป → `Pace::EASY` และ `end_hold`:
-  สิ่งที่เปลี่ยนและ draft ที่เขียนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น
-  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_sending`) — `end_hold`, เริ่ม request และ upload ของทุก account แล้วรอทุก account
+  สิ่งที่เปลี่ยนและ draft ที่เขียนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น (draft ที่มีไฟล์ใหญ่รอจนปิด composer: [Drafts](../writing/drafts.md))
+  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_under_way`) — `end_hold`, เริ่ม request และ upload ของทุก account แล้วรอทุก account
     พร้อมกัน (`Wake::wait_past`: worker ไหนเสร็จก่อนได้งานถัดไปก่อน server ที่เงียบจึงไม่กันของ account อื่น) ไม่เกิน `CLOSE_WAIT` (3 s) จนไม่มีอะไรค้าง
     (`has_unsent`) และไม่ได้กำลังส่งอะไรให้ server (`Syncing::is_handing_over`: upload ของ draft ที่ส่งหรือทิ้งไปแล้วทิ้งสำเนาไว้บน server ซึ่งต้องลบ;
     การอ่านเมลที่สงสัยใหม่ไม่นับ); ที่ยังไม่ถูกรับอยู่ใน database และไปเมื่อเปิดครั้งหน้า. สิ่งที่ server ปฏิเสธตอนนี้ไม่มีใครให้บอกแล้ว: คืนที่นี่และ save

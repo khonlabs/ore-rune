@@ -29,6 +29,7 @@ mod asking;
 mod assist;
 mod autosave;
 mod dock;
+mod dropping;
 mod enclosed;
 mod fields;
 mod files;
@@ -55,7 +56,7 @@ use ore_core::{AccountId, Address, Document, Draft, DraftId, MailStore, MessageI
 use ore_page::Picture;
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
-use rune::El;
+use rune::{El, Tx};
 
 use autosave::{Effect, Event};
 use leaving::discard;
@@ -81,12 +82,20 @@ pub trait ComposerHost: 'static {
     /// `composer` to start from; hands them back with [`read`].
     fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool);
     /// Reads the files at `paths` off the UI thread, one after the other, for a composer to
-    /// attach; hands each back with [`attach`] as it is read.
+    /// attach; hands each back with [`attach`] as it is read. Each is read no further than
+    /// [`Dock::takes`] says as its turn comes, and one no longer waited for gives its turn to the next:
+    /// a file on a server that stopped answering holds up none of the rest once the person stops it.
     fn read_files(&mut self, batch: FileBatch, paths: Vec<std::path::PathBuf>);
+    /// Opens `file`, attached to a message being written, in the app the system opens its kind with: a copy,
+    /// as what is attached stays as it is.
+    fn open_file(&mut self, file: OutgoingAttachment, tx: &mut Tx);
     /// Keeps `draft` in Drafts as it stands, and gives the message it is filed as there, none when it
     /// couldn't be: in place of `filed`, the draft written elsewhere it was taken up from, while that
     /// is there.
     fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId>;
+    /// The person is done with draft `id` for now, its composer closed: what is kept of it can go to
+    /// its server without waiting for more.
+    fn finish_draft(&mut self, id: &DraftId);
     /// Throws draft `id` away: what is kept of it goes, here and on the server, and so does `filed`,
     /// the draft written elsewhere it was taken up from.
     fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>);
@@ -209,10 +218,13 @@ pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
     true
 }
 
-/// Keeps each draft due to be kept at `now`, but for one that left Drafts by other hands
-/// ([`follow_drafts`]). True when one was kept, or a composer began to ask: what shows changed.
+/// Puts the files that have come where they can go now, and keeps each draft due to be kept at `now`, but
+/// for one that left Drafts by other hands ([`follow_drafts`]). True when one was kept, a file went in, or
+/// a composer began to ask: what shows changed.
 pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     let asked = follow_drafts(host);
+    let open: Vec<ComposerId> = host.dock().composers().iter().map(|composer| composer.id).collect();
+    let took = open.into_iter().filter(|&id| files::take_in(host, id, now)).count() > 0;
     let due: Vec<ComposerId> = host
         .dock_mut()
         .composers_mut()
@@ -225,7 +237,7 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     for id in due {
         kept |= save(host, id);
     }
-    kept || asked
+    kept || asked || took
 }
 
 /// Whether the app may quit with nothing of what is being written lost: a message kept nowhere, or

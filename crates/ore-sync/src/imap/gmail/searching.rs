@@ -37,7 +37,8 @@ pub(super) fn search<D: Dial>(
     let read = search.cursors.get(&SyncScope::Account);
     let looked = |folder: Folder, mailbox: RemoteMailboxId, within: Option<SearchKey>| {
         let keys = std::iter::once(raw.clone()).chain(within).collect();
-        Looked { synced: synced(read, folder, &mailbox), mailbox, keys, scope: SyncScope::Account }
+        // Gmail's own words say what files are looked for.
+        Looked { synced: synced(read, folder, &mailbox), mailbox, keys, files: None, scope: SyncScope::Account }
     };
     let mut parts: Vec<(Looked, Option<Place>)> = Vec::new();
     for (folder, mailbox) in places.folders() {

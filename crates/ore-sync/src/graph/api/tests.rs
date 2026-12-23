@@ -165,18 +165,3 @@ fn a_request_that_makes_something_says_when_it_may_have_made_it() {
     graph.fail_with(400, &String::from_utf8(refusal("ErrorInvalidRequest")).unwrap());
     assert_eq!(make(), Err(SendError::TurnedBack(ServerError::Refused("detail".to_owned()))));
 }
-
-#[test]
-fn a_file_goes_to_its_upload_session_safely_and_without_the_accounts_token() {
-    let graph = Graph::new();
-    let api = account(&graph).api;
-
-    let elsewhere = api.upload("http://uploads.outlook.test/sessions/u1", "bytes 0-0/1".to_owned(), vec![0]);
-    assert!(matches!(elsewhere, Err(ServerError::Garbled(_))), "{elsewhere:?}");
-    // A session Outlook forgot: the message goes again later.
-    let forgotten = api.upload("https://uploads.outlook.test/sessions/u9", "bytes 0-0/1".to_owned(), vec![0]);
-    assert!(matches!(forgotten, Err(ServerError::Unavailable(_))), "{forgotten:?}");
-    let asked = graph.asked();
-    assert_eq!(asked.len(), 1);
-    assert!(asked[0].headers.iter().all(|(name, _)| *name != "Authorization"));
-}

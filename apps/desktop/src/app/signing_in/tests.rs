@@ -13,6 +13,7 @@ use ore_feature_settings::Page;
 use ore_feature_settings::Removal;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Error, Keychain, MemoryKeychain};
+use ore_mime::builder::Built;
 use ore_sync::{CalendarSession, Session, Transport, Watch};
 use rune::{Key, Mods, Runtime};
 
@@ -345,9 +346,9 @@ impl Session for Signed {
         self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
         self.signed_in()?;
-        self.session.save_draft(save, source)
+        self.session.save_draft(save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

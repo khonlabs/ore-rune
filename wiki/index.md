@@ -12,13 +12,14 @@
 ## Mail
 
 - [Mail format](mail/format.md) — `ore-mime`: อ่านและสร้าง RFC 5322/MIME แบบ lenient และ linear, โดเมน IDN
+- [เมลที่ผู้ส่งเขียนผิด](mail/careless-senders.md) — ใครส่งเมลไม่ตรง RFC อย่างไร และ Ore อ่านมันอย่างไรโดยไม่มีไฟล์หาย
 - [Document](mail/document.md) — HTML ในเมล → `Document` ที่แสดงได้อย่างปลอดภัย: กล่อง ตาราง CSS ลิงก์ เบอร์โทร
 - [หน้าเมลที่วาด](mail/page.md) — `ore-page` วาด `Document`, การโหลด body และรูปใน app, ขีดจำกัดของ request ไปเว็บ
 - [Original Layout](mail/original-layout.md) — เมลตามที่ผู้ส่งวาง ใน web view ของระบบที่ล็อกไว้ (ยังไม่เปิดใช้)
 - [Conversation](mail/conversation.md) — การ์ดของแต่ละข้อความ พับ/ขยาย header และเนื้อหาที่ตัด
 - [Chat](mail/chat.md) — อ่าน conversation เป็น bubble, `fresh` ตัดประวัติและ signature, transcript
 - [Avatars](mail/avatars.md) — logo ของผู้ส่ง: domain ไหนถามได้ ถามเมื่อไร และจำนานแค่ไหน
-- [ไฟล์แนบ](mail/attachments.md) — ชื่อไฟล์ที่ปลอดภัย การเปิดและบันทึก ไฟล์เสี่ยง
+- [ไฟล์แนบ](mail/attachments.md) — ชื่อไฟล์ที่ปลอดภัย การเปิด บันทึก และพิมพ์ ไฟล์เสี่ยง
 - [ค้นหาเมลในเครื่อง](mail/search.md) — ช่องค้น operator แบบ Gmail, filter และ excerpt
 - [แท็บของ Inbox](mail/inbox-tabs.md) — หมวด Primary/Promotions/… เดาหรืออ่านจาก Gmail อย่างไร และการจัดผู้ส่งเอง
 - [เลือกเมล](mail/selection.md) — state machine ของแถวที่เลือก, reader ที่ตามไป และ context menu
@@ -39,7 +40,8 @@
 - [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE และสำเนาใน Sent
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
-- [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, ดาวน์โหลด, watch, demo และเครื่องหมายใน sidebar
+- [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, watch, demo และเครื่องหมายใน sidebar
+- [ดาวน์โหลดเมลทั้งฉบับ](sync/downloads.md) — ใครได้ก่อน, ฉบับยาวถูกแซงได้, อ่านใหม่, ดึงล่วงหน้า และเมลที่มาเองเมื่อกลับมา online
 - [เมลเก่า: Load Older](sync/older-mail.md) — อ่านย้อนทีละ batch เมื่อ list ใกล้ท้าย
 - [ค้นบน server](sync/server-search.md) — ค้นข้าม account ทีละ part, frontier และการแปล query ของแต่ละ provider
 - [Conversation ที่เหลือจาก server](sync/rest-of-conversation.md) — เปิด conversation แล้วถาม server ครั้งเดียวว่ามีฉบับอื่นไหม
@@ -55,11 +57,13 @@
 
 ## Storage
 
-- [เมลบน disk](storage/database.md) — journal, SQLite schema, disk thread, ค้นใน body และการลบไม่ให้เหลือร่องรอย
+- [เมลบน disk](storage/database.md) — journal, SQLite, disk thread, ค้นใน body, Ore ตัวเดียวต่อไฟล์ และการลบไม่ให้เหลือร่องรอย
+- [schema ของไฟล์เมล](storage/schema.md) — แต่ละตารางและ column เก็บอะไร มาจาก migration ไหน และทำไม
 
 ## Writing
 
-- [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — คำตอบเริ่มจากอะไร รูปแบบข้อความ รูป ไฟล์แนบ `mailto:` และ Drafts ใน store
+- [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — คำตอบเริ่มจากอะไร รูปแบบข้อความ คำถามก่อนส่ง `mailto:` Drafts ใน store และการ upload
+- [ไฟล์และรูปในข้อความ](writing/files.md) — แนบและวางรูปอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
 - [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore
 - [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
 - [ตั้งเวลาส่ง](writing/scheduling.md) — ตั้งใน Ore และเมลที่ตั้งไว้บน Gmail
@@ -83,6 +87,7 @@
 - [Settings และคีย์](app/settings.md) — `Choices`, ไอคอนของ app, ตารางคีย์ และคีย์บน layout ที่ไม่ใช่ละติน
 - [Menu bar](app/menu-bar.md) — เมนูของ Mac จากตารางคีย์เดียวกัน
 - [Notices](app/notices.md) — บอกว่าทำอะไรไป พร้อม Undo และอะไรผิดพลาด
+- [ออกจาก Ore](app/quitting.md) — สิ่งที่ต้องเสร็จก่อนปิด สิ่งที่ผู้ใช้เห็นระหว่างรอ และเมื่อระบบไม่รอ
 - [อัปเดต Ore](app/updates.md) — feed ที่ sign แล้ว และการใส่ update ต่อ OS
 - [ผู้ช่วย AI](app/assistant.md) — BYOK, request ต่อ provider, สรุป, แปล, เขียน และเขียนแบบฉัน
 - [แชตกับผู้ช่วย](app/assistant-chat.md) — แชตข้างเมล, เมลและไฟล์เป็น context, ประวัติ และ streaming

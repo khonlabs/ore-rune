@@ -1,9 +1,10 @@
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, Applied, Attachment, Attachments, Call, Change, ChangeSet, Draft, DraftId, Flags,
-    Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress, Provider, Reading,
-    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope, Work,
+    Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Draft, DraftId,
+    DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress,
+    Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope,
+    Work,
 };
 
 use crate::fixture;
@@ -96,6 +97,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: crate::Category::Primary,
     }
@@ -134,7 +136,13 @@ fn a_change_set_brings_mail_filed_where_its_server_files_it() {
     assert_eq!(message.preview, "What 1 says");
     assert_eq!(
         store.server_copy(one),
-        Some(&ServerCopy { reference: reference("1"), mailboxes: vec![inbox], flags: Flags::empty(), wording: None })
+        Some(&ServerCopy {
+            reference: reference("1"),
+            mailboxes: vec![inbox],
+            flags: Flags::empty(),
+            wording: None,
+            version: None
+        })
     );
 }
 
@@ -775,8 +783,13 @@ fn an_account_removed_takes_what_its_server_held_with_it() {
     );
 }
 
+/// A file `name` as part `part` of a message.
+fn attached(part: &str, name: &str) -> Attachment {
+    Attachment { part: part.to_owned(), name: name.to_owned(), size: 9, ..Attachment::default() }
+}
+
 #[test]
-fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_listed() {
+fn files_a_server_doesnt_list_are_known_once_the_message_reads_whole_and_stay_so() {
     let mut store = store();
     let mut unlisted = header("1", &["INBOX"], 10);
     unlisted.attachments = Attachments::Unlisted { files: true };
@@ -787,8 +800,10 @@ fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_l
     assert!(store.attachment(id, "2").is_err(), "nothing to keep the bytes of");
     store.take_changes();
 
-    let plan = Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), size: 9, ..Attachment::default() };
-    store.list_files(id, vec![plan.clone()]).unwrap();
+    let plan = attached("2", "plan.pdf");
+    assert!(store.may_read_more(id));
+    store.read_files(id, vec![plan.clone()]).unwrap();
+    assert!(!store.may_read_more(id), "the message says no more than it said");
     assert_eq!(store.message(id).unwrap().files().collect::<Vec<_>>(), [&plan]);
     assert_eq!(store.take_changes().messages().map(|m| m.id).collect::<Vec<_>>(), [id], "to be kept on disk");
 
@@ -797,9 +812,43 @@ fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_l
     store.apply_changes(HOME, upserts(inbox(), vec![unlisted])).unwrap();
     assert_eq!(named(&store, HOME, "1"), id);
     assert!(store.message(id).is_some_and(|message| message.is_read() && message.files().count() == 1));
+}
 
-    store.list_files(id, Vec::new()).unwrap();
-    assert_eq!(store.message(id).unwrap().files().count(), 1, "listed once, as it is");
+/// A server lists files by the structure of the message, which can't say all the message does: the
+/// logo here is one its page shows, and the scan one it leaves out.
+#[test]
+fn what_a_message_read_whole_says_of_its_files_goes_before_its_servers_list() {
+    let mut store = store();
+    let logo = attached("2", "logo.png");
+    let scan = Attachment { inline: true, ..attached("3", "scan.jpg") };
+    let mut listed = header("1", &["INBOX"], 10);
+    listed.attachments = vec![logo.clone(), scan.clone()].into();
+    store.apply_changes(HOME, upserts(inbox(), vec![listed.clone()])).unwrap();
+    let id = named(&store, HOME, "1");
+
+    let files = vec![Attachment { inline: true, ..logo }, Attachment { inline: false, ..scan }];
+    store.read_files(id, files).unwrap();
+    let shown = |store: &MailStore| store.message(id).unwrap().files().map(|f| f.name.clone()).collect::<Vec<_>>();
+    assert_eq!(shown(&store), ["scan.jpg"]);
+
+    store.apply_changes(HOME, upserts(inbox(), vec![listed])).unwrap();
+    assert_eq!(named(&store, HOME, "1"), id, "the same message");
+    assert_eq!(shown(&store), ["scan.jpg"]);
+}
+
+/// A later Ore makes more of what a server says of a message than the one that listed it first: the
+/// message is the same, its files under better names.
+#[test]
+fn a_message_whose_files_are_listed_better_is_the_same_message() {
+    let mut store = store();
+    let listed = |name: &str| Header { attachments: vec![attached("2", name)].into(), ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![listed("attachment")])).unwrap();
+    let id = named(&store, HOME, "1");
+    store.set_body(id, crate::Body::text("Here it is.")).unwrap();
+
+    store.apply_changes(HOME, upserts(inbox(), vec![listed("invoice.pdf")])).unwrap();
+    assert_eq!(named(&store, HOME, "1"), id, "with its body, and whatever the person did with it");
+    assert_eq!(store.message(id).unwrap().files().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["invoice.pdf"]);
 }
 
 #[test]
@@ -813,4 +862,71 @@ fn a_message_kept_before_mailing_lists_were_learns_its_list_when_listed_again() 
     store.apply_changes(HOME, upserts(inbox(), vec![named_by_its_server])).unwrap();
     assert_eq!(store.message(id).unwrap().list_id, list);
     assert!(store.revision() > revision, "a search by it is made again");
+}
+
+/// A draft Outlook calls "d1", in `version`, saying only whether it carries files.
+fn outlook_draft(version: &str, files: bool) -> Header {
+    Header {
+        flags: Flags::DRAFT.union(Flags::SEEN),
+        attachments: Attachments::Unlisted { files },
+        version: Some(DraftVersion::new(version)),
+        ..header("d1", &["Drafts"], 10)
+    }
+}
+
+/// [`outlook_draft`] in version 1, read here whole with nothing attached: all of it saved.
+fn draft_read() -> (MailStore, MessageId) {
+    let mut store = store();
+    let drafts = SyncScope::Mailbox(name("Drafts"));
+    store.apply_changes(HOME, upserts(drafts, vec![outlook_draft("1", false)])).unwrap();
+    let draft = named(&store, HOME, "d1");
+    store.set_body(draft, Body::text("The terms so far.")).unwrap();
+    store.read_files(draft, Vec::new()).unwrap();
+    store.take_changes();
+    (store, draft)
+}
+
+/// Outlook changes a draft in place: under its name, with nothing but its version to say so when
+/// what changed is a file attached to it.
+#[test]
+fn a_draft_changed_elsewhere_in_place_is_read_anew() {
+    let (mut store, draft) = draft_read();
+    let drafts = SyncScope::Mailbox(name("Drafts"));
+    assert!(!store.may_read_more(draft));
+
+    let applied = store.apply_changes(HOME, upserts(drafts.clone(), vec![outlook_draft("2", true)])).unwrap();
+    assert_eq!(applied, Applied::default(), "the message it was");
+    assert!(store.message(draft).unwrap().has_files(), "the file attached to it since");
+    assert!(store.may_read_more(draft));
+    assert_eq!(store.take_changes().forgotten_bodies().collect::<Vec<_>>(), [draft]);
+
+    let file = attached("2", "contract.pdf");
+    store.set_body(draft, Body::text("The final terms.")).unwrap();
+    store.read_files(draft, vec![file.clone()]).unwrap();
+    store.take_changes();
+    store.apply_changes(HOME, upserts(drafts, vec![outlook_draft("2", true)])).unwrap();
+    assert_eq!(store.message(draft).unwrap().attachments, Attachments::Read(vec![file]), "it says what it said");
+    assert!(store.take_changes().is_empty());
+}
+
+#[test]
+fn a_draft_sent_elsewhere_after_it_was_read_here_is_read_as_it_went() {
+    let (mut store, draft) = draft_read();
+    let sent = Header { flags: Flags::SEEN, version: None, ..outlook_draft("2", true) };
+    store.apply_changes(HOME, upserts(SyncScope::Mailbox(name("Drafts")), vec![sent])).unwrap();
+    assert!(store.may_read_more(draft));
+    assert_eq!(store.take_changes().forgotten_bodies().collect::<Vec<_>>(), [draft]);
+}
+
+/// Mail received comes with no version, however it is marked and filed.
+#[test]
+fn a_message_marked_or_listed_again_keeps_what_was_read_of_it() {
+    let mut store = store();
+    store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10)])).unwrap();
+    let one = named(&store, HOME, "1");
+    store.set_body(one, Body::text("Noon?")).unwrap();
+    store.take_changes();
+    let marked = Header { flags: Flags::FLAGGED, ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![marked])).unwrap();
+    assert_eq!(store.take_changes().forgotten_bodies().count(), 0);
 }

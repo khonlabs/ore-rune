@@ -1,6 +1,6 @@
 //! The notices over the foot of the window ([`Notices`](crate::app::Notices)), centred below the
 //! content beside the composers in the corner: what a change did and a message being sent, with
-//! Undo, and what went wrong, each with a close button. The newest sits lowest. Their time stands
+//! Undo, a file that is ready, with Open, and what went wrong, each with a close button. The newest sits lowest. Their time stands
 //! still while the pointer rests on them.
 
 use ore_feature_composer as composer;
@@ -43,13 +43,14 @@ pub(crate) fn layer(s: &App, scheme: &Scheme) -> Option<El> {
     )
 }
 
-/// One notice: an icon for a problem, what it says, Undo for a change, and the close button.
+/// One notice: an icon for a problem, what it says, Undo for a change or Open for a file, and the
+/// close button.
 fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
     let c = &k.c;
     let said = notice.text();
     // A problem is told at once, over what a screen reader is saying; a change in its turn.
     let role = match notice {
-        Notice::Changed { .. } | Notice::Sending { .. } | Notice::Done(_) => "status",
+        Notice::Changed { .. } | Notice::Sending { .. } | Notice::Done(_) | Notice::Ready { .. } => "status",
         Notice::Problem(_) => "alert",
     };
     let mut line = row()
@@ -81,6 +82,13 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
             undo = undo.shortcut(hint).show_shortcut();
         }
         line = line.child(undo.build(k).key(format!("notice-{id}-undo")));
+    }
+    if let Notice::Ready { .. } = notice {
+        let open = Button::new("Open")
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut App, tx: &mut Tx| s.open_ready(id, tx));
+        line = line.child(open.build(k).key(format!("notice-{id}-open")));
     }
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::GhostMuted)

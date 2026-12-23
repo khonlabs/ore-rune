@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ore_core::search::{BodyIndex, BodyTexts, excerpt};
+use ore_core::search::{BodyIndex, BodyTexts, Field, excerpt};
 use ore_core::server_search::{self, ServerHits};
 use ore_core::{
     Action, MailIntent, MailStore, MessageId, NewMessage, Scope, Selection, ServerError, fixture, selection,
@@ -213,6 +213,12 @@ pub(crate) fn host(scope: Scope) -> Host {
 }
 
 impl Host {
+    /// Keeps `body` as what `message` says, as the disk would.
+    pub(crate) fn hold(&mut self, message: MessageId, body: &str) {
+        self.bodies.insert(message, body);
+        self.texts.insert(message, body.to_owned());
+    }
+
     /// Answers every find asked, as the disk would.
     pub(crate) fn answer_finds(&mut self) {
         for asked in std::mem::take(&mut self.finds) {
@@ -226,16 +232,18 @@ impl Host {
         }
     }
 
-    /// Cuts every excerpt asked, as the disk would.
-    fn answer_excerpts(&mut self) {
+    /// Cuts every excerpt asked, as the disk would. True when a row shows something else for it.
+    pub(crate) fn answer_excerpts(&mut self) -> bool {
+        let mut shows = false;
         for request in std::mem::take(&mut self.excerpts) {
             let cut = request
                 .messages()
                 .iter()
                 .map(|m| self.texts.get(m).and_then(|text| excerpt(request.words(), text)))
                 .collect();
-            excerpts_cut(self, request, cut);
+            shows |= excerpts_cut(self, request, cut);
         }
+        shows
     }
 
     /// What the store's own search finds for `input`, with the bodies in hand.
@@ -358,8 +366,7 @@ fn new_mail_is_searched_once_its_text_is_in() {
             ..ore_core::NewMessage::default()
         })
         .unwrap();
-    host.texts.insert(new, "Two new providers this week.".to_owned());
-    host.bodies.insert(new, "Two new providers this week.");
+    host.hold(new, "Two new providers this week.");
     refresh(&mut host, 0.0);
     assert_eq!(rows(&host).len(), before, "the results stand while it is found");
     host.answer_finds();
@@ -382,11 +389,25 @@ fn rows_on_screen_show_where_their_bodies_have_the_words() {
     assert!(is_settled(&host));
     let notes = rows(&host).iter().copied().find(|m| host.store.message(*m).unwrap().subject == "Notes from the sync");
     let notes = notes.expect("the sync notes have the word in their body");
-    let shown = host.list.excerpts.get(&["providers".to_owned()], notes).expect("an excerpt");
+    let words = SearchQuery::parse("providers").shown_words(Field::Any);
+    let excerpts::Round::Words(shown) = host.list.excerpts.get(&words, notes) else { panic!("an excerpt") };
     assert!(shown.starts_with('…') && shown.contains("Providers return raw"), "{shown}");
 
     ask_excerpts(&mut host);
     assert!(host.excerpts.is_empty(), "each asked for once");
+}
+
+#[test]
+fn rows_are_drawn_again_for_a_file_to_name_and_not_for_nothing_found() {
+    for (typed, redraws) in [("providers", true), ("invoice-2569", true), ("invitation", false)] {
+        let mut host = host(Scope::AllInboxes);
+        search_for(&mut host, typed);
+        host.answer_finds();
+        host.list.visible = 0..rows(&host).len();
+        ask_excerpts(&mut host);
+        assert!(!host.excerpts.is_empty(), "{typed:?} finds mail");
+        assert_eq!(host.answer_excerpts(), redraws, "{typed:?}");
+    }
 }
 
 // The field, in a window.

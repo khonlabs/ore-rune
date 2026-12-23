@@ -71,10 +71,11 @@ impl MailStore {
         for (index, file) in draft.files.iter().enumerate() {
             self.journal.files.insert((id, part(index)), Arc::clone(&file.data));
         }
-        self.journal.bodies.insert(id, Body::text(draft.plain()));
+        self.journal.bodies.insert(id, Some(Body::text(draft.plain())));
         self.text_revision += 1;
         if let Some(reference) = receipt.kept_as.clone() {
-            let copy = ServerCopy { reference, mailboxes: vec![sent], flags: Flags::SEEN, wording: None };
+            let copy =
+                ServerCopy { reference, mailboxes: vec![sent], flags: Flags::SEEN, wording: None, version: None };
             self.keep_copy(queued.account(), id, copy);
         }
         Some(id)

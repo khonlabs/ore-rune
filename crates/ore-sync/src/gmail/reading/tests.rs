@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use ore_core::{Category, Change, Flags, Refile, RemoteMailboxId, SyncCursor, Timestamp};
+use ore_net::FetchError;
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message};
@@ -692,6 +693,12 @@ fn a_message_is_read_whole_from_its_source() {
     let api = api(&gmail);
     assert_eq!(source(&api, &RemoteRef::new(ids[0].as_str())).unwrap(), gmail.source_of(&ids[0]).unwrap());
     assert!(matches!(source(&api, &RemoteRef::new("gone")), Err(ServerError::Refused(_))));
+
+    let asked = &gmail.asked()[0];
+    assert!(asked.takes > LONGEST_SOURCE / 3 * 4, "written out in base64: {}", asked.takes);
+    gmail.cut_off(FetchError::TooLarge);
+    let refused = source(&api, &RemoteRef::new(ids[0].as_str()));
+    assert_eq!(refused, Err(ServerError::Refused("It’s larger than Ore reads.".to_owned())));
 }
 
 #[test]

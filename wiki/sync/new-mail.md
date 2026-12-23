@@ -29,7 +29,7 @@ sources:
   batch แต่เป็น summary เดียว. ครบเมื่อที่เหลือให้อ่านไม่มีเมลใหม่แล้ว (`ChangeSet::leaves_new_mail`: อ่านถึงปัจจุบัน หรือ server บอกใน
   `all_since` ว่าที่เหลือเก่ากว่า `RECENT` ซึ่งไม่มีวันถูกบอกอยู่ดี) — เมลใหม่จึงไม่รอเมลหลายสัปดาห์ที่กำลังไล่อ่าน หรือ scope อื่นของ pass; ที่เก็บไว้
   มีแต่เมลเก่ารอ pass จบ. pass จบไม่ว่าจบแบบไหนก็ให้ `arrived` ทั้งหมด — เมลอยู่ที่นี่แล้ว;
-  `inserted` ของ pass ที่จบสั้นรอ pass ถัดไปที่ไปถึง server ([ดาวน์โหลด](in-the-app.md))
+  `inserted` ของ pass ที่จบสั้นรอ pass ถัดไปที่ไปถึง server ([ดาวน์โหลด](downloads.md))
 - **app (`app/notify`)** — `Notifications` บน UI thread; `Notifier` (trait) บน worker ของมันเอง ("ore-notify"; บน Linux call
   แรกต่อ D-Bus นานได้ถึง ~2.5 s)
   - `SystemNotifier` = rune-notify (`register` identity ใน `run()` ก่อนเปิดหน้าต่าง ยกเว้น headless); `MemoryNotifier` (demo,

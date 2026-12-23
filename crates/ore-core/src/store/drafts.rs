@@ -97,7 +97,7 @@ impl MailStore {
                 self.journal.files.insert((id, part(index)), Arc::clone(&file.data));
             }
         }
-        self.journal.bodies.insert(id, Body::text(draft.plain()));
+        self.journal.bodies.insert(id, Some(Body::text(draft.plain())));
         self.text_revision += 1;
         self.drafts.insert(id, draft);
         if on_server {
