@@ -5,9 +5,9 @@
 
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
+use ore_calendar::layout::takes_whole_days;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::store::CalendarStore;
-use ore_calendar::words;
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, PointerPress, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -35,6 +35,15 @@ const DOT_RING: f32 = 1.5;
 const NARROW: f32 = 64.0;
 /// A block this wide has room for a short title and its time on one line.
 const TIME_BESIDE_TITLE: f32 = 176.0;
+/// A block this wide has room for when its event starts and ends, "09:00 – 10:30"; a narrower one
+/// for when it starts, down to the width of that.
+const START_AND_END: f32 = 72.0;
+const START: f32 = 32.0;
+/// A day of the month this wide has room for a few letters of a title after its start: a narrower
+/// one keeps to the title, which tells one event from another.
+const TIME_BEFORE_TITLE: f32 = 12.0 * space::GRID;
+/// The mark of an event's kind before its title.
+const SYMBOL: f32 = 10.0;
 
 /// An event's title: small and strong.
 pub(crate) fn title_style(kit: &Kit) -> TextStyle {
@@ -47,7 +56,8 @@ pub(crate) fn detail_style(kit: &Kit) -> TextStyle {
 }
 
 /// An event in the day and week grids, `size` points, keyed `key`: its title, its time and its
-/// place, as far as the block has room for them. Its first line is keyed [`title_key`].
+/// place, as far as the block has room for them, and to a pointer resting on it when it has none
+/// for much of its title. Its first line is keyed [`title_key`].
 pub(crate) fn block<H: CalendarHost>(
     occurrence: &Occurrence,
     look: &Look,
@@ -57,7 +67,11 @@ pub(crate) fn block<H: CalendarHost>(
     scheme: &Scheme,
     key: &str,
 ) -> El {
-    picks::<H>(block_shape(occurrence, look, size, zone, scheme, key), occurrence, look, store, zone)
+    let mut shape = block_shape(occurrence, look, size, zone, scheme, key);
+    if size[0] < NARROW {
+        shape = shape.help(format!("{}\n{}", look.title, when::start_and_end(&occurrence.time, zone)));
+    }
+    picks::<H>(shape, occurrence, look, store, zone)
 }
 
 /// A [`block`] with nothing to press.
@@ -94,7 +108,8 @@ pub(crate) fn title_key(key: &str) -> String {
 }
 
 /// The most of an event's words that fit `[width, height]`: the whole title, its time and its
-/// place; a shorter title with them; title and time; or one line. The first line is keyed
+/// place; a shorter title with them; title and time; or one line. A narrow block says when its
+/// event starts alone, or leaves the time out, rather than cut it short. The first line is keyed
 /// `first_key`.
 fn block_text(
     occurrence: &Occurrence,
@@ -108,27 +123,32 @@ fn block_text(
     let narrow = width < NARROW;
     let ink = look.ink(kit);
     let muted = look.quiet_ink(kit);
+    let start = || when::time(occurrence.time.window(zone).start, zone);
     if height < 2.0 * LINE {
         // One line: the title, and its start beside it where there's room for both.
         let mut line = row().key(first_key).w_full().gap(space::XS).child(title_text(look, title, ink, 1).shrink());
         if width >= TIME_BESIDE_TITLE {
-            let start = occurrence.time.window(zone).start;
-            line = line.child(text(when::time(start, zone)).font(detail).color(muted).truncate());
+            line = line.child(text(start()).font(detail).color(muted).truncate());
         }
         return line;
     }
     // Whole lines only: the title and the time first, then the place, then more of the title.
     let room = (height / LINE).floor() as usize;
-    let location = if look.readable && room > 2 { occurrence.event.location.trim() } else { "" };
+    let time = if width >= START_AND_END {
+        Some(when::start_and_end(&occurrence.time, zone))
+    } else {
+        (width >= START).then(start)
+    };
+    let location = if look.readable && room > 2 && time.is_some() { occurrence.event.location.trim() } else { "" };
     let details = if location.is_empty() { 1 } else { 2 };
     let title_lines = if narrow { 1 } else { room.saturating_sub(details).clamp(1, 3) };
-    let place_lines = room.saturating_sub(title_lines + 1).clamp(1, 2);
+    let place_lines = if narrow { 1 } else { room.saturating_sub(title_lines + 1).clamp(1, 2) };
     let mut lines = col()
         .w_full()
         .child(title_text(look, title, ink, title_lines).key(first_key))
-        .child(text(words::range(&occurrence.time, zone)).font(detail).color(muted).truncate());
+        .children(time.map(|time| text(time).font(detail).color(muted).truncate()));
     if !location.is_empty() {
-        lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap().max_lines(place_lines));
+        lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap_anywhere().max_lines(place_lines));
     }
     lines
 }
@@ -137,7 +157,7 @@ fn block_text(
 /// mark before it, struck through when declined.
 pub(crate) fn title_text(look: &Look, style: TextStyle, ink: Color, lines: usize) -> El {
     let mut words = text(look.title.clone()).font(style).color(ink);
-    words = if lines > 1 { words.wrap().max_lines(lines) } else { words.truncate() };
+    words = if lines > 1 { words.wrap_anywhere().max_lines(lines) } else { words.truncate() };
     if look.answer == Answer::Declined {
         words = words.strike(0, look.title.len(), None);
     }
@@ -145,7 +165,8 @@ pub(crate) fn title_text(look: &Look, style: TextStyle, ink: Color, lines: usize
         Some(symbol) => row()
             .gap(space::XS)
             .min_w(0.0)
-            .child(icon(symbol, 10.0).color(ink).mt(2.0))
+            // In the middle of the title's first line.
+            .child(icon(symbol, SYMBOL).color(ink).mt((style.line_height - SYMBOL) / 2.0))
             .child(words.grow(1.0).min_w(0.0)),
         None => words,
     }
@@ -198,7 +219,7 @@ pub(crate) fn bar_shape(
         shape = shape.child(icon(&icons::PREVIOUS, 10.0).color(muted));
     }
     shape = shape.child(title_text(look, title_style(kit), ink, 1).shrink());
-    if !occurrence.time.is_all_day() {
+    if !takes_whole_days(&occurrence.time, zone) {
         let start = occurrence.time.window(zone).start;
         shape = shape.child(text(when::time(start, zone)).font(detail_style(kit)).color(muted).truncate());
     }
@@ -209,20 +230,22 @@ pub(crate) fn bar_shape(
     look.paint(shape, kit.c.bg_base)
 }
 
-/// An event of a single day in the month, as tall as a bar: a dot of its colour, its start and its
-/// title. Only a picked one is filled, so a crowded month stays calm.
+/// An event of a single day in the month, `width` points wide and as tall as a bar: a dot of its
+/// colour, its start where there is room beside its title, and its title. Only a picked one is
+/// filled, so a crowded month stays calm.
 pub(crate) fn line<H: CalendarHost>(
     occurrence: &Occurrence,
     look: &Look,
+    width: f32,
     store: &CalendarStore,
     zone: &TimeZone,
     scheme: &Scheme,
 ) -> El {
-    picks::<H>(line_shape(occurrence, look, zone, scheme), occurrence, look, store, zone)
+    picks::<H>(line_shape(occurrence, look, width, zone, scheme), occurrence, look, store, zone)
 }
 
 /// A [`line`] with nothing to press.
-pub(crate) fn line_shape(occurrence: &Occurrence, look: &Look, zone: &TimeZone, scheme: &Scheme) -> El {
+pub(crate) fn line_shape(occurrence: &Occurrence, look: &Look, width: f32, zone: &TimeZone, scheme: &Scheme) -> El {
     let kit = &scheme.kit;
     let start = occurrence.time.window(zone).start;
     let mut shape = row()
@@ -234,9 +257,11 @@ pub(crate) fn line_shape(occurrence: &Occurrence, look: &Look, zone: &TimeZone, 
         .radius(RADIUS)
         .label(label(occurrence, look, zone))
         .role("button")
-        .child(dot(look))
-        .child(text(when::time(start, zone)).font(detail_style(kit)).color(look.quiet_ink(kit)))
-        .child(title_text(look, kit.ty.small, look.ink(kit), 1).shrink());
+        .child(dot(look));
+    if width >= TIME_BEFORE_TITLE {
+        shape = shape.child(text(when::time(start, zone)).font(detail_style(kit)).color(look.quiet_ink(kit)));
+    }
+    shape = shape.child(title_text(look, kit.ty.small, look.ink(kit), 1).shrink());
     if look.picked {
         shape = shape.fill(look.tint.alpha(FILL));
     }
@@ -272,16 +297,18 @@ pub(crate) fn across(key: String, [first, span, days]: [usize; 3], top: f32, chi
         .child(row().w_frac(fraction(span)).px(GAP).child(chip.key(key)))
 }
 
-/// What a screen reader says of an event: its title, when, the person's answer and its calendar.
+/// What a screen reader says of an event: its title, its day and time, the person's answer and its
+/// calendar, which its colour says on the page.
 pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> String {
-    let mut parts = vec![look.title.clone(), words::range(&occurrence.time, zone)];
-    match look.answer {
-        Answer::Awaiting => parts.push("awaiting your answer".to_owned()),
-        Answer::Maybe => parts.push("maybe".to_owned()),
-        Answer::Declined => parts.push("declined".to_owned()),
-        Answer::Confirmed => {}
-    }
-    parts.join(", ")
+    let answer = match look.answer {
+        Answer::Awaiting => "awaiting your answer",
+        Answer::Maybe => "maybe",
+        Answer::Declined => "declined",
+        Answer::Confirmed => "",
+    };
+    let when = when::spoken(&occurrence.time, zone);
+    let parts = [look.title.as_str(), when.as_str(), answer, look.calendar.as_str()];
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
 /// `chip`, picking its event and opening its details when pressed, and its menu when

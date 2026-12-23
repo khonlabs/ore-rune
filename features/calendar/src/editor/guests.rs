@@ -11,14 +11,27 @@ use ore_ui::{icons, space};
 use rune::{AutoComplete, El, Tx, col, row, text};
 use rune_kit::{Checkbox, IconButton, IconButtonVariant, Kit, State, TextInput};
 
-use super::sections::{Sections, section as titled};
+use super::sections::{Sections, paste, section as titled, take};
 use super::{Editor, Field, KEY, edit, find_time, suggestions};
 use crate::CalendarHost;
 use crate::actions::address;
+use crate::details::words;
 
 /// The key of the field guests are typed in, which the people suggested hang from.
 pub(super) fn field_key() -> String {
     format!("{KEY}-guests-field")
+}
+
+/// The key of that field with what it says is wrong under it.
+fn typed_key() -> String {
+    format!("{KEY}-guests-typed")
+}
+
+/// Takes the person to the field guests are typed in and what it says is wrong with them under it,
+/// wherever the editor is scrolled.
+pub(super) fn show_field(tx: &mut Tx) {
+    tx.focus(field_key(), false);
+    tx.scroll_into_view(typed_key());
 }
 
 /// The section, while the event has guests or the person may invite some; the people suggested
@@ -40,24 +53,26 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
             .label("Add guests")
             .placeholder("Add guests by email")
             .spellcheck(false)
+            .reveal_caret_on_focus(true)
             .invalid(editor.guest_error.is_some())
             .auto_complete(AutoComplete::List)
             .active_descendant(suggestions::active_row(editor))
             .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Guests))
-            .on_change(|host: &mut H, _: &mut Tx| {
-                edit(host, |editor, _| editor.guest_error = None);
-                suggestions::suggest(host);
-            })
+            .on_change(|host: &mut H, _: &mut Tx| take(host, Field::Guests))
+            .on_input_paste(|host: &mut H, content, _: &mut Tx| paste(host, Field::Guests, content.text()))
             .on_key(suggestions::key::<H>)
-            .on_submit(|host: &mut H, _: &mut Tx| edit(host, add_typed))
+            .on_submit(|host: &mut H, tx: &mut Tx| {
+                edit(host, add_typed);
+                show_field(tx);
+            })
             .build(k)
             .key(field_key());
-        parts.push(field);
+        let error = editor.guest_error.as_ref().map(|error| {
+            let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap_anywhere();
+            says.key(format!("{KEY}-guests-error"))
+        });
+        parts.push(col().key(typed_key()).w_full().gap(space::SM).child(field).children(error));
         suggestions::view::<H>(k, editor, layer);
-        if let Some(error) = &editor.guest_error {
-            let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap();
-            parts.push(says.key(format!("{KEY}-guests-error")));
-        }
     }
     if find_time::account_to_ask(editor, sections.host).is_some() {
         parts.push(find_time::button::<H>(k));
@@ -68,8 +83,8 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
     Some(titled(k, "Guests", "guests", parts))
 }
 
-/// A guest: their initials and name, then, where the person may, whether they may skip it and the
-/// button that takes them off the list.
+/// A guest: their initials and name, their address under the pointer, then, where the person may,
+/// whether they may skip it and the button that takes them off the list.
 fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bool) -> El {
     let k = sections.kit();
     let email = guest.email.clone();
@@ -80,7 +95,13 @@ fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bo
         .gap(space::SM)
         .center_y()
         .child(avatar(k, &address(guest).initials()))
-        .child(col().grow(1.0).min_w(0.0).child(text(name.clone()).font(k.ty.ui).color(k.c.text_base).truncate()));
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .help(words::who(guest))
+                .child(text(name.clone()).font(k.ty.ui).color(k.c.text_base).truncate()),
+        );
     if manages {
         let optional = guest.optional;
         let toggled = email.clone();
@@ -143,9 +164,11 @@ fn permissions<H: CalendarHost>(k: &Kit, allowed: GuestPermissions) -> El {
 }
 
 /// Types `typed` in the open editor's guests field, after what it holds, and suggests people for
-/// the guest being typed, as typing there does.
+/// the guest being typed, as a person who went there from the title and typed it does.
 pub(crate) fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
     edit(host, |editor, _| {
+        editor.fields.title.focused = false;
+        editor.fields.guests.focused = true;
         let text = format!("{}{typed}", editor.fields.guests.text);
         super::show(&mut editor.fields.guests, &text);
         editor.guest_error = None;

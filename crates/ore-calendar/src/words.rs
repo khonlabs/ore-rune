@@ -7,12 +7,20 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use crate::event::Response;
-use crate::layout::days_of;
+use crate::layout::{days_of, takes_whole_days};
 use crate::time::EventTime;
 
 /// The answers to an invitation, as Ore offers them wherever it asks whether the person is going.
 pub const ANSWERS: [(&str, Response); 3] =
     [("Yes", Response::Accepted), ("Maybe", Response::Tentative), ("No", Response::Declined)];
+
+/// An event's `title`, or what one without is called.
+pub fn titled(title: &str) -> &str {
+    match title.trim() {
+        "" => "(No title)",
+        title => title,
+    }
+}
 
 /// When an event happens, in `zone`: `Tuesday 8 December · 09:00 – 09:15` within a day,
 /// `Tuesday 8 December` for a whole day, and the run of days or times for one across days. A day
@@ -21,35 +29,35 @@ pub fn when(time: &EventTime, zone: &TimeZone, today: Date) -> String {
     let (first, last) = days_of(time, zone);
     let this_year = first.year() == today.year() && last.year() == today.year();
     match time {
-        EventTime::AllDay { .. } if first == last => long_day(first, today),
-        EventTime::Timed { .. } if first == last => format!("{} · {}", long_day(first, today), range(time, zone)),
-        _ if this_year => range(time, zone),
-        EventTime::AllDay { .. } if first.year() == last.year() => format!("{} {}", days(first, last), last.year()),
-        EventTime::AllDay { .. } => days(first, last),
-        EventTime::Timed { start, end, .. } => between(*start, *end, zone, "%a %-d %b %Y %H:%M"),
+        _ if takes_whole_days(time, zone) => match first == last {
+            true => long_day(first, today),
+            false if this_year || first.year() != last.year() => days(first, last),
+            false => format!("{} {}", days(first, last), last.year()),
+        },
+        _ if first == last => format!("{} · {}", long_day(first, today), range(time, zone)),
+        EventTime::Timed { start, end, .. } if !this_year => between(*start, *end, zone, "%a %-d %b %Y %H:%M"),
+        _ => range(time, zone),
     }
 }
 
-/// When an event happens, in `zone`: `09:00 – 10:30` within a day, `Mon 9 Dec 22:00 – Tue 10 Dec
-/// 01:00` across days, `All day` or `9 – 11 Dec` for whole days.
+/// When an event happens, in `zone`: `09:00 – 10:30` within a day, `09:00` for a moment, `Mon 9 Dec
+/// 22:00 – Tue 10 Dec 01:00` across days, `All day` or `9 – 11 Dec` for whole days.
 pub fn range(time: &EventTime, zone: &TimeZone) -> String {
+    let (first, last) = days_of(time, zone);
     match time {
-        EventTime::AllDay { .. } => {
-            let (first, last) = days_of(time, zone);
-            if first == last { "All day".to_owned() } else { days(first, last) }
-        }
-        EventTime::Timed { start, end, .. } => {
-            let (first, last) = days_of(time, zone);
+        EventTime::Timed { start, end, .. } if !takes_whole_days(time, zone) => {
             let format = if first == last { "%H:%M" } else { "%a %-d %b %H:%M" };
             between(*start, *end, zone, format)
         }
+        _ if first == last => "All day".to_owned(),
+        _ => days(first, last),
     }
 }
 
-/// From `start` to `end` in `zone`, each written in `format`.
+/// From `start` to `end` in `zone`, each written in `format`; once where they are one moment.
 fn between(start: Timestamp, end: Timestamp, zone: &TimeZone, format: &str) -> String {
-    let [from, to] = [start, end].map(|at| at.to_zoned(zone.clone()));
-    format!("{} – {}", from.strftime(format), to.strftime(format))
+    let written = |at: Timestamp| at.to_zoned(zone.clone()).strftime(format).to_string();
+    if start == end { written(start) } else { format!("{} – {}", written(start), written(end)) }
 }
 
 /// A run of days: `9 – 11 Dec`, `30 Nov – 2 Dec`, `30 Dec 2026 – 2 Jan 2027`.

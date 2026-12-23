@@ -5,7 +5,7 @@ use rune::Runtime;
 
 use super::*;
 use crate::CalendarChoice;
-use crate::tests::{Host, click, element, host, settle, shown, shows, texts, window};
+use crate::tests::{Host, click, contrast, element, host, settle, shown, shows, texts, window};
 
 /// The numbers drawn inside the element keyed `key`, in the order they read.
 fn numbers_in(rt: &Runtime<Host>, key: &str) -> Vec<String> {
@@ -69,6 +69,37 @@ fn a_press_on_a_day_lists_it_beside_the_year_and_a_double_press_shows_it() {
 }
 
 #[test]
+fn a_double_press_shows_the_day_pressed_though_its_list_moves_the_months_from_under_the_pointer() {
+    // The last lands where the list opens, over the months of the last column.
+    for day in [date(2026, 1, 15), date(2026, 6, 30), date(2026, 12, 11)] {
+        let mut rt = window(host(Kind::Year));
+        let key = format!("year-{day}");
+        let before = element(&rt, &key).rect;
+        let (x, y) = (before[0] + before[2] / 2.0, before[1] + before[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert_eq!(rt.state.half.browsing().aside(), &Aside::Day(day));
+        assert_ne!(element(&rt, &key).rect, before, "the months made room for the list");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        let browsing = rt.state.half.browsing();
+        assert_eq!((browsing.kind(), browsing.anchor(), browsing.picked()), (Kind::Day, day, None));
+    }
+}
+
+#[test]
+fn a_press_elsewhere_after_one_on_a_day_presses_what_is_there() {
+    let mut rt = window(host(Kind::Year));
+    click(&mut rt, "year-2026-12-11");
+    click(&mut rt, "year-2026-06-15");
+    let browsing = rt.state.half.browsing();
+    assert_eq!((browsing.kind(), browsing.aside()), (Kind::Year, &Aside::Day(date(2026, 6, 15))));
+}
+
+#[test]
 fn a_months_name_shows_the_month() {
     let mut rt = window(host(Kind::Year));
     click(&mut rt, "year-month-2026-03-name");
@@ -99,9 +130,39 @@ fn a_page_too_short_for_the_year_scrolls_rather_than_crowd_its_weeks() {
     rt.set_viewport((720.0, 480.0), 1.0);
     settle(&mut rt);
     let page = element(&rt, "year").rect;
-    let december = element(&rt, "year-month-2026-12").rect;
-    assert!(december[1] + december[3] > page[1] + page[3], "December is further down: {page:?} {december:?}");
+    let [january, december] = ["01", "12"].map(|month| element(&rt, &format!("year-month-2026-{month}")).rect);
+    assert!(december[1] + december[3] - january[1] > page[3], "taller than the page: {page:?} {december:?}");
     assert!(element(&rt, "year-2026-01-05").rect[3] >= SMALLEST_WEEK, "a week no shorter than a line");
+}
+
+#[test]
+fn a_year_too_tall_for_the_page_opens_on_the_month_the_person_is_in_and_keeps_the_day_listed_in_sight() {
+    let mut rt = window(host(Kind::Week));
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    rt.update(|host, _| {
+        host.half.browsing_mut().show(Kind::Year);
+    });
+    settle(&mut rt);
+    let in_sight = |rt: &Runtime<Host>, month: &str| {
+        let ([_, top, _, height], [_, y, _, h]) =
+            (element(rt, "year").rect, element(rt, &format!("year-month-{month}")).rect);
+        y >= top - 0.5 && y + h <= top + height + 0.5
+    };
+    assert!(in_sight(&rt, "2026-12"), "today's, though the last");
+
+    rt.update(|_, tx| tx.scroll_to_y(YEAR, 0.0));
+    settle(&mut rt);
+    assert!(!in_sight(&rt, "2026-12"));
+    rt.update(crate::header::go_to_today);
+    settle(&mut rt);
+    assert!(in_sight(&rt, "2026-12"), "Today brings it back");
+
+    rt.update(|_, tx| tx.scroll_to_y(YEAR, 0.0));
+    settle(&mut rt);
+    click(&mut rt, "year-2026-02-10");
+    settle(&mut rt);
+    assert!(shown(&rt, "aside") && in_sight(&rt, "2026-02"), "beside its list, in fewer columns");
 }
 
 #[test]
@@ -140,4 +201,25 @@ fn each_day_is_shaded_by_how_busy_it_is_once_chosen_and_a_free_day_is_not() {
     }
     assert!(!busy.contains_key(&date(2026, 12, 14)));
     assert_eq!(circle(&rt, date(2026, 12, 14)).a, 0.0, "a free day stays plain");
+
+    let shade = circle(&rt, date(2026, 12, 11));
+    click(&mut rt, "year-2026-12-11");
+    assert_eq!(circle(&rt, date(2026, 12, 11)), shade, "as busy with its list open beside the year");
+}
+
+#[test]
+fn a_days_number_reads_on_every_shade_in_either_appearance() {
+    let theme = Theme::ore();
+    for dark in [false, true] {
+        let scheme = theme.scheme(dark, Contrast::Standard, PaneStyle::Separate);
+        let c = &scheme.kit.c;
+        // The page is of the panes' lightness or the window's, as the person has its panes meet.
+        for page in [c.bg_base, scheme.ground()] {
+            for heat in [Heat::One, Heat::Two, Heat::Few, Heat::Many] {
+                let hovered = over(c.hover, c.bg_accent.alpha(heat.alpha()));
+                let reads = contrast(c.text_base, over(hovered, page));
+                assert!(reads >= 4.5, "{heat:?}, dark: {dark}: {reads:.2}");
+            }
+        }
+    }
 }

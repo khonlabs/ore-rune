@@ -40,9 +40,9 @@ impl Draft {
         self.occurrence.as_ref().map(|_| self.original.time.window(zone))
     }
 
-    /// When the person is busy within `window`, as their own calendars here say ([`own
-    /// occurrences`](CalendarStore::own_occurrences)): everything that takes their time but this
-    /// event, wherever it is copied.
+    /// When the person is busy within `window`, as their own calendars here say
+    /// ([`CalendarStore::own_occurrences`]): everything that takes their time but this event,
+    /// wherever it is copied.
     pub fn my_busy(&self, store: &CalendarStore, window: Window, zone: &TimeZone) -> FreeBusy {
         let others: Vec<Occurrence> =
             store.own_occurrences(window, zone).into_iter().filter(|occurrence| !self.is_edited(occurrence)).collect();

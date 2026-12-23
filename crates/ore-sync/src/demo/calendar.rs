@@ -14,12 +14,13 @@
 //! took off. When someone is busy it tells from the events of their calendar, when the account lists
 //! it or may add it; anyone else's time it doesn't show.
 //!
-//! A change Ore hands over comes with the rows it makes ([`Call::rows`]): the service checks that
-//! what the change names is still there, as Google Calendar does, then keeps those rows as its own,
-//! each at a new version. A single event or a series deleted is kept aside, with the instances that
-//! go with it, so that it can be put back; an instance cancelled stays, cancelled, as long as its
-//! series. A Google Meet call asked for is made at once, the same one for every ask under the same
-//! request id.
+//! A change Ore hands over is made over the service's own copies, as Google Calendar makes it: what
+//! another device changed of the same event meanwhile stays, what the change names must still be
+//! there, and a calendar gone refuses the event to be put on it. A row that goes (a single event, a
+//! series with its instances, or an instance its series no longer makes) is kept aside, and named as
+//! gone by its own id alone; a single event or a series can be put back from there. An instance
+//! deleted on its own stays, cancelled, as long as its series makes it. A Google Meet call asked for
+//! is made at once, the same one for every ask under the same request id.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -31,7 +32,7 @@ use ore_calendar::busy::{BusyQuery, BusyTimes, FreeBusy, busy_times};
 use ore_calendar::event::{Conference, ConferenceStatus, EntryKind, EntryPoint};
 use ore_calendar::occurrence::occurrences;
 use ore_calendar::request::{Answer, Work};
-use ore_calendar::store::CalendarList;
+use ore_calendar::store::{CalendarList, made_over};
 use ore_calendar::sync::EventRead;
 use ore_calendar::{
     Calendar, CalendarId, Call, Event, EventId, InstanceStart, Palette, Series, Settings, Status, Window,
@@ -40,6 +41,9 @@ use ore_core::ServerError;
 use ore_core::search::fold;
 
 use crate::calendar::{CalendarSession, CallError, EventsRead, NOT_FOUND, Next};
+
+/// Why an event can't go on a calendar the service doesn't have.
+const NO_CALENDAR: &str = "The calendar service no longer has the calendar the event was to be on.";
 
 /// What the service reads the time from, for when it last changed each event.
 type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
@@ -68,7 +72,6 @@ struct Service {
     /// Tokens of versions before this one have run out.
     oldest_token: u64,
     palette: Palette,
-    settings: Settings,
     /// What every call meets while it can't be reached or turns Ore away.
     failure: Option<ServerError>,
     clock: Clock,
@@ -97,7 +100,6 @@ impl DemoCalendar {
             version: 0,
             oldest_token: 0,
             palette: Palette::default(),
-            settings: Settings::default(),
             failure: None,
             clock: Arc::new(clock),
         };
@@ -107,12 +109,6 @@ impl DemoCalendar {
     /// The service, giving `palette` as its colours.
     pub fn with_palette(self, palette: Palette) -> Self {
         lock(&self.service).palette = palette;
-        self
-    }
-
-    /// The service, giving `settings` as the account's.
-    pub fn with_settings(self, settings: Settings) -> Self {
-        lock(&self.service).settings = settings;
         self
     }
 
@@ -179,9 +175,8 @@ impl CalendarSession for DemoCalendarSession {
     }
 
     fn settings(&mut self) -> Result<Settings, ServerError> {
-        let service = lock(&self.service);
-        service.check()?;
-        Ok(service.settings)
+        lock(&self.service).check()?;
+        Ok(Settings::default())
     }
 
     fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError> {
@@ -229,6 +224,14 @@ impl Service {
         self.events.get(calendar).into_iter().flat_map(BTreeMap::values)
     }
 
+    /// The events on `calendar`, cancelled ones among them, not those deleted.
+    fn events_on(&self, calendar: &str) -> impl Iterator<Item = &Event> {
+        self.rows(calendar).filter_map(|kept| match &kept.row {
+            Row::Live(event) => Some(event),
+            Row::Deleted(_) => None,
+        })
+    }
+
     /// Puts the calendar known by `remote` on the account's list, shown with its events: one shared
     /// with the account, or on the list already.
     fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
@@ -260,13 +263,7 @@ impl Service {
     /// When the events of `calendar` have its owner busy in `window`, its days read in its zone.
     fn busy_on(&self, calendar: &Calendar, window: Window) -> Vec<Window> {
         let zone = calendar.time_zone().unwrap_or(TimeZone::UTC);
-        let events: Vec<Arc<Event>> = self
-            .rows(&calendar.remote)
-            .filter_map(|kept| match &kept.row {
-                Row::Live(event) => Some(Arc::new(event.clone())),
-                Row::Deleted(_) => None,
-            })
-            .collect();
+        let events: Vec<Arc<Event>> = self.events_on(&calendar.remote).cloned().map(Arc::new).collect();
         let occurrences = occurrences(&events, window, &zone, |_| Some(zone.clone()));
         busy_times(&occurrences, window, &zone)
     }
@@ -281,23 +278,31 @@ impl Service {
 
     /// The row of its own that the instance of `series` at `start` has on `calendar`, if any.
     fn instance(&self, calendar: &str, series: &str, start: InstanceStart) -> Option<&Event> {
-        self.rows(calendar).find_map(|kept| match &kept.row {
-            Row::Live(event) if event.series == (Series::Instance { series: series.to_owned(), start }) => Some(event),
-            Row::Live(_) | Row::Deleted(_) => None,
-        })
+        let instance = Series::Instance { series: series.to_owned(), start };
+        self.events_on(calendar).find(|event| event.series == instance)
     }
 
     /// Whether what `target` names is on `calendar`: the event, or the instance of a series that
-    /// is, unless cancelled.
+    /// is, as long as the series makes it and it isn't cancelled.
     fn has(&self, calendar: &str, target: &EventId) -> bool {
-        let series = self.live(calendar, &target.event).is_some();
-        match target.instance {
-            None => series,
-            Some(start) => {
-                series
-                    && self.instance(calendar, &target.event, start).is_none_or(|row| row.status != Status::Cancelled)
-            }
+        let Some(event) = self.live(calendar, &target.event) else { return false };
+        let Some(start) = target.instance else { return true };
+        match self.instance(calendar, &target.event, start) {
+            Some(own) => own.status != Status::Cancelled,
+            None => event.makes(start, &self.zone_of(calendar, event)),
         }
+    }
+
+    /// The zone `event`, on `calendar`, counts its instances in: its own, else its calendar's.
+    fn zone_of(&self, calendar: &str, event: &Event) -> TimeZone {
+        let listed = || self.calendars.iter().find(|listed| listed.remote == calendar);
+        event.time.zone().or_else(|| listed()?.time_zone()).unwrap_or(TimeZone::UTC)
+    }
+
+    /// The event or series `whole` on `calendar`, with the instances that have rows of their own.
+    fn family(&self, calendar: &str, whole: &EventId) -> Vec<Arc<Event>> {
+        let events = self.events_on(calendar).map(|event| Event { calendar: whole.calendar, ..event.clone() });
+        events.filter(|event| event.id().whole() == *whole).map(Arc::new).collect()
     }
 
     /// Keeps `event` on `calendar` as it is now, at the next version: named when an instance
@@ -321,21 +326,21 @@ impl Service {
         event
     }
 
-    /// Deletes the event `id` from `calendar`, and the instances of its own a series takes with
-    /// it: what was deleted.
-    fn delete(&mut self, calendar: &str, id: &str) -> Vec<Event> {
-        let Some(rows) = self.events.get_mut(calendar) else { return Vec::new() };
-        let mut deleted = Vec::new();
-        for kept in rows.values_mut() {
-            let Row::Live(event) = &kept.row else { continue };
-            let goes = event.remote == id || matches!(&event.series, Series::Instance { series, .. } if series == id);
-            if goes {
-                self.version += 1;
-                deleted.push(event.clone());
-                *kept = Kept { version: self.version, row: Row::Deleted(event.clone()) };
-            }
+    /// Deletes the event `id` from `calendar`, and the instances of its own a series takes with it.
+    fn delete(&mut self, calendar: &str, id: &str) {
+        let whole = EventId { calendar: CalendarId::default(), event: id.to_owned(), instance: None };
+        for row in self.family(calendar, &whole) {
+            self.let_go(calendar, &row.remote);
         }
-        deleted
+    }
+
+    /// Keeps aside the event `calendar` has under `id`, gone at the next version.
+    fn let_go(&mut self, calendar: &str, id: &str) {
+        let Some(kept) = self.events.get_mut(calendar).and_then(|rows| rows.get_mut(id)) else { return };
+        if let Row::Live(event) = &kept.row {
+            self.version += 1;
+            *kept = Kept { version: self.version, row: Row::Deleted(event.clone()) };
+        }
     }
 
     /// A page of `calendar`'s events by `read`: the whole of what it asks for.
@@ -343,14 +348,9 @@ impl Service {
         if !self.listed(&calendar.remote) {
             return Err(ServerError::Refused(format!("The calendar service has no calendar “{}”.", calendar.title())));
         }
-        let zone = calendar.zone.as_deref().and_then(|zone| TimeZone::get(zone).ok()).unwrap_or(TimeZone::UTC);
+        let zone = calendar.time_zone().unwrap_or(TimeZone::UTC);
         let shown = |event: &Event| Event { calendar: calendar.id, ..event.clone() };
-        let live = || {
-            self.rows(&calendar.remote).filter_map(|kept| match &kept.row {
-                Row::Live(event) => Some(event),
-                Row::Deleted(_) => None,
-            })
-        };
+        let live = || self.events_on(&calendar.remote);
         // A series reaches into any time: which of its instances do, the reader works out.
         let reaches = |event: &Event, start: Timestamp, end: Timestamp| {
             matches!(event.series, Series::Recurring(_))
@@ -377,7 +377,7 @@ impl Service {
                 for kept in self.rows(&calendar.remote).filter(|kept| kept.version > after) {
                     match &kept.row {
                         Row::Live(event) => events.push(shown(event)),
-                        Row::Deleted(event) => removed.push(shown(event).id()),
+                        Row::Deleted(event) => removed.push(gone(calendar.id, event)),
                     }
                 }
                 (events, removed)
@@ -396,74 +396,125 @@ impl Service {
         (self.oldest_token..=self.version).contains(&version).then_some(version)
     }
 
-    /// Does what `call` asks, when what it names is still here: the copies it made, and the rows
-    /// it deleted.
+    /// Does what `call` asks, when what it names is still here: the copies it changed, and the rows
+    /// gone.
     fn perform(&mut self, call: &Call) -> Result<Answer, CallError> {
         // The calendars the call names that the service still lists, by the store's ids.
-        let listed: BTreeMap<CalendarId, String> = call
-            .calendars
-            .iter()
-            .filter(|(_, calendar)| self.listed(calendar))
-            .map(|(id, c)| (*id, c.clone()))
-            .collect();
-        let calendar_of = |id: CalendarId| listed.get(&id).cloned();
-        let calendar = calendar_of(call.work.calendar()).ok_or(CallError::Gone)?;
-        let still_here = match &call.work {
-            Work::Create(event) => match self.row(&calendar, &event.remote) {
+        let listed: BTreeMap<CalendarId, String> =
+            call.calendars.iter().filter(|(_, c)| self.listed(c)).map(|(id, c)| (*id, c.clone())).collect();
+        let no_calendar = || CallError::Server(ServerError::Refused(NO_CALENDAR.to_owned()));
+        let calendar = listed.get(&call.work.calendar()).ok_or(match &call.work {
+            Work::Create(_) => no_calendar(),
+            _ => CallError::Gone,
+        })?;
+        match &call.work {
+            Work::Create(event) => match self.row(calendar, &event.remote) {
                 // An earlier try made it, its answer lost.
-                Some(Row::Live(made)) => {
-                    let made = Event { calendar: event.calendar, ..made.clone() };
-                    return Ok(Answer { events: vec![made], ..Answer::default() });
-                }
-                Some(Row::Deleted(_)) => false,
-                None => true,
+                Some(Row::Live(made)) => return Ok(there(event.calendar, made)),
+                Some(Row::Deleted(_)) => return Err(CallError::Gone),
+                None => {}
             },
             Work::Update { target, .. } | Work::Delete { target } | Work::Respond { target, .. } => {
-                self.has(&calendar, target)
+                if !self.has(calendar, target) {
+                    return Err(CallError::Gone);
+                }
             }
-            Work::Move { event, to } => self.has(&calendar, event) && calendar_of(*to).is_some(),
-            Work::Split { series, .. } => self.has(&calendar, series),
-            Work::Restore(event) => matches!(self.row(&calendar, &event.remote), Some(Row::Deleted(_))),
+            Work::Move { event, to } => {
+                let destination = listed.get(to);
+                if !self.has(calendar, event) {
+                    // An earlier try moved it, its answer lost; or it is gone.
+                    let moved = destination.and_then(|destination| self.live(destination, &event.event));
+                    return moved.map(|moved| there(*to, moved)).ok_or(CallError::Gone);
+                }
+                if destination.is_none() {
+                    return Err(no_calendar());
+                }
+            }
+            Work::Split { series, .. } => {
+                let series = self.live(calendar, &series.event).ok_or(CallError::Gone)?;
+                if !matches!(series.series, Series::Recurring(_)) {
+                    let once = "The event doesn’t repeat any more on the calendar service.".to_owned();
+                    return Err(CallError::Server(ServerError::Refused(once)));
+                }
+            }
+            Work::Restore(event) => return self.restore(calendar, event),
             Work::ChangeCalendar { change, .. } => {
                 let listed =
-                    self.calendars.iter_mut().find(|listed| listed.remote == calendar).ok_or(CallError::Gone)?;
+                    self.calendars.iter_mut().find(|listed| listed.remote == *calendar).ok_or(CallError::Gone)?;
                 *listed = change.applied_to(listed);
                 return Ok(Answer { calendar: Some(Box::new(listed.clone())), ..Answer::default() });
             }
             // Off the list, its events kept for whoever else follows it, and for adding it back.
             Work::Unsubscribe { .. } => {
-                if let Some(at) = self.calendars.iter().position(|listed| listed.remote == calendar) {
+                if let Some(at) = self.calendars.iter().position(|listed| listed.remote == *calendar) {
                     let left = self.calendars.remove(at);
                     self.shared.push(left);
                 }
                 return Ok(Answer::default());
             }
+        }
+        Ok(self.make(&call.work, &listed))
+    }
+
+    /// Makes `work` over the service's own copies of the events it changes, on the calendars `named`
+    /// by the store's ids: those it changed, and those gone.
+    fn make(&mut self, work: &Work, named: &BTreeMap<CalendarId, String>) -> Answer {
+        let family = |whole: EventId| named.get(&whole.calendar).map(|calendar| self.family(calendar, &whole));
+        let before: Vec<Arc<Event>> = work.events().filter_map(family).flatten().collect();
+        let zone_of = |event: &Event| match named.get(&event.calendar) {
+            Some(calendar) => self.zone_of(calendar, event),
+            None => TimeZone::UTC,
         };
-        if !still_here {
-            return Err(CallError::Gone);
-        }
+        let mut after = made_over(work, before.clone(), &zone_of);
+        let deleted: Vec<EventId> = after
+            .iter()
+            .filter(|row| row.status == Status::Cancelled && row.series.instance_start().is_none())
+            .map(|row| row.id())
+            .collect();
+        after.retain(|row| !deleted.contains(&row.id().whole()));
+
         let mut answer = Answer::default();
-        if let Work::Move { event, .. } = &call.work {
-            // Gone from where it was, with its instances: the rows below put it where it goes.
-            let left = self.delete(&calendar, &event.event);
-            answer.removed.extend(left.iter().map(|row| Event { calendar: event.calendar, ..row.clone() }.id()));
-        }
-        for row in &call.rows {
-            let Some(calendar) = calendar_of(row.calendar) else { continue };
-            match (&row.series, row.status) {
-                (Series::Single | Series::Recurring(_), Status::Cancelled) => {
-                    let deleted = self.delete(&calendar, &row.remote);
-                    answer
-                        .removed
-                        .extend(deleted.iter().map(|gone| Event { calendar: row.calendar, ..gone.clone() }.id()));
-                }
-                // An instance of a series deleted went with it.
-                (Series::Instance { series, .. }, _) if self.live(&calendar, series).is_none() => {}
-                _ => answer.events.push(self.keep(&calendar, (**row).clone())),
+        for row in before.iter().filter(|row| !after.iter().any(|kept| kept.id() == row.id())) {
+            if let Some(calendar) = named.get(&row.calendar) {
+                self.let_go(calendar, &row.remote);
+                answer.removed.push(gone(row.calendar, row));
             }
         }
-        Ok(answer)
+        for row in after.iter().filter(|row| !before.contains(row)) {
+            if let Some(calendar) = named.get(&row.calendar) {
+                answer.events.push(self.keep(calendar, (**row).clone()));
+            }
+        }
+        answer
     }
+
+    /// Puts `event`, deleted, back on `calendar` as Ore has Google Calendar do it: the copy kept
+    /// aside, with what was changed elsewhere before it was deleted, with the status it had; one
+    /// there is no copy of, as it was here, and so an instance, of which no more is kept than where
+    /// its series puts it.
+    fn restore(&mut self, calendar: &str, event: &Event) -> Result<Answer, CallError> {
+        let back = match (&event.series, self.row(calendar, &event.remote)) {
+            (Series::Instance { series, .. }, _) if self.live(calendar, series).is_none() => {
+                return Err(CallError::Gone);
+            }
+            (Series::Single | Series::Recurring(_), Some(Row::Live(kept) | Row::Deleted(kept))) => {
+                Event { calendar: event.calendar, status: event.status, ..kept.clone() }
+            }
+            _ => event.clone(),
+        };
+        Ok(Answer { events: vec![self.keep(calendar, back)], ..Answer::default() })
+    }
+}
+
+/// The service's copy `event`, on `calendar`, as an earlier try left it.
+fn there(calendar: CalendarId, event: &Event) -> Answer {
+    Answer { events: vec![Event { calendar, ..event.clone() }], ..Answer::default() }
+}
+
+/// What `row` goes by once it is gone from `calendar`: the service's own id for it, which doesn't say
+/// whose instance it was.
+fn gone(calendar: CalendarId, row: &Event) -> EventId {
+    EventId { calendar, event: row.remote.clone(), instance: None }
 }
 
 /// What of `event` a search looks in: its title, place, details, organizer and guests, each name

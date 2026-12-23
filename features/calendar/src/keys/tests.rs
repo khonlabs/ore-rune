@@ -62,7 +62,6 @@ fn google_calendars_single_keys_show_the_views_and_move_through_the_pages() {
     assert_eq!(anchor(&rt), today() - 1.day());
     assert!(type_key(&mut rt, 't'));
     assert_eq!(anchor(&rt), today());
-    assert!(!type_key(&mut rt, 't'), "on today already");
     assert!(!type_key(&mut rt, 'e'), "no event is picked to open");
 }
 
@@ -91,6 +90,50 @@ fn today_ends_a_search_even_on_today() {
     assert!(!rt.state.half.is_searching());
 }
 
+/// Where the line at the time it is now is drawn, once it is inside the hours that show.
+fn now_shows(rt: &Runtime<Host>) -> Option<f32> {
+    let ([_, top, _, height], line) = (element(rt, "hours").rect, element(rt, "now").rect[1]);
+    (line >= top && line < top + height).then_some(line)
+}
+
+/// A week whose hours are as tall as they get: seven or so show at a time.
+fn tall_hours() -> Host {
+    let mut host = host(Kind::Week);
+    while let Some(taller) = host.choices.hour_height.taller() {
+        host.choices.hour_height = taller;
+    }
+    host
+}
+
+#[test]
+fn today_brings_now_into_sight_and_leaves_hours_that_show_it_as_they_are() {
+    let mut rt = window(tall_hours());
+    let line = now_shows(&rt).expect("the week opens on now");
+    assert!(type_key(&mut rt, 't'), "the hours may be scrolled away from now");
+    settle(&mut rt);
+    assert_eq!(now_shows(&rt), Some(line));
+
+    let hour = rt.state.choices.hour_height.points();
+    for far in [0.0, 24.0] {
+        rt.update(|_, tx| tx.scroll_to_y("hours", far * hour));
+        settle(&mut rt);
+        assert_eq!(now_shows(&rt), None);
+        assert!(type_key(&mut rt, 't'));
+        settle(&mut rt);
+        assert!(now_shows(&rt).is_some(), "from {far} o’clock");
+
+        rt.update(|host, tx| {
+            host.half.browsing_mut().step(1);
+            tx.scroll_to_y("hours", far * hour);
+        });
+        settle(&mut rt);
+        assert!(type_key(&mut rt, 't'));
+        settle(&mut rt);
+        assert_eq!(anchor(&rt), today());
+        assert!(now_shows(&rt).is_some(), "from {far} o’clock of another week");
+    }
+}
+
 #[test]
 fn zooming_makes_the_hours_taller_or_shorter_while_the_day_or_the_week_shows() {
     let mut rt = window(host(Kind::Week));
@@ -115,6 +158,57 @@ fn zooming_makes_the_hours_taller_or_shorter_while_the_day_or_the_week_shows() {
 }
 
 #[test]
+fn zooming_keeps_the_time_in_the_middle_of_the_hours_there() {
+    let mut rt = window(host(Kind::Week));
+    let middle = |rt: &Runtime<Host>| {
+        let ([_, top, _, height], days) = (element(rt, "hours").rect, element(rt, "day-columns").rect[1]);
+        (top + height / 2.0 - days) / rt.state.choices.hour_height.points()
+    };
+    // Far enough from midnight for the hours to scroll as far as it takes, however tall.
+    rt.update(|_, tx| tx.scroll_to_y("hours", 5.0 * 48.0));
+    settle(&mut rt);
+    let at = middle(&rt);
+    for zoom in ['+', '+', '-', '+', '+', '+', '0'] {
+        assert!(press(&mut rt, Key::Command(zoom), command()));
+        assert!((middle(&rt) - at).abs() < 0.05, "{zoom}: {at} became {}", middle(&rt));
+    }
+}
+
+#[test]
+fn the_keys_leave_the_event_picked_alone_while_a_search_covers_the_page() {
+    let mut rt = window(host(Kind::Week));
+    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    rt.update(|host, _| {
+        host.half.browsing_mut().pick(Some(standup.clone()));
+        host.half.search_for("offsite");
+    });
+    settle(&mut rt);
+    let commands = [
+        Command::OpenEvent,
+        Command::Edit,
+        Command::Duplicate,
+        Command::Copy,
+        Command::Cut,
+        Command::Delete,
+        Command::Deselect,
+        Command::Nudge(Nudge::Later),
+        Command::ZoomIn,
+    ];
+    for command in commands {
+        assert!(!offered(&rt, command).1, "{command:?}");
+        let mut done = true;
+        rt.update(|host, tx| done = run(host, command, tx));
+        assert!(!done, "{command:?}");
+    }
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
+
+    assert!(offered(&rt, Command::Show(Kind::Week)).1, "the week is behind the search");
+    assert!(type_key(&mut rt, 'w'));
+    assert!(!rt.state.half.is_searching());
+    assert_eq!(picked(&rt).as_deref(), Some("Standup"), "in sight again, picked as it was");
+}
+
+#[test]
 fn the_menu_offers_what_would_do_something_now() {
     let mut rt = window(host(Kind::Week));
     let enabled =
@@ -128,6 +222,7 @@ fn the_menu_offers_what_would_do_something_now() {
             "Month",
             "Year",
             "Schedule",
+            "Go to Today",
             "Go to Date…",
             "Previous Week",
             "Next Week",
@@ -137,7 +232,7 @@ fn the_menu_offers_what_would_do_something_now() {
             "Next Event",
             "Previous Event"
         ],
-        "not the week, which shows, nor today, which the page is on, nor the actual size, which it is"
+        "not the week, which shows, nor the actual size, which it is"
     );
     let day = offers(&rt.state).into_iter().find(|offer| offer.command == Command::Show(Kind::Day)).unwrap();
     assert_eq!(day.keys.menu_key(), "mod+1".parse().ok());

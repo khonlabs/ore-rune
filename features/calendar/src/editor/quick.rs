@@ -7,13 +7,12 @@
 use ore_calendar::words::when;
 use ore_ui::{Scheme, space};
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Placement, popover};
+use rune_kit::{Button, ButtonVariant};
 
 use super::sections::Sections;
 use super::{Editor, KEY, close, expand, save};
-use crate::details::Hang;
 use crate::look::calendar_tint;
-use crate::{CalendarHost, keys};
+use crate::{CalendarHost, details, keys};
 
 /// The quick editor's key; its parts are keyed under it (`calendar-quick-save`).
 pub(crate) const QUICK: &str = "calendar-quick";
@@ -34,7 +33,7 @@ pub(super) fn popover<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Schem
     let mut lines = col()
         .w_full()
         .gap(space::XS)
-        .child(sections.title().autofocus())
+        .child(sections.title())
         .child(text(words).key(format!("{QUICK}-when")).font(k.ty.ui).color(k.c.text_muted).wrap());
     if let Some(calendar) = editor.draft.calendar(host.calendars()) {
         let dot = el().size(DOT, DOT).radius(DOT / 2.0).fill(calendar_tint(calendar, k.dark));
@@ -55,12 +54,7 @@ pub(super) fn popover<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Schem
         .on_escape(|host: &mut H, _: &mut Tx| close(host))
         .child(col().w_full().padding(space::MD).child(lines))
         .child(footer::<H>(editor, scheme));
-    let placement = match place.hang {
-        Hang::Beside => Placement::RightStart,
-        Hang::Under => Placement::BottomStart,
-    };
-    let surface = popover::raised(k, surface.clip_rounded(k.radius.lg), k.radius.lg);
-    layer.push(popover::anchored(k, surface, &place.key, placement, space::XS));
+    details::hang(k, surface, &place, layer);
 }
 
 /// More Options, which carries the event on beside the page; and Save, which adds it.
@@ -75,8 +69,8 @@ fn footer<H: CalendarHost>(editor: &Editor, scheme: &Scheme) -> El {
         .variant(ButtonVariant::Submit)
         .shortcut(keys::SAVE.hint(false).unwrap_or_default())
         .disabled(!editor.can_save())
-        .on_press(|host: &mut H| {
-            save(host);
+        .on_press(|host: &mut H, tx: &mut Tx| {
+            save(host, tx);
         })
         .build(k)
         .key(format!("{QUICK}-save"));

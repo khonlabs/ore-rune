@@ -2,19 +2,21 @@
 //! service standing in for each.
 
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::event::Conference;
-use ore_calendar::request::{HOLD, Setback, Work};
+use ore_calendar::request::{HOLD, RequestId, Setback, Work};
 use ore_calendar::store::CalendarList;
 use ore_calendar::sync::EventRead;
 use ore_calendar::time::{add_days, instant};
 use ore_calendar::{
-    AccessRole, Attendee, Calendar, CalendarId, CalendarIntent, Event, EventId, EventTime, Palette, Scope, Settings,
-    Window,
+    AccessRole, Attendee, Calendar, CalendarId, CalendarIntent, CalendarStore, Event, EventId, EventTime, Palette,
+    Scope, Settings, Window,
 };
 use ore_core::{Account, AccountId, ServerError, Timestamp};
+use ore_feature_calendar::sidebar::calendar_key;
 use ore_feature_settings::Removal;
 use ore_sync::calendar::NOT_FOUND;
 use ore_sync::demo::{DemoCalendar, DemoCalendarSession};
@@ -28,6 +30,8 @@ use crate::app::{App, sync};
 use crate::testing::{
     click, command, press, press_tab, settle, shift_command, shows, tab_to, told as notices, type_text, window,
 };
+
+mod changes;
 
 /// The demo account, whose calendars the tests keep up to date.
 const SYNCED: AccountId = sync::demo::ACCOUNT;
@@ -61,6 +65,8 @@ enum Breaks {
     Finding,
     /// Asking for a change, in its first session alone.
     Performing,
+    /// Asking for a change, in every session.
+    EachPerforming,
 }
 
 impl Servers for Calendars {
@@ -123,7 +129,7 @@ impl CalendarSession for Breaking {
     }
 
     fn perform(&mut self, call: &ore_calendar::Call) -> Result<ore_calendar::request::Answer, CallError> {
-        assert!(self.at != Breaks::Performing, "a bug in asking for a change");
+        assert!(!matches!(self.at, Breaks::Performing | Breaks::EachPerforming), "a bug in asking for a change");
         self.session.perform(call)
     }
 
@@ -231,6 +237,17 @@ fn event_id(rt: &Runtime<App>, remote: &str, id: &str) -> EventId {
     EventId { calendar, event: id.to_owned(), instance: None }
 }
 
+/// The time to take a change back runs out, and its service is asked for it.
+fn end_hold(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    rt.update(|app, _| app.calendars.end_hold(format::now()));
+    settle(rt, woken);
+}
+
+/// What the notices showing say, oldest first.
+fn said(rt: &Runtime<App>) -> Vec<String> {
+    notices(rt).into_iter().map(|(_, text)| text).collect()
+}
+
 /// The titles of the calendars the window keeps, every account's.
 fn titles(rt: &Runtime<App>) -> Vec<String> {
     rt.state.calendars.calendars().iter().map(|calendar| calendar.title().to_owned()).collect()
@@ -252,6 +269,20 @@ fn an_accounts_calendars_come_in_and_follow_what_changes_on_their_service() {
     assert!(rt.state.calendars.event(&event_id(&rt, TEAM, "lunch")).is_some(), "Get Mail reads the calendars too");
     assert!(rt.state.calendars.event(&review).is_none());
     assert!(notices(&rt).is_empty(), "{:?}", notices(&rt));
+}
+
+#[test]
+fn a_pass_that_finds_nothing_new_draws_the_window_again_only_as_it_ends() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let mut drawn = 0;
+    rt.update(|app, _| assert!(app.refresh_all_calendars()));
+    while !rt.state.is_settled() {
+        woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
+        rt.update(|app, tx| drawn += usize::from(app.poll_calendars(format::now(), tx)));
+    }
+    assert_eq!(drawn, 1, "not for its list, nor for each calendar");
 }
 
 #[test]
@@ -279,6 +310,45 @@ fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
 }
 
 #[test]
+fn a_page_of_the_past_not_read_for_want_of_a_connection_comes_in_once_there_is_one() {
+    let service = service();
+    let zone = format::zone();
+    let years_ago = format::now().to_zoned(zone.clone()).year() - 3;
+    let midsummer = instant(jiff::civil::date(years_ago, 6, 15).at(12, 0, 0, 0), &zone);
+    service.put(TEAM, meeting("kickoff", format::now().duration_until(midsummer).as_mins()));
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Calendar");
+    press_tab(&mut rt, &woken, "Year");
+    service.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    for _ in 0..3 {
+        click(&mut rt, &woken, "calendar-previous");
+    }
+    let kickoff = event_id(&rt, TEAM, "kickoff");
+    assert!(rt.state.calendars.event(&kickoff).is_none());
+
+    service.fail_with(None);
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&kickoff).is_some(), "the page still shows that year");
+}
+
+#[test]
+fn a_calendar_shown_for_the_first_time_has_its_events_read_at_once() {
+    let unseen = Calendar { selected: false, ..Calendar::new(CalendarId::default(), SYNCED, LUNCH, "Lunch Club") };
+    let service = DemoCalendar::new(vec![unseen], format::now);
+    service.put(LUNCH, meeting("khao soi", 2 * 60));
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Calendar");
+    let lunch = event_id(&rt, LUNCH, "khao soi");
+    assert!(rt.state.calendars.event(&lunch).is_none(), "nobody sees it");
+
+    click(&mut rt, &woken, &calendar_key(lunch.calendar));
+    assert!(rt.state.calendars.event(&lunch).is_some());
+}
+
+#[test]
 fn an_account_removed_takes_its_calendars_with_it() {
     let service = service();
     let (mut rt, woken) = calendars_of(&service);
@@ -292,32 +362,12 @@ fn an_account_removed_takes_its_calendars_with_it() {
 }
 
 #[test]
-fn a_change_its_service_refused_is_told_and_undone() {
-    let service = service();
-    let (mut rt, woken) = calendars_of(&service);
-    settle(&mut rt, &woken);
-    let review = event_id(&rt, MINE, "review");
-
-    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
-    rt.state.calendars.apply(delete, format::now() - HOLD, || 1).unwrap();
-    assert!(rt.state.calendars.event(&review).is_none(), "gone at once, here");
-    service.fail_with(Some(ServerError::Refused("This calendar keeps its events.".to_owned())));
-    settle(&mut rt, &woken);
-
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
-    assert_eq!(told, ["Demo refused to delete an event, so it’s back. This calendar keeps its events."]);
-    assert!(rt.state.calendars.event(&review).is_some(), "back as its service has it");
-    assert!(service.event(MINE, "review").is_some());
-}
-
-#[test]
 fn a_calendar_worker_that_stops_is_told_and_get_mail_starts_another() {
     let service = service();
     let (mut rt, woken) = window_on(Calendars { service: service.clone(), breaks: Breaks::FirstSession });
     settle(&mut rt, &woken);
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
     assert!(titles(&rt).is_empty());
@@ -337,9 +387,8 @@ fn a_change_asked_of_a_worker_that_stopped_is_asked_again_once_get_mail_starts_a
     let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
     rt.state.calendars.apply(delete, format::now() - HOLD, || 1).unwrap();
     settle(&mut rt, &woken);
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
     assert!(service.event(MINE, "review").is_some(), "never asked");
@@ -349,6 +398,23 @@ fn a_change_asked_of_a_worker_that_stopped_is_asked_again_once_get_mail_starts_a
     settle(&mut rt, &woken);
     assert!(service.event(MINE, "review").is_none(), "asked again by the worker Get Mail started");
     assert!(rt.state.calendars.event(&review).is_none());
+}
+
+#[test]
+fn a_change_that_stops_each_worker_keeps_nothing_new_from_the_person() {
+    let service = service();
+    let (mut rt, woken) = window_on(Calendars { service: service.clone(), breaks: Breaks::EachPerforming });
+    settle(&mut rt, &woken);
+    let review = event_id(&rt, MINE, "review");
+    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
+    rt.state.calendars.apply(delete, format::now() - HOLD, || 1).unwrap();
+    settle(&mut rt, &woken);
+    service.put(MINE, meeting("lunch", 3 * 60));
+
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    let lunch = EventId { event: "lunch".to_owned(), ..review };
+    assert!(rt.state.calendars.event(&lunch).is_some(), "read before the change stops this worker too");
 }
 
 #[test]
@@ -373,31 +439,38 @@ fn a_demo_account_keeps_its_calendars_with_the_demo_service() {
 
 #[test]
 fn setbacks_are_told_a_sentence_for_each_kind() {
-    let refused = |work: Work| Setback::Refused { work: Box::new(work), reason: "No.".to_owned() };
+    let refused =
+        |work: Work| Setback::Refused { request: RequestId(1), work: Box::new(work), reason: "No.".to_owned() };
+    let elsewhere = |request: u64| Setback::DeletedElsewhere { request: RequestId(request) };
     let review = EventId { calendar: CalendarId(1), event: "review".to_owned(), instance: None };
-    assert!(told("Work", &[]).is_empty());
+    let nothing = CalendarStore::new();
+    assert!(told("Work", &nothing, &[]).is_empty());
     assert_eq!(
-        told("Work", &[Setback::DeletedElsewhere, Setback::DeletedElsewhere]),
+        told("Work", &nothing, &[elsewhere(1), elsewhere(2)]),
         ["2 events you changed in Work were deleted elsewhere, so your changes are let go."]
     );
     assert_eq!(
-        told("Work", &[refused(Work::Move { event: review.clone(), to: CalendarId(2) })]),
+        told("Work", &nothing, &[refused(Work::Move { event: review.clone(), to: CalendarId(2) })]),
         ["Work refused to move an event, so it’s back where it was. No."]
     );
     assert_eq!(
-        told("Work", &[refused(Work::Delete { target: review.clone() }), refused(Work::Delete { target: review })]),
+        told(
+            "Work",
+            &nothing,
+            &[refused(Work::Delete { target: review.clone() }), refused(Work::Delete { target: review })]
+        ),
         ["Work refused 2 of your changes to events, so they’re undone. No."]
     );
     let unsupported = |request: u64| Setback::UnsupportedKind {
-        request: ore_calendar::request::RequestId(request),
+        request: RequestId(request),
         kind: "focusTime".to_owned(),
         reason: "Not on this calendar.".to_owned(),
     };
-    let unsaved = Setback::NotSaved { request: ore_calendar::request::RequestId(3), reason: "Too long.".to_owned() };
+    let unsaved = Setback::NotSaved { request: RequestId(3), reason: "Too long.".to_owned() };
     assert_eq!(
-        told("Work", &[unsupported(1), unsupported(2), unsaved]),
+        told("Work", &nothing, &[unsupported(1), unsupported(2), unsaved]),
         [
-            "Work didn’t save your change to an event, so it’s kept here to try again. Too long.",
+            "Work didn’t save your change to an event. Open it to try again or discard it. Too long.",
             "Work can’t keep focus time events, so Ore won’t offer them there again. Not on this calendar.",
         ]
     );
@@ -450,9 +523,8 @@ fn a_worker_that_stops_while_adding_answers_the_sheet() {
     add(&mut rt, &woken, LUNCH);
     assert!(rt.state.calendar.half.is_asking(), "the sheet stays, told why");
     assert!(shows(&rt, "Ore’s calendar worker for this account stopped. Get Mail starts it again."));
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
 }
@@ -522,7 +594,7 @@ fn find_a_time_shows_each_guests_day_as_their_service_tells_it() {
     find_a_time(&mut rt, &woken);
     assert!(day_of(&rt, PLOY).ends_with("busy 09:00 – 10:00"), "{}", day_of(&rt, PLOY));
     assert!(day_of(&rt, ANAN).ends_with("not shared"), "{}", day_of(&rt, ANAN));
-    assert!(shows(&rt, "Everyone is free"));
+    assert!(shows(&rt, "Everyone whose calendar you can see is free"));
     assert!(notices(&rt).is_empty(), "{:?}", notices(&rt));
 }
 
@@ -543,9 +615,8 @@ fn a_worker_that_stops_while_finding_answers_find_a_time() {
     settle(&mut rt, &woken);
     find_a_time(&mut rt, &woken);
     assert!(shows(&rt, "Ore’s calendar worker for this account stopped. Get Mail starts it again."));
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
 }

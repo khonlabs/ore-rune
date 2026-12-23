@@ -57,6 +57,13 @@ impl Shown {
         self.ghost.as_ref().filter(|_| self.page.as_ref() == Some(page))
     }
 
+    /// The events `page` drew, when it was last drawn, in no order of their own: none when it isn't
+    /// the page last drawn.
+    pub(crate) fn ids(&self, page: &Page) -> impl Iterator<Item = &EventId> {
+        let drawn = self.page.as_ref() == Some(page);
+        self.places.keys().filter(move |_| drawn)
+    }
+
     /// Where `page` drew `id` first, when it was last drawn: None when it drew none of it, or
     /// `page` isn't the page last drawn.
     pub(crate) fn place(&self, page: &Page, id: &EventId) -> Option<&Place> {

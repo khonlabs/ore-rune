@@ -43,7 +43,7 @@ fn a_new_event_placed_on_the_page_opens_in_the_quick_editor_hanging_from_where_i
 #[test]
 fn return_in_its_title_adds_the_event_at_once() {
     let mut rt = placed(Kind::Week);
-    type_into(&mut rt, "title", "Lunch with Mika");
+    press(&mut rt, Key::Text("Lunch with Mika".to_owned()));
     assert!(shows(&rt, "Lunch with Mika"), "the event on the page takes its title as it is typed");
     press(&mut rt, Key::Enter);
     assert!(!shown(&rt, QUICK));

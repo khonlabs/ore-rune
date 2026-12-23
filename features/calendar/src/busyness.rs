@@ -70,7 +70,8 @@ pub(crate) fn count(store: &CalendarStore, first: Date, last: Date, zone: &TimeZ
 }
 
 /// How strongly the year shades a day, by the events on it: one, two, three or four, five or more.
-/// Each a flat wash of the accent, the strongest still light enough for the day's number to read.
+/// Each a flat wash of the accent, the strongest still faint enough for the day's number, in ink,
+/// to read on it at 4.5:1 with the pointer over it, in either appearance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Heat {
     One,
@@ -94,10 +95,10 @@ impl Heat {
     /// How much of the accent it lays on the day.
     pub(crate) fn alpha(self) -> f32 {
         match self {
-            Self::One => 0.14,
-            Self::Two => 0.26,
-            Self::Few => 0.40,
-            Self::Many => 0.56,
+            Self::One => 0.10,
+            Self::Two => 0.18,
+            Self::Few => 0.26,
+            Self::Many => 0.35,
         }
     }
 }

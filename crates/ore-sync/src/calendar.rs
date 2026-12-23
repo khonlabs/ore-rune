@@ -1,10 +1,11 @@
 //! What Ore asks of an account's calendar service, whatever it is: a [`CalendarSession`]. The
-//! account's calendar list is read whole, with the service's colours and the account's settings;
-//! a calendar's events a page at a time, by an [`EventRead`]: the weeks around today first, then
-//! everything from a year back on, then only what changed since. Changes made here reach the
-//! service one call at a time ([`CalendarSession::perform`]). A calendar the person adds by its id
-//! is put on the list at once, the person waiting on the answer ([`CalendarSession::subscribe`]),
-//! as they wait on when the people an event invites are busy ([`CalendarSession::busy`]).
+//! account's calendar list is read whole, with the service's colours and the account's settings,
+//! now and then ([`WHOLE_EVERY`]), and by what changed in it otherwise; a calendar's events a page
+//! at a time, by an [`EventRead`]: the weeks around today first, then everything from a year back
+//! on, then only what changed since. Changes made here reach the service one call at a time
+//! ([`CalendarSession::perform`]). A calendar the person adds by its id is put on the list at once,
+//! the person waiting on the answer ([`CalendarSession::subscribe`]), as they wait on when the
+//! people an event invites are busy ([`CalendarSession::busy`]).
 //!
 //! The account's worker holds its calendar session and does one [`Job`] at a time ([`run`]);
 //! [`Syncing`] stands between the account's calendar state machine ([`ore_calendar::sync`]) and
@@ -21,7 +22,7 @@ mod job;
 mod syncing;
 
 pub use job::{AccountRead, Done, Job, Performed, run};
-pub use syncing::{EXTRAS_EVERY, Syncing, Turn};
+pub use syncing::{Syncing, Turn, WHOLE_EVERY};
 
 /// A connection to an account's calendar service, held by the account's worker: each call is made
 /// on it, one at a time.

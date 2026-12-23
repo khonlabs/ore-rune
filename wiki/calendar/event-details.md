@@ -1,101 +1,148 @@
 ---
 sources:
   - features/calendar/src/details.rs
+  - features/calendar/src/shown.rs
   - features/calendar/src/actions.rs
   - features/calendar/src/asking.rs
   - features/calendar/src/event_menu.rs
+  - features/calendar/src/clipboard.rs
+  - features/calendar/src/chips.rs
   - features/calendar/src/dragging.rs
 ---
 
 # Event ในหน้าต่าง: รายละเอียด เมนู และการลาก (`ore-feature-calendar`)
 
-เกี่ยวข้อง: [หน้าของปฏิทิน](views.md), [Editor ของ event](editor.md)
+เกี่ยวข้อง: [หน้าของปฏิทิน](views.md), [Editor ของ event](editor.md), [Event ที่กำลังเขียน](drafts.md),
+[แก้ปฏิทิน](changing-events.md)
 
-- **รายละเอียดของ event** (`details`, key `calendar-details`) — กด event ที่ไหนก็ได้ (block, แถบ, เส้นในเดือน, แถวของ Schedule)
-  เลือกมันและเปิดรายละเอียดใน popover ที่ห้อยจาก chip นั้น ไม่มี scrim: หน้ายังรับการกด — กด event อื่นเปิดของอันนั้นแทน กดชั่วโมง
-  หรือวันว่างปล่อย event, Escape (`El::on_escape` ของ popover) ปิดรายละเอียดโดย event ยังเลือกอยู่ Escape อีกทีปล่อย
-  - **ห้อยจากไหน** (`shown`) — ระหว่างวาด ทุก chip บอก `CalendarHalf::drew(id, key, Hang)` และ `Shown` จำที่แรกที่วาดแต่ละ
-    event (`HashMap<EventId, Place>` ของหน้าที่วาด: `redraw(page)` ล้างต้น `view`, ระหว่างค้นหาเป็น None; `place(page, id)`
-    ไม่ตอบเมื่อหน้าเปลี่ยนแล้วแต่ยังไม่ได้วาด) — รายละเอียดห้อยจากที่นั้น และคีย์บอร์ดเลือกได้เฉพาะ event เหล่านี้ (เดือนพับวันที่แน่นไว้,
-    ปีวาดเฉพาะวันที่แสดงข้าง ๆ, editor ที่เปิดแทนที่วันข้างเดือน); `Hang::Beside` (block ใน Week, เส้นในเดือน,
-    แถวของ aside) = `Placement::RightStart` กลับซ้ายเมื่อขวาไม่พอ, `Hang::Under` (แถบทั้งวัน/หลายวัน, แถวของ Schedule, block ใน
-    Day ซึ่งห้อยใต้บรรทัดชื่อ `chips::title_key(key)` เพราะ block กว้างเต็มหน้า) = `Placement::BottomStart` กลับขึ้นเมื่อล่างไม่พอ;
-    `popover::anchored` ของ rune-kit ดันให้อยู่ในหน้าต่าง. event ที่หน้าไม่ได้วาด (อยู่สัปดาห์อื่น, เดือนพับไว้ใน "N more") ไม่มี
-    รายละเอียด — `Drawn::find(id)` หา occurrence จากที่หน้าจัดไว้ (`Occurrence::is(id)` เทียบโดยไม่สร้าง id ใหม่)
-  - **ส่วนต่าง ๆ** (`details/sections.rs`) จากบนลงล่าง: สีและชื่อ (ขีดฆ่าเมื่อปฏิเสธ, เลือกข้อความได้), เมื่อไร (`words::when`:
-    "Tuesday 8 December · 09:00 – 09:15", เติมปีเมื่อไม่ใช่ปีนี้ — หลายวันด้วย: "3 – 5 Mar 2027"; `words::range` ของ chip และ
-    การเตือนไม่เติม เพราะวันอยู่ในบริบทแล้ว), ซ้ำอย่างไร (`describe::repeats` ใน zone ของ series), zone ของ
-    มันเองเมื่อ offset ต่างจากของผู้ใช้; แล้วเฉพาะเมื่ออ่านได้ (`Look::readable`: ปฏิทินให้มากกว่าว่าง/ไม่ว่าง — กฎเดียวกับที่
-    block เขียน "Busy" และไม่เขียนที่): ปุ่ม Join (เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ) + ที่อยู่ของ call + เบอร์ dial-in
-    เป็นลิงก์ที่โทร (PIN ต่อท้ายเป็นข้อความจาง ไม่ใช่ส่วนของลิงก์), ที่ (ลิงก์เมื่อเป็นที่อยู่ web, mail หรือ tel: web แสดง host,
-    mail และ tel แสดงที่อยู่ — `words::address`; ไม่งั้นข้อความกับปุ่มแผนที่ Apple Maps บน Mac / Google Maps ที่อื่น), แขก (สรุปคำตอบ, 8 คนแรก + "and N more", ห้อง
-    ไม่นับเป็นแขก, ผู้จัดและ optional มีป้าย, เครื่องหมายคำตอบสีของ Scheme), notes (`notes::read` จำต่อข้อความด้วย `Selector`,
-    ลิงก์ใน rich text, web address และเบอร์โทรที่เขียนเป็นข้อความ), ไฟล์แนบ; แล้วปฏิทิน ("Also on …", "Organized by …") และการเตือนแบบ popup ไม่ซ้ำ
-  - **ท้าย** (`{KEY}-footer`, มีเมื่อมีอะไรให้ทำ) — "Going?" + `SegmentedControl` Yes / Maybe / No (`{KEY}-going`, เฉพาะคำเชิญที่
-    ปฏิทินนี้ตอบได้; ยังไม่ตอบ = ไม่มีอันไหนเลือก) แล้วแถวปุ่มไอคอน: Email Guests (`{KEY}-email`: ปิดรายละเอียดแล้ว
-    `CalendarHost::write(Prefill)` ถึงแขกยกเว้นตัวเองและห้อง หัวเรื่องเป็นชื่อ event จาก account ของปฏิทิน) — ก่อนหน้านั้น
-    Edit Event (`{KEY}-edit`) และ Duplicate Event (`{KEY}-duplicate`) ซึ่งปิดรายละเอียดให้ editor — Delete Event
-    (`{KEY}-delete`) และ Open in Google Calendar (`{KEY}-open`, `event.link`) ชิดขวา
-  - **ลิงก์** — ทุกลิงก์ (Join, ที่, notes, ไฟล์) ผ่าน `details::press`: `LinkCheck::of(href, ข้อความที่ลิงก์เขียน)` ของ ore-core
-    ตัวเดียวกับในเมล — ไม่มีอะไรน่าสงสัยเปิดทันทีด้วย `CalendarHost::open_link` (mailto → composer ของ Ore, tel → แอปโทร), ไม่งั้น
-    `CalendarHalf::link_check` ถือไว้และ `overlays` วาง `LinkCheckDialog` (`calendar-link-check-dialog`, `-open`, `-cancel`)
-    ระหว่างนั้น `is_asking`; ไปเมล (`dismiss`) ปิดทั้งรายละเอียดและคำถาม
-  - **เข้ามาในจอ** — ตัวรายละเอียดมี key ตาม event (`calendar-details-body-{event_key}`) จึง mount ใหม่ทุกครั้งที่เปิดกับ event
-    อื่น: เริ่มที่บนสุดเสมอ และ `on_mount` ขอ `scroll_into_view(place.key)` ให้ event ที่มันห้อยอยู่เข้ามาในจอแค่พอ (การแจ้งเตือน
-    ของ event ในสัปดาห์ที่แสดงอยู่แต่เลื่อนไปที่อื่น); ถ้า grid ชั่วโมง mount ใน frame เดียวกัน (มาจากผลค้น เดือน หรือปี) grid จัดกลาง
-    เอง — rune ทำคำขอ reveal ตามลำดับ tree ก่อนคำขอ offset ทั้งหมด `scroll_to_y` ของ grid จึงจะทับ reveal ของรายละเอียด
-  - scene `calendar-details` (design review ของ demo ห้อยข้าง block ในสัปดาห์ของมัน), `calendar-details-invitation` (planning ที่
-    ยังไม่ตอบ: Going? ท้ายรายละเอียด)
-- **สิ่งที่ทำกับ event ได้** (`actions`) — `Actions::new(occurrence, calendar)` / `Actions::of(store, id)` ตัดสินครั้งเดียวจาก
-  `Permissions::of` ว่าทำอะไรได้: `call` (ที่อยู่ของ video call ที่อ่านได้), `email` (`Prefill` ถึงแขก), `answer` (คำตอบตอนนี้
-  เมื่อปฏิทินนี้ตอบได้), `may_delete`, `may_edit` (แก้รายละเอียด หรือแค่สีและการเตือนของตัวเอง), `may_duplicate` (อ่านได้และมี
-  ปฏิทินให้ใส่สำเนา), `may_move` (แก้รายละเอียดได้: ลากและ ⌥ + ลูกศรได้ — `actions::may_move(occurrence, store)` ให้ view ถาม
-  ทีละ chip), ซ้ำหรือไม่ และ `hosting` (ผู้ใช้จัดและมีแขก) — รายละเอียด, ตารางคีย์ และเมนูของ event อ่านจากที่เดียวกัน.
-  `new_event` (วันที่หน้าไป), `new_event_from` (เวลาที่ให้: ดับเบิลคลิกบนชั่วโมง), `edit` (ไม่เปิดซ้ำเมื่อ editor แก้ event นั้น
-  อยู่แล้ว) และ `duplicate` สร้าง `Draft` แล้วเปิด editor (id ของ event ใหม่และ call มาจาก `CalendarHost::random`: app สุ่มจาก
-  ระบบ, test นับขึ้น); `respond` / `delete` / `reschedule` (เวลาใหม่ของการลากและ `nudge`) เริ่มคำถาม (`asking`), `join` เปิด
-  ลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน), `email_guests` ปิดรายละเอียดให้ composer
-- **ถามก่อนเปลี่ยน** (`asking`) — `Pending::{Delete, Respond, Save(Save)}`: การบันทึกจาก editor ถามแบบเดียวกับการลบ — event
-  ใหม่ถามแค่ "Send invitations to the guests?" เมื่อมีแขก, แก้ instance ของ series ถาม This / This and Following / All Events
-  (เปลี่ยนการซ้ำ: This and Following / All Events), ย้ายปฏิทินย้ายทั้ง series; แขกถูกถามเมื่อ `Draft::concerns_guests`.
-  state machine `Asking` (`Nothing` / `Scope { pending, then_notify }` / `Notify { pending, scope }`)
-  กับ `step(&mut Asking, Event) -> Option<CalendarIntent>`: `Start { pending, repeats, guests }` → event ซ้ำถาม scope ก่อน
-  (ลบ: This / This and Following / All Events; ตอบ: This / All Events ซึ่งตอบทั้ง series ภายใต้ `EventId::whole`), ลบ event ที่
-  ผู้ใช้จัดและมีแขกถามว่าจะบอกแขกไหม (Cancel / Don't Send / Send); ไม่มีอะไรต้องถามได้ intent ทันที (event เดี่ยว = All Events).
-  คำตอบที่ไม่ได้ถาม (`Notify` ระหว่างถาม scope) ไม่ทำอะไร, การเปลี่ยนใหม่แทนอันที่รอ, Cancel / Escape / ไปเมล (`dismiss`)
-  ทิ้ง; intent ไปที่ `CalendarHost::change_calendars` และการลบปล่อย event ที่เลือก. dialog `calendar-asking-scope-dialog` /
-  `calendar-asking-notify-dialog` (ปุ่ม `calendar-asking-{this,following,all,cancel,send,dont-send}`; Cancel เป็นปุ่ม default
-  ของคำถาม scope, Send ของคำถามแขก). scene `calendar-delete-series` (ลบ 1:1 รายสัปดาห์ของ demo)
-- **เมนูของ event** (`event_menu`) — คลิกขวา chip ใดก็ได้เลือก event นั้น (ปิดรายละเอียดของมัน) แล้ววาง `context_menu` ที่จุดกด
-  (`EventMenu { id, at }` ใน `CalendarHalf`, overlay เท่านั้น): Open, Edit, Duplicate, Join Video Call, Email Guests…, Accept /
-  Maybe / Decline (ติ๊กคำตอบตอนนี้), Delete Event (danger) — เฉพาะที่ `Actions` บอกว่าทำได้ (วันหยุดที่อ่านอย่างเดียวมี Open
-  กับ Duplicate ซึ่งสำเนาไปอยู่บนปฏิทินของผู้ใช้); key
-  `calendar-event-menu-{open,edit,duplicate,join,email,accept,maybe,decline,delete}`. `calendar::follow` (แอปเรียกหลังทุก
-  การเปลี่ยนปฏิทิน: ของผู้ใช้, Undo, sync, account ที่ลบ) ปล่อยสิ่งที่หายไปจากสายตา — event ที่เลือก พร้อมรายละเอียดและเมนูของมัน
-  เมื่อ event หายหรือปฏิทินของมันซ่อน event (`Calendar::is_shown`), เมนูของปฏิทินที่ไม่อยู่ในรายชื่อแล้ว — จึงไม่มีเมนูที่วาดไม่ได้
-  ค้าง `is_asking` และไม่มีคีย์ไปถึง event ที่มองไม่เห็น
-- **ลาก** (`dragging`) — event ที่ย้ายได้ (`may_move`) ลากใน Day/Week ข้ามวันและลงชั่วโมงทีละ 15 นาที ขอบล่างของ block ในวันที่
-  มันจบ (`{key}-end`, cursor ResizeNs, กดเฉย ๆ ยังเปิดรายละเอียด) ยืด/หด, แถบทั้งวันข้ามวันอย่างเดียว, ใน Month ข้ามวันและลง
-  สัปดาห์โดยคงเวลาของวัน; ลากบนชั่วโมงที่ว่างวาด event ใหม่ที่เปิดใน editor และดับเบิลคลิกวาง event ยาว `default_event_minutes`
-  ที่ต้น 15 นาทีนั้น. state machine `Dragging` (`Still` / `Pressed(Grip)` / `Moving { id, days, minutes }` / `Lengthening { id,
-  minutes }` / `Drawing { day, from, to }`) กับ `step(&mut Dragging, Event) -> Option<Effect>`: `Press(Grip::{Event, End,
-  Hours})`, `Travel` (วัน สัปดาห์ และนาทีจากจุดกด ตาม `Scale` ของ view — ยังเป็นการกดจนไปครึ่ง 15 นาทีหรือครึ่งวัน), `Release {
-  clicks }`, `Cancel` (Escape) → `Effect::Lifted` (ปิดรายละเอียดและเมนูของ event), `Drop` (`moving::{moved, lengthened,
-  drawn}` แล้ว `actions::reschedule` ผ่านคำถามเดียวกับ editor หรือเปิด editor ของ event ที่วาด), `Place` (ดับเบิลคลิก →
-  `moving::quarter_start` → `actions::new_event_from`); ระหว่าง editor เปิดไม่มีอะไรถูกกด; `Travel` ที่จะพา event ออกนอกหน้าทั้งตัว
-  ไม่ถูกรับ (`stays_on_page`) — ghost หยุดที่ที่สุดท้ายที่หน้าแสดง ไม่ใช่ไปวางที่มองไม่เห็น. Rune ส่ง drag ให้ element ลึกสุดที่มี
-  handler เท่านั้น: block ที่ย้ายไม่ได้จึงไม่ส่งการลากต่อให้คอลัมน์. ระหว่างลาก ตัวเดิมจาง (`dragging::held`, cursor Grabbing)
-  และ ghost (`Dragging::ghost`: สำเนาที่เวลาใหม่ หรือ event ไม่มีชื่อบนปฏิทินที่ event ใหม่ไป) ลอยขึ้น (`chips::lifted`: พื้น
-  `bg_base` + เงา raised, key `lifted-{day}`, `lifted-all-day`, `lifted-{วันแรกของสัปดาห์}`): ในชั่วโมงอยู่ที่ช่องของตัวเดิม
-  เมื่อเริ่มที่เดิม (ยืด/หด) ไม่งั้นเต็มวัน, ในเดือนอยู่แถวแรกที่ว่างทุกวันของมัน (`MonthRow::free_row`) ไม่งั้นแถว "N more" —
-  ไม่บัง event อื่น. `chips::{block_shape, bar_shape, line_shape}` วาดรูปร่างอย่างเดียว `chips::presses` ใส่การกด (เปิด, เมนู)
-  ให้ chip และขอบ. scene `calendar-drag-move`, `calendar-drag-end`, `calendar-drag-draw`, `calendar-drag-month` (design review
-  ของ demo)
-- **screen reader** — chip ทุกแบบ (`chips::picks`) เสนอ action ของมันเองนอกจากเปิด (`chips/spoken`, `El::a11y_action`): Edit
-  เมื่อ `actions::edits`, Move 15 Minutes Earlier/Later และ Move to the Day Before/After เฉพาะที่ย้ายมันได้จริง
-  (`actions::nudged_from`: event ทั้งวันย้ายได้แค่ทีละวัน), Delete เมื่อลบได้ — แต่ละอันเลือก event ก่อนแล้วไปทางเดียวกับเมนู
-  Event และ ⌥ + ลูกศร (`actions::{edit, nudge, delete}` ผ่านคำถาม); test กดผ่าน `Runtime::accessibility_action`
-- **Escape** — ระหว่างลากวางคืนที่เดิม; ไม่งั้นปิด editor (ถามก่อนเมื่อมีการแก้), ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหน
-  ในนั้น), ปิดรายละเอียด, แล้วปล่อย event ที่เลือก (Deselect Event ในตารางคีย์)
-- **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,
-  Day/Week: ทุกวันที่ event ข้ามเที่ยงคืนไปถึง) ใช้ `when::event_key_on(id, day)`; บรรทัดแรกของ block = `chips::title_key(key)`
+กด event ที่ไหนก็ได้บนหน้า จะเลือกมันและเปิดรายละเอียด. สิ่งที่ทำกับ event ได้มีชุดเดียว ไม่ว่าสั่งจากรายละเอียด เมนู คีย์ การลาก หรือ
+screen reader และการเปลี่ยนทุกอย่างผ่านคำถามชุดเดียวกัน
+
+## รายละเอียด (`details`)
+
+รายละเอียดอยู่ใน popover ที่ไม่มี scrim หน้าข้างใต้จึงยังรับการกด: กด event อื่นเปิดของอันนั้นแทน กดที่ว่างปิดรายละเอียดและปล่อย event.
+Escape ปิดรายละเอียดโดย event ยังเลือกอยู่ อีกทีจึงปล่อย
+
+### ห้อยจากไหน (`shown`)
+
+- ระหว่างวาด ทุก chip บอก `CalendarHalf::drew` ว่ามันวาด event ไหนที่ key ไหน. `Shown` จำที่แรกของแต่ละ event บนหน้าที่วาดล่าสุด
+  รายละเอียดห้อยจากที่นั้น และคีย์บอร์ดเลือกได้เฉพาะ event เหล่านี้
+- event ที่หน้าไม่ได้วาดจึงไม่มีรายละเอียด: อยู่สัปดาห์อื่น, เดือนพับไว้ใน "N more", ปีซึ่งวาดเฉพาะ event ของวันที่ list ข้าง ๆ
+- chip ที่แคบ (block ใน Week, เส้นในเดือน, แถวของ list ข้างหน้า) รายละเอียดอยู่ข้าง ๆ: `Hang::Beside` ทางขวาก่อน. chip ที่กว้าง (แถบ,
+  แถวของ Schedule, block ใน Day) รายละเอียดอยู่ใต้: `Hang::Under`. block ใน Day กว้างและสูงได้ทั้งหน้า จึงห้อยใต้บรรทัดชื่อของมัน
+  (`chips::title_key`)
+- ghost ของสิ่งที่ลากหรือวางใหม่ก็จำที่ไว้แบบเดียวกัน (`drew_ghost`) quick editor ห้อยจากที่นั้น
+
+### บอกอะไร (`details/sections.rs`)
+
+- **เมื่ออ่านได้เท่านั้น** (`Look::readable`: ปฏิทินให้เห็นมากกว่าว่าง/ไม่ว่าง) จึงมี call, ที่, แขก, notes และไฟล์ — กฎเดียวกับที่ block บนหน้าเขียน
+  แค่ "Busy". แขกมีเฉพาะเมื่อผู้จัดให้เห็นกันได้ หรือผู้ใช้เป็นผู้จัด
+- **zone ของ event** บอกเมื่อ offset ของมัน ณ เวลาของ event ต่างจากของผู้ใช้
+- **"Not saved to …"** พร้อมเหตุผล Try Again และ Discard ตราบที่ service ปฏิเสธการแก้ของ event นี้: สิ่งที่แสดงอยู่มีแค่ในเครื่องนี้ จึงต้องบอกแม้
+  ปิด notice ไปแล้ว
+- **ปุ่ม Join** เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ. เบอร์ dial-in เป็นลิงก์ที่โทร ส่วน PIN เป็นข้อความต่อท้าย ไม่อยู่ในลิงก์
+- **ที่** — ถ้าทั้งหมดเป็นที่อยู่ (web, mail, tel) เป็นลิงก์. ถ้าเป็นคำ ที่อยู่ที่ปนอยู่เป็นลิงก์ และมีปุ่มแผนที่ (Apple Maps บน Mac, Google Maps ที่อื่น)
+  ซึ่งหาจากคำที่ไม่ใช่ที่อยู่ (`words::to_look_for`). "ห้อง 5 https://…" นับเป็นคำ เพราะต้องบอกห้องด้วย
+- **แขก** 8 คนแรก แล้ว Show N More กางให้ครบ. ห้องไม่นับเป็นแขก แต่คนที่แขกพามาด้วยนับในจำนวน
+- **การเตือน** เฉพาะแบบ popup ซึ่ง Ore เตือนเอง เวลาละครั้ง; email เป็นของ service
+- **Going?** มีเมื่อผู้ใช้ตอบคำเชิญนี้ได้ ยังไม่ตอบคือไม่มีอันไหนเลือกอยู่
+
+### ลิงก์
+
+ลิงก์จากคนอื่นทุกลิงก์ (Join, ที่, notes, ไฟล์) ผ่าน `details::press` ซึ่งใช้ `LinkCheck` ของ ore-core ตัวเดียวกับในเมล: ไม่มีอะไรน่าสงสัยก็เปิดทันที
+(mail → composer ของ Ore, tel → แอปโทร) ไม่งั้นถามก่อนโดยบอกว่าไปที่ไหนจริง
+
+### เข้ามาในจอ
+
+- รายละเอียดและ quick editor ห้อยในหน้าต่างเหนือแถบล่างที่ notice อยู่ (`details::hang`): เพิ่ม event ด้วยประโยคแล้วรายละเอียดเปิดพร้อม "Event added" และ Undo
+  ต้องไม่อยู่ใต้มัน
+- ตัวรายละเอียดมี key ตาม event จึง mount ใหม่เมื่อเปิดกับ event อื่น: เริ่มที่บนสุดเสมอ และขอให้ chip ที่มันห้อยอยู่เลื่อนเข้ามาในจอ (เช่นกดการแจ้งเตือน
+  ของ event ในสัปดาห์ที่แสดงอยู่แต่เลื่อนไปที่อื่น)
+- ถ้าชั่วโมง mount ใน frame เดียวกัน (มาจากผลค้น เดือน หรือปี) มันจัด block ไว้กลางจอเอง และชนะคำขอของรายละเอียด เพราะ rune ทำคำขอ reveal
+  ก่อนคำขอ offset
+
+## สิ่งที่ทำได้ (`actions`)
+
+- `Actions` ตัดสินครั้งเดียวจาก `Permissions` ([Event](events.md)) ว่าทำอะไรกับ event ได้ — รายละเอียด, ตารางคีย์ และเมนูอ่านจากที่นี่
+  - **แก้** ได้แม้เปลี่ยนได้แค่ของตัวเอง (สี, การเตือน)
+  - **ย้าย** ได้เมื่อแก้ตัว event ได้: ลาก และ ⌥ + ลูกศร
+  - **ทำสำเนา** ได้เมื่ออ่านได้และมีปฏิทินให้ใส่ — วันหยุดที่อ่านอย่างเดียวจึงสำเนามาไว้บนปฏิทินของผู้ใช้ได้
+- event ใหม่และสำเนาเปิดใน editor ให้ดูก่อนเพิ่ม ส่วนการลาก ⌥ และ Paste เพิ่มเลย
+- id ของ event ใหม่และของ call มาจาก `CalendarHost::random`: แอปสุ่มจากระบบ, test นับขึ้น
+
+**เมนูของ event** (`event_menu`) เปิดด้วยคลิกขวาที่ event ใน Day, Week และ Month เลือก event นั้นและปิดรายละเอียดของมันก่อน มีเฉพาะสิ่งที่
+`Actions` บอกว่าทำได้. แถวของ Schedule และของ list ข้างหน้าไม่มีเมนู: กดได้อย่างเดียว
+
+**Copy, Cut, Paste** (`clipboard`)
+
+- Copy เก็บ event อย่างที่เป็นตอนนั้น. Cut คือ Copy แล้วลบ ซึ่งถามอย่างที่การลบถาม
+- Paste เพิ่มสำเนาที่เวลาเดิมของวัน: วันของ event ที่เลือกอยู่ ไม่งั้นที่ว่างที่กดล่าสุดถ้าหน้ายังแสดงมัน (ในชั่วโมง = 15 นาทีที่กด) ไม่งั้นวันที่หน้าไป.
+  สำเนาที่เพิ่มถูกเลือก วางซ้ำจึงวางที่วันเดิมของมัน
+- ระหว่างพิมพ์หรือเลือกข้อความ คีย์ทั้งสามเป็นของข้อความ
+
+**Screen reader** (`chips::spoken`) — event ใน Day, Week และ Month เสนอสิ่งที่ทำได้นอกจากเปิด แทนการลาก: แก้, ย้าย 15 นาทีหรือหนึ่งวัน
+เฉพาะก้าวที่ย้ายมันได้จริง (event ทั้งวันย้ายได้แค่ทีละวัน), ลบ — ทางเดียวกับเมนูและคีย์. ขอบที่ลากของ block เป็นของ pointer อย่างเดียว ไม่งั้นทุก
+event ถูกอ่านเป็นปุ่มไม่มีชื่อเพิ่มอีกสองปุ่ม
+
+## ถามก่อนเปลี่ยน (`asking`)
+
+การบันทึกจาก editor, การลบ, การลาก, การวาง และการตอบคำเชิญ เป็น `Pending` หนึ่งอันใน state machine `Asking` ซึ่งถามทีละข้อ แล้วให้ `CalendarIntent`:
+
+1. **ถึง event ไหนของ series** — ถามเมื่อ event ซ้ำ ตัวเลือกขึ้นกับการเปลี่ยน:
+
+   | การเปลี่ยน | This Event | This and Following | All Events |
+   |---|---|---|---|
+   | แก้, ย้ายเวลา, ลบ | ✓ | ✓ | ✓ |
+   | แก้การซ้ำ | | ✓ | ✓ |
+   | ตอบคำเชิญ | ✓ | | ✓ |
+   | ย้ายปฏิทิน | | | ✓ |
+
+   ย้ายปฏิทินถามแม้มีทางเดียว: คนที่เปิด event เดียวต้องรู้ก่อนว่าทั้ง series ไปด้วย
+2. **จะส่งเมลบอกแขกไหม** — เมื่อผู้ใช้จัด event ที่มีแขก หรือสิ่งที่บันทึกแขกควรรู้ (`Draft::concerns_guests`). คำตอบคำเชิญไม่ถาม เพราะถึงผู้จัดอยู่แล้ว
+
+- ไม่มีอะไรต้องถามก็เปลี่ยนทันที. การเปลี่ยนใหม่แทนอันที่รออยู่ และคำตอบที่ไม่ตรงกับข้อที่ถามอยู่ (กดช้าไป) ไม่ทำอะไร
+- Cancel เป็นปุ่ม default ของข้อแรก (ไม่ไปไกลกว่าที่สั่ง), Send ของข้อที่สอง (อย่าง Google Calendar)
+- เปลี่ยนแล้ว event ที่เพิ่มถูกเลือกถ้าหน้าแสดงวันของมัน, ที่ลบถูกปล่อย และ editor ปิดถ้าแก้ event นั้นอยู่. event ที่ถูกเปลี่ยนยังเลือกอยู่และรายละเอียดเปิดอยู่อย่างเดิม แม้ id
+  ของมันเปลี่ยน (`Browsing::rename`): ⌥ + ลูกศรซ้ำ ๆ บน series จึงไปต่อได้ และ Undo พากลับมาที่ event เดิม. ถ้า store ปฏิเสธ ทุกอย่างอยู่อย่างเดิม
+  ที่เขียนใน editor จึงไม่หาย
+
+## สิ่งที่หายไปจากสายตา (`follow`)
+
+แอปเรียก `ore_feature_calendar::follow` หลังทุกการเปลี่ยนของปฏิทินและของตัวเลือก ไม่ว่ามาจากผู้ใช้, Undo, sync หรือการเอา account ออก.
+event ที่หายไป, ที่ปฏิทินของมันถูกซ่อน หรือคำเชิญที่ปฏิเสธแล้วขณะเลือกไม่แสดง จะถูกปล่อย พร้อมรายละเอียดและเมนูของมัน — จึงไม่มีเมนูที่วาดไม่ได้
+ค้างใน `is_asking` และไม่มีคีย์ไปถึง event ที่มองไม่เห็น. คำถามเรื่องการลบหรือคำตอบของ event ที่หายไปก็ถูกปล่อย แต่คำถามของการบันทึกอยู่ต่อ:
+การบันทึกจะบอกเองว่า event ไม่อยู่แล้ว ที่เขียนไว้จึงไม่หายไปเงียบ ๆ
+
+## ลาก (`dragging`)
+
+| จับอะไร | ได้อะไร |
+|---|---|
+| event ในชั่วโมง | ย้ายข้ามวันและทีละ 15 นาที |
+| แถบทั้งวัน, event ใน Month | ย้ายข้ามวัน เวลาของวันคงเดิม |
+| event โดยกด ⌥ ค้างตอนกด | สำเนาไปอยู่ที่นั้นแทน |
+| ขอบบนหรือล่างของ block | เปลี่ยนเวลาเริ่มหรือจบ |
+| event จากชั่วโมงขึ้นเลนทั้งวัน | event ของวันนั้นทั้งวัน |
+| แถบจากเลนทั้งวันลงชั่วโมง | เริ่มที่ 15 นาทีใต้ pointer ยาวเท่าเดิม หรือหนึ่งชั่วโมงถ้าเคยเป็นทั้งวัน |
+| ที่ว่าง (เมื่อมีปฏิทินให้ใส่) | วาด event ใหม่ตามที่ลาก; กดเฉย ๆ วางมันตรงนั้น — ทั้งคู่เปิดใน [quick editor](editor.md) |
+
+- `Dragging` เป็น state machine: การกดเป็นแค่การกดจน pointer ไปเกินครึ่งของ 15 นาที หรือถึงวันอื่น (มือสั่นไม่ถึง `SLOP` ไม่นับ แม้อยู่ริมช่อง).
+  ปล่อยแล้วไปทาง `actions` ผ่านคำถามเดียวกับการแก้
+- การกดที่ปิดสิ่งที่เปิดอยู่บนหน้า (รายละเอียด, เมนู, quick editor) ปิดอย่างเดียว ไม่วาง event ใหม่ เว้นแต่เป็นครั้งที่สองของดับเบิลคลิก
+- ระหว่าง editor เปิดข้างหน้า การกดไม่จับอะไร: event ที่กำลังแก้ต้องอยู่อย่างที่ editor แสดง
+- **ย้ายกี่วัน** = วันที่ pointer อยู่ − วันที่กด ไม่ใช่ระยะทางหารความกว้าง สิ่งที่จับจึงอยู่ใต้ pointer เสมอ: ทริปที่จับที่วันที่สองวางวันที่สองตรงนั้น
+- **ถึงขอบของชั่วโมง** หน้าเลื่อนต่อเอง. Rune ส่งการลากซ้ำหลังเลื่อนด้วยจุดเดิมในหน้าต่างแต่จุดใหม่ใน element นาทีจึงวัดในตัว element ที่จับ
+- **ออกนอกหน้าทั้งตัวไม่ได้** (`stays_on_page`): ghost หยุดที่ที่สุดท้ายที่หน้าแสดง
+- เวลาที่ลงคิดจาก event ใน store ตอนปล่อย: sync ที่เปลี่ยนมันระหว่างลากไม่ถูกทับ และ event ที่ถูกลบไม่กลับมา
+- Rune ส่งการลากให้ element ลึกสุดที่มี handler เท่านั้น: ลากบน block ที่ย้ายไม่ได้จึงไม่วาด event ใหม่
+- **ghost** ลอยเหนือหน้าตรงที่จะลง ตัวเดิมจางอยู่ที่เดิม. ในชั่วโมง ghost อยู่ช่องของตัวเดิมถ้าเริ่มที่เดิม (ยืด/หด) ไม่งั้นเต็มวัน. ในเดือนและเลนทั้งวันอยู่
+  แถวแรกที่ว่างทุกวันของมัน ไม่งั้นแถว "N more" จึงไม่บัง event อื่น
+
+## Escape
+
+ระหว่างลาก วางคืนที่เดิม. ไม่งั้นสิ่งที่อยู่บนสุดได้ก่อน (`El::on_escape`) ไม่ว่า focus อยู่ไหน: คำถามและเมนู, รายละเอียด, แล้ว editor (ถามก่อนเมื่อมีการแก้)
+หรือ list ของวันที่อยู่ข้างหน้า. ไม่เหลืออะไรเปิดแล้วจึงปล่อย event ที่เลือก
+
+## key ของ event
+
+event ใช้ `when::event_key` ทุกที่. view ที่วาด event เดียวได้หลายครั้ง (เดือนและเลนทั้งวัน: ทุกท่อนของแถบ, Schedule: ทุกวัน, ชั่วโมง: ทุกวันที่ข้าม
+เที่ยงคืนไปถึง) ใช้ `when::event_key_on` ซึ่งบอกวันด้วย

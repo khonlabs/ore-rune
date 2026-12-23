@@ -78,3 +78,6 @@ impl Search {
         });
     }
 }
+
+#[cfg(test)]
+mod tests;

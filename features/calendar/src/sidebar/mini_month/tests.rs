@@ -6,7 +6,8 @@ use rune::{Color, ElementInfo, Runtime};
 
 use super::*;
 use crate::Kind;
-use crate::tests::{Host, TEAM, all_day, click, element, host, shown, store, window};
+use crate::sidebar::calendar_key;
+use crate::tests::{Host, TEAM, all_day, click, element, host, settle, shown, store, window};
 
 /// What day `day`'s circle holds: its number, and a dot when it has events.
 fn circle(rt: &Runtime<Host>, day: Date) -> (ElementInfo, Vec<ElementInfo>) {
@@ -47,7 +48,7 @@ fn the_month_shows_its_own_days_in_weeks_from_the_persons_first_day() {
     }
     assert!(!shown(&rt, "mini-month-2026-11-30"), "the first week's Monday is November's");
     assert!(!shown(&rt, "mini-month-2027-01-01"));
-    assert_eq!(element(&rt, "mini-month-2026-12-09").label.as_deref(), Some("Wed 9 Dec"));
+    assert_eq!(element(&rt, "mini-month-2026-12-09").label.as_deref(), Some("Wed 9 Dec, today"));
 }
 
 #[test]
@@ -62,6 +63,17 @@ fn today_is_in_the_signal_colour_and_the_weeks_days_are_banded() {
 
     let rt = window(host(Kind::Month));
     assert_eq!(fill(&rt, date(2026, 12, 8)).a, 0.0, "a month is a page of its own, not a band");
+}
+
+#[test]
+fn the_pointer_on_a_day_shows_which_a_press_would_open() {
+    let mut rt = window(host(Kind::Month));
+    let hovered = |rt: &Runtime<Host>| circle(rt, date(2026, 12, 15)).0.effective_fill.is_some_and(|fill| fill.a > 0.0);
+    assert!(!hovered(&rt));
+    let [x, y, w, h] = element(&rt, "mini-month-2026-12-15").rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(hovered(&rt));
 }
 
 #[test]
@@ -119,6 +131,19 @@ fn the_arrows_browse_months_and_leave_the_page_where_it_is() {
     click(&mut rt, "mini-month-previous");
     click(&mut rt, "mini-month-previous");
     assert_eq!(title(&rt), "November 2026");
+}
+
+#[test]
+fn the_calendars_listed_below_stay_in_place_from_month_to_month() {
+    let mut rt = window(host(Kind::Month));
+    let team = calendar_key(TEAM);
+    let below = element(&rt, &team).rect;
+    // From Monday, December 2026 has five weeks, February 2027 four and May 2027 six.
+    for (on, month) in [(2, "February 2027"), (3, "May 2027")] {
+        (0..on).for_each(|_| click(&mut rt, "mini-month-next"));
+        assert_eq!(title(&rt), month);
+        assert_eq!(element(&rt, &team).rect, below, "{month}");
+    }
 }
 
 #[test]

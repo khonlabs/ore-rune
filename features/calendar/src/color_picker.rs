@@ -1,11 +1,12 @@
 //! Colours as dots to pick one from, the picked one ringed: an event's colour in its editor, a
 //! calendar's in its settings. A colour of the calendar's own can lead those of its service's
-//! palette. Each dot is as big a target as a small control, says its name on hover and to a screen
-//! reader, and the dots wrap onto as many lines as the width takes.
+//! palette. Each dot is as big a target as a small control and says its name on hover and to a
+//! screen reader, the one the service's own pages give it ("Graphite"); the dots wrap onto as many
+//! lines as the width takes.
 
 use std::rc::Rc;
 
-use ore_calendar::calendar::Swatch;
+use ore_calendar::calendar::PaletteColor;
 use ore_ui::space;
 use rune::{Color, El, el, row};
 use rune_kit::Kit;
@@ -29,7 +30,7 @@ type Pick<H> = Rc<dyn Fn(&mut H, Option<&str>)>;
 pub(crate) struct ColorPicker<'a, H> {
     key: &'a str,
     lead: Option<(Color, &'static str)>,
-    palette: Vec<(&'a str, &'a Swatch)>,
+    palette: Vec<PaletteColor<'a>>,
     picked: Option<&'a str>,
     pick: Option<Pick<H>>,
 }
@@ -37,7 +38,7 @@ pub(crate) struct ColorPicker<'a, H> {
 impl<'a, H: 'static> ColorPicker<'a, H> {
     /// `palette`'s colours, the one `picked` by its id ringed (none: the one leading them). Keyed
     /// `{key}-colors`, each dot `{key}-color-{id}`.
-    pub(crate) fn new(key: &'a str, palette: Vec<(&'a str, &'a Swatch)>, picked: Option<&'a str>) -> Self {
+    pub(crate) fn new(key: &'a str, palette: Vec<PaletteColor<'a>>, picked: Option<&'a str>) -> Self {
         Self { key, lead: None, palette, picked, pick: None }
     }
 
@@ -56,12 +57,20 @@ impl<'a, H: 'static> ColorPicker<'a, H> {
 
     pub(crate) fn build(self, k: &Kit) -> El {
         let lead = self.lead.map(|(tint, name)| self.dot(k, None, tint, name.to_owned()));
-        let palette = self.palette.iter().filter_map(|&(id, swatch)| {
+        let palette = self.palette.iter().filter_map(|&PaletteColor { id, swatch, name }| {
             let tint = swatch_tint(swatch, k.dark)?;
-            Some(self.dot(k, Some(id), tint, format!("Color {id}")))
+            let name = name.map_or_else(|| format!("Color {id}"), str::to_owned);
+            Some(self.dot(k, Some(id), tint, name))
         });
         let dots: Vec<El> = lead.into_iter().chain(palette).collect();
-        row().key(format!("{}-colors", self.key)).role("radiogroup").label("Color").w_full().flex_wrap().children(dots)
+        row()
+            .key(format!("{}-colors", self.key))
+            .role("radiogroup")
+            .label("Color")
+            .focus_group()
+            .w_full()
+            .flex_wrap()
+            .children(dots)
     }
 
     /// The dot of `tint`, named `name`, standing for `id`.
@@ -83,6 +92,9 @@ impl<'a, H: 'static> ColorPicker<'a, H> {
             .child(dot);
         let Some(pick) = self.pick.clone() else { return k.disabled_dim(target.disabled(true), true) };
         let id = id.map(str::to_owned);
-        k.interactive(target).on_press(move |host: &mut H| pick(host, id.as_deref()))
+        k.interactive(target.focusable(true)).on_press(move |host: &mut H| pick(host, id.as_deref()))
     }
 }
+
+#[cfg(test)]
+mod tests;

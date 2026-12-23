@@ -2,13 +2,13 @@
 //! every weekday, weekly on its weekday, monthly on its date or its weekday, annually; and one of
 //! the person's own ([`CustomRepeat`]).
 
-use jiff::civil::{Date, Time};
+use jiff::SignedDuration;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
 
 use crate::describe::describe;
 use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
-use crate::time::{add_days, instant};
+use crate::time::{add_days, start_of};
 
 mod custom;
 
@@ -65,52 +65,97 @@ impl Repeat {
     }
 }
 
-/// `rule`, chosen for a series whose first day was `old`, kept for its new first day `new`: a day
-/// it takes from its first day moves with it, weekly on that weekday alone or monthly on its date
-/// or its weekday's place, so "every 2 weeks on Monday" becomes "on Wednesday", its interval and
-/// end kept. Any other rule stays as it is: every weekday, weekly on several days.
+/// `rule`, that of a series whose first day was `old`, kept for its new first day `new`: a rule
+/// that falls on that one day of its week, month or year moves with it, its interval and end kept,
+/// so "every 2 weeks on Monday" becomes "on Wednesday", the 15th of each month the 16th, and
+/// Christmas Day the 26th. Any other rule stays as it is: every weekday, weekly on several days.
 pub fn following(rule: &Rule, old: Date, new: Date) -> Rule {
-    let on = |day: Date| -> Vec<Rule> {
-        let plain = Rule { ends: rule.ends, week_start: rule.week_start, ..Rule::new(rule.frequency, rule.interval) };
-        match rule.frequency {
-            Frequency::Weekly => vec![Rule { weekdays: vec![NthWeekday::every(day.weekday())], ..plain }],
-            Frequency::Monthly => vec![
-                Rule { month_days: vec![day.day()], ..plain.clone() },
-                Rule { weekdays: vec![NthWeekday::nth(place_in_month(day), day.weekday())], ..plain },
-            ],
-            Frequency::Daily | Frequency::Yearly => Vec::new(),
+    followed(rule, old, new).unwrap_or_else(|| rule.clone())
+}
+
+/// `rule`, falling on the day of its week, month or year that `old` is, made to fall on the one that
+/// `new` is; None when that isn't the one day it falls on.
+pub(crate) fn followed(rule: &Rule, old: Date, new: Date) -> Option<Rule> {
+    if !(rule.weeks.is_empty() && rule.year_days.is_empty() && rule.positions.is_empty()) {
+        return None;
+    }
+    let mut moved = rule.clone();
+    match (rule.frequency, rule.months.as_slice()) {
+        (Frequency::Weekly | Frequency::Monthly, []) => {}
+        (Frequency::Yearly, [month]) if *month == old.month() => moved.months = vec![new.month()],
+        _ => return None,
+    }
+    match (rule.weekdays.as_slice(), rule.month_days.as_slice()) {
+        // Its day is the first day's already.
+        ([], []) => {}
+        ([NthWeekday { nth: None, weekday }], [])
+            if rule.frequency == Frequency::Weekly && *weekday == old.weekday() =>
+        {
+            moved.weekdays = vec![NthWeekday::every(new.weekday())];
         }
-    };
-    on(old).into_iter().zip(on(new)).find(|(was, _)| was == rule).map_or_else(|| rule.clone(), |(_, moved)| moved)
+        ([NthWeekday { nth: Some(nth), weekday }], [])
+            if *weekday == old.weekday() && [place_from_start(old), place_from_end(old)].contains(nth) =>
+        {
+            let place = if *nth > 0 { place_from_start(new) } else { place_from_end(new) };
+            // The last goes to one that is the last again or counts from the start, as an editor would
+            // have it; and not every month has a fifth.
+            let place = if *nth == -1 || place.abs() == 5 { place_in_month(new) } else { place };
+            moved.weekdays = vec![NthWeekday::nth(place, new.weekday())];
+        }
+        ([], [day]) if *day == old.day() => moved.month_days = vec![new.day()],
+        // A day counted from the month's end goes on being, as far as it stays in its month.
+        ([], [day]) if *day == day_from_end(old) => {
+            let stays = new.first_of_month() == old.first_of_month() || new == new.last_of_month();
+            moved.month_days = vec![if stays { day_from_end(new) } else { new.day() }];
+        }
+        _ => return None,
+    }
+    Some(moved)
 }
 
 /// `rule` for a series whose first day is `first`, stopping no sooner than that day: a series
 /// moved past the last day it was to happen on still happens on its first, as a repeat of the
-/// person's own made with a last day before its first does. A timed series stops at the end of the
-/// day in `zone`, the one it counts in.
-pub fn ending_no_sooner_than(rule: Rule, first: Date, zone: &TimeZone) -> Rule {
-    let until = match rule.ends {
-        Ends::On(Until::Date(day)) if day < first => Until::Date(first),
-        Ends::On(Until::At(at)) if zone.to_datetime(at).date() < first => Until::At(last_moment(first, zone)),
-        Ends::On(Until::Local(at)) if at.date() < first => Until::Local(first.to_datetime(LAST_SECOND)),
-        _ => return rule,
-    };
-    Rule { ends: Ends::On(until), ..rule }
+/// person's own made with a last day before its first does. An all-day series stops with a day, a
+/// timed one at the end of that day in `zone`, the one it counts in, whichever its rule was
+/// written for.
+pub fn ending_no_sooner_than(rule: Rule, first: Date, all_day: bool, zone: &TimeZone) -> Rule {
+    let Ends::On(until) = rule.ends else { return rule };
+    let last = until.day(zone);
+    if last >= first && all_day == matches!(until, Until::Date(_)) {
+        return rule;
+    }
+    Rule { ends: ending_with(last.max(first), all_day, zone), ..rule }
 }
 
-/// The last second of a day on the clock.
-const LAST_SECOND: Time = Time::constant(23, 59, 59, 0);
-
-/// The last second of `day` in `zone`.
-fn last_moment(day: Date, zone: &TimeZone) -> Timestamp {
-    let next = instant(add_days(day, 1).to_datetime(Time::midnight()), zone);
-    next.checked_sub(SignedDuration::from_secs(1)).unwrap_or(next)
+/// The end of a rule whose last day is `day`, as Google Calendar writes it: the day itself for an
+/// all-day series, the last second of it in `zone` for a timed one.
+pub(crate) fn ending_with(day: Date, all_day: bool, zone: &TimeZone) -> Ends {
+    if all_day {
+        return Ends::On(Until::Date(day));
+    }
+    let next = start_of(add_days(day, 1), zone);
+    Ends::On(Until::At(next.checked_sub(SignedDuration::from_secs(1)).unwrap_or(next)))
 }
 
 /// Which of its weekday in its month `day` is: 1 to 4, or -1 when it is the last, as the last
 /// is the likelier wish than "the fifth".
 pub fn place_in_month(day: Date) -> i8 {
-    if day.day() + 7 > day.days_in_month() { -1 } else { (day.day() - 1) / 7 + 1 }
+    if place_from_end(day) == -1 { -1 } else { place_from_start(day) }
+}
+
+/// Which of its weekday in its month `day` is: 1 to 5.
+fn place_from_start(day: Date) -> i8 {
+    (day.day() - 1) / 7 + 1
+}
+
+/// Which day of its month `day` is, counted from the end: -1 the last, to -31.
+fn day_from_end(day: Date) -> i8 {
+    day.day() - day.days_in_month() - 1
+}
+
+/// Which of its weekday in its month `day` is, counted from the end: -1 the last, to -5.
+fn place_from_end(day: Date) -> i8 {
+    -((day.days_in_month() - day.day()) / 7 + 1)
 }
 
 #[cfg(test)]

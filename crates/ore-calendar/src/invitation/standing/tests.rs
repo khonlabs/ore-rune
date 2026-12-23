@@ -33,6 +33,8 @@ fn mailed() -> Invitation {
         attendees: Vec::new(),
         recurrence: None,
         cancelled: false,
+        zone: bangkok(),
+        others: 0,
     }
 }
 
@@ -212,6 +214,41 @@ fn an_all_day_or_cancelled_invitation_clashes_with_nothing() {
     let cancelled = Invitation { method: Method::Cancel, cancelled: true, ..mailed() };
     assert!(standing(events(), &cancelled, HOME).clashes.is_empty());
     assert_eq!(titles(&standing(events(), &mailed(), HOME).clashes), ["standup"]);
+}
+
+#[test]
+fn an_event_the_calendar_has_at_another_time_says_so_and_clashes_there() {
+    let moved_to = |time: EventTime| Event { time, ..offsite_on(PLOY, "offsite", Response::Accepted) };
+    let clashing = vec![busy(PLOY, "standup", tuesday(10, 11)), busy(PLOY, "lunch", tuesday(12, 13))];
+    let at_noon = standing([vec![moved_to(tuesday(12, 13))], clashing.clone()].concat(), &mailed(), HOME);
+    assert_eq!(at_noon.moved, Some(tuesday(12, 13)));
+    assert_eq!(titles(&at_noon.clashes), ["lunch"], "an answer is for noon now");
+
+    let longer = standing(vec![moved_to(tuesday(10, 12))], &mailed(), HOME);
+    assert_eq!(longer.moved, Some(tuesday(10, 12)));
+    let as_sent = standing([vec![moved_to(tuesday(10, 11))], clashing].concat(), &mailed(), HOME);
+    assert_eq!((as_sent.moved, titles(&as_sent.clashes)), (None, vec!["standup"]));
+    let EventTime::Timed { start, .. } = tuesday(10, 11) else { panic!("a time of day") };
+    let endless = Invitation { time: EventTime::timed(start, start, Some("Asia/Bangkok")), ..mailed() };
+    assert_eq!(standing(vec![moved_to(tuesday(10, 11))], &endless, HOME).moved, None, "it said no end");
+    let cancelled = Invitation { method: Method::Cancel, cancelled: true, ..mailed() };
+    assert_eq!(standing(vec![moved_to(tuesday(12, 13))], &cancelled, HOME).moved, None, "called off at any time");
+}
+
+#[test]
+fn an_instance_named_in_the_other_way_than_its_series_counts_is_found_too() {
+    let by_its_day = InstanceStart::Day(jiff::civil::date(2026, 12, 15));
+    let one = Invitation { instance: Some(by_its_day), ..mailed() };
+    let answering =
+        OnCalendar::Answerable { answer: Response::NeedsAction, target: id(PLOY, "weekly", Some(the_fifteenth())) };
+    assert_eq!(standing(vec![weekly(Response::NeedsAction)], &one, HOME).event, answering);
+
+    let all_day = Event { time: EventTime::day(jiff::civil::date(2026, 12, 8)), ..weekly(Response::NeedsAction) };
+    let midnight = InstanceStart::At(at("2026-12-14T17:00:00Z"));
+    let one = Invitation { instance: Some(midnight), ..mailed() };
+    let answering =
+        OnCalendar::Answerable { answer: Response::NeedsAction, target: id(PLOY, "weekly", Some(by_its_day)) };
+    assert_eq!(standing(vec![all_day], &one, HOME).event, answering);
 }
 
 #[test]

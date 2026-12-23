@@ -13,6 +13,7 @@ use jiff::tz::TimeZone;
 
 use crate::time::{basic_date, basic_time};
 
+pub mod windows;
 mod zone;
 
 pub use zone::defined_zone;
@@ -38,8 +39,9 @@ pub struct Component {
 pub struct Property {
     /// Its name, in capitals.
     pub name: String,
-    /// Its parameters, names in capitals, values without their quotes; several values of one
-    /// parameter joined by commas.
+    /// Its parameters, names in capitals, values as they read: without their quotes, and with the
+    /// characters RFC 6868 writes for others put back; several values of one parameter joined by
+    /// commas.
     pub params: Vec<(String, String)>,
     /// Its value as written: text still escaped.
     pub value: String,
@@ -160,7 +162,8 @@ impl Property {
         let value = self.value.trim();
         let is_date = self.param_value("VALUE").is_some_and(|kind| kind.eq_ignore_ascii_case("DATE"));
         if is_date || !value.contains(['T', 't']) {
-            return basic_date(value).map(Moment::Date);
+            // Some calendars write a time after the date all the same.
+            return basic_date(value.split(['T', 't']).next()?).map(Moment::Date);
         }
         let (local, utc) = match value.strip_suffix(['Z', 'z']) {
             Some(local) => (local, true),
@@ -180,23 +183,23 @@ impl Property {
     pub(crate) fn line(&self) -> String {
         let mut line = self.name.clone();
         for (name, value) in &self.params {
-            let quoted = value.contains([':', ';', ',']);
-            let value: String = value.chars().filter(|c| *c != '"' && !c.is_control()).collect();
-            if quoted {
+            let value = escape_param(value);
+            if value.contains([':', ';', ',']) {
                 line.push_str(&format!(";{name}=\"{value}\""));
             } else {
                 line.push_str(&format!(";{name}={value}"));
             }
         }
         line.push(':');
-        line.push_str(&self.value);
+        // A stray line break would start a line of its own.
+        line.extend(self.value.chars().filter(|c| !c.is_control() || *c == '\t'));
         line
     }
 }
 
 /// A calendar file's `bytes` as text. Lines are unfolded as octets, as RFC 5545 folds them, so a
-/// character a fold split in two is whole again; the text is UTF-8, or Latin-1 when it isn't, as
-/// older calendars wrote it.
+/// character a fold split in two is whole again; the text is UTF-8, whatever a sender cut short
+/// in it lost, or Latin-1 when none of it is, as older calendars wrote it.
 pub fn text_of(bytes: &[u8]) -> String {
     let mut unfolded = Vec::with_capacity(bytes.len());
     let mut rest = bytes;
@@ -213,7 +216,14 @@ pub fn text_of(bytes: &[u8]) -> String {
         unfolded.push(byte);
         rest = after;
     }
-    String::from_utf8(unfolded).unwrap_or_else(|not_utf8| not_utf8.into_bytes().into_iter().map(char::from).collect())
+    String::from_utf8(unfolded).unwrap_or_else(|not_utf8| {
+        let bytes = not_utf8.into_bytes();
+        let is_utf8 = bytes.utf8_chunks().any(|chunk| !chunk.valid().is_ascii());
+        match is_utf8 {
+            true => String::from_utf8_lossy(&bytes).into_owned(),
+            false => bytes.into_iter().map(char::from).collect(),
+        }
+    })
 }
 
 /// Reads `text`, one iCalendar object: the outermost component, usually `VCALENDAR`. A byte order
@@ -310,7 +320,7 @@ fn read_line(line: &str) -> Result<Property, BadCalendar> {
                 }
             }
         }
-        property.params.push((param, values.join(",")));
+        property.params.push((param, unescape_param(&values.join(","))));
     }
     property.value = rest.strip_prefix(':').ok_or_else(unreadable)?.to_owned();
     Ok(property)
@@ -349,6 +359,43 @@ pub fn unescape(value: &str) -> String {
             None => text.push('\\'),
         }
     }
+    text
+}
+
+/// `value` as a parameter writes it (RFC 6868), which has no backslashes: a caret, a quote and a
+/// line break each as a caret and another character.
+fn escape_param(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '^' => escaped.push_str("^^"),
+            '"' => escaped.push_str("^'"),
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' | '\r' => escaped.push_str("^n"),
+            c if c.is_control() => {}
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+/// A parameter's value as the text it stands for: a caret before anything else is itself.
+fn unescape_param(value: &str) -> String {
+    let mut text = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(caret) = rest.find('^') {
+        text.push_str(&rest[..caret]);
+        let (stands_for, length) = match rest.as_bytes().get(caret + 1) {
+            Some(b'^') => ('^', 2),
+            Some(b'\'') => ('"', 2),
+            Some(b'n') => ('\n', 2),
+            _ => ('^', 1),
+        };
+        text.push(stands_for);
+        rest = &rest[caret + length..];
+    }
+    text.push_str(rest);
     text
 }
 

@@ -9,6 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::{AccessRole, Attendee, Calendar, CalendarId, CalendarStore, Event, EventTime, Person, Response};
 use ore_core::{AccountId, MailboxRole, MessageId, Scope};
+use ore_ui::format;
 use rune::Runtime;
 
 use super::*;
@@ -146,6 +147,23 @@ fn one_the_calendars_dont_show_awaits_its_account_once_and_stands_anew_when_they
 }
 
 #[test]
+fn one_the_calendars_show_at_another_time_awaits_its_account_and_says_when_that_is() {
+    let mut setup = setup();
+    let start: Timestamp = "2026-12-09T07:00:00Z".parse().unwrap();
+    let wednesday = EventTime::timed(start, start + SignedDuration::from_hours(1), Some("Asia/Bangkok"));
+    setup.put(vec![Event { time: wednesday.clone(), ..offsite_copy() }]);
+    setup.arrive(Some(OFFSITE.as_bytes()));
+    setup.settle();
+    let moved = |setup: &Setup| setup.invitations.invited(MESSAGE).unwrap().standing.moved.clone();
+    assert_eq!(moved(&setup), Some(wednesday));
+    assert_eq!(setup.invitations.take_awaited(), [ACCOUNT], "the mail may be the newer of the two");
+
+    setup.put(vec![offsite_copy()]);
+    assert!(setup.refresh(true));
+    assert_eq!(moved(&setup), None, "the calendar caught up");
+}
+
+#[test]
 fn a_cancellation_awaits_nothing() {
     let mut setup = setup();
     let cancelled = OFFSITE.replace("METHOD:REQUEST", "METHOD:CANCEL");
@@ -253,4 +271,14 @@ fn the_invitation_a_message_carries_shows_above_it_and_going_answers_it_on_the_c
     pick(&mut rt, &woken, "Yes");
     assert_eq!(sprint_review(&rt).my_response(), Some(Response::Accepted), "answered on the calendar");
     assert!(rt.find(&format!("reader-invitation-{}-going", invitation.0)).is_some(), "the answer stays to change");
+}
+
+#[test]
+fn an_invitation_is_read_in_the_persons_zone_whatever_the_calendar_out_of_sight_was_drawn_in() {
+    let (mut rt, woken, invitation) = reading_the_invitation();
+    let left = TimeZone::get("Pacific/Chatham").unwrap();
+    rt.state.calendar.half.keep_time(format::now(), left);
+    settle(&mut rt, &woken);
+    let invited = rt.state.invitations.invited(invitation).expect("it shows");
+    assert_eq!(*invited.zone, format::zone());
 }

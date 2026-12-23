@@ -4,7 +4,7 @@ use ore_calendar::Window;
 use serde_json::json;
 
 use super::*;
-use crate::google::testing::{Scripted, answer, authorization, tokens};
+use crate::google::testing::{Scripted, answer, authorization, refusing, tokens};
 use crate::quota::testing::Stopwatch;
 
 const CALENDAR_URL: &str =
@@ -59,10 +59,13 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
     ]);
     let api = api(&google);
     let body = json!({ "summary": "Hi" });
-    assert!(matches!(api.insert("c", &json!({ "id": "a" }), true).unwrap(), Reply::Done(_)));
-    assert!(matches!(api.patch("c", "a/b", &body, false, Some("\"7\"")).unwrap(), Reply::Done(_)));
-    assert!(matches!(api.delete("c", "a", true).unwrap(), Reply::Done(())));
-    assert!(matches!(api.move_to("c", "a", "team@group.calendar.google.com", false).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.insert("c", &json!({ "id": "a" }), Telling::Everyone).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.patch("c", "a/b", &body, Telling::Outsiders, Some("\"7\"")).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.delete("c", "a", Telling::Everyone).unwrap(), Reply::Done(())));
+    assert!(matches!(
+        api.move_to("c", "a", "team@group.calendar.google.com", Telling::Nobody).unwrap(),
+        Reply::Done(_)
+    ));
     assert!(matches!(api.patch_calendar("c", &json!({ "selected": false })).unwrap(), Reply::Done(_)));
     let instance = api.instance("c", "s", InstanceStart::Day(date(2026, 12, 7))).unwrap();
     assert_eq!(instance.map(|instance| instance.id).as_deref(), Some("s_20261207"));
@@ -84,7 +87,7 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
         (
             Method::Patch,
             format!(
-                "{base}/calendars/c/events/a%2Fb?sendUpdates=none&conferenceDataVersion=1&supportsAttachments=true"
+                "{base}/calendars/c/events/a%2Fb?sendUpdates=externalOnly&conferenceDataVersion=1&supportsAttachments=true"
             )
             .as_str()
         )
@@ -107,13 +110,13 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
 
 #[test]
 fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
-    let throttled = answer(403, r#"{"error":{"code":403,"errors":[{"reason":"rateLimitExceeded"}]}}"#);
+    let throttled = refusing(403, "rateLimitExceeded", "Rate Limit Exceeded");
     let mut answers = vec![
-        answer(404, "{}"),
-        answer(410, r#"{"error":{"code":410,"message":"Resource has been deleted"}}"#),
-        answer(409, "{}"),
-        answer(412, "{}"),
-        answer(403, r#"{"error":{"code":403,"message":"You need to have writer access to this calendar."}}"#),
+        refusing(404, "notFound", "Not Found"),
+        refusing(410, "deleted", "Resource has been deleted"),
+        refusing(409, "duplicate", "The requested identifier already exists."),
+        refusing(412, "conditionNotMet", "Precondition Failed"),
+        refusing(403, "requiredAccessLevel", "You need to have writer access to this calendar."),
     ];
     // Asked again while Google Calendar turns it down for asking too much, up to the last try.
     answers.extend(std::iter::repeat_n(throttled, crate::quota::TRIES as usize));
@@ -122,8 +125,8 @@ fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
     let api = api(&google);
     assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
     assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
-    assert!(matches!(api.insert("c", &json!({}), false).unwrap(), Reply::Conflict));
-    assert!(matches!(api.patch("c", "a", &json!({}), false, Some("\"1\"")).unwrap(), Reply::Conflict));
+    assert!(matches!(api.insert("c", &json!({}), Telling::Nobody).unwrap(), Reply::Conflict));
+    assert!(matches!(api.patch("c", "a", &json!({}), Telling::Nobody, Some("\"1\"")).unwrap(), Reply::Conflict));
     assert_eq!(
         api.event("c", "a").unwrap_err(),
         ServerError::Refused("You need to have writer access to this calendar.".to_owned())
@@ -136,6 +139,63 @@ fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
         api.event("c", "a").unwrap_err(),
         ServerError::Garbled("Google Calendar answered in a way Ore couldn’t read.".to_owned())
     );
+}
+
+#[test]
+fn a_change_past_what_google_calendar_lets_an_account_make_fails_alone() {
+    let used_up = refusing(403, "quotaExceeded", "Calendar usage limits exceeded.");
+    let google = Scripted::answering(vec![used_up; crate::quota::TRIES as usize]);
+    let turned_down = api(&google).insert("c", &json!({}), Telling::Everyone);
+    assert_eq!(turned_down.unwrap_err(), ServerError::Unavailable(TOO_MANY_CHANGES.to_owned()));
+}
+
+#[test]
+fn what_isnt_in_google_calendars_words_says_nothing_of_an_event() {
+    // Something on the way answering for it: the event isn't taken for gone, nor changed since.
+    for status in [404, 410, 409, 412] {
+        for body in ["", "Not Found", "{}"] {
+            let google = Scripted::answering(vec![answer(status, body), answer(status, body)]);
+            let api = api(&google);
+            let event = api.event("c", "a");
+            assert!(matches!(event, Err(ServerError::Unavailable(_))), "{status} {body:?}: {event:?}");
+            let events = api.events("c", &EventRead::Changes("s1".to_owned()), None);
+            assert!(matches!(events, Err(ServerError::Unavailable(_))), "{status} {body:?}: {events:?}");
+        }
+    }
+}
+
+#[test]
+fn a_sync_token_google_calendar_no_longer_takes_reads_the_calendar_whole() {
+    let changes = EventRead::Changes("s1".to_owned());
+    let since = EventRead::Since(at("2025-12-06T00:00:00Z"));
+    let run_out = refusing(410, "fullSyncRequired", "Sync token is no longer valid, a full sync is required.");
+    let unread = refusing(400, "invalid", "Invalid sync token value.");
+    let google = Scripted::answering(vec![run_out, unread.clone(), unread]);
+    let api = api(&google);
+    assert!(matches!(api.events("c", &changes, None), Ok(Events::Expired)));
+    assert!(matches!(api.events("c", &changes, None), Ok(Events::Expired)));
+    assert_eq!(
+        api.events("c", &since, None).unwrap_err(),
+        ServerError::Refused("Invalid sync token value.".to_owned()),
+        "a read by no token has none to lose"
+    );
+}
+
+#[test]
+fn a_patch_spends_three_times_what_any_other_request_does_of_the_accounts_quota() {
+    // How many requests in a row Ore asks before it waits for the account's quota.
+    let in_a_minute = |ask: fn(&Api)| {
+        let google = Scripted::answering(vec![answer(200, r#"{"id":"a"}"#); 1000]);
+        let stopwatch = Stopwatch::new();
+        let api = Api::new(google.clone(), tokens(google.clone()), stopwatch.clone());
+        while stopwatch.waits().is_empty() {
+            ask(&api);
+        }
+        google.asked().len() - 1
+    };
+    let reads = in_a_minute(|api| drop(api.event("c", "a")));
+    let patches = in_a_minute(|api| drop(api.patch("c", "a", &json!({}), Telling::Nobody, None)));
+    assert_eq!(patches, reads / 3);
 }
 
 #[test]

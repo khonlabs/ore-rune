@@ -2,7 +2,7 @@ use jiff::civil::date;
 
 use super::*;
 use crate::calendar::Settings;
-use crate::draft::tests::{TEAM, bangkok, occurrence, random, review, store, store_with, tuesday_ten};
+use crate::draft::tests::{OFFICE, TEAM, bangkok, occurrence, random, review, store, store_with, tuesday_ten};
 use crate::event::{Attendee, Conference};
 use crate::time::EventTime;
 
@@ -90,6 +90,18 @@ fn a_working_location_is_a_free_public_day_named_for_the_place() {
         ("", Availability::Busy, Visibility::Default)
     );
     assert_eq!(event.kind, Kind::Standard);
+}
+
+#[test]
+fn an_event_put_on_a_calendar_that_has_no_other_kinds_is_an_ordinary_one() {
+    let store = store();
+    let mut draft = new_draft();
+    draft.set_kind(KindChoice::OutOfOffice, &bangkok());
+    draft.set_calendar(store.calendar(OFFICE).unwrap());
+    assert!(matches!(draft.event().kind, Kind::OutOfOffice(_)), "another account's own calendar has them too");
+    draft.set_calendar(store.calendar(TEAM).unwrap());
+    let event = draft.event();
+    assert_eq!((&event.kind, event.title.as_str(), &event.time), (&Kind::Standard, "", &tuesday_ten()));
 }
 
 #[test]

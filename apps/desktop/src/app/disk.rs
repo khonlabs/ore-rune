@@ -6,8 +6,8 @@
 //! reader opens is read from there ([`Disk::body`]). The thread does its jobs one at a time, in the
 //! order they were sent, so a body asked for after it was saved is always found.
 //!
-//! The calendars are kept in the mail's file, apart from the mail: calendars that can't be read
-//! are let go as the file opens, to be read again from their services, and the mail opens as
+//! The calendars are kept in the mail's file, apart from the mail: what can't be read of them is let
+//! go as the file opens, to be read again from their services, and the rest and the mail open as
 //! ever ([`Loaded::calendars_unread`]).
 //!
 //! Search asks the disk for the bodies that hold its words ([`Disk::find`]), and for excerpts of

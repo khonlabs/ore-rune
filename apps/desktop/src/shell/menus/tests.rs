@@ -298,8 +298,10 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
         "for a composer docked over the calendar, and nothing of the reader's"
     );
 
-    assert!(on(&rt, "Show Mail") && on(&rt, "Day") && on(&rt, "Go to Date…") && on(&rt, "Zoom In"));
-    for title in ["Show Calendar", "Week", "Go to Today", "Actual Size", "Refresh Calendars"] {
+    for title in ["Show Mail", "Day", "Go to Today", "Go to Date…", "Zoom In"] {
+        assert!(on(&rt, title), "{title}");
+    }
+    for title in ["Show Calendar", "Week", "Actual Size", "Refresh Calendars"] {
         assert!(!on(&rt, title), "{title} would do nothing: no calendar service to ask");
     }
     for title in
@@ -316,7 +318,8 @@ fn picking_a_calendar_item_does_what_its_key_does() {
     let today = anchor(&rt);
     assert!(pick(&mut rt, &woken, Does::Calendar(Calendar::Next)));
     assert_eq!(anchor(&rt), today.checked_add(1.week()).unwrap());
-    assert!(on(&rt, "Go to Today"));
+    assert!(pick(&mut rt, &woken, Does::Calendar(Calendar::Today)));
+    assert_eq!(anchor(&rt), today);
 
     assert!(pick(&mut rt, &woken, Does::Calendar(Calendar::Show(Kind::Month))));
     assert!(on(&rt, "Next Month") && !on(&rt, "Zoom In"), "a month has no hours to make taller");

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ore_core::{Address, Typed, is_complete_address, parse_typed, same_email};
+use ore_core::{Address, Typed, is_complete_address, same_email, typed_entries};
 
 use super::{Draft, add_organizer};
 use crate::event::{Attendee, Conference, new_event_id};
@@ -25,23 +25,15 @@ impl fmt::Display for GuestError {
 
 impl std::error::Error for GuestError {}
 
-/// The guests `typed` names: addresses separated by commas, semicolons or spaces, each bare or with
-/// a name (`Ploy Srisuk <ploy@example.com>`). Every one must be an address, or none is taken.
+/// The guests `typed` names: addresses apart by commas, semicolons or spaces, each bare or with a
+/// name (`Ploy Srisuk <ploy@example.com>`), or a list pasted from where people write one
+/// ([`typed_entries`]). Every one must be an address, or none is taken.
 pub fn read_guests(typed: &str) -> Result<Vec<Address>, GuestError> {
-    let mut guests = Vec::new();
-    for entry in parse_typed(typed) {
-        match entry {
-            // A name names one address, whatever space it has.
-            Typed::Address(address) if !address.name.is_empty() => guests.push(checked(address)?),
-            // Bare addresses, maybe several a space apart, or words that are none.
-            Typed::Address(Address { email: text, .. }) | Typed::Unreadable(text) => {
-                for word in text.split_whitespace() {
-                    guests.push(checked(Address::email(word))?);
-                }
-            }
-        }
-    }
-    Ok(guests)
+    let entries = typed_entries(typed).into_iter().map(|(_, entry)| match entry {
+        Typed::Address(address) => checked(address),
+        Typed::Unreadable(text) => Err(GuestError::NotAnAddress(text)),
+    });
+    entries.collect()
 }
 
 /// `address`, when it is one a calendar can invite: an address in full ([`is_complete_address`]).

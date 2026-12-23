@@ -149,12 +149,11 @@ impl CalendarStore {
         for event in page.events.into_iter().filter(|event| event.calendar == page.calendar) {
             self.take_copy(event, &mut changed);
         }
-        for id in &page.removed {
-            self.remove_copy(id, &mut changed);
-        }
+        self.remove_copies(&page.removed, &mut changed);
         if let Some(listing) = page.listing {
-            if let (Some(since), Listing::Read { .. }) = (rereading, &listing) {
-                self.sweep_unlisted(page.calendar, since, &mut changed);
+            match (rereading, &listing) {
+                (Some(since), Listing::Read { .. }) => self.sweep_unlisted(page.calendar, since, &mut changed),
+                _ => self.sweep_unnamed(page.calendar, &mut changed),
             }
             self.prune_orphan_cancellations(page.calendar, &mut changed);
             if let Some(listed) = self.listed.get_mut(&page.calendar) {
@@ -181,17 +180,35 @@ impl CalendarStore {
         }
     }
 
-    /// Takes out a row its service deleted: a single event or a series with its instances, or one
-    /// instance's own row.
-    pub(super) fn remove_copy(&mut self, id: &EventId, changed: &mut BTreeSet<EventId>) {
-        match id.instance {
-            None => self.remove_server_family(id, changed),
-            Some(_) => {
-                if self.server.remove(id).is_some() {
-                    self.journal.events.insert(id.clone());
-                    changed.insert(id.whole());
-                }
+    /// Takes out the rows a service deleted: a single event or a series with its instances, or one
+    /// instance's own row. An instance its series no longer makes, as the series moved, goes named by
+    /// its service's own id for it alone, which no longer says whose it was.
+    pub(super) fn remove_copies(&mut self, removed: &[EventId], changed: &mut BTreeSet<EventId>) {
+        let mut unknown: HashSet<(CalendarId, &str)> = HashSet::new();
+        for id in removed {
+            if id.instance.is_some() {
+                self.remove_server_row(id, changed);
+            } else if self.server.family(id).next().is_some() {
+                self.remove_server_family(id, changed);
+            } else {
+                unknown.insert((id.calendar, &id.event));
             }
+        }
+        if unknown.is_empty() {
+            return;
+        }
+        let instances = self.server.rows().filter(|row| row.series.instance_start().is_some());
+        let named = instances.filter(|row| unknown.contains(&(row.calendar, row.remote.as_str())));
+        let named: Vec<EventId> = named.map(|row| row.id()).collect();
+        for id in named {
+            self.remove_server_row(&id, changed);
+        }
+    }
+
+    fn remove_server_row(&mut self, id: &EventId, changed: &mut BTreeSet<EventId>) {
+        if self.server.remove(id).is_some() {
+            self.journal.events.insert(id.clone());
+            changed.insert(id.whole());
         }
     }
 
@@ -249,6 +266,17 @@ impl CalendarStore {
                 .and_then(|last| last.saturating_add(window.duration()).ok())
                 .is_some_and(|end| end < since),
             Series::Single | Series::Instance { .. } => window.end < since,
+        }
+    }
+
+    /// Now that its service has said all that changed on calendar `id`, takes out the rows of
+    /// instances it gave no name: changed, deleted or moved in here, each would have been among them
+    /// were it still one its series makes.
+    fn sweep_unnamed(&mut self, id: CalendarId, changed: &mut BTreeSet<EventId>) {
+        let is_unnamed = |row: &&Arc<Event>| row.calendar == id && row.remote.is_empty();
+        let unnamed: Vec<EventId> = self.server.rows().filter(is_unnamed).map(|row| row.id()).collect();
+        for row in unnamed {
+            self.remove_server_row(&row, changed);
         }
     }
 

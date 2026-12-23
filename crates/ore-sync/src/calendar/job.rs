@@ -9,13 +9,14 @@ use ore_calendar::{Calendar, CalendarId, Palette, Settings};
 use ore_core::ServerError;
 
 use super::{CalendarSession, CallError, EventsRead};
+use crate::reach::{Reach, in_turn};
 
 /// One job for an account's worker, with what it needs from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
-    /// Read the calendar list from `token` (whole for none), and with it the service's colours and
-    /// the account's settings when `extras`.
-    List { token: Option<String>, extras: bool },
+    /// Read the calendar list: what changed in it since the token `since`; or, for none, all the
+    /// service has of the account beside its events, the list with its colours and settings.
+    List { since: Option<String> },
     /// Hand these calls over, in turn, as the store claimed them.
     Perform(Vec<Call>),
     /// Read a page of `calendar`'s events by `read`: the one `page` names, or the first.
@@ -29,9 +30,10 @@ pub enum Job {
 /// What came of a job.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Done {
-    /// The calendar list, read with the colours and settings when `extras`.
+    /// The calendar list, read `whole`, with the service's colours and the account's settings, or as
+    /// far as it changed.
     Listed {
-        extras: bool,
+        whole: bool,
         result: Result<AccountRead, ServerError>,
     },
     Performed(Performed),
@@ -69,7 +71,7 @@ pub struct AccountRead {
 pub struct Performed {
     /// Every call, answered, in the order they were handed over.
     pub answers: Vec<(Call, Outcome)>,
-    /// What stopped the job short: the calls after it weren't tried, and are asked again later.
+    /// What stopped the job short, or may have: what it left undone is asked again later.
     pub failure: Option<ServerError>,
 }
 
@@ -78,7 +80,7 @@ impl Job {
     /// asked again later.
     pub fn failed(self, error: ServerError) -> Done {
         match self {
-            Self::List { extras, .. } => Done::Listed { extras, result: Err(error) },
+            Self::List { since } => Done::Listed { whole: since.is_none(), result: Err(error) },
             Self::Perform(calls) => Done::Performed(Performed {
                 answers: calls.into_iter().map(|call| (call, Outcome::Unreachable)).collect(),
                 failure: Some(error),
@@ -93,7 +95,7 @@ impl Job {
 /// Does `job` through `session`.
 pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
     match job {
-        Job::List { token, extras } => Done::Listed { extras, result: list(session, token.as_deref(), extras) },
+        Job::List { since } => Done::Listed { whole: since.is_none(), result: list(session, since.as_deref()) },
         Job::Perform(calls) => Done::Performed(perform(session, calls)),
         Job::Read { calendar, read, page } => {
             let result = session.events(&calendar, &read, page.as_deref());
@@ -110,11 +112,12 @@ pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
     }
 }
 
-/// The account's calendar list, with its colours and settings when `extras`. A service that won't
-/// give those, but goes on serving, leaves the account's as they are rather than failing the list.
-fn list(session: &mut dyn CalendarSession, token: Option<&str>, extras: bool) -> Result<AccountRead, ServerError> {
-    let calendars = session.calendars(token)?;
-    if !extras {
+/// What changed in the account's calendar list since the token `since`; for none, all of it, with
+/// its colours and settings. A service that won't give those, but goes on serving, leaves the
+/// account's as they are rather than failing the list.
+fn list(session: &mut dyn CalendarSession, since: Option<&str>) -> Result<AccountRead, ServerError> {
+    let calendars = session.calendars(since)?;
+    if since.is_some() {
         return Ok(AccountRead { calendars, palette: None, settings: None });
     }
     let palette = unless_refused(session.palette())?;
@@ -132,22 +135,11 @@ fn unless_refused<T>(result: Result<T, ServerError>) -> Result<Option<T>, Server
     }
 }
 
-/// Hands `calls` over in turn until one meets a failure that stops everything: each from it on is
-/// asked again later, the rest untried.
+/// Hands `calls` over in turn, going on past one the service fails at alone ([`Reach`]).
 fn perform(session: &mut dyn CalendarSession, calls: Vec<Call>) -> Performed {
-    let mut failure = None;
-    let mut answers = Vec::with_capacity(calls.len());
-    for call in calls {
-        let outcome = match &failure {
-            Some(_) => Outcome::Unreachable,
-            None => outcome(session.perform(&call)).unwrap_or_else(|error| {
-                failure = Some(error);
-                Outcome::Unreachable
-            }),
-        };
-        answers.push((call, outcome));
-    }
-    Performed { answers, failure }
+    let mut reach = Reach::Held;
+    let answers = in_turn(calls, &mut reach, || Outcome::Unreachable, |call| outcome(session.perform(call)));
+    Performed { answers, failure: reach.failure() }
 }
 
 /// How the service answered a call; a failure only when it stops everything. An answer Ore

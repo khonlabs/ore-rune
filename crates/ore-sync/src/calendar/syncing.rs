@@ -17,18 +17,21 @@ use ore_core::{AccountId, ServerError};
 
 use super::{AccountRead, Done, EventsRead, Job, Next, Performed};
 
-/// How long after the service's colours and the account's settings were read they are read again:
-/// they seldom change.
-pub const EXTRAS_EVERY: SignedDuration = SignedDuration::from_hours(1);
+/// How long after all the service has of the account beside its events was read it is read again, a
+/// read of what changed in the calendar list doing until then. That seldom misses anything: the
+/// service's colours, the account's settings, and what a calendar's owner changed of it, which
+/// Google Calendar doesn't count as a change to the list (its name, what the account may do on it).
+pub const WHOLE_EVERY: SignedDuration = SignedDuration::from_hours(1);
 
 /// One account's calendar syncing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Syncing {
     account: AccountId,
     state: State,
-    /// When the service's colours and the account's settings are read next, with the calendar
-    /// list: in the first full pass, then [`EXTRAS_EVERY`] after they last were.
-    extras_due: Timestamp,
+    /// When all the service has of the account beside its events was last read; none when the next
+    /// full pass is to read it, however lately: Ore just opened, or the person asked for their
+    /// calendars or signed in again.
+    read_whole: Option<Timestamp>,
     /// What of each calendar's past before the horizon was read since Ore opened.
     past: Past,
     /// The last search of the account's calendar service the person asked for since Ore opened.
@@ -55,12 +58,18 @@ impl Syncing {
         Self {
             account,
             state: State::new(now),
-            extras_due: now,
+            read_whole: None,
             past: Past::default(),
             search: None,
             adding: Vec::new(),
             finding: None,
         }
+    }
+
+    /// `account`'s calendar syncing as another worker takes the place of one that stopped, its full
+    /// pass due at `now` ([`State::restarted`]).
+    pub fn restarted(account: AccountId, now: Timestamp) -> Self {
+        Self { state: State::restarted(now), ..Self::new(account, now) }
     }
 
     pub fn account(&self) -> AccountId {
@@ -109,6 +118,9 @@ impl Syncing {
 
     /// Steps the state machine on from `event` at `now` as long as what it asks needs no worker.
     fn advance(&mut self, store: &mut CalendarStore, event: Event, now: Timestamp) -> Option<Job> {
+        if matches!(event, Event::Refresh | Event::SignedIn) {
+            self.read_whole = None;
+        }
         let mut event = event;
         loop {
             match step(&mut self.state, event, now) {
@@ -118,7 +130,7 @@ impl Syncing {
                         store.hurry(self.account, now);
                     }
                     let token = store.account(self.account).and_then(|account| account.list_token.clone());
-                    return Some(Job::List { token, extras: self.extras_due <= now });
+                    return Some(Job::List { since: token.filter(|_| self.has_read_whole(now)) });
                 }
                 Effect::Perform => {
                     let calls = store.claim(self.account, now);
@@ -139,17 +151,26 @@ impl Syncing {
         }
     }
 
-    /// The person went to `window` at `now`: each calendar of the account they see is read for
-    /// what of it lies before the horizon, as far as it wasn't since Ore opened. The job for the
-    /// worker, when one starts.
-    pub fn look_back(&mut self, store: &mut CalendarStore, window: Window, now: Timestamp) -> Option<Job> {
-        let calendars = self.shown(store);
+    /// Whether all the service has of the account beside its events was read lately, at `now`. A read
+    /// the clock was since set back before may be long ago.
+    fn has_read_whole(&self, now: Timestamp) -> bool {
+        self.read_whole.is_some_and(|read| read <= now && now < read + WHOLE_EVERY)
+    }
+
+    /// The person sees `window` of the calendars shown at `now`: a calendar of the account not read
+    /// yet, as nobody saw it, is read, and each for what of `window` lies before the horizon, as far
+    /// as it wasn't since Ore opened. One the last full pass couldn't read waits for the next. The
+    /// job for the worker, when one starts.
+    pub fn see(&mut self, store: &mut CalendarStore, window: Window, now: Timestamp) -> Option<Job> {
+        let shown = self.shown(store);
+        let failed: Vec<CalendarId> = self.state.unread().iter().map(|(calendar, _)| *calendar).collect();
+        let is_new = |id: &CalendarId| store.listing(*id) == Some(&Listing::Unread) && !failed.contains(id);
+        let new: Vec<CalendarId> = shown.iter().copied().filter(is_new).collect();
+        let first = if new.is_empty() { None } else { self.handle(store, Event::Shown(new), now) };
         let reading: Vec<(CalendarId, Window)> = self.state.looking_back().collect();
-        let wanted = self.past.wanted(&calendars, window, now, &reading);
-        if wanted.is_empty() {
-            return None;
-        }
-        self.handle(store, Event::LookBack(wanted), now)
+        let wanted = self.past.wanted(&shown, window, now, &reading);
+        let back = if wanted.is_empty() { None } else { self.handle(store, Event::LookBack(wanted), now) };
+        first.or(back)
     }
 
     /// The person asked the account's calendar service at `now` for the events its search finds
@@ -168,6 +189,12 @@ impl Syncing {
     /// How the last search of the account's calendar service stands, when it asked for `words`.
     pub fn searched(&self, words: &[String]) -> Option<Searched> {
         self.search.as_ref().filter(|search| search.is_for(words)).map(Search::searched)
+    }
+
+    /// What the person is shown of it beside the calendars themselves: where it stands, the
+    /// calendars the last full pass couldn't read, and how the last search stands.
+    pub fn standing(&self) -> impl PartialEq + use<> {
+        (self.state.status(), self.state.unread().to_vec(), self.search.as_ref().map(Search::searched))
     }
 
     /// The person asked at `now` for the calendar the account's service knows by `remote` on its
@@ -225,8 +252,11 @@ impl Syncing {
             search.failed(read, why);
         }
         let event = match done {
-            Done::Listed { extras, result: Ok(read) } => {
-                self.take_account(store, read, extras, now);
+            Done::Listed { whole, result: Ok(read) } => {
+                self.take_account(store, read);
+                if whole {
+                    self.read_whole = Some(now);
+                }
                 Event::Listed(store.to_read(self.account))
             }
             Done::Listed { result: Err(error), .. } | Done::Read { result: Err(error), .. } => Event::Failed(error),
@@ -244,18 +274,15 @@ impl Syncing {
         turn
     }
 
-    /// Takes the account as its service has it into `store` at `now`: its calendar list, and its
-    /// colours and settings when they were read (`extras`) and given.
-    fn take_account(&mut self, store: &mut CalendarStore, read: AccountRead, extras: bool, now: Timestamp) {
+    /// Takes the account as its service has it into `store`: its calendar list, and its colours and
+    /// settings when they were given.
+    fn take_account(&self, store: &mut CalendarStore, read: AccountRead) {
         store.apply_calendar_list(self.account, read.calendars);
         if let Some(palette) = read.palette {
             store.set_palette(self.account, palette);
         }
         if let Some(settings) = read.settings {
             store.set_settings(self.account, settings);
-        }
-        if extras {
-            self.extras_due = now + EXTRAS_EVERY;
         }
     }
 

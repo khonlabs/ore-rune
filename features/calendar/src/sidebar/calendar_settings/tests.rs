@@ -193,7 +193,7 @@ fn picking_a_colour_moves_none_and_each_says_its_name() {
     assert_eq!(dots.map(|dot| element(&rt, &dot).rect), before, "the ring fills room every dot keeps");
     let target = element(&rt, &key("color-10"));
     assert!(target.rect[2] >= 24.0 && target.rect[3] >= 24.0, "as big a target as a small control");
-    assert_eq!(target.help.as_deref(), Some("Color 10"), "its name on hover");
+    assert_eq!(target.help.as_deref(), Some("Avocado"), "its name on hover");
 }
 
 #[test]
@@ -249,6 +249,29 @@ fn removing_a_calendar_asks_first_and_cancel_keeps_it() {
 }
 
 #[test]
+fn a_calendar_called_by_its_address_keeps_its_name_within_its_dialogs() {
+    let address = format!("https://calendar.example/{}/basic.ics", "0123456789".repeat(8));
+    let mut host = host(Kind::Week);
+    let named =
+        Calendar { access: AccessRole::Reader, ..Calendar::new(CalendarId(0), ACCOUNT, "by-address", &address) };
+    let list = CalendarList { calendars: vec![named], removed: Vec::new(), complete: false, token: None };
+    host.store.apply_calendar_list(ACCOUNT, list);
+    let id = host.store.calendar_named(ACCOUNT, "by-address").unwrap().id;
+    let mut rt = window(host);
+    open_settings(&mut rt, id);
+    click(&mut rt, &key("remove"));
+    for dialog in ["dialog", "removal-dialog"] {
+        let path = element(&rt, &key(dialog)).path;
+        let header = format!("{path}/header");
+        let elements = rt.elements();
+        let title = elements.iter().find(|element| element.path.starts_with(&header) && element.text.is_some());
+        let title = title.expect("a title");
+        let line = title.rect[3] / 24.0;
+        assert!(line >= 3.0, "{dialog}: on {line} lines");
+    }
+}
+
+#[test]
 fn a_calendar_gone_while_its_settings_are_open_takes_them_with_it() {
     let mut rt = colorful();
     open_settings(&mut rt, HOLIDAYS);
@@ -297,4 +320,21 @@ fn a_calendar_of_busy_times_alone_has_no_notifications_to_set() {
     let mut rt = window(host);
     open_settings(&mut rt, HOLIDAYS);
     assert!(shown(&rt, &key("dialog")) && !shown(&rt, &key("add-alert")) && !shows(&rt, "Notifications"));
+}
+
+#[test]
+fn a_long_description_scrolls_with_the_settings_and_leaves_the_buttons_in_the_window() {
+    let mut rt = colorful();
+    rt.set_viewport((720.0, 480.0), 1.0);
+    let said = "Deadlines and days off, kept by the team. ".repeat(60);
+    let team = Calendar { details: Some(said.clone()), ..calendar(&rt, TEAM) };
+    let list = CalendarList { calendars: vec![team], removed: Vec::new(), complete: false, token: None };
+    rt.update(|host, _| host.store.apply_calendar_list(ACCOUNT, list));
+    settle(&mut rt);
+    open_settings(&mut rt, TEAM);
+    for part in ["name", "remove", "cancel", "save"] {
+        let [_, y, _, h] = element(&rt, &key(part)).rect;
+        assert!(y >= 0.0 && y + h <= 480.0, "{part}: {h} tall from {y}");
+    }
+    assert_eq!(element(&rt, &key("description")).text.as_deref(), Some(said.trim()));
 }

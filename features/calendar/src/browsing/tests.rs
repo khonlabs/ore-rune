@@ -26,7 +26,6 @@ fn the_calendar_opens_on_today_with_nothing_picked() {
     assert_eq!((browsing.kind(), browsing.anchor(), browsing.today()), (Kind::Week, today(), today()));
     assert_eq!(browsing.picked(), None);
     assert_eq!(browsing.aside(), &Aside::Nothing);
-    assert!(browsing.is_on_today());
     assert_eq!(browsing.page(), &Page::new(Kind::Week, today(), SUNDAY_WEEKS));
 }
 
@@ -37,13 +36,12 @@ fn a_step_moves_the_page_and_lets_go_of_what_was_picked_on_it() {
     browsing.step(1);
     assert_eq!(browsing.anchor(), date(2026, 12, 16));
     assert_eq!(browsing.picked(), None);
-    assert!(!browsing.is_on_today());
 
     browsing.pick(Some(standup()));
     browsing.step(0);
     assert_eq!(browsing.picked(), Some(&standup()), "no step, no new page");
-    browsing.go_to_today();
-    assert!(browsing.is_on_today());
+    browsing.go_to(today());
+    assert_eq!((browsing.anchor(), browsing.picked()), (today(), None));
 }
 
 #[test]
@@ -139,7 +137,6 @@ fn a_new_day_moves_today_but_not_the_page() {
     assert!(!browsing.set_today(today()));
     assert!(browsing.set_today(date(2026, 12, 10)));
     assert_eq!((browsing.today(), browsing.anchor()), (date(2026, 12, 10), today()));
-    assert!(!browsing.is_on_today());
 }
 
 #[test]
@@ -156,13 +153,6 @@ fn new_weeks_make_a_page_of_weeks_again_and_leave_a_day_as_it_is() {
     day.pick(Some(standup()));
     day.set_weeks(WORK_WEEKS);
     assert_eq!(day.picked(), Some(&standup()));
-}
-
-#[test]
-fn today_is_only_reached_on_a_page_that_shows_it() {
-    let saturday = date(2026, 12, 12);
-    let browsing = Browsing::new(Kind::Week, saturday, WORK_WEEKS);
-    assert!(!browsing.is_on_today(), "a week without weekends doesn't show Saturday");
 }
 
 #[test]

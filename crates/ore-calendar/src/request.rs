@@ -46,6 +46,21 @@ impl Request {
     pub fn new(id: RequestId, work: Work, notify: bool, due: Timestamp) -> Self {
         Self { id, work, notify, stage: Stage::first(due), reached: false }
     }
+
+    /// Whether its service was never asked for it: it waits for its hold alone, or for a change ahead
+    /// of it.
+    pub(crate) fn is_held(&self) -> bool {
+        matches!(self.stage, Stage::Due { tries, .. } if tries.asked == 0)
+    }
+
+    /// Whether dropping it takes back all it did: its service never heard of it, or refused it.
+    pub(crate) fn is_droppable(&self) -> bool {
+        match self.stage {
+            Stage::Due { .. } => !self.reached,
+            Stage::Asked { .. } => false,
+            Stage::Failed { .. } => true,
+        }
+    }
 }
 
 /// What a request asks of a calendar's service.
@@ -123,12 +138,38 @@ impl Work {
         }
     }
 
-    /// The events it changes, each as a whole.
+    /// Has it made to the event as it is on `calendar`, a series it splits off with it.
+    pub(crate) fn make_on(&mut self, calendar: CalendarId) {
+        match self {
+            Self::Create(event) | Self::Restore(event) => event.calendar = calendar,
+            Self::Update { target, .. } | Self::Delete { target } | Self::Respond { target, .. } => {
+                target.calendar = calendar;
+            }
+            Self::Move { event, .. } => event.calendar = calendar,
+            Self::Split { series, following, .. } => {
+                series.calendar = calendar;
+                if let Some(following) = following {
+                    following.calendar = calendar;
+                }
+            }
+            Self::ChangeCalendar { .. } | Self::Unsubscribe { .. } => {}
+        }
+    }
+
+    /// The events it changes, each as a whole: the one it is about first.
     pub fn events(&self) -> impl Iterator<Item = EventId> {
         self.keys().into_iter().filter_map(|key| match key {
             Key::Event(event) => Some(event),
             Key::Calendar(_) => None,
         })
+    }
+
+    /// Whether it changes occurrence `id`: that one alone, or with the whole it is of.
+    pub(crate) fn changes_occurrence(&self, id: &EventId) -> bool {
+        match self {
+            Self::Update { target, .. } if target.instance.is_some() => target == id,
+            _ => self.events().any(|changed| changed == id.whole()),
+        }
     }
 }
 
@@ -139,7 +180,8 @@ pub enum Stage {
     Due { at: Timestamp, tries: Tries },
     /// Asked at `since`; the answer not yet come.
     Asked { since: Timestamp, tries: Tries },
-    /// Refused. Kept, the change still shown, until the person tries again or lets it go.
+    /// Refused. Kept, the change still shown, until the person tries again or lets it go, or Ore opens
+    /// again.
     Failed { reason: String },
 }
 
@@ -165,11 +207,13 @@ impl Stage {
     }
 
     /// The stage one saved in this one is in when Ore opens again: a try on its way when Ore
-    /// closed is asked again at once, since its answer will never come.
+    /// closed is asked again at once, since its answer will never come, and so is one refused, which
+    /// may have been as Ore closed, no one hearing of it.
     pub fn reopened(self) -> Self {
         match self {
             Self::Asked { since, tries } => Self::Due { at: since, tries },
-            other => other,
+            Self::Failed { .. } => Self::first(Timestamp::MIN),
+            Self::Due { .. } => self,
         }
     }
 }
@@ -267,7 +311,7 @@ pub struct Answer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setback {
     /// The event was deleted elsewhere: the change is let go.
-    DeletedElsewhere,
+    DeletedElsewhere { request: RequestId },
     /// The service refused to save the change. It stays shown, kept until the person tries it
     /// again or lets it go.
     NotSaved { request: RequestId, reason: String },
@@ -275,7 +319,17 @@ pub enum Setback {
     /// isn't offered again. Kept like [`Setback::NotSaved`].
     UnsupportedKind { request: RequestId, kind: String, reason: String },
     /// The service refused the change, which is let go: what the service has shows again.
-    Refused { work: Box<Work>, reason: String },
+    Refused { request: RequestId, work: Box<Work>, reason: String },
+}
+
+impl Setback {
+    /// The request let go of, with nothing of it left to take back; none while it is kept.
+    pub fn let_go(&self) -> Option<RequestId> {
+        match self {
+            Self::DeletedElsewhere { request } | Self::Refused { request, .. } => Some(*request),
+            Self::NotSaved { .. } | Self::UnsupportedKind { .. } => None,
+        }
+    }
 }
 
 #[cfg(test)]

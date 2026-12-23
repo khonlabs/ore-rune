@@ -14,8 +14,8 @@ use ore_calendar::store::{CalendarChanges, CalendarList, CalendarStore, EventPag
 use ore_calendar::time::{EventTime, InstanceStart, Window};
 use ore_core::{AccountId, fixture};
 
+use crate::Database;
 use crate::tests::{as_left_by, saved};
-use crate::{Database, Error};
 
 const ACCOUNT: AccountId = AccountId(1);
 const WORK: CalendarId = CalendarId(1);
@@ -75,6 +75,7 @@ fn synced() -> CalendarStore {
     store.apply_calendar_list(ACCOUNT, list);
 
     let mut moved = standup().instance_row(fourteenth(), &TimeZone::UTC);
+    moved.remote = "standup_20261214T090000Z".to_owned();
     moved.time = hour(WORK, "", "2026-12-14T10:00:00Z").time;
     let events = vec![standup(), moved, hour(WORK, "review", "2026-12-09T13:00:00Z")];
     let listing = Some(Listing::Read { token: "events-1".to_owned() });
@@ -95,6 +96,7 @@ fn synced() -> CalendarStore {
     let renamed = EventChanges { title: Some("Team lunch".to_owned()), ..EventChanges::default() };
     let update = CalendarIntent::Update {
         occurrence: id(TEAM, "lunch", None),
+        seen: None,
         scope: Scope::ThisEvent,
         changes: renamed,
         notify: false,
@@ -145,8 +147,9 @@ fn keep<K: Ord, V>(records: &mut BTreeMap<K, V>, id: K, record: Option<V>) {
 }
 
 /// What `db` holds, its events in the order of their ids.
-fn load(db: &Database) -> SavedCalendars {
-    let mut loaded = db.load_calendars().unwrap();
+fn load(db: &mut Database) -> SavedCalendars {
+    let (mut loaded, unreadable) = db.load_calendars().unwrap();
+    assert_eq!(unreadable, None);
     loaded.events.sort_by_key(Event::id);
     loaded
 }
@@ -162,7 +165,7 @@ fn a_calendar_store_reads_back_as_it_was_saved() {
     let mut db = Database::in_memory().unwrap();
     db.save_calendars(&changes).unwrap();
 
-    let loaded = load(&db);
+    let loaded = load(&mut db);
     assert_eq!(loaded, kept(&[changes]));
     let stages: Vec<&Stage> = loaded.requests.iter().map(|request| &request.stage).collect();
     assert!(matches!(stages[..], [Stage::Failed { .. }, Stage::Asked { .. }, Stage::Due { .. }]), "{stages:?}");
@@ -193,7 +196,7 @@ fn later_changes_replace_and_remove_what_was_saved() {
     let then = store.take_changes();
     db.save_calendars(&then).unwrap();
 
-    let loaded = load(&db);
+    let loaded = load(&mut db);
     assert_eq!(loaded, kept(&[first, then]));
     assert!(loaded.events.iter().all(|event| event.remote != "review"));
     assert_eq!(loaded.requests.len(), 2);
@@ -207,7 +210,7 @@ fn a_removed_account_leaves_no_calendar_behind() {
 
     store.remove_account(ACCOUNT);
     db.save_calendars(&store.take_changes()).unwrap();
-    assert_eq!(load(&db), SavedCalendars::default());
+    assert_eq!(load(&mut db), SavedCalendars::default());
     for table in ["calendar_account", "calendar", "calendar_event", "calendar_request"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -220,7 +223,7 @@ fn a_calendar_gone_takes_its_events_and_changes_with_it() {
     db.save_calendars(&store.take_changes()).unwrap();
 
     db.save_calendars(&CalendarChanges { calendars: vec![(TEAM, None)], ..CalendarChanges::default() }).unwrap();
-    let loaded = load(&db);
+    let loaded = load(&mut db);
     assert!(loaded.calendars.iter().all(|listed| listed.calendar.id == WORK));
     assert!(loaded.events.iter().all(|event| event.calendar == WORK));
     assert!(loaded.requests.iter().all(|request| request.work.calendar() == WORK));
@@ -236,27 +239,72 @@ fn clearing_the_calendars_leaves_the_mail() {
     db.save_calendars(&synced().take_changes()).unwrap();
 
     db.clear_calendars().unwrap();
-    assert_eq!(load(&db), SavedCalendars::default());
+    assert_eq!(load(&mut db), SavedCalendars::default());
     assert_eq!(db.load().unwrap(), saved(&mail));
 }
 
+/// What is left of the calendars of [`synced`] once `damage` is done to the file, and how many
+/// changes went with what was: let go of once, the file then holding the rest alone.
+fn damaged(damage: &str) -> (SavedCalendars, usize) {
+    let mut db = Database::in_memory().unwrap();
+    db.save_calendars(&synced().take_changes()).unwrap();
+    db.connection.execute_batch(damage).unwrap();
+    let (mut left, unreadable) = db.load_calendars().unwrap();
+    left.events.sort_by_key(Event::id);
+    assert_eq!(load(&mut db), left, "{damage}");
+    (left, unreadable.expect(damage).changes)
+}
+
+/// The calendars of [`synced`], every one to be read whole from its service again.
+fn to_read_again() -> SavedCalendars {
+    let mut whole = kept(&[synced().take_changes()]);
+    whole.accounts[0].1.list_token = None;
+    whole.calendars.iter_mut().for_each(|listed| listed.listing = Listing::Glimpsed);
+    whole
+}
+
 #[test]
-fn calendars_holding_what_no_ore_writes_are_refused() {
-    let damages = [
-        "UPDATE calendar_event SET event = 'elsewhere' WHERE event = 'review'",
-        "UPDATE calendar_event SET body = '{\"remote\": ' WHERE event = 'review'",
-        "UPDATE calendar_event SET instance = 'week:2' WHERE instance != ''",
-        "UPDATE calendar SET listing_token = NULL WHERE listing = 'read'",
-        "UPDATE calendar SET listing = 'skimmed' WHERE listing = 'glimpsed'",
-        "UPDATE calendar_request SET stage = 'paused' WHERE stage = 'due'",
-        "UPDATE calendar_request SET reason = NULL WHERE stage = 'failed'",
-        "UPDATE calendar_account SET palette = '[]'",
-    ];
-    for damage in damages {
-        let mut db = Database::in_memory().unwrap();
-        db.save_calendars(&synced().take_changes()).unwrap();
-        db.connection.execute_batch(damage).unwrap();
-        assert!(matches!(db.load_calendars(), Err(Error::Corrupt(_))), "{damage}");
+fn an_event_that_cant_be_read_goes_alone_and_is_read_again() {
+    for (damage, lost) in [
+        ("UPDATE calendar_event SET event = 'elsewhere' WHERE event = 'review'", id(WORK, "review", None)),
+        ("UPDATE calendar_event SET body = '{\"remote\": ' WHERE event = 'review'", id(WORK, "review", None)),
+        ("UPDATE calendar_event SET instance = 'week:2' WHERE instance != ''", id(WORK, "standup", Some(fourteenth()))),
+    ] {
+        let mut left = to_read_again();
+        left.events.retain(|event| event.id() != lost);
+        assert_eq!(damaged(damage), (left, 0), "{damage}");
+    }
+}
+
+#[test]
+fn an_accounts_settings_that_cant_be_read_go_alone() {
+    let mut left = to_read_again();
+    left.accounts.clear();
+    assert_eq!(damaged("UPDATE calendar_account SET palette = '[]'"), (left, 0));
+}
+
+#[test]
+fn a_change_that_cant_be_read_is_lost_alone() {
+    for (damage, lost) in [
+        ("UPDATE calendar_request SET stage = 'paused' WHERE stage = 'due'", 2),
+        ("UPDATE calendar_request SET reason = NULL WHERE stage = 'failed'", 0),
+    ] {
+        let mut left = to_read_again();
+        left.requests.remove(lost);
+        assert_eq!(damaged(damage), (left, 1), "{damage}");
+    }
+}
+
+#[test]
+fn a_calendar_that_cant_be_read_goes_with_its_events_and_the_changes_to_it() {
+    for damage in
+        ["UPDATE calendar SET body = '{}' WHERE id = 2", "UPDATE calendar SET listing = 'skimmed' WHERE id = 2"]
+    {
+        let mut left = to_read_again();
+        left.calendars.remove(1);
+        left.events.retain(|event| event.calendar == WORK);
+        left.requests.retain(|request| request.work.calendar() == WORK);
+        assert_eq!(damaged(damage), (left, 1), "{damage}");
     }
 }
 
@@ -270,10 +318,10 @@ fn a_file_from_before_calendars_were_kept_takes_them_once_opened() {
     as_left_by(&path, 12);
 
     let mut db = Database::open(&path).unwrap();
-    assert_eq!(load(&db), SavedCalendars::default());
+    assert_eq!(load(&mut db), SavedCalendars::default());
     let changes = synced().take_changes();
     db.save_calendars(&changes).unwrap();
-    assert_eq!(load(&db), kept(&[changes]));
+    assert_eq!(load(&mut db), kept(&[changes]));
     let mut held = saved(&mail);
     // A file that old held no senders sorted into the Inbox's tabs.
     held.accounts.iter_mut().for_each(|(account, _)| account.sorted.clear());

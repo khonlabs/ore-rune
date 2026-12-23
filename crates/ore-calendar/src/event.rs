@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::calendar::CalendarId;
-use crate::recurrence::Recurrence;
-use crate::time::{EventTime, InstanceStart};
+use crate::recurrence::{Recurrence, SeriesMove};
+use crate::time::{EventTime, InstanceStart, add_days, start_of};
 
 mod extras;
 mod people;
@@ -171,14 +171,63 @@ impl Event {
         changed
     }
 
+    /// This event as its calendar can have it, counted in `zone`. One that repeats says the zone it
+    /// counts its instances in: a calendar asks to be told, even where it would count in its own. And
+    /// whole days of a kind that can't be all-day over them go from midnight to midnight.
+    pub(crate) fn counting_in(self, zone: &TimeZone) -> Event {
+        let time = match &self.time {
+            EventTime::AllDay { start, end } if !self.kind.can_be_all_day(*end <= add_days(*start, 1)) => {
+                EventTime::timed(start_of(*start, zone), start_of(*end, zone), zone.iana_name())
+            }
+            time if matches!(self.series, Series::Recurring(_)) => time.clone().written_in(zone),
+            _ => return self,
+        };
+        let series = match &self.series {
+            Series::Recurring(recurrence) => {
+                let by = SeriesMove::new(&self.time, recurrence, &self.time, &time, zone);
+                Series::Recurring(by.recurrence())
+            }
+            other => other.clone(),
+        };
+        Event { time, series, ..self }
+    }
+
+    /// Whether this is a series that makes an instance at `start` by its own rule and dates, counted
+    /// in `zone`: not one it leaves out, nor one past its end.
+    pub fn makes(&self, start: InstanceStart, zone: &TimeZone) -> bool {
+        let Series::Recurring(recurrence) = &self.series else { return false };
+        recurrence.makes(self.time.instance_start(), start, zone)
+    }
+
+    /// The id of the occurrence that starts at `start`, counted in `zone`: this event's own when it
+    /// doesn't repeat; none when it is a series that makes none there.
+    pub(crate) fn occurrence_at(&self, start: InstanceStart, zone: &TimeZone) -> Option<EventId> {
+        match self.series {
+            Series::Recurring(_) => self.makes(start, zone).then(|| EventId { instance: Some(start), ..self.id() }),
+            Series::Single | Series::Instance { .. } => Some(self.id()),
+        }
+    }
+
+    /// Where the instance of this series someone found at `at` is now, counted in `zone`: there while
+    /// the series makes one there, else, the series moved since, at its time on that day.
+    pub(crate) fn found_at(&self, at: InstanceStart, zone: &TimeZone) -> InstanceStart {
+        let Series::Recurring(recurrence) = &self.series else { return at };
+        recurrence.found_at(self.time.instance_start(), at, zone)
+    }
+
     /// The row an instance of this series gets when it changes on its own: the series' copy,
     /// moved to `start`, which `zone` (the zone the series counts in) places.
     pub fn instance_row(&self, start: InstanceStart, zone: &TimeZone) -> Event {
-        let mut instance = self.clone();
-        instance.series = Series::Instance { series: self.remote.clone(), start };
-        instance.remote = String::new();
-        instance.time = self.time.moved_to(start, zone);
-        instance
+        Event {
+            series: Series::Instance { series: self.remote.clone(), start },
+            time: self.time.moved_to(start, zone),
+            ..self.clone().unnamed()
+        }
+    }
+
+    /// This row without what its calendar alone says of it: its id for it, and the version it is.
+    pub(crate) fn unnamed(self) -> Event {
+        Event { remote: String::new(), etag: None, updated: None, ..self }
     }
 }
 
@@ -259,6 +308,16 @@ impl Kind {
             Self::Birthday => "birthday",
             Self::FromMail => "fromGmail",
             Self::Other(name) => name,
+        }
+    }
+
+    /// Whether an event of the kind can be all-day, for one day or for more: time out of the office and
+    /// time to focus are at a time of day, and where someone works all day is said a day at a time.
+    fn can_be_all_day(&self, for_one_day: bool) -> bool {
+        match self {
+            Self::OutOfOffice(_) | Self::FocusTime(_) => false,
+            Self::WorkingLocation(_) => for_one_day,
+            Self::Standard | Self::Birthday | Self::FromMail | Self::Other(_) => true,
         }
     }
 }

@@ -71,7 +71,8 @@ fn whole_days_are_written_as_dates() {
     let body = super::event(&event);
     assert_eq!(body["start"], json!({ "date": "2026-12-24", "dateTime": null, "timeZone": null }));
     assert_eq!(body["end"], json!({ "date": "2026-12-27", "dateTime": null, "timeZone": null }));
-    assert_eq!(body["reminders"], json!({ "useDefault": true }));
+    assert_eq!(body["reminders"], json!({ "useDefault": true, "overrides": null }));
+    assert_eq!(body["status"], "confirmed");
     assert!(body.get("summary").is_none() && body.get("attendees").is_none() && body.get("eventType").is_none());
 }
 
@@ -146,6 +147,13 @@ fn an_edit_names_only_what_it_changes() {
             "visibility": "default",
             "reminders": { "useDefault": false, "overrides": [] },
         })
+    );
+
+    let edit = EventChanges { reminders: Some(Reminders::CalendarDefault), ..EventChanges::default() };
+    assert_eq!(
+        changes(&edit, None, false),
+        json!({ "reminders": { "useDefault": true, "overrides": null } }),
+        "a patch merges into the reminders there: the event's own are to go"
     );
 }
 

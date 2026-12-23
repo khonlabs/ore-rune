@@ -1,12 +1,13 @@
 //! The invitation a message carries, above what the message says: what it tells of which event,
-//! when and where that is, who organizes it and what it clashes with on the person's calendars;
-//! then whether they're going, once their calendar shows it and lets them answer.
+//! when and where that is, when their calendar has it instead once it moved, who organizes it and
+//! what it clashes with on the person's calendars; then whether they're going, once their calendar
+//! shows it and lets them answer.
 
 use ore_calendar::Invitation;
 use ore_calendar::describe;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::{Method, OnCalendar, Standing};
-use ore_calendar::words::{self, ANSWERS};
+use ore_calendar::words::{self, ANSWERS, titled};
 use ore_core::MessageId;
 use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
@@ -20,8 +21,6 @@ const MARK: f32 = 20.0;
 const LINE_MARK: f32 = 14.0;
 /// The most clashes named; past them the rest are counted.
 const CLASHES_NAMED: usize = 3;
-/// What an event without a title is called.
-const UNTITLED: &str = "(No title)";
 
 /// The card of the invitation `message` carries, as `invited` has it.
 pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, scheme: &Scheme) -> El {
@@ -30,7 +29,7 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
     let key = format!("reader-invitation-{}", message.0);
     let today = format::now().to_zoned(zone.clone()).date();
     let mut when = words::when(&invitation.time, zone, today);
-    if let Some(repeats) = describe::invitation_repeats(invitation, zone) {
+    if let Some(repeats) = describe::invitation_repeats(invitation) {
         when = format!("{when} · {repeats}");
     }
     let when = text(when).key(format!("{key}-when")).font(k.ty.small).color(k.c.text_muted).wrap();
@@ -40,6 +39,10 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
         .gap(space::XS)
         .child(headline(invitation, k).key(format!("{key}-headline")))
         .child(widgets::selectable(k, when));
+    if let Some(moved) = &standing.moved {
+        let now = format!("On your calendar: {}", words::when(moved, zone, today));
+        lines = lines.child(marked(&icons::CLOCK, now, k.c.text_base, k).key(format!("{key}-moved")));
+    }
     if !invitation.location.is_empty() {
         let location = invitation.location.clone();
         lines = lines.child(marked(&icons::PLACE, location, k.c.text_muted, k).key(format!("{key}-location")));
@@ -49,6 +52,11 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
     }
     if let Some(clashes) = clashes(invitation, standing) {
         lines = lines.child(marked(&icons::WARNING, clashes, k.c.warning.fg, k).key(format!("{key}-clashes")));
+    }
+    if invitation.others > 0 {
+        let events = if invitation.others == 1 { "event" } else { "events" };
+        let others = format!("{} more {events} in this file", invitation.others);
+        lines = lines.child(marked(&icons::CALENDAR, others, k.c.text_muted, k).key(format!("{key}-others")));
     }
     let ink = if invitation.cancelled { k.c.icon_faint } else { k.c.icon_base };
     let calendar = icon(&icons::CALENDAR, MARK).color(ink).mt(beside(k.ty.ui_medium.line_height, MARK));
@@ -71,7 +79,7 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
 fn headline(invitation: &Invitation, k: &Kit) -> El {
     let line = headline_words(invitation);
     let title = titled(&invitation.title);
-    let words = widgets::selectable(k, text(line.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap());
+    let words = widgets::selectable(k, text(line.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap_anywhere());
     if invitation.cancelled { words.strike(line.len() - title.len(), line.len(), None) } else { words }
 }
 
@@ -79,12 +87,16 @@ fn headline(invitation: &Invitation, k: &Kit) -> El {
 /// for an invitation to come. The title always ends it.
 fn headline_words(invitation: &Invitation) -> String {
     let title = titled(&invitation.title);
-    let guest = invitation.attendees.first().map(|guest| (guest.display_name(), guest.response));
+    // A proposal may list the organizer, whom it goes to, among the guests.
+    let guests = &invitation.attendees;
+    let guest = guests.iter().find(|guest| !guest.organizer).or(guests.first());
+    let guest = guest.map(|guest| (guest.display_name(), guest.response));
     let lead = match (&invitation.method, guest) {
         (Method::Reply, Some((who, Response::Accepted))) => format!("{who} accepted: "),
         (Method::Reply, Some((who, Response::Tentative))) => format!("{who} might come: "),
         (Method::Reply, Some((who, Response::Declined))) => format!("{who} declined: "),
         (Method::Counter, Some((who, _))) => format!("{who} proposes another time: "),
+        (Method::DeclineCounter, _) => "New time declined: ".to_owned(),
         _ if invitation.cancelled => "Cancelled: ".to_owned(),
         _ => String::new(),
     };
@@ -121,19 +133,18 @@ fn clashes(invitation: &Invitation, standing: &Standing) -> Option<String> {
 }
 
 /// Under an invitation to come: Yes, Maybe or No, their answer picked once they gave one, while
-/// their calendar shows it and lets them answer; that it isn't on it yet while it doesn't. Nothing
-/// for anything else, or for one they may not answer there.
+/// their calendar shows it and lets them answer; that it isn't on it while it doesn't, whether it
+/// is still to come or the organizer has called it off since. Nothing for anything else, or for one
+/// they may not answer there.
 fn going<H: ReaderHost>(invitation: &Invitation, standing: &Standing, key: &str, k: &Kit) -> Option<El> {
     if invitation.method != Method::Request || invitation.cancelled {
         return None;
     }
     let content = match &standing.event {
         OnCalendar::Answerable { answer, target } => answer_choice::<H>(*answer, target, key, k),
-        OnCalendar::Missing => text("Not on your calendar yet")
-            .key(format!("{key}-missing"))
-            .font(k.ty.small)
-            .color(k.c.text_faint)
-            .grow(1.0),
+        OnCalendar::Missing => {
+            text("Not on your calendar").key(format!("{key}-missing")).font(k.ty.small).color(k.c.text_faint).grow(1.0)
+        }
         OnCalendar::Held(_) => return None,
     };
     let footer = row()
@@ -172,7 +183,8 @@ fn answer_choice<H: ReaderHost>(answer: Response, target: &EventId, key: &str, k
         .child(choice)
 }
 
-/// A quiet line of `words` in `ink`, a `mark` before it on its first line.
+/// A quiet line of `words` in `ink`, a `mark` before it on its first line. An address longer than the
+/// line, as a call's often is, goes on under itself.
 fn marked(mark: &'static Icon, words: String, ink: Color, k: &Kit) -> El {
     let style: TextStyle = k.ty.small;
     row()
@@ -180,12 +192,7 @@ fn marked(mark: &'static Icon, words: String, ink: Color, k: &Kit) -> El {
         .items_start()
         .gap(space::SM)
         .child(icon(mark, LINE_MARK).color(ink).mt(beside(style.line_height, LINE_MARK)))
-        .child(widgets::selectable(k, text(words).font(style).color(ink).wrap().grow(1.0).min_w(0.0)))
-}
-
-/// `title`, or what an event without one is called.
-fn titled(title: &str) -> &str {
-    if title.trim().is_empty() { UNTITLED } else { title }
+        .child(widgets::selectable(k, text(words).font(style).color(ink).wrap_anywhere().grow(1.0).min_w(0.0)))
 }
 
 /// How far down a mark `height` tall sits to centre on a first line `line_height` tall.

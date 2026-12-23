@@ -72,17 +72,15 @@ sources:
   0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`. `message.files_read` (V34): 1 = ไฟล์ตามที่เมลเอง
   บอก (`Read`), 0 = ตามที่ server บอก — เมลที่เก็บก่อน V34 เป็น 0 ทั้งหมด จึงถูกอ่านใหม่เมื่อเปิด
   ([ดาวน์โหลด](../sync/downloads.md))
-- ปฏิทิน (V13, `ore_store::calendar`): `calendar_account` (สี, ค่าตั้ง, kind ที่ service ไม่รับ, token ของรายชื่อ),
-  `calendar` (+ ระยะที่อ่าน: `unread` / `glimpsed` / `read` + token / `rereading` + since), `calendar_event` (สำเนาของ
-  service ทีละแถว คีย์ = ปฏิทิน + id ของ event + instance เป็นข้อความ `day:<วัน>` / `at:<เวลา>` / `''`), `calendar_request`
-  (`Work` + stage เป็นคอลัมน์เหมือนคำขอของเมล); event และคำขอห้อยกับปฏิทินจึงหายตามกัน. `save_calendars(&CalendarChanges)`
-  / `load_calendars()` → `SavedCalendars` → `CalendarStore::load` แยกจากเมลทั้งหมด (ไม่มี foreign key ไปที่ `account`):
-  ปฏิทินที่อ่านไม่ได้ `clear_calendars()` แล้วอ่านจาก service ใหม่ได้โดยไม่แตะเมล
-  - ส่วนที่ database ไม่เคยมองเข้าไป (ตัว event, ปฏิทิน, สี, `Work`) เป็น JSON คอลัมน์เดียว เขียนและอ่านด้วยมือทีละ field
-    (`calendar/json.rs`, ไม่มี serde ใน domain): รูปของไฟล์คงที่แม้ชนิดใน code เปลี่ยนชื่อ; field ที่เป็นค่าศูนย์ (none,
-    false, 0, ข้อความหรือ list ว่าง) ไม่เขียน และ field ที่ไม่มีอ่านเป็นค่าศูนย์ — field ที่เพิ่มทีหลังอ่านไฟล์เก่าได้โดยไม่ต้อง
-    migrate; kind เป็น tag คงที่ (macro `tags!` บน `codec::Tagged`) หรือ object ที่บอก kind ใน `type`; รูปที่ไม่มี Ore
-    เขียน และแถวที่อยู่ใต้ id ของแถวอื่น เป็น `Corrupt`
+- ปฏิทิน (V13, `ore_store::calendar`) แยกจากเมลทั้งหมด ไม่มี foreign key ไปที่ `account`: service มีทุกอย่างนี้อยู่แล้วยกเว้นคำขอที่ยังไม่ส่ง จึงล้างและอ่าน
+  ใหม่ได้โดยไม่แตะเมล
+  - `calendar_account` (สี, ค่าตั้ง, kind ที่ service ไม่รับ, token ของรายชื่อ), `calendar` และระยะที่อ่านมันแล้ว (`Listing`), `calendar_event` คือสำเนาของ
+    service ทีละแถว, `calendar_request` คือ `Work` กับ stage เหมือนคำขอของเมล. event และคำขอห้อยกับปฏิทิน จึงหายตามกัน
+  - **แถวที่อ่านไม่ได้** ต้องไม่พาคำขออื่นหายไปด้วย: ทิ้งเฉพาะแถวนั้น (ปฏิทินไปพร้อม event และคำขอของมัน), ให้รายชื่อและทุกปฏิทินถูกอ่านใหม่ทั้งหมด ที่ทิ้งไปจึง
+    กลับมาไม่ว่าเป็นแถวไหน, เขียนไฟล์ใหม่จากที่เหลือ และบอกผู้ใช้ว่าการเปลี่ยนกี่อันหายไป. SQLite เองอ่านไม่ได้ ล้างเฉพาะปฏิทิน (`clear_calendars`)
+  - ส่วนที่ database ไม่เคยมองเข้าไป (ตัว event, ปฏิทิน, สี, `Work`) เป็น JSON คอลัมน์เดียว เขียนและอ่านทีละ field ด้วยมือ (`calendar/json.rs`) รูปของไฟล์
+    จึงคงที่แม้ชนิดใน code เปลี่ยนชื่อ. ค่าศูนย์ (none, false, 0, ว่าง) ไม่เขียน และ field ที่ไม่มีอ่านเป็นค่าศูนย์: field ที่เพิ่มทีหลังอ่านไฟล์เก่าได้โดยไม่ต้อง migrate.
+    รูปที่ Ore ไม่ได้เขียน และแถวที่อยู่ใต้ id ของแถวอื่น เป็น `Corrupt`
 - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
   outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - secret ที่ต้องลืม (V15): `secret_to_forget` (account id, ไม่มี foreign key: account ไปแล้ว) — `Changes::secrets_to_forget()`

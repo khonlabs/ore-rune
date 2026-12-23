@@ -5,14 +5,17 @@
 //! from.
 //!
 //! The calendars are kept apart from the mail, though in the same file: what is kept of them can
-//! be cleared and read again from their services without touching the mail.
+//! be cleared and read again from their services without touching the mail. A record that can't be
+//! read is let go of alone ([`Unreadable`]).
+
+use std::collections::BTreeSet;
 
 use ore_calendar::calendar::{CalendarId, Settings};
 use ore_calendar::event::{Event, EventId};
 use ore_calendar::request::{Request, RequestId, Stage, Tries};
 use ore_calendar::store::{CalendarAccount, CalendarChanges, Listed, Listing, SavedCalendars};
 use ore_core::AccountId;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::Error;
 use crate::codec::{id, items, key, list, micros, timestamp};
@@ -40,14 +43,106 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &CalendarChanges) -> Result<()
     Ok(())
 }
 
-/// Everything kept, as a calendar store is loaded from.
-pub(crate) fn load(connection: &Connection) -> Result<SavedCalendars, Error> {
-    Ok(SavedCalendars {
-        accounts: accounts(connection)?,
-        calendars: calendars(connection)?,
-        events: events(connection)?,
-        requests: requests(connection)?,
-    })
+/// What of the calendars kept couldn't be read, and was let go of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    /// What was wrong with the first of it, to say after "couldn't read it".
+    pub why: String,
+    /// How many changes on their way to the services went with it.
+    pub changes: usize,
+}
+
+/// Everything kept that can be read, as a calendar store is loaded from, and what there was that
+/// can't. The services have all of that but the changes on their way to them: they are read whole
+/// again, and only a change that can't be read, or whose calendar can't, is lost.
+pub(crate) fn load(connection: &Connection) -> Result<(SavedCalendars, Option<Unreadable>), Error> {
+    let mut unreadable = Vec::new();
+    let mut saved = SavedCalendars {
+        accounts: records(
+            connection,
+            "SELECT account, palette, default_event_minutes, reminds_answered_only, adds_calls, unsupported,
+                 list_token
+             FROM calendar_account ORDER BY account",
+            account,
+            &mut unreadable,
+        )?,
+        calendars: records(
+            connection,
+            "SELECT id, account, body, listing, listing_token, listing_since FROM calendar ORDER BY id",
+            calendar,
+            &mut unreadable,
+        )?,
+        events: records(
+            connection,
+            "SELECT calendar, event, instance, body FROM calendar_event ORDER BY calendar, event, instance",
+            event,
+            &mut unreadable,
+        )?,
+        requests: Vec::new(),
+    };
+    let beside_changes = unreadable.len();
+    saved.requests = records(
+        connection,
+        "SELECT id, work, notify, reached, stage, at, asked, troubles, reason FROM calendar_request ORDER BY id",
+        request,
+        &mut unreadable,
+    )?;
+    let Some(why) = unreadable.first().map(Error::to_string) else { return Ok((saved, None)) };
+    let changes = unreadable.len() - beside_changes + read_again(&mut saved);
+    Ok((saved, Some(Unreadable { why, changes })))
+}
+
+/// The records `read` makes of the rows `query` finds; what is wrong with each it can't joins
+/// `unreadable`.
+fn records<T>(
+    connection: &Connection,
+    query: &str,
+    read: impl Fn(&Row<'_>) -> Result<T, Error>,
+    unreadable: &mut Vec<Error>,
+) -> Result<Vec<T>, Error> {
+    let mut records = Vec::new();
+    let mut statement = connection.prepare(query)?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        match read(row) {
+            Ok(record) => records.push(record),
+            Err(why) => unreadable.push(why),
+        }
+    }
+    Ok(records)
+}
+
+/// Has `saved`, short of what couldn't be read, call for every calendar whole from its service, and
+/// hold nothing of a calendar it is short of. How many changes that lets go of.
+fn read_again(saved: &mut SavedCalendars) -> usize {
+    for (_, account) in &mut saved.accounts {
+        account.list_token = None;
+    }
+    for listed in saved.calendars.iter_mut().filter(|listed| listed.listing != Listing::Unread) {
+        listed.listing = Listing::Glimpsed;
+    }
+    let here: BTreeSet<CalendarId> = saved.calendars.iter().map(|listed| listed.calendar.id).collect();
+    saved.events.retain(|event| here.contains(&event.calendar));
+    let stranded = |request: &mut Request| !request.work.calendars().all(|calendar| here.contains(&calendar));
+    saved.requests.extract_if(.., stranded).count()
+}
+
+/// Has the file keep `saved` and nothing else of the calendars.
+pub(crate) fn replace(tx: &Transaction<'_>, saved: &SavedCalendars) -> Result<(), Error> {
+    clear(tx)?;
+    for (account, kept) in &saved.accounts {
+        save_account(tx, *account, Some(kept))?;
+    }
+    for listed in &saved.calendars {
+        save_calendar(tx, listed.calendar.id, Some(listed))?;
+    }
+    for event in &saved.events {
+        save_event(tx, &event.id(), Some(event))?;
+    }
+    for request in &saved.requests {
+        save_request(tx, request.id, Some(request))?;
+    }
+    Ok(())
 }
 
 /// Forgets every calendar and all that goes with them, for each to be read from its service
@@ -85,27 +180,18 @@ fn save_account(tx: &Transaction<'_>, account: AccountId, kept: Option<&Calendar
     Ok(())
 }
 
-fn accounts(connection: &Connection) -> Result<Vec<(AccountId, CalendarAccount)>, Error> {
-    let mut accounts = Vec::new();
-    let mut statement = connection.prepare(
-        "SELECT account, palette, default_event_minutes, reminds_answered_only, adds_calls, unsupported, list_token
-         FROM calendar_account ORDER BY account",
-    )?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let account = AccountId(id(row.get(0)?)?);
-        let palette = json::palette_of(&json::parse(&row.get::<_, String>(1)?, "palette")?)?;
-        let minutes: i64 = row.get(2)?;
-        let settings = Settings {
-            default_event_minutes: u32::try_from(minutes)
-                .map_err(|_| Error::Corrupt(format!("an event length of {minutes} minutes")))?,
-            reminds_answered_only: row.get(3)?,
-            adds_calls: row.get(4)?,
-        };
-        let unsupported = items(&row.get::<_, String>(5)?)?.into_iter().collect();
-        accounts.push((account, CalendarAccount { palette, settings, unsupported, list_token: row.get(6)? }));
-    }
-    Ok(accounts)
+fn account(row: &Row<'_>) -> Result<(AccountId, CalendarAccount), Error> {
+    let palette = json::palette_of(&json::parse(&row.get::<_, String>(1)?, "palette")?)?;
+    let minutes: i64 = row.get(2)?;
+    let settings = Settings {
+        default_event_minutes: u32::try_from(minutes)
+            .map_err(|_| Error::Corrupt(format!("an event length of {minutes} minutes")))?,
+        reminds_answered_only: row.get(3)?,
+        adds_calls: row.get(4)?,
+    };
+    let unsupported = items(&row.get::<_, String>(5)?)?.into_iter().collect();
+    let kept = CalendarAccount { palette, settings, unsupported, list_token: row.get(6)? };
+    Ok((AccountId(id(row.get(0)?)?), kept))
 }
 
 fn save_calendar(tx: &Transaction<'_>, id: CalendarId, listed: Option<&Listed>) -> Result<(), Error> {
@@ -133,19 +219,11 @@ fn save_calendar(tx: &Transaction<'_>, id: CalendarId, listed: Option<&Listed>) 
     Ok(())
 }
 
-fn calendars(connection: &Connection) -> Result<Vec<Listed>, Error> {
-    let mut calendars = Vec::new();
-    let mut statement = connection
-        .prepare("SELECT id, account, body, listing, listing_token, listing_since FROM calendar ORDER BY id")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let calendar = CalendarId(id(row.get(0)?)?);
-        let account = AccountId(id(row.get(1)?)?);
-        let calendar = json::calendar_of(&json::parse(&row.get::<_, String>(2)?, "calendar")?, calendar, account)?;
-        let listing = listing(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?;
-        calendars.push(Listed { calendar, listing });
-    }
-    Ok(calendars)
+fn calendar(row: &Row<'_>) -> Result<Listed, Error> {
+    let (calendar, account) = (CalendarId(id(row.get(0)?)?), AccountId(id(row.get(1)?)?));
+    let calendar = json::calendar_of(&json::parse(&row.get::<_, String>(2)?, "calendar")?, calendar, account)?;
+    let listing = listing(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?;
+    Ok(Listed { calendar, listing })
 }
 
 /// How far a calendar has been read, as its columns hold it: a tag, the token a read goes on
@@ -187,25 +265,18 @@ fn save_event(tx: &Transaction<'_>, id: &EventId, row: Option<&Event>) -> Result
     Ok(())
 }
 
-fn events(connection: &Connection) -> Result<Vec<Event>, Error> {
-    let mut events = Vec::new();
-    let mut statement = connection
-        .prepare("SELECT calendar, event, instance, body FROM calendar_event ORDER BY calendar, event, instance")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let id = EventId {
-            calendar: CalendarId(id(row.get(0)?)?),
-            event: row.get(1)?,
-            instance: json::instance_of(&row.get::<_, String>(2)?)?,
-        };
-        let event = json::event_of(&json::parse(&row.get::<_, String>(3)?, "calendar event")?)?;
-        // A row is kept under its own id: one under another's would show twice, or not at all.
-        if event.id() != id {
-            return Err(Error::Corrupt(format!("a calendar event “{}” kept under another’s id", id.event)));
-        }
-        events.push(event);
+fn event(row: &Row<'_>) -> Result<Event, Error> {
+    let id = EventId {
+        calendar: CalendarId(id(row.get(0)?)?),
+        event: row.get(1)?,
+        instance: json::instance_of(&row.get::<_, String>(2)?)?,
+    };
+    let event = json::event_of(&json::parse(&row.get::<_, String>(3)?, "calendar event")?)?;
+    // A row is kept under its own id: one under another's would show twice, or not at all.
+    if event.id() != id {
+        return Err(Error::Corrupt(format!("a calendar event “{}” kept under another’s id", id.event)));
     }
-    Ok(events)
+    Ok(event)
 }
 
 fn save_request(tx: &Transaction<'_>, id: RequestId, request: Option<&Request>) -> Result<(), Error> {
@@ -236,23 +307,15 @@ fn save_request(tx: &Transaction<'_>, id: RequestId, request: Option<&Request>) 
     Ok(())
 }
 
-fn requests(connection: &Connection) -> Result<Vec<Request>, Error> {
-    let mut requests = Vec::new();
-    let mut statement = connection.prepare(
-        "SELECT id, work, notify, reached, stage, at, asked, troubles, reason FROM calendar_request ORDER BY id",
-    )?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let tries = Tries { asked: count(row.get(6)?)?, troubles: count(row.get(7)?)? };
-        requests.push(Request {
-            id: RequestId(id(row.get(0)?)?),
-            work: json::work_of(&json::parse(&row.get::<_, String>(1)?, "change to a calendar")?)?,
-            notify: row.get(2)?,
-            reached: row.get(3)?,
-            stage: stage(&row.get::<_, String>(4)?, row.get(5)?, tries, row.get(8)?)?,
-        });
-    }
-    Ok(requests)
+fn request(row: &Row<'_>) -> Result<Request, Error> {
+    let tries = Tries { asked: count(row.get(6)?)?, troubles: count(row.get(7)?)? };
+    Ok(Request {
+        id: RequestId(id(row.get(0)?)?),
+        work: json::work_of(&json::parse(&row.get::<_, String>(1)?, "change to a calendar")?)?,
+        notify: row.get(2)?,
+        reached: row.get(3)?,
+        stage: stage(&row.get::<_, String>(4)?, row.get(5)?, tries, row.get(8)?)?,
+    })
 }
 
 /// A request's stage as its columns hold it: a tag, the moment it is due from or was asked at,

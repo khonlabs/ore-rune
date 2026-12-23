@@ -2,14 +2,14 @@
 //! Monday and Wednesday", "Monthly on the last Friday", "Annually on 25 October", then ", until
 //! 31 December 2026" or ", 10 times". A rule no single such sentence says is "Custom".
 
-use jiff::civil::{Date, Weekday};
+use jiff::civil::{Date, DateTime, Weekday};
 use jiff::tz::TimeZone;
 
 use crate::event::{Event, Series};
 use crate::invitation::Invitation;
 use crate::recurrence::Recurrence;
 use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
-use crate::time::EventTime;
+use crate::time::{EventTime, add_days};
 
 /// What a rule that no sentence below says is called.
 pub const CUSTOM: &str = "Custom";
@@ -19,10 +19,13 @@ const PART_OF_A_SERIES: &str = "Part of a series";
 pub(crate) const WORKWEEK: [Weekday; 5] =
     [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday];
 
-/// `rule` in words, for a series whose first day is `start` (what a rule without days of its own
-/// repeats on), counting in `zone` (whose day a rule ending at a moment ends on).
-pub fn describe(rule: &Rule, start: Date, zone: &TimeZone) -> String {
-    let pattern = pattern(rule, start).unwrap_or_else(|| CUSTOM.to_owned());
+/// `rule` in words, for a series first on `start` (whose day a rule without days of its own repeats
+/// on), counting in `zone`. A rule that ends at a moment ends on the last day the series' time
+/// comes by then: the day before, where that time is later in the day.
+pub fn describe(rule: &Rule, start: impl Into<DateTime>, zone: &TimeZone) -> String {
+    let start = start.into();
+    let last_by = |at: DateTime| if at.time() < start.time() { add_days(at.date(), -1) } else { at.date() };
+    let pattern = pattern(rule, start.date()).unwrap_or_else(|| CUSTOM.to_owned());
     match rule.ends {
         Ends::Never => pattern,
         Ends::After(1) => format!("{pattern}, once"),
@@ -30,8 +33,8 @@ pub fn describe(rule: &Rule, start: Date, zone: &TimeZone) -> String {
         Ends::On(until) => {
             let day = match until {
                 Until::Date(day) => day,
-                Until::At(at) => zone.to_datetime(at).date(),
-                Until::Local(at) => at.date(),
+                Until::At(at) => last_by(zone.to_datetime(at)),
+                Until::Local(at) => last_by(at),
             };
             format!("{pattern}, until {}", long_date(day))
         }
@@ -50,26 +53,28 @@ pub fn repeats(event: &Event, zone: &TimeZone) -> Option<String> {
 }
 
 /// How an invitation's event repeats, in words, as [`repeats`] says it of an event on a calendar:
-/// its own zone counts, else `zone`, the person's.
-pub fn invitation_repeats(invitation: &Invitation, zone: &TimeZone) -> Option<String> {
-    let zone = invitation.time.zone().unwrap_or_else(|| zone.clone());
+/// the zone it was written in counts.
+pub fn invitation_repeats(invitation: &Invitation) -> Option<String> {
     match (&invitation.recurrence, invitation.instance) {
         (_, Some(_)) => Some(PART_OF_A_SERIES.to_owned()),
-        (Some(recurrence), None) => Some(series(recurrence, &invitation.time, &zone)),
+        (Some(recurrence), None) => Some(series(recurrence, &invitation.time, &invitation.zone)),
         (None, None) => None,
     }
 }
 
-/// How a series first at `time` repeats by `recurrence`, counting in `zone`: its first rule's
-/// sentence, or "Repeats" where it repeats on dates alone.
+/// How a series first at `time` repeats by `recurrence`, counting in `zone`: its rule's sentence,
+/// "Custom" for more rules than one, or "Repeats" where it repeats on dates alone.
 fn series(recurrence: &Recurrence, time: &EventTime, zone: &TimeZone) -> String {
     let parsed = recurrence.parsed(time.is_all_day(), zone);
-    let Some(rule) = parsed.rules.first() else { return "Repeats".to_owned() };
     let start = match *time {
-        EventTime::AllDay { start, .. } => start,
-        EventTime::Timed { start, .. } => zone.to_datetime(start).date(),
+        EventTime::AllDay { start, .. } => start.into(),
+        EventTime::Timed { start, .. } => zone.to_datetime(start),
     };
-    describe(rule, start, zone)
+    match (parsed.rules.as_slice(), parsed.exclusion_rules.is_empty()) {
+        ([], _) => "Repeats".to_owned(),
+        ([rule], true) => describe(rule, start, zone),
+        _ => CUSTOM.to_owned(),
+    }
 }
 
 /// The sentence for how a rule repeats; None for one that takes more than one.
@@ -135,7 +140,7 @@ fn monthly_day(rule: &Rule, start: Date) -> Option<String> {
 }
 
 /// Whether `days` are exactly Monday to Friday.
-fn is_workweek(days: &[Weekday]) -> bool {
+pub(crate) fn is_workweek(days: &[Weekday]) -> bool {
     days.len() == WORKWEEK.len() && WORKWEEK.iter().all(|day| days.contains(day))
 }
 

@@ -177,19 +177,24 @@ impl EventChanges {
         }
     }
 
-    /// The edit that takes these changes back off `event` once its calendar has them; None when
-    /// nothing would put it back as it was. Guests invited again lose their answers, a call taken
-    /// off is gone for good, a call put over another loses the other, and a series that stopped
-    /// repeating has lost its instances changed on their own.
-    pub fn reverting(&self, event: &Event) -> Option<Self> {
-        let lost_for_good = self.guests.is_some()
+    /// Whether nothing would put `event` back as it was once its calendar has these changes. Guests
+    /// invited again lose their answers, a call taken off is gone for good, a call put over another
+    /// loses the other, and a series that stopped repeating has lost its instances changed on their
+    /// own.
+    pub(crate) fn is_for_good(&self, event: &Event) -> bool {
+        self.guests.is_some()
             || match &self.conference {
                 Some(ConferenceChange::Remove) => true,
                 Some(ConferenceChange::AddGoogleMeet { .. }) => event.conference.is_some(),
                 None => false,
             }
-            || (self.recurrence == Some(RecurrenceChange::Once) && matches!(event.series, Series::Recurring(_)));
-        if lost_for_good {
+            || (self.recurrence == Some(RecurrenceChange::Once) && matches!(event.series, Series::Recurring(_)))
+    }
+
+    /// The edit that takes these changes back off `event` once its calendar has them; None when
+    /// nothing would put it back as it was ([`is_for_good`](Self::is_for_good)).
+    pub fn reverting(&self, event: &Event) -> Option<Self> {
+        if self.is_for_good(event) {
             return None;
         }
         let reverting = Self::between(&self.applied_to(event), event);

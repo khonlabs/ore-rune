@@ -127,15 +127,68 @@ pub struct Swatch {
     pub foreground: String,
 }
 
+/// A colour of a [`Palette`], to pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaletteColor<'a> {
+    /// The service's id for it.
+    pub id: &'a str,
+    pub swatch: &'a Swatch,
+    /// What the service's own pages call it, though it leaves the name out of what it answers; none
+    /// for one it added since.
+    pub name: Option<&'static str>,
+}
+
+/// What Google Calendar calls its event colours, in the order of their ids, from 1.
+const EVENT_COLORS: [&str; 11] = [
+    "Lavender",
+    "Sage",
+    "Grape",
+    "Flamingo",
+    "Banana",
+    "Tangerine",
+    "Peacock",
+    "Graphite",
+    "Blueberry",
+    "Basil",
+    "Tomato",
+];
+/// What it calls its calendar colours, in the order of their ids, from 1.
+const CALENDAR_COLORS: [&str; 24] = [
+    "Cocoa",
+    "Flamingo",
+    "Tomato",
+    "Tangerine",
+    "Pumpkin",
+    "Mango",
+    "Eucalyptus",
+    "Basil",
+    "Pistachio",
+    "Avocado",
+    "Citron",
+    "Banana",
+    "Sage",
+    "Peacock",
+    "Cobalt",
+    "Blueberry",
+    "Lavender",
+    "Wisteria",
+    "Graphite",
+    "Birch",
+    "Radicchio",
+    "Cherry Blossom",
+    "Grape",
+    "Amethyst",
+];
+
 impl Palette {
     /// Event colours in the service's order.
-    pub fn event_colors(&self) -> Vec<(&str, &Swatch)> {
-        in_order(&self.events)
+    pub fn event_colors(&self) -> Vec<PaletteColor<'_>> {
+        in_order(&self.events, &EVENT_COLORS)
     }
 
     /// Calendar colours in the service's order.
-    pub fn calendar_colors(&self) -> Vec<(&str, &Swatch)> {
-        in_order(&self.calendars)
+    pub fn calendar_colors(&self) -> Vec<PaletteColor<'_>> {
+        in_order(&self.calendars, &CALENDAR_COLORS)
     }
 
     /// The calendar colour `calendar` has, by its id, whatever its letters' case; none while it
@@ -147,11 +200,14 @@ impl Palette {
     }
 }
 
-/// `colors` in the service's order: its ids are numbers.
-fn in_order(colors: &BTreeMap<String, Swatch>) -> Vec<(&str, &Swatch)> {
-    let mut colors: Vec<(&str, &Swatch)> = colors.iter().map(|(id, swatch)| (id.as_str(), swatch)).collect();
-    colors.sort_by_key(|(id, _)| (id.parse::<u64>().unwrap_or(u64::MAX), *id));
-    colors
+/// `colors` in the service's order, that of their ids, which are numbers; each called as `names`
+/// has it.
+fn in_order<'a>(colors: &'a BTreeMap<String, Swatch>, names: &[&'static str]) -> Vec<PaletteColor<'a>> {
+    let mut numbered: Vec<(Option<usize>, &String, &Swatch)> =
+        colors.iter().map(|(id, swatch)| (id.parse().ok(), id, swatch)).collect();
+    numbered.sort_by_key(|&(number, id, _)| (number.unwrap_or(usize::MAX), id));
+    let name = |number: Option<usize>| names.get(number?.checked_sub(1)?).copied();
+    numbered.into_iter().map(|(number, id, swatch)| PaletteColor { id, swatch, name: name(number) }).collect()
 }
 
 /// An account's calendar settings that Ore follows. How the calendar looks (the first day of the
@@ -171,3 +227,6 @@ impl Default for Settings {
         Self { default_event_minutes: 60, reminds_answered_only: false, adds_calls: false }
     }
 }
+
+#[cfg(test)]
+mod tests;

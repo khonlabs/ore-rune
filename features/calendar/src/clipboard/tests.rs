@@ -1,6 +1,7 @@
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
+use ore_calendar::store::EventPage;
 use ore_calendar::time::{EventTime, Window};
 use ore_ui::keys::Press;
 use rune::{Key, KeyEvent, Mods, Runtime};
@@ -8,7 +9,7 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 use super::*;
 use crate::dragging::{self, Event, Grip};
 use crate::keys::{Command, command_for, run};
-use crate::tests::{HOLIDAYS, Host, OWN, at, click, host, settle, window};
+use crate::tests::{HOLIDAYS, Host, OWN, at, click, host, meeting, settle, window};
 use crate::{Kind, editor};
 
 fn id(calendar: ore_calendar::calendar::CalendarId, remote: &str) -> EventId {
@@ -53,6 +54,32 @@ fn paste_with_the_event_picked_adds_a_copy_beside_it_and_picks_that() {
 }
 
 #[test]
+fn a_copy_with_guests_is_picked_once_it_is_added_and_never_when_let_go() {
+    let mut host = host(Kind::Week);
+    let guest = ore_calendar::event::Attendee::new("mika@ore.example");
+    let planning = meeting(OWN, "Planning", "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z");
+    let planning = ore_calendar::Event { attendees: vec![guest], ..planning };
+    let page = EventPage { calendar: OWN, events: vec![planning.clone()], removed: Vec::new(), listing: None };
+    host.store.apply_events(page);
+    let mut rt = window(host);
+    let planning = planning.id();
+    pick(&mut rt, &planning);
+    does(&mut rt, Command::Copy);
+    assert!(does(&mut rt, Command::Paste));
+    assert_eq!(rt.state.half.browsing().picked(), Some(&planning), "while it asks about its invitations");
+    click(&mut rt, "calendar-asking-cancel");
+    assert_eq!(rt.state.half.browsing().picked(), Some(&planning), "as before");
+    assert_eq!(times_of(&rt, "Planning").len(), 1);
+
+    does(&mut rt, Command::Paste);
+    click(&mut rt, "calendar-asking-dont-send");
+    assert_eq!(times_of(&rt, "Planning").len(), 2);
+    let picked = rt.state.half.browsing().picked().cloned().expect("the copy is picked");
+    assert_ne!(picked, planning);
+    assert!(rt.state.store.occurrence(&picked).is_some());
+}
+
+#[test]
 fn paste_puts_the_event_at_the_spot_last_pressed() {
     let mut rt = window(host(Kind::Week));
     pick(&mut rt, &id(OWN, "Standup"));
@@ -67,6 +94,20 @@ fn paste_puts_the_event_at_the_spot_last_pressed() {
     assert_eq!(rt.state.half.browsing().picked(), None);
     assert!(does(&mut rt, Command::Paste));
     assert!(times_of(&rt, "Standup").contains(&utc("2026-12-10T13:00:00Z", "2026-12-10T13:15:00Z")));
+}
+
+#[test]
+fn paste_during_a_search_leaves_the_event_out_of_sight_out_of_it() {
+    let mut host = host(Kind::Week);
+    host.half.clipboard.pressed(Spot::Day(date(2026, 12, 11)));
+    let mut rt = window(host);
+    pick(&mut rt, &id(OWN, "Standup"));
+    does(&mut rt, Command::Copy);
+    rt.update(|host, _| host.half.search_for("nothing"));
+    settle(&mut rt);
+    does(&mut rt, Command::Paste);
+    let friday = utc("2026-12-11T09:00:00Z", "2026-12-11T09:15:00Z");
+    assert!(times_of(&rt, "Standup").contains(&friday), "on the day last pressed, not that of the event picked");
 }
 
 #[test]

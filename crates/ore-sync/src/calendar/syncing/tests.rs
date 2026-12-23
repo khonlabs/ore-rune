@@ -2,20 +2,24 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use ore_calendar::busy::{BusyQuery, FreeBusy};
+use ore_calendar::change::CalendarListChange;
 use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, Setback};
 use ore_calendar::store::Listing;
 use ore_calendar::sync::{Event as SyncEvent, EventRead, FULL_PASS_EVERY, HORIZON, Searched, State};
-use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, EventTime, Window};
+use ore_calendar::{AccessRole, CalendarId, CalendarIntent, CalendarStore, EventTime, Window};
 use ore_core::sync::Status;
 use ore_core::{AccountId, ServerError};
 use ore_net::Method;
 use percent_encoding::percent_decode_str;
 use serde_json::json;
 
-use super::{EXTRAS_EVERY, Syncing, Turn};
+use super::{Syncing, Turn, WHOLE_EVERY};
 use crate::calendar::{CalendarSession, Job, run};
+use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session};
+
+mod in_step;
 
 const ACCOUNT: AccountId = AccountId(1);
 const PRIMARY: &str = "me@gmail.com";
@@ -145,7 +149,7 @@ fn a_later_pass_reads_only_what_changed_and_the_colours_and_settings_once_an_hou
     let from = google.asked().len();
     let later = now() + FULL_PASS_EVERY;
     let job = syncing.wake(&mut store, later);
-    assert_eq!(job, Some(Job::List { token: Some("sync-7".to_owned()), extras: false }));
+    assert_eq!(job, Some(Job::List { since: Some("sync-7".to_owned()) }));
     drive(&mut syncing, &mut store, &mut session(&google), job, later);
     let reads = asked(&google, from);
     assert_eq!(reads.len(), 3, "{reads:?}");
@@ -153,9 +157,40 @@ fn a_later_pass_reads_only_what_changed_and_the_colours_and_settings_once_an_hou
     assert!(reads[2].contains(&format!("calendars/{TEAM}/events syncToken=")), "{reads:?}");
     assert_eq!(titles(&store, SHARED), ["retro", "standup"]);
 
-    let hour_on = now() + EXTRAS_EVERY;
-    let job = syncing.handle(&mut store, SyncEvent::Refresh, hour_on);
-    assert!(matches!(job, Some(Job::List { extras: true, .. })));
+    let job = syncing.wake(&mut store, now() + WHOLE_EVERY);
+    assert_eq!(job, Some(Job::List { since: None }), "the whole list, with the colours and settings");
+}
+
+#[test]
+fn what_a_calendars_owner_changes_of_it_comes_with_the_whole_list() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    // Google Calendar's token says nothing of these.
+    google.change_calendar(TEAM, json!({ "summary": "Old team", "accessRole": "reader" }));
+    let mut session = session(&google);
+    let mut team_at = |now: Timestamp| {
+        let job = syncing.wake(&mut store, now);
+        drive(&mut syncing, &mut store, &mut session, job, now);
+        let team = store.calendar(SHARED).unwrap();
+        (team.summary.clone(), team.access)
+    };
+    assert_eq!(team_at(now() + FULL_PASS_EVERY), ("Team".to_owned(), AccessRole::Writer));
+    assert_eq!(team_at(now() + WHOLE_EVERY), ("Old team".to_owned(), AccessRole::Reader));
+}
+
+#[test]
+fn the_list_is_read_whole_when_the_person_asks_signs_in_again_or_sets_the_clock_back() {
+    let google = google();
+    for (event, at) in [
+        (SyncEvent::Refresh, now()),
+        (SyncEvent::SignedIn, now()),
+        (SyncEvent::Refresh, now() + FULL_PASS_EVERY),
+        (SyncEvent::Reconnect, now() - WHOLE_EVERY),
+    ] {
+        let (mut syncing, mut store) = synced(&google);
+        let job = syncing.handle(&mut store, event.clone(), at);
+        assert_eq!(job, Some(Job::List { since: None }), "{event:?} at {at}");
+    }
 }
 
 #[test]
@@ -232,7 +267,7 @@ fn a_change_google_calendar_refuses_is_kept_for_the_person_and_said_why() {
     let event = new_event(&calendar, time, &mut || 9);
     store.apply(CalendarIntent::Create { event: Box::new(event), notify: false }, now(), || 7).unwrap();
     let why = "You need to have writer access to this calendar.";
-    google.fail_next(Method::Post, 403, &json!({ "error": { "code": 403, "message": why } }).to_string());
+    google.answer_next(Method::Post, refusing(403, "requiredAccessLevel", why));
     let job = syncing.wake(&mut store, now() + HOLD);
     let setbacks = drive(&mut syncing, &mut store, &mut session(&google), job, now() + HOLD);
     assert!(matches!(&setbacks[..], [Setback::NotSaved { reason, .. }] if reason == why), "{setbacks:?}");
@@ -246,7 +281,7 @@ fn a_calendar_that_cant_be_read_lets_the_others_be_and_says_why() {
     let list = syncing.wake(&mut store, later).unwrap();
     let mut session = session(&google);
     let read_mine = syncing.finished(&mut store, run(&mut session, list), later).job.unwrap();
-    google.fail_next(Method::Get, 404, "{}");
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
     let rest = syncing.finished(&mut store, run(&mut session, read_mine), later).job;
     assert!(matches!(&rest, Some(Job::Read { calendar, .. }) if calendar.id == SHARED));
     drive(&mut syncing, &mut store, &mut session, rest, later);
@@ -264,7 +299,7 @@ fn a_failure_that_stops_everything_pauses_with_the_changes_asked_again_later() {
     let time = EventTime::timed(at("2026-12-10T07:00:00Z"), at("2026-12-10T08:00:00Z"), None);
     let event = new_event(&calendar, time, &mut || 11);
     store.apply(CalendarIntent::Create { event: Box::new(event), notify: false }, now(), || 7).unwrap();
-    google.fail_next(Method::Post, 503, r#"{"error":{"code":503,"message":"Backend Error"}}"#);
+    google.answer_next(Method::Post, refusing(503, "backendError", "Backend Error"));
     let asked_at = now() + HOLD;
     let job = syncing.wake(&mut store, asked_at);
     assert!(drive(&mut syncing, &mut store, &mut session(&google), job, asked_at).is_empty());
@@ -280,8 +315,8 @@ fn going_back_past_the_horizon_reads_the_months_there_once_for_each_calendar_sho
     let listing = store.listing(MINE).cloned();
     let from = google.asked().len();
     let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
-    let job = syncing.look_back(&mut store, week, now());
-    assert_eq!(syncing.look_back(&mut store, week, now()), None, "being read already");
+    let job = syncing.see(&mut store, week, now());
+    assert_eq!(syncing.see(&mut store, week, now()), None, "being read already");
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     let (start, end) = ("2024-10-01T00:00:00Z", "2024-12-01T00:00:00Z");
     assert_eq!(
@@ -297,10 +332,10 @@ fn going_back_past_the_horizon_reads_the_months_there_once_for_each_calendar_sho
     assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
 
     let day = Window::new(at("2024-11-01T00:00:00Z"), at("2024-11-02T00:00:00Z"));
-    assert_eq!(syncing.look_back(&mut store, day, now()), None, "read once");
+    assert_eq!(syncing.see(&mut store, day, now()), None, "read once");
     let from = google.asked().len();
     let years = Window::new(at("2024-01-01T00:00:00Z"), at("2027-01-01T00:00:00Z"));
-    let job = syncing.look_back(&mut store, years, now());
+    let job = syncing.see(&mut store, years, now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     let horizon = (now() - HORIZON).to_string();
     let (january, october, december) = ("2024-01-01T00:00:00Z", "2024-10-01T00:00:00Z", "2024-12-01T00:00:00Z");
@@ -321,21 +356,60 @@ fn a_stretch_that_cant_be_read_is_asked_again_when_the_person_goes_back() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
     let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
-    google.fail_next(Method::Get, 404, "{}");
-    let job = syncing.look_back(&mut store, week, now());
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
+    let job = syncing.see(&mut store, week, now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert_eq!(syncing.state().unread(), [], "the calendar is no less in step");
     assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
     assert_eq!(titles(&store, MINE), ["offsite", "review"]);
 
-    let job = syncing.look_back(&mut store, week, now());
+    let job = syncing.see(&mut store, week, now());
     assert!(
         matches!(&job, Some(Job::Read { calendar, read: EventRead::Past(_), .. }) if calendar.id == MINE),
         "{job:?}"
     );
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert_eq!(titles(&store, MINE), ["kickoff", "offsite", "review"]);
-    assert_eq!(syncing.look_back(&mut store, week, now()), None);
+    assert_eq!(syncing.see(&mut store, week, now()), None);
+}
+
+#[test]
+fn a_calendar_shown_for_the_first_time_is_read_and_for_the_page_seen_too() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
+    let job = syncing.see(&mut store, week, now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+
+    let holidays = store.calendar_named(ACCOUNT, "holidays").unwrap().id;
+    let change = CalendarListChange::Selected(true);
+    store.apply(CalendarIntent::ChangeCalendar { calendar: holidays, change }, now(), || 7).unwrap();
+    let from = google.asked().len();
+    let job = syncing.see(&mut store, week, now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    let horizon = (now() - HORIZON).to_string();
+    assert_eq!(
+        asked(&google, from),
+        [
+            "GET calendars/holidays/events timeMin=2026-10-25T03:00:00Z timeMax=2027-02-14T03:00:00Z".to_owned(),
+            "GET calendars/holidays/events timeMin=2024-10-01T00:00:00Z timeMax=2024-12-01T00:00:00Z".to_owned(),
+            format!("GET calendars/holidays/events timeMin={horizon}"),
+        ]
+    );
+    assert_eq!(syncing.see(&mut store, week, now()), None, "all of it is here");
+}
+
+#[test]
+fn a_calendar_the_last_full_pass_couldnt_read_waits_for_the_next_though_the_person_sees_it() {
+    let google = google();
+    let (mut syncing, mut store) = (Syncing::new(ACCOUNT, now()), CalendarStore::new());
+    let list = syncing.wake(&mut store, now()).unwrap();
+    let read_mine = syncing.finished(&mut store, run(&mut session(&google), list), now()).job;
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
+    drive(&mut syncing, &mut store, &mut session(&google), read_mine, now());
+    assert_eq!(store.listing(MINE), Some(&Listing::Unread));
+    let week = Window::new(at("2026-12-07T00:00:00Z"), at("2026-12-14T00:00:00Z"));
+    assert_eq!(syncing.see(&mut store, week, now()), None);
 }
 
 /// The words "kickoff" asks a calendar service's search for.
@@ -390,7 +464,7 @@ fn a_search_asks_once_for_each_run_of_words() {
 fn a_calendar_that_cant_be_searched_fails_the_search_and_its_calendar_stays_in_step() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
-    google.fail_next(Method::Get, 404, "{}");
+    google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
     let job = syncing.search(&mut store, kickoff(), now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert!(matches!(syncing.searched(&kickoff()), Some(Searched::Failed(ServerError::Refused(_)))));
@@ -408,7 +482,7 @@ fn a_calendar_that_cant_be_searched_fails_the_search_and_its_calendar_stays_in_s
 fn a_search_while_the_account_cant_reach_google_calendar_fails_at_once_with_why() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
-    google.fail_next(Method::Get, 503, "{}");
+    google.answer_next(Method::Get, refusing(503, "backendError", "Backend Error"));
     let job = syncing.search(&mut store, kickoff(), now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     let paused = syncing.searched(&kickoff());
@@ -464,7 +538,7 @@ fn a_calendar_google_wont_add_leaves_the_others_in_step_and_says_why() {
 fn a_calendar_added_while_paused_is_tried_again_and_while_signed_out_fails_at_once() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
-    google.fail_next(Method::Get, 503, "{}");
+    google.answer_next(Method::Get, refusing(503, "backendError", "Backend Error"));
     let job = syncing.handle(&mut store, SyncEvent::Refresh, now());
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert!(matches!(syncing.state(), State::Paused { .. }));

@@ -404,8 +404,13 @@ impl Syncs {
         }
         self.surveys.hurry(now);
         problems.extend(self.tell_all(store, Event::Refresh, now));
-        problems.extend(self.calendars.refresh(store, calendars, now));
+        problems.extend(self.refresh_calendars(store, calendars, now));
         problems
+    }
+
+    /// Get Mail for calendars alone, as Refresh Calendars asks.
+    fn refresh_calendars(&mut self, mail: &MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
+        self.calendars.refresh(self.servers.as_mut(), mail, calendars, now, &self.wake)
     }
 
     /// Has another worker take the place of `account`'s, which stopped. What to tell the person when
@@ -592,7 +597,7 @@ impl App {
         if polled.changed || read {
             self.follow_successors();
         }
-        let calendared = self.poll_calendars(at);
+        let calendared = self.poll_calendars(at, tx);
         // A server's list of the addresses an account sends from may have taken away a composer's,
         // and what it says of its Drafts the draft one writes.
         let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
@@ -677,7 +682,8 @@ impl App {
     pub(crate) fn account_signed_in(&mut self, account: AccountId) {
         let now = format::now();
         let mut problems = self.syncs.signed_in(&mut self.store, account, now);
-        problems.extend(self.syncs.calendars.signed_in(&self.store, &mut self.calendars, account, now));
+        let Syncs { servers, calendars, wake, .. } = &mut self.syncs;
+        problems.extend(calendars.signed_in(servers.as_mut(), &self.store, &mut self.calendars, account, now, wake));
         for problem in problems {
             self.tell(problem);
         }

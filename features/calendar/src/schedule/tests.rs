@@ -4,7 +4,7 @@ use ore_calendar::event::EventId;
 use ore_calendar::store::EventPage;
 
 use super::*;
-use crate::tests::{OWN, TEAM, click, element, host, meeting, settle, shown, shows, texts, window};
+use crate::tests::{Host, OWN, TEAM, all_day, click, element, host, meeting, settle, shown, shows, texts, window};
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
     EventId { calendar, event: remote.to_owned(), instance: None }
@@ -97,4 +97,39 @@ fn each_page_opens_at_its_top() {
     rt.update(|host, _| host.half.browsing_mut().step(-1));
     settle(&mut rt);
     assert_eq!(element(&rt, first).rect[1], top);
+}
+
+#[test]
+fn today_goes_back_to_the_top_of_the_schedule_it_starts() {
+    let mut busy = host(Kind::Schedule);
+    let away = |day| all_day(TEAM, &format!("Away {day}"), date(2026, 12, day), date(2026, 12, day));
+    let events = (10..=30).map(away).collect();
+    busy.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    let mut rt = window(busy);
+    let first = |rt: &rune::Runtime<Host>| element(rt, "schedule-day-2026-12-09").rect[1];
+    let top = first(&rt);
+    rt.update(|host, tx| tx.scroll_to_y(list_key(host.half.browsing().page()), 400.0));
+    settle(&mut rt);
+    assert!(first(&rt) < top);
+    rt.update(crate::header::go_to_today);
+    settle(&mut rt);
+    assert_eq!(first(&rt), top);
+}
+
+#[test]
+fn the_mark_of_an_events_kind_stands_beside_its_title() {
+    let birthday = ore_calendar::event::Event {
+        kind: ore_calendar::event::Kind::Birthday,
+        ..all_day(OWN, "Ploy’s birthday", date(2026, 12, 10), date(2026, 12, 10))
+    };
+    let mut marked = host(Kind::Schedule);
+    marked.store.apply_events(EventPage { calendar: OWN, events: vec![birthday], removed: Vec::new(), listing: None });
+    let rt = window(marked);
+    let elements = rt.elements();
+    let title = elements.iter().find(|e| e.text.as_deref() == Some("Ploy’s birthday")).expect("it is listed").rect;
+    let mark = elements.iter().map(|e| e.rect).find(|&[x, y, w, h]| {
+        w == 10.0 && h == 10.0 && x < title[0] && x > title[0] - 20.0 && y < title[1] + title[3] && y + h > title[1]
+    });
+    let [_, y, _, h] = mark.expect("its mark is before its title");
+    assert!((y + h / 2.0 - title[1] - title[3] / 2.0).abs() <= 1.0, "{mark:?} {title:?}");
 }

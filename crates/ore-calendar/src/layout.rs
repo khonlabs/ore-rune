@@ -2,7 +2,8 @@
 //! where they overlap; all-day ones, and timed ones a day or longer, as bars across days; and a
 //! month view's week, bars and each day's events in rows, with what doesn't fit counted.
 
-use std::collections::{BTreeMap, HashMap};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -23,7 +24,8 @@ pub struct GridItem {
     pub end: i32,
 }
 
-/// A grid item placed: its first column of `columns` and how many it spans.
+/// A grid item placed: the minutes it is drawn over ([`drawn_minutes`]), its first column of
+/// `columns` and how many it spans.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridPlaced {
     pub id: EventId,
@@ -63,9 +65,16 @@ pub fn grid_minutes(time: &EventTime, day: Date, zone: &TimeZone) -> Option<[i32
     if window.start >= next_day || !reaches {
         return None;
     }
-    let start = if window.start <= day_start { 0 } else { minute_of(window.start) };
+    let start = if window.start < day_start { 0 } else { minute_of(window.start) };
     let end = if window.end >= next_day { MINUTES_PER_DAY } else { minute_of(window.end) };
     Some([start, end.max(start)])
+}
+
+/// The minutes of a day that an item from minute `start` to `end` is drawn over: `minimum` of them
+/// at least, from before its start where the day ends too soon after it.
+pub fn drawn_minutes([start, end]: [i32; 2], minimum: i32) -> [i32; 2] {
+    let start = start.min(MINUTES_PER_DAY - minimum);
+    [start, end.max(start + minimum)]
 }
 
 /// Places `items` as Google Calendar does: overlapping items side by side, each as wide as it can
@@ -73,7 +82,9 @@ pub fn grid_minutes(time: &EventTime, day: Date, zone: &TimeZone) -> Option<[i32
 /// room for each other as such.
 pub fn place_in_grid(mut items: Vec<GridItem>, minimum: i32) -> Vec<GridPlaced> {
     items.sort_by(|a, b| (a.start, -a.end, &a.id.event).cmp(&(b.start, -b.end, &b.id.event)));
-    let drawn_end = |item: &GridItem| item.end.max(item.start + minimum).min(MINUTES_PER_DAY);
+    for item in &mut items {
+        [item.start, item.end] = drawn_minutes([item.start, item.end], minimum);
+    }
     let mut placed = Vec::with_capacity(items.len());
     // The items that overlap one another, directly or through others, each with its column.
     let mut cluster: Vec<(GridItem, usize)> = Vec::new();
@@ -84,9 +95,7 @@ pub fn place_in_grid(mut items: Vec<GridItem>, minimum: i32) -> Vec<GridPlaced> 
         for (item, column) in cluster.iter() {
             // Widen into the columns to the right that nothing overlapping it uses.
             let blocked = |next: usize| {
-                cluster
-                    .iter()
-                    .any(|(other, at)| *at == next && other.start < drawn_end(item) && drawn_end(other) > item.start)
+                cluster.iter().any(|(other, at)| *at == next && other.start < item.end && other.end > item.start)
             };
             let span = 1 + (column + 1..columns).take_while(|&next| !blocked(next)).count();
             placed.push(GridPlaced {
@@ -110,8 +119,8 @@ pub fn place_in_grid(mut items: Vec<GridItem>, minimum: i32) -> Vec<GridPlaced> 
         if column == column_ends.len() {
             column_ends.push(0);
         }
-        column_ends[column] = drawn_end(&item);
-        cluster_end = cluster_end.max(drawn_end(&item));
+        column_ends[column] = item.end;
+        cluster_end = cluster_end.max(item.end);
         cluster.push((item, column));
     }
     close(&mut cluster, &mut column_ends);
@@ -127,6 +136,18 @@ pub fn is_spanning(time: &EventTime, zone: &TimeZone) -> bool {
         EventTime::Timed { start, end, .. } => {
             let from = zone.to_datetime(*start);
             from.checked_add(Span::new().days(1)).is_ok_and(|a_day_on| zone.to_datetime(*end) >= a_day_on)
+        }
+    }
+}
+
+/// Whether an occurrence takes its days whole: all-day, or timed from midnight to midnight in
+/// `zone`, as Google Calendar keeps all-day out of office and focus time.
+pub fn takes_whole_days(time: &EventTime, zone: &TimeZone) -> bool {
+    match time {
+        EventTime::AllDay { .. } => true,
+        EventTime::Timed { start, end, .. } => {
+            let starts_a_day = |at| start_of(zone.to_datetime(at).date(), zone) == at;
+            start < end && starts_a_day(*start) && starts_a_day(*end)
         }
     }
 }
@@ -148,21 +169,14 @@ pub fn days_of(time: &EventTime, zone: &TimeZone) -> (Date, Date) {
     }
 }
 
-/// A bar's days within a row of days, as column indices.
+/// A bar's days within a row of days, as column indices, and whether it carries on beyond them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpanItem {
     pub id: EventId,
     pub first: usize,
     pub last: usize,
-}
-
-/// A bar placed in the lowest lane free on all its days.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpanPlaced {
-    pub id: EventId,
-    pub first: usize,
-    pub last: usize,
-    pub lane: usize,
+    pub continues_before: bool,
+    pub continues_after: bool,
 }
 
 /// The bars of `occurrences` in `days`, consecutive days that may leave out weekends, cut to them.
@@ -174,30 +188,13 @@ pub fn span_items(occurrences: &[Occurrence], days: &[Date], zone: &TimeZone) ->
             let (first_day, last_day) = days_of(&occurrence.time, zone);
             let first = days.iter().position(|&day| day >= first_day)?;
             let last = days.iter().rposition(|&day| day <= last_day)?;
-            (first <= last).then(|| SpanItem { id: occurrence.id(), first, last })
-        })
-        .collect()
-}
-
-/// Places bars in lanes, longer ones first among those starting together so they settle on top.
-pub fn place_spans(mut items: Vec<SpanItem>) -> Vec<SpanPlaced> {
-    items.sort_by(|a, b| {
-        (a.first, std::cmp::Reverse(a.last - a.first), &a.id.event).cmp(&(
-            b.first,
-            std::cmp::Reverse(b.last - b.first),
-            &b.id.event,
-        ))
-    });
-    let mut lane_ends: Vec<usize> = Vec::new();
-    items
-        .into_iter()
-        .map(|item| {
-            let lane = lane_ends.iter().position(|&end| end < item.first).unwrap_or(lane_ends.len());
-            match lane_ends.get_mut(lane) {
-                Some(end) => *end = item.last,
-                None => lane_ends.push(item.last),
-            }
-            SpanPlaced { id: item.id, first: item.first, last: item.last, lane }
+            (first <= last).then(|| SpanItem {
+                id: occurrence.id(),
+                first,
+                last,
+                continues_before: first_day < days[first],
+                continues_after: last_day > days[last],
+            })
         })
         .collect()
 }
@@ -251,69 +248,53 @@ impl MonthRow {
     }
 }
 
-/// Lays out one week of the month view: bars in lanes across it, then each day's other events in
-/// the rows left, and "N more" in the last row of a day with more than `rows` fit.
+/// Lays out one week of the month view, or the day and the week's all-day lane, whose days have bars
+/// alone: bars in rows across it, each day's other events in the rows they leave, and "N more" in
+/// the last row of a day with more than `rows` fit. Each day shows as many of its events as it has
+/// room for, so a bar a crowded day leaves out carries on from the next with room for it.
 ///
-/// `spans` are the week's bars ([`span_items`]), `continuing` says which run past the week's
-/// edges, and `singles` holds each column's single-day events in the order the day shows them.
-pub fn place_month_row(
-    spans: Vec<SpanItem>,
-    continuing: &HashMap<EventId, (bool, bool)>,
-    singles: &[Vec<EventId>],
-    rows: usize,
-) -> MonthRow {
-    let columns = singles.len();
-    let lanes = place_spans(spans);
-    let mut used: Vec<Vec<usize>> = vec![Vec::new(); columns];
-    for bar in &lanes {
-        for rows_used in used.iter_mut().take(bar.last + 1).skip(bar.first) {
-            rows_used.push(bar.lane);
+/// `spans` are the week's bars ([`span_items`]), and `singles` holds each column's single-day
+/// events in the order the day shows them.
+pub fn place_month_row(mut spans: Vec<SpanItem>, singles: &[Vec<EventId>], rows: usize) -> MonthRow {
+    // Longer ones first among those starting together, so they settle on top.
+    spans.sort_by(|a, b| {
+        (a.first, Reverse(a.last - a.first), &a.id.event).cmp(&(b.first, Reverse(b.last - b.first), &b.id.event))
+    });
+    let Some(more_row) = rows.checked_sub(1) else { return MonthRow::default() };
+    let mut layout = MonthRow { more_row, ..MonthRow::default() };
+    // Each bar's piece running on from the day before, as its place in `layout.bars`.
+    let mut running: Vec<Option<usize>> = vec![None; spans.len()];
+    for (column, singles) in singles.iter().enumerate() {
+        let on_day = |span: &SpanItem| (span.first..=span.last).contains(&column);
+        let events = spans.iter().filter(|span| on_day(span)).count() + singles.len();
+        let limit = if events > rows { more_row } else { rows };
+        if events > limit {
+            layout.hidden.insert(column, events - limit);
         }
-    }
-    let mut chips = Vec::new();
-    for (column, ids) in singles.iter().enumerate() {
-        let mut row = 0;
-        for id in ids {
-            while used[column].contains(&row) {
-                row += 1;
-            }
-            used[column].push(row);
-            chips.push(Chip { id: id.clone(), column, row });
-            row += 1;
-        }
-    }
-    // A day whose rows run past the room shows one row fewer and "N more" in the last.
-    let limits: Vec<usize> = used
-        .iter()
-        .map(|rows_used| if rows_used.iter().all(|&row| row < rows) { rows } else { rows.saturating_sub(1) })
-        .collect();
-    let mut layout = MonthRow { more_row: rows.saturating_sub(1), ..MonthRow::default() };
-    for (column, &limit) in limits.iter().enumerate().filter(|(_, limit)| **limit < rows) {
-        layout.hidden.insert(column, used[column].iter().filter(|&&row| row >= limit).count());
-    }
-    layout.chips = chips.into_iter().filter(|chip| chip.row < limits[chip.column]).collect();
-    for bar in lanes {
-        let edges = continuing.get(&bar.id).copied().unwrap_or_default();
-        let visible = |column: usize| column < columns && bar.lane < limits[column];
-        let mut piece_start = None;
-        for column in bar.first..=bar.last + 1 {
-            let shown = column <= bar.last && visible(column);
-            match (shown, piece_start) {
-                (true, None) => piece_start = Some(column),
-                (false, Some(start)) => {
-                    layout.bars.push(Bar {
-                        id: bar.id.clone(),
-                        first: start,
-                        last: column - 1,
-                        row: bar.lane,
-                        continues_before: start > bar.first || edges.0,
-                        continues_after: column - 1 < bar.last || edges.1,
-                    });
-                    piece_start = None;
-                }
-                _ => {}
+        let mut taken = vec![false; limit];
+        for (span, piece) in spans.iter().zip(&mut running) {
+            *piece = piece.filter(|&piece| on_day(span) && layout.bars[piece].row < limit);
+            if let Some(piece) = *piece {
+                let bar = &mut layout.bars[piece];
+                (bar.last, bar.continues_after) = (column, column < span.last || span.continues_after);
+                taken[bar.row] = true;
             }
         }
+        let mut free = (0..limit).filter(|&row| !taken[row]);
+        for (span, piece) in spans.iter().zip(&mut running).filter(|(span, piece)| piece.is_none() && on_day(span)) {
+            let Some(row) = free.next() else { break };
+            *piece = Some(layout.bars.len());
+            layout.bars.push(Bar {
+                id: span.id.clone(),
+                first: column,
+                last: column,
+                row,
+                continues_before: column > span.first || span.continues_before,
+                continues_after: column < span.last || span.continues_after,
+            });
+        }
+        let lines = singles.iter().zip(free).map(|(id, row)| Chip { id: id.clone(), column, row });
+        layout.chips.extend(lines);
     }
     layout
 }

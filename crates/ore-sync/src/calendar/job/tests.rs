@@ -78,18 +78,18 @@ fn offline() -> ServerError {
 }
 
 #[test]
-fn the_list_is_read_from_its_token_with_colours_and_settings_only_when_asked() {
+fn the_list_is_read_from_its_token_and_with_colours_and_settings_only_when_whole() {
     let mut session = Scripted::default();
-    let listed = run(&mut session, Job::List { token: Some("list-1".to_owned()), extras: false });
+    let listed = run(&mut session, Job::List { since: Some("list-1".to_owned()) });
     let calendars = CalendarList { token: Some("list-2".to_owned()), ..CalendarList::default() };
     let bare = AccountRead { calendars: calendars.clone(), palette: None, settings: None };
-    assert_eq!(listed, Done::Listed { extras: false, result: Ok(bare) });
+    assert_eq!(listed, Done::Listed { whole: false, result: Ok(bare) });
     assert_eq!(session.asked, [r#"calendars Some("list-1")"#]);
 
     let mut session = Scripted::default();
-    let listed = run(&mut session, Job::List { token: None, extras: true });
+    let listed = run(&mut session, Job::List { since: None });
     let whole = AccountRead { calendars, palette: Some(Palette::default()), settings: Some(Settings::default()) };
-    assert_eq!(listed, Done::Listed { extras: true, result: Ok(whole) });
+    assert_eq!(listed, Done::Listed { whole: true, result: Ok(whole) });
     assert_eq!(session.asked, ["calendars None", "palette", "settings"]);
 }
 
@@ -97,14 +97,12 @@ fn the_list_is_read_from_its_token_with_colours_and_settings_only_when_asked() {
 fn colours_or_settings_refused_leave_the_accounts_while_a_failure_that_stops_everything_fails_the_list() {
     let refused = ServerError::Refused("Not for this account.".to_owned());
     let mut session = Scripted { settings: Some(Err(refused)), ..Scripted::default() };
-    let Done::Listed { result: Ok(read), .. } = run(&mut session, Job::List { token: None, extras: true }) else {
-        panic!("listed")
-    };
+    let Done::Listed { result: Ok(read), .. } = run(&mut session, Job::List { since: None }) else { panic!("listed") };
     assert_eq!((read.palette, read.settings), (Some(Palette::default()), None));
 
     let mut session = Scripted { palette: Some(Err(offline())), ..Scripted::default() };
-    let listed = run(&mut session, Job::List { token: None, extras: true });
-    assert_eq!(listed, Done::Listed { extras: true, result: Err(offline()) });
+    let listed = run(&mut session, Job::List { since: None });
+    assert_eq!(listed, Done::Listed { whole: true, result: Err(offline()) });
     assert_eq!(session.asked, ["calendars None", "palette"], "nothing more is asked");
 }
 
@@ -151,18 +149,39 @@ fn each_call_is_answered_in_its_services_terms() {
     assert_eq!(failure, None);
 }
 
-#[test]
-fn a_failure_that_stops_everything_leaves_the_rest_for_later_untried() {
-    let mut session = Scripted {
-        answers: VecDeque::from([Ok(Answer::default()), Err(CallError::Server(offline()))]),
-        ..Scripted::default()
-    };
-    let done = run(&mut session, Job::Perform((1..=3).map(call).collect()));
+/// How the service answered each of four calls, the first three as `answers` says, with what stopped
+/// the job, and how many it was asked.
+fn performed(answers: [Result<Answer, ServerError>; 3]) -> (Vec<Outcome>, Option<ServerError>, usize) {
+    let answers = answers.into_iter().map(|answer| answer.map_err(CallError::Server)).chain([Ok(Answer::default())]);
+    let mut session = Scripted { answers: answers.collect(), ..Scripted::default() };
+    let done = run(&mut session, Job::Perform((1..=4).map(call).collect()));
     let Done::Performed(Performed { answers, failure }) = done else { panic!("performed") };
-    let outcomes: Vec<Outcome> = answers.into_iter().map(|(_, outcome)| outcome).collect();
-    assert_eq!(outcomes, [Outcome::Done(Answer::default()), Outcome::Unreachable, Outcome::Unreachable]);
-    assert_eq!(failure, Some(offline()));
-    assert_eq!(session.asked.len(), 2, "the third wasn't asked");
+    (answers.into_iter().map(|(_, outcome)| outcome).collect(), failure, session.asked.len())
+}
+
+#[test]
+fn a_change_the_service_fails_at_alone_waits_while_the_others_go() {
+    let done = || Outcome::Done(Answer::default());
+    let fine = || Ok(Answer::default());
+    let (outcomes, failure, _) = performed([Err(offline()), fine(), fine()]);
+    assert_eq!(outcomes, [Outcome::Unreachable, done(), done(), done()]);
+    assert_eq!(failure, None, "it answers for the rest");
+    let (outcomes, failure, _) = performed([Err(offline()), fine(), Err(offline())]);
+    assert_eq!(outcomes, [Outcome::Unreachable, done(), Outcome::Unreachable, done()]);
+    assert_eq!(failure, None);
+}
+
+#[test]
+fn a_service_that_is_gone_or_wants_no_more_leaves_the_rest_for_later_untried() {
+    let (outcomes, failure, asked) = performed([Ok(Answer::default()), Err(offline()), Err(offline())]);
+    let later = Outcome::Unreachable;
+    assert_eq!(outcomes, [Outcome::Done(Answer::default()), later.clone(), later.clone(), later.clone()]);
+    assert_eq!((failure, asked), (Some(offline()), 3), "the fourth wasn't asked");
+
+    let slowed = ServerError::RateLimited("Slow down.".to_owned());
+    let (outcomes, failure, asked) = performed([Err(slowed.clone()), Ok(Answer::default()), Ok(Answer::default())]);
+    assert_eq!(outcomes, [later.clone(), later.clone(), later.clone(), later]);
+    assert_eq!((failure, asked), (Some(slowed), 1));
 }
 
 #[test]
@@ -170,10 +189,7 @@ fn a_job_no_worker_could_do_fails_with_its_calls_asked_again_later() {
     let failed = Job::Perform(vec![call(1)]).failed(offline());
     let expected = Performed { answers: vec![(call(1), Outcome::Unreachable)], failure: Some(offline()) };
     assert_eq!(failed, Done::Performed(expected));
-    assert_eq!(
-        Job::List { token: None, extras: true }.failed(offline()),
-        Done::Listed { extras: true, result: Err(offline()) }
-    );
+    assert_eq!(Job::List { since: None }.failed(offline()), Done::Listed { whole: true, result: Err(offline()) });
     assert_eq!(
         Job::Subscribe { remote: "team@example.com".to_owned() }.failed(offline()),
         Done::Subscribed { remote: "team@example.com".to_owned(), result: Err(offline()) }

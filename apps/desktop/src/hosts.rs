@@ -9,6 +9,7 @@ mod workspace;
 use ore_ai::AskId;
 use ore_calendar::busy::BusyQuery;
 use ore_calendar::event::{EventId, Response};
+use ore_calendar::request::RequestId;
 use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
@@ -35,9 +36,9 @@ use ore_feature_reader::{
     self as reader, FileState, Invited, OriginalPlace, OriginalView, Picture, Reader, ReaderHost, Reading, WrittenIn,
 };
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
-use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
+use ore_ui::{Scheme, format};
 use rune::{El, Image, PointerPress, Tx};
 use rune_kit::Kit;
 
@@ -109,6 +110,14 @@ impl CalendarHost for App {
 
     fn change_calendars(&mut self, intent: CalendarIntent) -> bool {
         App::change_calendars(self, intent)
+    }
+
+    fn retry_change(&mut self, request: RequestId) {
+        self.calendars.retry(request, format::now());
+    }
+
+    fn discard_change(&mut self, request: RequestId, tx: &mut Tx) {
+        self.discard_calendar_change(request, tx.clock());
     }
 
     fn random(&self) -> u128 {

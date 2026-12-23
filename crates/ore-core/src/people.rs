@@ -103,8 +103,7 @@ impl People {
     /// given or their address, from where a word starts (any case, Latin accents ignored, Thai
     /// anywhere in a word, as search matches), each under the name they were most often given.
     /// Those met on more events come first, then those the person wrote to more often, then those
-    /// met in more mail; then by address. Typing
-    /// with no word in it means no one.
+    /// met in more mail; then by address. Typing with no word in it means no one.
     pub fn matching(&self, typed: &str, limit: usize) -> Vec<Address> {
         let needles: Vec<Needle> = words(typed).filter_map(|word| Needle::new(word, Reach::Prefix)).collect();
         if needles.is_empty() {

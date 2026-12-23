@@ -2,14 +2,16 @@ use jiff::civil::{date, time};
 use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::draft::Draft;
-use ore_calendar::event::{Event as CalendarEvent, EventId};
+use ore_calendar::event::{Attendee, Event as CalendarEvent, EventId};
 use ore_calendar::intent::IntentError;
 use ore_calendar::store::EventPage;
 use ore_calendar::time::{EventTime, Window};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
-use crate::tests::{HOLIDAYS, Host, OWN, at, click, host, meeting, settle, shown, shows, texts, today, window};
+use crate::tests::{
+    HOLIDAYS, Host, OWN, at, click, element, host, meeting, settle, shown, shows, texts, today, window,
+};
 use crate::{Kind, actions};
 
 fn id(calendar: CalendarId, remote: &str) -> EventId {
@@ -32,11 +34,19 @@ pub(super) fn type_into(rt: &mut Runtime<Host>, name: &str, words: &str) {
 }
 
 /// Does `does` to the calendar, as a button or a key would, and draws the window again.
-fn act(rt: &mut Runtime<Host>, does: impl FnOnce(&mut Host) -> bool) -> bool {
+pub(super) fn act(rt: &mut Runtime<Host>, does: impl FnOnce(&mut Host) -> bool) -> bool {
     let mut done = false;
     rt.update(|host, _| done = does(host));
     settle(rt);
     done
+}
+
+/// Saves the event in the editor, as ⌘S does.
+pub(super) fn save(rt: &mut Runtime<Host>) -> bool {
+    let mut saved = false;
+    rt.update(|host, tx| saved = super::save(host, tx));
+    settle(rt);
+    saved
 }
 
 pub(super) fn draft(rt: &Runtime<Host>) -> Option<&Draft> {
@@ -73,6 +83,29 @@ fn a_new_event_opens_on_the_day_shown_at_the_next_half_hour_and_add_saves_it() {
 }
 
 #[test]
+fn the_page_stays_where_it_was_scrolled_as_the_editor_opens_and_closes_beside_it() {
+    let mut host = host(Kind::Schedule);
+    // More on one day than the window shows at once.
+    let events = (0..40)
+        .map(|n| meeting(OWN, &format!("Meeting {n}"), "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z"))
+        .collect();
+    host.store.apply_events(EventPage { calendar: OWN, events, removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    let day = "schedule-day-2026-12-10";
+    let [x, y, ..] = element(&rt, day).rect;
+    rt.wheel(x + 20.0, y + 20.0, -400.0);
+    settle(&mut rt);
+    let scrolled = element(&rt, day).rect[1];
+    assert!(scrolled < y);
+    act(&mut rt, actions::new_event);
+    assert!(shown(&rt, KEY));
+    assert_eq!(element(&rt, day).rect[1], scrolled);
+    click(&mut rt, &key("cancel"));
+    assert!(!shown(&rt, KEY));
+    assert_eq!(element(&rt, day).rect[1], scrolled);
+}
+
+#[test]
 fn enter_in_the_title_saves_too() {
     let mut rt = window(host(Kind::Week));
     act(&mut rt, actions::new_event);
@@ -80,6 +113,20 @@ fn enter_in_the_title_saves_too() {
     press(&mut rt, Key::Enter);
     assert!(!shown(&rt, KEY));
     assert!(wednesday(&rt).contains(&"Coffee".to_owned()));
+}
+
+#[test]
+fn the_title_takes_the_keyboard_as_the_editor_opens() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    press(&mut rt, Key::Text("today".to_owned()));
+    assert_eq!(draft(&rt).unwrap().event().title, "today", "words, not the calendar's keys");
+    press(&mut rt, Key::Enter);
+    assert!(wednesday(&rt).contains(&"today".to_owned()));
+
+    act(&mut rt, |host| actions::edit(host, &id(OWN, "Standup")));
+    press(&mut rt, Key::Text("!".to_owned()));
+    assert_eq!(draft(&rt).unwrap().event().title, "Standup!");
 }
 
 #[test]
@@ -115,6 +162,12 @@ fn escape_closes_it_wherever_the_keyboard_is() {
     type_into(&mut rt, "title", "Gym");
     press(&mut rt, Key::Escape);
     assert!(shown(&rt, &key("keep")), "a change made: it asks first");
+    // A field that never hears the keyboard left it is drawn from an empty one: its hint over
+    // what was typed.
+    assert!(!rt.state.half.editor.editor().unwrap().fields.title.focused);
+    press(&mut rt, Key::Enter);
+    press(&mut rt, Key::Text("nastics".to_owned()));
+    assert_eq!(draft(&rt).unwrap().event().title, "Gymnastics", "kept, and typed on");
 }
 
 #[test]
@@ -138,6 +191,88 @@ fn a_guest_that_isnt_an_address_is_said_so_and_keeps_it_from_saving() {
 }
 
 #[test]
+fn saving_with_a_guest_that_isnt_an_address_out_of_sight_goes_to_the_field_that_says_so() {
+    let me = Attendee { is_self: true, organizer: true, ..Attendee::new("nok@ore.example") };
+    let guests = (1..=30).map(|n| Attendee::new(format!("guest-{n}@ore.example")));
+    let planning = CalendarEvent {
+        attendees: std::iter::once(me).chain(guests).collect(),
+        ..meeting(OWN, "Planning", "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z")
+    };
+    let mut host = host(Kind::Week);
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    act(&mut rt, |host| actions::edit(host, &id(OWN, "Planning")));
+    rt.update(|_, tx| tx.scroll_into_view(key("guests-field")));
+    settle(&mut rt);
+    type_into(&mut rt, "guests-field", "someone");
+    let [x, y, width, height] = element(&rt, &key("body")).rect;
+    let in_sight = |rt: &Runtime<Host>, part: &str| {
+        let [_, top, _, tall] = element(rt, &key(part)).rect;
+        top >= y && top + tall <= y + height
+    };
+    rt.wheel(x + width / 2.0, y + height / 2.0, 100_000.0);
+    settle(&mut rt);
+    assert!(!in_sight(&rt, "guests-field"), "back at the top");
+    assert!(!save(&mut rt));
+    settle(&mut rt);
+    assert!(in_sight(&rt, "guests-field") && in_sight(&rt, "guests-error"));
+    press(&mut rt, Key::Text("@ore.example".to_owned()));
+    save(&mut rt);
+    assert!(shown(&rt, "calendar-asking-send"), "typed on where it was: {:?}", texts(&rt));
+}
+
+#[test]
+fn a_field_half_under_the_footer_comes_whole_into_sight_as_it_is_pressed_typed_in_and_reached() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    let body = element(&rt, &key("body")).rect;
+    let field = element(&rt, &key("guests-field")).rect;
+    // The window made as low as has the footer cut the field across its middle.
+    let (width, height) = rt.viewport();
+    rt.set_viewport((width, height - (body[1] + body[3] - field[1] - field[3] / 2.0)), 1.0);
+    settle(&mut rt);
+    let whole = |rt: &Runtime<Host>, name: &str| {
+        let [_, y, _, height] = element(rt, &key("body")).rect;
+        let [_, top, _, tall] = element(rt, &key(name)).rect;
+        top >= y && top + tall <= y + height
+    };
+    assert!(!whole(&rt, "guests-field"));
+    let [x, top, ..] = element(&rt, &key("guests-field")).rect;
+    rt.pointer_down(x + space::GRID, top + 2.0);
+    rt.pointer_up(x + space::GRID, top + 2.0);
+    settle(&mut rt);
+    assert!(whole(&rt, "guests-field"), "pressed");
+    // Each guest invited pushes the field down.
+    for guest in ["ploy@ore.example", "mika@ore.example", "anan@ore.example"] {
+        press(&mut rt, Key::Text(guest.to_owned()));
+        press(&mut rt, Key::Enter);
+        assert!(whole(&rt, "guests-field"), "{guest} invited");
+    }
+    press(&mut rt, Key::Text("someone".to_owned()));
+    press(&mut rt, Key::Enter);
+    assert!(whole(&rt, "guests-field") && whole(&rt, "guests-error"), "what is wrong with it too");
+    rt.wheel(x, top, 100_000.0);
+    settle(&mut rt);
+    assert!(!whole(&rt, "guests-field"), "back at the top");
+    // Off the field and back to it.
+    let shift = Mods { shift: true, ..Mods::default() };
+    rt.key(KeyEvent { key: Key::Tab, mods: shift });
+    press(&mut rt, Key::Tab);
+    assert!(whole(&rt, "guests-field"), "reached");
+}
+
+#[test]
+fn a_word_still_being_composed_is_saved_as_the_person_saw_it() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    press(&mut rt, Key::Text("Lunch ".to_owned()));
+    rt.ime(rune::Ime::Preedit("ขนมจีน".to_owned(), None, Vec::new()));
+    settle(&mut rt);
+    assert!(save(&mut rt));
+    assert!(wednesday(&rt).contains(&"Lunch ขนมจีน".to_owned()), "{:?}", wednesday(&rt));
+}
+
+#[test]
 fn guests_typed_and_not_yet_added_join_as_it_saves() {
     let mut rt = window(host(Kind::Week));
     act(&mut rt, actions::new_event);
@@ -155,6 +290,37 @@ fn guests_typed_and_not_yet_added_join_as_it_saves() {
     let planning = rt.state.store.occurrences(window, &TimeZone::UTC);
     let planning = planning.iter().find(|occurrence| occurrence.event.title == "Planning").unwrap();
     assert!(planning.event.attendees.iter().any(|guest| guest.email == "mika@ore.example"));
+}
+
+#[test]
+fn lines_pasted_into_a_field_of_one_line_keep_their_words_apart() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    rt.paste("Quarterly review\r\nทีมผลิตภัณฑ์\n");
+    click(&mut rt, &key("location"));
+    rt.paste("Siam Paragon\nBangkok");
+    click(&mut rt, &key("guests-field"));
+    rt.paste("ann@ore.example\nBo Lee <bo@ore.example>\ncy@ore.example");
+    press(&mut rt, Key::Enter);
+    let event = draft(&rt).unwrap().event();
+    assert_eq!((event.title.as_str(), event.location.as_str()), ("Quarterly review ทีมผลิตภัณฑ์", "Siam Paragon Bangkok"));
+    let guests: Vec<&str> = event.guests().map(|guest| guest.email.as_str()).collect();
+    assert_eq!(guests, ["ann@ore.example", "bo@ore.example", "cy@ore.example"]);
+}
+
+#[test]
+fn a_title_is_one_line_that_goes_on_under_itself_and_return_saves_it_however_long() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    let line = element(&rt, &key("title")).rect[3];
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } });
+    let title = "Quarterly planning review with everyone who works on the calendar".to_owned();
+    press(&mut rt, Key::Text(title.clone()));
+    assert!(!draft(&rt).unwrap().event().title.contains('\n'));
+    let field = element(&rt, &key("title"));
+    assert!(field.rect[3] >= 2.0 * line, "all of it shows: {line} {:?}", field.rect);
+    press(&mut rt, Key::Enter);
+    assert!(!shown(&rt, KEY) && wednesday(&rt).iter().any(|saved| saved.trim() == title));
 }
 
 #[test]
@@ -243,7 +409,7 @@ fn a_time_typed_counts_once_saved_even_before_its_field_is_left() {
         };
         editor.fields.starts.time.set_value(values::time_value(time(10, 0, 0, 0)));
     });
-    act(&mut rt, save);
+    save(&mut rt);
     let moved = event(&rt, &standup);
     assert_eq!(moved.time, EventTime::timed(at("2026-12-08T10:00:00Z"), at("2026-12-08T10:15:00Z"), Some("UTC")));
 }
@@ -324,6 +490,22 @@ fn the_details_close_for_the_editor_and_its_menus_ask_over_the_window() {
     assert!(rt.state.half.is_asking());
     rt.update(|host, _| host.half.dismiss());
     assert!(!rt.state.half.is_asking() && rt.state.half.is_editing(), "leaving the calendar keeps the editor");
+}
+
+#[test]
+fn deleting_an_event_deleted_elsewhere_meanwhile_closes_the_editor() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    act(&mut rt, |host| actions::edit(host, &standup));
+    type_into(&mut rt, "location", "Room 5");
+    rt.update(|host, _| {
+        let page = EventPage { calendar: OWN, events: Vec::new(), removed: vec![standup.clone()], listing: None };
+        host.store.apply_events(page);
+        crate::follow(host);
+    });
+    settle(&mut rt);
+    click(&mut rt, &key("delete"));
+    assert!(!shown(&rt, KEY) && !shown(&rt, &key("keep")), "gone, as asked");
 }
 
 /// The custom repeat sheet's part `name`.

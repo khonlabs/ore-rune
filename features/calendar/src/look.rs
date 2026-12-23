@@ -14,6 +14,7 @@ use ore_calendar::event::{Event, Kind, Response, Status};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
 use ore_calendar::store::CalendarStore;
+use ore_calendar::words;
 use ore_ui::{Contrast, Scheme, icons, srgb};
 use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, El, Icon, Pixels};
@@ -64,9 +65,11 @@ pub(crate) struct Look {
     /// The person may read what it says besides when it is: its calendar shows them more than free
     /// and busy times.
     pub readable: bool,
-    /// What its title says: its own, "(No title)", or "Busy" where only free and busy times can
+    /// What its title says ([`words::titled`]), or "Busy" where only free and busy times can
     /// be seen.
     pub title: String,
+    /// The name of the calendar it is on.
+    pub calendar: String,
     /// What kind of time it is, for the few kinds with a mark of their own.
     pub symbol: Option<&'static Icon>,
     /// The contrast the window is drawn at.
@@ -93,20 +96,15 @@ impl Look {
         let event = &occurrence.event;
         let calendar = store.calendar(event.calendar);
         let readable = calendar.is_some_and(|calendar| Permissions::of(event, calendar).see_details);
-        let title = if !readable {
-            "Busy".to_owned()
-        } else if event.title.trim().is_empty() {
-            "(No title)".to_owned()
-        } else {
-            event.title.clone()
-        };
+        let title = if readable { words::titled(&event.title) } else { "Busy" };
         Self {
             tint: tint(event, store, scheme.kit.dark),
             answer: Answer::of(event),
             past: faded_before.is_some_and(|now| occurrence.time.window(zone).end <= now),
             picked,
             readable,
-            title,
+            title: title.to_owned(),
+            calendar: calendar.map(|calendar| calendar.title().to_owned()).unwrap_or_default(),
             symbol: symbol(&event.kind),
             contrast: scheme.contrast,
         }
@@ -234,15 +232,24 @@ pub(crate) fn calendar_tint(calendar: &Calendar, dark: bool) -> Color {
 /// A calendar colour as a window shows it: kept as it is on a dark window, deepened on a light
 /// one. Google's calendar colours are pastels made for white text on its old web pages: as an
 /// edge or a dot on a light window they wash out, so there they are given more saturation and less
-/// brightness.
+/// brightness. A grey, which has no hue to deepen, stays a grey and is darkened further instead.
 fn shown(color: Color, dark: bool) -> Color {
     if dark {
         return color;
     }
     let (hue, saturation, brightness) = hsb([srgb_encode(color.r), srgb_encode(color.g), srgb_encode(color.b)]);
-    let [r, g, b] = rgb(hue, saturation.max(0.55), brightness.min(0.78));
+    let deepened = saturation.max((2.0 * saturation).min(DEEP));
+    let brightest = BRIGHTEST_GREY + (BRIGHTEST - BRIGHTEST_GREY) * (deepened / DEEP).min(1.0);
+    let [r, g, b] = rgb(hue, deepened, brightness.min(brightest));
     Color { r: srgb_decode(r), g: srgb_decode(g), b: srgb_decode(b), a: 1.0 }
 }
+
+/// How saturated a pastel is made on a light window, at least.
+const DEEP: f32 = 0.55;
+/// The brightest a colour stays on a light window, and a grey, which has its brightness alone to
+/// stand out by.
+const BRIGHTEST: f32 = 0.78;
+const BRIGHTEST_GREY: f32 = 0.6;
 
 /// Hue (0 to 6, by sixths of the wheel), saturation and brightness of an sRGB colour.
 fn hsb([r, g, b]: [f32; 3]) -> (f32, f32, f32) {

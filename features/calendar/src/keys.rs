@@ -1,21 +1,22 @@
 //! The calendar's keys, and what the menu bar offers of it ([`Command`]): New Event (c, Google
 //! Calendar's, or ⌘N, Apple Calendar's; the mail's New Message keys, which the calendar takes while
-//! it shows), Quick Event (⌥⌘N) and Save Event (⌘S) in the editor, the views (d, w, m, y and a, Google Calendar's, or
-//! ⌘1 to ⌘5, Apple Calendar's), Today (t), Go to Date… (g, ⇧⌘T), the pages either side (j and
-//! k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥ with an arrow changes
-//! workspace, and ← and →), Refresh Calendars (⇧⌘N, the mail's Get All New Mail), how tall an hour
-//! of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's text size), picking
-//! the next or the previous of the events the page draws (↓ or Tab, ↑ or ⇧Tab; past either end Tab
-//! moves on through the window's controls), and the event picked: Open Event (e, ⌘O or Return)
-//! shows its details, Edit Event (⌘E), Duplicate Event (⌘D), Join Video Call (⇧⌘J), Email
-//! Guests…, Accept, Maybe and Decline, ⌥ with an arrow moves it a quarter hour earlier or later or
-//! to the day before or after, as dragging it would, Delete Event (⌫, ⌦ or ⌘⌫, the mail's Trash and
-//! Apple Calendar's), Copy, Cut and Paste Event (⌘C, ⌘X, ⌘V, text's while it is typed or
-//! selected), and Escape lets go of it. While the editor is open, what would change the
-//! event picked behind it waits: its details, its answer, its time, deleting it. One table: the
-//! window runs presses through it while the calendar shows, Settings lists it and the menu bar
-//! offers it. A field being typed in keeps the keys held without ⌘, ⌃ or ⌥, and ⌥ with the arrows,
-//! which move its caret.
+//! it shows), Quick Event (⌥⌘N) and Save Event (⌘S) in the editor, the views (d, w, m, y and a,
+//! Google Calendar's, or ⌘1 to ⌘5, Apple Calendar's), Today (t), Go to Date… (g, ⇧⌘T), the pages
+//! either side (j and k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥
+//! with an arrow changes workspace, and ← and →), Refresh Calendars (⇧⌘N, the mail's Get All New
+//! Mail), how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the
+//! mail's text size), picking the next or the previous of the events the page draws (↓ or Tab, ↑ or
+//! ⇧Tab; past either end Tab moves on through the window's controls), and the event picked: Open
+//! Event (e, ⌘O or Return) shows its details, Edit Event (⌘E), Duplicate Event (⌘D), Join Video
+//! Call (⇧⌘J), Email Guests…, Accept, Maybe and Decline, ⌥ with an arrow moves it a quarter hour
+//! earlier or later or to the day before or after, as dragging it would, Delete Event (⌫, ⌦ or ⌘⌫,
+//! the mail's Trash and Apple Calendar's), Copy, Cut and Paste Event (⌘C, ⌘X, ⌘V, text's while it
+//! is typed or selected), and Escape lets go of it. While the editor is open, what would change the
+//! event picked behind it waits: its details, its answer, its time, deleting it.
+//!
+//! One table: the window runs presses through it while the calendar shows, Settings lists it and
+//! the menu bar offers it. A field being typed in keeps the keys held without ⌘, ⌃ or ⌥, and ⌥ with
+//! the arrows, which move its caret.
 
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::moving::QUARTER_HOUR;
@@ -23,8 +24,8 @@ use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::actions::{self, Actions};
-use crate::header::{move_page, show};
-use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event};
+use crate::header::{go_to_today, move_page, show};
+use crate::{CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event, time_grid};
 
 /// What the calendar does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,14 +316,16 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     let half = host.calendar_half();
     let browsing = half.browsing();
     let height = host.calendar_choices().hour_height;
-    let hours = browsing.kind().has_hours();
+    let searching = half.is_searching();
+    let hours = half.shows_hours();
     let store = host.calendars();
-    let picked = browsing.picked().and_then(|id| Actions::of(store, id));
+    let picked_id = half.picked();
+    let picked = picked_id.and_then(|id| Actions::of(store, id));
     let editor = half.editor.editor();
     // While the editor is open, what would change the event picked behind it waits.
     let free = editor.is_none();
     let answers = free && picked.as_ref().is_some_and(|actions| actions.answer.is_some());
-    let editing_picked = browsing.picked().is_some_and(|id| half.editor.edits(id));
+    let editing_picked = picked_id.is_some_and(|id| half.editor.edits(id));
     let offer = |&(command, keys): &(Command, Keys)| {
         let (title, enabled) = match command {
             Command::NewEvent => (command.title(), store.default_calendar().is_some()),
@@ -331,8 +334,8 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
                 Some(editor) if editor.draft().is_new() => ("Add Event", half.editor.can_save()),
                 _ => (command.title(), half.editor.can_save()),
             },
-            Command::Show(kind) => (kind.title(), kind != browsing.kind()),
-            Command::Today => (command.title(), !browsing.is_on_today() || half.is_searching()),
+            Command::Show(kind) => (kind.title(), kind != browsing.kind() || searching),
+            Command::Today => (command.title(), true),
             Command::GoToDate => (command.title(), !half.go_to.is_open()),
             Command::Previous => (stepping(browsing.page(), -1), true),
             Command::Next => (stepping(browsing.page(), 1), true),
@@ -352,7 +355,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             Command::Accept | Command::Maybe | Command::Decline => (command.title(), answers),
             Command::Nudge(nudge) => {
                 let (days, minutes) = nudge.by();
-                let moves = browsing.picked().and_then(|id| actions::nudged(store, id, days, minutes, half.zone()));
+                let moves = picked_id.and_then(|id| actions::nudged(store, id, days, minutes, half.zone()));
                 (command.title(), free && moves.is_some())
             }
             Command::Copy => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_duplicate)),
@@ -362,7 +365,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             }
             Command::Paste => (command.title(), free && half.clipboard.holds() && store.default_calendar().is_some()),
             Command::Delete => (command.title(), free && picked.as_ref().is_some_and(|actions| actions.may_delete)),
-            Command::Deselect => (command.title(), browsing.picked().is_some()),
+            Command::Deselect => (command.title(), picked_id.is_some()),
         };
         // The menu bar's own Copy, Cut and Paste keep these keys for text.
         let keys = if command.is_clipboard() { NONE } else { keys };
@@ -381,13 +384,14 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
     match command {
         Command::NewEvent => actions::new_event(host),
         Command::QuickEvent => quick_event::open(host),
-        Command::Save => editor::save(host),
-        Command::Show(kind) => show(host, kind),
+        Command::Save => editor::save(host, tx),
+        Command::Show(kind) => {
+            let searching = host.calendar_half().is_searching();
+            show(host, kind) || searching
+        }
         Command::Today => {
-            let half = host.calendar_half();
-            let moves = !half.browsing().is_on_today() || half.is_searching();
-            move_page(host, |browsing| browsing.go_to_today());
-            moves
+            go_to_today(host, tx);
+            true
         }
         Command::GoToDate => go_to::open(host, tx),
         Command::Previous => move_page(host, |browsing| {
@@ -399,9 +403,9 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
             true
         }),
         Command::Refresh => host.refresh_services(),
-        Command::ZoomIn => zoom(host, HourHeight::taller),
-        Command::ZoomOut => zoom(host, HourHeight::shorter),
-        Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE)),
+        Command::ZoomIn => zoom(host, HourHeight::taller, tx),
+        Command::ZoomOut => zoom(host, HourHeight::shorter, tx),
+        Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE), tx),
         Command::NextEvent => pick_in_turn(host, 1, tx),
         Command::PreviousEvent => pick_in_turn(host, -1, tx),
         // While the editor is open, what would change the event picked behind it waits.
@@ -434,9 +438,10 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::Paste => clipboard::paste(host),
         Command::Delete => with_picked(host, |host, id| actions::delete(host, id)),
         Command::Deselect => {
-            let browsing = host.calendar_half_mut().browsing_mut();
-            let picked = browsing.picked().is_some();
-            browsing.pick(None);
+            let picked = host.calendar_half().picked().is_some();
+            if picked {
+                host.calendar_half_mut().browsing_mut().pick(None);
+            }
             picked
         }
     }
@@ -444,7 +449,7 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
 
 /// Does `does` with the event picked, while one is.
 fn with_picked<H: CalendarHost>(host: &mut H, does: impl FnOnce(&mut H, &EventId) -> bool) -> bool {
-    match host.calendar_half().browsing().picked().cloned() {
+    match host.calendar_half().picked().cloned() {
         Some(id) => does(host, &id),
         None => false,
     }
@@ -469,13 +474,12 @@ fn pick_in_turn<H: CalendarHost>(host: &mut H, steps: isize, tx: &mut Tx) -> boo
 /// show in its place, or the year shows no day's events beside it.
 fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, String)> {
     let half = host.calendar_half();
-    let (browsing, zone) = (half.browsing(), half.zone());
+    let browsing = half.browsing();
     let page = browsing.page();
     let shown = half.shown.borrow();
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
-    let id = drawn.step_from(browsing.picked(), steps, page.days(), zone, |id| shown.place(page, id).is_some())?;
-    let key = shown.place(page, &id)?.key.clone();
-    Some((id, key))
+    let id = drawn.step_from(browsing.picked(), steps, shown.ids(page))?;
+    Some((id.clone(), shown.place(page, id)?.key.clone()))
 }
 
 /// Shows the details of the event picked, while they don't show, scrolling the event into view
@@ -483,7 +487,7 @@ fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, String
 fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     let half = host.calendar_half();
     let browsing = half.browsing();
-    let Some(id) = browsing.picked().filter(|_| browsing.details().is_none()).cloned() else { return false };
+    let Some(id) = half.picked().filter(|_| browsing.details().is_none()).cloned() else { return false };
     if let Some(place) = half.shown.borrow().place(browsing.page(), &id) {
         tx.scroll_into_view(place.key.clone());
     }
@@ -492,14 +496,14 @@ fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
 }
 
 /// Makes an hour of the day and the week as tall as `to` says from what it is, while they show.
-fn zoom<H: CalendarHost>(host: &mut H, to: impl FnOnce(HourHeight) -> Option<HourHeight>) -> bool {
-    if !host.calendar_half().browsing().kind().has_hours() {
+fn zoom<H: CalendarHost>(host: &mut H, to: impl FnOnce(HourHeight) -> Option<HourHeight>, tx: &mut Tx) -> bool {
+    if !host.calendar_half().shows_hours() {
         return false;
     }
     let height = host.calendar_choices().hour_height;
     match to(height).filter(|&next| next != height) {
         Some(to) => {
-            host.make_calendar_choice(CalendarChoice::HourHeight(to));
+            time_grid::zoom(host, to, tx);
             true
         }
         None => false,

@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::CalendarId;
-use crate::event::{Event, EventId, Series, Status};
+use crate::event::{Event, EventId, Response, Series, Status};
 use crate::time::{EventTime, InstanceStart, Window};
 
 /// One time an event happens.
@@ -22,8 +22,8 @@ pub struct Occurrence {
     pub time: EventTime,
     /// Where the series put it; None for a single event.
     pub instance: Option<InstanceStart>,
-    /// The other shown calendars holding a copy of it: one invitation seen from two accounts.
-    pub also_on: Vec<CalendarId>,
+    /// Its copies on the other calendars shown: one invitation seen from two accounts.
+    pub also_on: Vec<Arc<Event>>,
 }
 
 impl Occurrence {
@@ -46,6 +46,11 @@ impl Occurrence {
 
     pub fn is_recurring(&self) -> bool {
         self.instance.is_some()
+    }
+
+    /// Every copy of it on the calendars shown, the one it is shown as first.
+    pub fn copies(&self) -> impl Iterator<Item = &Event> {
+        std::iter::once(&self.event).chain(&self.also_on).map(|copy| &**copy)
     }
 
     /// Where its calendar puts it in a day: all-day or not, its start and its length.
@@ -154,8 +159,9 @@ pub fn within(occurrences: &[Occurrence], window: Window, display: &TimeZone) ->
 }
 
 /// One occurrence for each event seen from several shown calendars (an invitation to two of the
-/// person's accounts): the organizer's copy if one is the person's, else the copy on the calendar
-/// first in `order`. The others are named in `also_on`.
+/// person's accounts): the organizer's copy if one is the person's, else one they haven't declined,
+/// as they are going by it, else the copy on the calendar first in `order`. The others are in its
+/// `also_on`.
 pub fn merging_copies(occurrences: Vec<Occurrence>, order: &HashMap<CalendarId, usize>) -> Vec<Occurrence> {
     let mut first_of: HashMap<(String, InstanceStart), usize> = HashMap::new();
     let mut copies: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -174,14 +180,15 @@ pub fn merging_copies(occurrences: Vec<Occurrence>, order: &HashMap<CalendarId, 
     }
     let rank = |index: usize| {
         let event = &occurrences[index].event;
-        (!event.is_organizer(), order.get(&event.calendar).copied().unwrap_or(usize::MAX), index)
+        let declined = event.my_response() == Some(Response::Declined);
+        (!event.is_organizer(), declined, order.get(&event.calendar).copied().unwrap_or(usize::MAX), index)
     };
-    let mut kept_at: HashMap<usize, Vec<CalendarId>> = HashMap::new();
+    let mut kept_at: HashMap<usize, Vec<Arc<Event>>> = HashMap::new();
     let mut dropped: HashSet<usize> = HashSet::new();
     for indices in copies.into_values() {
         let Some(&keep) = indices.iter().min_by_key(|&&index| rank(index)) else { continue };
         let others: Vec<usize> = indices.into_iter().filter(|&index| index != keep).collect();
-        kept_at.insert(keep, others.iter().map(|&index| occurrences[index].event.calendar).collect());
+        kept_at.insert(keep, others.iter().map(|&index| Arc::clone(&occurrences[index].event)).collect());
         dropped.extend(others);
     }
     occurrences

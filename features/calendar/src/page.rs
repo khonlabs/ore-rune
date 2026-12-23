@@ -76,6 +76,10 @@ pub struct Weeks {
 pub struct Page {
     kind: Kind,
     anchor: Date,
+    /// The day of the month the person went to, which a step by months keeps to where a month is
+    /// long enough, as a caret keeps to its column past a shorter line: from 31 January, 28 February
+    /// and then 31 March.
+    day_of_month: i8,
     weeks: Weeks,
     /// First to last, in order. A week without its weekends leaves them out; a month holds the
     /// days of its first and last weeks that fall in the months beside it.
@@ -92,7 +96,7 @@ impl Page {
             Kind::Year => run(anchor.first_of_year(), anchor.last_of_year()),
             Kind::Schedule => run(anchor, add_days(anchor, SCHEDULE_DAYS - 1)),
         };
-        Self { kind, anchor, weeks, days }
+        Self { kind, anchor, day_of_month: anchor.day(), weeks, days }
     }
 
     pub fn kind(&self) -> Kind {
@@ -125,9 +129,23 @@ impl Page {
         self.days.binary_search(&day).is_ok()
     }
 
-    /// The page `steps` on (back, when negative), made the same way.
+    /// The page `steps` on (back, when negative), made the same way: a day, a week, a month or a
+    /// year at a time, the schedule by its own length.
     pub fn stepped(&self, steps: i32) -> Self {
-        Self::new(self.kind, stepped(self.anchor, steps, self.kind), self.weeks)
+        let on = |anchor| Self::new(self.kind, anchor, self.weeks);
+        let days_on = |days| on(add_days(self.anchor, steps.saturating_mul(days)));
+        let months_on = |months| {
+            let month = grid::month_start(self.anchor, steps.saturating_mul(months));
+            let day = self.day_of_month.min(month.days_in_month());
+            Self { day_of_month: self.day_of_month, ..on(add_days(month, i32::from(day) - 1)) }
+        };
+        match self.kind {
+            Kind::Day => days_on(1),
+            Kind::Week => days_on(7),
+            Kind::Schedule => days_on(SCHEDULE_DAYS),
+            Kind::Month => months_on(1),
+            Kind::Year => months_on(12),
+        }
     }
 
     /// From the first day's midnight to the midnight after the last, in `zone`.
@@ -177,18 +195,6 @@ impl Page {
     }
 }
 
-/// The day `steps` pages on from `day` in `kind`: a day, a week, a month or a year at a time, the
-/// schedule by its own length. A month on from the 31st is the last day of a shorter month.
-pub fn stepped(day: Date, steps: i32, kind: Kind) -> Date {
-    match kind {
-        Kind::Day => add_days(day, steps),
-        Kind::Week => add_days(day, steps.saturating_mul(7)),
-        Kind::Month => months_on(day, steps),
-        Kind::Year => months_on(day, steps.saturating_mul(12)),
-        Kind::Schedule => add_days(day, steps.saturating_mul(SCHEDULE_DAYS)),
-    }
-}
-
 /// "December 2026".
 pub fn month_and_year(day: Date) -> String {
     format!("{} {}", month_name(day.month()), day.year())
@@ -197,11 +203,6 @@ pub fn month_and_year(day: Date) -> String {
 /// "Dec".
 fn short_month(day: Date) -> &'static str {
     month_name(day.month()).get(..3).unwrap_or_default()
-}
-
-/// `day`, `months` months on, kept within the month it lands in.
-fn months_on(day: Date, months: i32) -> Date {
-    day.checked_add(jiff::Span::new().months(months)).unwrap_or(if months < 0 { Date::MIN } else { Date::MAX })
 }
 
 /// Every day from `first` through `last`.

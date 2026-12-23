@@ -193,7 +193,7 @@ fn an_occurrence_is_edited_at_its_own_time_and_saved_as_its_changes() {
 
     draft.set_location("Room 4".to_owned());
     let changes = EventChanges { location: Some("Room 4".to_owned()), ..EventChanges::default() };
-    assert_eq!(draft.save(), Save::Update { occurrence: occurrence.id(), changes: Box::new(changes) });
+    assert_eq!(draft.save(), Save::Update { occurrence: occurrence.id(), seen: second, changes: Box::new(changes) });
 }
 
 #[test]
@@ -206,7 +206,8 @@ fn guests_are_let_change_the_event_and_with_it_invite_and_see_the_others() {
     let hidden = GuestPermissions { can_see_other_guests: false, ..usual };
     draft.set_guest_permissions(hidden);
     let changes = EventChanges { guest_permissions: Some(hidden), ..EventChanges::default() };
-    assert_eq!(draft.clone().save(), Save::Update { occurrence: review.id(), changes: Box::new(changes) });
+    let seen = review.time.clone();
+    assert_eq!(draft.clone().save(), Save::Update { occurrence: review.id(), seen, changes: Box::new(changes) });
 
     draft.set_guest_permissions(GuestPermissions { can_modify: true, can_invite_others: false, ..hidden });
     let all = GuestPermissions { can_modify: true, can_invite_others: true, can_see_other_guests: true };
@@ -220,6 +221,8 @@ fn notes_left_alone_keep_their_markup() {
     draft.set_title("Review".to_owned());
     assert_eq!(draft.edited().details, review().details, "notes untouched stay as written");
 
+    draft.set_notes("Our agenda first".to_owned());
+    assert_eq!(draft.edited().details, "Our agenda <b>first</b>", "as do the words around a change");
     draft.set_notes("Agenda second".to_owned());
     assert_eq!(draft.edited().details, "Agenda second");
     draft.set_notes("Agenda first".to_owned());
@@ -239,7 +242,8 @@ fn an_event_moves_only_within_its_account_and_saves_as_a_move() {
     assert_eq!(draft.event().conference, review().conference, "and a call already made");
     draft.set_title("Review".to_owned());
     let changes = EventChanges { title: Some("Review".to_owned()), ..EventChanges::default() };
-    assert_eq!(draft.save(), Save::Move { occurrence: review().id(), to: TEAM, changes: Box::new(changes) });
+    let (occurrence, seen) = (review().id(), review().time);
+    assert_eq!(draft.save(), Save::Move { occurrence, seen, to: TEAM, changes: Box::new(changes) });
 }
 
 #[test]
@@ -257,6 +261,27 @@ fn a_new_event_may_go_on_any_writable_calendar_and_becomes_its_owners() {
     let emails: Vec<&str> = draft.event().attendees.iter().map(|attendee| attendee.email.as_str()).collect();
     assert_eq!(emails, ["ploy@work.example", "nok@ore.example"], "the new calendar's owner organizes");
     assert_eq!(draft.event().conference, None, "a call still to be made goes where none can be made");
+}
+
+#[test]
+fn a_guest_whose_calendar_a_new_event_goes_on_organizes_it() {
+    let store = store();
+    let mut draft = Draft::new_at(&store, tuesday_ten(), &mut random()).unwrap();
+    draft.set_calendar(store.calendar(TEAM).unwrap());
+    draft.invite("nok@ore.example, ploy@work.example", &store, &mut random()).unwrap();
+    draft.set_calendar(store.calendar(OFFICE).unwrap());
+    let guests: Vec<(&str, bool, Response)> =
+        draft.event().attendees.iter().map(|a| (a.email.as_str(), a.is_self, a.response)).collect();
+    assert_eq!(
+        guests,
+        [("ploy@work.example", true, Response::Accepted), ("nok@ore.example", false, Response::NeedsAction)]
+    );
+
+    let mut alone = Draft::new_at(&store, tuesday_ten(), &mut random()).unwrap();
+    alone.set_calendar(store.calendar(TEAM).unwrap());
+    alone.invite("ploy@work.example", &store, &mut random()).unwrap();
+    alone.set_calendar(store.calendar(OFFICE).unwrap());
+    assert!(alone.event().attendees.is_empty(), "an event with no one else lists no one");
 }
 
 #[test]
@@ -350,7 +375,7 @@ fn guests_hear_of_invitations_and_of_what_changes_for_them_on_an_event_the_perso
     assert!(moved.concerns_guests(), "a move");
     let mut alone = Draft::of(&occurrence(&self::review()));
     alone.remove_guest("nok@ore.example");
-    assert!(!alone.concerns_guests(), "no guest left to hear of it");
+    assert!(alone.concerns_guests(), "the one taken off, who won't be expected any more");
 
     let mut offsite = Draft::of(&occurrence(&Event { guest_permissions: Default::default(), ..invitation() }));
     offsite.set_title("Retreat".to_owned());

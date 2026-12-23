@@ -3,10 +3,11 @@ use ore_core::AccountId;
 
 use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges};
-use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Status};
+use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Series, Status};
+use crate::recurrence::Recurrence;
 use crate::request::{Answer, HOLD, MOST_TROUBLES, Outcome, RequestId, Setback, Work};
 use crate::store::{CalendarList, CalendarStore, Call, EventPage, Listing};
-use crate::time::EventTime;
+use crate::time::{EventTime, InstanceStart};
 
 const ACCOUNT: AccountId = AccountId(1);
 const WORK: CalendarId = CalendarId(1);
@@ -82,7 +83,7 @@ fn a_change_shows_at_once_and_its_service_is_asked_once_its_hold_is_over() {
     assert_eq!(store.requests_due(ACCOUNT), Some(now() + HOLD));
     assert!(store.claim(ACCOUNT, later(4)).is_empty(), "held");
     let call = claim_one(&mut store, later(5));
-    assert_eq!((call.request, call.account, call.notify, call.reached), (request, ACCOUNT, false, true));
+    assert_eq!((call.request, call.account, call.notify, call.reached), (request, ACCOUNT, false, false));
     assert_eq!(call.calendars.get(&WORK).map(String::as_str), Some("work@example.com"));
     assert_eq!(call.rows.len(), 1);
     assert_eq!(call.rows[0].title, "Design review");
@@ -138,10 +139,9 @@ fn a_service_out_of_reach_is_asked_again_later_each_time_and_at_once_when_it_is_
 }
 
 #[test]
-fn an_edit_refused_is_kept_shown_until_tried_again_or_let_go_and_holds_back_what_follows_it() {
+fn an_edit_refused_is_kept_shown_until_tried_again_or_let_go() {
     let mut store = store();
     let edit = store.queue(retitle("review", "Design review"), false, now() + HOLD);
-    let after = store.queue(retitle("review", "Design review (v2)"), false, now() + HOLD);
     let mut when = later(5);
     let mut setback = None;
     for _ in 0..MOST_TROUBLES {
@@ -152,19 +152,38 @@ fn an_edit_refused_is_kept_shown_until_tried_again_or_let_go_and_holds_back_what
     }
     assert_eq!(setback, Some(Setback::NotSaved { request: edit, reason: "busy".to_owned() }));
     assert_eq!(store.failed_requests().map(|request| request.id).collect::<Vec<_>>(), [edit]);
-    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review (v2)"));
-    assert!(store.claim(ACCOUNT, when).is_empty(), "the change after it waits");
+    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review"));
+    assert!(store.claim(ACCOUNT, when).is_empty(), "not asked again by itself");
     assert!(store.retry(edit, when));
     let call = claim_one(&mut store, when);
     assert_eq!(call.request, edit);
+    assert!(!store.retry(edit, when), "only what failed is tried again");
+    assert!(!store.discard(edit), "or let go");
     let refused = store.answer(&call, Outcome::Refused("Forbidden".to_owned()), when);
     assert_eq!(refused, Some(Setback::NotSaved { request: edit, reason: "Forbidden".to_owned() }));
-    assert!(!store.retry(after, when), "only what failed is tried again");
     assert!(store.discard(edit));
     assert!(store.failed_requests().next().is_none());
-    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review (v2)"));
-    assert_eq!(claim_one(&mut store, when).request, after);
-    assert!(!store.discard(after), "only what failed is let go");
+    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("review"));
+}
+
+#[test]
+fn a_change_is_held_for_the_person_to_take_back_until_its_hold_is_over_or_ore_closes() {
+    let mut store = store();
+    store.queue(retitle("review", "Design review"), false, now() + HOLD);
+    let tried = claim_one(&mut store, later(5));
+    store.answer(&tried, Outcome::Unreachable, later(5));
+    let held = store.queue(retitle("lunch", "Team lunch"), true, later(6) + HOLD);
+
+    store.hurry(ACCOUNT, later(6));
+    assert_eq!(claim_one(&mut store, later(6)).request, tried.request, "only what waits for a later try is hurried");
+    store.answer(&tried, Outcome::Unreachable, later(6));
+
+    store.end_hold(later(7));
+    assert!(store.awaits_answer(ACCOUNT, later(7)));
+    assert_eq!(claim_one(&mut store, later(7)).request, held, "what was out of reach keeps its wait");
+    assert!(store.awaits_answer(ACCOUNT, later(7)), "asked, and not answered yet");
+    store.lose_answers(ACCOUNT, later(7));
+    assert!(!store.awaits_answer(ACCOUNT, later(7)), "both wait for a later try");
 }
 
 #[test]
@@ -175,7 +194,14 @@ fn a_deletion_refused_is_let_go_and_the_event_shows_again() {
     assert!(store.event(&target).is_none() && store.occurrence(&target).is_none());
     let call = claim_one(&mut store, later(5));
     let setback = store.answer(&call, Outcome::Refused("Forbidden".to_owned()), later(5));
-    assert_eq!(setback, Some(Setback::Refused { work: Box::new(call.work.clone()), reason: "Forbidden".to_owned() }));
+    assert_eq!(
+        setback,
+        Some(Setback::Refused {
+            request: call.request,
+            work: Box::new(call.work.clone()),
+            reason: "Forbidden".to_owned()
+        })
+    );
     assert_eq!(store.event(&target).map(|row| row.status), Some(Status::Confirmed));
     assert!(store.failed_requests().next().is_none());
 }
@@ -199,7 +225,7 @@ fn a_change_to_an_event_deleted_elsewhere_goes_with_the_event() {
     let mut store = store();
     store.queue(retitle("review", "Design review"), false, now() + HOLD);
     let call = claim_one(&mut store, later(5));
-    assert_eq!(store.answer(&call, Outcome::Gone, later(5)), Some(Setback::DeletedElsewhere));
+    assert_eq!(store.answer(&call, Outcome::Gone, later(5)), Some(Setback::DeletedElsewhere { request: call.request }));
     assert!(store.event(&id(WORK, "review")).is_none());
     assert!(store.request(call.request).is_none());
 }
@@ -333,7 +359,7 @@ fn a_calendar_on_its_way_off_its_list_goes_with_its_events_and_comes_back_when_r
     assert_eq!(call.calendars.get(&WORK).map(String::as_str), Some("work@example.com"));
     let refused = store.answer(&call, Outcome::Refused("Forbidden".to_owned()), later(6));
     let work = Box::new(Work::Unsubscribe { calendar: WORK });
-    assert_eq!(refused, Some(Setback::Refused { work, reason: "Forbidden".to_owned() }));
+    assert_eq!(refused, Some(Setback::Refused { request: call.request, work, reason: "Forbidden".to_owned() }));
     assert_eq!(store.calendar(WORK).map(|calendar| calendar.title()), Some("Work"));
     assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("review"));
 }
@@ -378,6 +404,34 @@ fn an_event_made_while_its_calendar_is_read_again_stays_when_the_reading_ends() 
 }
 
 #[test]
+fn a_series_gone_when_its_calendar_is_read_again_goes_though_an_instance_of_it_was_to_be_changed() {
+    let series = Event {
+        series: Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY".to_owned()] }),
+        ..meeting(WORK, "standup")
+    };
+    let instance = EventId { instance: Some(series.time.instance_start()), ..id(WORK, "standup") };
+    let answer = Work::Respond { target: instance.clone(), response: Response::Accepted, comment: None };
+    for work in [answer, Work::Delete { target: instance }] {
+        let mut store = store();
+        store.apply_events(EventPage {
+            calendar: WORK,
+            events: vec![series.clone()],
+            removed: Vec::new(),
+            listing: None,
+        });
+        store.begin_rereading(WORK, now() - SignedDuration::from_hours(24 * 365));
+        store.queue(work, false, now() + HOLD);
+        let call = claim_one(&mut store, later(5));
+        store.answer(&call, Outcome::Gone, later(6));
+
+        let listing = Some(Listing::Read { token: "t".to_owned() });
+        let events = vec![meeting(WORK, "review")];
+        store.apply_events(EventPage { calendar: WORK, events, removed: Vec::new(), listing });
+        assert!(store.event(&id(WORK, "standup")).is_none(), "its service has it no more: {:?}", call.work);
+    }
+}
+
+#[test]
 fn what_was_asked_of_a_service_whose_answer_is_lost_is_asked_again_later() {
     let mut store = store();
     let request = store.queue(retitle("review", "Design review"), false, now() + HOLD);
@@ -393,4 +447,31 @@ fn what_was_asked_of_a_service_whose_answer_is_lost_is_asked_again_later() {
 
     let call = claim_one(&mut store, due);
     assert_eq!((call.request, call.reached), (request, true), "its service looks first for what it did");
+}
+
+#[test]
+fn an_edit_refused_is_found_by_the_occurrence_it_changes_and_a_series_by_each_of_its_own() {
+    let mut store = store();
+    let daily = Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=DAILY".to_owned()] });
+    let events = vec![Event { series: daily, ..meeting(WORK, "standup") }];
+    store.apply_events(EventPage { calendar: WORK, events, removed: Vec::new(), listing: None });
+    let of = |instance: Option<&str>| {
+        let instance = instance.map(|start| InstanceStart::At(at(start)));
+        EventId { instance, ..id(WORK, "standup") }
+    };
+    let (monday, tuesday) = (of(Some("2026-12-07T09:00:00Z")), of(Some("2026-12-08T09:00:00Z")));
+    let refuse = |store: &mut CalendarStore, target: EventId| {
+        let changes = EventChanges { title: Some("Sprint".to_owned()), ..EventChanges::default() };
+        let edit = store.queue(Work::Update { target, changes }, false, now());
+        let call = claim_one(store, now());
+        store.answer(&call, Outcome::Refused("Forbidden".to_owned()), now());
+        edit
+    };
+    let one = refuse(&mut store, monday.clone());
+    assert_eq!(store.unsaved(&monday), Some((one, "Forbidden")));
+    assert_eq!((store.unsaved(&tuesday), store.unsaved(&id(WORK, "lunch"))), (None, None));
+    store.discard(one);
+    assert_eq!(store.unsaved(&monday), None);
+    let all = refuse(&mut store, of(None));
+    assert_eq!(store.unsaved(&tuesday), Some((all, "Forbidden")), "changed with its series");
 }

@@ -5,15 +5,17 @@
 //! an event deleted, declined, hidden or moved before it starts, and does what a click on one asks.
 //!
 //! Each look at the calendars tells what went off since the one before and says when the next
-//! goes off; the window wakes then, or looks again once the calendars change. A reminder that went
-//! off while Ore wasn't running isn't told later: by then the calendar's other devices have.
+//! goes off; the window wakes then, or looks again once the calendars change. An event the
+//! calendars show only once its reminder has gone off (just made, moved or shared) is told of late
+//! ([`LATE`]), while it hasn't started. A reminder that went off while Ore wasn't running isn't told
+//! later: by then the calendar's other devices have.
 
 mod content;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use ore_calendar::event::Conference;
-use ore_calendar::{CalendarStore, EventId, Occurrence, Window, alert};
+use ore_calendar::{CalendarStore, EventId, InstanceStart, Occurrence, Window, alert};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
 use rune_notify::Notification;
@@ -28,6 +30,11 @@ const ALERT_DUE: WakeKey = WakeKey::new(7);
 /// whatever goes off, should the clock or the zone have been set meanwhile.
 const AHEAD: SignedDuration = SignedDuration::from_hours(1);
 
+/// How long after its reminder went off an event met only since is still told of, not having
+/// started: a meeting added minutes before it starts is, one tomorrow whose reminder was this
+/// morning isn't.
+const LATE: SignedDuration = SignedDuration::from_hours(1);
+
 /// How long Snooze puts an alert off.
 pub(crate) const SNOOZE: SignedDuration = SignedDuration::from_mins(5);
 
@@ -35,43 +42,47 @@ pub(crate) const SNOOZE: SignedDuration = SignedDuration::from_mins(5);
 #[derive(Debug, Default)]
 pub(crate) struct Alerts {
     following: Following,
-    /// The alerts the person put off, each to show again when it comes.
-    snoozed: Vec<Snoozed>,
-    /// The alerts showing whose events haven't started.
-    posted: Vec<Posted>,
+    /// The alerts told that may still be taken back or shown again, one to an occurrence.
+    told: Vec<Told>,
 }
 
 /// Whether the alerts follow the calendars, and where they are in it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Following {
     /// The person turned alerts off.
     #[default]
     Off,
-    /// The next look tells the reminders gone off from `since`. It is due at `due`, or as soon as
-    /// the calendars move on from `revision`.
-    On { since: Timestamp, due: Timestamp, revision: u64 },
+    /// The calendars are followed since `began`, and were last looked at at `looked`, at `revision`
+    /// and in `zone`. The next look is due at `due`, or as soon as any of those is another.
+    On { began: Timestamp, looked: Timestamp, due: Timestamp, revision: u64, zone: TimeZone },
 }
 
-/// An alert put off until `at`.
+/// The alert told of an occurrence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Snoozed {
+struct Told {
     id: EventId,
-    at: Timestamp,
+    /// When the occurrence starts: at another time, it is told of again.
+    start: InstanceStart,
+    /// Its reminders that went off before this moment are told.
+    by: Timestamp,
+    standing: Standing,
 }
 
-/// An alert showing, of an occurrence that starts at `start`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Posted {
-    id: EventId,
-    start: Timestamp,
+/// Where an alert told stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// In the system's notifications.
+    Showing,
+    /// The person put it off: it shows again at `until`, unless another reminder shows it sooner.
+    PutOff { until: Timestamp },
 }
 
 /// What following the calendars at one moment came to.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Followed {
-    /// The alerts to post, soonest first.
+    /// The alerts to post, soonest first, each in place of any showing under its name.
     pub(crate) post: Vec<Notification>,
-    /// The names of the alerts to take back.
+    /// The names of the alerts to take back: none of those to post.
     pub(crate) take_back: Vec<String>,
     /// When to follow again should nothing change first; None while alerts are off.
     pub(crate) next: Option<Timestamp>,
@@ -87,86 +98,114 @@ impl Alerts {
             return Followed::default();
         }
         let mut followed = Followed::default();
-        let due = match self.following {
-            Following::On { due, revision, .. } if now < due && calendars.revision() == revision => due,
-            Following::On { since, .. } => self.look(calendars, since, now, zone, &mut followed),
-            Following::Off => self.look(calendars, now, now, zone, &mut followed),
+        let due = match &self.following {
+            Following::On { looked, due, revision, zone: seen, .. }
+                if (*looked..*due).contains(&now) && *revision == calendars.revision() && seen == zone =>
+            {
+                *due
+            }
+            &Following::On { began, looked, .. } => self.look(calendars, began, looked, now, zone, &mut followed),
+            Following::Off => self.look(calendars, now, now, now, zone, &mut followed),
         };
-        self.show_snoozed(calendars, now, zone, &mut followed);
-        let snoozed = self.snoozed.iter().map(|snoozed| snoozed.at).min();
-        followed.next = Some(snoozed.map_or(due, |snoozed| snoozed.min(due)));
+        self.show_put_off(calendars, now, zone, &mut followed);
+        let put_off = self.told.iter().filter_map(|told| match told.standing {
+            Standing::PutOff { until } => Some(until),
+            Standing::Showing => None,
+        });
+        followed.next = put_off.chain([due]).min();
         followed
     }
 
-    /// Puts the alert of occurrence `id` off for [`SNOOZE`] from `now`.
-    pub(crate) fn snooze(&mut self, id: EventId, now: Timestamp) {
-        self.snoozed.retain(|snoozed| snoozed.id != id);
-        self.snoozed.push(Snoozed { id, at: now.saturating_add(SNOOZE).unwrap_or(now) });
+    /// Puts the alert of `occurrence` off for [`SNOOZE`] from `now`.
+    pub(crate) fn snooze(&mut self, occurrence: &Occurrence, now: Timestamp) {
+        let until = now.saturating_add(SNOOZE).unwrap_or(now);
+        self.note(occurrence, now, Standing::PutOff { until });
     }
 
-    /// Looks at `calendars` at `now` for what went off from `since`: posts it, takes back what no
+    /// Looks at `calendars` at `now`, followed since `began` and last looked at at `looked`: posts
+    /// what went off since, and what went off before it of an event met only now, takes back what no
     /// longer stands, and says when the next look is due.
     fn look(
         &mut self,
         calendars: &CalendarStore,
-        since: Timestamp,
+        began: Timestamp,
+        looked: Timestamp,
         now: Timestamp,
         zone: &TimeZone,
         followed: &mut Followed,
     ) -> Timestamp {
-        let ahead = now.saturating_add(AHEAD).unwrap_or(Timestamp::MAX);
-        let look = alert::look(calendars.reminders(Window::new(since, ahead), zone), now, zone);
-        self.take_back(calendars, now, zone, followed);
-        for reminder in look.due {
-            self.post(&reminder.occurrence, now, zone, followed);
+        // What a clock since set back had yet to come goes off, by the clock as it is, once more.
+        let (began, looked) = (began.min(now), looked.min(now));
+        for told in &mut self.told {
+            told.by = told.by.min(now);
         }
+        let since = looked.min(now.checked_sub(LATE).unwrap_or(Timestamp::MIN)).max(began);
+        let ahead = now.checked_add(AHEAD).unwrap_or(Timestamp::MAX);
+        let look = alert::look(calendars.reminders(Window::new(since, ahead), zone), now, zone);
+        for reminder in look.due {
+            let occurrence = &reminder.occurrence;
+            let in_time = reminder.at >= looked || occurrence.time.window(zone).start > now;
+            if in_time && !self.has_told(occurrence, reminder.at) {
+                self.tell(occurrence, now, zone, followed);
+            }
+        }
+        self.take_back(calendars, now, zone, followed);
         let due = look.next.map_or(ahead, |next| next.min(ahead));
-        self.following = Following::On { since: now, due, revision: calendars.revision() };
+        self.following = Following::On { began, looked: now, due, revision: calendars.revision(), zone: zone.clone() };
         due
     }
 
-    /// Shows again the alerts put off until `now`, of occurrences still to alert of.
-    fn show_snoozed(&mut self, calendars: &CalendarStore, now: Timestamp, zone: &TimeZone, followed: &mut Followed) {
-        let (ready, waiting) = std::mem::take(&mut self.snoozed).into_iter().partition(|snoozed| snoozed.at <= now);
-        self.snoozed = waiting;
-        for snoozed in ready {
-            let alerting = calendars.alerting(&snoozed.id).filter(|occurrence| ends(occurrence, zone) > now);
-            if let Some(occurrence) = alerting {
-                self.post(&occurrence, now, zone, followed);
+    /// Whether the reminder of `occurrence` that went off at `at` was told, the occurrence starting
+    /// when it does.
+    fn has_told(&self, occurrence: &Occurrence, at: Timestamp) -> bool {
+        let start = occurrence.time.instance_start();
+        self.told.iter().any(|told| occurrence.is(&told.id) && told.start == start && at < told.by)
+    }
+
+    /// Shows again the alerts put off until `now`, of occurrences not over by then: one with no
+    /// length, a pill to take or a deadline, never is, as there was no more of it to miss.
+    fn show_put_off(&mut self, calendars: &CalendarStore, now: Timestamp, zone: &TimeZone, followed: &mut Followed) {
+        let ready = |told: &mut Told| matches!(told.standing, Standing::PutOff { until } if until <= now);
+        let is_over = |occurrence: &Occurrence| {
+            let Window { start, end } = occurrence.time.window(zone);
+            start < end && end <= now
+        };
+        for told in self.told.extract_if(.., ready).collect::<Vec<_>>() {
+            if let Some(occurrence) = calendars.alerting(&told.id, zone).filter(|occurrence| !is_over(occurrence)) {
+                self.tell(&occurrence, now, zone, followed);
             }
         }
     }
 
-    fn post(&mut self, occurrence: &Occurrence, now: Timestamp, zone: &TimeZone, followed: &mut Followed) {
-        let id = occurrence.id();
-        self.posted.retain(|posted| posted.id != id);
-        self.posted.push(Posted { id, start: starts(occurrence, zone) });
+    fn tell(&mut self, occurrence: &Occurrence, now: Timestamp, zone: &TimeZone, followed: &mut Followed) {
+        self.note(occurrence, now, Standing::Showing);
         followed.post.push(content::notification(occurrence, now, zone));
     }
 
+    /// The alert of `occurrence` is told by `now`, and stands so.
+    fn note(&mut self, occurrence: &Occurrence, now: Timestamp, standing: Standing) {
+        self.told.retain(|told| !occurrence.is(&told.id));
+        let start = occurrence.time.instance_start();
+        self.told.push(Told { id: occurrence.id(), start, by: now, standing });
+    }
+
     /// Takes back the alerts showing of occurrences not yet started that no longer call for them,
-    /// or start at another time; forgets those that have started, which stay.
+    /// or start at another time; those that have started stay, and are forgotten. One put off isn't
+    /// shown again for an occurrence such as that.
     fn take_back(&mut self, calendars: &CalendarStore, now: Timestamp, zone: &TimeZone, followed: &mut Followed) {
-        self.posted.retain(|posted| {
-            if posted.start <= now {
+        self.told.retain(|told| {
+            let showing = told.standing == Standing::Showing;
+            if showing && told.start.first_moment(zone) <= now {
                 return false;
             }
-            let stands =
-                calendars.alerting(&posted.id).is_some_and(|occurrence| starts(&occurrence, zone) == posted.start);
-            if !stands {
-                followed.take_back.push(content::name(&posted.id));
+            let alerting = calendars.alerting(&told.id, zone);
+            let stands = alerting.is_some_and(|occurrence| occurrence.time.instance_start() == told.start);
+            if showing && !stands {
+                followed.take_back.push(content::name(&told.id));
             }
             stands
         });
     }
-}
-
-fn starts(occurrence: &Occurrence, zone: &TimeZone) -> Timestamp {
-    occurrence.time.window(zone).start
-}
-
-fn ends(occurrence: &Occurrence, zone: &TimeZone) -> Timestamp {
-    occurrence.time.window(zone).end
 }
 
 impl App {
@@ -198,7 +237,11 @@ impl App {
         match act {
             None => self.show_event(id),
             Some(Act::Join) => self.join_call(&id, tx),
-            Some(Act::Snooze) => self.alerts.snooze(id, format::now()),
+            Some(Act::Snooze) => {
+                if let Some(occurrence) = self.calendars.alerting(&id, &format::zone()) {
+                    self.alerts.snooze(&occurrence, format::now());
+                }
+            }
         }
     }
 

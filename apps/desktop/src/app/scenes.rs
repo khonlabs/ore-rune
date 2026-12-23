@@ -41,7 +41,7 @@ mod workspace;
 
 use calendar::{
     scene_add_calendar, scene_calendar, scene_calendar_settings, scene_delete_series, scene_details, scene_details_in,
-    scene_follow_calendars, scene_read_calendars, scene_search_options,
+    scene_follow_calendars, scene_read_calendars, scene_refused, scene_search_options,
 };
 use composing::{scene_draft, scene_outbox, scene_unsaved, scene_unsettled};
 
@@ -446,6 +446,8 @@ pub(crate) const SCENES: &[Scene] = &[
     // planning it is invited to and hasn't answered, Going? asked at their foot.
     ("calendar-details", |s: &mut App| scene_details(s, "review")),
     ("calendar-details-invitation", |s: &mut App| scene_details(s, "planning")),
+    // The review's title changed to what its service refused, the ways out in its details.
+    ("calendar-details-unsaved", scene_refused),
     // The editor beside the week: a new event, today at the next half hour on the demo account's
     // own calendar; the design review being changed, its details closed for it.
     ("calendar-editor-new", |s: &mut App| {

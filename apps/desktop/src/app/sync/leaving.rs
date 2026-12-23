@@ -5,15 +5,20 @@
 //! then on ([`Pace`]), and one that was out of reach is tried again. Someone who turns from Ore may
 //! look elsewhere for what they did here, and isn't about to take it back: what they changed or
 //! wrote goes to its server at once, its hold ended ([`MailStore::end_hold`]), but for a draft with
-//! large files, which goes once its composer closes. Closing Ore, all of it goes before Ore does, or
-//! it would wait until Ore opens again, maybe days later, mail read here staying unread everywhere
-//! else.
+//! large files, which goes once its composer closes, and for a change to a calendar, whose guests
+//! are told of it by email: its hold runs out, a few seconds later. Closing Ore, all of it goes
+//! before Ore does, or it would wait until Ore opens again, maybe days later, mail read here staying
+//! unread everywhere else, and a meeting made here known to no one.
 //!
 //! What a server refuses as Ore closes, no one is left to be told: it is undone here and saved like
-//! any other, and a draft refused waits in the Outbox with why.
+//! any other, a draft refused waits in the Outbox with why, and a change to an event is asked again
+//! when Ore opens ([`Stage::reopened`]), its refusal told then.
+//!
+//! [`Stage::reopened`]: ore_calendar::request::Stage::reopened
 
 use std::time::{Duration, Instant};
 
+use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, State};
 use ore_core::{MailStore, Timestamp};
 use ore_sync::Pace;
@@ -45,16 +50,18 @@ impl Syncs {
         self.stop(store, stopped, now)
     }
 
-    /// Has each account's server take what changed and was written here, and takes in what their
-    /// workers finish until each has answered for all of it, can't for now, or `deadline` has come.
-    /// They are waited for together, so one that says nothing keeps no other's from being asked.
-    fn finish_changes(&mut self, store: &mut MailStore, deadline: Instant) {
+    /// Has each account's server, and its calendar service, take what changed and was written here,
+    /// and takes in what their workers finish until each has answered for all of it, can't for now, or
+    /// `deadline` has come. They are waited for together, so one that says nothing keeps no other's
+    /// from being asked.
+    fn finish_changes(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, deadline: Instant) {
         loop {
             // Counted before the look, so that what finishes during it is looked at next.
             let calls = self.wake.calls();
             let now = format::now();
             self.lines.retain(|_, line| line.finish_changes(store, now).is_ok());
-            let is_owed = self.lines.values().any(|line| line.is_owed_an_answer(store));
+            let is_owed = self.lines.values().any(|line| line.is_owed_an_answer(store))
+                | self.calendars.finish_changes(calendars, now);
             if !is_owed || !self.wake.wait_past(calls, deadline) {
                 return;
             }
@@ -97,7 +104,7 @@ impl App {
     /// Ore is closing: what changed here goes to its servers now, and closing waits a little for
     /// them to take it ([`CLOSE_WAIT`]).
     pub(crate) fn finish_changes(&mut self) {
-        self.syncs.finish_changes(&mut self.store, rune::time::now() + CLOSE_WAIT);
+        self.syncs.finish_changes(&mut self.store, &mut self.calendars, rune::time::now() + CLOSE_WAIT);
     }
 }
 

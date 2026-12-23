@@ -96,7 +96,7 @@ impl EventTime {
 
     /// The days from its first to its end: at least one for whole days.
     fn length_in_days(start: Date, end: Date) -> i32 {
-        end.since(start).map_or(1, |span| span.get_days()).max(1)
+        days_between(start, end).max(1)
     }
 
     /// The same length, starting at `start`: an instance of the series this is the time of.
@@ -128,48 +128,58 @@ impl EventTime {
     }
 
     /// This time, a series' own, with the move that took `occurrence`, one of its instances, to
-    /// `moved`: the same shift of start on the clock of `zone`, the one the series counts in
-    /// (moved an hour later, its 09:00 is 10:00 on either side of a daylight-saving change), and
-    /// the new length. A move between all-day and timed makes the series the same.
+    /// `moved`: as many days on as the occurrence went, at the time of day it was given, on the clock
+    /// the series counts in from then on, and as long. That clock is `moved`'s own zone where it has
+    /// one, else `zone`, the one the series counted in: made 10:00 in London, a series that was at
+    /// 09:00 in New York is at 10:00 in London all year, though the two change their clocks on
+    /// different days.
     pub fn moved_by(&self, occurrence: &EventTime, moved: &EventTime, zone: &TimeZone) -> EventTime {
-        let first_day = |time: &EventTime| match time {
-            Self::AllDay { start, .. } => *start,
-            Self::Timed { start, .. } => zone.to_datetime(*start).date(),
-        };
-        // How many days on the occurrence moved: the same for every instance of the series.
-        let days_moved = |to: Date| to.since(first_day(occurrence)).map_or(0, |span| span.get_days());
+        let to_zone = moved.zone().unwrap_or_else(|| zone.clone());
+        let days = days_between(occurrence.first_day(zone), moved.first_day(&to_zone));
+        let day = add_days(self.first_day(zone), days);
         match moved {
-            Self::AllDay { start: to, end: to_end } => {
-                let first = add_days(first_day(self), days_moved(*to));
-                Self::AllDay { start: first, end: add_days(first, Self::length_in_days(*to, *to_end)) }
+            Self::AllDay { start, end } => {
+                Self::AllDay { start: day, end: add_days(day, Self::length_in_days(*start, *end)) }
             }
-            Self::Timed { start: to, end: to_end, zone: to_zone, end_zone: to_end_zone } => {
-                let length = to_end.duration_since(*to);
-                let first = match (self, occurrence) {
-                    (Self::Timed { start, .. }, Self::Timed { start: from, .. }) => {
-                        let shift = zone.to_datetime(*to).duration_since(zone.to_datetime(*from));
-                        let local = zone.to_datetime(*start);
-                        instant(local.checked_add(shift).unwrap_or(local), zone)
+            Self::Timed { start: to, end, zone: moved_zone, end_zone: moved_end_zone } => {
+                let start = match (self, occurrence) {
+                    // Only its end was moved: an instance put after a gap in the clocks says nothing of
+                    // the series' time of day.
+                    (Self::Timed { start, .. }, Self::Timed { start: from, .. }) if from == to && to_zone == *zone => {
+                        *start
                     }
-                    _ => {
-                        let local = zone.to_datetime(*to);
-                        let day = add_days(first_day(self), days_moved(local.date()));
-                        instant(day.to_datetime(local.time()), zone)
-                    }
+                    _ => instant(day.to_datetime(to_zone.to_datetime(*to).time()), &to_zone),
                 };
-                let (start_zone, end_zone) = match self {
-                    Self::Timed { zone, end_zone, .. } => {
-                        (to_zone.clone().or(zone.clone()), to_end_zone.clone().or(end_zone.clone()))
-                    }
-                    Self::AllDay { .. } => (to_zone.clone(), to_end_zone.clone()),
+                let (own_zone, own_end_zone) = match self {
+                    Self::Timed { zone, end_zone, .. } => (zone.clone(), end_zone.clone()),
+                    Self::AllDay { .. } => (None, None),
                 };
                 Self::Timed {
-                    start: first,
-                    end: first.saturating_add(length).unwrap_or(first),
-                    zone: start_zone,
-                    end_zone,
+                    start,
+                    end: start.saturating_add(end.duration_since(*to)).unwrap_or(start),
+                    zone: moved_zone.clone().or(own_zone),
+                    end_zone: moved_end_zone.clone().or(own_end_zone),
                 }
             }
+        }
+    }
+
+    /// It, written in `zone` when it says none.
+    pub fn written_in(self, zone: &TimeZone) -> Self {
+        match self {
+            Self::Timed { start, end, zone: None, end_zone } => {
+                let zone = zone.iana_name().unwrap_or("UTC").to_owned();
+                Self::Timed { start, end, end_zone: end_zone.or_else(|| Some(zone.clone())), zone: Some(zone) }
+            }
+            written => written,
+        }
+    }
+
+    /// The day it starts on, a moment's on the clock of `zone`.
+    pub(crate) fn first_day(&self, zone: &TimeZone) -> Date {
+        match self {
+            Self::AllDay { start, .. } => *start,
+            Self::Timed { start, .. } => zone.to_datetime(*start).date(),
         }
     }
 }
@@ -259,6 +269,11 @@ pub fn instant(local: DateTime, zone: &TimeZone) -> Timestamp {
     } else {
         Timestamp::MAX
     })
+}
+
+/// How many days after `from` `to` is, negative when it comes first.
+pub(crate) fn days_between(from: Date, to: Date) -> i32 {
+    from.until(to).map_or(0, |span| span.get_days())
 }
 
 /// `days` days after `day`, as far as there are days.

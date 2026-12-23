@@ -9,6 +9,7 @@ use ore_core::{
 };
 use ore_mime::builder::{Purpose, build};
 
+use crate::reach::{Reach, in_turn};
 use crate::{Answered, Fate, Session};
 
 /// How many tries that end in an answer Ore can't read, or in the server failing at that alone, it takes
@@ -364,58 +365,6 @@ fn told_apart(references: Vec<RemoteRef>, mut reply: DoubtReply) -> Vec<DoubtAns
     let answers = [(told, reply), (later, DoubtReply::Later)].into_iter();
     let named = answers.filter(|(references, _)| !references.is_empty());
     named.map(|(references, reply)| DoubtAnswer { references, reply }).collect()
-}
-
-/// Whether the server is there for the rest of what a job hands over.
-enum Reach {
-    /// It answered the last thing asked of it, or was asked nothing yet.
-    Held,
-    /// The last thing asked of it found it unavailable, for this reason: it may be gone, or fail on
-    /// that alone. What comes next tells.
-    InDoubt(ServerError),
-    /// It is gone, or takes nothing more for now, for this reason: the rest isn't tried.
-    Lost(ServerError),
-}
-
-impl Reach {
-    /// Notes that the server answered one thing asked of it, or how that failed: a failure that
-    /// doesn't stop everything is an answer.
-    fn heard(&mut self, failure: Option<&ServerError>) {
-        *self = match (mem::replace(self, Self::Held), failure.filter(|why| why.stops_all())) {
-            (Self::Lost(why), _) => Self::Lost(why),
-            (_, None) => Self::Held,
-            (Self::Held, Some(why @ ServerError::Unavailable(_))) => Self::InDoubt(why.clone()),
-            (Self::Held | Self::InDoubt(_), Some(why)) => Self::Lost(why.clone()),
-        }
-    }
-
-    /// What stopped the job short, or may have.
-    fn failure(self) -> Option<ServerError> {
-        match self {
-            Self::Held => None,
-            Self::InDoubt(why) | Self::Lost(why) => Some(why),
-        }
-    }
-}
-
-/// Each of `items` with how `answer` went for it, tried in turn while the server is in `reach`:
-/// each that found it failing in a way that stops everything is answered `later`, and so is each
-/// left untried once it is lost.
-fn in_turn<T, R>(
-    items: Vec<T>,
-    reach: &mut Reach,
-    later: impl Fn() -> R,
-    mut answer: impl FnMut(&T) -> Result<R, ServerError>,
-) -> Vec<(T, R)> {
-    let answered = items.into_iter().map(|item| {
-        if let Reach::Lost(_) = reach {
-            return (item, later());
-        }
-        let answered = answer(&item);
-        reach.heard(answered.as_ref().err());
-        (item, answered.unwrap_or_else(|_| later()))
-    });
-    answered.collect()
 }
 
 /// How the server answers the upload of `save`, built here as its copy; a failure only when it

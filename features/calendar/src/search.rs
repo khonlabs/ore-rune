@@ -1,15 +1,18 @@
-//! The calendar's search: a field at the head of the sidebar and, while it holds words, the events they find in
-//! place of the page. Those coming up come first, the soonest at the top, then those past, the
-//! latest at the top, each under the day it starts. A press shows the event on its day and ends the
-//! search; so does moving the calendar to another page. Escape empties the field, and leaves it
-//! once it is empty. The button beside it opens Search Options ([`options`]), a form that writes
-//! into it. The calendar services can be asked for more, older events among them ([`services`]).
+//! The calendar's search: a field at the head of the sidebar and, while it holds words, the events
+//! they find in place of the page. Those coming up come first, the soonest at the top, then those
+//! past, the latest at the top, each under the day it starts. A press shows the event on its day
+//! and ends the search; so does moving the calendar to another page. Return and ↓ in the field go
+//! on to what it finds, where the arrows go from one to the next, Return shows it and Escape goes
+//! back to the field; there Escape empties it, and leaves it once it is empty. The button beside it
+//! opens Search Options ([`options`]), a form that writes into it. The calendar services can be
+//! asked for more, older events among them ([`services`]).
 
 use std::rc::Rc;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ore_calendar::event::EventId;
 use ore_calendar::layout::days_of;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::search::{Found, Index, service_searches};
@@ -17,7 +20,7 @@ use ore_calendar::store::CalendarStore;
 use ore_core::search::SearchQuery;
 use ore_ui::widgets::{empty_state, empty_state_with_actions};
 use ore_ui::{Scheme, icons, space, surface};
-use rune::{El, Key, KeyEvent, ScrollSpec, Selector, TextEdit, Tx, col, row, text};
+use rune::{El, FocusGroupAxis, Key, KeyEvent, ScrollSpec, Selector, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
 
 use crate::header::reveal;
@@ -87,6 +90,15 @@ impl Search {
     }
 }
 
+/// The key of the list of what the search finds.
+const RESULTS: &str = "calendar-search-results";
+
+/// Shows what other words find from the first of it, however far down the last words' list was
+/// scrolled.
+fn show_from_top(tx: &mut Tx) {
+    tx.scroll_to_y(RESULTS, 0.0);
+}
+
 /// The search field, as wide as the sidebar it heads but for Search Options' button beside it,
 /// whose form hangs in `layer` while it is open.
 pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
@@ -106,8 +118,13 @@ pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
     }
     let input = input
         .on_edit(|host: &mut H| &mut host.calendar_half_mut().search.field)
+        .on_change(|_: &mut H, tx: &mut Tx| show_from_top(tx))
         .on_key(key::<H>)
-        .on_submit(|_: &mut H, tx: &mut Tx| tx.blur())
+        .on_submit(|host: &mut H, tx: &mut Tx| {
+            if !enter_results(host, tx) {
+                tx.blur();
+            }
+        })
         .build(&scheme.kit)
         .key("calendar-search");
     row()
@@ -118,24 +135,48 @@ pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
         .child(options::popover(host, scheme, layer))
 }
 
-/// Escape empties the field, or, empty, leaves it.
+/// Escape empties the field, or, empty, leaves it; ↓ goes on to what the search finds, as Return
+/// does.
 fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if ev.key != Key::Escape || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.shift {
+    if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.shift {
         return false;
     }
-    let search = &mut host.calendar_half_mut().search;
-    if search.field.text.is_empty() {
-        tx.blur();
-    } else {
-        search.end();
+    match ev.key {
+        Key::Down => return enter_results(host, tx),
+        Key::Escape if host.calendar_half().search.field.text.is_empty() => tx.blur(),
+        Key::Escape => host.calendar_half_mut().search.end(),
+        _ => return false,
     }
     true
+}
+
+/// Gives the keyboard to the first event the search finds, for the arrows to go on from and Return
+/// to show. False when it finds none.
+fn enter_results<H: CalendarHost>(host: &H, tx: &mut Tx) -> bool {
+    if !host.calendar_half().is_searching() {
+        return false;
+    }
+    let found = found(host);
+    let Some(first) = found.coming.first().or(found.past.first()) else { return false };
+    tx.focus(result_key(&first.id()), true);
+    true
+}
+
+/// The events the search finds now.
+fn found<H: CalendarHost>(host: &H) -> Rc<Found> {
+    let half = host.calendar_half();
+    half.search.found(host.calendars(), half.now(), half.zone(), host.calendar_choices().declined)
+}
+
+/// The key of event `id` in the list of what the search finds.
+fn result_key(id: &EventId) -> String {
+    format!("calendar-found-{}", when::event_key(id))
 }
 
 /// The events the search finds, coming then past, or word that none were found.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
-    let found = half.search.found(host.calendars(), half.now(), half.zone(), host.calendar_choices().declined);
+    let found = found(host);
     let foot = services::foot(host, &half.search.service_words(), scheme);
     if found.is_empty() {
         let title = format!("No Events Match “{}”", half.search.field.text.trim());
@@ -148,12 +189,16 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     }
     // Inset, so the headings' ground stays off the page's edge.
     col()
-        .key("calendar-search-results")
+        .key(RESULTS)
         .w_full()
         .h_full()
         .px(space::XS)
         .pb(space::LG)
         .scroll(ScrollSpec::default())
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Vertical)
+        .focus_group_wrap(false)
+        .on_escape(|host: &mut H, _: &mut Tx| host.calendar_half_mut().focus_search())
         .children(section(host, "Coming Up", "calendar-search-coming", &found.coming, scheme))
         .children(section(host, "Past", "calendar-search-past", &found.past, scheme))
         // Under the rows, within their measure.
@@ -191,8 +236,14 @@ fn section<H: CalendarHost>(
         let id = occurrence.id();
         let look = Look::new(occurrence, host.calendars(), zone, faded_before(host), false, scheme);
         let listed = listing::event(occurrence, &look, day, zone, scheme)
-            .key(format!("calendar-found-{}", when::event_key(&id)))
-            .on_press(move |host: &mut H| reveal(host, id.clone(), day));
+            .key(result_key(&id))
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |host: &mut H, tx: &mut Tx| {
+                reveal(host, id.clone(), day);
+                // To the event picked, not to the control before the list it was in.
+                tx.blur();
+            });
         list = list.child(row().w_full().px(space::SM).child(listed.max_w(MEASURE)));
     }
     Some(list)
@@ -211,6 +262,8 @@ fn day_line(day: Date, today: Date, scheme: &Scheme) -> El {
         .color(k.c.text_muted)
         .px(space::MD)
         .pt(space::SM)
+        // Clear of the ring around the event under it.
+        .pb(space::XS)
 }
 
 #[cfg(test)]

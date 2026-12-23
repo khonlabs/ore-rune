@@ -125,8 +125,8 @@ impl CalendarHost for Host {
     /// a change refused is noted, for the person to be told.
     fn change_calendars(&mut self, intent: CalendarIntent) -> bool {
         match self.store.apply(intent, now(), || 1) {
-            Ok(_) => {
-                crate::follow(self);
+            Ok(change) => {
+                crate::follow_change(self, &change);
                 true
             }
             Err(IntentError::Unchanged) => true,
@@ -135,6 +135,15 @@ impl CalendarHost for Host {
                 false
             }
         }
+    }
+
+    fn retry_change(&mut self, request: RequestId) {
+        self.store.retry(request, now());
+    }
+
+    fn discard_change(&mut self, request: RequestId, _: &mut Tx) {
+        self.store.discard(request);
+        crate::follow(self);
     }
 
     fn reconnect(&mut self, account: AccountId) {
@@ -372,6 +381,12 @@ pub(crate) fn shows(rt: &Runtime<Host>, text: &str) -> bool {
 
 pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
     rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
+}
+
+/// How far `ink` stands out from `on`, as WCAG counts it.
+pub(crate) fn contrast(ink: rune::Color, on: rune::Color) -> f32 {
+    let (ink, on) = (ink.luminance(), on.luminance());
+    (ink.max(on) + 0.05) / (ink.min(on) + 0.05)
 }
 
 /// Presses at `from` and carries the pointer `by` points, not letting go yet.

@@ -153,7 +153,7 @@ fn each_change_says_what_it_did_and_an_answer_shows_for_itself() {
     let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
     rt.update(|app, _| {
         let changes = EventChanges::default();
-        app.change_calendars(CalendarIntent::Move { occurrence: review, to: team, changes, notify: false });
+        app.change_calendars(CalendarIntent::Move { occurrence: review, seen: None, to: team, changes, notify: false });
     });
     settle(&mut rt, &woken);
     assert_eq!(said(&rt), ["Event moved to Team"]);

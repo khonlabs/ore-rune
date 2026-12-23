@@ -8,7 +8,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 
 use crate::details::Hang;
 use crate::drawn::Drawn;
-use crate::header::{reveal, show};
+use crate::header::{reveal, show_on};
 use crate::look::{Look, faded_before};
 use crate::{Aside, CalendarHost, Kind, listing, when};
 
@@ -32,10 +32,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         .role("button")
         .help("Show the Day")
         .child(text(when::weekday_and_date(day)).font(k.ty.ui_medium).color(k.c.text_base).truncate());
-    let heading = k.interactive(heading).on_press(move |host: &mut H| {
-        show(host, Kind::Day);
-        host.calendar_half_mut().browsing_mut().go_to(day);
-    });
+    let heading = k.interactive(heading).on_press(move |host: &mut H| show_on(host, Kind::Day, day));
     let close = IconButton::new(&icons::CLOSE)
         .variant(IconButtonVariant::GhostMuted)
         .label("Close")

@@ -1,27 +1,36 @@
 //! (Tests only.) Google Calendar in memory, behind [`Http`]: what Google Calendar sessions are tried
 //! against, with Google's token server beside it. It keeps the account's calendar list and each
-//! calendar's events as Google Calendar writes them, numbers every change, and answers the API's
-//! requests as Google Calendar does, as far as Ore asks: a sync token is the number of the last
-//! change a read saw, an instance a series makes has the id `<series>_<start>`, a patch merges into
-//! what is there, and a search (`q`) finds the events that hold each word, without regard to case,
-//! in their title, place, details or people. A calendar shared with the account may be put on its
-//! list by its id; one on the list already is a conflict (409). When a calendar on the list or
-//! shared with the account is busy comes from its events that take time, a series by its first time
-//! only; any other calendar asked about is `notFound`. What tests do to it stands for other devices
-//! and other people.
+//! calendar's events ([`events`]) as Google Calendar writes them, numbers every change, and answers
+//! the API's requests as Google Calendar does, as far as Ore asks:
+//!
+//! - It says why it turns a request down in Google's words ([`refusing`]), and takes no event the
+//!   real one wouldn't ([`checks`]).
+//! - A list's pages show what there is as each is asked for, and end with a sync token that says
+//!   how much had changed when the first was: what changes between the pages comes again by it. What
+//!   others change of a calendar's own (its name, what it lets the account do) doesn't come by the
+//!   calendar list's token, as Google's reference for it says.
+//! - A calendar shared with the account may be put on its list by its id; one on the list already is
+//!   a conflict (409).
+//! - When a calendar on the list or shared with the account is busy comes from its events that take
+//!   time, a series by its first time only; any other calendar asked about is `notFound`.
+//!
+//! What tests do to it stands for other devices and other people.
+
+mod checks;
+mod events;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use jiff::Timestamp;
-use ore_calendar::InstanceStart;
 use ore_net::{FetchError, Http, Method, Request, Response};
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
 
 use super::{GoogleCalendarAccount, GoogleCalendarSession};
-use crate::google::testing::{answer, token_server, tokens};
+use crate::google::testing::{answer, refusing, token_server, tokens};
 use crate::quota::testing::Stopwatch;
+use events::{bounds, merge};
 
 const HOST: &str = "https://www.googleapis.com/calendar/v3";
 
@@ -50,11 +59,12 @@ struct State {
     per_page: usize,
     /// Answers the next requests of each method get in place of theirs, in order.
     failures: Vec<(Method, Response)>,
-    /// The next request is done, and its answer lost on the way.
-    loses_next: bool,
+    /// The next request by this method is done, and its answer lost on the way.
+    loses: Option<Method>,
 }
 
-/// A calendar or an event, and the change it last changed in.
+/// A calendar or an event, and the change it last changed in. None is ever taken out, so its place
+/// among the others names it.
 struct Kept {
     resource: Value,
     changed: u64,
@@ -97,36 +107,18 @@ impl GoogleCalendar {
         self.lock().shared.push(entry);
     }
 
-    /// Takes the calendar `id` out of the account's list.
-    pub fn remove_calendar(&self, id: &str) {
+    /// Changes the calendar `id` itself by `change`, as whoever owns it would: its name, or what it
+    /// lets the account do.
+    pub fn change_calendar(&self, id: &str, change: Value) {
         let mut state = self.lock();
-        let changed = state.next_change();
         if let Some(kept) = state.calendars.iter_mut().find(|kept| kept.resource["id"] == id) {
-            kept.resource["deleted"] = true.into();
-            kept.changed = changed;
+            merge(&mut kept.resource, change);
         }
     }
 
-    /// Puts `event` on `calendar` as it is, as someone else would, or changes it to it.
-    pub fn put(&self, calendar: &str, mut event: Value) {
-        let mut state = self.lock();
-        let changed = state.next_change();
-        event["etag"] = format!("\"{changed}\"").into();
-        let events = state.events.entry(calendar.to_owned()).or_default();
-        events.retain(|kept| kept.resource["id"] != event["id"]);
-        events.push(Kept { resource: event, changed });
-    }
-
-    /// The event `id` on `calendar`, as Google Calendar has it.
-    pub fn event(&self, calendar: &str, id: &str) -> Option<Value> {
-        self.lock().find(calendar, id).map(|kept| kept.resource.clone())
-    }
-
-    /// The ids of `calendar`'s events, cancelled ones too.
-    pub fn ids(&self, calendar: &str) -> Vec<String> {
-        let state = self.lock();
-        let events = state.events.get(calendar).map(Vec::as_slice).unwrap_or_default();
-        events.iter().map(|kept| kept.resource["id"].as_str().unwrap_or_default().to_owned()).collect()
+    /// Takes the calendar `id` out of the account's list.
+    pub fn remove_calendar(&self, id: &str) {
+        self.lock().unsubscribe(id);
     }
 
     /// The calendar `id` in the account's list.
@@ -146,17 +138,17 @@ impl GoogleCalendar {
     /// Lets every sync token given so far run out.
     pub fn forget_tokens(&self) {
         let mut state = self.lock();
-        state.forgotten = state.change + 1;
+        state.forgotten = state.next_change();
     }
 
-    /// The next request by `method` is answered `status` with `json`, whatever it asks.
-    pub fn fail_next(&self, method: Method, status: u16, json: &str) {
-        self.lock().failures.push((method, answer(status, json)));
+    /// The next request by `method` is answered with `response`, whatever it asks.
+    pub fn answer_next(&self, method: Method, response: Response) {
+        self.lock().failures.push((method, response));
     }
 
-    /// The next request is done, and its answer lost on the way.
-    pub fn lose_next_answer(&self) {
-        self.lock().loses_next = true;
+    /// The next request by `method` is done, and its answer lost on the way.
+    pub fn lose_answer_to(&self, method: Method) {
+        self.lock().loses = Some(method);
     }
 
     /// The requests asked of Google Calendar, in order.
@@ -171,7 +163,12 @@ impl GoogleCalendar {
 
 /// A session with the account on `calendar`.
 pub(crate) fn session(calendar: &Arc<GoogleCalendar>) -> GoogleCalendarSession {
-    GoogleCalendarAccount::new(calendar.clone(), tokens(calendar.clone()), Stopwatch::new()).session()
+    session_through(calendar.clone())
+}
+
+/// A session with the account, reached through `http`.
+pub(crate) fn session_through(http: Arc<dyn Http>) -> GoogleCalendarSession {
+    GoogleCalendarAccount::new(http.clone(), tokens(http), Stopwatch::new()).session()
 }
 
 impl Http for GoogleCalendar {
@@ -187,15 +184,18 @@ impl Http for GoogleCalendar {
         let signed_in =
             request.headers.iter().any(|(name, value)| *name == "Authorization" && value.starts_with("Bearer token-"));
         if !signed_in {
-            return Ok(answer(401, "{}"));
+            return Ok(refusing(401, "authError", "Invalid Credentials"));
         }
         let answered = state.answer(request);
-        if std::mem::take(&mut state.loses_next) {
+        if state.loses.take_if(|method| *method == request.method).is_some() {
             return Err(FetchError::Unanswered("connection reset".to_owned()));
         }
         Ok(answered)
     }
 }
+
+/// What a request's query names, by name.
+type Query = BTreeMap<String, String>;
 
 impl State {
     fn next_change(&mut self) -> u64 {
@@ -203,18 +203,10 @@ impl State {
         self.change
     }
 
-    fn find(&self, calendar: &str, id: &str) -> Option<&Kept> {
-        self.events.get(calendar)?.iter().find(|kept| kept.resource["id"] == id)
-    }
-
-    fn find_mut(&mut self, calendar: &str, id: &str) -> Option<&mut Kept> {
-        self.events.get_mut(calendar)?.iter_mut().find(|kept| kept.resource["id"] == id)
-    }
-
     fn answer(&mut self, request: &Request) -> Response {
-        let Some(rest) = request.url.strip_prefix(HOST) else { return answer(404, "{}") };
+        let Some(rest) = request.url.strip_prefix(HOST) else { return not_found() };
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let query: BTreeMap<String, String> = query
+        let query: Query = query
             .split('&')
             .filter_map(|pair| pair.split_once('='))
             .map(|(name, value)| (name.to_owned(), decode(value)))
@@ -237,14 +229,9 @@ impl State {
             }
             (Method::Get, ["calendars", calendar, "events"]) => self.list_events(calendar, &query),
             (Method::Post, ["calendars", calendar, "events"]) => self.insert(calendar, body),
-            (Method::Get, ["calendars", calendar, "events", id]) => match self.find(calendar, id) {
-                Some(kept) => answer(200, &kept.resource.to_string()),
-                None => answer(404, "{}"),
-            },
+            (Method::Get, ["calendars", calendar, "events", id]) => self.get_event(calendar, id),
             (Method::Get, ["calendars", calendar, "events", series, "instances"]) => {
-                let original = query.get("originalStart").cloned().unwrap_or_default();
-                let items: Vec<Value> = self.instance(calendar, series, &original).into_iter().collect();
-                answer(200, &json!({ "items": items }).to_string())
+                self.instances(calendar, series, &query)
             }
             (Method::Patch, ["calendars", calendar, "events", id]) => self.patch(calendar, id, body, version),
             (Method::Delete, ["calendars", calendar, "events", id]) => self.delete(calendar, id),
@@ -252,14 +239,16 @@ impl State {
                 let destination = query.get("destination").cloned().unwrap_or_default();
                 self.move_event(calendar, id, &destination)
             }
-            _ => answer(404, "{}"),
+            _ => not_found(),
         }
     }
 
     /// When each calendar `body` asks about is busy over its times.
     fn free_busy(&self, body: &Value) -> Response {
         let moment = |name: &str| body[name].as_str().and_then(|at| at.parse::<Timestamp>().ok());
-        let (Some(from), Some(until)) = (moment("timeMin"), moment("timeMax")) else { return answer(400, "{}") };
+        let (Some(from), Some(until)) = (moment("timeMin"), moment("timeMax")) else {
+            return refusing(400, "required", "Missing timeMin parameter.");
+        };
         let known = |id: &str| {
             self.calendars.iter().any(|kept| kept.resource["id"] == id && kept.resource["deleted"] != true)
                 || self.shared.iter().any(|entry| entry["id"] == id)
@@ -290,155 +279,57 @@ impl State {
         answer(200, &json!({ "kind": "calendar#freeBusy", "calendars": calendars }).to_string())
     }
 
-    fn calendar_list(&self, query: &BTreeMap<String, String>) -> Response {
-        let since = match query.get("syncToken").map(|token| self.token(token)) {
-            Some(Some(since)) => Some(since),
-            Some(None) => return answer(410, r#"{"error":{"code":410,"message":"Sync token is no longer valid."}}"#),
-            None => None,
+    fn calendar_list(&self, query: &Query) -> Response {
+        let since = match self.since(query, &["minAccessRole"]) {
+            Ok(since) => since,
+            Err(refused) => return refused,
         };
-        let entries = self.calendars.iter().filter(|kept| match since {
+        self.page(query, &self.calendars, |kept| match since {
             Some(since) => kept.changed > since,
             None => kept.resource["deleted"] != true,
-        });
-        self.page(entries.map(|kept| kept.resource.clone()).collect(), query)
+        })
     }
 
-    fn list_events(&self, calendar: &str, query: &BTreeMap<String, String>) -> Response {
-        let Some(events) = self.events.get(calendar) else { return answer(404, "{}") };
-        let since = match query.get("syncToken").map(|token| self.token(token)) {
-            Some(Some(since)) => Some(since),
-            Some(None) => return answer(410, r#"{"error":{"code":410,"message":"Sync token is no longer valid."}}"#),
-            None => None,
+    /// The change the sync token `query` names saw up to, none when it names none. Refused when it
+    /// has run out, or comes with one of `others`, which no read of what changed may name.
+    fn since(&self, query: &Query, others: &[&str]) -> Result<Option<u64>, Response> {
+        let Some(token) = query.get("syncToken") else { return Ok(None) };
+        if others.iter().any(|name| query.contains_key(*name)) {
+            let message = "Sync token cannot be used with other query restrictions.";
+            return Err(refusing(400, "syncTokenWithRequestedOrdering", message));
+        }
+        let Some(change) = token.strip_prefix("sync-").and_then(|change| change.parse().ok()) else {
+            return Err(refusing(400, "invalid", "Invalid sync token value."));
         };
-        let moment = |name: &str| query.get(name).and_then(|at| at.parse::<Timestamp>().ok());
-        let (from, until) = (moment("timeMin"), moment("timeMax"));
-        let words: Vec<String> =
-            query.get("q").map_or_else(Vec::new, |q| q.split_whitespace().map(str::to_lowercase).collect());
-        let items = events.iter().filter(|kept| {
-            let event = &kept.resource;
-            if let Some(since) = since {
-                return kept.changed > since;
-            }
-            // Cancelled instances still list: they keep their series from making them.
-            let cancelled = event["status"] == "cancelled";
-            if cancelled && event.get("recurringEventId").is_none() {
-                return false;
-            }
-            let (start, end) = bounds(event);
-            let repeats = event.get("recurrence").is_some();
-            from.is_none_or(|from| repeats || end.is_none_or(|end| end > from))
-                && until.is_none_or(|until| start.is_none_or(|start| start < until))
-                && holds(event, &words)
-        });
-        self.page(items.map(|kept| kept.resource.clone()).collect(), query)
+        if change < self.forgotten {
+            let message = "Sync token is no longer valid, a full sync is required.";
+            return Err(refusing(410, "fullSyncRequired", message));
+        }
+        Ok(Some(change))
     }
 
-    /// `items` a page at a time, the last page with a token for what changes next.
-    fn page(&self, items: Vec<Value>, query: &BTreeMap<String, String>) -> Response {
-        let first: usize = query.get("pageToken").and_then(|page| page.parse().ok()).unwrap_or(0);
-        let last = (first + self.per_page).min(items.len());
-        let mut page = json!({ "items": items[first.min(last)..last] });
-        if last < items.len() {
-            page["nextPageToken"] = last.to_string().into();
-        } else {
-            page["nextSyncToken"] = format!("sync-{}", self.change).into();
-        }
-        answer(200, &page.to_string())
-    }
-
-    /// The change a sync token saw up to; none for one run out.
-    fn token(&self, token: &str) -> Option<u64> {
-        token.strip_prefix("sync-")?.parse().ok().filter(|change| *change >= self.forgotten)
-    }
-
-    fn insert(&mut self, calendar: &str, body: Value) -> Response {
-        let Some(id) = body["id"].as_str().map(str::to_owned) else { return answer(400, "{}") };
-        if !self.events.contains_key(calendar) {
-            return answer(404, "{}");
-        }
-        if self.find(calendar, &id).is_some() {
-            return answer(409, r#"{"error":{"code":409,"message":"The requested identifier already exists."}}"#);
-        }
-        let mut event = without_nulls(body);
-        event["status"] = event.get("status").cloned().unwrap_or("confirmed".into());
-        event["iCalUID"] = format!("{id}@google.com").into();
-        event["htmlLink"] = format!("https://www.google.com/calendar/event?eid={id}").into();
-        event["organizer"] = json!({ "email": calendar, "self": true });
-        event["creator"] = json!({ "email": calendar, "self": true });
-        make_call(&mut event);
-        self.keep(calendar, event, None)
-    }
-
-    fn patch(&mut self, calendar: &str, id: &str, body: Value, version: Option<&str>) -> Response {
-        if self.find(calendar, id).is_none()
-            && let Some((series, key)) = id.rsplit_once('_')
-            && let Some(instance) = self.made_instance(calendar, series, key)
-        {
-            self.keep(calendar, instance, None);
-        }
-        let Some(kept) = self.find(calendar, id) else { return answer(404, "{}") };
-        if version.is_some_and(|version| kept.resource["etag"] != version) {
-            return answer(412, r#"{"error":{"code":412,"message":"Precondition Failed"}}"#);
-        }
-        if kept.resource["status"] == "cancelled" && body.get("status").is_none() {
-            return answer(410, r#"{"error":{"code":410,"message":"Resource has been deleted"}}"#);
-        }
-        let mut event = kept.resource.clone();
-        let mut body = body;
-        if body["attendeesOmitted"] == true {
-            // Only the guests named change, and only their answers.
-            let named = body["attendees"].as_array().cloned().unwrap_or_default();
-            for guest in event["attendees"].as_array_mut().into_iter().flatten() {
-                if let Some(answer) = named.iter().find(|named| named["email"] == guest["email"]) {
-                    guest["responseStatus"] = answer["responseStatus"].clone();
-                    guest["comment"] = answer["comment"].clone();
+    /// The page `query` names of the entries of `kept` that `lists` takes: as many as a page holds
+    /// from the place its token names on, or from the first. A page's token says that place, and how
+    /// much had changed when the first page was read, which the last page's sync token says.
+    fn page(&self, query: &Query, kept: &[Kept], lists: impl Fn(&Kept) -> bool) -> Response {
+        let (seen, first) = match query.get("pageToken") {
+            None => (self.change, 0),
+            Some(token) => {
+                let place = token.strip_prefix("page-").and_then(|place| place.split_once('-'));
+                match place.and_then(|(seen, first)| Some((seen.parse().ok()?, first.parse().ok()?))) {
+                    Some(place) => place,
+                    None => return refusing(400, "invalid", "Invalid page token value."),
                 }
             }
-            body = Value::Object(Map::new());
-        }
-        merge(&mut event, body);
-        let mut event = without_nulls(event);
-        make_call(&mut event);
-        self.keep(calendar, event, None)
-    }
-
-    fn delete(&mut self, calendar: &str, id: &str) -> Response {
-        if self.find(calendar, id).is_none()
-            && let Some((series, key)) = id.rsplit_once('_')
-            && let Some(instance) = self.made_instance(calendar, series, key)
-        {
-            self.keep(calendar, instance, None);
-        }
-        let Some(kept) = self.find(calendar, id) else { return answer(404, "{}") };
-        if kept.resource["status"] == "cancelled" {
-            return answer(410, r#"{"error":{"code":410,"message":"Resource has been deleted"}}"#);
-        }
-        let changed = self.next_change();
-        for kept in self.events.get_mut(calendar).into_iter().flatten() {
-            // A series deleted takes its instances with it.
-            if kept.resource["id"] == id || kept.resource["recurringEventId"] == id {
-                kept.resource["status"] = "cancelled".into();
-                kept.changed = changed;
-            }
-        }
-        Response { status: 204, content_type: None, retry_after: None, body: Vec::new() }
-    }
-
-    fn move_event(&mut self, calendar: &str, id: &str, destination: &str) -> Response {
-        let Some(kept) = self.find(calendar, id).filter(|kept| kept.resource["status"] != "cancelled") else {
-            return answer(404, "{}");
         };
-        if !self.events.contains_key(destination) {
-            return answer(404, "{}");
+        let mut rest = kept.iter().enumerate().skip(first).filter(|(_, kept)| lists(kept));
+        let items: Vec<Value> = rest.by_ref().take(self.per_page).map(|(_, kept)| listed(&kept.resource)).collect();
+        let mut page = json!({ "items": items });
+        match rest.next() {
+            Some((place, _)) => page["nextPageToken"] = format!("page-{seen}-{place}").into(),
+            None => page["nextSyncToken"] = format!("sync-{seen}").into(),
         }
-        let mut moved = kept.resource.clone();
-        moved["organizer"] = json!({ "email": destination, "self": true });
-        let changed = self.next_change();
-        if let Some(kept) = self.find_mut(calendar, id) {
-            kept.resource["status"] = "cancelled".into();
-            kept.changed = changed;
-        }
-        self.keep(destination, moved, Some(changed))
+        answer(200, &page.to_string())
     }
 
     /// Puts the calendar `body` names on the list, as `body` says: one shared with the account, or
@@ -448,16 +339,14 @@ impl State {
         let changed = self.next_change();
         if let Some(kept) = self.calendars.iter_mut().find(|kept| kept.resource["id"] == id.as_str()) {
             if kept.resource["deleted"] != true {
-                return answer(409, r#"{"error":{"code":409,"message":"Already Exists"}}"#);
+                return refusing(409, "duplicate", "The requested identifier already exists.");
             }
             merge(&mut kept.resource, json!({ "deleted": null }));
             merge(&mut kept.resource, body);
             kept.changed = changed;
             return answer(200, &kept.resource.to_string());
         }
-        let Some(at) = self.shared.iter().position(|entry| entry["id"] == id.as_str()) else {
-            return answer(404, r#"{"error":{"code":404,"message":"Not Found"}}"#);
-        };
+        let Some(at) = self.shared.iter().position(|entry| entry["id"] == id.as_str()) else { return not_found() };
         let mut entry = self.shared.remove(at);
         merge(&mut entry, body);
         self.events.entry(id).or_default();
@@ -471,158 +360,43 @@ impl State {
         let Some(kept) =
             self.calendars.iter_mut().find(|kept| kept.resource["id"] == id && kept.resource["deleted"] != true)
         else {
-            return answer(404, "{}");
+            return not_found();
         };
         kept.resource["deleted"] = true.into();
         kept.changed = changed;
-        answer(204, "")
+        done()
     }
 
     fn patch_calendar(&mut self, id: &str, body: Value) -> Response {
         let changed = self.next_change();
-        let Some(kept) = self.calendars.iter_mut().find(|kept| kept.resource["id"] == id) else {
-            return answer(404, "{}");
+        let Some(kept) =
+            self.calendars.iter_mut().find(|kept| kept.resource["id"] == id && kept.resource["deleted"] != true)
+        else {
+            return not_found();
         };
         merge(&mut kept.resource, body);
         kept.changed = changed;
         answer(200, &kept.resource.to_string())
     }
+}
 
-    /// The instance of `series` its series puts at `original`: its own copy, or the series' made
-    /// there.
-    fn instance(&self, calendar: &str, series: &str, original: &str) -> Option<Value> {
-        let start = original_start(original)?;
-        let own = self.events.get(calendar)?.iter().find(|kept| {
-            kept.resource["recurringEventId"] == series
-                && original_start_of(&kept.resource["originalStartTime"]).is_some_and(|at| at == start)
-        });
-        own.map(|kept| kept.resource.clone()).or_else(|| self.made_instance(calendar, series, &start.key()))
+/// `resource` as a list gives it: of one cancelled, all that Google promises of it.
+fn listed(resource: &Value) -> Value {
+    if resource["status"] != "cancelled" {
+        return resource.clone();
     }
-
-    /// The instance `series` makes at the start `key` names, as Google Calendar names it.
-    fn made_instance(&self, calendar: &str, series: &str, key: &str) -> Option<Value> {
-        let master = &self.find(calendar, series).filter(|kept| kept.resource.get("recurrence").is_some())?.resource;
-        let start = InstanceStart::from_key(key)?;
-        let mut instance = master.clone();
-        let object = instance.as_object_mut()?;
-        object.remove("recurrence");
-        object.insert("id".to_owned(), format!("{series}_{key}").into());
-        object.insert("recurringEventId".to_owned(), series.into());
-        let (when, length) = match (start, bounds(master)) {
-            (InstanceStart::Day(day), _) => (json!({ "date": day.to_string() }), None),
-            (InstanceStart::At(at), (Some(first), Some(end))) => {
-                (json!({ "dateTime": at.to_string() }), Some(end.duration_since(first)))
-            }
-            (InstanceStart::At(at), _) => (json!({ "dateTime": at.to_string() }), None),
-        };
-        object.insert("originalStartTime".to_owned(), when.clone());
-        object.insert("start".to_owned(), when.clone());
-        let end = match (start, length) {
-            (InstanceStart::At(at), Some(length)) => json!({ "dateTime": at.saturating_add(length).ok()?.to_string() }),
-            (InstanceStart::Day(day), _) => json!({ "date": day.tomorrow().ok()?.to_string() }),
-            _ => when,
-        };
-        object.insert("end".to_owned(), end);
-        Some(instance)
-    }
-
-    /// Keeps `event` on `calendar` as changed now (or in `changed`), with a new version: what
-    /// Google Calendar answers.
-    fn keep(&mut self, calendar: &str, mut event: Value, changed: Option<u64>) -> Response {
-        let changed = changed.unwrap_or_else(|| self.next_change());
-        event["etag"] = format!("\"{changed}\"").into();
-        event["updated"] = Timestamp::from_second(1_800_000_000 + changed as i64).unwrap().to_string().into();
-        let events = self.events.entry(calendar.to_owned()).or_default();
-        events.retain(|kept| kept.resource["id"] != event["id"]);
-        events.push(Kept { resource: event.clone(), changed });
-        answer(200, &event.to_string())
-    }
+    let kept = ["id", "status", "recurringEventId", "originalStartTime"];
+    let kept = kept.into_iter().filter_map(|name| Some((name.to_owned(), resource.get(name)?.clone())));
+    Value::Object(kept.collect())
 }
 
-/// Whether `event` holds each of `words`, lower case, in its title, place, details or people.
-fn holds(event: &Value, words: &[String]) -> bool {
-    let people = event["attendees"].as_array().into_iter().flatten().chain([&event["organizer"]]);
-    let text = ["summary", "location", "description"]
-        .iter()
-        .map(|name| &event[*name])
-        .chain(people.flat_map(|person| [&person["email"], &person["displayName"]]))
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase();
-    words.iter().all(|word| text.contains(word.as_str()))
+fn not_found() -> Response {
+    refusing(404, "notFound", "Not Found")
 }
 
-/// When `event` starts and ends, its days from their midnights in UTC.
-fn bounds(event: &Value) -> (Option<Timestamp>, Option<Timestamp>) {
-    let at = |when: &Value| {
-        when["dateTime"].as_str().and_then(|at| at.parse().ok()).or_else(|| {
-            let day: jiff::civil::Date = when["date"].as_str()?.parse().ok()?;
-            day.to_zoned(jiff::tz::TimeZone::UTC).ok().map(|zoned| zoned.timestamp())
-        })
-    };
-    (at(&event["start"]), at(&event["end"]))
-}
-
-/// The instance start `original` names: a date, or a moment.
-fn original_start(original: &str) -> Option<InstanceStart> {
-    original.parse().map(InstanceStart::Day).ok().or_else(|| original.parse::<Timestamp>().ok().map(InstanceStart::At))
-}
-
-fn original_start_of(when: &Value) -> Option<InstanceStart> {
-    when["date"].as_str().or_else(|| when["dateTime"].as_str()).and_then(original_start)
-}
-
-/// A Google Meet call asked for, made at once.
-fn make_call(event: &mut Value) {
-    let Some(request) = event.pointer("/conferenceData/createRequest").cloned() else { return };
-    if request.pointer("/status/statusCode").is_some() {
-        return;
-    }
-    let id = request["requestId"].as_str().unwrap_or("call").to_owned();
-    event["conferenceData"] = json!({
-        "createRequest": { "requestId": id, "conferenceSolutionKey": { "type": "hangoutsMeet" },
-                           "status": { "statusCode": "success" } },
-        "entryPoints": [{ "entryPointType": "video", "uri": format!("https://meet.google.com/{id}"), "label": format!("meet.google.com/{id}") }],
-        "conferenceSolution": { "key": { "type": "hangoutsMeet" }, "name": "Google Meet" },
-        "conferenceId": id,
-    });
-}
-
-/// `patch` merged into `into`: `null` takes a field away, an object merges into the object there,
-/// anything else takes the place of what was there.
-fn merge(into: &mut Value, patch: Value) {
-    let (Some(into), Value::Object(patch)) = (into.as_object_mut(), patch) else { return };
-    for (name, value) in patch {
-        match value {
-            Value::Null => {
-                into.remove(&name);
-            }
-            Value::Object(_) if into.get(&name).is_some_and(Value::is_object) => {
-                if let Some(there) = into.get_mut(&name) {
-                    merge(there, value);
-                }
-            }
-            value => {
-                into.insert(name, value);
-            }
-        }
-    }
-}
-
-/// `value` without the fields that are `null`, as Google Calendar keeps what it is written.
-fn without_nulls(value: Value) -> Value {
-    match value {
-        Value::Object(fields) => Value::Object(
-            fields
-                .into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .map(|(name, value)| (name, without_nulls(value)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.into_iter().map(without_nulls).collect()),
-        value => value,
-    }
+/// The answer to a request done that has nothing to say.
+fn done() -> Response {
+    Response { status: 204, content_type: None, retry_after: None, body: Vec::new() }
 }
 
 fn decode(text: &str) -> String {

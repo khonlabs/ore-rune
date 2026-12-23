@@ -14,7 +14,7 @@ use rune_kit::{
 };
 
 use crate::keys::{Command, QUICK_EVENT, REFRESH, stepping};
-use crate::{Browsing, CalendarHost, Kind, go_to, quick_event};
+use crate::{Browsing, CalendarHost, Kind, go_to, quick_event, schedule, time_grid, year};
 
 /// The key of the button that opens a new event: the editor hands the keyboard back to it as it
 /// closes.
@@ -34,8 +34,8 @@ const ROUNDING: f32 = 0.5;
 const CHEVRON: f32 = 12.0;
 
 /// The + that adds an event in a sentence, as Apple Calendar's does: Quick Event's field hangs
-/// under it, laid in `layer` ([`quick_event`]). It stands beside the
-/// page's title; its tooltip names its key. Off while there is no calendar to add an event to.
+/// under it, laid in `layer` ([`quick_event`]). It stands beside the page's title; its tooltip
+/// names its key. Off while there is no calendar to add an event to.
 pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let title = Command::QuickEvent.title();
     let mut button = IconButton::new(&icons::ADD)
@@ -54,9 +54,9 @@ pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut 
 }
 
 /// The button that asks every account's calendar service what changed, now: Refresh Calendars,
-/// where the top bar has Get Mail while the mail shows. Its glyph turns into
-/// a loader while calendars are read long enough to notice, Ore's own reads every few minutes too.
-/// Off while there is no calendar service to ask.
+/// where the top bar has Get Mail while the mail shows. Its glyph turns into a loader while
+/// calendars are read long enough to notice, Ore's own reads every few minutes too. Off while there
+/// is no calendar service to ask.
 pub fn refresh_button<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let title = Command::Refresh.title();
@@ -199,8 +199,7 @@ fn moving<H: CalendarHost>(browsing: &Browsing, k: &Kit) -> El {
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Large)
         .help("Go to Today")
-        .disabled(browsing.is_on_today())
-        .on_press(|host: &mut H| move_page(host, Browsing::go_to_today))
+        .on_press(go_to_today::<H>)
         .build(k)
         .key("calendar-today");
     widgets::track(
@@ -265,6 +264,31 @@ pub(crate) fn move_page<H: CalendarHost, R>(host: &mut H, go: impl FnOnce(&mut B
     go(half.browsing_mut())
 }
 
+/// Goes to `day` in the view shown, and brings it into sight where the page is scrolled away from
+/// it.
+pub(crate) fn show_day<H: CalendarHost>(host: &mut H, day: Date, tx: &mut Tx) {
+    move_page(host, |browsing| browsing.go_to(day));
+    let page = host.calendar_half().browsing().page();
+    match page.kind() {
+        // Hours hold every day of theirs, and a month its page.
+        Kind::Day | Kind::Week | Kind::Month => {}
+        Kind::Year => year::show_month(day, tx),
+        Kind::Schedule => schedule::show_first_day(page, tx),
+    }
+}
+
+/// Goes to today, and among the hours of the day and the week to the time it is now.
+pub(crate) fn go_to_today<H: CalendarHost>(host: &mut H, tx: &mut Tx) {
+    let half = host.calendar_half();
+    if half.is_searching() {
+        // The hours open again under the search as it ends: near now, wherever they were left.
+        half.seen.top_hour.set(None);
+    }
+    let today = half.browsing().today();
+    show_day(host, today, tx);
+    time_grid::show_now(tx);
+}
+
 /// Shows `kind`, kept for the next time the calendar opens. False when it shows already.
 pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) -> bool {
     let shown = move_page(host, |browsing| browsing.show(kind));
@@ -272,6 +296,12 @@ pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) -> bool {
         host.keep_view(kind);
     }
     shown
+}
+
+/// Shows `day` in `kind`, kept as [`show`] keeps it.
+pub(crate) fn show_on<H: CalendarHost>(host: &mut H, kind: Kind, day: Date) {
+    show(host, kind);
+    host.calendar_half_mut().browsing_mut().go_to(day);
 }
 
 /// Shows event `id` on `day`, picked, in the view that draws it ([`Browsing::reveal`]), kept for

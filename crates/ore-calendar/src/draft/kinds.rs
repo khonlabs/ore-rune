@@ -93,6 +93,16 @@ impl Draft {
     /// time at a time of day, a working location all day, both read on the clocks of `zone`). A
     /// kind other than an ordinary event has no guests or call.
     pub fn set_kind(&mut self, choice: KindChoice, zone: &TimeZone) {
+        self.take_kind(choice);
+        match choice {
+            KindChoice::FocusTime => self.set_all_day(false, zone),
+            KindChoice::WorkingLocation => self.set_all_day(true, zone),
+            KindChoice::Event | KindChoice::OutOfOffice => {}
+        }
+    }
+
+    /// Makes the event of kind `choice` at the time it is, with what else that kind usually has.
+    pub(super) fn take_kind(&mut self, choice: KindChoice) {
         let usual_title = match &self.event.kind {
             Kind::WorkingLocation(place) => Some(work_place_title(place)),
             kind => KindChoice::of(kind).map(|previous| previous.title().to_owned()),
@@ -103,6 +113,9 @@ impl Draft {
                 _ => choice.title().to_owned(),
             };
         }
+        if choice == KindChoice::WorkingLocation {
+            self.event.title = work_place_title(&WorkPlace::Home);
+        }
         self.event.kind = choice.usual();
         self.event.availability = match choice {
             KindChoice::WorkingLocation => Availability::Free,
@@ -112,14 +125,6 @@ impl Draft {
             KindChoice::WorkingLocation => Visibility::Public,
             KindChoice::Event | KindChoice::OutOfOffice | KindChoice::FocusTime => Visibility::Default,
         };
-        match choice {
-            KindChoice::FocusTime => self.set_all_day(false, zone),
-            KindChoice::WorkingLocation => {
-                self.set_all_day(true, zone);
-                self.event.title = work_place_title(&WorkPlace::Home);
-            }
-            KindChoice::Event | KindChoice::OutOfOffice => {}
-        }
         if choice != KindChoice::Event {
             self.event.attendees.clear();
             self.event.conference = None;

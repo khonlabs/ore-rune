@@ -31,7 +31,7 @@ pub mod time;
 pub mod words;
 pub mod zones;
 
-pub use calendar::{AccessRole, Calendar, CalendarId, Palette, Settings, Swatch};
+pub use calendar::{AccessRole, Calendar, CalendarId, Palette, PaletteColor, Settings, Swatch};
 pub use draft::{Draft, Save};
 pub use event::{Attendee, Event, EventId, Person, Response, Series, Status};
 pub use intent::{CalendarIntent, Change, IntentError, Notice, Scope, UndoError};

@@ -157,3 +157,9 @@ fn what_is_not_read_is_dropped() {
     assert_eq!(words("a<!-- hidden > still -->b"), "ab");
     assert_eq!(words("<img src=x alt=pic><span class=\"x\">kept</span>"), "kept");
 }
+
+#[test]
+fn references_other_programs_write_read_as_their_characters() {
+    assert_eq!(words("9 &ndash; 11 &mdash; it&rsquo;s &ldquo;on&rdquo;&hellip;"), "9 – 11 — it’s “on”…");
+    assert_eq!(words("R&D &unknown; &amp"), "R&D &unknown; &amp", "what stands for nothing stays");
+}

@@ -122,9 +122,9 @@ fn id_of(drawn: &Drawn, title: &str) -> EventId {
 fn step(drawn: &Drawn, from: Option<&str>, steps: isize, folded: &[&str]) -> Option<String> {
     let picked = from.map(|title| id_of(drawn, title));
     let folded: Vec<EventId> = folded.iter().map(|title| id_of(drawn, title)).collect();
-    let shown = |id: &EventId| !folded.contains(id);
-    let id = drawn.step_from(picked.as_ref(), steps, &week(), &TimeZone::UTC, shown)?;
-    Some(drawn.find(&id)?.event.title.clone())
+    let shown = drawn.order.keys().filter(|id| !folded.contains(id));
+    let id = drawn.step_from(picked.as_ref(), steps, shown)?;
+    Some(drawn.find(id)?.event.title.clone())
 }
 
 #[test]
@@ -146,11 +146,11 @@ fn with_none_of_the_page_picked_the_keyboard_starts_at_the_first_or_going_back_t
     assert_eq!(step(&drawn, None, 1, &[]).as_deref(), Some("Standup"));
     assert_eq!(step(&drawn, None, -1, &[]).as_deref(), Some("Late call"));
     let elsewhere = EventId { calendar: TEAM, event: "on-another-page".to_owned(), instance: None };
-    let first = drawn.step_from(Some(&elsewhere), 1, &week(), &TimeZone::UTC, |_| true);
-    assert_eq!(first, Some(id_of(&drawn, "Standup")), "picked off the page");
+    let first = drawn.step_from(Some(&elsewhere), 1, drawn.order.keys());
+    assert_eq!(first, Some(&id_of(&drawn, "Standup")), "picked off the page");
     let empty = Drawn::new(&[], &week(), &TimeZone::UTC, true);
-    assert_eq!(empty.step_from(None, 1, &week(), &TimeZone::UTC, |_| true), None);
-    assert_eq!(empty.step_from(None, -1, &week(), &TimeZone::UTC, |_| true), None);
+    assert_eq!(empty.step_from(None, 1, empty.order.keys()), None);
+    assert_eq!(empty.step_from(None, -1, empty.order.keys()), None);
 }
 
 #[test]

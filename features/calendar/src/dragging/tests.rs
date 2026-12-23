@@ -23,8 +23,8 @@ fn week(store: &CalendarStore) -> Drawn {
     Drawn::new(&store.occurrences(window, &TimeZone::UTC), &days, &TimeZone::UTC, true)
 }
 
-fn travel(days: f32, weeks: f32, minutes: f32) -> Event {
-    Event::Travel(Travel { days, weeks, minutes, crossing: None })
+fn travel(days: i32, minutes: f32) -> Event {
+    Event::Travel(Travel { days, minutes, crossing: None })
 }
 
 fn id() -> EventId {
@@ -40,24 +40,24 @@ fn pressed(grip: Grip) -> Dragging {
 const RELEASE: Event = Event::Release { clicks: 1 };
 
 #[test]
-fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_half_a_day() {
+fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_onto_another_day() {
     let mut dragging = Dragging::Still;
     assert_eq!(step(&mut dragging, Event::press(Grip::Event(id()))), None);
-    assert_eq!(step(&mut dragging, travel(0.5, 0.0, 7.5)), None, "half of each is still a press");
+    assert_eq!(step(&mut dragging, travel(0, 7.5)), None, "half a quarter hour is still a press");
     assert_eq!(dragging, pressed(Grip::Event(id())));
     assert_eq!(step(&mut dragging, RELEASE), None, "a press changes nothing: it picks the event");
     assert_eq!(dragging, Dragging::Still);
 
     step(&mut dragging, Event::press(Grip::Event(id())));
-    assert_eq!(step(&mut dragging, travel(0.0, 0.0, 8.0)), Some(Effect::Lifted));
+    assert_eq!(step(&mut dragging, travel(0, 8.0)), Some(Effect::Lifted));
     assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 0, minutes: 15, crossing: None });
-    assert_eq!(step(&mut dragging, travel(0.0, 0.0, 37.0)), None, "lifted once");
+    assert_eq!(step(&mut dragging, travel(0, 37.0)), None, "lifted once");
     assert_eq!(
         dragging,
         Dragging::Moving { id: id(), copy: false, days: 0, minutes: 30, crossing: None },
         "to the nearest quarter hour"
     );
-    step(&mut dragging, travel(1.4, 0.0, -50.0));
+    step(&mut dragging, travel(1, -50.0));
     assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 1, minutes: -45, crossing: None });
     let dropped = step(&mut dragging, RELEASE);
     assert_eq!(dropped, Some(Effect::Drop(Drop::Move { id: id(), days: 1, minutes: -45, crossing: None })));
@@ -68,8 +68,8 @@ fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_half_a_day() {
 fn an_event_carried_back_to_where_it_was_or_put_back_changes_nothing() {
     let mut dragging = Dragging::Still;
     step(&mut dragging, Event::press(Grip::Event(id())));
-    step(&mut dragging, travel(1.0, 0.0, 30.0));
-    step(&mut dragging, travel(0.2, 0.0, -3.0));
+    step(&mut dragging, travel(1, 30.0));
+    step(&mut dragging, travel(0, -3.0));
     assert_eq!(
         dragging,
         Dragging::Moving { id: id(), copy: false, days: 0, minutes: 0, crossing: None },
@@ -78,25 +78,35 @@ fn an_event_carried_back_to_where_it_was_or_put_back_changes_nothing() {
     assert_eq!(step(&mut dragging, RELEASE), None);
 
     step(&mut dragging, Event::press(Grip::Event(id())));
-    step(&mut dragging, travel(2.0, 0.0, 0.0));
+    step(&mut dragging, travel(2, 0.0));
     assert_eq!(step(&mut dragging, Event::Cancel), None, "Escape puts it back");
     assert_eq!(dragging, Dragging::Still);
-    assert_eq!(step(&mut dragging, travel(3.0, 0.0, 0.0)), None, "and the pointer moves nothing after");
+    assert_eq!(step(&mut dragging, travel(3, 0.0)), None, "and the pointer moves nothing after");
     assert_eq!(step(&mut dragging, RELEASE), None);
 }
 
 #[test]
-fn down_a_month_a_row_is_a_week() {
-    let mut dragging = pressed(Grip::Event(id()));
-    step(&mut dragging, travel(-1.6, 1.2, 0.0));
-    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 5, minutes: 0, crossing: None });
+fn the_pointer_is_over_the_day_whose_cell_it_is_in_or_the_nearest() {
+    // December 2026 from Monday 30 November: five weeks of 100 by 80 a day, under the day names.
+    let days: Vec<_> = (0..35).map(|day| add_days(date(2026, 11, 30), day)).collect();
+    let month = DayCells { row: [60.0, 40.0, 700.0, 80.0], across: 7 };
+    let at = |point| month.day_at(point, &days);
+    assert_eq!(at([60.0, 40.0]), Some(days[0]));
+    assert_eq!(at([159.0, 119.0]), Some(days[0]), "to the cell's last corner");
+    assert_eq!(at([160.0, 120.0]), Some(days[8]), "a day on and a week down");
+    assert_eq!(at([10.0, 200.0]), Some(days[14]), "beside the month, its nearest day");
+    assert_eq!(at([900.0, 900.0]), Some(days[34]));
+    // Five working days over their hours, scrolled up under their names.
+    let hours = DayCells { row: [60.0, -400.0, 500.0, 1152.0], across: 5 };
+    assert_eq!(hours.day_at([255.0, 300.0], &days[..5]), Some(days[1]));
+    assert_eq!(hours.day_at([255.0, 300.0], &[]), None);
 }
 
 #[test]
 fn an_end_and_a_new_event_follow_the_pointer_down_their_day_only() {
     let mut dragging = pressed(Grip::Edge(id(), Edge::End));
-    assert_eq!(step(&mut dragging, travel(3.0, 0.0, 0.0)), None, "across days moves no end");
-    assert_eq!(step(&mut dragging, travel(3.0, 0.0, 44.0)), Some(Effect::Lifted));
+    assert_eq!(step(&mut dragging, travel(3, 0.0)), None, "across days moves no end");
+    assert_eq!(step(&mut dragging, travel(3, 44.0)), Some(Effect::Lifted));
     assert_eq!(dragging, Dragging::Resizing { id: id(), edge: Edge::End, minutes: 45 });
     assert_eq!(
         step(&mut dragging, RELEASE),
@@ -105,10 +115,10 @@ fn an_end_and_a_new_event_follow_the_pointer_down_their_day_only() {
 
     let tuesday = date(2026, 12, 8);
     let mut dragging = pressed(Grip::Empty(Spot::Hour { day: tuesday, minute: 547 }));
-    assert_eq!(step(&mut dragging, travel(2.0, 0.0, 3.0)), None);
-    assert_eq!(step(&mut dragging, travel(2.0, 0.0, 80.0)), Some(Effect::Lifted));
+    assert_eq!(step(&mut dragging, travel(2, 3.0)), None);
+    assert_eq!(step(&mut dragging, travel(2, 80.0)), Some(Effect::Lifted));
     assert_eq!(dragging, Dragging::Drawing { day: tuesday, from: 547, to: 627 }, "the pointer itself");
-    step(&mut dragging, travel(0.0, 0.0, -100.0));
+    step(&mut dragging, travel(0, -100.0));
     assert_eq!(
         step(&mut dragging, RELEASE),
         Some(Effect::Drop(Drop::Draw { day: tuesday, from: 547, to: 447 })),
@@ -136,15 +146,13 @@ fn a_press_on_an_empty_spot_places_a_new_event_there_unless_it_closed_what_was_o
 }
 
 #[test]
-fn new_whole_days_follow_the_pointer_across_the_days_and_down_the_month() {
+fn new_whole_days_follow_the_pointer_across_the_days() {
     let tuesday = date(2026, 12, 8);
     let mut dragging = pressed(Grip::Empty(Spot::Day(tuesday)));
-    assert_eq!(step(&mut dragging, travel(0.4, 0.0, 90.0)), None, "down the hours is no day");
-    assert_eq!(step(&mut dragging, travel(1.6, 0.0, 0.0)), Some(Effect::Lifted));
+    assert_eq!(step(&mut dragging, travel(0, 90.0)), None, "down the hours is no day");
+    assert_eq!(step(&mut dragging, travel(2, 0.0)), Some(Effect::Lifted));
     assert_eq!(dragging, Dragging::DrawingDays { from: tuesday, days: 2 });
-    step(&mut dragging, travel(-1.0, 1.0, 0.0));
-    assert_eq!(dragging, Dragging::DrawingDays { from: tuesday, days: 6 }, "a week down, a day back");
-    step(&mut dragging, travel(-3.0, 0.0, 0.0));
+    step(&mut dragging, travel(-3, 0.0));
     let drawn = step(&mut dragging, RELEASE);
     assert_eq!(drawn, Some(Effect::Drop(Drop::DrawDays { from: tuesday, to: date(2026, 12, 5) })), "drawn back");
 }
@@ -152,14 +160,14 @@ fn new_whole_days_follow_the_pointer_across_the_days_and_down_the_month() {
 #[test]
 fn an_events_start_follows_the_pointer_down_its_day_and_a_copy_moves_as_the_event_would() {
     let mut dragging = pressed(Grip::Edge(id(), Edge::Start));
-    assert_eq!(step(&mut dragging, travel(2.0, 0.0, 0.0)), None, "across days moves no start");
-    assert_eq!(step(&mut dragging, travel(0.0, 0.0, -31.0)), Some(Effect::Lifted));
+    assert_eq!(step(&mut dragging, travel(2, 0.0)), None, "across days moves no start");
+    assert_eq!(step(&mut dragging, travel(0, -31.0)), Some(Effect::Lifted));
     assert_eq!(dragging, Dragging::Resizing { id: id(), edge: Edge::Start, minutes: -30 });
     let dropped = step(&mut dragging, RELEASE);
     assert_eq!(dropped, Some(Effect::Drop(Drop::Resize { id: id(), edge: Edge::Start, minutes: -30 })));
 
     let mut dragging = pressed(Grip::Copy(id()));
-    assert_eq!(step(&mut dragging, travel(1.0, 0.0, 15.0)), Some(Effect::Lifted));
+    assert_eq!(step(&mut dragging, travel(1, 15.0)), Some(Effect::Lifted));
     assert_eq!(dragging, Dragging::Moving { id: id(), copy: true, days: 1, minutes: 15, crossing: None });
     assert!(!dragging.holds(&id()), "the event stays where it is");
     let dropped = step(&mut dragging, RELEASE);
@@ -210,19 +218,16 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
 
 #[test]
 fn the_pointer_crosses_lanes_only_from_one_into_the_other() {
-    let days: Vec<_> = (7..=13).map(|day| jiff::civil::date(2026, 12, day)).collect();
+    let day = date(2026, 12, 9);
     // The lane 40 high under the day names; the hours scrolled up 200 behind it, 24 × 48 tall.
-    let lanes = Lanes { all_day: [60.0, 40.0, 700.0, 40.0], hours: [60.0, -120.0, 700.0, 1152.0] };
+    let lanes = Lanes { all_day: Some([60.0, 40.0, 700.0, 40.0]), hours: [60.0, -120.0, 700.0, 1152.0] };
     let (lane, hours, header) = ([110.0, 60.0], [110.0, 300.0], [110.0, 20.0]);
-    assert_eq!(lanes.crossing(hours, [260.0, 60.0], &days), Some(Crossing::Days(days[2])));
-    let two_thirty = -120.0 + 14.5 * 48.0;
-    assert_eq!(
-        lanes.crossing(lane, [460.0, two_thirty], &days),
-        Some(Crossing::Hours { day: days[4], minute: 14 * 60 + 30 })
-    );
-    assert_eq!(lanes.crossing(hours, [110.0, 400.0], &days), None, "within the hours");
-    assert_eq!(lanes.crossing(lane, [300.0, 50.0], &days), None, "within the lane");
-    assert_eq!(lanes.crossing(lane, header, &days), None, "the hours under the day names are hidden");
+    assert_eq!(lanes.crossing(hours, [260.0, 60.0], day), Some(Crossing::Days(day)));
+    let two_thirty = [460.0, -120.0 + 14.5 * 48.0];
+    assert_eq!(lanes.crossing(lane, two_thirty, day), Some(Crossing::Hours { day, minute: 14 * 60 + 30 }));
+    assert_eq!(lanes.crossing(hours, [110.0, 400.0], day), None, "within the hours");
+    assert_eq!(lanes.crossing(lane, [300.0, 50.0], day), None, "within the lane");
+    assert_eq!(lanes.crossing(lane, header, day), None, "the hours under the day names are hidden");
 }
 
 #[test]

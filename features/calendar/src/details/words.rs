@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ore_calendar::event::{Attendee, Conference, EntryPoint, Response};
 use ore_calendar::time::EventTime;
-use ore_core::document::Href;
+use ore_core::document::{Href, Text};
 
 /// The event's own zone, when its clock reads differently from `zone`'s at `start`: its city, as
 /// the zones are named in Settings. Both offsets are taken then, as either may be on daylight
@@ -75,6 +75,12 @@ pub(crate) fn guests(people: &[&Attendee]) -> String {
     parts.join(" · ")
 }
 
+/// Who a guest is, in full: their name, and the address they are invited by on a line under it.
+pub(crate) fn who(person: &Attendee) -> String {
+    let (name, address) = (person.display_name(), person.email.as_str());
+    if name == address || address.is_empty() { name.to_owned() } else { format!("{name}\n{address}") }
+}
+
 /// What a guest's answer says beside their name.
 pub(crate) fn answer(response: Response) -> &'static str {
     match response {
@@ -124,9 +130,26 @@ fn counted(count: u32, unit: &str) -> String {
     if count == 1 { format!("1 {unit}") } else { format!("{count} {unit}s") }
 }
 
+/// Where to look for `place` on a map: its words, without the addresses that are links in it, as in
+/// one that gives its call's address too. Empty when they say nothing.
+pub(crate) fn to_look_for(place: &Text) -> String {
+    let mut words = place.content().to_owned();
+    if place.links().is_empty() {
+        return words;
+    }
+    for link in place.links().iter().rev() {
+        words.replace_range(link.range.clone(), " ");
+    }
+    let said: Vec<&str> = words.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).collect();
+    said.join(" ").trim_end_matches([',', ';', ':']).to_owned()
+}
+
 /// A map of `place`, a place written out: Apple's maps on a Mac, which open in its Maps, and
-/// Google's elsewhere, which open in the browser.
+/// Google's elsewhere, which open in the browser. None for one that says nothing.
 pub(crate) fn map_of(place: &str) -> Option<Href> {
+    if place.is_empty() {
+        return None;
+    }
     let base = if cfg!(target_os = "macos") {
         "https://maps.apple.com/?q="
     } else {

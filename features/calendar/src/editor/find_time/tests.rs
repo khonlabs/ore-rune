@@ -30,8 +30,13 @@ fn planning_id() -> EventId {
 
 /// The window, Planning on the calendar and open in the editor.
 fn editing_planning() -> Runtime<Host> {
+    editing(planning())
+}
+
+/// The window, `planning` on the calendar and open in the editor.
+fn editing(planning: CalendarEvent) -> Runtime<Host> {
     let mut host = host(Kind::Week);
-    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning()], removed: Vec::new(), listing: None });
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
     let mut rt = window(host);
     rt.update(|host, _| assert!(actions::edit(host, &planning_id())));
     crate::tests::settle(&mut rt);
@@ -92,7 +97,7 @@ fn the_guests_days_are_asked_for_and_the_times_everyone_is_free_suggested() {
     assert!(!shown(&rt, &key("asking")));
     assert_eq!(day_label(&rt, &format!("guest-{PLOY}")), "Ploy: busy 11:00 – 12:00", "Planning's own time is theirs");
     assert_eq!(day_label(&rt, &format!("guest-{ANAN}")), "Anan: not shared");
-    assert!(shows(&rt, "Everyone is free"));
+    assert!(shows(&rt, "Everyone whose calendar you can see is free"), "Anan may be busy at any of them");
     // From now, 10:30, an hour at a time, past Ploy's eleven o'clock; Planning's own time among them.
     let slots = [on(today(), 12, 13), on(today(), 13, 14), on(today(), 14, 15), on(today(), 15, 16)];
     for slot in slots {
@@ -117,6 +122,24 @@ fn the_guests_days_are_asked_for_and_the_times_everyone_is_free_suggested() {
 }
 
 #[test]
+fn more_guests_than_fit_scroll_between_the_hours_and_the_times_suggested() {
+    let mut event = planning();
+    event.attendees.extend((0..30).map(|guest| Attendee::new(format!("guest-{guest}@ore.example"))));
+    let mut rt = editing(event);
+    rt.update(|host, _| assert!(open(host)));
+    crate::tests::settle(&mut rt);
+    let rect = |rt: &Runtime<Host>, part: &str| crate::tests::element(rt, &key(part)).rect;
+    let (people, suggested, done) = (rect(&rt, "people"), rect(&rt, "suggestions"), rect(&rt, "done"));
+    assert!(people[1] + people[3] <= suggested[1] && suggested[1] + suggested[3] <= done[1], "all in sight");
+    let last = "guest-guest-29@ore.example";
+    assert!(rect(&rt, last)[1] > people[1] + people[3], "more than fit");
+    rt.wheel(people[0] + 20.0, people[1] + 20.0, -2000.0);
+    crate::tests::settle(&mut rt);
+    let shown = rect(&rt, last);
+    assert!(shown[1] + shown[3] <= people[1] + people[3], "down to the last");
+}
+
+#[test]
 fn another_day_is_asked_for_and_what_comes_for_the_day_left_is_let_go() {
     let mut rt = editing_planning();
     click(&mut rt, &key("button"));
@@ -135,6 +158,13 @@ fn another_day_is_asked_for_and_what_comes_for_the_day_left_is_let_go() {
     assert!(shown(&rt, &slot_key(on(thursday, 8, 9))), "another day than today: from the working day's start");
     assert!(!shown(&rt, &slot_key(on(thursday, 15, 16))), "only the first four");
 
+    // Back past today, whose times are all gone by: nobody being free is not why there are none.
+    click(&mut rt, &key("previous"));
+    click(&mut rt, &key("previous"));
+    let tuesday = date(2026, 12, 8);
+    answer_with(&mut rt, asked_on(tuesday), Ok(ploy_busy_at_eleven(tuesday)));
+    assert!(shows(&rt, "This day has passed."));
+
     press(&mut rt, Key::Escape);
     assert!(!shown(&rt, &key("dialog")), "Escape closes the sheet");
     assert!(shown(&rt, super::KEY) && !draft(&rt).unwrap().has_changes(), "and leaves the editor as it was");
@@ -146,8 +176,17 @@ fn a_service_that_cant_say_says_why_and_nothing_is_suggested() {
     click(&mut rt, &key("button"));
     answer_with(&mut rt, asked_on(today()), Err(ServerError::Unavailable("No connection".to_owned())));
     assert!(shown(&rt, &key("failed")));
-    assert!(!shows(&rt, "Everyone is free") && !shown(&rt, &slot_key(on(today(), 12, 13))));
+    assert!(!shown(&rt, &slot_key(on(today(), 12, 13))));
     assert_eq!(day_label(&rt, &format!("guest-{PLOY}")), "Ploy: not known yet");
+}
+
+#[test]
+fn the_times_suggested_say_whose_days_they_were_found_in() {
+    let person = |busy| Person { key: String::new(), name: String::new(), busy: Some(busy) };
+    let (seen, unseen) = (|| person(FreeBusy::Busy(Vec::new())), || person(FreeBusy::Unknown));
+    assert_eq!(who_is_free(&[seen(), seen()]), "Everyone is free");
+    assert_eq!(who_is_free(&[seen(), seen(), unseen()]), "Everyone whose calendar you can see is free");
+    assert_eq!(who_is_free(&[seen(), unseen()]), "You are free");
 }
 
 #[test]

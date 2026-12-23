@@ -6,7 +6,9 @@ use ore_core::AccountId;
 use super::{copy_of, following_series, new_event, series_changes};
 use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{EventChanges, RecurrenceChange};
-use crate::event::{Attendee, Conference, Event, Person, Reminders, Response, Series};
+use crate::event::{
+    Attachment, Attendee, Conference, Event, Kind, KindDetails, Person, Reminders, Response, Series, Status,
+};
 use crate::recurrence::Recurrence;
 use crate::rule::Rule;
 use crate::time::{EventTime, InstanceStart};
@@ -55,6 +57,8 @@ fn a_copy_invites_the_guests_anew_with_a_call_of_its_own_where_its_calendar_make
         comment: Some("Away".to_owned()),
         ..Attendee::new("ploy@example.com")
     };
+    let link = "https://example.com/plan".to_owned();
+    let plan = Attachment { title: "Plan".to_owned(), link, mime_type: None, icon: None };
     let event = Event {
         title: "Review".to_owned(),
         location: "Room 4".to_owned(),
@@ -63,12 +67,14 @@ fn a_copy_invites_the_guests_anew_with_a_call_of_its_own_where_its_calendar_make
         organizer: Some(Person { is_self: true, ..Person::default() }),
         attendees: vec![me.clone(), guest],
         conference: Some(Conference::new_google_meet("old")),
+        attachments: vec![plan],
         ..mondays("FREQ=WEEKLY")
     };
     let time = EventTime::day(date(2026, 12, 9));
     let copy = copy_of(&event, &calendar(true), time.clone(), &mut counter());
     assert_eq!((copy.title.as_str(), copy.location.as_str(), &copy.time), ("Review", "Room 4", &time));
     assert_eq!((copy.uid.clone(), copy.etag.clone(), copy.series.clone()), (None, None, Series::Single));
+    assert_eq!(copy.attachments, event.attachments, "its files with it");
     assert_ne!(copy.remote, event.remote);
     assert_eq!(copy.attendees[0], me, "the calendar's own answer stands");
     assert_eq!((copy.attendees[1].response, copy.attendees[1].comment.clone()), (Response::NeedsAction, None));
@@ -103,42 +109,74 @@ fn a_series_moves_as_its_occurrence_did_and_a_weekly_one_follows_it_to_its_new_w
 }
 
 #[test]
-fn a_monthly_series_moved_to_another_day_takes_its_date_or_weekday_with_it() {
-    // Tuesday 15 December 2026, 09:00 in Bangkok: the 15th, and the third Tuesday.
-    let first = EventTime::timed(at("2026-12-15T02:00:00Z"), at("2026-12-15T03:00:00Z"), Some("Asia/Bangkok"));
-    let monthly = |rule: &str| Event { time: first.clone(), ..mondays(rule) };
-    // Its occurrence starting at `from`, moved a day on to start at 10:00 at `to`.
-    let rule_after = |series: &Event, from: &str, to: &str| {
-        let occurrence = series.time.moved_to(InstanceStart::At(at(from)), &bangkok());
-        let start = at(to);
-        let moved = EventTime::timed(start, start + jiff::SignedDuration::from_hours(1), Some("Asia/Bangkok"));
+fn a_series_whose_days_stay_moves_on_the_clock_alone() {
+    let weekdays = mondays("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+    // Tuesday's, dropped on Wednesday at 10:00, then on Wednesday at the time it has.
+    let occurrence = weekdays.time.moved_to(InstanceStart::At(at("2026-12-15T02:00:00Z")), &bangkok());
+    let dropped = |start: &str| {
+        let moved = weekdays.time.moved_to(InstanceStart::At(at(start)), &bangkok());
         let changes = EventChanges { time: Some(moved), ..EventChanges::default() };
-        let changed = series_changes(series, &occurrence, changes, &bangkok());
-        let first = EventTime::timed(at("2026-12-16T03:00:00Z"), at("2026-12-16T04:00:00Z"), Some("Asia/Bangkok"));
-        assert_eq!(changed.time, Some(first), "the series' first day moves on a day");
-        changed.recurrence
+        series_changes(&weekdays, &occurrence, changes, &bangkok())
     };
-    let repeats = |rule: &str| Some(RecurrenceChange::Repeats(Recurrence::of(&rule.parse().unwrap())));
+    let later = EventTime::timed(at("2026-12-07T03:00:00Z"), at("2026-12-07T04:00:00Z"), Some("Asia/Bangkok"));
+    let changed = EventChanges { time: Some(later), ..EventChanges::default() };
+    assert_eq!(dropped("2026-12-16T03:00:00Z"), changed, "from the first Monday on, still every weekday");
+    assert!(dropped("2026-12-16T02:00:00Z").is_empty(), "and there is nothing to change");
+}
 
-    let third_tuesday = monthly("FREQ=MONTHLY;BYDAY=3TU");
-    let moved = rule_after(&third_tuesday, "2027-01-19T02:00:00Z", "2027-01-20T03:00:00Z");
-    assert_eq!(moved, repeats("FREQ=MONTHLY;BYDAY=3WE"));
-    let fifteenth = monthly("FREQ=MONTHLY;BYMONTHDAY=15;COUNT=6");
-    let moved = rule_after(&fifteenth, "2027-01-15T02:00:00Z", "2027-01-16T03:00:00Z");
-    assert_eq!(moved, repeats("FREQ=MONTHLY;COUNT=6;BYMONTHDAY=16"));
-    let weekdays = monthly("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
-    assert_eq!(rule_after(&weekdays, "2027-01-19T02:00:00Z", "2027-01-20T03:00:00Z"), None, "several days stay");
+/// The changes to all of `series`' events that `changes`, made to its occurrence at `from`, make.
+fn changed(series: &Event, from: &str, changes: EventChanges) -> EventChanges {
+    let occurrence = series.time.moved_to(InstanceStart::At(at(from)), &bangkok());
+    series_changes(series, &occurrence, changes, &bangkok())
+}
+
+fn repeating(rule: &str) -> RecurrenceChange {
+    RecurrenceChange::Repeats(Recurrence::of(&rule.parse().unwrap()))
+}
+
+fn an_hour_from(start: &str) -> EventTime {
+    let start = at(start);
+    EventTime::timed(start, start + jiff::SignedDuration::from_hours(1), Some("Asia/Bangkok"))
+}
+
+#[test]
+fn a_series_made_to_happen_once_happens_when_the_occurrence_it_was_said_of_does() {
+    let series = mondays("FREQ=WEEKLY;BYDAY=MO");
+    let once = EventChanges { recurrence: Some(RecurrenceChange::Once), ..EventChanges::default() };
+    let made = changed(&series, "2026-12-21T02:00:00Z", once.clone());
+    assert_eq!(made.time, Some(an_hour_from("2026-12-21T02:00:00Z")));
+    let later = EventChanges { time: Some(an_hour_from("2026-12-21T05:00:00Z")), ..once };
+    assert_eq!(changed(&series, "2026-12-21T02:00:00Z", later).time, Some(an_hour_from("2026-12-21T05:00:00Z")));
+}
+
+#[test]
+fn a_repeat_picked_for_an_occurrence_puts_an_event_there() {
+    let series = mondays("FREQ=WEEKLY;BYDAY=MO");
+    let repeats = |rule| EventChanges { recurrence: Some(repeating(rule)), ..EventChanges::default() };
+    let first = |from, rule| changed(&series, from, repeats(rule)).time;
+    let every_other = "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO";
+    assert_eq!(first("2026-12-21T02:00:00Z", every_other), None, "every other Monday from the first is there");
+    let second = Some(an_hour_from("2026-12-14T02:00:00Z"));
+    assert_eq!(first("2026-12-14T02:00:00Z", every_other), second, "from the second on");
+    assert_eq!(first("2026-12-28T02:00:00Z", every_other), second);
+    assert_eq!(first("2026-12-28T02:00:00Z", "FREQ=WEEKLY;COUNT=2;BYDAY=MO"), None, "it is said to end before");
+    assert_eq!(first("2026-12-14T02:00:00Z", "FREQ=YEARLY"), second, "on its own day of the year");
+    let other_months = "FREQ=MONTHLY;INTERVAL=2;BYDAY=1MO";
+    let january = Some(an_hour_from("2027-01-04T02:00:00Z"));
+    assert_eq!(first("2027-01-04T02:00:00Z", other_months), january, "sooner in its month than the first was");
+    assert_eq!(first("2027-03-01T02:00:00Z", other_months), january);
 }
 
 #[test]
 fn a_series_carried_on_starts_where_the_series_put_the_instance_it_carries_on_from() {
-    let series = mondays("FREQ=WEEKLY");
+    let away = Kind::OutOfOffice(KindDetails::default());
+    let series = Event { kind: away.clone(), status: Status::Tentative, ..mondays("FREQ=WEEKLY") };
     let rest = Recurrence::of(&"FREQ=WEEKLY".parse().unwrap());
     let third = InstanceStart::At(at("2026-12-21T02:00:00Z"));
     let following = following_series(&series, third, rest.clone(), &calendar(false), &bangkok(), &mut counter());
     assert_eq!(following.time.window(&bangkok()).start, at("2026-12-21T02:00:00Z"));
     assert_eq!(following.series, Series::Recurring(rest));
-    assert_eq!(following.title, "Planning");
+    assert_eq!((following.title.as_str(), following.kind, following.status), ("Planning", away, Status::Tentative));
     assert_ne!(following.remote, series.remote);
 }
 

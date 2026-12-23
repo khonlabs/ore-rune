@@ -5,9 +5,12 @@
 //! Besides the refusals every Google API gives, three answers say something of what was asked:
 //! nothing there (404, or 410 for an event deleted or a sync token run out), an id already taken
 //! by an event made or a calendar already on the list (409), and an event changed since the
-//! version a change was made on (412). A read of a calendar's events tells the two kinds of nothing
-//! apart: a calendar gone (404) is not a sync token run out (410). Asking when people are busy, a
-//! refusal for what the person didn't allow Ore when they signed in stops only that question.
+//! version a change was made on (412). They count only in Google Calendar's own words: an event it is
+//! said to have nothing of goes from here too, so anything else on the way saying so isn't taken for
+//! it. A read of a calendar's events tells the two kinds of nothing apart: a calendar gone (404) is
+//! not a sync token Google Calendar no longer takes (410, or 400 for one it can't read). Asking when
+//! people are busy, a refusal for what the person didn't allow Ore when they signed in stops only
+//! that question.
 
 use std::sync::Arc;
 
@@ -24,10 +27,8 @@ use crate::Timer;
 use crate::google::{self, Google, Service, query, segment};
 use crate::quota::{Budget, Units};
 
-/// Google Calendar, as what goes wrong asking it is told.
 /// Google Calendar, as what goes wrong asking it is told, and what Ore spends of the quota it gives
-/// each account: 600 requests a minute, each costing the same
-/// (developers.google.com/workspace/calendar/api/guides/quota).
+/// each account: 600 units a minute (developers.google.com/workspace/calendar/api/guides/quotas).
 static CALENDAR: Service = Service {
     name: "Google Calendar",
     reaches: "calendars",
@@ -35,8 +36,12 @@ static CALENDAR: Service = Service {
     budget: Budget::under(600),
 };
 
-/// What every request costs of the quota.
+/// What a request costs of the quota.
 const REQUEST: Units = 1;
+
+/// What a patch does, of an event or of a calendar in the list
+/// (developers.google.com/workspace/calendar/api/v3/reference/events/patch).
+const PATCH: Units = 3;
 
 /// Where Google Calendar's API answers.
 const HOST: &str = "https://www.googleapis.com/calendar/v3";
@@ -51,6 +56,13 @@ const CALENDARS_PER_PAGE: &str = "250";
 /// The most calendars one question of when people are busy asks about: as many as Google Calendar
 /// answers for.
 pub(super) const BUSY_PER_QUERY: usize = 50;
+
+/// Why Google Calendar turns down a change for all the account made on it lately, beyond what it lets
+/// anyone make or invite (developers.google.com/workspace/calendar/api/guides/errors).
+const USED_UP: &str = "quotaExceeded";
+
+/// Why such a change waits: others, and what is read, may still go through.
+const TOO_MANY_CHANGES: &str = "Google Calendar takes no more changes like this from this account for a while.";
 
 /// Why nobody's busy time shows when the person didn't let Ore see it as they signed in: the
 /// calendars go on, only this waits for them to sign in again.
@@ -70,10 +82,37 @@ pub(super) enum Reply<T> {
 #[derive(Debug)]
 pub(super) enum Events {
     Page(EventsPage),
-    /// The sync token read by has run out (410): the calendar is to be read whole again.
+    /// Google Calendar doesn't take the sync token read by: it ran out (410), or isn't one it can
+    /// read (400). The calendar is to be read whole again.
     Expired,
     /// Google Calendar has no such calendar, or no longer lets the account read it.
     Missing,
+}
+
+/// Whom Google Calendar tells of a change to an event, by email.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Telling {
+    /// Every guest.
+    Everyone,
+    /// Only those whose calendar isn't Google's: the email is all that tells it of the change.
+    Outsiders,
+    Nobody,
+}
+
+impl Telling {
+    /// The guests are told, when the person wants them to be.
+    pub fn guests(notify: bool) -> Self {
+        if notify { Self::Everyone } else { Self::Nobody }
+    }
+
+    /// The word for it in a query (`sendUpdates`).
+    fn name(self) -> &'static str {
+        match self {
+            Self::Everyone => "all",
+            Self::Outsiders => "externalOnly",
+            Self::Nobody => "none",
+        }
+    }
 }
 
 /// The way to an account's calendars on Google Calendar. Each clone asks with the same access
@@ -90,7 +129,8 @@ impl Api {
 
     /// `request` sent, once the account's quota has room for it.
     fn send(&self, request: Request) -> Result<Response, ServerError> {
-        self.google.send(request, REQUEST)
+        let units = if request.method == Method::Patch { PATCH } else { REQUEST };
+        self.google.send(request, units)
     }
 
     /// A page of the account's calendar list: what changed since `token`, or all of it for none.
@@ -144,13 +184,12 @@ impl Api {
         pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));
         pairs.extend(page.map(|page| ("pageToken", page)));
         let response = self.send(Request::get(format!("{}{}", events(calendar), query(&pairs))))?;
-        if response.status == 410 && matches!(read, EventRead::Changes(_)) {
-            return Ok(Events::Expired);
+        match response.status {
+            200..=299 => Ok(Events::Page(google::read(&CALENDAR, &response.body)?)),
+            400 | 410 if is_said(&response) && matches!(read, EventRead::Changes(_)) => Ok(Events::Expired),
+            404 if is_said(&response) => Ok(Events::Missing),
+            status => Err(self.google.refusal(status, &response.body)),
         }
-        Ok(match self.status(&response)? {
-            Reply::Done(()) => Events::Page(google::read(&CALENDAR, &response.body)?),
-            Reply::Gone | Reply::Conflict => Events::Missing,
-        })
     }
 
     /// The event `id` on `calendar`, cancelled when it was deleted not long ago.
@@ -173,23 +212,23 @@ impl Api {
         }
     }
 
-    /// Makes the event `body` on `calendar`, telling its guests when `notify`.
-    pub fn insert(&self, calendar: &str, body: &Value, notify: bool) -> Result<Reply<Event>, ServerError> {
-        let url = format!("{}{}", events(calendar), query(&changing(notify)));
+    /// Makes the event `body` on `calendar`, telling those `telling` says.
+    pub fn insert(&self, calendar: &str, body: &Value, telling: Telling) -> Result<Reply<Event>, ServerError> {
+        let url = format!("{}{}", events(calendar), query(&changing(telling)));
         self.reply(json(Request::post(url), body))
     }
 
-    /// Changes the event `id` on `calendar` by `body`, telling its guests when `notify`; with
-    /// `version`, only if nobody changed it since.
+    /// Changes the event `id` on `calendar` by `body`, telling those `telling` says; with `version`,
+    /// only if nobody changed it since.
     pub fn patch(
         &self,
         calendar: &str,
         id: &str,
         body: &Value,
-        notify: bool,
+        telling: Telling,
         version: Option<&str>,
     ) -> Result<Reply<Event>, ServerError> {
-        let url = format!("{}/{}{}", events(calendar), segment(id), query(&changing(notify)));
+        let url = format!("{}/{}{}", events(calendar), segment(id), query(&changing(telling)));
         let mut request = json(Request::new(Method::Patch, url), body);
         if let Some(version) = version {
             request = request.header("If-Match", version);
@@ -197,9 +236,9 @@ impl Api {
         self.reply(request)
     }
 
-    /// Deletes the event `id` on `calendar`, telling its guests when `notify`.
-    pub fn delete(&self, calendar: &str, id: &str, notify: bool) -> Result<Reply<()>, ServerError> {
-        let url = format!("{}/{}{}", events(calendar), segment(id), query(&[("sendUpdates", send_updates(notify))]));
+    /// Deletes the event `id` on `calendar`, telling those `telling` says.
+    pub fn delete(&self, calendar: &str, id: &str, telling: Telling) -> Result<Reply<()>, ServerError> {
+        let url = format!("{}/{}{}", events(calendar), segment(id), query(&[("sendUpdates", telling.name())]));
         self.status(&self.send(Request::new(Method::Delete, url))?)
     }
 
@@ -209,9 +248,9 @@ impl Api {
         calendar: &str,
         id: &str,
         destination: &str,
-        notify: bool,
+        telling: Telling,
     ) -> Result<Reply<Event>, ServerError> {
-        let pairs = [("destination", destination), ("sendUpdates", send_updates(notify))];
+        let pairs = [("destination", destination), ("sendUpdates", telling.name())];
         let url = format!("{}/{}/move{}", events(calendar), segment(id), query(&pairs));
         self.reply(Request::post(url))
     }
@@ -254,15 +293,23 @@ impl Api {
         })
     }
 
-    /// What `response`'s status says; any other refusal, its error.
+    /// What `response` says of what was asked; any other refusal, its error.
     fn status(&self, response: &Response) -> Result<Reply<()>, ServerError> {
         match response.status {
             200..=299 => Ok(Reply::Done(())),
-            404 | 410 => Ok(Reply::Gone),
-            409 | 412 => Ok(Reply::Conflict),
+            404 | 410 if is_said(response) => Ok(Reply::Gone),
+            409 | 412 if is_said(response) => Ok(Reply::Conflict),
+            403 if google::reasons(&response.body).is_some_and(|said| said.has_any(&[USED_UP])) => {
+                Err(ServerError::Unavailable(TOO_MANY_CHANGES.to_owned()))
+            }
             status => Err(self.google.refusal(status, &response.body)),
         }
     }
+}
+
+/// Whether Google Calendar turned a request down itself, saying so in its own words.
+fn is_said(response: &Response) -> bool {
+    google::reasons(&response.body).is_some()
 }
 
 /// Where `calendar`'s events are.
@@ -270,14 +317,10 @@ fn events(calendar: &str) -> String {
     format!("{HOST}/calendars/{}/events", segment(calendar))
 }
 
-/// What every request that makes or changes an event asks: whether its guests are told, that calls
-/// are asked for and kept (`conferenceDataVersion`), and attached files kept.
-fn changing(notify: bool) -> [(&'static str, &'static str); 3] {
-    [("sendUpdates", send_updates(notify)), ("conferenceDataVersion", "1"), ("supportsAttachments", "true")]
-}
-
-fn send_updates(notify: bool) -> &'static str {
-    if notify { "all" } else { "none" }
+/// What every request that makes or changes an event asks: who is told, that calls are asked for and
+/// kept (`conferenceDataVersion`), and attached files kept.
+fn changing(telling: Telling) -> [(&'static str, &'static str); 3] {
+    [("sendUpdates", telling.name()), ("conferenceDataVersion", "1"), ("supportsAttachments", "true")]
 }
 
 fn json(request: Request, body: &Value) -> Request {

@@ -200,10 +200,13 @@ fn a_series_and_its_instances_changed_on_their_own() {
 }
 
 #[test]
-fn a_single_event_or_series_cancelled_is_gone() {
+fn what_is_cancelled_with_no_place_in_a_series_is_gone() {
     for json in [
         json!({ "id": "lunch", "status": "cancelled" }),
         json!({ "id": "standup", "status": "cancelled", "recurrence": ["RRULE:FREQ=DAILY"] }),
+        // An instance its series no longer makes.
+        json!({ "id": "standup_20261214", "status": "cancelled" }),
+        json!({ "id": "standup_20261221", "status": "cancelled", "recurringEventId": "standup" }),
     ] {
         let id = json["id"].as_str().unwrap().to_owned();
         assert_eq!(read(json).unwrap(), Mapped::Removed(EventId { calendar: WORK, event: id, instance: None }));
@@ -313,13 +316,20 @@ fn a_calendar_in_the_list() {
     assert_eq!((mapped.access, mapped.primary, mapped.is_shown()), (AccessRole::Reader, false, true));
     assert_eq!(mapped.default_reminders, vec![Reminder { method: ReminderMethod::Email, minutes: 1440 }]);
     assert!(mapped.can_add_google_meet());
-    let roles: Vec<AccessRole> = ["owner", "writer", "freeBusyReader", "none", "other"]
+    let roles: Vec<AccessRole> = ["owner", "writerWithoutPrivateAccess", "writer", "freeBusyReader", "none", "other"]
         .iter()
         .map(|role| calendar(serde_json::from_value(json!({ "id": "c", "accessRole": role })).unwrap()).access)
         .collect();
     assert_eq!(
         roles,
-        [AccessRole::Owner, AccessRole::Writer, AccessRole::FreeBusyReader, AccessRole::None, AccessRole::None]
+        [
+            AccessRole::Owner,
+            AccessRole::WriterWithoutPrivate,
+            AccessRole::Writer,
+            AccessRole::FreeBusyReader,
+            AccessRole::None,
+            AccessRole::None
+        ]
     );
 }
 

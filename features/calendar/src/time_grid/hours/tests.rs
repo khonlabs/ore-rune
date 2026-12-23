@@ -1,13 +1,13 @@
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
-use ore_calendar::time::Window;
-use ore_calendar::time::{EventTime, zone_named};
+use ore_calendar::store::EventPage;
+use ore_calendar::time::{EventTime, Window, zone_named};
 use rune::{Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 use super::*;
 use crate::Kind;
-use crate::tests::{Host, OWN, at, carry, click, element, host, let_go, settle, shown, time_of, window};
+use crate::tests::{Host, OWN, at, carry, click, element, host, let_go, meeting, settle, shown, time_of, window};
 
 /// How far down the hours are scrolled, in hours: how far up their days moved with them.
 fn top_hour(rt: &Runtime<Host>) -> f32 {
@@ -48,14 +48,47 @@ fn a_second_zone_reads_the_hours_on_its_own_clock_minutes_and_all() {
 }
 
 #[test]
-fn a_short_event_is_drawn_tall_enough_for_its_title_and_none_runs_past_midnight() {
-    let hour = 48.0;
-    assert_eq!(height([540, 600], hour), hour - GAP);
+fn a_short_event_is_drawn_tall_enough_for_its_title() {
+    assert_eq!(height([540, 600], 48.0), 48.0 - GAP);
     for hour in [24.0, 48.0, 96.0] {
-        let shortest = height([540, 545], hour);
+        let shortest = height(drawn_minutes([540, 545], least_minutes(hour)), hour);
         assert!((chips::ONE_LINE..chips::ONE_LINE + 2.0).contains(&shortest), "{shortest} at {hour} an hour");
     }
-    assert_eq!(height([1435, 1440], hour), hour * 5.0 / 60.0 - GAP, "the day's last five minutes");
+}
+
+#[test]
+fn events_just_before_midnight_show_whole_side_by_side() {
+    let mut late = host(Kind::Week);
+    let events = vec![
+        meeting(OWN, "Backup", "2026-12-09T23:45:00Z", "2026-12-09T23:50:00Z"),
+        meeting(OWN, "Check", "2026-12-09T23:50:00Z", "2026-12-10T00:00:00Z"),
+    ];
+    late.store.apply_events(EventPage { calendar: OWN, events, removed: Vec::new(), listing: None });
+    let rt = window(late);
+    let wednesday = date(2026, 12, 9);
+    let [_, top, _, tall] = element(&rt, &format!("hours-{wednesday}")).rect;
+    let [backup, check] =
+        ["Backup", "Check"].map(|name| element(&rt, &when::event_key_on(&id(OWN, name), wednesday)).rect);
+    for [_, y, _, h] in [backup, check] {
+        assert!(h >= chips::ONE_LINE && y + h <= top + tall + 0.5, "{y} {h} in {top} {tall}");
+    }
+    assert!(backup[0] + backup[2] <= check[0], "{backup:?} {check:?}");
+}
+
+#[test]
+fn scrolling_the_hours_draws_nothing_again() {
+    let mut rt = window(host(Kind::Week));
+    // Debug builds draw again now and then, to check that nothing would have changed.
+    rt.check_live_only(false);
+    let [x, y, w, h] = element(&rt, "hours").rect;
+    let (before, drawn) = (top_hour(&rt), rt.present_view_commits());
+    for _ in 0..10 {
+        rt.wheel(x + w / 2.0, y + h / 2.0, -20.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(top_hour(&rt) > before, "scrolled on");
+    assert_eq!(rt.present_view_commits(), drawn);
 }
 
 #[test]
@@ -107,6 +140,80 @@ fn an_event_dragged_across_a_day_and_down_the_hours_moves_there_once_let_go() {
     assert_eq!(time_of(&rt, &standup), utc("2026-12-09T09:30:00Z", "2026-12-09T09:45:00Z"));
     assert_eq!(rt.state.half.browsing().picked(), Some(&standup), "picked where it landed");
     assert!(!shown(&rt, &format!("lifted-{wednesday}")));
+}
+
+#[test]
+fn a_press_that_trembles_over_the_line_between_days_is_still_a_press() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let tuesday = date(2026, 12, 8);
+    let [x, y, _, _] = element(&rt, &when::event_key_on(&standup, tuesday)).rect;
+    let (from, by) = ((x + 1.0, y + 3.0), [-3.0, 0.0]);
+    carry(&mut rt, from, by);
+    assert!(!rt.state.half.dragging.is_carrying());
+    let_go(&mut rt, from, by);
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
+}
+
+/// Changes the account's own calendar as syncing it would: `events` as they are now, `removed` gone.
+fn sync(rt: &mut Runtime<Host>, events: Vec<ore_calendar::Event>, removed: Vec<EventId>) {
+    rt.update(|host, _| {
+        host.store.apply_events(ore_calendar::store::EventPage { calendar: OWN, events, removed, listing: None });
+        crate::follow(host);
+    });
+    settle(rt);
+}
+
+#[test]
+fn an_event_moved_or_deleted_elsewhere_while_it_is_carried_takes_the_drag_as_it_is_now() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let tuesday = date(2026, 12, 8);
+    let at_standup = grab(&rt, &standup, tuesday);
+    let by = [0.0, rt.state.choices.hour_height.points()];
+    carry(&mut rt, at_standup, by);
+    // An hour later there: the hour it is carried goes on from it.
+    let later = crate::tests::meeting(OWN, "Standup", "2026-12-08T10:00:00Z", "2026-12-08T10:30:00Z");
+    sync(&mut rt, vec![later], Vec::new());
+    let_go(&mut rt, at_standup, by);
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T11:00:00Z", "2026-12-08T11:30:00Z"));
+
+    let at_standup = grab(&rt, &standup, tuesday);
+    carry(&mut rt, at_standup, by);
+    sync(&mut rt, Vec::new(), vec![standup.clone()]);
+    assert!(!shown(&rt, &format!("lifted-{tuesday}")), "nothing left to carry");
+    let_go(&mut rt, at_standup, by);
+    assert_eq!(rt.state.half.dragging, dragging::Dragging::Still);
+    assert_eq!(rt.state.store.occurrence(&standup), None);
+}
+
+#[test]
+fn an_event_carried_to_the_hours_edge_scrolls_them_on_and_lands_under_the_pointer() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let tuesday = date(2026, 12, 8);
+    // The hours open at nine, on Standup.
+    let [_, top, _, _] = element(&rt, HOURS).rect;
+    let at_standup = grab(&rt, &standup, tuesday);
+    let by = [0.0, top + 4.0 - at_standup.1];
+    let first_seen = hours_under(&rt, tuesday, top);
+    carry(&mut rt, at_standup, by);
+    rt.pointer_move(at_standup.0, at_standup.1 + by[1] - 1.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(hours_under(&rt, tuesday, top) < first_seen - 120, "the early morning scrolled down");
+    let_go(&mut rt, at_standup, by);
+    let EventTime::Timed { start, .. } = time_of(&rt, &standup) else { panic!("still at a time") };
+    let landed = start.duration_since(at("2026-12-08T00:00:00Z")).as_mins() as i32;
+    let pointer = hours_under(&rt, tuesday, at_standup.1 + by[1]);
+    assert!((landed - pointer).abs() <= 15, "at minute {landed}, the pointer over {pointer}");
+}
+
+/// The minute of `day`'s hours at `y` in the window.
+fn hours_under(rt: &Runtime<Host>, day: Date, y: f32) -> i32 {
+    let [_, top, _, _] = element(rt, &format!("hours-{day}")).rect;
+    ((y - top) / rt.state.choices.hour_height.points() * 60.0) as i32
 }
 
 #[test]
@@ -284,4 +391,15 @@ fn nothing_is_dragged_while_the_editor_is_open() {
     carry(&mut rt, at_standup, by);
     let_go(&mut rt, at_standup, by);
     assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
+
+    // Pressed, an event shows its details, and the page around them closes them.
+    click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
+    assert_eq!(rt.state.half.browsing().details(), Some(&standup));
+    let (x, y) = hours_at(&rt, date(2026, 12, 12), 11 * 60);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.half.browsing().details(), None);
+    assert!(rt.state.half.editor.is_beside() && !rt.state.half.is_asking(), "the editor as it was");
 }

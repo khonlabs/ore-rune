@@ -47,9 +47,10 @@ use jiff::tz::TimeZone;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::calendar::{Calendar, CalendarId};
 use ore_calendar::event::EventId;
-use ore_calendar::intent::CalendarIntent;
+use ore_calendar::intent::{CalendarIntent, Change};
 use ore_calendar::layout::days_of;
 use ore_calendar::occurrence::Occurrence;
+use ore_calendar::request::RequestId;
 use ore_calendar::store::CalendarStore;
 use ore_calendar::sync::Searched;
 use ore_calendar::time::Window;
@@ -57,12 +58,12 @@ use ore_core::document::{Href, LinkCheck, Text};
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, Address, Prefill, ServerError};
 use ore_ui::Scheme;
-use rune::{El, Selector, Tx, col, row};
+use rune::{Edge, El, Selector, Transition, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
 pub use header::{heading, navigation, new_event_button, refresh_button};
-pub use page::{Kind, Page, Weeks, month_and_year, stepped};
+pub use page::{Kind, Page, Weeks, month_and_year};
 pub use settings::settings_page;
 
 use drawn::Drawn;
@@ -89,6 +90,10 @@ pub trait CalendarHost: 'static {
     /// Makes the change the person asked for. False when it is refused, the person told why: the
     /// event it changes is gone, or they may no longer change it.
     fn change_calendars(&mut self, intent: CalendarIntent) -> bool;
+    /// Asks its service again for the change `request`, which it refused.
+    fn retry_change(&mut self, request: RequestId);
+    /// Lets go of the change `request`, which its service refused: what the service has shows again.
+    fn discard_change(&mut self, request: RequestId, tx: &mut Tx);
     /// Opens the way to sign `account` in again, whose calendar service waits for it: its
     /// password, or its service's page.
     fn reconnect(&mut self, account: AccountId);
@@ -156,6 +161,8 @@ pub struct CalendarHalf {
     go_to: go_to::GoToDate,
     /// Quick Event's field, under the toolbar's +.
     quick_event: quick_event::QuickEvent,
+    /// The last press on a day of the year, for the next to make a double press with.
+    day_press: Option<year::DayPress>,
     /// Whether the View menu is open, the views folded into it while the header is narrow.
     view_menu: bool,
     /// Where the page drew each event when it was last drawn ([`CalendarHalf::drew`]): the
@@ -163,6 +170,9 @@ pub struct CalendarHalf {
     shown: RefCell<shown::Shown>,
     /// The notes of the event whose details show, read, kept until they change.
     notes: Selector<Text>,
+    /// The event whose guests the person asked to see all of in its details, which list the first few
+    /// of any other's.
+    unfolded_guests: Option<EventId>,
     /// The link in an event's details waiting for the person's word, as something about it could
     /// mislead them.
     link_check: Option<LinkCheck>,
@@ -196,9 +206,11 @@ impl CalendarHalf {
             search: search::Search::default(),
             go_to: go_to::GoToDate::default(),
             quick_event: quick_event::QuickEvent::default(),
+            day_press: None,
             view_menu: false,
             shown: RefCell::default(),
             notes: Selector::new(),
+            unfolded_guests: None,
             link_check: None,
             asking: asking::Asking::Nothing,
             editor: editor::Panel::default(),
@@ -239,8 +251,12 @@ impl CalendarHalf {
     /// - Returns: whether the calendar is drawn differently: another minute, day or zone.
     pub fn keep_time(&mut self, now: Timestamp, zone: TimeZone) -> bool {
         let now = to_the_minute(now);
-        let changed = now != self.now || zone != self.zone;
+        let moved = zone != self.zone;
+        let changed = now != self.now || moved;
         let today = now.to_zoned(zone.clone()).date();
+        if moved {
+            self.editor.turn_clocks(&self.zone, &zone);
+        }
         self.now = now;
         self.zone = zone;
         self.browsing.set_today(today) || changed
@@ -249,6 +265,17 @@ impl CalendarHalf {
     /// Whether the search field holds words, whose events show in place of the page.
     pub fn is_searching(&self) -> bool {
         self.search.is_on()
+    }
+
+    /// The event picked, for the keys and the menus to act on: none while what a search finds shows
+    /// in the page's place, the event out of sight behind it.
+    pub(crate) fn picked(&self) -> Option<&EventId> {
+        self.browsing.picked().filter(|_| !self.is_searching())
+    }
+
+    /// Whether the hours of the day or the week show, not what a search finds in their place.
+    pub(crate) fn shows_hours(&self) -> bool {
+        self.browsing.kind().has_hours() && !self.is_searching()
     }
 
     /// Searches for `words`, as if typed in the search field.
@@ -346,23 +373,51 @@ impl CalendarHalf {
 struct Seen {
     /// None until the person scrolls the hours.
     top_hour: Cell<Option<f32>>,
+    /// How far down the hours were last drawn, and how much of them showed, in points; none
+    /// before then.
+    scrolled: Cell<Option<[f32; 2]>>,
     /// The width of the grid's days together, in points; none before the grid is first laid out.
     days_width: Cell<Option<f32>>,
     /// Where the day and the week's all-day lane and hours were last laid out, in window points.
     all_day: Cell<Option<[f32; 4]>>,
     hours: Cell<Option<[f32; 4]>>,
-    /// How large a week of the month is, in points; none before the month is first laid out.
-    week_size: Cell<Option<[f32; 2]>>,
+    /// Where the month's first week was last laid out, in window points, the others alike under it;
+    /// none before the month is first laid out.
+    first_week: Cell<Option<[f32; 4]>>,
     /// How large the year's months are together, in points; none before the year is first laid
     /// out.
     year_size: Cell<Option<[f32; 2]>>,
 }
 
 impl Seen {
-    /// Where the day and the week's two lanes were last laid out: none while either isn't.
-    fn lanes(&self) -> Option<dragging::Lanes> {
-        Some(dragging::Lanes { all_day: self.all_day.get()?, hours: self.hours.get()? })
+    /// Where the day and the week's two lanes were last laid out: none on `page` of another view, or
+    /// before the hours are first laid out.
+    fn lanes(&self, page: &Page) -> Option<dragging::Lanes> {
+        let hours = self.hours.get().filter(|_| page.kind().has_hours())?;
+        Some(dragging::Lanes { all_day: self.all_day.get(), hours })
     }
+
+    /// Where the days of `page` were last laid out, to drag events across: none in the year and the
+    /// schedule, which nothing is dragged across, or before they are first laid out.
+    fn day_cells(&self, page: &Page) -> Option<dragging::DayCells> {
+        let (row, across) = match page.kind() {
+            Kind::Month => (self.first_week.get()?, 7),
+            Kind::Day | Kind::Week => (self.hours.get()?, page.days().len()),
+            Kind::Year | Kind::Schedule => return None,
+        };
+        Some(dragging::DayCells { row, across })
+    }
+}
+
+/// Keeps `value`, which the page is drawn by, in `kept` as layout reports it: the page is drawn
+/// again when it is another, and not while the page only scrolls.
+/// - Returns: whether it was another.
+fn keep<T: Copy + PartialEq>(kept: &Cell<Option<T>>, value: T, tx: &mut Tx) -> bool {
+    let changed = kept.replace(Some(value)) != Some(value);
+    if !changed {
+        tx.live_only();
+    }
+    changed
 }
 
 /// `at`, its seconds dropped.
@@ -392,7 +447,7 @@ pub fn reveal_event<H: CalendarHost>(host: &mut H, id: EventId) {
 /// Asks about deleting the picked event, as its Delete Event item does: which of a series' events,
 /// and whether to tell its guests. False when nothing is picked, or the person may not delete it.
 pub fn ask_to_delete<H: CalendarHost>(host: &mut H) -> bool {
-    match host.calendar_half().browsing().picked().cloned() {
+    match host.calendar_half().picked().cloned() {
         Some(id) => actions::delete(host, &id),
         None => false,
     }
@@ -413,7 +468,7 @@ pub fn type_quick_event<H: CalendarHost>(host: &mut H, words: &str) -> bool {
 /// Opens the picked event in the editor, as its Edit Event item does. False when nothing is picked,
 /// or the person may not change it.
 pub fn edit_picked<H: CalendarHost>(host: &mut H) -> bool {
-    match host.calendar_half().browsing().picked().cloned() {
+    match host.calendar_half().picked().cloned() {
         Some(id) => actions::edit(host, &id),
         None => false,
     }
@@ -430,18 +485,8 @@ pub fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
 /// is picked.
 pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
     let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { days: days as f32, minutes: minutes as f32, ..Default::default() };
+    let travel = dragging::Travel { days, minutes: minutes as f32, ..Default::default() };
     hold(host, dragging::Grip::Event(id), travel);
-    true
-}
-
-/// Carries a copy of the picked event `days` days and `minutes` minutes on, as dragging it with ⌥
-/// held would, and holds it there: the event stays where it was, the copy's ghost where letting go
-/// would add it. False when nothing is picked.
-pub fn carry_copy_of_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
-    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { days: days as f32, minutes: minutes as f32, ..Default::default() };
-    hold(host, dragging::Grip::Copy(id), travel);
     true
 }
 
@@ -454,28 +499,11 @@ pub fn stretch_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
     true
 }
 
-/// Carries the picked event's start `minutes` on, as dragging its top edge would, and holds it
-/// there. False when nothing is picked.
-pub fn start_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
-    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { minutes: minutes as f32, ..Default::default() };
-    hold(host, dragging::Grip::Edge(id, dragging::Edge::Start), travel);
-    true
-}
-
 /// Draws a new event across `day`'s hours from minute `from` to minute `to`, as a drag would, and
 /// holds it there.
 pub fn draw_across<H: CalendarHost>(host: &mut H, day: Date, from: i32, to: i32) {
     let travel = dragging::Travel { minutes: (to - from) as f32, ..Default::default() };
     hold(host, dragging::Grip::Empty(dragging::Spot::Hour { day, minute: from }), travel);
-}
-
-/// Draws a new event of whole days from `from` to `to`, as a drag across the days of the month or
-/// the all-day lane would, and holds it there.
-pub fn draw_days<H: CalendarHost>(host: &mut H, from: Date, to: Date) {
-    let days = from.until(to).map_or(0, |span| span.get_days());
-    let travel = dragging::Travel { days: days as f32, ..Default::default() };
-    hold(host, dragging::Grip::Empty(dragging::Spot::Day(from)), travel);
 }
 
 /// Places a new event in the quick editor at minute `minute` of `day`'s hours, as a press on that
@@ -556,17 +584,35 @@ pub fn calendar_added<H: CalendarHost>(
 
 /// Puts away what the calendar holds of what has gone, as the calendars, their events, the
 /// accounts or the person's choices change: a calendar's menu and settings once it is no longer
-/// listed, Add Calendar for an account no longer here, and the event picked, its details and its
-/// menu, once no page or search would draw it: it is gone, its calendar's events are hidden, or it
-/// is an invitation declined while the person hides those. Nothing then waits on a menu that can't
-/// show, and no key reaches an event out of sight. The host calls it after every change to the
-/// calendars, and to its choices.
+/// listed, Add Calendar for an account no longer here, the question about an event that is gone, and
+/// the event picked, its details and its menu, once no page or search would draw it: it is gone, its
+/// calendar's events are hidden, or it is an invitation declined while the person hides those.
+/// Nothing then waits on a menu that can't show, and no key reaches an event out of sight. The host
+/// calls it after every change to the calendars, and to its choices.
 pub fn follow<H: CalendarHost>(host: &mut H) {
     sidebar::follow(host);
     event_menu::follow(host);
+    asking::follow(host);
     if host.calendar_half().browsing.picked().is_some_and(|id| !shows(host, id)) {
         host.calendar_half_mut().browsing.pick(None);
     }
+}
+
+/// Follows `change`, just made: the event it was made to stays in hand though it goes by another id
+/// since, and what went out of sight with it is put away ([`follow`]).
+pub fn follow_change<H: CalendarHost>(host: &mut H, change: &Change) {
+    if let Some((before, now)) = &change.renamed {
+        host.calendar_half_mut().browsing.rename(before, now.as_ref());
+    }
+    follow(host);
+}
+
+/// Follows `change` taken back, as [`follow_change`] did it made.
+pub fn follow_undo<H: CalendarHost>(host: &mut H, change: &Change) {
+    if let Some((before, Some(now))) = &change.renamed {
+        host.calendar_half_mut().browsing.rename(now, Some(before));
+    }
+    follow(host);
 }
 
 /// Whether event `id` is in the calendar, on a calendar whose events show, and one the person
@@ -600,10 +646,11 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
         details::popover(host, &drawn, scheme, layer);
         (page, aside)
     };
-    match editor::view(host, scheme, layer).or(aside) {
-        Some(beside) => row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).child(beside),
-        None => page,
-    }
+    // The page stays where it is among the elements, whether anything is beside it or not; what is
+    // comes and goes past the page's edge, which moves with it.
+    let beside = editor::view(host, scheme, layer).or(aside);
+    let beside = beside.map(|beside| beside.transition(Transition::move_edge(Edge::Trailing)));
+    row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).children(beside)
 }
 
 #[cfg(test)]

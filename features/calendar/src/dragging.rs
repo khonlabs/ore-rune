@@ -1,9 +1,12 @@
 //! Changing events by dragging them: an event moved to another time or day, a copy of it carried
 //! there with ⌥ held, either edge dragged to make it start or end otherwise, or a new one drawn
 //! across a day's empty hours or across whole days. The drag is a state machine ([`Dragging`],
-//! [`step`]): a press is only a press until the pointer carries it half a quarter hour, or half a
-//! day, from where it went down; from then on the event is lifted, its new place shown under the
-//! pointer, and letting go there makes the change. Escape puts it back.
+//! [`step`]): a press is only a press until the pointer carries it half a quarter hour from where
+//! it went down, or onto another day; from then on the event is lifted, its new place shown under
+//! the pointer, and letting go there makes the change. Escape puts it back.
+//!
+//! An event moves by the days between the one it was pressed on and the one under the pointer, so
+//! what was grabbed stays under the pointer: a trip grabbed by its second day keeps that day there.
 //!
 //! In the day and the week, an event carried from the hours into the all-day lane becomes one of
 //! that whole day, and one carried from the lane into the hours takes a time there: as long as it
@@ -14,26 +17,30 @@
 //! closes what was open over the page (an event's details, its menu, the quick editor) does only
 //! that, unless it is the second of a double click.
 //!
-//! The views measure the pointer's travel in the time it stands for ([`Travel`]); everything else,
-//! the snapping to quarter hours and days included, happens here.
+//! Where the page's days and hours lie comes from their last layout ([`DayCells`], [`Lanes`]): the
+//! pointer's travel is read there in the time it stands for ([`Travel`]).
 
 use std::sync::Arc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::{Event as CalendarEvent, EventId};
-use ore_calendar::layout::days_of;
+use ore_calendar::layout::{MINUTES_PER_DAY, days_of};
 use ore_calendar::moving::{self, QUARTER_HOUR};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::store::CalendarStore;
 use ore_calendar::time::{EventTime, add_days};
+use ore_ui::space;
 use rune::{Cursor, Drag, El, Phase, Tx};
 
 use crate::drawn::Drawn;
-use crate::{CalendarHost, actions, editor};
+use crate::{CalendarHalf, CalendarHost, actions};
 
 /// How faint an event being dragged stays where it was, under the pointer's ghost of it.
 const HELD: f32 = 0.35;
+/// How far the pointer goes, in points, before a press may become a drag: as far as one press of a
+/// double click may land from the other.
+const SLOP: f32 = space::XS;
 
 /// What the person presses to drag.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,13 +71,12 @@ pub(crate) enum Spot {
     Day(Date),
 }
 
-/// How far the pointer went from where it was pressed, in what the view it crossed stands for:
-/// days across, weeks down a month, and minutes down the hours; and where it crossed into the other
-/// of the day and the week's two lanes, the hours and the whole days, if it did.
+/// How far the pointer went from where it was pressed, in what the page stands for there: from the
+/// day it was pressed on to the one it is over, and minutes down the hours; and where it crossed
+/// into the other of the day and the week's two lanes, the hours and the whole days, if it did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Travel {
-    pub days: f32,
-    pub weeks: f32,
+    pub days: i32,
     pub minutes: f32,
     pub crossing: Option<Crossing>,
 }
@@ -94,11 +100,36 @@ impl Crossing {
     }
 }
 
+/// Where the page's days were last laid out: side by side in rows alike, a page of hours in one
+/// row, a month's weeks one under the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DayCells {
+    /// The first row, in window points.
+    pub row: [f32; 4],
+    /// How many days it holds.
+    pub across: usize,
+}
+
+impl DayCells {
+    /// The one of the page's `days` at `point`, the nearest to it when it is beside them; None on a
+    /// page of none.
+    fn day_at(&self, [px, py]: [f32; 2], days: &[Date]) -> Option<Date> {
+        let [x, y, width, height] = self.row;
+        let across = self.across.max(1);
+        let place = |distance: f32, size: f32, count: usize| {
+            ((distance / size).floor().max(0.0) as usize).min(count.saturating_sub(1))
+        };
+        let column = place(px - x, width / across as f32, across);
+        let row = place(py - y, height, days.len().div_ceil(across));
+        days.get(row * across + column).or(days.last()).copied()
+    }
+}
+
 /// Where the day and the week's two lanes were last laid out, in window points: the all-day lane,
-/// and the hours, a day's 24 of them top to bottom, scrolled as they show.
+/// where the page has one, and the hours, a day's 24 of them top to bottom, scrolled as they show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Lanes {
-    pub all_day: [f32; 4],
+    pub all_day: Option<[f32; 4]>,
     pub hours: [f32; 4],
 }
 
@@ -110,30 +141,29 @@ enum Lane {
 }
 
 impl Lanes {
-    /// Where carrying the pointer from `from` to `to` crosses into the other lane, over the page's
-    /// `days`: None while it stays in its lane, or either end is in neither.
-    pub(crate) fn crossing(&self, from: [f32; 2], to: [f32; 2], days: &[Date]) -> Option<Crossing> {
-        let [x, y, width, height] = self.hours;
-        let column = ((to[0] - x) / (width / days.len().max(1) as f32)).floor().max(0.0) as usize;
-        let day = *days.get(column.min(days.len().checked_sub(1)?))?;
+    /// Where carrying the pointer from `from` to `to`, over `day`, crosses into the other lane:
+    /// None while it stays in its lane, or either end is in neither.
+    fn crossing(&self, from: [f32; 2], to: [f32; 2], day: Date) -> Option<Crossing> {
         match (self.lane(from)?, self.lane(to)?) {
             (Lane::Hours, Lane::AllDay) => Some(Crossing::Days(day)),
             (Lane::AllDay, Lane::Hours) => {
-                let minute = ((to[1] - y) / height * 24.0 * 60.0).floor() as i32;
-                Some(Crossing::Hours { day, minute })
+                let [_, y, _, height] = self.hours;
+                Some(Crossing::Hours { day, minute: ((to[1] - y) / height * MINUTES_PER_DAY as f32).floor() as i32 })
             }
             _ => None,
         }
     }
 
     /// The lane `point` is in: the hours scrolled under the all-day lane are hidden by it.
-    fn lane(&self, [px, py]: [f32; 2]) -> Option<Lane> {
-        let inside = |[x, y, width, height]: [f32; 4]| px >= x && px < x + width && py >= y && py < y + height;
-        let [_, top, _, lane_height] = self.all_day;
-        if inside(self.all_day) {
-            Some(Lane::AllDay)
-        } else {
-            (inside(self.hours) && py >= top + lane_height).then_some(Lane::Hours)
+    fn lane(&self, point @ [_, py]: [f32; 2]) -> Option<Lane> {
+        let inside = |[x, y, width, height]: [f32; 4]| {
+            let [px, py] = point;
+            px >= x && px < x + width && py >= y && py < y + height
+        };
+        match self.all_day {
+            Some(lane) if inside(lane) => Some(Lane::AllDay),
+            Some([_, top, _, height]) if py < top + height => None,
+            _ => inside(self.hours).then_some(Lane::Hours),
         }
     }
 }
@@ -281,6 +311,11 @@ impl Dragging {
         }
     }
 
+    /// Whether something was lifted: carried, or drawn, rather than only pressed.
+    pub(crate) fn is_carrying(&self) -> bool {
+        !matches!(self, Self::Still | Self::Pressed { .. })
+    }
+
     /// What is carried, where it would land if let go now, to show it there: the event dragged or
     /// its copy, at its new time; or the new one drawn, untitled, on the calendar new events go
     /// on. None while nothing is carried, or what is is gone.
@@ -335,7 +370,7 @@ pub(crate) fn step(dragging: &mut Dragging, event: Event) -> Option<Effect> {
 /// and a new event in the hours follow the pointer down the hours of their day, and new whole days
 /// follow it across the days.
 fn carry(dragging: &Dragging, travel: Travel) -> Option<Dragging> {
-    let days = whole(travel.days) + 7 * whole(travel.weeks);
+    let days = travel.days;
     let minutes = whole(travel.minutes / QUARTER_HOUR as f32) * QUARTER_HOUR;
     let grip = match dragging {
         Dragging::Still => return None,
@@ -366,39 +401,15 @@ fn carry(dragging: &Dragging, travel: Travel) -> Option<Dragging> {
     })
 }
 
-/// How a view measures the pointer's travel, in points: the width of a day, and the height of a
-/// week's row in a month or of an hour in the day and week grids; nothing where it doesn't measure
-/// that way.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Scale {
-    pub day: f32,
-    pub week: f32,
-    pub hour: f32,
+/// `el`, dragged across the page by what `grip` makes of where the pointer went down on it.
+pub(crate) fn draggable<H: CalendarHost>(el: El, grip: impl Fn(&Drag) -> Grip + 'static) -> El {
+    el.on_drag(move |host: &mut H, drag: &mut Drag, _: &mut Tx| follow(host, drag, &grip))
 }
 
-impl Scale {
-    /// What `[dx, dy]` points of travel stand for.
-    fn travel(self, [dx, dy]: [f32; 2]) -> Travel {
-        let per = |distance: f32, size: f32| if size > 0.0 { distance / size } else { 0.0 };
-        Travel {
-            days: per(dx, self.day),
-            weeks: per(dy, self.week),
-            minutes: per(dy, self.hour) * 60.0,
-            crossing: None,
-        }
-    }
-}
-
-/// `el`, dragged across a view `scale` measures by what `grip` makes of where the pointer went
-/// down on it.
-pub(crate) fn draggable<H: CalendarHost>(el: El, scale: Scale, grip: impl Fn(&Drag) -> Grip + 'static) -> El {
-    el.on_drag(move |host: &mut H, drag: &mut Drag, _: &mut Tx| follow(host, drag, scale, &grip))
-}
-
-/// `chip` of event `id`, moved by dragging it across a view `scale` measures; with ⌥ held as it
-/// is pressed, a copy of it is carried instead, where `copies`.
-pub(crate) fn movable<H: CalendarHost>(chip: El, scale: Scale, id: EventId, copies: bool) -> El {
-    draggable::<H>(chip, scale, move |drag| match copies && drag.press_mods().alt {
+/// `chip` of event `id`, moved by dragging it across the page; with ⌥ held as it is pressed, a copy
+/// of it is carried instead, where `copies`.
+pub(crate) fn movable<H: CalendarHost>(chip: El, id: EventId, copies: bool) -> El {
+    draggable::<H>(chip, move |drag| match copies && drag.press_mods().alt {
         true => Grip::Copy(id.clone()),
         false => Grip::Event(id.clone()),
     })
@@ -410,16 +421,17 @@ pub(crate) fn held(chip: El) -> El {
     chip.opacity(HELD).cursor(Cursor::Grabbing)
 }
 
-/// Follows the pointer's `drag` of what `grip` makes of where it went down, across a view `scale`
-/// measures.
-fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, scale: Scale, grip: impl Fn(&Drag) -> Grip) {
+/// Follows the pointer's `drag` of what `grip` makes of where it went down. A press trembling by
+/// less than [`SLOP`] is still a press, however near the edge of its day.
+fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, grip: impl Fn(&Drag) -> Grip) {
     let event = match drag.phase {
         Phase::Down => Event::press(grip(drag)),
-        // From where it went down in what was pressed, so the hours scrolling under a held pointer
-        // carry it too.
         Phase::Move => {
-            let travel = scale.travel([drag.x - drag.start_x, drag.y - drag.start_y]);
-            Event::Travel(Travel { crossing: crossing(host, drag), ..travel })
+            let pressed = matches!(host.calendar_half().dragging, Dragging::Pressed { .. });
+            if pressed && drag.dx.hypot(drag.dy) < SLOP {
+                return;
+            }
+            Event::Travel(travel(host, drag))
         }
         Phase::Up if drag.cancelled() => Event::Cancel,
         Phase::Up => Event::Release { clicks: drag.clicks },
@@ -427,38 +439,47 @@ fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, scale: Scale, grip: impl F
     act(host, event);
 }
 
-/// Where the pointer's `drag` crossed into the other of the day and the week's two lanes, if it
-/// did.
-fn crossing<H: CalendarHost>(host: &H, drag: &Drag) -> Option<Crossing> {
+/// How far `drag` went across the page as it was last laid out.
+fn travel<H: CalendarHost>(host: &H, drag: &Drag) -> Travel {
     let half = host.calendar_half();
-    let browsing = half.browsing();
-    if !browsing.kind().has_hours() {
-        return None;
-    }
-    let lanes = half.seen.lanes()?;
-    let [x, y] = drag.window_point();
-    lanes.crossing([x - drag.dx, y - drag.dy], [x, y], browsing.page().days())
+    let page = half.browsing().page();
+    let to = drag.window_point();
+    let from = [to[0] - drag.dx, to[1] - drag.dy];
+    let day_at = |point| half.seen.day_cells(page)?.day_at(point, page.days());
+    let (Some(pressed), Some(over)) = (day_at(from), day_at(to)) else { return Travel::default() };
+    let days = pressed.until(over).map_or(0, |span| span.get_days());
+    let Some(lanes) = half.seen.lanes(page) else { return Travel { days, ..Travel::default() } };
+    let minutes = match lanes.lane(from) {
+        // From where it went down in what was pressed, so the hours scrolling under a held pointer
+        // carry it too.
+        Some(Lane::Hours) => (drag.y - drag.start_y) / lanes.hours[3] * MINUTES_PER_DAY as f32,
+        Some(Lane::AllDay) | None => 0.0,
+    };
+    Travel { days, minutes, crossing: lanes.crossing(from, to, over) }
 }
 
-/// Steps what the person drags by `event`, and does what that says. Nothing is pressed while the
-/// editor is open beside the page: what it edits stays as it shows it. A press closes the quick
+/// Steps what the person drags by `event`, and does what that says. A press closes the quick
 /// editor; one on an empty spot first closes whatever else is open over the page too, and lets go
-/// of the event picked. An event carried past
-/// the page's edge holds at the last place the page shows ([`stays_on_page`]).
+/// of the event picked. It holds nothing while the editor is open beside the page: what that edits
+/// stays as it shows it. An event carried past the page's edge holds at the last place the page
+/// shows ([`stays_on_page`]).
 pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     let event = match event {
-        Event::Press { .. } if host.calendar_half().editor.is_beside() => return,
-        Event::Press { grip: Grip::Empty(spot), closed } => {
-            let closed = close_over_page(host) || closed;
-            let half = host.calendar_half_mut();
-            half.browsing_mut().pick(None);
-            half.clipboard.pressed(spot);
-            Event::Press { grip: Grip::Empty(spot), closed }
-        }
         Event::Press { grip, closed } => {
-            let quick = host.calendar_half().editor.is_quick();
-            editor::close(host);
-            Event::Press { grip, closed: closed || quick }
+            let half = host.calendar_half_mut();
+            let closed = match &grip {
+                Grip::Empty(spot) => {
+                    let open = close_over_page(half);
+                    half.browsing_mut().pick(None);
+                    half.clipboard.pressed(*spot);
+                    open || closed
+                }
+                Grip::Event(_) | Grip::Copy(_) | Grip::Edge(..) => half.editor.close_quick() || closed,
+            };
+            if half.editor.is_beside() {
+                return;
+            }
+            Event::Press { grip, closed }
         }
         Event::Travel(travel) if !stays_on_page(host, travel) => return,
         event => event,
@@ -483,14 +504,11 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
 
 /// Closes what is open over the page: an event's details, its menu, the quick editor. False when
 /// nothing was.
-fn close_over_page<H: CalendarHost>(host: &mut H) -> bool {
-    let half = host.calendar_half_mut();
-    let open = half.browsing().details().is_some() || half.event_menu.is_some();
-    half.browsing_mut().close_details();
-    half.event_menu = None;
-    let quick = half.editor.is_quick();
-    editor::close(host);
-    open || quick
+fn close_over_page(half: &mut CalendarHalf) -> bool {
+    let details = half.browsing_mut().close_details();
+    let menu = half.event_menu.take().is_some();
+    let quick = half.editor.close_quick();
+    details || menu || quick
 }
 
 /// Whether carrying what is held `travel` from where it was pressed leaves it on the page: an
@@ -529,8 +547,8 @@ fn land<H: CalendarHost>(host: &mut H, drop: &Drop) {
     }
 }
 
-/// How many whole steps `steps` comes to once it is past half of one: a pointer carried half a
-/// quarter hour or less is still where it was.
+/// How many whole steps `steps` comes to, to the nearest: a pointer carried half a quarter hour or
+/// less is still where it was.
 fn whole(steps: f32) -> i32 {
     ((steps.abs() - 0.5).ceil().max(0.0) * steps.signum()) as i32
 }

@@ -2,7 +2,8 @@
 //! `recurrence`), or an instance of a series changed or cancelled on its own (its
 //! `recurringEventId`, where its series put it at `originalStartTime`). A single event or a series
 //! cancelled is gone; an instance cancelled stays, to keep its series from making it, and may say
-//! no more than where its series put it.
+//! no more than where its series put it. One that says not even that is gone as well: its series
+//! no longer makes it, or was moved to another calendar.
 //!
 //! What an event can't be without (its time, where an instance belongs) is garbled when Google
 //! Calendar doesn't say it in a way Ore reads. A value of a field Ore doesn't know is that field's
@@ -25,22 +26,25 @@ use super::resources::{self, CalendarListEntry, Colors, Setting, When};
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Mapped {
     Event(Box<Event>),
-    /// A single event or a whole series, cancelled: gone, with every instance of the series.
+    /// Cancelled: gone. A single event, a whole series with every instance of it, or an instance its
+    /// series no longer makes, named by its own id alone.
     Removed(EventId),
 }
 
 /// `resource`, an event of the calendar `calendar` is here.
 pub(super) fn event(calendar: CalendarId, resource: resources::Event) -> Result<Mapped, ServerError> {
+    let status = status(&resource.status);
+    // Of an event deleted, Google Calendar promises no more than its id.
+    let is_placed = resource.recurring_event_id.is_some() && resource.original_start_time.is_some();
+    if status == Status::Cancelled && !is_placed {
+        return Ok(Mapped::Removed(EventId { calendar, event: resource.id, instance: None }));
+    }
     let series = match (&resource.recurring_event_id, &resource.original_start_time) {
         (Some(series), Some(original)) => Series::Instance { series: series.clone(), start: instance_start(original)? },
         (Some(_), None) => return Err(placeless()),
         (None, _) if resource.recurrence.is_empty() => Series::Single,
         (None, _) => Series::Recurring(Recurrence { lines: resource.recurrence.clone() }),
     };
-    let status = status(&resource.status);
-    if status == Status::Cancelled && !matches!(series, Series::Instance { .. }) {
-        return Ok(Mapped::Removed(EventId { calendar, event: resource.id, instance: None }));
-    }
     let time = match (&resource.start, &series) {
         (Some(start), _) => time(start, resource.end.as_ref())?,
         (None, Series::Instance { start: InstanceStart::Day(day), .. }) => EventTime::day(*day),
@@ -113,6 +117,7 @@ pub(super) fn calendar(entry: CalendarListEntry) -> Calendar {
         access: match entry.access_role.as_str() {
             "owner" => AccessRole::Owner,
             "writer" => AccessRole::Writer,
+            "writerWithoutPrivateAccess" => AccessRole::WriterWithoutPrivate,
             "reader" => AccessRole::Reader,
             "freeBusyReader" => AccessRole::FreeBusyReader,
             _ => AccessRole::None,

@@ -4,7 +4,9 @@ use ore_core::AccountId;
 
 use super::{CalendarListChange, ColorChange, ConferenceChange, EventChanges, GuestChanges, RecurrenceChange};
 use crate::calendar::{Calendar, CalendarId};
-use crate::event::{Attendee, Availability, Conference, Event, Reminder, Reminders, Series};
+use crate::event::{
+    Attendee, Availability, Conference, Event, GuestPermissions, Reminder, Reminders, Series, Visibility,
+};
 use crate::recurrence::Recurrence;
 use crate::rule::Rule;
 use crate::time::{EventTime, InstanceStart};
@@ -61,6 +63,67 @@ fn an_edit_names_only_what_changed_and_makes_the_change_it_names() {
     expected.attendees = vec![optional(Attendee::new("Ploy@Example.com")), Attendee::new("mai@example.com")];
     assert_eq!(changes.applied_to(&original), expected, "a guest kept is the guest as the calendar wrote them");
     assert!(EventChanges::between(&original, &original).is_empty());
+}
+
+#[test]
+fn each_field_an_edit_changes_is_changed_as_said_and_put_back() {
+    let original = Event { end_unspecified: false, ..meeting() };
+    let edited = Event {
+        title: "Retro".to_owned(),
+        details: "Bring notes.".to_owned(),
+        location: String::new(),
+        time: EventTime::day(date(2026, 12, 8)),
+        availability: Availability::Free,
+        visibility: Visibility::Private,
+        color: None,
+        reminders: Reminders::Own(vec![Reminder::popup(15)]),
+        conference: Some(Conference::new_google_meet("call-1")),
+        guest_permissions: GuestPermissions { can_modify: true, ..GuestPermissions::default() },
+        series: Series::Recurring(weekly()),
+        ..original.clone()
+    };
+    let none = EventChanges::default;
+    // Named one by one, for a field added to be met here.
+    let EventChanges {
+        title,
+        details,
+        location,
+        time,
+        availability,
+        visibility,
+        color,
+        reminders,
+        conference,
+        guests,
+        guest_permissions,
+        recurrence,
+    } = EventChanges::between(&original, &edited);
+    assert_eq!(guests, None, "nothing puts back a guest's answer");
+    let each = [
+        EventChanges { title, ..none() },
+        EventChanges { details, ..none() },
+        EventChanges { location, ..none() },
+        EventChanges { time, ..none() },
+        EventChanges { availability, ..none() },
+        EventChanges { visibility, ..none() },
+        EventChanges { color, ..none() },
+        EventChanges { reminders, ..none() },
+        EventChanges { conference, ..none() },
+        EventChanges { guest_permissions, ..none() },
+        EventChanges { recurrence, ..none() },
+    ];
+    let mut reached = original.clone();
+    for changes in &each {
+        assert!(!changes.is_empty());
+        let changed = changes.applied_to(&original);
+        assert_eq!(EventChanges::between(&original, &changed), *changes);
+        assert_eq!(changes.reverting(&original).unwrap().applied_to(&changed), original, "{changes:?}");
+        reached = changes.applied_to(&reached);
+    }
+    assert_eq!(reached, edited);
+    let all = EventChanges::between(&original, &edited);
+    assert_eq!(all.applied_to(&original), edited);
+    assert_eq!(all.reverting(&original).unwrap().applied_to(&edited), original);
 }
 
 #[test]

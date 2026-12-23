@@ -28,6 +28,7 @@ use ore_calendar::draft::{Draft, GuestError};
 use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::repeat::CustomRepeat;
+use ore_core::single_line;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, DateFieldState, Dialog, IconButton, IconButtonVariant, TimeFieldState};
@@ -140,10 +141,12 @@ enum Over {
 }
 
 impl Editor {
-    /// `draft` in the editor in `form`, its times shown on the clocks of `zone`.
+    /// `draft` in the editor in `form`, its times shown on the clocks of `zone`. Its title takes the
+    /// keyboard, so the person can write at once, and no letter reaches the calendar's own keys.
     pub(crate) fn new(draft: Draft, form: Form, zone: &TimeZone) -> Self {
         let mut fields = Fields::default();
         fields.show(&draft, zone);
+        fields.title.focused = true;
         Self { form, draft, fields, guest_error: None, over: Over::Nothing, suggesting: Suggesting::Hidden }
     }
 
@@ -193,16 +196,48 @@ impl Editor {
         self.fields.show(&self.draft, zone);
     }
 
-    /// Hands the draft the start or end the person set in its fields, when it differs from the
-    /// draft's: a date or time typed and not yet committed by leaving its field counts too.
+    /// Hands the draft what the person wrote in `field`; the guests there wait to be added.
+    fn take_words(&mut self, field: Field, zone: &TimeZone) {
+        let words = self.fields.edit(field).text.clone();
+        self.change(zone, |draft| match field {
+            // However a break got into it, a title is on one line.
+            Field::Title => draft.set_title(single_line(&words)),
+            Field::Location => draft.set_location(words),
+            Field::Notes => draft.set_notes(words),
+            Field::Decline => draft.set_decline_message(words),
+            Field::Place => draft.set_place_name(words),
+            Field::Guests => {}
+        });
+    }
+
+    /// Hands the draft what its fields show and it doesn't have yet: a word an input method is still
+    /// composing, a date or a time typed whose field is not yet left.
+    fn take_all(&mut self, zone: &TimeZone) {
+        for field in Field::ALL {
+            if self.fields.edit_mut(field).finish_composition() {
+                self.take_words(field, zone);
+            }
+        }
+        self.take_times(zone);
+    }
+
+    /// Hands the draft the start and the end as their fields show them.
+    fn take_times(&mut self, zone: &TimeZone) {
+        self.take_time(Bound::Start, zone);
+        self.take_time(Bound::End, zone);
+    }
+
+    /// Hands the draft the start or end the person set in its fields, when they show otherwise than
+    /// the draft: a date or time typed and not yet committed by leaving its field counts too.
     fn take_time(&mut self, bound: Bound, zone: &TimeZone) {
         let all_day = self.draft.event().time.is_all_day();
-        let Some(at) = self.fields.bound(bound).value(all_day) else { return };
-        let shown = match bound {
+        let fields = self.fields.bound(bound);
+        let Some(at) = fields.value(all_day) else { return };
+        let drafted = match bound {
             Bound::Start => self.draft.starts(zone),
             Bound::End => self.draft.ends(zone),
         };
-        if at != shown {
+        if !fields.shows(drafted) {
             self.change(zone, |draft| match bound {
                 Bound::Start => draft.set_start(at, zone),
                 Bound::End => draft.set_end(at, zone),
@@ -248,11 +283,14 @@ impl Panel {
         self.editor().filter(|editor| editor.form == Form::Quick).map(|editor| editor.draft.event())
     }
 
-    /// Closes the quick editor, its title let go, as the page it hangs on moves away.
-    pub(crate) fn close_quick(&mut self) {
-        if self.is_quick() {
+    /// Closes the quick editor, its title let go, as the page it hangs on moves away or is pressed
+    /// elsewhere. False when it wasn't open.
+    pub(crate) fn close_quick(&mut self) -> bool {
+        let quick = self.is_quick();
+        if quick {
             step(&mut self.editing, Event::Close);
         }
+        quick
     }
 
     /// Whether it asks something over the window: whether to let changes go, one of its menus, how
@@ -297,11 +335,26 @@ impl Panel {
         step(&mut self.editing, Event::Done);
     }
 
-    /// The open editor's fields, for a field to edit.
+    /// Shows when its event is on the clocks of `to`, the person's zone after `from`. A time typed
+    /// and not yet taken was meant on the clocks of `from`.
+    pub(crate) fn turn_clocks(&mut self, from: &TimeZone, to: &TimeZone) {
+        let editors = match &mut self.editing {
+            Editing::Closed => [None, None],
+            Editing::Open(editor) | Editing::Discarding { editor, then: Then::Close } => [Some(editor), None],
+            Editing::Discarding { editor, then: Then::Open(next) } => [Some(editor), Some(next)],
+        };
+        for editor in editors.into_iter().flatten() {
+            editor.take_times(from);
+            editor.fields.show(&editor.draft, to);
+        }
+    }
+
+    /// The fields of the editor shown, for a field to edit: behind the question about its changes
+    /// too, which takes the keyboard from one of them.
     fn fields_mut(&mut self) -> &mut Fields {
         match &mut self.editing {
-            Editing::Open(editor) => &mut editor.fields,
-            Editing::Closed | Editing::Discarding { .. } => {
+            Editing::Open(editor) | Editing::Discarding { editor, .. } => &mut editor.fields,
+            Editing::Closed => {
                 self.nowhere = Fields::default();
                 &mut self.nowhere
             }
@@ -395,6 +448,10 @@ enum Field {
     Place,
 }
 
+impl Field {
+    const ALL: [Self; 6] = [Self::Title, Self::Location, Self::Notes, Self::Guests, Self::Decline, Self::Place];
+}
+
 /// The start or the end of the event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bound {
@@ -419,6 +476,12 @@ impl When {
         if self.time.value() != time {
             self.time.set_value(time);
         }
+    }
+
+    /// Whether the fields show `at`, to the minute, as they do: an event may start or end at a
+    /// second they leave out.
+    fn shows(&self, at: DateTime) -> bool {
+        self.day.value() == values::date_value(at.date()) && self.time.value() == values::time_value(at.time())
     }
 
     /// The moment the fields say; an all-day event's day, at its start. None while one is empty.
@@ -503,24 +566,37 @@ pub(crate) fn close<H: CalendarHost>(host: &mut H) {
     step(&mut host.calendar_half_mut().editor.editing, Event::Close);
 }
 
-/// Saves the event in the editor, as Add or Save does: the guests typed join it first, and
-/// nothing is saved while one isn't an address. What the change reaches, and whether its guests
-/// hear of it, is asked first; the editor closes once it is made. False when there is nothing to
-/// save.
-pub(crate) fn save<H: CalendarHost>(host: &mut H) -> bool {
+/// Saves the event in the editor, as Add or Save does: the guests typed join it first, and while
+/// one isn't an address nothing is saved, and the person is taken to the field that says so. What
+/// the change reaches, and whether its guests hear of it, is asked first; the editor closes once it
+/// is made. False when there is nothing to save.
+pub(crate) fn save<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     edit(host, |editor, host| {
-        let zone = host.calendar_half().zone();
-        editor.take_time(Bound::Start, zone);
-        editor.take_time(Bound::End, zone);
+        editor.take_all(host.calendar_half().zone());
         guests::add_typed(editor, host);
     });
     let Some(editor) = host.calendar_half().editor.editor() else { return false };
-    if editor.guest_error.is_some() || !editor.draft.can_save() {
+    if editor.guest_error.is_some() {
+        guests::show_field(tx);
+        return false;
+    }
+    if !editor.draft.can_save() {
         return false;
     }
     let draft = editor.draft.clone();
     asking::act(host, asking::Event::saving(draft));
     true
+}
+
+/// Deletes `occurrence`, the event in the editor, asking what deleting asks. One deleted elsewhere
+/// meanwhile is gone as the person wants it: the editor closes on it.
+fn delete<H: CalendarHost>(host: &mut H, occurrence: &EventId) {
+    match host.calendars().occurrence(occurrence) {
+        Some(_) => {
+            actions::delete(host, occurrence);
+        }
+        None => host.calendar_half_mut().editor.done(),
+    }
 }
 
 /// Changes the open editor by `change`, which reads the calendars and the clock through `host`.
@@ -578,6 +654,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
         .padding(space::MD)
         .gap(space::LG)
         .scroll(ScrollSpec::default())
+        // Rune brings the line typed on into sight: the field around it, and its ring, come with it.
+        .scroll_margin(space::MD)
         .children(sections.all(layer));
     custom_repeat::view(host, editor, k, layer);
     find_time::view(host, editor, scheme, layer);
@@ -619,8 +697,8 @@ fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
         .variant(ButtonVariant::Submit)
         .shortcut(keys::SAVE.hint(false).unwrap_or_default())
         .disabled(!editor.can_save())
-        .on_press(|host: &mut H| {
-            save(host);
+        .on_press(|host: &mut H, tx: &mut Tx| {
+            save(host, tx);
         })
         .build(k)
         .key(format!("{KEY}-save"));
@@ -641,9 +719,7 @@ fn delete_button<H: CalendarHost>(occurrence: EventId, scheme: &Scheme) -> El {
         .variant(IconButtonVariant::GhostDanger)
         .label("Delete Event")
         .help("Delete Event")
-        .on_press(move |host: &mut H| {
-            actions::delete(host, &occurrence);
-        })
+        .on_press(move |host: &mut H| delete(host, &occurrence))
         .build(&scheme.kit)
         .key(format!("{KEY}-delete"))
 }

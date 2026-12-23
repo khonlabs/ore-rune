@@ -6,12 +6,15 @@
 use ore_calendar::draft::KindChoice;
 use ore_calendar::event::{AutoDecline, Availability, ChatStatus, Event as CalendarEvent, Kind, Visibility, WorkPlace};
 use ore_calendar::permissions::Permissions;
+use ore_core::{ends_line, joined_lines, pasted_entries};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Kit, Select, SelectOption, Switch, TextArea, TextInput};
 
-use super::{Editor, Field, KEY, Menu, Over, change, close_menu, edit, guests, reminders, toggle_menu, when};
+use super::{
+    Editor, Field, KEY, Menu, Over, change, close_menu, edit, guests, reminders, suggestions, toggle_menu, when,
+};
 use crate::CalendarHost;
 use crate::color_picker::ColorPicker;
 use crate::look::calendar_tint;
@@ -111,26 +114,27 @@ impl<H: CalendarHost> Sections<'_, H> {
         Some(menu.build(self.kit(), layer))
     }
 
-    /// The title, as large as the details show it.
+    /// The title, as large as the details show it, and as whole: a long one goes on under itself.
     pub(super) fn title(&self) -> El {
         let k = self.kit();
-        TextInput::new(&self.editor.fields.title)
-            .plain()
-            .width(None)
-            .text_style(prose::heading(k, 3, TextScale::ACTUAL))
-            .label("Title")
-            .placeholder("Add title")
-            .disabled(!self.permissions().edit_details)
-            .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Title))
-            .on_change(|host: &mut H, _: &mut Tx| {
-                let words = typed(host, Field::Title);
-                change(host, |draft, _| draft.set_title(words));
-            })
-            .on_submit(|host: &mut H, _: &mut Tx| {
-                super::save(host);
-            })
-            .build(k)
+        let may = self.permissions().edit_details;
+        let ink = if may { k.c.text_base } else { k.c.text_muted };
+        text_input(&self.editor.fields.title, prose::heading(k, 3, TextScale::ACTUAL))
             .key(format!("{KEY}-title"))
+            .w_full()
+            .wrap_anywhere()
+            .color(ink)
+            .caret(ink, k.selection())
+            .placeholder("Add title", k.field_placeholder_color())
+            .label("Title")
+            .reveal_caret_on_focus(true)
+            .disabled(!may)
+            .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Title))
+            .on_input_change(|host: &mut H, _: &mut Tx| take(host, Field::Title))
+            .on_input_paste(|host: &mut H, content, _: &mut Tx| paste(host, Field::Title, content.text()))
+            .on_submit(|host: &mut H, tx: &mut Tx| {
+                super::save(host, tx);
+            })
     }
 
     /// Why the event can't be changed, by a lock, when it can't.
@@ -211,12 +215,11 @@ impl<H: CalendarHost> Sections<'_, H> {
             .width(None)
             .label("Location")
             .placeholder("Location")
+            .reveal_caret_on_focus(true)
             .disabled(!may)
             .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Location))
-            .on_change(|host: &mut H, _: &mut Tx| {
-                let words = typed(host, Field::Location);
-                change(host, |draft, _| draft.set_location(words));
-            })
+            .on_change(|host: &mut H, _: &mut Tx| take(host, Field::Location))
+            .on_input_paste(|host: &mut H, content, _: &mut Tx| paste(host, Field::Location, content.text()))
             .build(k)
             .key(format!("{KEY}-location"));
         let mut parts = vec![location];
@@ -238,12 +241,10 @@ impl<H: CalendarHost> Sections<'_, H> {
             .rows(NOTE_ROWS)
             .label("Notes")
             .placeholder("Notes")
+            .reveal_caret_on_focus(true)
             .read_only(!may)
             .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Notes))
-            .on_change(|host: &mut H, _: &mut Tx| {
-                let words = typed(host, Field::Notes);
-                change(host, |draft, _| draft.set_notes(words));
-            })
+            .on_change(|host: &mut H, _: &mut Tx| take(host, Field::Notes))
             .build(k)
             .key(format!("{KEY}-notes"));
         parts.push(notes);
@@ -331,8 +332,9 @@ impl<H: CalendarHost> Sections<'_, H> {
                     WorkPlace::Office { .. } => "office",
                     WorkPlace::Elsewhere { .. } => "elsewhere",
                 };
-                let menu = self.menu(Menu::WorkPlace, &options, chosen, |host: &mut H, id| {
-                    let label = Some(typed(host, Field::Place)).filter(|label| !label.trim().is_empty());
+                let label = place_label(self.event()).map(str::to_owned);
+                let menu = self.menu(Menu::WorkPlace, &options, chosen, move |host: &mut H, id| {
+                    let label = label.clone();
                     let place = match id {
                         "office" => WorkPlace::Office { label },
                         "elsewhere" => WorkPlace::Elsewhere { label },
@@ -362,25 +364,37 @@ impl<H: CalendarHost> Sections<'_, H> {
             .width(None)
             .label(placeholder)
             .placeholder(placeholder)
+            .reveal_caret_on_focus(true)
             .disabled(!may)
             .on_edit(move |host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(field))
-            .on_change(move |host: &mut H, _: &mut Tx| {
-                let words = typed(host, field);
-                change(host, |draft, _| match field {
-                    Field::Decline => draft.set_decline_message(words),
-                    _ => draft.set_place_name(words),
-                });
-            })
+            .on_change(move |host: &mut H, _: &mut Tx| take(host, field))
+            .on_input_paste(move |host: &mut H, content, _: &mut Tx| paste(host, field, content.text()))
             .build(self.kit())
             .key(format!("{KEY}-{name}"))
     }
 }
 
-/// What field `field` of the open editor holds: read before changing the draft, as the editor is
-/// out of the host while it changes ([`edit`]).
-fn typed<H: CalendarHost>(host: &H, field: Field) -> String {
-    let editor = host.calendar_half().editor.editor();
-    editor.map(|editor| editor.fields.edit(field).text.clone()).unwrap_or_default()
+/// Takes in what the person typed in `field` of the open editor: the draft has it at once, and the
+/// guests typed are suggested for, until Return adds them.
+pub(super) fn take<H: CalendarHost>(host: &mut H, field: Field) {
+    edit(host, |editor, host| editor.take_words(field, host.calendar_half().zone()));
+    if field == Field::Guests {
+        edit(host, |editor, _| editor.guest_error = None);
+        suggestions::suggest(host);
+    }
+}
+
+/// Pastes `text` over more than one line into `field`, which holds one: a break between its lines
+/// is a space, and starts the next of its guests, where the field alone would drop it and run the
+/// words either side together. False, for the field's own paste, when it is on one line.
+pub(super) fn paste<H: CalendarHost>(host: &mut H, field: Field, text: &str) -> bool {
+    if !text.contains(ends_line) {
+        return false;
+    }
+    let line = if field == Field::Guests { pasted_entries(text) } else { joined_lines(text) };
+    host.calendar_half_mut().editor.fields_mut().edit_mut(field).paste(&line);
+    take(host, field);
+    true
 }
 
 /// The name a kind is chosen by in its menu.

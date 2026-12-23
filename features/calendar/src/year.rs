@@ -2,22 +2,23 @@
 //! weeks under its name with nothing on the days but their numbers: working days in ink, weekends
 //! quieter, the days of the months either side faint, and today in the signal colour. Each day is
 //! shaded by how busy it is, as Apple Calendar's year view can be, while the person chose so
-//! ([`Heat`]). A press on
-//! a day lists its events beside the year, a double press shows the day, and a month's name shows
-//! the month.
+//! ([`Heat`]). A press on a day lists its events beside the year, a double press shows the day
+//! ([`DayPress`]), and a month's name shows the month.
 
 use std::rc::Rc;
 
 use jiff::civil::Date;
 use ore_calendar::grid::{is_weekend, six_weeks};
 use ore_ui::{Scheme, space};
-use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::time::Instant;
+use rune::{El, PointerButton, PointerEvent, PointerPress, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune_kit::over;
 
 use crate::busyness::{Counts, Heat};
 use crate::day::DAY_NUMBER;
-use crate::header::show;
+use crate::header::show_on;
 use crate::page::month_and_year;
-use crate::{Aside, CalendarHost, Kind, when};
+use crate::{Aside, CalendarHost, Kind, keep, when};
 
 /// Months across, four first as calendars lay a year out: whole divisors of twelve, so each year
 /// fills its rows, down to one under the other on a page too narrow for two.
@@ -40,11 +41,47 @@ const USUAL_PAGE: [f32; 2] = [1000.0, 700.0];
 const NUMBER_ROOM: [f32; 2] = [2.0, 1.5];
 /// Between a day's circle and the next, where the days are packed close.
 const DAY_GAP: f32 = 2.0;
+/// The ring of the day listed beside the year, where it is shaded.
+const LISTED_RING: f32 = 1.5;
 /// The smallest a day's number gets in a small page, still easy to read.
 const SMALLEST_NUMBER: f32 = 10.0;
 /// The least a week is tall: a line of the smallest number. A page too short for the year at
 /// that scrolls, rather than crowd its weeks.
 const SMALLEST_WEEK: f32 = SMALLEST_NUMBER * NUMBER_ROOM[1];
+/// How far apart, across or down, two presses may land and still be a double press, in points.
+const DOUBLE_PRESS_SLOP: f32 = 4.0;
+
+/// The last press on a day: where in the window, and when. The day's list opening beside the year
+/// moves its months, so the second press of a double rarely lands on the day again: it is told by
+/// the press before it, not by what is under it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DayPress {
+    day: Date,
+    at: PointerPress,
+    when: Instant,
+}
+
+impl DayPress {
+    /// Whether a press at `next`, now, makes a double press with this one, `interval` seconds
+    /// apart at most.
+    fn doubled_by(&self, next: PointerPress, interval: f64) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() <= DOUBLE_PRESS_SLOP;
+        self.when.elapsed().as_secs_f64() <= interval && near(self.at.x, next.x) && near(self.at.y, next.y)
+    }
+}
+
+/// The scroll viewport's key, which the months are scrolled by.
+const YEAR: &str = "year";
+
+/// The key of the month `day` is in.
+fn month_key(day: Date) -> String {
+    format!("year-month-{}", day.strftime("%Y-%m"))
+}
+
+/// Brings the month `day` is in into sight, on a page too short to show the whole year.
+pub(crate) fn show_month(day: Date, tx: &mut Tx) {
+    tx.scroll_center_unless_visible_in(YEAR, month_key(day));
+}
 
 /// The year page.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
@@ -53,6 +90,11 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let year = half.browsing().anchor().year();
     let seen = half.seen.clone();
     let anchor = half.browsing().anchor();
+    // What the person looks at, for a year too tall for the page to keep in sight.
+    let looked_at = match half.browsing().aside() {
+        Aside::Day(day) => *day,
+        Aside::Nothing => anchor,
+    };
     let choices = host.calendar_choices();
     let busy = match choices.busy_year {
         true => half.busy.year(host.calendars(), anchor, &half.zone, choices.declined),
@@ -60,11 +102,21 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     };
     // The months fill the page while they fit, and scroll once the page is too short for them.
     let mut months = col()
-        .key("year")
+        .key(YEAR)
         .w_full()
         .h_full()
         .scroll(ScrollSpec::default())
-        .on_layout_any(move |[_, _, width, height], _: &mut Tx| seen.year_size.set(Some([width, height])));
+        .on_mount(move |_: &mut H, tx: &mut Tx| {
+            tx.scroll_center_unless_visible_in_instant(YEAR, month_key(looked_at));
+            tx.live_only();
+        })
+        // Another size sets the months out otherwise, moving the one looked at.
+        .on_layout_any(move |[_, _, width, height], tx: &mut Tx| {
+            if keep(&seen.year_size, [width, height], tx) {
+                tx.scroll_center_unless_visible_in_instant(YEAR, month_key(looked_at));
+            }
+        })
+        .on_any_press(open_doubled::<H>);
     for first in (1..=12).step_by(layout.columns) {
         let mut months_row = row().key(format!("year-row-{first}")).w_full().grow(1.0);
         for month in first..first + layout.columns as i8 {
@@ -132,7 +184,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
     let browsing = host.calendar_half().browsing();
     let today = browsing.today();
     let this_month = (month.year(), month.month()) == (today.year(), today.month());
-    let key = format!("year-month-{}", month.strftime("%Y-%m"));
+    let key = month_key(month);
     let name_font = TextStyle { size: MONTH_NAME.0, line_height: MONTH_NAME.1, ..k.ty.ui };
     let ink = if this_month { scheme.signal } else { k.c.text_base };
     // As wide as the name, so its hover hugs it; cut short rather than run into the next month.
@@ -144,10 +196,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
         .role("button")
         .help(format!("Show {}", month_and_year(month)))
         .child(text(ore_calendar::describe::month_name(month.month())).font(name_font).color(ink).truncate());
-    let name = k.interactive(name).on_press(move |host: &mut H| {
-        show(host, Kind::Month);
-        host.calendar_half_mut().browsing_mut().go_to(month);
-    });
+    let name = k.interactive(name).on_press(move |host: &mut H| show_on(host, Kind::Month, month));
     let heading = row().w_full().pl((layout.inset() - space::XS).max(0.0)).child(name);
     let weeks = six_weeks(month, browsing.weeks().first);
     let initials = weeks[0].iter().map(|day| {
@@ -198,7 +247,8 @@ enum Stands {
     Outside,
     /// One of the month's own days, shaded by how busy it is.
     Plain,
-    /// The day listed beside the year, on the ground the kit marks a chosen row with.
+    /// The day listed beside the year: on the ground the kit marks a chosen row with, or, shaded by
+    /// how busy it is, ringed, as that ground would look a quieter day's.
     Listed,
     /// Today, in a circle of the signal colour.
     Today,
@@ -214,21 +264,24 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
     if stands == Stands::Outside {
         return cell.a11y_hidden().child(number.font(layout.number(k.ty.ui)).color(k.c.text_faint));
     }
+    let shade = match stands {
+        Stands::Today => None,
+        _ => Heat::of(events).map(|heat| k.c.bg_accent.alpha(heat.alpha())),
+    };
     let (font, ink) = match stands {
         Stands::Today => (k.ty.ui_medium, k.c.white),
-        _ if is_weekend(day) => (k.ty.ui, k.c.text_muted),
+        // Quieter by its weight alone on a shade, which a grey would sink into.
+        _ if is_weekend(day) => (k.ty.ui, if shade.is_some() { k.c.text_base } else { k.c.text_muted }),
         _ => (k.ty.ui_medium, k.c.text_base),
     };
     let side = layout.circle();
     let circle = el().size(side, side).radius(side / 2.0).center().child(number.font(layout.number(font)).color(ink));
-    let circle = match stands {
-        Stands::Today => circle.fill(scheme.signal),
-        Stands::Listed => circle.fill(k.c.pressed),
-        Stands::Plain => match Heat::of(events) {
-            Some(heat) => circle.fill(k.c.bg_accent.alpha(heat.alpha())).group_fill(k.c.hover),
-            None => circle.group_fill(k.c.hover),
-        },
-        Stands::Outside => circle,
+    let circle = match (stands, shade) {
+        (Stands::Today, _) => circle.fill(scheme.signal),
+        (Stands::Listed, None) => circle.fill(k.c.pressed),
+        (Stands::Listed, Some(shade)) => circle.fill(shade).border(LISTED_RING, k.c.text_base),
+        (_, None) => circle.group_fill(k.c.hover),
+        (_, Some(shade)) => circle.fill(shade).group_fill(over(k.c.hover, shade)),
     };
     let cell = match events {
         0 => cell,
@@ -238,13 +291,28 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
     cell.key(format!("year-{day}"))
         .hover_group()
         .role("button")
-        .label(when::weekday_and_date(day))
+        .label(when::spoken_day(day, stands == Stands::Today))
         .child(circle)
-        .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().list_day(day))
-        .on_double_press(move |host: &mut H| {
-            show(host, Kind::Day);
-            host.calendar_half_mut().browsing_mut().go_to(day);
+        .on_press(move |host: &mut H, tx: &mut Tx| {
+            let half = host.calendar_half_mut();
+            half.browsing_mut().list_day(day);
+            half.day_press =
+                tx.press_point().map(|point| DayPress { day, at: point.window(), when: rune::time::now() });
         })
+}
+
+/// Shows the day pressed last once `button`, going down anywhere in the window, makes that a double
+/// press; what is under it is not pressed.
+fn open_doubled<H: CalendarHost>(host: &mut H, button: PointerButton, at: PointerEvent, tx: &mut Tx) {
+    let first = host.calendar_half_mut().day_press.take();
+    let doubled = |first: &DayPress| first.doubled_by(at.window(), tx.double_click_interval());
+    match first.filter(|first| button == PointerButton::Primary && doubled(first)) {
+        Some(DayPress { day, .. }) => {
+            tx.cancel_pointer();
+            show_on(host, Kind::Day, day);
+        }
+        None => tx.live_only(),
+    }
 }
 
 #[cfg(test)]

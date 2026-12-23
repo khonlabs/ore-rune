@@ -64,17 +64,35 @@ fn the_schedule_lists_four_weeks_from_the_day_and_steps_right_beside_them() {
 }
 
 #[test]
-fn steps_move_by_the_views_own_length_and_keep_within_shorter_months() {
-    assert_eq!(stepped(wednesday(), -1, Kind::Day), date(2026, 12, 8));
-    assert_eq!(stepped(wednesday(), 2, Kind::Week), date(2026, 12, 23));
-    assert_eq!(stepped(date(2027, 1, 31), 1, Kind::Month), date(2027, 2, 28));
-    assert_eq!(stepped(date(2028, 2, 29), 1, Kind::Year), date(2029, 2, 28));
-    assert_eq!(stepped(wednesday(), 1, Kind::Schedule), date(2027, 1, 6));
+fn steps_move_by_the_views_own_length() {
+    let stepped = |kind, steps| Page::new(kind, wednesday(), SUNDAY_WEEKS).stepped(steps).anchor();
+    assert_eq!(stepped(Kind::Day, -1), date(2026, 12, 8));
+    assert_eq!(stepped(Kind::Week, 2), date(2026, 12, 23));
+    assert_eq!(stepped(Kind::Month, 1), date(2027, 1, 9));
+    assert_eq!(stepped(Kind::Year, -1), date(2025, 12, 9));
+    assert_eq!(stepped(Kind::Schedule, 1), date(2027, 1, 6));
 
     let week = Page::new(Kind::Week, wednesday(), WORK_WEEKS);
     let next = week.stepped(1);
     assert_eq!((next.first(), next.last()), (date(2026, 12, 14), date(2026, 12, 18)));
     assert_eq!(next.weeks(), WORK_WEEKS, "a step makes its page the same way");
+}
+
+#[test]
+fn a_step_past_a_shorter_month_comes_back_to_the_day_the_person_went_to() {
+    let walked = |kind, from, steps: &[i32]| {
+        let mut page = Page::new(kind, from, SUNDAY_WEEKS);
+        let step = |&steps: &i32| {
+            page = page.stepped(steps);
+            page.anchor()
+        };
+        steps.iter().map(step).collect::<Vec<_>>()
+    };
+    let (january, february) = (date(2027, 1, 31), date(2027, 2, 28));
+    assert_eq!(walked(Kind::Month, january, &[1, -1, 1, 1]), [february, january, february, date(2027, 3, 31)]);
+    let years = [date(2029, 2, 28), date(2032, 2, 29)];
+    assert_eq!(walked(Kind::Year, date(2028, 2, 29), &[1, 3]), years, "a leap day");
+    assert_eq!(walked(Kind::Month, february, &[1]), [date(2027, 3, 28)], "the 28th is the day gone to");
 }
 
 #[test]

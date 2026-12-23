@@ -95,6 +95,14 @@ fn press_key(rt: &mut Runtime<Host>, key: Key) {
     settle(rt);
 }
 
+/// Presses the button keyed `key` as the keyboard does, wherever its list is scrolled.
+fn press_button(rt: &mut Runtime<Host>, key: &str) {
+    let key = key.to_owned();
+    rt.update(|_, tx| tx.focus(key.as_str(), true));
+    settle(rt);
+    press_key(rt, Key::Text(" ".to_owned()));
+}
+
 #[test]
 fn a_press_on_an_event_hangs_its_details_beside_it() {
     let mut rt = with_planning(Kind::Week);
@@ -140,6 +148,27 @@ fn the_details_say_how_to_join_where_it_is_who_comes_and_when_reminders_come() {
 }
 
 #[test]
+fn a_long_guest_list_unfolds_to_everyone_and_folds_again() {
+    let mut host = host(Kind::Week);
+    let guests =
+        (1..=12).map(|n| Attendee { name: Some(format!("Guest {n}")), ..Attendee::new(format!("g{n}@x.example")) });
+    let event = Event { attendees: guests.collect(), ..planning() };
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![event], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    click(&mut rt, &planning_block());
+    assert!(shows(&rt, "Guest 8") && !shows(&rt, "Guest 9"));
+    let guest = rt.elements().into_iter().find(|shown| shown.label.as_deref() == Some("Guest 1, Awaiting"));
+    assert_eq!(guest.and_then(|guest| guest.help).as_deref(), Some("Guest 1\ng1@x.example"));
+
+    let fold = format!("{KEY}-guests-fold");
+    assert!(shows(&rt, "Show 4 More"));
+    press_button(&mut rt, &fold);
+    assert!(shows(&rt, "Guest 12"), "{:?}", texts(&rt));
+    press_button(&mut rt, &fold);
+    assert!(!shows(&rt, "Guest 9") && shows(&rt, "Show 4 More"));
+}
+
+#[test]
 fn escape_closes_the_details_and_the_event_stays_picked() {
     let mut rt = with_planning(Kind::Week);
     click(&mut rt, &planning_block());
@@ -153,10 +182,11 @@ fn escape_closes_the_details_and_the_event_stays_picked() {
 fn a_press_on_another_event_shows_its_details_and_one_on_an_empty_hour_lets_go() {
     let mut rt = with_planning(Kind::Week);
     click(&mut rt, &planning_block());
-    click(&mut rt, &when::event_key(&id(TEAM, "Offsite")));
+    click(&mut rt, &when::event_key_on(&id(TEAM, "Offsite"), date(2026, 12, 10)));
     assert_eq!(rt.state.half.browsing().details(), Some(&id(TEAM, "Offsite")));
     assert!(shows(&rt, "Offsite") && !shows(&rt, "Join with Google Meet"));
-    let (bar, details) = (element(&rt, &when::event_key(&id(TEAM, "Offsite"))).rect, element(&rt, KEY).rect);
+    let (bar, details) =
+        (element(&rt, &when::event_key_on(&id(TEAM, "Offsite"), date(2026, 12, 10))).rect, element(&rt, KEY).rect);
     assert!(details[1] >= bar[1] + bar[3], "under a bar across days: {bar:?} {details:?}");
 
     click(&mut rt, "hours-2026-12-13");
@@ -210,6 +240,39 @@ fn a_place_written_as_a_mail_address_writes_to_it() {
         rt.state.opened.iter().map(Href::as_str).collect::<Vec<_>>(),
         ["mailto:desk@ore.example?subject=Planning"]
     );
+}
+
+#[test]
+fn a_place_that_gives_an_address_and_more_shows_both_and_its_address_is_a_link() {
+    let mut host = host(Kind::Week);
+    let location = "https://zoom.example/j/123 (Room 5, 25th floor)".to_owned();
+    let planning = Event { location: location.clone(), ..planning() };
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    click(&mut rt, &planning_block());
+    assert!(shows(&rt, &location), "{:?}", texts(&rt));
+    press_link(&mut rt, "https://zoom.example/j/123");
+    click(&mut rt, &format!("{KEY}-map"));
+    let opened: Vec<&str> = rt.state.opened.iter().map(Href::as_str).collect();
+    assert_eq!(opened[0], "https://zoom.example/j/123");
+    assert!(opened[1].ends_with("%28Room%205%2C%2025th%20floor%29"), "{opened:?}");
+}
+
+#[test]
+fn an_address_longer_than_a_line_goes_on_under_itself_wherever_the_details_write_one() {
+    let address = format!("https://docs.example.com/{}", "document".repeat(20));
+    // The organizer of an event of a shared calendar is the calendar itself.
+    let calendar = Person { email: Some(format!("{}@group.example", "c0de".repeat(32))), name: None, is_self: false };
+    let planning =
+        Event { location: format!("Room 5 {address}"), details: address, organizer: Some(calendar), ..planning() };
+    let mut host = host(Kind::Week);
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    click(&mut rt, &planning_block());
+    for part in ["place", "notes", "calendar"] {
+        let height = element(&rt, &format!("{KEY}-{part}")).rect[3];
+        assert!(height > 80.0, "the {part} on lines enough to show it whole: {height}");
+    }
 }
 
 /// Presses the link that reads `words`.

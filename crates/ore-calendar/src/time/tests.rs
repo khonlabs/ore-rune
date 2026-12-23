@@ -99,3 +99,28 @@ fn instance_keys_read_back_and_starts_order_days_among_moments() {
     assert!(day < midnight && midnight < moment);
     assert!(InstanceStart::Day(date(2026, 10, 25)) < midnight);
 }
+
+#[test]
+fn a_series_given_another_zone_is_at_the_time_given_on_that_zones_clock_all_year() {
+    let (new_york, london) = (zone("America/New_York"), zone("Europe/London"));
+    // Daily at 09:00 in New York from 1 March 2026; the instance of 20 March, once New York's clocks
+    // have gone forward and London's haven't, made 14:00 in London, an hour later.
+    let series = EventTime::timed(at("2026-03-01T14:00:00Z"), at("2026-03-01T15:00:00Z"), Some("America/New_York"));
+    let instance = series.moved_to(InstanceStart::Day(date(2026, 3, 20)), &new_york);
+    let moved = EventTime::timed(at("2026-03-20T14:00:00Z"), at("2026-03-20T15:00:00Z"), Some("Europe/London"));
+    let first = series.moved_by(&instance, &moved, &new_york);
+    assert_eq!(first, EventTime::timed(at("2026-03-01T14:00:00Z"), at("2026-03-01T15:00:00Z"), Some("Europe/London")));
+    let summer = first.moved_to(InstanceStart::Day(date(2026, 7, 1)), &london);
+    assert_eq!(summer.window(&london).start, at("2026-07-01T13:00:00Z"), "14:00 in London in July too");
+}
+
+#[test]
+fn a_series_made_longer_from_the_instance_the_clocks_moved_keeps_its_time_of_day() {
+    let new_york = zone("America/New_York");
+    // Daily at 02:30, which 8 March 2026 skips: that day's instance is at 03:30.
+    let series = EventTime::timed(at("2026-03-06T07:30:00Z"), at("2026-03-06T08:00:00Z"), Some("America/New_York"));
+    let skipped = series.moved_to(InstanceStart::Day(date(2026, 3, 8)), &new_york);
+    let longer = EventTime::timed(at("2026-03-08T07:30:00Z"), at("2026-03-08T08:30:00Z"), Some("America/New_York"));
+    let first = EventTime::timed(at("2026-03-06T07:30:00Z"), at("2026-03-06T08:30:00Z"), Some("America/New_York"));
+    assert_eq!(series.moved_by(&skipped, &longer, &new_york), first);
+}

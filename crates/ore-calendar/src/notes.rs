@@ -7,14 +7,16 @@
 //! A line break written into notes in HTML still breaks the line, as Google Calendar shows it;
 //! other runs of spaces are one space, as in a browser. Text in angle brackets that is no tag
 //! stays as written, and web addresses and phone numbers written out become links. One pass over
-//! the notes, however they are crafted.
+//! the notes, however they are crafted. An editor changes their words as [`Notes`].
 
 use std::ops::Range;
 
 use ore_core::document::{Href, LinkSpan, Style, Styled, Text, Weight, phone_numbers, web_addresses};
 
+mod edited;
 mod markup;
 
+pub use edited::Notes;
 use markup::{Piece, Pieces, Tag};
 
 /// `notes` as a person reads them: their words laid out in lines, with their styles and links.
@@ -23,6 +25,12 @@ pub fn read(notes: &str) -> Text {
     let written_out = written_out(&words, &links);
     links.extend(written_out);
     Text::new(words, styles, links)
+}
+
+/// `words` as they stand, the web addresses and phone numbers written out in them links: an event's
+/// place, which calendars keep as plain text.
+pub fn linked(words: &str) -> Text {
+    Text::new(words.to_owned(), Vec::new(), written_out(words, &[]))
 }
 
 /// The words of `notes` alone, laid out as [`read`] lays them out: what a search looks through.

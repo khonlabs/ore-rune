@@ -62,6 +62,7 @@ use ore_core::search::{BodyHits, Needle};
 use ore_core::{Body, Changes, MessageId, Queued, Saved};
 use rusqlite::Connection;
 
+pub use calendar::Unreadable;
 use holding::Hold;
 
 /// How long a write waits on another program holding the file (a backup, say) before it fails.
@@ -229,9 +230,24 @@ impl Database {
     }
 
     /// Every calendar kept, as a calendar store is [loaded](ore_calendar::CalendarStore::load)
-    /// from. Read apart from the mail, so calendars that can't be read keep no one from it.
-    pub fn load_calendars(&self) -> Result<SavedCalendars, Error> {
-        calendar::load(&self.connection)
+    /// from. Read apart from the mail, so calendars that can't be read keep no one from it. What
+    /// can't be read of them is let go of, here and in the file, for its service to be asked for it
+    /// again, and told beside them.
+    pub fn load_calendars(&mut self) -> Result<(SavedCalendars, Option<Unreadable>), Error> {
+        let (saved, unreadable) = calendar::load(&self.connection)?;
+        if unreadable.is_some() {
+            // Should it stay in the file, what is read again is written over it, or the next run
+            // lets go of it.
+            self.replace_calendars(&saved).ok();
+        }
+        Ok((saved, unreadable))
+    }
+
+    fn replace_calendars(&mut self, saved: &SavedCalendars) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        calendar::replace(&tx, saved)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Forgets every calendar and all that goes with them, for each to be read from its service

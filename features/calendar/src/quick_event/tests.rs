@@ -8,7 +8,8 @@ use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, row};
 use super::*;
 use crate::header::{NEW_EVENT_BUTTON, new_event_button};
 use crate::keys::{Command, run};
-use crate::tests::{Host, OWN, at, click, host, settle, shown, shows};
+use crate::tests::{Host, OWN, at, click, element, host, settle, shown, shows, today};
+use crate::when::event_key_on;
 
 /// The toolbar's + over the page, and what the calendar lays over them.
 fn view(host: &Host, cx: &mut Cx<Host>) -> El {
@@ -72,6 +73,20 @@ fn return_adds_the_event_and_shows_its_details_where_the_page_has_it() {
 }
 
 #[test]
+fn an_event_at_an_hour_out_of_sight_comes_whole_into_sight_its_details_clear_of_the_notice_of_it() {
+    for kind in [Kind::Day, Kind::Week] {
+        let mut rt = typed(kind, "Dinner today 20:00");
+        press(&mut rt, Key::Enter);
+        let added = titled(&rt, "Dinner")[0].id();
+        let [_, top, _, tall] = element(&rt, "hours").rect;
+        let [_, y, _, height] = element(&rt, &event_key_on(&added, today())).rect;
+        assert!(y >= top && y + height <= top + tall, "{kind:?}: {y} {height} in {top} {tall}");
+        let [_, y, _, height] = element(&rt, crate::details::KEY).rect;
+        assert!(y + height <= rt.viewport().1 - crate::details::FOOT, "{kind:?}: {y} {height}");
+    }
+}
+
+#[test]
 fn an_event_off_the_page_shows_on_its_day() {
     let mut rt = typed(Kind::Week, "Dentist Dec 21 at 9am");
     press(&mut rt, Key::Enter);
@@ -93,6 +108,29 @@ fn a_day_alone_adds_a_whole_day_and_thai_reads_too() {
     press(&mut rt, Key::Enter);
     let added = titled(&rt, "ประชุมทีม");
     assert_eq!(added[0].time.window(&TimeZone::UTC).start, at("2026-12-10T14:00:00Z"));
+}
+
+#[test]
+fn what_repeats_says_so_and_is_added_as_a_series() {
+    let mut rt = typed(Kind::Week, "Retro every Friday 9-9:15am until Dec 25");
+    assert!(shows(&rt, "Friday 11 December · 09:00 – 09:15 · Weekly on Friday, until 25 December 2026"));
+    press(&mut rt, Key::Enter);
+    let starts: Vec<_> = titled(&rt, "Retro").iter().map(|added| added.time.window(&TimeZone::UTC).start).collect();
+    let fridays = ["2026-12-11T09:00:00Z", "2026-12-18T09:00:00Z", "2026-12-25T09:00:00Z"].map(at);
+    assert_eq!(starts, fridays);
+}
+
+#[test]
+fn one_that_repeats_shows_the_details_of_its_first() {
+    for (words, title) in [("Retro every Friday 9am", "Retro"), ("Bins every Friday", "Bins")] {
+        for kind in [Kind::Week, Kind::Month, Kind::Schedule] {
+            let mut rt = typed(kind, words);
+            press(&mut rt, Key::Enter);
+            let first = titled(&rt, title)[0].id();
+            assert_eq!(rt.state.half.browsing().details(), Some(&first), "{kind:?}: {words}");
+            assert!(shown(&rt, crate::details::KEY), "{kind:?}: {words}");
+        }
+    }
 }
 
 #[test]

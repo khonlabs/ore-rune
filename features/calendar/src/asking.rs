@@ -7,8 +7,9 @@
 //! or settles the change, which [`step`] gives back for the host to make.
 
 use ore_calendar::draft::{Draft, Save};
-use ore_calendar::event::{EventId, Response};
+use ore_calendar::event::{Event as CalendarEvent, EventId, Response, Series};
 use ore_calendar::intent::{CalendarIntent, Scope};
+use ore_calendar::layout::days_of;
 use ore_ui::{Scheme, space};
 use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, Dialog};
@@ -32,8 +33,9 @@ pub(crate) enum Pending {
 impl Pending {
     /// The scopes the person chooses from, in the order the question offers them: an answer goes
     /// to one event or to the whole series, as Google Calendar answers; a change to how a series
-    /// repeats reaches this event and those after it, or all of them; a series moves whole, and a
-    /// new event is one of its own.
+    /// repeats reaches this event and those after it, or all of them; a series moves whole, which
+    /// is asked all the same, as the person opened one event of it; and a new event is one of its
+    /// own.
     fn scopes(&self) -> &'static [Scope] {
         const EVERY: &[Scope] = &[Scope::ThisEvent, Scope::ThisAndFollowing, Scope::AllEvents];
         match self {
@@ -52,6 +54,7 @@ impl Pending {
         match self {
             Self::Delete(_) => "Delete this event only, or every event in the series?",
             Self::Respond(..) => "Answer for this event only, or for every event in the series?",
+            Self::Save(Save::Move { .. }) => "Move every event in the series to the other calendar?",
             Self::Save(_) => "Change this event only, or every event in the series?",
         }
     }
@@ -79,11 +82,11 @@ impl Pending {
                 CalendarIntent::Respond { target, response, comment: None }
             }
             Self::Save(Save::Create(event)) => CalendarIntent::Create { event, notify },
-            Self::Save(Save::Update { occurrence, changes }) => {
-                CalendarIntent::Update { occurrence, scope, changes: *changes, notify }
+            Self::Save(Save::Update { occurrence, seen, changes }) => {
+                CalendarIntent::Update { occurrence, seen: Some(seen), scope, changes: *changes, notify }
             }
-            Self::Save(Save::Move { occurrence, to, changes }) => {
-                CalendarIntent::Move { occurrence, to, changes: *changes, notify }
+            Self::Save(Save::Move { occurrence, seen, to, changes }) => {
+                CalendarIntent::Move { occurrence, seen: Some(seen), to, changes: *changes, notify }
             }
         }
     }
@@ -131,11 +134,11 @@ pub(crate) fn step(asking: &mut Asking, event: Event) -> Option<CalendarIntent> 
     match (std::mem::take(asking), event) {
         (_, Event::Start { pending, repeats, guests }) => {
             let then_notify = guests && pending.notify_question().is_some();
-            if repeats && pending.scopes().len() > 1 {
+            if repeats {
                 *asking = Asking::Scope { pending, then_notify };
                 None
             } else if then_notify {
-                // A single event is changed whole, whatever the scope, and a series moves whole.
+                // A single event is changed whole, whatever the scope.
                 *asking = Asking::Notify { pending, scope: Scope::AllEvents };
                 None
             } else {
@@ -160,25 +163,55 @@ pub(crate) fn step(asking: &mut Asking, event: Event) -> Option<CalendarIntent> 
     }
 }
 
-/// Moves the calendar's questions on by `event`, and makes the change once it is settled: a
-/// deleted event is no longer picked, and the editor closes on the event it saved or deleted. A
-/// change refused leaves both as they were: the editor keeps what was written in it, as the
-/// person is told why, say the event was deleted elsewhere meanwhile.
+/// Moves the calendar's questions on by `event`, and makes the change once it is settled: an event
+/// added is picked where the page shows it, a deleted one no longer is, one changed stays picked
+/// with its details as they were, and the editor closes on the event it saved or deleted. A change
+/// refused leaves both as they were: the editor keeps what was written in it, as the person is told
+/// why, say the event was deleted elsewhere meanwhile.
 pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     let half = host.calendar_half_mut();
     let Some(intent) = step(&mut half.asking, event) else { return };
     let deletes = matches!(intent, CalendarIntent::Delete { .. });
+    let added = match &intent {
+        CalendarIntent::Create { event, .. } => {
+            let (first, _) = days_of(&event.time, half.zone());
+            half.browsing().page().contains(first).then(|| first_occurrence(event))
+        }
+        _ => None,
+    };
     let closes_editor = half.editor.is_done_by(&intent);
     if !host.change_calendars(intent) {
         return;
     }
     let half = host.calendar_half_mut();
-    if deletes {
-        half.browsing_mut().pick(None);
+    if deletes || added.is_some() {
+        half.browsing_mut().pick(added);
     }
     if closes_editor {
         half.editor.done();
     }
+}
+
+/// Lets go of the question about deleting an event, or answering its invitation, once the event is
+/// gone, as its menu and its details go: nothing is left to do. One about what was written in the
+/// editor stays, for saving to say that the event is gone.
+pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
+    let gone = match &host.calendar_half().asking {
+        Asking::Scope { pending, .. } | Asking::Notify { pending, .. } => match pending {
+            Pending::Delete(id) | Pending::Respond(id, _) => host.calendars().occurrence(id).is_none(),
+            Pending::Save(_) => false,
+        },
+        Asking::Nothing => false,
+    };
+    if gone {
+        host.calendar_half_mut().asking = Asking::Nothing;
+    }
+}
+
+/// The first time a new `event` happens: the event itself, or a series' first instance.
+pub(crate) fn first_occurrence(event: &CalendarEvent) -> EventId {
+    let repeats = matches!(event.series, Series::Recurring(_));
+    EventId { instance: repeats.then(|| event.time.instance_start()), ..event.id() }
 }
 
 /// The question waiting, as a dialog over the window.

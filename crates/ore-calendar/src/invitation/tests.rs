@@ -261,3 +261,93 @@ fn an_answer_to_one_instance_names_the_instance() {
             .is_none()
     );
 }
+
+#[test]
+fn a_zone_id_that_ends_in_a_zones_name_or_whose_definition_says_it_is_that_zone() {
+    let nine = |zone: &str| time_of(&format!("DTSTART;TZID={zone}:20260707T090000\r\nDURATION:PT1H\r\n"));
+    let new_york = nine("America/New_York");
+    assert_eq!(nine("/freeassociation.sourceforge.net/America/New_York"), new_york);
+    assert_eq!(nine("/mozilla.org/20070129_1/America/Argentina/Buenos_Aires"), nine("America/Argentina/Buenos_Aires"));
+
+    let located = with_event("DTSTART;TZID=Eastern:20260707T090000\r\nDURATION:PT1H\r\n").replace(
+        "BEGIN:VEVENT",
+        "BEGIN:VTIMEZONE\r\nTZID:Eastern\r\nX-LIC-LOCATION:America/New_York\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT",
+    );
+    assert_eq!(Invitation::read(&located, &bangkok()).unwrap().time, new_york);
+}
+
+#[test]
+fn a_zone_only_named_as_windows_names_it_is_that_zone_and_one_defined_is_what_it_defines() {
+    let nine = with_event("DTSTART;TZID=W. Europe Standard Time:20260707T090000\r\nDURATION:PT1H\r\n");
+    let summer = EventTime::timed(at("2026-07-07T07:00:00Z"), at("2026-07-07T08:00:00Z"), Some("Europe/Berlin"));
+    assert_eq!(Invitation::read(&nine, &bangkok()).unwrap().time, summer);
+
+    let definition = "BEGIN:VTIMEZONE\r\nTZID:W. Europe Standard Time\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\n\
+TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT";
+    let defined = Invitation::read(&nine.replace("BEGIN:VEVENT", definition), &bangkok()).unwrap();
+    assert_eq!(defined.time, EventTime::timed(at("2026-07-07T08:00:00Z"), at("2026-07-07T09:00:00Z"), None));
+}
+
+#[test]
+fn times_without_a_zone_are_in_the_calendars_own_when_it_says_one() {
+    let floating = with_event("DTSTART:20260707T090000\r\nDURATION:PT1H\r\n");
+    let own = floating.replace("BEGIN:VEVENT", "X-WR-TIMEZONE:Europe/Berlin\r\nBEGIN:VEVENT");
+    let expected = EventTime::timed(at("2026-07-07T07:00:00Z"), at("2026-07-07T08:00:00Z"), Some("Europe/Berlin"));
+    assert_eq!(Invitation::read(&own, &bangkok()).unwrap().time, expected);
+}
+
+#[test]
+fn midnights_of_an_event_exchange_marks_as_all_day_are_its_days() {
+    let lines = "X-MICROSOFT-CDO-ALLDAYEVENT:TRUE\r\nRECURRENCE-ID;TZID=Asia/Tokyo:20261207T000000\r\n\
+DTSTART;TZID=Asia/Tokyo:20261207T000000\r\nDTEND;TZID=Asia/Tokyo:20261209T000000\r\n";
+    let invitation = Invitation::read(&with_event(lines), &bangkok()).unwrap();
+    assert_eq!(invitation.time, EventTime::AllDay { start: date(2026, 12, 7), end: date(2026, 12, 9) });
+    assert_eq!(invitation.instance, Some(InstanceStart::Day(date(2026, 12, 7))));
+    let timed = Invitation::read(&with_event(&lines.replace("TRUE", "FALSE")), &bangkok()).unwrap();
+    assert!(!timed.time.is_all_day());
+}
+
+#[test]
+fn a_cancellation_that_says_only_which_instance_is_about_that_instance() {
+    let cancel = with_event("RECURRENCE-ID:20261214T020000Z\r\n").replace("REQUEST", "CANCEL");
+    let invitation = Invitation::read(&cancel, &bangkok()).unwrap();
+    let start = at("2026-12-14T02:00:00Z");
+    assert_eq!((invitation.instance, invitation.cancelled), (Some(InstanceStart::At(start)), true));
+    assert_eq!(invitation.time, EventTime::timed(start, start, None));
+}
+
+#[test]
+fn a_file_of_several_events_counts_the_others_but_not_a_series_changed_instances() {
+    let event = |uid: &str, more: &str| {
+        format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261207T020000Z\r\n{more}END:VEVENT\r\n")
+    };
+    let others = |events: &[String]| {
+        let text = format!("BEGIN:VCALENDAR\r\n{}END:VCALENDAR\r\n", events.concat());
+        Invitation::read(&text, &bangkok()).unwrap().others
+    };
+    assert_eq!(others(&[event("out", ""), event("back", ""), event("hotel", "")]), 2);
+    let changed = event("s1", "RECURRENCE-ID:20261214T020000Z\r\n");
+    assert_eq!(others(&[event("s1", "RRULE:FREQ=WEEKLY\r\n"), changed]), 0);
+}
+
+#[test]
+fn an_answer_keeps_a_quoted_name_and_leaves_out_an_end_that_is_no_later_than_the_start() {
+    let text = with_event("DTSTART:20261214T020000Z\r\nORGANIZER;CN=^'Boss^':mailto:ploy@example.com\r\n");
+    let invitation = Invitation::read(&text, &bangkok()).unwrap();
+    let guest = Attendee { name: Some("Nok \"NK\" Chaiyo".to_owned()), ..Attendee::new("nok@example.com") };
+    let reply = invitation.reply(&guest, Response::Accepted, None, at("2026-12-06T10:30:00Z")).unwrap();
+    let event = &parse(&reply).unwrap().components[0];
+    assert_eq!(event.property("ORGANIZER").unwrap().param_value("CN"), Some("\"Boss\""));
+    assert_eq!(event.property("ATTENDEE").unwrap().param_value("CN"), Some("Nok \"NK\" Chaiyo"));
+    assert!(event.property("DTSTART").is_some() && event.property("DTEND").is_none());
+}
+
+#[test]
+fn a_series_in_a_zone_the_invitation_defines_counts_its_days_there() {
+    let text = "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Far\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\n\
+TZOFFSETFROM:-1000\r\nTZOFFSETTO:-1000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:e1\r\n\
+DTSTART;TZID=Far:20261206T200000\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let invitation = Invitation::read(text, &bangkok()).unwrap();
+    let repeats = crate::describe::invitation_repeats(&invitation);
+    assert_eq!(repeats.as_deref(), Some("Weekly on Sunday"), "Monday in Bangkok already");
+}

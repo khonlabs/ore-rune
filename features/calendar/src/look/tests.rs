@@ -6,7 +6,7 @@ use ore_calendar::time::Window;
 use ore_ui::{Contrast, PaneStyle, Theme};
 
 use super::*;
-use crate::tests::{ACCOUNT, OWN, invited, meeting, now, store};
+use crate::tests::{ACCOUNT, OWN, contrast, invited, meeting, now, store};
 
 /// The event titled `title` in December 2026 and January 2027.
 fn occurrence(store: &CalendarStore, title: &str) -> Occurrence {
@@ -157,12 +157,6 @@ fn an_events_words_read_whatever_its_colour_and_however_far_it_steps_back() {
     assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
 
-/// How far `ink` stands out from `on`, as WCAG counts it.
-fn contrast(ink: Color, on: Color) -> f32 {
-    let (ink, on) = (ink.luminance(), on.luminance());
-    (ink.max(on) + 0.05) / (ink.min(on) + 0.05)
-}
-
 #[test]
 fn an_event_has_an_edge_once_it_is_on_the_calendar() {
     let answered = |answer| Look { answer, ..look(&store(), "Late call", false) };
@@ -248,5 +242,15 @@ fn the_stripes_cover_half_the_tile_and_run_on_into_the_next() {
         for x in 0..side {
             assert_eq!(alpha(x, y), alpha(x + 1, y + side - 1), "a band goes on diagonally across ({x}, {y})");
         }
+    }
+}
+
+#[test]
+fn a_grey_calendar_stays_grey_on_a_light_window_and_stands_out_from_it() {
+    for grey in [0xE1E1E1, 0xC2C2C2, 0x616161, 0x000000] {
+        let color = shown(srgb(grey), false);
+        let [r, g, b] = encoded(color);
+        assert!((r - g).abs() < 0.01 && (g - b).abs() < 0.01, "{grey:06X}: {:?}", [r, g, b]);
+        assert!(contrast(color, Color::WHITE) >= 2.5, "{grey:06X}: {:?}", [r, g, b]);
     }
 }

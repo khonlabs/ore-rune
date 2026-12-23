@@ -1,4 +1,4 @@
-use jiff::civil::{Weekday, date, datetime};
+use jiff::civil::{Date, Weekday, date, datetime};
 
 use super::{Ends, Frequency, NthWeekday, Rule, Until};
 
@@ -84,4 +84,28 @@ fn rules_that_repeat_within_a_day_or_dont_make_sense_are_refused_saying_why() {
 fn a_part_named_in_other_letters_is_refused_not_cut_inside_a_letter() {
     assert_eq!(refused("FREQ=DAILY;€X=1"), "“€X” isn’t a part of a recurrence rule");
     assert_eq!(refused("FREQ=DAILY;xé=1"), "“xé” isn’t a part of a recurrence rule");
+}
+
+/// The first dates `written` gives a series that starts on `start`.
+fn dates(written: &str, start: Date, count: usize) -> Vec<Date> {
+    read(written).dates(start).take(count).collect()
+}
+
+#[test]
+fn each_part_of_a_yearly_rule_narrows_what_the_others_name() {
+    let start = date(2026, 1, 1);
+    // The first Friday of the year, only when it is a 1st or a 2nd.
+    let first_friday = dates("FREQ=YEARLY;BYMONTHDAY=1,2;BYDAY=1FR", start, 4);
+    assert_eq!(first_friday, [start, date(2026, 1, 2), date(2027, 1, 1), date(2032, 1, 2)]);
+    // A day of week 20 that is the 15th of a month.
+    let in_a_week = dates("FREQ=YEARLY;BYWEEKNO=20;BYMONTHDAY=15", start, 3);
+    assert_eq!(in_a_week, [start, date(2026, 5, 15), date(2028, 5, 15)]);
+}
+
+#[test]
+fn a_leap_day_on_a_chosen_weekday_comes_round_however_long_it_takes() {
+    // Sunday 29 February 2032, then 2060, 2088 and, past 2100, which has none, 2128.
+    let sundays = dates("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;BYDAY=SU", date(2032, 2, 29), 4);
+    assert_eq!(sundays, [2032, 2060, 2088, 2128].map(|year| date(year, 2, 29)));
+    assert_eq!(dates("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", date(2026, 2, 1), 9).len(), 1, "never again");
 }

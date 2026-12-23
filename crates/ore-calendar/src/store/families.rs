@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::calendar::CalendarId;
 use crate::event::{Event, EventId, Status};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Families {
     rows: HashMap<EventId, Arc<Event>>,
     /// Each family's rows, under the family's id.

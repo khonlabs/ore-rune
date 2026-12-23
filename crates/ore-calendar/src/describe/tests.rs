@@ -63,6 +63,16 @@ fn an_end_follows_the_pattern() {
 }
 
 #[test]
+fn a_rule_that_ends_before_the_series_time_that_day_ends_the_day_before() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    let until = |written: &str| describe(&written.parse::<Rule>().unwrap(), MONDAY.at(9, 0, 0, 0), &bangkok);
+    // Midnight in UTC is 07:00 in Bangkok, before that day's nine o'clock.
+    assert_eq!(until("FREQ=DAILY;UNTIL=20261231T000000Z"), "Daily, until 30 December 2026");
+    assert_eq!(until("FREQ=DAILY;UNTIL=20261231T020000Z"), "Daily, until 31 December 2026", "its last start");
+    assert_eq!(until("FREQ=DAILY;UNTIL=20261231"), "Daily, until 31 December 2026");
+}
+
+#[test]
 fn ordinals_and_lists_read_as_people_write_them() {
     assert_eq!([1, 5, -1, -2].map(ordinal), ["first", "fifth", "last", "second to last"]);
     assert_eq!([6, 11, 21, 22, 23, -3].map(ordinal), ["6th", "11th", "21st", "22nd", "23rd", "third to last"]);
@@ -85,6 +95,11 @@ fn an_event_says_how_it_repeats_or_that_it_is_part_of_a_series() {
     assert_eq!(repeats(&event, &zone).as_deref(), Some("Weekly on Monday, 4 times"));
     event.series = Series::Recurring(Recurrence { lines: vec!["RDATE:20261209T020000Z".to_owned()] });
     assert_eq!(repeats(&event, &zone).as_deref(), Some("Repeats"), "dates alone");
+    for more in ["RRULE:FREQ=WEEKLY;BYDAY=FR", "EXRULE:FREQ=WEEKLY;INTERVAL=2"] {
+        let lines = ["RRULE:FREQ=WEEKLY;BYDAY=MO", more].map(str::to_owned).to_vec();
+        event.series = Series::Recurring(Recurrence { lines });
+        assert_eq!(repeats(&event, &zone).as_deref(), Some(CUSTOM), "no one rule says it: {more}");
+    }
     event.series = Series::Instance { series: "standup".to_owned(), start: InstanceStart::At(start) };
     assert_eq!(repeats(&event, &zone).as_deref(), Some("Part of a series"));
 }
@@ -107,11 +122,12 @@ fn an_invitation_says_how_its_event_repeats_counting_in_the_zone_it_was_written_
         attendees: Vec::new(),
         recurrence: None,
         cancelled: false,
+        zone: TimeZone::get("America/New_York").unwrap(),
+        others: 0,
     };
-    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
-    assert_eq!(invitation_repeats(&invitation, &bangkok), None, "it happens once");
+    assert_eq!(invitation_repeats(&invitation), None, "it happens once");
     invitation.recurrence = Some(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY".to_owned()] });
-    assert_eq!(invitation_repeats(&invitation, &bangkok).as_deref(), Some("Weekly on Sunday"), "New York's day");
+    assert_eq!(invitation_repeats(&invitation).as_deref(), Some("Weekly on Sunday"), "New York's day");
     invitation.instance = Some(InstanceStart::At(start));
-    assert_eq!(invitation_repeats(&invitation, &bangkok).as_deref(), Some("Part of a series"));
+    assert_eq!(invitation_repeats(&invitation).as_deref(), Some("Part of a series"));
 }
