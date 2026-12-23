@@ -61,7 +61,8 @@ sources:
     `hours_on`; เกิน 12 ชั่วโมงเขียนป้ายเป็นระยะ), แถวละคน — You (`my_busy`) แล้วแขกแต่ละคน (key `you`, `guest-{email}`) เป็น
     แถบของวัน (`{row}-day`): เวลาไม่ว่างเป็นสีเน้นจาง, ไม่ได้แชร์เป็นลายทาง (`look::striped`, tooltip "Their calendar isn’t
     shared with you"), ยังไม่รู้เป็นแถบว่าง, เวลาของ event ตีกรอบทับ; ป้ายของแถบบอก assistive technology เป็นคำ ("Ploy Srisuk:
-    busy 09:00 – 10:00", "not shared", "free all day", "not known yet"). ใต้แถว (`suggestions`, สูงคงที่): loader ระหว่างถาม,
+    busy 09:00 – 10:00", "not shared", "free all day", "not known yet"). แขกมากกว่าที่หน้าต่างมีที่ให้: มีแต่แถวของคนที่เลื่อน ชั่วโมงข้างบนกับเวลาที่แนะนำ
+    ข้างล่างอยู่ในจอเสมอ. ใต้แถว (`suggestions`, สูงคงที่): loader ระหว่างถาม,
     เหตุผลเมื่อถามไม่ได้ (`role alert`), ไม่งั้น "Everyone is free" กับช่องแรกที่ทุกคนว่าง 4 ช่อง (`free_slots`; วันนี้ไม่ก่อน
     ตอนนี้; แขกที่ไม่แชร์ปฏิทินอาจไม่ว่าง หัวข้อจึงบอกแค่ที่รู้: `who_is_free`) เป็นปุ่ม pill (key `slot-{วินาที}`, ช่องที่ event อยู่เป็นปุ่มหลักและ pressed) หรือ "No time everyone is free in these
     hours." (วันก่อนวันนี้: "This day has passed."); กดแล้ว event ย้ายไปที่นั่น (`move_to`) โดย sheet อยู่ต่อให้ลองวันอื่นจน Done / Escape / ×. ท้าย: "Times show as
