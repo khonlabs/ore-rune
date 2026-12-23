@@ -2,6 +2,8 @@
 //! snapshots and UI work. Two accounts, so every view that spans accounts has something to span:
 //! a personal one filed in folders, and a work one with labels, as Gmail keeps mail.
 
+mod plenty;
+
 use jiff::Timestamp;
 
 use std::sync::Arc;
@@ -11,6 +13,8 @@ use crate::{
     Mailbox, MailboxId, MailboxRole, Message, NewMessage, Organization, OutgoingAttachment, Provider, Security, Server,
     Servers, Stamp, filename,
 };
+
+pub use plenty::plenty;
 
 /// Servers for an IMAP account in tests and scenes, which no test connects to.
 pub fn servers() -> Servers {

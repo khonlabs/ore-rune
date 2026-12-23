@@ -72,13 +72,45 @@ ore-feature-workspace = { path = "features/workspace" }
 # `[patch.crates-io]` entry, must use the same URL and the same `rev` (checked by
 # scripts/arch-check.sh). To bump: read `git show <rev>:Cargo.toml` in the Rune repo, align the
 # patch list with its `[patch.crates-io]`, replace the rev everywhere, run `cargo check`.
-rune = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
+# Its default features also bring what no part of Ore uses (video and sound, PDF pages, the browser), and
+# its tools for looking at an app (`devtools`), which only those who work on Ore want: ore-desktop's
+# `tools` feature, on unless a release leaves it out (wiki/tooling/size.md).
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
+  "aat",
+  "accessibility",
+  "animated",
+  "autohint",
+  "bmp",
+  "cpu-boot",
+  "dbus",
+  "desktop-shell",
+  "embedded-fonts",
+  "gif",
+  "hunspell",
+  "icc",
+  "ico",
+  "jpeg",
+  "json",
+  "layer-effects",
+  "macos-standard-menus",
+  "metal-backend",
+  "metal-wgsl-compiler",
+  "partial-damage",
+  "png",
+  "retained-paint",
+  "svg-raster",
+  "text-edit",
+  "tt-hinting",
+  "virtual-list",
+  "webp",
+  "x11",
+] }
 # Windows' registry, for what Ore registers beside its installer's entries (crates/ore-update).
-rune-core = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c", default-features = false }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 # Rune's self-updater: signed feed, verified download, swap and relaunch (crates/ore-update).
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "17a55c41e19014c720fa2f42746b84b18d28524c" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 
 # Shared external crates.
 base64 = "0.22"
@@ -146,17 +178,40 @@ opt-level = 3
 [profile.dev.package.rune-deflate]
 opt-level = 3
 
-# What ships: one optimised program.
+# What ships: one program, built for its size but for what runs in a tight loop, as Rune builds its own.
+# Less code to read from the disk and hold in memory, at no cost a person's hand can feel
+# (wiki/tooling/speed.md).
 [profile.release]
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 incremental = false
+strip = "symbols"
 
-# A release build in minutes, for looking at the app at full speed while iterating.
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+[profile.release.package.ore-layout]
+opt-level = 3
+[profile.release.package.rune-cpu-boot]
+opt-level = 3
+[profile.release.package.rune-layout]
+opt-level = 3
+[profile.release.package.rune-motion]
+opt-level = 3
+[profile.release.package.rune-paint]
+opt-level = 3
+[profile.release.package.rune-shape]
+opt-level = 3
+[profile.release.package.rune-svg]
+opt-level = 3
+
+# A release build in minutes, for looking at the app at full speed while iterating, with the names of
+# its functions for a profiler.
 [profile.release-quick]
 inherits = "release"
 lto = false
 codegen-units = 16
+strip = false
 
 # `rune dev` live function-body patching.
 [profile.rune-hot]

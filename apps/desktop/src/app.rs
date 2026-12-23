@@ -30,6 +30,8 @@ mod phone;
 mod prefs;
 mod quitting;
 mod random;
+#[cfg(test)]
+mod scale;
 mod scenes;
 mod scheduled;
 mod serving;
@@ -286,7 +288,7 @@ impl App {
     /// or changes the person's.
     pub fn new() -> Self {
         let web = Arc::new(Web::new());
-        if rune::is_headless() || asks_for_demo() {
+        if cfg!(debug_assertions) && (rune::is_headless() || asks_for_demo()) {
             // Starting clears away the saves cut off as Ore last closed: the demo's folders are its
             // own, for a save under way in the person's own Ore to go on.
             let mut app = Self::demo(web, AppDirs::new(DEMO_ID).as_ref().map(Folders::of));
@@ -765,7 +767,8 @@ impl Default for App {
     }
 }
 
-/// Whether this run asks for the demo: `--demo`, in a debug build.
+/// Whether this run asks for the demo: `--demo`, in a debug build. What ships has neither it nor the
+/// [`SCENES`], and leaves both out of its file.
 fn asks_for_demo() -> bool {
     cfg!(debug_assertions) && rune::extra_args().iter().any(|arg| arg == "--demo")
 }
