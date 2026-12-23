@@ -12,13 +12,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
 use ore_core::people::{Met, People};
 
 use crate::calendar::{Calendar, CalendarId, Palette, Settings};
-use crate::event::{Event, EventId, Series, Status};
+use crate::event::{Event, EventId, Status};
 use crate::occurrence::{self, Occurrence};
 use crate::request::{Request, RequestId, Work};
 use crate::search::Index;
@@ -30,6 +29,7 @@ mod journal;
 mod listing;
 mod overlay;
 mod requests;
+mod series;
 mod standing;
 
 #[cfg(test)]
@@ -191,12 +191,10 @@ impl CalendarStore {
         }
         let start = id.instance?;
         let series = self.event(&id.whole())?;
-        let Series::Recurring(recurrence) = &series.series else { return None };
         let zone = self.series_zone(series);
-        let moment = start.first_moment(&zone);
-        let around = Window::new(moment, moment.saturating_add(SignedDuration::from_secs(1)).unwrap_or(moment));
-        let makes = recurrence.starts(series.time.instance_start(), &zone, SignedDuration::ZERO, around);
-        makes.contains(&start).then(|| Occurrence::new(series.clone(), series.time.moved_to(start, &zone), Some(start)))
+        series
+            .makes(start, &zone)
+            .then(|| Occurrence::new(series.clone(), series.time.moved_to(start, &zone), Some(start)))
     }
 
     /// What happens in `window` on the shown calendars, as a day shows it, copies of one event on

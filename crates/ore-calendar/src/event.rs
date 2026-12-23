@@ -2,12 +2,12 @@
 //! changed or cancelled on its own. Shaped after Google Calendar's events, which carry the most of
 //! the calendars Ore talks to; what another calendar lacks stays at its default.
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::CalendarId;
 use crate::recurrence::Recurrence;
-use crate::time::{EventTime, InstanceStart};
+use crate::time::{EventTime, InstanceStart, Window};
 
 mod extras;
 mod people;
@@ -171,14 +171,28 @@ impl Event {
         changed
     }
 
+    /// Whether this is a series that makes an instance at `start` by its own rule and dates, counted
+    /// in `zone`: not one it leaves out, nor one past its end.
+    pub fn makes(&self, start: InstanceStart, zone: &TimeZone) -> bool {
+        let Series::Recurring(recurrence) = &self.series else { return false };
+        let moment = start.first_moment(zone);
+        let around = Window::new(moment, moment.saturating_add(SignedDuration::from_secs(1)).unwrap_or(moment));
+        recurrence.starts(self.time.instance_start(), zone, SignedDuration::ZERO, around).contains(&start)
+    }
+
     /// The row an instance of this series gets when it changes on its own: the series' copy,
     /// moved to `start`, which `zone` (the zone the series counts in) places.
     pub fn instance_row(&self, start: InstanceStart, zone: &TimeZone) -> Event {
-        let mut instance = self.clone();
-        instance.series = Series::Instance { series: self.remote.clone(), start };
-        instance.remote = String::new();
-        instance.time = self.time.moved_to(start, zone);
-        instance
+        Event {
+            series: Series::Instance { series: self.remote.clone(), start },
+            time: self.time.moved_to(start, zone),
+            ..self.clone().unnamed()
+        }
+    }
+
+    /// This row without what its calendar alone says of it: its id for it, and the version it is.
+    pub(crate) fn unnamed(self) -> Event {
+        Event { remote: String::new(), etag: None, updated: None, ..self }
     }
 }
 

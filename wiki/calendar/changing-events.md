@@ -7,7 +7,7 @@ sources:
 
 # แก้ปฏิทิน (`CalendarStore`, `CalendarIntent`)
 
-เกี่ยวข้อง: [Event](events.md), [Event ที่กำลังเขียน](drafts.md), [Sync ปฏิทิน](sync.md)
+เกี่ยวข้อง: [Event](events.md), [แก้ทั้ง series](series-changes.md), [Event ที่กำลังเขียน](drafts.md), [Sync ปฏิทิน](sync.md)
 
 - **Store** (`CalendarStore`) — ที่เดียวที่ UI อ่านปฏิทินและ event และที่เดียวที่เปลี่ยนมัน. เก็บ**สำเนาของ service แยกจาก
   คำขอที่กำลังไป**: สิ่งที่แสดง = สำเนาของ service + คำขอที่ยังไม่จบทำทับตามลำดับที่ทำ คำนวณใหม่ทีละ *family* (event เดี่ยว
@@ -21,6 +21,10 @@ sources:
     list ซ้ำ ยกเว้นที่จบก่อน `since`: แต่ละครั้งที่ลอง (`begin_rereading`) จดแถวที่ list ใหม่ตั้งแต่ต้น และการอ่านใหม่ที่ค้าง
     ตอนปิด Ore ไม่มีอะไรจดไว้จึงไม่ลบอะไรจนกว่าครั้งใหม่จะจบ. แถวที่ service รับไประหว่างอ่าน (คำขอที่เสร็จ: `take_in` และ
     สำเนาในคำตอบ) ก็ถูกจด (`note_listed`) — หน้าที่ list ไปก่อนมันถูกสร้างหรือย้ายมาไม่มีมัน แต่มันอยู่ที่ service แล้ว. แถวที่ยกเลิกไม่แสดง (`event`, `occurrence`, `copies` ไม่ให้มัน)
+  - แถวของ instance ที่เกิดจากการแก้ที่นี่**ไม่มี `remote`, etag และ `updated`** (`Event::unnamed`) จนกว่า service จะบอกแถว
+    ของมันเอง: เวอร์ชันของ series ไม่ใช่ของ instance — ถือไว้แล้วแถวจริงของ instance (เช่นการลบ) ที่เก่ากว่าการแก้ series จะถูก
+    ทิ้งว่าเก่า. แถวที่ยังไม่มีชื่อเมื่อ listing จบ (`sweep_unnamed`) คือแถวที่ service ไม่มี จึงไป: ถ้าค้างไว้ มันจะบังหรือซ้อน
+    instance ที่ series วางตรงนั้นทีหลัง
   - `occurrence(id)` ของ instance ที่ยังไม่มีแถวของตัวเองให้เฉพาะเมื่อ series สร้างมันจริง (ตามกฎใน zone ของ series): id ที่ชี้
     เลยจุดจบของ series ที่ split แล้ว หรือวันที่ series ไม่ได้ลง เป็น `NotFound` ไม่ใช่ occurrence ที่ไม่มีอยู่
   - `to_read(account)` — ปฏิทินที่ full pass อ่าน ตามลำดับ: ที่แสดงก่อน แล้วที่ซ่อนแต่เคยอ่าน (ให้ทันกับที่มีอยู่แล้ว);
@@ -36,7 +40,7 @@ sources:
   - `reached` = service อาจเคยได้ยินมันแล้ว: จริงตั้งแต่ถูกยื่นไปถาม → ค้นก่อนส่งซ้ำ และ Undo ต้องส่ง reversal; ไม่หายเมื่อ
     Try Again
   - คำขอที่แตะ `Key` เดียวกันไปทีละอัน (`claim` ให้เฉพาะหัวคิว). `Call` มีทุกอย่างที่ต้องใช้ถาม: id ของปฏิทินบน service และ
-    แถวที่คำขอจะทำให้เป็น
+    แถวที่คำขอจะทำให้เป็น — ของ split มี instance ที่แก้แยกหลังจุดจบเป็น `Cancelled` ด้วย ให้ service ลบทีละอัน
   - `answer`: ทำแล้ว = สำเนารับงานนั้น แล้วสำเนาที่ service ตอบกลับทับ; ไม่พบ = ลบเสร็จแล้ว (สำหรับ delete) หรือ "ถูกลบที่อื่น"
     (event หายพร้อมคำขอ); ปฏิเสธ = create/update/split เก็บไว้ (`Setback::NotSaved`, ยังแสดง) ตราบที่ไม่กั้นการแก้ที่ตามมา
     (ข้อถัดไป) ส่วนอื่นทิ้ง (`Setback::Refused`)
@@ -64,6 +68,7 @@ sources:
     ไม่มีคำขอ
   - *This and following* = split: series เดิมจบก่อน instance นั้น และ series ใหม่ (`following_series`: แขกถูกเชิญใหม่, call ใหม่)
     ต่อจากที่นั่น; ที่ instance แรก = ทั้ง series; split ไม่ได้ = `CantSplit` ไม่ขยายเป็นทั้ง series
+  - instance ที่แก้หรือลบแยกไว้อยู่ต่อทั้งสองแบบ: [แก้ทั้ง series](series-changes.md)
   - ย้ายปฏิทินย้ายทั้ง series ภายใน account เดียว (+ การแก้ที่ปลายทางเป็นอีก step)
   - `RemoveCalendar` เอาปฏิทินของคนอื่น (shared, public — `Calendar::is_removable`: ไม่ใช่ primary และ access ไม่ใช่ Owner) ออก
     จากรายชื่อของ account (`Notice::CalendarRemoved`; ของ account เองได้ `IntentError::OwnCalendar` "An account’s own

@@ -15,7 +15,7 @@ use super::families::Families;
 use super::standing::Standing;
 use super::{CalendarStore, overlay};
 use crate::calendar::{Calendar, CalendarId};
-use crate::event::{Event, EventId, Kind};
+use crate::event::{Event, EventId, Kind, Status};
 use crate::request::{Answer, Effect, Key, Outcome, Request, RequestId, Setback, Signal, Stage, Work, step};
 
 /// A request handed out to be asked of its calendar's service, with what asking it takes.
@@ -240,7 +240,13 @@ impl CalendarStore {
         named.insert(request.work.calendar());
         let calendars =
             named.into_iter().filter_map(|id| Some((id, self.listed.get(&id)?.calendar.remote.clone()))).collect();
-        let rows = self.made_over_copies(&request.work).rows().cloned().collect();
+        let mut rows: Vec<Arc<Event>> = self.made_over_copies(&request.work).rows().cloned().collect();
+        if let Work::Split { series, at, .. } = &request.work {
+            // Those of its own the series ends before, for its service to be asked to delete.
+            let ended = |row: &&Arc<Event>| row.series.instance_start().is_some_and(|start| start >= *at);
+            let ended = self.server.family(series).filter(ended);
+            rows.extend(ended.map(|row| Arc::new(Event { status: Status::Cancelled, ..(**row).clone() })));
+        }
         Call {
             request: request.id,
             account,
@@ -282,9 +288,7 @@ impl CalendarStore {
                 self.take_copy(event, &mut changed);
             }
         }
-        for removed in &answer.removed {
-            self.remove_copy(removed, &mut changed);
-        }
+        self.remove_copies(&answer.removed, &mut changed);
         if let Some(calendar) = calendar_changed(&request.work)
             && let Some(listed) = self.listed.get_mut(&calendar)
         {

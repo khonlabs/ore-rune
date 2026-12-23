@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use super::CalendarStore;
+use super::families::Families;
+use super::series::{self, Edited};
+use super::{CalendarStore, overlay};
 use crate::calendar::{Calendar, CalendarId};
 use crate::change::EventChanges;
 use crate::event::{Event, EventId, Response, Series};
@@ -28,7 +30,7 @@ enum Reach {
 }
 
 /// A request to queue: its work, whether guests are told, and what takes it back once sent.
-type Planned = (Work, bool, Option<Work>);
+type Planned = (Work, bool, Option<Vec<Work>>);
 
 impl CalendarStore {
     /// Carries out `intent` at `now`; what it takes to tell of it and take it back. `random`
@@ -42,7 +44,7 @@ impl CalendarStore {
         let (notice, planned) = match intent {
             CalendarIntent::Create { event, notify } => {
                 self.writable(event.calendar)?;
-                let reversal = Work::Delete { target: event.id() };
+                let reversal = vec![Work::Delete { target: event.id() }];
                 (Some(Notice::Added), vec![(Work::Create(*event), notify, Some(reversal))])
             }
             CalendarIntent::Update { occurrence, scope, changes, notify } => {
@@ -92,8 +94,8 @@ impl CalendarStore {
     pub fn undo(&mut self, change: &Change, now: Timestamp) -> Result<(), UndoError> {
         let unsent = self.droppable(change.requests());
         let sent = change.steps.iter().rev().filter(|step| !unsent.contains(&step.request));
-        let reversals: Option<Vec<Work>> = sent.map(|step| step.reversal.clone()).collect();
-        let reversals = reversals.ok_or(UndoError::AlreadySaved)?;
+        let reversals: Option<Vec<Vec<Work>>> = sent.map(|step| step.reversal.clone()).collect();
+        let reversals = reversals.ok_or(UndoError::AlreadySaved)?.concat();
         if reversals.iter().flat_map(Work::calendars).any(|calendar| !self.calendars.contains_key(&calendar)) {
             return Err(UndoError::NotFound);
         }
@@ -122,35 +124,99 @@ impl CalendarStore {
                 if target.instance.is_some() && changes.recurrence.is_some() {
                     return Err(IntentError::RepeatsWholeSeries);
                 }
-                let reversal =
-                    changes.reverting(&original).map(|back| Work::Update { target: target.clone(), changes: back });
-                (Some(notice), vec![(Work::Update { target, changes }, notify, reversal)])
+                (Some(notice), vec![self.change_one(target, &original, changes, notify)])
             }
             Reach::Series(series) => {
-                let changes = intent::series_changes(&series, &shown.time, changes, &self.series_zone(&series));
-                if changes.is_empty() {
-                    return Err(IntentError::Unchanged);
-                }
-                let reversal =
-                    changes.reverting(&series).map(|back| Work::Update { target: series.id(), changes: back });
-                (Some(notice), vec![(Work::Update { target: series.id(), changes }, notify, reversal)])
+                let family = self.shown_family(&series.id());
+                (Some(notice), self.change_series(&family, &series, &shown, &changes, notify)?)
             }
             Reach::Following { series, at } => {
-                let zone = self.series_zone(&series);
-                let calendar = self.calendars.get(&series.calendar).ok_or(IntentError::NotFound)?;
-                let (_, rest) = self.split(&series, at)?;
-                let rest = rest.ok_or(IntentError::CantSplit)?;
-                let following = intent::following_series(&series, at, rest, calendar, &zone, random);
-                let changes = intent::series_changes(&following, &shown.time, changes, &zone);
-                if changes.is_empty() {
-                    return Err(IntentError::Unchanged);
-                }
-                let following = Some(changes.applied_to(&following));
-                let split = Work::Split { series: series.id(), at, following };
-                (Some(Notice::EventsChanged), vec![(split, notify, None)])
+                (Some(Notice::EventsChanged), self.split_series(&series, at, &shown, &changes, notify, random)?)
             }
         };
         Ok(planned)
+    }
+
+    /// The request that makes `changes` to the one row `target`, now `original`.
+    fn change_one(&self, target: EventId, original: &Event, changes: EventChanges, notify: bool) -> Planned {
+        let reversal = changes.reverting(original);
+        let reversal = reversal.map(|back| vec![Work::Update { target: target.clone(), changes: back }]);
+        (Work::Update { target, changes }, notify, reversal)
+    }
+
+    /// The requests that make `changes`, made to the occurrence `shown`, to all the events of
+    /// `series`, whose rows are `family`. Its guests are told of the series' own change; what was
+    /// changed on its own is only put back as it was. All of it is taken back with the first.
+    fn change_series(
+        &self,
+        family: &Families,
+        series: &Event,
+        shown: &Occurrence,
+        changes: &EventChanges,
+        notify: bool,
+    ) -> Result<Vec<Planned>, IntentError> {
+        let zone_of = |event: &Event| self.series_zone(event);
+        let whole = series.id();
+        let edited = Edited { instance: shown.instance, time: &shown.time };
+        let wanted = series::wanted(family, series, &edited, changes, &zone_of);
+        let steps = series::steps(&whole, family, &wanted, &zone_of);
+        if steps.is_empty() {
+            return Err(IntentError::Unchanged);
+        }
+        let mut done = family.clone();
+        for step in &steps {
+            overlay::apply(step, &mut done, &zone_of);
+        }
+        let mut reversal = (!changes.is_for_good(series)).then(|| series::steps(&whole, &done, family, &zone_of));
+        let planned = steps.into_iter().enumerate().map(|(place, step)| {
+            let rest = reversal.as_ref().map(|_| Vec::new());
+            (step, notify && place == 0, std::mem::replace(&mut reversal, rest))
+        });
+        Ok(planned.collect())
+    }
+
+    /// The requests that end `series` before its instance at `at` and carry it on as a new one, all of
+    /// whose events have `changes`, made to the occurrence `shown`.
+    fn split_series(
+        &self,
+        series: &Event,
+        at: InstanceStart,
+        shown: &Occurrence,
+        changes: &EventChanges,
+        notify: bool,
+        random: &mut impl FnMut() -> u128,
+    ) -> Result<Vec<Planned>, IntentError> {
+        let zone_of = |event: &Event| self.series_zone(event);
+        let zone = zone_of(series);
+        let calendar = self.calendars.get(&series.calendar).ok_or(IntentError::NotFound)?;
+        let (_, rest) = self.split(series, at)?;
+        let rest = rest.ok_or(IntentError::CantSplit)?;
+        let carried = intent::following_series(series, at, rest, calendar, &zone, random);
+        let family = series::carried_on(&self.shown_family(&series.id()), series, at, &carried, &zone);
+        let edited = Edited { instance: Some(at), time: &shown.time };
+        let mut wanted = series::wanted(&family, &carried, &edited, changes, &zone_of);
+        if wanted == family {
+            return Err(IntentError::Unchanged);
+        }
+        let whole = carried.id();
+        let following = wanted.get(&whole).map_or(carried, |following| (**following).clone());
+        // A series made new has nothing deleted from it yet: it leaves those out from its start.
+        let following = Arc::new(series::leaving_out_deleted(&following, &wanted, |_| true, &zone_of));
+        wanted.insert(following.clone());
+        let mut made = Families::default();
+        made.insert(following.clone());
+        let own = series::steps(&whole, &made, &wanted, &zone_of);
+        let split = Work::Split { series: series.id(), at, following: Some((*following).clone()) };
+        Ok(std::iter::once((split, notify, None)).chain(own.into_iter().map(|step| (step, false, None))).collect())
+    }
+
+    /// The rows shown of the family `whole`.
+    fn shown_family(&self, whole: &EventId) -> Families {
+        let mut family = Families::default();
+        for row in self.rows.family(whole) {
+            family.insert(row.clone());
+        }
+        family
     }
 
     fn delete(
@@ -166,7 +232,7 @@ impl CalendarStore {
                 // changed on their own, and an invitation's answers, would not.
                 let restorable =
                     target.instance.is_none() && original.series == Series::Single && original.is_organizer();
-                let reversal = restorable.then_some(Work::Restore(*original));
+                let reversal = restorable.then(|| vec![Work::Restore(*original)]);
                 (Some(Notice::Deleted), vec![(Work::Delete { target }, notify, reversal)])
             }
             Reach::Series(series) => {
@@ -199,11 +265,22 @@ impl CalendarStore {
         }
         let moved = EventId { calendar: to, ..whole.clone() };
         let back = Work::Move { event: moved.clone(), to: event.calendar };
-        let mut planned = vec![(Work::Move { event: whole, to }, notify, Some(back))];
-        let changes = intent::series_changes(&event, &shown.time, changes, &self.series_zone(&event));
-        if !changes.is_empty() {
-            let reversal = changes.reverting(&event).map(|back| Work::Update { target: moved.clone(), changes: back });
-            planned.push((Work::Update { target: moved, changes }, notify, reversal));
+        let going = Work::Move { event: whole.clone(), to };
+        let mut family = self.shown_family(&whole);
+        overlay::apply(&going, &mut family, &|event| self.series_zone(event));
+        let mut planned = vec![(going, notify, Some(vec![back]))];
+        match family.get(&moved) {
+            Some(series) if matches!(series.series, Series::Recurring(_)) => {
+                match self.change_series(&family, series, &shown, &changes, notify) {
+                    Ok(changed) => planned.extend(changed),
+                    Err(IntentError::Unchanged) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            _ if !changes.is_empty() => {
+                planned.push(self.change_one(moved, &event, changes, notify));
+            }
+            _ => {}
         }
         Ok((Some(Notice::MovedTo(to)), planned))
     }

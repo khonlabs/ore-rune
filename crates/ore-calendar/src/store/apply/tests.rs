@@ -276,13 +276,13 @@ fn a_series_that_keeps_its_days_is_left_as_it_is_when_one_of_them_is_dropped_on_
 fn an_edit_to_this_and_the_following_events_carries_the_series_on_as_a_new_one() {
     let mut store = store();
     let third = planning_on("2026-12-21");
-    let intent = |occurrence| CalendarIntent::Update {
+    let intent = |occurrence, title| CalendarIntent::Update {
         occurrence,
         scope: Scope::ThisAndFollowing,
-        changes: retitled("Roadmap"),
+        changes: retitled(title),
         notify: false,
     };
-    let change = apply(&mut store, intent(third)).unwrap();
+    let change = apply(&mut store, intent(third, "Roadmap")).unwrap();
     assert_eq!(change.notice, Some(Notice::EventsChanged));
     let titles: Vec<String> = shown(&store).into_iter().map(|(title, _)| title).collect();
     assert_eq!(titles, ["Planning", "review", "Planning", "Roadmap", "Roadmap"]);
@@ -290,11 +290,13 @@ fn an_edit_to_this_and_the_following_events_carries_the_series_on_as_a_new_one()
     assert_ne!(following.remote, "planning");
     assert_eq!(store.undo(&change, now()), Ok(()), "taken back unsent");
     send_all(&mut store);
-    let first = apply(&mut store, intent(planning_on("2026-12-07"))).unwrap();
+    let first = apply(&mut store, intent(planning_on("2026-12-07"), "Roadmap")).unwrap();
     assert_eq!(first.notice, Some(Notice::Changed), "from the first instance on is the whole series");
     assert!(matches!(&waiting(&store)[0], Work::Update { target, .. } if *target == id(WORK, "planning")));
     send_all(&mut store);
-    let split = apply(&mut store, intent(planning_on("2026-12-14"))).unwrap();
+    let again = apply(&mut store, intent(planning_on("2026-12-14"), "Roadmap"));
+    assert_eq!(again, Err(IntentError::Unchanged), "nothing to split the series for");
+    let split = apply(&mut store, intent(planning_on("2026-12-14"), "Goals")).unwrap();
     send_all(&mut store);
     assert_eq!(store.undo(&split, now()), Err(UndoError::AlreadySaved), "a split isn't known to come back whole");
 }

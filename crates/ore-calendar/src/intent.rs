@@ -106,7 +106,8 @@ pub struct Change {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Step {
     pub request: RequestId,
-    pub reversal: Option<Work>,
+    /// In the order they go; empty when an earlier request's reversal takes this one back too.
+    pub reversal: Option<Vec<Work>>,
 }
 
 impl Change {
