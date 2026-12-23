@@ -4,19 +4,22 @@
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
 //! away, close a message kept nowhere or before its files have come, whether to go on with one whose
-//! draft was dealt with elsewhere, whether to send one that might not be what they meant, and what
-//! they have to know. A minimized composer's question waits until it is in front again, and what
-//! there is to tell the person waits for what they are being asked ([`Questions`]).
+//! draft was dealt with elsewhere, whether to send one that might not be what they meant, whether to
+//! open a file that could harm them, and what they have to know. A minimized composer's question
+//! waits until it is in front again, and what there is to tell the person waits for what they are
+//! being asked ([`Questions`]).
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
+use ore_core::file_risk::FileRisk;
+use ore_core::{Doubt, Draft, LimitSetBy, MessageLimit, OutgoingAttachment};
 use ore_ui::{Scheme, format, space, widgets};
-use rune::{El, TextEdit, row, text};
+use rune::{El, TextEdit, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 
-use ore_core::{Doubt, Draft, LimitSetBy, MessageLimit};
-
 use crate::dock::ComposerId;
+use crate::files::opening;
 use crate::following::go_on_anyway;
 use crate::leaving::{Asked, Going, close_as_is, go, let_go};
 use crate::writing::Field;
@@ -49,6 +52,8 @@ pub(crate) enum Asking {
     /// Whether to go on with a message whose draft left Drafts by other hands: sent, deleted or
     /// changed elsewhere.
     Left,
+    /// Whether to open `file`, attached to the message, though `risk` says how that could harm the person.
+    OpenFile { file: OutgoingAttachment, risk: FileRisk },
     /// Something the person has to know.
     Alert(Alert),
 }
@@ -133,12 +138,18 @@ impl Questions {
 pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let Some(id) = host.dock().front() else { return };
     match host.dock().composer(id).and_then(|composer| composer.questions.asked()) {
-        Some(Asking::Discard) => confirm::<H>(id, &DISCARD, discard, stop_asking, scheme, layer),
-        Some(Asking::Close) => confirm::<H>(id, &CLOSE, discard, stop_asking, scheme, layer),
-        Some(Asking::CloseWithoutFiles) => {
-            confirm::<H>(id, &CLOSE_WITHOUT_FILES, close_as_is, stop_asking, scheme, layer);
+        Some(Asking::Discard) => {
+            confirm::<H>(id, &DISCARD, |host, id, _| discard(host, id), stop_asking, scheme, layer)
         }
-        Some(Asking::Left) => confirm::<H>(id, &LEFT, let_go, go_on_anyway, scheme, layer),
+        Some(Asking::Close) => confirm::<H>(id, &CLOSE, |host, id, _| discard(host, id), stop_asking, scheme, layer),
+        Some(Asking::CloseWithoutFiles) => {
+            let close = |host: &mut H, id: ComposerId, _: &mut Tx| close_as_is(host, id);
+            confirm(id, &CLOSE_WITHOUT_FILES, close, stop_asking, scheme, layer);
+        }
+        Some(Asking::Left) => confirm::<H>(id, &LEFT, |host, id, _| let_go(host, id), go_on_anyway, scheme, layer),
+        Some(Asking::OpenFile { file, risk }) => {
+            confirm::<H>(id, &opening::question(file, *risk), opening::go_ahead, stop_asking, scheme, layer);
+        }
         Some(Asking::Alert(said)) => alert::<H>(id, said, scheme, layer),
         Some(Asking::SendAnyway { doubt, going }) => send_anyway(host, id, doubt, *going, scheme, layer),
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
@@ -151,23 +162,23 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
     }
 }
 
-/// A question whose yes loses something of the message, with no way back: keeping it is the
-/// default.
-struct Confirm {
+/// A question whose yes has no way back, something of the message lost by it say: leaving things as they
+/// are is the default.
+pub(crate) struct Confirm {
     /// The dialog's key, after its composer's.
-    key: &'static str,
-    title: &'static str,
-    said: &'static str,
+    pub(crate) key: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) said: Cow<'static, str>,
     /// What the button that goes ahead says.
-    act: &'static str,
-    /// What the button that keeps it says.
-    keep: &'static str,
+    pub(crate) act: &'static str,
+    /// What the button that leaves things as they are says.
+    pub(crate) keep: &'static str,
 }
 
 const DISCARD: Confirm = Confirm {
     key: "discard",
     title: "Discard this draft?",
-    said: "The message is deleted here and from the server’s Drafts.",
+    said: Cow::Borrowed("The message is deleted here and from the server’s Drafts."),
     act: "Discard Draft",
     keep: "Cancel",
 };
@@ -175,7 +186,7 @@ const DISCARD: Confirm = Confirm {
 const CLOSE: Confirm = Confirm {
     key: "close",
     title: "Close this message?",
-    said: "There’s nowhere to keep it as a draft, so it can’t be recovered.",
+    said: Cow::Borrowed("There’s nowhere to keep it as a draft, so it can’t be recovered."),
     act: "Close Message",
     keep: "Cancel",
 };
@@ -183,7 +194,7 @@ const CLOSE: Confirm = Confirm {
 const CLOSE_WITHOUT_FILES: Confirm = Confirm {
     key: "close-without-files",
     title: "Close without the files?",
-    said: "They’re still being attached. The draft is kept without them.",
+    said: Cow::Borrowed("They’re still being attached. The draft is kept without them."),
     act: "Close Anyway",
     keep: "Cancel",
 };
@@ -191,18 +202,20 @@ const CLOSE_WITHOUT_FILES: Confirm = Confirm {
 const LEFT: Confirm = Confirm {
     key: "left",
     title: "This draft is no longer in Drafts",
-    said: "It was deleted, or sent or changed somewhere else, such as on your phone. Keep writing to save what’s here \
-           in Drafts again.",
+    said: Cow::Borrowed(
+        "It was deleted, or sent or changed somewhere else, such as on your phone. Keep writing to save what’s here in \
+         Drafts again.",
+    ),
     act: "Close Message",
     keep: "Keep Writing",
 };
 
-/// `asked` of composer `id` as a dialog over the window: `go_ahead` does it, and `stay` keeps it,
-/// as closing the dialog does.
+/// `asked` of composer `id` as a dialog over the window: `go_ahead` does it, and `stay` leaves things as
+/// they are, as closing the dialog does.
 fn confirm<H: ComposerHost>(
     id: ComposerId,
     asked: &Confirm,
-    go_ahead: fn(&mut H, ComposerId),
+    go_ahead: fn(&mut H, ComposerId, &mut Tx),
     stay: fn(&mut H, ComposerId),
     scheme: &Scheme,
     layer: &mut Vec<El>,
@@ -213,7 +226,7 @@ fn confirm<H: ComposerHost>(
         .child(
             Button::new(asked.act)
                 .variant(ButtonVariant::Danger)
-                .on_press(move |host: &mut H| go_ahead(host, id))
+                .on_press(move |host: &mut H, tx: &mut Tx| go_ahead(host, id, tx))
                 .build(k)
                 .key(id.key(&format!("{}-confirm", asked.key))),
         )
@@ -226,7 +239,7 @@ fn confirm<H: ComposerHost>(
                 .default_button()
                 .autofocus(),
         );
-    let said = text(asked.said).font(k.ty.ui).color(k.c.text_base).wrap();
+    let said = text(asked.said.clone().into_owned()).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key(asked.key), asked.title)
         .child(widgets::dialog_body(k, said))
         .footer(footer)

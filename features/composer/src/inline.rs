@@ -18,7 +18,7 @@ use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::{Composer, ComposerId, Opened, Seat, Stage};
 use crate::leaving::discard;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, fields, keys, preparing, sheet};
+use crate::{ComposerHost, dropping, fields, files, keys, preparing, sheet};
 
 /// The message's least height in lines: room to start an answer, not a page to fill.
 const BODY_ROWS: usize = 4;
@@ -123,13 +123,12 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
                 .child(written)
         }
         Stage::Preparing(preparing) => {
-            frame.child(preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(PREPARING_HEIGHT))
+            let waits = preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(PREPARING_HEIGHT);
+            frame.child(waits).children(files::shelf::view(host, id, scheme))
         }
     };
     frame = frame.child(reveal(host, composer));
-    if composer.writing().is_some() {
-        frame = sheet::takes_files::<H>(frame, id, composer.dropping, k);
-    }
+    frame = dropping::frame::<H>(frame, id, composer.held, k);
     surface::card(k, motion::stepping(frame)).transition(motion::step_in(Some(Edge::Bottom)))
 }
 

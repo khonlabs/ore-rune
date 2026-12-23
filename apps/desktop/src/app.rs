@@ -493,7 +493,7 @@ impl App {
         self.follow_calendar_pane();
         // An answer written under a conversation the reader no longer shows moves on from it.
         let answers_followed = composer::follow_reader(self);
-        if composer::comes_up(self) {
+        if attached || composer::comes_up(self) {
             tx.animated();
         }
         self.follow_quit(tx);

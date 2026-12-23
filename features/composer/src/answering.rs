@@ -119,5 +119,15 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
     go_on_closing(host, id);
 }
 
+/// The person waits no longer for the files composer `id` came to carry: it forwards its message without
+/// them, and goes on closing, if that waited for them.
+pub(crate) fn carry_none<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let Some(composer) = host.dock_mut().composer_mut(id) else { return };
+    if composer.carrying == Carrying::Asked {
+        composer.carrying = Carrying::Carried(Vec::new());
+        go_on_closing(host, id);
+    }
+}
+
 #[cfg(test)]
 mod tests;

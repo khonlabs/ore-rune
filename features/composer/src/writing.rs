@@ -16,6 +16,7 @@ use crate::answering::Carrying;
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
 use crate::files::coming::{Come, Coming};
+use crate::files::removed::{Removed, Says, Taken};
 use crate::files::{Place, Unattached};
 use crate::suggestions::Suggesting;
 use crate::{formatting, recipients};
@@ -128,6 +129,8 @@ pub(crate) struct Writing {
     pub(crate) asked_for_bcc: bool,
     pub(crate) saving: Saving,
     pub(crate) coming: Coming,
+    /// The files the person took off, for ⌘Z to give back.
+    removed: Removed,
     pub(crate) assist: Assist,
     /// The people the address field being typed in suggests.
     pub(crate) suggesting: Suggesting,
@@ -171,6 +174,7 @@ impl Writing {
             asked_for_bcc: false,
             saving: Saving::Saved,
             coming: Coming::default(),
+            removed: Removed::default(),
             assist: Assist::default(),
             suggesting: Suggesting::default(),
             shows_enclosure,
@@ -514,12 +518,42 @@ impl Writing {
         }
     }
 
-    /// Takes off the file holding `data` at `now`.
+    /// Takes off the file holding `data` at `now`: ⌘Z gives it back.
     pub(crate) fn remove_file(&mut self, data: &Arc<[u8]>, now: f64) {
-        if let Some(at) = self.draft.files.iter().position(|file| Arc::ptr_eq(&file.data, data)) {
-            self.draft.files.remove(at);
+        if let Some(index) = self.draft.files.iter().position(|file| Arc::ptr_eq(&file.data, data)) {
+            let file = self.draft.files.remove(index);
+            self.removed.add(Taken { file, index, says: self.says() });
             self.edited(now);
         }
+    }
+
+    /// Gives back at `now` the file taken off last, where it was, when that is the last thing the person did
+    /// here: false when it isn't, for ⌘Z to be the field's. A file there is no room for any more is why it
+    /// can't come back.
+    pub(crate) fn undo_removal(&mut self, now: f64) -> Result<bool, Unattached> {
+        let says = self.says();
+        let Some(Taken { file, index, .. }) = self.removed.undo(&says) else { return Ok(false) };
+        if file.data.len() as u64 > self.room() {
+            self.removed.redo(&says);
+            return Err(Unattached::TooLarge(file.name));
+        }
+        self.draft.files.insert(index.min(self.draft.files.len()), file);
+        self.edited(now);
+        Ok(true)
+    }
+
+    /// Takes off again at `now` the file [`undo_removal`](Self::undo_removal) gave back last: false when
+    /// that isn't the last thing the person did here.
+    pub(crate) fn redo_removal(&mut self, now: f64) -> bool {
+        let Some(taken) = self.removed.redo(&self.says()) else { return false };
+        self.draft.files.retain(|file| !Arc::ptr_eq(&file.data, &taken.file.data));
+        self.edited(now);
+        true
+    }
+
+    /// What its fields hold now.
+    fn says(&self) -> Says {
+        Says { fields: Field::ALL.map(|field| self.edit(field).text.clone()), formatting: formatting::of(&self.body) }
     }
 
     /// Files named `names` are on their way in, `into` the message as that says: the attempt that
@@ -575,12 +609,23 @@ impl Writing {
         self.coming.left_out()
     }
 
-    /// Sets `picture`, which the person pasted, among the message's words at `now`: where the caret is,
-    /// in place of what is selected, as one step ⌘Z takes back.
-    pub(crate) fn paste_picture(&mut self, picture: OutgoingAttachment, now: f64) {
-        let (start, end) = self.body.range();
-        self.put_picture(start..end, picture);
-        self.typed(Field::Body, now);
+    /// Takes `picture`, which the person pasted at `now`, as `into` says ([`give`](Self::give)).
+    pub(crate) fn take_pasted(&mut self, picture: OutgoingAttachment, into: Place, now: f64) {
+        self.give(picture, into);
+        self.edited(now);
+    }
+
+    /// Takes `picture` as `into` says: a file of its own, or set among the words where the caret is, in
+    /// place of what is selected, as one step ⌘Z takes back.
+    pub(crate) fn give(&mut self, picture: OutgoingAttachment, into: Place) {
+        match into {
+            Place::Files => self.draft.files.push(picture),
+            Place::Text => {
+                let (start, end) = self.body.range();
+                self.put_picture(start..end, picture);
+                self.take(Field::Body);
+            }
+        }
     }
 
     /// Sets `picture`, which `attempt` brought, at `at` among the message's words at `now`, as one step

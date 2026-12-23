@@ -1,26 +1,29 @@
 //! A composer's files: picked in the system's file dialog or dropped on the composer, read by the
 //! host off the UI thread one after the other, and attached each as it comes; or, picked with
-//! Insert Photo or dropped on the message, set among its words where they are pictures. Each shows as a
-//! chip, with its name in its place while it is on its way ([`coming`]); sending waits for those, unless
-//! the person stops them.
+//! Insert Photo or dropped on the message, set among its words where they are pictures. Sending waits for
+//! those on their way ([`coming`]), unless the person stops them. All of them show at the composer's foot
+//! ([`shelf`]), where the person opens one ([`opening`]) or takes it off, and ⌘Z gives it back
+//! ([`removed`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ore_core::{OutgoingAttachment, OutgoingMessage};
-use ore_ui::{Scheme, format, icons, space};
+use ore_ui::format;
 use rune::machine::Attempt;
-use rune::{El, FileDialogOptions, Tx, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader};
+use rune::{FileDialogOptions, Tx};
 
 use crate::ComposerHost;
 use crate::asking::{Alert, tell};
-use crate::dock::ComposerId;
+use crate::dock::{ComposerId, Stage};
 use crate::leaving::go_on_closing;
+use crate::preparing::{self, Given};
 use crate::start::listed;
-use crate::writing::Writing;
 
 pub(crate) mod coming;
+pub(crate) mod opening;
+pub(crate) mod removed;
+pub(crate) mod shelf;
 
 pub(crate) use coming::Place;
 
@@ -42,9 +45,6 @@ pub enum Unattached {
     /// ([`OutgoingMessage::MOST_FILES`]).
     TooLarge(String),
 }
-
-/// The widest a chip grows: a long name is cut short within it, whole in its tooltip.
-const CHIP_MAX_WIDTH: f32 = 30.0 * space::SM;
 
 /// Asks the person for files to attach to composer `id`, in the system's file dialog.
 pub(crate) fn choose<H: ComposerHost>(id: ComposerId, tx: &mut Tx) {
@@ -72,16 +72,33 @@ pub(crate) fn choose_pictures<H: ComposerHost>(id: ComposerId, tx: &mut Tx) {
     });
 }
 
-/// Files at `paths` were chosen or dropped for composer `id`, to go where `into` says: the host
-/// reads them, and their names stand in for them meanwhile.
+/// Files at `paths` were chosen, dropped or pasted for composer `id`, to go where `into` says: the host
+/// reads them, and their names stand in for them meanwhile. One that has yet to start keeps them until it
+/// does.
 pub(crate) fn expect<H: ComposerHost>(host: &mut H, id: ComposerId, paths: Vec<PathBuf>, into: Place) {
     if paths.is_empty() {
         return;
     }
-    let names = paths.iter().map(|path| name(path)).collect();
-    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
-    let attempt = writing.expect(names, into);
-    host.read_files(FileBatch { composer: id, attempt }, paths);
+    match host.dock_mut().composer_mut(id).map(|composer| &mut composer.stage) {
+        Some(Stage::Preparing(preparing)) => {
+            preparing.given.extend(paths.into_iter().map(|path| Given::File(path, into)));
+        }
+        Some(Stage::Writing(writing)) => {
+            let attempt = writing.expect(paths.iter().map(|path| name(path)).collect(), into);
+            host.read_files(FileBatch { composer: id, attempt }, paths);
+        }
+        None => {}
+    }
+}
+
+/// Composer `id` takes `picture`, which the person pasted at `now`: among its words or as a file, as `into`
+/// says, or once it has started.
+pub(crate) fn take<H: ComposerHost>(host: &mut H, id: ComposerId, picture: OutgoingAttachment, into: Place, now: f64) {
+    match host.dock_mut().composer_mut(id).map(|composer| &mut composer.stage) {
+        Some(Stage::Preparing(preparing)) => preparing.given.push(Given::Picture(picture, into)),
+        Some(Stage::Writing(writing)) => writing.take_pasted(picture, into, now),
+        None => {}
+    }
 }
 
 /// File `index` of `batch` came, at `now`: it goes in the message when the host read it. Nothing happens
@@ -98,11 +115,12 @@ pub(crate) fn came<H: ComposerHost>(
     waited_less(host, batch.composer, &unattached);
 }
 
-/// The person stopped file `index` of `batch` from coming, at `now`: a file slow to read, from a server
-/// far away say, holds up neither sending nor the files behind it.
-fn stop<H: ComposerHost>(host: &mut H, batch: FileBatch, index: usize, now: f64) {
+/// The person stopped file `index` of `batch` from coming: a file slow to read, from a server far away say,
+/// holds up neither sending nor the files behind it.
+fn stop<H: ComposerHost>(host: &mut H, batch: FileBatch, index: usize, tx: &mut Tx) {
     let Some(writing) = host.dock_mut().writing_mut(batch.composer) else { return };
-    let unattached = writing.stop(batch.attempt, index, now);
+    let unattached = writing.stop(batch.attempt, index, tx.clock());
+    hand_on(host, batch.composer, tx);
     waited_less(host, batch.composer, &unattached);
 }
 
@@ -159,90 +177,70 @@ fn said(unattached: &[Unattached]) -> String {
     sentences.join(" ")
 }
 
-/// The file's name, as its chip shows it until it comes.
-fn name(path: &Path) -> String {
+/// The file's name, as it shows until it comes.
+pub(crate) fn name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-/// The chips of `writing`'s files, those attached and those on their way, side by side and
-/// wrapping; nothing while it has none.
-pub(crate) fn chips<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &Scheme) -> Option<El> {
-    if writing.draft.files.is_empty() && writing.coming.is_empty() {
-        return None;
+/// Takes the file holding `data` off composer `id`, now in front if it wasn't, for ⌘Z to give the file back.
+fn remove<H: ComposerHost>(host: &mut H, id: ComposerId, data: &Arc<[u8]>, tx: &mut Tx) {
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
+    writing.remove_file(data, tx.clock());
+    hand_on(host, id, tx);
+    if host.dock().front() != Some(id) {
+        host.dock_mut().bring_forward(id);
     }
-    let k = &scheme.kit;
-    let attached = writing.draft.files.iter().enumerate().map(|(index, file)| {
-        let size = format::file_size(file.data.len() as u64);
-        let data = Arc::clone(&file.data);
-        let remove = IconButton::new(k.glyph.close)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label(format!("Remove {}", file.name))
-            .help("Remove Attachment")
-            .on_press(move |host: &mut H, tx: &mut Tx| remove(host, id, &data, tx.clock()))
-            .build(k)
-            .key(id.key(&format!("file-{index}-remove")));
-        let leading = icon(&icons::FILE, 16.0).color(k.c.icon_muted);
-        chip(k, leading, &file.name, Some(&size), remove).key(id.key(&format!("file-{index}")))
-    });
-    let coming = writing.coming.files().map(|(attempt, index, name)| {
-        let batch = FileBatch { composer: id, attempt };
-        let key = format!("coming-{}-{index}", attempt.0);
-        let stop = IconButton::new(k.glyph.close)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label(format!("Stop Attaching {name}"))
-            .help("Stop Attaching")
-            .on_press(move |host: &mut H, tx: &mut Tx| stop(host, batch, index, tx.clock()))
-            .build(k)
-            .key(id.key(&format!("{key}-stop")));
-        let loading = Loader::new().size(14.0).build(k);
-        chip(k, loading, name, None, stop).label(format!("Attaching {name}")).key(id.key(&key))
-    });
-    Some(
-        row()
-            .key(id.key("files"))
-            .w_full()
-            .px(space::MD)
-            .py(space::SM)
-            .gap(space::SM)
-            .flex_wrap()
-            .children(attached)
-            .children(coming),
-    )
 }
 
-/// A file's chip: what it is or that it is coming (`leading`), its name, its size once it came, and
-/// what takes it off (`trailing`).
-fn chip(k: &Kit, leading: El, name: &str, size: Option<&str>, trailing: El) -> El {
-    let c = &k.c;
-    let mut line = row()
-        .min_w(0.0)
-        .gap(space::XS)
-        .center_y()
-        .help(name.to_owned())
-        .child(el().size(16.0, 16.0).center().child(leading))
-        .child(text(name.to_owned()).font(k.ty.small).color(c.text_base).truncate().shrink());
-    if let Some(size) = size {
-        line = line.child(text(size.to_owned()).font(k.ty.small).color(c.text_muted));
+/// Hands on the keyboard, where it was on the × that took something off composer `id`'s shelf. The file
+/// behind it has moved up under that ×, which so keeps it; where it was the last, that of the one before it
+/// has it; and with none left, the field it was in last.
+fn hand_on<H: ComposerHost>(host: &mut H, id: ComposerId, tx: &mut Tx) {
+    let Some(composer) = host.dock_mut().composer_mut(id) else { return };
+    let left = shelf::tiles(composer);
+    if tx.focused() != Some(shelf::removes(id, left).as_str()) {
+        return;
     }
-    row()
-        .max_w(CHIP_MAX_WIDTH)
-        .center_y()
-        .gap(space::XS)
-        .pl(space::SM)
-        .pr(space::XS)
-        .py(space::XS / 2.0)
-        .radius(k.radius.md)
-        .border(1.0, c.border_muted)
-        .child(line.grow(1.0))
-        .child(trailing)
+    match (left.checked_sub(1), &mut composer.stage) {
+        (Some(last), _) => {
+            let last = shelf::removes(id, last);
+            tx.scroll_into_view(last.as_str());
+            tx.focus(last, true);
+        }
+        (None, Stage::Writing(writing)) => writing.refocus(),
+        (None, Stage::Preparing(_)) => tx.focus(preparing::typed_in(id, composer.opened_for), false),
+    }
 }
 
-/// Takes the file holding `data` off composer `id`.
-fn remove<H: ComposerHost>(host: &mut H, id: ComposerId, data: &Arc<[u8]>, now: f64) {
-    if let Some(writing) = host.dock_mut().writing_mut(id) {
-        writing.remove_file(data, now);
+/// ⌘Z in composer `id` at `now`: gives back the file taken off last, when that is what the person did last
+/// there. False when it isn't, for the field the keyboard is in to take back its own.
+pub(crate) fn undo_removal<H: ComposerHost>(host: &mut H, id: ComposerId, now: f64) -> bool {
+    let Some(writing) = host.dock_mut().writing_mut(id).filter(|writing| !writing.assist.is_told()) else {
+        return false;
+    };
+    match writing.undo_removal(now) {
+        Ok(came_back) => came_back,
+        Err(no_room) => {
+            tell(host, id, Alert::new("Couldn’t Attach", said(&[no_room])));
+            true
+        }
+    }
+}
+
+/// ⇧⌘Z in composer `id` at `now`: takes off again the file ⌘Z gave back, when that is what the person did last
+/// there.
+pub(crate) fn redo_removal<H: ComposerHost>(host: &mut H, id: ComposerId, now: f64) -> bool {
+    let writing = host.dock_mut().writing_mut(id).filter(|writing| !writing.assist.is_told());
+    writing.is_some_and(|writing| writing.redo_removal(now))
+}
+
+/// The person let go of what they attached `index`th to composer `id` before it started.
+fn forget<H: ComposerHost>(host: &mut H, id: ComposerId, index: usize, tx: &mut Tx) {
+    if let Some(Stage::Preparing(preparing)) = host.dock_mut().composer_mut(id).map(|composer| &mut composer.stage)
+        && index < preparing.given.len()
+    {
+        preparing.given.remove(index);
+        hand_on(host, id, tx);
     }
 }
 

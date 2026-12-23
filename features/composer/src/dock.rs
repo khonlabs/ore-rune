@@ -10,6 +10,7 @@ use rune_kit::DateTimeFieldState;
 
 use crate::answering::Carrying;
 use crate::asking::{Asking, Questions};
+use crate::dropping::Held;
 use crate::files::FileBatch;
 use crate::preparing::Preparing;
 use crate::writing::{Field, Writing};
@@ -75,8 +76,8 @@ pub(crate) struct Composer {
     pub(crate) stage: Stage,
     /// What it asks of the person, over the window while it is expanded.
     pub(crate) questions: Questions,
-    /// Whether files are being dragged over it.
-    pub(crate) dropping: bool,
+    /// Whether files are held over it, and where they would go.
+    pub(crate) held: Held,
     /// The files of the message it forwards it carries, or waits for.
     pub(crate) carrying: Carrying,
 }
@@ -135,7 +136,7 @@ impl Composer {
     /// write.
     pub(crate) fn holds_theirs(&self) -> bool {
         let writing = match &self.stage {
-            Stage::Preparing(preparing) => return preparing.says_anything(),
+            Stage::Preparing(preparing) => return preparing.holds_theirs(),
             Stage::Writing(writing) => writing,
         };
         let draft = &writing.draft;
@@ -359,7 +360,7 @@ impl Dock {
         let id = ComposerId(self.next);
         let carrying = Carrying::Nothing;
         let questions = Questions::default();
-        self.composers.push(Composer { id, opened_for, seat, stage, questions, dropping: false, carrying });
+        self.composers.push(Composer { id, opened_for, seat, stage, questions, held: Held::default(), carrying });
         self.bring_forward(id);
         id
     }

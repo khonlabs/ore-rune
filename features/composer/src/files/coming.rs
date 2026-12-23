@@ -3,8 +3,8 @@
 //! was as it was dropped, wherever the person writes by the time it comes: that place is followed
 //! through what they write meanwhile ([`Coming::follow`]).
 
-use ore_core::OutgoingAttachment;
 use ore_core::picture::shows_in_mail;
+use ore_core::{OutgoingAttachment, file_risk};
 use rune::machine::{Attempt, Seq};
 
 use super::Unattached;
@@ -17,6 +17,14 @@ pub(crate) enum Place {
     /// Set among its words where the caret is, as Gmail's Insert Photo sets them: those that are
     /// pictures mail shows; anything else is attached.
     Text,
+}
+
+impl Place {
+    /// Whether a file called `name` is attached there, rather than set among the words: as far as its name
+    /// says, until it is read.
+    pub(crate) fn attaches(self, name: &str) -> bool {
+        self == Self::Files || !shows_in_mail(file_risk::mime_type(name))
+    }
 }
 
 /// The files on their way into one message, those picked together a batch.
@@ -75,6 +83,13 @@ impl Coming {
         self.batches
             .iter()
             .flat_map(|batch| batch.files.iter().map(|file| (batch.attempt, file.index, file.name.as_str())))
+    }
+
+    /// How many of the files still to come will be attached, as far as their names say.
+    pub(crate) fn to_attach(&self) -> usize {
+        let place = |batch: &Batch| if batch.at.is_some() { Place::Text } else { Place::Files };
+        let attached = |batch: &Batch| batch.files.iter().filter(|file| place(batch).attaches(&file.name)).count();
+        self.batches.iter().map(attached).sum()
     }
 
     /// Files named `names` are on their way, their pictures to be set at `at` among the words where

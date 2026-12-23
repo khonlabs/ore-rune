@@ -29,6 +29,7 @@ mod asking;
 mod assist;
 mod autosave;
 mod dock;
+mod dropping;
 mod enclosed;
 mod fields;
 mod files;
@@ -55,7 +56,7 @@ use ore_core::{AccountId, Address, Document, Draft, DraftId, MailStore, MessageI
 use ore_page::Picture;
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
-use rune::El;
+use rune::{El, Tx};
 
 use autosave::{Effect, Event};
 use leaving::discard;
@@ -85,6 +86,9 @@ pub trait ComposerHost: 'static {
     /// [`Dock::takes`] says as its turn comes, and one no longer waited for gives its turn to the next:
     /// a file on a server that stopped answering holds up none of the rest once the person stops it.
     fn read_files(&mut self, batch: FileBatch, paths: Vec<std::path::PathBuf>);
+    /// Opens `file`, attached to a message being written, in the app the system opens its kind with: a copy,
+    /// as what is attached stays as it is.
+    fn open_file(&mut self, file: OutgoingAttachment, tx: &mut Tx);
     /// Keeps `draft` in Drafts as it stands, and gives the message it is filed as there, none when it
     /// couldn't be: in place of `filed`, the draft written elsewhere it was taken up from, while that
     /// is there.

@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-use ore_core::{MailStore, MessageId, Scope, fixture};
+use ore_core::{MailStore, MessageId, OutgoingAttachment, Prefill, Scope, fixture};
 use rune::dirs::AppDirs;
 use rune::{FileDialogKind, PathAction, Runtime};
 use tempfile::TempDir;
@@ -100,6 +100,25 @@ fn what_goes_wrong_is_said_for_the_file_it_happened_to() {
     assert!(transfers.is_idle());
     assert_eq!(transfers.step(Event::Moved(id, Ok(()))), Effect::None, "a transfer ends once");
     assert_eq!(transfers.step(Event::Written(TransferId(99), Ok(true))), Effect::None);
+}
+
+#[test]
+fn a_file_attached_to_a_message_being_written_opens_from_a_copy_of_what_it_holds() {
+    let root = TempDir::new().unwrap();
+    let mut transfers = Transfers::new(Some(folders(root.path())));
+    let data: Arc<[u8]> = Arc::from(&b"%PDF"[..]);
+    let shown = transfers.step(Event::Show { name: "Plan/2.pdf".into(), data: data.clone() });
+    let Effect::Put { id, data: put, to: copy } = shown else { panic!("{shown:?}") };
+    assert_eq!(put, data);
+    assert!(copy.starts_with(folders(root.path()).opened), "{}", copy.display());
+    let name = copy.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(transfers.step(Event::Moved(id, Ok(()))), Effect::Open { path: copy, name });
+    assert!(transfers.is_idle());
+
+    let again = transfers.step(Event::Show { name: "Plan.pdf".into(), data });
+    let Effect::Put { id, .. } = again else { panic!("{again:?}") };
+    let failed = transfers.step(Event::Moved(id, Err("disk full".into())));
+    assert_eq!(failed, Effect::Tell("Couldn’t open “Plan.pdf”: disk full.".into()));
 }
 
 #[test]
@@ -215,6 +234,20 @@ fn pressing_a_file_opens_a_copy_written_out_of_the_mail() {
     let bytes = fs::read(copy).unwrap();
     assert!(bytes.starts_with(b"%PDF-"));
     assert_eq!(bytes.len() as u64, rt.state.store.attachment(message, &part).unwrap().size);
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn pressing_a_file_attached_to_a_message_being_written_opens_it() {
+    let root = TempDir::new().unwrap();
+    let (mut rt, woken) = window(App::demo(Arc::new(FakeWeb::default()), Some(folders(root.path()))));
+    let plan = OutgoingAttachment::read("Plan.pdf".into(), b"%PDF-1.7"[..].into());
+    rt.update(|app, _| assert!(ore_feature_composer::open_with_files(app, &Prefill::default(), vec![plan])));
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "composer-1-file-0");
+    let [copy] = &opened(&mut rt)[..] else { panic!("one file opens") };
+    assert!(copy.ends_with("Plan.pdf"), "{}", copy.display());
+    assert_eq!(fs::read(copy).unwrap(), b"%PDF-1.7");
     assert!(told(&rt).is_empty());
 }
 

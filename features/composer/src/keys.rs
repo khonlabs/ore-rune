@@ -3,9 +3,10 @@
 //! draft, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and
 //! Subject. In the message, Gmail's formatting keys format it ([`Format`]): ⌘B, ⌘I and ⌘U,
 //! ⇧⌘X strikethrough, ⇧⌘7 and ⇧⌘8 numbered and bulleted lists, ⌘[ and ⌘] indent less and more,
-//! ⇧⌘9 quote, ⌘\ remove formatting, and ⌘K a link; elsewhere they are the field's. Its fields keep
-//! every other key, ⌘⌫ deleting to the start of the line among them. The menu bar offers the same
-//! [`Command`]s, on the composer in front wherever the keyboard is ([`offers`], [`run`]).
+//! ⇧⌘9 quote, ⌘\ remove formatting, and ⌘K a link; elsewhere they are the field's. ⌘Z gives back a
+//! file taken off, when that was done last, and ⇧⌘Z takes it off again. Its fields keep every other
+//! key, ⌘⌫ deleting to the start of the line among them. The menu bar offers the same [`Command`]s,
+//! on the composer in front wherever the keyboard is ([`offers`], [`run`]).
 
 use ore_ui::keys::{Keys, Offer, Press, Shortcut};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
@@ -24,6 +25,10 @@ const SEND_AS_MAIL: Chord = command_shift(ChordKey::Char('d'));
 pub(crate) const ATTACH: Chord = command_shift(ChordKey::Char('a'));
 pub(crate) const DISCARD: Chord = command_shift(ChordKey::Backspace);
 pub(crate) const ASSIST: Chord = Chord::new(ChordKey::Char('j')).with(ChordMod::Primary);
+
+/// Taking back, as every editor has it: its fields' own, but for a file taken off last.
+const UNDO: Keys = Keys::chords(&[command('z')]);
+const REDO: Keys = Keys::chords(&[command_shift(ChordKey::Char('z'))]);
 
 /// What the composer's keys do, and the keys, in the order Settings lists them.
 const KEYS: [(Command, Keys); 19] = [
@@ -125,6 +130,12 @@ pub fn run<H: ComposerHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
 /// acts once, and the field the keyboard is in never sees the key.
 pub(crate) fn on_key<H: ComposerHost>(host: &mut H, id: ComposerId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let press = Press::new(ev, None);
+    if UNDO.matches(press, tx) {
+        return files::undo_removal(host, id, tx.clock());
+    }
+    if REDO.matches(press, tx) {
+        return files::redo_removal(host, id, tx.clock());
+    }
     let Some(&(command, _)) = KEYS.iter().find(|(_, keys)| keys.matches(press, tx)) else { return false };
     let in_message = host.dock().writing(id).is_some_and(|writing| writing.edit(Field::Body).focused);
     if matches!(command, Command::Format(_) | Command::Link) && !in_message {

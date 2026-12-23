@@ -2,6 +2,8 @@
 //! it for an answer to a message or a draft written elsewhere. What it starts with that falls
 //! short of what was asked for (a quote of the preview alone, a file left behind), it says.
 
+use std::path::PathBuf;
+
 use ore_core::{
     Account, AccountId, Answer, Attachment, Draft, DraftId, InlineImage, MailStore, Message, MessageId,
     OutgoingAttachment, Prefill, compose,
@@ -12,8 +14,9 @@ use crate::answering::{self, Carrying};
 use crate::asking::{Alert, tell};
 use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened, Seat, Stage};
-use crate::preparing::Preparing;
-use crate::writing::Writing;
+use crate::files::{self, Place};
+use crate::preparing::{Given, Preparing};
+use crate::writing::{Field, Writing};
 use crate::{ComposerHost, following, inline, save};
 
 /// What a composer is opened for.
@@ -160,7 +163,7 @@ pub(crate) fn open_with_files<H: ComposerHost>(
 }
 
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
-/// it, and what the person typed ahead or had written for them, kept at once as theirs; or has one the person made a
+/// it, and what the person had it hold meanwhile ([`start`]); or has one the person made a
 /// forward of carry it ([`answering::carry`]). Nothing happens once it has started, waiting for
 /// nothing more, or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {
@@ -169,9 +172,7 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
         return answering::carry(host, id, original);
     }
     let Stage::Preparing(preparing) = &composer.stage else { return };
-    let Preparing { saying, ahead } = &**preparing;
-    let (opened_for, saying, ahead) = (composer.opened_for, saying.clone(), ahead.clone());
-    let written = !saying.is_empty();
+    let (opened_for, saying) = (composer.opened_for, preparing.saying.clone());
     let draft_id = host.new_draft_id();
     let store = host.store();
     let started = match opened_for {
@@ -179,60 +180,83 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
         Opened::Edit(message) => taken_up(store, message, draft_id, original),
         Opened::New => return,
     };
-    let dock = host.dock_mut();
     match started {
-        Some((mut writing, alert)) => {
-            let typed = opened_for.ahead_field().is_some_and(|field| writing.take_up(field, ahead));
+        Some((writing, alert)) => {
             let carrying = match opened_for {
                 Opened::Answer(_, Answer::Forward) => Carrying::Carried(writing.draft.files.clone()),
                 Opened::Answer(..) | Opened::Edit(_) | Opened::New => Carrying::Nothing,
             };
             // It goes on apart from the draft it was opened for: opening that again opens that one.
             let is_apart = matches!(opened_for, Opened::Edit(_)) && writing.filed.is_none();
-            dock.start(id, writing);
-            if let Some(composer) = dock.composer_mut(id) {
+            if let Some(composer) = host.dock_mut().composer_mut(id) {
                 composer.carrying = carrying;
                 if is_apart {
                     composer.opened_for = Opened::New;
                 }
             }
+            start(host, id, writing, opened_for.ahead_field());
             if let Some(alert) = alert {
                 tell(host, id, alert);
-            }
-            if typed || written {
-                keep(host, id);
             }
         }
         // No account left to write from.
         None => {
-            dock.remove(id);
+            host.dock_mut().remove(id);
         }
     }
 }
 
 /// What composer `id` waits for won't come, its message gone with `account`, of the host's still:
-/// what was written ahead in it goes on as a new message from there, in the corner. With nothing
-/// written it closes.
+/// what it held ahead goes on as a new message from there, in the corner. Holding nothing, it
+/// closes.
 pub(crate) fn go_on_without<H: ComposerHost>(host: &mut H, id: ComposerId, account: &Account) {
     let Some(composer) = host.dock().composer(id) else { return };
     let Stage::Preparing(preparing) = &composer.stage else { return };
-    let (field, Preparing { saying, ahead }) = (composer.opened_for.ahead_field(), (**preparing).clone());
+    let (field, saying) = (composer.opened_for.ahead_field(), preparing.saying.clone());
     if !composer.holds_theirs() {
         host.dock_mut().remove(id);
         return;
     }
     let prefill = Prefill { body: saying, ..Prefill::default() };
-    let mut writing = Writing::new(Draft::start(host.new_draft_id(), &prefill, account), None);
-    if let Some(field) = field {
-        writing.take_up(field, ahead);
-    }
+    let writing = Writing::new(Draft::start(host.new_draft_id(), &prefill, account), None);
     let dock = host.dock_mut();
     if let Some(composer) = dock.composer_mut(id) {
         composer.opened_for = Opened::New;
     }
     dock.pop_out(id);
-    dock.start(id, writing);
-    keep(host, id);
+    start(host, id, writing, field);
+}
+
+/// Composer `id`, which waited for this, starts writing `writing`, and takes up what the person had it
+/// hold meanwhile: what they typed ahead goes on in `field`, where they typed it, and what they attached
+/// goes in after. What is theirs of it is kept at once.
+fn start<H: ComposerHost>(host: &mut H, id: ComposerId, mut writing: Writing, field: Option<Field>) {
+    let Some(Stage::Preparing(preparing)) = host.dock_mut().composer_mut(id).map(|composer| &mut composer.stage) else {
+        return;
+    };
+    let mut theirs = !preparing.saying.is_empty();
+    if let Some(field) = field {
+        theirs |= writing.take_up(field, preparing.ahead.clone());
+    }
+    let given = std::mem::take(&mut preparing.given);
+    let mut paths: Vec<(PathBuf, Place)> = Vec::new();
+    for given in given {
+        match given {
+            Given::File(path, into) => paths.push((path, into)),
+            Given::Picture(picture, into) => {
+                writing.give(picture, into);
+                theirs = true;
+            }
+        }
+    }
+    host.dock_mut().start(id, writing);
+    for each in paths.chunk_by(|(_, one), (_, next)| one == next) {
+        let into = each[0].1;
+        files::expect(host, id, each.iter().map(|(path, _)| path.clone()).collect(), into);
+    }
+    if theirs {
+        keep(host, id);
+    }
 }
 
 /// The composer already open for `request`, if one is.

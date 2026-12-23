@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::{Address, Message, MessageId, Platform, filename};
+use ore_core::{Address, Message, MessageId, OutgoingAttachment, Platform, filename};
 use ore_feature_reader::{self as reader, FileState};
 use ore_mime::printout::{Printed, Printout};
 use ore_ui::format;
@@ -106,6 +106,8 @@ enum Of {
     Printout,
     /// A message's source, as an `.eml` file.
     Message,
+    /// A file attached to a message being written.
+    Attached,
 }
 
 impl Of {
@@ -146,6 +148,9 @@ impl Step {
 pub(crate) enum Event {
     /// The person asked to open `file`, named `name` on disk.
     Open { file: FileRef, name: String },
+    /// The person asked to open `data`, a file named `name` attached to a message they are writing: it is
+    /// here already, so its copy is written straight away.
+    Show { name: String, data: Arc<[u8]> },
     /// The person asked to print `printout`, of `messages`, oldest first.
     Print { printout: Box<Printout>, messages: Vec<MessageId> },
     /// The person chose `to` to save `data`, a message's source named `name`, to: it is here
@@ -214,6 +219,7 @@ impl Transfers {
     pub(crate) fn step(&mut self, event: Event) -> Effect {
         match event {
             Event::Open { file, name } => self.open(file, name),
+            Event::Show { name, data } => self.show(name, data),
             Event::Print { printout, messages } => self.print(printout, messages),
             Event::Save { file, name, to } => self.save(file, name, to),
             Event::Put { name, data, to } => {
@@ -224,6 +230,9 @@ impl Transfers {
             Event::Written(id, written) => self.written(id, written),
             Event::Moved(id, moved) => match (self.live.remove(&id), moved) {
                 (Some(transfer), Err(why)) => Effect::Tell(couldnt(transfer.step.doing(), &transfer.name, &why)),
+                (Some(Transfer { name, step: Step::Opening { copy }, .. }), Ok(())) => {
+                    Effect::Open { path: copy, name }
+                }
                 (Some(_), Ok(())) | (None, _) => Effect::None,
             },
         }
@@ -264,6 +273,18 @@ impl Transfers {
         let copy = folders.opened.join(folder).join(&name);
         let id = self.next_id();
         self.start(id, file, name, Step::Opening { copy: copy.clone() }, copy)
+    }
+
+    /// Opening `data`, a file attached to a message being written, from a copy in a folder of its own.
+    fn show(&mut self, name: String, data: Arc<[u8]>) -> Effect {
+        let name = filename::on_disk(&name, Platform::current());
+        let Some(opened) = self.folders.as_ref().map(|folders| folders.opened.clone()) else {
+            return Effect::Tell(couldnt("open", &name, NO_FOLDER));
+        };
+        let id = self.next_id();
+        let copy = opened.join(format!("attached-{}", id.0)).join(&name);
+        self.live.insert(id, Transfer { of: Of::Attached, name, step: Step::Opening { copy: copy.clone() } });
+        Effect::Put { id, data, to: copy }
     }
 
     /// Printing `printout`: its page, named for its subject, written into a folder of its own,
@@ -413,6 +434,12 @@ impl App {
     pub(crate) fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
         let Some(name) = self.file_name(message, part) else { return };
         self.step_files(Event::Open { file: FileRef::new(message, part), name }, tx);
+    }
+
+    /// Opens `file`, attached to a message being written, from what the message holds. The composer has asked
+    /// the person first where opening it could harm them.
+    pub(crate) fn open_attached(&mut self, file: OutgoingAttachment, tx: &mut Tx) {
+        self.step_files(Event::Show { name: file.name, data: file.data }, tx);
     }
 
     /// Asks where to save file `part` of `message`, in the system's Save dialog, which starts in

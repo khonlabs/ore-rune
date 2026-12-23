@@ -11,7 +11,7 @@ use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
 use crate::files::Place;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, files, formatting, pictures, recipients, suggestions};
+use crate::{ComposerHost, dropping, formatting, pictures, recipients, suggestions};
 
 /// The labels' column, wide enough for "Subject".
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
@@ -81,7 +81,7 @@ pub(crate) fn recipients<H: ComposerHost>(
 pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, rows: usize, scheme: &Scheme) -> El {
     let shown = pictures::shown(host, id, writing);
     // It takes no typing while the assistant works on it.
-    TextArea::new(writing.edit(Field::Body))
+    let body = TextArea::new(writing.edit(Field::Body))
         .pill_inline_image(move |pill| shown.get(formatting::pictured(pill)?).cloned())
         .read_only(writing.assist.is_working())
         .plain()
@@ -96,17 +96,13 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
             entered(host, id, Field::Body, focused, tx.clock());
         })
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
-            pictures::pasted(host, id, content, tx.clock())
+            pictures::pasted(host, id, content, Place::Text, tx.clock())
         })
         .build(&scheme.kit)
         .key(id.key(key(Field::Body)))
-        .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, Field::Body, text, tx))
-        .on_drop_files(move |host: &mut H, paths: &[std::path::PathBuf], _: &mut Tx| {
-            files::expect(host, id, paths.to_vec(), Place::Text);
-        })
-        // In line with the header's labels.
-        .px(space::MD)
-        .py(space::SM)
+        .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, Field::Body, text, tx));
+    // In line with the header's labels.
+    dropping::message::<H>(body, id).px(space::MD).py(space::SM)
 }
 
 /// `field` of a composer that waits to start, holding what the person types ahead in `edit`: where
@@ -123,7 +119,10 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
             .placeholder(EXAMPLE)
             .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
             .on_focus_change(entered)
-            .on_input_paste(move |host: &mut H, content: &ClipboardContent, _: &mut Tx| {
+            .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
+                if pictures::pasted(host, id, content, Place::Files, tx.clock()) {
+                    return true;
+                }
                 let lines = is_across_lines(content.text());
                 if lines {
                     recipients::paste_words(host.dock_mut().ahead_mut(id), content.text());
@@ -139,7 +138,7 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
             }));
         return col().w_full().px(space::MD).child(labelled(k, field.name(), input));
     }
-    TextArea::new(edit)
+    let message = TextArea::new(edit)
         .plain()
         .width(None)
         .wrap_anywhere()
@@ -147,10 +146,12 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
         .label(field.name())
         .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
         .on_focus_change(entered)
+        .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
+            pictures::pasted(host, id, content, Place::Text, tx.clock())
+        })
         .build(k)
-        .key(id.key(key(field)))
-        .px(space::MD)
-        .py(space::SM)
+        .key(id.key(key(field)));
+    dropping::message::<H>(message, id).px(space::MD).py(space::SM)
 }
 
 /// A header row: the quiet label, the control beside it, and a hairline under both.
@@ -199,7 +200,8 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
         })
         .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| entered(host, id, field, focused, tx.clock()))
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
-            pasted(host, id, field, content.text(), tx.clock())
+            pictures::pasted(host, id, content, Place::Files, tx.clock())
+                || pasted(host, id, field, content.text(), tx.clock())
         })
         .build(k)
         .key(id.key(key(field)))

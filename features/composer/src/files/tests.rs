@@ -7,21 +7,9 @@ use rune::{Key, Runtime};
 
 use super::said;
 use crate::assist::{Event, Job, Kind, step};
-use crate::tests::{Host, asked, can_send, click, command, only, settle, texts, type_text, writing_new};
+use crate::tests::{Host, asked, can_send, click, command, drop_on, file, only, settle, texts, type_text, writing_new};
 use crate::writing::Field;
 use crate::{Unattached, assisted, attach};
-
-fn file(name: &str, mime_type: &str) -> OutgoingAttachment {
-    OutgoingAttachment { name: name.to_owned(), mime_type: mime_type.to_owned(), data: Arc::from(&b"bytes"[..]) }
-}
-
-/// Lets go of files at `paths` over element `key`.
-fn drop_on(rt: &mut Runtime<Host>, key: &str, paths: &[&str]) {
-    let at = rt.find(key);
-    assert!(at.is_some(), "no {key}");
-    rt.drop_files(paths.iter().map(PathBuf::from).collect(), at);
-    settle(rt);
-}
 
 /// A new message saying `words`, the keyboard after them.
 fn saying(words: &str) -> Runtime<Host> {
@@ -100,9 +88,7 @@ fn the_host_reads_a_file_no_further_than_what_is_left_of_what_a_message_carries(
     assert_eq!(rt.state.dock.takes(batch, 0), None, "it has come");
     assert_eq!(rt.state.dock.takes(batch, 1), Some(OutgoingMessage::MOST_FILES - 1_000_000));
 
-    let stop = format!("composer-1-coming-{}-1-stop", batch.attempt.0);
-    rt.click(&stop);
-    settle(&mut rt);
+    click(&mut rt, "composer-1-file-1-remove");
     assert_eq!(rt.state.dock.takes(batch, 1), None, "the person stopped it: what is behind it takes its turn");
 }
 
@@ -208,10 +194,9 @@ fn a_file_slow_to_come_can_be_stopped_and_sending_waits_for_it_no_longer() {
     assert_eq!(only(&rt).draft.files.len(), 1, "each comes as it is read");
     assert!(!can_send(&rt), "the other is still on its way");
 
-    let [coming] = coming_keys(&rt).try_into().expect("one file on its way");
-    click(&mut rt, &format!("{coming}-stop"));
+    click(&mut rt, "composer-1-file-1-remove");
     assert!(can_send(&rt), "stopped, it holds sending up no longer");
-    assert!(rt.find(&coming).is_none());
+    assert!(rt.find("composer-1-file-1").is_none());
     assert!(!asked(&rt), "the person stopped it: nothing to say");
 
     // Read at last, it is let go.
@@ -236,15 +221,7 @@ fn stopping_the_last_file_to_come_says_those_that_couldnt_be_attached() {
     settle(&mut rt);
     assert!(!asked(&rt), "one is still on its way");
 
-    let [coming] = coming_keys(&rt).try_into().expect("one file on its way");
-    click(&mut rt, &format!("{coming}-stop"));
+    click(&mut rt, "composer-1-file-0-remove");
     assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
     assert!(only(&rt).coming.is_empty());
-}
-
-/// The keys of the chips of the files on their way.
-fn coming_keys(rt: &Runtime<Host>) -> Vec<String> {
-    let is_chip = |key: &str| key.starts_with("composer-1-coming-") && !key.ends_with("-stop");
-    let shown = rt.elements().into_iter().filter(|element| !element.exiting);
-    shown.filter_map(|element| element.key).filter(|key| is_chip(key)).collect()
 }

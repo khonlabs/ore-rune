@@ -159,6 +159,11 @@ impl Assist {
         self.is_working() || !self.instructions.text.trim().is_empty()
     }
 
+    /// Whether the person is telling it what to write: what they type is its own.
+    pub(crate) fn is_told(&self) -> bool {
+        self.instructions.focused
+    }
+
     /// Whether what it works on is to be written as the person told it to.
     fn writes(&self) -> bool {
         matches!(&self.phase, Phase::Working(job) if job.kind == Kind::Write)

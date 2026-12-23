@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ore_core::{
     Account, AccountId, Answer, Mailbox, MailboxId, MailboxRole, MessageId, Prefill, Provider, Scope, fixture,
@@ -23,6 +24,8 @@ pub(crate) struct Host {
     pub(crate) saves: usize,
     /// Each draft whose composer the person was done with.
     pub(crate) finished: Vec<DraftId>,
+    /// Each file attached that the person opened.
+    pub(crate) opened: Vec<OutgoingAttachment>,
     pub(crate) sent: Vec<Draft>,
     /// Each message scheduled, with when it goes.
     pub(crate) scheduled: Vec<(Draft, Timestamp)>,
@@ -49,6 +52,7 @@ impl Host {
             file_reads: Vec::new(),
             saves: 0,
             finished: Vec::new(),
+            opened: Vec::new(),
             sent: Vec::new(),
             scheduled: Vec::new(),
             assistant: ore_ai::Setup::default(),
@@ -109,6 +113,10 @@ impl ComposerHost for Host {
 
     fn assistant(&self) -> &ore_ai::Setup {
         &self.assistant
+    }
+
+    fn open_file(&mut self, file: OutgoingAttachment, _: &mut Tx) {
+        self.opened.push(file);
     }
 
     fn assist(&mut self, task: ore_ai::Task) -> ore_ai::AskId {
@@ -217,6 +225,51 @@ pub(crate) fn click(rt: &mut Runtime<Host>, key: &str) {
     assert!(rt.find(key).is_some(), "no {key} to click");
     rt.click(key);
     settle(rt);
+}
+
+/// A file the host read, named `name`.
+pub(crate) fn file(name: &str, mime_type: &str) -> OutgoingAttachment {
+    OutgoingAttachment { name: name.to_owned(), mime_type: mime_type.to_owned(), data: Arc::from(&b"bytes"[..]) }
+}
+
+/// Lets go of files at `paths` over element `key`.
+pub(crate) fn drop_on(rt: &mut Runtime<Host>, key: &str, paths: &[&str]) {
+    let at = rt.find(key);
+    assert!(at.is_some(), "no {key}");
+    rt.drop_files(paths.iter().map(PathBuf::from).collect(), at);
+    settle(rt);
+}
+
+/// Attaches `files` to the composer in the dock, as if they had been read, and has them laid out.
+pub(crate) fn attached(rt: &mut Runtime<Host>, files: Vec<OutgoingAttachment>) {
+    let id = rt.state.dock.composers()[0].id;
+    rt.update(|host, tx| host.dock.writing_mut(id).unwrap().attach(files, tx.clock()));
+    settle(rt);
+    settle(rt);
+}
+
+/// Where element `key` is: its left, its top, its width and its height.
+pub(crate) fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+    let found = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
+    found.unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+/// The key of what has the keys' focus.
+pub(crate) fn holding_keys(rt: &mut Runtime<Host>) -> Option<String> {
+    let mut found = None;
+    rt.update(|_, tx| found = tx.focused().map(str::to_owned));
+    found
+}
+
+/// Presses what has the keys' focus, with the space bar.
+pub(crate) fn press_space(rt: &mut Runtime<Host>) {
+    type_text(rt, " ");
+    settle(rt);
+}
+
+/// Whether `said` shows, all of a text.
+pub(crate) fn says(rt: &Runtime<Host>, said: &str) -> bool {
+    texts(rt).iter().any(|text| text == said)
 }
 
 /// The composer in the dock, when there is one.

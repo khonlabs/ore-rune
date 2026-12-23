@@ -2,7 +2,7 @@
 
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
-use ore_core::{Draft, OutboxId, Phase, Prefill, SaveOutcome, fixture};
+use ore_core::{Address, Draft, OutboxId, OutgoingAttachment, Phase, Prefill, SaveOutcome, fixture};
 use ore_feature_composer::{self as composer, Request};
 use ore_ui::format;
 
@@ -19,6 +19,30 @@ pub(super) fn draft_left(s: &mut App) {
     let Some(kept) = s.save_draft(draft, None) else { return };
     composer::open(s, Request::Edit(kept));
     s.store.discard_draft(&id, None, format::now());
+}
+
+/// A message being written with `count` files attached, the first of `step` bytes and each larger by that
+/// than the one before.
+pub(super) fn with_files(s: &mut App, count: usize, step: usize) {
+    scene_reading(s, fixture::PERSONAL_INBOX);
+    let names = [
+        "รายงานการประชุมคณะกรรมการบริหารโครงการพัฒนาระบบสารสนเทศ ครั้งที่ 12 ประจำปี 2569.pdf",
+        "Budget.xlsx",
+        "IMG_2031.HEIC",
+        "Quarterly plan and staffing for the Chiang Mai office, final (2).docx",
+        "notes",
+        "ใบเสนอราคา.pdf",
+        "clip.mp4",
+    ];
+    let files = names.into_iter().cycle().take(count).enumerate();
+    let files = files.map(|(n, name)| OutgoingAttachment::read(name.to_owned(), vec![0; step * (n + 1)].into()));
+    let prefill = Prefill {
+        to: vec![Address::new("Ploy Srisuk", "ploy@ore.example")],
+        subject: "เอกสารประกอบการประชุม".to_owned(),
+        body: "สวัสดีค่ะ\n\nส่งเอกสารตามที่คุยกันไว้นะคะ".to_owned(),
+        ..Prefill::default()
+    };
+    composer::open_with_files(s, &prefill, files.collect());
 }
 
 /// A message from the work account to `to` about `subject`, for a scene.

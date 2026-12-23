@@ -3,32 +3,64 @@
 //! field the keyboard goes to once the answer starts shows at once ([`Opened::ahead_field`]), and
 //! what they type there is taken up as it starts ([`Writing::take_up`](crate::writing::Writing::take_up)).
 //! A draft has no such field, its own words not being there to write among: the place they come to
-//! has the keyboard meanwhile, so that what is typed acts on none of the mail behind it.
+//! has the keyboard meanwhile, so that what is typed acts on none of the mail behind it. Files dropped on
+//! any of them, and pictures pasted, wait with it, and go in as it starts.
 
+use std::path::PathBuf;
+
+use ore_core::OutgoingAttachment;
 use ore_ui::space;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row};
 use rune_kit::{Kit, Loader};
 
 use crate::dock::{ComposerId, Opened};
+use crate::files::{self, Place};
 use crate::{ComposerHost, fields};
 
 /// What a composer that waits has so far.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Preparing {
     /// What its message starts out saying, written for the person: nothing, mostly.
     pub(crate) saying: String,
     /// What the person types ahead.
     pub(crate) ahead: TextEdit,
+    /// What the person attached ahead, in the order they did.
+    pub(crate) given: Vec<Given>,
+}
+
+/// Something the person gave a composer before it started, to go where its place says once it does.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Given {
+    /// A file, to be read then.
+    File(PathBuf, Place),
+    /// A picture they pasted.
+    Picture(OutgoingAttachment, Place),
+}
+
+impl Given {
+    /// Whether it will be attached, rather than set among the words.
+    pub(crate) fn attaches(&self) -> bool {
+        let (Self::File(_, place) | Self::Picture(_, place)) = self;
+        place.attaches(&self.name())
+    }
+
+    /// Its name, which shows while it waits.
+    pub(crate) fn name(&self) -> String {
+        match self {
+            Self::File(path, _) => files::name(path),
+            Self::Picture(picture, _) => picture.name.clone(),
+        }
+    }
 }
 
 impl Preparing {
     pub(crate) fn saying(saying: String) -> Self {
-        Self { saying, ahead: TextEdit::default() }
+        Self { saying, ..Self::default() }
     }
 
-    /// Whether anything is written in it, by the person or for them.
-    pub(crate) fn says_anything(&self) -> bool {
-        !self.saying.is_empty() || !self.ahead.text.trim().is_empty()
+    /// Whether it holds anything of the person's own: written in it, by them or for them, or attached.
+    pub(crate) fn holds_theirs(&self) -> bool {
+        !self.saying.is_empty() || !self.ahead.text.trim().is_empty() || !self.given.is_empty()
     }
 }
 
@@ -45,14 +77,18 @@ pub(crate) fn view<H: ComposerHost>(
     let waiting = col().key(id.key("preparing")).w_full().grow(1.0);
     match opened_for.ahead_field() {
         Some(field) => waiting.child(fields::ahead::<H>(id, field, &preparing.ahead, rows, k)).child(rest),
-        None => waiting.child(held::<H>(id, rest)),
+        None => waiting.child(held::<H>(id, typed_in(id, opened_for), rest)),
     }
 }
 
-/// `place`, where composer `id`'s words will be, with the keyboard until they are: what is typed there
-/// goes nowhere. Tab moves on, and chords are the window's.
-fn held<H: ComposerHost>(id: ComposerId, place: El) -> El {
-    let key = id.key("opening");
+/// The key of what has the keyboard in composer `id`, opened for `opened_for`, while it waits.
+pub(crate) fn typed_in(id: ComposerId, opened_for: Opened) -> String {
+    opened_for.ahead_field().map_or_else(|| id.key("opening"), |field| id.key(fields::key(field)))
+}
+
+/// `place`, keyed `key`, where composer `id`'s words will be, with the keyboard until they are: what is typed
+/// there goes nowhere. Tab moves on, and chords are the window's.
+fn held<H: ComposerHost>(id: ComposerId, key: String, place: El) -> El {
     place
         .key(key.clone())
         .role("group")
