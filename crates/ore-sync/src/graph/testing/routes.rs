@@ -135,6 +135,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
     let body = &request.body;
     match (request.method, segments.as_slice()) {
         (Method::Get, ["me", "mailFolders"]) => children(state, "f-msgfolderroot", path, query),
+        (Method::Post, ["me", "mailFolders"]) => make_folder(state, body),
         (Method::Get, ["me", "mailFolders", folder]) => match state.folder_id(folder) {
             Some(id) => ok(state.describe_folder(state.folders.iter().find(|folder| folder.id == id).unwrap())),
             None => not_found(),
@@ -182,6 +183,23 @@ fn children(state: &State, parent: &str, path: &str, query: &Query) -> Reply {
         answer["@odata.nextLink"] = json!(format!("{ROOT}{path}?{}", query.with("$skip", &(skip + top).to_string())));
     }
     ok(answer)
+}
+
+/// Makes a folder of the person's at the top, called as `body` says: none may be called so there yet.
+fn make_folder(state: &mut State, body: &[u8]) -> Reply {
+    let asked = match json_of(body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    let Some(name) = asked["displayName"].as_str() else {
+        return refused(400, "ErrorInvalidRequest", "A folder needs a name.");
+    };
+    if state.folders.iter().any(|folder| folder.parent.as_deref() == Some("f-msgfolderroot") && folder.name == name) {
+        return refused(409, "ErrorFolderExists", "A folder with the specified name already exists.");
+    }
+    let id = state.name("f");
+    state.make_folder(&id, name, "f-msgfolderroot", false);
+    made(state.describe_folder(state.folders.last().unwrap()))
 }
 
 /// `body` as JSON, or the refusal of a body that isn't.

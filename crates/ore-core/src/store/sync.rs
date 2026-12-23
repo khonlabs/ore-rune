@@ -59,17 +59,28 @@ impl MailStore {
     /// and the messages it holds here.
     pub fn sync_state(&self, account: AccountId, scope: &SyncScope) -> SyncState {
         let progress = self.servers.progress(account, scope).cloned().unwrap_or_default();
+        let mut mailboxes = HashMap::new();
         let filed_in = match scope {
-            SyncScope::Account => None,
+            SyncScope::Account => {
+                let read = self.servers.every_progress().filter(|((of, _), _)| *of == account);
+                mailboxes.extend(read.filter_map(|((_, read), progress)| match read {
+                    SyncScope::Mailbox(mailbox) => Some((mailbox.clone(), progress.clone())),
+                    SyncScope::Account => None,
+                }));
+                None
+            }
             SyncScope::Mailbox(remote) => match self.mailbox_named(account, remote) {
                 Some(mailbox) => Some(mailbox.id),
                 None => return SyncState { progress, ..SyncState::default() },
             },
         };
-        let mut state = SyncState { progress, let_go: self.let_go(account), ..SyncState::default() };
+        let mut state = SyncState { progress, let_go: self.let_go(account), mailboxes, ..SyncState::default() };
         for (id, copy) in self.copies_in(account, filed_in) {
             if self.stands_in(id) {
                 state.stand_ins.insert(copy.reference.clone());
+            }
+            if copy.flags.contains(Flags::DRAFT) {
+                state.drafts.insert(copy.reference.clone());
             }
             state.known.insert(copy.reference.clone());
         }
@@ -107,7 +118,7 @@ impl MailStore {
                 None => return false,
             },
         };
-        let kept = || filed.is_none_or(|m| !m.role.is_discarded());
+        let kept = || filed.is_none_or(|m| m.discarded().is_none());
         match scope {
             Scope::Flagged | Scope::Snoozed => false,
             Scope::AllInboxes | Scope::AllSent => filed.is_none_or(|m| Some(m.role) == scope.unified_role()),

@@ -38,8 +38,9 @@ struct File {
     size: Option<u64>,
 }
 
-/// The messages `ids` names, each read whole with what it says; none for one Outlook hasn't.
-pub(super) fn read_whole(api: &Api, ids: &[&str]) -> Result<Vec<Option<Message>>, ServerError> {
+/// What came of reading each of the messages `ids` names whole, with what it says: none for one Outlook
+/// hasn't.
+pub(super) fn read_whole(api: &Api, ids: &[&str]) -> Result<Vec<Result<Option<Message>, ServerError>>, ServerError> {
     let fields = listed_with("body");
     let fields: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
     let items = ids.iter().flat_map(|id| {
@@ -50,10 +51,8 @@ pub(super) fn read_whole(api: &Api, ids: &[&str]) -> Result<Vec<Option<Message>>
     let mut answers = api.batch(&items.collect::<Vec<_>>())?.into_iter();
     let mut messages = Vec::new();
     while let (Some(message), Some(files)) = (answers.next(), answers.next()) {
-        messages.push(match message? {
-            Some(message) => Some(told(read(&message)?, files)),
-            None => None,
-        });
+        let whole = |message: Vec<u8>| read(&message).map(|message| told(message, files));
+        messages.push(message.and_then(|message| message.map(whole).transpose()));
     }
     Ok(messages)
 }
@@ -100,8 +99,8 @@ fn fnv_1a(bytes: &[u8]) -> u64 {
 /// The copy of a draft Outlook has just made as `reference`, as it keeps it. Whether it can be read back
 /// or not, it was made.
 pub(super) fn as_saved(api: &Api, reference: RemoteRef) -> SavedCopy {
-    let read = read_whole(api, &[reference.as_str()]).ok().and_then(|mut read| read.pop().flatten());
-    match read.and_then(|message| header(&message).ok()) {
+    let read = read_whole(api, &[reference.as_str()]).ok().and_then(|mut read| read.pop()?.ok()?);
+    match read.as_ref().and_then(|message| Some(header(message, message.folder()?))) {
         Some(header) => SavedCopy { reference, wording: Some(Wording::of(&header)), version: header.version },
         None => reference.into(),
     }

@@ -11,7 +11,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Address, Attachments, Category, Change, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement, new_mail,
+    Address, Attachments, Category, Change, Discarded, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement,
+    new_mail,
 };
 
 macro_rules! name {
@@ -157,6 +158,11 @@ pub struct SyncState {
     /// Those of `known` Ore filed itself as they were sent, which their server has yet to describe:
     /// it may have sent them otherwise, as Gmail does under a Message-ID of its own.
     pub stand_ins: HashSet<RemoteRef>,
+    /// Those of `known` that are drafts, whose words may change where the server changes drafts in
+    /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)).
+    pub drafts: HashSet<RemoteRef>,
+    /// Of the whole account, on a server read a mailbox at a time: how far each mailbox was read.
+    pub mailboxes: HashMap<RemoteMailboxId, Progress>,
 }
 
 impl SyncState {
@@ -182,6 +188,8 @@ pub struct RemoteMailbox {
     pub name: String,
     /// Where it sits under its parents; as [`Mailbox::path`](crate::Mailbox::path).
     pub path: Vec<String>,
+    /// As [`Mailbox::within`](crate::Mailbox::within).
+    pub within: Option<Discarded>,
 }
 
 impl RemoteMailbox {
@@ -189,13 +197,23 @@ impl RemoteMailbox {
     pub fn new(id: RemoteMailboxId, role: MailboxRole, name: impl Into<String>) -> Self {
         let name = name.into();
         let path = if role == MailboxRole::Custom { vec![name.clone()] } else { Vec::new() };
-        Self { id, role, name, path }
+        Self { id, role, name, path, within: None }
     }
 
     /// A folder of the person's own under parents: `["Projects", "2026"]` is named "2026".
     pub fn nested(id: RemoteMailboxId, path: Vec<String>) -> Self {
         let name = path.last().cloned().unwrap_or_default();
-        Self { id, role: MailboxRole::Custom, name, path }
+        Self { id, role: MailboxRole::Custom, name, path, within: None }
+    }
+
+    /// It, thrown away `within` Junk or Trash, where it is.
+    pub fn lying_in(self, within: Option<Discarded>) -> Self {
+        Self { within, ..self }
+    }
+
+    /// Where mail filed in it lies thrown away; as [`Mailbox::discarded`](crate::Mailbox::discarded).
+    pub fn discarded(&self) -> Option<Discarded> {
+        self.role.discarded().or(self.within)
     }
 }
 
@@ -301,8 +319,9 @@ pub struct ChangeSet {
     pub categories: Vec<(RemoteRef, Category)>,
     /// Messages the server no longer has.
     pub vanished: Vec<RemoteRef>,
-    /// Messages here that a list of all the server has left out: gone, or passed over as the mail
-    /// moved while it was read, page after page. Each is read again by its name, which says.
+    /// Messages it says nothing certain of: here, and left out of a list of all the server has (gone,
+    /// or passed over as the mail moved while it was read, page after page), or named by the server,
+    /// which wouldn't or couldn't describe them. Each is read again by its name, which says.
     pub left_out: Vec<RemoteRef>,
     /// The messages that came to the server since the scope was last read, from a server that tells
     /// them from those filed anew: of what is new to Ore, only these arrived. `None` when it
@@ -363,11 +382,26 @@ impl ChangeSet {
         self.reading == Reading::On { more: true }
     }
 
-    /// Whether what it leaves to read may bring new mail yet, at `now`: mail that came, and
+    /// What it leaves to read on of its scope, at `now`: new mail is what came
     /// [recently](new_mail::is_recent).
-    pub fn leaves_new_mail(&self, now: Timestamp) -> bool {
-        self.more() && self.all_since.is_none_or(|since| new_mail::is_recent(since, now))
+    pub fn rest(&self, now: Timestamp) -> Rest {
+        match self.all_since {
+            _ if !self.more() => Rest::Nothing,
+            Some(since) if !new_mail::is_recent(since, now) => Rest::Old,
+            _ => Rest::New,
+        }
     }
+}
+
+/// What a change set leaves to read on of its scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    /// Nothing, or nothing it was to read: it is read up to the present, or was read back.
+    Nothing,
+    /// What the server has to say of old mail alone.
+    Old,
+    /// New mail too, perhaps.
+    New,
 }
 
 /// A synced message's copy on its server: its name there, and where the server last said it is

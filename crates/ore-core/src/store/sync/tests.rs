@@ -723,13 +723,18 @@ fn a_sync_starts_from_how_far_its_scope_was_read_and_what_it_holds() {
         ..upserts(inbox(), vec![header("1", &["INBOX"], 10), header("2", &["Projects"], 20)])
     };
     store.apply_changes(HOME, changes).unwrap();
+    let draft = Header { flags: Flags::DRAFT, ..header("3", &["Drafts"], 30) };
+    store.apply_changes(HOME, upserts(inbox(), vec![draft])).unwrap();
 
     let state = store.sync_state(HOME, &inbox());
     assert_eq!(state.progress.cursor, cursor("A"));
     assert_eq!(state.known, [reference("1")].into());
+    assert!(state.drafts.is_empty() && state.mailboxes.is_empty());
     let account = store.sync_state(HOME, &SyncScope::Account);
-    assert_eq!(account.known, [reference("1"), reference("2")].into());
+    assert_eq!(account.known, [reference("1"), reference("2"), reference("3")].into());
+    assert_eq!(account.drafts, [reference("3")].into());
     assert_eq!(account.progress, Progress::default());
+    assert_eq!(account.mailboxes, [(name("INBOX"), state.progress)].into(), "how far each mailbox was read");
     assert!(store.sync_state(HOME, &SyncScope::Mailbox(name("Elsewhere"))).known.is_empty());
     assert!(store.sync_state(WORK, &SyncScope::Account).known.is_empty(), "each account's own");
 }

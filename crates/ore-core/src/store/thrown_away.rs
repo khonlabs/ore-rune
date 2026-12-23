@@ -57,9 +57,10 @@ impl MailStore {
         (!left.is_empty()).then_some(left)
     }
 
-    /// Whether a message filed in `mailboxes` is thrown away: in Trash or Junk, whatever else.
+    /// Whether a message filed in `mailboxes` is thrown away: in Trash or Junk, or in a folder there,
+    /// whatever else.
     fn is_thrown_away_in(&self, mailboxes: &[MailboxId]) -> bool {
-        mailboxes.iter().any(|mailbox| self.role(*mailbox).is_some_and(MailboxRole::is_discarded))
+        mailboxes.iter().any(|mailbox| self.discarded_in(*mailbox).is_some())
     }
 }
 

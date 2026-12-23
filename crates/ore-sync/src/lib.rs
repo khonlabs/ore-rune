@@ -18,6 +18,8 @@
 pub mod calendar;
 mod credentials;
 pub mod demo;
+#[cfg(test)]
+mod dice;
 mod errand;
 pub mod gmail;
 pub mod google;

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
 use crate::demo::{DemoServer, DemoSession};
+use crate::graph::testing::{Failure, Graph, account, at, message};
 use crate::{Answered, Session};
 
 fn call(work: Work, references: &[&str]) -> Call {
@@ -382,6 +383,23 @@ fn a_message_the_server_wont_say_of_leaves_the_rest_read_again() {
         .map(|answer| (answer.references[0].as_str(), matches!(answer.reply, DoubtReply::Read(_))))
         .collect();
     assert_eq!(read, [("m1", true), ("m2", false), ("m3", true)]);
+    assert_eq!(reread.failure, None);
+}
+
+#[test]
+fn a_message_the_server_says_nothing_of_as_it_reads_others_is_asked_for_again_apart() {
+    let graph = Graph::new();
+    let source = message("ploy@example.com", "Hi", "1@x");
+    let ids = [0, 1].map(|n| RemoteRef::new(graph.put(&source, "f-inbox", at(n))));
+    graph.fail(Failure::refusing(500, "ErrorInternalServerError").at(&format!("/me/messages/{}?", ids[0])));
+
+    let Done::Reread(reread) = run(&mut account(&graph).session(), Job::Reread(ids.to_vec())) else { panic!() };
+
+    let [read, unsaid] = reread.answers.as_slice() else { panic!("{:?}", reread.answers) };
+    let DoubtReply::Read(read_back) = &read.reply else { panic!("{read:?}") };
+    let found: Vec<_> = read_back.changes.iter().flat_map(|changes| &changes.upserts).collect();
+    assert_eq!((read.references.as_slice(), &found[0].reference, found.len()), (&ids[1..], &ids[1], 1));
+    assert_eq!(*unsaid, DoubtAnswer { references: ids[..1].to_vec(), reply: DoubtReply::Later });
     assert_eq!(reread.failure, None);
 }
 

@@ -348,9 +348,22 @@ fn reread(session: &mut dyn Session, references: Vec<RemoteRef>) -> Reread {
         answers = ask(references.iter().map(|reference| vec![reference.clone()]).collect());
     }
     Reread {
-        answers: answers.into_iter().map(|(references, reply)| DoubtAnswer { references, reply }).collect(),
+        answers: answers.into_iter().flat_map(|(references, reply)| told_apart(references, reply)).collect(),
         failure: reach.failure(),
     }
+}
+
+/// The answer `reply` to being asked for the messages `references` names: those it left out, which the
+/// server wouldn't say of now, are asked for again later.
+fn told_apart(references: Vec<RemoteRef>, mut reply: DoubtReply) -> Vec<DoubtAnswer> {
+    let mut left_out = HashSet::new();
+    if let DoubtReply::Read(read_back) = &mut reply {
+        left_out.extend(read_back.changes.iter_mut().flat_map(|changes| mem::take(&mut changes.left_out)));
+    }
+    let (later, told): (Vec<_>, Vec<_>) = references.into_iter().partition(|named| left_out.contains(named));
+    let answers = [(told, reply), (later, DoubtReply::Later)].into_iter();
+    let named = answers.filter(|(references, _)| !references.is_empty());
+    named.map(|(references, reply)| DoubtAnswer { references, reply }).collect()
 }
 
 /// Whether the server is there for the rest of what a job hands over.

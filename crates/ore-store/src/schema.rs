@@ -1,12 +1,16 @@
 //! The database's tables, and the steps that bring a file made by an older Ore up to them. A file
 //! records how far it has come in SQLite's `user_version`; each step runs in the same transaction
 //! as the record that it ran, so a file is always at one version or the next.
+//!
+//! A step that was released never changes: files are at its version already.
 
 use rusqlite::Connection;
 
 use crate::{Error, search};
 
+mod calendars;
 mod categories;
+mod servers;
 
 /// A step that brings a file from one version to the next.
 type Step = fn(&Connection) -> Result<(), Error>;
@@ -18,15 +22,15 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V3)?),
     |c| Ok(c.execute_batch(V4)?),
     |c| Ok(c.execute_batch(V5)?),
-    |c| Ok(c.execute_batch(V6)?),
-    |c| Ok(c.execute_batch(V7)?),
-    |c| Ok(c.execute_batch(V8)?),
-    |c| Ok(c.execute_batch(V9)?),
+    |c| Ok(c.execute_batch(servers::V6)?),
+    |c| Ok(c.execute_batch(servers::V7)?),
+    |c| Ok(c.execute_batch(servers::V8)?),
+    |c| Ok(c.execute_batch(servers::V9)?),
     |c| Ok(c.execute_batch(V10)?),
     |c| Ok(c.execute_batch(V11)?),
     |c| Ok(c.execute_batch(V12)?),
-    |c| Ok(c.execute_batch(V13)?),
-    |c| Ok(c.execute_batch(V14)?),
+    |c| Ok(c.execute_batch(calendars::V13)?),
+    |c| Ok(c.execute_batch(servers::V14)?),
     |c| Ok(c.execute_batch(V15)?),
     |c| Ok(c.execute_batch(V16)?),
     |c| Ok(c.execute_batch(V17)?),
@@ -44,14 +48,15 @@ const STEPS: &[Step] = &[
     |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
     |c| Ok(c.execute_batch(V29)?),
-    |c| Ok(c.execute_batch(V30)?),
+    |c| Ok(c.execute_batch(servers::V30)?),
     |c| Ok(c.execute_batch(V31)?),
     |c| Ok(c.execute_batch(V32)?),
-    |c| Ok(c.execute_batch(V33)?),
+    |c| Ok(c.execute_batch(servers::V33)?),
     |c| Ok(c.execute_batch(V34)?),
-    |c| Ok(c.execute_batch(V35)?),
-    |c| Ok(c.execute_batch(V36)?),
-    |c| Ok(c.execute_batch(V37)?),
+    |c| Ok(c.execute_batch(servers::V35)?),
+    |c| Ok(c.execute_batch(servers::V36)?),
+    |c| Ok(c.execute_batch(servers::V37)?),
+    |c| Ok(c.execute_batch(servers::V38)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -253,120 +258,6 @@ CREATE TABLE outbox_file (
 ) STRICT;
 ";
 
-/// What each account's server holds: its names for its mailboxes and messages, where it files
-/// each message and how it flags it, and how far each scope has been read. A name is the
-/// provider's own, never read here; the store keeps each one a single message's or mailbox's.
-const V6: &str = "
--- The server's name for each mailbox it listed; NULL for one known here alone.
-ALTER TABLE mailbox ADD COLUMN remote TEXT;
-
--- Each synced message's copy on its server: its name there, and how the server last said it is
--- flagged.
-CREATE TABLE server_copy (
-    message INTEGER PRIMARY KEY REFERENCES message (id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    flags INTEGER NOT NULL
-) STRICT;
-
--- The mailboxes the server last said each synced message is filed in.
-CREATE TABLE server_filed (
-    message INTEGER NOT NULL REFERENCES server_copy (message) ON DELETE CASCADE,
-    mailbox INTEGER NOT NULL REFERENCES mailbox (id) ON DELETE CASCADE,
-    PRIMARY KEY (message, mailbox)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX server_filed_mailbox ON server_filed (mailbox);
-
--- How far each scope of an account's server has been read.
-CREATE TABLE sync_progress (
-    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    -- The whole account, or one of its mailboxes by the server's name for it (codec::scope).
-    scope TEXT NOT NULL,
-    -- The provider's bookmark; NULL before the first.
-    cursor TEXT,
-    reached_end INTEGER NOT NULL,
-    PRIMARY KEY (account, scope)
-) STRICT, WITHOUT ROWID;
-";
-
-/// What each server is yet to be asked: each synced message's change, when each was last changed
-/// beyond it, and the messages deleted for good that their servers are yet to delete.
-const V7: &str = "
--- The change each synced message's server is being asked to make (ore_core::request).
-CREATE TABLE request (
-    message INTEGER PRIMARY KEY REFERENCES server_copy (message) ON DELETE CASCADE,
-    set_flags INTEGER NOT NULL,
-    clear_flags INTEGER NOT NULL,
-    -- How it files the message: 'to' (into its 'in' mailboxes alone), 'labels' (its 'in' put on,
-    -- its 'out' taken off), or NULL for nowhere new.
-    refile TEXT,
-    -- 'due' from `at` on, or 'asked' at `at`; `tries` asked so far.
-    stage TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    tries INTEGER NOT NULL
-) STRICT;
-
--- The mailboxes each request files its message in ('in') or out of ('out').
-CREATE TABLE request_mailbox (
-    message INTEGER NOT NULL REFERENCES request (message) ON DELETE CASCADE,
-    mailbox INTEGER NOT NULL REFERENCES mailbox (id) ON DELETE CASCADE,
-    side TEXT NOT NULL,
-    PRIMARY KEY (message, mailbox)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX request_mailbox_mailbox ON request_mailbox (mailbox);
-
--- When each synced message was last changed here beyond what its server has been asked.
-CREATE TABLE waiting (
-    message INTEGER PRIMARY KEY REFERENCES server_copy (message) ON DELETE CASCADE,
-    since INTEGER NOT NULL
-) STRICT;
-
--- The messages deleted for good here that their servers are yet to delete, by their names there.
-CREATE TABLE doomed (
-    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    stage TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    tries INTEGER NOT NULL,
-    PRIMARY KEY (account, name)
-) STRICT, WITHOUT ROWID;
-";
-
-/// What each server is yet to have of the drafts written here: where uploading each one's latest
-/// save stands.
-const V8: &str = "
--- Each draft written here whose latest save its server lacks (ore_core::upload).
-CREATE TABLE upload (
-    message INTEGER PRIMARY KEY REFERENCES draft (message) ON DELETE CASCADE,
-    -- The latest save's stamp: when it was saved, and the number its copy's Message-ID is made
-    -- from, as 32 hex digits.
-    saved INTEGER NOT NULL,
-    stamp TEXT NOT NULL,
-    -- As a request's.
-    stage TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    tries INTEGER NOT NULL
-) STRICT;
-";
-
-/// Where each account that keeps its mail on IMAP signs in. No Ore before could add such an
-/// account, so no file holds one without its servers.
-const V9: &str = "
--- The servers of each iCloud and IMAP account (ore_core::Servers): the IMAP server its mail is
--- kept on, and the SMTP server it is sent through.
-CREATE TABLE account_server (
-    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    -- 'imap' or 'smtp'.
-    protocol TEXT NOT NULL,
-    host TEXT NOT NULL,
-    port INTEGER NOT NULL,
-    -- How its connection is made private: 'tls' or 'starttls'.
-    security TEXT NOT NULL,
-    -- The name the account signs in with.
-    username TEXT NOT NULL,
-    PRIMARY KEY (account, protocol)
-) STRICT, WITHOUT ROWID;
-";
-
 /// Whether each scope has been read up to the present, so that what is read after arrived. A
 /// scope read before is taken as not, so that nothing already there passes for new mail: the next
 /// pass to read it to the end makes it so.
@@ -392,84 +283,6 @@ const V12: &str = "
 -- Whether a message carries files, 0 or 1, while its files aren't listed (ore_core::Attachments);
 -- none once they are, in attachment.
 ALTER TABLE message ADD COLUMN unlisted_files INTEGER;
-";
-
-/// Each account's calendars and their events, as their services last gave them, and the changes
-/// made here on their way to those services (ore_calendar::store). What only follows from these,
-/// each calendar and event as shown, is worked out again on load. A record's parts the database
-/// never looks into are one JSON column (calendar/json.rs); its keys, and what a key or a cascade
-/// needs, are columns of their own. A calendar account is the mail account of the same id, but
-/// kept apart from it: calendars read again from their services when what is kept of them can't
-/// be read, without the mail.
-const V13: &str = "
--- What is kept of an account beside its calendars (ore_calendar::store::CalendarAccount).
-CREATE TABLE calendar_account (
-    account INTEGER PRIMARY KEY,
-    -- Its colours (ore_calendar::calendar::Palette), as JSON.
-    palette TEXT NOT NULL,
-    default_event_minutes INTEGER NOT NULL,
-    reminds_answered_only INTEGER NOT NULL,
-    adds_calls INTEGER NOT NULL,
-    -- The kinds of event its service refused to make, as a list (codec::list).
-    unsupported TEXT NOT NULL,
-    -- Where the next read of its calendar list starts; NULL to read it whole.
-    list_token TEXT
-) STRICT;
-
--- Each calendar in an account's list (ore_calendar::calendar::Calendar), and how far its events
--- have been read: 'unread', 'glimpsed', 'read' (on from `listing_token`) or 'rereading' (whole,
--- from `listing_since` on, in microseconds).
-CREATE TABLE calendar (
-    id INTEGER PRIMARY KEY,
-    account INTEGER NOT NULL,
-    -- All of it but its id and account, as JSON.
-    body TEXT NOT NULL,
-    listing TEXT NOT NULL,
-    listing_token TEXT,
-    listing_since INTEGER
-) STRICT;
-
--- Each event row as its service last gave it (ore_calendar::event::Event), by its id there: a
--- single event or a series under its own, an instance of a series under the series' and where the
--- instance begins by the series' rule ('day:<date>' or 'at:<moment>'), '' for none.
-CREATE TABLE calendar_event (
-    calendar INTEGER NOT NULL REFERENCES calendar (id) ON DELETE CASCADE,
-    event TEXT NOT NULL,
-    instance TEXT NOT NULL,
-    -- All of the row, as JSON.
-    body TEXT NOT NULL,
-    PRIMARY KEY (calendar, event, instance)
-) STRICT, WITHOUT ROWID;
-
--- Each change on its way to a calendar's service (ore_calendar::request::Request): 'due' from `at`
--- on, 'asked' at `at`, or 'failed' for `reason`; asked `asked` times, `troubles` of them in vain.
-CREATE TABLE calendar_request (
-    id INTEGER PRIMARY KEY,
-    calendar INTEGER NOT NULL REFERENCES calendar (id) ON DELETE CASCADE,
-    -- What it does (ore_calendar::request::Work), as JSON.
-    work TEXT NOT NULL,
-    notify INTEGER NOT NULL,
-    reached INTEGER NOT NULL,
-    stage TEXT NOT NULL,
-    at INTEGER,
-    asked INTEGER NOT NULL,
-    troubles INTEGER NOT NULL,
-    reason TEXT
-) STRICT;
-CREATE INDEX calendar_request_calendar ON calendar_request (calendar);
-";
-
-/// The drafts written here that their servers refused to keep. Before, a refusal was let go of and
-/// the draft only told of, so no file holds one.
-const V14: &str = "
--- Each draft written here whose latest save its server refused to keep (ore_core::Upload::Refused):
--- kept here as saved, waiting in the Outbox, until it is saved again or let go. A draft has an
--- upload row or a refused_draft row, never both.
-CREATE TABLE refused_draft (
-    message INTEGER PRIMARY KEY REFERENCES draft (message) ON DELETE CASCADE,
-    -- Why, as the server said.
-    why TEXT NOT NULL
-) STRICT;
 ";
 
 /// The accounts not here whose secret the system's credential store may still keep.
@@ -640,20 +453,6 @@ ALTER TABLE server_copy ADD COLUMN wording TEXT;
 ALTER TABLE attachment ADD COLUMN given_name TEXT;
 ";
 
-/// Since when what comes to each scope is new to it (ore_core's `Progress::new_since`), in place of
-/// whether it had been read up to the present: NULL while it hasn't. One that had was so by the
-/// newest mail kept, but for what is dated ahead, scheduled on its server: no mail before that,
-/// found lacking, passes for new.
-const V30: &str = "
-ALTER TABLE sync_progress ADD COLUMN new_since INTEGER;
-UPDATE sync_progress SET new_since = coalesce(
-    (SELECT max(received) FROM message
-     WHERE message.account = sync_progress.account AND received <= unixepoch() * 1000000),
-    0
-) WHERE caught_up;
-ALTER TABLE sync_progress DROP COLUMN caught_up;
-";
-
 /// The last id a mailbox was given (ore_core's `Saved::last_mailbox`), kept once its mailbox is gone
 /// so that none is given again: a filter naming a label that went would file mail under the next one
 /// made. The mailboxes there are say how far they had come, and so do the filters.
@@ -690,83 +489,11 @@ CREATE TABLE deed (
 CREATE INDEX deed_account ON deed (account);
 ";
 
-/// The drafts written here whose uploads may have left a copy on their server that Ore wasn't told
-/// of, kept until its server's Drafts has surely been read since. Of those before, only an upload
-/// tried and yet to be answered is known to.
-const V33: &str = "
-CREATE TABLE stray (
-    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    -- The draft's id, which its copies carry (ore_core::DraftId).
-    draft TEXT NOT NULL,
-    -- When the last upload of it that may have left one went.
-    since INTEGER NOT NULL,
-    PRIMARY KEY (account, draft)
-) STRICT, WITHOUT ROWID;
-INSERT INTO stray (account, draft, since)
-SELECT message.account, draft.id, upload.at
-FROM upload JOIN draft ON draft.message = upload.message JOIN message ON message.id = upload.message
-WHERE upload.tries > 0;
-";
-
 /// Whether each message's files are as the message itself has them (ore_core's `Attachments::Read`).
 /// None is of those kept before, which came as their servers listed them, or as an Ore read them that
 /// lost some: each is read again as it is next opened. A later step that sets it back to 0 has every
 /// message read again by an Ore that makes more of them.
 const V34: &str = "ALTER TABLE message ADD COLUMN files_read INTEGER NOT NULL DEFAULT 0;";
-
-/// Which version of a draft its server changes in place each copy is (ore_core's
-/// `ServerCopy::version`). NULL of all kept before: each is read again once its server next tells of
-/// it, as it may have changed unseen.
-const V35: &str = "ALTER TABLE server_copy ADD COLUMN version TEXT;";
-
-/// What there may be of each message in the outbox among the drafts on its server, where that sends the
-/// drafts it keeps (ore_core's `Left`), and of those that left the outbox, until it is taken away
-/// (`Leftover`). A large message an Ore before this sent through Outlook may have left one whose name
-/// it didn't keep.
-const V36: &str = "
--- What is there ('unnamed', 'spoiled' or 'ready', NULL for nothing), and its name on the server.
-ALTER TABLE outbox ADD COLUMN left_as TEXT;
-ALTER TABLE outbox ADD COLUMN left_name TEXT;
--- Of a message whose server is asked what became of it, how many answers didn't tell, and how often it
--- was asked since the last.
-ALTER TABLE outbox ADD COLUMN looks INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE outbox ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
-UPDATE outbox SET left_as = 'unnamed'
-WHERE stage IN ('retrying', 'unsent')
-    AND account IN (SELECT id FROM account WHERE provider IN ('microsoft', 'microsoft-personal'));
-
-CREATE TABLE leftover (
-    -- The id the message had in the outbox.
-    id INTEGER PRIMARY KEY,
-    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    message_id TEXT NOT NULL,
-    left_as TEXT NOT NULL,
-    left_name TEXT,
-    stage TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    tries INTEGER NOT NULL
-) STRICT;
-CREATE INDEX leftover_account ON leftover (account);
-";
-
-/// Which of what is gone from here for good are copies of drafts Ore lets go of, and in which version it
-/// last knew each (ore_core's `Deletion::LettingGo`): those before are deleted as the person's own
-/// deletions are. And each try at an upload that may have left one, by the Message-ID its copy went with
-/// (ore_core's `UploadTry`), where a draft had one row for all: '' for those.
-const V37: &str = "
-ALTER TABLE doomed ADD COLUMN draft_copy INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE doomed ADD COLUMN version TEXT;
-CREATE TABLE upload_try (
-    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    draft TEXT NOT NULL,
-    message_id TEXT NOT NULL,
-    since INTEGER NOT NULL,
-    PRIMARY KEY (account, draft, message_id)
-) STRICT, WITHOUT ROWID;
-INSERT INTO upload_try (account, draft, message_id, since) SELECT account, draft, '', since FROM stray;
-DROP TABLE stray;
-ALTER TABLE upload_try RENAME TO stray;
-";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

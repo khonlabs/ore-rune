@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use super::api::{Api, asked_again, query, read, segment};
 use super::batch::Item;
 use super::drafts;
+use super::folders::{find_or_make_archive, is_yet_to_be};
 use super::making::{fit, make};
 use super::messages::done_with;
 use crate::{Answered, Fate};
@@ -100,9 +101,10 @@ impl Steps<'_> {
         let ids: Vec<&str> = self.messages.iter().map(RemoteRef::as_str).collect();
         for (fate, found) in self.fates.iter_mut().zip(drafts::read_whole(self.api, &ids)?) {
             *fate = match found {
-                None => Some(Fate::Gone),
-                Some(copy) if drafts::is_as_known(&copy, known) => None,
-                Some(_) => Some(Fate::Elsewhere),
+                Ok(None) => Some(Fate::Gone),
+                Ok(Some(copy)) if drafts::is_as_known(&copy, known) => None,
+                Ok(Some(_)) => Some(Fate::Elsewhere),
+                Err(why) => Some(Fate::Refused(why)),
             };
         }
         let delete = |message: &str| Item::delete(message.to_owned());
@@ -125,14 +127,24 @@ impl Steps<'_> {
     /// Moves each message to `folder`. Outlook answers a move the same whether it keeps the message no
     /// more or the folder, so a message it couldn't find one of is asked for by itself.
     fn move_to(&mut self, folder: &RemoteMailboxId) -> Result<(), ServerError> {
-        let destination = json!({ "destinationId": folder.as_str() });
-        let post = |message: &str| Item::post(format!("{message}/move"), destination.clone());
-        self.ask(post, |message, answer| Some(moved(message, &answer?)))?;
+        self.ask_to_move(folder.as_str())?;
         let look = |message: &str| Item::get(format!("{message}{}", query(&[("$select", "id")])));
-        self.ask(look, |_, answer| {
-            let no_folder = || Fate::Refused(ServerError::Refused("The folder it was to go to is gone.".to_owned()));
-            Some(answer.map_or(Fate::Gone, |_| no_folder()))
-        })
+        self.ask(look, |_, answer| answer.is_none().then_some(Fate::Gone))?;
+        if is_yet_to_be(folder) && self.fates.contains(&None) {
+            self.ask_to_move(&find_or_make_archive(self.api)?)?;
+        }
+        for fate in &mut self.fates {
+            let no_folder = || ServerError::Refused("The folder it was to go to is gone.".to_owned());
+            fate.get_or_insert_with(|| Fate::Refused(no_folder()));
+        }
+        Ok(())
+    }
+
+    /// Asks for each message not settled yet to be moved to the folder `to` names.
+    fn ask_to_move(&mut self, to: &str) -> Result<(), ServerError> {
+        let destination = json!({ "destinationId": to });
+        let post = |message: &str| Item::post(format!("{message}/move"), destination.clone());
+        self.ask(post, |message, answer| Some(moved(message, &answer?)))
     }
 
     /// Asks what `item` makes of the path of each message not settled yet, and settles it as `settle`
@@ -187,7 +199,8 @@ fn moved(message: &RemoteRef, answer: &[u8]) -> Fate {
     }
 }
 
-/// What Outlook answered making something, or moving it: the name it keeps it under.
+/// What Outlook answered of something it keeps, as it made it, moved it or was asked for it: the name it
+/// goes by.
 #[derive(Deserialize)]
 pub(super) struct Made {
     pub id: String,

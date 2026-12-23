@@ -91,6 +91,26 @@ fn a_message_found_before_its_mailbox_was_ever_read_is_asked_for_again() {
     assert_eq!(store.claim_doubtful(HOME, at(10)), old());
 }
 
+/// It came, and its server fails at it: it is asked for by its name, and told of as it comes.
+#[test]
+fn a_message_its_server_named_and_didnt_describe_is_asked_for_and_arrives_as_it_comes() {
+    let mut store = listed();
+    read_to(&mut store, "A");
+    let unsaid = ChangeSet { left_out: old(), cursor: Some(cursor("B")), ..ChangeSet::new(inbox()) };
+    store.apply_changes(HOME, unsaid).unwrap();
+    assert_eq!(store.requests_due(HOME), None, "the pass that named it goes on first");
+
+    store.read_on(HOME, &inbox(), at(10));
+    assert_eq!(store.claim_doubtful(HOME, at(10)), old());
+    store.answer_doubtful(HOME, &old(), &Outcome::Later, at(11));
+    assert_eq!(store.claim_doubtful(HOME, at(11)), [], "asked again later");
+    assert_eq!(store.claim_doubtful(HOME, at(100)), old());
+    let applied = store.apply_changes(HOME, found().remove(0)).unwrap();
+    store.answer_doubtful(HOME, &old(), &done(), at(101));
+    assert_eq!(applied.arrived, applied.inserted);
+    assert_eq!(store.requests_due(HOME), None);
+}
+
 #[test]
 fn messages_a_list_of_all_the_account_holds_left_out_are_asked_for_by_their_names() {
     let mut store = listed();

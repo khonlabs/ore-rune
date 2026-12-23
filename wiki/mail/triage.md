@@ -39,8 +39,8 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   แสดง จึงจบเมื่อสิ่งที่เลือกเปลี่ยน — `App::choose` เรียก `Reader::leave` — และเมื่อสิ่งที่มันถามถึงหายไปจาก store (ลบจากมือถือ, account
   ถูกลบ, ไฟล์ที่ฉบับเต็มไม่มี): `reader::follow_store` ใน `App::poll` ถาม `Asking::stands` ซึ่งทุก variant ต้องตอบ ไม่อย่างนั้น dialog หายแต่คีย์ของ
   หน้าต่างยังรอคำตอบที่ไม่มีใครเห็น
-- **Move to…** — rune-kit `Menu` ของ mailbox ที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่ All Mail, Flagged,
-  Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ (ข้าม account ก็ย้ายไม่ได้) และไปแล้วมีอะไรเปลี่ยน: ไม่ใช่ที่ที่ทุก
+- **Move to…** — rune-kit `Menu` ของ mailbox ที่รับเมลที่ย้ายมา (`Mailbox::takes_moved_mail`: ไม่ใช่ All Mail, Flagged,
+  Important, Drafts, Sent หรือ folder ที่ถูกทิ้ง) ใน account เดียวกับทุกข้อความ (ข้าม account ก็ย้ายไม่ได้) และไปแล้วมีอะไรเปลี่ยน: ไม่ใช่ที่ที่ทุก
   ข้อความอยู่แล้ว และเมลที่ผู้ใช้ส่งไม่มี Archive หรือ Junk ให้ (`MailStore::move_targets`) เรียงและเยื้องแบบ sidebar. ไปที่ไหน
   คือทำอะไรมีที่เดียว `MailStore::move_to`: Inbox, Archive, Junk, Trash คือคำสั่งชื่อนั้น จากเมนูจึงได้ผลเดียวกับปุ่ม คีย์ และการลากไป
   sidebar; `Action::Move` ไปได้แต่ folder หรือ label ของผู้ใช้ ที่อื่น store ปฏิเสธ (`StoreError::NotMovedInto`). บัญชี label:

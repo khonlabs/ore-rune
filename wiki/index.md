@@ -36,9 +36,11 @@
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
 - [Sync ต่อ account](sync/account-sync.md) — state machine ของ pass, การล้มและหยุดพัก, `Session`, `Transport`, `Watch`, demo server
 - [Gmail API](sync/gmail.md) — session ของ Gmail: history, label, quota, batch, draft, ส่ง, ค้น และ send-as
-- [Microsoft Graph](sync/outlook.md) — session ของ Outlook: folder, delta, การเปลี่ยน และค้นด้วย KQL
-- [ส่งผ่าน Outlook](sync/outlook-sending.md) — ทุกฉบับเป็น draft ที่มีชื่อก่อนส่ง, ไปหรือยังรู้จากชื่อ, ไฟล์ใหญ่ และสิ่งที่ยังต้องถาม Outlook จริง
+- [Microsoft Graph](sync/outlook.md) — session ของ Outlook: เมลกับ draft เป็นอย่างไรที่นั่น และการเปลี่ยนสถานะ ย้าย ลบ
+- [อ่านเมลจาก Outlook](sync/outlook-reading.md) — delta พูดแค่ไหน, folder, รู้ว่าอะไรเปลี่ยน, survey และค้นด้วย KQL
+- [ส่งผ่าน Outlook](sync/outlook-sending.md) — ทุกฉบับเป็น draft ที่มีชื่อก่อนส่ง, ไปหรือยังรู้จากชื่อ และไฟล์ใหญ่
 - [การถาม Microsoft Graph](sync/outlook-api.md) — ประตูที่จำกัด request, batch, และคำตอบของ Graph แปลว่าอะไร
+- [สิ่งที่ยังต้องถาม Outlook จริง](sync/outlook-unknowns.md) — ที่เอกสารของ Microsoft ไม่ได้บอก Ore ถือว่าอย่างไร และลองกับกล่องจริงอย่างไร
 - [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE และสำเนาใน Sent
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร

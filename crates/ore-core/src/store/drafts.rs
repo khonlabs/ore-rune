@@ -114,7 +114,7 @@ impl MailStore {
         }
         // Where mail lives in folders, Drafts is the one it goes to. Saved out of Trash, it is
         // thrown away no more.
-        let wears = |id: &&MailboxId| self.role(**id).is_some_and(|role| !role.is_discarded());
+        let wears = |id: &&MailboxId| self.mailbox(**id).is_some_and(|mailbox| mailbox.discarded().is_none());
         let labels = match account.organization {
             Organization::Labels => message.mailboxes.iter().filter(wears).copied().collect(),
             Organization::Folders => Vec::new(),

@@ -1,10 +1,11 @@
 use crate::store::sync::tests::{
-    HOME, WORK, at, header, home_listing, inbox, listed, mailbox, name, named, store, upserts, work_listing,
+    HOME, WORK, at, header, home_listing, inbox, listed, mailbox, name, named, reference, store, upserts, work_listing,
 };
 use crate::store::tests::saved;
 use crate::{
-    Account, AccountId, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole, NewMessage, Provider,
-    RemoteMailbox, Scope, StoreError, SyncCursor, SyncScope,
+    Account, AccountId, Action, ChangeSet, Directory, Discarded, Flags, Header, MailIntent, MailStore, Mailbox,
+    MailboxId, MailboxRole, NewMessage, Outcome, Provider, RemoteMailbox, Scope, StoreError, SyncCursor, SyncScope,
+    Timestamp,
 };
 
 /// HOME's listing with `change` made to it.
@@ -116,6 +117,84 @@ fn a_folder_gone_takes_its_synced_mail_along_and_is_read_no_more() {
     let changes = store.take_changes();
     assert_eq!(changes.removed().collect::<Vec<_>>(), vec![gone]);
     assert_eq!(changes.removed_progress().map(|(a, s)| (a, s.clone())).collect::<Vec<_>>(), vec![(HOME, projects)]);
+}
+
+/// Its mail may have been moved out of it before it went, by the names it had: only its server can say.
+#[test]
+fn mail_in_a_folder_gone_whose_name_outlives_it_waits_for_its_server_to_say_where_it_went() {
+    const OUTLOOK: AccountId = AccountId(9);
+    let mut store = MailStore::new();
+    let provider = Provider::Microsoft(Directory::Personal);
+    store.add_account(Account::new(OUTLOOK, provider, "me@outlook.com", "Me"), Vec::new()).unwrap();
+    store.replace_mailboxes(OUTLOOK, home_listing()).unwrap();
+    let projects = SyncScope::Mailbox(name("Projects"));
+    let read = vec![header("moved", &["Projects"], 10), header("gone", &["Projects"], 20)];
+    store.apply_changes(OUTLOOK, upserts(projects, read)).unwrap();
+    let (moved, gone) = (named(&store, OUTLOOK, "moved"), named(&store, OUTLOOK, "gone"));
+    store.apply(&MailIntent::one(Action::Flag(true), moved), at(30)).unwrap();
+
+    store.replace_mailboxes(OUTLOOK, home_listing_with(|listing| without(listing, "Projects"))).unwrap();
+    store.doubt_unfiled(OUTLOOK, at(40));
+
+    assert!(store.server_copy(moved).unwrap().mailboxes.is_empty(), "filed nowhere yet");
+    let mut asked = store.claim_doubtful(OUTLOOK, at(40));
+    asked.sort();
+    assert_eq!(asked, [reference("gone"), reference("moved")]);
+    store.doubt_unfiled(OUTLOOK, at(41));
+    assert_eq!(store.claim_doubtful(OUTLOOK, at(41)), [], "asked for once");
+
+    let archive = SyncScope::Mailbox(name("Archive"));
+    store.apply_changes(OUTLOOK, upserts(archive, vec![header("moved", &["Archive"], 10)])).unwrap();
+    let vanished = ChangeSet { vanished: vec![reference("gone")], ..ChangeSet::new(SyncScope::Account) };
+    store.apply_changes(OUTLOOK, vanished).unwrap();
+    store.answer_doubtful(OUTLOOK, &asked, &Outcome::Done { renamed: Vec::new() }, at(42));
+
+    assert_eq!(named(&store, OUTLOOK, "moved"), moved, "the same message, as it was here");
+    let message = store.message(moved).unwrap();
+    assert_eq!(message.mailboxes, vec![mailbox(&store, OUTLOOK, "Archive")]);
+    assert!(message.is_flagged(), "what the person did to it meanwhile still to be asked");
+    assert!(store.message(gone).is_none());
+    assert_eq!(store.claim_doubtful(OUTLOOK, at(9_000)), []);
+}
+
+/// Deleted, a folder goes into the Trash whole on most servers, its mail with it.
+#[test]
+fn mail_in_a_folder_thrown_away_shows_as_thrown_away_until_the_folder_is_put_back() {
+    let mut store = store();
+    let mail = vec![
+        Header { flags: Flags::FLAGGED, ..header("1", &["Projects"], 10) },
+        Header { flags: Flags::SEEN, ..header("2", &["INBOX"], 20) },
+    ];
+    store.apply_changes(HOME, upserts(inbox(), mail)).unwrap();
+    let (filed, other) = (named(&store, HOME, "1"), named(&store, HOME, "2"));
+    let projects = mailbox(&store, HOME, "Projects");
+    let shown = |store: &MailStore| {
+        let flagged = store.messages_in(Scope::Flagged).len();
+        (store.messages_in(Scope::AllMail).to_vec(), flagged, store.unread_count(Scope::Mailbox(projects)))
+    };
+    let takes_other = |store: &MailStore| {
+        let other = store.message(other).unwrap();
+        store.move_targets(&[other], &[vec![other]], Timestamp::UNIX_EPOCH).iter().any(|mailbox| mailbox.id == projects)
+    };
+    let before = shown(&store);
+    assert_eq!(before, (vec![other, filed], 1, 1));
+    assert!(takes_other(&store));
+
+    let thrown_away = home_listing_with(|listing| {
+        without(listing, "Projects");
+        let path = vec!["Trash".to_owned(), "Projects".to_owned()];
+        listing.push(RemoteMailbox::nested(name("Projects"), path).lying_in(Some(Discarded::Trash)));
+    });
+    store.replace_mailboxes(HOME, thrown_away).unwrap();
+
+    assert_eq!(shown(&store), (vec![other], 0, 1), "in the folder alone");
+    assert!(!takes_other(&store), "nothing is filed among what is thrown away");
+    assert_eq!(store.discarded(store.message(filed).unwrap()), Some(Discarded::Trash));
+    let restored = MailStore::restore(saved(&store.clone().take_changes())).unwrap();
+    assert_eq!(shown(&restored), shown(&store));
+
+    store.replace_mailboxes(HOME, home_listing()).unwrap();
+    assert_eq!(shown(&store), before);
 }
 
 #[test]

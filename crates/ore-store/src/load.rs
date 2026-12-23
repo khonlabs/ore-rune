@@ -91,7 +91,8 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
         accounts[place].0.aliases.push(alias);
     }
 
-    let mut statement = connection.prepare("SELECT id, account, role, name, path, remote FROM mailbox ORDER BY id")?;
+    let mut statement =
+        connection.prepare("SELECT id, account, role, name, path, remote, within FROM mailbox ORDER BY id")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let account = AccountId(id(row.get(1)?)?);
@@ -103,6 +104,7 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
             name: row.get(3)?,
             path: items(&row.get::<_, String>(4)?)?,
             remote: row.get::<_, Option<String>>(5)?.map(RemoteMailboxId::new),
+            within: row.get::<_, Option<String>>(6)?.map(|tag| tagged(&tag)).transpose()?,
         };
         accounts[place].1.push(mailbox);
     }

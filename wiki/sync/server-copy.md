@@ -25,17 +25,18 @@ sources:
 - **`MailStore::replace_mailboxes(account, Vec<RemoteMailbox>)`** — รายการจาก server คือ mailbox ของ account ตอนนี้: จับคู่ด้วย
   ชื่อบน server (เปลี่ยนชื่อ/ย้าย/เปลี่ยน role ได้ `MailboxId` เดิม), ที่ใหม่ได้ id ใหม่, ที่ไม่อยู่ในรายการหายไป
   - ปฏิเสธรายการที่ไม่มี Inbox หรือมีชื่อซ้ำ; รายการเดิมซ้ำ (ลำดับใดก็ได้) ไม่เปลี่ยนอะไร — ไม่มี revision ไม่มี journal
-  - folder หาย → เมลที่ sync มาซึ่ง server เก็บไว้ที่นั่นที่เดียวหายไปด้วย (server เอาไปด้วย); label หาย → เมลเหลือใน label อื่น
-    (ไม่มีเลย = All Mail); mailbox ที่ถูกเปลี่ยนเป็น role ที่ไม่ file อะไร (All Mail, Flagged) ปฏิบัติแบบเดียวกัน
+  - folder หาย → เมลที่ sync มาซึ่ง server เก็บไว้ที่นั่นที่เดียวหายไปด้วย เมื่อชื่อเมลเป็นของ folder (IMAP); ชื่อที่อยู่รอดการย้าย (Outlook) อาจถูกย้ายออกมาก่อน
+    จึงไม่อยู่ที่ไหนจนกว่าจะ[ถาม](in-doubt.md) (`doubt_unfiled`). label หาย → เมลเหลือใน label อื่น (ไม่มีเลย = All Mail); mailbox ที่ถูกเปลี่ยนเป็น role ที่ไม่ file อะไร (All Mail, Flagged) ปฏิบัติแบบเดียวกัน
   - เมลที่อยู่ที่นี่ที่เดียว (draft ที่เขียนที่นี่) ไม่หายเด็ดขาด: ย้ายไป mailbox ที่ตอนนี้ทำหน้าที่เดียวกัน หรือ Inbox
     (account แบบ folder) เมื่อไม่มี
-  - role เปลี่ยน (folder กลายเป็น Trash) → เมลที่นั่นออกจากทุก list ด้วย role เดิมแล้วเข้าใหม่ด้วย role ใหม่ (`unindex` / `reindex`)
+  - folder ของผู้ใช้ที่อยู่ใต้ Trash หรือ Junk (`within`) ถูกทิ้งทั้งก้อน: ถามว่าเมลถูกทิ้งไหมด้วย `Mailbox::discarded` ไม่ใช่ role
+  - role หรือ `within` เปลี่ยน → เมลที่นั่นออกจากทุก list ด้วย role เดิมแล้วเข้าใหม่ด้วย role ใหม่ (`unindex` / `reindex`)
   - scope ของ mailbox ที่หายไปถูกลืม (`Changes::removed_progress`)
 - **`MailStore::apply_changes(account, ChangeSet)`** — ทั้งชุดหรือไม่เลย: หา mailbox ทุกชื่อก่อนเปลี่ยนอะไร ชื่อที่ server
   ยังไม่ list → `StoreError::UnknownRemoteMailbox` (coordinator list ใหม่แล้วขอใหม่). ทำตามลำดับ field: `reset` →
   `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `left_out` → `came` → cursor
-  - `left_out` — ฉบับที่นี่ซึ่งรายการของทั้ง scope ไม่มี: หายไป หรือแค่ถูกข้ามขณะเมลย้ายระหว่างหน้า → สงสัย (`Beside` ที่ไม่มี `as_of`) แล้วถามด้วยชื่อ ไม่ลบเอง
-  - `came` — server ที่แยกเมลที่เพิ่งมาออกจากเมลเก่าที่ถูก file ใหม่ได้ (Gmail) บอกชื่อที่มา: ในฉบับที่ใหม่ต่อ Ore มีแค่นั้นที่ "มาถึง";
+  - `left_out` — ฉบับที่นี่ซึ่งรายการของทั้ง scope ไม่มี (หายไป หรือแค่ถูกข้ามขณะเมลย้ายระหว่างหน้า) หรือที่ server เอ่ยถึงแต่ไม่ยอมบอกว่าเป็นอย่างไร → สงสัย (`Beside` ที่ไม่มี `as_of`) แล้วถามด้วยชื่อ ไม่ลบเอง
+  - `came` — server ที่แยกเมลที่เพิ่งมาออกจากเมลเก่าที่ถูก file ใหม่ได้ (Gmail, Outlook) บอกชื่อที่มา: ในฉบับที่ใหม่ต่อ Ore มีแค่นั้นที่ "มาถึง";
     `None` = ไม่บอก ถือว่ามาทั้งหมด
   - `changed` — `Change` ของแต่ละเมล (flag และ label ที่เพิ่ม/ออก) สำหรับ server ที่บอกแค่ว่าอะไรเปลี่ยน ไม่บอกว่าเมลเป็นอย่างไร
     ตอนนี้ (history ของ Gmail); วางทับ copy ที่นี่ ส่วนที่ไม่ได้เอ่ยถึงคงเดิม
@@ -102,9 +103,9 @@ sources:
   Trash/Junk, role Flagged ไม่มี)
 - **`ServerCopy { reference, mailboxes, flags, wording, version }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ ([สิ่งที่ขอ server](requests.md)) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
-- **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins }`: known = ชื่อเมลของทั้ง account หรือที่ server
+- **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins, drafts, mailboxes }`: known = ชื่อเมลของทั้ง account หรือที่ server
   file ใน mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server; let_go = ที่ลบถาวรที่นี่แล้ว server ยังอาจมี: `lacks` = ไม่มีที่นี่และไม่ใช่ที่ลบ,
-  `wants` = ควร list เมื่อเจอ (`lacks` หรือเป็นตัวแทน)
+  `wants` = ควร list เมื่อเจอ (`lacks` หรือเป็นตัวแทน); drafts = ที่ข้อความเปลี่ยนได้ในที่, mailboxes = แต่ละ mailbox อ่านถึงไหน (ให้ survey)
 - เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นตัวแทนใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)
 
 ## สำเนา draft ที่ upload ทิ้งไว้ (`store/strays.rs`)

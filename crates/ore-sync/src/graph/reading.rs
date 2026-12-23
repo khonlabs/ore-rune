@@ -5,39 +5,39 @@
 //! id wherever it moves. A folder read for the first time lists its newest messages, a batch at a
 //! time, up to [`FIRST_READ`]; older ones are read back when the person asks, by listing what came
 //! before the oldest read so far. Everything from there to the present is the folder's mail here,
-//! and the cursor holds where that starts.
+//! and the cursor holds where that starts ([`Cursor`]).
 //!
 //! What changes in the folder is then read in rounds of Graph's delta: each round says what changed
-//! since the last, a page at a time, each page a change set with the link to the next as its cursor.
-//! A message the round names that Ore holds has its flags read again (a draft, which changes in
-//! place on Graph, is read again whole); one Ore lacks is listed when it came within the folder's
-//! mail here, and left to reading back when older. A message gone from the folder is looked for by
-//! its id: filed elsewhere now, or gone; a draft filed elsewhere is read again whole.
+//! since the last, a page at a time. It names messages, and may say no more of one than that its flags
+//! changed, or that it left, even where it came back since. So a round is taken at its word on the flags
+//! of a message Ore holds, on those it says alone; every other message it names is asked for by its id
+//! ([`Reader::look`]), a lot at a time, which says where it is and how it stands. One it wouldn't describe
+//! keeps no other from being read: it is asked for by itself later ([`ChangeSet::left_out`]).
 //!
 //! The first round says what every message in the folder is, not what changed: it brings in what
 //! came while the folder was listed and sets the flags of what Ore holds. Each message the folder
 //! holds here is then looked for, a lot at a time, for those that left it unseen ([`SWEEP_LOT`]). A
 //! round Graph no longer knows (it forgets them after a while) starts the first round again:
-//! Graph's ids never go stale, so nothing here is forgotten.
+//! Graph's ids never go stale, so nothing here is forgotten. A folder of a hundred thousand messages
+//! takes minutes to say so much: what comes to it meanwhile is listed beside ([`Reader::keep_up`]), for
+//! the rest to wait until the other folders are read.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashSet};
 
 use ore_core::{
-    ChangeSet, Header, MailboxRole, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState,
-    Timestamp,
+    ChangeSet, Header, MailboxRole, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::api::{Api, Got, Page, query, read, segment};
 use super::batch::Item;
-use super::folders::Folders;
-use super::messages::{self, Message};
+use super::cursor::{Cursor, Phase, Telling};
+use super::folders::{Cabinet, is_yet_to_be};
+use super::messages::{self, Fetched, Message};
 use crate::session::LONGEST_SOURCE;
 
-/// How many of a folder's newest messages its first read lists: a list's worth several times over.
-/// Older ones are read back when asked for.
-pub(super) const FIRST_READ: usize = 200;
-/// How many messages one change set lists at most when listing or reading back.
+/// How many messages one change set lists or asks for by their ids at most.
 const BATCH: usize = 50;
 /// How many messages one page of a listing holds: room to pass over those Ore holds.
 const LISTING: usize = 100;
@@ -45,81 +45,55 @@ const LISTING: usize = 100;
 const DELTA_PAGE: usize = 500;
 /// How many of the messages a folder holds here one change set looks for after the first round.
 const SWEEP_LOT: usize = 100;
-/// What a delta round asks of each message it names: enough to set the flags of one Ore holds, and
-/// to tell whether one it lacks is the folder’s mail here. Graph names a message only as one of these
-/// changes: `changeKey` does with whatever is written on in a draft.
-const DELTA_FIELDS: &str = "receivedDateTime,isRead,isDraft,flag,changeKey";
-/// What a cursor this session writes starts with.
-const VERSION: &str = "graph1:";
+/// The most messages a page of a round names that are taken for what someone did by hand, moving old
+/// mail about: each is worth asking for. More at once are a mailbox tidied or imported, left to reading
+/// back and to the survey of the account ([`surveying`](super::surveying)).
+const BY_HAND: usize = 50;
 
-/// How far Ore has read a folder.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Cursor {
-    /// When the oldest message read came, in seconds since 1970: everything from there to the
-    /// present is the folder's mail here. None while none has been read.
-    pub back: Option<i64>,
-    pub phase: Phase,
-}
-
-/// What reading a folder on does next.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Phase {
-    /// Lists the folder's newest mail, `left` more messages before the first round.
-    Listing { left: usize },
-    /// Goes on with the first round at `link`; starts it, without one.
-    FirstRound { link: Option<String> },
-    /// Looks for the messages the folder holds here, by their ids, past `after` (from the first,
-    /// without one), before the rounds go on at `next`, where the first round ended.
-    Sweeping { after: Option<String>, next: String },
-    /// Goes on with the rounds at `link`: the next page of one, or where the next starts.
-    Rounds { link: String },
-}
-
-impl Cursor {
-    /// A folder read for the first time.
-    fn first() -> Self {
-        Self { back: None, phase: Phase::Listing { left: FIRST_READ } }
-    }
-
-    /// The cursor `cursor` writes, when this session wrote it.
-    pub fn of(cursor: &SyncCursor) -> Option<Self> {
-        serde_json::from_str(cursor.as_str().strip_prefix(VERSION)?).ok()
-    }
-
-    #[expect(clippy::expect_used, reason = "a cursor is numbers, strings and plain enums, which JSON always holds")]
-    pub fn write(&self) -> SyncCursor {
-        let json = serde_json::to_string(self).expect("a cursor is plain data");
-        SyncCursor::new(format!("{VERSION}{json}"))
-    }
-
-    /// Whether a message that came at `received` is the folder's mail here, the folder read back to
-    /// its oldest message or not (`reached_end`).
-    pub fn holds(&self, received: Option<&str>, reached_end: bool) -> bool {
-        let received = received.and_then(|written| written.parse::<Timestamp>().ok());
-        match (self.back, received) {
-            _ if reached_end => true,
-            (Some(back), Some(received)) => received.as_second() >= back,
-            _ => true,
-        }
-    }
+/// What a delta round says of a message.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Entry {
+    Said(Box<Message>),
+    /// Something Ore can't read.
+    Unread {
+        id: String,
+    },
 }
 
 /// What changed in `folder` since `state`, as one change set: see the module's description.
 pub(super) fn sync(
     api: &Api,
-    folders: &Folders,
+    cabinet: &Cabinet,
     folder: &RemoteMailboxId,
     state: &SyncState,
 ) -> Result<ChangeSet, ServerError> {
-    let read = Reader { api, folders, folder, state };
+    let read = Reader { api, cabinet, folder, state };
     // A folder read before in words this session doesn't write is listed again: Graph's ids
     // still hold, so what Ore holds is passed over.
     let cursor = state.progress.cursor.as_ref().and_then(Cursor::of).unwrap_or_else(Cursor::first);
+    if is_yet_to_be(folder) {
+        return Ok(ChangeSet { reached_end: true, ..ChangeSet::new(read.scope()) });
+    }
+    let cursor = read.set_right(cursor)?;
+    if !cursor.named.is_empty() {
+        return read.look_on(ChangeSet::new(read.scope()), cursor);
+    }
     match cursor.phase.clone() {
         Phase::Listing { left } => read.list_on(cursor, left),
-        Phase::FirstRound { link } => read.round(cursor, link, Round::First),
+        Phase::FirstRound { link: None } => read.first_round(cursor),
+        Phase::FirstRound { link: Some(link) } => match read.page(&link)? {
+            Some(page) => read.round(cursor, page, Round::First),
+            // Graph won't go on with the round, which starts again with the next pass: one it never
+            // goes on with is asked for no more often.
+            None => read.paused(Cursor { phase: Phase::FirstRound { link: None }, ..cursor }),
+        },
         Phase::Sweeping { after, next } => read.sweep(cursor, after, next),
-        Phase::Rounds { link } => read.round(cursor, Some(link), Round::Since),
+        Phase::Round { link } | Phase::Rounds { link } => match read.page(&link)? {
+            Some(page) => read.round(cursor, page, Round::Since),
+            // Graph forgot the round.
+            None => read.first_round(cursor),
+        },
     }
 }
 
@@ -127,11 +101,11 @@ pub(super) fn sync(
 /// cursor this session doesn't write, nothing: the next sync lists the folder again.
 pub(super) fn older(
     api: &Api,
-    folders: &Folders,
+    cabinet: &Cabinet,
     folder: &RemoteMailboxId,
     state: &SyncState,
 ) -> Result<ChangeSet, ServerError> {
-    let read = Reader { api, folders, folder, state };
+    let read = Reader { api, cabinet, folder, state };
     let mut changes = ChangeSet::older(read.scope());
     let Some(cursor) = state.progress.cursor.as_ref().and_then(Cursor::of) else { return Ok(changes) };
     let Some(back) = cursor.back else {
@@ -146,15 +120,24 @@ pub(super) fn older(
     Ok(changes)
 }
 
-/// The messages Graph calls by `references`, read again: each it has in a folder Ore shows as an
-/// upsert, each other as vanished.
-pub(super) fn refetch(api: &Api, folders: &Folders, references: &[RemoteRef]) -> Result<ChangeSet, ServerError> {
+/// The messages Graph calls by `references`, read again by their names: each it has in a folder Ore shows
+/// as an upsert there, each it hasn't, or has elsewhere, as vanished, and each it wouldn't say of left out.
+pub(super) fn refetch(api: &Api, cabinet: &Cabinet, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
     let ids: Vec<String> = references.iter().map(|reference| reference.as_str().to_owned()).collect();
-    let mut changes = ChangeSet::new(SyncScope::Account);
-    let (headers, gone) = fetch(api, folders, &ids)?;
-    changes.upserts = headers;
-    changes.vanished = gone;
-    Ok(changes)
+    let Fetched { found, missing, unsaid } = messages::fetch(api, &ids)?;
+    let mut rest = ChangeSet::new(SyncScope::Account);
+    rest.vanished.extend(missing.into_iter().map(RemoteRef::new));
+    rest.left_out.extend(unsaid.into_iter().map(RemoteRef::new));
+    let mut headers = Vec::new();
+    for message in &found {
+        match message.folder() {
+            Some(folder) if cabinet.shows(api, &folder)? => headers.push(messages::header(message, folder)),
+            _ => rest.vanished.push(RemoteRef::new(message.id.as_str())),
+        }
+    }
+    let mut read = by_folder(headers);
+    read.push(rest);
+    Ok(read)
 }
 
 /// `headers`, found outside sync, as change sets of the folders they are filed in: sync reads each
@@ -169,36 +152,10 @@ pub(super) fn by_folder(headers: Vec<Header>) -> Vec<ChangeSet> {
     folders.into_iter().map(|(folder, upserts)| ChangeSet { upserts, ..ChangeSet::new(folder) }).collect()
 }
 
-/// Whether `message`, filed in `folder`, came within the mail sync has read of the folder by
-/// `cursors`, or the folder reads in words this session doesn't write: new mail since, when Ore
-/// lacks it, which sync is to bring.
-pub(super) fn is_new(message: &Message, folder: &RemoteMailboxId, cursors: &HashMap<SyncScope, SyncCursor>) -> bool {
-    match cursors.get(&SyncScope::Mailbox(folder.clone())).map(Cursor::of) {
-        None => false,
-        Some(None) => true,
-        Some(Some(cursor)) => cursor.holds(message.received_date_time.as_deref(), false),
-    }
-}
-
 /// The whole of message `reference`, as its RFC 5322 source.
 pub(super) fn source(api: &Api, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
     api.bytes(&format!("/me/messages/{}/$value", segment(reference.as_str())), LONGEST_SOURCE)?
         .ok_or_else(|| ServerError::Refused("Outlook no longer has that message.".to_owned()))
-}
-
-/// The headers of the messages `ids` names that Graph keeps in a folder Ore shows, and the names of
-/// the rest: gone, or filed where Ore doesn't show.
-fn fetch(api: &Api, folders: &Folders, ids: &[String]) -> Result<(Vec<Header>, Vec<RemoteRef>), ServerError> {
-    let (found, missing) = messages::fetch(api, ids)?;
-    let mut gone: Vec<RemoteRef> = missing.into_iter().map(RemoteRef::new).collect();
-    let mut headers = Vec::new();
-    for message in &found {
-        match message.folder() {
-            Some(folder) if folders.shows(&folder) => headers.push(messages::header(message)?),
-            _ => gone.push(RemoteRef::new(message.id.as_str())),
-        }
-    }
-    Ok((headers, gone))
 }
 
 /// Which round of a folder's delta is read.
@@ -224,7 +181,7 @@ struct Step {
 /// Reading one folder.
 struct Reader<'r> {
     api: &'r Api,
-    folders: &'r Folders,
+    cabinet: &'r Cabinet,
     folder: &'r RemoteMailboxId,
     state: &'r SyncState,
 }
@@ -232,6 +189,23 @@ struct Reader<'r> {
 impl Reader<'_> {
     fn scope(&self) -> SyncScope {
         SyncScope::Mailbox(self.folder.clone())
+    }
+
+    /// `cursor`, for what the folder is: the first round starts again in Drafts, where the rounds under
+    /// way don't tell of what is written on.
+    fn set_right(&self, cursor: Cursor) -> Result<Cursor, ServerError> {
+        let is_under_way = !matches!(cursor.phase, Phase::Listing { .. } | Phase::FirstRound { link: None });
+        if is_under_way && cursor.telling == Telling::Flags && self.telling()? == Telling::Drafts {
+            return Ok(Cursor { phase: Phase::FirstRound { link: None }, named: Vec::new(), ..cursor });
+        }
+        Ok(cursor)
+    }
+
+    /// What the folder's rounds are to tell of.
+    fn telling(&self) -> Result<Telling, ServerError> {
+        let folders = self.cabinet.folders(self.api)?;
+        let role = folders.mailbox(self.folder).map(|mailbox| mailbox.role);
+        Ok(if role == Some(MailboxRole::Drafts) { Telling::Drafts } else { Telling::Flags })
     }
 
     /// The first read's next batch, back from where `cursor` left it; the first round once it has
@@ -243,9 +217,7 @@ impl Reader<'_> {
         let mut changes = ChangeSet::new(self.scope());
         changes.reached_end = step.reached_end;
         changes.upserts = step.headers;
-        changes.reading = Reading::On { more: true };
-        changes.cursor = Some(Cursor { back: step.back.or(cursor.back), phase }.write());
-        Ok(changes)
+        Ok(self.left_at(changes, &Cursor { back: step.back.or(cursor.back), phase, ..cursor }))
     }
 
     /// The newest `wanted` of the folder's messages that came at `back` or before (all of them, for
@@ -253,10 +225,10 @@ impl Reader<'_> {
     fn back(&self, back: Option<i64>, wanted: usize) -> Result<Step, ServerError> {
         let size = LISTING.to_string();
         let mut pairs: Vec<(&str, String)> = vec![("$top", size), ("$orderby", "receivedDateTime desc".to_owned())];
-        // Graph's dates are in whole seconds: mail in the oldest second read is listed again, and
-        // what of it Ore holds passed over.
-        let bound = back.and_then(|seconds| Timestamp::from_second(seconds).ok());
-        pairs.extend(bound.map(|bound| ("$filter", format!("receivedDateTime le {bound}"))));
+        // Graph says when a message came to the second, and goes by when it did within it: mail of the
+        // oldest second read is listed again, all of it, and what of it Ore holds passed over.
+        let past = back.and_then(|seconds| Timestamp::from_second(seconds + 1).ok());
+        pairs.extend(past.map(|past| ("$filter", format!("receivedDateTime lt {past}"))));
         pairs.extend(messages::listed_fields());
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(name, value)| (*name, value.as_str())).collect();
         let mut at = format!("/me/mailFolders/{}/messages{}", segment(self.folder.as_str()), query(&pairs));
@@ -267,16 +239,15 @@ impl Reader<'_> {
                 Got::Missing | Got::Expired => return Err(gone_folder()),
             };
             for message in &page.value {
-                let known = self.state.known.contains(&RemoteRef::new(message.id.as_str()));
-                if !known && step.listed == wanted {
+                let wants = self.state.wants(&RemoteRef::new(message.id.as_str()));
+                if wants && step.listed == wanted {
                     return Ok(step);
                 }
-                if !known {
-                    step.headers.push(messages::header(message)?);
+                if wants {
+                    step.headers.push(messages::header(message, self.folder_of(message)));
                     step.listed += 1;
                 }
-                let received = message.received_date_time.as_deref().and_then(|at| at.parse::<Timestamp>().ok());
-                step.back = received.map(|received| received.as_second()).or(step.back);
+                step.back = message.received().map(Timestamp::as_second).or(step.back);
             }
             match page.next_link {
                 Some(next) if step.listed < wanted => at = next,
@@ -290,44 +261,34 @@ impl Reader<'_> {
         }
     }
 
-    /// The next page of a delta round, from `link`, or from the start of a first round.
-    fn round(&self, cursor: Cursor, link: Option<String>, round: Round) -> Result<ChangeSet, ServerError> {
-        let start = format!(
-            "/me/mailFolders/{}/messages/delta{}",
-            segment(self.folder.as_str()),
-            query(&[("$select", DELTA_FIELDS)])
-        );
-        let page: Page<Message> = match self.api.read(link.as_deref().unwrap_or(&start), Some(DELTA_PAGE))? {
-            Got::Found(page) => page,
-            // Graph forgot the round: the first starts again.
-            Got::Expired if link.is_some() => return self.round(cursor, None, Round::First),
-            Got::Expired => return Err(ServerError::Garbled("Outlook couldn’t start reading a folder.".to_owned())),
-            Got::Missing => return Err(gone_folder()),
-        };
-        let reached_end = self.state.progress.reached_end;
-        let mut changes = ChangeSet::new(self.scope());
-        let (mut fetch, mut left) = (Vec::new(), Vec::new());
-        for entry in page.value {
-            let reference = RemoteRef::new(entry.id.as_str());
-            let known = self.state.known.contains(&reference);
-            if entry.removed.is_some() {
-                if known {
-                    left.push(entry.id);
-                }
-            } else if known && entry.is_draft != Some(true) {
-                changes.flags.push((reference, entry.flags()));
-            } else if known || cursor.holds(entry.received_date_time.as_deref(), reached_end) {
-                fetch.push(entry.id);
-            }
+    /// The page of a round `link` leads to: none where Graph knows it no more, or won't go on from it.
+    fn page(&self, link: &str) -> Result<Option<Page<Entry>>, ServerError> {
+        match self.api.read(link, Some(DELTA_PAGE)) {
+            Ok(Got::Found(page)) => Ok(Some(page)),
+            Ok(Got::Missing | Got::Expired) | Err(ServerError::Refused(_)) => Ok(None),
+            Err(error) => Err(error),
         }
-        let (headers, gone) = fetch_known(self.api, self.folders, &fetch, &self.state.known)?;
-        changes.upserts = headers;
-        changes.vanished = gone;
-        self.locate(&left, &mut changes)?;
-        let more = page.next_link.is_some();
-        let phase = match (page.next_link, page.delta_link, round) {
+    }
+
+    /// The first page of a first round, after `cursor`.
+    fn first_round(&self, cursor: Cursor) -> Result<ChangeSet, ServerError> {
+        let telling = self.telling()?;
+        let fields = query(&[("$select", telling.fields())]);
+        let start = format!("/me/mailFolders/{}/messages/delta{fields}", segment(self.folder.as_str()));
+        match self.api.read(&start, Some(DELTA_PAGE))? {
+            Got::Found(page) => self.round(Cursor { telling, ..cursor }, page, Round::First),
+            Got::Expired => Err(ServerError::Garbled("Outlook couldn’t start reading a folder.".to_owned())),
+            Got::Missing => Err(gone_folder()),
+        }
+    }
+
+    /// What `page` of a round says: the flags of what Ore holds as they are said, the rest by asking for
+    /// the messages it names.
+    fn round(&self, cursor: Cursor, page: Page<Entry>, round: Round) -> Result<ChangeSet, ServerError> {
+        let Page { value: entries, next_link, delta_link } = page;
+        let phase = match (next_link, delta_link, round) {
             (Some(next), _, Round::First) => Phase::FirstRound { link: Some(next) },
-            (Some(next), _, Round::Since) => Phase::Rounds { link: next },
+            (Some(next), _, Round::Since) => Phase::Round { link: next },
             // Nothing held here can have left the folder unseen.
             (None, Some(next), Round::First) if self.state.known.is_empty() => Phase::Rounds { link: next },
             (None, Some(next), Round::First) => Phase::Sweeping { after: None, next },
@@ -338,9 +299,60 @@ impl Reader<'_> {
                 ));
             }
         };
-        changes.reading = Reading::On { more: more || matches!(phase, Phase::Sweeping { .. }) };
-        changes.cursor = Some(Cursor { phase, ..cursor }.write());
-        Ok(changes)
+        let mut changes = ChangeSet::new(self.scope());
+        let named = self.name(entries, &cursor, round, &mut changes);
+        self.look_on(changes, Cursor { phase, named, ..cursor })
+    }
+
+    /// What `entries` say of the flags of the messages Ore holds, into `changes`, and the messages to be
+    /// asked for by their ids: mail that came first, the newest first.
+    fn name(&self, entries: Vec<Entry>, cursor: &Cursor, round: Round, changes: &mut ChangeSet) -> Vec<String> {
+        let reached_end = self.state.progress.reached_end;
+        let (mut came, mut held, mut stray) = (Vec::new(), Vec::new(), Vec::new());
+        for entry in entries {
+            let entry = match entry {
+                Entry::Said(entry) => *entry,
+                Entry::Unread { id } => {
+                    held.push(id);
+                    continue;
+                }
+            };
+            let reference = RemoteRef::new(entry.id.as_str());
+            let is_here = self.state.known.contains(&reference) && !self.state.stand_ins.contains(&reference);
+            let received = entry.received();
+            if is_here && received.is_some_and(|received| self.state.progress.is_new(received)) {
+                changes.came.get_or_insert_default().push(reference.clone());
+            }
+            let is_draft = entry.is_draft == Some(true) || self.state.drafts.contains(&reference);
+            match received {
+                _ if is_here && entry.removed.is_none() && !is_draft => {
+                    changes.changed.push((reference, entry.flags_said()));
+                }
+                _ if self.state.known.contains(&reference) => held.push(entry.id),
+                Some(received) if cursor.holds(received, reached_end) => came.push((received, entry.id)),
+                // Old mail, moved here or changed here, or mail that left, and may be back.
+                _ if round == Round::Since => stray.push(entry.id),
+                _ => {}
+            }
+        }
+        came.sort_by_key(|(received, _)| Reverse(*received));
+        if stray.len() > BY_HAND {
+            stray.clear();
+        }
+        let mut seen = HashSet::new();
+        let named = came.into_iter().map(|(_, id)| id).chain(held).chain(stray);
+        named.filter(|id| seen.insert(id.clone())).collect()
+    }
+
+    /// `changes`, with the next lot of the messages `cursor` names.
+    fn look_on(&self, mut changes: ChangeSet, mut cursor: Cursor) -> Result<ChangeSet, ServerError> {
+        let later = cursor.named.split_off(cursor.named.len().min(BATCH));
+        let lot = std::mem::replace(&mut cursor.named, later);
+        self.look(&lot, &mut changes)?;
+        if !cursor.has_caught_up() && cursor.named.is_empty() {
+            changes.all_since = self.keep_up(&mut changes)?;
+        }
+        Ok(self.left_at(changes, &cursor))
     }
 
     /// The next lot of the messages the folder holds here, past `after`, looked for: each filed
@@ -355,65 +367,130 @@ impl Reader<'_> {
             .collect();
         held.sort_unstable();
         let lot: Vec<String> = held.iter().take(SWEEP_LOT).map(|id| (*id).to_owned()).collect();
-        let ends = held.len() <= SWEEP_LOT;
         let mut changes = ChangeSet::new(self.scope());
-        self.locate(&lot, &mut changes)?;
-        let phase = match lot.last() {
-            Some(last) if !ends => Phase::Sweeping { after: Some(last.clone()), next },
-            _ => Phase::Rounds { link: next },
+        self.look(&lot, &mut changes)?;
+        let phase = if held.len() <= SWEEP_LOT {
+            Phase::Rounds { link: next }
+        } else {
+            changes.all_since = self.keep_up(&mut changes)?;
+            Phase::Sweeping { after: lot.last().cloned(), next }
         };
-        changes.reading = Reading::On { more: !ends };
-        changes.cursor = Some(Cursor { phase, ..cursor }.write());
+        Ok(self.left_at(changes, &Cursor { phase, ..cursor }))
+    }
+
+    /// The folder left at `cursor` until the next pass, but for what came to it lately.
+    fn paused(&self, cursor: Cursor) -> Result<ChangeSet, ServerError> {
+        let mut changes = ChangeSet::new(self.scope());
+        self.keep_up(&mut changes)?;
+        let mut changes = self.left_at(changes, &cursor);
+        changes.reading = Reading::On { more: false };
         Ok(changes)
     }
 
-    /// Where each of `ids`, messages Ore holds in the folder, is now, into `changes`: those filed
-    /// in another folder Ore shows are placed there, the rest vanish. One that left Drafts is read
-    /// again whole: sent elsewhere, it is no draft any more, and says what it was sent saying.
-    fn locate(&self, ids: &[String], changes: &mut ChangeSet) -> Result<(), ServerError> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Filed {
-            #[serde(default)]
-            parent_folder_id: Option<String>,
+    /// The newest mail in the folder that Ore lacks, into `changes`: it came since the round under way
+    /// started, which says only what the folder held then, or is yet to be named by it. Since when all
+    /// that came is in, where that can be told: all of it, where Ore held the newest there are already.
+    fn keep_up(&self, changes: &mut ChangeSet) -> Result<Option<Timestamp>, ServerError> {
+        let top = BATCH.to_string();
+        let asked = [("$top", top.as_str()), ("$orderby", "receivedDateTime desc"), ("$select", "receivedDateTime")];
+        let at = format!("/me/mailFolders/{}/messages{}", segment(self.folder.as_str()), query(&asked));
+        let Some(Page { value: newest, .. }) = self.api.get::<Page<Message>>(&at)? else { return Ok(None) };
+        let oldest = newest.last().and_then(Message::received);
+        let lacked = newest.into_iter().map(|message| RemoteRef::new(message.id));
+        let lacked: Vec<RemoteRef> = lacked.filter(|reference| self.state.wants(reference)).collect();
+        if lacked.is_empty() {
+            return Ok(Some(Timestamp::UNIX_EPOCH));
         }
-        let items: Vec<Item> = ids
-            .iter()
-            .map(|id| Item::get(format!("/me/messages/{}{}", segment(id), query(&[("$select", "parentFolderId")]))))
-            .collect();
-        let drafts = self.folders.role(self.folder) == Some(MailboxRole::Drafts);
-        let mut sent = Vec::new();
-        for (id, answer) in ids.iter().zip(self.api.batch(&items)?) {
+        let brought: HashSet<&RemoteRef> = changes.upserts.iter().map(|header| &header.reference).collect();
+        let yet = lacked.iter().filter(|reference| !brought.contains(reference));
+        let yet: Vec<String> = yet.map(|reference| reference.as_str().to_owned()).collect();
+        self.look(&yet, changes)?;
+        Ok(oldest)
+    }
+
+    /// What the messages `ids` names are now, into `changes`. One Ore holds in the folder stands as Graph
+    /// says, wherever it is filed, and vanishes where it is gone, or filed where Ore doesn't show. One Ore
+    /// lacks is listed when it is in this folder: in another, that folder's rounds name it.
+    fn look(&self, ids: &[String], changes: &mut ChangeSet) -> Result<(), ServerError> {
+        // What a draft says changes too, as it is written on or sent; and what Ore filed as a message
+        // was sent isn't the server's word on it.
+        let stands = |id: &&String| {
             let reference = RemoteRef::new(id.as_str());
-            let folder = match answer? {
-                Some(body) => read::<Filed>(&body)?.parent_folder_id.map(RemoteMailboxId::new),
-                None => None,
-            };
-            match folder {
-                Some(folder) if folder == *self.folder => {}
-                Some(folder) if drafts && self.folders.shows(&folder) => sent.push(id.clone()),
-                Some(folder) if self.folders.shows(&folder) => changes.placements.push((reference, vec![folder])),
-                _ => changes.vanished.push(reference),
+            let is_whole = self.state.stand_ins.contains(&reference) || self.state.drafts.contains(&reference);
+            self.state.known.contains(&reference) && !is_whole
+        };
+        let (held, whole): (Vec<&String>, Vec<&String>) = ids.iter().partition(stands);
+        let mut whole: Vec<String> = whole.into_iter().cloned().collect();
+        whole.extend(self.locate(&held, changes)?);
+        let Fetched { found, missing, unsaid } = messages::fetch(self.api, &whole)?;
+        for message in &found {
+            let reference = RemoteRef::new(message.id.as_str());
+            let folder = self.folder_of(message);
+            let is_here = self.state.known.contains(&reference);
+            if folder == *self.folder || (is_here && self.cabinet.shows(self.api, &folder)?) {
+                changes.upserts.push(messages::header(message, folder));
+            } else if is_here {
+                changes.vanished.push(reference);
             }
         }
-        let (headers, gone) = fetch_known(self.api, self.folders, &sent, &self.state.known)?;
-        changes.upserts.extend(headers);
-        changes.vanished.extend(gone);
+        let missing = missing.into_iter().map(RemoteRef::new);
+        changes.vanished.extend(missing.filter(|reference| self.state.known.contains(reference)));
+        changes.left_out.extend(unsaid.into_iter().map(RemoteRef::new));
         Ok(())
     }
-}
 
-/// The headers of the messages `ids` names, as [`fetch`] reads them; of the rest, the names of those
-/// Ore holds (`known`): one Ore lacks that is gone already is nothing to it.
-fn fetch_known(
-    api: &Api,
-    folders: &Folders,
-    ids: &[String],
-    known: &HashSet<RemoteRef>,
-) -> Result<(Vec<Header>, Vec<RemoteRef>), ServerError> {
-    let (headers, mut gone) = fetch(api, folders, ids)?;
-    gone.retain(|reference| known.contains(reference));
-    Ok((headers, gone))
+    /// Where each of `ids`, messages Ore holds in the folder, is now and how it is flagged, into
+    /// `changes`; the ids of those that are drafts, which are to be read whole.
+    fn locate(&self, ids: &[&String], changes: &mut ChangeSet) -> Result<Vec<String>, ServerError> {
+        let fields = query(&[("$select", "parentFolderId,isRead,isDraft,flag")]);
+        let items: Vec<Item> =
+            ids.iter().map(|id| Item::get(format!("/me/messages/{}{fields}", segment(id)))).collect();
+        let mut drafts = Vec::new();
+        for (id, answer) in ids.iter().zip(self.api.batch(&items)?) {
+            let reference = RemoteRef::new(id.as_str());
+            let message = match answer.and_then(|body| body.map(|body| read::<Message>(&body)).transpose()) {
+                Ok(Some(message)) => message,
+                Ok(None) => {
+                    changes.vanished.push(reference);
+                    continue;
+                }
+                Err(_) => {
+                    changes.left_out.push(reference);
+                    continue;
+                }
+            };
+            let folder = self.folder_of(&message);
+            if message.is_draft == Some(true) {
+                drafts.push((*id).clone());
+            } else if folder != *self.folder && !self.cabinet.shows(self.api, &folder)? {
+                changes.vanished.push(reference);
+            } else {
+                changes.changed.push((reference.clone(), message.flags_said()));
+                if folder != *self.folder {
+                    changes.placements.push((reference, vec![folder]));
+                }
+            }
+        }
+        Ok(drafts)
+    }
+
+    /// The folder `message`, one that was found here, is filed in.
+    fn folder_of(&self, message: &Message) -> RemoteMailboxId {
+        message.folder().unwrap_or_else(|| self.folder.clone())
+    }
+
+    /// `changes` of the folder, read on as far as `cursor`. Of the messages in them, those dated since
+    /// the folder was first read came, whatever else brought them here now.
+    fn left_at(&self, mut changes: ChangeSet, cursor: &Cursor) -> ChangeSet {
+        let came = |header: &&Header| {
+            self.state.progress.is_new(header.received) && !self.state.let_go.contains(&header.reference)
+        };
+        let brought = changes.upserts.iter().filter(came).map(|header| header.reference.clone());
+        changes.came.get_or_insert_default().extend(brought);
+        changes.reading = Reading::On { more: !cursor.has_caught_up() };
+        changes.cursor = Some(cursor.write());
+        changes
+    }
 }
 
 fn gone_folder() -> ServerError {

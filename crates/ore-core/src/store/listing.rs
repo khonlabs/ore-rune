@@ -1,7 +1,9 @@
 //! The mailboxes each account's server lists. A listing is taken as the account's mailboxes now:
-//! a mailbox keeps its place in Ore under the server's name for it, however it is renamed or
-//! recast, one listed for the first time is made, and one no longer listed goes. Synced mail goes
-//! with a folder gone (the server took it along) and loses a label gone. Mail known here alone is
+//! a mailbox keeps its place in Ore under the server's name for it, however it is renamed, recast or
+//! thrown away, one listed for the first time is made, and one no longer listed goes. Synced mail goes
+//! with a folder gone (the server took it along) and loses a label gone. Where its name outlives a
+//! move, it may have been moved out of the folder before that went: it is filed nowhere until its
+//! server says ([`MailStore::doubt_unfiled`]). Mail known here alone is
 //! never lost: it moves to the mailbox that now plays the part the gone one played, or, in an
 //! account of folders where none does, to the Inbox.
 
@@ -44,7 +46,7 @@ impl MailStore {
                     gone.push(mailbox.id);
                     unfiled.push((mailbox.id, Some(mailbox.role)));
                 }
-                Some(now) if now.role != mailbox.role => {
+                Some(now) if now.role != mailbox.role || now.within != mailbox.within => {
                     recast.push(mailbox.id);
                     if now.role.is_derived() {
                         unfiled.push((mailbox.id, None));
@@ -105,7 +107,8 @@ impl MailStore {
                 MailboxId(self.last_mailbox)
             }
         };
-        Mailbox { id, account, role: remote.role, name: remote.name, path: remote.path, remote: Some(remote.id) }
+        let RemoteMailbox { id: remote, role, name, path, within } = remote;
+        Mailbox { id, account, role, name, path, within, remote: Some(remote) }
     }
 
     /// The mailbox of `account` that now plays `role`, for mail known here alone in a gone one to
@@ -119,8 +122,8 @@ impl MailStore {
 
     /// Files message `id`, out of every list, under its account's new mailboxes; `successors` names
     /// each mailbox mail can no longer be filed in, with the one mail known here alone moves to.
-    /// A synced message the server held only in such folders is forgotten, as the server takes a
-    /// folder's mail along; of a change that names such a mailbox, what can still be made goes on
+    /// A synced message the server held only in such folders, and called by them, is forgotten, as the
+    /// server takes a folder's mail along; of a change that names such a mailbox, what can still be made goes on
     /// ([`Change::without`]). Mail known here alone that would be left in no folder goes to the
     /// Inbox, which every listing has.
     fn settle(&mut self, organization: Organization, id: MessageId, successors: &[(MailboxId, Option<MailboxId>)]) {
@@ -129,7 +132,7 @@ impl MailStore {
         let placement = match self.servers.copy(id).cloned() {
             Some(copy) => {
                 let held_only_there = !copy.mailboxes.is_empty() && copy.mailboxes.iter().all(is_unfiled);
-                if held_only_there && organization == Organization::Folders {
+                if held_only_there && self.names_by_mailbox(account) {
                     self.forget(id);
                     return;
                 }

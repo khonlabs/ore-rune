@@ -1,12 +1,14 @@
 use std::sync::Mutex;
 
-use ore_core::{MailboxRole, RemoteMailboxId, Secret, ServerError, SyncScope, SyncState};
+use ore_core::{MailboxRole, RemoteMailboxId, RemoteRef, Secret, ServerError, SyncScope, SyncState};
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Identity;
 
 use super::testing::{Graph, account, at, message, note};
 use super::{client, who};
 use crate::{Session, Transport};
+
+mod in_step;
 
 /// Graph answering `/me` with `status` and `body`, keeping what it was asked.
 struct Me {
@@ -88,23 +90,22 @@ fn an_account_is_read_a_folder_at_a_time_the_inbox_first() {
     assert!(matches!(whole, Err(ServerError::Refused(_))), "{whole:?}");
 }
 
+/// Sync's session lists them with each full pass; the search's and the survey's go by that.
 #[test]
-fn a_session_lists_the_folders_once_for_all_it_reads() {
+fn an_accounts_sessions_go_by_one_listing_of_its_folders() {
     let graph = Graph::new();
     let id = graph.put(&message("ploy@example.com", "Hi", "hi@x"), "f-inbox", at(1_796_600_000));
-    let mut session = account(&graph).session();
-    let inbox = SyncScope::Mailbox(RemoteMailboxId::new("f-inbox"));
-
+    let account = account(&graph);
     // The first level of folders is listed in a batch, with the folders Graph names.
     let listing = |request: &Request| String::from_utf8_lossy(&request.body).contains("/me/mailFolders?");
     let listings = || graph.asked().iter().filter(|request| listing(request)).count();
 
-    let read = session.sync(&inbox, &SyncState::default()).unwrap();
-    let listed = listings();
-    session.sync(&inbox, &SyncState::default()).unwrap();
+    account.session().mailboxes().unwrap();
+    let read = account.session().refetch(&[RemoteRef::new(id.as_str())]).unwrap();
+    account.session().survey(&SyncState::default()).unwrap();
 
-    assert_eq!(read.upserts[0].reference.as_str(), id);
-    assert_eq!((listed, listings()), (1, 1));
+    assert_eq!(read[0].upserts[0].reference.as_str(), id);
+    assert_eq!(listings(), 1);
 }
 
 #[test]

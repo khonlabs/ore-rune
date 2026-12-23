@@ -76,6 +76,9 @@ struct State {
     asked: Vec<Request>,
     /// What requests meet instead of their answers, the first that is for one.
     failures: Vec<Failure>,
+    /// How many entries a page of a delta round holds at most, however many were asked for: as many, for
+    /// none.
+    delta_page: Option<usize>,
     /// How many requests of a batch Graph runs, turning the rest away as too many at once: all, for
     /// none.
     at_once: Option<usize>,
@@ -204,6 +207,7 @@ impl Graph {
             sending: sending::Sending::default(),
             asked: Vec::new(),
             failures: Vec::new(),
+            delta_page: None,
             at_once: None,
             only_drafts_properties: false,
             drops: Vec::new(),
@@ -214,23 +218,12 @@ impl Graph {
 
     /// A folder of the person's, `id`, named `name`, in folder `parent`.
     pub fn folder(&self, id: &str, name: &str, parent: &str) {
-        self.add_folder(id, name, parent, false);
+        self.lock().make_folder(id, name, parent, false);
     }
 
     /// A search folder, `id`, named `name`, in folder `parent`.
     pub fn search_folder(&self, id: &str, name: &str, parent: &str) {
-        self.add_folder(id, name, parent, true);
-    }
-
-    fn add_folder(&self, id: &str, name: &str, parent: &str, searches: bool) {
-        self.lock().folders.push(Folder {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            parent: Some(parent.to_owned()),
-            well_known: None,
-            hidden: false,
-            searches,
-        });
+        self.lock().make_folder(id, name, parent, true);
     }
 
     /// Moves folder `id` into folder `parent`, as another device does: deleting one moves it to
@@ -328,7 +321,20 @@ impl Graph {
     /// is answered 410.
     pub fn forget_rounds(&self) {
         let mut state = self.lock();
-        state.forgotten = state.seq + 1;
+        state.seq += 1;
+        state.forgotten = state.seq;
+    }
+
+    /// Has no delta round name what `change` does to it, as Graph is known to leave out now and then.
+    pub fn unsaid(&self, change: impl FnOnce(&Self)) {
+        let said = self.lock().seq;
+        change(self);
+        self.lock().changes.retain(|change| change.seq <= said);
+    }
+
+    /// Has a page of a delta round hold `entries` at most from now on.
+    pub fn page_rounds_by(&self, entries: usize) {
+        self.lock().delta_page = Some(entries);
     }
 
     pub fn folder_of(&self, id: &str) -> Option<String> {
@@ -367,6 +373,15 @@ impl Graph {
 
     pub fn files_of(&self, id: &str) -> Option<Vec<File>> {
         self.lock().messages.get(id).map(|kept| kept.files.clone())
+    }
+
+    /// The id of every message there is, by when they were made.
+    pub fn ids(&self) -> Vec<String> {
+        let state = self.lock();
+        let made = |id: &String| id.trim_start_matches('m').parse::<u64>().unwrap();
+        let mut ids: Vec<String> = state.messages.keys().cloned().collect();
+        ids.sort_by_key(made);
+        ids
     }
 
     /// The ids of the messages in `folder`, by when they came.
@@ -421,6 +436,17 @@ impl State {
     fn name(&mut self, prefix: &str) -> String {
         self.next += 1;
         format!("{prefix}{}", self.next - 1)
+    }
+
+    fn make_folder(&mut self, id: &str, name: &str, parent: &str, searches: bool) {
+        self.folders.push(Folder {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            parent: Some(parent.to_owned()),
+            well_known: None,
+            hidden: false,
+            searches,
+        });
     }
 
     /// The id of the folder `name` calls: its id, or its well-known name.

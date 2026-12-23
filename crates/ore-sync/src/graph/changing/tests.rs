@@ -175,6 +175,29 @@ fn a_move_that_finds_nothing_tells_a_message_gone_from_a_folder_gone() {
 }
 
 #[test]
+fn an_archive_the_account_lacks_is_made_by_the_first_move_to_it_and_found_by_the_next() {
+    let graph = Graph::new();
+    graph.remove_folder("f-archive");
+    let ids = arrived(&graph, 3);
+    let api = account(&graph).api;
+    let archiving = |id: &str| call(change(Flags::empty(), Flags::empty(), to(&["archive"])), &[id]);
+
+    let (each, rest) = fates(perform(&api, &archiving("gone")));
+    assert_eq!((each, rest), (vec![("gone".to_owned(), Fate::Gone)], None));
+    let made = |graph: &Graph| graph.asked_for().iter().filter(|asked| **asked == "Post /me/mailFolders").count();
+    assert_eq!(made(&graph), 0, "nothing was there to move");
+
+    let answers: Vec<_> = ids.iter().map(|id| fates(perform(&api, &archiving(id)))).collect();
+
+    let folder = graph.folder_of(&ids[0]).unwrap();
+    for (id, answered) in ids.iter().zip(answers) {
+        assert_eq!(answered, (vec![(id.clone(), Fate::DONE)], None));
+        assert_eq!(graph.folder_of(id), Some(folder.clone()));
+    }
+    assert_eq!(made(&graph), 1);
+}
+
+#[test]
 fn only_a_message_still_where_it_was_to_be_moved_from_is_moved() {
     let graph = Graph::new();
     let ids = arrived(&graph, 3);

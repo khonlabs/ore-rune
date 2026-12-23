@@ -259,7 +259,7 @@ impl MailStore {
     fn insert_checked(&mut self, id: MessageId, new: NewMessage) {
         let mailboxes = filing(new.mailboxes.clone());
         self.last_message = self.last_message.max(id.0);
-        let trusted = !mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk));
+        let trusted = !mailboxes.iter().any(|m| self.discarded_in(*m) == Some(Discarded::Junk));
         let thread = self.join_conversation(id, Named::from(&new), trusted);
         let message = Message {
             id,
@@ -415,14 +415,14 @@ impl MailStore {
         self.threads.members(thread)
     }
 
-    /// Whether `message` is in its account's Trash or Junk.
+    /// Whether `message` is in its account's Trash or Junk, or in a folder thrown away there.
     pub fn is_discarded(&self, message: &Message) -> bool {
-        message.mailboxes.iter().any(|m| self.role(*m).is_some_and(MailboxRole::is_discarded))
+        message.mailboxes.iter().any(|m| self.discarded_in(*m).is_some())
     }
 
-    /// Whether `message` is in its account's Junk, whatever else it is filed in.
+    /// Whether `message` is in its account's Junk, or in a folder there, whatever else it is filed in.
     pub fn is_junk(&self, message: &Message) -> bool {
-        message.mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk))
+        message.mailboxes.iter().any(|m| self.discarded_in(*m) == Some(Discarded::Junk))
     }
 
     /// Whether `message` is in its account's Sent, whatever else it is filed in.
@@ -433,14 +433,13 @@ impl MailStore {
     /// Where `message` lies, thrown away: in Trash or in Junk; `None` while it is kept. Mail in
     /// both, as labels allow, counts as in Trash, the further of the two.
     pub fn discarded(&self, message: &Message) -> Option<Discarded> {
-        let is_in = |role| message.mailboxes.iter().any(|m| self.role(*m) == Some(role));
-        if is_in(MailboxRole::Trash) {
-            Some(Discarded::Trash)
-        } else if is_in(MailboxRole::Junk) {
-            Some(Discarded::Junk)
-        } else {
-            None
-        }
+        let lies = |place: &Discarded| message.mailboxes.iter().any(|m| self.discarded_in(*m) == Some(*place));
+        [Discarded::Trash, Discarded::Junk].into_iter().find(lies)
+    }
+
+    /// Where mail filed in `mailbox` lies thrown away; none where it is kept.
+    fn discarded_in(&self, mailbox: MailboxId) -> Option<Discarded> {
+        self.mailbox(mailbox).and_then(Mailbox::discarded)
     }
 
     fn role(&self, mailbox: MailboxId) -> Option<MailboxRole> {
@@ -459,7 +458,7 @@ impl MailStore {
     fn everything(&self) -> Vec<MessageId> {
         let kept = self.index.kept(&self.messages, &self.account_ids());
         let mut lists: Vec<&[MessageId]> = vec![&kept];
-        lists.extend(self.mailboxes.iter().filter(|m| m.role.is_discarded()).map(|m| self.index.filed(m.id)));
+        lists.extend(self.mailboxes.iter().filter(|m| m.discarded().is_some()).map(|m| self.index.filed(m.id)));
         let mut all = self.index.merge(&self.messages, &lists);
         // Mail in both Trash and Junk is listed by each; equal ids sort side by side.
         all.dedup();
@@ -495,7 +494,7 @@ impl MailStore {
         }
         if let Some(old) = old {
             self.index.remove(&old, &discarded, &self.messages);
-            if self.lies_in(&old, MailboxRole::Junk) && !self.lies_in(&message, MailboxRole::Junk) {
+            if self.is_junk(&old) && !self.is_junk(&message) {
                 self.threads.leave(&old);
                 message.thread = self.join_conversation(message.id, Named::from(&message), true);
             }
@@ -540,7 +539,7 @@ impl MailStore {
     }
 
     fn discarded_mailboxes(&self, account: AccountId) -> Vec<MailboxId> {
-        self.mailboxes_of(account).filter(|m| m.role.is_discarded()).map(|m| m.id).collect()
+        self.mailboxes_of(account).filter(|m| m.discarded().is_some()).map(|m| m.id).collect()
     }
 }
 

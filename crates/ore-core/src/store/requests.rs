@@ -12,8 +12,8 @@ use jiff::Timestamp;
 
 use crate::request::{Effect, Event, HOLD, step};
 use crate::{
-    AccountId, Call, Change, Deletion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, Outcome, Placement,
-    Provider, Refile, RemoteMailboxId, RemoteRef, Request, ServerCopy, Stage, StoreError, Upload, Work,
+    AccountId, Call, Change, Deletion, Discarded, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, Outcome,
+    Placement, Provider, Refile, RemoteMailboxId, RemoteRef, Request, ServerCopy, Stage, StoreError, Upload, Work,
 };
 
 use super::journal::NameKey;
@@ -267,7 +267,7 @@ impl MailStore {
             None => false,
             Some(Deletion::Asked(_) | Deletion::LettingGo { .. }) => true,
             Some(Deletion::Trashed { .. }) => {
-                self.mailbox_with_role(account, MailboxRole::Trash).is_some_and(|trash| mailboxes.contains(&trash.id))
+                mailboxes.iter().any(|mailbox| self.discarded_in(*mailbox) == Some(Discarded::Trash))
             }
         }
     }
@@ -442,10 +442,16 @@ impl MailStore {
         self.show_over(id, waiting);
     }
 
+    /// Whether `account`'s server calls a message by the mailbox it is in
+    /// ([`Provider::names_by_mailbox`]).
+    pub(super) fn names_by_mailbox(&self, account: AccountId) -> bool {
+        self.account(account).is_some_and(|account| account.provider.names_by_mailbox())
+    }
+
     /// Whether `account`'s message `id`, which its server no longer has where it was, may have been
     /// moved from there at Ore's asking, on a server that names it anew where it went.
     pub(super) fn may_have_moved(&self, account: AccountId, id: MessageId) -> bool {
-        self.account(account).is_some_and(|account| account.provider.names_by_mailbox())
+        self.names_by_mailbox(account)
             && self
                 .servers
                 .requests

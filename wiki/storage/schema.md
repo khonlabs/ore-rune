@@ -45,6 +45,7 @@ sources:
   (cursor, `reached_end` และ `new_since` ต่อ scope; `new_since` (V30) มาแทน `caught_up`: scope ที่เคยอ่านถึงปัจจุบันแล้วได้เวลาของฉบับใหม่สุดที่เก็บไว้
   ซึ่งไม่ลงวันที่ล่วงหน้า; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
   ใน `Changes` ชุดเดียวชื่อหนึ่งย้ายจากเมลเก่าไปเมลใหม่ได้ — `MailStore::restore` เป็นที่ตรวจว่าชื่อหนึ่งเป็นของเมลเดียว
+- folder ที่ถูกทิ้งทั้งก้อน: `mailbox.within` (V38, `trash`/`junk`; NULL = ไม่ได้ถูกทิ้ง หรือ server ยังไม่ได้ list ใหม่ตั้งแต่ก่อน V38)
 - สิ่งที่ draft และเมลที่ส่งแล้วต้องรู้ให้ไปต่อเหมือนเดิม (V29; NULL = เก็บก่อนมี): `outbox.filed_as` (ฉบับใน Sent ที่นี่ซึ่งสำเนาที่
   ยังต้อง file คือฉบับเดียวกัน), `server_copy.wording` (`Wording` ของ draft ที่ server แก้ในที่), `attachment.given_name`
   (ชื่อไฟล์ตามที่ผู้ใช้ตั้ง เมื่อชื่อที่แสดงถูก sanitize ไปแล้ว: ที่ส่งออกคือชื่อของผู้ใช้)

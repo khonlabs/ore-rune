@@ -54,7 +54,7 @@ sources:
   ผู้ที่ถูก block มีแถบเตือน (`reader-blocked-{id}`) พร้อม Unblock และ Move to Junk. Settings → Accounts → account: section Filters
   (แต่ละ filter: คำค้นสรุป + action, Edit / Delete, Create Filter…) และ Blocked Addresses (Unblock); dialog `settings-filter`
   (Find Mail: From, To, Subject, Has the Words, Doesn’t Have, Has attachment; Then: Skip the Inbox, Mark as read, Star it,
-  Apply the Label / Move to Folder, Delete it; Also apply to matching mail already here) — ปุ่มกดได้เมื่อถามอะไรสักอย่างและทำอะไรสักอย่าง
+  Apply the Label / Move to Folder (folder ที่ถูกทิ้งไปแล้วเสนอเฉพาะใน filter ที่ชี้ไปที่มันอยู่), Delete it; Also apply to matching mail already here) — ปุ่มกดได้เมื่อถามอะไรสักอย่างและทำอะไรสักอย่าง
 - **Unsubscribe (`ore_core::Unsubscribe`, `reader/unsubscribing`, `app/unsubscribing`)** — แบบ Gmail: `ore-mime` อ่าน
   `List-Unsubscribe` (+ `List-Unsubscribe-Post`) ลง `Body::unsubscribe`; เลือก One-Click (RFC 8058: https + `List-Unsubscribe=One-Click`)
   → mailto → หน้าเว็บ; รับแค่ link ใน `<…>` ที่เป็น https/mailto. การ์ดที่เปิดอยู่มีปุ่ม Unsubscribe ข้างชื่อผู้ส่ง → dialog ถามก่อน

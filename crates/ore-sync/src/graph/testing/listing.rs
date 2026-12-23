@@ -108,12 +108,12 @@ fn unquoted(search: &str) -> String {
     text
 }
 
-/// Where a page of a delta round is: the change the round goes on from, the one it reads up to, how
-/// far into it the page is, and the fields the round was started for, which a link keeps.
+/// Where a page of a delta round is: the change the round goes on from, the one it reads up to, the
+/// message the page before ended with, and the fields the round was started for, which a link keeps.
 struct Place {
     since: u64,
     upto: u64,
-    offset: usize,
+    after: Option<String>,
     fields: Option<String>,
 }
 
@@ -123,9 +123,14 @@ impl Place {
         let mut parts = token.splitn(4, '.');
         let since = parts.next()?.parse().ok()?;
         let upto = parts.next()?;
-        let offset = parts.next()?.parse().ok()?;
+        let after = parts.next().filter(|after| !after.is_empty()).map(str::to_owned);
         let fields = parts.next().filter(|fields| !fields.is_empty()).map(str::to_owned);
-        Some(Self { since, upto: if upto == "-" { now } else { upto.parse().ok()? }, offset, fields })
+        Some(Self { since, upto: if upto == "-" { now } else { upto.parse().ok()? }, after, fields })
+    }
+
+    /// The change its round started from: a first round, which goes on from none, from the last there was.
+    fn started(&self) -> u64 {
+        if self.since == 0 { self.upto } else { self.since }
     }
 }
 
@@ -137,46 +142,59 @@ pub(super) fn delta(state: &State, folder: &str, query: &Query, page: Option<usi
     }
     let place = match query.get("$deltatoken").or(query.get("$skiptoken")) {
         Some(token) => match Place::of(token, state.seq) {
-            Some(place) if place.since.max(1) < state.forgotten => {
+            Some(place) if place.started() < state.forgotten => {
                 return refused(410, "syncStateNotFound", "The sync state generation is not found.");
             }
             Some(place) => place,
             None => return refused(400, "syncStateInvalid", "The delta token is malformed."),
         },
-        None => Place { since: 0, upto: state.seq, offset: 0, fields: query.get("$select").map(str::to_owned) },
+        None => Place { since: 0, upto: state.seq, after: None, fields: query.get("$select").map(str::to_owned) },
     };
-    let Place { since, upto, offset, fields } = place;
-    let mut ids: Vec<&str> = Vec::new();
-    if since == 0 {
-        ids.extend(state.messages.iter().filter(|(_, kept)| kept.folder == folder).map(|(id, _)| id.as_str()));
-        let sorted = query.get("$orderby").is_some_and(|order| order == "receivedDateTime desc");
-        if sorted {
-            ids.sort_by_key(|id| Reverse(state.messages[*id].received));
-        }
-    } else {
-        for change in state.changes.iter().filter(|change| change.seq > since && change.seq <= upto) {
-            ids.retain(|id| *id != change.id);
-            ids.push(&change.id);
-        }
-    }
+    let Place { since, upto, after, fields } = place;
     let selected = fields.clone().map(|fields| Query::selecting(&fields)).unwrap_or_default();
     let asked = Asked::by(&selected);
-    let entries: Vec<Value> = ids
-        .iter()
-        .filter_map(|id| {
-            if since == 0 { state.describe(id, &asked) } else { entry(state, &folder, id, since, upto, &asked) }
-        })
-        .collect();
-    let size = page.unwrap_or(PAGE);
+    let said = |id: &str| {
+        if since == 0 { state.describe(id, &asked) } else { entry(state, &folder, id, since, upto, &asked) }
+    };
+    // What leaves or is gone as the round is read shifts no other onto a page already read.
+    let named = if since == 0 {
+        named_first(state, &folder, after.as_deref())
+    } else {
+        named_since(state, since, upto, after.as_deref())
+    };
+    let mut entries = named.into_iter().filter_map(|id| said(id).map(|entry| (id, entry)));
+    let asked_for = page.unwrap_or(PAGE);
+    let size = state.delta_page.map_or(asked_for, |most| most.min(asked_for));
+    let page: Vec<(&str, Value)> = entries.by_ref().take(size).collect();
     let link = format!("{ROOT}/me/mailFolders/{folder}/messages/delta");
     let fields = fields.unwrap_or_default();
-    let mut answer = json!({ "value": entries.iter().skip(offset).take(size).collect::<Vec<_>>() });
-    if offset + size < entries.len() {
-        answer["@odata.nextLink"] = json!(format!("{link}?$skiptoken={since}.{upto}.{}.{fields}", offset + size));
-    } else {
-        answer["@odata.deltaLink"] = json!(format!("{link}?$deltatoken={upto}.-.0.{fields}"));
-    }
+    let last = page.last().map(|(id, _)| *id).filter(|_| entries.next().is_some());
+    let next = match last {
+        Some(last) => ("@odata.nextLink", format!("{link}?$skiptoken={since}.{upto}.{last}.{fields}")),
+        None => ("@odata.deltaLink", format!("{link}?$deltatoken={upto}.-..{fields}")),
+    };
+    let mut answer = json!({ "value": page.into_iter().map(|(_, entry)| entry).collect::<Vec<_>>() });
+    answer[next.0] = json!(next.1);
     ok(answer)
+}
+
+/// The messages in `folder` a first round names past `after`, by their ids.
+fn named_first<'s>(state: &'s State, folder: &str, after: Option<&str>) -> Vec<&'s str> {
+    let in_folder = state.messages.iter().filter(|(_, kept)| kept.folder == folder).map(|(id, _)| id.as_str());
+    let mut ids: Vec<&str> = in_folder.filter(|id| after.is_none_or(|after| *id > after)).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// The messages changed after change `since` and up to `upto`, past `after`, the last changed last.
+fn named_since<'s>(state: &'s State, since: u64, upto: u64, after: Option<&str>) -> Vec<&'s str> {
+    let mut ids: Vec<&str> = Vec::new();
+    for change in state.changes.iter().filter(|change| change.seq > since && change.seq <= upto) {
+        ids.retain(|id| *id != change.id);
+        ids.push(&change.id);
+    }
+    let start = after.and_then(|after| ids.iter().position(|id| *id == after)).map_or(0, |at| at + 1);
+    ids.split_off(start)
 }
 
 /// What a round of `folder` from change `since` up to `upto` says of message `id`, asked for what

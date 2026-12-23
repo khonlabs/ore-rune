@@ -1,7 +1,7 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::{Effect, Event, FULL_PASS_EVERY, Last, Order, READ_AGAIN_AFTER, ServerError, State, Status, step};
-use crate::{RemoteMailboxId, SyncScope};
+use crate::{RemoteMailboxId, Rest, SyncScope};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_796_428_800 + seconds).unwrap()
@@ -34,8 +34,8 @@ fn reading_inbox() -> State {
 /// The rest of a full pass, from reading INBOX: what each scope's last change set asks, then
 /// the pass ending at `end`.
 fn finish(state: &mut State, end: Timestamp) {
-    assert_eq!(step(state, Event::Synced { more: false }, end), Effect::Sync(archive()));
-    assert_eq!(step(state, Event::Synced { more: false }, end), Effect::Changed);
+    assert_eq!(step(state, Event::Synced { rest: Rest::Nothing }, end), Effect::Sync(archive()));
+    assert_eq!(step(state, Event::Synced { rest: Rest::Nothing }, end), Effect::Changed);
 }
 
 /// An account paused from 0 to 30.
@@ -51,9 +51,9 @@ fn paused_from(since: i64, until: i64, error: ServerError, failures: u32) -> Sta
 #[test]
 fn a_full_pass_lists_the_mailboxes_then_reads_each_scope_in_turn_and_rests() {
     let mut state = reading_inbox();
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(2)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(4)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(2)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(3)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(4)), Effect::Changed);
     assert_eq!(
         state,
         State::Resting { next: at(4) + FULL_PASS_EVERY, last: Last::Synced { at: at(4), skipped: vec![] } }
@@ -89,14 +89,14 @@ fn requests_due_between_passes_go_in_a_pass_of_their_own_that_rests_as_before() 
 fn requests_that_come_due_in_a_full_pass_go_before_its_next_job() {
     let mut state = reading_inbox();
     assert_eq!(step(&mut state, Event::Due, at(2)), Effect::None);
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(3)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(3)), Effect::Perform);
     assert_eq!(step(&mut state, Event::Performed, at(4)), Effect::Sync(inbox()), "INBOX had more to read");
     assert_eq!(step(&mut state, Event::Due, at(5)), Effect::None);
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(6)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(6)), Effect::Perform);
     assert_eq!(step(&mut state, Event::Performed, at(7)), Effect::Sync(archive()));
 
     assert_eq!(step(&mut state, Event::Due, at(8)), Effect::None);
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(9)), Effect::Perform, "the last job too");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(9)), Effect::Perform, "the last job too");
     assert_eq!(step(&mut state, Event::Performed, at(10)), Effect::Changed);
 }
 
@@ -128,13 +128,13 @@ fn requests_due_while_listing_go_before_the_first_scope() {
 fn a_full_pass_asked_for_while_one_reads_starts_once_it_ends() {
     let mut state = reading_inbox();
     assert_eq!(step(&mut state, Event::Refresh, at(2)), Effect::None);
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(4)), Effect::List { hurry: true });
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(3)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(4)), Effect::List { hurry: true });
 
     // This one has yet to list the mailboxes: it makes the pass asked for.
     assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::None);
     assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(6)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(7)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(7)), Effect::Changed);
 }
 
 #[test]
@@ -170,8 +170,8 @@ fn a_scope_the_server_says_changed_between_passes_is_read_in_a_pass_of_its_own_t
     assert!(matches!(&state, State::Working(pass) if !pass.is_full()));
     assert_eq!(state.status(), Status::Updated(Some(at(10))), "not shown checking for each push");
     assert_eq!(state.next_tick(), Some(at(10) + FULL_PASS_EVERY), "the full pass stays due when it was");
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(21)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(22)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(21)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(22)), Effect::Changed);
     assert_eq!(state, resting);
 }
 
@@ -180,15 +180,15 @@ fn a_scope_pushed_during_a_pass_is_read_once_more_after_its_planned_jobs() {
     let mut state = reading_inbox();
     assert_eq!(step(&mut state, Event::Pushed(inbox()), at(2)), Effect::None);
     assert_eq!(step(&mut state, Event::Pushed(inbox()), at(2)), Effect::None, "planned once");
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(4)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(5)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(3)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(4)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(5)), Effect::Changed);
 
     // In a pass handing over requests, the scope goes after them.
     assert_eq!(step(&mut state, Event::Due, at(6)), Effect::Perform);
     assert_eq!(step(&mut state, Event::Pushed(archive()), at(7)), Effect::None);
     assert_eq!(step(&mut state, Event::Performed, at(8)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(9)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(9)), Effect::Changed);
     assert!(matches!(state, State::Resting { last: Last::Synced { at: ended, .. }, .. } if ended == at(5)));
 }
 
@@ -209,7 +209,7 @@ fn an_account_whose_worker_stopped_reads_first_and_hands_over_last() {
     assert_eq!(step(&mut state, Event::Refresh, at(0)), Effect::List { hurry: true }, "what waits is due with it");
     step(&mut state, Event::Due, at(1));
     assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(1)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(2)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(2)), Effect::Perform);
     assert_eq!(step(&mut state, Event::Performed, at(3)), Effect::Changed);
     step(&mut state, Event::Refresh, at(4));
     step(&mut state, Event::Due, at(4));
@@ -230,7 +230,7 @@ fn a_pushed_scope_that_cant_be_read_is_told_and_read_again_soon_with_the_rest() 
     // A full pass that can't read it either: no reason to hurry the next, whatever the server tells.
     step(&mut state, Event::Listed(vec![inbox(), archive()]), at(52));
     step(&mut state, Event::Failed(refused()), at(53));
-    step(&mut state, Event::Synced { more: false }, at(54));
+    step(&mut state, Event::Synced { rest: Rest::Nothing }, at(54));
     assert_eq!(state.next_tick(), Some(at(54) + FULL_PASS_EVERY));
     step(&mut state, Event::Pushed(inbox()), at(60));
     step(&mut state, Event::Failed(refused()), at(61));
@@ -239,7 +239,7 @@ fn a_pushed_scope_that_cant_be_read_is_told_and_read_again_soon_with_the_rest() 
 
     // Read at last, it is in step again.
     step(&mut state, Event::Pushed(inbox()), at(70));
-    step(&mut state, Event::Synced { more: false }, at(71));
+    step(&mut state, Event::Synced { rest: Rest::Nothing }, at(71));
     assert_eq!(state.status(), Status::Updated(Some(at(54))));
 }
 
@@ -270,7 +270,7 @@ fn older_mail_asked_for_between_passes_is_read_back_a_batch_in_a_pass_of_its_own
     assert_eq!(step(&mut state, Event::Older(inbox()), at(20)), Effect::Older(inbox()));
     assert!(state.loads_older(&inbox()) && !state.loads_older(&archive()));
     assert_eq!(state.status(), Status::Updated(Some(at(10))), "not shown checking");
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(21)), Effect::Changed, "a batch at a time");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(21)), Effect::Changed, "a batch at a time");
     assert!(!state.loads_older(&inbox()));
     assert_eq!(state, resting);
 }
@@ -281,19 +281,54 @@ fn older_mail_asked_for_during_a_pass_is_read_back_once_before_the_other_scopes(
     assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None);
     assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None, "planned once");
     assert!(state.loads_older(&archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(3)), Effect::Older(archive()), "before the rest");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(3)), Effect::Older(archive()), "before the rest");
     assert_eq!(step(&mut state, Event::Older(archive()), at(4)), Effect::None, "being read back already");
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(4)), Effect::Sync(inbox()), "a batch, then on");
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(5)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(4)), Effect::Sync(inbox()), "a batch, then on");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(5)), Effect::Sync(archive()));
     assert!(!state.loads_older(&archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(6)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(6)), Effect::Changed);
 
     // Asked for before the listing, it goes before every scope.
     let mut state = State::new(at(0));
     step(&mut state, Event::Tick, at(0));
     assert_eq!(step(&mut state, Event::Older(archive()), at(0)), Effect::None);
     assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(1)), Effect::Older(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(2)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(2)), Effect::Sync(inbox()));
+}
+
+#[test]
+fn a_scope_with_only_old_mail_left_to_say_lets_the_others_give_their_new_mail_first() {
+    let mut state = reading_inbox();
+    assert_eq!(step(&mut state, Event::Due, at(2)), Effect::None);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Old }, at(3)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, at(4)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Old }, at(5)), Effect::Sync(inbox()), "by turns");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Old }, at(6)), Effect::Sync(archive()));
+
+    // The server says that something came: that goes before the rest of the others.
+    assert_eq!(step(&mut state, Event::Pushed(archive()), at(7)), Effect::None);
+    let receipts = SyncScope::Mailbox(RemoteMailboxId::new("Receipts"));
+    assert_eq!(step(&mut state, Event::Pushed(receipts.clone()), at(7)), Effect::None);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Old }, at(8)), Effect::Sync(archive()), "read once");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(9)), Effect::Sync(receipts));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(10)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(11)), Effect::Changed);
+    assert_eq!(state.status(), Status::Updated(Some(at(11))));
+}
+
+/// Weeks of old mail take many reads, and what is to be handed over last doesn't wait for them.
+#[test]
+fn what_is_handed_over_last_goes_once_each_scope_has_given_its_new_mail() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(10));
+    step(&mut state, Event::Due, at(20));
+    step(&mut state, Event::Failed(offline()), at(21));
+    step(&mut state, Event::Tick, at(51));
+    step(&mut state, Event::Due, at(51));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(52)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Old }, at(53)), Effect::Sync(archive()), "it is unread");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Old }, at(54)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, at(55)), Effect::Sync(inbox()));
 }
 
 #[test]
@@ -307,12 +342,12 @@ fn older_mail_that_cant_be_read_leaves_the_pass_and_the_accounts_state_as_they_w
 
     let mut state = reading_inbox();
     step(&mut state, Event::Older(archive()), at(2));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Older(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(3)), Effect::Older(archive()));
     assert_eq!(step(&mut state, Event::Unlisted, at(4)), Effect::List { hurry: false });
     assert!(state.loads_older(&archive()), "until listed again");
     assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(5)), Effect::Older(archive()));
     assert_eq!(step(&mut state, Event::Unlisted, at(6)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(7)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(7)), Effect::Changed);
     assert_eq!(state.status(), Status::Updated(Some(at(7))), "no scope skipped");
 
     // A failure that stops everything drops it with the rest of the pass.
@@ -337,11 +372,11 @@ fn a_change_set_naming_an_unlisted_mailbox_lists_them_again_once_before_reading_
     let mut state = reading_inbox();
     assert_eq!(step(&mut state, Event::Unlisted, at(2)), Effect::List { hurry: false });
     assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(3)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(4)), Effect::Sync(inbox()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(4)), Effect::Sync(inbox()));
 
     // Listed again already: the scope can't be read this pass.
     assert_eq!(step(&mut state, Event::Unlisted, at(5)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(6)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(6)), Effect::Changed);
     let State::Resting { last: Last::Synced { skipped, .. }, .. } = &state else { panic!("{state:?}") };
     assert_eq!(skipped.len(), 1);
     assert_eq!(skipped[0].0, inbox());
@@ -352,7 +387,7 @@ fn a_change_set_naming_an_unlisted_mailbox_lists_them_again_once_before_reading_
 fn a_scope_that_fails_for_itself_is_skipped_and_the_pass_goes_on() {
     let mut state = reading_inbox();
     assert_eq!(step(&mut state, Event::Failed(refused()), at(2)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(3)), Effect::Changed);
     assert_eq!(
         state,
         State::Resting {
@@ -469,7 +504,7 @@ fn results_that_arent_the_jobs_own_change_nothing() {
     assert_eq!(state, before);
 
     let mut state = State::new(at(0));
-    for result in [Event::Performed, Event::Synced { more: false }, Event::Unlisted, Event::Failed(offline())] {
+    for result in [Event::Performed, Event::Synced { rest: Rest::Nothing }, Event::Unlisted, Event::Failed(offline())] {
         assert_eq!(step(&mut state, result, at(0)), Effect::None);
     }
     assert_eq!(state, State::new(at(0)));
@@ -543,7 +578,7 @@ fn the_last_full_pass_to_reach_the_server_holds_until_the_next_or_a_stop() {
 
     step(&mut state, Event::Pushed(inbox()), at(20));
     assert_eq!(state.synced_at(), Some(at(10)), "a pass between full passes stands where the last left it");
-    step(&mut state, Event::Synced { more: false }, at(21));
+    step(&mut state, Event::Synced { rest: Rest::Nothing }, at(21));
     assert_eq!(state.synced_at(), Some(at(10)));
 
     step(&mut state, Event::Refresh, at(30));
@@ -648,7 +683,7 @@ fn a_job_the_way_may_have_closed_under_is_tried_again_soon() {
     // One that goes well leaves the rest of the pass as any other.
     let mut state = reading_inbox();
     step(&mut state, Event::Reconnect, at(2));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(3)), Effect::Sync(archive()));
     step(&mut state, Event::Failed(offline()), at(4));
     assert_eq!(pause_left(&state, at(4)), SignedDuration::from_secs(30));
 
@@ -672,8 +707,8 @@ fn a_pass_after_handing_over_stopped_everything_reads_first_and_hands_over_last(
         assert_eq!(step(&mut state, Event::Tick, resumed), Effect::List { hurry: false }, "it keeps its own wait");
         assert_eq!(step(&mut state, Event::Due, resumed), Effect::None);
         assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), resumed), Effect::Sync(inbox()));
-        assert_eq!(step(&mut state, Event::Synced { more: false }, resumed), Effect::Sync(archive()));
-        assert_eq!(step(&mut state, Event::Synced { more: false }, resumed), Effect::Perform);
+        assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, resumed), Effect::Sync(archive()));
+        assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, resumed), Effect::Perform);
         step(&mut state, Event::Failed(offline()), resumed);
         assert_eq!(pause_left(&state, resumed), SignedDuration::from_secs(30), "the server answered all the rest");
     }
@@ -682,7 +717,7 @@ fn a_pass_after_handing_over_stopped_everything_reads_first_and_hands_over_last(
     assert_eq!(step(&mut state, Event::Refresh, at(400)), Effect::List { hurry: true });
     step(&mut state, Event::Due, at(400));
     assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(401)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(402)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(402)), Effect::Perform);
     assert_eq!(step(&mut state, Event::Performed, at(403)), Effect::Changed);
 
     // Handed over at last, what changes here goes first again.
@@ -701,9 +736,9 @@ fn a_scope_with_much_to_say_keeps_what_is_handed_over_last_waiting_for_a_read_of
     step(&mut state, Event::Tick, at(51));
     step(&mut state, Event::Due, at(51));
     assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(52)), Effect::Sync(inbox()));
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(53)), Effect::Sync(inbox()), "Archive is unread");
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(54)), Effect::Sync(archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(55)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(53)), Effect::Sync(inbox()), "Archive is unread");
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::Nothing }, at(54)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { rest: Rest::New }, at(55)), Effect::Perform);
     assert_eq!(step(&mut state, Event::Performed, at(56)), Effect::Sync(archive()), "then reads on");
 }
 
@@ -711,7 +746,7 @@ fn a_scope_with_much_to_say_keeps_what_is_handed_over_last_waiting_for_a_read_of
 fn a_pass_that_fails_before_it_hands_over_leaves_that_last_for_the_next() {
     let mut state = reading_inbox();
     step(&mut state, Event::Due, at(2));
-    step(&mut state, Event::Synced { more: false }, at(3));
+    step(&mut state, Event::Synced { rest: Rest::Nothing }, at(3));
     step(&mut state, Event::Failed(offline()), at(4));
     step(&mut state, Event::Tick, at(34));
     step(&mut state, Event::Failed(offline()), at(35));
@@ -781,7 +816,7 @@ fn a_clock_set_back_makes_no_wait_longer_than_it_was_to_be() {
     step(&mut between, Event::Pushed(inbox()), at(3601));
     for mut state in [resting, between] {
         assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
-        step(&mut state, Event::Synced { more: false }, at(1));
+        step(&mut state, Event::Synced { rest: Rest::Nothing }, at(1));
         assert_eq!(state.next_tick(), Some(at(0) + FULL_PASS_EVERY));
     }
 

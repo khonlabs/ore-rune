@@ -73,9 +73,9 @@ pub trait Session: Send {
     fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError>;
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
-    /// change set with each one the server has as an upsert, and each one it hasn't as vanished.
-    /// Refused when the server won't say: only one it says is gone is vanished. Their scopes'
-    /// cursors stay where they are.
+    /// change set with each one the server has as an upsert, each one it hasn't as vanished, and each
+    /// one it won't say of now left out. Refused when the server won't say of any: only one it says is
+    /// gone is vanished. Their scopes' cursors stay where they are.
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError>;
 
     /// How every message the account holds stands on the server now, asked for whole, and which of

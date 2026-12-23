@@ -165,7 +165,7 @@ fn what_a_draft_says_is_whom_it_goes_to_its_subject_its_text_and_its_files() {
         let source = format!("To: {to}\r\nSubject: {subject}\r\n\r\n{text}\r\n");
         let id = graph.put(source.as_bytes(), "f-drafts", crate::graph::testing::at(0));
         graph.set_draft(&id);
-        read_whole(&account(&graph).api, &[&id]).unwrap()[0].as_ref().unwrap().version().unwrap()
+        read_whole(&account(&graph).api, &[&id]).unwrap()[0].as_ref().unwrap().as_ref().unwrap().version().unwrap()
     };
     let draft = said("ploy@example.com", "Lunch", "Friday?");
     assert_eq!(draft.says_as(&said("ploy@example.com", "Lunch", " Friday?")), Some(true));

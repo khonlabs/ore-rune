@@ -6,8 +6,8 @@
 use std::mem;
 
 use ore_core::{
-    Address, Attachments, Category, DraftId, DraftVersion, Flags, Header, RemoteMailboxId, RemoteRef, ServerError,
-    Traits, single_line,
+    Address, Attachments, Category, Change, DraftId, DraftVersion, Flags, Header, RemoteMailboxId, RemoteRef,
+    ServerError, Timestamp, Traits, single_line,
 };
 use ore_mime::address::{message_ids, trim_references};
 use ore_mime::text;
@@ -19,8 +19,9 @@ use super::batch::Item;
 use super::drafts::{self, ItemBody};
 
 /// Graph's fields a message is listed by.
-const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,subject,from,toRecipients,ccRecipients,\
-                      bccRecipients,replyTo,internetMessageId,bodyPreview,hasAttachments,isRead,isDraft,changeKey,flag";
+const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,createdDateTime,subject,from,toRecipients,\
+                      ccRecipients,bccRecipients,replyTo,internetMessageId,bodyPreview,hasAttachments,isRead,isDraft,\
+                      changeKey,flag";
 
 /// The MAPI properties a message is listed by besides its fields.
 mod property {
@@ -30,6 +31,8 @@ mod property {
     pub const REFERENCES: &str = "String 0x1039";
     /// `X-Ore-Draft-ID`, which Exchange keeps among the internet header fields it was sent with.
     pub const DRAFT_ID: &str = "String {00020386-0000-0000-C000-000000000046} Name X-Ore-Draft-ID";
+    /// The Message-ID it was handed over with, where Outlook sent it under one of its own.
+    pub const ORIGINAL_ID: &str = "String {00020386-0000-0000-C000-000000000046} Name X-Microsoft-Original-Message-ID";
     /// How to stop a list's mail (PidTagListUnsubscribe): mail sent to many at once.
     pub const LIST_UNSUBSCRIBE: &str = "String 0x1045";
 
@@ -46,7 +49,8 @@ mod property {
     /// The icon Outlook shows it by (PidTagIconIndex), kept in step with what was done with it last.
     pub const ICON: &str = "Integer 0x1080";
 
-    pub const ALL: [&str; 7] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID, SIZE, LAST_VERB];
+    pub const ALL: [&str; 8] =
+        [IN_REPLY_TO, REFERENCES, DRAFT_ID, ORIGINAL_ID, LIST_UNSUBSCRIBE, LIST_ID, SIZE, LAST_VERB];
 
     /// Whether `answered` is the property `asked`: Graph writes a tag its own way in what it
     /// answers, `Integer 0xe08` for `Integer 0x0E08`.
@@ -90,6 +94,8 @@ pub(super) struct Message {
     pub conversation_id: Option<String>,
     #[serde(default)]
     pub received_date_time: Option<String>,
+    #[serde(default)]
+    pub created_date_time: Option<String>,
     #[serde(default)]
     pub subject: Option<String>,
     #[serde(default)]
@@ -188,8 +194,7 @@ impl Message {
         if self.is_read == Some(true) {
             flags = flags.union(Flags::SEEN);
         }
-        let status = self.flag.as_ref().and_then(|flag| flag.flag_status.as_deref());
-        if status.is_some_and(|status| status.eq_ignore_ascii_case("flagged")) {
+        if self.is_flagged() == Some(true) {
             flags = flags.union(Flags::FLAGGED);
         }
         if self.is_draft == Some(true) {
@@ -201,6 +206,30 @@ impl Message {
             Some(verb::FORWARDED) => Flags::FORWARDED,
             _ => Flags::empty(),
         })
+    }
+
+    /// Whether it is flagged for follow-up, where that was said.
+    fn is_flagged(&self) -> Option<bool> {
+        Some(self.flag.as_ref()?.flag_status.as_deref()?.eq_ignore_ascii_case("flagged"))
+    }
+
+    /// What it says of how it is flagged, and of nothing else: a delta round may name of a message what
+    /// changed alone.
+    pub fn flags_said(&self) -> Change<RemoteMailboxId> {
+        let mut said = Change { set: Flags::empty(), clear: Flags::empty(), refile: None };
+        for (flag, on) in [(Flags::SEEN, self.is_read), (Flags::FLAGGED, self.is_flagged())] {
+            match on {
+                Some(true) => said.set = said.set.union(flag),
+                Some(false) => said.clear = said.clear.union(flag),
+                None => {}
+            }
+        }
+        said
+    }
+
+    /// When it came, where that was said.
+    pub fn received(&self) -> Option<Timestamp> {
+        self.received_date_time.as_deref()?.parse().ok()
     }
 
     /// Which version of a draft it is, saying what it says where it was read whole: none of what is no
@@ -250,38 +279,46 @@ fn selecting(fields: String) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// The messages `ids` names that Graph has, described as far as Ore lists them, many at a time in
-/// batches, the drafts among them read whole ([`drafts`]); and the ids of those it hasn't.
-pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<String>), ServerError> {
+/// What Graph said of messages it was asked for by their ids.
+#[derive(Default)]
+pub(super) struct Fetched {
+    pub found: Vec<Message>,
+    /// The ids of those it hasn't.
+    pub missing: Vec<String>,
+    /// The ids of those it wouldn't or couldn't describe, there or gone: that is about each alone, and
+    /// keeps no other from being read.
+    pub unsaid: Vec<String>,
+}
+
+/// The messages `ids` names, described as far as Ore lists them, many at a time in batches, the drafts
+/// among them read whole ([`drafts`]).
+pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<Fetched, ServerError> {
     let fields = listed_fields();
     let pairs: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
     let items: Vec<Item> =
         ids.iter().map(|id| Item::get(format!("/me/messages/{}{}", segment(id), query(&pairs)))).collect();
-    let (mut messages, mut missing) = (Vec::new(), Vec::new());
+    let mut fetched = Fetched::default();
     for (id, answer) in ids.iter().zip(api.batch(&items)?) {
-        match answer? {
-            Some(body) => messages.push(read::<Message>(&body)?),
-            None => missing.push(id.clone()),
+        match answer.and_then(|body| body.map(|body| read::<Message>(&body)).transpose()) {
+            Ok(Some(message)) => fetched.found.push(message),
+            Ok(None) => fetched.missing.push(id.clone()),
+            Err(_) => fetched.unsaid.push(id.clone()),
         }
     }
-    let mut listed: Vec<&mut Message> = messages.iter_mut().filter(|m| m.is_draft == Some(true)).collect();
+    let mut listed: Vec<&mut Message> = fetched.found.iter_mut().filter(|m| m.is_draft == Some(true)).collect();
     let ids: Vec<String> = listed.iter().map(|draft| draft.id.clone()).collect();
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     for (draft, whole) in listed.iter_mut().zip(drafts::read_whole(api, &ids)?) {
-        **draft = whole.unwrap_or_else(|| mem::take(draft));
+        **draft = whole.ok().flatten().unwrap_or_else(|| mem::take(draft));
     }
-    Ok((messages, missing))
+    Ok(fetched)
 }
 
-/// The header Ore lists `message` by, filed in its folder.
-pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
-    let garbled = |what: &str| ServerError::Garbled(format!("Outlook said nothing of {what} message {}.", message.id));
-    let received = message
-        .received_date_time
-        .as_deref()
-        .and_then(|written| written.parse().ok())
-        .ok_or_else(|| garbled("when it took in"))?;
-    let folder = message.folder().ok_or_else(|| garbled("where it keeps"))?;
+/// The header Ore lists `message` by, filed in `folder`. Outlook dates what it keeps; one it says no
+/// date of came when it was made, or long ago: listed so, it holds up no other.
+pub(super) fn header(message: &Message, folder: RemoteMailboxId) -> Header {
+    let made = || message.created_date_time.as_deref()?.parse().ok();
+    let received = message.received().or_else(made).unwrap_or(Timestamp::UNIX_EPOCH);
     let preview = message.body_preview.as_deref().map(|preview| text::snippet(preview, text::PREVIEW_LEN));
     let first_id = |raw: Option<&str>| raw.and_then(|raw| message_ids(raw).into_iter().next());
     let from = message.from.as_ref().and_then(address).unwrap_or_default();
@@ -290,7 +327,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
     // Graph says of how the message was sent.
     let traits = Traits { bulk: message.property(property::LIST_UNSUBSCRIBE).is_some(), ..Traits::default() };
     let category = Category::guess(&from, &subject, traits);
-    Ok(Header {
+    Header {
         reference: RemoteRef::new(message.id.as_str()),
         mailboxes: vec![folder],
         from,
@@ -303,7 +340,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         received,
         flags: message.flags(),
         message_id: first_id(message.internet_message_id.as_deref()),
-        original_message_id: None,
+        original_message_id: first_id(message.property(property::ORIGINAL_ID)),
         in_reply_to: first_id(message.property(property::IN_REPLY_TO)),
         references: message.property(property::REFERENCES).map(message_ids).map(trim_references).unwrap_or_default(),
         thread_hint: message.conversation_id.clone(),
@@ -313,7 +350,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
         version: message.version(),
         category,
-    })
+    }
 }
 
 fn addresses(recipients: &[Recipient]) -> Vec<Address> {

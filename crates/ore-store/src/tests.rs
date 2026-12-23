@@ -7,10 +7,10 @@ use ore_core::formatting::{Line, Mark, Marked};
 use ore_core::search::BodyIndex;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
-    Directory, Draft, DraftId, DraftVersion, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent,
-    MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider,
-    Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SearchQuery, Security, Server, Servers,
-    Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
+    Directory, Discarded, Draft, DraftId, DraftVersion, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage,
+    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill,
+    Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SearchQuery, Security,
+    Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -68,6 +68,7 @@ const UNDO: &[&str] = &[
          draft TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (account, draft)) STRICT, WITHOUT ROWID; \
      INSERT INTO of_draft SELECT account, draft, max(since) FROM stray GROUP BY account, draft; \
      DROP TABLE stray; ALTER TABLE of_draft RENAME TO stray;",
+    "ALTER TABLE mailbox DROP COLUMN within;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -908,6 +909,8 @@ pub(crate) fn synced() -> MailStore {
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
         RemoteMailbox::new(remote("Trash"), MailboxRole::Trash, "Trash"),
         RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]),
+        RemoteMailbox::nested(remote("Trash/Old"), vec!["Trash".to_owned(), "Old".to_owned()])
+            .lying_in(Some(Discarded::Trash)),
     ];
     store.replace_mailboxes(HOME, listing).unwrap();
     let changes = ChangeSet {
@@ -965,13 +968,14 @@ fn what_a_server_no_longer_holds_leaves_nothing_behind() {
     db.save(&store.take_changes()).unwrap();
     let inbox = RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX");
 
-    let vanished = ChangeSet { vanished: vec![RemoteRef::new("1")], ..ChangeSet::new(SyncScope::Account) };
+    let gone = vec![RemoteRef::new("1"), RemoteRef::new("2")];
+    let vanished = ChangeSet { vanished: gone, ..ChangeSet::new(SyncScope::Account) };
     store.apply_changes(HOME, vanished).unwrap();
     store.replace_mailboxes(HOME, vec![inbox]).unwrap();
     db.save(&store.take_changes()).unwrap();
 
     let loaded = db.load().unwrap();
-    assert!(loaded.messages.is_empty() && loaded.servers.is_empty(), "the folder took its mail along");
+    assert!(loaded.messages.is_empty() && loaded.servers.is_empty());
     let account = Progress {
         cursor: Some(SyncCursor::new("A")),
         reached_end: true,
