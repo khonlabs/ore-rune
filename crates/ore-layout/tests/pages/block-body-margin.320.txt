@@ -1,0 +1,5 @@
+page 320 134
+text 32 47 210.7 14 "The page's own padding keeps this"
+text 32 61 102.2 14 "margin inside it."
+box 32 76 256 34
+text 42 97 144.91 14 "As wide as what is left"

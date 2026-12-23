@@ -1,0 +1,5 @@
+page 640 104
+box 8 8 624 14
+text 8 19 113.41 14 "For wide windows"
+box 8 22 624 74
+text 38 63 207.2 14 "Room round it where there is any"

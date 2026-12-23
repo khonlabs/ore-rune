@@ -12,7 +12,7 @@
 
 use ore_core::document::SourceId;
 use ore_core::{Document, Enclosed, Enclosure};
-use ore_page::{Picture, Source};
+use ore_page::{Amount, Picture, Room, Source};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, Tx, col, el, row, text};
@@ -78,8 +78,7 @@ fn words(said: &str, k: &Kit) -> El {
 
 /// `document`, the page composer `id` encloses, as the reader draws a body, whole.
 fn page_of<H: ComposerHost>(host: &H, id: ComposerId, document: &Document, scheme: &Scheme) -> El {
-    let shown = ore_page::shown(document, &scheme.kit);
-    ore_page::view_blocks(host, Page(id), shown, &shown.blocks, scheme, TextScale::ACTUAL)
+    ore_page::view(host, Page(id), document, Amount::Whole, Room::Across, scheme, TextScale::ACTUAL)
 }
 
 /// The page a composer encloses.

@@ -1,0 +1,10 @@
+page 640 273
+text 8 19 81.91 14 "Larger above"
+text 8 53 88.91 14 "Smaller below"
+text 8 72 86.81 14 "Five and eight"
+text 8 116 98 14 "Thirty all round"
+text 8 160 174.31 14 "A paragraph's own fourteen"
+text 8 188 119 14 "No room of its own"
+text 8 202 72.81 14 "Six under it"
+text 8 227 177 20 "Heading with four"
+text 8 256 95.91 14 "Last paragraph"

@@ -1,0 +1,7 @@
+page 640 186
+box 8 8 624 100
+box 48 18 564 60
+text 48 29 130.2 14 "Sixty by what is left"
+box 8 118 624 60
+box 270 138 100 20
+text 270 149 84 14 "In the middle"

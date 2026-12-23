@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::{Atom, Block, Image, ListKind, Style, Table, Text};
+use super::{Atom, Block, Flex, Grid, Image, ListKind, Style, Table, Text, Weight};
 
 /// `blocks` as Markdown: paragraphs a blank line apart, headings, lists, quotes, code, tables and
 /// links as Markdown writes them, and bold, italic, strikethrough and code within the text. A line
@@ -51,7 +51,7 @@ impl Writer {
                 format!("{fence}\n{}\n{fence}", text.content().trim_end_matches('\n'))
             }
             Block::Preformatted(text) => text.content().trim_end_matches('\n').to_owned(),
-            Block::Quote(inner) => prefixed(&self.blocks(inner), "> ", ">"),
+            Block::Quote(quote) => prefixed(&self.blocks(&quote.blocks), "> ", ">"),
             Block::List(list) => {
                 let items = list.items.iter().enumerate().map(|(n, item)| {
                     let marker = match (list.kind, self.flavor) {
@@ -60,7 +60,7 @@ impl Writer {
                         (ListKind::Numbers { start }, _) => format!("{}.", u64::from(start) + n as u64),
                     };
                     let indent = " ".repeat(marker.chars().count() + 1);
-                    let item = self.blocks(item);
+                    let item = self.blocks(&item.blocks);
                     let mut lines = item.lines();
                     let first = format!("{marker} {}", lines.next().unwrap_or_default());
                     let rest =
@@ -69,19 +69,13 @@ impl Writer {
                 });
                 items.collect::<Vec<_>>().join("\n")
             }
-            Block::Table(table) => self.table(table),
+            Block::Table(table) if table.caption.is_empty() => self.table(table),
+            Block::Table(table) => format!("{}\n\n{}", self.blocks(&table.caption), self.table(table)),
             Block::Image(image) => words(image),
-            // Pictures in a line, side by side in the text; boxes in it, one after another.
-            Block::Inline(atoms) => {
-                let apart = if atoms.iter().any(|atom| matches!(atom, Atom::Frame(_))) { "\n\n" } else { " " };
-                let written = atoms.iter().map(|atom| match atom {
-                    Atom::Image(image) => words(image),
-                    Atom::Frame(frame) => self.blocks(&frame.blocks),
-                });
-                written.filter(|w| !w.is_empty()).collect::<Vec<_>>().join(apart)
-            }
             Block::Frame(frame) => self.blocks(&frame.blocks),
-            Block::Row(row) => self.blocks(row.items.iter().flat_map(|item| &item.blocks)),
+            Block::Flex(Flex { items, .. }) | Block::Grid(Grid { items, .. }) => {
+                self.blocks(items.iter().flat_map(|item| &item.blocks))
+            }
             Block::Rule if markdown => "---".to_owned(),
             Block::Rule | Block::Space(_) => String::new(),
         }
@@ -106,7 +100,7 @@ impl Writer {
         if !markdown {
             return rows.iter().map(|row| row.join("\t")).collect::<Vec<_>>().join("\n");
         }
-        let columns = table.columns().max(1);
+        let columns = table.width().max(1);
         let line = |row: &[String]| {
             let cells = (0..columns).map(|n| row.get(n).map_or("", String::as_str));
             format!("| {} |", cells.collect::<Vec<_>>().join(" | "))
@@ -121,88 +115,49 @@ impl Writer {
         lines.join("\n")
     }
 
-    /// `text` with its styles, links, pictures and inline boxes, as the flavor writes them.
+    /// `text` with its styles, links, pictures and boxes, as the flavor writes them. A line of
+    /// nothing but pictures and boxes is those, the boxes one after another.
     fn text(&self, text: &Text) -> String {
-        let content = text.content();
-        let mut out = String::with_capacity(content.len());
-        let pictures = text.pictures();
-        let boxes = text.boxes();
         let markdown = self.flavor == Flavor::Markdown;
-        let box_words = |frame: &super::Frame| -> String {
-            let inner = self.blocks(&frame.blocks).replace('\n', " ");
-            let inner = inner.trim();
-            if inner.is_empty() {
-                return String::new();
-            }
-            match (markdown, &frame.link) {
-                (true, Some(href)) => format!("[{inner}]({})", href.as_str()),
-                _ => inner.to_owned(),
+        if text.content().trim().is_empty() && text.frames().next().is_some() {
+            let written = text.atoms().iter().map(|standing| match &standing.atom {
+                Atom::Image(image) => words(image),
+                Atom::Frame(frame) => self.blocks(&frame.blocks),
+            });
+            return written.filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n\n");
+        }
+        let atom_words = |atom: &Atom| match atom {
+            Atom::Image(image) => words(image),
+            Atom::Frame(frame) => {
+                let inner = self.blocks(&frame.blocks).replace('\n', " ");
+                match (markdown, &frame.link, inner.trim()) {
+                    (_, _, "") => String::new(),
+                    (true, Some(href), inner) => format!("[{inner}]({})", href.as_str()),
+                    (_, _, inner) => inner.to_owned(),
+                }
             }
         };
-        // Writes the pictures and inline boxes standing in `range` of the text, each before the
-        // character it stands at, and the text between them as `write` does.
+        let content = text.content();
+        let mut out = String::with_capacity(content.len());
+        // Writes the atoms standing in `range` of the text, each before the character it stands
+        // at, and the text between them as `write` does.
         let mut write_between = |out: &mut String, range: Range<usize>, write: &dyn Fn(&str) -> String| {
+            let first = text.atoms().partition_point(|standing| standing.at < range.start);
             let mut from = range.start;
-            let mut pi = pictures.partition_point(|p| p.at < range.start);
-            let mut bi = boxes.partition_point(|b| b.at < range.start);
-            loop {
-                let p_at = pictures.get(pi).filter(|p| p.at < range.end).map(|p| p.at);
-                let b_at = boxes.get(bi).filter(|b| b.at < range.end).map(|b| b.at);
-                match (p_at, b_at) {
-                    (None, None) => break,
-                    (Some(at), None) => {
-                        out.push_str(&write(&content[from..at]));
-                        stand(out, &words(&pictures[pi].image), content[at..].chars().next());
-                        from = at;
-                        pi += 1;
-                    }
-                    (None, Some(at)) => {
-                        out.push_str(&write(&content[from..at]));
-                        stand(out, &box_words(&boxes[bi].frame), content[at..].chars().next());
-                        from = at;
-                        bi += 1;
-                    }
-                    (Some(pa), Some(ba)) if pa <= ba => {
-                        out.push_str(&write(&content[from..pa]));
-                        stand(out, &words(&pictures[pi].image), content[pa..].chars().next());
-                        from = pa;
-                        pi += 1;
-                    }
-                    (Some(_), Some(ba)) => {
-                        out.push_str(&write(&content[from..ba]));
-                        stand(out, &box_words(&boxes[bi].frame), content[ba..].chars().next());
-                        from = ba;
-                        bi += 1;
-                    }
-                }
+            for standing in text.atoms()[first..].iter().take_while(|standing| standing.at < range.end) {
+                out.push_str(&write(&content[from..standing.at]));
+                stand(out, &atom_words(&standing.atom), content[standing.at..].chars().next());
+                from = standing.at;
             }
             out.push_str(&write(&content[from..range.end]));
         };
-        if self.flavor == Flavor::Plain {
-            write_between(&mut out, 0..content.len(), &str::to_owned);
-        } else {
+        if markdown {
             self.marked(text, &mut out, &mut write_between);
+        } else {
+            write_between(&mut out, 0..content.len(), &str::to_owned);
         }
-        let mut pi = pictures.partition_point(|p| p.at < content.len());
-        let mut bi = boxes.partition_point(|b| b.at < content.len());
-        while pi < pictures.len() || bi < boxes.len() {
-            let p_at = pictures.get(pi).map(|p| p.at);
-            let b_at = boxes.get(bi).map(|b| b.at);
-            match (p_at, b_at) {
-                (Some(pa), Some(ba)) if pa <= ba => {
-                    stand(&mut out, &words(&pictures[pi].image), None);
-                    pi += 1;
-                }
-                (_, Some(_)) => {
-                    stand(&mut out, &box_words(&boxes[bi].frame), None);
-                    bi += 1;
-                }
-                (Some(_), None) => {
-                    stand(&mut out, &words(&pictures[pi].image), None);
-                    pi += 1;
-                }
-                (None, None) => break,
-            }
+        for standing in text.atoms().iter().filter(|standing| standing.at >= content.len()) {
+            stand(&mut out, &atom_words(&standing.atom), None);
         }
         out
     }
@@ -286,7 +241,7 @@ fn runs(text: &Text) -> Vec<Run> {
         let range = pair[0]..pair[1];
         let covers = |over: &Range<usize>| over.start <= range.start && range.end <= over.end;
         let style = text.styles().iter().filter(|s| covers(&s.range)).fold(Style::default(), |all, s| Style {
-            bold: all.bold || s.style.bold,
+            weight: if s.style.is_bold() { Weight::BOLD } else { all.weight },
             italic: all.italic || s.style.italic,
             underline: all.underline || s.style.underline,
             strike: all.strike || s.style.strike,
@@ -316,7 +271,7 @@ fn styled(words: &str, style: Style) -> String {
         let pad = if inner.starts_with('`') || inner.ends_with('`') { " " } else { "" };
         return format!("{lead}{ticks}{pad}{inner}{pad}{ticks}{trail}");
     }
-    let marks = [(style.strike, "~~"), (style.bold, "**"), (style.italic, "*")];
+    let marks = [(style.strike, "~~"), (style.is_bold(), "**"), (style.italic, "*")];
     let open: String = marks.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
     let close: String = marks.iter().rev().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
     format!("{lead}{open}{inner}{close}{trail}")

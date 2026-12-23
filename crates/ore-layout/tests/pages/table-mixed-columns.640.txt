@@ -1,0 +1,20 @@
+page 640 98
+box 8 8 100 14
+text 8 19 50.41 14 "Hundred"
+box 108 8 312 14
+text 108 19 26.61 14 "Half"
+box 420 8 212 14
+text 420 19 29.41 14 "Rest"
+box 8 22 187.2 14
+text 8 33 40.61 14 "Eighty"
+box 195.2 22 436.8 14
+text 195.2 33 102.91 14 "Seventy percent"
+box 8 36 30 14
+box 38 36 564 14
+text 38 47 143.5 14 "Between two of thirty"
+box 602 36 30 14
+box 8 50 72 40
+text 14 67 33.61 14 "Room"
+text 14 81 46.2 14 "besides"
+box 80 50 552 40
+text 86 74 217 14 "Padding is besides a width in pixels"

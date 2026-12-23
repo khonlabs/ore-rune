@@ -1,0 +1,11 @@
+page 320 60
+box 8 8 152 30
+text 8 32 109.5 30 "One half"
+box 160 16 152 14
+text 160 27 60.91 14 "The other"
+box 8 38 15.41 14
+text 8 49 15.41 14 "In"
+box 23.41 38 35.7 14
+text 23.41 49 35.7 14 "a row"
+text 59.11 49 32.2 14 "loose"
+text 91.31 49 42.7 14 "words"

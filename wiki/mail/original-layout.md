@@ -16,8 +16,8 @@ sources:
 เมลที่ออกแบบเป็นหน้า แสดงได้สองแบบ (`ore_core::document::Layout`): `Drawn` ที่ Ore วาดจาก `Document` และ `Original` ที่ web view ของ
 ระบบจัดตามที่ผู้ส่งวาง (WKWebView บน macOS, WebView2 บน Windows). Linux ไม่มี web view ให้ใช้ (`SUPPORTED`) จึงวาดทุกฉบับ
 
-- **เลือกแบบไหน (`LayoutChoice`)** — `Automatic` (ค่าเริ่ม) ใช้ `Original` เมื่อ Ore วาดได้แค่ใกล้เคียง (`Document::approximations`)
-  และไม่มีประวัติที่ถูกตัด นอกนั้นใช้ `Drawn`; `Original` และ `Drawn` บังคับทุกฉบับ. body ที่ไม่มีหน้าของตัวเองถูกวาดเสมอ
+- **เลือกแบบไหน (`LayoutChoice`)** — `Automatic` (ค่าเริ่ม) ใช้ `Original` เมื่อหน้าใหญ่เกินที่ Ore อ่านได้ครบ (`Document::approximations`:
+  style, ชั้นของกล่อง หรือรูปถูกตัดออก) และไม่มีประวัติที่ถูกตัด นอกนั้นใช้ `Drawn` เพราะ Ore จัดหน้าแบบเดียวกับ browser แล้ว ([จัดหน้าเมล](layout.md)); `Original` และ `Drawn` บังคับทุกฉบับ. body ที่ไม่มีหน้าของตัวเองถูกวาดเสมอ
 - **หน้าถูกทำให้ปลอดภัยก่อน** — `ore_mime::document::original` ทำบน worker ตาม `Look` ที่หน้าต่างอ่านอยู่ (สี, ตัวอักษร, โหลดรูปจากเว็บไหม);
   อ่านแบบอื่น = ทำใหม่. style ของ Ore อยู่ใน `@layer ore`
 - **`WebPage` ล็อกไว้** — script ของหน้าไม่รัน, โหลดได้เฉพาะสิ่งที่ Ore ให้ผ่าน origin `ore-mail:` (หน้าเดียว + รูปจาก `Pictures` ของ app,

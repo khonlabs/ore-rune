@@ -1,0 +1,12 @@
+page 640 167
+box 8 14 624 76
+box 48 14 584 26
+text 54 31 32.91 14 "A box"
+box 48 40 52.11 22
+text 52 55 44.11 14 "A table"
+text 48 73 39.2 14 "Words"
+box 48 76 584 14
+text 48 87 63 14 "then a box"
+box 8 104 624 49
+image 21 117 40 20
+text 64.48 137 47.63 14 "in a line"

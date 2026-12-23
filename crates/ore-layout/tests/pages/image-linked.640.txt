@@ -1,0 +1,6 @@
+page 640 225
+image 8 8 300 80
+box 8 88 624 81
+image 8 88 300 81
+image 8 169 48 48
+text 59.48 196.5 72.13 14 "with words"

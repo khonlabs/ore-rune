@@ -1,27 +1,32 @@
 //! A table as the page laid it out: rows of cells on a grid of columns, a cell over one column or
 //! more and one row or more, whether it holds data or lays the page out.
 
-use super::Block;
-use super::look::{Length, Look, Px, VerticalAlign};
+use super::look::{Length, Look, VerticalAlign};
+use super::{Block, Gap};
 
 /// The most columns or rows a cell spans, as a browser caps `colspan` and `rowspan`.
 pub const MAX_SPAN: u16 = 1000;
 
 /// A table: its own box, the room between its cells, whether its cells share frame lines, the
-/// widths `<col>` elements gave its columns, and its rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// widths its columns are given, and its rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Table {
     pub look: Look,
     /// The room between cells and around them, inside the table's frame (`cellspacing`).
-    pub spacing: Px,
+    pub spacing: Gap,
     /// Whether touching cells share one frame line (`border-collapse: collapse`).
     pub collapse: bool,
+    /// Whether its columns are as wide as its first row says, whatever its cells hold
+    /// (`table-layout: fixed`).
+    pub fixed: bool,
     /// Widths declared on the table's `<col>` / `<colgroup>` elements, by column index.
-    pub col_widths: Vec<Option<Length>>,
+    pub columns: Vec<Option<Length>>,
+    /// What stands over it, as wide as it is (`<caption>`).
+    pub caption: Vec<Block>,
     pub rows: Vec<Vec<Cell>>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Cell {
     pub look: Look,
     pub blocks: Vec<Block>,
@@ -39,31 +44,10 @@ impl Cell {
     pub fn new(blocks: Vec<Block>) -> Self {
         Self { blocks, span: 1, rows: 1, ..Self::default() }
     }
-
-    /// Whether it holds anything that takes room across it: more than room between blocks and
-    /// lines of nothing but spaces, as a cell written to keep columns apart holds.
-    pub fn holds(&self) -> bool {
-        self.blocks.iter().any(|block| match block {
-            Block::Space(_) => false,
-            Block::Paragraph(text) => !text.pictures().is_empty() || !text.content().trim().is_empty(),
-            _ => true,
-        })
-    }
-}
-
-/// How wide a table's page says one of its columns is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ColumnWidth {
-    /// The width its cells ask for.
-    Set(Length),
-    /// No cell asks for one, and its cells hold something: as wide as what they hold.
-    Content,
-    /// No cell asks for one, and none holds anything: room the page left beside its columns.
-    Empty,
 }
 
 /// Where a cell sits on its table's grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Placed<'a> {
     pub cell: &'a Cell,
     pub column: usize,
@@ -102,37 +86,8 @@ impl Table {
     }
 
     /// How many columns its grid has.
-    pub fn columns(&self) -> usize {
+    pub fn width(&self) -> usize {
         self.placed().iter().map(|placed| placed.column + placed.columns).max().unwrap_or(0)
-    }
-
-    /// How wide each column is, by place, as `<col>` elements and the cells over that column alone
-    /// say: a percentage share wins where declared, else the widest pixel width asked for; where
-    /// none asks, whether any cell holds something.
-    pub fn column_widths(&self) -> Vec<ColumnWidth> {
-        let placed = self.placed();
-        let columns = placed.iter().map(|placed| placed.column + placed.columns).max().unwrap_or(0);
-        let mut widths: Vec<ColumnWidth> = (0..columns)
-            .map(|col| self.col_widths.get(col).copied().flatten().map_or(ColumnWidth::Empty, ColumnWidth::Set))
-            .collect();
-        for placed in placed.iter().filter(|placed| placed.columns == 1) {
-            let width = &mut widths[placed.column];
-            *width = merge_column_width(*width, placed.cell.look.width, placed.cell.holds());
-        }
-        widths
-    }
-}
-
-fn merge_column_width(current: ColumnWidth, asked: Option<Length>, holds: bool) -> ColumnWidth {
-    match (current, asked) {
-        (ColumnWidth::Set(Length::Px(had)), Some(Length::Px(new))) => ColumnWidth::Set(Length::Px(had.max(new))),
-        (ColumnWidth::Set(Length::Percent(had)), Some(Length::Percent(new))) => {
-            ColumnWidth::Set(Length::Percent(had.max(new)))
-        }
-        (ColumnWidth::Set(Length::Px(had)), _) => ColumnWidth::Set(Length::Px(had)),
-        (_, Some(asked)) => ColumnWidth::Set(asked),
-        (ColumnWidth::Empty, None) if holds => ColumnWidth::Content,
-        (width, None) => width,
     }
 }
 

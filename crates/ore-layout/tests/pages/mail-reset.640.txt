@@ -1,0 +1,11 @@
+page 640 314.77
+box 0 0 640 314.77
+box 39.98 20 560 227.97
+text 61.98 55 35 14 "Hello,"
+text 61.98 89.59 509.61 14 "Someone asked for a new password for your account. The link below works for an"
+text 61.98 109.19 67.91 14 "hour, once."
+box 61.98 130.78 181.5 45.59
+box 61.98 130.78 181.5 45.59
+text 87.98 156.78 129.5 14 "Choose a password"
+text 61.98 204.38 367.5 14 "If it wasn't you, nothing changes and you can leave this be."
+text 236.58 279.97 166.81 12 "Example Co, 12 Example Street"

@@ -1,0 +1,12 @@
+page 640 170
+text 556.39 19 75.61 14 "To the right"
+text 556.39 33 75.61 14 "and inside it"
+text 8 47 77 14 "but not here"
+text 280.44 75 79.11 14 "By attribute"
+text 259.09 103 121.81 14 "Middle of the page"
+text 282.19 117 75.61 14 "on two lines"
+box 8 120 400 28
+text 323.3 131 84.7 14 "Right in a cell"
+text 137.64 145 140.7 14 "Headers are centred"
+box 8 148 300 14
+text 28.69 159 279.31 14 "A table takes no side for itself, its words do"

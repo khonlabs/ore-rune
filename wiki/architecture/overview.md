@@ -30,7 +30,8 @@ Ore นี้มาแทน [Ore ตัวเดิม](https://github.com/khon
 
 ```text
 apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-kit
-      │              │
+      │              ├────────▶ crates/ore-page ──▶ ore-layout ──▶ ore-core
+      │              │                      └─────▶ ore-ui
       ├──────────────┼────────▶ crates/ore-ai ──▶ ore-core, serde_json, percent-encoding, base64
       ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff, jiff-tzdb
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff

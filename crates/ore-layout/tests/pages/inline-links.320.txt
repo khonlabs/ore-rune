@@ -1,0 +1,6 @@
+page 320 84
+text 8 25 291.92 14 "Read the whole announcement, then answer by"
+text 8 39 270.23 14 "Friday, noon, or never later than Monday."
+text 8 67 87.61 12 "View in browser"
+text 99.09 67 4.22 14 "|"
+text 106.81 67 64.81 12 "Unsubscribe"

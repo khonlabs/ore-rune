@@ -1,0 +1,10 @@
+page 640 148
+text 8 23 99.45 13 "def total(rows):"
+text 21 36 108.56 13 "return sum(rows)"
+text 8 62 118.95 13 "print(total([1, 2]))"
+box 8 78 624 28
+text 14.98 89 70.72 14 "two before"
+text 21.98 103 73.52 14 "four before"
+text 8 131 22.41 14 "Run"
+text 33.91 131 59.16 13 "make test"
+text 96.55 131 32.22 14 "first"

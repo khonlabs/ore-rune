@@ -1,4 +1,4 @@
-use ore_core::document::{ColorScheme, Href};
+use ore_core::document::Href;
 use ore_core::{Attachment, Document, Scope, Unsubscribe, fixture};
 use rune::{PointerPress, Runtime, Tx};
 
@@ -63,7 +63,7 @@ fn whatever_the_reader_asks_ends_with_the_message_it_is_about_and_not_before() {
     let asks: [(&str, Ask); 10] = [
         ("a link", |host, open, tx| {
             let href = Href::parse("https://192.168.0.1/login").unwrap();
-            crate::follow_link(host, open, ColorScheme::Light, &href, tx);
+            crate::follow_link(host, open, &href, tx);
         }),
         ("a file", |host, open, tx| files::open(host, open, "2", tx)),
         ("moving", |host, _, _| assert!(triage::ask(host, Command::MoveTo))),

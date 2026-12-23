@@ -9,7 +9,7 @@ use ore_calendar::notes;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::zone_named;
 use ore_calendar::words::ANSWERS;
-use ore_core::document::{Destination, Href, Text};
+use ore_core::document::{Destination, Href, Text, Weight};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::widgets::{avatar, selectable};
 use ore_ui::{Scheme, icons, space};
@@ -367,7 +367,7 @@ impl<H: CalendarHost> Details<'_, H> {
         for styled in notes.styles() {
             let (range, style) = (&styled.range, styled.style);
             let mut span = Span::new(range.start, range.end);
-            if style.bold {
+            if style.weight >= Weight::SEMIBOLD {
                 span = span.bold();
             }
             if style.italic {

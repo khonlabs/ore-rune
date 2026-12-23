@@ -1,0 +1,7 @@
+page 640 70
+box 20 8 600 54
+box 20 8 300 54
+text 30 34 115 20 "First column"
+text 30 49 71.41 14 "Words of it"
+box 320 8 300 54
+text 330 29 90.31 14 "Second column"

@@ -1,0 +1,11 @@
+<!-- Columns a narrow window sets one under another. -->
+<!-- widths: 640 400 -->
+<style>
+  .column { width: 280px; padding: 10px }
+  @media only screen and (max-width: 480px) {
+    .wrap { width: 100% !important }
+    .column { display: block !important; width: auto !important; padding: 6px 0 !important }
+    .title { font-size: 28px !important; line-height: 32px !important }
+  }
+</style>
+<table class="wrap" width="600" align="center" cellpadding="0" cellspacing="0" style="background:#eee"><tr><td class="column" valign="top" style="background:#ccc"><div class="title" style="font-size:20px">First column</div>Words of it</td><td class="column" valign="top" style="background:#bbb">Second column</td></tr></table>

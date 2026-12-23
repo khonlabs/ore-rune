@@ -1,0 +1,8 @@
+page 640 200
+text 32 21 75.61 14 "Ten under it"
+text 32 45 58.11 14 "Six above"
+text 32 69 97.31 14 "None of its own"
+text 48 97 140 14 "A paragraph in an item"
+text 48 125 403.2 14 "And another, with room round it that goes on past the list's own"
+text 38 158 49.61 16 "Larger"
+text 38 179 30.81 14 "Plain"

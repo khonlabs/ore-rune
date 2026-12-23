@@ -1,0 +1,16 @@
+page 320 264
+box 8 8 304 56
+text 8 19 22.41 14 "One"
+text 8 33 26.61 14 "Two"
+text 8 61 122.5 14 "After an empty line"
+box 8 64 304 14
+box 8 78 304 28
+text 8 89 29.41 14 "Text"
+text 8 103 129.5 14 "spaces round a break"
+box 8 106 304 42
+text 8 131 121.11 14 "After a first break"
+text 8 173 83.31 14 "Kind regards,"
+text 8 187 85.41 14 "Ada Example"
+text 8 201 73.16 11 "Records office"
+text 8 237 36.41 14 "Large"
+text 8 253 86.81 14 "small under it"

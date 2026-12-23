@@ -1,0 +1,25 @@
+page 640 131
+box 8 8 624 28
+box 52.11 8 80 28
+text 52.11 19 75.61 14 "two lines of"
+text 52.11 33 39.2 14 "words"
+text 8 33 40.61 14 "Beside"
+text 135.59 33 28.02 14 "here"
+box 8 36 624 31
+box 52.11 36 80 28
+text 52.11 47 60.2 14 "cut at its"
+text 52.11 61 35 14 "edges"
+text 8 64 40.61 14 "Beside"
+text 135.59 64 28.02 14 "here"
+box 8 67 624 28
+box 8 67 280.8 28
+text 8 78 76.31 14 "Left column"
+text 8 92 91 14 "with two lines"
+box 288.8 81 280.8 14
+text 288.8 92 80.5 14 "Right column"
+box 8 95 624 28
+box 8 95 280.8 28
+text 8 106 95.91 14 "Left at the top"
+text 8 120 91 14 "with two lines"
+box 288.8 95 280.8 14
+text 288.8 106 100.11 14 "Right at the top"

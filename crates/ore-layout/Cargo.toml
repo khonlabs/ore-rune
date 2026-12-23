@@ -1,0 +1,17 @@
+[package]
+name = "ore-layout"
+description = "Where everything on a mail page stands: a Document's blocks laid out as a browser lays them out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-core.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+ore-mime.workspace = true
+
+[lints]
+workspace = true

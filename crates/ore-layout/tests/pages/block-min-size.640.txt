@@ -1,0 +1,11 @@
+page 640 204
+box 8 8 624 60
+text 8 19 112.7 14 "Sixty tall at least"
+box 8 68 624 14
+text 8 79 126.7 14 "Taller than its least"
+box 8 82 240 14
+text 8 93 142.11 14 "Two hundred and forty"
+box 8 96 624 50
+text 8 107 105 14 "Fifty, not thirty"
+box 8 146 624 50
+text 8 157 105 14 "Fifty, not eighty"

@@ -12,54 +12,32 @@
 //! n-th in reading order, as [`Document::images`] lists them; the pill `reader-trimmed-<message>`
 //! and what it shows `reader-trimmed-<message>-content`.
 
-use ore_core::document::{ColorScheme, Fresh, Href, ImageSource, SourceId};
-use ore_core::{Document, MessageId, document::Block};
-use ore_page::{Picture, Source};
+use ore_core::document::{Href, ImageSource, SourceId};
+use ore_core::{Document, MessageId};
+use ore_page::{Amount, Picture, Room, Source};
 use ore_ui::Scheme;
 use rune::{El, PointerPress, Tx};
 use rune_kit::Kit;
 
 use crate::{ReaderHost, links, menu};
 
-/// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`:
-/// whole, but for what it trims, which shows under its toggle while the person asks.
-pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Document, scheme: &Scheme) -> El {
-    ore_page::view(host, Body(message), document, scheme, host.text_scale())
-}
-
-/// `document` as the window drawn with `k` reads it: in the window's colour scheme, where the page
-/// reads in both.
-pub(crate) fn shown<'d>(document: &'d Document, k: &Kit) -> &'d Document {
-    ore_page::shown(document, k)
-}
-
-/// The colour scheme of the window drawn with `k`.
-pub(crate) fn window(k: &Kit) -> ColorScheme {
-    ore_page::window(k)
-}
-
-/// `blocks` of `document`, `message`'s page as [`shown`] reads it, as [`view`] shows the whole of
-/// it: what a chat's bubble shows of it while brief.
-pub(crate) fn view_blocks<'b, H: ReaderHost>(
+/// `message`'s `document` as the window drawn with `scheme` reads it in `room`, keyed
+/// `reader-body-<id>`: so much of it as `amount` says.
+pub(crate) fn view<H: ReaderHost>(
     host: &H,
     message: MessageId,
     document: &Document,
-    blocks: impl IntoIterator<Item = &'b Block>,
+    amount: Amount,
+    room: Room,
     scheme: &Scheme,
 ) -> El {
-    ore_page::view_blocks(host, Body(message), document, blocks, scheme, host.text_scale())
+    ore_page::view(host, Body(message), document, amount, room, scheme, host.text_scale())
 }
 
-/// `said`, what `message`'s page `document` says itself as [`shown`] reads it, and where it trims
-/// what it quotes and its signature, the toggle that shows them there.
-pub(crate) fn view_fresh<H: ReaderHost>(
-    host: &H,
-    message: MessageId,
-    document: &Document,
-    said: &Fresh<'_>,
-    scheme: &Scheme,
-) -> El {
-    ore_page::view_fresh(host, Body(message), document, said, scheme, host.text_scale())
+/// `document` as the window drawn with `k` reads it in a bubble with `room` points across for it: in
+/// the window's colour scheme and at that width, where the page reads otherwise in others.
+pub(crate) fn shown<'d, H: ReaderHost>(host: &H, document: &'d Document, room: f32, k: &Kit) -> &'d Document {
+    ore_page::shown(document, ore_page::window(k, room, host.text_scale()))
 }
 
 /// A message's body, as a page the reader draws.
@@ -83,8 +61,8 @@ impl<H: ReaderHost> Source<H> for Body {
         true
     }
 
-    fn follow(self, host: &mut H, window: ColorScheme, href: &Href, tx: &mut Tx) {
-        links::press(host, self.0, window, href, tx);
+    fn follow(self, host: &mut H, href: &Href, tx: &mut Tx) {
+        links::press(host, self.0, href, tx);
     }
 
     fn has_picture_menu(self) -> bool {

@@ -1,0 +1,11 @@
+page 640 176
+text 8 25 191.81 14 "Spaces between words are one"
+text 8 53 228.22 14 "Bold and slanted words share theirs"
+text 8 81 132.31 14 "Kept: three of them"
+box 8 98 624 42
+text 8 109 59.5 14 "First line"
+text 8 123 67.91 14 "second line"
+text 8 137 32.2 14 "third"
+box 8 140 624 28
+text 8 151 81.91 14 "Kept spaces"
+text 15 165 73.5 14 "and breaks"

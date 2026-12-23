@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::document::{ColorScheme, Href, ImageSource, SourceId};
+use ore_core::document::{Href, ImageSource, SourceId, Window};
 use ore_core::{Body, MessageId};
 use ore_feature_reader::{self as reader, OriginalPlace, OriginalView};
 use ore_webview::{Answer, Error, Look, Page, PageEvent, Pictures, WebPage};
@@ -143,8 +143,8 @@ struct Asked {
 /// What a page asks of the app.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Heard {
-    /// The person followed a link to `href` in `message`'s page, read in a `window` of that scheme.
-    Follow { message: MessageId, window: ColorScheme, href: Href },
+    /// The person followed a link to `href` in `message`'s page.
+    Follow { message: MessageId, href: Href },
     /// The person asked for `message`'s menu at `at`, over `picture` if on one.
     Menu { message: MessageId, picture: Option<ImageSource>, at: PointerPress },
     /// A page couldn't open, for this reason.
@@ -328,7 +328,7 @@ impl<S: Views> WebPages<S> {
                 }
                 Effect::Redraw => changed = true,
                 Effect::Failed(why) => heard.push(Heard::Failed(why)),
-                Effect::Follow { href, window } => heard.push(Heard::Follow { message, window, href }),
+                Effect::Follow(href) => heard.push(Heard::Follow { message, href }),
                 Effect::Menu { x, y, picture } => {
                     heard.push(Heard::Menu { message, picture, at: PointerPress { x, y } });
                 }
@@ -402,7 +402,7 @@ impl App {
     /// colour scheme the window reads its document in.
     pub(crate) fn place_original(&mut self, message: MessageId, place: OriginalPlace) {
         let Some(document) = self.bodies.reading(message).document() else { return };
-        let scheme = document.in_window(place.window).color_scheme().unwrap_or(place.window);
+        let scheme = document.in_window(Window::wide(place.window)).color_scheme().unwrap_or(place.window);
         let look = Look { scheme, paper: place.paper, ink: place.ink, text_size: place.text_size };
         self.web_pages.place(message, look, place.frame);
     }
@@ -419,7 +419,7 @@ impl App {
             self.web_pages.refresh(&mut self.bodies, &shown, scale, |message| remote.contains(&message));
         for heard in heard {
             match heard {
-                Heard::Follow { message, window, href } => reader::follow_link(self, message, window, &href, tx),
+                Heard::Follow { message, href } => reader::follow_link(self, message, &href, tx),
                 Heard::Menu { message, picture, at } => {
                     reader::open_on_message(self, message, picture.as_ref(), at);
                 }

@@ -1,0 +1,12 @@
+page 640 120
+text 258.75 25 122.5 14 "Words in the middle"
+box 220 42 200 14
+text 261.89 53 116.2 14 "A box in the middle"
+box 256.3 56 127.41 14
+text 256.3 67 127.41 14 "A table in the middle"
+box 200 70 240 14
+text 271.34 81 97.31 14 "So does an align"
+box 8 84 240 14
+text 54.5 95 147 14 "Lines alone, not the box"
+box 392 98 240 14
+text 392 109 75.61 14 "To the right"

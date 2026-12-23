@@ -1,0 +1,13 @@
+page 640 102
+box 8 8 400 50
+box 8 8 100 50
+text 8 19 33.61 14 "First"
+box 108 8 300 50
+text 108 37 43.41 14 "Second"
+box 8 58 34.61 22
+text 12 73 26.61 14 "Fits"
+box 42.61 58 90.61 22
+text 46.61 73 82.61 14 "what it holds"
+box 8 80 51.81 14
+text 8 91 51.81 14 "In a line"
+text 63.3 91 56.72 14 "of words"

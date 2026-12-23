@@ -10,21 +10,8 @@ fn linked(text: &Text) -> Vec<(&str, &str)> {
     text.links().iter().map(|link| (&text.content()[link.range.clone()], link.href.as_str())).collect()
 }
 
-const PLAIN: Style = Style {
-    bold: false,
-    italic: false,
-    underline: false,
-    strike: false,
-    code: false,
-    color: None,
-    background: None,
-    size: None,
-    line: None,
-    unlined: false,
-    case: None,
-    tracking: None,
-};
-const BOLD: Style = Style { bold: true, ..PLAIN };
+const PLAIN: Style = Style::PLAIN;
+const BOLD: Style = Style { weight: Weight::BOLD, ..PLAIN };
 const ITALIC: Style = Style { italic: true, ..PLAIN };
 const UNDERLINE: Style = Style { underline: true, ..PLAIN };
 
@@ -87,7 +74,7 @@ fn styles_are_kept_and_run_on_across_spaces() {
         styled(&text),
         [
             ("Bold ", BOLD),
-            ("both", Style { bold: true, italic: true, ..PLAIN }),
+            ("both", Style { weight: Weight::BOLD, italic: true, ..PLAIN }),
             ("under line", UNDERLINE),
             ("strong", BOLD),
         ]

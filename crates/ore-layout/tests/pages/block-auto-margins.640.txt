@@ -1,0 +1,13 @@
+page 640 140
+box 170 8 300 14
+text 170 19 84 14 "In the middle"
+box 432 22 200 14
+text 432 33 75.61 14 "At the right"
+box 8 46 200 14
+text 8 57 68.61 14 "At the left"
+box 382 70 200 14
+text 382 81 129.5 14 "Fifty from the right"
+box 8 84 624 14
+text 8 95 128.11 14 "No width, so all of it"
+box 154 98 332 34
+text 164 119 126.7 14 "Half, and its padding"

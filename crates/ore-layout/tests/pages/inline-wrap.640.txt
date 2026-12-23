@@ -1,0 +1,7 @@
+page 640 140
+text 8 25 610.41 14 "The quick brown fox jumps over the lazy dog, then turns round and does it all again because nobody"
+text 8 39 169.41 14 "was looking the first time."
+text 8 67 183.41 14 "In two hundred pixels, words"
+text 8 81 177.11 14 "go on over rather more lines"
+text 8 95 140.7 14 "than they do on a page."
+text 8 123 40.61 14 "Short."

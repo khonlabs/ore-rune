@@ -1,0 +1,16 @@
+page 320 224
+image 8 14 100 60
+text 108 25 184.11 14 "Words beside a picture at the"
+text 108 39 203 14 "left, which go on for long enough"
+text 108 53 187.61 14 "to come out from under it and"
+text 108 67 177.81 14 "take all of the room there is"
+text 108 81 202.31 14 "again, as they do in a letter that"
+text 8 95 286.31 14 "starts with a portrait of whoever is writing,"
+text 8 109 124.61 14 "and then a bit more."
+image 212 126 100 50
+text 8 137 184.11 14 "Words beside a picture at the"
+text 8 151 179.91 14 "right, with some room of its"
+text 8 165 175.7 14 "own left and below, going on"
+text 8 179 160.31 14 "for long enough as well to"
+text 8 193 179.2 14 "take all of the width again in"
+text 8 207 49.7 14 "the end."

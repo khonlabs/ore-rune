@@ -1,0 +1,11 @@
+page 640 64
+box 8 8 624 14
+text 8 19 47.61 14 "Onetwo"
+box 8 22 624 20
+image 8 22 40 20
+image 48 22 41 20
+box 8 42 624 14
+box 120 42 200 14
+text 180.09 53 79.81 14 "First of two"
+box 320 42 200 14
+text 375.19 53 89.61 14 "Second of two"

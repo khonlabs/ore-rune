@@ -1,0 +1,10 @@
+<!-- What only one kind of window shows. -->
+<!-- widths: 640 400 -->
+<style>
+  .narrow { display: none }
+  @media (max-width: 500px) { .wide { display: none !important } .narrow { display: block !important } }
+  @media (min-width: 501px) { .room { padding: 30px } }
+</style>
+<div class="wide" style="background:#ccc">For wide windows</div>
+<div class="narrow" style="background:#bbb">For narrow ones</div>
+<div class="room" style="background:#eee">Room round it where there is any</div>

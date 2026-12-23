@@ -1,0 +1,16 @@
+page 640 216
+box 8 8 624 14
+box 8 8 120 50
+text 8 19 60.91 14 "Hangs out"
+text 128 19 79.11 14 "Short words"
+box 8 58 624 50
+box 8 58 120 50
+text 8 69 44.11 14 "Kept in"
+text 128 69 79.11 14 "Short words"
+box 8 108 624 50
+box 8 108 120 50
+text 8 119 44.11 14 "Kept in"
+text 128 119 79.11 14 "Short words"
+box 8 158 120 50
+box 8 158 120 50
+text 8 169 51.81 14 "In a cell"

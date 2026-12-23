@@ -1,0 +1,6 @@
+page 560 76
+text 8 32 265.5 30 "Autumn timetable"
+box 8 48 435.19 14
+text 8 59 89.61 14 "The first card"
+box 8 62 435.19 14
+text 8 73 99.41 14 "The second card"

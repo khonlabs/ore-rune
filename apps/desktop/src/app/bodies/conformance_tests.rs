@@ -2,7 +2,7 @@
 //! `<colgroup>`, `border-collapse`, CSS variables, logical properties, inline badge pills, greedy
 //! `%` columns, and 50% `inline-block` multi-column blocks) across light/dark and wide/narrow.
 
-use super::designed_tests::{WAYS, WIDE, holds, middle, named, near, read};
+use super::designed_tests::{WAYS, WIDE, holds, lines, middle, named, near, read, right};
 
 const CI_RUN: &str = include_str!("designed/ci-run.html");
 const RECEIPT: &str = include_str!("designed/receipt.html");
@@ -19,12 +19,17 @@ fn github_ci_run_keeps_thead_tbody_columns_inline_badge_and_cta_aligned() {
         let card = card.expect("bordered CI card").rect;
         assert!(near(middle(card), middle(r.body().rect)), "{way_name}: {card:?} centred");
 
-        // Inline pill badge `#47` sits on the same line as "Pull request  check summary".
-        let summary = r.text("Pull request  check summary").rect;
-        let badge = r.text("#47").rect;
+        // Inline pill badge `#47` sits among the words of its line.
+        let [before, badge, after] = ["Pull request ", "#47", " check summary"].map(|words| r.text(words).rect);
+        for words in [before, after] {
+            assert!(
+                badge[1] >= words[1] - 2.0 && badge[1] + badge[3] <= words[1] + words[3] + 2.0,
+                "{way_name}: badge {badge:?} on line {words:?}"
+            );
+        }
         assert!(
-            badge[1] >= summary[1] - 2.0 && badge[1] + badge[3] <= summary[1] + summary[3] + 2.0,
-            "{way_name}: badge {badge:?} on line {summary:?}"
+            right(before) <= badge[0] && right(badge) <= after[0],
+            "{way_name}: {badge:?} between {before:?} and {after:?}"
         );
 
         // Green CTA button with white text.
@@ -41,9 +46,9 @@ fn github_ci_run_keeps_thead_tbody_columns_inline_badge_and_cta_aligned() {
         assert!(status[0] < job[0] && job[0] < annotations[0], "{way_name}: header columns left-to-right");
 
         // All 3 CI jobs align directly under the `Job` column, stacking row by row.
-        let win = r.text("CI / check (windows-latest)\nSucceeded in 15 minutes and 19 seconds").rect;
-        let mac = r.text("CI / check (macos-latest)\nCancelled").rect;
-        let lin = r.text("CI / check (ubuntu-latest)\nSucceeded in 2 minutes and 29 seconds").rect;
+        let win = r.text("CI / check (windows-latest)").rect;
+        let mac = r.text("CI / check (macos-latest)").rect;
+        let lin = r.text("CI / check (ubuntu-latest)").rect;
         for job_rect in [win, mac, lin] {
             assert!(holds(card, job_rect), "{way_name}: {job_rect:?} inside {card:?}");
             assert!(near(job_rect[0], job[0]), "{way_name}: {job_rect:?} aligned under Job {job:?}");
@@ -66,8 +71,8 @@ fn receipt_keeps_tfoot_at_bottom_right_aligned_prices_and_two_half_columns() {
         r.keeps_to_the_body(&way_name);
 
         let panel = r.box_of("#ffffff");
-        let pickup = r.text("Pickup\nNimman Soi 9").rect;
-        let dropoff = r.text("Dropoff\nChiang Mai Gate").rect;
+        let pickup = r.text("Pickup").rect;
+        let dropoff = r.text("Dropoff").rect;
         if way.1 == WIDE {
             assert!(
                 near(pickup[1], dropoff[1]) && dropoff[0] > middle(panel) - 1.0,
@@ -91,7 +96,6 @@ fn receipt_keeps_tfoot_at_bottom_right_aligned_prices_and_two_half_columns() {
             "{way_name}: amounts on their rows: {base:?} vs {base_amt:?}, {total:?} vs {total_amt:?}"
         );
         assert!(base_amt[0] > middle(panel) && total_amt[0] > middle(panel), "{way_name}: prices right-aligned");
-        let line = r.text("THB 145.00").text_style.as_ref().expect("text style").line_height;
-        assert!(total_amt[3] < 1.5 * line, "{way_name}: nowrap THB amount stayed on one line: {total_amt:?}");
+        assert_eq!(lines(r.text("THB 145.00")), 1, "{way_name}: an amount kept on one line stays on it");
     }
 }

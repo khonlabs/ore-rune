@@ -1,0 +1,5 @@
+page 640 126
+text 8 25 116.2 14 "All in capitals"
+text 8 53 116.91 14 "ALL IN SMALL LETTERS"
+text 8 81 158.2 14 "each word with a capital"
+text 8 109 124.63 14 "Only this run of it"

@@ -1,7 +1,9 @@
 //! A page's style sheets (`<style>`): its rules, and which of them an element matches.
 //!
-//! Selectors are parsed by [`super::selectors`]; rules inside `@media` apply in the colour schemes
-//! their queries hold in ([`Media`]), and other at-rules are skipped whole.
+//! Selectors are parsed by [`super::selectors`]; rules inside `@media` apply in the windows their
+//! queries hold in ([`Media`]), those inside `@supports` where Ore reads what it asks for, and those
+//! inside `@layer` wherever they are; other at-rules are skipped whole. A page's sheets are read
+//! once, and each window it is read for looks through a [`View`] of them.
 //!
 //! Reading is linear in the sheet's length. Rules are filed by what the element itself must be
 //! (its id, a class, its name), so an element is tried only against rules that can match it; a
@@ -12,11 +14,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use ore_core::document::ColorScheme;
+use ore_core::document::{Px, Window};
 
+use super::conditions::{self, Condition, Truth};
 use super::media::Media;
-use super::selectors::{Ancestor, Selector};
-use super::{Declaration, split_outside};
+use super::selectors::{Ancestor, Generated, Selector};
+use super::{Declaration, Declared, split_outside};
 
 /// The most ancestors a selector looks among: deeper than any page's own nesting of boxes.
 pub(crate) const MAX_ANCESTORS: usize = 128;
@@ -32,7 +35,7 @@ pub(crate) const MATCHING_BUDGET: usize = 4_000_000;
 /// work of matching every element against them.
 const MAX_RULES: usize = 4096;
 
-/// The deepest `@media` rules nest whose rules are read: more than any page needs.
+/// The deepest at-rules nest whose rules are read: more than any page needs.
 pub(crate) const MAX_MEDIA_NESTING: usize = 4;
 
 /// An element as selectors see it.
@@ -68,6 +71,8 @@ impl Element {
 #[derive(Debug, Default)]
 pub(crate) struct Sheet {
     rules: Vec<Rule>,
+    /// Where rules apply, each once: a rule names its own by its place.
+    media: Vec<Media>,
     /// Places in `rules`, by the id, class or name a rule's last compound asks for, in that order
     /// of preference, or among those that ask for none.
     by_id: HashMap<String, Vec<usize>>,
@@ -98,27 +103,27 @@ impl Budget {
 #[derive(Debug)]
 struct Rule {
     selector: Selector,
-    /// Where it comes in the sheets: a later rule of the same specificity wins.
-    order: usize,
-    /// The colour schemes it applies in: where the `@media` rules it is in hold.
-    media: Media,
+    /// The place in the sheet's list of where it applies: where the `@media` rules it is in hold.
+    media: usize,
     declarations: Rc<[Declaration]>,
 }
 
 impl Sheet {
     /// Adds the rules of one `<style>` element's `text`, which applies where `media` holds.
     pub fn add(&mut self, media: Media, text: &str) {
-        if !media.never() {
-            self.add_rules(&without_comments(text), media, 0);
-        }
+        self.add_group(&without_comments(text), media, 0);
     }
 
     pub fn uses_siblings(&self) -> bool {
         self.uses_siblings
     }
 
-    /// Adds the rules of `text`, which apply where `media` holds, inside `nesting` `@media` rules.
-    fn add_rules(&mut self, text: &str, media: Media, nesting: usize) {
+    /// Adds the rules of `text`, all of which apply where `media` holds, inside `nesting` at-rules.
+    fn add_group(&mut self, text: &str, media: Media, nesting: usize) {
+        if nesting > MAX_MEDIA_NESTING || media.never() {
+            return;
+        }
+        let mut place = None;
         let mut rest = text;
         while self.rules.len() < MAX_RULES {
             rest = rest.trim_start();
@@ -126,45 +131,52 @@ impl Sheet {
                 break;
             }
             if rest.starts_with('@') {
-                rest = self.at_rule(rest, media, nesting);
+                rest = self.at_rule(rest, &media, nesting);
                 continue;
             }
             let Some(open) = rest.find('{') else { break };
             let prelude = &rest[..open];
-            let Some(close) = block_end(&rest[open..]) else { break };
-            let block = &rest[open + 1..open + close];
-            rest = &rest[open + close + 1..];
-            let declarations: Rc<[Declaration]> = super::declarations(block).collect();
+            // A block a sheet leaves open ends with the sheet.
+            let close = block_end(&rest[open..]).map_or(rest.len(), |close| open + close);
+            let block = &rest[open + 1..close];
+            rest = rest.get(close + 1..).unwrap_or_default();
+            // One selector of a list that can't be read is a list that can't be.
+            let selectors = split_outside(prelude, ',').map(Selector::parse).collect::<Option<Vec<_>>>();
+            let declarations: Rc<[Declaration]> = super::declarations(block).into();
             if declarations.is_empty() {
                 continue;
             }
-            for selector in split_outside(prelude, ',').filter_map(Selector::parse) {
-                if self.rules.len() >= MAX_RULES {
-                    break;
-                }
+            let place = *place.get_or_insert_with(|| {
+                self.media.iter().position(|known| *known == media).unwrap_or_else(|| {
+                    self.media.push(media.clone());
+                    self.media.len() - 1
+                })
+            });
+            for selector in selectors.into_iter().flatten().take(MAX_RULES - self.rules.len()) {
                 self.uses_siblings |= selector.uses_siblings();
-                self.file(Rule { selector, order: self.rules.len(), media, declarations: declarations.clone() });
+                self.file(Rule { selector, media: place, declarations: declarations.clone() });
             }
         }
     }
 
-    /// Reads the at-rule `text` starts with, among rules that apply where `media` holds: an
-    /// `@media`'s rules apply where its queries hold as well; any other is skipped. What follows it.
-    fn at_rule<'t>(&mut self, text: &'t str, media: Media, nesting: usize) -> &'t str {
+    /// Reads the at-rule `text` starts with, among rules that apply where `media` holds. What
+    /// follows it.
+    fn at_rule<'t>(&mut self, text: &'t str, media: &Media, nesting: usize) -> &'t str {
         let name_end = text[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map_or(text.len(), |n| n + 1);
-        if !text[1..name_end].eq_ignore_ascii_case("media") {
-            return skip_at_rule(text);
-        }
         let after = &text[name_end..];
         let Some(open) = after.find(['{', ';']).filter(|&open| after[open..].starts_with('{')) else {
             return skip_at_rule(text);
         };
-        let Some(close) = block_end(&after[open..]) else { return "" };
-        let inner = Media::of(&after[..open]).within(media);
-        if nesting < MAX_MEDIA_NESTING && !inner.never() {
-            self.add_rules(&after[open + 1..open + close], inner, nesting + 1);
-        }
-        &after[open + close + 1..]
+        let prelude = &after[..open];
+        let inner = match text[1..name_end].to_ascii_lowercase().as_str() {
+            "media" => Media::of(prelude).within(media),
+            "supports" if is_supported(prelude) => media.clone(),
+            "layer" => media.clone(),
+            _ => return skip_at_rule(text),
+        };
+        let close = block_end(&after[open..]).map_or(after.len(), |close| open + close);
+        self.add_group(&after[open + 1..close], inner, nesting + 1);
+        after.get(close + 1..).unwrap_or_default()
     }
 
     /// Adds `rule`, filed by what its last compound asks the element to be.
@@ -185,52 +197,110 @@ impl Sheet {
         self.rules.is_empty()
     }
 
-    /// The declarations of every rule that applies in `scheme` and `element` matches, `siblings`
-    /// being its preceding closed siblings in its parent and `ancestors` holding it nearest last
-    /// (the nearest [`MAX_ANCESTORS`] are looked among), in cascade order: by specificity, then by
-    /// rule order. `None` once `budget` runs out.
-    pub fn matching_with_siblings(
+    /// The widths its rules tell windows apart at, each with how many of them do.
+    pub fn widths(&self) -> HashMap<Px, usize> {
+        let mut rules = vec![0; self.media.len()];
+        self.rules.iter().for_each(|rule| rules[rule.media] += 1);
+        let mut widths = HashMap::new();
+        for (media, rules) in self.media.iter().zip(rules) {
+            for width in media.widths() {
+                *widths.entry(width).or_default() += rules;
+            }
+        }
+        widths
+    }
+
+    /// The sheet as `window` applies it.
+    pub fn view(&self, window: Window) -> View<'_> {
+        View { sheet: self, holds: self.media.iter().map(|media| media.holds(window)).collect() }
+    }
+}
+
+/// A page's sheets as one window applies them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct View<'s> {
+    sheet: &'s Sheet,
+    /// Whether each of the sheet's media holds there.
+    holds: Vec<bool>,
+}
+
+impl PartialEq for Sheet {
+    /// A page has one, so two are the same only where they are the same one.
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for Sheet {}
+
+/// The declarations of the rules an element matches, each kind in cascade order: by specificity,
+/// then by rule order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Matched<'s> {
+    pub element: Vec<&'s [Declaration]>,
+    /// Those that style the box made before what it holds, and the one after it.
+    pub before: Vec<&'s [Declaration]>,
+    pub after: Vec<&'s [Declaration]>,
+}
+
+impl<'s> View<'s> {
+    pub fn sheet(&self) -> &'s Sheet {
+        self.sheet
+    }
+
+    /// The declarations of every rule that applies and `element` matches, `siblings` being its
+    /// preceding closed siblings in its parent and `ancestors` holding it nearest last (the nearest
+    /// [`MAX_ANCESTORS`] are looked among). `None` once `budget` runs out.
+    pub fn matching(
         &self,
         element: &Element,
         siblings: &VecDeque<Rc<Element>>,
         ancestors: &[Ancestor<'_>],
-        scheme: ColorScheme,
         budget: &mut Budget,
-    ) -> Option<Vec<&[Declaration]>> {
+    ) -> Option<Matched<'s>> {
+        let sheet = self.sheet;
         let ancestors = &ancestors[ancestors.len().saturating_sub(MAX_ANCESTORS)..];
         let mut candidates: Vec<usize> = Vec::new();
-        let shelves = element.id.iter().filter_map(|id| self.by_id.get(id));
-        let shelves = shelves.chain(element.classes.iter().filter_map(|class| self.by_class.get(class)));
-        for shelf in shelves.chain(self.by_name.get(&element.name)).chain([&self.any]) {
+        let shelves = element.id.iter().filter_map(|id| sheet.by_id.get(id));
+        let shelves = shelves.chain(element.classes.iter().filter_map(|class| sheet.by_class.get(class)));
+        for shelf in shelves.chain(sheet.by_name.get(&element.name)).chain([&sheet.any]) {
             candidates.extend(shelf);
         }
         candidates.sort_unstable();
         candidates.dedup();
-        let mut matched: Vec<&Rule> = Vec::new();
-        let applying = candidates.into_iter().map(|place| &self.rules[place]).filter(|rule| rule.media.holds(scheme));
-        for rule in applying {
+        let mut found: Vec<&'s Rule> = Vec::new();
+        for rule in candidates.into_iter().map(|place| &sheet.rules[place]).filter(|rule| self.holds[rule.media]) {
             if rule.selector.matches(element, siblings, ancestors, budget)? {
-                matched.push(rule);
+                found.push(rule);
             }
         }
-        matched.sort_by_key(|rule| (rule.selector.specificity, rule.order));
-        Some(matched.into_iter().map(|rule| &*rule.declarations).collect())
+        // Stable, so rules that weigh alike stay in the sheets' order.
+        found.sort_by_key(|rule| rule.selector.specificity);
+        let mut matched = Matched::default();
+        for rule in found {
+            let into = match rule.selector.generated {
+                None => &mut matched.element,
+                Some(Generated::Before) => &mut matched.before,
+                Some(Generated::After) => &mut matched.after,
+            };
+            into.push(&rule.declarations);
+        }
+        Some(matched)
     }
+}
 
-    /// Matches `element` inside `ancestors` when no preceding siblings are present (such as the
-    /// root element or unit tests without sibling lists).
-    pub fn matching(
-        &self,
-        element: &Element,
-        ancestors: &[&Element],
-        scheme: ColorScheme,
-        budget: &mut Budget,
-    ) -> Option<Vec<&[Declaration]>> {
-        let empty = VecDeque::new();
-        let wrapped: Vec<Ancestor<'_>> =
-            ancestors.iter().map(|ancestor| Ancestor { element: ancestor, closed_children: &empty }).collect();
-        self.matching_with_siblings(element, &empty, &wrapped, scheme, budget)
-    }
+/// Whether Ore reads what an `@supports` rule asks for: declarations it takes something from.
+fn is_supported(condition: &str) -> bool {
+    let Some(pieces) = conditions::pieces(condition) else { return false };
+    let read = |feature: &str| {
+        let supported = feature.split_once(':').is_some_and(|(property, value)| {
+            let mut declared = Declared::default();
+            declared.apply(&property.trim().to_ascii_lowercase(), value.trim());
+            declared != Declared::default()
+        });
+        Condition::<()>::Is(Truth::of(supported))
+    };
+    conditions::condition(&pieces, true, &read, 0).truth(&|()| false) == Truth::True
 }
 
 /// `text` without its `/* … */` comments; an unclosed one runs to the end.

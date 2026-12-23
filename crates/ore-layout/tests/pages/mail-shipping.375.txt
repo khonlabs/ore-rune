@@ -1,0 +1,22 @@
+page 375 435
+box 10 20 355 395
+box 35 45 76.41 20
+text 45 59 56.41 12 "On its way"
+text 35 96 221 20 "Your parcel arrives on"
+text 35 122 90 20 "Thursday"
+text 35 143 143.02 13 "Between 9 and 13 o'clock"
+box 35 170 100.64 6
+box 135.64 170 100.64 6
+box 236.28 170 103.72 6
+text 35 194 37.2 12 "Packed"
+text 173.36 194 25.2 12 "Sent"
+text 289.59 194 50.41 12 "Delivered"
+box 35 220 305 97
+image 35 237 80 80
+text 131 248 137.91 14 "Walnut serving tray"
+text 131 262 78.66 13 "Medium, oiled"
+text 131 276 60.45 13 "Quantity 1"
+text 307.8 248 32.2 14 "56.00"
+box 11 341 353 73
+text 35 371 185.92 13 "Parcel number EX 0042 7781 90"
+text 35 391 206.06 13 "To Ada Example, 12 Example Street"

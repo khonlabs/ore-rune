@@ -21,6 +21,7 @@ use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, Tracer, TreeSin
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::TreeBuilderOpts;
 use html5ever::{Attribute, ParseOpts, QualName, local_name, ns};
+use ore_core::document::Direction;
 
 /// The most elements the parser may hold open, with the emphasis it carries across them, before it
 /// stops reading, and so the bound of the work one tag costs it: Blink's bound on how deep a page
@@ -32,8 +33,9 @@ const MAX_OPEN: usize = 512;
 /// third as many elements meanwhile, an element taking three bytes or more.
 const READ_AT_ONCE: usize = 1024;
 
-/// Structural position of an element among its parent's element children, for CSS `:first-child`,
-/// `:nth-child(…)`, `:last-of-type`, `:empty` and the like.
+/// What only an element's place in the tree says of it: its position among its parent's element
+/// children, for CSS `:first-child`, `:nth-child(…)`, `:last-of-type`, `:empty` and the like, and
+/// which way the words in it run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TagMeta {
     pub empty: bool,
@@ -41,6 +43,8 @@ pub(crate) struct TagMeta {
     pub child_count: u32,
     pub type_index: u32,
     pub type_count: u32,
+    /// The way the first of its letters that has one runs, for `dir="auto"`.
+    pub direction: Option<Direction>,
 }
 
 /// An element's start tag, as the parser made it.
@@ -104,7 +108,13 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    /// `html` built as a browser builds it. Scripts don't run here, but a page's `<noscript>` is
+    /// How many elements and texts it holds.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// `html` built as a browser builds a page written to today's standards, whatever doctype it
+    /// starts with, as mail is shown within one. Scripts don't run here, but a page's `<noscript>` is
     /// read as a browser that runs them reads it: as text the page never shows.
     pub fn parse(html: &str) -> Self {
         let opts = ParseOpts {
@@ -112,6 +122,7 @@ impl Tree {
             ..ParseOpts::default()
         };
         let mut parser = html5ever::parse_document(Builder::default(), opts);
+        parser.process(StrTendril::from("<!DOCTYPE html>"));
         let mut rest = html;
         while !rest.is_empty() && held_open(&parser) <= MAX_OPEN {
             let mut cut = READ_AT_ONCE.min(rest.len());
@@ -234,8 +245,15 @@ impl Tree {
             }
         }
         for at in order.into_iter().rev() {
-            let Data::Element(tag) = &self.nodes[at].data else { continue };
-            let words = WORDS.contains(&tag.name.as_str())
+            let direction = self.children(at).find_map(|child| match &self.nodes[child].data {
+                Data::Element(tag) if tag.attribute("dir").is_none() => tag.meta.direction,
+                Data::Element(_) | Data::Other => None,
+                Data::Text(text) => first_direction(text),
+            });
+            let Data::Element(tag) = &mut self.nodes[at].data else { continue };
+            tag.meta.direction = direction;
+            let is_text_level = WORDS.contains(&tag.name.as_str());
+            let words = is_text_level
                 && self.children(at).all(|child| match self.nodes[child].data {
                     Data::Element(_) => self.nodes[child].content == Content::Words,
                     Data::Text(_) | Data::Other => true,
@@ -257,6 +275,20 @@ impl Tree {
                 _ => None,
             })
             .collect()
+    }
+}
+
+/// The way the first letter of `text` that has one runs.
+fn first_direction(text: &str) -> Option<Direction> {
+    text.chars().find(|c| c.is_alphabetic()).map(direction_of)
+}
+
+/// The way letter `c` runs: Hebrew, Arabic and the scripts beside them run from the right.
+fn direction_of(c: char) -> Direction {
+    match c {
+        '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' => Direction::RightToLeft,
+        '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}' => Direction::RightToLeft,
+        _ => Direction::LeftToRight,
     }
 }
 

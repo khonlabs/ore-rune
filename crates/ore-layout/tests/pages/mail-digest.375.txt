@@ -1,0 +1,20 @@
+page 375 457
+box 8 10 359 33
+text 8 29 271.2 24 "The week in the garden"
+image 8 59 150 100
+text 172 72 183.2 16 "Tomatoes in small pots"
+text 172 92 168.36 13 "They need less room than you"
+text 172 111 177.45 13 "think and more water than you"
+text 172 130 169.02 13 "have. We tried nine kinds on a"
+text 172 149 166.41 13 "north balcony over one short"
+text 172 168 185.27 13 "summer, and four of them were"
+text 8 187 109.2 13 "worth the trouble."
+text 8 204 70.81 12 "Go on reading"
+image 217 227 150 101
+text 8 240 182.41 16 "When to cut back roses"
+text 8 260 148.2 13 "Later than the book says."
+box 8 354 359 70
+text 16 373 91 14 "Also this week"
+text 34 393 99.41 14 "Seeds for shade"
+text 34 407 154 14 "A bench from two planks"
+text 116.53 444 141.92 11 "Sent on Sundays. Stop these."

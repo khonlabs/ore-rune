@@ -1,0 +1,12 @@
+page 640 176
+box 8 8 624 118
+text 8 19 133.7 14 "Words before the box"
+box 8 32 624 14
+text 8 43 46.91 14 "The box"
+text 8 67 472.5 14 "and words after it, which go on for long enough to take more lines than one."
+text 8 95 74.91 14 "A paragraph"
+text 8 123 105.7 14 "Words at the end"
+text 8 137 177.81 14 "A run of text holding a box:"
+box 8 140 624 14
+text 8 151 74.91 14 "the box in it"
+text 8 165 143.5 14 "and the rest of the run"

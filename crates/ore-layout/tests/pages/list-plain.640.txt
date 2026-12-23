@@ -1,0 +1,9 @@
+page 640 134
+box 8 8 624 31
+text 8 27 62.31 14 "First row"
+box 8 39 624 31
+text 8 58 72.11 14 "Second row"
+text 28 95 62.31 14 "Twenty in"
+text 8 123 40.61 14 "Beside"
+text 60.61 123 28 14 "each"
+text 100.61 123 35 14 "other"

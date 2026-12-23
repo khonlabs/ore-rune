@@ -1,0 +1,9 @@
+page 640 210
+box 8 24 624 14
+text 8 35 231.7 14 "Inner twenty four wins over sixteen"
+box 8 48 624 52
+text 8 78 115.5 14 "Padding keeps it in"
+box 8 100 624 34
+text 8 131 256.2 14 "A frame keeps the top in, not the bottom"
+text 8 163 67.91 14 "Three deep"
+text 8 199 72.11 14 "After them"

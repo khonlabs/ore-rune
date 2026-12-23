@@ -1,0 +1,7 @@
+page 640 150
+box 8 8 624 14
+box 8 64 624 30
+text 8 88 137.2 14 "Small by an empty run"
+box 8 94 624 14
+box 8 94 20 14
+text 8 133 29.41 14 "Last"

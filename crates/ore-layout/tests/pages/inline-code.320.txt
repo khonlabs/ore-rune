@@ -1,0 +1,11 @@
+page 320 110
+box 33.91 12 54.91 19
+text 8 25 22.41 14 "Set"
+text 39.91 25 42.91 13 "retries"
+box 109.81 13 42.5 17
+text 92.3 25 14.02 14 "to"
+text 114.81 25 32.5 13 "three"
+text 155.8 25 142.13 14 "and run it again to see."
+box 8 42 304 60
+text 20 66 73.45 13 "let total = 3;"
+text 20 84 49.41 13 "total + 1"

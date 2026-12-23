@@ -1,0 +1,2 @@
+# Pages Ore doesn't lay out as a browser does, and why: "<page> <reason>".
+block-percent Room above and below a box in shares is of a nominal 600 px, not of the box around it: a Space is in pixels, as margins that meet have to be.

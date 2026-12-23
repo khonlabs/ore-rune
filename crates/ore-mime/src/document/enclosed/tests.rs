@@ -7,7 +7,7 @@ fn page(html: &str) -> Enclosed {
 
 #[test]
 fn a_page_says_of_itself_what_its_elements_said_it_with() {
-    let body = "<body text=333 bgcolor='#EEF' background=https://x.example/a.png link=red onload=evil() \
+    let body = "<body text=333333 bgcolor='#EEF' background=https://x.example/a.png link=red onload=evil() \
                 class=mail style='padding: 8px; color: teal'>Hi</body>";
     assert_eq!(
         page(body).page,

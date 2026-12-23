@@ -1,0 +1,9 @@
+page 640 192
+box 8 8 624 42
+text 8 33 154.7 14 "Both margins stay inside"
+box 8 64 624 14
+text 8 75 119 14 "Both margins leave"
+box 8 92 624 50
+text 8 117 171.5 14 "Fifty, with the margin in it"
+box 8 142 182.7 42
+text 8 167 182.7 14 "A box in a line keeps them too"

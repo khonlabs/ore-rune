@@ -1,0 +1,9 @@
+page 400 259
+image 110 18 180 90
+box 50 128 300 60
+text 50 142 300.02 15 "Words long enough to take more than one line"
+text 50 162 293.27 15 "however wide the box they are in may be, as"
+text 50 182 276.77 15 "it is no wider than two thirds of its row."
+box 50 198 93.77 43
+box 50 198 93.77 43
+text 68 224 57.77 15 "A button"

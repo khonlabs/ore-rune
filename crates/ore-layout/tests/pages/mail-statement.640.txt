@@ -1,0 +1,19 @@
+page 640 247
+image 16 16 96 32
+text 538.19 28 85.81 12 "Statement 0091"
+text 563.39 44 60.61 12 "1 to 31 May"
+text 16 82 143.5 14 "Your payments of May."
+box 16.5 98.5 93.55 33
+text 25 118 29.91 13 "Date"
+box 110.05 98.5 405.92 33
+text 118.55 118 15.61 13 "To"
+box 515.97 98.5 107.53 33
+text 566.89 118 48.11 13 "Amount"
+text 25 151 33.16 13 "2 May"
+text 118.55 151 228.81 13 "Corner Roastery, by card ending in 0042"
+text 585.09 151 29.91 13 "22.50"
+text 25 184 39.66 13 "17 May"
+text 118.55 184 64.36 13 "City Water"
+text 578.59 184 36.41 13 "310.00"
+text 471.7 217 35.77 13 "In all"
+text 574.69 217 40.31 13 "332.50"

@@ -1,0 +1,11 @@
+page 640 96
+box 8 8 68.11 24
+text 13 24 58.11 14 "Just this"
+box 575.89 13 51.11 14
+text 575.89 24 51.11 14 "And this"
+box 8 32 200 28
+text 8 43 199.5 14 "More words than fit on a line of"
+text 8 57 117.61 14 "two hundred pixels"
+box 8 60 98.7 28
+text 8 71 34.31 14 "A line"
+text 8 85 98.7 14 "and a longer one"

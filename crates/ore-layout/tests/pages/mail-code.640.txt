@@ -1,0 +1,16 @@
+page 640 391
+box 0 0 640 391
+box 100 40 440 311
+image 296 73 48 48
+text 272 156 96 20 "Your code"
+text 205.55 179 228.91 14 "Type it where you were asked for it."
+box 228 206 40 52
+text 241.39 239 13.2 24 "4"
+box 276 206 40 52
+text 289.39 239 13.2 24 "0"
+box 324 206 40 52
+text 337.39 239 13.2 24 "7"
+box 372 206 40 52
+text 385.39 239 13.2 24 "1"
+text 140.89 295 358.2 12 "It works for ten minutes. If you did not ask for one, someone may"
+text 223.09 313 193.81 12 "have typed your address by mistake."

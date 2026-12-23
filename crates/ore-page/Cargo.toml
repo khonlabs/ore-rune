@@ -8,9 +8,13 @@ publish.workspace = true
 
 [dependencies]
 ore-core.workspace = true
+ore-layout.workspace = true
 ore-ui.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ore-mime.workspace = true

@@ -1,4 +1,7 @@
-use super::super::{Border, Frame, Heading, Image, LinkSpan, Look, Px, Sides, SourceId, Space, Style, Styled};
+use super::super::{
+    Border, Frame, Heading, Image, LineInk, LinkSpan, Look, Sides, SourceId, Space, Stretch, Style, Styled, Text,
+    Weight,
+};
 use super::*;
 use crate::document::Href;
 
@@ -7,12 +10,12 @@ fn paragraph(content: &str) -> Block {
 }
 
 fn quote(content: &str) -> Block {
-    Block::Quote(vec![paragraph(content)])
+    Block::quote(vec![paragraph(content)])
 }
 
 /// `blocks` in a box the page drew a line beside, as Gmail draws one beside its quote.
 fn boxed(blocks: Vec<Block>) -> Block {
-    let line = Border { width: Px::new(1.0), color: None };
+    let line = Border::solid(1.0, LineInk::Text);
     let look = Look { border: Sides { left: line, ..Sides::default() }, ..Look::default() };
     Block::Frame(Frame { look, blocks, ..Frame::default() })
 }
@@ -147,7 +150,7 @@ fn an_outlook_header_starts_the_history_with_the_line_over_it() {
 fn a_quote_in_a_box_the_page_drew_is_history_as_gmail_draws_one() {
     let reply = "Thank you so much.\n\nBest regards,\nThanathip";
     let introduction = "ในวันที่ อังคาร 8 ธ.ค. 2026 เวลา 17:16 น. Pim <pim@ore.example> เขียนว่า:";
-    let earlier = boxed(vec![Block::Quote(vec![
+    let earlier = boxed(vec![Block::quote(vec![
         paragraph("Dear N'Tak,\n\nWelcome aboard!\n\nOn Tue, 8 Dec 2026 at 08:46, Thanathip wrote:"),
         boxed(vec![quote("May I send the letter later?")]),
     ])]);
@@ -255,16 +258,21 @@ fn blank_paragraphs_and_lines_left_at_the_end_go() {
 #[test]
 fn a_cut_keeps_the_styles_links_and_unbroken_runs_before_it() {
     let content = "See the plan, thanks.\nOn Mon, Mika wrote:".to_owned();
-    let bold = Styled { range: 0..12, style: Style { bold: true, ..Style::default() } };
+    let bold = Styled { range: 0..12, style: Style { weight: Weight::BOLD, ..Style::default() } };
     let link = LinkSpan { range: 8..12, href: Href::parse("https://plan.example").unwrap() };
-    let text = Text::new(content, vec![bold.clone()], vec![link.clone()]).with_unbroken(vec![4..12, 14..30]);
+    let text =
+        Text::new(content, vec![bold.clone()], vec![link.clone()]).with_unbroken(vec![(4..12).into(), (14..30).into()]);
     let document = Document::new(vec![Block::Paragraph(text), quote("Plan?")], Vec::new());
     let fresh = fresh(&document);
     let Some(Block::Paragraph(cut)) = fresh.blocks().next() else { panic!("a paragraph is kept") };
     assert_eq!(cut.content(), "See the plan, thanks.");
     assert_eq!(cut.styles(), [bold]);
     assert_eq!(cut.links(), [link]);
-    assert_eq!(cut.unbroken(), [4..12, 14..21], "a run kept on one line is cut where the text is");
+    assert_eq!(
+        cut.unbroken(),
+        [Stretch::from(4..12), (14..21).into()],
+        "a run kept on one line is cut where the text is"
+    );
 }
 
 #[test]
@@ -288,7 +296,7 @@ fn a_long_message_is_brief_by_its_first_blocks_and_always_one() {
 
     let heading = Block::Heading(Heading { level: 1, text: Text::plain("x".repeat(600)) });
     let after = paragraph("A sentence said after it.");
-    let document = Document::new(vec![heading, Block::Quote(vec![block(600)]), after], Vec::new());
+    let document = Document::new(vec![heading, Block::quote(vec![block(600)]), after], Vec::new());
     assert_eq!(super::fresh(&document).brief(1_000), Some(2), "text in a quote counts");
 }
 
@@ -357,7 +365,7 @@ fn nothing_is_left_out_of_a_message_with_no_history_or_of_one_that_is_all_histor
 #[test]
 fn a_cut_carries_the_styles_and_links_after_it_to_what_is_left_out() {
     let content = "Thanks.\nOn Mon, Mika wrote:".to_owned();
-    let bold = Styled { range: 0..10, style: Style { bold: true, ..Style::default() } };
+    let bold = Styled { range: 0..10, style: Style { weight: Weight::BOLD, ..Style::default() } };
     let at = content.find("Mika").unwrap();
     let link = LinkSpan { range: at..at + 4, href: Href::parse("mailto:mika@ore.example").unwrap() };
     let text = Text::new(content, vec![bold], vec![link.clone()]);

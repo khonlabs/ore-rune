@@ -31,7 +31,7 @@ fn said(fresh: &str, quoted: &str) -> Document {
         vec![
             Block::Paragraph(Text::plain(fresh)),
             Block::Paragraph(Text::plain("On Fri, 4 Dec 2026 at 09:00, Ploy Srisuk wrote:")),
-            Block::Quote(vec![Block::Paragraph(Text::plain(quoted))]),
+            Block::quote(vec![Block::Paragraph(Text::plain(quoted))]),
         ],
         Vec::new(),
     )

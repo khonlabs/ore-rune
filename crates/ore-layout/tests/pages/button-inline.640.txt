@@ -1,0 +1,7 @@
+page 640 156
+text 8 25 51.11 14 "Above it"
+box 229.5 30 181 38
+text 253.5 53 133 14 "Accept the invitation"
+text 8 81 52.5 14 "Below it"
+box 8 101 179.41 38
+text 20 124 155.41 14 "Framed in its own colour"

@@ -1,0 +1,14 @@
+page 640 126
+box 8 8 180 40
+image 8 8 180 40
+box 188 8 444 40
+text 198 25 406.7 14 "Words beside the picture that go on long enough to need all of the"
+text 198 39 174.31 14 "room it leaves to them here"
+box 8 48 120 30
+image 8 48 120 30
+box 128 48 112 30
+text 128 67 112 14 "Fifty isn't enough"
+box 8 78 200 40
+image 8 78 200 40
+box 208 78 100 40
+text 208 102 50.41 14 "Hundred"

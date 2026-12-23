@@ -1,0 +1,9 @@
+page 640 60
+box 8 8 180.09 22
+text 12 23 123.91 14 "Order 4471 of today"
+box 188.09 8 443.91 22
+text 192.09 23 317.11 14 "Words that wrap in whatever room is left to them"
+box 8 30 180.09 22
+text 12 45 33.61 14 "Total"
+box 188.09 30 443.91 22
+text 578.3 45 49.7 14 "1 250.00"

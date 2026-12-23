@@ -1,0 +1,17 @@
+page 640 390
+box 8 8 300 40
+text 8 32 107.11 14 "Forty by the row"
+box 8 48 300 30
+text 8 67 108.5 14 "Thirty by the cell"
+box 8 78 300 14
+text 8 89 98 14 "Taller than five"
+box 8 92 300 70
+text 18 131 133.7 14 "Fifty, and its padding"
+box 8 162 300 60
+text 8 196 62.31 14 "Two rows"
+box 8 222 300 60
+text 8 256 88.2 14 "share a height"
+box 8 282 300 30
+text 8 301 72.11 14 "Thirty kept"
+box 8 312 300 70
+text 8 351 52.5 14 "the rest"

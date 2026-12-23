@@ -1,0 +1,19 @@
+page 640 138
+box 54.91 13 40.02 16
+text 8 25 43.41 14 "Status"
+text 62.91 25 24.02 12 "open"
+box 188.03 13 56.2 16
+text 98.41 25 86.13 14 "since Monday,"
+text 193.03 25 46.2 14 "framed"
+box 272.23 14 46.2 14
+text 247.72 25 117.63 14 "and marked words."
+box 50.91 42 84.91 14
+text 8 53 29.41 14 "With"
+text 55.91 53 74.91 14 "margins too"
+text 149.3 53 53.92 14 "beside it"
+box 82.2 73 100.91 20
+text 8 87 70.7 14 "Taller lines"
+text 88.2 87 88.91 14 "do not grow it"
+text 186.59 87 39.22 14 "either"
+text 8 121 33.61 14 "Room"
+text 65.11 121 130.2 14 "with no fill before it"
