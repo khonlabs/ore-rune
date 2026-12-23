@@ -166,6 +166,26 @@ fn an_edit_refused_is_kept_shown_until_tried_again_or_let_go() {
 }
 
 #[test]
+fn a_change_is_held_for_the_person_to_take_back_until_its_hold_is_over_or_ore_closes() {
+    let mut store = store();
+    store.queue(retitle("review", "Design review"), false, now() + HOLD);
+    let tried = claim_one(&mut store, later(5));
+    store.answer(&tried, Outcome::Unreachable, later(5));
+    let held = store.queue(retitle("lunch", "Team lunch"), true, later(6) + HOLD);
+
+    store.hurry(ACCOUNT, later(6));
+    assert_eq!(claim_one(&mut store, later(6)).request, tried.request, "only what waits for a later try is hurried");
+    store.answer(&tried, Outcome::Unreachable, later(6));
+
+    store.end_hold(later(7));
+    assert!(store.awaits_answer(ACCOUNT, later(7)));
+    assert_eq!(claim_one(&mut store, later(7)).request, held, "what was out of reach keeps its wait");
+    assert!(store.awaits_answer(ACCOUNT, later(7)), "asked, and not answered yet");
+    store.lose_answers(ACCOUNT, later(7));
+    assert!(!store.awaits_answer(ACCOUNT, later(7)), "both wait for a later try");
+}
+
+#[test]
 fn a_deletion_refused_is_let_go_and_the_event_shows_again() {
     let mut store = store();
     let target = id(WORK, "review");

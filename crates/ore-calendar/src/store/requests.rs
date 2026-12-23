@@ -137,16 +137,39 @@ impl CalendarStore {
         (effect == Effect::Failed).then(|| self.refused(call.request)).flatten()
     }
 
-    /// Asks `account`'s services at once, at `now`, what waits for its hold or a later try: the way
-    /// to them is open again, or Ore is closing.
+    /// Asks `account`'s services at once, at `now`, what waits for a later try: the way to them may be
+    /// open again. A change still held goes once its hold is over, as the person may take it back.
     pub fn hurry(&mut self, account: AccountId, now: Timestamp) {
-        let waiting: Vec<RequestId> = self.requests_of(account).map(|request| request.id).collect();
-        for id in waiting {
+        let tried = self.requests_of(account).filter(|request| !request.is_held());
+        let tried: Vec<RequestId> = tried.map(|request| request.id).collect();
+        self.make_due(tried, now);
+    }
+
+    /// Ends the hold of every change made here at `now`: Ore is closing, with no one left to take one
+    /// back. One its service was asked for already keeps its wait for a later try.
+    pub fn end_hold(&mut self, now: Timestamp) {
+        let held = self.requests.values().filter(|request| request.is_held());
+        let held: Vec<RequestId> = held.map(|request| request.id).collect();
+        self.make_due(held, now);
+    }
+
+    fn make_due(&mut self, requests: Vec<RequestId>, now: Timestamp) {
+        for id in requests {
             let Some(request) = self.requests.get_mut(&id) else { continue };
             if step(&mut request.stage, Signal::Hurry(now)) != Effect::None {
                 self.journal.requests.insert(id);
             }
         }
+    }
+
+    /// Whether `account`'s services have yet to answer for a change made here, asked already or to
+    /// be by `now`.
+    pub fn awaits_answer(&self, account: AccountId, now: Timestamp) -> bool {
+        self.front_of_queue(account).any(|request| match request.stage {
+            Stage::Asked { .. } => true,
+            Stage::Due { at, .. } => at <= now,
+            Stage::Failed { .. } => false,
+        })
     }
 
     /// What `account`'s services were asked and haven't answered will never be answered: whoever

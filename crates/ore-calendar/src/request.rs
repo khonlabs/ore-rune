@@ -47,6 +47,12 @@ impl Request {
         Self { id, work, notify, stage: Stage::first(due), reached: false }
     }
 
+    /// Whether its service was never asked for it: it waits for its hold alone, or for a change ahead
+    /// of it.
+    pub(crate) fn is_held(&self) -> bool {
+        matches!(self.stage, Stage::Due { tries, .. } if tries.asked == 0)
+    }
+
     /// Whether dropping it takes back all it did: its service never heard of it, or refused it.
     pub(crate) fn is_droppable(&self) -> bool {
         match self.stage {

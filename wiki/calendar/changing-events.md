@@ -35,7 +35,8 @@ sources:
     revision — ปฏิทินที่ sync อยู่ไม่ถูกวาดใหม่ หรือเขียนลง disk ทุก pass
 - **คำขอ** (`request`) — `Work` ต่อ service (create, update, delete, respond, move, split, restore, เปลี่ยนรายชื่อปฏิทิน,
   เอาปฏิทินออกจากรายชื่อ — `Unsubscribe`) พร้อม `Stage` (state machine `Due → Asked → Due/Failed`)
-  - รอ `HOLD` 5 วินาทีก่อนถาม ให้ Undo ทัน
+  - รอ `HOLD` 5 วินาทีก่อนถาม ให้ Undo ทัน. `hurry` (ทางไป service อาจเปิดแล้ว) เร่งเฉพาะคำขอที่เคยถามแล้ว ไม่ตัด hold ทิ้ง —
+    แขกได้เมลแล้วเอาคืนไม่ได้; `end_hold` จบทุก hold ตอนปิด Ore
   - ติดต่อไม่ได้ = ถามใหม่นานขึ้นทุกครั้ง (15 วินาทีคูณสองถึง 1 ชั่วโมง, ไม่มีที่สิ้นสุด), trouble นับ (ครั้งที่ 8 = ปฏิเสธ)
   - `reached` = service อาจเคยได้ยินมันแล้ว. ใน `Call` หมายถึงก่อนการถามครั้งนี้ (ครั้งแรกเป็น false) → ค้นก่อนส่งซ้ำ; ใน
     `Request` เป็นจริงตั้งแต่ถูกยื่นไปถาม → Undo ต้องส่ง reversal; ไม่หายเมื่อ Try Again
