@@ -43,13 +43,7 @@ pub(super) fn apply(work: &Work, rows: &mut Families, zone_of: &dyn Fn(&Event) -
         }
         Work::Update { target, changes } if target.instance.is_none() => change_whole(rows, target, changes, zone_of),
         Work::Update { target, changes } => change(rows, target, zone_of, |row| changes.applied_to(row)),
-        Work::Delete { target } if target.instance.is_none() => {
-            // A series deleted takes every instance with it.
-            let family: Vec<Arc<Event>> = rows.family(target).cloned().collect();
-            for row in family {
-                rows.insert(Arc::new(Event { status: Status::Cancelled, ..(*row).clone() }));
-            }
-        }
+        Work::Delete { target } if target.instance.is_none() => delete_whole(rows, target),
         Work::Delete { target } => {
             change(rows, target, zone_of, |row| Event { status: Status::Cancelled, ..row.clone() });
         }
@@ -72,17 +66,7 @@ pub(super) fn apply(work: &Work, rows: &mut Families, zone_of: &dyn Fn(&Event) -
             }
         }
         Work::Split { series, at, following } => {
-            if let Some(master) = rows.get(series).cloned()
-                && let Series::Recurring(recurrence) = &master.series
-                && let Some((ending, _)) = recurrence.split(*at, master.time.instance_start(), &zone_of(&master))
-            {
-                rows.insert(Arc::new(Event { series: Series::Recurring(ending), ..(*master).clone() }));
-            }
-            let later = rows.family(series).filter(|row| row.series.instance_start().is_some_and(|start| start >= *at));
-            let later: Vec<EventId> = later.map(|row| row.id()).collect();
-            for id in later {
-                rows.remove(&id);
-            }
+            end_before(rows, series, *at, zone_of);
             if let Some(following) = following
                 && rows.get(&following.id()).is_none()
             {
@@ -103,6 +87,35 @@ pub(super) fn apply_to_calendar(work: &Work, calendar: &mut Calendar) {
         && *id == calendar.id
     {
         *calendar = change.applied_to(calendar);
+    }
+}
+
+/// Deletes the single event or the series `target` names, a series with every instance of it.
+fn delete_whole(rows: &mut Families, target: &EventId) {
+    let family: Vec<Arc<Event>> = rows.family(target).cloned().collect();
+    for row in family {
+        rows.insert(Arc::new(Event { status: Status::Cancelled, ..(*row).clone() }));
+    }
+}
+
+/// Ends the series `target` before the instance the person found at `at`, those from there on
+/// changed on their own going with the rest. Moved since on another device, it ends before the
+/// instance it has that day now, and is deleted when it has none sooner.
+fn end_before(rows: &mut Families, target: &EventId, at: InstanceStart, zone_of: &dyn Fn(&Event) -> TimeZone) {
+    let Some(master) = rows.get(target).cloned() else { return };
+    let Series::Recurring(recurrence) = &master.series else { return };
+    let (first, zone) = (master.time.instance_start(), zone_of(&master));
+    let at = master.found_at(at, &zone);
+    if at <= first {
+        return delete_whole(rows, target);
+    }
+    if let Some((ending, _)) = recurrence.split(at, first, &zone) {
+        rows.insert(Arc::new(Event { series: Series::Recurring(ending), ..(*master).clone() }));
+    }
+    let later = rows.family(target).filter(|row| row.series.instance_start().is_some_and(|start| start >= at));
+    let later: Vec<EventId> = later.map(|row| row.id()).collect();
+    for id in later {
+        rows.remove(&id);
     }
 }
 

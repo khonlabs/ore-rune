@@ -200,15 +200,20 @@ impl Service {
             Work::Split { series, at, following } => {
                 let master = self.rows.get(series)?.clone();
                 let Series::Recurring(recurrence) = &master.series else { return None };
-                if let Some((ending, _)) = recurrence.split(*at, master.time.instance_start(), &self.zone) {
-                    let recurrence = Some(RecurrenceChange::Repeats(ending));
-                    self.change_whole(&master, &EventChanges { recurrence, ..EventChanges::default() });
+                let mut events = Vec::new();
+                if *at <= master.time.instance_start() {
+                    self.take_out(series);
+                } else {
+                    if let Some((ending, _)) = recurrence.split(*at, master.time.instance_start(), &self.zone) {
+                        let recurrence = Some(RecurrenceChange::Repeats(ending));
+                        self.change_whole(&master, &EventChanges { recurrence, ..EventChanges::default() });
+                    }
+                    // Those of their own are deleted one by one, should the series not end before them.
+                    for (_, row) in self.instances(series).into_iter().filter(|(start, _)| start >= at) {
+                        self.put(Event { status: Status::Cancelled, ..row });
+                    }
+                    events.push(self.rows.get(series)?.clone());
                 }
-                // Those of their own are deleted one by one, should the series not end before them.
-                for (_, row) in self.instances(series).into_iter().filter(|(start, _)| start >= at) {
-                    self.put(Event { status: Status::Cancelled, ..row });
-                }
-                let mut events = vec![self.rows.get(series)?.clone()];
                 events.extend(following.iter().map(|following| {
                     self.rows.get(&following.id()).cloned().unwrap_or_else(|| self.put(following.clone()))
                 }));

@@ -157,6 +157,20 @@ impl Recurrence {
         Some(last.unwrap_or(first).first_moment(zone))
     }
 
+    /// Whether a series first at `first` that repeats so has an instance at `start`, counted in `zone`.
+    pub(crate) fn makes(&self, first: InstanceStart, start: InstanceStart, zone: &TimeZone) -> bool {
+        let moment = start.first_moment(zone);
+        let around = Window::new(moment, just_after(moment));
+        self.starts(first, zone, SignedDuration::ZERO, around).contains(&start)
+    }
+
+    /// Where the instance someone found at `at` is in a series first at `first`: there while the
+    /// series has one there, else at the time it has now, on that day.
+    pub(crate) fn found_at(&self, first: InstanceStart, at: InstanceStart, zone: &TimeZone) -> InstanceStart {
+        let series = Series::new(first, zone);
+        if self.makes(first, at, zone) { at } else { series.on(series.day_of(at)) }
+    }
+
     /// The series split at `at`, one of its instances after its first: the lines that end it before
     /// `at`, and the lines that carry it on from there as a new series. A rule ending after a count
     /// keeps, in each part, the instances that fall in it; one with a last day or none ends with the
