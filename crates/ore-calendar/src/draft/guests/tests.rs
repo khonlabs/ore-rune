@@ -28,13 +28,29 @@ fn guests_are_typed_bare_or_named_apart_by_commas_semicolons_or_spaces() {
 }
 
 #[test]
+fn a_list_of_guests_is_pasted_as_other_apps_write_one() {
+    let read = |typed: &str| -> Vec<(String, String)> {
+        read_guests(typed).unwrap().into_iter().map(|guest| (guest.name, guest.email)).collect()
+    };
+    let named = |name: &str, email: &str| (name.to_owned(), email.to_owned());
+    let nok = named("Dee, Nok", "nok@ore.example");
+    let mika = named("Lindqvist, Mika", "mika@ore.example");
+    let outlook = read("Dee, Nok <nok@ore.example>; Lindqvist, Mika <mika@ore.example>");
+    assert_eq!(outlook, [nok.clone(), mika], "a comma in a name, as Outlook writes one");
+    assert_eq!(read("\"Dee, Nok\" <nok@ore.example>"), [nok]);
+    assert_eq!(read("นก ดีใจ <nok@ore.example>"), [named("นก ดีใจ", "nok@ore.example")]);
+    let column = read("nok@ore.example\nMika mika@ore.example\n");
+    assert_eq!(column, [named("", "nok@ore.example"), named("Mika", "mika@ore.example")], "a spreadsheet's column");
+}
+
+#[test]
 fn anything_but_an_address_is_refused_by_name() {
     for typed in ["Nok", "nok@ore", "nok@.example", "@ore.example", "nok@ore.example.", "nok@ore@example.com"] {
         let error = read_guests(&format!("sam@ore.example, {typed}")).unwrap_err();
         assert_eq!(error, GuestError::NotAnAddress(typed.to_owned()));
     }
     assert_eq!(GuestError::NotAnAddress("Nok".to_owned()).to_string(), "“Nok” isn’t an email address.");
-    assert_eq!(read_guests("Nok nok@ore.example"), Err(GuestError::NotAnAddress("Nok".to_owned())));
+    assert_eq!(read_guests("nok@ore.example Nok"), Err(GuestError::NotAnAddress("Nok".to_owned())));
 }
 
 #[test]
