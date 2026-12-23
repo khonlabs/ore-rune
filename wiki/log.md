@@ -141,3 +141,8 @@ Rune ที่ pin อยู่รองรับพอแล้ว (clipboard �
 อ่านทุกหน้าใน `calendar/`, [คำเชิญในเมล](mail/invitations.md) และ [การออกจาก Ore](app/quitting.md) ทีละข้อ. แก้ชื่อที่ไม่มีแล้ว, ลำดับของ Escape, event ไหนมีเมนู และสิ่งที่ปุ่ม + เปิด.
 หน้า Event แยกเป็น [Event](calendar/events.md), [การซ้ำของ event](calendar/recurrence.md) และ [iCalendar และคำเชิญ](calendar/icalendar.md); การค้นเล่าที่เดียวใน
 [ค้น คีย์ และตั้งค่า](calendar/finding-and-settings.md)
+
+## [2026-12-23] decision | Rune ที่ใช้คือตัวก่อนงาน EG2
+
+Rune อยู่ที่ `2dbc911bc` ไม่ใช่ล่าสุดของ `dev`: rev หลังจากนั้นเปลี่ยนที่เก็บ element tree และยังทำตำแหน่งของหน้าที่ย่อแล้วเปิดใหม่หาย.
+เหตุผลและเทสต์ที่บอกว่าไปต่อได้เมื่อไร อยู่ใน [Bump Rune](tooling/rune.md)

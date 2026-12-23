@@ -75,7 +75,7 @@ ore-feature-workspace = { path = "features/workspace" }
 # Its default features also bring what no part of Ore uses (video and sound, PDF pages, the browser), and
 # its tools for looking at an app (`devtools`), which only those who work on Ore want: ore-desktop's
 # `tools` feature, on unless a release leaves it out (wiki/tooling/size.md).
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "2dbc911bc05c131f40a56a0d7cef424e5b948df0", default-features = false, features = [
   "aat",
   "accessibility",
   "animated",
@@ -106,11 +106,11 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24
   "x11",
 ] }
 # Windows' registry, for what Ore registers beside its installer's entries (crates/ore-update).
-rune-core = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "2dbc911bc05c131f40a56a0d7cef424e5b948df0" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2dbc911bc05c131f40a56a0d7cef424e5b948df0", default-features = false }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "2dbc911bc05c131f40a56a0d7cef424e5b948df0" }
 # Rune's self-updater: signed feed, verified download, swap and relaunch (crates/ore-update).
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "2dbc911bc05c131f40a56a0d7cef424e5b948df0" }
 
 # Shared external crates.
 base64 = "0.22"
@@ -163,9 +163,11 @@ zeroize = "1"
 [profile.dev]
 debug = "line-tables-only"
 
+# Never at level 1, where rustc 1.99.1 gets a derived `==` wrong on a Mac's processor (Rune's own
+# Cargo.toml has the case).
 [profile.dev.package."*"]
 debug = false
-opt-level = 1
+opt-level = 2
 
 [profile.dev.package.rune]
 opt-level = 3
