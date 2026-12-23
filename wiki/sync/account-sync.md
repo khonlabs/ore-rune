@@ -65,7 +65,7 @@ sources:
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
   `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `older(scope, state)` → batch ใหม่สุดของเมลที่เก่ากว่า
   ฉบับเก่าสุดที่อ่านถึง (`Reading::Back`; ชื่อที่ server เปลี่ยนชุดแล้วหรือ cursor ที่อ่านไม่ออก → ชุดว่าง: sync ถัดไปอ่านใหม่),
-  `perform(call)` → `Answered`: ชะตาของแต่ละฉบับที่ server ตอบถึง (`Fate`: `Done` พร้อมชื่อใหม่ | `Gone` | `Refused`) และเหตุที่ไม่ได้ตอบถึงที่เหลือ
+  `perform(call)` → `Answered`: ชะตาของแต่ละฉบับที่ server ตอบถึง (`Fate`: `Done` พร้อมชื่อใหม่ | `Gone` | `Elsewhere` | `Refused`) และเหตุที่ไม่ได้ตอบถึงที่เหลือ
   (`rest`; server ที่ตอบทั้งชุดเป็นคำเดียว — IMAP, Gmail — ใช้ `Answered::as_one`), `refetch(refs)` → เมลตามชื่อ อ่านใหม่ (`vanished` เฉพาะที่ server บอกว่าไม่มีแล้ว; server ที่ไม่ยอมบอก
   → `Refused` ไม่ใช่หายไป), `survey()` → `Survey` ว่าเมลทั้งหมดบน server เป็นอย่างไรตอนนี้ (`None` = server
   แบบนี้ไม่บอก: ค่า default; Gmail ทั้งสองทาง, IMAP และ demo บอก), `source(ref)` → เมลทั้งฉบับ

@@ -61,7 +61,8 @@ sources:
     เอาคืนจากฉบับที่แทน และทุกอย่างในหน้าต่างที่ถือ id ตามไป (`App::follow_successors`: ที่เปิดและเลือกอยู่ในทุก tab, สิ่งที่ผู้ใช้กางหรือโหลดรูปไว้ใน
     reader, คำตอบที่กำลังเขียนใต้มัน) — สิ่งใหม่ที่ถือ `MessageId` ไว้ข้ามเฟรมต้องเพิ่มที่นั่น. สำเนาที่ยังรอ file ใน Sent ของฉบับที่ให้ที่แล้วไม่ถูก file
     (`leave_unfiled`): server มีอยู่แล้ว
-  - flag ที่ server ของ account ไม่มีคำให้ (`Provider::flags_unsaid`: ตอบแล้ว/ส่งต่อแล้ว บน Gmail) คงอยู่ตามที่ Ore มีเมื่อเมลถูก list ซ้ำ
+  - flag ที่ server ของ account อาจไม่บอกแม้เมลมี (`Provider::flags_unsaid`: ตอบแล้ว/ส่งต่อแล้ว บน Gmail และ Outlook) คงอยู่ตามที่ Ore มี ไม่ว่า server
+    พูดถึง flag มาทางไหน (upsert, `flags`, `changed`): ใส่ที่เดียวใน `show_server_state`
   - สำเนาของ draft ที่เขียนที่นี่ (`Header::draft_id` จาก `X-Ore-Draft-ID`, `drafts_copy` → `DraftsCopy`) — ชื่อใหม่ใน Drafts ที่ draft id
     ตรงกับ draft ของ account นี้: `Of` = เป็นสำเนาของมัน (draft ยังไม่มีสำเนา หรือสำเนาหายในชุดเดียวกัน ขณะ upload ที่ไม่รู้ผลเดินทางอยู่),
     `Stray` = สำเนาที่ upload อาจทิ้งไว้โดย Ore ไม่รู้ชื่อ (ข้างล่าง) → ถูก `doom` ไม่กลับมาเป็น draft ของเมลที่ส่งหรือทิ้งแล้ว,

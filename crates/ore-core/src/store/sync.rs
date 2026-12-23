@@ -308,9 +308,7 @@ impl MailStore {
                 if changed {
                     self.forget_body(id);
                 }
-                let unsaid = self.account(account).map_or(Flags::empty(), |account| account.provider.flags_unsaid());
-                let marked = self.servers.copy(id).map_or(Flags::empty(), |copy| copy.flags.intersection(unsaid));
-                self.show_server_state(account, id, ServerCopy { flags: copy.flags.union(marked), ..copy });
+                self.show_server_state(account, id, copy);
             }
             _ => {
                 // The message of that name changed beyond what changes on a server, or is the
@@ -446,15 +444,18 @@ impl MailStore {
     }
 
     /// Takes `copy` as message `id`'s state on its server, and shows the message filed and
-    /// flagged as the server has it, with what the server is yet to be asked made over it.
-    fn show_server_state(&mut self, account: AccountId, id: MessageId, copy: ServerCopy) {
+    /// flagged as the server has it, with what the server is yet to be asked made over it. The flags
+    /// it had that the server doesn't say of a message it keeps ([`Provider::flags_unsaid`]).
+    fn show_server_state(&mut self, account: AccountId, id: MessageId, mut copy: ServerCopy) {
+        let unsaid = self.account(account).map_or(Flags::empty(), |account| account.provider.flags_unsaid());
+        let had = self.servers.copy(id).map(ServerCopy::placement);
+        copy.flags = copy.flags.union(had.as_ref().map_or(Flags::empty(), |had| had.flags.intersection(unsaid)));
         let waiting = self.waiting_over(id, &copy);
-        let had = self.servers.copy(id).map(|copy| copy.mailboxes.clone());
         self.keep_copy(account, id, copy);
         self.show_over(id, waiting);
         self.end_snooze_if_filed(id);
         if let Some(had) = had {
-            self.end_snooze_if_refiled(id, &had);
+            self.end_snooze_if_refiled(id, &had.mailboxes);
         }
     }
 

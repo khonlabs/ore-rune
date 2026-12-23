@@ -60,6 +60,17 @@ fn a_message_is_listed_by_what_graph_says_of_it() {
 }
 
 #[test]
+fn what_was_done_with_a_message_last_says_it_was_answered_or_forwarded() {
+    let done = |verb: Option<&str>| {
+        let kept: Vec<Value> = verb.iter().map(|verb| json!({ "id": "Integer 0x1081", "value": verb })).collect();
+        described(json!({ "id": "m1", "singleValueExtendedProperties": kept })).flags()
+    };
+    assert_eq!([done(Some("102")), done(Some("103"))], [Flags::ANSWERED; 2], "to who wrote it, or to all");
+    assert_eq!(done(Some("104")), Flags::FORWARDED);
+    assert_eq!([done(Some("0")), done(Some("109")), done(None)], [Flags::empty(); 3]);
+}
+
+#[test]
 fn a_message_is_as_large_as_graph_says_however_it_writes_the_propertys_tag() {
     let sized = |id: &str, value: &str| {
         let mut message = full();

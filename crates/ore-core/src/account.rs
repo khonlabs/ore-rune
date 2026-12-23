@@ -117,12 +117,13 @@ impl Provider {
         }
     }
 
-    /// The flags the account's server has no word for, and so never says of a message: Gmail keeps
-    /// no mark of one answered or forwarded. They stay here as Ore has them.
+    /// The flags a message may have though the account's server doesn't say so: one it doesn't say of
+    /// a message stays as Ore has it. Gmail keeps no mark of a message answered or forwarded; Outlook
+    /// keeps the last of the two, and says it only of a message read whole.
     pub fn flags_unsaid(&self) -> Flags {
         match self {
-            Self::Gmail => Flags::ANSWERED.union(Flags::FORWARDED),
-            Self::Demo | Self::GmailImap(_) | Self::Microsoft(_) | Self::Icloud(_) | Self::Imap(_) => Flags::empty(),
+            Self::Gmail | Self::Microsoft(_) => Flags::ANSWERED.union(Flags::FORWARDED),
+            Self::Demo | Self::GmailImap(_) | Self::Icloud(_) | Self::Imap(_) => Flags::empty(),
         }
     }
 

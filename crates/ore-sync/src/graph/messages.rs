@@ -10,6 +10,7 @@ use ore_core::{
 use ore_mime::address::{message_ids, trim_references};
 use ore_mime::text;
 use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json};
 
 use super::api::{Api, query, read, segment};
 use super::batch::Item;
@@ -36,7 +37,13 @@ mod property {
     /// they are rather than as they are sent, so somewhat fewer than its source is long.
     pub const SIZE: &str = "Integer 0x0E08";
 
-    pub const ALL: [&str; 6] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID, SIZE];
+    /// What was done with it last (PidTagLastVerbExecuted), one of [`verb`](super::verb)'s. A delta
+    /// round can't be asked for it.
+    pub const LAST_VERB: &str = "Integer 0x1081";
+    /// The icon Outlook shows it by (PidTagIconIndex), kept in step with what was done with it last.
+    pub const ICON: &str = "Integer 0x1080";
+
+    pub const ALL: [&str; 7] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE, LIST_ID, SIZE, LAST_VERB];
 
     /// Whether `answered` is the property `asked`: Graph writes a tag its own way in what it
     /// answers, `Integer 0xe08` for `Integer 0x0E08`.
@@ -56,6 +63,17 @@ mod property {
         let digits = tag.strip_prefix("0x").or_else(|| tag.strip_prefix("0X"))?;
         Some((kind, u32::from_str_radix(digits, 16).ok()?))
     }
+}
+
+/// What Outlook keeps as done with a message last ([MS-OXOMSG] 2.2.1.4), and the icon that goes with it
+/// ([MS-OXOMSG] 2.2.1.5).
+mod verb {
+    pub const ANSWERED: i64 = 102;
+    pub const ANSWERED_ALL: i64 = 103;
+    pub const FORWARDED: i64 = 104;
+
+    pub const ANSWERED_ICON: i64 = 261;
+    pub const FORWARDED_ICON: i64 = 262;
 }
 
 /// A message as Graph describes it: as much as the request asked for of it.
@@ -99,7 +117,7 @@ pub(super) struct Message {
     pub single_value_extended_properties: Vec<Property>,
     /// Set on an entry of a delta round for a message gone from the folder: deleted, or moved out.
     #[serde(rename = "@removed", default)]
-    pub removed: Option<serde_json::Value>,
+    pub removed: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -145,8 +163,9 @@ impl Message {
             .and_then(|property| property.value.as_deref())
     }
 
-    /// Its flags: read, flagged for follow-up (one marked complete is no longer flagged), and a
-    /// draft. Graph says nothing of whether it was answered or forwarded.
+    /// Its flags: read, flagged for follow-up (one marked complete is no longer flagged), a draft, and
+    /// answered or forwarded, whichever was done last, where its properties were asked for
+    /// ([`Provider::flags_unsaid`](ore_core::Provider::flags_unsaid)).
     pub fn flags(&self) -> Flags {
         let mut flags = Flags::empty();
         if self.is_read == Some(true) {
@@ -159,13 +178,33 @@ impl Message {
         if self.is_draft == Some(true) {
             flags = flags.union(Flags::DRAFT);
         }
-        flags
+        let last = self.property(property::LAST_VERB).and_then(|verb| verb.trim().parse::<i64>().ok());
+        flags.union(match last {
+            Some(verb::ANSWERED | verb::ANSWERED_ALL) => Flags::ANSWERED,
+            Some(verb::FORWARDED) => Flags::FORWARDED,
+            _ => Flags::empty(),
+        })
     }
 
     /// The folder it is filed in.
     pub fn folder(&self) -> Option<RemoteMailboxId> {
         self.parent_folder_id.as_deref().map(RemoteMailboxId::new)
     }
+}
+
+/// The fields that have Outlook keep what `set` says was done with a message as the last thing done
+/// with it: none when it says nothing of that. Answered goes before forwarded, as Outlook keeps one of
+/// them.
+pub(super) fn done_with(set: Flags) -> Option<Value> {
+    let (verb, icon) = if set.contains(Flags::ANSWERED) {
+        (verb::ANSWERED, verb::ANSWERED_ICON)
+    } else if set.contains(Flags::FORWARDED) {
+        (verb::FORWARDED, verb::FORWARDED_ICON)
+    } else {
+        return None;
+    };
+    let kept = |id: &str, value: i64| json!({ "id": id, "value": value.to_string() });
+    Some(json!({ "singleValueExtendedProperties": [kept(property::LAST_VERB, verb), kept(property::ICON, icon)] }))
 }
 
 /// What a request for a message, or a listing of messages, asks Graph for to list each: its fields,

@@ -75,15 +75,37 @@ fn flags_are_set_on_each_message_and_one_gone_is_said_to_be() {
 }
 
 #[test]
-fn flags_outlook_doesnt_keep_ask_nothing_of_it() {
+fn a_flag_outlook_doesnt_keep_asks_nothing_of_it() {
     let graph = Graph::new();
     let ids = arrived(&graph, 1);
 
-    let unkept = change(Flags::ANSWERED.union(Flags::DRAFT), Flags::empty(), None);
+    let unkept = change(Flags::DRAFT, Flags::empty(), None);
     let answered = perform(&account(&graph).api, &call(unkept, &[&ids[0]]));
 
     assert_eq!(fates(answered), (vec![(ids[0].clone(), Fate::DONE)], None));
     assert!(graph.asked().is_empty());
+}
+
+#[test]
+fn what_was_done_with_a_message_goes_by_itself_and_its_refusal_stops_nothing_else() {
+    let graph = Graph::new();
+    let ids = arrived(&graph, 3);
+    let api = account(&graph).api;
+    let done = |set| call(change(set, Flags::empty(), to(&["f-archive"])), &[&ids[0], &ids[1]]);
+
+    assert_eq!(perform(&api, &done(Flags::ANSWERED | Flags::SEEN)).renamed(), Ok(Vec::new()));
+    assert_eq!((graph.verb_of(&ids[0]), graph.icon_of(&ids[0])), (Some(102), Some(261)));
+    assert_eq!(perform(&api, &done(Flags::FORWARDED)).renamed(), Ok(Vec::new()));
+    assert_eq!((graph.verb_of(&ids[1]), graph.icon_of(&ids[1])), (Some(104), Some(262)));
+    // Outlook keeps one of the two.
+    assert_eq!(perform(&api, &done(Flags::FORWARDED | Flags::ANSWERED)).renamed(), Ok(Vec::new()));
+    assert_eq!(graph.verb_of(&ids[0]), Some(102));
+
+    graph.keep_properties_of_drafts_only();
+    let refused = call(change(Flags::ANSWERED | Flags::SEEN, Flags::empty(), to(&["f-archive"])), &[&ids[2]]);
+    assert_eq!(perform(&api, &refused).renamed(), Ok(Vec::new()));
+    assert_eq!((graph.verb_of(&ids[2]), graph.flags_of(&ids[2])), (None, Some((true, false))));
+    assert_eq!(graph.folder_of(&ids[2]).as_deref(), Some("f-archive"));
 }
 
 #[test]

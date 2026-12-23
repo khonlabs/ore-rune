@@ -224,6 +224,7 @@ fn own(folder: String, source: Vec<u8>, received: Timestamp) -> Kept {
         flagged: false,
         draft: false,
         verb: None,
+        icon: None,
         names_draft: true,
         files: Vec::new(),
     }
@@ -250,13 +251,18 @@ fn flag(state: &mut State, id: &str, body: &[u8]) -> Reply {
         let asked = properties?.iter().find(|property| property["id"] == id)?;
         asked["value"].as_str()?.parse::<i64>().ok()
     };
-    let verb = property("Integer 0x1081");
-    let changes = [("isRead", read.is_some()), ("flag", flagged.is_some()), ("properties", verb.is_some())];
+    let (verb, icon) = (property("Integer 0x1081"), property("Integer 0x1080"));
+    let is_draft = state.messages.get(id).is_some_and(|kept| kept.draft);
+    if properties.is_some() && state.only_drafts_properties && !is_draft {
+        return refused(400, "ErrorInvalidPropertySet", "The property can only be set on a draft.");
+    }
+    let changes = [("isRead", read.is_some()), ("flag", flagged.is_some()), ("properties", properties.is_some())];
     let fields: Vec<&'static str> = changes.iter().filter(|(_, asked)| *asked).map(|(field, _)| *field).collect();
     let changed = state.change(id, &fields, |kept| {
         kept.read = read.unwrap_or(kept.read);
         kept.flagged = flagged.unwrap_or(kept.flagged);
         kept.verb = verb.or(kept.verb);
+        kept.icon = icon.or(kept.icon);
     });
     if changed { ok(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }

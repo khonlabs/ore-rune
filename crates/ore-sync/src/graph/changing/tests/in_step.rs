@@ -7,8 +7,8 @@ use jiff::SignedDuration;
 use ore_core::request::HOLD;
 use ore_core::sync::Event;
 use ore_core::{
-    Account, AccountId, Action, Directory, MailIntent, MailStore, Message, MessageId, Provider, RemoteMailboxId,
-    RemoteRef, ServerError, SyncScope, Timestamp,
+    Account, AccountId, Action, Directory, Draft, DraftId, Flags, MailIntent, MailStore, Message, MessageId, Prefill,
+    Provider, Receipt, RemoteMailboxId, RemoteRef, ServerError, Stamp, SyncScope, Timestamp,
 };
 use ore_net::FetchError;
 
@@ -87,6 +87,17 @@ impl InStep {
         let folder = self.store.mailbox_named(ACCOUNT, &RemoteMailboxId::new(folder)).unwrap();
         self.message(name).mailboxes == [folder.id]
     }
+}
+
+/// A reply to the message Outlook calls `name`, as the person writes one.
+fn reply_to(ore: &InStep, name: &str) -> Draft {
+    let answered = ore.message(name).message_id.clone();
+    let prefill =
+        Prefill { in_reply_to: answered.clone(), references: answered.into_iter().collect(), ..Prefill::default() };
+    let mut draft = Draft::start(DraftId::new("D-1"), &prefill, ore.store.account(ACCOUNT).unwrap());
+    draft.to = "ploy@example.com".to_owned();
+    draft.subject = "Re: Hi".to_owned();
+    draft
 }
 
 /// `count` messages in the Inbox: their ids, oldest first.
@@ -242,4 +253,53 @@ fn new_mail_comes_in_between_the_lots_of_a_change_to_hundreds() {
     assert_eq!(order, [100, 0, 100], "the Inbox is read after the first lot");
     assert!(ore.id(&new).is_some());
     assert!(ids.iter().all(|id| graph.flags_of(id) == Some((true, false))));
+}
+
+#[test]
+fn mail_answered_here_is_marked_so_in_outlook_and_stays_marked_whatever_comes_of_that() {
+    for refuses in [false, true] {
+        let graph = Graph::new();
+        let ids = arrived(&graph, 1);
+        let mut ore = InStep::with(&graph);
+        if refuses {
+            graph.keep_properties_of_drafts_only();
+        }
+        let draft = reply_to(&ore, &ids[0]);
+        let sent = ore.store.queue(draft, Stamp { date: ore.now, unique: 7 }, ore.now).unwrap();
+        ore.store.send_due(ore.now);
+        let receipt = Receipt { message_id: "re-hi@outlook.com".to_owned(), kept_as: None };
+        ore.store.delivered(sent, &receipt, ore.now);
+        ore.now += HOLD;
+        let turn = ore.wake();
+        assert_eq!(graph.verb_of(&ids[0]), (!refuses).then_some(102));
+        assert_eq!((turn.refused, ore.store.pending_work(ACCOUNT).changes), (Vec::new(), 0));
+
+        // A delta round doesn't say it was answered, nor does a listing where Outlook wouldn't have it.
+        graph.set_read(&ids[0], true);
+        ore.refresh();
+        assert_eq!(ore.message(&ids[0]).flags, Flags::SEEN | Flags::ANSWERED);
+        let listed = ore.session.refetch(&[RemoteRef::new(ids[0].as_str())]).unwrap();
+        listed.into_iter().for_each(|changes| drop(ore.store.apply_changes(ACCOUNT, changes).unwrap()));
+        assert_eq!(ore.message(&ids[0]).flags, Flags::SEEN | Flags::ANSWERED);
+    }
+}
+
+#[test]
+fn mail_forwarded_elsewhere_comes_marked_and_keeps_that_once_answered_here() {
+    let graph = Graph::new();
+    let ids = arrived(&graph, 1);
+    graph.set_verb(&ids[0], 104);
+    let mut ore = InStep::with(&graph);
+    assert_eq!(ore.message(&ids[0]).flags, Flags::FORWARDED);
+
+    let draft = reply_to(&ore, &ids[0]);
+    let sent = ore.store.queue(draft, Stamp { date: ore.now, unique: 7 }, ore.now).unwrap();
+    ore.store.send_due(ore.now);
+    ore.store.delivered(sent, &Receipt { message_id: "re@outlook.com".to_owned(), kept_as: None }, ore.now);
+    ore.now += HOLD;
+    ore.wake();
+    ore.refresh();
+
+    assert_eq!(graph.verb_of(&ids[0]), Some(102), "Outlook keeps what was done last");
+    assert_eq!(ore.message(&ids[0]).flags, Flags::FORWARDED | Flags::ANSWERED);
 }

@@ -75,6 +75,8 @@ struct State {
     /// How many requests of a batch Graph runs, turning the rest away as too many at once: all, for
     /// none.
     at_once: Option<usize>,
+    /// MAPI properties can be set on drafts only.
+    only_drafts_properties: bool,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -101,6 +103,8 @@ struct Kept {
     draft: bool,
     /// What was last done with it (PidTagLastVerbExecuted): 102 answered, 104 forwarded.
     verb: Option<i64>,
+    /// The icon it is shown by (PidTagIconIndex): 261 answered, 262 forwarded.
+    icon: Option<i64>,
     /// Outlook kept the `X-Ore-Draft-ID` it was made with.
     names_draft: bool,
     /// The files added to it after it was made.
@@ -183,6 +187,7 @@ impl Graph {
             asked: Vec::new(),
             failures: Vec::new(),
             at_once: None,
+            only_drafts_properties: false,
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -238,6 +243,7 @@ impl Graph {
             flagged: false,
             draft: false,
             verb: None,
+            icon: None,
             names_draft: true,
             files: Vec::new(),
         };
@@ -311,6 +317,17 @@ impl Graph {
     /// What was last done with message `id`: 102 answered, 104 forwarded.
     pub fn verb_of(&self, id: &str) -> Option<i64> {
         self.lock().messages.get(id).and_then(|kept| kept.verb)
+    }
+
+    /// The icon message `id` is shown by: 261 answered, 262 forwarded.
+    pub fn icon_of(&self, id: &str) -> Option<i64> {
+        self.lock().messages.get(id).and_then(|kept| kept.icon)
+    }
+
+    /// Has MAPI properties be set on drafts only, as one of Microsoft's pages has it and another
+    /// doesn't.
+    pub fn keep_properties_of_drafts_only(&self) {
+        self.lock().only_drafts_properties = true;
     }
 
     pub fn source_of(&self, id: &str) -> Option<Vec<u8>> {

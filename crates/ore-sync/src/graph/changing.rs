@@ -1,7 +1,7 @@
 //! Changing Outlook: a message's flags and folder, deleting for good, drafts, and mail sent.
 //!
-//! A call goes in steps, a batch of messages at a time: its flags first (read, and flagged for
-//! follow-up; Outlook keeps no others a client sets), then the move. Outlook answers for each message
+//! A call goes in steps, a batch of messages at a time: that they were answered or forwarded first, then
+//! its other flags (read, and flagged for follow-up), then the move. Outlook answers for each message
 //! by itself, so each step is taken of those the last one left to go on with, and a call cut short
 //! says what it did before. Ids outlive moves, so a moved message keeps its name. Doing any of it twice
 //! does no more than once. Outlook keeps a message in one folder, and has no labels.
@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 use super::api::{Api, asked_again, literal, query, read, segment};
 use super::attaching::{self, MOST_INLINE, Part};
 use super::batch::Item;
+use super::messages::done_with;
 use crate::{Answered, Fate, SendError};
 
 /// Does what `call` asks of each message it names, a step of it at a time: what became of each, as far
@@ -64,6 +65,9 @@ impl Steps<'_> {
             },
             Some(Refile::Labels { .. }) => return Err(ServerError::Refused("Outlook has no labels.".to_owned())),
         };
+        if let Some(done) = done_with(change.set) {
+            self.note(&done)?;
+        }
         // Outlook answers a change with the message as it is then, and so with where it is.
         let from = self.from;
         let settle = |_: &RemoteRef, answer: Option<Vec<u8>>| match answer {
@@ -87,6 +91,19 @@ impl Steps<'_> {
         Ok(())
     }
 
+    /// Has Outlook keep `done`, what was done with the messages last. It goes by itself, as Outlook may
+    /// refuse it of mail that came, which Microsoft's pages don't agree on: that keeps nothing else
+    /// from being done, and Ore's own mark stays ([`Provider::flags_unsaid`](ore_core::Provider::flags_unsaid)).
+    fn note(&mut self, done: &Value) -> Result<(), ServerError> {
+        let paths = self.messages.iter().map(path);
+        let items: Vec<Item> = paths.map(|message| Item::patch(message, done.clone())).collect();
+        self.api.each(&items, |index, outcome| {
+            if outcome == Ok(None) {
+                self.fates[index] = Some(Fate::Gone);
+            }
+        })
+    }
+
     /// Moves each message to `folder`. Outlook answers a move the same whether it keeps the message no
     /// more or the folder, so a message it couldn't find one of is asked for by itself.
     fn move_to(&mut self, folder: &RemoteMailboxId) -> Result<(), ServerError> {
@@ -108,7 +125,6 @@ impl Steps<'_> {
         settle: impl Fn(&RemoteRef, Option<Vec<u8>>) -> Option<Fate>,
     ) -> Result<(), ServerError> {
         let open: Vec<usize> = (0..self.messages.len()).filter(|&at| self.fates[at].is_none()).collect();
-        let path = |message: &RemoteRef| format!("/me/messages/{}", segment(message.as_str()));
         let items: Vec<Item> = open.iter().map(|&at| item(&path(&self.messages[at]))).collect();
         self.api.each(&items, |index, outcome| {
             let at = open[index];
@@ -118,6 +134,11 @@ impl Steps<'_> {
             };
         })
     }
+}
+
+/// The path Outlook keeps `message` at.
+fn path(message: &RemoteRef) -> String {
+    format!("/me/messages/{}", segment(message.as_str()))
 }
 
 /// What becomes of a message to be moved out of folder `from` into `to`, for where `message`, as Outlook
@@ -154,8 +175,8 @@ pub(super) struct Made {
     pub id: String,
 }
 
-/// The fields that set the flags in `set` and clear those in `clear` that Outlook keeps: none when
-/// it keeps none of them.
+/// The fields that set the flags in `set` and clear those in `clear` that Outlook keeps as fields of a
+/// message: none when it keeps none of them so.
 fn flag_fields(set: Flags, clear: Flags) -> Option<Value> {
     let mut fields = Map::new();
     let mut put = |flag: Flags, field: &str, on: Value, off: Value| {

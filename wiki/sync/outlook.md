@@ -14,7 +14,7 @@ sources:
     กับที่อยู่ใต้มันไม่นับ; เมลใน folder ที่ไม่ได้ list ไม่ใช่เมลที่ Ore แสดง (`Folders::shows`) จนกว่าจะ list ใหม่ (`mailboxes`)
   - เมล (`messages`) — header จาก field ของ Graph (ผู้ส่ง ผู้รับ subject preview, `isRead`/`flag`/`isDraft` → SEEN/FLAGGED/DRAFT)
     + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน (และ `List-Unsubscribe`, `0x1045`, ที่บอกว่าเป็นเมล
-    bulk ให้เดาหมวด); Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
+    bulk ให้เดาหมวด); ตอบแล้ว/ส่งต่อแล้วจาก `PidTagLastVerbExecuted` (ข้างล่าง); Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
     (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ; เมลที่มีแต่ไฟล์แบบ inline (Apple Mail ส่ง PDF แบบนี้)
     [`hasAttachments` เป็น false](https://learn.microsoft.com/en-us/graph/api/resources/message) จึงยังไม่มีคลิปและไม่เจอด้วย `has:attachment` จนกว่าจะถูกอ่าน.
     Graph ไม่มี field บอกขนาด จึงขอ `PidTagMessageSize` (`Integer 0x0E08`; Graph ตอบ id เป็น `Integer 0xe08` จึงเทียบด้วยค่า tag: `property::is_same`)
@@ -39,6 +39,12 @@ sources:
     `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้ง
     เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
     (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
+  - ตอบแล้ว/ส่งต่อแล้ว — Outlook ไม่มี field ให้ แต่เก็บสิ่งที่ทำกับเมล *ล่าสุด* อย่างเดียวเป็น `Integer 0x1081`
+    ([MS-OXOMSG](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxomsg/87a8b6b8-59a4-4859-9dcd-8b0f36e3d729): 102 ตอบ,
+    103 ตอบทุกคน, 104 ส่งต่อ) กับ icon ที่ `0x1080` (261, 262). อ่านพร้อม property อื่นตอน list และอ่านตาม id; delta ขอไม่ได้ จึงไม่พูดถึง. ที่ไม่ได้บอกไม่ใช่ "ไม่ได้ตอบ"
+    (`Provider::flags_unsaid`): Ore เพิ่มเครื่องหมายตามที่ Outlook บอกแต่ไม่เอาออก เมลที่ทั้งตอบและส่งต่อจึงมีสองเครื่องหมายที่นี่ แม้ Outlook เหลืออันเดียว.
+    เขียนเป็น PATCH ของตัวเองก่อนขั้นอื่น (ขอทั้งสองพร้อมกัน → ตอบ) และการปฏิเสธไม่ถอนอะไร ไม่กันขั้นอื่น: หน้าหนึ่งของ Microsoft ว่า property
+    [แก้ได้เฉพาะ draft](https://learn.microsoft.com/en-us/graph/api/message-update) อีกหน้า[ไม่พูดถึงข้อนั้น](https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-post-singlevalueextendedproperties)
   - `GraphTransport` — ส่งสำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี
     อะไรต้องทำ); request หนึ่งรับไม่เกิน `MOST_INLINE` (3 MB, base64 แล้วราว 4 MB): ข้อความที่ใหญ่กว่า → ลบ draft ที่การลองครั้งก่อน
     ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จากข้อความที่ไม่มีไฟล์ (`take_files`) และถ้ายังใหญ่เกินก็ไม่มีรูปที่ HTML แสดง
