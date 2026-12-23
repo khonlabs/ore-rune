@@ -17,8 +17,8 @@ sources:
   Tomorrow (08:00) / This weekend (เสาร์ 08:00, ไม่แสดงวันเสาร์-อาทิตย์) / Next week (จันทร์ 08:00) จาก `later::Snooze::offered`
   แต่ละอันบอกเวลา. เปิดได้จากปุ่มนาฬิกาบนแถบของ reader, คีย์ `b`, submenu ใน context menu และปุ่มนาฬิกาของแถว
   (`MessageListHost::open_snooze_menu` → `reader::open_snooze_menu`, เมนูเปิดใต้ปุ่ม). Snooze = Archive บน server + เวลาในเครื่อง
-  (`MailStore::snoozes`); triage อื่นล้างเวลานั้น และ server บอกว่ามันกลับเข้า Inbox หรือถูกทิ้งแล้ว (ทำจากที่อื่น) ก็ล้างเช่นกัน
-  (`end_snooze_if_filed` ใน `show_server_state`; ปลุกไปก่อนที่ server จะบอก → [ถูกทิ้งที่อื่น](../sync/requests.md) ไม่พากลับมา);
+  (`MailStore::snoozes`); triage อื่นล้างเวลานั้น และ server บอกว่ามันกลับเข้า Inbox, ถูกทิ้ง หรือ (account แบบ folder) ย้ายจาก Archive ไป folder อื่นแล้ว
+  (ทำจากที่อื่น) ก็ล้างเช่นกัน ส่วน label ที่ติดหรือถอดไม่ล้าง (`end_snooze_if_filed`, `end_snooze_if_refiled` ใน `show_server_state`; ปลุกไปก่อนที่ server จะบอก → [ถูกทิ้งที่อื่น](../sync/requests.md) ไม่พากลับมา);
   Archive/Snooze ไม่แตะเมลของผู้ใช้ใน Sent/Drafts เว้นแต่มันอยู่ใน Inbox ด้วยหรือ snooze ออกมาจากที่นั่น เช่นที่ส่งถึงตัวเอง
   (`is_own_outside_inbox`); Undo / ⌘Z คืนทั้งที่และเวลา
   (`Undo::snoozes`; เมลที่ย้ายไปที่อื่นแล้วอยู่ที่เดิม และเวลาก็คงอยู่). เมลที่ snooze อยู่ใน

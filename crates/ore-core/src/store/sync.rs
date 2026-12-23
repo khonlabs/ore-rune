@@ -449,9 +449,13 @@ impl MailStore {
     /// flagged as the server has it, with what the server is yet to be asked made over it.
     fn show_server_state(&mut self, account: AccountId, id: MessageId, copy: ServerCopy) {
         let waiting = self.waiting_over(id, &copy);
+        let had = self.servers.copy(id).map(|copy| copy.mailboxes.clone());
         self.keep_copy(account, id, copy);
         self.show_over(id, waiting);
         self.end_snooze_if_filed(id);
+        if let Some(had) = had {
+            self.end_snooze_if_refiled(id, &had);
+        }
     }
 
     /// Keeps `copy` as message `id`'s, for whatever saves the store to write.
