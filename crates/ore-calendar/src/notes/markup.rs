@@ -204,7 +204,8 @@ pub(super) fn decode(words: &str) -> Cow<'_, str> {
     Cow::Owned(decoded)
 }
 
-/// The character a named reference stands for: the few calendars write.
+/// The character a named reference stands for: those calendars write, and the punctuation and signs
+/// other programs' editors do.
 fn named(name: &str) -> Option<char> {
     Some(match name {
         "amp" => '&',
@@ -213,6 +214,25 @@ fn named(name: &str) -> Option<char> {
         "quot" => '"',
         "apos" => '\'',
         "nbsp" => '\u{a0}',
+        "ndash" => '–',
+        "mdash" => '—',
+        "lsquo" => '‘',
+        "rsquo" => '’',
+        "ldquo" => '“',
+        "rdquo" => '”',
+        "laquo" => '«',
+        "raquo" => '»',
+        "hellip" => '…',
+        "bull" => '•',
+        "middot" => '·',
+        "copy" => '©',
+        "reg" => '®',
+        "trade" => '™',
+        "deg" => '°',
+        "times" => '×',
+        "euro" => '€',
+        "pound" => '£',
+        "rarr" => '→',
         _ => return None,
     })
 }

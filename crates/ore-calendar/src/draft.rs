@@ -14,7 +14,7 @@ use crate::event::{
     Visibility, new_event_id,
 };
 use crate::intent::{copy_of, new_event, owner};
-use crate::notes;
+use crate::notes::Notes;
 use crate::occurrence::Occurrence;
 use crate::permissions::Permissions;
 use crate::store::CalendarStore;
@@ -41,9 +41,9 @@ pub struct Draft {
     occurrence: Option<EventId>,
     /// The event as edited, its notes aside.
     event: Event,
-    /// The notes as plain text, as the person writes them.
-    notes: String,
-    /// The original's notes as plain text: notes the person left alone keep the original's markup.
+    /// The notes as the person changes them.
+    notes: Notes,
+    /// The words of the original's notes: notes the person left alone stay as they were written.
     original_notes: String,
     /// The time the event had before it was made all-day, to give it back its time of day.
     timed: Option<EventTime>,
@@ -70,8 +70,9 @@ pub enum Save {
 impl Draft {
     /// A draft of `event`, a new one ([`new_event`]) or a copy: saved, it is added.
     pub fn new(event: Event) -> Self {
-        let notes = notes::words(&event.details);
-        Self { original: event.clone(), occurrence: None, event, original_notes: notes.clone(), notes, timed: None }
+        let notes = Notes::of(&event.details);
+        let original_notes = notes.words().to_owned();
+        Self { original: event.clone(), occurrence: None, event, original_notes, notes, timed: None }
     }
 
     /// A draft of a new event at `time` on the calendar new events go on; None without a calendar
@@ -161,7 +162,7 @@ impl Draft {
 
     /// The notes as plain text.
     pub fn notes(&self) -> &str {
-        &self.notes
+        self.notes.words()
     }
 
     pub fn set_title(&mut self, title: String) {
@@ -173,7 +174,7 @@ impl Draft {
     }
 
     pub fn set_notes(&mut self, notes: String) {
-        self.notes = notes;
+        self.notes.set_words(notes);
     }
 
     /// One of the calendar's event colours by its id in the palette; None for the calendar's own.
@@ -287,13 +288,13 @@ impl Draft {
         })
     }
 
-    /// The event as saving would leave it: with the notes the person wrote, if they changed them,
-    /// and each of its own reminders once, as one set to come the way and at the time another does
-    /// adds nothing.
+    /// The event as saving would leave it: with the notes the person changed, if they did, and each
+    /// of its own reminders once, as one set to come the way and at the time another does adds
+    /// nothing.
     pub fn edited(&self) -> Event {
         let mut event = self.event.clone();
-        if self.notes != self.original_notes {
-            event.details.clone_from(&self.notes);
+        if self.notes.words() != self.original_notes {
+            event.details = self.notes.write();
         }
         if let Reminders::Own(own) = &mut event.reminders {
             let mut kept = Vec::with_capacity(own.len());

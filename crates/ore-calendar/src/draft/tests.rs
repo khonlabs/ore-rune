@@ -220,6 +220,8 @@ fn notes_left_alone_keep_their_markup() {
     draft.set_title("Review".to_owned());
     assert_eq!(draft.edited().details, review().details, "notes untouched stay as written");
 
+    draft.set_notes("Our agenda first".to_owned());
+    assert_eq!(draft.edited().details, "Our agenda <b>first</b>", "as do the words around a change");
     draft.set_notes("Agenda second".to_owned());
     assert_eq!(draft.edited().details, "Agenda second");
     draft.set_notes("Agenda first".to_owned());
