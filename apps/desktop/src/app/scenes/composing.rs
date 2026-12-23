@@ -2,7 +2,7 @@
 
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
-use ore_core::{Draft, OutboxId, Phase, Prefill, SaveOutcome, fixture};
+use ore_core::{Draft, OutboxId, OutgoingAttachment, Phase, Prefill, SaveOutcome, fixture};
 use ore_feature_composer::{self as composer, Request};
 use ore_ui::format;
 
@@ -32,26 +32,38 @@ pub(super) fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft>
     Some(draft)
 }
 
-/// Three messages sent whose first tries failed: refused, lost on the way, and turned back for
-/// now. Each with whether it may have arrived.
+/// A file `name` of `size` bytes, holding nothing.
+fn scene_file(name: &str, size: usize) -> OutgoingAttachment {
+    OutgoingAttachment {
+        name: name.to_owned(),
+        mime_type: "application/octet-stream".to_owned(),
+        data: vec![0; size].into(),
+    }
+}
+
+/// Three messages sent whose first tries failed: refused, lost on the way with the contract it
+/// carried, and turned back for now. Each with whether it may have arrived.
 pub(super) fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
     let now = format::now();
     let tries = [
         (
             "Quarterly plan",
             "pim@ore.example",
+            Vec::new(),
             Failure::Refused("550 5.1.1 pim@ore.example: no such user here.".to_owned()),
         ),
         (
             "สัญญาเช่าออฟฟิศ",
             "Ploy Srisuk <ploy@ore.example>, anan@example.org",
+            vec![scene_file("สัญญาเช่า 2570.pdf", 2_360_000)],
             Failure::Uncertain("The connection closed before the server answered.".to_owned()),
         ),
-        ("Release notes 0.4", "team@ore.example", Failure::Later("The server didn’t answer.".to_owned())),
+        ("Release notes 0.4", "team@ore.example", Vec::new(), Failure::Later("The server didn’t answer.".to_owned())),
     ];
     let mut sent = Vec::new();
-    for (subject, to, failure) in tries {
-        let Some(draft) = scene_draft(s, subject, to) else { continue };
+    for (subject, to, files, failure) in tries {
+        let Some(mut draft) = scene_draft(s, subject, to) else { continue };
+        draft.files = files;
         let stamp = stamp(now);
         match s.store.queue(draft, stamp, now) {
             Ok(id) => {
@@ -75,6 +87,7 @@ pub(super) fn scene_unsaved(s: &mut App) {
     let mut draft = Draft::start(id, &Prefill::default(), account);
     draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
     draft.subject = "Site photos, all 214".to_owned();
+    draft.files = vec![scene_file("Site photos 1.zip", 14_200_000), scene_file("Site photos 2.zip", 12_900_000)];
     if let Err(err) = s.store.save_draft(draft, None, stamp(now - HOLD)) {
         return s.report(err);
     }

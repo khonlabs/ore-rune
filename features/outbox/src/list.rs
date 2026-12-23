@@ -11,6 +11,9 @@ use crate::{Entry, Event, Kind, Listed, OutboxHost, Question, act};
 /// What a row's icon shows: its glyph, its tint, and what it says to a screen reader.
 type State = (&'static Icon, Color, &'static str);
 
+/// How large the paperclip of a message that carries files is: a mark's, as in the message list.
+const CLIP: f32 = 12.0;
+
 /// What the list says before its rows, then the rows, one under another over hairlines.
 pub(crate) fn view<H: OutboxHost>(host: &H, waiting: &[Entry<'_>], k: &Kit) -> El {
     let store = host.store();
@@ -82,8 +85,8 @@ fn draft<H: OutboxHost>(store: &MailStore, refused: RefusedDraft<'_>, k: &Kit) -
     entry(store, refused.draft, &key, state, why, Some(buttons), k)
 }
 
-/// A row of the list keyed `key`: `state`'s icon by the draft's subject and who it goes to, then
-/// `why` and `buttons` under them.
+/// A row of the list keyed `key`: `state`'s icon by the draft's subject, what it carries and who it
+/// goes to, then `why` and `buttons` under them.
 fn entry(
     store: &MailStore,
     draft: &Draft,
@@ -94,15 +97,35 @@ fn entry(
     k: &Kit,
 ) -> El {
     let subject = text(display_subject(&draft.subject).to_owned()).font(k.ty.ui_medium).color(k.c.text_strong);
+    let about = row()
+        .w_full()
+        .gap(space::SM)
+        .center_y()
+        .child(subject.truncate().grow(1.0).min_w(0.0))
+        .children(carried(draft, key, k));
     let heading = col()
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(subject.truncate())
+        .child(about)
         .child(text(details(store, draft)).font(k.ty.small).color(k.c.text_muted).truncate());
     let top = row().w_full().gap(space::SM).child(icon(glyph, 16.0).color(tint).mt(2.0).label(state)).child(heading);
     let body = col().w_full().pl(16.0 + space::SM).gap(space::XS).children(why).children(buttons);
     col().key(key).role("group").w_full().py(space::SM).gap(space::XS).child(top).child(body)
+}
+
+/// A paperclip by how large the files the draft carries are together, where it carries any: a large
+/// one is what a server most often turns a message down for, and what it is slow to go for.
+fn carried(draft: &Draft, key: &str, k: &Kit) -> Option<El> {
+    let count = match draft.files.len() {
+        0 => return None,
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    let size = format::file_size(draft.files.iter().map(|file| file.data.len() as u64).sum());
+    let clip = icon(&icons::PAPERCLIP, CLIP).color(k.c.icon_muted).label(count.clone());
+    let size = text(size).font(k.ty.small).color(k.c.text_muted);
+    Some(row().key(format!("{key}-files")).gap(space::XS).center_y().help(count).child(clip).child(size))
 }
 
 /// "To Ploy Srisuk, anan@example.org · from Work": who it goes to, and from which account when
