@@ -216,6 +216,43 @@ fn saving_with_a_guest_that_isnt_an_address_out_of_sight_goes_to_the_field_that_
 }
 
 #[test]
+fn a_field_half_under_the_footer_comes_whole_into_sight_as_it_is_pressed_typed_in_and_reached() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    let body = element(&rt, &key("body")).rect;
+    let field = element(&rt, &key("guests-field")).rect;
+    // The window made as low as has the footer cut the field across its middle.
+    let (width, height) = rt.viewport();
+    rt.set_viewport((width, height - (body[1] + body[3] - field[1] - field[3] / 2.0)), 1.0);
+    settle(&mut rt);
+    let whole = |rt: &Runtime<Host>, name: &str| {
+        let [_, y, _, height] = element(rt, &key("body")).rect;
+        let [_, top, _, tall] = element(rt, &key(name)).rect;
+        top >= y && top + tall <= y + height
+    };
+    assert!(!whole(&rt, "guests-field"));
+    let [x, top, ..] = element(&rt, &key("guests-field")).rect;
+    rt.pointer_down(x + space::GRID, top + 2.0);
+    rt.pointer_up(x + space::GRID, top + 2.0);
+    settle(&mut rt);
+    assert!(whole(&rt, "guests-field"), "pressed");
+    // Each guest invited pushes the field down.
+    for guest in ["ploy@ore.example", "mika@ore.example", "anan@ore.example"] {
+        press(&mut rt, Key::Text(guest.to_owned()));
+        press(&mut rt, Key::Enter);
+        assert!(whole(&rt, "guests-field"), "{guest} invited");
+    }
+    rt.wheel(x, top, 100_000.0);
+    settle(&mut rt);
+    assert!(!whole(&rt, "guests-field"), "back at the top");
+    // Off the field and back to it.
+    let shift = Mods { shift: true, ..Mods::default() };
+    rt.key(KeyEvent { key: Key::Tab, mods: shift });
+    press(&mut rt, Key::Tab);
+    assert!(whole(&rt, "guests-field"), "reached");
+}
+
+#[test]
 fn a_word_still_being_composed_is_saved_as_the_person_saw_it() {
     let mut rt = window(host(Kind::Week));
     act(&mut rt, actions::new_event);

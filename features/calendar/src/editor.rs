@@ -653,6 +653,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
         .padding(space::MD)
         .gap(space::LG)
         .scroll(ScrollSpec::default())
+        // Rune brings the line typed on into sight: the field around it, and its ring, come with it.
+        .scroll_margin(space::MD)
         .children(sections.all(layer));
     custom_repeat::view(host, editor, k, layer);
     find_time::view(host, editor, scheme, layer);
