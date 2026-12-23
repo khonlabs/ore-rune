@@ -1,6 +1,7 @@
 //! The calendar in the window: the page it shows, drawn by the clock to the minute, and the
 //! person's choices of how it looks, kept between launches.
 
+use ore_calendar::request::RequestId;
 use ore_calendar::{CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
 use ore_core::people::People;
 use ore_core::{Account, Address};
@@ -182,6 +183,22 @@ impl App {
         match self.calendars.undo(calendars, format::now()) {
             Ok(()) => ore_feature_calendar::follow(self),
             Err(err) => self.tell(err.to_string()),
+        }
+    }
+
+    /// Lets go of the changes to calendars past taking back, their notices closing by the window's
+    /// clock, `now`: those their services were asked for and nothing reverses, and those of the
+    /// requests `let_go`, already as they were.
+    pub(super) fn forget_saved(&mut self, let_go: &[RequestId], now: f64) {
+        let calendars = &self.calendars;
+        let past = self.history.forget(|change| match change {
+            Change::Calendar(change) => {
+                calendars.is_past_undo(change) || change.requests().any(|request| let_go.contains(&request))
+            }
+            Change::Mail(_) | Change::Send(_) => false,
+        });
+        for change in past {
+            self.notices.withdraw(change, now);
         }
     }
 

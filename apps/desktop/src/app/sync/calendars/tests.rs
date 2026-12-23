@@ -231,6 +231,17 @@ fn event_id(rt: &Runtime<App>, remote: &str, id: &str) -> EventId {
     EventId { calendar, event: id.to_owned(), instance: None }
 }
 
+/// The time to take a change back runs out, and its service is asked for it.
+fn end_hold(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    rt.update(|app, _| app.calendars.end_hold(format::now()));
+    settle(rt, woken);
+}
+
+/// What the notices showing say, oldest first.
+fn said(rt: &Runtime<App>) -> Vec<String> {
+    notices(rt).into_iter().map(|(_, text)| text).collect()
+}
+
 /// The titles of the calendars the window keeps, every account's.
 fn titles(rt: &Runtime<App>) -> Vec<String> {
     rt.state.calendars.calendars().iter().map(|calendar| calendar.title().to_owned()).collect()
@@ -299,15 +310,41 @@ fn a_change_its_service_refused_is_told_and_undone() {
     let review = event_id(&rt, MINE, "review");
 
     let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
-    rt.state.calendars.apply(delete, format::now() - HOLD, || 1).unwrap();
+    assert!(rt.state.change_calendars(delete));
     assert!(rt.state.calendars.event(&review).is_none(), "gone at once, here");
     service.fail_with(Some(ServerError::Refused("This calendar keeps its events.".to_owned())));
-    settle(&mut rt, &woken);
+    end_hold(&mut rt, &woken);
 
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
-    assert_eq!(told, ["Demo refused to delete an event, so it’s back. This calendar keeps its events."]);
+    assert_eq!(
+        said(&rt),
+        ["Demo refused to delete an event, so it’s back. This calendar keeps its events."],
+        "in place of “Event deleted”, which no longer holds"
+    );
+    assert_eq!(rt.state.history.latest(), None, "there is nothing to take back");
     assert!(rt.state.calendars.event(&review).is_some(), "back as its service has it");
     assert!(service.event(MINE, "review").is_some());
+}
+
+#[test]
+fn a_change_past_taking_back_leaves_undo_to_the_one_before_it() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let review = event_id(&rt, MINE, "review");
+    let lunch = Event { calendar: event_id(&rt, TEAM, "lunch").calendar, ..meeting("lunch", 3 * 60) };
+    let cancel = CalendarIntent::Delete { occurrence: review, scope: Scope::ThisEvent, notify: true };
+    assert!(rt.state.change_calendars(CalendarIntent::Create { event: Box::new(lunch), notify: false }));
+    assert!(rt.state.change_calendars(cancel));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(said(&rt), ["Event deleted"], "with Undo, while its guests don't know");
+
+    end_hold(&mut rt, &woken);
+    assert!(service.event(MINE, "review").is_none() && service.event(TEAM, "lunch").is_some());
+    assert_eq!(said(&rt), Vec::<String>::new(), "its guests were told: there is no Undo to offer");
+    press(&mut rt, Key::Text("z".to_owned()), command());
+    settle(&mut rt, &woken);
+    assert!(service.event(TEAM, "lunch").is_none(), "⌘Z takes back what still can be");
+    assert_eq!(said(&rt), Vec::<String>::new());
 }
 
 #[test]
@@ -315,9 +352,8 @@ fn a_calendar_worker_that_stops_is_told_and_get_mail_starts_another() {
     let service = service();
     let (mut rt, woken) = window_on(Calendars { service: service.clone(), breaks: Breaks::FirstSession });
     settle(&mut rt, &woken);
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
     assert!(titles(&rt).is_empty());
@@ -337,9 +373,8 @@ fn a_change_asked_of_a_worker_that_stopped_is_asked_again_once_get_mail_starts_a
     let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
     rt.state.calendars.apply(delete, format::now() - HOLD, || 1).unwrap();
     settle(&mut rt, &woken);
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
     assert!(service.event(MINE, "review").is_some(), "never asked");
@@ -452,9 +487,8 @@ fn a_worker_that_stops_while_adding_answers_the_sheet() {
     add(&mut rt, &woken, LUNCH);
     assert!(rt.state.calendar.half.is_asking(), "the sheet stays, told why");
     assert!(shows(&rt, "Ore’s calendar worker for this account stopped. Get Mail starts it again."));
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
 }
@@ -545,9 +579,8 @@ fn a_worker_that_stops_while_finding_answers_find_a_time() {
     settle(&mut rt, &woken);
     find_a_time(&mut rt, &woken);
     assert!(shows(&rt, "Ore’s calendar worker for this account stopped. Get Mail starts it again."));
-    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        told,
+        said(&rt),
         ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
     );
 }

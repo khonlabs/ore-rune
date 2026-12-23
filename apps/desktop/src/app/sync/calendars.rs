@@ -17,7 +17,7 @@ use std::io;
 use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::busy::{BusyQuery, BusyTimes};
-use ore_calendar::request::Work;
+use ore_calendar::request::{RequestId, Work};
 use ore_calendar::sync::{Event, Searched, State};
 use ore_calendar::{CalendarId, CalendarStore, Setback, Window};
 use ore_core::sync::Status;
@@ -25,6 +25,7 @@ use ore_core::{AccountId, MailStore, ServerError, Timestamp};
 use ore_sync::CalendarSession;
 use ore_sync::calendar::{self, Done, Job, Syncing};
 use ore_ui::format;
+use rune::Tx;
 
 use super::{Servers, Stopped, Syncs, title};
 use crate::App;
@@ -87,6 +88,8 @@ pub(super) struct Polled {
     pub(super) changed: bool,
     /// What to tell the person, each a sentence or two.
     pub(super) problems: Vec<String>,
+    /// The changes let go of, as their services refused them or had lost what they changed.
+    pub(super) let_go: Vec<RequestId>,
 }
 
 impl CalendarSyncs {
@@ -137,6 +140,7 @@ impl CalendarSyncs {
                 Err(Stopped) => stopped.push(account),
             }
             polled.problems.extend(told(title(mail, account), &setbacks));
+            polled.let_go.extend(setbacks.iter().filter_map(Setback::let_go));
         }
         polled.changed |= !stopped.is_empty();
         polled.problems.extend(self.stop(mail, store, stopped, now));
@@ -521,14 +525,16 @@ fn kind_name(name: &str) -> &str {
 }
 
 impl App {
-    /// Moves each account's calendar syncing on by the clock, `now`: takes in what its worker
-    /// finished and starts what came due. True when what the window shows changed.
-    pub(super) fn poll_calendars(&mut self, now: Timestamp) -> bool {
+    /// Moves each account's calendar syncing on by `now`: takes in what its worker finished and
+    /// starts what came due, and lets go of the changes that leaves nothing to take back, their
+    /// notices closing by the window's clock. True when what the window shows changed.
+    pub(super) fn poll_calendars(&mut self, now: Timestamp, tx: &Tx) -> bool {
         let Syncs { servers, calendars, wake, .. } = &mut self.syncs;
         let polled = calendars.poll(servers.as_mut(), &self.store, &mut self.calendars, now, wake);
         for problem in polled.problems {
             self.tell(problem);
         }
+        self.forget_saved(&polled.let_go, tx.clock());
         let changed = self.answer_added() | self.answer_found() | polled.changed;
         if changed {
             ore_feature_calendar::follow(self);

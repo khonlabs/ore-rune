@@ -592,7 +592,7 @@ impl App {
         if polled.changed || read {
             self.follow_successors();
         }
-        let calendared = self.poll_calendars(at);
+        let calendared = self.poll_calendars(at, tx);
         // A server's list of the addresses an account sends from may have taken away a composer's,
         // and what it says of its Drafts the draft one writes.
         let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
