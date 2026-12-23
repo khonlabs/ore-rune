@@ -7,11 +7,12 @@
 //! it read in rounds of Graph's delta after ([`reading`]). A change sets a message's flags and moves
 //! it ([`changing`]). Graph keeps drafts and sends mail from its RFC 5322 source, filing what it
 //! sends in Sent; a message larger than a request carries goes as a draft, its files added one at
-//! a time ([`attaching`]). A search is in KQL ([`searching`]); the rest of a conversation is listed
-//! by the id Graph files it under ([`threads`]). Every request carries the account's access token
-//! ([`api`]), and those for many messages go in batches ([`batch`]). Graph says what changes only
-//! by calling a web address, which a desktop app has none of: the account's watch asks how many
-//! messages each folder holds instead, every so often ([`watching`]).
+//! a time ([`attaching`]), the large ones in pieces ([`uploading`]). A search is in KQL
+//! ([`searching`]); the rest of a conversation is listed by the id Graph files it under
+//! ([`threads`]). Every request carries the account's access token ([`api`]), and those for many
+//! messages go in batches ([`batch`]). Graph says what changes only by calling a web address, which
+//! a desktop app has none of: the account's watch asks how many messages each folder holds instead,
+//! every so often ([`watching`]).
 
 mod api;
 mod attaching;
@@ -24,6 +25,7 @@ mod searching;
 #[cfg(test)]
 pub(crate) mod testing;
 mod threads;
+mod uploading;
 mod watching;
 
 use std::sync::Arc;
@@ -37,7 +39,7 @@ use ore_net::Http;
 use ore_oauth::{AccessTokens, Client, Identity};
 
 use crate::session::mailbox_scopes;
-use crate::{SendError, Session, Transport};
+use crate::{SendError, Session, Timer, Transport};
 use api::Api;
 use folders::Folders;
 pub use watching::GraphWatch;
@@ -79,9 +81,10 @@ pub struct GraphAccount {
 }
 
 impl GraphAccount {
-    /// The account whose requests go through `http` with the access tokens `tokens` hands out.
-    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
-        Self { api: Api::new(http, tokens) }
+    /// The account whose requests go through `http` with the access tokens `tokens` hands out,
+    /// waiting by `timer` where Outlook needs a moment.
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>) -> Self {
+        Self { api: Api::new(http, tokens, timer) }
     }
 
     /// A session with the account. Making one does no work: it asks Graph with its first call.

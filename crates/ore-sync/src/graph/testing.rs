@@ -20,6 +20,7 @@ use ore_oauth::{AccessTokens, Clock, Keep};
 use serde_json::{Value, json};
 
 use super::{GraphAccount, client};
+use crate::quota::testing::Stopwatch;
 
 /// Where upload sessions take files: a host of their own, as Outlook's are.
 pub(crate) const UPLOADS: &str = "https://uploads.outlook.test/sessions/";
@@ -436,6 +437,11 @@ const JSON: &str = "application/json; charset=utf-8";
 
 /// The account on `graph`, signed in with a refresh token kept in memory.
 pub(crate) fn account(graph: &Arc<Graph>) -> GraphAccount {
+    account_over(graph.clone(), Stopwatch::new())
+}
+
+/// The account on the Outlook `http` leads to, signed in as [`account`] is, whose waits `timer` counts.
+pub(crate) fn account_over(http: Arc<dyn Http>, timer: Arc<Stopwatch>) -> GraphAccount {
     struct Kept;
     impl Keep for Kept {
         fn read(&self) -> Result<Secret, ServerError> {
@@ -446,8 +452,8 @@ pub(crate) fn account(graph: &Arc<Graph>) -> GraphAccount {
         }
     }
     let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
-    let tokens = AccessTokens::new(client("ore".to_owned()), graph.clone(), Kept, clock);
-    GraphAccount::new(graph.clone(), Arc::new(tokens))
+    let tokens = AccessTokens::new(client("ore".to_owned()), http.clone(), Kept, clock);
+    GraphAccount::new(http, Arc::new(tokens), timer)
 }
 
 /// A message the account sends to Ploy, blind copied to Anan, carrying `files`, as built to go.

@@ -108,8 +108,8 @@ struct GoogleAccount {
     calendar: GoogleCalendarAccount,
 }
 
-/// The app's clock, as the requests of an account that keep to an API's quota read it, waited out
-/// on the worker that asks.
+/// The app's clock, as the requests of an account that keep to an API's quota, or wait for its
+/// service to do better, read it, waited out on the worker that asks.
 struct WorkerClock;
 
 impl Timer for WorkerClock {
@@ -161,7 +161,8 @@ impl Providers {
             Provider::Microsoft(_) => {
                 let (keychain, microsoft) = (self.keychain.clone()?, self.microsoft.as_ref()?);
                 let outlook = self.outlook.entry(account.id).or_insert_with(|| {
-                    GraphAccount::new(microsoft.http.clone(), microsoft.tokens(keychain, account.id))
+                    let tokens = microsoft.tokens(keychain, account.id);
+                    GraphAccount::new(microsoft.http.clone(), tokens, Arc::new(WorkerClock))
                 });
                 Some(Reached::Outlook(outlook))
             }

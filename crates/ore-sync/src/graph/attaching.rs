@@ -1,6 +1,6 @@
 //! Adding a file, or a picture its HTML shows, to a message Outlook keeps, for a message too large
-//! to make in one request: a small one in one request, a larger one through an upload session, a
-//! few megabytes at a time. One in between, where Outlook's words for the least a session takes can
+//! to make in one request: a small one in one request, a larger one through an upload session
+//! ([`uploading`]). One in between, where Outlook's words for the least a session takes can
 //! be read two ways, goes the other way when a session is refused it.
 
 use base64::Engine;
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::api::{Api, asked_again, read, segment};
+use super::uploading;
 
 /// The most bytes a request carries base64-encoded: Outlook's 4 MiB a request, less room for the
 /// rest of it.
@@ -18,10 +19,6 @@ pub(super) const MOST_INLINE: usize = 3_000_000;
 /// The fewest bytes a file may have for an upload session to be sure to take it. Outlook asks for
 /// 3 MB, in megabytes of either kind (ErrorAttachmentSizeShouldNotBeLessThanMinimumSize).
 const LEAST_UPLOAD: usize = 3 * 1024 * 1024;
-
-/// How much of a file each request of an upload session carries: a multiple of 320 KiB, as
-/// Outlook asks, inside its 4 MiB a request.
-const CHUNK: usize = 12 * 320 * 1024;
 
 /// What a message is given beside its source.
 pub(super) enum Part {
@@ -82,7 +79,7 @@ fn in_one_request(api: &Api, path: &str, part: &Part) -> Result<(), ServerError>
     api.create(path, "application/json", described.to_string().into_bytes()).map(drop).map_err(asked_again)
 }
 
-/// Adds `part` to the attachments at `path` through an upload session, a [`CHUNK`] at a time.
+/// Adds `part` to the attachments at `path` through an upload session ([`uploading`]).
 fn in_a_session(api: &Api, path: &str, part: &Part) -> Result<(), ServerError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -96,12 +93,7 @@ fn in_a_session(api: &Api, path: &str, part: &Part) -> Result<(), ServerError> {
     let item = json!({ "AttachmentItem": described });
     let opened = api.create(&format!("{path}/createUploadSession"), "application/json", item.to_string().into_bytes());
     let session: UploadSession = read(&opened.map_err(asked_again)?)?;
-    for (index, chunk) in data.chunks(CHUNK).enumerate() {
-        let start = index * CHUNK;
-        let range = format!("bytes {start}-{}/{}", start + chunk.len() - 1, data.len());
-        api.upload(&session.upload_url, range, chunk.to_vec())?;
-    }
-    Ok(())
+    uploading::upload(api, &session.upload_url, data)
 }
 
 #[cfg(test)]
