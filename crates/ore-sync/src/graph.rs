@@ -5,9 +5,9 @@
 //! Each folder is a mailbox ([`folders`]), read by itself: a message is in one folder at a time,
 //! under an id that outlives its moves. A folder's newest mail is listed first, and what changes in
 //! it read in rounds of Graph's delta after ([`reading`]). A change sets a message's flags and moves
-//! it ([`changing`]). Graph keeps drafts and sends mail from its RFC 5322 source, filing what it
-//! sends in Sent; a message larger than a request carries goes as a draft, its files added one at
-//! a time ([`attaching`]), the large ones in pieces ([`uploading`]). A search is in KQL
+//! it ([`changing`]). Graph makes drafts from their RFC 5322 source ([`making`]), what a request can't
+//! carry with it added one file at a time ([`attaching`]), the large ones in pieces ([`uploading`]).
+//! Mail goes as a draft it is asked to send, which it files in Sent ([`sending`]). A search is in KQL
 //! ([`searching`]); the rest of a conversation is listed by the id Graph files it under
 //! ([`threads`]). Every request carries the account's access token ([`api`]), and those for many
 //! messages go in batches ([`batch`]). Graph says what changes only by calling a web address, which
@@ -20,9 +20,11 @@ mod batch;
 mod changing;
 mod folders;
 mod gate;
+mod making;
 mod messages;
 mod reading;
 mod searching;
+mod sending;
 #[cfg(test)]
 pub(crate) mod testing;
 mod threads;
@@ -33,15 +35,15 @@ mod watching;
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, Secret, ServerError,
-    ServerSearch, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, Left, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, Secret,
+    ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
 use ore_oauth::{AccessTokens, Client, Identity};
 
 use crate::session::mailbox_scopes;
-use crate::{SendError, Session, Timer, Transport};
+use crate::{Prepared, SendError, Session, Settled, Timer, Transport, Unfinished};
 use api::Api;
 use folders::Folders;
 pub use watching::GraphWatch;
@@ -190,12 +192,35 @@ pub struct GraphTransport {
 
 impl Transport for GraphTransport {
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-        changing::send(&self.api, message)
+        let prepared = self.prepare(message, &Left::Unnamed).map_err(|unfinished| unfinished.why)?;
+        match prepared {
+            Prepared::Draft(draft) => {
+                self.send_draft(&draft).map_err(|unfinished| unfinished.why)?;
+                Ok(Some(draft))
+            }
+            Prepared::Went(receipt) => Ok(receipt.kept_as),
+        }
     }
 
     fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
         // Outlook filed the copy in Sent as it sent the message: there is nothing left to file.
         Ok(())
+    }
+
+    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+        sending::prepare(&self.api, message, left)
+    }
+
+    fn send_draft(&mut self, draft: &RemoteRef) -> Result<(), Unfinished> {
+        sending::send(&self.api, draft)
+    }
+
+    fn settle(&mut self, draft: &RemoteRef, message_id: &str) -> Result<Settled, ServerError> {
+        sending::settle(&self.api, draft, message_id)
+    }
+
+    fn clear(&mut self, left: &Left, message_id: &str) -> Result<(), ServerError> {
+        sending::clear(&self.api, left, message_id).map(drop)
     }
 }
 

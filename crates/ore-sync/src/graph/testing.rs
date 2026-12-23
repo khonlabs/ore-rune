@@ -1,9 +1,9 @@
 //! (Tests only.) Outlook in memory, behind [`Http`]: what Graph sessions, transports and watches
 //! are tried against, with Microsoft's token server beside it. It keeps folders, messages (each its
 //! source, folder, flags, the files added to it and when it came), the changes delta rounds are
-//! read from, upload sessions and what it sent, and answers Graph's requests, and batches of them,
-//! as Graph does, as far as Ore asks ([`routes`]), or as it fails to ([`Failure`]). What tests do to
-//! it stands for mail arriving and other devices.
+//! read from, upload sessions and what it sent ([`sending`]), and answers Graph's requests, and
+//! batches of them, as Graph does, as far as Ore asks ([`routes`]), or as it fails to ([`Failure`]).
+//! What tests do to it stands for mail arriving and other devices.
 //!
 //! It is as unhelpful as Graph is known to be: `wiki/sync/outlook.md` says what of that is
 //! Microsoft's word, and what was seen.
@@ -13,6 +13,7 @@ mod failing;
 mod finding;
 mod listing;
 mod routes;
+mod sending;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -24,6 +25,7 @@ use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::{AccessTokens, Clock, Keep};
 
 pub(crate) use failing::Failure;
+pub(crate) use sending::{Copy, Pace};
 
 use super::{GraphAccount, client};
 use crate::quota::testing::Stopwatch;
@@ -68,6 +70,7 @@ struct State {
     next: u64,
     uploads: BTreeMap<String, Upload>,
     sent: Vec<Sent>,
+    sending: sending::Sending,
     /// Every request to Graph itself, batches whole, and to upload sessions.
     asked: Vec<Request>,
     /// What requests meet instead of their answers, the first that is for one.
@@ -99,6 +102,8 @@ struct Kept {
     read: bool,
     flagged: bool,
     draft: bool,
+    /// It says that it was handed in to be sent.
+    submitted: bool,
     /// What was last done with it (PidTagLastVerbExecuted): 102 answered, 104 forwarded.
     verb: Option<i64>,
     /// Outlook kept the `X-Ore-Draft-ID` it was made with.
@@ -180,6 +185,7 @@ impl Graph {
             next: 1,
             uploads: BTreeMap::new(),
             sent: Vec::new(),
+            sending: sending::Sending::default(),
             asked: Vec::new(),
             failures: Vec::new(),
             at_once: None,
@@ -237,6 +243,7 @@ impl Graph {
             read: false,
             flagged: false,
             draft: false,
+            submitted: false,
             verb: None,
             names_draft: true,
             files: Vec::new(),

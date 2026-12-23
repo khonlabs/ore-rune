@@ -61,6 +61,8 @@ const UNDO: &[&str] = &[
     "DROP TABLE stray;",
     "ALTER TABLE message DROP COLUMN files_read;",
     "ALTER TABLE server_copy DROP COLUMN version;",
+    "DROP TABLE leftover; ALTER TABLE outbox DROP COLUMN asked; ALTER TABLE outbox DROP COLUMN looks;
+     ALTER TABLE outbox DROP COLUMN left_name; ALTER TABLE outbox DROP COLUMN left_as;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -91,6 +93,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
         sent_copies: changes.sent_copies().cloned().collect(),
+        leftovers: changes.leftovers().cloned().collect(),
         servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
         progress: changes
             .progress()

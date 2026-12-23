@@ -1,13 +1,13 @@
 use jiff::Timestamp;
-use ore_core::outbox::Failure;
+use ore_core::outbox::{Failed, Failure, Look};
 use ore_core::{
-    ChangeSet, Draft, DraftId, Header, MailStore, MailboxRole, Phase, Prefill, Receipt, RemoteMailbox, RemoteRef,
-    ServerError, Stage, Stamp, SyncScope, fixture,
+    Account, ChangeSet, Directory, Draft, DraftId, Header, Left, MailStore, MailboxRole, Phase, Prefill, Provider,
+    Receipt, RemoteMailbox, RemoteRef, ServerError, Stage, Stamp, SyncScope, fixture,
 };
 use rusqlite::Connection;
 
 use crate::Database;
-use crate::tests::{HOME, as_left_by, drafting, header, imap_account, remote, saved};
+use crate::tests::{HOME, account, as_left_by, drafting, header, imap_account, remote, saved};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_796_428_800 + seconds).unwrap()
@@ -66,27 +66,40 @@ fn each_phase_reads_back_as_it_stands() {
     let (mut store, id, mut db) = sent(&[]);
 
     store.send_due(at(5));
-    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 1, maybe_sent: false, draft: None });
 
     store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
-    let retrying = Phase::Retrying { at: at(21), tries: 1, error: "No connection.".to_owned(), maybe_sent: false };
+    let retrying = Phase::Retrying {
+        at: at(21),
+        tries: 1,
+        error: "No connection.".to_owned(),
+        maybe_sent: false,
+        left: Left::Nothing,
+    };
     assert_eq!(saved_phase(&mut store, &mut db), retrying);
 
     store.send_due(at(21));
     store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(22));
-    let lost = Phase::Unsent { tries: 2, error: "The connection dropped.".to_owned(), maybe_sent: true };
+    let lost =
+        Phase::Unsent { tries: 2, error: "The connection dropped.".to_owned(), maybe_sent: true, left: Left::Nothing };
     assert_eq!(saved_phase(&mut store, &mut db), lost);
 
     store.send_now(id, at(23));
-    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 3, maybe_sent: true });
+    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 3, maybe_sent: true, draft: None });
 
     store.not_delivered(id, Failure::Later("Server busy.".to_owned()), at(24));
-    let retrying = Phase::Retrying { at: at(84), tries: 3, error: "Server busy.".to_owned(), maybe_sent: true };
+    let retrying = Phase::Retrying {
+        at: at(84),
+        tries: 3,
+        error: "Server busy.".to_owned(),
+        maybe_sent: true,
+        left: Left::Nothing,
+    };
     assert_eq!(saved_phase(&mut store, &mut db), retrying);
 
     store.send_due(at(84));
     store.not_delivered(id, Failure::Refused("Mailbox full.".to_owned()), at(85));
-    let refused = Phase::Unsent { tries: 4, error: "Mailbox full.".to_owned(), maybe_sent: true };
+    let refused = Phase::Unsent { tries: 4, error: "Mailbox full.".to_owned(), maybe_sent: true, left: Left::Nothing };
     assert_eq!(saved_phase(&mut store, &mut db), refused);
 }
 
@@ -291,4 +304,89 @@ fn a_copy_for_sent_holding_what_no_ore_writes_is_refused() {
         db.connection.execute(corrupt, []).unwrap();
         assert!(matches!(db.load(), Err(crate::Error::Corrupt(_))), "{corrupt}");
     }
+}
+
+/// An Outlook account, whose server sends the drafts it keeps, and a message from it carrying a file,
+/// being put together there, saved to `db`.
+fn preparing(mut db: Database) -> (MailStore, ore_core::OutboxId, Database) {
+    let (_, mut draft) = drafting(&[("plan.txt", b"plan")]);
+    draft.to = "Ploy <ploy@x.com>".to_owned();
+    let mut store = MailStore::new();
+    let provider = Provider::Microsoft(Directory::Organization);
+    store.add_account(Account { provider, ..account(HOME) }, Vec::new()).unwrap();
+    let id = store.queue(draft, STAMP, at(0)).unwrap();
+    store.send_due(at(0));
+    db.save(&store.take_changes()).unwrap();
+    (store, id, db)
+}
+
+#[test]
+fn a_message_sent_as_its_servers_draft_reads_back_as_it_stands_with_its_name() {
+    let (mut store, id, mut db) = preparing(Database::in_memory().unwrap());
+    let name = || RemoteRef::new("AAk1");
+    let stood = |store: &mut MailStore, db: &mut Database| {
+        let saved = saved_phase(store, db);
+        assert_eq!(saved, store.queued(id).unwrap().phase);
+        saved
+    };
+    assert!(matches!(phase(&db), Phase::Preparing { left: Left::Nothing, .. }));
+    for left in [Left::Unnamed, Left::Spoiled(name())] {
+        let failed = Failed { why: Failure::Later("No connection.".to_owned()), left: Some(left.clone()) };
+        store.not_delivered(id, failed, at(1));
+        assert!(matches!(stood(&mut store, &mut db), Phase::Retrying { left: kept, .. } if kept == left));
+        store.send_now(id, at(2));
+        assert!(matches!(stood(&mut store, &mut db), Phase::Preparing { left: kept, .. } if kept == left));
+    }
+
+    store.prepared(id, name(), at(3));
+    assert!(matches!(stood(&mut store, &mut db), Phase::Sending { draft: Some(draft), .. } if draft == name()));
+    store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(4));
+    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: 0, stage: Stage::Due { .. }, .. }));
+    store.send_due(at(9));
+    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { stage: Stage::Asked { tries: 1, .. }, .. }));
+    store.not_settled(id, Look::Nothing, at(9));
+    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: 1, stage: Stage::Due { .. }, .. }));
+    while let Some(due) = store.outbox_due() {
+        store.send_due(due);
+        store.not_settled(id, Look::Nothing, due);
+    }
+    assert!(matches!(stood(&mut store, &mut db), Phase::Unsent { left: Left::Spoiled(draft), .. } if draft == name()));
+    db.connection.execute("UPDATE outbox SET left_name = NULL", []).unwrap();
+    assert!(matches!(db.load(), Err(crate::Error::Corrupt(_))), "a draft without the name it is known by");
+}
+
+#[test]
+fn what_a_message_left_on_its_server_is_kept_without_what_it_says_until_it_is_taken_away() {
+    let (mut store, id, mut db) = preparing(Database::in_memory().unwrap());
+    let failed = Failed { why: Failure::Later("No connection.".to_owned()), left: Some(Left::Unnamed) };
+    store.not_delivered(id, failed, at(1));
+    store.withdraw(id).unwrap();
+    let changes = store.take_changes();
+    db.save(&changes).unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox") + count(&db, "SELECT COUNT(*) FROM outbox_file"), 0);
+    assert_eq!(db.load().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
+
+    store.clear_due(at(2));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
+    store.cleared(id);
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM leftover"), 0);
+}
+
+/// An Ore before drafts were sent by name put a large message together on Outlook as one, and kept
+/// nothing of it: whether it left one there isn't known.
+#[test]
+fn a_file_from_before_a_messages_draft_was_kept_has_what_outlook_may_have_of_it_looked_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, id, mut db) = preparing(Database::open(&path).unwrap());
+    let failed = Failed { why: Failure::Refused("Mailbox full.".to_owned()), left: Some(Left::Nothing) };
+    store.not_delivered(id, failed, at(1));
+    db.save(&store.take_changes()).unwrap();
+    drop(db);
+    as_left_by(&path, 35);
+
+    let db = Database::open(&path).unwrap();
+    assert!(matches!(phase(&db), Phase::Unsent { maybe_sent: false, left: Left::Unnamed, .. }));
 }

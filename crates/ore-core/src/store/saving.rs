@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use super::MailStore;
 use super::journal::{AccountRecord, Changes, Journal, MessageRecord, OutboxRecord};
 use crate::{
-    Account, AccountId, Deed, DeedId, Deletion, Draft, DraftId, Mailbox, MailboxId, MessageId, NewMessage, Progress,
-    Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
+    Account, AccountId, Deed, DeedId, Deletion, Draft, DraftId, Leftover, Mailbox, MailboxId, MessageId, NewMessage,
+    Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
 };
 
 /// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
@@ -24,6 +24,8 @@ pub struct Saved {
     pub outbox: Vec<Queued>,
     /// The messages gone whose copy for Sent was yet to be filed on their server.
     pub sent_copies: Vec<SentCopy>,
+    /// What messages gone from the outbox may have left on their servers, yet to be taken away.
+    pub leftovers: Vec<Leftover>,
     /// Each synced message's copy on its server.
     pub servers: Vec<(MessageId, ServerCopy)>,
     /// How far each account's server has been read, scope by scope.
@@ -56,7 +58,8 @@ pub struct Saved {
 impl MailStore {
     /// A store holding what was `saved`, its conversations and lists worked out again as each
     /// message first came, in the order they came. A message that was on its way out may have
-    /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)); what a
+    /// arrived: its server is asked, or it waits for the person
+    /// ([`Phase::reopened`](crate::Phase::reopened)); what a
     /// server was being asked is asked again ([`Stage::reopened`](crate::Stage::reopened)). Having come from where it was
     /// saved, none of it is a change to save, but for a draft that came with fewer files than it was
     /// saved with ([`list_files_left`](Self::list_files_left)).
@@ -84,6 +87,9 @@ impl MailStore {
         }
         for copy in saved.sent_copies {
             store.restore_sent_copy(copy)?;
+        }
+        for leftover in saved.leftovers {
+            store.restore_leftover(leftover)?;
         }
         for (id, copy) in saved.servers {
             store.restore_copy(id, copy)?;
@@ -171,7 +177,9 @@ impl MailStore {
         }
         for id in journal.outbox {
             let queued = self.outbox.get(&id).cloned().map(OutboxRecord::Queued);
-            let record = queued.or_else(|| self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy));
+            let copy = || self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy);
+            let leftover = || self.leftovers.get(&id).cloned().map(OutboxRecord::Leftover);
+            let record = queued.or_else(copy).or_else(leftover);
             changes.record_outbox(id, record);
         }
         for (id, body) in journal.bodies {

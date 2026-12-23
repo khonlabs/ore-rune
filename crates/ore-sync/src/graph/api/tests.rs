@@ -229,7 +229,7 @@ fn a_page_in_outlooks_place_says_nothing_of_what_was_asked() {
         graph.fail(Failure::page(status));
         assert!(matches!(api.batch(&gets(&ids)), Err(ServerError::Unavailable(_))), "{status}");
         assert!(matches!(api.get::<Value>("/me/messages/m1"), Err(ServerError::Unavailable(_))), "{status}");
-        let made = api.create("/me/sendMail", "text/plain", b"AAAA".to_vec());
+        let made = api.create("/me/mailFolders/drafts/messages", "text/plain", b"AAAA".to_vec());
         assert!(matches!(made, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{status}: {made:?}");
     }
 }
@@ -253,7 +253,7 @@ fn a_request_that_makes_something_says_when_it_may_have_made_it() {
     let graph = Graph::new();
     let (api, _) = way_to(&graph);
     let make = || {
-        let made = api.create("/me/sendMail", "text/plain", b"AAAA".to_vec());
+        let made = api.create("/me/mailFolders/drafts/messages", "text/plain", b"AAAA".to_vec());
         graph.heal();
         made
     };
@@ -274,4 +274,18 @@ fn a_request_that_makes_something_says_when_it_may_have_made_it() {
 
     graph.fail(Failure::refusing(429, "ApplicationThrottled").retry_after(1).times(2));
     assert!(make().is_ok(), "turned away before anything was done, it goes again");
+}
+
+#[test]
+fn only_outlooks_own_word_says_that_it_took_a_message_on() {
+    let graph = Graph::new();
+    let (api, _) = way_to(&graph);
+    let draft = graph.put(&message("me@outlook.com", "Hi", "d@x"), "f-drafts", at(0));
+    graph.set_draft(&draft);
+    for status in [200, 201, 204] {
+        graph.fail(Failure::refusing(status, "").times(1));
+        let taken_on = api.entrust(&format!("/me/messages/{draft}/send"));
+        assert!(matches!(taken_on, Err(SendError::Uncertain(_))), "{status}: {taken_on:?}");
+    }
+    assert_eq!(api.entrust(&format!("/me/messages/{draft}/send")), Ok(()));
 }

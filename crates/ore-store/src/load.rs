@@ -21,13 +21,14 @@ use crate::{Error, deeds, mutes, outbox, requests, secrets, snoozes};
 use crate::{filters, formattings, sorted};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
-    let outbox::Loaded { outbox, sent_copies } = outbox::load(connection)?;
+    let outbox::Loaded { outbox, sent_copies, leftovers } = outbox::load(connection)?;
     Ok(Saved {
         accounts: accounts(connection)?,
         messages: messages(connection)?,
         drafts: drafts(connection)?,
         outbox,
         sent_copies,
+        leftovers,
         servers: servers(connection)?,
         progress: progress(connection)?,
         requests: requests::requests(connection)?,

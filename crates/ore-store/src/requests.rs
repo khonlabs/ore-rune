@@ -258,7 +258,7 @@ impl Read {
 
 /// A stage as its columns hold it: whether it is due or asked, the moment it is due from or was
 /// asked at, and how many times it has been asked.
-fn columns(stage: &Stage) -> (&'static str, i64, u32) {
+pub(crate) fn columns(stage: &Stage) -> (&'static str, i64, u32) {
     match *stage {
         Stage::Due { at, tries } => ("due", micros(at), tries),
         Stage::Asked { since, tries } => ("asked", micros(since), tries),
@@ -266,7 +266,7 @@ fn columns(stage: &Stage) -> (&'static str, i64, u32) {
 }
 
 /// The stage [`columns`] wrote, read back.
-fn stage(tag: &str, at: i64, tries: i64) -> Result<Stage, Error> {
+pub(crate) fn stage(tag: &str, at: i64, tries: i64) -> Result<Stage, Error> {
     let at = timestamp(at)?;
     let tries = u32::try_from(tries).map_err(|_| Error::Corrupt(format!("a count of tries {tries}")))?;
     match tag {

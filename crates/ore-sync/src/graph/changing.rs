@@ -1,29 +1,23 @@
-//! Changing Outlook: a message's flags and folder, deleting for good, drafts, and mail sent.
+//! Changing Outlook: a message's flags and folder, deleting for good, and the drafts the person
+//! writes.
 //!
 //! A call goes in steps, a batch of messages at a time: its flags first (read, and flagged for
 //! follow-up; Outlook keeps no others a client sets), then the move. Ids outlive moves, so a moved
 //! message keeps its name. Doing any of it twice does no more than once, and a message Outlook no
 //! longer has is passed over. Outlook keeps a message in one folder, and has no labels.
 //!
-//! A draft is made in Drafts from its RFC 5322 source, read and unflagged as Outlook makes one: a
+//! A draft is made in Drafts ([`making`](super::making)), read and unflagged as Outlook makes one: a
 //! flag is put on it after, as on any message
-//! ([`Provider::flags_kept`](ore_core::Provider::flags_kept)). Mail is sent from its source too, Bcc
-//! recipients named, and Outlook files it in Sent itself. A request carries at most a few megabytes
-//! ([`MOST_INLINE`]): a larger message is made a draft without its files, nor the pictures its HTML
-//! shows when it is still too large, which are then added to it one at a time ([`attaching`]),
-//! before that draft is sent.
+//! ([`Provider::flags_kept`](ore_core::Provider::flags_kept)).
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
+use ore_core::{Call, DraftSave, Flags, Refile, RemoteRef, ServerError, Work};
 use ore_mime::builder::Built;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::api::{Api, Outcome, asked_again, literal, query, read, segment};
-use super::attaching::{self, MOST_INLINE, Part};
+use super::api::{Api, Outcome, asked_again, read, segment};
 use super::batch::Item;
-use crate::SendError;
+use super::making::{fit, make};
 
 /// Does what `call` asks of each message it names: the names it gave with new ones, should
 /// Outlook rename one it moved.
@@ -96,83 +90,7 @@ fn flag_fields(set: Flags, clear: Flags) -> Option<Value> {
 /// Makes `message`, the draft `save` uploads, a draft in Drafts: the name Outlook keeps it under,
 /// read and unflagged.
 pub(super) fn save_draft(api: &Api, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
-    make(api, &save.mailbox, &fit(message.clone())?).map_err(asked_again)
-}
-
-/// Has Outlook send `message` to its envelope's recipients, those its To and Cc don't name as Bcc.
-/// Gives the name of the copy Outlook keeps in Sent where it is known: one sent as a draft keeps
-/// the draft's, as ids outlive moves; of one sent whole, Outlook says nothing but that it took it.
-pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-    let fitted = fit(message.senders_copy()).map_err(SendError::TurnedBack)?;
-    if fitted.parts.is_empty() {
-        api.create("/me/sendMail", "text/plain", STANDARD.encode(fitted.message.bytes()).into_bytes())?;
-        return Ok(None);
-    }
-    // A try before this one may have left its draft: it never went, as this one goes now.
-    remove_left(api, &message.message_id).map_err(SendError::TurnedBack)?;
-    let draft = make(api, &RemoteMailboxId::new("drafts"), &fitted)
-        .map_err(|error| SendError::TurnedBack(asked_again(error)))?;
-    let sent = api.create(&format!("/me/messages/{}/send", segment(draft.as_str())), "application/json", Vec::new());
-    if let Err(SendError::TurnedBack(_)) = &sent {
-        // Not sent, it would linger among the person's drafts.
-        api.delete(&format!("/me/messages/{}", segment(draft.as_str()))).ok();
-    }
-    sent.map(|_| Some(draft))
-}
-
-/// A message as requests carry it.
-struct Fitted {
-    /// The message, without `parts`.
-    message: Built,
-    /// What it is too large with, to be added to it: its pictures, then its files.
-    parts: Vec<Part>,
-}
-
-/// `message` fitted to requests, too large for one going without its files, then without its
-/// pictures: refused when it is too large even so.
-fn fit(mut message: Built) -> Result<Fitted, ServerError> {
-    let mut parts = Vec::new();
-    if message.size() > MOST_INLINE {
-        parts.extend(message.take_files().into_iter().map(Part::File));
-    }
-    if message.size() > MOST_INLINE {
-        parts.splice(0..0, message.take_pictures().into_iter().map(Part::Picture));
-    }
-    if message.size() > MOST_INLINE {
-        return Err(ServerError::Refused("The message is larger than Outlook takes.".to_owned()));
-    }
-    Ok(Fitted { message, parts })
-}
-
-/// Makes `fitted` a draft in `folder`, then adds its parts to it: the name Outlook keeps it under.
-/// Uncertain when the answer making it never came: it may be there.
-fn make(api: &Api, folder: &RemoteMailboxId, fitted: &Fitted) -> Result<RemoteRef, SendError> {
-    let path = format!("/me/mailFolders/{}/messages", segment(folder.as_str()));
-    let made: Made = read(&api.create(&path, "text/plain", STANDARD.encode(fitted.message.bytes()).into_bytes())?)
-        .map_err(SendError::TurnedBack)?;
-    let draft = RemoteRef::new(made.id);
-    if let Err(error) = fitted.parts.iter().try_for_each(|part| attaching::attach(api, &draft, part)) {
-        // Half made, it would linger in the folder: it is made again, whole, on the next try.
-        api.delete(&format!("/me/messages/{}", segment(draft.as_str()))).ok();
-        return Err(SendError::TurnedBack(error));
-    }
-    Ok(draft)
-}
-
-/// Deletes what a try to send the message with Message-ID `message_id` left in Drafts.
-fn remove_left(api: &Api, message_id: &str) -> Result<(), ServerError> {
-    #[derive(Deserialize)]
-    struct Found {
-        #[serde(default)]
-        value: Vec<Made>,
-    }
-    let filter = format!("internetMessageId eq {}", literal(&format!("<{message_id}>")));
-    let path = format!("/me/mailFolders/drafts/messages{}", query(&[("$filter", &filter), ("$select", "id")]));
-    let left: Found = api.get(&path)?.unwrap_or(Found { value: Vec::new() });
-    for draft in left.value {
-        api.delete(&format!("/me/messages/{}", segment(&draft.id)))?;
-    }
-    Ok(())
+    make(api, &save.mailbox, &fit(message.clone())?).map_err(|unmade| asked_again(unmade.why))
 }
 
 #[cfg(test)]

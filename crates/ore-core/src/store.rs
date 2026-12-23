@@ -5,8 +5,8 @@ use std::fmt;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, OutboxId,
-    Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
+    Account, AccountId, Discarded, Draft, Leftover, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage,
+    OutboxId, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
 };
 
 mod accounts;
@@ -22,6 +22,7 @@ mod importance;
 mod index;
 mod journal;
 mod labels;
+mod leftovers;
 mod listing;
 mod lost;
 mod moving;
@@ -174,6 +175,9 @@ pub struct MailStore {
     outbox: BTreeMap<OutboxId, Queued>,
     /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.
     sent_copies: BTreeMap<OutboxId, SentCopy>,
+    /// What messages gone from the outbox may have left among the drafts on their servers, oldest
+    /// first.
+    leftovers: BTreeMap<OutboxId, Leftover>,
     /// The stand-ins an earlier run left, each until its server's copy has surely come.
     stand_ins_left: BTreeSet<MessageId>,
     /// The message each one that gave way to another goes on as ([`goes_on_as`](Self::goes_on_as)).

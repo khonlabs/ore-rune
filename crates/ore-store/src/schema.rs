@@ -50,6 +50,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V33)?),
     |c| Ok(c.execute_batch(V34)?),
     |c| Ok(c.execute_batch(V35)?),
+    |c| Ok(c.execute_batch(V36)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -716,6 +717,36 @@ const V34: &str = "ALTER TABLE message ADD COLUMN files_read INTEGER NOT NULL DE
 /// `ServerCopy::version`). NULL of all kept before: each is read again once its server next tells of
 /// it, as it may have changed unseen.
 const V35: &str = "ALTER TABLE server_copy ADD COLUMN version TEXT;";
+
+/// What there may be of each message in the outbox among the drafts on its server, where that sends the
+/// drafts it keeps (ore_core's `Left`), and of those that left the outbox, until it is taken away
+/// (`Leftover`). A large message an Ore before this sent through Outlook may have left one whose name
+/// it didn't keep.
+const V36: &str = "
+-- What is there ('unnamed', 'spoiled' or 'ready', NULL for nothing), and its name on the server.
+ALTER TABLE outbox ADD COLUMN left_as TEXT;
+ALTER TABLE outbox ADD COLUMN left_name TEXT;
+-- Of a message whose server is asked what became of it, how many answers didn't tell, and how often it
+-- was asked since the last.
+ALTER TABLE outbox ADD COLUMN looks INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outbox ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
+UPDATE outbox SET left_as = 'unnamed'
+WHERE stage IN ('retrying', 'unsent')
+    AND account IN (SELECT id FROM account WHERE provider IN ('microsoft', 'microsoft-personal'));
+
+CREATE TABLE leftover (
+    -- The id the message had in the outbox.
+    id INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL,
+    left_as TEXT NOT NULL,
+    left_name TEXT,
+    stage TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    tries INTEGER NOT NULL
+) STRICT;
+CREATE INDEX leftover_account ON leftover (account);
+";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

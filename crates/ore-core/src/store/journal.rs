@@ -9,8 +9,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Body, Deed, DeedId, Deletion, Draft, DraftId, Mailbox, MailboxId, Message, MessageId, OutboxId,
-    Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload,
+    Account, AccountId, Body, Deed, DeedId, Deletion, Draft, DraftId, Leftover, Mailbox, MailboxId, Message, MessageId,
+    OutboxId, Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload,
 };
 
 use super::strays::DraftKey;
@@ -76,25 +76,26 @@ pub(super) struct MessageRecord {
     pub muted: bool,
 }
 
-/// A message of the outbox as it now stands: on its way, or gone with its copy for Sent yet to be
-/// filed on its server.
+/// A message of the outbox as it now stands: on its way, gone with its copy for Sent yet to be
+/// filed on its server, or out of the outbox with what it left on its server yet to be taken away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum OutboxRecord {
     Queued(Queued),
     Copy(SentCopy),
+    Leftover(Leftover),
 }
 
 /// The store's changes, each record as it last stood: an account with its mailboxes or an account
 /// gone, a message with the draft it is filed for, its copy on its server and what the server is
 /// yet to be asked or sent of it, a message gone for good, a message in the outbox, its copy for
-/// Sent yet to be filed or nothing left of it, a body or a file that came or is forgotten, how far a
-/// scope of a server has been read or that it is read no more, a message to delete for good from a
-/// server or one deleted, a draft whose uploads may have left a copy on its server or no longer may,
-/// what was done to a conversation whole or that it is over, and an account not here whose secret is
-/// still to forget or is forgotten. An account gone has each of its messages, outbox messages, scopes,
-/// messages to delete, such drafts and deeds gone among them too, and its secret listed to forget.
-/// Applying them in any order leaves a copy as the store is, but for one rule: a record's account
-/// comes before it.
+/// Sent yet to be filed, what it left on its server yet to be taken away, or nothing left of it, a
+/// body or a file that came or is forgotten, how far a scope of a server has been read or that it is
+/// read no more, a message to delete for good from a server or one deleted, a draft whose uploads may
+/// have left a copy on its server or no longer may, what was done to a conversation whole or that it
+/// is over, and an account not here whose secret is still to forget or is forgotten. An account gone
+/// has each of its messages, outbox messages, scopes, messages to delete, such drafts and deeds gone
+/// among them too, and its secret listed to forget. Applying them in any order leaves a copy as the
+/// store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
@@ -218,8 +219,17 @@ impl Changes {
         })
     }
 
-    /// Messages gone from the outbox, and whose copy for Sent is not to be filed: gone (and filed,
-    /// where Ore files it), taken back or thrown away.
+    /// What messages gone from the outbox may have left on their servers, yet to be taken away, as
+    /// that now stands: each kept in the outbox's place.
+    pub fn leftovers(&self) -> impl Iterator<Item = &Leftover> {
+        self.outbox.values().filter_map(|record| match record {
+            Some(OutboxRecord::Leftover(leftover)) => Some(leftover),
+            _ => None,
+        })
+    }
+
+    /// Messages gone from the outbox, for which nothing more is to be done: gone (and their copy
+    /// filed, where Ore files it), taken back or thrown away (and nothing of them left on a server).
     pub fn unqueued(&self) -> impl Iterator<Item = OutboxId> + '_ {
         self.outbox.iter().filter(|(_, record)| record.is_none()).map(|(id, _)| *id)
     }

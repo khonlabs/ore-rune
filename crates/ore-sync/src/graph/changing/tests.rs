@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use ore_core::{
-    AccountId, Address, Change, DraftId, DraftSave, Flags, InlineImage, MessageId, OutgoingAttachment, OutgoingMessage,
-    Stamp,
+    AccountId, Address, Change, DraftId, DraftSave, Flags, MessageId, OutgoingAttachment, OutgoingMessage,
+    RemoteMailboxId, Stamp,
 };
 use ore_mime::builder::{self, Purpose};
 use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_net::FetchError;
 
 use super::*;
-use crate::graph::testing::{Failure, Graph, UPLOADS, account, at, built, message, note, note_showing};
+use crate::graph::testing::{Failure, Graph, account, at, message};
 
 fn call(work: Work, references: &[&str]) -> Call {
     Call {
@@ -37,11 +37,6 @@ fn arrived(graph: &Arc<Graph>, count: usize) -> Vec<String> {
 fn file(name: &str, size: usize) -> OutgoingAttachment {
     let data: Vec<u8> = (0..size).map(|n| (n % 251) as u8).collect();
     OutgoingAttachment { name: name.to_owned(), mime_type: "application/pdf".to_owned(), data: data.into() }
-}
-
-fn picture(id: &str, size: usize) -> InlineImage {
-    let data = file(id, size).data;
-    InlineImage { content_id: format!("{id}@ore"), mime_type: "image/png".to_owned(), data }
 }
 
 #[test]
@@ -175,130 +170,4 @@ fn a_draft_whose_answer_never_came_is_saved_again_later() {
     graph.heal();
     let saved = save(&graph, Vec::new()).unwrap();
     assert_eq!(graph.ids_in("f-drafts"), vec![saved.as_str().to_owned()]);
-}
-
-#[test]
-fn mail_goes_from_its_source_naming_its_bcc_recipients_and_outlook_files_it_in_sent() {
-    let graph = Graph::new();
-    let built = note(Vec::new());
-
-    assert_eq!(send(&account(&graph).api, &built), Ok(None), "Outlook doesn't say what it calls its copy");
-
-    let sent = graph.sent();
-    assert_eq!(sent.len(), 1);
-    let summary = HeaderSummary::of_message(&sent[0].source);
-    assert_eq!(summary.bcc, vec![Address::new("Anan", "anan@example.org")]);
-    assert_eq!(summary.message_id.as_deref(), Some(built.message_id.as_str()));
-    assert_eq!(graph.ids_in("f-sentitems").len(), 1);
-}
-
-#[test]
-fn mail_outlook_wont_take_is_turned_back_saying_why() {
-    let graph = Graph::new();
-    graph.fail(Failure::refusing(400, "ErrorMimeContentInvalid").at("/me/sendMail"));
-
-    let sent = send(&account(&graph).api, &note(Vec::new()));
-
-    assert_eq!(sent, Err(SendError::TurnedBack(ServerError::Refused("detail".to_owned()))));
-}
-
-#[test]
-fn mail_too_large_for_a_request_goes_as_a_draft_given_its_files() {
-    let graph = Graph::new();
-    let files = vec![file("small.pdf", 2_000), file("large.pdf", 9_000_000)];
-    let built = note(files);
-
-    let kept_as = send(&account(&graph).api, &built).unwrap().expect("the draft's name is the copy's");
-
-    let sent = graph.sent();
-    assert_eq!(sent.len(), 1);
-    let summary = HeaderSummary::of_message(&sent[0].source);
-    assert_eq!(summary.message_id.as_deref(), Some(built.message_id.as_str()));
-    assert_eq!(summary.bcc.len(), 1);
-    let sizes: Vec<usize> = sent[0].files.iter().map(|file| file.data.len()).collect();
-    assert_eq!(sizes, vec![2_000, 9_000_000]);
-    assert!(graph.ids_in("f-drafts").is_empty());
-    assert_eq!(graph.ids_in("f-sentitems"), [kept_as.as_str()]);
-    let uploads = graph.asked().into_iter().filter(|request| request.url.starts_with(UPLOADS)).count();
-    assert_eq!(uploads, 3);
-}
-
-#[test]
-fn mail_whose_pictures_are_too_large_for_a_request_goes_as_a_draft_given_them_too() {
-    let graph = Graph::new();
-    let pictures = vec![picture("small", 2_000), picture("large", 5_000_000)];
-    let note = built(note_showing(pictures.clone(), vec![file("terms.pdf", 1_000)]));
-
-    send(&account(&graph).api, &note).unwrap();
-
-    let sent = graph.sent();
-    assert_eq!(sent.len(), 1);
-    let source = ParsedMessage::parse(&sent[0].source);
-    let html = source.body().html.as_deref().unwrap_or_default();
-    assert!(html.contains("cid:small@ore") && html.contains("cid:large@ore"), "shown where they were: {html}");
-    assert!(source.inline_images().is_empty(), "too large to go with it");
-    let given: Vec<_> = sent[0].files.iter().map(|f| (f.name.as_str(), f.shown_as.as_deref(), f.data.len())).collect();
-    let large = ("image.png", Some("large@ore"), 5_000_000);
-    assert_eq!(given, [("image.png", Some("small@ore"), 2_000), large, ("terms.pdf", None, 1_000)]);
-    assert_eq!(sent[0].files[1].data, pictures[1].data.to_vec());
-}
-
-#[test]
-fn mail_too_large_for_its_files_alone_goes_with_its_pictures_in_it() {
-    let graph = Graph::new();
-    let note = built(note_showing(vec![picture("logo", 2_000)], vec![file("large.pdf", 5_000_000)]));
-
-    send(&account(&graph).api, &note).unwrap();
-
-    let sent = graph.sent();
-    assert_eq!(ParsedMessage::parse(&sent[0].source).inline_images().len(), 1);
-    assert_eq!(sent[0].files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["large.pdf"]);
-}
-
-#[test]
-fn a_large_message_whose_file_failed_to_go_is_turned_back_its_draft_deleted() {
-    let graph = Graph::new();
-    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at(UPLOADS));
-
-    let sent = send(&account(&graph).api, &note(vec![file("large.pdf", 5_000_000)]));
-
-    assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{sent:?}");
-    assert!(graph.ids_in("f-drafts").is_empty());
-    assert!(graph.sent().is_empty());
-}
-
-#[test]
-fn a_large_message_sent_again_first_deletes_what_the_try_before_left() {
-    let graph = Graph::new();
-    let built = note(vec![file("large.pdf", 5_000_000)]);
-    let mut left = built.senders_copy();
-    left.take_files();
-    let api = account(&graph).api;
-    api.create("/me/mailFolders/drafts/messages", "text/plain", STANDARD.encode(left.bytes()).into_bytes()).unwrap();
-
-    send(&api, &built).unwrap();
-
-    assert!(graph.ids_in("f-drafts").is_empty());
-    assert_eq!(graph.sent().len(), 1);
-}
-
-#[test]
-fn a_large_message_whose_sending_went_unanswered_may_have_gone() {
-    let graph = Graph::new();
-    graph.fail(Failure::cut_off(FetchError::Unanswered("reset".to_owned())).at("/send"));
-
-    let sent = send(&account(&graph).api, &note(vec![file("large.pdf", 5_000_000)]));
-
-    assert!(matches!(sent, Err(SendError::Uncertain(_))), "{sent:?}");
-}
-
-#[test]
-fn a_message_too_large_without_its_files_is_refused() {
-    let graph = Graph::new();
-    let long = OutgoingMessage { text: "a".repeat(MOST_INLINE), ..note_showing(Vec::new(), Vec::new()) };
-
-    let sent = send(&account(&graph).api, &built(long));
-
-    assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Refused(why))) if why.contains("larger")));
-    assert!(graph.asked().is_empty());
 }

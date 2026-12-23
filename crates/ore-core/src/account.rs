@@ -102,6 +102,13 @@ impl Provider {
         }
     }
 
+    /// Whether the server that sends the account's mail sends the drafts it keeps, by name, as
+    /// Outlook's does: a message goes there as one first, whose name tells later what became of it.
+    /// Any other is handed the message whole.
+    pub fn sends_drafts(&self) -> bool {
+        matches!(self, Self::Microsoft(_))
+    }
+
     /// Whether a draft written over elsewhere keeps its name on the account's server, as Outlook's
     /// do, so that only what it says tells. Any other server names each save of a draft anew.
     pub fn changes_drafts_in_place(&self) -> bool {

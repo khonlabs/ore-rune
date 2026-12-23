@@ -10,11 +10,43 @@ fn held() -> Phase {
 
 /// A message that went out at 0 and failed its first try for now.
 fn retrying() -> Phase {
-    Phase::Retrying { at: at(15), tries: 1, error: "No connection.".to_owned(), maybe_sent: false }
+    Phase::Retrying { at: at(15), tries: 1, error: "No connection.".to_owned(), maybe_sent: false, left: Left::Nothing }
 }
 
 fn unsent(maybe_sent: bool) -> Phase {
-    Phase::Unsent { tries: 2, error: "Mailbox full.".to_owned(), maybe_sent }
+    Phase::Unsent { tries: 2, error: "Mailbox full.".to_owned(), maybe_sent, left: Left::Nothing }
+}
+
+/// On its way, its server handed it whole.
+fn sending(tries: u32, maybe_sent: bool) -> Phase {
+    Phase::Sending { tries, maybe_sent, draft: None }
+}
+
+/// Being put together on its server, `left` of an earlier try being there.
+fn preparing(tries: u32, maybe_sent: bool, left: Left) -> Phase {
+    Phase::Preparing { tries, maybe_sent, left }
+}
+
+/// What its server calls its draft of the message.
+fn name() -> RemoteRef {
+    RemoteRef::new("AAk1")
+}
+
+/// On its way as the draft its server keeps of it.
+fn sending_draft(tries: u32, maybe_sent: bool) -> Phase {
+    Phase::Sending { tries, maybe_sent, draft: Some(name()) }
+}
+
+fn later(why: &str) -> Failed {
+    Failure::Later(why.to_owned()).into()
+}
+
+fn refused_for(why: &str) -> Failed {
+    Failure::Refused(why.to_owned()).into()
+}
+
+fn lost(why: &str) -> Failed {
+    Failure::Uncertain(why.to_owned()).into()
 }
 
 /// `phase` moved on by `event`, and what that asked for.
@@ -26,19 +58,19 @@ fn stepped(mut phase: Phase, event: Event) -> (Phase, Effect) {
 #[test]
 fn a_message_is_held_then_goes_once_its_hold_ends() {
     assert_eq!(stepped(held(), Event::Tick(at(4))), (held(), Effect::None), "still held");
-    assert_eq!(stepped(held(), Event::Tick(at(5))), (Phase::Sending { tries: 1, maybe_sent: false }, Effect::Send));
+    assert_eq!(stepped(held(), Event::Tick(at(5))), (preparing(1, false, Left::Nothing), Effect::HandOver));
     assert_eq!(held().due(), Some(at(5)));
-    assert_eq!(Phase::Sending { tries: 1, maybe_sent: false }.due(), None, "on its way, the clock moves it no further");
+    assert_eq!(sending(1, false).due(), None, "on its way, the clock moves it no further");
 }
 
 #[test]
 fn closing_sends_what_is_held_and_leaves_the_rest_as_they_are() {
     assert_eq!(
         stepped(held(), Event::Closing),
-        (Phase::Sending { tries: 1, maybe_sent: false }, Effect::Send),
+        (preparing(1, false, Left::Nothing), Effect::HandOver),
         "past taking back"
     );
-    for phase in [Phase::Sending { tries: 1, maybe_sent: false }, retrying(), unsent(true)] {
+    for phase in [sending(1, false), retrying(), unsent(true)] {
         assert_eq!(stepped(phase.clone(), Event::Closing), (phase, Effect::None), "not the person's hold");
     }
 }
@@ -46,20 +78,19 @@ fn closing_sends_what_is_held_and_leaves_the_rest_as_they_are() {
 #[test]
 fn a_message_is_taken_back_only_while_it_is_held() {
     assert_eq!(stepped(held(), Event::TakeBack).1, Effect::Removed);
-    let sending = Phase::Sending { tries: 1, maybe_sent: false };
-    assert_eq!(stepped(sending.clone(), Event::TakeBack), (sending, Effect::None), "too late");
+    assert_eq!(stepped(sending(1, false), Event::TakeBack), (sending(1, false), Effect::None), "too late");
     assert_eq!(stepped(retrying(), Event::TakeBack).1, Effect::None, "withdrawn, not taken back");
 }
 
 #[test]
 fn the_server_taking_a_message_on_its_way_delivers_it() {
-    assert_eq!(stepped(Phase::Sending { tries: 3, maybe_sent: false }, Event::Sent).1, Effect::Delivered);
+    assert_eq!(stepped(sending(3, false), Event::Sent).1, Effect::Delivered);
     assert_eq!(stepped(held(), Event::Sent), (held(), Effect::None), "nothing was on its way");
 }
 
 #[test]
 fn a_message_tried_whose_copy_its_server_has_went_whatever_was_said_to_its_tries() {
-    let again = Phase::Sending { tries: 2, maybe_sent: true };
+    let again = sending(2, true);
     for phase in [again, retrying(), unsent(true), unsent(false)] {
         assert_eq!(stepped(phase.clone(), Event::Found).1, Effect::Delivered, "{phase:?}");
     }
@@ -70,10 +101,10 @@ fn a_message_tried_whose_copy_its_server_has_went_whatever_was_said_to_its_tries
 
 #[test]
 fn a_try_that_fails_for_now_is_made_again_later_each_time() {
-    let failed = || Event::Failed(Failure::Later("Server busy.".to_owned()), at(1000));
+    let failed = || Event::Failed(later("Server busy."), at(1000));
     let mut waits = Vec::new();
     for tries in 1..=11 {
-        let (phase, effect) = stepped(Phase::Sending { tries, maybe_sent: false }, failed());
+        let (phase, effect) = stepped(sending(tries, false), failed());
         assert_eq!(effect, Effect::Changed);
         let Phase::Retrying { at: next, tries: kept, error, .. } = phase else { panic!("waits for another try") };
         assert_eq!((kept, error.as_str()), (tries, "Server busy."));
@@ -82,28 +113,31 @@ fn a_try_that_fails_for_now_is_made_again_later_each_time() {
     assert_eq!(waits, [15, 30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600], "doubling, up to an hour");
 
     assert_eq!(stepped(retrying(), Event::Tick(at(14))).1, Effect::None, "not yet");
-    assert_eq!(
-        stepped(retrying(), Event::Tick(at(15))),
-        (Phase::Sending { tries: 2, maybe_sent: false }, Effect::Send)
-    );
+    assert_eq!(stepped(retrying(), Event::Tick(at(15))), (preparing(2, false, Left::Nothing), Effect::HandOver));
 }
 
 #[test]
 fn only_a_message_waiting_to_be_tried_again_goes_sooner_once_the_way_is_open() {
-    let due = Phase::Retrying { at: at(7), tries: 1, error: "No connection.".to_owned(), maybe_sent: false };
+    let due = Phase::Retrying {
+        at: at(7),
+        tries: 1,
+        error: "No connection.".to_owned(),
+        maybe_sent: false,
+        left: Left::Nothing,
+    };
     assert_eq!(stepped(retrying(), Event::Hurry(at(7))), (due, Effect::Changed), "its tries still count");
     assert_eq!(stepped(retrying(), Event::Hurry(at(15))), (retrying(), Effect::None), "due already");
-    for phase in [held(), scheduled(), Phase::Sending { tries: 1, maybe_sent: false }, unsent(true)] {
+    for phase in [held(), scheduled(), sending(1, false), unsent(true)] {
         assert_eq!(stepped(phase.clone(), Event::Hurry(at(1))), (phase, Effect::None), "not waiting for the way");
     }
 }
 
 #[test]
 fn a_message_refused_for_good_or_maybe_arrived_waits_for_the_person() {
-    let refused = Event::Failed(Failure::Refused("Mailbox full.".to_owned()), at(9));
-    assert_eq!(stepped(Phase::Sending { tries: 2, maybe_sent: false }, refused), (unsent(false), Effect::Changed));
-    let lost = Event::Failed(Failure::Uncertain("Mailbox full.".to_owned()), at(9));
-    assert_eq!(stepped(Phase::Sending { tries: 2, maybe_sent: false }, lost), (unsent(true), Effect::Changed));
+    let refused = Event::Failed(refused_for("Mailbox full."), at(9));
+    assert_eq!(stepped(sending(2, false), refused), (unsent(false), Effect::Changed));
+    let lost = Event::Failed(lost("Mailbox full."), at(9));
+    assert_eq!(stepped(sending(2, false), lost), (unsent(true), Effect::Changed));
 
     assert_eq!(stepped(unsent(false), Event::Tick(at(999_999))).1, Effect::None, "never tried again on its own");
     assert_eq!(unsent(true).due(), None);
@@ -111,38 +145,38 @@ fn a_message_refused_for_good_or_maybe_arrived_waits_for_the_person() {
 
 #[test]
 fn a_message_that_may_have_arrived_still_may_whatever_is_said_to_the_tries_after() {
-    let again = Phase::Sending { tries: 3, maybe_sent: true };
-    let refused = Event::Failed(Failure::Refused("Mailbox full.".to_owned()), at(9));
+    let again = sending(3, true);
+    let refused = Event::Failed(refused_for("Mailbox full."), at(9));
     let (phase, _) = stepped(again.clone(), refused.clone());
-    assert_eq!(phase, Phase::Unsent { tries: 3, error: "Mailbox full.".to_owned(), maybe_sent: true });
+    assert_eq!(
+        phase,
+        Phase::Unsent { tries: 3, error: "Mailbox full.".to_owned(), maybe_sent: true, left: Left::Nothing }
+    );
 
-    let (waiting, _) = stepped(again, Event::Failed(Failure::Later("Server busy.".to_owned()), at(9)));
+    let (waiting, _) = stepped(again, Event::Failed(later("Server busy."), at(9)));
     assert!(waiting.maybe_sent());
     let (hurried, _) = stepped(waiting, Event::Hurry(at(10)));
-    let (sending, _) = stepped(hurried, Event::Tick(at(10)));
-    assert_eq!(sending, Phase::Sending { tries: 4, maybe_sent: true });
-    assert!(stepped(sending, refused).0.maybe_sent());
+    let (preparing, _) = stepped(hurried, Event::Tick(at(10)));
+    let (again, _) = stepped(preparing, Event::Prepared(None));
+    assert_eq!(again, sending(4, true));
+    assert!(stepped(again, refused).0.maybe_sent());
 }
 
 #[test]
 fn what_takes_requests_is_what_can_be_withdrawn_or_sent_now() {
-    let sending = Phase::Sending { tries: 2, maybe_sent: false };
-    for phase in [held(), scheduled(), sending, retrying(), unsent(false), unsent(true)] {
+    let on_their_way = [preparing(1, false, Left::Nothing), sending(2, false), sending_draft(1, false), settling(0)];
+    for phase in on_their_way.into_iter().chain([held(), scheduled(), retrying(), unsent(false), unsent(true)]) {
         assert_eq!(phase.takes_requests(), stepped(phase.clone(), Event::Withdraw).1 == Effect::Removed, "{phase:?}");
-        assert_eq!(phase.takes_requests(), stepped(phase.clone(), Event::SendNow).1 == Effect::Send, "{phase:?}");
+        assert_eq!(phase.takes_requests(), stepped(phase.clone(), Event::SendNow).1 == Effect::HandOver, "{phase:?}");
     }
 }
 
 #[test]
 fn the_person_sends_a_failed_message_now_or_withdraws_it() {
-    assert_eq!(
-        stepped(retrying(), Event::SendNow),
-        (Phase::Sending { tries: 2, maybe_sent: false }, Effect::Send),
-        "Try Now"
-    );
+    assert_eq!(stepped(retrying(), Event::SendNow), (preparing(2, false, Left::Nothing), Effect::HandOver), "Try Now");
     assert_eq!(
         stepped(unsent(true), Event::SendNow),
-        (Phase::Sending { tries: 3, maybe_sent: true }, Effect::Send),
+        (preparing(3, true, Left::Nothing), Effect::HandOver),
         "Send Again"
     );
     assert_eq!(stepped(held(), Event::SendNow).1, Effect::None, "its hold is the person's own");
@@ -150,22 +184,22 @@ fn the_person_sends_a_failed_message_now_or_withdraws_it() {
     assert_eq!(stepped(retrying(), Event::Withdraw).1, Effect::Removed);
     assert_eq!(stepped(unsent(false), Event::Withdraw).1, Effect::Removed);
     assert_eq!(stepped(held(), Event::Withdraw).1, Effect::None, "taken back, not withdrawn");
-    assert_eq!(stepped(Phase::Sending { tries: 1, maybe_sent: false }, Event::Withdraw).1, Effect::None, "on its way");
+    assert_eq!(stepped(sending(1, false), Event::Withdraw).1, Effect::None, "on its way");
 }
 
 #[test]
 fn only_a_try_that_failed_makes_a_message_late() {
     assert!(!held().has_failed());
-    assert!(!Phase::Sending { tries: 1, maybe_sent: false }.has_failed(), "on its first try");
-    assert!(Phase::Sending { tries: 2, maybe_sent: false }.has_failed(), "tried again");
+    assert!(!sending(1, false).has_failed(), "on its first try");
+    assert!(sending(2, false).has_failed(), "tried again");
     assert!(retrying().has_failed());
     assert!(unsent(false).has_failed());
 }
 
 #[test]
 fn a_try_cut_short_when_ore_closed_may_have_arrived() {
-    let reopened = Phase::Sending { tries: 2, maybe_sent: false }.reopened();
-    let Phase::Unsent { tries: 2, maybe_sent: true, error } = reopened else { panic!("waits for the person") };
+    let reopened = sending(2, false).reopened();
+    let Phase::Unsent { tries: 2, maybe_sent: true, error, .. } = reopened else { panic!("waits for the person") };
     assert_eq!(error, "Ore closed before the server answered.");
     for phase in [held(), retrying(), unsent(false)] {
         assert_eq!(phase.clone().reopened(), phase, "the rest wait as they were");
@@ -181,10 +215,7 @@ fn a_scheduled_message_waits_for_its_time_even_through_ore_closing() {
     assert_eq!(scheduled().due(), Some(at(86_400)));
     assert!(!scheduled().has_failed(), "on time, not late");
     assert_eq!(stepped(scheduled(), Event::Tick(at(86_399))).1, Effect::None, "not yet");
-    assert_eq!(
-        stepped(scheduled(), Event::Tick(at(86_400))),
-        (Phase::Sending { tries: 1, maybe_sent: false }, Effect::Send)
-    );
+    assert_eq!(stepped(scheduled(), Event::Tick(at(86_400))), (preparing(1, false, Left::Nothing), Effect::HandOver));
     assert_eq!(stepped(scheduled(), Event::Closing), (scheduled(), Effect::None), "it keeps its time");
     assert_eq!(scheduled().reopened(), scheduled(), "and has it again when Ore opens");
 }
@@ -193,11 +224,166 @@ fn a_scheduled_message_waits_for_its_time_even_through_ore_closing() {
 fn the_person_sends_a_scheduled_message_now_or_takes_it_back() {
     assert_eq!(
         stepped(scheduled(), Event::SendNow),
-        (Phase::Sending { tries: 1, maybe_sent: false }, Effect::Send),
+        (preparing(1, false, Left::Nothing), Effect::HandOver),
         "Send Now"
     );
     assert_eq!(stepped(scheduled(), Event::TakeBack).1, Effect::Removed, "Undo");
     assert_eq!(stepped(scheduled(), Event::Withdraw).1, Effect::Removed, "Edit, Discard");
     assert!(scheduled().can_take_back() && held().can_take_back());
-    assert!(!Phase::Sending { tries: 1, maybe_sent: false }.can_take_back() && !retrying().can_take_back());
+    assert!(!sending(1, false).can_take_back() && !retrying().can_take_back());
+}
+
+#[test]
+fn a_message_is_put_together_then_sent_as_it_was_named() {
+    let ready = stepped(preparing(1, false, Left::Nothing), Event::Prepared(Some(name())));
+    assert_eq!(ready, (sending_draft(1, false), Effect::HandOver));
+    let whole = stepped(preparing(1, false, Left::Nothing), Event::Prepared(None));
+    assert_eq!(whole, (sending(1, false), Effect::HandOver), "where its server keeps none");
+    assert_eq!(ready.0.draft(), Some(&name()));
+    assert_eq!(stepped(held(), Event::Prepared(Some(name()))).1, Effect::None, "taken back meanwhile");
+}
+
+#[test]
+fn a_message_that_couldnt_be_put_together_hasnt_gone_whatever_came_of_the_try() {
+    let half_made = || Some(Left::Spoiled(name()));
+    let lost = Failed { why: Failure::Uncertain("No answer.".to_owned()), left: Some(Left::Unnamed) };
+    let (phase, _) = stepped(preparing(1, false, Left::Nothing), Event::Failed(lost, at(0)));
+    let error = "No answer.".to_owned();
+    assert_eq!(phase, Phase::Retrying { at: at(15), tries: 1, error, maybe_sent: false, left: Left::Unnamed });
+    assert_eq!(stepped(phase, Event::Tick(at(15))).0, preparing(2, false, Left::Unnamed), "what it left goes first");
+
+    let cut = Failed { why: Failure::Later("No connection.".to_owned()), left: half_made() };
+    let (phase, _) = stepped(preparing(2, false, Left::Unnamed), Event::Failed(cut, at(0)));
+    assert_eq!(phase.draft(), Some(&name()));
+    assert_eq!(stepped(phase, Event::SendNow).0, preparing(3, false, Left::Spoiled(name())), "never sent as it is");
+
+    let turned_away = stepped(preparing(3, true, Left::Spoiled(name())), Event::Failed(later("Server busy."), at(0))).0;
+    let kept = matches!(&turned_away, Phase::Retrying { left, .. } if Some(left) == half_made().as_ref());
+    assert!(kept, "as it was, for all the try says: {turned_away:?}");
+
+    let refused = stepped(preparing(1, false, Left::Nothing), Event::Failed(refused_for("Mailbox full."), at(0))).0;
+    assert!(matches!(refused, Phase::Unsent { maybe_sent: false, left: Left::Nothing, .. }), "{refused:?}");
+}
+
+#[test]
+fn a_draft_turned_back_for_now_is_sent_again_by_its_name_and_one_refused_is_made_anew() {
+    let (waiting, _) = stepped(sending_draft(1, false), Event::Failed(later("Server busy."), at(0)));
+    assert_eq!(stepped(waiting, Event::Tick(at(15))), (sending_draft(2, false), Effect::HandOver));
+
+    let (refused, _) = stepped(sending_draft(1, false), Event::Failed(refused_for("Mailbox full."), at(0)));
+    let again = stepped(refused.clone(), Event::SendNow);
+    assert_eq!(again, (preparing(2, false, Left::Spoiled(name())), Effect::HandOver));
+    assert_eq!(refused.leaves(), Left::Spoiled(name()), "withdrawn, it leaves its draft");
+
+    let cleared = Failed { left: Some(Left::Nothing), ..refused_for("Mailbox full.") };
+    assert_eq!(stepped(sending_draft(1, false), Event::Failed(cleared, at(0))).0.leaves(), Left::Nothing);
+}
+
+/// A message whose sending went unanswered at 0, looked for `looks` times since, and being so again.
+fn settling(looks: u32) -> Phase {
+    let stage = Stage::Asked { since: at(100), tries: 1 };
+    Phase::Settling { tries: 1, maybe_sent: false, draft: name(), error: "No answer.".to_owned(), looks, stage }
+}
+
+#[test]
+fn a_draft_whose_sending_went_unanswered_is_looked_for_until_a_look_tells() {
+    let (phase, effect) = stepped(sending_draft(1, false), Event::Failed(lost("No answer."), at(0)));
+    assert_eq!((effect, phase.due()), (Effect::Changed, Some(at(5))));
+    assert!(phase.maybe_sent() && phase.has_failed() && !phase.takes_requests());
+    assert_eq!(phase.draft(), Some(&name()));
+    assert_eq!(stepped(phase.clone(), Event::Tick(at(4))).1, Effect::None, "not yet");
+    let (asked, effect) = stepped(phase, Event::Tick(at(5)));
+    assert_eq!((effect, asked.due()), (Effect::HandOver, None), "its server is asked");
+
+    assert_eq!(stepped(asked.clone(), Event::Sent).1, Effect::Delivered, "it says that it went");
+    assert_eq!(stepped(asked, Event::Found).1, Effect::Delivered, "or a sync brings it");
+}
+
+/// When `look`, found each time, settles a message lost at 0, and what it then is.
+fn settled_by(look: Look) -> (i64, Phase) {
+    let (mut phase, _) = stepped(sending_draft(1, false), Event::Failed(lost("No answer."), at(0)));
+    while let Phase::Settling { .. } = phase {
+        let now = phase.due().unwrap();
+        assert_eq!(step(&mut phase, Event::Tick(now)), Effect::HandOver);
+        assert_eq!(step(&mut phase, Event::Looked(look, now)), Effect::Changed);
+        if !matches!(phase, Phase::Settling { .. }) {
+            return (now.duration_since(at(0)).as_secs(), phase);
+        }
+    }
+    unreachable!("it was being settled")
+}
+
+#[test]
+fn a_draft_still_there_a_minute_on_is_sent_again_by_the_same_name() {
+    let (seconds, phase) = settled_by(Look::Draft);
+    assert_eq!(seconds, 65);
+    assert!(!phase.maybe_sent(), "it didn’t go");
+    let due = phase.due().unwrap();
+    assert_eq!(stepped(phase, Event::Tick(due)), (sending_draft(2, false), Effect::HandOver));
+}
+
+#[test]
+fn a_message_found_nowhere_for_ten_minutes_waits_for_the_person() {
+    let (seconds, phase) = settled_by(Look::Nothing);
+    assert_eq!(seconds, 605);
+    let error = "No answer.".to_owned();
+    let left = Left::Spoiled(name());
+    assert_eq!(phase, Phase::Unsent { tries: 1, error, maybe_sent: true, left: left.clone() });
+    assert_eq!(
+        stepped(phase, Event::SendNow).0,
+        preparing(2, true, left),
+        "looked for once more before it is made anew"
+    );
+}
+
+#[test]
+fn a_message_its_server_is_at_is_given_a_day() {
+    let (seconds, phase) = settled_by(Look::Going);
+    assert!((23 * 3600..25 * 3600).contains(&seconds), "{seconds}");
+    assert!(matches!(phase, Phase::Unsent { maybe_sent: true, .. }), "never sent again beside it: {phase:?}");
+}
+
+#[test]
+fn a_look_that_couldnt_be_made_tells_nothing_and_is_made_again_once_the_way_is_open() {
+    let (offline, _) = stepped(settling(4), Event::Looked(Look::Unanswered, at(100)));
+    assert!(matches!(offline, Phase::Settling { looks: 4, .. }), "{offline:?}");
+    assert_eq!(offline.due(), Some(at(115)));
+    let (hurried, _) = stepped(offline, Event::Hurry(at(101)));
+    assert_eq!(hurried.due(), Some(at(101)));
+
+    let (told, _) = stepped(settling(0), Event::Looked(Look::Nothing, at(100)));
+    assert_eq!(stepped(told.clone(), Event::Hurry(at(101))), (told, Effect::None), "it waits for its server");
+    assert_eq!(stepped(held(), Event::Looked(Look::Draft, at(100))).1, Effect::None);
+}
+
+#[test]
+fn what_was_being_put_together_as_ore_closed_goes_on_and_what_was_being_sent_is_looked_for() {
+    let reopened = |phase: Phase| phase.reopened();
+    let first = reopened(preparing(1, false, Left::Nothing));
+    assert!(!first.maybe_sent(), "it certainly hadn’t gone");
+    let due = first.due().unwrap();
+    assert_eq!(
+        stepped(first, Event::Tick(due.max(at(0)))).0,
+        preparing(2, false, Left::Unnamed),
+        "one may have been made"
+    );
+    let left = reopened(preparing(2, false, Left::Spoiled(name())));
+    assert_eq!(left.draft(), Some(&name()), "what it was to take away first, it still is");
+
+    let sent = reopened(sending_draft(1, false));
+    let Phase::Settling { ref draft, looks: 0, ref error, .. } = sent else { panic!("it may have gone: {sent:?}") };
+    assert_eq!((draft, error.as_str()), (&name(), "Ore closed before the server answered."));
+    assert_eq!(stepped(sent, Event::Tick(at(0))).1, Effect::HandOver, "at once");
+
+    let looked_for = reopened(settling(2));
+    assert!(matches!(looked_for, Phase::Settling { looks: 2, .. }) && looked_for.due() == Some(at(100)));
+}
+
+#[test]
+fn a_message_leaves_what_its_server_may_have_of_it_unless_that_went() {
+    assert_eq!(held().leaves(), Left::Nothing);
+    assert_eq!(retrying().leaves(), Left::Nothing);
+    assert_eq!(preparing(1, false, Left::Nothing).leaves(), Left::Unnamed, "one may be made of it yet");
+    assert_eq!(sending_draft(1, false).leaves(), Left::Nothing);
+    assert_eq!(settling(0).leaves(), Left::Nothing);
 }

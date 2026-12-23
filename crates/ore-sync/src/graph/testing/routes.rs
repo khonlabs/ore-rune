@@ -1,5 +1,5 @@
 //! (Tests only.) What the Outlook in memory answers each request: folders, messages and their
-//! changes, drafts and mail made from RFC 5322 source, files added to messages and upload sessions,
+//! changes, drafts made from RFC 5322 source, files added to messages and upload sessions,
 //! and batches of requests, answered out of order, as Graph answers them. A request carries at
 //! most 4 MiB, and a batch at most 20 requests.
 
@@ -14,7 +14,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 use serde_json::{Value, json};
 
 use super::describing::Asked;
-use super::{DUMPSTER, File, JSON, Kept, Sent, State, UPLOADS, Upload, failing, listing};
+use super::{DUMPSTER, File, JSON, Kept, State, UPLOADS, Upload, failing, listing, sending};
 use crate::graph::api::ROOT;
 
 /// The most bytes a request carries.
@@ -39,7 +39,7 @@ fn made(json: Value) -> Reply {
 }
 
 /// Taken in, with nothing to say (`202 Accepted`).
-fn accepted() -> Reply {
+pub(super) fn accepted() -> Reply {
     Reply { status: 202, body: Vec::new() }
 }
 
@@ -164,10 +164,9 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
             }
         }
         (Method::Post, ["me", "messages", id, "move"]) => move_to(state, id, body),
-        (Method::Post, ["me", "messages", id, "send"]) => send_draft(state, id),
+        (Method::Post, ["me", "messages", id, "send"]) => sending::take_on(state, id),
         (Method::Post, ["me", "messages", id, "attachments"]) => attach(state, id, body),
         (Method::Post, ["me", "messages", id, "attachments", "createUploadSession"]) => open_upload(state, id, body),
-        (Method::Post, ["me", "sendMail"]) => send_mail(state, header(request, "Content-Type"), body),
         _ => refused(400, "BadRequest", "Unsupported segment type."),
     }
 }
@@ -202,31 +201,27 @@ fn dated(source: &[u8]) -> Timestamp {
     HeaderSummary::of_message(source).date.unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
+/// Makes a draft of the RFC 5322 source `body` carries, in `folder`: read.
 fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]) -> Reply {
     let source = match mime(content_type, body) {
         Ok(source) => source,
         Err(refusal) => return refusal,
     };
     let Some(folder) = state.folder_id(folder) else { return not_found() };
-    let received = dated(&source);
-    let kept = Kept { draft: true, ..own(folder, source, received) };
-    let id = state.add(kept);
-    made(state.describe(&id, &Asked::whole()).unwrap())
-}
-
-/// A message of the account's own, made from `source`, in `folder`: read.
-fn own(folder: String, source: Vec<u8>, received: Timestamp) -> Kept {
-    Kept {
+    let kept = Kept {
         folder,
+        received: dated(&source),
         source,
-        received,
         read: true,
         flagged: false,
-        draft: false,
+        draft: true,
+        submitted: false,
         verb: None,
         names_draft: true,
         files: Vec::new(),
-    }
+    };
+    let id = state.add(kept);
+    made(state.describe(&id, &Asked::whole()).unwrap())
 }
 
 /// Deletes message `id`, as from Deleted Items: one deleted already isn't there to be.
@@ -272,30 +267,6 @@ fn move_to(state: &mut State, id: &str, body: &[u8]) -> Reply {
     };
     let Some(folder) = state.folder_id(folder) else { return not_found() };
     if state.file(id, &folder) { made(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
-}
-
-/// Sends the draft `id`, the files added to it with it, and files it in Sent Items.
-fn send_draft(state: &mut State, id: &str) -> Reply {
-    let Some(kept) = state.messages.get(id) else { return not_found() };
-    if !kept.draft {
-        return refused(400, "ErrorInvalidRequest", "Only drafts can be sent.");
-    }
-    state.sent.push(Sent { source: kept.source.clone(), files: kept.files.clone() });
-    state.file(id, "f-sentitems");
-    state.change(id, &["isDraft"], |kept| kept.draft = false);
-    accepted()
-}
-
-/// Sends the message whose source `body` carries, and files a copy in Sent Items.
-fn send_mail(state: &mut State, content_type: Option<&str>, body: &[u8]) -> Reply {
-    let source = match mime(content_type, body) {
-        Ok(source) => source,
-        Err(refusal) => return refusal,
-    };
-    state.sent.push(Sent { source: source.clone(), files: Vec::new() });
-    let received = dated(&source);
-    state.add(own("f-sentitems".to_owned(), source, received));
-    accepted()
 }
 
 fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {

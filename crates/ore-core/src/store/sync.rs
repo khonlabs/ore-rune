@@ -163,6 +163,9 @@ impl MailStore {
         let mut inserted = Vec::new();
         let mut arrived = Vec::new();
         for (mailboxes, header) in upserts {
+            if self.is_outgoing(account, &header, &mailboxes) {
+                continue;
+            }
             let reference = header.reference.clone();
             let has_come = match arrives {
                 true => came.as_ref().is_none_or(|came| came.contains(&reference)),
@@ -189,7 +192,9 @@ impl MailStore {
             }
         }
         for (reference, mailboxes) in placements {
-            self.restate(account, &reference, |copy| copy.mailboxes = mailboxes);
+            if !self.is_yet_to_be_filed(account, &reference, &mailboxes) {
+                self.restate(account, &reference, |copy| copy.mailboxes = mailboxes);
+            }
         }
         for (reference, flags) in changes.flags {
             self.restate(account, &reference, |copy| copy.flags = flags);
@@ -201,7 +206,9 @@ impl MailStore {
             self.recategorize(account, &reference, category);
         }
         for reference in &changes.vanished {
-            if let Some(id) = self.servers.named(account, reference) {
+            if !self.is_yet_to_show(account, reference)
+                && let Some(id) = self.servers.named(account, reference)
+            {
                 self.copy_gone(account, id);
             }
             self.undoom(account, reference);

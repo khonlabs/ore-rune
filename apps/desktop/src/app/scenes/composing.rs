@@ -2,11 +2,11 @@
 
 use jiff::SignedDuration;
 use ore_core::outbox::Failure;
-use ore_core::{Address, Draft, OutboxId, OutgoingAttachment, Phase, Prefill, SaveOutcome, fixture};
+use ore_core::{Address, Draft, OutboxId, OutgoingAttachment, Phase, Prefill, RemoteRef, SaveOutcome, fixture};
 use ore_feature_composer::{self as composer, Request};
 use ore_ui::format;
 
-use super::scene_reading;
+use super::{scene_outlook_account, scene_reading};
 use crate::app::sync::demo;
 use crate::app::{App, Quitting, stamp};
 
@@ -113,6 +113,25 @@ pub(super) fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
         }
     }
     sent
+}
+
+/// A message sent from an Outlook account whose server never said whether it took it: Ore is finding
+/// out.
+pub(super) fn scene_unsettled(s: &mut App) {
+    let now = format::now();
+    let Some(outlook) = scene_outlook_account(s) else { return };
+    let mut draft = Draft::start(s.new_draft_id(), &Prefill::default(), &outlook);
+    draft.to = "Pim <pim@ore.example>".to_owned();
+    draft.subject = "Offsite agenda".to_owned();
+    match s.store.queue(draft, stamp(now), now) {
+        Ok(id) => {
+            s.store.send_due(now);
+            s.store.prepared(id, RemoteRef::new("offsite-agenda"), now);
+            let lost = Failure::Uncertain("The connection closed before Outlook answered.".to_owned());
+            s.store.not_delivered(id, lost, now);
+        }
+        Err(err) => s.report(err),
+    }
 }
 
 /// A draft of the demo account's that its server refused to keep, as one too large to keep.

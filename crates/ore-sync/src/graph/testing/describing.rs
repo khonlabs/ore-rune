@@ -125,6 +125,7 @@ fn properties(kept: &Kept, expand: &str) -> Vec<Value> {
             summary.list_id.clone(),
         ),
         ("Integer 0x0E08", "Integer 0xe08", Some(kept.size().to_string())),
+        ("Integer 0x0E07", "Integer 0xe07", Some(message_flags(kept).to_string())),
         ("Integer 0x1081", "Integer 0x1081", kept.verb.map(|verb| verb.to_string())),
     ];
     let asked = |name: &str| expand.contains(&format!("id eq '{name}'"));
@@ -133,4 +134,9 @@ fn properties(kept: &Kept, expand: &str) -> Vec<Value> {
         .filter(|(name, ..)| asked(name))
         .filter_map(|(_, written, value)| value.map(|value| json!({ "id": written, "value": value })))
         .collect()
+}
+
+/// Where `kept` stands, as Exchange keeps it (PidTagMessageFlags): read, handed in to be sent, not sent.
+fn message_flags(kept: &Kept) -> i64 {
+    i64::from(kept.read) | i64::from(kept.submitted) << 2 | i64::from(kept.draft) << 3
 }

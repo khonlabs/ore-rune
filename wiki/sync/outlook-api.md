@@ -10,7 +10,7 @@ sources:
 
 # การถาม Microsoft Graph
 
-เกี่ยวข้อง: [Microsoft Graph](outlook.md), [Sync ต่อ account](account-sync.md), [Gmail API](gmail.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
+เกี่ยวข้อง: [Microsoft Graph](outlook.md), [ส่งผ่าน Outlook](outlook-sending.md), [Sync ต่อ account](account-sync.md), [Gmail API](gmail.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
 ทุกอย่างที่ Ore ขอ Outlook ไปทาง `Api` เดียว: access token, id ที่ไม่เปลี่ยนเมื่อเมลย้าย (`Prefer: IdType="ImmutableId"`), ประตูที่จำกัดจำนวน
 request และการแปลคำตอบ. session, transport, watch, การดาวน์โหลด และการค้นของ account เดียวกันใช้ `Api` clone เดียวกัน จึงใช้ประตูเดียวกัน
@@ -45,4 +45,5 @@ request และการแปลคำตอบ. session, transport, watch, �
   จึงถามหา Inbox ซึ่งทุก account มี (`Api::stands`) หนึ่งครั้ง: ได้ → ล้มเฉพาะฉบับนั้น ที่เหลือไปต่อ, ไม่ได้ → ทั้ง account ด้วยเหตุผลของคำตอบนั้น.
   เมลเสียฉบับเดียวจึงหยุดทั้ง account ไม่ได้ และผู้ใช้ไม่ถูกขอให้ sign in ใหม่เพราะเมลฉบับเดียว
 - **แต่ละ request ใน batch มีคำตอบของตัวเอง** (`Api::each`): บอกผลทีละฉบับทันทีที่รู้ สิ่งที่ได้คำตอบแล้วจึงไม่หายเมื่อ batch ถัดไปขาด; `batch` ใช้ทางเดียวกันแต่รอครบ
-- **คำขอที่สร้างของ** (`Api::create`: ส่ง, draft, ไฟล์) ขอใหม่เฉพาะเมื่อ Graph บอกว่ายังไม่ได้ทำ (ปัด, ถูกขวาง). ไม่มีคำตอบ หรือ 5xx → `SendError::Uncertain`
+- **คำขอที่ทำซ้ำไม่ได้** (`Api::create`: draft, ไฟล์; `Api::entrust`: สั่งส่ง) ขอใหม่เฉพาะเมื่อ Graph บอกว่ายังไม่ได้ทำ (ปัด, ถูกขวาง). ไม่มีคำตอบ หรือ 5xx → `SendError::Uncertain`.
+  สั่งส่งได้คำตอบอื่นที่ไม่ใช่ 202 (แม้เป็น 2xx) ก็ `Uncertain`: มีแต่ 202 ที่เป็นคำของ Outlook ว่ารับเมลไว้แล้ว

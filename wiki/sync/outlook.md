@@ -5,7 +5,7 @@ sources:
 
 # Outlook ผ่าน Microsoft Graph (`ore_sync::graph`)
 
-เกี่ยวข้อง: [การถาม Microsoft Graph](outlook-api.md), [Sync ต่อ account](account-sync.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
+เกี่ยวข้อง: [การถาม Microsoft Graph](outlook-api.md), [ส่งผ่าน Outlook](outlook-sending.md), [Sync ต่อ account](account-sync.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
 - **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens, timer)` →
   `session()` + `transport()` + `watch()` ที่ใช้ access token และประตูเดียวกัน). ถามอย่างไร รอเมื่อไร และคำตอบแปลว่าอะไร: [การถาม Microsoft Graph](outlook-api.md)
@@ -32,21 +32,7 @@ sources:
     `Refile::To` ต้องมี folder เดียว, label → `Refused`; `DeleteForever` → `permanentDelete`; เมลที่หายข้ามไป, ซ้ำได้ไม่เกินครั้ง
     เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
     (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
-  - `GraphTransport` — ส่งสำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี
-    อะไรต้องทำ); request หนึ่งรับไม่เกิน `MOST_INLINE` (3 MB, base64 แล้วราว 4 MB): ข้อความที่ใหญ่กว่า → ลบ draft ที่การลองครั้งก่อน
-    ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จากข้อความที่ไม่มีไฟล์ (`take_files`) และถ้ายังใหญ่เกินก็ไม่มีรูปที่ HTML แสดง
-    (`take_pictures`, `cid:` ใน HTML คงเดิม), เพิ่มรูปแล้วไฟล์ทีละชิ้น (`attaching::Part`: รูปไปพร้อม `isInline` + `contentId`; ไม่เกิน
-    3 MB ใน request เดียว, ใหญ่กว่า → upload session; ระหว่าง 3 MB กับ `LEAST_UPLOAD` 3 MiB ซึ่งเอกสารของ Outlook ไม่บอกว่านับ
-    หน่วยไหน session ถูกปฏิเสธ → ส่งใน request เดียว) แล้ว `send` draft นั้น; ไปไม่ครบ → ลบ draft (`TurnedBack`), `send` ไม่มีคำตอบ →
-    `Uncertain`, ไม่มีทั้งไฟล์และรูปแล้วยังใหญ่เกิน → `Refused` โดยไม่ถาม Outlook; ไปแล้วคืน id ของ draft นั้น (immutable id: คงเดิม
-    เมื่อ Outlook ย้ายมันไป Sent) เป็นชื่อสำเนา. draft ที่ save ไปทางเดียวกัน
-  - **upload session** (`uploading`) — ทีละ 3.75 MiB ตามลำดับ ไป address ของมันเองโดยไม่มี token ของ account. state machine
-    `Putting` ⇄ `Asking`: ชิ้นที่ขาด, 408, 5xx หรือ 416 (Outlook มีชิ้นนั้นแล้ว: คำตอบครั้งก่อนหาย) → รอ 1, 4, 16 s แล้ว GET address เดิม
-    ถามว่าถึงไหน (`nextExpectedRanges`) และส่งต่อจากตรงนั้น จึงเสียไม่เกินชิ้นเดียว; ได้คืบหน้าเมื่อไหร่เริ่มนับการรอใหม่, ถอยหลังหรือไม่บอก = จบ
-    ทุก upload จึงมีจุดจบ. เอกสารของ Outlook ไม่พูดถึง GET นี้ แต่ session ของ OneDrive มี และ SDK ของ Microsoft เอง (.NET, JS) ทำกับของ
-    Outlook เหมือนกัน; Outlook เขียนชื่อ field ขึ้นต้นด้วยตัวเล็กหรือใหญ่ก็ได้ และเลขมีหรือไม่มี `-` ก็ได้. 401/403/404 = session หมดอายุ → `Unavailable`
-    ลองใหม่ทั้งฉบับทีหลัง. **คำตอบรับชิ้นสุดท้าย (201) เท่านั้นที่แปลว่าไฟล์อยู่ในข้อความ**: คำตอบนั้นหายแล้วถามไม่ได้อีก (session จบ → 404) จึงถือว่าไม่ถึงและ
-    ทำข้อความใหม่ ดีกว่าส่งเมลที่ขาดไฟล์
+  - ส่ง (`GraphTransport`) และ draft ที่ Ore สร้าง รวมไฟล์ใหญ่: [ส่งผ่าน Outlook](outlook-sending.md)
   - ค้น (`searching`) — `SearchQuery` เป็น KQL ใน `$search` (Outlook เรียงใหม่สุดก่อน ไม่เกิน 1,000 ฉบับ): field เป็น property
     (`from:`, `subject:`, `attachment:` …); คำธรรมดาเป็น `(คำ OR recipients:คำ OR attachment:คำ)` เพราะ KQL หาคำที่ไม่บอก property แค่ใน
     [from, subject และ body](https://learn.microsoft.com/graph/search-query-parameter), กลุ่ม OR ในวงเล็บ, ที่ไม่เอาต่อท้ายด้วย `NOT` (ไม่เอาอย่างเดียว → `Refused`), ค่าที่มี
