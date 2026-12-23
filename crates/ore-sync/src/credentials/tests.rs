@@ -23,7 +23,7 @@ fn a_refresh_token_is_read_and_replaced_in_the_store() {
     assert_eq!(token.read(), Err(ServerError::NoCredentials));
     keychain.write(ACCOUNT, &Secret::new("refresh-1")).unwrap();
     assert_eq!(token.read(), Ok(Secret::new("refresh-1")));
-    token.replace(&Secret::new("refresh-2")).unwrap();
+    assert_eq!(token.replace(&Secret::new("refresh-1"), &Secret::new("refresh-2")), Ok(true));
     assert_eq!(token.read(), Ok(Secret::new("refresh-2")));
     assert_eq!(keychain.read(ACCOUNT).unwrap(), Some(Secret::new("refresh-2")));
 }
@@ -35,6 +35,17 @@ fn a_refresh_token_handed_out_once_its_account_is_removed_is_never_kept() {
     keychain.write(ACCOUNT, &Secret::new("refresh-1")).unwrap();
     assert_eq!(token.read(), Ok(Secret::new("refresh-1")), "traded");
     keychain.delete(ACCOUNT).unwrap();
-    assert_eq!(token.replace(&Secret::new("refresh-2")), Err(ServerError::NoCredentials));
+    assert_eq!(token.replace(&Secret::new("refresh-1"), &Secret::new("refresh-2")), Ok(false));
     assert_eq!(keychain.read(ACCOUNT).unwrap(), None, "gone with its account");
+}
+
+#[test]
+fn a_refresh_token_handed_out_once_the_person_signed_in_again_never_takes_the_new_ones_place() {
+    let keychain = Arc::new(MemoryKeychain::new());
+    let token = RefreshToken::new(keychain.clone(), ACCOUNT);
+    keychain.write(ACCOUNT, &Secret::new("refresh-1")).unwrap();
+    assert_eq!(token.read(), Ok(Secret::new("refresh-1")), "traded");
+    keychain.write(ACCOUNT, &Secret::new("signed-in-again")).unwrap();
+    assert_eq!(token.replace(&Secret::new("refresh-1"), &Secret::new("refresh-2")), Ok(false));
+    assert_eq!(token.read(), Ok(Secret::new("signed-in-again")));
 }

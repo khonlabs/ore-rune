@@ -270,7 +270,8 @@ fn labels<H: SettingsHost>(
     options.extend(
         store
             .mailboxes_of(account.id)
-            .filter(|m| m.role == MailboxRole::Custom)
+            // One thrown away since is offered to the filter that files there still, and to no other.
+            .filter(|m| m.role == MailboxRole::Custom && (m.takes_moved_mail() || draft.actions.label == Some(m.id)))
             .map(|m| SelectOption::new(m.id.0.to_string(), m.title().to_owned())),
     );
     if options.len() == 1 {

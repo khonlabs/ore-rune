@@ -3,7 +3,7 @@
 //! someone its account blocks says so over what it says, with the way to unblock them and to move
 //! its conversation to Junk.
 
-use ore_core::{Action, MailIntent, MailboxRole, Message, MessageId};
+use ore_core::{Action, MailIntent, Message, MessageId};
 use ore_ui::{Scheme, icons, space};
 use rune::{El, Tx, row};
 use rune_kit::{Button, Callout, ControlSize, MenuItem};
@@ -51,7 +51,7 @@ pub(crate) fn banner<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme
         .build(k)
         .key(format!("reader-unblock-{}", id.0));
     let mut buttons = row().gap(space::XS).child(unblock);
-    if !store.lies_in(message, MailboxRole::Junk) {
+    if !store.is_junk(message) {
         let junk = Button::new("Move to Junk")
             .control_size(ControlSize::Small)
             .on_press(move |host: &mut H, tx: &mut Tx| host.apply_to_rows(MailIntent::one(Action::MarkJunk, id), tx))

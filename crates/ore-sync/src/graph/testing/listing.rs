@@ -8,16 +8,20 @@
 //! message the folder holds; a later one each message that changed in the folder since, in it still
 //! or `@removed`.
 
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
 use ore_core::Timestamp;
 use serde_json::{Value, json};
 
+use super::describing::Asked;
 use super::finding::finds;
 use super::routes::{Query, Reply, not_found, ok, refused};
-use super::{Kept, State, conversation};
+use super::{Kept, State, What, conversation};
 use crate::graph::api::ROOT;
 
 /// How many messages a page holds when the request doesn't say.
-const PAGE: usize = 10;
+pub(super) const PAGE: usize = 10;
 
 /// The messages in `folder` (the account's, for none) that `query` asks for, newest first.
 pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Query) -> Reply {
@@ -38,7 +42,8 @@ pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Quer
     }
     let conditions: Vec<&str> = filter.split(" and ").filter(|condition| !condition.is_empty()).collect();
     let mut hits: Vec<(&String, &Kept)> = Vec::new();
-    for (id, kept) in &state.messages {
+    let hidden = |kept: &Kept| state.folders.iter().any(|folder| folder.id == kept.folder && folder.hidden);
+    for (id, kept) in state.messages.iter().filter(|(_, kept)| !hidden(kept)) {
         if folder.as_ref().is_some_and(|folder| kept.folder != *folder) {
             continue;
         }
@@ -53,9 +58,14 @@ pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Quer
             hits.push((id, kept));
         }
     }
-    hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
+    if sorted_by == Some("lastModifiedDateTime") {
+        hits.sort_by_key(|(id, _)| Reverse(state.modified(id)));
+    } else {
+        hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
+    }
     let (skip, top) = (query.number("$skip").unwrap_or(0), query.number("$top").unwrap_or(PAGE));
-    let page: Vec<Value> = hits.iter().skip(skip).take(top).filter_map(|(id, _)| state.describe(id)).collect();
+    let asked = Asked::by(query);
+    let page: Vec<Value> = hits.iter().skip(skip).take(top).filter_map(|(id, _)| state.describe(id, &asked)).collect();
     let mut answer = json!({ "value": page });
     if skip + top < hits.len() {
         answer["@odata.nextLink"] = json!(format!("{ROOT}{path}?{}", query.with("$skip", &(skip + top).to_string())));
@@ -69,6 +79,7 @@ fn meets_condition(condition: &str, kept: &Kept) -> Option<bool> {
     let (field, operator, value) = (words.next()?, words.next()?, words.next()?);
     let literal = || value.strip_prefix('\'').and_then(|value| value.strip_suffix('\'')).map(|v| v.replace("''", "'"));
     match (field, operator) {
+        ("receivedDateTime", "lt") => Some(kept.received < value.parse::<Timestamp>().ok()?),
         ("receivedDateTime", "le") => Some(kept.received <= value.parse::<Timestamp>().ok()?),
         ("receivedDateTime", "ge") => Some(kept.received >= value.parse::<Timestamp>().ok()?),
         ("isRead", "eq") => Some(kept.read == value.parse::<bool>().ok()?),
@@ -97,49 +108,128 @@ fn unquoted(search: &str) -> String {
     text
 }
 
+/// Where a page of a delta round is: the change the round goes on from, the one it reads up to, the
+/// message the page before ended with, and the fields the round was started for, which a link keeps.
+struct Place {
+    since: u64,
+    upto: u64,
+    after: Option<String>,
+    fields: Option<String>,
+}
+
+impl Place {
+    /// Where `token` of a link says, `now` being the last change; none for a token Graph wouldn't read.
+    fn of(token: &str, now: u64) -> Option<Self> {
+        let mut parts = token.splitn(4, '.');
+        let since = parts.next()?.parse().ok()?;
+        let upto = parts.next()?;
+        let after = parts.next().filter(|after| !after.is_empty()).map(str::to_owned);
+        let fields = parts.next().filter(|fields| !fields.is_empty()).map(str::to_owned);
+        Some(Self { since, upto: if upto == "-" { now } else { upto.parse().ok()? }, after, fields })
+    }
+
+    /// The change its round started from: a first round, which goes on from none, from the last there was.
+    fn started(&self) -> u64 {
+        if self.since == 0 { self.upto } else { self.since }
+    }
+}
+
 /// The page of a delta round of `folder` that `query` goes on from, of `page` entries at most.
 pub(super) fn delta(state: &State, folder: &str, query: &Query, page: Option<usize>) -> Reply {
     let Some(folder) = state.folder_id(folder) else { return not_found() };
-    let token = |name: &str| query.get(name).map(|token| token.split('.').map(str::parse::<u64>).collect::<Vec<_>>());
-    let (since, upto, offset) = match (token("$deltatoken").as_deref(), token("$skiptoken").as_deref()) {
-        (Some([Ok(since)]), None) => (*since, state.seq, 0),
-        (None, Some([Ok(since), Ok(upto), Ok(offset)])) => (*since, *upto, *offset as usize),
-        (None, None) => (0, state.seq, 0),
-        _ => return refused(400, "syncStateInvalid", "The delta token is malformed."),
-    };
-    let started = if since > 0 { since } else { upto };
-    if query.get("$deltatoken").or(query.get("$skiptoken")).is_some() && started < state.forgotten {
-        return refused(410, "syncStateNotFound", "The sync state generation is not found.");
+    if query.get("$expand").is_some() {
+        return refused(400, "RequestBroker--ParseUri", "Parsing OData Select and Expand failed.");
     }
-    let entries: Vec<Value> = if since == 0 {
-        state
-            .messages
-            .iter()
-            .filter(|(_, kept)| kept.folder == folder)
-            .filter_map(|(id, _)| state.describe(id))
-            .collect()
-    } else {
-        let mut ids: Vec<&str> = Vec::new();
-        for change in state.changes.iter().filter(|change| change.seq > since && change.seq <= upto) {
-            if change.folders.contains(&folder) {
-                ids.retain(|id| *id != change.id);
-                ids.push(&change.id);
+    let place = match query.get("$deltatoken").or(query.get("$skiptoken")) {
+        Some(token) => match Place::of(token, state.seq) {
+            Some(place) if place.started() < state.forgotten => {
+                return refused(410, "syncStateNotFound", "The sync state generation is not found.");
             }
-        }
-        ids.iter()
-            .map(|id| match state.messages.get(*id).filter(|kept| kept.folder == folder) {
-                Some(_) => state.describe(id).unwrap(),
-                None => json!({ "id": id, "@removed": { "reason": "deleted" } }),
-            })
-            .collect()
+            Some(place) => place,
+            None => return refused(400, "syncStateInvalid", "The delta token is malformed."),
+        },
+        None => Place { since: 0, upto: state.seq, after: None, fields: query.get("$select").map(str::to_owned) },
     };
-    let size = page.unwrap_or(PAGE);
-    let link = format!("{ROOT}/me/mailFolders/{folder}/messages/delta");
-    let mut answer = json!({ "value": entries.iter().skip(offset).take(size).collect::<Vec<_>>() });
-    if offset + size < entries.len() {
-        answer["@odata.nextLink"] = json!(format!("{link}?$skiptoken={since}.{upto}.{}", offset + size));
+    let Place { since, upto, after, fields } = place;
+    let selected = fields.clone().map(|fields| Query::selecting(&fields)).unwrap_or_default();
+    let asked = Asked::by(&selected);
+    let said = |id: &str| {
+        if since == 0 { state.describe(id, &asked) } else { entry(state, &folder, id, since, upto, &asked) }
+    };
+    // What leaves or is gone as the round is read shifts no other onto a page already read.
+    let named = if since == 0 {
+        named_first(state, &folder, after.as_deref())
     } else {
-        answer["@odata.deltaLink"] = json!(format!("{link}?$deltatoken={upto}"));
-    }
+        named_since(state, since, upto, after.as_deref())
+    };
+    let mut entries = named.into_iter().filter_map(|id| said(id).map(|entry| (id, entry)));
+    let asked_for = page.unwrap_or(PAGE);
+    let size = state.delta_page.map_or(asked_for, |most| most.min(asked_for));
+    let page: Vec<(&str, Value)> = entries.by_ref().take(size).collect();
+    let link = format!("{ROOT}/me/mailFolders/{folder}/messages/delta");
+    let fields = fields.unwrap_or_default();
+    let last = page.last().map(|(id, _)| *id).filter(|_| entries.next().is_some());
+    let next = match last {
+        Some(last) => ("@odata.nextLink", format!("{link}?$skiptoken={since}.{upto}.{last}.{fields}")),
+        None => ("@odata.deltaLink", format!("{link}?$deltatoken={upto}.-..{fields}")),
+    };
+    let mut answer = json!({ "value": page.into_iter().map(|(_, entry)| entry).collect::<Vec<_>>() });
+    answer[next.0] = json!(next.1);
     ok(answer)
+}
+
+/// The messages in `folder` a first round names past `after`, by their ids.
+fn named_first<'s>(state: &'s State, folder: &str, after: Option<&str>) -> Vec<&'s str> {
+    let in_folder = state.messages.iter().filter(|(_, kept)| kept.folder == folder).map(|(id, _)| id.as_str());
+    let mut ids: Vec<&str> = in_folder.filter(|id| after.is_none_or(|after| *id > after)).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// The messages changed after change `since` and up to `upto`, past `after`, the last changed last.
+fn named_since<'s>(state: &'s State, since: u64, upto: u64, after: Option<&str>) -> Vec<&'s str> {
+    let mut ids: Vec<&str> = Vec::new();
+    for change in state.changes.iter().filter(|change| change.seq > since && change.seq <= upto) {
+        ids.retain(|id| *id != change.id);
+        ids.push(&change.id);
+    }
+    let start = after.and_then(|after| ids.iter().position(|id| *id == after)).map_or(0, |at| at + 1);
+    ids.split_off(start)
+}
+
+/// What a round of `folder` from change `since` up to `upto` says of message `id`, asked for what
+/// `asked` says: that it is gone, when it left, even if it is back; its reading alone, when nothing
+/// else of it changed; nothing, when nothing asked for did.
+fn entry(state: &State, folder: &str, id: &str, since: u64, upto: u64, asked: &Asked) -> Option<Value> {
+    let (mut came, mut left, mut fields) = (false, false, BTreeSet::new());
+    for change in state.changes.iter().filter(|change| change.id == id && change.seq > since && change.seq <= upto) {
+        match &change.what {
+            What::Came { folder: to } => came |= to == folder,
+            What::Left { from, to } => {
+                left |= from == folder;
+                came |= to.as_deref() == Some(folder);
+            }
+            What::Fields { folder: at, fields: changed } if at == folder => fields.extend(changed.iter().copied()),
+            What::Fields { .. } => {}
+        }
+    }
+    if left {
+        return Some(json!({ "id": id, "@removed": { "reason": "deleted" } }));
+    }
+    if came {
+        return state.describe(id, asked);
+    }
+    let reads = fields.remove("isRead");
+    // Whatever else changed of it, its version did.
+    if !fields.is_empty() {
+        fields.insert("changeKey");
+        fields.insert("lastModifiedDateTime");
+    }
+    if fields.iter().any(|field| asked.names(field)) {
+        return state.describe(id, asked);
+    }
+    (reads && asked.names("isRead")).then(|| {
+        let read = state.messages.get(id).is_some_and(|kept| kept.read);
+        json!({ "@odata.type": "#microsoft.graph.message", "id": id, "isRead": read })
+    })
 }

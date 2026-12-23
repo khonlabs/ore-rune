@@ -1,7 +1,7 @@
 use ore_core::{
-    Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, Hold, MailIntent, MailStore, MailboxRole,
-    MessageId, Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, Stage, SyncScope,
-    Timestamp, Upload, Work, fixture,
+    Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, DraftVersion, Hold, MailIntent, MailStore,
+    MailboxRole, MessageId, Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, SavedCopy,
+    Stage, SyncScope, Timestamp, Upload, UploadTry, Work, fixture,
 };
 
 use crate::tests::{HOME, as_left_by, delete_forever, header, remote, saved, synced};
@@ -77,6 +77,11 @@ fn uploading() -> (MailStore, MessageId, MessageId) {
     (store, one, two)
 }
 
+/// A try at uploading HOME's draft "D-1", by the Message-ID its copy went with.
+fn tried(message_id: &str) -> UploadTry {
+    UploadTry { account: HOME, draft: DraftId::new("D-1"), message_id: message_id.to_owned() }
+}
+
 fn rows(db: &Database, table: &str) -> i64 {
     db.connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap()
 }
@@ -121,7 +126,13 @@ fn what_a_server_has_done_leaves_nothing_behind() {
 
     let calls = store.claim(HOME, at(5));
     assert!(calls.is_empty(), "both were asked already");
-    let asked = |work: Work, name: &str| Call { account: HOME, work, references: vec![RemoteRef::new(name)], tries: 1 };
+    let asked = |work: Work, name: &str| Call {
+        account: HOME,
+        work,
+        references: vec![RemoteRef::new(name)],
+        from: None,
+        tries: 1,
+    };
     let moved = store.request(named(&store, HOME, "1")).unwrap().change.clone();
     let moved = moved.named(|mailbox| store.mailbox(*mailbox)?.remote.clone()).unwrap();
     store.answer(&asked(Work::Change(moved), "1"), Outcome::Done { renamed: Vec::new() }, at(6));
@@ -165,12 +176,45 @@ fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
     let w1 = named(&store, WORK, "w1");
     delete_forever(&mut store, w1, at(0));
     store.claim(WORK, at(0));
-    let deleted = Call { account: WORK, work: Work::DeleteForever, references: vec![RemoteRef::new("w1")], tries: 1 };
+    let deleted =
+        Call { account: WORK, work: Work::DeleteForever, references: vec![RemoteRef::new("w1")], from: None, tries: 1 };
     store.answer(&deleted, Outcome::Done { renamed: Vec::new() }, at(1));
 
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().doomed, vec![(WORK, RemoteRef::new("w1"), Deletion::Trashed { since: at(1) })]);
+}
+
+#[test]
+fn the_copy_of_a_draft_let_go_of_is_remembered_in_the_version_last_known() {
+    let (mut store, _, _) = uploading();
+    let version = DraftVersion::new("CQAAABYA").saying("7f");
+    let copy = SavedCopy { version: Some(version.clone()), ..RemoteRef::new("d2").into() };
+    let save = store.claim_saves(HOME, at(15)).remove(0);
+    store.answer_save(&save, SaveOutcome::Saved(copy), at(16));
+    store.discard_draft(&DraftId::new("D-2"), None, at(17));
+    let mut db = Database::in_memory().unwrap();
+    let changes = store.take_changes();
+    db.save(&changes).unwrap();
+
+    let loaded = db.load().unwrap();
+    let let_go = Deletion::letting_go(Some(version.clone()), at(17));
+    assert_eq!(loaded.doomed, [(HOME, RemoteRef::new("d2"), let_go)]);
+    assert_eq!(loaded.doomed, saved(&changes).doomed);
+    let calls = MailStore::restore(loaded).unwrap().claim(HOME, at(17));
+    assert_eq!(calls.iter().map(|call| &call.work).collect::<Vec<_>>(), [&Work::LetGo(Some(version))]);
+}
+
+/// What an older Ore wrote down to delete is deleted, as it was going to be.
+#[test]
+fn a_file_from_before_copies_were_let_go_of_deletes_what_it_was_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    Database::open(&path).unwrap().save(&asking().take_changes()).unwrap();
+    as_left_by(&path, 35);
+    let doomed = Database::open(&path).unwrap().load().unwrap().doomed;
+    let asked = Deletion::Asked(Stage::Asked { since: at(5), tries: 1 });
+    assert_eq!(doomed, [(HOME, RemoteRef::new("2"), asked)]);
 }
 
 #[test]
@@ -215,7 +259,8 @@ fn a_draft_whose_upload_may_have_left_a_copy_is_remembered_until_none_may_have()
     let changes = store.take_changes();
     db.save(&changes).unwrap();
     let loaded = db.load().unwrap();
-    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))], "gone since, its answer is yet to come");
+    let message_id = fixture::stamp(at(0)).message_id("me@home.example");
+    assert_eq!(loaded.strays, [(tried(&message_id), at(5))], "gone since, its answer is yet to come");
     assert_eq!(loaded.strays, saved(&changes).strays);
 
     let mut store = MailStore::restore(loaded).unwrap();
@@ -233,7 +278,31 @@ fn a_file_from_before_strays_were_kept_takes_those_its_uploads_may_have_left() {
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     as_left_by(&path, 32);
     let loaded = Database::open(&path).unwrap().load().unwrap();
-    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))]);
+    assert_eq!(loaded.strays, [(tried(""), at(5))]);
+}
+
+/// Of a draft with one row for all its tries, the last alone is known, and not by which Message-ID.
+#[test]
+fn a_file_from_before_each_try_was_told_apart_keeps_what_it_knew_to_be_in_doubt() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, _, _) = uploading();
+    store.discard_draft(&DraftId::new("D-2"), None, at(11));
+    store.lose_answers(HOME, at(12));
+    assert_eq!(store.claim_saves(HOME, at(60)).len(), 1);
+    let mut db = Database::open(&path).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "stray"), 2, "each try's");
+    drop(db);
+    as_left_by(&path, 35);
+
+    let mut db = Database::open(&path).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.strays, [(tried(""), at(60))]);
+    let mut store = MailStore::restore(loaded).unwrap();
+    store.settle_strays(HOME, &SyncScope::Account, at(4_000));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "stray"), 0);
 }
 
 #[test]
@@ -268,7 +337,7 @@ fn a_draft_its_server_has_or_that_went_leaves_no_upload_behind() {
     assert_eq!(rows(&db, "upload"), 2);
 
     let save = store.claim_saves(HOME, at(15)).remove(0);
-    store.answer_save(&save, SaveOutcome::Saved(RemoteRef::new("d2")), at(16));
+    store.answer_save(&save, SaveOutcome::Saved(RemoteRef::new("d2").into()), at(16));
     store.discard_draft(&DraftId::new("D-1"), Some(one), at(17));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "upload"), 0);

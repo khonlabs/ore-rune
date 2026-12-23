@@ -1,7 +1,9 @@
+use std::time::Duration;
+
 use ore_core::ServerError;
 use serde_json::{Value, json};
 
-use super::{Answer, Item, read, write};
+use super::{Item, read, write};
 
 #[test]
 fn each_request_is_named_by_where_it_is_and_one_that_could_send_something_always_does() {
@@ -29,15 +31,16 @@ fn each_request_is_named_by_where_it_is_and_one_that_could_send_something_always
 #[test]
 fn answers_come_back_in_the_order_asked_whatever_order_graph_gave_them() {
     let body = json!({ "responses": [
-        { "id": "1", "status": 404, "body": { "error": { "code": "ErrorItemNotFound" } } },
+        { "id": "1", "status": 429, "headers": { "retry-after": "9" },
+          "body": { "error": { "code": "ApplicationThrottled" } } },
         { "id": "0", "status": 204 },
     ]});
 
     let answers = read(body.to_string().as_bytes(), 2).unwrap();
 
-    assert_eq!(answers[0], Answer { status: 204, body: Vec::new() });
-    assert_eq!(answers[1].status, 404);
-    assert_eq!(serde_json::from_slice::<Value>(&answers[1].body).unwrap()["error"]["code"], "ErrorItemNotFound");
+    assert_eq!((answers[0].status, answers[0].retry_after, answers[0].body.len()), (204, None, 0));
+    assert_eq!((answers[1].status, answers[1].retry_after), (429, Some(Duration::from_secs(9))));
+    assert_eq!(serde_json::from_slice::<Value>(&answers[1].body).unwrap()["error"]["code"], "ApplicationThrottled");
 }
 
 #[test]

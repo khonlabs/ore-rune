@@ -27,7 +27,7 @@ use super::avatars::{DemoLogos, LogoSource, WebLogos};
 use super::notify::{MemoryNotifier, Notifier, SystemNotifier};
 use super::phone::{Dialer, MemoryDialer, SystemDialer};
 use super::signing_in::{Browser, Network, Nowhere, OnWeb, SignIn};
-use super::sync::{Providers, Servers};
+use super::sync::{Providers, Servers, WorkerTimer};
 use super::{APP_ID, Folders};
 
 pub(crate) struct Outside {
@@ -66,7 +66,7 @@ impl Outside {
             servers: Box::new(Providers::reaching(keychain.clone(), clients.clone(), web.clone())),
             keychain,
             sign_in: Arc::new(Network),
-            on_web: Arc::new(Browser::new(clients, web.clone())),
+            on_web: Arc::new(Browser::new(clients, web.clone(), Arc::new(WorkerTimer::start()))),
             logos: Arc::new(WebLogos::new(web.clone())),
             web: web.clone(),
             folders,

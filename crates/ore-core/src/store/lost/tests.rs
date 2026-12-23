@@ -99,7 +99,7 @@ fn a_copy_left_by_an_upload_whose_answer_was_lost_goes_with_its_draft() {
     let calls = store.claim(HOME, at(60));
     assert_eq!(
         calls.iter().map(|call| (&call.work, call.references.as_slice())).collect::<Vec<_>>(),
-        [(&Work::DeleteForever, [reference("d1")].as_slice())]
+        [(&Work::LetGo(None), [reference("d1")].as_slice())]
     );
 }
 

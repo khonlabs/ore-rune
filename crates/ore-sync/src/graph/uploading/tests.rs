@@ -40,7 +40,7 @@ impl Http for Shaky {
             Mishap::Lost => broken(),
             Mishap::Unheard => self.graph.send(request).and_then(|_| broken()),
             Mishap::Answered(status, body) => {
-                Ok(Response { status, content_type: None, body: body.as_bytes().to_vec() })
+                Ok(Response { status, content_type: None, retry_after: None, body: body.as_bytes().to_vec() })
             }
         }
     }

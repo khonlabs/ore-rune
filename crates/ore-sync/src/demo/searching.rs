@@ -73,7 +73,7 @@ impl Server {
             SearchArea::Anywhere => true,
             SearchArea::AllMail => !filed
                 .iter()
-                .any(|id| self.mailboxes.iter().any(|mailbox| mailbox.id == *id && mailbox.role.is_discarded())),
+                .any(|id| self.mailboxes.iter().any(|mailbox| mailbox.id == *id && mailbox.discarded().is_some())),
             SearchArea::Mailboxes(ids) => filed.iter().any(|id| ids.contains(id)),
         }
     }

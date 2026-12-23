@@ -8,6 +8,8 @@ use crate::{
     Scope, SyncScope, Unsendable, outbox::Failure,
 };
 
+pub(in crate::store) mod by_draft;
+
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(fixture::DAY0.as_second() + seconds).unwrap()
 }
@@ -123,7 +125,7 @@ fn messages_go_once_their_hold_ends_oldest_first() {
 
     assert!(store.send_due(at(2)).is_empty());
     assert_eq!(store.send_due(at(5)), [first, second], "in the order they were sent");
-    assert_eq!(phase(&store, first), Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(phase(&store, first), Phase::Sending { tries: 1, maybe_sent: false, draft: None });
     assert_eq!(store.outbox_due(), None, "both on their way");
     assert!(store.send_due(at(99)).is_empty(), "each handed over once");
 }
@@ -137,10 +139,10 @@ fn closing_starts_every_held_message_on_its_way_and_no_other() {
     store.take_changes();
 
     assert_eq!(store.send_held(), [first, second], "in the order they were sent");
-    assert_eq!(phase(&store, first), Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(phase(&store, first), Phase::Sending { tries: 1, maybe_sent: false, draft: None });
     assert_eq!(
         phase(&store, sending_id),
-        Phase::Sending { tries: 1, maybe_sent: false },
+        Phase::Sending { tries: 1, maybe_sent: false, draft: None },
         "already on its way, not handed over again"
     );
     let kept: Vec<OutboxId> = store.take_changes().queued().map(|queued| queued.id).collect();
@@ -290,7 +292,13 @@ fn a_try_that_fails_for_now_is_made_again_when_due() {
     assert!(store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6)));
     assert_eq!(
         phase(&store, id),
-        Phase::Retrying { at: at(21), tries: 1, error: "No connection.".to_owned(), maybe_sent: false }
+        Phase::Retrying {
+            at: at(21),
+            tries: 1,
+            error: "No connection.".to_owned(),
+            maybe_sent: false,
+            left: Left::Nothing
+        }
     );
     assert_eq!(store.outbox_due(), Some(at(21)));
     let kept: Vec<Phase> = store.take_changes().queued().map(|q| q.phase.clone()).collect();
@@ -298,7 +306,7 @@ fn a_try_that_fails_for_now_is_made_again_when_due() {
 
     assert!(store.send_due(at(20)).is_empty());
     assert_eq!(store.send_due(at(21)), [id]);
-    assert_eq!(phase(&store, id), Phase::Sending { tries: 2, maybe_sent: false });
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 2, maybe_sent: false, draft: None });
 }
 
 #[test]
@@ -309,7 +317,7 @@ fn a_message_refused_waits_to_be_sent_again_or_withdrawn() {
     assert!(store.send_due(at(99_999)).is_empty());
 
     assert!(store.send_now(id, at(40)));
-    assert_eq!(phase(&store, id), Phase::Sending { tries: 2, maybe_sent: false });
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 2, maybe_sent: false, draft: None });
     assert!(!store.send_now(id, at(40)), "already on its way");
     assert_eq!(store.withdraw(id), None, "on its way");
 
@@ -357,7 +365,7 @@ fn a_message_scheduled_is_sent_now_or_taken_back_by_the_person() {
     let (draft, _) = reply(&mut store);
     let id = store.schedule(draft.clone(), stamp(), at(3600)).unwrap();
     assert!(store.send_now(id, at(60)));
-    assert_eq!(phase(&store, id), Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 1, maybe_sent: false, draft: None });
     assert_eq!(store.queued(id).unwrap().stamp.date, at(60));
 
     let id = store.schedule(Draft { id: DraftId::new("D-2"), ..draft.clone() }, stamp(), at(3600)).unwrap();

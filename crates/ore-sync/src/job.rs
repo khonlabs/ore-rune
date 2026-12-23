@@ -1,19 +1,20 @@
 //! The work an account's worker does for its syncing: one [`Job`] at a time through the account's
 //! session ([`run`]), what came of it handed back as [`Done`] for the store.
 
+use std::collections::HashSet;
 use std::mem;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SenderAlias, ServerError, SyncScope, SyncState, Work,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SavedCopy, SenderAlias, ServerError, SyncScope, SyncState,
 };
 use ore_mime::builder::{Purpose, build};
 
-use crate::Session;
+use crate::{Answered, Fate, Session};
 
-/// How many tries that end in an answer Ore can't read it takes for one to stand for a refusal: about
-/// half an hour of them, each later than the last, by when whatever stood between Ore and the server
-/// would have passed.
-const TRIES_UNREAD: u32 = 8;
+/// How many tries that end in an answer Ore can't read, or in the server failing at that alone, it takes
+/// for one to stand for a refusal: hours of them, by when whatever stood between Ore and the server, or
+/// ailed the server, would have passed. Giving up undoes what the person did, and trying costs little.
+const TRIES_UNREAD: u32 = 100;
 
 /// How many parts a call the server refused for several messages is asked again in: each message on
 /// its own, for as many as most changes name.
@@ -58,8 +59,8 @@ pub struct Listing {
 /// How the server answered the calls and the drafts handed over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Performed {
-    /// Every call, answered, in the order they were handed over: one refused for some of its messages
-    /// as the calls it was asked again in ([`apart`]).
+    /// Every call, answered, in the order they were handed over: one that came out differently for
+    /// some of its messages as a call for each way it came out, of the messages it did.
     pub answers: Vec<Answer>,
     /// Every draft, answered, in the order they were handed over.
     pub saves: Vec<SaveAnswer>,
@@ -78,7 +79,7 @@ pub struct Reread {
     pub failure: Option<ServerError>,
 }
 
-/// One call, and how the server answered it.
+/// One call, or a part of one, and how the server answered it for every message it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub call: Call,
@@ -90,10 +91,16 @@ pub struct Answer {
 pub enum Reply {
     /// Done, renaming these messages doing so: each name the call gave, with the new one.
     Done(Vec<(RemoteRef, RemoteRef)>),
+    /// The server has the messages no more.
+    Gone,
     /// Not done, for a reason that passes, or not known to be: asked again later.
     Later,
+    /// Not done, the messages having been changed elsewhere since Ore last heard of them: they are read
+    /// back, for what was done with them there to show here and stand against this, or not.
+    Elsewhere { read_back: Option<ReadBack> },
     /// Refused for good, for this reason, or never answered so that Ore could read it. Messages it
-    /// wouldn't delete are read back, so they show here again.
+    /// wouldn't delete are read back, so they show here again, and so are those it refused one by
+    /// one, of which it may have done a part.
     Refused { why: ServerError, read_back: Option<ReadBack> },
 }
 
@@ -107,8 +114,8 @@ pub struct SaveAnswer {
 /// How the server answered a draft's upload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveReply {
-    /// Kept under this name.
-    Saved(RemoteRef),
+    /// Kept, as this copy.
+    Saved(SavedCopy),
     /// Not kept, for a reason that passes, or not known to be: uploaded again later.
     Later,
     /// Refused for good, for this reason, or never answered so that Ore could read it: the draft
@@ -184,48 +191,147 @@ fn list(session: &mut dyn Session) -> Result<Listing, ServerError> {
     Ok(Listing { scopes: session.scopes(&mailboxes), mailboxes, senders })
 }
 
-/// `answers` with each call the server refused for several messages asked again apart, for one message
-/// it won't change not to undo what the person did to the rest: in [`PARTS`] parts, and those refused
-/// among them in parts of their own, down to the messages it won't change. A change it refuses in
-/// every part is refused whatever it names, and isn't asked of each of a thousand messages.
-fn apart(session: &mut dyn Session, answers: Vec<(Call, Reply)>, reach: &mut Reach) -> Vec<(Call, Reply)> {
-    let is_refused = |reply: &Reply| matches!(reply, Reply::Refused { .. });
-    let mut settled = Vec::new();
-    for (call, answer) in answers {
-        if !is_refused(&answer) || call.references.len() == 1 {
-            settled.push((call, answer));
-            continue;
-        }
-        let size = call.references.len().div_ceil(PARTS);
-        let parts = call.references.chunks(size).map(|part| Call { references: part.to_vec(), ..call.clone() });
-        let parts = in_turn(
-            parts.collect(),
-            reach,
-            || Reply::Later,
-            // The server may have done part of it before it refused.
-            |part| reply(session, &Call { tries: part.tries + 1, ..part.clone() }),
-        );
-        if parts.iter().all(|(_, answer)| is_refused(answer)) {
-            settled.push((call, answer));
-        } else {
-            settled.extend(apart(session, parts, reach));
-        }
-    }
-    settled
-}
-
 /// Hands `calls` over in turn, then uploads `saves`, for as long as the server is there to take them
 /// ([`Reach`]).
 fn perform(session: &mut dyn Session, calls: Vec<Call>, saves: Vec<DraftSave>) -> Performed {
     let mut reach = Reach::Held;
-    let answers = in_turn(calls, &mut reach, || Reply::Later, |call| reply(session, call));
-    let answers = apart(session, answers, &mut reach);
+    let answers = calls.into_iter().flat_map(|call| hand_over(session, call, &mut reach)).collect();
     let saves = in_turn(saves, &mut reach, || SaveReply::Later, |save| save_reply(session, save));
     Performed {
-        answers: answers.into_iter().map(|(call, reply)| Answer { call, reply }).collect(),
+        answers,
         saves: saves.into_iter().map(|(save, reply)| SaveAnswer { save, reply }).collect(),
         failure: reach.failure(),
     }
+}
+
+/// Hands `call` over: each way its messages came out, with those that did.
+fn hand_over(session: &mut dyn Session, call: Call, reach: &mut Reach) -> Vec<Answer> {
+    let Asked { mut answers, refused } = ask(session, &call, call.tries, reach);
+    if let Some((rest, why)) = refused {
+        answers.extend(apart(session, rest, why, reach));
+    }
+    answers
+}
+
+/// The answers to `call`, which the server refused as one for `why`, asked again apart, for one message
+/// it won't change not to undo what the person did to the rest: in [`PARTS`] parts, and those refused
+/// among them in parts of their own, down to the messages it won't change. A change it refuses in
+/// every part is refused whatever it names, and isn't asked of each of a thousand messages.
+fn apart(session: &mut dyn Session, call: Call, why: ServerError, reach: &mut Reach) -> Vec<Answer> {
+    if call.references.len() == 1 {
+        return vec![refusal(session, call, why, reach)];
+    }
+    let (mut answers, mut refused) = (Vec::new(), Vec::new());
+    for part in call.references.chunks(call.references.len().div_ceil(PARTS)) {
+        let part = Call { references: part.to_vec(), ..call.clone() };
+        // The server may have done part of it before it refused.
+        let asked = ask(session, &part, part.tries + 1, reach);
+        answers.extend(asked.answers);
+        refused.extend(asked.refused);
+    }
+    if answers.is_empty() {
+        return vec![refusal(session, call, why, reach)];
+    }
+    answers.extend(refused.into_iter().flat_map(|(part, why)| apart(session, part, why, reach)));
+    answers
+}
+
+/// What asking a call came to.
+struct Asked {
+    /// Each way its messages came out, with those that did.
+    answers: Vec<Answer>,
+    /// The messages the server refused as one, when there are any, and why.
+    refused: Option<(Call, ServerError)>,
+}
+
+/// Asks `call` of the server, as its `tries`th try, unless it is out of `reach`.
+fn ask(session: &mut dyn Session, call: &Call, tries: u32, reach: &mut Reach) -> Asked {
+    if let Reach::Lost(_) = reach {
+        return Asked { answers: vec![Answer { call: call.clone(), reply: Reply::Later }], refused: None };
+    }
+    let Answered { each, rest } = session.perform(&Call { tries, ..call.clone() });
+    if !each.is_empty() {
+        reach.heard(None);
+    }
+    reach.heard(rest.as_ref());
+    let told: HashSet<&RemoteRef> = each.iter().map(|(reference, _)| reference).collect();
+    let untold: Vec<RemoteRef> = call.references.iter().filter(|named| !told.contains(named)).cloned().collect();
+    let mut answers: Vec<Answer> = Vec::new();
+    for (reference, fate) in each {
+        sort(&mut answers, call, reference, fate);
+    }
+    let mut answers: Vec<Answer> = answers.into_iter().map(|answer| shown_as_kept(session, answer, reach)).collect();
+    if untold.is_empty() {
+        return Asked { answers, refused: None };
+    }
+    let untold = Call { references: untold, ..call.clone() };
+    match rest {
+        Some(why) if !why.stops_all() && !may_yet_be_read(&why, call.tries) => {
+            Asked { answers, refused: Some((untold, why)) }
+        }
+        _ => {
+            answers.push(Answer { call: untold, reply: Reply::Later });
+            Asked { answers, refused: None }
+        }
+    }
+}
+
+/// Puts the message of `call` that its server calls `reference` among `answers`, by its `fate`: with those
+/// that came out the same way.
+fn sort(answers: &mut Vec<Answer>, call: &Call, reference: RemoteRef, fate: Fate) {
+    let reply = match fate {
+        Fate::Done { renamed } => Reply::Done(renamed.into_iter().map(|new| (reference.clone(), new)).collect()),
+        Fate::Gone => Reply::Gone,
+        Fate::Elsewhere => Reply::Elsewhere { read_back: None },
+        Fate::Refused(why) if may_yet_be_read(&why, call.tries) => Reply::Later,
+        Fate::Refused(why) => Reply::Refused { why, read_back: None },
+    };
+    let is_alike = |answer: &&mut Answer| match (&answer.reply, &reply) {
+        (Reply::Done(_), Reply::Done(_)) => true,
+        (one, other) => one == other,
+    };
+    match answers.iter_mut().find(is_alike) {
+        Some(answer) => {
+            answer.call.references.push(reference);
+            if let (Reply::Done(renamed), Reply::Done(new)) = (&mut answer.reply, reply) {
+                renamed.extend(new);
+            }
+        }
+        None => answers.push(Answer { call: Call { references: vec![reference], ..call.clone() }, reply }),
+    }
+}
+
+/// The answer to `call`, which the server refused as one for `why`. A change it refused so it is taken
+/// to have made no part of.
+fn refusal(session: &mut dyn Session, call: Call, why: ServerError, reach: &mut Reach) -> Answer {
+    let deletes = call.work.deletes();
+    let refused = Answer { call, reply: Reply::Refused { why, read_back: None } };
+    if deletes { shown_as_kept(session, refused, reach) } else { refused }
+}
+
+/// `answer` with the messages it refuses, or that were changed elsewhere, read back, for them to show
+/// here as the server keeps them. What it didn't delete is gone from here until then: until it can be
+/// read back, the deletion is asked again later, and answered so again. A change that can't be is undone
+/// here whole, and what the server made of it comes with a sync.
+fn shown_as_kept(session: &mut dyn Session, answer: Answer, reach: &mut Reach) -> Answer {
+    let Answer { call, reply } = answer;
+    if !matches!(reply, Reply::Refused { .. } | Reply::Elsewhere { .. }) {
+        return Answer { call, reply };
+    }
+    let read = match reach {
+        Reach::Lost(_) => None,
+        Reach::Held | Reach::InDoubt(_) => {
+            let read = read_back(session, &call.references);
+            reach.heard(read.as_ref().err());
+            read.ok()
+        }
+    };
+    let reply = match (reply, read) {
+        (_, None) if call.work.deletes() => Reply::Later,
+        (Reply::Refused { why, .. }, read_back) => Reply::Refused { why, read_back },
+        (_, read_back) => Reply::Elsewhere { read_back },
+    };
+    Answer { call, reply }
 }
 
 /// Reads the messages the server calls by `references` again: all together, and each apart when it
@@ -242,9 +348,22 @@ fn reread(session: &mut dyn Session, references: Vec<RemoteRef>) -> Reread {
         answers = ask(references.iter().map(|reference| vec![reference.clone()]).collect());
     }
     Reread {
-        answers: answers.into_iter().map(|(references, reply)| DoubtAnswer { references, reply }).collect(),
+        answers: answers.into_iter().flat_map(|(references, reply)| told_apart(references, reply)).collect(),
         failure: reach.failure(),
     }
+}
+
+/// The answer `reply` to being asked for the messages `references` names: those it left out, which the
+/// server wouldn't say of now, are asked for again later.
+fn told_apart(references: Vec<RemoteRef>, mut reply: DoubtReply) -> Vec<DoubtAnswer> {
+    let mut left_out = HashSet::new();
+    if let DoubtReply::Read(read_back) = &mut reply {
+        left_out.extend(read_back.changes.iter_mut().flat_map(|changes| mem::take(&mut changes.left_out)));
+    }
+    let (later, told): (Vec<_>, Vec<_>) = references.into_iter().partition(|named| left_out.contains(named));
+    let answers = [(told, reply), (later, DoubtReply::Later)].into_iter();
+    let named = answers.filter(|(references, _)| !references.is_empty());
+    named.map(|(references, reply)| DoubtAnswer { references, reply }).collect()
 }
 
 /// Whether the server is there for the rest of what a job hands over.
@@ -259,13 +378,14 @@ enum Reach {
 }
 
 impl Reach {
-    /// How it stands after `answered`, what the server came to being asked one thing.
-    fn after<R>(self, answered: &Result<R, ServerError>) -> Self {
-        match (self, answered) {
+    /// Notes that the server answered one thing asked of it, or how that failed: a failure that
+    /// doesn't stop everything is an answer.
+    fn heard(&mut self, failure: Option<&ServerError>) {
+        *self = match (mem::replace(self, Self::Held), failure.filter(|why| why.stops_all())) {
             (Self::Lost(why), _) => Self::Lost(why),
-            (_, Ok(_)) => Self::Held,
-            (Self::Held, Err(why @ ServerError::Unavailable(_))) => Self::InDoubt(why.clone()),
-            (Self::Held | Self::InDoubt(_), Err(why)) => Self::Lost(why.clone()),
+            (_, None) => Self::Held,
+            (Self::Held, Some(why @ ServerError::Unavailable(_))) => Self::InDoubt(why.clone()),
+            (Self::Held | Self::InDoubt(_), Some(why)) => Self::Lost(why.clone()),
         }
     }
 
@@ -292,7 +412,7 @@ fn in_turn<T, R>(
             return (item, later());
         }
         let answered = answer(&item);
-        *reach = mem::replace(reach, Reach::Held).after(&answered);
+        reach.heard(answered.as_ref().err());
         (item, answered.unwrap_or_else(|_| later()))
     });
     answered.collect()
@@ -301,8 +421,8 @@ fn in_turn<T, R>(
 /// How the server answers the upload of `save`, built here as its copy; a failure only when it
 /// stops everything.
 fn save_reply(session: &mut dyn Session, save: &DraftSave) -> Result<SaveReply, ServerError> {
-    match session.save_draft(save, &build(&save.copy, Purpose::Draft, save.stamp)) {
-        Ok(reference) => Ok(SaveReply::Saved(reference)),
+    match session.save_draft(save, &build(&save.copy, Purpose::Draft, save.stamp_of_try())) {
+        Ok(copy) => Ok(SaveReply::Saved(copy)),
         Err(error) if error.stops_all() => Err(error),
         Err(error) if may_yet_be_read(&error, save.tries) => Ok(SaveReply::Later),
         Err(why) => Ok(SaveReply::Refused(why)),
@@ -314,26 +434,6 @@ fn save_reply(session: &mut dyn Session, save: &DraftSave) -> Result<SaveReply, 
 /// answered in its place.
 fn may_yet_be_read(error: &ServerError, tries: u32) -> bool {
     matches!(error, ServerError::Garbled(_)) && tries < TRIES_UNREAD
-}
-
-/// How the server answers `call`; a failure only when it stops everything.
-fn reply(session: &mut dyn Session, call: &Call) -> Result<Reply, ServerError> {
-    let why = match session.perform(call) {
-        Ok(renamed) => return Ok(Reply::Done(renamed)),
-        Err(error) if error.stops_all() => return Err(error),
-        Err(error) if may_yet_be_read(&error, call.tries) => return Ok(Reply::Later),
-        Err(why) => why,
-    };
-    if call.work != Work::DeleteForever {
-        return Ok(Reply::Refused { why, read_back: None });
-    }
-    // What the server keeps is gone from here until it is read back: until it can be, the
-    // deletion is asked again later, and refused again.
-    match read_back(session, &call.references) {
-        Ok(read_back) => Ok(Reply::Refused { why, read_back: Some(read_back) }),
-        Err(error) if error.stops_all() => Err(error),
-        Err(_) => Ok(Reply::Later),
-    }
 }
 
 /// What the server says of the messages it calls by `references`, asked for again; a failure only

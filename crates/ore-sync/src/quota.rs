@@ -17,7 +17,7 @@
 //!
 //! If the API turns a request down for asking too much all the same (the person's other copies of Ore
 //! asked meanwhile), every request of the account is held back for a while, as the API asks: a
-//! second at first, twice as long each time in a row ([`Standing::Held`]). The request turned down
+//! second at first, twice as long each time in a row ([`Standing`]). The request turned down
 //! is asked again after the hold, up to [`TRIES`] times in all.
 //!
 //! The quota keeps time by a [`Timer`] the app gives it, and waits on the worker that asks.
@@ -26,15 +26,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use crate::standing::Standing;
+
 /// Units of a quota.
 pub(crate) type Units = u32;
 
 /// How many times a request is asked in all while the API turns it down for asking too much. The
 /// holds before the last try come to half a minute.
 pub(crate) const TRIES: u32 = 6;
-
-/// The longest one refusal holds an account's requests back: past the minute the API counts over.
-const LONGEST_HOLD: Duration = Duration::from_secs(64);
 
 /// How soon a request asks again when what it waits for is only that those before it go, each woken
 /// on its own worker.
@@ -107,17 +106,6 @@ pub(crate) struct Ask {
     units: Units,
 }
 
-/// Whether the API is holding an account's requests back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Standing {
-    /// It takes whatever the budget lets go.
-    Clear,
-    /// It turned down a request that went at or after `since` for asking too much, the `strikes`th
-    /// time in a row: nothing goes before `until`. A request sent since then that the API takes
-    /// clears the hold.
-    Held { since: Duration, until: Duration, strikes: u32 },
-}
-
 /// What happened to an account's allowance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
@@ -146,21 +134,11 @@ pub(crate) fn step(allowance: &mut Allowance, event: Event, now: Duration) -> Ef
     match event {
         Event::Asking(ask) => allowance.take_turn(ask, now),
         Event::Throttled { sent } => {
-            let strikes = match allowance.standing {
-                // It went before this hold began: the hold covers it already.
-                Standing::Held { since, .. } if sent < since => return Effect::Done,
-                Standing::Held { strikes, .. } => strikes.saturating_add(1),
-                Standing::Clear => 1,
-            };
-            allowance.standing = Standing::Held { since: now, until: now + hold(strikes, now), strikes };
+            allowance.standing = allowance.standing.throttled(sent, None, now);
             Effect::Done
         }
         Event::Taken { sent } => {
-            if let Standing::Held { since, .. } = allowance.standing
-                && sent >= since
-            {
-                allowance.standing = Standing::Clear;
-            }
+            allowance.standing = allowance.standing.taken(sent);
             Effect::Done
         }
     }
@@ -183,10 +161,7 @@ impl Allowance {
         while self.spent.front().is_some_and(|&(at, _)| at + self.budget.window <= now) {
             self.spent.pop_front();
         }
-        let wait = match self.standing {
-            Standing::Held { until, .. } if now < until => Some(until - now),
-            Standing::Held { .. } | Standing::Clear => self.wait_for_room(ask, now),
-        };
+        let wait = self.standing.holds(now).or_else(|| self.wait_for_room(ask, now));
         self.waiting.retain(|waiting| waiting.number != ask.number);
         match wait {
             None => {
@@ -221,14 +196,6 @@ impl Allowance {
         // Those before it take all the room there is: they go once what went has left, and it after.
         Some(self.spent.back().map_or(BEAT, |&(at, _)| leaves(at).max(BEAT)))
     }
-}
-
-/// How long the API's `strikes`th refusal in a row, at `now`, holds an account back: a second,
-/// doubling with each, up to [`LONGEST_HOLD`]. Plus part of a second, taken from the moment it
-/// came, so that copies of Ore turned down together don't ask again together.
-fn hold(strikes: u32, now: Duration) -> Duration {
-    let doubled = Duration::from_secs(1 << strikes.saturating_sub(1).min(6));
-    doubled.min(LONGEST_HOLD) + Duration::from_millis(u64::from(now.subsec_millis()))
 }
 
 /// An account's allowance of an API's quota, shared by everything that asks the API on the

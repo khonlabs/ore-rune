@@ -20,7 +20,7 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
   account ไม่มีเมลเก่ากว่าที่ sync อ่านนอก Trash/Junk (`older_mail(AllMail)`), หรือ conversation ไม่มีอะไรให้หา; `take_thread(account,
   cursors, found)` เก็บแต่ละ change set แบบ `take_hits` (ชื่อ mailbox ที่ server ไม่ list → ปฏิเสธทั้งชุด) คืนเมลที่ใหม่ต่อ Ore
 - **`Session::search_thread(thread)`** — change set ที่ไม่มี cursor (ไม่ขยับ scope ไหน และไม่มีเมลไหน "มาถึง"), ไม่ดูใน Trash/Junk,
-  ไม่เปลี่ยนอะไรบน server; เมลที่ sync ยังไม่อ่าน (เมลใหม่) ปล่อยให้ sync; IMAP ให้ชุดละ mailbox ที่เหลือให้ทั้ง account ชุดเดียว
+  ไม่เปลี่ยนอะไรบน server; เมลใหม่ที่ sync ยังไม่อ่านปล่อยให้ sync เว้นแต่ sync บอกได้ทีหลังว่ามันมา (Gmail, Outlook); IMAP ให้ชุดละ mailbox ที่เหลือให้ทั้ง account ชุดเดียว
   - IMAP (`threads`): ไม่มี id ของ conversation จึงหาด้วย Message-ID ของฉบับแรกกับสามฉบับท้าย (`SEARCHED_IDS` = 4) ใน
     Message-ID / In-Reply-To / References (`UID SEARCH` ด้วย `HEADER` ซ้อน OR ทางขวา); ทีละ mailbox ที่ sync อ่าน (เลือกใหม่,
     UIDVALIDITY ต้องตรงกับ cursor) เอาเฉพาะ UID ต่ำกว่าที่ sync อ่านถึงซึ่ง Ore ไม่มี ใหม่สุดไม่เกิน 50 (`MOST`) แล้ว list และกรองด้วย
@@ -28,8 +28,7 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
   - Gmail (`threads`): `GET /threads/{hint}` (`format=full`, เฉพาะ field ของ header) — thread ไม่มีแล้ว (404) → ว่าง; ข้าม
     Spam/Trash และที่ Ore มี (เมลใหม่กว่าที่ sync อ่านถึงก็เอา: sync บอกทีหลังว่ามันมา); ไม่มี hint หรือ cursor ที่ session นี้ไม่ได้เขียน → ไม่ถาม
   - Graph (`threads`): `/me/messages?$filter=conversationId eq '<hint>'` (`$top=100`, ไม่มี `$orderby`: Graph ไม่ยอมเรียงคู่กับ
-    filter นี้) ตามหน้า `@odata.nextLink`; ข้าม folder ที่ไม่แสดง, Junk/Deleted Items, ที่ Ore มี และเมลใหม่ (`reading::is_new`,
-    กฎเดียวกับการค้น); ทั้งการค้นและ conversation ให้ change set ต่อ folder (`reading::by_folder`): sync ของ Outlook อ่านทีละ folder
+    filter นี้) ตามหน้า `@odata.nextLink`; ข้าม folder ที่ไม่แสดงหรือถูกทิ้ง และที่ Ore มี; ทั้งการค้นและ conversation ให้ change set ต่อ folder (`reading::by_folder`): sync ของ Outlook อ่านทีละ folder
     เมลที่เจอจึงต้องอยู่ใน scope ที่ sync จะอ่านต่อจริง (`Doubt::Beside`)
   - demo: เมลที่ Ore ไม่มี, ไม่ใช่เมลใหม่, อยู่นอก Trash/Junk ซึ่ง `related` กับ conversation, เก่าก่อน
 - **สิ่งที่ทำกับทั้ง conversation (`Deed`, `store/deeds`)** — archive ในเครื่องแล้วแต่ฉบับที่ Ore ไม่มียังอยู่ใน Inbox บน server คือ

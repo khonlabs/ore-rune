@@ -21,6 +21,8 @@ use crate::app::sync::{Providers, Revoker, Servers, demo};
 use crate::app::{App, stamp};
 use crate::testing::{self, click, command, press, reading, settle, shift_command, shows, told, window};
 
+mod by_draft;
+
 /// A server that takes every message, or gives the answers it was told to give, one per message.
 /// It sends the mail of every account, and syncs none.
 #[derive(Clone, Default)]
@@ -558,7 +560,7 @@ fn a_message_is_handed_to_its_server_once_the_disk_has_it_on_its_way() {
         app.send(draft);
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false, draft: None });
     assert!(rt.state.mailer.is_idle(), "cut off here, it would go again when Ore opens: it hasn't gone");
 
     rt.update(|app, _| app.disk.let_go(held.take().expect("held up")));
@@ -597,7 +599,7 @@ fn closing_waits_for_a_server_that_keeps_quiet_no_longer_than_it_can() {
     });
 
     // Left on its way: when Ore opens again it waits for the person, as it may have arrived.
-    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false, draft: None });
     assert!(server.taken().is_empty());
     let_go.send(()).unwrap();
 }
@@ -885,7 +887,7 @@ fn a_copy_filed_later_is_of_the_message_that_went_though_its_address_went_since(
         app.store.edit_account(fixture::PERSONAL, aliases(&[])).unwrap();
         let later = format::now() + Duration::from_secs(3600);
         for id in app.store.file_due(later) {
-            app.file_copy(id, later);
+            app.ask_for(id, later);
         }
     });
     settle(&mut rt, &woken);

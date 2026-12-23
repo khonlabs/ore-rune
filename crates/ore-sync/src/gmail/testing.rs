@@ -282,7 +282,8 @@ impl Gmail {
 
     /// Answers every request with `status` and `json` from now on, until [`heal`](Self::heal).
     pub fn fail_with(&self, status: u16, json: &str) {
-        let refusal = Response { status, content_type: Some(JSON.to_owned()), body: json.as_bytes().to_vec() };
+        let refusal =
+            Response { status, content_type: Some(JSON.to_owned()), retry_after: None, body: json.as_bytes().to_vec() };
         self.lock().failure = Some(Failure { meets: Meets::Every, answer: Ok(refusal) });
     }
 
@@ -471,7 +472,12 @@ impl Http for Gmail {
         let signed_in =
             request.headers.iter().any(|(name, value)| *name == "Authorization" && value.starts_with("Bearer token-"));
         if !signed_in {
-            return Ok(Response { status: 401, content_type: Some(JSON.to_owned()), body: b"{}".to_vec() });
+            return Ok(Response {
+                status: 401,
+                content_type: Some(JSON.to_owned()),
+                retry_after: None,
+                body: b"{}".to_vec(),
+            });
         }
         let content_type =
             request.headers.iter().find(|(name, _)| *name == "Content-Type").map(|(_, value)| value.as_str());

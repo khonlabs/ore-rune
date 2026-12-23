@@ -142,12 +142,13 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
         tx.prepare_cached("DELETE FROM mailbox WHERE id = ?1")?.execute([gone])?;
     }
     let mut mailbox = tx.prepare_cached(
-        "INSERT INTO mailbox (id, account, role, name, path, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (id) DO UPDATE SET account = ?2, role = ?3, name = ?4, path = ?5, remote = ?6",
+        "INSERT INTO mailbox (id, account, role, name, path, remote, within) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (id) DO UPDATE SET account = ?2, role = ?3, name = ?4, path = ?5, remote = ?6, within = ?7",
     )?;
     for m in &record.mailboxes {
         let remote = m.remote.as_ref().map(|remote| remote.as_str());
-        mailbox.execute(params![key(m.id.0)?, id, m.role.tag(), m.name, list(&m.path), remote])?;
+        let within = m.within.map(|within| within.tag());
+        mailbox.execute(params![key(m.id.0)?, id, m.role.tag(), m.name, list(&m.path), remote, within])?;
     }
     Ok(())
 }

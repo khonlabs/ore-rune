@@ -1,26 +1,20 @@
 //! The rest of a conversation on Outlook, which names its conversations itself: the messages filed
 //! under the one the conversation's messages carry (`conversationId`) are listed from every folder
-//! at once. Those in folders Ore doesn't show, or in Junk and Trash, are passed over, as a search
-//! of All Mail passes them; so is mail Ore lacks among what sync has read of its folder, which came
-//! since: new mail, sync's to bring.
+//! at once. Those in folders Ore doesn't list, or thrown away, are passed over, as a search of All Mail
+//! passes them. New mail among them is listed too: sync says that it came
+//! ([`ChangeSet::came`]).
 
-use ore_core::{ChangeSet, MailboxRole, RemoteRef, ServerError, ThreadSearch};
+use ore_core::{ChangeSet, RemoteMailbox, RemoteRef, ServerError, ThreadSearch};
 
 use super::api::{Api, Got, Page, literal, query};
-use super::folders::Folders;
 use super::messages::{self, Message};
-use super::reading::{by_folder, is_new};
+use super::reading::by_folder;
 
 /// How many messages one page of the listing holds: more than most conversations.
 const LISTING: &str = "100";
 
-/// What Outlook has of `thread` that Ore lacks, in the `folders` Ore shows: a change set for each
-/// folder it is filed in.
-pub(super) fn search_thread(
-    api: &Api,
-    folders: &Folders,
-    thread: &ThreadSearch,
-) -> Result<Vec<ChangeSet>, ServerError> {
+/// What Outlook has of `thread` that Ore lacks: a change set for each folder it is filed in.
+pub(super) fn search_thread(api: &Api, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
     let Some(id) = thread.hint.as_deref() else {
         return Ok(Vec::new());
     };
@@ -36,22 +30,17 @@ pub(super) fn search_thread(
             Got::Found(page) => page,
             Got::Missing | Got::Expired => break,
         };
-        for message in page.value.iter().filter(|message| is_lacked(message, folders, thread)) {
-            lacked.push(messages::header(message)?);
+        let known = |message: &Message| thread.known.contains(&RemoteRef::new(message.id.as_str()));
+        for message in page.value.iter().filter(|message| !known(message)) {
+            let kept = |mailbox: &&RemoteMailbox| {
+                Some(&mailbox.id) == message.folder().as_ref() && mailbox.discarded().is_none()
+            };
+            let folder = thread.mailboxes.iter().find(kept);
+            lacked.extend(folder.map(|folder| messages::header(message, folder.id.clone())));
         }
         next = page.next_link;
     }
     Ok(by_folder(lacked))
-}
-
-/// Whether `message` is one of the conversation's Ore lacks and is to list: in a folder it shows
-/// but Junk and Trash, and not new mail.
-fn is_lacked(message: &Message, folders: &Folders, thread: &ThreadSearch) -> bool {
-    let Some(folder) = message.folder().filter(|folder| folders.shows(folder)) else { return false };
-    let discarded = matches!(folders.role(&folder), Some(MailboxRole::Junk | MailboxRole::Trash));
-    !discarded
-        && !thread.known.contains(&RemoteRef::new(message.id.as_str()))
-        && !is_new(message, &folder, &thread.cursors)
 }
 
 #[cfg(test)]

@@ -1866,6 +1866,7 @@ dependencies = [
  "ore-net",
  "ore-oauth",
  "ore-smtp",
+ "ore-store",
  "percent-encoding",
  "serde",
  "serde_json",

@@ -31,7 +31,7 @@ fn signed_out_by_google(s: &mut App) {
     if let Err(err) = s.store.add_account(account, Vec::new()) {
         panic!("the demo account doesn’t fit beside the fixture’s: {err}");
     }
-    let revoked = ServerError::SignInRefused("Token has been expired or revoked.".to_owned());
+    let revoked = ServerError::SignInRefused("Google has ended this sign-in.".to_owned());
     let server = scene_demo_account(s, Some(revoked), Here::All);
     s.syncs = Syncs::new(Box::new(AsGmail(server)), s.wake.clone());
 }

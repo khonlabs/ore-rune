@@ -166,6 +166,31 @@ fn a_snooze_holds_while_its_server_keeps_it_archived_and_ends_once_it_is_put_bac
 }
 
 #[test]
+fn snoozed_mail_filed_in_a_folder_elsewhere_stays_there_and_a_label_put_on_it_lets_it_come_back() {
+    let mut store = listed();
+    store.apply_changes(HOME, upserts(inbox(), vec![server::header("1", &["INBOX"], 10)])).unwrap();
+    store.apply_changes(WORK, upserts(SyncScope::Account, vec![server::header("w1", &["INBOX"], 10)])).unwrap();
+    let (one, labelled) = (named(&store, HOME, "1"), named(&store, WORK, "w1"));
+    let until = server::at(3_600);
+    store.apply(&MailIntent::new(Action::Snooze { until }, [one, labelled]), server::at(0)).unwrap();
+    for account in [HOME, WORK] {
+        let calls = store.claim(account, server::at(5));
+        store.answer(&calls[0], Outcome::Done { renamed: Vec::new() }, server::at(6));
+    }
+
+    let placed = |remote: &str, mailbox: &str| ChangeSet {
+        placements: vec![(reference(remote), vec![name(mailbox)])],
+        ..ChangeSet::new(SyncScope::Account)
+    };
+    store.apply_changes(HOME, placed("1", "Projects")).unwrap();
+    store.apply_changes(WORK, placed("w1", "Label_1")).unwrap();
+    assert_eq!((store.snoozed_until(one), store.snoozed_until(labelled)), (None, Some(until)));
+
+    assert_eq!(store.wake_snoozed(until), [labelled]);
+    assert_eq!(store.message(one).unwrap().mailboxes, [mailbox(&store, HOME, "Projects")]);
+}
+
+#[test]
 fn filing_a_conversation_anew_ends_the_snooze_of_what_lies_set_aside_of_it() {
     for action in [Action::Archive, Action::Trash, Action::MarkJunk] {
         let mut store = store();

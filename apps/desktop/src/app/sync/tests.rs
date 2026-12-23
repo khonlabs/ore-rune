@@ -12,7 +12,7 @@ use ore_core::sync::State;
 use ore_core::{
     Account, AccountId, Action, Address, Attachments, Body, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags,
     Header, MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    RemoteRef, SavedCopy, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_composer as composer;
 use ore_feature_settings::Removal;
@@ -22,7 +22,7 @@ use ore_mime::builder::Built;
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
-use ore_sync::{CalendarSession, Session, Transport, Watch};
+use ore_sync::{Answered, CalendarSession, Session, Transport, Watch};
 use ore_ui::format;
 use rune::dirs::AppDirs;
 use rune::{Key, Runtime};
@@ -81,11 +81,11 @@ impl Session for Panics {
         panic!("a bug in the session")
     }
 
-    fn perform(&mut self, _: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, _: &ore_core::Call) -> Answered {
         panic!("a bug in the session")
     }
 
-    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &Built) -> Result<SavedCopy, ServerError> {
         panic!("a bug in the session")
     }
 
@@ -339,7 +339,12 @@ impl Http for Services {
         } else {
             (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#)
         };
-        Ok(Response { status, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
+        Ok(Response {
+            status,
+            content_type: Some("application/json".to_owned()),
+            retry_after: None,
+            body: body.as_bytes().to_vec(),
+        })
     }
 
     fn let_go(&self) {
@@ -806,12 +811,12 @@ impl Session for HookedSession {
         self.session.older(scope, state)
     }
 
-    fn perform(&mut self, call: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, call: &ore_core::Call) -> Answered {
         (self.before)(Errand::Change);
         self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         (self.before)(Errand::SaveDraft);
         self.session.save_draft(save, message)
     }

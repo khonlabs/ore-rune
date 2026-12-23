@@ -4,8 +4,8 @@
 
 use jiff::Timestamp;
 use ore_core::{
-    Category, Directory, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers, SyncScope,
-    Unsubscribe,
+    Category, Directory, Discarded, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers,
+    SyncScope, Unsubscribe,
 };
 
 use crate::Error;
@@ -261,6 +261,25 @@ impl Tagged for MailboxRole {
             "junk" => MailboxRole::Junk,
             "trash" => MailboxRole::Trash,
             "custom" => MailboxRole::Custom,
+            _ => return None,
+        })
+    }
+}
+
+impl Tagged for Discarded {
+    const KIND: &'static str = "place for mail thrown away";
+
+    fn tag(&self) -> &'static str {
+        match self {
+            Discarded::Junk => "junk",
+            Discarded::Trash => "trash",
+        }
+    }
+
+    fn from_tag(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "junk" => Discarded::Junk,
+            "trash" => Discarded::Trash,
             _ => return None,
         })
     }

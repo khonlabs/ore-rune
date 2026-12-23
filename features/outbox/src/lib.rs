@@ -79,7 +79,10 @@ impl Entry<'_> {
             Self::Message(queued) => match queued.phase {
                 Phase::Unsent { .. } => Kind::Unsent,
                 Phase::Scheduled { .. } => Kind::Scheduled,
-                Phase::Held { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => Kind::Trying,
+                Phase::Settling { .. } => Kind::Checking,
+                Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => {
+                    Kind::Trying
+                }
             },
             Self::Draft(_) => Kind::Unsaved,
         }
@@ -93,6 +96,8 @@ enum Kind {
     Unsent,
     /// A draft its server refused, kept here until the person opens or discards it.
     Unsaved,
+    /// A message that may have gone, as Ore finds out.
+    Checking,
     /// A message Ore tries again on its own.
     Trying,
     /// A message waiting for the time the person chose for it.
@@ -105,6 +110,7 @@ impl Kind {
         match self {
             Self::Unsent => ("1 Unsent Message", "Unsent Messages"),
             Self::Unsaved => ("1 Draft Not Saved", "Drafts Not Saved"),
+            Self::Checking => ("1 Message Being Checked", "Messages Being Checked"),
             Self::Trying => ("1 Message Waiting to Send", "Messages Waiting to Send"),
             Self::Scheduled => ("1 Scheduled Message", "Scheduled Messages"),
         }
@@ -112,8 +118,8 @@ impl Kind {
 }
 
 /// What the Outbox lists, most pressing first: the messages waiting for the person, the drafts
-/// their servers refused (newest first), the messages still being tried, then those scheduled, the
-/// soonest first; the rest of the messages in the order they were sent.
+/// their servers refused (newest first), the messages that may have gone, those still being tried,
+/// then those scheduled, the soonest first; the rest of the messages in the order they were sent.
 pub fn waiting(store: &MailStore) -> Vec<Entry<'_>> {
     let mut entries: Vec<Entry<'_>> = store
         .outbox()
@@ -129,15 +135,15 @@ pub fn waiting(store: &MailStore) -> Vec<Entry<'_>> {
     entries
 }
 
-/// What waits, as the button's name: "2 Unsent Messages", "1 Draft Not Saved", "1 Message
-/// Waiting to Send", "1 Scheduled Message", or those there are, together.
+/// What waits, as the button's name: "2 Unsent Messages", "1 Draft Not Saved", "1 Message Being
+/// Checked", "1 Message Waiting to Send", "1 Scheduled Message", or those there are, together.
 pub fn title(waiting: &[Entry<'_>]) -> String {
     counts(waiting).join(", ")
 }
 
 /// What waits, most pressing first.
 fn counts(waiting: &[Entry<'_>]) -> Vec<String> {
-    [Kind::Unsent, Kind::Unsaved, Kind::Trying, Kind::Scheduled]
+    [Kind::Unsent, Kind::Unsaved, Kind::Checking, Kind::Trying, Kind::Scheduled]
         .into_iter()
         .map(|kind| (kind, waiting.iter().filter(|entry| entry.kind() == kind).count()))
         .filter(|&(_, count)| count > 0)
@@ -161,6 +167,7 @@ pub fn view<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
     let (glyph, tint, help) = match waiting.first().map(Entry::kind) {
         Some(Kind::Unsent) => (&icons::WARNING, k.c.warning.icon, "Messages that couldn’t be sent"),
         Some(Kind::Unsaved) => (&icons::WARNING, k.c.warning.icon, "Drafts that couldn’t be saved on the server"),
+        Some(Kind::Checking) => (&icons::CLOCK, k.c.icon_muted, "Messages that may have been sent, being checked"),
         Some(Kind::Trying) => (&icons::CLOCK, k.c.icon_muted, "Messages waiting to be sent"),
         Some(Kind::Scheduled) | None => (&icons::CLOCK, k.c.icon_muted, "Messages scheduled to be sent later"),
     };

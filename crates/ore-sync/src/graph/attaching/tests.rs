@@ -2,7 +2,7 @@ use ore_core::{InlineImage, OutgoingAttachment, RemoteRef};
 use ore_net::FetchError;
 
 use super::{LEAST_UPLOAD, MOST_INLINE, Part, attach, picture_name};
-use crate::graph::testing::{Graph, UPLOADS, account, at, message};
+use crate::graph::testing::{Failure, Graph, UPLOADS, account, at, message};
 use crate::graph::uploading::PIECE;
 
 fn file(size: usize) -> OutgoingAttachment {
@@ -67,7 +67,7 @@ fn a_file_too_small_for_an_upload_session_and_large_for_a_message_goes_too() {
 fn a_file_that_fails_to_go_says_why() {
     let graph = Graph::new();
     let draft = graph.put(&message("me@outlook.com", "Draft", "d@x"), "f-drafts", at(0));
-    graph.cut_off_at(UPLOADS, FetchError::Unanswered("reset".to_owned()));
+    graph.fail(Failure::cut_off(FetchError::Unanswered("reset".to_owned())).at(UPLOADS));
 
     let attached = attach(&account(&graph).api, &RemoteRef::new(draft.as_str()), &Part::File(file(PIECE + 1)));
 

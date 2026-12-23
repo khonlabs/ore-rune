@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use crate::people::{Met, People};
-use crate::{MailStore, MailboxId, MailboxRole, Message};
+use crate::{Discarded, MailStore, MailboxId, Message};
 
 impl MailStore {
     /// Meets everyone on the `newest` messages: who sent each, and whom it went to and was copied
@@ -12,7 +12,7 @@ impl MailStore {
     /// suggest, and a Bcc line is its sender's secret.
     pub fn meet_correspondents(&self, people: &mut People, newest: usize) {
         let junk: HashSet<MailboxId> =
-            self.mailboxes.iter().filter(|mailbox| mailbox.role == MailboxRole::Junk).map(|m| m.id).collect();
+            self.mailboxes.iter().filter(|m| m.discarded() == Some(Discarded::Junk)).map(|m| m.id).collect();
         let mut messages: Vec<&Message> = self
             .messages
             .values()

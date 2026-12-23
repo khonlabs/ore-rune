@@ -1,14 +1,14 @@
 //! What each server is yet to be asked or sent, on disk: each synced message's request (a
 //! `request` row and the mailboxes it names), when each was last changed beyond it (`waiting`),
-//! the messages deleted for good that their servers may have still (`doomed`), where uploading each
+//! the messages gone for good that their servers may have still (`doomed`), where uploading each
 //! draft written here stands (`upload`, or `refused_draft` once its server refused it), and the
 //! drafts whose uploads may have left a copy there that Ore wasn't told of (`stray`). A message's are
 //! written with it, as they now stand; a request and a change that waits go with its copy on its
 //! server, an upload with its draft.
 
 use ore_core::{
-    AccountId, Change, Changes, Deletion, DraftId, Flags, Hold, MailboxId, MessageId, Refile, RemoteRef, Request,
-    Stage, Stamp, Timestamp, Upload,
+    AccountId, Change, Changes, Deletion, DraftId, DraftVersion, Flags, Hold, MailboxId, MessageId, Refile, RemoteRef,
+    Request, Stage, Stamp, Timestamp, Upload, UploadTry,
 };
 use rusqlite::{Connection, Transaction, params};
 
@@ -38,30 +38,33 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
         upload(tx, message.id, changes.upload(message.id))?;
     }
     for (account, reference, deletion) in changes.doomed() {
-        let (tag, at, tries) = match deletion {
-            Deletion::Asked(stage) => columns(stage),
-            Deletion::Trashed { since } => (TRASHED, micros(*since), 0),
+        let ((tag, at, tries), draft_copy, version) = match deletion {
+            Deletion::Asked(stage) => (columns(stage), false, None),
+            Deletion::LettingGo { version, stage } => (columns(stage), true, version.as_ref()),
+            Deletion::Trashed { since } => ((TRASHED, micros(*since), 0), false, None),
         };
+        let version = version.map(|version| version.as_str());
         tx.prepare_cached(
-            "INSERT INTO doomed (account, name, stage, at, tries) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (account, name) DO UPDATE SET stage = ?3, at = ?4, tries = ?5",
+            "INSERT INTO doomed (account, name, stage, at, tries, draft_copy, version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (account, name) DO UPDATE SET stage = ?3, at = ?4, tries = ?5, draft_copy = ?6, version = ?7",
         )?
-        .execute(params![key(account.0)?, reference.as_str(), tag, at, tries])?;
+        .execute(params![key(account.0)?, reference.as_str(), tag, at, tries, draft_copy, version])?;
     }
     for (account, reference) in changes.undoomed() {
         tx.prepare_cached("DELETE FROM doomed WHERE account = ?1 AND name = ?2")?
             .execute(params![key(account.0)?, reference.as_str()])?;
     }
-    for (account, draft, since) in changes.strays() {
+    for (UploadTry { account, draft, message_id }, since) in changes.strays() {
         tx.prepare_cached(
-            "INSERT INTO stray (account, draft, since) VALUES (?1, ?2, ?3)
-             ON CONFLICT (account, draft) DO UPDATE SET since = ?3",
+            "INSERT INTO stray (account, draft, message_id, since) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (account, draft, message_id) DO UPDATE SET since = ?4",
         )?
-        .execute(params![key(account.0)?, draft.as_str(), micros(since)])?;
+        .execute(params![key(account.0)?, draft.as_str(), message_id, micros(since)])?;
     }
-    for (account, draft) in changes.no_strays() {
-        tx.prepare_cached("DELETE FROM stray WHERE account = ?1 AND draft = ?2")?
-            .execute(params![key(account.0)?, draft.as_str()])?;
+    for UploadTry { account, draft, message_id } in changes.no_strays() {
+        tx.prepare_cached("DELETE FROM stray WHERE account = ?1 AND draft = ?2 AND message_id = ?3")?
+            .execute(params![key(account.0)?, draft.as_str(), message_id])?;
     }
     Ok(())
 }
@@ -198,33 +201,39 @@ pub(crate) fn waiting(connection: &Connection) -> Result<Vec<(MessageId, Timesta
     Ok(waiting)
 }
 
-/// The messages of each account's deleted for good that its server may have still, by their names
-/// there.
+/// The messages of each account's gone for good that its server may have still, by their names there.
 pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRef, Deletion)>, Error> {
     let mut doomed = Vec::new();
-    let mut statement =
-        connection.prepare("SELECT account, name, stage, at, tries FROM doomed ORDER BY account, name")?;
+    let mut statement = connection
+        .prepare("SELECT account, name, stage, at, tries, draft_copy, version FROM doomed ORDER BY account, name")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let account = AccountId(id(row.get(0)?)?);
         let reference = RemoteRef::new(row.get::<_, String>(1)?);
         let deletion = match row.get::<_, String>(2)?.as_str() {
             TRASHED => Deletion::Trashed { since: timestamp(row.get(3)?)? },
-            tag => Deletion::Asked(stage(tag, row.get(3)?, row.get(4)?)?),
+            tag => match (stage(tag, row.get(3)?, row.get(4)?)?, row.get(5)?) {
+                (stage, false) => Deletion::Asked(stage),
+                (stage, true) => {
+                    Deletion::LettingGo { version: row.get::<_, Option<String>>(6)?.map(DraftVersion::new), stage }
+                }
+            },
         };
         doomed.push((account, reference, deletion));
     }
     Ok(doomed)
 }
 
-/// The drafts whose uploads may have left a copy on their account's server that Ore wasn't told of,
-/// each with when the last went.
-pub(crate) fn strays(connection: &Connection) -> Result<Vec<(AccountId, DraftId, Timestamp)>, Error> {
+/// The uploads that may have left a copy on their account's server that Ore wasn't told of, each with
+/// when it went or was lost.
+pub(crate) fn strays(connection: &Connection) -> Result<Vec<(UploadTry, Timestamp)>, Error> {
     let mut strays = Vec::new();
-    let mut statement = connection.prepare("SELECT account, draft, since FROM stray ORDER BY account, draft")?;
+    let mut statement = connection
+        .prepare("SELECT account, draft, message_id, since FROM stray ORDER BY account, draft, message_id")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        strays.push((AccountId(id(row.get(0)?)?), DraftId::new(row.get::<_, String>(1)?), timestamp(row.get(2)?)?));
+        let (account, draft) = (AccountId(id(row.get(0)?)?), DraftId::new(row.get::<_, String>(1)?));
+        strays.push((UploadTry { account, draft, message_id: row.get(2)? }, timestamp(row.get(3)?)?));
     }
     Ok(strays)
 }
@@ -258,7 +267,7 @@ impl Read {
 
 /// A stage as its columns hold it: whether it is due or asked, the moment it is due from or was
 /// asked at, and how many times it has been asked.
-fn columns(stage: &Stage) -> (&'static str, i64, u32) {
+pub(crate) fn columns(stage: &Stage) -> (&'static str, i64, u32) {
     match *stage {
         Stage::Due { at, tries } => ("due", micros(at), tries),
         Stage::Asked { since, tries } => ("asked", micros(since), tries),
@@ -266,7 +275,7 @@ fn columns(stage: &Stage) -> (&'static str, i64, u32) {
 }
 
 /// The stage [`columns`] wrote, read back.
-fn stage(tag: &str, at: i64, tries: i64) -> Result<Stage, Error> {
+pub(crate) fn stage(tag: &str, at: i64, tries: i64) -> Result<Stage, Error> {
     let at = timestamp(at)?;
     let tries = u32::try_from(tries).map_err(|_| Error::Corrupt(format!("a count of tries {tries}")))?;
     match tag {

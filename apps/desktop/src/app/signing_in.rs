@@ -265,15 +265,14 @@ fn run(
             Ok(Taken::Servers { trial, servers })
         }
         Job::Web(web) => {
-            let service = web.service();
-            let signed = on_web.sign_in(service, web.hint(), ready)?;
+            let signed = on_web.sign_in(&web, ready)?;
             if let Some(why) = web.mismatch(&signed.email) {
                 return Err(why);
             }
             keychain
                 .write(whose.account(), &signed.refresh)
                 .map_err(|err| format!("Ore signed in, but couldn’t keep the sign-in: {err}."))?;
-            Ok(Taken::Web { provider: provider(service, &signed), email: signed.email, name: signed.name })
+            Ok(Taken::Web { provider: provider(web.service(), &signed), email: signed.email, name: signed.name })
         }
     }
 }
