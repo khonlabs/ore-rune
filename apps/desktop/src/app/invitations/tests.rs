@@ -9,6 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::{AccessRole, Attendee, Calendar, CalendarId, CalendarStore, Event, EventTime, Person, Response};
 use ore_core::{AccountId, MailboxRole, MessageId, Scope};
+use ore_ui::format;
 use rune::Runtime;
 
 use super::*;
@@ -253,4 +254,14 @@ fn the_invitation_a_message_carries_shows_above_it_and_going_answers_it_on_the_c
     pick(&mut rt, &woken, "Yes");
     assert_eq!(sprint_review(&rt).my_response(), Some(Response::Accepted), "answered on the calendar");
     assert!(rt.find(&format!("reader-invitation-{}-going", invitation.0)).is_some(), "the answer stays to change");
+}
+
+#[test]
+fn an_invitation_is_read_in_the_persons_zone_whatever_the_calendar_out_of_sight_was_drawn_in() {
+    let (mut rt, woken, invitation) = reading_the_invitation();
+    let left = TimeZone::get("Pacific/Chatham").unwrap();
+    rt.state.calendar.half.keep_time(format::now(), left);
+    settle(&mut rt, &woken);
+    let invited = rt.state.invitations.invited(invitation).expect("it shows");
+    assert_eq!(*invited.zone, format::zone());
 }

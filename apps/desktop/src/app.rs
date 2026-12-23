@@ -685,10 +685,11 @@ impl App {
                 Some(Wanted { message: message.id, account: message.account, part: file.part.clone() })
             })
             .collect();
-        let zone = self.calendar.half.zone();
+        // The person's as it is now: the calendar's own waits for it to show.
+        let zone = format::zone();
         let bodies = &self.bodies;
         let changed =
-            self.invitations.refresh(&mut self.disk, &wanted, &self.calendars, zone, |message| bodies.keeps(message));
+            self.invitations.refresh(&mut self.disk, &wanted, &self.calendars, &zone, |message| bodies.keeps(message));
         for account in self.invitations.take_awaited() {
             self.await_invitation(account);
         }
