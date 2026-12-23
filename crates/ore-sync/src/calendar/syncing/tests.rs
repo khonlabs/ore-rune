@@ -18,6 +18,8 @@ use crate::calendar::{CalendarSession, Job, run};
 use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session};
 
+mod in_step;
+
 const ACCOUNT: AccountId = AccountId(1);
 const PRIMARY: &str = "me@gmail.com";
 const TEAM: &str = "team@group.calendar.google.com";
