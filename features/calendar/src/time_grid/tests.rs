@@ -7,7 +7,8 @@ use super::*;
 use ore_calendar::time::EventTime;
 
 use crate::tests::{
-    OWN, TEAM, all_day, carry, click, element, host, let_go, settle, shown, shows, texts, time_of, window,
+    Host, OWN, TEAM, all_day, carry, click, element, host, let_go, meeting, settle, shown, shows, texts, time_of,
+    window,
 };
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
@@ -298,5 +299,21 @@ fn an_events_words_are_whole_lines_inside_its_block_however_short_it_is() {
             }
         }
         assert!(read > 0, "{kind:?} has events in its hours");
+    }
+}
+
+#[test]
+fn a_narrow_block_says_a_whole_time_or_none() {
+    let (planned, wednesday) = (event(OWN, "Planning"), date(2026, 12, 9));
+    let mut busy = host(Kind::Week);
+    let planning = meeting(OWN, "Planning", "2026-12-09T11:00:00Z", "2026-12-09T13:00:00Z");
+    busy.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
+    let mut rt = window(busy);
+    for (width, time) in [(1280.0, Some("11:00 – 13:00")), (800.0, Some("11:00")), (560.0, None)] {
+        rt.set_viewport((width, 700.0), 1.0);
+        settle(&mut rt);
+        let within = format!("{}/", element(&rt, &when::event_key_on(&planned, wednesday)).path);
+        let words = rt.elements().into_iter().filter(|e| e.path.starts_with(&within)).filter_map(|e| e.text);
+        assert_eq!(words.skip(1).collect::<Vec<_>>(), time.into_iter().collect::<Vec<_>>(), "in a window {width} wide");
     }
 }

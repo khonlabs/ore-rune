@@ -44,6 +44,13 @@ fn a_list_says_how_an_event_across_days_stands_on_each_of_them() {
     assert_eq!(on_day(&across, date(2026, 12, 12), utc), "All day");
     assert_eq!(on_day(&across, date(2026, 12, 13), utc), "Until 01:00");
 
+    let to_midnight = EventTime::timed(at("2026-12-11T22:00:00Z"), at("2026-12-13T00:00:00Z"), None);
+    assert_eq!(on_day(&to_midnight, date(2026, 12, 12), utc), "All day", "its last day is a whole one");
+    let whole = EventTime::timed(at("2026-12-09T00:00:00Z"), at("2026-12-10T00:00:00Z"), None);
+    assert_eq!(on_day(&whole, date(2026, 12, 9), utc), "All day");
+    let evening = EventTime::timed(at("2026-12-09T20:00:00Z"), at("2026-12-10T00:00:00Z"), None);
+    assert_eq!(on_day(&evening, date(2026, 12, 9), utc), "20:00 – 00:00");
+
     let within = EventTime::timed(at("2026-12-09T09:00:00Z"), at("2026-12-09T10:30:00Z"), None);
     assert_eq!(on_day(&within, date(2026, 12, 9), utc), "09:00 – 10:30");
     let days = EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) };

@@ -7,7 +7,7 @@ use ore_calendar::time::EventTime;
 use rune::Runtime;
 
 use crate::tests::{
-    Host, OWN, TEAM, at, carry, click, element, host, let_go, meeting, shown, shows, texts, time_of, window,
+    Host, OWN, TEAM, at, carry, click, element, host, let_go, meeting, settle, shown, shows, texts, time_of, window,
 };
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
@@ -195,4 +195,21 @@ fn a_drag_across_the_days_draws_a_new_event_over_every_day_it_crosses() {
     assert!(shown(&rt, &format!("lifted-{}", date(2026, 12, 21))), "on the next week too, so far");
     let_go(&mut rt, from, by);
     assert_eq!(quick(&rt), Some(EventTime::AllDay { start: tuesday, end: date(2026, 12, 25) }));
+}
+
+#[test]
+fn a_day_too_narrow_for_a_start_and_a_title_keeps_to_the_title() {
+    let standup = when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8));
+    let words = |rt: &Runtime<Host>| {
+        let [x, y, w, h] = element(rt, &standup).rect;
+        let inside = |[left, top, _, tall]: [f32; 4]| left >= x && left < x + w && top >= y && top + tall <= y + h;
+        let elements = rt.elements().into_iter().filter(|element| inside(element.rect));
+        elements.filter_map(|element| element.text).collect::<Vec<_>>()
+    };
+    let mut rt = window(host(Kind::Month));
+    assert_eq!(words(&rt), ["09:00", "Standup"]);
+    rt.set_viewport((720.0, 600.0), 1.0);
+    settle(&mut rt);
+    settle(&mut rt);
+    assert_eq!(words(&rt), ["Standup"]);
 }

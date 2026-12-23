@@ -115,3 +115,21 @@ fn today_goes_back_to_the_top_of_the_schedule_it_starts() {
     settle(&mut rt);
     assert_eq!(first(&rt), top);
 }
+
+#[test]
+fn the_mark_of_an_events_kind_stands_beside_its_title() {
+    let birthday = ore_calendar::event::Event {
+        kind: ore_calendar::event::Kind::Birthday,
+        ..all_day(OWN, "Ploy’s birthday", date(2026, 12, 10), date(2026, 12, 10))
+    };
+    let mut marked = host(Kind::Schedule);
+    marked.store.apply_events(EventPage { calendar: OWN, events: vec![birthday], removed: Vec::new(), listing: None });
+    let rt = window(marked);
+    let elements = rt.elements();
+    let title = elements.iter().find(|e| e.text.as_deref() == Some("Ploy’s birthday")).expect("it is listed").rect;
+    let mark = elements.iter().map(|e| e.rect).find(|&[x, y, w, h]| {
+        w == 10.0 && h == 10.0 && x < title[0] && x > title[0] - 20.0 && y < title[1] + title[3] && y + h > title[1]
+    });
+    let [_, y, _, h] = mark.expect("its mark is before its title");
+    assert!((y + h / 2.0 - title[1] - title[3] / 2.0).abs() <= 1.0, "{mark:?} {title:?}");
+}

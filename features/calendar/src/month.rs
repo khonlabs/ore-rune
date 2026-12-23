@@ -45,6 +45,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
     let rows = rows_fitting(height);
     let month = Month {
         rows,
+        day_width: width / 7.0,
         drag: Scale { day: width / 7.0, week: height, hour: 0.0 },
         ghost: half.ghost(drawn, host.calendars()),
         scheme,
@@ -90,10 +91,11 @@ fn weekdays(week: &[Date], scheme: &Scheme) -> El {
     names
 }
 
-/// How the month's weeks are drawn: how many lanes of events each day has room for, how a drag
-/// across them is measured, and the event a drag would land, wherever it lands.
+/// How the month's weeks are drawn: how many lanes of events each day has room for, how wide it is,
+/// how a drag across them is measured, and the event a drag would land, wherever it lands.
 struct Month<'a> {
     rows: usize,
+    day_width: f32,
     drag: Scale,
     ghost: Option<Occurrence>,
     scheme: &'a Scheme,
@@ -162,7 +164,8 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
     for line in &layout.chips {
         let Some(occurrence) = by_id.get(&line.id) else { continue };
         let picked = browsing.picked() == Some(&line.id);
-        let chip = movable(chips::line::<H>(occurrence, &look(occurrence, picked), store, zone, scheme), occurrence);
+        let look = look(occurrence, picked);
+        let chip = movable(chips::line::<H>(occurrence, &look, month.day_width, store, zone, scheme), occurrence);
         let key = when::event_key_on(&line.id, week[line.column]);
         half.drew(&line.id, &key, Hang::Beside);
         area = area.child(across(key, [line.column, 1, week.len()], top(line.row), chip));
@@ -173,7 +176,7 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
     }
     // Over the first row free on its days, else over "N more".
     if let Some(ghost) = &month.ghost
-        && let Some((columns, shape)) = ghost_shape(ghost, &look(ghost, true), week, zone, scheme)
+        && let Some((columns, shape)) = ghost_shape(ghost, &look(ghost, true), week, zone, month)
     {
         let [first, count, _] = columns;
         let row = layout.free_row(first, first + count - 1, month.rows, &ghost.id()).unwrap_or(layout.more_row);
@@ -191,8 +194,9 @@ fn ghost_shape(
     look: &Look,
     week: &[Date],
     zone: &TimeZone,
-    scheme: &Scheme,
+    month: &Month,
 ) -> Option<([usize; 3], El)> {
+    let scheme = month.scheme;
     if let Some(span) = span_items(std::slice::from_ref(ghost), week, zone).first() {
         let (first, last) = days_of(&ghost.time, zone);
         let continues = Continues { before: first < week[span.first], after: last > week[span.last] };
@@ -200,7 +204,7 @@ fn ghost_shape(
         return Some((columns, chips::bar_shape(ghost, look, continues, zone, scheme)));
     }
     let column = week.iter().position(|day| *day == days_of(&ghost.time, zone).0)?;
-    Some(([column, 1, week.len()], chips::line_shape(ghost, look, zone, scheme)))
+    Some(([column, 1, week.len()], chips::line_shape(ghost, look, month.day_width, zone, scheme)))
 }
 
 /// The week's events placed: bars across its days, then each day's own events, those starting on
