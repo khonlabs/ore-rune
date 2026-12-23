@@ -16,7 +16,8 @@ domain (`ore_calendar::alert`) ตอบว่าอะไรถึงเวล�
 
 ## Reminder ไหนถูกบอก
 
-- reminder ของ event เอง หรือ default ของปฏิทินเมื่อ event ใช้ default. เวลาเดียวกันซ้ำกันนับครั้งเดียว
+- reminder ของ event เอง หรือ default ของปฏิทินเมื่อ event ใช้ default. event ทั้งวันที่ใช้ default ไม่มี reminder เลย: ปฏิทินเก็บ default ของ event ทั้งวันแยกไว้
+  และ service ไม่บอกมัน (`Reminders::effective`). เวลาเดียวกันซ้ำกันนับครั้งเดียว
 - ของ event ทั้งวันนับถอยบนนาฬิกาจากเที่ยงคืนของวันแรก: "1 day before at 09:00" คือ 09:00 แม้คืนนั้นนาฬิกาเลื่อน
 - ไม่เตือน: event ที่ยกเลิกหรือ decline แล้ว, ปฏิทินที่ไม่แสดง, และคำเชิญที่ยังไม่ตอบ เมื่อ account ตั้งให้เตือนเฉพาะที่ตอบแล้ว.
   `CalendarStore::alerting` ตอบข้อนี้ของ occurrence เดียว: Snooze และการเก็บคืนถามก่อนทำทุกครั้ง
