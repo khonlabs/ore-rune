@@ -363,7 +363,7 @@ fn what_is_done_to_a_conversation_while_it_is_asked_about_is_done_to_what_comes(
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     rt.update(|app, tx| {
         app.open_message(answer);
-        app.look_up_threads(tx.clock(), tx);
+        app.look_up_threads(tx.clock());
         app.act(answer, RowAct::Archive, tx);
         assert_ne!(app.selection.open(), Some(answer), "the next conversation opened");
     });
@@ -381,7 +381,7 @@ fn a_conversation_left_before_its_server_answers_is_read_whole() {
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     rt.update(|app, tx| {
         app.open_message(answer);
-        app.look_up_threads(tx.clock(), tx);
+        app.look_up_threads(tx.clock());
         ore_feature_message_list::step(app, 1);
         assert_ne!(app.selection.open(), Some(answer));
     });
@@ -399,7 +399,7 @@ fn what_is_undone_before_the_server_answers_isnt_done_to_what_comes() {
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     rt.update(|app, tx| {
         app.act(answer, RowAct::Archive, tx);
-        app.look_up_threads(tx.clock(), tx);
+        app.look_up_threads(tx.clock());
         assert!(app.undo(0.0));
     });
     settle(&mut rt, &woken);

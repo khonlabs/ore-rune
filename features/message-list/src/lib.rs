@@ -632,10 +632,9 @@ pub fn next_due<H: MessageListHost>(host: &H) -> Option<f64> {
     host.message_list().servers_due
 }
 
-/// When the rows' dates next change on their own, on the window's clock `now`: as the day ends.
-pub fn dates_due<H: MessageListHost>(host: &H, now: f64) -> Option<f64> {
-    let until = host.message_list().dates_until?;
-    Some(now + format::now().duration_until(until).as_secs_f64().max(0.0))
+/// When the rows' dates next change on their own: as the day ends.
+pub fn dates_due<H: MessageListHost>(host: &H) -> Option<Timestamp> {
+    host.message_list().dates_until
 }
 
 /// Counts the rows' dates from the day it is now. True when that is another day than they last

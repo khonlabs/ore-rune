@@ -17,8 +17,10 @@ use jiff::tz::TimeZone;
 use ore_calendar::invitation::{OnCalendar, Standing};
 use ore_calendar::{CalendarStore, Invitation, Method, ical};
 use ore_core::{AccountId, MessageId};
-use ore_feature_reader::Invited;
+use ore_feature_reader::{self as reader, Invited};
+use ore_ui::format;
 
+use super::App;
 use super::disk::Disk;
 use super::wake::Wake;
 use super::workers::Workers;
@@ -34,10 +36,10 @@ pub(crate) struct Invitations {
 
 /// A message the reader shows whose invitation is to be read: its calendar file `part`, which came
 /// through `account`.
-pub(crate) struct Wanted {
-    pub(crate) message: MessageId,
-    pub(crate) account: AccountId,
-    pub(crate) part: String,
+struct Wanted {
+    message: MessageId,
+    account: AccountId,
+    part: String,
 }
 
 /// How far a message's invitation has come.
@@ -100,7 +102,7 @@ impl Invitations {
     /// they were read in, takes in those workers read, asks the disk for each of the `wanted` not
     /// asked for yet, works out again where each stands when the `calendars` changed, and lets go
     /// of those neither wanted nor `kept`. True when what the reader shows changed.
-    pub(crate) fn refresh(
+    fn refresh(
         &mut self,
         disk: &mut Disk,
         wanted: &[Wanted],
@@ -215,6 +217,32 @@ impl Invitations {
             changed |= standing != shown.standing;
             shown.standing = standing;
             shown.revision = calendars.revision();
+        }
+        changed
+    }
+}
+
+impl App {
+    /// Reads the invitations of the messages the reader shows, once their bodies are read, and
+    /// keeps where each stands on the calendars; has the calendars that don't show one yet read
+    /// again.
+    pub(super) fn refresh_invitations(&mut self) -> bool {
+        let wanted: Vec<Wanted> = reader::shown(self)
+            .into_iter()
+            .filter(|&message| self.bodies.reading(message).document().is_some())
+            .filter_map(|message| self.store.message(message))
+            .filter_map(|message| {
+                let file = message.attachments.invitation()?;
+                Some(Wanted { message: message.id, account: message.account, part: file.part.clone() })
+            })
+            .collect();
+        // The person's as it is now: the calendar's own waits for it to show.
+        let zone = format::zone();
+        let bodies = &self.bodies;
+        let changed =
+            self.invitations.refresh(&mut self.disk, &wanted, &self.calendars, &zone, |message| bodies.keeps(message));
+        for account in self.invitations.take_awaited() {
+            self.await_invitation(account);
         }
         changed
     }

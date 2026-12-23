@@ -25,5 +25,5 @@ sources:
   ไม่เก็บลง disk เพราะตามจากเมลเอง. มันเป็นเมลของผู้ใช้เองเหมือนที่อยู่ใน Sent และ Drafts (`is_own_outside_inbox`): Junk ทั้ง
   conversation ไม่แตะมัน จึงยังไปตามเวลา. reader บอก "Scheduled for …" แทนวันที่ (การ์ดและ bubble) และเมื่อเปิดขยายบอกว่ายังไม่ได้ส่ง
   และให้ไปแก้หรือยกเลิกใน Gmail (API ไม่มีทางยกเลิก); แถวใน list มีนาฬิกา (`message-{id}-scheduled`,
-  `Gathered::scheduled` = ฉบับแรกที่จะไป). `App::follow_scheduled` ปลุกหน้าต่างตอนถึงเวลา (`next_scheduled` อ่านแค่หัวของ
+  `Gathered::scheduled` = ฉบับแรกที่จะไป). `App::follow_scheduled` จำเวลาของฉบับถัดไปให้หน้าต่างตื่นตอนนั้น (`next_scheduled` อ่านแค่หัวของ
   list เรียงใหม่สุดก่อนของแต่ละ account); ส่งแล้วเป็นอย่างไรมากับ sync ถัดไป

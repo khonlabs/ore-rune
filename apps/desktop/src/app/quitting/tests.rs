@@ -29,7 +29,8 @@ fn quitting_with_nothing_under_way_goes_on() {
 #[test]
 fn quitting_waits_quietly_at_first_then_says_what_for() {
     let mut quitting = Quitting::No;
-    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 5.0 }), Effect::LookAt(6.0));
+    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 5.0 }), Effect::None);
+    assert_eq!(quitting.says_at(), Some(6.0));
     assert_eq!(quitting.step(Event::Looked { unfinished: true, now: 5.9 }), Effect::None);
     assert!(quitting.is_waiting() && !quitting.is_saying());
     assert_eq!(quitting.step(Event::Looked { unfinished: true, now: 6.0 }), Effect::None);

@@ -2,7 +2,7 @@ use std::sync::mpsc;
 
 use ore_core::{MailboxId, MessageId, Scope, fixture};
 use ore_feature_settings::Choice;
-use ore_ui::space;
+use ore_ui::{format, space};
 use rune::{Key, Runtime};
 
 use crate::app::{App, Notice};
@@ -106,7 +106,8 @@ fn a_notice_closes_on_its_own_but_not_while_the_pointer_rests_on_it() {
     assert!(told(&rt).is_empty());
     // Nothing is left to wake for until the day ends, when the list's dates move on: its wake is
     // that far from the window's clock, which is past zero.
-    let day_end = ore_feature_message_list::dates_due(&rt.state, 0.0).expect("the list counts from today");
+    let day_end = ore_feature_message_list::dates_due(&rt.state).expect("the list counts from today");
+    let day_end = format::now().duration_until(day_end).as_secs_f64();
     assert!(rt.wake_deadline().is_some_and(|due| due >= day_end), "nothing is left to wake for sooner");
 }
 

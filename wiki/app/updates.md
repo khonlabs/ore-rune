@@ -42,7 +42,7 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   error ของ look ที่ขอ → `Last::Failed`, install ล้ม → `tx.cancel_quit()` + `Notice::Problem`; `take_handoff_quit` →
   `fast_exit_hide_after_last(true)` แล้ว `tx.relaunch()` (หรือ `quit`); quit ขอผ่าน `AppHandle::request_quit_then(QuitReason::Update)`
   (`quit_for_update`); ตอนปิด (`App::close`) `quitting()` + `finish_quit()` ให้ของที่ Ready เข้าที่ก่อน process จบ (Rune จบแบบ
-  fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`PROGRESS_DUE`) ให้ bar เดิน (updater ปลุก
+  fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`progress_due`) ให้ bar เดิน (updater ปลุก
   หน้าต่างทุก step เฉพาะตอนผู้ใช้กด Check Now); headless ไม่แตะ feed: scene `settings-updates` และ `update-ready` ใช้ `Demo`
   (`Platform` ที่ดาวน์โหลดเป็นขั้น ๆ แล้วใส่ได้). Windows: `set_app_icon_resource(1)`; release ไม่มี console window.
   Linux: Ore ที่ update เปิดขึ้นมาแทนรอตัวเก่าจบใน `rune::single_instance` ซึ่ง `run()` เรียกก่อนแตะเมล (ดู

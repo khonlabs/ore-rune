@@ -95,7 +95,7 @@ sources:
     overview; `weekday` / `weekday_initial` / `full_day` ("Saturday 5 December") และ `part_of_day(now).greeting()`
     ("Good morning" / "Good afternoon" / "Good evening")
   - `day_end` คือเที่ยงคืนถัดไปใน zone: list จำไว้ (`dates_until`) — `refresh` คืน true เมื่อวันที่นับจากเปลี่ยน (เที่ยงคืน, ตั้ง
-    นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น (`DATES_DUE`) แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
+    นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),

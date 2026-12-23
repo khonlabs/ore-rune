@@ -10,6 +10,7 @@ use ore_core::{
     Provider, Scope, fixture,
 };
 use ore_feature_message_list as message_list;
+use ore_feature_reader as reader;
 use ore_feature_settings::Removal;
 use rune::prefs::Prefs;
 use rune::{Env, Key, Mods, Runtime};

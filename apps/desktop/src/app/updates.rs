@@ -16,18 +16,15 @@ use ore_update::{
     Answer, Copy, Platform, QuitDecision, QuitRequester, Report, Snapshot, StageStep, Target, Ticket, UpdaterService,
     View, Waker,
 };
-use rune::{AppHandle, QuitReason, Tx, WakeKey};
+use rune::{AppHandle, QuitReason, Tx};
 
 use super::{App, Notice, Notices};
 
 /// This copy's version, as its app says it: the workspace's.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The wake that redraws a download's progress while the row is in front of the person: the
+/// How often a download's progress redraws while the row is in front of the person, in seconds: the
 /// updater wakes the window for each step only while the person's own look is on its way.
-const PROGRESS_DUE: WakeKey = WakeKey::new(9);
-
-/// How often a download's progress redraws, in seconds.
 const PROGRESS_STEP: f64 = 0.25;
 
 /// This copy, as the updater knows it: Ore's bundle identifier and version, downloading into
@@ -213,19 +210,17 @@ impl App {
     }
 
     /// Takes in what the updater did, by `now` on the window's clock. True when where the updates
-    /// stand changed: what the row, the sidebar's button and Ore's menu show. While the row is in
-    /// front of the person, a download's progress moves on.
-    pub(crate) fn poll_updates(&mut self, now: f64, tx: &mut Tx) -> bool {
+    /// stand changed: what the row, the sidebar's button and Ore's menu show.
+    pub(crate) fn poll_updates(&mut self, tx: &mut Tx) -> bool {
+        self.updating.as_mut().is_some_and(|updating| updating.poll(tx, &mut self.notices))
+    }
+
+    /// When to look again for a download's progress to move on in the row, by the window's clock at
+    /// `now`: `None` but while one goes on with the row in front of the person.
+    pub(super) fn progress_due(&self, now: f64) -> Option<f64> {
+        let record = self.updating.as_ref()?.record()?;
         let watched = self.settings.page() == Some(Page::General);
-        let Some(updating) = &mut self.updating else { return false };
-        let changed = updating.poll(tx, &mut self.notices);
-        let downloading = updating.record().is_some_and(|record| matches!(record.phase(), Phase::Downloading { .. }));
-        if watched && downloading {
-            tx.wake_at_key(PROGRESS_DUE, now + PROGRESS_STEP);
-        } else {
-            tx.cancel_wake(PROGRESS_DUE);
-        }
-        changed
+        (watched && matches!(record.phase(), Phase::Downloading { .. })).then_some(now + PROGRESS_STEP)
     }
 
     /// Puts an update downloaded in place as Ore quits.

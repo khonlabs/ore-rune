@@ -29,6 +29,13 @@ notification: `App::perform_on_rows_unseen`; เมนูของข้อค�
 **ส่ง:** composer → `ComposerHost::save_draft` + `send` → `MailStore::queue` (Held) → `App::poll` → `send_due` → disk จด phase →
 `Mailer` (worker) ทำ `Errand` → `Report` + wake → `Report::keep` ใส่ลง store: ขั้นต่อไป, ไปแล้ว (file ใน Sent) หรือล้ม (`Phase`) → `outbox::refresh` (ทุก poll)
 
+**`App::poll` (`app/poll.rs`)** ดูทุกอย่างใหม่ทุก frame เป็นขั้นที่พึ่งขั้นก่อนหน้า: `take_news` (สิ่งที่ thread อื่นและระบบส่งมา; ก่อน sync
+account ที่เพิ่งเพิ่มจึงเริ่มเลย) → `move_mail_on` (sync, ส่ง แล้ว save ก่อนขอ body ใด ๆ เพราะ disk ทำงานตามลำดับ) → `follow_mail` (list,
+sidebar, เมนู, notice, ปฏิทิน) → `refresh_pages` (body, หน้าเมล, reader และ composer ที่ตามมัน)
+- **ปลุกครั้งเดียว** — ท้าย poll `wake_for_next` ตั้ง `NEXT_DUE` ที่เวลาที่เร็วสุดใน `next_due` รายการเดียวของทุกอย่างที่รอนาฬิกา (hold ของ outbox,
+  snooze, sync, เที่ยงคืนของ list, นาทีของปฏิทิน, reminder, notice, …). การปลุกทำอย่างเดียวคือให้ poll อีกรอบ ซึ่งหาเวลาใหม่ทั้งหมดเสมอ
+  key เดียวจึงพอ: ของใหม่ที่ต้องรอเวลาเพิ่มบรรทัดใน `next_due` ไม่ตั้ง wake เอง
+
 **บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
 (write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ
 
@@ -59,7 +66,7 @@ notification: `App::perform_on_rows_unseen`; เมนูของข้อค�
 
 **sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
 (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`, `answer_save`) → `take_changes` (เมลกับ cursor ใน
-transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pass, request หรือการหยุดพักถึงเวลา. session ต่อ server ใน worker เท่านั้น
+transaction เดียว) → view; `Syncs::next_wake` บอกว่า pass, request หรือการหยุดพักถึงเวลาเมื่อไร. session ต่อ server ใน worker เท่านั้น
 **body จาก server:** reader แสดง → disk ไม่มี (`Done::Body(_, Ok(None))`) → `body_missing` → `Downloads::want` → worker
 (`Session::source` + `ParsedMessage::content`) → wake → `poll_sync` (`set_body`/`set_file` → `take_changes` → disk) →
 `Bodies::downloaded` → reader

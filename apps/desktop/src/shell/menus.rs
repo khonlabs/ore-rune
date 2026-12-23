@@ -64,129 +64,186 @@ pub(crate) struct Menu {
     pub entries: Vec<Entry>,
 }
 
-/// The bar as it stands for `s`, menu by menu in the order a Mac lays them out.
-pub(crate) fn bar(s: &App) -> Vec<Menu> {
-    let free = !keys::asking(s);
-    let window = |action| entry(keys::offer(s, action), Does::Window, free);
-    let composing = composer::offers(s);
-    let composer = |command: composer::Command| {
-        let offer = composing.iter().find(|offer| offer.command == command);
-        offer.map(|&offer| entry(keys::composing(s, offer), Does::Composer, free))
-    };
-    let fields = composing
-        .iter()
-        .filter(|offer| matches!(offer.command, composer::Command::GoTo(_)))
-        .map(|&offer| gated(offer, Does::Composer, free))
-        .collect();
-    let calendaring = calendar::offers(s);
-    let calendar = |of: fn(Calendar) -> bool| {
-        let offers = calendaring.iter().filter(|offer| of(offer.command));
-        offers.map(|&offer| entry(offer, Does::Calendar, free)).collect::<Vec<_>>()
-    };
+impl Menu {
+    /// The menu the system knows by `name`, `entries` closing it.
+    fn new(name: &'static str, entries: Vec<Entry>) -> Self {
+        Self { name: Some(name), after: None, entries }
+    }
+}
 
-    let tabs = |actions: &[Action]| -> Vec<Entry> {
-        if s.has_tabs() { actions.iter().map(|&action| window(action)).collect() } else { Vec::new() }
-    };
-    let mut file = match s.half() {
-        Half::Mail => [vec![window(Action::NewMessage)], tabs(&[Action::NewTab])].concat(),
-        Half::Calendar => {
-            let mut file = calendar(|command| matches!(command, Calendar::NewEvent | Calendar::QuickEvent));
-            file.push(window(Action::NewMessage));
-            file.extend(tabs(&[Action::NewTab]));
-            file.push(Entry::Separator);
-            file.extend(calendar(|command| command == Calendar::Save));
-            file
-        }
-    };
-    file.push(Entry::Separator);
-    file.extend([composer::Command::Attach, composer::Command::Discard].into_iter().filter_map(composer));
-    file.extend([Entry::Separator, window(Action::Close)]);
-    let mut view = vec![window(Action::ShowMail), window(Action::ShowCalendar), Entry::Separator];
-    let mut message: Vec<Entry> =
-        [composer::Command::Send, composer::Command::Assist].into_iter().filter_map(composer).collect();
-    let (sizes, browsing) = match s.half() {
-        Half::Mail => {
-            let seen = free && s.shows_mail();
-            for section in reader::offers(s) {
-                // Print lives in File, as in every Mac app.
-                let (print, section): (Vec<_>, Vec<_>) =
-                    section.into_iter().partition(|offer| offer.command == reader::Act::Print);
-                message.push(Entry::Separator);
-                message.extend(section.into_iter().map(|offer| entry(offer, Does::Reader, seen)));
-                if !print.is_empty() {
-                    file.push(Entry::Separator);
-                    file.extend(print.into_iter().map(|offer| entry(offer, Does::Reader, seen)));
-                }
-            }
-            let sizes = vec![window(Action::BiggerText), window(Action::SmallerText), window(Action::ActualSize)];
-            (sizes, vec![Menu { name: Some("Mailbox"), after: None, entries: vec![window(Action::GetMail)] }])
-        }
-        Half::Calendar => {
-            view.extend(calendar(|command| matches!(command, Calendar::Show(_))));
-            view.push(Entry::Separator);
-            let mut pages = calendar(|command| matches!(command, Calendar::Today | Calendar::GoToDate));
-            pages.push(Entry::Separator);
-            pages.extend(calendar(|command| matches!(command, Calendar::Previous | Calendar::Next)));
-            pages.push(Entry::Separator);
-            pages.extend(calendar(|command| command == Calendar::Refresh));
-            let sizes =
-                calendar(|command| matches!(command, Calendar::ZoomIn | Calendar::ZoomOut | Calendar::ActualZoom));
-            let mut event = calendar(|command| {
-                matches!(
-                    command,
-                    Calendar::OpenEvent
-                        | Calendar::Edit
-                        | Calendar::Duplicate
-                        | Calendar::JoinCall
-                        | Calendar::EmailGuests
-                )
-            });
-            event.push(Entry::Separator);
-            event.extend(calendar(|command| matches!(command, Calendar::Copy | Calendar::Cut | Calendar::Paste)));
-            event.push(Entry::Separator);
-            event.extend(calendar(|command| matches!(command, Calendar::Accept | Calendar::Maybe | Calendar::Decline)));
-            event.push(Entry::Separator);
-            event.extend(calendar(|command| matches!(command, Calendar::Nudge(_))));
-            event.push(Entry::Separator);
-            event.extend(calendar(|command| command == Calendar::Delete));
-            let menus = vec![
-                Menu { name: Some("Calendar"), after: None, entries: pages },
-                Menu { name: Some("Event"), after: None, entries: event },
-            ];
-            (sizes, menus)
-        }
-    };
-    // The sidebar shows and hides whatever else is going on, as its key does.
-    view.push(entry(keys::offer(s, Action::Sidebar), Does::Window, true));
-    if s.half() == Half::Mail {
-        view.push(window(Action::Assistant));
+/// The bar as it stands for `s`, menu by menu in the order a Mac lays them out.
+fn bar(s: &App) -> Vec<Menu> {
+    let offered = Offered::by(s);
+    let mut menus = vec![ore(&offered), file(&offered), edit(&offered), view(&offered)];
+    match s.half() {
+        Half::Mail => menus.push(Menu::new("Mailbox", vec![offered.window(Action::GetMail)])),
+        Half::Calendar => menus.extend([calendar(&offered), event(&offered)]),
     }
-    view.push(Entry::Separator);
-    view.extend(sizes);
-    let stepping = tabs(&[Action::NextTab, Action::PreviousTab]);
-    if !stepping.is_empty() {
-        view.push(Entry::Separator);
-        view.extend(stepping);
-    }
-    // Right after About Ore, where a Mac app keeps its updates.
-    let mut ore = Vec::new();
-    if s.updates_offer().is_some() {
-        ore.push(window(Action::Updates));
-    }
-    ore.extend([Entry::Separator, window(Action::Settings)]);
-    let mut menus = vec![
-        Menu { name: None, after: None, entries: ore },
-        Menu { name: Some("File"), after: None, entries: file },
-        Menu {
-            name: Some("Edit"),
-            after: Some("selectAll:"),
-            entries: vec![Entry::Separator, window(Action::Search), Entry::Submenu("Go to Field", fields)],
-        },
-        Menu { name: Some("View"), after: None, entries: view },
-    ];
-    menus.extend(browsing);
-    menus.push(Menu { name: Some("Message"), after: None, entries: message });
+    menus.push(message(&offered));
     menus
+}
+
+/// Ore's own menu: its updates right after About Ore, where a Mac app keeps them, then Settings.
+fn ore(offered: &Offered<'_>) -> Menu {
+    let updates = offered.app.updates_offer().map(|_| offered.window(Action::Updates));
+    let entries = separated(&[updates.into_iter().collect(), vec![offered.window(Action::Settings)]]);
+    Menu { name: None, after: None, entries }
+}
+
+fn file(offered: &Offered<'_>) -> Menu {
+    let mut new = offered.calendar(|command| matches!(command, Calendar::NewEvent | Calendar::QuickEvent));
+    new.push(offered.window(Action::NewMessage));
+    new.extend(offered.tabs(&[Action::NewTab]));
+    let mut groups = vec![new];
+    if offered.app.half() == Half::Calendar {
+        groups.push(offered.calendar(|command| command == Calendar::Save));
+    }
+    groups.push(offered.composer(&[composer::Command::Attach, composer::Command::Discard]));
+    groups.push(vec![offered.window(Action::Close)]);
+    // Print lives here, as in every Mac app.
+    let print: Vec<Entry> =
+        offered.reading.iter().flat_map(|section| offered.reader(section, |act| act == reader::Act::Print)).collect();
+    if !print.is_empty() {
+        groups.push(print);
+    }
+    Menu::new("File", separated(&groups))
+}
+
+fn edit(offered: &Offered<'_>) -> Menu {
+    let entries =
+        vec![Entry::Separator, offered.window(Action::Search), Entry::Submenu("Go to Field", offered.fields())];
+    Menu { name: Some("Edit"), after: Some("selectAll:"), entries }
+}
+
+fn view(offered: &Offered<'_>) -> Menu {
+    let halves = vec![offered.window(Action::ShowMail), offered.window(Action::ShowCalendar)];
+    // The sidebar shows and hides whatever else is going on, as its key does.
+    let sidebar = entry(keys::offer(offered.app, Action::Sidebar), Does::Window, true);
+    let mut groups = match offered.app.half() {
+        Half::Mail => {
+            let sizes = [Action::BiggerText, Action::SmallerText, Action::ActualSize];
+            vec![
+                halves,
+                vec![sidebar, offered.window(Action::Assistant)],
+                sizes.map(|action| offered.window(action)).to_vec(),
+            ]
+        }
+        Half::Calendar => vec![
+            halves,
+            offered.calendar(|command| matches!(command, Calendar::Show(_))),
+            vec![sidebar],
+            offered.calendar(|command| matches!(command, Calendar::ZoomIn | Calendar::ZoomOut | Calendar::ActualZoom)),
+        ],
+    };
+    let stepping = offered.tabs(&[Action::NextTab, Action::PreviousTab]);
+    if !stepping.is_empty() {
+        groups.push(stepping);
+    }
+    Menu::new("View", separated(&groups))
+}
+
+fn calendar(offered: &Offered<'_>) -> Menu {
+    let groups = [
+        offered.calendar(|command| matches!(command, Calendar::Today | Calendar::GoToDate)),
+        offered.calendar(|command| matches!(command, Calendar::Previous | Calendar::Next)),
+        offered.calendar(|command| command == Calendar::Refresh),
+    ];
+    Menu::new("Calendar", separated(&groups))
+}
+
+fn event(offered: &Offered<'_>) -> Menu {
+    let groups = [
+        offered.calendar(|command| {
+            matches!(
+                command,
+                Calendar::OpenEvent | Calendar::Edit | Calendar::Duplicate | Calendar::JoinCall | Calendar::EmailGuests
+            )
+        }),
+        offered.calendar(|command| matches!(command, Calendar::Copy | Calendar::Cut | Calendar::Paste)),
+        offered.calendar(|command| matches!(command, Calendar::Accept | Calendar::Maybe | Calendar::Decline)),
+        offered.calendar(|command| matches!(command, Calendar::Nudge(_))),
+        offered.calendar(|command| command == Calendar::Delete),
+    ];
+    Menu::new("Event", separated(&groups))
+}
+
+fn message(offered: &Offered<'_>) -> Menu {
+    let mut groups = vec![offered.composer(&[composer::Command::Send, composer::Command::Assist])];
+    groups.extend(offered.reading.iter().map(|section| offered.reader(section, |act| act != reader::Act::Print)));
+    Menu::new("Message", separated(&groups))
+}
+
+/// `groups` one under another, a line between them.
+fn separated(groups: &[Vec<Entry>]) -> Vec<Entry> {
+    groups.join(&Entry::Separator)
+}
+
+/// What the menus draw their items from: what can be done now, by whose it is.
+struct Offered<'a> {
+    app: &'a App,
+    /// Whether nothing asks over the window, so its items are on.
+    free: bool,
+    composing: Vec<Offer<composer::Command>>,
+    /// The reader's, section by section: none while the calendar shows.
+    reading: Vec<Vec<Offer<reader::Act>>>,
+    /// The calendar's: none while the mail shows.
+    calendaring: Vec<Offer<Calendar>>,
+}
+
+impl<'a> Offered<'a> {
+    fn by(app: &'a App) -> Self {
+        let (reading, calendaring) = match app.half() {
+            Half::Mail => (reader::offers(app).into(), Vec::new()),
+            Half::Calendar => (Vec::new(), calendar::offers(app)),
+        };
+        Self { app, free: !keys::asking(app), composing: composer::offers(app), reading, calendaring }
+    }
+
+    fn window(&self, action: Action) -> Entry {
+        entry(keys::offer(self.app, action), Does::Window, self.free)
+    }
+
+    /// The items for `actions` on tabs: none where the window works without them.
+    fn tabs(&self, actions: &[Action]) -> Vec<Entry> {
+        if !self.app.has_tabs() {
+            return Vec::new();
+        }
+        actions.iter().map(|&action| self.window(action)).collect()
+    }
+
+    /// The items for those of `commands` the composer in front offers.
+    fn composer(&self, commands: &[composer::Command]) -> Vec<Entry> {
+        let offers =
+            commands.iter().filter_map(|command| self.composing.iter().find(|offer| offer.command == *command));
+        offers.map(|&offer| entry(keys::composing(self.app, offer), Does::Composer, self.free)).collect()
+    }
+
+    /// The composer's fields to go to.
+    fn fields(&self) -> Vec<Offer<Does>> {
+        let fields = self.composing.iter().filter(|offer| matches!(offer.command, composer::Command::GoTo(_)));
+        fields.map(|&offer| gated(offer, Does::Composer, self.free)).collect()
+    }
+
+    /// The items for those of the reader's `section` that `of` picks.
+    fn reader(&self, section: &[Offer<reader::Act>], of: fn(reader::Act) -> bool) -> Vec<Entry> {
+        let seen = self.free && self.app.shows_mail();
+        section.iter().filter(|offer| of(offer.command)).map(|&offer| entry(offer, Does::Reader, seen)).collect()
+    }
+
+    /// The items for those of the calendar's that `of` picks.
+    fn calendar(&self, of: fn(Calendar) -> bool) -> Vec<Entry> {
+        let offers = self.calendaring.iter().filter(|offer| of(offer.command));
+        offers.map(|&offer| entry(offer, Does::Calendar, self.free)).collect()
+    }
+}
+
+/// Has the system's menu bar offer what the window does as it stands: nothing is made of it where
+/// there is no such bar.
+pub(crate) fn follow(s: &mut App) {
+    if s.menu_bar.handle.is_some() {
+        let menus = bar(s);
+        s.menu_bar.show(menus);
+    }
 }
 
 /// Runs what an item picked from the bar does. False when it does nothing.
@@ -218,14 +275,14 @@ pub(crate) struct MenuBar {
 }
 
 impl MenuBar {
-    /// Shows the bar through `handle` from the next [`MenuBar::show`] on.
+    /// Shows the bar through `handle` from the next [`follow`] on.
     pub(crate) fn attach(&mut self, handle: AppHandle<App>) {
         self.handle = Some(handle);
         self.shown = None;
     }
 
     /// Shows `menus`, unless they are what shows already.
-    pub(crate) fn show(&mut self, menus: Vec<Menu>) {
+    fn show(&mut self, menus: Vec<Menu>) {
         let Some(handle) = &self.handle else { return };
         if self.shown.as_ref() == Some(&menus) {
             return;

@@ -21,17 +21,14 @@ use ore_core::{AccountId, Draft, MailboxRole, OutboxId, Phase, Scope, ServerErro
 use ore_feature_composer as composer;
 use ore_sync::{Errand, Report, Transport, Upshot};
 use ore_ui::format;
+use rune::Tx;
 use rune::time::Instant;
-use rune::{Tx, WakeKey};
 
 use super::history::{Change, ChangeId};
 use super::wake::Wake;
 use super::workers::Workers;
 use super::{Notice, stamp};
 use crate::App;
-
-/// The wake that starts a message on its way once its hold ends or its next try is due.
-const OUTBOX_DUE: WakeKey = WakeKey::new(3);
 
 /// What a server is to be asked, through `transport`, its account's.
 struct Job {
@@ -212,16 +209,6 @@ impl App {
         self.forget_sent(now);
         self.tidy_up(at);
         started
-    }
-
-    /// Wakes the window when the outbox next has something due, once all that moves it on this
-    /// poll has: a server reached again as its account syncs makes what waited for it due at once.
-    /// `now` is the window's clock.
-    pub(crate) fn wake_for_outbox(&self, now: f64, tx: &mut Tx) {
-        match self.store.outbox_due() {
-            Some(due) => tx.wake_at_key(OUTBOX_DUE, now + format::now().duration_until(due).as_secs_f64().max(0.0)),
-            None => tx.cancel_wake(OUTBOX_DUE),
-        }
     }
 
     /// Lets go of the sending of each message past taking back, its notice closing: on its way, by

@@ -17,14 +17,11 @@ use jiff::{SignedDuration, Timestamp};
 use ore_calendar::event::Conference;
 use ore_calendar::{CalendarStore, EventId, InstanceStart, Occurrence, Window, alert};
 use ore_ui::format;
-use rune::{Tx, WakeKey};
+use rune::Tx;
 use rune_notify::Notification;
 
 use super::{App, Half};
 pub(crate) use content::{Act, alert_of};
-
-/// The wake that looks at the calendars again when the next reminder goes off.
-const ALERT_DUE: WakeKey = WakeKey::new(7);
 
 /// How far ahead each look reads for the next reminder. The calendars are looked at again by then
 /// whatever goes off, should the clock or the zone have been set meanwhile.
@@ -84,36 +81,36 @@ pub(crate) struct Followed {
     pub(crate) post: Vec<Notification>,
     /// The names of the alerts to take back: none of those to post.
     pub(crate) take_back: Vec<String>,
-    /// When to follow again should nothing change first; None while alerts are off.
-    pub(crate) next: Option<Timestamp>,
 }
 
 impl Alerts {
     /// Follows `calendars` as of `now`, alerts `on` or off, all-day events' days read in `zone`:
-    /// what to post and take back, and when to follow again. Turned on, alerts tell what goes off
-    /// from then on; turned off, they forget what was put off.
+    /// what to post and take back. Turned on, alerts tell what goes off from then on; turned off,
+    /// they forget what was put off.
     pub(crate) fn follow(&mut self, calendars: &CalendarStore, on: bool, now: Timestamp, zone: &TimeZone) -> Followed {
         if !on {
             *self = Self::default();
             return Followed::default();
         }
         let mut followed = Followed::default();
-        let due = match &self.following {
+        match &self.following {
             Following::On { looked, due, revision, zone: seen, .. }
-                if (*looked..*due).contains(&now) && *revision == calendars.revision() && seen == zone =>
-            {
-                *due
-            }
+                if (*looked..*due).contains(&now) && *revision == calendars.revision() && seen == zone => {}
             &Following::On { began, looked, .. } => self.look(calendars, began, looked, now, zone, &mut followed),
             Following::Off => self.look(calendars, now, now, now, zone, &mut followed),
-        };
+        }
         self.show_put_off(calendars, now, zone, &mut followed);
+        followed
+    }
+
+    /// When to follow the calendars again should nothing change first: `None` while alerts are off.
+    pub(crate) fn next_due(&self) -> Option<Timestamp> {
+        let Following::On { due, .. } = self.following else { return None };
         let put_off = self.told.iter().filter_map(|told| match told.standing {
             Standing::PutOff { until } => Some(until),
             Standing::Showing => None,
         });
-        followed.next = put_off.chain([due]).min();
-        followed
+        put_off.chain([due]).min()
     }
 
     /// Puts the alert of `occurrence` off for [`SNOOZE`] from `now`.
@@ -133,7 +130,7 @@ impl Alerts {
         now: Timestamp,
         zone: &TimeZone,
         followed: &mut Followed,
-    ) -> Timestamp {
+    ) {
         // What a clock since set back had yet to come goes off, by the clock as it is, once more.
         let (began, looked) = (began.min(now), looked.min(now));
         for told in &mut self.told {
@@ -152,7 +149,6 @@ impl Alerts {
         self.take_back(calendars, now, zone, followed);
         let due = look.next.map_or(ahead, |next| next.min(ahead));
         self.following = Following::On { began, looked: now, due, revision: calendars.revision(), zone: zone.clone() };
-        due
     }
 
     /// Whether the reminder of `occurrence` that went off at `at` was told, the occurrence starting
@@ -209,20 +205,14 @@ impl Alerts {
 }
 
 impl App {
-    /// Posts the alerts gone off by the clock, takes back those that no longer stand, and wakes
-    /// for the next; `now` is the window's clock.
-    pub(super) fn poll_alerts(&mut self, now: f64, tx: &mut Tx) {
-        let at = format::now();
-        let followed = self.alerts.follow(&self.calendars, self.choices.event_alerts, at, &format::zone());
+    /// Posts the alerts gone off by the clock, and takes back those that no longer stand.
+    pub(super) fn poll_alerts(&mut self) {
+        let followed = self.alerts.follow(&self.calendars, self.choices.event_alerts, format::now(), &format::zone());
         for notification in followed.post {
             self.notifications.alert(notification);
         }
         if !followed.take_back.is_empty() {
             self.notifications.remove(followed.take_back);
-        }
-        match followed.next {
-            Some(next) => tx.wake_at_key(ALERT_DUE, now + at.duration_until(next).as_secs_f64().max(0.0)),
-            None => tx.cancel_wake(ALERT_DUE),
         }
     }
 

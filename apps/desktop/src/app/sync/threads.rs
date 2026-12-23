@@ -32,7 +32,6 @@ use std::mem;
 
 use ore_core::{AccountId, Action, DeedId, MailStore, MessageId, Scope, ThreadId, Timestamp, Undo, retry};
 use ore_ui::format;
-use rune::{Tx, WakeKey};
 
 use super::searching::Job;
 use super::{Syncs, reached_since};
@@ -43,8 +42,6 @@ use crate::app::history::ChangeId;
 /// lets an account ask only so much of it a minute, and filing hundreds at once is not to keep new
 /// mail and what the person does meanwhile waiting for it.
 const APART: f64 = 5.0;
-/// Wakes the window when the next conversation waiting its turn may be asked about.
-const LOOKUP_DUE: WakeKey = WakeKey::new(11);
 
 /// The conversations asked about since Ore opened, and those to be.
 #[derive(Debug, Default)]
@@ -477,7 +474,7 @@ impl Syncs {
     /// When, by the window's clock at `now`, the next conversation may be asked about, of an account
     /// whose server is asked at all: one waiting for its turn, or, while sync stands where it reached
     /// the server, one that failed before. A full pass under way ends with its own wake.
-    fn next_lookup(&self, now: f64) -> Option<f64> {
+    pub(crate) fn next_lookup(&self, now: f64) -> Option<f64> {
         let at = format::now();
         let asked = self.lines.iter().filter(|(_, line)| line.syncing.state().waits_for_sign_in().is_none());
         let due = asked.flat_map(|(&account, line)| {
@@ -530,12 +527,8 @@ impl App {
     /// Asks the servers for the rest of the conversation open, once each time the message open
     /// changes, and of those acted on, each in its turn; what comes is kept as it comes. `now` is the
     /// window's clock, which wakes it for the next turn.
-    pub(crate) fn look_up_threads(&mut self, now: f64, tx: &mut Tx) {
+    pub(crate) fn look_up_threads(&mut self, now: f64) {
         self.syncs.look_up_threads(&mut self.store, self.selection.open(), now);
-        match self.syncs.next_lookup(now) {
-            Some(due) => tx.wake_at_key(LOOKUP_DUE, due),
-            None => tx.cancel_wake(LOOKUP_DUE),
-        }
     }
 
     /// The person opened the conversation of `message`, reading it whole at `at`: what its server

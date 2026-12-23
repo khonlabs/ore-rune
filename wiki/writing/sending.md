@@ -94,7 +94,7 @@ Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที�
     ฉบับที่ออกเดินทางแล้ว undo ไม่ได้ notice ของมันจึงปิด → `start_on_their_way`: save phase ที่มันอยู่ แล้ว `Disk::note`;
     `hand_over` ให้ worker เมื่อ disk ตอบ `Done::Noted` ว่าเขียนแล้วเท่านั้น (save นี้รอจนถึง disk จริง; Ore ที่ถูกตัดกลางทาง หรือไฟดับ จึงรู้ตอนเปิดว่าอะไรอาจเกิดไปแล้ว ไม่ส่งซ้ำเอง;
     save ที่ล้มก็ตอบ: ผู้ใช้รู้จาก `SaveFailed` แล้ว และ disk เต็มไม่ห้ามใครส่งเมล). ขั้น "ส่ง draft" ผ่านทางเดียวกันอีกรอบ ชื่อจึงอยู่บน disk ก่อน; แล้ว `tidy_up`: สำเนาที่ต้อง file และ draft ที่ต้องลบ.
-    `wake_for_outbox` ปลุกหน้าต่างตอน `outbox_due` (`OUTBOX_DUE`) หลัง `poll_sync` เพราะ sync อาจเร่งเมลที่รออยู่
+    หน้าต่างตื่นตอน `outbox_due` ซึ่งอ่านท้าย poll เพราะ sync อาจเร่งเมลที่รออยู่
   - `ask_for` (UI thread) — ที่ถามไม่ได้ล้มทันทีโดยไม่ถึง server: อ่านเป็นเมลที่ส่งได้ไม่ได้แล้ว (Settings เปลี่ยน)
     → `Refused`; Sent ไม่มีชื่อบน server แล้ว → `Refused` (สำเนา); `Syncs::transport` — account รอ sign-in ใหม่
     (`waits_for_sign_in`) → error นั้น (`Later`: ลองไปก็ถูกปฏิเสธ และ server นับไว้), ไม่มี transport → `Refused` ("Ore can’t

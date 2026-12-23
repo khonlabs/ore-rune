@@ -203,13 +203,17 @@ impl App {
     }
 
     /// Hands the composers the files read and the pictures got for them since the last look, at `now`,
-    /// and goes on to those behind them. True when any came.
-    pub(crate) fn take_attached(&mut self, now: f64) -> bool {
+    /// and goes on to those behind them. True when any came: the composer moves to make room for them,
+    /// though what the person did to add them was a while ago.
+    pub(crate) fn take_attached(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut attached = self.attaching.attached(&self.dock);
         attached.extend(self.pasting.got(&self.dock));
         let came = !attached.is_empty();
         for FileRead { batch, index, read } in attached {
             composer::attach(self, batch, index, read, now);
+        }
+        if came {
+            tx.animated();
         }
         came
     }
