@@ -21,15 +21,15 @@ pub fn takes_time(event: &Event) -> bool {
 }
 
 /// When `occurrences` have whoever's calendar they are on busy within `window`, as a calendar
-/// service tells others: those that take time, cut to the window, overlaps joined, in order. An
-/// all-day one's days are read in `zone`.
+/// service tells others: those that take time, cut to the window, overlaps joined, in order. A
+/// moment takes none, and an all-day one's days are read in `zone`.
 pub fn busy_times(occurrences: &[Occurrence], window: Window, zone: &TimeZone) -> Vec<Window> {
     let mut times: Vec<Window> = occurrences
         .iter()
         .filter(|occurrence| takes_time(&occurrence.event))
         .map(|occurrence| occurrence.time.window(zone))
-        .filter(|time| time.start < window.end && time.end > window.start)
         .map(|time| Window::new(time.start.max(window.start), time.end.min(window.end)))
+        .filter(|time| time.start < time.end)
         .collect();
     times.sort_by_key(|time| time.start);
     let mut joined: Vec<Window> = Vec::with_capacity(times.len());
@@ -118,7 +118,7 @@ pub fn free_slots(
             Some(busy_until) => start = next_quarter(busy_until),
             None => {
                 slots.push(Window::new(start, end));
-                start = end;
+                start = next_quarter(end);
             }
         }
     }
