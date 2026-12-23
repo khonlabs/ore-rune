@@ -247,9 +247,10 @@ fn put_guest_permissions(body: &mut Map<String, Value>, permissions: GuestPermis
     body.insert("guestsCanSeeOtherGuests".to_owned(), permissions.can_see_other_guests.into());
 }
 
+/// The calendar's own reminders take the event's away: Google Calendar takes one or the other.
 fn reminders(reminders: &Reminders) -> Value {
     match reminders {
-        Reminders::CalendarDefault => json!({ "useDefault": true }),
+        Reminders::CalendarDefault => json!({ "useDefault": true, "overrides": null }),
         Reminders::Own(own) => {
             json!({ "useDefault": false, "overrides": own.iter().map(reminder).collect::<Vec<_>>() })
         }

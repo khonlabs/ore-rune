@@ -40,7 +40,8 @@ sources:
     `fileUrl`
   - เขียน (`body`) — event ใหม่เป็น body เต็มพร้อม id ของ Ore และขอ Google Meet (`createRequest`) เมื่อ call ยัง Pending;
     การแก้เป็น patch เฉพาะ field ที่เปลี่ยน (`null` = เอาออก: เวลาเขียน `date`/`dateTime` พร้อม null ของอีกแบบ, สีกลับเป็นของ
-    ปฏิทิน = `colorId: null`, instance ไม่ส่งการซ้ำ); kind พิเศษเขียน property ของมัน (working location บังคับ public +
+    ปฏิทิน = `colorId: null`, การเตือนกลับเป็นของปฏิทิน = `useDefault: true` พร้อม `overrides: null` เพราะ patch merge object และ
+    Google [ไม่รับสองอย่างพร้อมกัน](https://github.com/googleapis/google-api-go-client/issues/281), instance ไม่ส่งการซ้ำ); kind พิเศษเขียน property ของมัน (working location บังคับ public +
     transparent)
   - ทำคำขอ (`performing`) — ทุกการเขียนส่ง `sendUpdates=all|none` ตาม `notify`, `conferenceDataVersion=1` และ
     `supportsAttachments=true`:
