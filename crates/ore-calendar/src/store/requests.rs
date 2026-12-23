@@ -2,8 +2,8 @@
 //! once; its service is asked once its hold is over and every earlier change that shares a
 //! [`Key`] with it has been answered, so the changes to one event reach its service one at a time,
 //! in the order they were made. An answer lets the change go: done, the service's copies take the
-//! change in; refused, it is either kept for the person to try again or let go, the service's copy
-//! showing again.
+//! change in; refused, it is either kept for the person to try again, as their next change to the
+//! event does by itself, or let go, the service's copy showing again.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use jiff::Timestamp;
 use ore_core::AccountId;
 
 use super::families::Families;
+use super::standing::Standing;
 use super::{CalendarStore, overlay};
 use crate::calendar::{Calendar, CalendarId};
 use crate::event::{Event, EventId, Kind};
@@ -46,12 +47,14 @@ impl CalendarStore {
 
     /// Queues `work`, shown at once and asked from `due` on. A later answer to the same
     /// invitation, or a later change of the same setting of a calendar, takes the place of an
-    /// earlier one its service hasn't been asked yet.
+    /// earlier one its service hasn't been asked yet; and a change to the event refused before is
+    /// tried again with it.
     pub(super) fn queue(&mut self, work: Work, notify: bool, due: Timestamp) -> RequestId {
         if let Some(replaced) = self.replaced_by(&work) {
             self.requests.remove(&replaced);
             self.journal.requests.insert(replaced);
         }
+        self.try_again_with(&work, due);
         self.next_request += 1;
         let id = RequestId(self.next_request);
         let request = Request::new(id, work, notify, due);
@@ -69,24 +72,35 @@ impl CalendarStore {
     /// When `account`'s services next have something to be asked: none while nothing is, or all
     /// there is awaits an answer, a person, or a change ahead of it.
     pub fn requests_due(&self, account: AccountId) -> Option<Timestamp> {
-        self.front_of_queue(account).filter_map(|request| request.stage.due()).min()
+        let due =
+            |request: &Request| self.unmade(request).map_or_else(|| request.stage.due(), |unmade| Some(unmade.at));
+        self.front_of_queue(account).filter_map(due).min()
     }
 
     /// Hands out what `account`'s services are to be asked at `now`: each change at the front of
     /// its queue whose time has come. Each is handed out once, until its call is answered
-    /// ([`answer`](Self::answer)).
+    /// ([`answer`](Self::answer)). An event deleted again before its service had it is never asked
+    /// for.
     pub fn claim(&mut self, account: AccountId, now: Timestamp) -> Vec<Call> {
         let front: Vec<RequestId> = self.front_of_queue(account).map(|request| request.id).collect();
         let mut calls = Vec::new();
         for id in front {
+            if let Some(unmade) = self.requests.get(&id).and_then(|request| self.unmade(request)) {
+                if unmade.at <= now {
+                    unmade.requests.into_iter().rev().for_each(|id| self.drop_request(id));
+                }
+                continue;
+            }
             let Some(request) = self.requests.get_mut(&id) else { continue };
             if step(&mut request.stage, Signal::Tick(now)) != Effect::Ask {
                 continue;
             }
             request.reached = true;
-            let request = request.clone();
+            let asked = request.clone();
             self.journal.requests.insert(id);
-            calls.push(self.call(account, request));
+            if let Some(work) = self.brought_up_to_date(id, now) {
+                calls.push(self.call(account, Request { work, ..asked }));
+            }
         }
         calls
     }
@@ -168,29 +182,15 @@ impl CalendarStore {
         true
     }
 
-    /// Takes back changes before their services hear of them: all of them, or none when one may
-    /// have reached its service or a later change waits on one (taking it back would take the
-    /// later one's ground with it).
+    /// Takes back changes their services haven't heard of, or refused: all of them, or none when
+    /// one may be with its service or a later change waits on one ([`droppable`](Self::droppable)).
     pub fn cancel(&mut self, ids: &[RequestId]) -> bool {
-        let taken: HashSet<RequestId> = ids.iter().copied().collect();
-        let takeable = ids.iter().all(|id| {
-            self.requests.get(id).is_some_and(|request| {
-                let unasked = !request.reached && !matches!(request.stage, Stage::Asked { .. });
-                let keys = request.work.keys();
-                let waited_on = self
-                    .requests
-                    .range(RequestId(id.0 + 1)..)
-                    .filter(|(later, _)| !taken.contains(later))
-                    .any(|(_, later)| later.work.keys().iter().any(|key| keys.contains(key)));
-                unasked && !waited_on
-            })
-        });
-        if takeable {
-            for id in ids {
-                self.drop_request(*id);
-            }
+        let droppable = self.droppable(ids.iter().copied());
+        let all = ids.iter().all(|id| droppable.contains(id));
+        if all {
+            droppable.into_iter().rev().for_each(|id| self.drop_request(id));
         }
-        takeable
+        all
     }
 
     /// The requests made to `account`'s calendars, in the order they were made.
@@ -324,13 +324,19 @@ impl CalendarStore {
     }
 
     /// Request `id`, its stage now failed, was refused for good. A new event, an edit or a split
-    /// is kept, still shown, for the person to try again or let go; anything else is let go.
+    /// is kept, still shown, for the person to try again or let go, while it keeps no later change
+    /// from its service ([`standing_after`](Self::standing_after)); anything else is let go.
     fn refused(&mut self, id: RequestId) -> Option<Setback> {
         let request = self.requests.get(&id)?;
         let Stage::Failed { reason } = &request.stage else { return None };
         let (work, reason) = (request.work.clone(), reason.clone());
-        match work {
-            Work::Create(event) if event.kind != Kind::Standard => {
+        self.revision += 1;
+        match (self.standing_after(request), work) {
+            (Standing::Overtaken, _) => {
+                self.drop_request(id);
+                None
+            }
+            (Standing::Kept, Work::Create(event)) if event.kind != Kind::Standard => {
                 let kind = event.kind.name().to_owned();
                 if let Some(account) = self.listed.get(&event.calendar).map(|listed| listed.calendar.account) {
                     let unsupported = kind.clone();
@@ -338,15 +344,14 @@ impl CalendarStore {
                         kept.unsupported.insert(unsupported);
                     });
                 }
-                self.revision += 1;
                 Some(Setback::UnsupportedKind { request: id, kind, reason })
             }
-            Work::Create(_) | Work::Update { .. } | Work::Split { .. } => {
-                self.revision += 1;
-                Some(Setback::NotSaved { request: id, reason })
-            }
-            work => {
+            (Standing::Kept, _) => Some(Setback::NotSaved { request: id, reason }),
+            (Standing::LetGo, work) => {
                 self.drop_request(id);
+                if let Work::Move { event, to } = &work {
+                    self.turn_back(id, event, *to);
+                }
                 Some(Setback::Refused { work: Box::new(work), reason })
             }
         }

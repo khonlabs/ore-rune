@@ -85,26 +85,21 @@ impl CalendarStore {
         Ok(Change { notice, account, steps })
     }
 
-    /// Takes `change` back at `now`: drops its requests when their services haven't heard of
-    /// them, else queues what reverses each one sent, latest first. Nothing is taken back of a
-    /// change to a calendar that has gone, with its account or from its list, nor of a move from
-    /// one: the event would go back to a calendar no longer here.
+    /// Takes `change` back at `now`: drops each request its service hasn't heard of, or refused, and
+    /// queues what reverses each one sent, latest first; all of it, or none when nothing reverses one
+    /// that was sent. Nothing is taken back of a change to a calendar that has gone, with its account
+    /// or from its list, nor of a move from one: the event would go back to a calendar no longer here.
     pub fn undo(&mut self, change: &Change, now: Timestamp) -> Result<(), UndoError> {
-        let requests: Vec<_> = change.requests().collect();
-        if self.cancel(&requests) {
-            return Ok(());
-        }
-        let reversals: Option<Vec<(_, Work)>> =
-            change.steps.iter().map(|step| Some((step.request, step.reversal.clone()?))).collect();
+        let unsent = self.droppable(change.requests());
+        let sent = change.steps.iter().rev().filter(|step| !unsent.contains(&step.request));
+        let reversals: Option<Vec<Work>> = sent.map(|step| step.reversal.clone()).collect();
         let reversals = reversals.ok_or(UndoError::AlreadySaved)?;
-        let gone = |calendar: CalendarId| !self.calendars.contains_key(&calendar);
-        if reversals.iter().flat_map(|(_, reversal)| reversal.calendars()).any(gone) {
+        if reversals.iter().flat_map(Work::calendars).any(|calendar| !self.calendars.contains_key(&calendar)) {
             return Err(UndoError::NotFound);
         }
-        for (request, reversal) in reversals.into_iter().rev() {
-            if !self.cancel(&[request]) {
-                self.queue(reversal, false, now);
-            }
+        unsent.into_iter().rev().for_each(|id| self.drop_request(id));
+        for work in reversals {
+            self.queue(work, false, now);
         }
         Ok(())
     }

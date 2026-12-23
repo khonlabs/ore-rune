@@ -138,10 +138,9 @@ fn a_service_out_of_reach_is_asked_again_later_each_time_and_at_once_when_it_is_
 }
 
 #[test]
-fn an_edit_refused_is_kept_shown_until_tried_again_or_let_go_and_holds_back_what_follows_it() {
+fn an_edit_refused_is_kept_shown_until_tried_again_or_let_go() {
     let mut store = store();
     let edit = store.queue(retitle("review", "Design review"), false, now() + HOLD);
-    let after = store.queue(retitle("review", "Design review (v2)"), false, now() + HOLD);
     let mut when = later(5);
     let mut setback = None;
     for _ in 0..MOST_TROUBLES {
@@ -152,19 +151,18 @@ fn an_edit_refused_is_kept_shown_until_tried_again_or_let_go_and_holds_back_what
     }
     assert_eq!(setback, Some(Setback::NotSaved { request: edit, reason: "busy".to_owned() }));
     assert_eq!(store.failed_requests().map(|request| request.id).collect::<Vec<_>>(), [edit]);
-    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review (v2)"));
-    assert!(store.claim(ACCOUNT, when).is_empty(), "the change after it waits");
+    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review"));
+    assert!(store.claim(ACCOUNT, when).is_empty(), "not asked again by itself");
     assert!(store.retry(edit, when));
     let call = claim_one(&mut store, when);
     assert_eq!(call.request, edit);
+    assert!(!store.retry(edit, when), "only what failed is tried again");
+    assert!(!store.discard(edit), "or let go");
     let refused = store.answer(&call, Outcome::Refused("Forbidden".to_owned()), when);
     assert_eq!(refused, Some(Setback::NotSaved { request: edit, reason: "Forbidden".to_owned() }));
-    assert!(!store.retry(after, when), "only what failed is tried again");
     assert!(store.discard(edit));
     assert!(store.failed_requests().next().is_none());
-    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review (v2)"));
-    assert_eq!(claim_one(&mut store, when).request, after);
-    assert!(!store.discard(after), "only what failed is let go");
+    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("review"));
 }
 
 #[test]

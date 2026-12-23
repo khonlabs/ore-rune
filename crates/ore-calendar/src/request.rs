@@ -46,6 +46,15 @@ impl Request {
     pub fn new(id: RequestId, work: Work, notify: bool, due: Timestamp) -> Self {
         Self { id, work, notify, stage: Stage::first(due), reached: false }
     }
+
+    /// Whether dropping it takes back all it did: its service never heard of it, or refused it.
+    pub(crate) fn is_droppable(&self) -> bool {
+        match self.stage {
+            Stage::Due { .. } => !self.reached,
+            Stage::Asked { .. } => false,
+            Stage::Failed { .. } => true,
+        }
+    }
 }
 
 /// What a request asks of a calendar's service.
@@ -123,7 +132,25 @@ impl Work {
         }
     }
 
-    /// The events it changes, each as a whole.
+    /// Has it made to the event as it is on `calendar`, a series it splits off with it.
+    pub(crate) fn make_on(&mut self, calendar: CalendarId) {
+        match self {
+            Self::Create(event) | Self::Restore(event) => event.calendar = calendar,
+            Self::Update { target, .. } | Self::Delete { target } | Self::Respond { target, .. } => {
+                target.calendar = calendar;
+            }
+            Self::Move { event, .. } => event.calendar = calendar,
+            Self::Split { series, following, .. } => {
+                series.calendar = calendar;
+                if let Some(following) = following {
+                    following.calendar = calendar;
+                }
+            }
+            Self::ChangeCalendar { .. } | Self::Unsubscribe { .. } => {}
+        }
+    }
+
+    /// The events it changes, each as a whole: the one it is about first.
     pub fn events(&self) -> impl Iterator<Item = EventId> {
         self.keys().into_iter().filter_map(|key| match key {
             Key::Event(event) => Some(event),

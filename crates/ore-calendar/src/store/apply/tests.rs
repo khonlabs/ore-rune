@@ -153,6 +153,18 @@ fn a_change_its_guests_were_told_of_by_email_isnt_taken_back_once_sent() {
 }
 
 #[test]
+fn a_change_its_service_refused_is_let_go_when_taken_back() {
+    let mut store = store();
+    let lunch = meeting(WORK, "lunch");
+    let change = apply(&mut store, CalendarIntent::Create { event: Box::new(lunch.clone()), notify: true }).unwrap();
+    let calls = store.claim(ACCOUNT, now() + HOLD);
+    store.answer(&calls[0], Outcome::Refused("Forbidden".to_owned()), now() + HOLD);
+    assert!(store.event(&lunch.id()).is_some(), "kept to try again");
+    assert_eq!(store.undo(&change, now() + HOLD), Ok(()));
+    assert!(store.event(&lunch.id()).is_none() && waiting(&store).is_empty(), "nothing is left to ask");
+}
+
+#[test]
 fn a_change_to_a_calendar_gone_with_its_account_isnt_taken_back() {
     let mut store = store();
     let lunch = meeting(WORK, "lunch");

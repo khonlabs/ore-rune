@@ -30,6 +30,7 @@ mod journal;
 mod listing;
 mod overlay;
 mod requests;
+mod standing;
 
 #[cfg(test)]
 mod tests;
@@ -279,38 +280,13 @@ impl CalendarStore {
     }
 
     /// Shows the families `changed` again: their services' copies with every change on its way
-    /// to them made over them. A change that also changes other families (a move, a split) brings
-    /// those along.
+    /// to them made over them.
     fn rebuild(&mut self, changed: impl IntoIterator<Item = EventId>) {
-        let mut families: BTreeSet<EventId> = changed.into_iter().map(|id| id.whole()).collect();
+        let families = self.changed_together(changed);
         if families.is_empty() {
             return;
         }
-        loop {
-            let before = families.len();
-            for request in self.requests.values() {
-                let touched: Vec<EventId> = request.work.events().collect();
-                if touched.iter().any(|whole| families.contains(whole)) {
-                    families.extend(touched);
-                }
-            }
-            if families.len() == before {
-                break;
-            }
-        }
-        let mut shown = Families::default();
-        for whole in &families {
-            for row in self.server.family(whole) {
-                shown.insert(row.clone());
-            }
-        }
-        let zone_of = |event: &Event| self.series_zone(event);
-        for request in self.requests.values() {
-            if request.work.events().any(|whole| families.contains(&whole)) {
-                overlay::apply(&request.work, &mut shown, &zone_of);
-            }
-        }
-        shown.drop_deleted();
+        let shown = self.shown_with(&families, self.requests.values());
         for whole in &families {
             for row in self.rows.take_family(whole) {
                 self.forget_uid(&row);
@@ -323,6 +299,45 @@ impl CalendarStore {
             self.rows.insert(row.clone());
         }
         self.revision += 1;
+    }
+
+    /// The families of `changed`, and those a change on its way changes with one of them (a move, a
+    /// split).
+    fn changed_together(&self, changed: impl IntoIterator<Item = EventId>) -> BTreeSet<EventId> {
+        let mut families: BTreeSet<EventId> = changed.into_iter().map(|id| id.whole()).collect();
+        loop {
+            let before = families.len();
+            for request in self.requests.values() {
+                let touched: Vec<EventId> = request.work.events().collect();
+                if touched.iter().any(|whole| families.contains(whole)) {
+                    families.extend(touched);
+                }
+            }
+            if families.len() == before {
+                return families;
+            }
+        }
+    }
+
+    /// How `families`, whole as [`changed_together`](Self::changed_together) gives them, show with
+    /// `requests` made over their services' copies.
+    fn shown_with<'a>(
+        &self,
+        families: &BTreeSet<EventId>,
+        requests: impl IntoIterator<Item = &'a Request>,
+    ) -> Families {
+        let mut shown = Families::default();
+        for row in families.iter().flat_map(|whole| self.server.family(whole)) {
+            shown.insert(row.clone());
+        }
+        let zone_of = |event: &Event| self.series_zone(event);
+        for request in requests {
+            if request.work.events().any(|whole| families.contains(&whole)) {
+                overlay::apply(&request.work, &mut shown, &zone_of);
+            }
+        }
+        shown.drop_deleted();
+        shown
     }
 
     /// Shows calendar `id` again: its service's copy with every change on its way to it made over
