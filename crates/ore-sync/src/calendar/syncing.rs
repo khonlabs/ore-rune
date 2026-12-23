@@ -63,6 +63,12 @@ impl Syncing {
         }
     }
 
+    /// `account`'s calendar syncing as another worker takes the place of one that stopped, its full
+    /// pass due at `now` ([`State::restarted`]).
+    pub fn restarted(account: AccountId, now: Timestamp) -> Self {
+        Self { state: State::restarted(now), ..Self::new(account, now) }
+    }
+
     pub fn account(&self) -> AccountId {
         self.account
     }

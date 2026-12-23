@@ -18,7 +18,8 @@ pub struct Pass {
     /// The jobs after it, in order.
     pub(super) plan: VecDeque<Job>,
     pub(super) kind: Kind,
-    /// Requests came due during the job: they are handed over before the next job.
+    order: Order,
+    /// Requests came due during the job: they are handed over in their turn (`order`).
     pub(super) due: bool,
     /// A full pass this one doesn't make was asked for: it starts once this one ends.
     pub(super) again: bool,
@@ -35,6 +36,15 @@ pub(super) enum Kind {
     /// Between full passes, handing over requests that came due, then resting as before: until
     /// `next`, the last full pass having ended as `last` says.
     Between { next: Timestamp, last: Last },
+}
+
+/// When a pass hands over the requests that came due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// Before its next job: the service has what changed here before it says how the calendars stand.
+    HandOverFirst,
+    /// Once its other jobs are done: handing over is what stopped the pass before.
+    ReadFirst,
 }
 
 /// What a failure that stops everything would come after, as far as a pass knows.
@@ -61,8 +71,9 @@ pub(super) struct Streak {
 /// One job of a pass, which the account's worker does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Job {
-    /// Reading the calendar list, to read the calendars it gives.
-    List,
+    /// Reading the calendar list, to read the calendars it gives, what waits for a later try due at
+    /// once first when in a `hurry`.
+    List { hurry: bool },
     /// Handing over the requests that are due.
     Perform,
     /// Reading a page of a calendar's events: the one `page` names, or the first of the read its
@@ -78,7 +89,7 @@ impl Job {
     /// What starting it asks.
     pub(super) fn effect(&self) -> Effect {
         match self {
-            Self::List => Effect::List { hurry: true },
+            Self::List { hurry } => Effect::List { hurry: *hurry },
             Self::Perform => Effect::Perform,
             Self::Read { calendar, page } => Effect::Read { calendar: *calendar, page: page.clone() },
             Self::Subscribe(remote) => Effect::Subscribe { remote: remote.clone() },
@@ -103,7 +114,7 @@ impl Job {
                 calendar,
                 page: Some(Page { read: read @ (EventRead::Past(_) | EventRead::Matching(_)), .. }),
             } => Some((*calendar, read)),
-            Self::List | Self::Perform | Self::Read { .. } | Self::Subscribe(_) | Self::Busy(_) => None,
+            Self::List { .. } | Self::Perform | Self::Read { .. } | Self::Subscribe(_) | Self::Busy(_) => None,
         }
     }
 
@@ -122,7 +133,14 @@ impl Job {
 impl Pass {
     /// A full pass, the account standing as `standing` says.
     pub(super) fn full(standing: Standing) -> Self {
-        Self::new(Job::List, Kind::Full, standing)
+        Self::new(Job::List { hurry: true }, Kind::Full, standing)
+    }
+
+    /// The full pass after a pause, in `order`. What waits for a later try is due at once in a
+    /// `hurry`: always, but where a request is what stopped everything, which then keeps its own wait.
+    pub(super) fn resumed(standing: Standing, order: Order, hurry: bool) -> Self {
+        let hurry = hurry || order == Order::HandOverFirst;
+        Self { order, ..Self::new(Job::List { hurry }, Kind::Full, standing) }
     }
 
     /// A pass between full passes that hands over the requests due.
@@ -131,7 +149,16 @@ impl Pass {
     }
 
     fn new(job: Job, kind: Kind, standing: Standing) -> Self {
-        Self { job, plan: VecDeque::new(), kind, due: false, again: false, standing, skipped: Vec::new() }
+        Self {
+            job,
+            plan: VecDeque::new(),
+            kind,
+            order: Order::HandOverFirst,
+            due: false,
+            again: false,
+            standing,
+            skipped: Vec::new(),
+        }
     }
 
     pub fn is_full(&self) -> bool {
@@ -140,13 +167,23 @@ impl Pass {
 
     /// Whether it makes the full pass asked for now: a full pass that has yet to read the list.
     pub(super) fn covers_full_pass(&self) -> bool {
-        self.job == Job::List || self.plan.contains(&Job::List)
+        matches!(self.job, Job::List { .. }) || self.plan.iter().any(|job| matches!(job, Job::List { .. }))
     }
 
-    /// Puts `job` before the one it was to start with.
-    pub(super) fn first(&mut self, job: Job) {
+    /// It with `job` before the one it was to start with.
+    pub(super) fn starting_with(mut self, job: Job) -> Self {
         let then = mem::replace(&mut self.job, job);
         self.plan.push_front(then);
+        self
+    }
+
+    /// The job after the one done, taken from the plan: none when the pass is at its end.
+    pub(super) fn next_job(&mut self) -> Option<Job> {
+        if self.due && (self.order == Order::HandOverFirst || self.plan.is_empty()) {
+            self.due = false;
+            return Some(Job::Perform);
+        }
+        self.plan.pop_front()
     }
 
     /// Adds the calendar its service knows by `remote` next, after the job under way and any other
@@ -166,7 +203,7 @@ impl Pass {
     /// Takes how its job went, short of a failure that stops everything.
     pub(super) fn took(&mut self, result: Event) -> Took {
         let failure = match (&self.job, result) {
-            (Job::List, Event::Listed(calendars)) => {
+            (Job::List { .. }, Event::Listed(calendars)) => {
                 self.plan.extend(calendars.into_iter().map(Job::read));
                 None
             }
@@ -196,7 +233,7 @@ impl Pass {
             // The person is told why it isn't on the list, or why nobody's time shows: the calendars
             // are no less in step.
             (Job::Subscribe(_), Event::Failed(_)) | (Job::Busy(_), Event::FoundBusy | Event::Failed(_)) => None,
-            (Job::List | Job::Perform, Event::Failed(error)) => Some(error),
+            (Job::List { .. } | Job::Perform, Event::Failed(error)) => Some(error),
             _ => return Took::Ignored,
         };
         // The service answered: whatever paused the account is over.
@@ -220,7 +257,8 @@ impl Pass {
             Standing::Failing(streak) if streak.error.is_like(&error) => streak.failures + 1,
             Standing::Answered | Standing::Failing(_) | Standing::Renewed => 1,
         };
-        State::Paused { until: now + error.pause_after(failures), error, failures }
+        let order = if self.job == Job::Perform { Order::ReadFirst } else { self.order };
+        State::Paused { until: now + error.pause_after(failures), error, failures, order }
     }
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in

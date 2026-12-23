@@ -17,6 +17,11 @@
 //! account's calendars, longer each time it happens again in a row, until the person signs in to it
 //! again ([`Event::SignedIn`]).
 //!
+//! Handing over goes before reading, so that the service has what changed here before it says how
+//! the calendars stand. Where handing over is what stopped everything, the pass after reads first
+//! and hands over last ([`Order`]): one change the service keeps failing at never keeps from the
+//! person what changed there.
+//!
 //! Events are kept in step from [`HORIZON`] back on. When the person goes further back, the
 //! calendars they see are read for that stretch ([`Event::LookBack`]): between passes, or after
 //! the jobs of the pass under way. What of it they were read for, a month at a time, is kept
@@ -51,7 +56,7 @@ use pass::{Job, Kind, Standing, Streak, Took};
 
 pub use adding::Adding;
 pub use finding::Finding;
-pub use pass::Pass;
+pub use pass::{Order, Pass};
 pub use past::Past;
 pub use read::{EventRead, Page};
 pub use search::{Search, Searched};
@@ -79,8 +84,8 @@ pub enum State {
     /// A pass is under way.
     Working(Pass),
     /// Failures that stop everything paused syncing until `until`: `error` is the `failures`th
-    /// like it in a row.
-    Paused { until: Timestamp, error: ServerError, failures: u32 },
+    /// like it in a row. The pass after it goes in `order`.
+    Paused { until: Timestamp, error: ServerError, failures: u32, order: Order },
     /// Ore has no credentials for the account. Nothing is tried until the person gives some.
     SignedOut,
 }
@@ -90,6 +95,14 @@ impl State {
     /// `now`.
     pub fn new(now: Timestamp) -> Self {
         Self::Resting { next: now, last: Last::Never }
+    }
+
+    /// An account whose calendar worker stopped, as another starts at `now`. Handing over a change
+    /// may be what stopped it, so the full pass due reads first: one that does so each time never
+    /// keeps from the person what changed at the service.
+    pub fn restarted(now: Timestamp) -> Self {
+        let error = ServerError::Unavailable("Ore’s calendar worker for this account stopped.".to_owned());
+        Self::Paused { until: now, error, failures: 0, order: Order::ReadFirst }
     }
 
     /// Where it stands, as the person is shown it. Handing over requests between full passes, it
@@ -168,7 +181,7 @@ impl State {
     pub fn subscribing(&self) -> impl Iterator<Item = &str> + '_ {
         self.jobs().filter_map(|job| match job {
             Job::Subscribe(remote) => Some(remote.as_str()),
-            Job::List | Job::Perform | Job::Read { .. } | Job::Busy(_) => None,
+            Job::List { .. } | Job::Perform | Job::Read { .. } | Job::Busy(_) => None,
         })
     }
 
@@ -176,7 +189,7 @@ impl State {
     pub fn finding_busy(&self) -> impl Iterator<Item = &BusyQuery> + '_ {
         self.jobs().filter_map(|job| match job {
             Job::Busy(query) => Some(query),
-            Job::List | Job::Perform | Job::Read { .. } | Job::Subscribe(_) => None,
+            Job::List { .. } | Job::Perform | Job::Read { .. } | Job::Subscribe(_) => None,
         })
     }
 
@@ -351,9 +364,9 @@ pub enum Effect {
     None,
     /// Only where syncing stands changed: show it.
     Changed,
-    /// Read the calendar list. At the start of a full pass (`hurry`), first make whatever waits
-    /// for a later try due at once ([`CalendarStore::hurry`](crate::CalendarStore::hurry)): a full
-    /// pass asks the service everything.
+    /// Read the calendar list. In a `hurry`, first make whatever waits for a later try due at once
+    /// ([`CalendarStore::hurry`](crate::CalendarStore::hurry)): a full pass asks the service
+    /// everything, unless a request is what stopped the one before, which then keeps its own wait.
     List { hurry: bool },
     /// Hand over the requests that are due ([`CalendarStore::claim`](crate::CalendarStore::claim)).
     Perform,
@@ -454,23 +467,20 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 }
             },
         },
-        State::Paused { until, error, failures } => {
-            let resume = match &event {
-                Event::Tick => *until <= now,
-                Event::Refresh | Event::SignedIn | Event::Subscribe(_) => true,
-                Event::Reconnect => matches!(error, ServerError::Unavailable(_)),
-                _ => false,
+        State::Paused { until, error, failures, order } => {
+            let in_a_row = || Standing::Failing(Streak { error: error.clone(), failures: *failures });
+            let pass = match event {
+                Event::Tick if *until <= now => Pass::resumed(in_a_row(), *order, false),
+                Event::Refresh => Pass::resumed(in_a_row(), *order, true),
+                Event::Subscribe(remote) => {
+                    Pass::resumed(in_a_row(), *order, true).starting_with(Job::Subscribe(remote))
+                }
+                Event::SignedIn => Pass::resumed(Standing::Answered, *order, true),
+                Event::Reconnect if matches!(error, ServerError::Unavailable(_)) => {
+                    Pass::resumed(in_a_row(), *order, true)
+                }
+                _ => return Effect::None,
             };
-            if !resume {
-                return Effect::None;
-            }
-            let mut pass = Pass::full(match &event {
-                Event::SignedIn => Standing::Answered,
-                _ => Standing::Failing(Streak { error: error.clone(), failures: *failures }),
-            });
-            if let Event::Subscribe(remote) = event {
-                pass.first(Job::Subscribe(remote));
-            }
             enter(state, State::Working(pass))
         }
         State::SignedOut => match event {
@@ -502,8 +512,7 @@ fn enter(state: &mut State, new: State) -> Effect {
 /// Starts the next job of the pass in `state`, or ends the pass at `now` when none is left.
 fn next(state: &mut State, now: Timestamp) -> Effect {
     let State::Working(pass) = state else { return Effect::None };
-    let job = if mem::take(&mut pass.due) { Some(Job::Perform) } else { pass.plan.pop_front() };
-    match job {
+    match pass.next_job() {
         Some(job) => {
             pass.job = job;
             pass.job.effect()

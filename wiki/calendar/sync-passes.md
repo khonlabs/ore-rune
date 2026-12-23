@@ -8,7 +8,7 @@ sources:
 เกี่ยวข้อง: [ปฏิทินบน service](sync.md), [แก้ปฏิทิน](changing-events.md), [Sync ต่อ account](../sync/account-sync.md)
 
 State machine หนึ่งตัวต่อ account แยกจากของเมล (`ore_core::sync`): service ของปฏิทินที่ล้มหยุดแค่ปฏิทิน.
-`State::{Resting { next, last }, Working(Pass), Paused { until, error, failures }, SignedOut}`, `Last::{Never,
+`State::{Resting { next, last }, Working(Pass), Paused { until, error, failures, order }, SignedOut}`, `Last::{Never,
 Synced { at, skipped }, Failed { at, why }}`; `step(&mut State, Event, now) -> Effect` (`List { hurry }`, `Perform`,
 `Read { calendar, page }`, `Changed`, `None`) และ `ore_sync::calendar::Syncing` ทำสิ่งที่ขอกับ store และ worker. ใช้กฎหยุดพัก
 ของเมลซ้ำ (`ServerError::pause_after`, `is_like`) และ `Status` ตัวเดียวกัน (sidebar แสดงแบบเดียวกัน)
@@ -23,7 +23,10 @@ Synced { at, skipped }, Failed { at, why }}`; `step(&mut State, Event, now) -> E
   (`Invited`: เหมือน `Refresh` แต่ account ที่หยุดพักรอให้ครบ และที่ signed out ไม่ถามอะไร); ระหว่างรอบ สิ่งเหล่านี้จดไว้ให้
   รอบสั้นตามมา
 - คำขอที่ถึงเวลา (`Due`) — ไปก่อน job ถัดไปของรอบ หรือเป็นรอบสั้นของตัวเองระหว่าง full pass (status คงที่รอบก่อนบอก): service
-  ได้สิ่งที่เปลี่ยนที่นี่ก่อนจะบอกว่าปฏิทินเป็นอย่างไร
+  ได้สิ่งที่เปลี่ยนที่นี่ก่อนจะบอกว่าปฏิทินเป็นอย่างไร. แต่เมื่อคำขอเองคือสิ่งที่หยุดทุกอย่าง รอบหลังหยุดพักอ่านก่อนแล้วส่งทีหลัง
+  (`Order::ReadFirst`) และคำขอรอตามเวลาของมันเอง (`List { hurry: false }`) ไม่งั้นการเปลี่ยนเดียวที่ service ล้มทุกครั้งจะถูกถาม
+  ก่อนเสมอและไม่มีอะไรถูกอ่านอีกเลย; ผู้ใช้สั่งเอง (`Refresh`, `SignedIn`) = ลองคำขอทันที แต่ยังหลังการอ่าน. worker ที่หยุดเอง
+  อาจหยุดเพราะคำขอเหมือนกัน ตัวที่มาแทนจึงเริ่มที่ `State::restarted`: ครบเวลาทันที อ่านก่อน (เมลทำแบบเดียวกัน)
 - ล้ม — ปฏิทินที่อ่านไม่ได้ (refused, garbled …) ถูกข้าม (`Last::Synced { skipped }` + `unread()` บอกเหตุผล) ให้ที่เหลือ
   ไปต่อ; สิ่งที่หยุดทุกอย่าง (ติดต่อไม่ได้, ขอถี่ไป, sign in ถูกปฏิเสธ) หยุดพักนานขึ้นทุกครั้งที่ซ้ำ; ไม่มี credential =
   `SignedOut` จนกว่าจะ `SignedIn` หรือ `Refresh`. `SignedIn` ระหว่าง job ที่ถูกปฏิเสธด้วยรหัสเดิม (`Standing::Renewed`) → รอบใหม่ทันที

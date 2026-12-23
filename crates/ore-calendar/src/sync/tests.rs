@@ -4,7 +4,7 @@ use ore_core::sync::Status;
 
 use super::pass::{Pass, Standing};
 use super::{
-    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Page, Progress, State, step,
+    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Order, Page, Progress, State, step,
 };
 use crate::store::Listing;
 use crate::{CalendarId, Window};
@@ -24,9 +24,10 @@ pub(super) fn refused() -> ServerError {
     ServerError::Refused("Google Calendar no longer has the calendar “Home”.".to_owned())
 }
 
-/// Paused until `until` by `error`, the `failures`th like it in a row.
+/// Paused until `until` by `error`, the `failures`th like it in a row, before a pass that hands over
+/// first.
 pub(super) fn paused(until: i64, error: ServerError, failures: u32) -> State {
-    State::Paused { until: at(until), error, failures }
+    State::Paused { until: at(until), error, failures, order: Order::HandOverFirst }
 }
 
 /// The next page of a read of what changed since `sync-1`.
@@ -261,6 +262,46 @@ fn a_pause_ends_early_when_the_person_asks_or_the_way_may_be_open_again() {
     assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::None, "the service asked to wait");
     assert_eq!(step(&mut state, Event::Due, at(6)), Effect::None);
     assert_eq!(step(&mut state, Event::Refresh, at(7)), Effect::List { hurry: true });
+}
+
+#[test]
+fn a_change_the_service_keeps_failing_at_never_keeps_the_calendars_from_being_read() {
+    let mut state = synced(at(0));
+    assert_eq!(step(&mut state, Event::Due, at(10)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(11)), Effect::Changed);
+    for turn in 0..3 {
+        let now = state.next_tick().unwrap();
+        // The change keeps its own wait: every pass made it due at once, it would always go first.
+        assert_eq!(step(&mut state, Event::Tick, now), Effect::List { hurry: false });
+        step(&mut state, Event::Due, now);
+        assert_eq!(step(&mut state, Event::Listed(vec![WORK, HOME]), now), read(WORK, None), "turn {turn}");
+        assert_eq!(step(&mut state, DONE, now), read(HOME, None));
+        assert_eq!(step(&mut state, DONE, now), Effect::Perform);
+        assert_eq!(step(&mut state, Event::Failed(offline()), now), Effect::Changed);
+        assert!(matches!(state, State::Paused { order: Order::ReadFirst, .. }));
+    }
+    // The person asking has it tried at once, still after what they are to see.
+    let now = at(3_600);
+    assert_eq!(step(&mut state, Event::Refresh, now), Effect::List { hurry: true });
+    step(&mut state, Event::Due, now);
+    assert_eq!(step(&mut state, Event::Listed(vec![WORK]), now), read(WORK, None));
+    assert_eq!(step(&mut state, DONE, now), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, now), Effect::Changed);
+    assert_eq!(state, synced(now));
+}
+
+#[test]
+fn an_account_whose_worker_stopped_reads_first_and_hands_over_last() {
+    let mut state = State::restarted(at(0));
+    assert_eq!(state.next_tick(), Some(at(0)));
+    assert_eq!(step(&mut state, Event::Refresh, at(0)), Effect::List { hurry: true }, "what waits is due with it");
+    step(&mut state, Event::Due, at(1));
+    assert_eq!(step(&mut state, Event::Listed(vec![WORK]), at(1)), read(WORK, None));
+    assert_eq!(step(&mut state, DONE, at(2)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, at(3)), Effect::Changed);
+    step(&mut state, Event::Refresh, at(4));
+    step(&mut state, Event::Due, at(4));
+    assert_eq!(step(&mut state, Event::Listed(vec![WORK]), at(5)), Effect::Perform, "handed over first again");
 }
 
 #[test]
