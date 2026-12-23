@@ -100,6 +100,11 @@ pub struct Change {
     pub notice: Option<Notice>,
     /// The account whose calendars it changed: a change reaches one account's, never two.
     pub account: AccountId,
+    /// The id the occurrence it was made to had, and the one it has since, when it hasn't that one
+    /// any more: an occurrence goes by where its series puts it, so it has another once the series
+    /// moves, and none once a repeat chosen for the series leaves it out, while another occurrence
+    /// may have the one it had. Taken back, it goes by the first again.
+    pub renamed: Option<(EventId, Option<EventId>)>,
     pub(crate) steps: Vec<Step>,
 }
 

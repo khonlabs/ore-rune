@@ -199,6 +199,15 @@ impl Event {
         recurrence.makes(self.time.instance_start(), start, zone)
     }
 
+    /// The id of the occurrence that starts at `start`, counted in `zone`: this event's own when it
+    /// doesn't repeat; none when it is a series that makes none there.
+    pub(crate) fn occurrence_at(&self, start: InstanceStart, zone: &TimeZone) -> Option<EventId> {
+        match self.series {
+            Series::Recurring(_) => self.makes(start, zone).then(|| EventId { instance: Some(start), ..self.id() }),
+            Series::Single | Series::Instance { .. } => Some(self.id()),
+        }
+    }
+
     /// Where the instance of this series someone found at `at` is now, counted in `zone`: there while
     /// the series makes one there, else, the series moved since, at its time on that day.
     pub(crate) fn found_at(&self, at: InstanceStart, zone: &TimeZone) -> InstanceStart {

@@ -80,8 +80,10 @@ sources:
   - `RemoveCalendar` เอาปฏิทินของคนอื่น (shared, public — `Calendar::is_removable`: ไม่ใช่ primary และ access ไม่ใช่ Owner) ออก
     จากรายชื่อของ account (`Notice::CalendarRemoved`; ของ account เองได้ `IntentError::OwnCalendar` "An account’s own
     calendars stay in its list."); Undo ได้ระหว่าง hold เท่านั้น — หลังจากนั้น service เอาออกไปแล้ว (`UndoError::AlreadySaved`)
-- **Undo** — `apply` ได้ `Change`: `Notice` ให้ app เขียนข้อความ, `account` ที่มันแตะ (การเปลี่ยนหนึ่งถึง account เดียวเสมอ) และ
-  step พร้อม reversal
+- **Undo** — `apply` ได้ `Change`: `Notice` ให้ app เขียนข้อความ, `account` ที่มันแตะ (การเปลี่ยนหนึ่งถึง account เดียวเสมอ),
+  `renamed` และ step พร้อม reversal
+  - `renamed` = id ที่ occurrence ที่ผู้ใช้แก้เคยมี กับที่มันมีหลังแก้: id บอกตำแหน่งที่ series วางมัน จึงเปลี่ยนเมื่อย้ายทั้ง series, split
+    หรือย้ายปฏิทิน และ id เดิมอาจกลายเป็นของ occurrence อื่น (รายวันที่เลื่อนหนึ่งวัน) — อะไรที่ถือ id ไว้ต้องตามไปที่ id ใหม่
   - `undo` ตัดสินทีละ step จากหลังสุด: ที่ service ยังไม่ได้ยินหรือปฏิเสธ และไม่มีการแก้ใหม่กว่าพึ่งอยู่ (`droppable`) ทิ้ง; ที่ส่งแล้ว
     ส่ง reversal (ไม่รอ hold) — ชุดที่ส่งไปครึ่งเดียวก็เอาคืนได้; step ที่ส่งแล้วไม่มี reversal = ไม่ทำอะไรเลยทั้งชุด
     (`UndoError::AlreadySaved` "That change has already been saved.")

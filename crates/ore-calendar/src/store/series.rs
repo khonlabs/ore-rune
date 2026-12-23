@@ -24,15 +24,16 @@ pub(super) struct Edited<'a> {
 }
 
 /// The family of `series` as `changes`, made to all its events from its occurrence `edited`, is to
-/// leave it. An instance changed or deleted on its own stays so, where the series' events went; and
-/// the one edited is as the person left it, whatever was its own.
+/// leave it, and the id its occurrence edited then has, while it makes it. An instance changed or
+/// deleted on its own stays so, where the series' events went; and the one edited is as the person
+/// left it, whatever was its own.
 pub(super) fn wanted(
     family: &Families,
     series: &Event,
     edited: &Edited<'_>,
     changes: &EventChanges,
     zone_of: &dyn Fn(&Event) -> TimeZone,
-) -> Families {
+) -> (Families, Option<EventId>) {
     let zone = zone_of(series);
     let mut after = series_changes(series, edited.time, changes.clone(), &zone).applied_to(series);
     let after_zone = zone_of(&after);
@@ -46,7 +47,10 @@ pub(super) fn wanted(
         }
         _ => None,
     };
+    let put_at = changes.time.as_ref().unwrap_or(edited.time).instance_start();
     let place = |start: InstanceStart| by.as_ref().map_or(start, |by| by.place(start));
+    let now_at = edited.instance.map_or(put_at, place);
+    let edited_id = after.occurrence_at(now_at, &after_zone);
     let whole = series.id();
     let own = family.family(&whole).filter_map(|row| Some((row, row.series.instance_start()?)));
     let mut placed: Vec<_> = own.map(|(row, from)| (row, from, place(from))).collect();
@@ -69,7 +73,7 @@ pub(super) fn wanted(
         }
     }
     wanted.insert(Arc::new(after));
-    wanted
+    (wanted, edited_id)
 }
 
 /// The changes that take the family `whole` from where `from` has it to where `to` does, as its

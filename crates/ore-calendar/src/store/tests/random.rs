@@ -420,6 +420,23 @@ impl World {
         self.store.apply(intent, self.now, random).ok()
     }
 
+    /// Whether the occurrence `intent` edited is where the person put it, by the id `change` gives
+    /// it, but for one that a repeat chosen with it leaves out.
+    fn is_where_put(&self, intent: &CalendarIntent, change: &Change) -> bool {
+        let (CalendarIntent::Update { occurrence, changes, .. } | CalendarIntent::Move { occurrence, changes, .. }) =
+            intent
+        else {
+            return true;
+        };
+        let now = change.renamed.as_ref().map_or(Some(occurrence), |(_, now)| now.as_ref());
+        now.and_then(|now| self.store.occurrence(now)).map_or(changes.recurrence.is_some(), |shown| {
+            // A series is at a time of day, the first of two where the clocks show it twice.
+            let on_the_clock = |time: &EventTime| self.zone.to_datetime(time.window(&self.zone).start);
+            changes.time.as_ref().is_none_or(|time| on_the_clock(&shown.time) == on_the_clock(time))
+                && changes.title.as_ref().is_none_or(|title| shown.event.title == *title)
+        })
+    }
+
     /// Time passes until everything waiting is due, and what is due is asked.
     fn ask(&mut self, line: Line) {
         self.hear();
@@ -560,7 +577,8 @@ fn what_shows_changes_only_as_the_person_has_it_and_is_what_the_service_has_in_t
                 0..=3 => {
                     let intent = world.intent(&world.store.clone());
                     let what = format!("{intent:?}");
-                    if let Some(change) = world.apply(intent) {
+                    if let Some(change) = world.apply(intent.clone()) {
+                        assert!(world.is_where_put(&intent, &change), "seed {seed}, {what}: {:?}", change.renamed);
                         done.push((change, wanted));
                         wanted = world.shown();
                     }
