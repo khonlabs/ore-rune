@@ -94,7 +94,8 @@ sources:
   `claim` + `claim_saves` → `Perform`, ว่างทั้งคู่ → `claim_doubtful` → `Reread`, ว่างอีกก็ `Performed` ทันที, `read_on`),
   `finished(store, done, now) -> Turn` (เอาผลเข้า store: `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `answer`, `answer_save`; ทุก change set ไม่ว่าจากการอ่านต่อ
   อ่านกลับ หรืออ่านที่สงสัยใหม่ เข้าทางเดียว (`Syncing::take`: `apply_changes` → `keep_muted_out` → `apply_filters` → `wake_answered`) — `UnknownRemoteMailbox` ของการอ่าน scope คือ
-  `Unlisted`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
+  `Unlisted`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป แต่หลังส่งไปแล้ว
+  หนึ่ง lot ที่ยังเหลือสลับกับสิ่งที่ pass ต้องอ่าน: เมลใหม่ไม่รอหลังเมลเป็นพันที่ผู้ใช้ archive) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
   (ที่มาถึง: อาจเป็น new mail; ทั้งคู่ให้ทีละชุดที่มาด้วยกัน: [บอกเมื่อไร](new-mail.md)) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล — เฉพาะเมื่อ store รับการปฏิเสธนั้น: save
   ใหม่ระหว่างทางไปต่อแทน ไม่มีอะไรต้องบอก);

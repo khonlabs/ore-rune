@@ -33,7 +33,9 @@ sources:
   ตัวเอง: [Drafts](../writing/drafts.md))
 - **`claim(account, now) -> Vec<Call>`** — สิ่งที่ถึงเวลา: การเปลี่ยนที่พ้น hold และไม่มี request นำหน้า กลายเป็น request;
   request/การลบที่ถึงรอบ; รวมเมลที่ขออย่างเดียวกันที่ try เดียวกันเป็น `Call { account, work, references, tries }` เดียว
-  (`Work::Change(Change<RemoteMailboxId>)` หรือ `DeleteForever`). แจกครั้งเดียวจนกว่าจะ `answer`
+  (`Work::Change(Change<RemoteMailboxId>)` หรือ `DeleteForever`). แจกครั้งเดียวจนกว่าจะ `answer`. แจกทีละ lot ไม่เกินที่ server ทำได้ในไม่กี่วินาที
+  (`Provider::changes_at_once`: 1,000; Outlook 100 เพราะขอทีละฉบับและทำพร้อมกันได้สี่) ที่เหลือยังถึงเวลาอยู่: account มี worker เดียว lot เดียวของทั้งหมด
+  จะกันเมลใหม่และสิ่งที่ทำถัดไปไว้หลายนาที และขาดกลางทางแล้วต้องเริ่มใหม่. กลุ่มที่เล็กกว่าไปก่อน และในกลุ่มเดียวกันสิ่งที่ทำล่าสุดไปก่อน
 - **`answer(&call, Outcome, now)`** — `Done { renamed }` → ทำลงใน copy (ชื่อใหม่ เช่น IMAP move ด้วย COPYUID; ถ้าคำบอกของ
   server ใต้ชื่อนั้นมาก่อนแล้ว ฉบับนั้นยืนแทนและฉบับที่มาซ้ำออก) | `Later` → ลองใหม่ทีหลัง (15 s เท่าตัวถึง 1 ชม.
   เหมือน outbox, `retry::wait_after`) | `Refused` → ทิ้ง | `Gone` → server ไม่มีเมลนั้นแล้ว: ไปจากที่นี่แบบเดียวกับที่ sync บอกว่า `vanished`

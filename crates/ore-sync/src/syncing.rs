@@ -214,7 +214,7 @@ impl Syncing {
     pub fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn {
         let mut turn = Turn::default();
         let mut more_may_come = true;
-        self.handing_over = false;
+        let handed_over = mem::take(&mut self.handing_over);
         let event = match done {
             Done::Listed(Ok(listing)) => match take_listing(store, self.account, listing.mailboxes, listing.senders) {
                 Ok(()) => Event::Listed(listing.scopes),
@@ -245,12 +245,16 @@ impl Syncing {
             _ => None,
         };
         // Requests that came due during the job go before the pass's next one: noted, they start
-        // nothing yet.
-        if self.requests_due(store, now) {
+        // nothing yet. More of them than are handed over at once take turns with what the pass has to
+        // read.
+        if !handed_over && self.requests_due(store, now) {
             step(&mut self.state, Event::Due, now);
         }
         let lost = self.state.lost_server();
         turn.job = self.handle(store, event, now);
+        if turn.job.is_none() && self.requests_due(store, now) {
+            turn.job = self.handle(store, Event::Due, now);
+        }
         if lost && !self.state.lost_server() {
             store.hurry_outbox(self.account, now);
         }

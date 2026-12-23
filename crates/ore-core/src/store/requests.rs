@@ -5,6 +5,7 @@
 //! A draft on its way to its server goes whole, flags and all: what changed of it waits for its
 //! upload ([`uploads`](super::uploads)).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
 
 use jiff::Timestamp;
@@ -45,44 +46,80 @@ impl MailStore {
     /// is over and that no request is ahead of, and each request and deletion due again. Each is
     /// handed out once, until its call is answered ([`answer`](Self::answer)); messages asked the
     /// same thing at the same try go in one call.
+    ///
+    /// It is a lot at a time, of as many messages as its server changes in a few seconds
+    /// ([`Provider::changes_at_once`]); the rest stays due. What there is least of goes first, and what
+    /// was done last of what is asked the same, so that nothing the person does waits behind thousands.
     pub fn claim(&mut self, account: AccountId, now: Timestamp) -> Vec<Call> {
-        if self.account(account).is_none() {
+        let Some(most) = self.account(account).map(|account| account.provider.changes_at_once()) else {
             return Vec::new();
-        }
+        };
         self.release_waiting(account, now, |since| since + HOLD <= now);
+        let mut alike = self.due(account, now);
+        alike.sort_by_key(|alike| alike.asked.len());
         let mut calls = Vec::new();
-        let requested: Vec<MessageId> = self.requests_of(account).map(|(id, _)| id).collect();
-        for id in requested {
-            let (Some(request), Some(copy)) = (self.servers.requests.get(&id), self.servers.copy(id)) else { continue };
-            let mut stage = request.stage;
-            if step(&mut stage, Event::Tick(now)) != Effect::Ask {
-                continue;
+        let mut left = most;
+        for Alike { work, tries, mut asked } in alike {
+            asked.sort_by_key(|(at, _)| Reverse(*at));
+            asked.truncate(left);
+            if asked.is_empty() {
+                break;
             }
-            let reference = copy.reference.clone();
-            match request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone()) {
-                Some(change) => {
-                    self.set_request_stage(id, stage);
-                    gather(&mut calls, account, Work::Change(change), reference, stage.tries());
-                }
-                // A mailbox with no name on the server can't be asked for.
-                None => self.drop_request(id),
-            }
-        }
-        let doomed: Vec<NameKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
-        for key in doomed {
-            let Some(deletion) = self.servers.doomed.get_mut(&key) else { continue };
-            if deletion.is_over(now) {
-                self.undoom(account, &key.1);
-                continue;
-            }
-            let Some(stage) = deletion.stage_mut() else { continue };
-            if step(stage, Event::Tick(now)) == Effect::Ask {
-                let tries = stage.tries();
-                self.journal.doomed.insert(key.clone());
-                gather(&mut calls, account, Work::DeleteForever, key.1, tries);
-            }
+            left -= asked.len();
+            let references = asked.into_iter().filter_map(|(_, asked)| self.ask(asked, now)).collect();
+            calls.push(Call { account, work, references, tries: tries + 1 });
         }
         calls
+    }
+
+    /// What `account`'s server is to be asked at `now`, together where it is the same, with since when
+    /// each is due. What can't be asked, or needs to be no more, is let go of.
+    fn due(&mut self, account: AccountId, now: Timestamp) -> Vec<Alike> {
+        let mut due: Vec<Alike> = Vec::new();
+        let mut gather = |work: Work, stage: &Stage, asked: Asked| {
+            let Some(at) = stage.due().filter(|at| *at <= now) else { return };
+            let tries = stage.tries();
+            match due.iter_mut().find(|alike| alike.tries == tries && alike.work == work) {
+                Some(alike) => alike.asked.push((at, asked)),
+                None => due.push(Alike { work, tries, asked: vec![(at, asked)] }),
+            }
+        };
+        let mut unaskable = Vec::new();
+        for (id, request) in self.requests_of(account) {
+            match request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone()) {
+                Some(change) => gather(Work::Change(change), &request.stage, Asked::Change(id)),
+                // A mailbox with no name on the server can't be asked for.
+                None => unaskable.push(id),
+            }
+        }
+        let mut over = Vec::new();
+        for (key, deletion) in self.doomed_of(account) {
+            match deletion.stage() {
+                Some(stage) => gather(Work::DeleteForever, stage, Asked::Deletion(key.clone())),
+                None if deletion.is_over(now) => over.push(key.1.clone()),
+                None => {}
+            }
+        }
+        unaskable.into_iter().for_each(|id| self.drop_request(id));
+        over.into_iter().for_each(|reference| self.undoom(account, &reference));
+        due
+    }
+
+    /// Notes that the server is asked `asked` at `now`: the message to ask it of.
+    fn ask(&mut self, asked: Asked, now: Timestamp) -> Option<RemoteRef> {
+        match asked {
+            Asked::Change(id) => {
+                let reference = self.servers.copy(id)?.reference.clone();
+                step(&mut self.servers.requests.get_mut(&id)?.stage, Event::Tick(now));
+                self.journal.messages.insert(id);
+                Some(reference)
+            }
+            Asked::Deletion(key) => {
+                step(self.servers.doomed.get_mut(&key)?.stage_mut()?, Event::Tick(now));
+                self.journal.doomed.insert(key.clone());
+                Some(key.1)
+            }
+        }
     }
 
     /// Takes what became, at `now`, of the messages of `call`, which [`claim`](Self::claim) handed out,
@@ -388,13 +425,6 @@ impl MailStore {
         }
     }
 
-    fn set_request_stage(&mut self, id: MessageId, stage: Stage) {
-        if let Some(request) = self.servers.requests.get_mut(&id) {
-            request.stage = stage;
-            self.journal.messages.insert(id);
-        }
-    }
-
     /// The server's answer, at `now`, to deleting for good the message it calls `reference`.
     fn answer_doom(&mut self, call: &Call, reference: &RemoteRef, outcome: &Outcome, now: Timestamp) {
         let key = (call.account, reference.clone());
@@ -451,13 +481,21 @@ impl MailStore {
     }
 }
 
-/// Puts asking `work` of the message its server calls `reference`, at try `tries`, in the call
-/// that asks the same at the same try, or in a call of its own.
-fn gather(calls: &mut Vec<Call>, account: AccountId, work: Work, reference: RemoteRef, tries: u32) {
-    match calls.iter_mut().find(|call| call.work == work && call.tries == tries) {
-        Some(call) => call.references.push(reference),
-        None => calls.push(Call { account, work, references: vec![reference], tries }),
-    }
+/// What is due to be asked the same of an account's server, at the same try.
+struct Alike {
+    work: Work,
+    /// How many tries there were before.
+    tries: u32,
+    /// Of what it is to be asked, each with when it came due.
+    asked: Vec<(Timestamp, Asked)>,
+}
+
+/// What a server is asked for one message's sake.
+enum Asked {
+    /// The request of this message.
+    Change(MessageId),
+    /// That the message of this name be deleted.
+    Deletion(NameKey),
 }
 
 #[cfg(test)]

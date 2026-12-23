@@ -132,6 +132,17 @@ impl Provider {
         matches!(self, Self::Icloud(_) | Self::Imap(_))
     }
 
+    /// How many messages the account's server is asked to change at a time, as many as it does in a
+    /// few seconds: what the person does next, and mail that comes, wait no longer than that behind
+    /// thousands. Gmail changes a thousand in one request, and an IMAP server a set of them in one
+    /// command. Outlook is asked for each by itself, and runs four of an account's requests at once.
+    pub(crate) fn changes_at_once(&self) -> usize {
+        match self {
+            Self::Demo | Self::Gmail | Self::GmailImap(_) | Self::Icloud(_) | Self::Imap(_) => 1_000,
+            Self::Microsoft(_) => 100,
+        }
+    }
+
     /// Whether the account's server keeps in its Trash what Ore asks it to delete for good, until
     /// it empties that itself, as Gmail does: Ore isn't let to delete a message there at once.
     pub fn keeps_deleted(&self) -> bool {

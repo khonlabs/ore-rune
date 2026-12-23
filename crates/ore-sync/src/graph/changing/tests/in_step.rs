@@ -8,7 +8,7 @@ use ore_core::request::HOLD;
 use ore_core::sync::Event;
 use ore_core::{
     Account, AccountId, Action, Directory, MailIntent, MailStore, Message, MessageId, Provider, RemoteMailboxId,
-    RemoteRef, ServerError, Timestamp,
+    RemoteRef, ServerError, SyncScope, Timestamp,
 };
 use ore_net::FetchError;
 
@@ -172,4 +172,31 @@ fn what_was_done_before_the_connection_went_isnt_asked_again() {
     let moves = graph.asked_for().iter().filter(|asked| asked.ends_with("/move")).count();
     assert_eq!((graph.ids_in("f-archive").len(), moves), (45, 50), "the 5 that met no answer, alone");
     assert_eq!(ore.store.pending_work(ACCOUNT).changes, 0);
+}
+
+#[test]
+fn new_mail_comes_in_between_the_lots_of_a_change_to_hundreds() {
+    let graph = Graph::new();
+    let ids = arrived(&graph, 200);
+    let mut ore = InStep::with(&graph);
+
+    ore.does(Action::MarkRead(true), &names(&ids));
+    let mut job = ore.syncing.wake(&mut ore.store, ore.now);
+    let new = graph.put(&message("ploy@example.com", "New", "new@x"), "f-inbox", at(START));
+    let inbox = SyncScope::Mailbox(RemoteMailboxId::new("f-inbox"));
+    ore.syncing.handle(&mut ore.store, Event::Pushed(inbox.clone()), ore.now);
+    let mut order = Vec::new();
+    while let Some(next) = job {
+        order.push(match &next {
+            Job::Perform { calls, .. } => calls.iter().map(|call| call.references.len()).sum(),
+            Job::Sync { scope, .. } if *scope == inbox => 0,
+            other => panic!("{other:?}"),
+        });
+        let done = run(&mut ore.session as &mut dyn Session, next);
+        job = ore.syncing.finished(&mut ore.store, done, ore.now).job;
+    }
+
+    assert_eq!(order, [100, 0, 100], "the Inbox is read after the first lot");
+    assert!(ore.id(&new).is_some());
+    assert!(ids.iter().all(|id| graph.flags_of(id) == Some((true, false))));
 }

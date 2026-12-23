@@ -417,7 +417,7 @@ fn a_copy_listed_before_its_upload_is_answered_is_the_drafts_once_it_is() {
     store.discard_draft(&DraftId::new("D-1"), None, at(46));
     saved_as(&mut store, &going, "D3", 47);
     assert_eq!(store.message_named(HOME, &reference("D3")), None);
-    assert_eq!(store.claim(HOME, at(48)), [delete(&["D1", "D3"])]);
+    assert_eq!(store.claim(HOME, at(48)), [delete(&["D3", "D1"])]);
 }
 
 #[test]
@@ -806,7 +806,7 @@ fn every_copy_the_tries_in_doubt_left_goes_whatever_the_last_was_answered() {
     let left = vec![copy_in_drafts("D1", Some("D-1"), 5), copy_in_drafts("D2", Some("D-1"), 4_000)];
     assert_eq!(store.apply_changes(HOME, account_changes(left, vec![])).unwrap().inserted, []);
     assert_eq!(named(&store, HOME, "D3"), id);
-    assert_eq!(store.claim(HOME, at(9_002)), [delete(&["D1", "D2"])]);
+    assert_eq!(store.claim(HOME, at(9_002)), [delete(&["D2", "D1"])]);
 }
 
 #[test]
