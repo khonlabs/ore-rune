@@ -4,6 +4,7 @@
 //! finds joins the results. The foot says which are being searched, that they were, or why one
 //! couldn't be, with a button to ask again.
 
+use ore_calendar::describe::list;
 use ore_calendar::sync::Searched;
 use ore_core::{AccountId, ServerError};
 use ore_ui::{Scheme, space};
@@ -36,7 +37,7 @@ pub(super) fn foot<H: CalendarHost>(host: &H, words: &[String], scheme: &Scheme)
     let content = col().center().gap(space::SM);
     let searching = names(|searched| matches!(searched, Searched::Searching));
     let content = if !searching.is_empty() {
-        let label = format!("Searching {}…", sentence(&searching));
+        let label = format!("Searching {}…", list(&searching));
         content.child(row().center().gap(space::SM).child(loader(k, &label)).child(note(k, label)))
     } else if asked.iter().any(|(_, searched)| matches!(searched, Some(Searched::Failed(_)))) {
         let failures = asked.iter().filter_map(|(account, searched)| match searched {
@@ -50,7 +51,7 @@ pub(super) fn foot<H: CalendarHost>(host: &H, words: &[String], scheme: &Scheme)
             k,
         ))
     } else if asked.iter().all(|(_, searched)| *searched == Some(Searched::Done)) {
-        content.child(note(k, format!("Searched {} for older events.", sentence(&names(|_| true)))))
+        content.child(note(k, format!("Searched {} for older events.", list(&names(|_| true)))))
     } else {
         content.child(ask::<H>(words, "Search Server for Older Events", "calendar-search-older", k))
     };
@@ -83,15 +84,6 @@ fn failure(name: &str, why: &ServerError) -> String {
 /// The name Ore shows for `account`.
 fn title<H: CalendarHost>(host: &H, account: AccountId) -> &str {
     host.accounts().iter().find(|shown| shown.id == account).map_or("an account", |shown| shown.title())
-}
-
-/// `names` as a sentence lists them: "Work", "Work and Home", "Work, Home and Demo".
-fn sentence(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
 }
 
 /// A line the foot tells, small and centred.

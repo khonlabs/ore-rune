@@ -497,7 +497,7 @@ impl<H: CalendarHost> Details<'_, H> {
         let others: Vec<&str> =
             self.occurrence.also_on.iter().filter_map(|&id| store.calendar(id)).map(Calendar::title).collect();
         if !others.is_empty() {
-            section = section.child(self.secondary(format!("Also on {}", listed(&others))));
+            section = section.child(self.secondary(format!("Also on {}", describe::list(&others))));
         }
         let event = &self.occurrence.event;
         if let Some(organizer) = event.organizer.as_ref().filter(|_| !event.is_organizer()) {
@@ -599,15 +599,6 @@ impl<H: CalendarHost> Details<'_, H> {
 fn link_texts<'t>(words: &'t Text, href: &Href) -> impl Iterator<Item = &'t str> {
     let content = words.content();
     words.links().iter().filter(move |link| link.href == *href).map(move |link| &content[link.range.clone()])
-}
-
-/// `names` as a sentence lists them: "Work", "Work and Home", "Work, Home and Family".
-fn listed(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
 }
 
 /// How far down a mark `height` tall sits to centre on a first line `line_height` tall.

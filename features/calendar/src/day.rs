@@ -7,6 +7,7 @@ use rune::{Color, El, row, text};
 
 /// The height of a day's number, and the side of today's circle.
 pub(crate) const DAY_NUMBER: f32 = 24.0;
+
 /// `day`'s number, today's in a filled circle.
 pub(crate) fn day_number(day: Date, today: bool, scheme: &Scheme) -> El {
     numbered(day.day().to_string(), today, scheme.kit.c.text_base, scheme)

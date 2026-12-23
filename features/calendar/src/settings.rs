@@ -1,6 +1,7 @@
 //! Settings › Calendar: how the calendar lays out its weeks and days, a second time zone beside
-//! its hours, whether invitations the person declined stay on it, and whether past events fade. Settings shows it as one of
-//! its pages; each choice takes effect as it is made ([`CalendarHost::make_calendar_choice`]).
+//! its hours, whether invitations the person declined stay on it, and whether past events fade.
+//! Settings shows it as one of its pages; each choice takes effect as it is made
+//! ([`CalendarHost::make_calendar_choice`]).
 
 use std::sync::LazyLock;
 
