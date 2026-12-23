@@ -2,7 +2,7 @@ use ore_core::{Document, MailStore, Scope, Selection, fixture};
 use rune::{Key, KeyPlatform, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, answered, command as command_mods, press, reading, settle, texts, type_key};
+use crate::tests::{Host, answered, command as command_mods, press, reading, rect, settle, texts, type_key};
 
 /// The first message `scope` lists, open beside it.
 fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
@@ -181,7 +181,11 @@ fn trash_again_asks_before_deleting_for_good_and_keeping_it_is_the_default() {
     assert!(rt.find("reader-delete-dialog").is_some());
     assert_eq!(rt.presented_focus_key(), Some("reader-delete-cancel"));
     let subject = rt.state.store.message(open).unwrap().display_subject().to_owned();
-    assert!(texts(&rt).iter().any(|t| t.contains(&subject)), "it says which message");
+    let says = rt.elements().into_iter().find(|e| e.text.as_ref().is_some_and(|t| t.contains("gone for good")));
+    let says = says.expect("it says what comes of it");
+    assert!(says.text.unwrap().replace('\n', "").contains(&subject), "it says which message");
+    let dialog = rect(&rt, "reader-delete-dialog");
+    assert!(says.rect[0] + says.rect[2] <= dialog[0] + dialog[2], "its words wrap within it");
     rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
     settle(&mut rt);
     assert!(rt.find("reader-delete-dialog").is_none());
