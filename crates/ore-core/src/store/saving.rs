@@ -2,13 +2,15 @@
 //! they are made ([`MailStore::take_changes`]), and everything it is built from again as Ore opens
 //! ([`MailStore::restore`]).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use jiff::Timestamp;
 
 use super::MailStore;
 use super::journal::{AccountRecord, Changes, Journal, MessageRecord, OutboxRecord};
 use crate::{
-    Account, AccountId, Deed, DeedId, Deletion, Draft, Leftover, Mailbox, MailboxId, MessageId, NewMessage, Progress,
-    Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload, UploadTry,
+    Account, AccountId, Deed, DeedId, Deletion, Draft, Leftover, Mailbox, MailboxId, MessageId, NewMessage, OutboxId,
+    Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload, UploadTry,
 };
 
 /// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
@@ -70,6 +72,7 @@ impl MailStore {
         }
         let mut messages = saved.messages;
         messages.sort_by_key(|(id, _)| *id);
+        store.messages.reserve(messages.len());
         for (id, message) in messages {
             if store.messages.contains_key(&id) {
                 return Err(StoreError::DuplicateMessage(id));
@@ -140,6 +143,7 @@ impl MailStore {
         let text_revision = self.text_revision.max(other.text_revision) + 1;
         *self = other;
         self.revision = revision;
+        self.marks = 0;
         self.text_revision = text_revision;
     }
 
@@ -147,69 +151,57 @@ impl MailStore {
     /// bodies and files that came meanwhile, for whatever saves the store.
     pub fn take_changes(&mut self) -> Changes {
         let journal = std::mem::take(&mut self.journal);
-        let mut changes = Changes::default();
-        if !journal.accounts.is_empty() {
-            changes.record_last_mailbox(MailboxId(self.last_mailbox));
+        let is_here = |id: &MessageId| self.messages.contains_key(id);
+        Changes {
+            last_mailbox: (!journal.accounts.is_empty()).then_some(MailboxId(self.last_mailbox)),
+            last_message: (!journal.messages.is_empty()).then_some(MessageId(self.last_message)),
+            accounts: recorded(journal.accounts, |id| self.account_record(*id)),
+            messages: recorded(journal.messages, |id| self.message_record(*id)),
+            outbox: recorded(journal.outbox, |id| self.outbox_record(*id)),
+            bodies: journal.bodies.into_iter().filter(|(id, _)| is_here(id)).collect(),
+            files: journal.files.into_iter().filter(|((id, _), _)| is_here(id)).collect(),
+            progress: recorded(journal.progress, |(account, scope)| self.servers.progress(*account, scope).cloned()),
+            doomed: recorded(journal.doomed, |name| self.servers.doomed.get(name).cloned()),
+            strays: recorded(journal.strays, |upload| self.servers.strays.get(upload).map(|stray| stray.since())),
+            deeds: recorded(journal.deeds, |id| self.deeds.kept.get(id).cloned()),
+            secrets_to_forget: recorded(journal.secrets_to_forget, |id| self.secrets_to_forget.contains(id)),
         }
-        for id in journal.accounts {
-            let record = self.position(id).map(|position| AccountRecord {
-                position,
-                account: self.accounts[position].clone(),
-                mailboxes: self.mailboxes_of(id).cloned().collect(),
-            });
-            changes.record_account(id, record);
-        }
-        if !journal.messages.is_empty() {
-            changes.record_last_message(MessageId(self.last_message));
-        }
-        for id in journal.messages {
-            let record = self.messages.get(&id).map(|message| MessageRecord {
-                message: message.clone(),
-                draft: self.drafts.get(&id).cloned(),
-                server: self.servers.copy(id).cloned(),
-                request: self.servers.requests.get(&id).cloned(),
-                waiting: self.servers.waiting.get(&id).copied(),
-                upload: self.servers.uploads.get(&id).cloned(),
-                snoozed: self.snoozes.get(&id).copied(),
-                muted: self.mutes.contains(&id),
-            });
-            changes.record_message(id, record);
-        }
-        for id in journal.outbox {
-            let queued = self.outbox.get(&id).cloned().map(OutboxRecord::Queued);
-            let copy = || self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy);
-            let leftover = || self.leftovers.get(&id).cloned().map(OutboxRecord::Leftover);
-            let record = queued.or_else(copy).or_else(leftover);
-            changes.record_outbox(id, record);
-        }
-        for (id, body) in journal.bodies {
-            if self.messages.contains_key(&id) {
-                changes.record_body(id, body);
-            }
-        }
-        for (file, data) in journal.files {
-            if self.messages.contains_key(&file.0) {
-                changes.record_file(file, data);
-            }
-        }
-        for key in journal.progress {
-            let progress = self.servers.progress(key.0, &key.1).cloned();
-            changes.record_progress(key, progress);
-        }
-        for key in journal.doomed {
-            let deletion = self.servers.doomed.get(&key).cloned();
-            changes.record_doom(key, deletion);
-        }
-        for key in journal.strays {
-            let since = self.servers.strays.get(&key).map(|stray| stray.since());
-            changes.record_stray(key, since);
-        }
-        for id in journal.deeds {
-            changes.record_deed(id, self.deeds.kept.get(&id).cloned());
-        }
-        for id in journal.secrets_to_forget {
-            changes.record_secret(id, self.secrets_to_forget.contains(&id));
-        }
-        changes
     }
+
+    fn account_record(&self, id: AccountId) -> Option<AccountRecord> {
+        let position = self.position(id)?;
+        let mailboxes = self.mailboxes_of(id).cloned().collect();
+        Some(AccountRecord { position, account: self.accounts[position].clone(), mailboxes })
+    }
+
+    fn message_record(&self, id: MessageId) -> Option<MessageRecord> {
+        Some(MessageRecord {
+            message: self.messages.get(&id)?.clone(),
+            draft: self.drafts.get(&id).cloned(),
+            server: self.servers.copy(id).cloned(),
+            request: self.servers.requests.get(&id).cloned(),
+            waiting: self.servers.waiting.get(&id).copied(),
+            upload: self.servers.uploads.get(&id).cloned(),
+            snoozed: self.snoozes.get(&id).copied(),
+            muted: self.mutes.contains(&id),
+        })
+    }
+
+    fn outbox_record(&self, id: OutboxId) -> Option<OutboxRecord> {
+        let queued = self.outbox.get(&id).cloned().map(OutboxRecord::Queued);
+        let copy = || self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy);
+        let leftover = || self.leftovers.get(&id).cloned().map(OutboxRecord::Leftover);
+        queued.or_else(copy).or_else(leftover)
+    }
+}
+
+/// Each of `changed` as `now` says it stands.
+fn recorded<K: Ord, R>(changed: BTreeSet<K>, now: impl Fn(&K) -> R) -> BTreeMap<K, R> {
+    changed
+        .into_iter()
+        .map(|key| {
+            let record = now(&key);
+            (key, record)
+        })
+        .collect()
 }

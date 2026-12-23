@@ -33,7 +33,7 @@ fn file(name: &str, data: &[u8]) -> OutgoingAttachment {
 }
 
 fn in_drafts(store: &MailStore) -> Vec<MessageId> {
-    store.messages_in(Scope::Mailbox(PERSONAL_DRAFTS)).into_owned()
+    store.messages_in(Scope::Mailbox(PERSONAL_DRAFTS))
 }
 
 #[test]

@@ -190,7 +190,7 @@ fn saving(root: &Path, to: PathBuf) -> (Runtime<App>, Receiver<()>, HeldUp) {
 
 /// The message in the demo that has the file `name`, and the file's part.
 fn file_named(app: &App, name: &str) -> (MessageId, String) {
-    let messages = app.store.messages_in(ore_core::Scope::Mailbox(fixture::RELEASE)).into_owned();
+    let messages = app.store.messages_in(ore_core::Scope::Mailbox(fixture::RELEASE));
     let found = messages.into_iter().find_map(|id| {
         let file = app.store.message(id)?.attachments.listed().iter().find(|file| file.name == name)?;
         Some((id, file.part.clone()))

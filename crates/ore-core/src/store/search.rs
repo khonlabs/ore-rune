@@ -4,8 +4,10 @@
 //! kept here. The rest of a conversation is asked of its server the same way
 //! ([`thread_search`](crate::thread_search)), and what it has kept here too.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
+use std::num::NonZero;
+use std::sync::LazyLock;
+use std::thread;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -17,6 +19,29 @@ use crate::{
     AccountId, Categories, ChangeSet, Cursors, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox,
     RemoteRef, Scope, SearchQuery, SearchToken, StoreError, ThreadId, normalize_message_id,
 };
+
+/// How many threads the machine runs at once.
+static THREADS: LazyLock<usize> = LazyLock::new(|| thread::available_parallelism().map_or(1, NonZero::get));
+
+/// How many messages one thread looks through before another is worth starting.
+const PART: usize = 2_000;
+
+/// Those of `ids` that `is` says, in their order. A search reads every message where it looks, at each
+/// letter typed, and the list waits for it: every processor there is reads its part of them.
+fn those_that(ids: &[MessageId], is: impl Fn(MessageId) -> bool + Sync) -> Vec<MessageId> {
+    let look = |ids: &[MessageId]| -> Vec<MessageId> { ids.iter().copied().filter(|&id| is(id)).collect() };
+    let part = ids.len().div_ceil(*THREADS).max(PART);
+    if ids.len() <= part {
+        return look(ids);
+    }
+    let mut found = vec![Vec::new(); ids.len().div_ceil(part)];
+    thread::scope(|scope| {
+        for (ids, found) in ids.chunks(part).zip(&mut found) {
+            scope.spawn(|| *found = look(ids));
+        }
+    });
+    found.concat()
+}
 
 impl MailStore {
     /// The messages `query` finds, newest first: in `scope`, or wherever its `in:` says, asking
@@ -34,22 +59,23 @@ impl MailStore {
         servers: ServerHits<'_>,
     ) -> Vec<MessageId> {
         let matcher = query.matcher(now, tz);
-        let area = match &query.location {
+        let looked_in = match &query.location {
             None => self.messages_in(scope),
-            Some(Location::Role(role)) => Cow::Owned(self.with_role(*role)),
+            Some(Location::Role(role)) => self.in_any_of(self.with_role(*role)),
             Some(Location::Snoozed) => self.messages_in(Scope::Snoozed),
-            Some(Location::Anywhere) => Cow::Owned(self.everything()),
-            Some(Location::Label(label)) => Cow::Owned(self.with_label(label)),
+            Some(Location::Anywhere) => self.everything(),
+            Some(Location::Label(label)) => {
+                self.in_any_of(self.mailboxes.iter().filter(|mailbox| search::names(label, mailbox)))
+            }
         };
         let hits: HashSet<MessageId> = servers.hits.iter().copied().collect();
-        let shown = |id: &MessageId| {
-            self.message(*id).is_some_and(|m| {
+        those_that(&looked_in, |id| {
+            self.message(id).is_some_and(|m| {
                 servers.frontier.is_none_or(|frontier| m.received >= frontier)
                     && self.stands(query, m)
-                    && if hits.contains(id) { matcher.admits(m) } else { matcher.matches(m, bodies) }
+                    && if hits.contains(&id) { matcher.admits(m) } else { matcher.matches(m, bodies) }
             })
-        };
-        area.iter().copied().filter(shown).collect()
+        })
     }
 
     /// Whether `message` is sorted, marked and muted as `query` asks (`category:`, `is:important`,
@@ -59,21 +85,6 @@ impl MailStore {
         query.categories.is_none_or(|categories| categories.has(self.category_of(message)))
             && query.important.is_none_or(|important| important == (self.importance(message) == Some(true)))
             && query.muted.is_none_or(|muted| muted == self.is_muted(message.id))
-    }
-
-    /// Every message in a label or folder `label` names ([`search::names`]), newest first.
-    fn with_label(&self, label: &str) -> Vec<MessageId> {
-        let lists: Vec<Cow<'_, [MessageId]>> = self
-            .mailboxes
-            .iter()
-            .filter(|m| search::names(label, m))
-            .map(|m| self.messages_in(Scope::Mailbox(m.id)))
-            .collect();
-        let lists: Vec<&[MessageId]> = lists.iter().map(AsRef::as_ref).collect();
-        let mut all = self.index.merge(&self.messages, &lists);
-        // A message wearing two labels of that name is listed by each; equal ids sort side by side.
-        all.dedup();
-        all
     }
 
     /// Where on `account`'s server a search for `query` from `scope` looks, as the store's own

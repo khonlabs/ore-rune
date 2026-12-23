@@ -5,7 +5,7 @@ use super::*;
 /// The demo's Inbox, and a conversation in it of more than one message, by its newest listed.
 fn inbox_with_a_conversation() -> (MailStore, Vec<MessageId>, MessageId) {
     let store = fixture::demo();
-    let listed = store.messages_in(Scope::AllMail).into_owned();
+    let listed = store.messages_in(Scope::AllMail);
     let row = *listed.iter().find(|id| store.conversation_at(**id).len() > 1).expect("a conversation of several");
     (store, listed, row)
 }
@@ -42,7 +42,7 @@ fn a_row_stands_for_its_conversation_where_it_lies_and_gathers_it() {
 #[test]
 fn the_person_is_me_among_those_who_wrote() {
     let store = fixture::demo();
-    let listed = store.messages_in(Scope::AllMail).into_owned();
+    let listed = store.messages_in(Scope::AllMail);
     let mine = listed.iter().find(|id| {
         let from = &store.message(**id).unwrap().from.email;
         store.accounts().iter().any(|account| account.can_send_from(from))
@@ -53,7 +53,7 @@ fn the_person_is_me_among_those_who_wrote() {
 
 /// The message of `store` whose Message-ID is `id`.
 fn by_message_id(store: &MailStore, id: &str) -> MessageId {
-    let all = store.messages_in(Scope::AllMail).into_owned();
+    let all = store.messages_in(Scope::AllMail);
     *all.iter().find(|m| store.message(**m).unwrap().message_id.as_deref() == Some(id)).expect(id)
 }
 
@@ -83,13 +83,13 @@ fn a_row_acts_on_what_the_list_shows_of_its_conversation_and_leaves_the_persons_
 fn unread_mail_counts_once_a_conversation_as_gmail_counts_it_by_conversation() {
     let mut store = fixture::demo();
     let inbox = Scope::Mailbox(fixture::WORK_INBOX);
-    let listed = store.messages_in(inbox).into_owned();
+    let listed = store.messages_in(inbox);
     store.apply(&MailIntent::new(Action::MarkRead(false), listed.iter().copied()), fixture::DAY0).unwrap();
     let rows = store.gather(&listed).rows().len();
     assert!(rows < listed.len(), "a conversation holds more than one of them");
     assert_eq!(store.unread_count(inbox), listed.len());
     assert_eq!(store.unread_conversations(inbox), rows);
-    let everywhere = store.messages_in(Scope::AllInboxes).into_owned();
+    let everywhere = store.messages_in(Scope::AllInboxes);
     let gathering = store.gather(&everywhere);
     let unread_rows = gathering
         .rows()
@@ -124,7 +124,7 @@ fn conversations_a_message_joins_together_count_as_one() {
 #[test]
 fn marking_a_conversation_read_marks_it_whole_where_its_row_lies_and_a_message_alone_by_message() {
     let store = fixture::demo();
-    let listed = store.messages_in(Scope::Mailbox(fixture::DESIGN)).into_owned();
+    let listed = store.messages_in(Scope::Mailbox(fixture::DESIGN));
     let gathering = store.gather(&listed);
     let row = *gathering
         .rows()

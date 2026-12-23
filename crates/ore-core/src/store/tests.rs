@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use super::*;
 use crate::fixture::DAY0;
 use crate::search::BodyTexts;
-use crate::{Action, Address, Body, Flags, MailIntent, Organization, Provider, SearchQuery, ServerHits};
+use crate::{Action, Address, Body, Category, Flags, MailIntent, Organization, Provider, SearchQuery, ServerHits};
 
 const FOLDERS: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
@@ -80,7 +80,7 @@ fn add(store: &mut MailStore, account: AccountId, mailboxes: &[MailboxId], secon
 }
 
 fn shown(store: &MailStore, scope: Scope) -> Vec<MessageId> {
-    store.messages_in(scope).into_owned()
+    store.messages_in(scope)
 }
 
 fn mailbox(id: MailboxId) -> Scope {
@@ -220,6 +220,66 @@ fn derived_mailboxes_follow_from_the_rest() {
     assert_eq!(store.unread_count(mailbox(L_STARRED)), 1);
     // Flagged spans accounts, and leaves out what was thrown away.
     assert_eq!(shown(&store, Scope::Flagged), [elsewhere, inbox]);
+}
+
+#[test]
+fn what_a_scope_counts_is_what_it_lists() {
+    let mut store = crate::fixture::demo();
+    let some = shown(&store, Scope::AllInboxes)[..2].to_vec();
+    apply(&mut store, Action::Snooze { until: DAY0 }, &some);
+    let mailboxes = store.mailboxes().iter().map(|mailbox| Scope::Mailbox(mailbox.id));
+    let unified = [Scope::AllInboxes, Scope::Flagged, Scope::AllSent, Scope::AllMail, Scope::Snoozed];
+    for scope in mailboxes.chain(unified) {
+        let listed = shown(&store, scope);
+        assert_eq!(store.count(scope), listed.len(), "{scope:?}");
+        for message in store.messages.values() {
+            assert_eq!(store.is_listed(scope, message), listed.contains(&message.id), "{scope:?}");
+        }
+        let unread: Vec<&Message> =
+            listed.iter().filter_map(|id| store.message(*id)).filter(|message| !message.is_read()).collect();
+        assert_eq!(store.unread_count(scope), unread.len(), "{scope:?}");
+        let conversations: BTreeSet<ThreadId> = unread.iter().map(|message| message.thread).collect();
+        assert_eq!(store.unread_conversations(scope), conversations.len(), "{scope:?}");
+    }
+}
+
+#[test]
+fn a_listing_holds_while_mail_is_only_marked_and_not_once_it_is_filed_or_joined() {
+    let mut store = store();
+    let [read, other] = [10, 20].map(|seconds| add(&mut store, LABELS, &[L_INBOX], seconds));
+    let mut before = (0, 0);
+    let mut moved = |store: &MailStore| {
+        let after = (store.listing_revision(Scope::AllInboxes), store.listing_revision(Scope::Flagged));
+        let moved = (after.0 != before.0, after.1 != before.1);
+        before = after;
+        moved
+    };
+    assert_eq!(moved(&store), (true, true), "mail came");
+    let revision = store.revision();
+    apply(&mut store, Action::MarkRead(true), &[read]);
+    apply(&mut store, Action::Flag(true), &[read]);
+    assert!(store.revision() > revision);
+    assert_eq!(moved(&store), (false, true), "Flagged lists what is flagged, so a mark may change it");
+    let starred = store.listing_revision(mailbox(L_STARRED));
+    apply(&mut store, Action::Flag(false), &[read]);
+    assert_ne!(store.listing_revision(mailbox(L_STARRED)), starred);
+
+    for action in [
+        Action::Labels { add: vec![DESIGN], remove: vec![] },
+        Action::Sort(Category::Social),
+        Action::Snooze { until: DAY0 },
+        Action::Trash,
+    ] {
+        moved(&store);
+        apply(&mut store, action.clone(), &[other]);
+        assert!(moved(&store).0, "{action:?}");
+    }
+    let answer = NewMessage { message_id: Some("1".into()), subject: "Plan".into(), ..new(LABELS, &[L_INBOX], 30) };
+    store.ingest(answer.clone()).unwrap();
+    moved(&store);
+    let joins = NewMessage { message_id: Some("2".into()), in_reply_to: Some("1".into()), received: at(40), ..answer };
+    store.ingest(joins).unwrap();
+    assert!(moved(&store).0, "a conversation has more of it");
 }
 
 // Intents on folders.

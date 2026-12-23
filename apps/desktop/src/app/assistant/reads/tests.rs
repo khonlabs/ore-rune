@@ -49,7 +49,7 @@ fn bodies_are_wanted_a_few_at_a_time_the_first_question_first() {
 #[test]
 fn a_style_waits_for_the_sent_mail_it_is_learned_from() {
     let store = fixture::demo();
-    let sent = store.messages_in(Scope::AllSent).to_vec();
+    let sent = store.messages_in(Scope::AllSent);
     assert!(sent.len() >= style::FEWEST_SAMPLES, "the demo sent mail enough");
     let mut reads = Reads::default();
     reads.add_style(AskId(1), sent.clone());
@@ -86,7 +86,7 @@ fn too_little_sent_mail_is_nothing_to_learn_a_style_from() {
 
 /// A question about the conversation the demo's `sync-notes.pdf` came with, and about the file.
 fn about_a_file(store: &MailStore) -> (Asked, ore_ai::GivenFile) {
-    let all = store.messages_in(Scope::AllMail).to_vec();
+    let all = store.messages_in(Scope::AllMail);
     let file = ore_ai::files::offered(store, all).into_iter().find(|file| file.name == "sync-notes.pdf").unwrap();
     let sources = [Source::Conversation(file.message), file.source()];
     let reading = ore_ai::read(store, &sources, &mut Numbers::default(), format::now(), &format::zone());

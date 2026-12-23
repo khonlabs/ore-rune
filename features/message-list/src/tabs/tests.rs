@@ -53,7 +53,7 @@ fn tabs_stand_over_an_inbox_while_the_person_keeps_them_and_it_isnt_searched() {
 fn all_shows_every_row_and_a_tab_those_of_its_category() {
     let mut host = tabbed(Scope::AllInboxes);
     let all = rows(&host).to_vec();
-    assert_eq!(all, host.store.messages_in(Scope::AllInboxes).into_owned(), "the list opens on All");
+    assert_eq!(all, host.store.messages_in(Scope::AllInboxes), "the list opens on All");
 
     choose_tab(&mut host, Some(Category::Promotions));
     assert_eq!(subjects(&host), ["This week in Rust: faster incremental builds"]);
@@ -176,7 +176,7 @@ fn a_message_opened_from_elsewhere_shows_its_tab() {
         .find(|id| host.store.message(*id).unwrap().subject == "Lunch on Friday?");
     reveal(&mut host, lunch.unwrap());
     assert_eq!(host.list.tab, Some(Category::Primary));
-    assert!(rows(&host).shows(lunch.unwrap()));
+    assert!(rows(&host).contains(&lunch.unwrap()));
 
     choose_tab(&mut host, None);
     reveal(&mut host, lunch.unwrap());
@@ -207,7 +207,7 @@ fn a_message_opened_from_elsewhere_leaves_a_tab_that_shows_its_conversation() {
         choose_tab(&mut host, Some(shown));
         reveal(&mut host, elsewhere);
         assert_eq!(host.list.tab, Some(shown), "its conversation's row is there");
-        assert!(rows(&host).shows(stays));
+        assert!(rows(&host).members().iter().flatten().any(|id| *id == stays));
     }
 
     choose_tab(&mut host, Some(Category::Social));

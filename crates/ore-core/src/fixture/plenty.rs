@@ -15,10 +15,25 @@ const PAGE: usize = 500;
 /// How many conversations go on at once, for a new message to answer the last of one.
 const UNDER_WAY: usize = 400;
 
-const PEOPLE: [&str; 8] = ["Ploy Srisuk", "Mika Lindqvist", "Anan Thongdee", "สมชาย ใจดี", "Grace", "", "GitHub", "ธนาคาร"];
+const PEOPLE: [&str; 8] =
+    ["Ploy Srisuk", "Mika Lindqvist", "Anan Thongdee", "สมชาย ใจดี", "Grace", "", "GitHub", "ธนาคาร"];
 const WORDS: [&str; 16] = [
-    "budget", "review", "ใบแจ้งหนี้", "launch", "notes", "ประชุม", "contract", "photos", "receipt", "design", "weekly",
-    "ตารางงาน", "travel", "invoice", "update", "question",
+    "budget",
+    "review",
+    "ใบแจ้งหนี้",
+    "launch",
+    "notes",
+    "ประชุม",
+    "contract",
+    "photos",
+    "receipt",
+    "design",
+    "weekly",
+    "ตารางงาน",
+    "travel",
+    "invoice",
+    "update",
+    "question",
 ];
 
 /// The demo's two accounts, holding `count` messages between them as their servers brought it: a

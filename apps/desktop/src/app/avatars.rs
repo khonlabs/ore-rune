@@ -20,6 +20,7 @@ use ore_core::avatar::{self, Answer, Effect, Event, Kept, LEGIBLE_PIXELS, Logos}
 use ore_feature_message_list as message_list;
 use ore_feature_overview as overview;
 use ore_feature_reader as reader;
+use ore_feature_workspace::Shows;
 use ore_ui::format;
 use rune::{Image, ImageCache, ImageLimits};
 
@@ -89,35 +90,39 @@ impl Avatars {
 
     /// Takes in what the web answered, then wants the logos of `domains`, those whose faces the
     /// window shows, at `now`. True when a logo the window draws came or changed.
-    pub(crate) fn show(&mut self, domains: &[String], disk: &mut Disk, now: Timestamp) -> bool {
+    pub(crate) fn show(&mut self, domains: Vec<String>, disk: &mut Disk, now: Timestamp) -> bool {
         let fetched: Vec<Fetched> = self.fetcher.finished().collect();
         let mut changed = false;
         for Fetched { domain, answer, decoded } in fetched {
             // Loaded while the worker's decode is held, the logo comes decoded from its entry in
             // the cache.
-            changed |= self.step(Event::Fetched { domain, answer }, disk, now);
+            self.step(Event::Fetched { domain, answer }, disk, now);
+            changed |= self.follow_logos();
             drop(decoded);
         }
+        // Wanting a logo changes none there is.
         for domain in domains {
-            changed |= self.step(Event::Wanted(domain.clone()), disk, now);
+            self.step(Event::Wanted(domain), disk, now);
         }
         changed | self.take_decoded()
     }
 
     /// What the disk kept of `domain`'s logo. True when a logo the window draws came.
     pub(crate) fn recalled(&mut self, domain: String, kept: Option<Kept>, disk: &mut Disk, now: Timestamp) -> bool {
-        self.step(Event::Recalled { domain, kept }, disk, now) | self.take_decoded()
+        self.step(Event::Recalled { domain, kept }, disk, now);
+        self.follow_logos() | self.take_decoded()
     }
 
     /// Forgets every logo, here and on the disk: the person turned them off. Turned on again,
     /// they are fetched afresh. True when a logo was drawn.
     pub(crate) fn forget(&mut self, disk: &mut Disk, now: Timestamp) -> bool {
-        self.step(Event::Forget, disk, now)
+        self.step(Event::Forget, disk, now);
+        self.follow_logos()
     }
 
-    /// Moves what Ore knows of the logos on by `event`, has the disk and the web do what that
-    /// asks, and decodes the logo it gives. True when a logo was let go or changed.
-    fn step(&mut self, event: Event, disk: &mut Disk, now: Timestamp) -> bool {
+    /// Moves what Ore knows of the logos on by `event`, and has the disk and the web do what that
+    /// asks.
+    fn step(&mut self, event: Event, disk: &mut Disk, now: Timestamp) {
         for effect in avatar::step(&mut self.logos, event, now) {
             match effect {
                 Effect::Recall(domain) => disk.recall_logo(domain),
@@ -131,7 +136,6 @@ impl Avatars {
                 Effect::Clear => disk.clear_logos(),
             }
         }
-        self.follow_logos()
     }
 
     /// Decodes each logo Ore now has that isn't decoded from the same bytes, and lets go of those
@@ -188,18 +192,21 @@ impl App {
         self.avatars.logo(&self.store.logo_domain(email)?)
     }
 
-    /// Has the logos of the faces the list shows come, and of those beside it: the reader's, or
-    /// the overview's while nothing is chosen, while the person shows logos. True when one the
+    /// Has the logos of the faces the window shows come, while the person shows logos: the list's,
+    /// and the page's, the reader's or, while nothing is chosen, the overview's. True when one the
     /// window draws came or changed.
     pub(super) fn refresh_faces(&mut self) -> bool {
-        let domains: Vec<String> = if self.choices.sender_logos {
-            let beside = if self.selection.is_empty() { overview::faces(self) } else { reader::faces(self) };
-            let faces = message_list::faces(self).into_iter().chain(beside);
-            faces.filter_map(|email| self.store.logo_domain(email)).collect()
-        } else {
-            Vec::new()
-        };
-        self.avatars.show(&domains, &mut self.disk, format::now())
+        let mut faces: Vec<&str> = Vec::new();
+        if self.choices.sender_logos {
+            if self.shows_pane(Shows::List) {
+                faces.extend(message_list::faces(self));
+            }
+            if self.shows_pane(Shows::Page) {
+                faces.extend(if self.selection.is_empty() { overview::faces(self) } else { reader::faces(self) });
+            }
+        }
+        let domains = faces.into_iter().filter_map(|email| self.store.logo_domain(email)).collect();
+        self.avatars.show(domains, &mut self.disk, format::now())
     }
 }
 

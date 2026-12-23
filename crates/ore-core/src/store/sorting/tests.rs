@@ -62,20 +62,24 @@ fn each_message_shows_under_its_categorys_tab_or_primarys_when_it_has_none() {
 #[test]
 fn unread_counts_messages_or_conversations_under_each_tab() {
     let mut store = sorted_store();
-    let all = ids(&store, &["ploy", "deal-1", "deal-2", "social", "bill", "forum"]);
+    let deals = ids(&store, &["deal-1", "deal-2"]);
     store.apply(&MailIntent::one(Action::MarkRead(true), named(&store, HOME, "bill")), at(90)).unwrap();
 
-    let messages = store.unread_in_tabs(&all, Tabs::DEFAULT, false);
+    let messages = store.unread_in_tabs(Scope::AllInboxes, Tabs::DEFAULT, false);
     assert_eq!(
         Category::ALL.map(|category| messages.of(category)),
         [2, 2, 1, 0, 0],
         "Primary takes the forum's mail; the bill is read"
     );
-    assert_eq!(store.message(all[1]).unwrap().thread, store.message(all[2]).unwrap().thread, "one conversation");
-    let conversations = store.unread_in_tabs(&all, Tabs::DEFAULT, true);
+    assert_eq!(store.message(deals[0]).unwrap().thread, store.message(deals[1]).unwrap().thread, "one conversation");
+    let conversations = store.unread_in_tabs(Scope::AllInboxes, Tabs::DEFAULT, true);
     assert_eq!(conversations.of(Category::Promotions), 1);
     assert_eq!(conversations.of(Category::Primary), 2);
-    assert_eq!(store.unread_in_tabs(&all, Tabs::NONE, false).of(Category::Primary), 5, "no tabs: one list");
+    assert_eq!(
+        store.unread_in_tabs(Scope::AllInboxes, Tabs::NONE, false).of(Category::Primary),
+        5,
+        "no tabs: one list"
+    );
 }
 
 #[test]

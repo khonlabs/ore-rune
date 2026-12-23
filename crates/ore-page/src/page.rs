@@ -9,10 +9,10 @@ use ore_ui::{Scheme, space};
 use rune::{El, TextStyle, col, el, row};
 use rune_kit::Kit;
 
+use crate::Source;
 use crate::fragments::Painter;
 use crate::measuring::Ruler;
 use crate::typefaces::Typefaces;
-use crate::Source;
 
 /// The room a browser keeps between a page and its window's edges.
 const EDGE: f32 = space::SM;
@@ -111,9 +111,7 @@ impl<'a, H: 'static, S: Source<H>> Page<'a, H, S> {
                 (Part::Says(_), Some(sheet)) => {
                     self.sheet(&painter, sheet, width).key(format!("{body}-{}", said.next()?))
                 }
-                (Part::Trimmed(_), Some(sheet)) => {
-                    self.sheet(&painter, sheet, width).key(format!("{trimmed}-content"))
-                }
+                (Part::Trimmed(_), Some(sheet)) => self.sheet(&painter, sheet, width).key(format!("{trimmed}-content")),
                 (_, None) => return None,
             })
         });

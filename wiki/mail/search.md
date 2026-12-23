@@ -37,7 +37,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   `Job::Find { nth }` ถูกข้ามถ้ามี find ใหม่กว่าถูกขอแล้วก่อนถึงคิว (`AtomicU64` ร่วมกับ thread) — พิมพ์เร็วไม่ทำให้คิวยาว
 - **แถว** — `rows` เป็น `Selector` ที่ key ด้วย `Listing` (`Scope(scope, tab)` | `Search { query, found_at, area, servers }`) + `revision()`
   (`servers` = เลขการค้นบน server, จำนวน hit, frontier); ผลค้นหา = `MailStore::search(query, area, now, tz, hits, servers)`
-  เรียงใหม่สุดก่อน (รวม hit ของ server: ดู ค้นบน server); หัว list เป็น "Search" และนับ "N results"
+  เรียงใหม่สุดก่อน (รวม hit ของ server: ดู ค้นบน server) และอ่านทุกเมลใน area ทุกตัวอักษรที่พิมพ์ จึงแบ่งให้ทุก core อ่านคนละส่วน (`those_that`; [ความเร็ว](../tooling/speed.md)); หัว list เป็น "Search" และนับ "N results"
 - **ค้นที่ไหน** — All Mail เป็นค่าเริ่ม; เปิด scope อื่นอยู่ก็เลือก "Search in" (SegmentedControl) เป็น scope นั้นได้; `in:` ใน
   คำค้นชนะเสมอ; เลือก scope ใน sidebar คือไปที่ scope นั้น จึงจบการค้นหา; ไม่เจอ → "No Results" (ค้นแค่ scope ก็บอกให้ลอง All Mail;
   ระหว่างที่ server ยังค้นอยู่เป็น "Searching…" แทน)

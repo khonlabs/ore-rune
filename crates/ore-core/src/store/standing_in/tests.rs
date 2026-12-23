@@ -32,7 +32,7 @@ fn read_to_now(scope: SyncScope, headers: Vec<Header>) -> ChangeSet {
 }
 
 fn filed_in(store: &MailStore, account: AccountId, remote: &str) -> Vec<MessageId> {
-    store.messages_in(Scope::Mailbox(mailbox(store, account, remote))).into_owned()
+    store.messages_in(Scope::Mailbox(mailbox(store, account, remote)))
 }
 
 /// `store` as it is once Ore opens again, with nothing to save.

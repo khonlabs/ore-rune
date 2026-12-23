@@ -114,3 +114,4 @@
 - [Release](tooling/release.md) — push เข้า main กลายเป็น release อย่างไร และ script ของแต่ละ platform
 - [Bump Rune](tooling/rune.md) — เปลี่ยน rev ของ Rune ให้ครบทุกที่ และเลือก rev ไหน
 - [ขนาดของแอป](tooling/size.md) — ไฟล์ที่ส่งให้ผู้ใช้ประกอบจากอะไร ตัดอะไรออกที่ไหน อะไรยัง build ให้เร็ว และวัดอย่างไร
+- [ความเร็ว](tooling/speed.md) — วัดกับเมล 50,000 ฉบับอย่างไร อะไรทำให้เร็ว และตัวเลขก่อนและหลัง

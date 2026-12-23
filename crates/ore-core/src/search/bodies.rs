@@ -1,14 +1,14 @@
 //! Where search finds the words of bodies. The store keeps no bodies, so whatever keeps them
 //! answers for them: an index on disk, or texts in hand.
 
-use std::collections::{HashMap, HashSet};
+use foldhash::{HashMap, HashSet};
 
 use super::text::{Folded, Needle};
 use crate::MessageId;
 
 /// The words of each message's body, or of its preview until its body comes, as search looks
 /// for them.
-pub trait BodyIndex {
+pub trait BodyIndex: Sync {
     /// Whether `message`'s body, or its preview while it has none, has `needle` where the
     /// needle's [`Reach`](super::Reach) allows.
     fn has(&self, message: MessageId, needle: &Needle) -> bool;
@@ -44,8 +44,8 @@ pub struct BodyHits {
 
 impl BodyHits {
     /// Takes `messages` as every message holding `needle`.
-    pub fn insert(&mut self, needle: Needle, messages: HashSet<MessageId>) {
-        self.hits.insert(needle, messages);
+    pub fn insert(&mut self, needle: Needle, messages: impl IntoIterator<Item = MessageId>) {
+        self.hits.insert(needle, messages.into_iter().collect());
     }
 }
 

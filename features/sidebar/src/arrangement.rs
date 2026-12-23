@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use ore_core::{AccountId, MailStore, MailboxId, Scope};
 use ore_ui::icons;
-use rune::{Icon, Selector};
+use rune::Icon;
 use rune_kit::shell::{Reorder, ReorderLanding};
 
 /// Points between a sidebar section's rows, as rune-kit lays them out: a dragged row's neighbours
@@ -72,8 +72,6 @@ pub struct Arrangement {
     pub(crate) drag: Reorder,
     /// The mailbox mail carried out of the list is held over, which takes it.
     held_over: Option<MailboxId>,
-    /// How many messages are flagged, worked out once for each revision of the store.
-    flagged: Selector<usize>,
 }
 
 impl Default for Arrangement {
@@ -100,7 +98,6 @@ impl Arrangement {
             closed: closed.into_iter().collect(),
             drag: Reorder::new().gap(ROW_GAP).landing(ReorderLanding::HalfRow),
             held_over: None,
-            flagged: Selector::new(),
         }
     }
 
@@ -173,11 +170,6 @@ impl Arrangement {
     /// Forgets `account`, which is gone. True when the arrangement changed: it was closed.
     pub fn forget(&mut self, account: AccountId) -> bool {
         self.closed.remove(&account)
-    }
-
-    /// How many messages are flagged across accounts, outside Trash and Junk.
-    pub(crate) fn flagged(&self, store: &MailStore) -> usize {
-        *self.flagged.get_or_compute(store.revision(), || store.messages_in(Scope::Flagged).len())
     }
 }
 

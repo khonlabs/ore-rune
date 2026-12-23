@@ -163,7 +163,7 @@ fn trash_takes_the_whole_conversation_and_a_folder_leaves_what_was_never_in_the_
 fn answered(store: &MailStore) -> (MessageId, MessageId) {
     let received = newest(store, WORK_IMPORTANT);
     let conversation = store.conversation_at(received);
-    let sent = store.messages_in(Scope::Mailbox(WORK_SENT)).into_owned();
+    let sent = store.messages_in(Scope::Mailbox(WORK_SENT));
     let reply = conversation.into_iter().find(|id| sent.contains(id)).expect("the person answered it");
     assert!(store.message(received).unwrap().mailboxes.contains(&WORK_INBOX));
     (received, reply)

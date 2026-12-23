@@ -39,7 +39,7 @@ fn now() -> Timestamp {
 
 /// Every message outside Trash and Junk, newest first.
 fn all(store: &MailStore) -> Vec<MessageId> {
-    store.messages_in(Scope::AllMail).to_vec()
+    store.messages_in(Scope::AllMail)
 }
 
 /// A message of a conversation that has several.

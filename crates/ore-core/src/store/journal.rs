@@ -96,22 +96,22 @@ pub(super) enum OutboxRecord {
 /// store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
-    accounts: BTreeMap<AccountId, Option<AccountRecord>>,
-    messages: BTreeMap<MessageId, Option<MessageRecord>>,
-    outbox: BTreeMap<OutboxId, Option<OutboxRecord>>,
-    bodies: BTreeMap<MessageId, Option<Body>>,
-    files: BTreeMap<FileKey, Arc<[u8]>>,
-    progress: BTreeMap<ScopeKey, Option<Progress>>,
-    doomed: BTreeMap<NameKey, Option<Deletion>>,
-    deeds: BTreeMap<DeedId, Option<Deed>>,
+    pub(super) accounts: BTreeMap<AccountId, Option<AccountRecord>>,
+    pub(super) messages: BTreeMap<MessageId, Option<MessageRecord>>,
+    pub(super) outbox: BTreeMap<OutboxId, Option<OutboxRecord>>,
+    pub(super) bodies: BTreeMap<MessageId, Option<Body>>,
+    pub(super) files: BTreeMap<FileKey, Arc<[u8]>>,
+    pub(super) progress: BTreeMap<ScopeKey, Option<Progress>>,
+    pub(super) doomed: BTreeMap<NameKey, Option<Deletion>>,
+    pub(super) deeds: BTreeMap<DeedId, Option<Deed>>,
     /// When each upload that may have left a copy went or was lost; none once it may have no more.
-    strays: BTreeMap<UploadTry, Option<Timestamp>>,
+    pub(super) strays: BTreeMap<UploadTry, Option<Timestamp>>,
     /// Whether each account's secret is now listed to forget.
-    secrets_to_forget: BTreeMap<AccountId, bool>,
+    pub(super) secrets_to_forget: BTreeMap<AccountId, bool>,
     /// The last id a mailbox was given, where accounts are among them.
-    last_mailbox: Option<MailboxId>,
+    pub(super) last_mailbox: Option<MailboxId>,
     /// The last id a message was given, where messages are among them.
-    last_message: Option<MessageId>,
+    pub(super) last_message: Option<MessageId>,
 }
 
 impl Changes {
@@ -341,54 +341,6 @@ impl Changes {
 
     fn record(&self, message: MessageId) -> Option<&MessageRecord> {
         self.messages.get(&message)?.as_ref()
-    }
-
-    pub(super) fn record_account(&mut self, id: AccountId, record: Option<AccountRecord>) {
-        self.accounts.insert(id, record);
-    }
-
-    pub(super) fn record_message(&mut self, id: MessageId, record: Option<MessageRecord>) {
-        self.messages.insert(id, record);
-    }
-
-    pub(super) fn record_last_mailbox(&mut self, id: MailboxId) {
-        self.last_mailbox = Some(id);
-    }
-
-    pub(super) fn record_last_message(&mut self, id: MessageId) {
-        self.last_message = Some(id);
-    }
-
-    pub(super) fn record_outbox(&mut self, id: OutboxId, record: Option<OutboxRecord>) {
-        self.outbox.insert(id, record);
-    }
-
-    pub(super) fn record_body(&mut self, id: MessageId, body: Option<Body>) {
-        self.bodies.insert(id, body);
-    }
-
-    pub(super) fn record_file(&mut self, file: FileKey, data: Arc<[u8]>) {
-        self.files.insert(file, data);
-    }
-
-    pub(super) fn record_progress(&mut self, scope: ScopeKey, progress: Option<Progress>) {
-        self.progress.insert(scope, progress);
-    }
-
-    pub(super) fn record_doom(&mut self, doom: NameKey, deletion: Option<Deletion>) {
-        self.doomed.insert(doom, deletion);
-    }
-
-    pub(super) fn record_deed(&mut self, id: DeedId, deed: Option<Deed>) {
-        self.deeds.insert(id, deed);
-    }
-
-    pub(super) fn record_stray(&mut self, stray: UploadTry, since: Option<Timestamp>) {
-        self.strays.insert(stray, since);
-    }
-
-    pub(super) fn record_secret(&mut self, account: AccountId, listed: bool) {
-        self.secrets_to_forget.insert(account, listed);
     }
 }
 

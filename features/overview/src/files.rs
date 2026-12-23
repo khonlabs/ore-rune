@@ -15,7 +15,7 @@ const MOST: usize = 4;
 /// The files, none while none came.
 pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, scheme: &Scheme) -> Option<El> {
     let store = host.store();
-    let carrying = glance.carrying.iter().filter_map(|&id| store.message(id));
+    let carrying = glance.with_files.iter().filter_map(|&id| store.message(id));
     let entries: Vec<El> = carrying.filter_map(|message| entry::<H>(message, scheme)).take(MOST).collect();
     if entries.is_empty() {
         return None;
@@ -24,7 +24,7 @@ pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, scheme: &Scheme) 
         &scheme.kit,
         "overview-recent-files",
         "Recent files",
-        glance.with_files,
+        glance.with_files.len(),
         listing::card(scheme, entries),
     ))
 }

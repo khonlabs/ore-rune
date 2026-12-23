@@ -51,7 +51,6 @@ fn faces(source: Arc<dyn LogoSource>) -> (Avatars, Disk, Wake, Receiver<()>) {
 
 /// Shows the faces of `domains` until every logo wanted has come, as the window's polls would.
 fn show(avatars: &mut Avatars, disk: &mut Disk, woken: &Receiver<()>, domains: &[&str]) {
-    let domains: Vec<String> = domains.iter().map(|&domain| domain.to_owned()).collect();
     let now = ore_ui::format::now();
     loop {
         let finished: Vec<Done> = disk.finished().collect();
@@ -60,7 +59,7 @@ fn show(avatars: &mut Avatars, disk: &mut Disk, woken: &Receiver<()>, domains: &
                 avatars.recalled(domain, kept, disk, now);
             }
         }
-        avatars.show(&domains, disk, now);
+        avatars.show(domains.iter().map(|&domain| domain.to_owned()).collect(), disk, now);
         if avatars.is_settled() {
             return;
         }

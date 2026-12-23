@@ -97,7 +97,7 @@ pub(crate) fn filter<H: MessageListHost>(host: &H) -> Option<(Category, Tabs)> {
 fn counts<H: MessageListHost>(host: &H, tabs: Tabs) -> TabCounts {
     let (store, scope, grouped) = (host.store(), host.scope(), host.conversations());
     let key = (scope, tabs, grouped, store.revision());
-    *host.message_list().counts.get_or_compute(key, || store.unread_in_tabs(&store.messages_in(scope), tabs, grouped))
+    *host.message_list().counts.get_or_compute(key, || store.unread_in_tabs(scope, tabs, grouped))
 }
 
 /// How much is unread under the tab the rows show; none while they show All.

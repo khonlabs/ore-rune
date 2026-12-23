@@ -197,7 +197,7 @@ fn pictures_on_the_web_wait_for_the_person() {
 #[test]
 fn the_last_few_messages_shown_are_kept_and_older_ones_let_go() {
     let mut t = setup(FakeWeb::default());
-    let messages = t.store.messages_in(Scope::AllMail).into_owned();
+    let messages = t.store.messages_in(Scope::AllMail);
     assert!(messages.len() > KEPT + 1);
     for message in &messages[..=KEPT] {
         t.settle(&[*message], false);

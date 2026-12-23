@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
 
+use super::{PART, those_that};
 use crate::search::BodyTexts;
 use crate::server_search::{PAGE, Reached, SearchArea, SearchHits, ServerHits};
 use crate::store::sync::tests::{
@@ -363,4 +364,12 @@ fn each_server_is_asked_only_what_it_can_judge() {
     for input in ["invoice is:muted", "invoice in:snoozed", "category:social category:updates"] {
         assert_eq!(asked(WORK, input), None, "{input:?}: no server has any");
     }
+}
+
+#[test]
+fn what_many_threads_find_stays_in_order() {
+    let ids: Vec<MessageId> = (0..5 * PART as u64 + 3).rev().map(MessageId).collect();
+    let even = |id: MessageId| id.0.is_multiple_of(2);
+    let found = those_that(&ids, even);
+    assert_eq!(found, ids.into_iter().filter(|&id| even(id)).collect::<Vec<_>>());
 }

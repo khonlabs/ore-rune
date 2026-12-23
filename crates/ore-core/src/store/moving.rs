@@ -213,13 +213,11 @@ impl MailStore {
     /// The newest message of `conversation`, oldest first, by every copy of it, of those that are as
     /// `sought` first asks; where none is, as it asks next, and in the end whatever it is.
     fn newest_of(&self, conversation: &[MessageId], sought: &[&dyn Fn(&Message) -> bool]) -> Vec<MessageId> {
-        let mut messages = self.by_copies(conversation);
-        let newest_that = |is: &&dyn Fn(&Message) -> bool| {
-            let is = |id: &MessageId| self.message(*id).is_some_and(is);
-            messages.iter().rposition(|copies| copies.all.iter().all(is))
-        };
-        let newest = sought.iter().find_map(newest_that).or(messages.len().checked_sub(1));
-        newest.map(|at| messages.swap_remove(at).all).unwrap_or_default()
+        let messages = self.by_copies(conversation.iter().filter_map(|id| self.message(*id)));
+        let that =
+            |is: &&dyn Fn(&Message) -> bool| messages.iter().rfind(|copies| copies.all.iter().all(|copy| is(copy)));
+        let newest = sought.iter().find_map(that).or(messages.last());
+        newest.map(|copies| copies.all.iter().map(|copy| copy.id).collect()).unwrap_or_default()
     }
 
     /// The messages of `conversation` but its drafts, which take no mark or label put on it; those too

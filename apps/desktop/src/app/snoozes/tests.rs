@@ -33,7 +33,7 @@ fn snoozing_from_the_toolbar_sets_the_message_aside_says_until_when_and_undo_bri
     assert_eq!(told(&rt).iter().map(|(_, said)| said.clone()).collect::<Vec<_>>(), [said]);
     assert!(!in_inbox(&rt.state, first));
     assert!(!testing::rows(&rt.state).contains(&first), "out of the list");
-    assert_eq!(rt.state.store.messages_in(Scope::Snoozed).to_vec(), [first]);
+    assert_eq!(rt.state.store.messages_in(Scope::Snoozed), [first]);
 
     let (id, _) = told(&rt)[0].clone();
     click(&mut rt, &woken, &format!("notice-{id}-undo"));

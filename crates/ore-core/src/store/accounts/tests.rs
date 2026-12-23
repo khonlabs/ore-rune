@@ -101,7 +101,7 @@ fn a_removed_account_takes_all_it_held_and_leaves_the_rest_as_it_was() {
     let queued = store.queue(draft(&store, PERSONAL, "D-2"), Stamp { date: at(90), unique: 7 }, at(95)).unwrap();
     store.take_changes();
     let held: BTreeSet<MessageId> = store.messages.values().filter(|m| m.account == PERSONAL).map(|m| m.id).collect();
-    let work_inbox = store.messages_in(Scope::Mailbox(WORK_INBOX)).into_owned();
+    let work_inbox = store.messages_in(Scope::Mailbox(WORK_INBOX));
     let work_unread = store.unread_count(Scope::Mailbox(WORK_INBOX));
     let work_conversation = store.conversation(work_inbox[0]);
     // A body comes while the account is being removed: it goes too.
@@ -115,7 +115,7 @@ fn a_removed_account_takes_all_it_held_and_leaves_the_rest_as_it_was() {
     assert_eq!(mailbox_order(&store), [WORK]);
     assert!(store.messages.values().all(|m| m.account == WORK));
     assert!(store.messages_in(Scope::Mailbox(PERSONAL_INBOX)).is_empty());
-    assert_eq!(store.messages_in(Scope::AllInboxes).into_owned(), work_inbox);
+    assert_eq!(store.messages_in(Scope::AllInboxes), work_inbox);
     assert_eq!(store.unread_count(Scope::AllInboxes), work_unread);
     assert_eq!(store.conversation(work_inbox[0]), work_conversation);
     assert_eq!((store.outbox().count(), store.pending_work(PERSONAL)), (0, PendingWork::default()));

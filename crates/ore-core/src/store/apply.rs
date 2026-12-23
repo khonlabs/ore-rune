@@ -252,14 +252,10 @@ impl MailStore {
     /// that names any other would leave mail no list shows and no disk takes, so it moves nothing.
     pub(super) fn place(&mut self, id: MessageId, placement: &Placement, now: Timestamp) {
         let Some(message) = self.message(id) else { return };
-        let mut message = message.clone();
         let filing = self.check_filing(message.account, &placement.mailboxes);
         debug_assert_eq!(filing, Ok(()), "mail is filed in mailboxes that are there");
-        if filing.is_ok() {
-            message.mailboxes = placement.mailboxes.clone();
-        }
-        message.flags = placement.flags;
-        self.put(message);
+        let mailboxes = if filing.is_ok() { &placement.mailboxes } else { &message.mailboxes };
+        self.show_as(id, Placement { mailboxes: mailboxes.clone(), flags: placement.flags });
         self.changed_here(id, now);
     }
 

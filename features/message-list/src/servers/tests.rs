@@ -89,7 +89,7 @@ fn the_servers_hits_join_the_results_held_back_past_how_far_their_pages_reached(
     host.answer_finds();
     assert!(rows(&host).is_empty(), "nothing here says it");
 
-    let all: Vec<MessageId> = host.store.messages_in(Scope::AllMail).into_owned();
+    let all: Vec<MessageId> = host.store.messages_in(Scope::AllMail);
     let (newer, older) = (all[0], all[3]);
     let newer_at = host.store.message(newer).unwrap().received;
     hear(&mut host, Event::Found { account: fixture::PERSONAL, hits: vec![newer, older] });

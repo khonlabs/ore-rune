@@ -260,7 +260,8 @@ type ServersFound = (u64, usize, Option<Timestamp>);
 /// results, newest first; one a
 /// conversation, by its newest message, while the host lists by conversation
 /// ([`MessageListHost::conversations`]), each standing for the messages of it shown. Put together
-/// once per change to the store or to what they come from, however many rows and handlers ask.
+/// once per change to what the store lists or to what they come from, however many rows and handlers
+/// ask.
 pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
     let (store, list, scope) = (host.store(), host.message_list(), host.scope());
     let grouped = host.conversations();
@@ -268,11 +269,11 @@ pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
     match list.search.shown() {
         None => {
             let tab = tabs::filter(host);
-            list.rows.get_or_compute(((Listing::Scope(scope, tab), grouped), store.revision()), || {
+            list.rows.get_or_compute(((Listing::Scope(scope, tab), grouped), store.listing_revision(scope)), || {
                 let listed = store.messages_in(scope);
                 rows(match tab {
                     Some((category, tabs)) => store.in_tab(&listed, category, tabs),
-                    None => listed.into_owned(),
+                    None => listed,
                 })
             })
         }
@@ -296,7 +297,8 @@ fn lines<H: MessageListHost>(host: &H) -> Rc<Lines> {
     let (list, store) = (host.message_list(), host.store());
     list.lines.get_or_compute((list.rows.revision(), list.dates_until), || {
         let now = format::now();
-        Lines::of(&rows, |row| store.message(row).map(|message| Period::of(message.received, now)))
+        let newest = |members: &Vec<MessageId>| members.last().and_then(|id| store.message(*id));
+        Lines::of(rows.members(), |members| newest(members).map_or(Period::Today, |m| Period::of(m.received, now)))
     })
 }
 
@@ -306,13 +308,17 @@ fn lines<H: MessageListHost>(host: &H) -> Rc<Lines> {
 /// while the list is by message. Where the list doesn't show the open or closed message, as once a
 /// message found unread is read, its place among them is kept.
 pub fn chosen_rows<H: MessageListHost>(host: &H) -> Rows {
-    let rows = rows(host);
-    let as_chosen = |row: &MessageId| if host.conversations() { as_chosen(host, *row) } else { *row };
-    let listed: Vec<MessageId> = rows.iter().map(as_chosen).collect();
+    let (rows, store) = (rows(host), host.store());
+    let mut listed = rows.to_vec();
+    if host.conversations() {
+        for place in chosen(host).filter_map(|message| rows.place_of(store, message)) {
+            listed[place] = as_chosen(host, rows[place]);
+        }
+    }
     let place = host.selection().open().or(host.selection().closed()).filter(|message| !listed.contains(message));
     // A conversation lies where the newest message the open scope lists of it does.
     let row = place.map(|message| listed_for(host, message).first().copied().unwrap_or(message));
-    Rows::new(listed, row.and_then(|row| rows.gap_for(host.store(), row)))
+    Rows::new(listed, row.and_then(|row| rows.gap_for(store, row)))
 }
 
 /// Whether the open scope lists `message`, as a row or a message of a conversation's: under
@@ -326,29 +332,33 @@ pub fn lists<H: MessageListHost>(host: &H, message: MessageId) -> bool {
 /// with none of the rest of its conversation, only where it was thrown.
 fn listed_for<H: MessageListHost>(host: &H, message: MessageId) -> Vec<MessageId> {
     let store = host.store();
-    let listed = store.messages_in(host.scope());
-    if listed.contains(&message) {
+    let is_listed = |id: &MessageId| store.message(*id).is_some_and(|m| store.is_listed(host.scope(), m));
+    if is_listed(&message) {
         return vec![message];
     }
     if !host.conversations() || store.message(message).is_none_or(|message| store.is_discarded(message)) {
         return Vec::new();
     }
-    listed.iter().copied().filter(|&each| store.is_in_conversation(each, message)).collect()
+    store.conversation_at(message).into_iter().rev().filter(is_listed).collect()
+}
+
+/// What of the mail is chosen, and where the keyboard is among it, or was as the person closed it.
+fn chosen<H: MessageListHost>(host: &H) -> impl Iterator<Item = MessageId> {
+    let selection = host.selection();
+    selection.messages().chain(selection.closed()).chain(selection.focus())
 }
 
 /// The message chosen of what `row` stands for: the row's own, or, while the list is by
 /// conversation, any of its conversation's. A chosen row reads so whichever message of it is, but
 /// for one thrown away since, by itself, which the row shows no more.
 pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<MessageId> {
-    let selection = host.selection();
-    let chosen = || selection.messages().chain(selection.closed()).chain(selection.focus());
-    if !host.conversations() || selection.contains(row) {
-        return chosen().find(|message| *message == row);
+    if !host.conversations() || host.selection().contains(row) {
+        return chosen(host).find(|message| *message == row);
     }
     let store = host.store();
     let shown = store.message(row)?;
     let lies = |message: &Message| (message.thread, store.discarded(message));
-    chosen().find(|message| store.message(*message).is_some_and(|message| lies(message) == lies(shown)))
+    chosen(host).find(|message| store.message(*message).is_some_and(|message| lies(message) == lies(shown)))
 }
 
 /// `row` as what is chosen knows it, for what the pointer does to it: the message chosen of what it
@@ -461,11 +471,9 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     }
 
     // The row in view: the open message, or the end of the run ⇧ last drew.
-    let focus = ids
-        .iter()
-        .copied()
-        .find(|row| host.selection().focus().is_some_and(|focus| chosen_in(host, *row) == Some(focus)))
-        .map(row::key);
+    let focus = host.selection().focus();
+    let in_view = focus.and_then(|focus| ids.row_of(store, focus)).filter(|row| chosen_in(host, *row) == focus);
+    let focus = in_view.map(row::key);
     let row_scheme = Rc::new(scheme.clone());
     let now = format::now();
     let laid_out = lines(host);
@@ -486,12 +494,12 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
             row_height(density),
             move |host: &H, i| match lines(host).get(i) {
                 Some(Line::Header(period)) => Cow::Owned(lines::key(period)),
-                Some(Line::Row(id)) => Cow::Owned(row::key(id)),
+                Some(Line::Row(place)) => Cow::Owned(row::key(rows(host)[place])),
                 None => Cow::Borrowed(footer_key),
             },
             move |host: &H, i| match lines(host).get(i) {
                 Some(Line::Header(period)) => lines::header(period, &row_scheme.kit),
-                Some(Line::Row(id)) => row::build(host, id, &row_scheme, now),
+                Some(Line::Row(place)) => row::build(host, rows(host)[place], &row_scheme, now),
                 None if host.message_list().search.shown().is_some() => servers::footer(host, &row_scheme),
                 None => older::footer(host, &row_scheme),
             },

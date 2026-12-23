@@ -2,8 +2,9 @@
 //! by its name on the server, how far each scope has been read, and what each server is yet to be
 //! asked or sent.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
+use foldhash::HashMap;
 use jiff::Timestamp;
 
 use crate::{AccountId, Deletion, MessageId, Progress, RemoteRef, Request, ServerCopy, SyncScope, Upload, UploadTry};
@@ -80,10 +81,11 @@ impl Servers {
             return false;
         }
         let named = self.named.entry(account).or_default();
-        if let Some(old) = self.copies.insert(message, copy.clone()) {
+        let reference = copy.reference.clone();
+        if let Some(old) = self.copies.insert(message, copy) {
             named.remove(&old.reference);
         }
-        named.insert(copy.reference, message);
+        named.insert(reference, message);
         true
     }
 

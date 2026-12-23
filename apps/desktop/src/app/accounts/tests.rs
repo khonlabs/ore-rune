@@ -62,7 +62,7 @@ fn removing_an_account_in_settings_takes_it_and_what_the_window_held_of_it() {
     assert!(rt.find("composer-2-panel").is_some(), "the other account's message is still being written");
     click(&mut rt, &woken, "composer-1-title-bar");
     assert!(shows(&rt, "It will be sent from nok@example.com instead."), "the reply from it says where it goes");
-    let kept = |app: &App| app.store.messages_in(Scope::Mailbox(fixture::PERSONAL_DRAFTS)).into_owned();
+    let kept = |app: &App| app.store.messages_in(Scope::Mailbox(fixture::PERSONAL_DRAFTS));
     let reply = |app: &App, draft: MessageId| app.store.message(draft).unwrap().subject.starts_with("Re: ");
     assert!(kept(&rt.state).into_iter().any(|draft| reply(&rt.state, draft)), "and is kept there");
 }
