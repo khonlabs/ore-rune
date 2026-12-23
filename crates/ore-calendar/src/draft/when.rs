@@ -8,6 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::Draft;
 use crate::describe::describe;
 use crate::event::Series;
+use crate::layout::days_of;
 use crate::recurrence::Recurrence;
 use crate::repeat::{self, CustomRepeat, Repeat};
 use crate::rule::Rule;
@@ -26,7 +27,7 @@ pub enum Repeating {
 /// What a repeat Ore can't read is called: it stays as it is unless another is chosen.
 const UNREADABLE: &str = "Repeats in a way Ore can’t show. It’s kept as it is.";
 
-/// The time of day an event made all-day starts at when it is given a time again, having had none.
+/// The time of day an event of whole days starts at when it is given a time, having had none.
 const WORKING_DAY_STARTS: Time = Time::constant(9, 0, 0, 0);
 
 /// When a new event made on `day` starts, in `zone`: today at the next half hour (from 23:30,
@@ -62,42 +63,22 @@ impl Draft {
     }
 
     /// Makes the event all-day, over the days it touches on the clocks of `zone`; or gives it a time
-    /// again on its first day: the time of day and length it had, else 09:00 for an hour.
+    /// again on the days it covers ([`over_days`]): the times of day it had, else 09:00 to 10:00.
     pub fn set_all_day(&mut self, all_day: bool, zone: &TimeZone) {
-        let time = match (&self.event.time, all_day) {
-            (EventTime::Timed { start, end, .. }, true) => {
-                self.timed = Some(self.event.time.clone());
-                let first = zone.to_datetime(*start).date();
-                // The moment before the end is the last one it covers.
-                let last_moment =
-                    if end > start { end.saturating_sub(SignedDuration::from_nanos(1)).unwrap_or(*end) } else { *end };
-                let last = zone.to_datetime(last_moment).date().max(first);
-                EventTime::AllDay { start: first, end: add_days(last, 1) }
-            }
-            (EventTime::AllDay { start: day, .. }, false) => match &self.timed {
-                Some(EventTime::Timed { start, end, zone: start_zone, end_zone }) => {
-                    // Its time of day and length before, moved as many days as its first day moved
-                    // on the clocks of `zone`, where its days were read: on its own clock, which
-                    // may be a day ahead or behind.
-                    let clock = start_zone.as_deref().and_then(zone_named).unwrap_or_else(|| zone.clone());
-                    let days = zone.to_datetime(*start).date().until(*day).map_or(0, |span| span.get_days());
-                    let local = clock.to_datetime(*start);
-                    let moved = instant(add_days(local.date(), days).to_datetime(local.time()), &clock);
-                    let length = end.duration_since(*start);
-                    EventTime::Timed {
-                        start: moved,
-                        end: moved.saturating_add(length).unwrap_or(moved),
-                        zone: start_zone.clone(),
-                        end_zone: end_zone.clone(),
-                    }
-                }
-                _ => {
-                    let start = instant(day.to_datetime(WORKING_DAY_STARTS), zone);
-                    let end = start.saturating_add(SignedDuration::from_hours(1)).unwrap_or(start);
-                    EventTime::timed(start, end, zone.iana_name())
-                }
-            },
-            _ => return,
+        if all_day == self.event.time.is_all_day() {
+            return;
+        }
+        let (first, last) = days_of(&self.event.time, zone);
+        let time = if all_day {
+            self.timed = Some(self.event.time.clone());
+            EventTime::AllDay { start: first, end: add_days(last, 1) }
+        } else {
+            let had = self.timed.clone().unwrap_or_else(|| {
+                let start = instant(first.to_datetime(WORKING_DAY_STARTS), zone);
+                let end = start.saturating_add(SignedDuration::from_hours(1)).unwrap_or(start);
+                EventTime::timed(start, end, zone.iana_name())
+            });
+            over_days(had, first, last, zone)
         };
         self.set_time(time, zone);
     }
@@ -124,18 +105,27 @@ impl Draft {
     }
 
     /// Moves the end to `at` on the clocks of `zone`, never before the start: an all-day event's
-    /// last day to the day of `at`.
+    /// last day to the day of `at`. An event with a time ends at the first such time of day after
+    /// its start where `at` comes before it, and where only the time of day of one shorter than a
+    /// day changed: one from 23:00 set to end at 01:00 ends the day after, and at 23:30 the same
+    /// evening again.
     pub fn set_end(&mut self, at: DateTime, zone: &TimeZone) {
+        let shown = self.ends(zone);
         self.event.time = match &self.event.time {
             EventTime::AllDay { start, .. } => {
                 EventTime::AllDay { start: *start, end: add_days(at.date().max(*start), 1) }
             }
-            EventTime::Timed { start, zone: start_zone, end_zone, .. } => EventTime::Timed {
-                start: *start,
-                end: instant(at, zone).max(*start),
-                zone: start_zone.clone(),
-                end_zone: end_zone.clone(),
-            },
+            EventTime::Timed { start, end, zone: start_zone, end_zone } => {
+                let within_a_day = end.duration_since(*start) < SignedDuration::from_hours(24);
+                let first = first_after(at.time(), zone.to_datetime(*start));
+                let to = if at < first || (within_a_day && at.date() == shown.date()) { first } else { at };
+                EventTime::Timed {
+                    start: *start,
+                    end: instant(to, zone).max(*start),
+                    zone: start_zone.clone(),
+                    end_zone: end_zone.clone(),
+                }
+            }
         };
     }
 
@@ -215,9 +205,10 @@ impl Draft {
     }
 
     /// Changes the time, and a repeat chosen in this editor with it when the first day moves: weekly
-    /// on the new weekday, monthly on the new date ([`repeat::following`]), and a last day before
-    /// the new first day moved to it ([`repeat::ending_no_sooner_than`]). A repeat the series already had stays as it is:
-    /// moving one of its events keeps it, and the store moves the day it repeats on with its time.
+    /// on the new weekday, monthly on the new date ([`repeat::following`]), its last day no sooner
+    /// than the new first day, and a day or a moment as the event is ([`repeat::ending_no_sooner_than`]). A
+    /// repeat the series already had stays as it is: moving one of its events keeps it, and the
+    /// store moves the day it repeats on with its time.
     pub(super) fn set_time(&mut self, time: EventTime, zone: &TimeZone) {
         let old = self.first_day(zone);
         self.event.time = time;
@@ -244,6 +235,45 @@ impl Draft {
     fn series_zone(&self, zone: &TimeZone) -> TimeZone {
         self.event.time.zone().unwrap_or_else(|| zone.clone())
     }
+}
+
+/// `time`, one with a time of day, over the days `first` to `last` on the clocks of `zone`: moved as
+/// many days as its first day moves, on its own clock, which may be a day ahead or behind; as long
+/// as it was, and as many days longer or shorter as they are more or fewer than it covered. One
+/// that would end before it starts keeps its length instead.
+fn over_days(time: EventTime, first: Date, last: Date, zone: &TimeZone) -> EventTime {
+    let EventTime::Timed { start, end, zone: start_zone, end_zone } = &time else { return time };
+    let clock = time.zone().unwrap_or_else(|| zone.clone());
+    let on = |at: Timestamp, days: i32| match days {
+        // The same moment, though the clocks show its time twice that night.
+        0 => at,
+        days => {
+            let local = clock.to_datetime(at);
+            instant(add_days(local.date(), days).to_datetime(local.time()), &clock)
+        }
+    };
+    let (had_first, had_last) = days_of(&time, zone);
+    let moved = on(*start, days_between(had_first, first));
+    let ends = moved.saturating_add(end.duration_since(*start)).unwrap_or(moved);
+    let stretched = on(ends, days_between(first, last) - days_between(had_first, had_last));
+    EventTime::Timed {
+        start: moved,
+        end: if stretched < moved { ends } else { stretched },
+        zone: start_zone.clone(),
+        end_zone: end_zone.clone(),
+    }
+}
+
+/// The days from `from` to `to`, negative when `to` comes first.
+fn days_between(from: Date, to: Date) -> i32 {
+    from.until(to).map_or(0, |span| span.get_days())
+}
+
+/// The first moment at or after `start`, to the minute, at the time of day `time`.
+fn first_after(time: Time, start: DateTime) -> DateTime {
+    let to_the_minute = |time: Time| (time.hour(), time.minute());
+    let days = i32::from(to_the_minute(time) < to_the_minute(start.time()));
+    add_days(start.date(), days).to_datetime(time)
 }
 
 #[cfg(test)]

@@ -51,7 +51,7 @@ fn moving_the_start_keeps_the_length_and_the_end_never_comes_first() {
     draft.set_end(datetime(2026, 12, 9, 16, 30, 0, 0), &zone);
     assert_eq!(draft.ends(&zone), datetime(2026, 12, 9, 16, 30, 0, 0));
     draft.set_end(datetime(2026, 12, 9, 13, 0, 0, 0), &zone);
-    assert_eq!(draft.ends(&zone), draft.starts(&zone), "never before the start");
+    assert_eq!(draft.ends(&zone), datetime(2026, 12, 10, 13, 0, 0, 0), "the first 13:00 after the start");
     assert!(matches!(&draft.event().time, EventTime::Timed { zone: Some(name), .. } if name == "Asia/Bangkok"));
 
     let mut days = new_draft(EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 10) });
@@ -59,6 +59,93 @@ fn moving_the_start_keeps_the_length_and_the_end_never_comes_first() {
     assert_eq!(days.event().time, EventTime::AllDay { start: date(2026, 12, 20), end: date(2026, 12, 22) });
     days.set_end(datetime(2026, 12, 1, 0, 0, 0, 0), &zone);
     assert_eq!(days.event().time, EventTime::day(date(2026, 12, 20)), "one day at least");
+}
+
+#[test]
+fn an_end_set_before_the_start_is_the_next_days() {
+    let zone = bangkok();
+    let on = |day, hour, minute| datetime(2026, 12, day, hour, minute, 0, 0);
+    let late = EventTime::timed(at("2026-12-08T16:00:00Z"), at("2026-12-08T17:00:00Z"), Some("Asia/Bangkok"));
+    let mut draft = new_draft(late);
+    // Typed over midnight and back: from 23:00, 01:00 is tomorrow's and 23:30 tonight's.
+    draft.set_end(on(9, 1, 0), &zone);
+    assert_eq!(draft.ends(&zone), on(9, 1, 0));
+    draft.set_end(on(9, 23, 30), &zone);
+    assert_eq!(draft.ends(&zone), on(8, 23, 30), "the first 23:30 after it starts");
+    draft.set_end(on(8, 1, 0), &zone);
+    assert_eq!(draft.ends(&zone), on(9, 1, 0));
+    draft.set_end(on(8, 23, 0), &zone);
+    assert_eq!(draft.ends(&zone), on(8, 23, 0), "no length, as set");
+
+    // A day chosen is kept, and so is the end of an event a day long or longer.
+    draft.set_end(on(10, 23, 0), &zone);
+    assert_eq!(draft.ends(&zone), on(10, 23, 0));
+    draft.set_end(on(10, 23, 30), &zone);
+    assert_eq!(draft.ends(&zone), on(10, 23, 30));
+    draft.set_end(on(8, 9, 0), &zone);
+    assert_eq!(draft.ends(&zone), on(9, 9, 0), "the start's day chosen, before it starts");
+}
+
+#[test]
+fn an_event_starting_past_the_minute_can_end_in_it() {
+    let zone = bangkok();
+    let mut draft = new_draft(EventTime::timed(at("2026-12-08T03:00:30Z"), at("2026-12-08T04:00:30Z"), None));
+    draft.set_end(datetime(2026, 12, 8, 10, 0, 0, 0), &zone);
+    assert_eq!(draft.ends(&zone), draft.starts(&zone), "the minute it starts in, not a day later");
+}
+
+#[test]
+fn days_given_a_time_stay_the_days_they_were() {
+    let zone = bangkok();
+    let timed = |start: &str, end: &str| EventTime::timed(at(start), at(end), Some("Asia/Bangkok"));
+    let trip = EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 11) };
+    let mut draft = new_draft(trip.clone());
+    draft.set_all_day(false, &zone);
+    assert_eq!(draft.event().time, timed("2026-12-08T02:00:00Z", "2026-12-10T03:00:00Z"), "09:00 to 10:00 days later");
+    draft.set_all_day(true, &zone);
+    assert_eq!(draft.event().time, trip, "and back");
+
+    // An hour made all-day and three days long, then given its time again.
+    let mut meeting = new_draft(tuesday_ten());
+    meeting.set_all_day(true, &zone);
+    meeting.set_end(datetime(2026, 12, 10, 0, 0, 0, 0), &zone);
+    meeting.set_all_day(false, &zone);
+    assert_eq!(meeting.event().time, timed("2026-12-08T03:00:00Z", "2026-12-10T04:00:00Z"));
+
+    // Overnight, cut to its first day: its length is all it can keep.
+    let mut night = new_draft(timed("2026-12-08T15:00:00Z", "2026-12-08T19:00:00Z"));
+    night.set_all_day(true, &zone);
+    night.set_end(datetime(2026, 12, 8, 0, 0, 0, 0), &zone);
+    night.set_all_day(false, &zone);
+    assert_eq!(night.event().time, timed("2026-12-08T15:00:00Z", "2026-12-08T19:00:00Z"));
+}
+
+#[test]
+fn a_time_the_clocks_show_twice_is_the_same_once_all_day_is_let_go() {
+    let zone = TimeZone::get("America/New_York").unwrap();
+    // From 01:30 to 01:45, both for the second time that night.
+    let time = EventTime::timed(at("2026-11-01T06:30:00Z"), at("2026-11-01T06:45:00Z"), Some("America/New_York"));
+    let mut draft = new_draft(time.clone());
+    draft.set_all_day(true, &zone);
+    draft.set_all_day(false, &zone);
+    assert_eq!(draft.event().time, time);
+}
+
+#[test]
+fn a_last_day_chosen_here_is_written_as_the_event_is() {
+    let zone = bangkok();
+    let mut draft = new_draft(tuesday_ten());
+    let mut custom = draft.custom_repeat(Weekday::Monday, &zone);
+    custom.stop = crate::repeat::Stop::OnDate;
+    custom.set_until(date(2026, 12, 31));
+    draft.set_custom_repeat(&custom, &zone);
+    let until = |draft: &Draft| rule_of(draft).map(|rule| rule.ends);
+    let moment = Some(Ends::On(Until::At(at("2026-12-31T16:59:59Z"))));
+    assert_eq!(until(&draft), moment);
+    draft.set_all_day(true, &zone);
+    assert_eq!(until(&draft), Some(Ends::On(Until::Date(date(2026, 12, 31)))), "a day, as its days are");
+    draft.set_all_day(false, &zone);
+    assert_eq!(until(&draft), moment);
 }
 
 #[test]

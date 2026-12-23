@@ -38,8 +38,8 @@ sources:
     `ore_feature_calendar::custom_repeat`) เปิด dialog กว้าง 54 grid บน `CustomRepeat` ของ event: Repeats (segmented Daily /
     Weekly / Monthly / Yearly), Every (`NumberField` + stepper + หน่วยตามจำนวน), On (รายสัปดาห์: ปุ่ม toggle 7 วันเริ่มจากวันแรก
     ของสัปดาห์ที่ผู้ใช้ตั้ง ตัวอักษรเดียว ชื่อเต็มให้ assistive technology; รายเดือน: radio "On day 9" / "On the second
-    Wednesday" ป้ายตรงกับตัวเลือกแรก — `labelled_choices`), Ends (Never / On Date / After แล้ว `DateField` ตั้งแต่วันแรก หรือ
-    จำนวนครั้ง), และคำของการซ้ำใต้แถว. Done ให้ draft (`set_custom_repeat`), Cancel / Escape / ×  ไม่เปลี่ยนอะไร; picker ของวันที่
+    Wednesday" ของวันแรก ป้ายตรงกับตัวเลือกแรก — `labelled_choices`), Ends (Never / On Date / After แล้ว `DateField` ตั้งแต่วันแรก
+    หรือจำนวนครั้ง), และคำของการซ้ำใต้แถว. Done ให้ draft (`set_custom_repeat`), Cancel / Escape / ×  ไม่เปลี่ยนอะไร; picker ของวันที่
     วางเหนือ dialog (สร้างใส่ `over` แล้ว `layer.extend` หลัง dialog เหมือน Settings)
   - **คำแนะนำแขก** (`editor/suggestions.rs`, key `calendar-editor-guest-suggestions`) — แต่ละตัวอักษรในช่อง Guests ถาม
     `CalendarHost::people_matching(typed, limit)` (`ore_feature_calendar::type_guests` พิมพ์แทนผู้ใช้ใน scene) ได้คนที่อาจหมายถึง
