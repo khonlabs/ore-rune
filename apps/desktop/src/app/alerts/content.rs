@@ -67,13 +67,12 @@ pub(crate) fn alert_of(name: &str) -> Option<EventId> {
 /// `zone`, and where. It offers Join while the event has a video call, and Snooze.
 pub(crate) fn notification(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> Notification {
     let event = &occurrence.event;
-    let title = if event.title.trim().is_empty() { "(No title)" } else { event.title.trim() };
     let when = format!("{} · {}", words::range(&occurrence.time, zone), lead(alert::lead(occurrence, now, zone)));
     let location = event.location.trim();
     let body = if location.is_empty() { when } else { format!("{when}\n{location}") };
     let calls = event.conference.as_ref().and_then(|conference| conference.video_link()).is_some();
     let acts = Act::ALL.into_iter().filter(|act| calls || *act != Act::Join);
-    let notification = Notification::new(name(&occurrence.id()), title).body(body).sound(true);
+    let notification = Notification::new(name(&occurrence.id()), words::titled(&event.title)).body(body).sound(true);
     acts.fold(notification, |notification, act| notification.action(act.id(), act.label()))
 }
 

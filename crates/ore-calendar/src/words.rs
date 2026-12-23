@@ -14,6 +14,14 @@ use crate::time::EventTime;
 pub const ANSWERS: [(&str, Response); 3] =
     [("Yes", Response::Accepted), ("Maybe", Response::Tentative), ("No", Response::Declined)];
 
+/// An event's `title`, or what one without is called.
+pub fn titled(title: &str) -> &str {
+    match title.trim() {
+        "" => "(No title)",
+        title => title,
+    }
+}
+
 /// When an event happens, in `zone`: `Tuesday 8 December · 09:00 – 09:15` within a day,
 /// `Tuesday 8 December` for a whole day, and the run of days or times for one across days. A day
 /// in another year than `today` says its year: `3 – 5 Mar 2027`.

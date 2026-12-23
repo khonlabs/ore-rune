@@ -490,16 +490,6 @@ pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> b
     true
 }
 
-/// Carries a copy of the picked event `days` days and `minutes` minutes on, as dragging it with ⌥
-/// held would, and holds it there: the event stays where it was, the copy's ghost where letting go
-/// would add it. False when nothing is picked.
-pub fn carry_copy_of_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
-    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { days, minutes: minutes as f32, ..Default::default() };
-    hold(host, dragging::Grip::Copy(id), travel);
-    true
-}
-
 /// Carries the picked event's end `minutes` on, as dragging its bottom edge would, and holds it
 /// there. False when nothing is picked.
 pub fn stretch_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
@@ -509,28 +499,11 @@ pub fn stretch_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
     true
 }
 
-/// Carries the picked event's start `minutes` on, as dragging its top edge would, and holds it
-/// there. False when nothing is picked.
-pub fn start_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
-    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { minutes: minutes as f32, ..Default::default() };
-    hold(host, dragging::Grip::Edge(id, dragging::Edge::Start), travel);
-    true
-}
-
 /// Draws a new event across `day`'s hours from minute `from` to minute `to`, as a drag would, and
 /// holds it there.
 pub fn draw_across<H: CalendarHost>(host: &mut H, day: Date, from: i32, to: i32) {
     let travel = dragging::Travel { minutes: (to - from) as f32, ..Default::default() };
     hold(host, dragging::Grip::Empty(dragging::Spot::Hour { day, minute: from }), travel);
-}
-
-/// Draws a new event of whole days from `from` to `to`, as a drag across the days of the month or
-/// the all-day lane would, and holds it there.
-pub fn draw_days<H: CalendarHost>(host: &mut H, from: Date, to: Date) {
-    let days = from.until(to).map_or(0, |span| span.get_days());
-    let travel = dragging::Travel { days, ..Default::default() };
-    hold(host, dragging::Grip::Empty(dragging::Spot::Day(from)), travel);
 }
 
 /// Places a new event in the quick editor at minute `minute` of `day`'s hours, as a press on that

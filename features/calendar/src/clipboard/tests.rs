@@ -97,6 +97,20 @@ fn paste_puts_the_event_at_the_spot_last_pressed() {
 }
 
 #[test]
+fn paste_during_a_search_leaves_the_event_out_of_sight_out_of_it() {
+    let mut host = host(Kind::Week);
+    host.half.clipboard.pressed(Spot::Day(date(2026, 12, 11)));
+    let mut rt = window(host);
+    pick(&mut rt, &id(OWN, "Standup"));
+    does(&mut rt, Command::Copy);
+    rt.update(|host, _| host.half.search_for("nothing"));
+    settle(&mut rt);
+    does(&mut rt, Command::Paste);
+    let friday = utc("2026-12-11T09:00:00Z", "2026-12-11T09:15:00Z");
+    assert!(times_of(&rt, "Standup").contains(&friday), "on the day last pressed, not that of the event picked");
+}
+
+#[test]
 fn cut_deletes_the_event_and_paste_brings_it_back_on_the_day_in_view() {
     let mut rt = window(host(Kind::Week));
     let late = id(OWN, "Late call");

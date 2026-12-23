@@ -7,7 +7,7 @@ use ore_calendar::Invitation;
 use ore_calendar::describe;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::{Method, OnCalendar, Standing};
-use ore_calendar::words::{self, ANSWERS};
+use ore_calendar::words::{self, ANSWERS, titled};
 use ore_core::MessageId;
 use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
@@ -21,8 +21,6 @@ const MARK: f32 = 20.0;
 const LINE_MARK: f32 = 14.0;
 /// The most clashes named; past them the rest are counted.
 const CLASHES_NAMED: usize = 3;
-/// What an event without a title is called.
-const UNTITLED: &str = "(No title)";
 
 /// The card of the invitation `message` carries, as `invited` has it.
 pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, scheme: &Scheme) -> El {
@@ -195,11 +193,6 @@ fn marked(mark: &'static Icon, words: String, ink: Color, k: &Kit) -> El {
         .gap(space::SM)
         .child(icon(mark, LINE_MARK).color(ink).mt(beside(style.line_height, LINE_MARK)))
         .child(widgets::selectable(k, text(words).font(style).color(ink).wrap_anywhere().grow(1.0).min_w(0.0)))
-}
-
-/// `title`, or what an event without one is called.
-fn titled(title: &str) -> &str {
-    if title.trim().is_empty() { UNTITLED } else { title }
 }
 
 /// How far down a mark `height` tall sits to centre on a first line `line_height` tall.

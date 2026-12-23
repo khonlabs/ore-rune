@@ -10,13 +10,12 @@ use ore_calendar::describe::describe;
 use ore_calendar::event::EventId;
 use ore_calendar::layout::{days_of, grid_minutes};
 use ore_calendar::sentence::Sentence;
-use ore_calendar::words::when;
+use ore_calendar::words::{titled, when};
 use ore_ui::{Scheme, space};
 use rune::{El, TextEdit, Tx, col, text};
 use rune_kit::{Placement, Popover, TextInput};
 
 use crate::header::{move_page, reveal};
-use crate::look::UNTITLED;
 use crate::{CalendarHost, Kind, asking, time_grid};
 
 /// The popover's key; the + it hangs from is its trigger.
@@ -122,12 +121,8 @@ fn reading<H: CalendarHost>(host: &H, typed: &str) -> (String, String) {
             None => words,
         }
     });
-    let title = match sentence.title {
-        _ if typed.trim().is_empty() => "New Event".to_owned(),
-        title if title.is_empty() => UNTITLED.to_owned(),
-        title => title,
-    };
-    (title, words)
+    let title = if typed.trim().is_empty() { "New Event" } else { titled(&sentence.title) };
+    (title.to_owned(), words)
 }
 
 /// Adds the event the field's words make, closes the field and shows the event. False when the

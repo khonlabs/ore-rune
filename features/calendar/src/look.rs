@@ -14,6 +14,7 @@ use ore_calendar::event::{Event, Kind, Response, Status};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
 use ore_calendar::store::CalendarStore;
+use ore_calendar::words;
 use ore_ui::{Contrast, Scheme, icons, srgb};
 use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, El, Icon, Pixels};
@@ -64,7 +65,7 @@ pub(crate) struct Look {
     /// The person may read what it says besides when it is: its calendar shows them more than free
     /// and busy times.
     pub readable: bool,
-    /// What its title says: its own, [`UNTITLED`], or "Busy" where only free and busy times can
+    /// What its title says ([`words::titled`]), or "Busy" where only free and busy times can
     /// be seen.
     pub title: String,
     /// The name of the calendar it is on.
@@ -74,9 +75,6 @@ pub(crate) struct Look {
     /// The contrast the window is drawn at.
     pub contrast: Contrast,
 }
-
-/// What an event without a title is called.
-pub(crate) const UNTITLED: &str = "(No title)";
 
 /// When events that ended by then show faded: now, while the person dims past events; else
 /// never.
@@ -98,20 +96,14 @@ impl Look {
         let event = &occurrence.event;
         let calendar = store.calendar(event.calendar);
         let readable = calendar.is_some_and(|calendar| Permissions::of(event, calendar).see_details);
-        let title = if !readable {
-            "Busy".to_owned()
-        } else if event.title.trim().is_empty() {
-            UNTITLED.to_owned()
-        } else {
-            event.title.clone()
-        };
+        let title = if readable { words::titled(&event.title) } else { "Busy" };
         Self {
             tint: tint(event, store, scheme.kit.dark),
             answer: Answer::of(event),
             past: faded_before.is_some_and(|now| occurrence.time.window(zone).end <= now),
             picked,
             readable,
-            title,
+            title: title.to_owned(),
             calendar: calendar.map(|calendar| calendar.title().to_owned()).unwrap_or_default(),
             symbol: symbol(&event.kind),
             contrast: scheme.contrast,

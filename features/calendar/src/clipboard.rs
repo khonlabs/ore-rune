@@ -61,7 +61,7 @@ pub(crate) fn paste<H: CalendarHost>(host: &mut H) -> bool {
     let half = host.calendar_half();
     let Some(kept) = half.clipboard.kept.clone() else { return false };
     let store = host.calendars();
-    let picked = half.browsing().picked().and_then(|id| store.occurrence(id));
+    let picked = half.picked().and_then(|id| store.occurrence(id));
     let time = pasted(&kept.time, picked.as_ref(), half.clipboard.spot, half.browsing(), half.zone());
     let moved = Occurrence { time, ..kept };
     let Some(draft) = Draft::duplicate(&moved, store, &mut || host.random()) else { return false };
