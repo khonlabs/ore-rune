@@ -76,8 +76,10 @@ sources:
     watch ไม่นับใน `is_settled` (มันรอเสมอ) — test ที่ต้องการข่าวรอด้วย `until(...)`, test ที่ต้องไม่มีข่าวใช้ `DemoServer::silent()`
 - **ผู้ใช้มา หันไป และปิด (`app/sync/leaving`)** — `App::focus` → `attend(here)`: กลับมา → ทุก watch เป็น `Pace::CLOSE` (ถามทันที:
   สิ่งที่เพิ่งทำบนมือถือหรือหน้า Gmail เห็นที่นี่เลย) และ account ที่หยุดพักได้ `Reconnect`; หันไป → `Pace::EASY` และ `end_hold`:
-  สิ่งที่เปลี่ยนและ draft ที่เขียนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น (draft ที่มีไฟล์ใหญ่รอจนปิด composer: [Drafts](../writing/drafts.md))
-  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_under_way`) — `end_hold`, เริ่ม request และ upload ของทุก account แล้วรอทุก account
+  สิ่งที่เปลี่ยนและ draft ที่เขียนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น (draft ที่มีไฟล์ใหญ่รอจนปิด composer: [Drafts](../writing/drafts.md)).
+  การเปลี่ยนในปฏิทินไม่ถูกเร่งตอนหันไป: hold ของมันกันเมลถึงแขก และหมดเองในไม่กี่วินาที
+  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_under_way`) — `end_hold` ทั้งเมลและปฏิทิน (`CalendarSyncs::finish_changes`: ประชุมที่เพิ่ง
+    นัดแล้วปิดเลยต้องถึงแขก ไม่ใช่รอเปิดครั้งหน้า), เริ่ม request และ upload ของทุก account แล้วรอทุก account
     พร้อมกัน (`Wake::wait_past`: worker ไหนเสร็จก่อนได้งานถัดไปก่อน server ที่เงียบจึงไม่กันของ account อื่น) ไม่เกิน `CLOSE_WAIT` (3 s) จนไม่มีอะไรค้าง
     (`has_unsent`) และไม่ได้กำลังส่งอะไรให้ server (`Syncing::is_handing_over`: upload ของ draft ที่ส่งหรือทิ้งไปแล้วทิ้งสำเนาไว้บน server ซึ่งต้องลบ;
     การอ่านเมลที่สงสัยใหม่ไม่นับ); ที่ยังไม่ถูกรับอยู่ใน database และไปเมื่อเปิดครั้งหน้า. สิ่งที่ server ปฏิเสธตอนนี้ไม่มีใครให้บอกแล้ว: คืนที่นี่และ save

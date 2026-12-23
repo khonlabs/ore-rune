@@ -100,7 +100,7 @@ impl CalendarSyncs {
 
     /// Whether no account's calendar worker is at a job.
     pub(super) fn is_idle(&self) -> bool {
-        self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
+        !self.lines.values().any(Line::is_at_work)
     }
 
     /// Where keeping `account`'s calendars in step stands; None when Ore doesn't keep them.
@@ -145,6 +145,14 @@ impl CalendarSyncs {
         polled.changed |= !stopped.is_empty();
         polled.problems.extend(self.stop(mail, store, stopped, now));
         polled
+    }
+
+    /// Has each account's calendar service take what changed here by `now`, none of it held any
+    /// longer, and takes in what their workers finished: whether one has yet to answer for a change.
+    pub(super) fn finish_changes(&mut self, store: &mut CalendarStore, now: Timestamp) -> bool {
+        store.end_hold(now);
+        self.lines.retain(|_, line| line.poll(store, now, &mut Vec::new()).is_ok());
+        self.lines.iter().any(|(&account, line)| line.is_at_work() && store.awaits_answer(account, now))
     }
 
     /// Keeps the calendars of each account in `mail` up to date that aren't already, from `now`,
@@ -390,6 +398,10 @@ impl Line {
         #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
         let (jobs, done) = serve("ore-calendar", session, wake, |session, job| calendar::run(session, job))?;
         Ok(Self { syncing: Syncing::new(account, now), jobs, done })
+    }
+
+    fn is_at_work(&self) -> bool {
+        matches!(self.syncing.state(), State::Working(_))
     }
 
     /// Takes in what the worker finished, gathering the changes that didn't go through in

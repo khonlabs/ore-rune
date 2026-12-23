@@ -2,9 +2,11 @@
 //! service standing in for each.
 
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
+use ore_calendar::change::EventChanges;
 use ore_calendar::event::Conference;
 use ore_calendar::request::{HOLD, RequestId, Setback, Work};
 use ore_calendar::store::CalendarList;
@@ -345,6 +347,56 @@ fn a_change_past_taking_back_leaves_undo_to_the_one_before_it() {
     settle(&mut rt, &woken);
     assert!(service.event(TEAM, "lunch").is_none(), "⌘Z takes back what still can be");
     assert_eq!(said(&rt), Vec::<String>::new());
+}
+
+#[test]
+fn closing_has_the_calendar_service_take_what_was_just_changed() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let review = event_id(&rt, MINE, "review");
+    let lunch = Event { calendar: review.calendar, ..meeting("lunch", 3 * 60) };
+    let intents = [
+        CalendarIntent::Create { event: Box::new(lunch.clone()), notify: true },
+        CalendarIntent::Update {
+            occurrence: lunch.id(),
+            scope: Scope::ThisEvent,
+            changes: EventChanges { title: Some("Khao soi".to_owned()), ..EventChanges::default() },
+            notify: true,
+        },
+        CalendarIntent::Delete { occurrence: review, scope: Scope::ThisEvent, notify: true },
+    ];
+    for intent in intents {
+        assert!(rt.state.change_calendars(intent));
+    }
+    rt.frame(1.0 / 60.0);
+    assert!(service.event(MINE, "lunch").is_none(), "held for the person to take back");
+
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!(
+        service.event(MINE, "lunch").map(|event| event.title).as_deref(),
+        Some("Khao soi"),
+        "one after the other"
+    );
+    assert!(service.event(MINE, "review").is_none());
+    assert_eq!(rt.state.calendars.requests_due(SYNCED), None, "and its answers are kept");
+}
+
+#[test]
+fn a_change_the_calendar_service_couldnt_take_before_closing_is_kept_for_when_ore_opens_again() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    let review = event_id(&rt, MINE, "review");
+    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: true };
+    assert!(rt.state.change_calendars(delete));
+    service.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+
+    let started = rune::time::now();
+    rt.update(|app, tx| app.close(tx));
+    assert!(rune::time::now() - started < Duration::from_secs(2), "it isn't waited for once it can't be reached");
+    assert!(service.event(MINE, "review").is_some());
+    assert!(rt.state.calendars.event(&review).is_none() && rt.state.calendars.requests_due(SYNCED).is_some());
 }
 
 #[test]

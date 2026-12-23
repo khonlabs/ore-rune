@@ -122,7 +122,7 @@ fn closing_waits_for_all_servers_at_once() {
         app.perform(MailIntent::one(Action::MarkRead(true), m1));
         app.perform(MailIntent::one(Action::MarkRead(true), b1));
         let _ = app.syncs.tell(&mut app.store, BESIDE, Event::Refresh, format::now());
-        app.syncs.finish_changes(&mut app.store, rune::time::now() + Duration::from_secs(1));
+        app.syncs.finish_changes(&mut app.store, &mut app.calendars, rune::time::now() + Duration::from_secs(1));
         assert_eq!(app.store.unsent_changes(SYNCED), 1, "its server says nothing");
         assert_eq!(app.store.unsent_changes(BESIDE), 0, "this one's answer is kept");
     });
