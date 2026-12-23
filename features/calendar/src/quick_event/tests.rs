@@ -8,7 +8,8 @@ use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, row};
 use super::*;
 use crate::header::{NEW_EVENT_BUTTON, new_event_button};
 use crate::keys::{Command, run};
-use crate::tests::{Host, OWN, at, click, host, settle, shown, shows};
+use crate::tests::{Host, OWN, at, click, element, host, settle, shown, shows, today};
+use crate::when::event_key_on;
 
 /// The toolbar's + over the page, and what the calendar lays over them.
 fn view(host: &Host, cx: &mut Cx<Host>) -> El {
@@ -69,6 +70,20 @@ fn return_adds_the_event_and_shows_its_details_where_the_page_has_it() {
     let browsing = rt.state.half.browsing();
     assert_eq!(browsing.kind(), Kind::Week, "the page stays");
     assert_eq!(browsing.details(), Some(&added[0].id()));
+}
+
+#[test]
+fn an_event_at_an_hour_out_of_sight_comes_whole_into_sight_its_details_clear_of_the_notice_of_it() {
+    for kind in [Kind::Day, Kind::Week] {
+        let mut rt = typed(kind, "Dinner today 20:00");
+        press(&mut rt, Key::Enter);
+        let added = titled(&rt, "Dinner")[0].id();
+        let [_, top, _, tall] = element(&rt, "hours").rect;
+        let [_, y, _, height] = element(&rt, &event_key_on(&added, today())).rect;
+        assert!(y >= top && y + height <= top + tall, "{kind:?}: {y} {height} in {top} {tall}");
+        let [_, y, _, height] = element(&rt, crate::details::KEY).rect;
+        assert!(y + height <= rt.viewport().1 - crate::details::FOOT, "{kind:?}: {y} {height}");
+    }
 }
 
 #[test]

@@ -13,13 +13,14 @@ pub(crate) mod words;
 use ore_core::document::{Href, LinkCheck};
 use ore_ui::widgets::LinkCheckDialog;
 use ore_ui::{Scheme, space};
-use rune::{El, ScrollSpec, Tx, col};
-use rune_kit::{Placement, popover};
+use rune::{El, ScrollSpec, Tx, col, el};
+use rune_kit::{Kit, Placement, popover};
 
 use crate::CalendarHost;
 use crate::actions::Actions;
 use crate::drawn::Drawn;
 use crate::look::{Look, faded_before};
+use crate::shown::Place;
 use crate::when;
 
 use sections::Details;
@@ -28,6 +29,10 @@ use sections::Details;
 pub(crate) const KEY: &str = "calendar-details";
 /// How wide they are: room for a meeting's title on two lines and its guests' names.
 const WIDTH: f32 = 40.0 * space::GRID;
+/// The key of the room of the window that what hangs from an event keeps to.
+const ROOM: &str = "calendar-hanging-room";
+/// How much of the window's foot is a notice's: a line of it, and the room under it.
+pub(crate) const FOOT: f32 = 7.5 * space::GRID;
 
 /// Which way an event's details hang from where the page draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,12 +83,20 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     if let Some(footer) = details.footer() {
         surface = surface.child(footer);
     }
+    hang(k, surface, &place, layer);
+}
+
+/// Hangs `card` in `layer` from the event the page drew at `place`, above the window's foot, where
+/// a notice of what was just done lies, with Undo: an event added in a sentence shows its details as
+/// it says so.
+pub(crate) fn hang(k: &Kit, card: El, place: &Place, layer: &mut Vec<El>) {
     let placement = match place.hang {
         Hang::Beside => Placement::RightStart,
         Hang::Under => Placement::BottomStart,
     };
-    let surface = popover::raised(k, surface.clip_rounded(k.radius.lg), k.radius.lg);
-    layer.push(popover::anchored(k, surface, &place.key, placement, space::XS));
+    let card = popover::raised(k, card.clip_rounded(k.radius.lg), k.radius.lg);
+    layer.push(el().key(ROOM).pin(Some(0.0), Some(0.0), Some(0.0), Some(FOOT)).a11y_hidden());
+    layer.push(popover::anchored(k, card, &place.key, placement, space::XS).anchored_in(ROOM));
 }
 
 /// The person pressed a link in the details to `href`, where each link to it reads as one of

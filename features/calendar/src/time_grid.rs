@@ -6,7 +6,7 @@
 
 mod hours;
 
-pub(crate) use hours::{show_now, zoom};
+pub(crate) use hours::{show_minutes, show_now, zoom};
 
 use std::collections::HashMap;
 use std::rc::Rc;

@@ -96,6 +96,17 @@ pub(crate) fn zoom<H: CalendarHost>(host: &mut H, to: HourHeight, tx: &mut Tx) {
     host.make_calendar_choice(CalendarChoice::HourHeight(to));
 }
 
+/// Brings the hours from minute `start` to `end` of a day to the middle of those that show, unless
+/// they show already.
+pub(crate) fn show_minutes<H: CalendarHost>(host: &H, [start, end]: [i32; 2], tx: &mut Tx) {
+    let hour = host.calendar_choices().hour_height.points();
+    let Some([offset, shown]) = host.calendar_half().seen.scrolled.get() else { return };
+    let [from, to] = [start, end].map(|minute| INSET + minute as f32 / 60.0 * hour);
+    if from < offset || to > offset + shown {
+        tx.scroll_to(HOURS, 0.0, (from + to - shown) / 2.0);
+    }
+}
+
 /// Brings the time it is now into sight, once today shows: where the hours show it already, they
 /// stay as they are.
 pub(crate) fn show_now(tx: &mut Tx) {
