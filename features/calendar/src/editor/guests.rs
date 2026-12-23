@@ -15,6 +15,7 @@ use super::sections::{Sections, paste, section as titled, take};
 use super::{Editor, Field, KEY, edit, find_time, suggestions};
 use crate::CalendarHost;
 use crate::actions::address;
+use crate::details::words;
 
 /// The key of the field guests are typed in, which the people suggested hang from.
 pub(super) fn field_key() -> String {
@@ -78,8 +79,8 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
     Some(titled(k, "Guests", "guests", parts))
 }
 
-/// A guest: their initials and name, then, where the person may, whether they may skip it and the
-/// button that takes them off the list.
+/// A guest: their initials and name, their address under the pointer, then, where the person may,
+/// whether they may skip it and the button that takes them off the list.
 fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bool) -> El {
     let k = sections.kit();
     let email = guest.email.clone();
@@ -90,7 +91,13 @@ fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bo
         .gap(space::SM)
         .center_y()
         .child(avatar(k, &address(guest).initials()))
-        .child(col().grow(1.0).min_w(0.0).child(text(name.clone()).font(k.ty.ui).color(k.c.text_base).truncate()));
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .help(words::who(guest))
+                .child(text(name.clone()).font(k.ty.ui).color(k.c.text_base).truncate()),
+        );
     if manages {
         let optional = guest.optional;
         let toggled = email.clone();

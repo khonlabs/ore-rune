@@ -170,6 +170,9 @@ pub struct CalendarHalf {
     shown: RefCell<shown::Shown>,
     /// The notes of the event whose details show, read, kept until they change.
     notes: Selector<Text>,
+    /// The event whose guests the person asked to see all of in its details, which list the first few
+    /// of any other's.
+    unfolded_guests: Option<EventId>,
     /// The link in an event's details waiting for the person's word, as something about it could
     /// mislead them.
     link_check: Option<LinkCheck>,
@@ -207,6 +210,7 @@ impl CalendarHalf {
             view_menu: false,
             shown: RefCell::default(),
             notes: Selector::new(),
+            unfolded_guests: None,
             link_check: None,
             asking: asking::Asking::Nothing,
             editor: editor::Panel::default(),

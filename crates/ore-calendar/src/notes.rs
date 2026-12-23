@@ -27,6 +27,12 @@ pub fn read(notes: &str) -> Text {
     Text::new(words, styles, links)
 }
 
+/// `words` as they stand, the web addresses and phone numbers written out in them links: an event's
+/// place, which calendars keep as plain text.
+pub fn linked(words: &str) -> Text {
+    Text::new(words.to_owned(), Vec::new(), written_out(words, &[]))
+}
+
 /// The words of `notes` alone, laid out as [`read`] lays them out: what a search looks through.
 pub fn words(notes: &str) -> String {
     lay_out(notes).words

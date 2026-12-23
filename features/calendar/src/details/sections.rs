@@ -1,5 +1,7 @@
 //! The parts of an event's details, top to bottom, and the buttons under them.
 
+use std::rc::Rc;
+
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use ore_calendar::calendar::Calendar;
@@ -23,7 +25,7 @@ use crate::CalendarHost;
 use crate::actions::{self, Actions, address};
 use crate::look::{Answer, Look, calendar_tint};
 
-/// The guests listed by name; the rest are counted.
+/// The guests listed until the person asks for them all.
 const GUESTS_SHOWN: usize = 8;
 /// How long before an event starts its call's button stands out.
 const STARTS_SOON: SignedDuration = SignedDuration::from_mins(10);
@@ -189,7 +191,8 @@ impl<H: CalendarHost> Details<'_, H> {
         let k = &self.scheme.kit;
         let event = &self.occurrence.event;
         let style = prose::heading(k, 3, TextScale::ACTUAL);
-        let title = text(look.title.clone()).key(format!("{KEY}-title")).font(style).color(k.c.text_base).wrap();
+        let title =
+            text(look.title.clone()).key(format!("{KEY}-title")).font(style).color(k.c.text_base).wrap_anywhere();
         let mut title = selectable(k, title);
         if look.answer == Answer::Declined {
             title = title.strike(0, look.title.len(), None);
@@ -274,8 +277,8 @@ impl<H: CalendarHost> Details<'_, H> {
         Some(section)
     }
 
-    /// Where it is: a link to a web page, a mail address or a phone number, else the place in words
-    /// and a button that shows it on a map.
+    /// Where it is: a link to a web page, a mail address or a phone number, else the place in words,
+    /// the addresses written out among them links, and a button that shows it on a map.
     fn location(&self) -> Option<El> {
         let k = &self.scheme.kit;
         let location = self.occurrence.event.location.trim();
@@ -283,7 +286,9 @@ impl<H: CalendarHost> Details<'_, H> {
             return None;
         }
         let key = format!("{KEY}-location");
-        if let Some(link) = Href::parse(location) {
+        // An address with words after it is a place that says more than where its link goes.
+        let alone = |link: &Href| link.destination() != Destination::Web || !location.contains(char::is_whitespace);
+        if let Some(link) = Href::parse(location).filter(alone) {
             let (mark, shown) = match link.destination() {
                 Destination::Web => (&icons::LINK, link.host().unwrap_or_else(|| location.to_owned())),
                 Destination::Mail => (&icons::MAIL, words::address(location)),
@@ -291,13 +296,15 @@ impl<H: CalendarHost> Details<'_, H> {
             };
             return Some(self.link(mark, shown, link).key(key));
         }
+        let place = Rc::new(notes::linked(location));
         let mut line = row()
             .key(key)
             .w_full()
             .items_start()
             .gap(space::SM)
-            .child(self.marked_in(&icons::PLACE, location.to_owned(), k.ty.ui, k.c.text_base).grow(1.0).min_w(0.0));
-        if let Some(map) = words::map_of(location) {
+            .child(self.mark(&icons::PLACE, k.ty.ui))
+            .child(self.written(place.clone()).key(format!("{KEY}-place")).grow(1.0).min_w(0.0));
+        if let Some(map) = words::map_of(&words::to_look_for(&place)) {
             let open = IconButton::new(&icons::MAP)
                 .variant(IconButtonVariant::GhostMuted)
                 .label("Open in Maps")
@@ -310,8 +317,9 @@ impl<H: CalendarHost> Details<'_, H> {
         Some(line)
     }
 
-    /// Who is invited and how they answered, the first few by name: rooms left out, and only where
-    /// the organizer lets guests see each other, or the person is the organizer.
+    /// Who is invited and how they answered, the first few until the person asks for them all: rooms
+    /// left out, and only where the organizer lets guests see each other, or the person is the
+    /// organizer.
     fn guests(&self) -> Option<El> {
         let k = &self.scheme.kit;
         let event = &self.occurrence.event;
@@ -321,18 +329,30 @@ impl<H: CalendarHost> Details<'_, H> {
         }
         let summary = text(words::guests(&people)).font(k.ty.small_medium).color(k.c.text_muted);
         let mut section = col().key(format!("{KEY}-guests")).w_full().gap(space::SM).child(summary);
-        for person in people.iter().take(GUESTS_SHOWN) {
-            section = section.child(self.guest(person));
-        }
-        if people.len() > GUESTS_SHOWN {
-            let more = format!("and {} more", people.len() - GUESTS_SHOWN);
-            section = section.child(text(more).font(k.ty.small).color(k.c.text_muted));
-        }
-        Some(section)
+        let unfolded = self.host.calendar_half().unfolded_guests.as_ref().is_some_and(|id| self.occurrence.is(id));
+        let shown = if unfolded { people.len() } else { GUESTS_SHOWN };
+        section = section.children(people.iter().take(shown).map(|person| self.guest(person)));
+        let folds = people.len().checked_sub(GUESTS_SHOWN).filter(|rest| *rest > 0);
+        Some(section.children(folds.map(|rest| self.guests_fold(rest, unfolded))))
+    }
+
+    /// The button under the first guests that lists the `rest`, and puts them away again.
+    fn guests_fold(&self, rest: usize, unfolded: bool) -> El {
+        let id = self.occurrence.id();
+        Button::new(if unfolded { "Show Fewer".to_owned() } else { format!("Show {rest} More") })
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .expanded(unfolded)
+            .on_press(move |host: &mut H| {
+                host.calendar_half_mut().unfolded_guests = (!unfolded).then(|| id.clone());
+            })
+            .build(&self.scheme.kit)
+            .key(format!("{KEY}-guests-fold"))
+            .self_start()
     }
 
     /// A guest: their initials, their name, whether they organize it or may skip it, and their
-    /// answer.
+    /// answer; their address under the pointer.
     fn guest(&self, person: &Attendee) -> El {
         let k = &self.scheme.kit;
         let mut name = col()
@@ -354,6 +374,7 @@ impl<H: CalendarHost> Details<'_, H> {
             .gap(space::SM)
             .center_y()
             .label(format!("{}, {}", person.display_name(), words::answer(person.response)))
+            .help(words::who(person))
             .child(avatar(k, &address(person).initials()))
             .child(name);
         if let Some((mark, ink)) = self.answer_mark(person.response) {
@@ -375,7 +396,6 @@ impl<H: CalendarHost> Details<'_, H> {
 
     /// Its notes, as Google Calendar wrote them: their styles kept, their links pressable.
     fn notes(&self) -> Option<El> {
-        let k = &self.scheme.kit;
         let notes = self
             .host
             .calendar_half()
@@ -384,10 +404,17 @@ impl<H: CalendarHost> Details<'_, H> {
         if notes.is_empty() {
             return None;
         }
+        Some(self.written(notes).key(format!("{KEY}-notes")))
+    }
+
+    /// `words` in lines, their styles kept and their links pressable. An address longer than a line
+    /// breaks where the line ends.
+    fn written(&self, words: Rc<Text>) -> El {
+        let k = &self.scheme.kit;
         let ink = k.c.text_base;
-        let mut spans = Vec::with_capacity(notes.styles().len() + notes.links().len());
+        let mut spans = Vec::with_capacity(words.styles().len() + words.links().len());
         let mut strikes = Vec::new();
-        for styled in notes.styles() {
+        for styled in words.styles() {
             let (range, style) = (&styled.range, styled.style);
             let mut span = Span::new(range.start, range.end);
             if style.bold {
@@ -408,27 +435,27 @@ impl<H: CalendarHost> Details<'_, H> {
             spans.push(span);
         }
         spans.extend(
-            notes.links().iter().map(|link| Span::new(link.range.start, link.range.end).underline(k.c.border_strong)),
+            words.links().iter().map(|link| Span::new(link.range.start, link.range.end).underline(k.c.border_strong)),
         );
-        let mut element = selectable(k, rich(notes.content().to_owned(), spans))
-            .key(format!("{KEY}-notes"))
+        let mut element = selectable(k, rich(words.content().to_owned(), spans))
             .font(k.ty.ui)
             .color(ink)
+            .wrap_anywhere()
             .strikes(strikes);
-        for link in notes.links() {
+        for link in words.links() {
             let href = link.href.as_str();
             element = element
                 .link(Link::new(link.range.clone(), href).href(href).help(href).hover(LinkPaint::new().underline(ink)));
         }
-        if notes.links().is_empty() {
-            return Some(element);
+        if words.links().is_empty() {
+            return element;
         }
         // Each link's id is its address, which reads back as the same link.
-        Some(element.on_link(move |host: &mut H, id: &str, tx: &mut Tx| {
+        element.on_link(move |host: &mut H, id: &str, tx: &mut Tx| {
             let Some(href) = Href::parse(id) else { return };
-            let shown = link_texts(&notes, &href);
+            let shown = link_texts(&words, &href);
             press(host, &href, shown, tx);
-        }))
+        })
     }
 
     /// Its files, each a link where its address may open from an event.
@@ -458,7 +485,14 @@ impl<H: CalendarHost> Details<'_, H> {
             .gap(space::SM)
             .center_y()
             .child(el().size(DOT, DOT).radius(DOT / 2.0).fill(calendar_tint(calendar, k.dark)))
-            .child(text(calendar.title().to_owned()).font(k.ty.ui).color(k.c.text_base).truncate().shrink());
+            .child(
+                text(calendar.title().to_owned())
+                    .font(k.ty.ui)
+                    .color(k.c.text_base)
+                    .truncate()
+                    .shrink()
+                    .help_when_truncated(calendar.title()),
+            );
         let mut section = col().key(format!("{KEY}-calendar")).w_full().gap(space::XS).child(name);
         let others: Vec<&str> =
             self.occurrence.also_on.iter().filter_map(|&id| store.calendar(id)).map(Calendar::title).collect();
@@ -512,8 +546,13 @@ impl<H: CalendarHost> Details<'_, H> {
             .w_full()
             .items_start()
             .gap(space::SM)
-            .child(icon(mark, MARK).color(k.c.text_muted).mt(beside(style.line_height, MARK)))
-            .child(selectable(k, text(words).font(style).color(ink).wrap().grow(1.0).min_w(0.0)))
+            .child(self.mark(mark, style))
+            .child(selectable(k, text(words).font(style).color(ink).wrap_anywhere().grow(1.0).min_w(0.0)))
+    }
+
+    /// A quiet `mark` before words in `style`, on their first line.
+    fn mark(&self, mark: &'static Icon, style: rune::TextStyle) -> El {
+        icon(mark, MARK).color(self.scheme.kit.c.text_muted).mt(beside(style.line_height, MARK))
     }
 
     /// A quiet line under the calendar's name.
@@ -556,10 +595,10 @@ impl<H: CalendarHost> Details<'_, H> {
     }
 }
 
-/// What each link in `notes` to `href` reads as.
-fn link_texts<'t>(notes: &'t Text, href: &Href) -> impl Iterator<Item = &'t str> {
-    let content = notes.content();
-    notes.links().iter().filter(move |link| link.href == *href).map(move |link| &content[link.range.clone()])
+/// What each link in `words` to `href` reads as.
+fn link_texts<'t>(words: &'t Text, href: &Href) -> impl Iterator<Item = &'t str> {
+    let content = words.content();
+    words.links().iter().filter(move |link| link.href == *href).map(move |link| &content[link.range.clone()])
 }
 
 /// `names` as a sentence lists them: "Work", "Work and Home", "Work, Home and Family".

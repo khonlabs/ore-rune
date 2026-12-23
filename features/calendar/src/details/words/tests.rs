@@ -1,4 +1,5 @@
 use ore_calendar::event::EntryKind;
+use ore_calendar::notes;
 use ore_calendar::time::zone_named;
 
 use super::*;
@@ -98,4 +99,14 @@ fn a_place_maps_to_a_search_with_its_words_escaped() {
     assert!(map.as_str().ends_with("Siam%20Paragon%2C%20Bangkok%20%26%20more"), "{}", map.as_str());
     let thai = map_of("สยาม").unwrap();
     assert!(thai.as_str().ends_with("%E0%B8%AA%E0%B8%A2%E0%B8%B2%E0%B8%A1"), "{}", thai.as_str());
+}
+
+#[test]
+fn a_place_is_looked_for_by_its_words_not_by_the_addresses_among_them() {
+    let looked_for = |place: &str| to_look_for(&notes::linked(place));
+    assert_eq!(looked_for("Johnson & Johnson, Bangkok"), "Johnson & Johnson, Bangkok");
+    assert_eq!(looked_for("Room 5 – https://x.example/j/1"), "Room 5");
+    assert_eq!(looked_for("https://x.example/j/1 (ชั้น 25 อาคารสยามทาวเวอร์)"), "(ชั้น 25 อาคารสยามทาวเวอร์)");
+    assert_eq!(looked_for("https://x.example/j/1, https://x.example/j/2"), "");
+    assert_eq!(map_of(""), None, "nowhere to show");
 }
