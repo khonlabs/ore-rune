@@ -32,7 +32,7 @@ pub(super) fn type_into(rt: &mut Runtime<Host>, name: &str, words: &str) {
 }
 
 /// Does `does` to the calendar, as a button or a key would, and draws the window again.
-fn act(rt: &mut Runtime<Host>, does: impl FnOnce(&mut Host) -> bool) -> bool {
+pub(super) fn act(rt: &mut Runtime<Host>, does: impl FnOnce(&mut Host) -> bool) -> bool {
     let mut done = false;
     rt.update(|host, _| done = does(host));
     settle(rt);

@@ -149,3 +149,6 @@ fn repeat_name(repeat: Repeat) -> &'static str {
         Repeat::Annually => "annually",
     }
 }
+
+#[cfg(test)]
+mod tests;

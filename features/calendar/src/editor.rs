@@ -197,12 +197,13 @@ impl Editor {
     /// draft's: a date or time typed and not yet committed by leaving its field counts too.
     fn take_time(&mut self, bound: Bound, zone: &TimeZone) {
         let all_day = self.draft.event().time.is_all_day();
-        let Some(at) = self.fields.bound(bound).value(all_day) else { return };
-        let shown = match bound {
+        let fields = self.fields.bound(bound);
+        let Some(at) = fields.value(all_day) else { return };
+        let drafted = match bound {
             Bound::Start => self.draft.starts(zone),
             Bound::End => self.draft.ends(zone),
         };
-        if at != shown {
+        if !fields.shows(drafted) {
             self.change(zone, |draft| match bound {
                 Bound::Start => draft.set_start(at, zone),
                 Bound::End => draft.set_end(at, zone),
@@ -419,6 +420,12 @@ impl When {
         if self.time.value() != time {
             self.time.set_value(time);
         }
+    }
+
+    /// Whether the fields show `at`, to the minute, as they do: an event may start or end at a
+    /// second they leave out.
+    fn shows(&self, at: DateTime) -> bool {
+        self.day.value() == values::date_value(at.date()) && self.time.value() == values::time_value(at.time())
     }
 
     /// The moment the fields say; an all-day event's day, at its start. None while one is empty.
