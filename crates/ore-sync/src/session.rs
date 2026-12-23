@@ -7,7 +7,6 @@ use ore_core::{
     ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
-use ore_net::Request;
 
 /// The longest source of a message Ore reads from any server ([`Session::source`]): of the 150 MB
 /// Outlook lets a message carry, base64 makes 205 MB. No other server takes as much, and
@@ -25,16 +24,6 @@ const READ_ORDER: [MailboxRole; 7] = [
     MailboxRole::Junk,
     MailboxRole::Trash,
 ];
-
-/// Why the answer `service` gave `request` wasn't read: it is longer than the request takes, which
-/// is as long as a message gets only where it asks for one whole.
-pub(crate) fn too_long(service: &str, request: &Request) -> ServerError {
-    ServerError::Refused(if request.takes >= LONGEST_SOURCE {
-        "It’s larger than Ore reads.".to_owned()
-    } else {
-        format!("{service}’s answer is larger than Ore reads.")
-    })
-}
 
 /// A connection to one account's server, which the account's worker holds. Each call blocks until
 /// the server answers or gives up, so a session is only ever used on its worker, one call at a

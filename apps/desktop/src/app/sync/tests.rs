@@ -339,7 +339,7 @@ impl Http for Services {
         } else {
             (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#)
         };
-        Ok(Response { status, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
+        Ok(Response { status, content_type: Some("application/json".to_owned()), retry_after: None, body: body.as_bytes().to_vec() })
     }
 
     fn let_go(&self) {

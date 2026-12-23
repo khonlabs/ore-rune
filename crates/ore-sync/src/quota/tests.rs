@@ -1,5 +1,6 @@
 use super::testing::Stopwatch;
 use super::*;
+use crate::standing::LONGEST_HOLD;
 
 fn secs(secs: u64) -> Duration {
     Duration::from_secs(secs)
@@ -146,13 +147,6 @@ fn a_request_the_api_takes_once_held_clears_the_hold() {
     assert_eq!(allowance.standing, Standing::Clear);
     step(&mut allowance, Event::Throttled { sent: secs(5) }, secs(5));
     assert_eq!(ask(&mut allowance, 1, 5), Effect::Wait(secs(1)), "the first in a row again");
-}
-
-#[test]
-fn copies_of_ore_turned_down_together_ask_again_apart() {
-    let now = Duration::from_millis(3_250);
-    assert_eq!(hold(1, now), Duration::from_millis(1_250));
-    assert_eq!(hold(3, now), Duration::from_millis(4_250));
 }
 
 #[test]

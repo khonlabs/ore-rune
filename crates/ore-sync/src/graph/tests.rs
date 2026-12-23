@@ -16,7 +16,12 @@ struct Me {
 
 impl Me {
     fn answering(status: u16, body: &str) -> Self {
-        let answer = Response { status, content_type: Some("application/json".to_owned()), body: body.into() };
+        let answer = Response {
+            status,
+            content_type: Some("application/json".to_owned()),
+            retry_after: None,
+            body: body.into(),
+        };
         Self { answer, asked: Mutex::new(Vec::new()) }
     }
 }

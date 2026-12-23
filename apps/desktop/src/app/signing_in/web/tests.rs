@@ -321,7 +321,7 @@ impl Http for Microsoft {
             assert!(request.url.starts_with("https://graph.microsoft.com/v1.0/me?"), "{}", request.url);
             self.me.lock().unwrap().remove(0)
         };
-        Ok(Response { status, content_type: Some("application/json".to_owned()), body: said.into() })
+        Ok(Response { status, content_type: Some("application/json".to_owned()), retry_after: None, body: said.into() })
     }
 }
 

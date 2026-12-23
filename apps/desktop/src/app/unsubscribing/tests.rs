@@ -17,7 +17,7 @@ struct List {
 impl Http for List {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
         self.posts.lock().unwrap().push(request.clone());
-        Ok(Response { status: self.status, content_type: None, body: Vec::new() })
+        Ok(Response { status: self.status, content_type: None, retry_after: None, body: Vec::new() })
     }
 }
 

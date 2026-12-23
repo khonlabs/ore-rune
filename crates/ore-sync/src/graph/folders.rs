@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
 use serde::Deserialize;
 
-use super::api::{Api, Page, found, query, read, segment};
+use super::api::{Api, Page, query, read, segment};
 use super::batch::Item;
 
 /// The folders Graph names that a role's mailbox is, by their well-known names.
@@ -72,7 +72,7 @@ pub(super) fn list(api: &Api) -> Result<Folders, ServerError> {
         names.iter().map(|name| Item::get(format!("/me/mailFolders/{name}{}", query(&[("$select", "id")])))).collect();
     items.push(Item::get(children(None)));
     let mut answers = api.batch(&items)?;
-    let first_level = answers.pop().map(found).transpose()?.flatten();
+    let first_level = answers.pop().transpose()?.flatten();
     let mut named: HashMap<&str, String> = HashMap::new();
     for (name, answer) in names.iter().zip(answers) {
         #[derive(Deserialize)]
@@ -80,7 +80,7 @@ pub(super) fn list(api: &Api) -> Result<Folders, ServerError> {
             id: String,
         }
         // A mailbox needn't have each (one with no Archive yet).
-        if let Some(body) = found(answer)? {
+        if let Some(body) = answer? {
             named.insert(name, read::<Named>(&body)?.id);
         }
     }
@@ -118,7 +118,7 @@ fn every_folder(api: &Api, first: Page<Folder>) -> Result<Vec<Folder>, ServerErr
         pages = Vec::new();
         for answer in api.batch(&parents)? {
             // A folder gone since it was listed has nothing under it.
-            if let Some(body) = found(answer)? {
+            if let Some(body) = answer? {
                 pages.push(read(&body)?);
             }
         }

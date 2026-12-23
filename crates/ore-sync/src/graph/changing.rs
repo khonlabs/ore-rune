@@ -20,9 +20,9 @@ use ore_mime::builder::Built;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::api::{Api, asked_again, found, literal, query, read, segment};
+use super::api::{Api, Outcome, asked_again, literal, query, read, segment};
 use super::attaching::{self, MOST_INLINE, Part};
-use super::batch::{Answer, Item};
+use super::batch::Item;
 use crate::SendError;
 
 /// Does what `call` asks of each message it names: the names it gave with new ones, should
@@ -56,7 +56,7 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Vec<(RemoteRef, RemoteRe
     let answers = api.batch(&each(&|message| Item::post(format!("{}/move", path(message)), destination.clone())))?;
     let mut renamed = Vec::new();
     for (message, answer) in call.references.iter().zip(answers) {
-        if let Some(body) = found(answer)? {
+        if let Some(body) = answer? {
             let moved: Made = read(&body)?;
             if moved.id != message.as_str() {
                 renamed.push((message.clone(), RemoteRef::new(moved.id)));
@@ -73,8 +73,8 @@ pub(super) struct Made {
 }
 
 /// Each answer one of a batch's: none refused, a message no longer there passed over.
-fn done(answers: Vec<Answer>) -> Result<(), ServerError> {
-    answers.into_iter().try_for_each(|answer| found(answer).map(drop))
+fn done(answers: Vec<Outcome>) -> Result<(), ServerError> {
+    answers.into_iter().try_for_each(|answer| answer.map(drop))
 }
 
 /// The fields that set the flags in `set` and clear those in `clear` that Outlook keeps: none when

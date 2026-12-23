@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use ore_core::{RemoteMailboxId, ServerError, SyncScope};
 use serde::Deserialize;
 
-use super::api::{Api, found, query, read, segment};
+use super::api::{Api, query, read, segment};
 use super::batch::Item;
 use super::folders;
 use crate::watch::ask_on;
@@ -58,7 +58,7 @@ impl GraphWatch {
         let mut moved = Vec::new();
         let mut all_there = true;
         for (folder, answer) in watched.iter().zip(self.api.batch(&items)?) {
-            let Some(body) = found(answer)? else {
+            let Some(body) = answer? else {
                 all_there = false;
                 continue;
             };

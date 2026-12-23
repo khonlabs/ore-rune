@@ -9,7 +9,7 @@ use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_net::FetchError;
 
 use super::*;
-use crate::graph::testing::{Graph, UPLOADS, account, at, built, message, note, note_showing};
+use crate::graph::testing::{Failure, Graph, UPLOADS, account, at, built, message, note, note_showing};
 
 fn call(work: Work, references: &[&str]) -> Call {
     Call {
@@ -168,7 +168,7 @@ fn a_draft_too_large_for_a_request_is_made_then_given_its_files() {
 #[test]
 fn a_draft_whose_answer_never_came_is_saved_again_later() {
     let graph = Graph::new();
-    graph.cut_off(FetchError::Unanswered("reset".to_owned()));
+    graph.fail(Failure::cut_off(FetchError::Unanswered("reset".to_owned())));
 
     assert!(matches!(save(&graph, Vec::new()), Err(ServerError::Unavailable(_))));
 
@@ -195,15 +195,11 @@ fn mail_goes_from_its_source_naming_its_bcc_recipients_and_outlook_files_it_in_s
 #[test]
 fn mail_outlook_wont_take_is_turned_back_saying_why() {
     let graph = Graph::new();
-    graph.fail_at(
-        "/me/sendMail",
-        400,
-        r#"{"error":{"code":"ErrorMimeContentInvalid","message":"The MIME content is invalid."}}"#,
-    );
+    graph.fail(Failure::refusing(400, "ErrorMimeContentInvalid").at("/me/sendMail"));
 
     let sent = send(&account(&graph).api, &note(Vec::new()));
 
-    assert_eq!(sent, Err(SendError::TurnedBack(ServerError::Refused("The MIME content is invalid.".to_owned()))));
+    assert_eq!(sent, Err(SendError::TurnedBack(ServerError::Refused("detail".to_owned()))));
 }
 
 #[test]
@@ -262,7 +258,7 @@ fn mail_too_large_for_its_files_alone_goes_with_its_pictures_in_it() {
 #[test]
 fn a_large_message_whose_file_failed_to_go_is_turned_back_its_draft_deleted() {
     let graph = Graph::new();
-    graph.cut_off_at(UPLOADS, FetchError::Unreachable("offline".to_owned()));
+    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at(UPLOADS));
 
     let sent = send(&account(&graph).api, &note(vec![file("large.pdf", 5_000_000)]));
 
@@ -289,7 +285,7 @@ fn a_large_message_sent_again_first_deletes_what_the_try_before_left() {
 #[test]
 fn a_large_message_whose_sending_went_unanswered_may_have_gone() {
     let graph = Graph::new();
-    graph.cut_off_at("/send", FetchError::Unanswered("reset".to_owned()));
+    graph.fail(Failure::cut_off(FetchError::Unanswered("reset".to_owned())).at("/send"));
 
     let sent = send(&account(&graph).api, &note(vec![file("large.pdf", 5_000_000)]));
 

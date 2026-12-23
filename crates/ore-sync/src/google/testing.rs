@@ -70,6 +70,7 @@ pub(crate) fn answer(status: u16, json: &str) -> Response {
     Response {
         status,
         content_type: Some("application/json; charset=UTF-8".to_owned()),
+        retry_after: None,
         body: json.as_bytes().to_vec(),
     }
 }

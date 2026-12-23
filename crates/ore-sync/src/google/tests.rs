@@ -183,6 +183,7 @@ fn a_page_in_the_apis_place_is_no_answer_of_its() {
     let page = |status| Response {
         status,
         content_type: Some("text/html; charset=utf-8".to_owned()),
+        retry_after: None,
         body: b"<!DOCTYPE html><title>Sign in to the network</title>".to_vec(),
     };
     let untold = |status| Response { content_type: None, ..page(status) };

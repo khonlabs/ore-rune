@@ -5,15 +5,10 @@ sources:
 
 # Outlook ผ่าน Microsoft Graph (`ore_sync::graph`)
 
-เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
+เกี่ยวข้อง: [การถาม Microsoft Graph](outlook-api.md), [Sync ต่อ account](account-sync.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
 - **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens, timer)` →
-  `session()` + `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token และขอ id ที่ไม่เปลี่ยนเมื่อ
-  เมลย้าย (`Prefer: IdType="ImmutableId"`), 401 → แลก token ใหม่แล้วขออีกครั้ง (`api`); request หลายฉบับเป็น JSON batch
-  (`$batch`) ทีละ 20 จับคู่คำตอบด้วย id, ฉบับที่ Outlook ปัดไปก่อน (429 ใน batch) ขอใน batch ถัดไปตราบที่แต่ละ batch ได้งาน
-  อย่างน้อยหนึ่งฉบับ (`batch`); 404 = ไม่มี, 401 และ 403 ที่ปฏิเสธสิทธิ์ (request เดี่ยว) → `SignInRefused`, mailbox ที่ Graph
-  ไปไม่ถึง → `Refused`, 413 → `Refused` (ใหญ่เกิน), 429 → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความ
-  ของ Microsoft; request ที่สร้างของ (ส่ง, draft, ไฟล์) แล้วไม่มีคำตอบ → `Uncertain` (`Api::create`)
+  `session()` + `transport()` + `watch()` ที่ใช้ access token และประตูเดียวกัน). ถามอย่างไร รอเมื่อไร และคำตอบแปลว่าอะไร: [การถาม Microsoft Graph](outlook-api.md)
   - folder (`folders`) — แต่ละ folder เป็น mailbox ตาม id: role จาก well-known name (inbox, sentitems, drafts, deleteditems,
     junkemail, archive) ที่ขอใน batch เดียวกับ folder ชั้นแรก, ชั้นถัดไปขอจากทุก folder ที่มีลูกทีละชั้น; Outbox และ Sync Issues
     กับที่อยู่ใต้มันไม่นับ; เมลใน folder ที่ไม่ได้ list ไม่ใช่เมลที่ Ore แสดง (`Folders::shows`) จนกว่าจะ list ใหม่ (`mailboxes`)
@@ -63,7 +58,6 @@ sources:
   - `GraphWatch` (`watching`) — Graph บอกการเปลี่ยนด้วยการเรียก address (desktop app ไม่มี) จึงถามเอง: ตอนเริ่มและตาม `Pace` (`ask_on`) อ่าน
     `totalItemCount`/`unreadItemCount` ของทุก folder ที่แสดง (batch ละ 20) → ข่าวของแต่ละ folder ที่ตัวเลขขยับ
     (`SyncScope::Mailbox`); folder ที่หายทำให้ list folder ใหม่ในการถามครั้งถัดไป; หยุดก่อนเริ่ม → ไม่ถามอะไร
-  - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http`: folder (well-known `f-<name>`), เมล (source, folder, เวลา,
-    อ่าน, flag, draft, ไฟล์), delta (`listing`), KQL (`finding`), batch (ไม่รักษาลำดับ, ปัดเมื่อ `busy`), upload session, `sendMail` /
-    `send`, token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `set_read`, `set_flagged`, `move_to`, `delete`, `remove_folder`,
-    `forget_rounds`), `fail_with`, `fail_at`, `cut_off`, `cut_off_at`, `heal`; `note(files)` = เมลที่ส่งได้
+  - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http` ที่ **ไม่ใจดีกว่าของจริง**: delta ไม่บอกการเปลี่ยนของ field ที่ไม่ได้ขอ, อ่านแล้ว/ยังไม่อ่านมาแค่ `{id, isRead}`,
+    เมลที่ออกแล้วกลับมามาแค่ `@removed`, เวลาเป็นวินาทีเต็ม, เมลที่ลบถาวรยังตอบตาม id อยู่ใน folder ที่ไม่มีรายการไหนบอก, batch ปัดส่วนที่เกิน. test ที่ผ่านกับของปลอมที่ใจดี
+    เคยซ่อนบัคห้าตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`)

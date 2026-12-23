@@ -19,6 +19,7 @@ mod attaching;
 mod batch;
 mod changing;
 mod folders;
+mod gate;
 mod messages;
 mod reading;
 mod searching;
@@ -26,6 +27,7 @@ mod searching;
 pub(crate) mod testing;
 mod threads;
 mod uploading;
+mod verdict;
 mod watching;
 
 use std::sync::Arc;

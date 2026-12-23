@@ -2,14 +2,19 @@
 //! are tried against, with Microsoft's token server beside it. It keeps folders, messages (each its
 //! source, folder, flags, the files added to it and when it came), the changes delta rounds are
 //! read from, upload sessions and what it sent, and answers Graph's requests, and batches of them,
-//! as Graph does, as far as Ore asks ([`routes`]). What tests do to it stands for mail arriving and
-//! other devices.
+//! as Graph does, as far as Ore asks ([`routes`]), or as it fails to ([`Failure`]). What tests do to
+//! it stands for mail arriving and other devices.
+//!
+//! It is as unhelpful as Graph is known to be: `wiki/sync/outlook.md` says what of that is
+//! Microsoft's word, and what was seen.
 
+mod describing;
+mod failing;
 mod finding;
 mod listing;
 mod routes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ore_core::{Address, OutgoingMessage, Secret, ServerError, Stamp, Timestamp};
@@ -17,7 +22,8 @@ use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::HeaderSummary;
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::{AccessTokens, Clock, Keep};
-use serde_json::{Value, json};
+
+pub(crate) use failing::Failure;
 
 use super::{GraphAccount, client};
 use crate::quota::testing::Stopwatch;
@@ -27,7 +33,7 @@ pub(crate) const UPLOADS: &str = "https://uploads.outlook.test/sessions/";
 
 /// The folders Graph names, as every mailbox has them: each well-known name, the folder's name,
 /// and the well-known name of the folder it sits in.
-const WELL_KNOWN: [(&str, &str, Option<&str>); 9] = [
+const WELL_KNOWN: [(&str, &str, Option<&str>); 10] = [
     ("msgfolderroot", "Top of Information Store", None),
     ("inbox", "Inbox", Some("msgfolderroot")),
     ("sentitems", "Sent Items", Some("msgfolderroot")),
@@ -37,7 +43,12 @@ const WELL_KNOWN: [(&str, &str, Option<&str>); 9] = [
     ("archive", "Archive", Some("msgfolderroot")),
     ("outbox", "Outbox", Some("msgfolderroot")),
     ("syncissues", "Sync Issues", Some("msgfolderroot")),
+    (DUMPSTER, "Deletions", None),
 ];
+
+/// Where Outlook keeps a message deleted from Deleted Items for a while: no listing names it, and the
+/// message still answers to its id.
+const DUMPSTER: &str = "recoverableitemsdeletions";
 
 /// Outlook in memory. Clones of the handle are the same Outlook.
 pub(crate) struct Graph {
@@ -59,10 +70,11 @@ struct State {
     sent: Vec<Sent>,
     /// Every request to Graph itself, batches whole, and to upload sessions.
     asked: Vec<Request>,
-    /// What requests meet instead of their answers, when set.
-    failure: Option<Failure>,
-    /// How many requests of the batches to come Graph turns away, as too many at once.
-    busy: usize,
+    /// What requests meet instead of their answers, the first that is for one.
+    failures: Vec<Failure>,
+    /// How many requests of a batch Graph runs, turning the rest away as too many at once: all, for
+    /// none.
+    at_once: Option<usize>,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -73,6 +85,10 @@ struct Folder {
     name: String,
     parent: Option<String>,
     well_known: Option<&'static str>,
+    /// No listing names it.
+    hidden: bool,
+    /// It is a search folder: it lists what a search finds, and holds nothing.
+    searches: bool,
 }
 
 /// A message as Graph keeps it.
@@ -83,6 +99,10 @@ struct Kept {
     read: bool,
     flagged: bool,
     draft: bool,
+    /// What was last done with it (PidTagLastVerbExecuted): 102 answered, 104 forwarded.
+    verb: Option<i64>,
+    /// Outlook kept the `X-Ore-Draft-ID` it was made with.
+    names_draft: bool,
     /// The files added to it after it was made.
     files: Vec<File>,
 }
@@ -104,11 +124,21 @@ pub(crate) struct File {
     pub data: Vec<u8>,
 }
 
-/// One change: message `id` changed, in each of `folders` (the folder it left and the one it is in).
+/// One change to message `id`.
 struct Change {
     seq: u64,
     id: String,
-    folders: Vec<String>,
+    what: What,
+}
+
+/// What changed of a message.
+enum What {
+    /// It came to `folder`.
+    Came { folder: String },
+    /// It left `from`, for `to` where it went on being kept.
+    Left { from: String, to: Option<String> },
+    /// These of its fields changed, in `folder`.
+    Fields { folder: String, fields: BTreeSet<&'static str> },
 }
 
 /// An upload session: a file of `size` bytes, so far those `file` holds, on its way to message
@@ -126,13 +156,6 @@ pub(crate) struct Sent {
     pub files: Vec<File>,
 }
 
-/// What requests meet instead of their answers: a refusal, or a connection that fails.
-struct Failure {
-    /// Only requests whose address holds this, when given.
-    at: Option<String>,
-    answer: Result<Response, FetchError>,
-}
-
 impl Graph {
     /// Outlook for an account with nothing in it yet but the folders every mailbox has, each
     /// folder Graph names called `f-` and its well-known name (`f-inbox`).
@@ -144,6 +167,8 @@ impl Graph {
                 name: (*display).to_owned(),
                 parent: parent.map(|parent| format!("f-{parent}")),
                 well_known: Some(*name),
+                hidden: *name == DUMPSTER,
+                searches: false,
             })
             .collect();
         let state = State {
@@ -156,8 +181,8 @@ impl Graph {
             uploads: BTreeMap::new(),
             sent: Vec::new(),
             asked: Vec::new(),
-            failure: None,
-            busy: 0,
+            failures: Vec::new(),
+            at_once: None,
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -165,18 +190,40 @@ impl Graph {
 
     /// A folder of the person's, `id`, named `name`, in folder `parent`.
     pub fn folder(&self, id: &str, name: &str, parent: &str) {
-        let folder =
-            Folder { id: id.to_owned(), name: name.to_owned(), parent: Some(parent.to_owned()), well_known: None };
-        self.lock().folders.push(folder);
+        self.add_folder(id, name, parent, false);
     }
 
-    /// Deletes folder `id`, and the mail in it, as another device does.
+    /// A search folder, `id`, named `name`, in folder `parent`.
+    pub fn search_folder(&self, id: &str, name: &str, parent: &str) {
+        self.add_folder(id, name, parent, true);
+    }
+
+    fn add_folder(&self, id: &str, name: &str, parent: &str, searches: bool) {
+        self.lock().folders.push(Folder {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            parent: Some(parent.to_owned()),
+            well_known: None,
+            hidden: false,
+            searches,
+        });
+    }
+
+    /// Moves folder `id` into folder `parent`, as another device does: deleting one moves it to
+    /// Deleted Items.
+    pub fn move_folder(&self, id: &str, parent: &str) {
+        let mut state = self.lock();
+        let folder = state.folders.iter_mut().find(|folder| folder.id == id).unwrap();
+        folder.parent = Some(parent.to_owned());
+    }
+
+    /// Deletes folder `id` for good, and the mail in it, as another device does.
     pub fn remove_folder(&self, id: &str) {
         let mut state = self.lock();
         let held: Vec<String> =
             state.messages.iter().filter(|(_, kept)| kept.folder == id).map(|(message, _)| message.clone()).collect();
         for message in &held {
-            state.delete(message);
+            state.purge(message);
         }
         state.folders.retain(|folder| folder.id != id);
     }
@@ -190,6 +237,8 @@ impl Graph {
             read: false,
             flagged: false,
             draft: false,
+            verb: None,
+            names_draft: true,
             files: Vec::new(),
         };
         self.lock().add(kept)
@@ -197,32 +246,50 @@ impl Graph {
 
     /// Marks message `id` read or unread, as another device does.
     pub fn set_read(&self, id: &str, read: bool) {
-        self.lock().change(id, |kept| kept.read = read);
+        self.lock().change(id, &["isRead"], |kept| kept.read = read);
     }
 
     /// Flags message `id` for follow-up or clears it, as another device does.
     pub fn set_flagged(&self, id: &str, flagged: bool) {
-        self.lock().change(id, |kept| kept.flagged = flagged);
+        self.lock().change(id, &["flag"], |kept| kept.flagged = flagged);
     }
 
     /// Makes message `id` a draft, as one the account is writing.
     pub fn set_draft(&self, id: &str) {
-        self.lock().change(id, |kept| kept.draft = true);
+        self.lock().change(id, &["isDraft"], |kept| kept.draft = true);
     }
 
     /// Has draft `id` say `source` instead, as another device writing on in it does: it keeps its id.
     pub fn rewrite(&self, id: &str, source: &[u8]) {
-        self.lock().change(id, |kept| kept.source = source.to_vec());
+        self.lock().change(id, &["subject", "bodyPreview", "toRecipients"], |kept| kept.source = source.to_vec());
+    }
+
+    /// Notes that message `id` was answered (102) or forwarded (104), as another device does.
+    pub fn set_verb(&self, id: &str, verb: i64) {
+        self.lock().change(id, &["singleValueExtendedProperties"], |kept| kept.verb = Some(verb));
+    }
+
+    /// Sends draft `id`, as another device does: it keeps its id, in Sent Items.
+    pub fn send_elsewhere(&self, id: &str) {
+        let mut state = self.lock();
+        state.file(id, "f-sentitems");
+        state.change(id, &["isDraft"], |kept| kept.draft = false);
     }
 
     /// Moves message `id` to `folder`, as another device does: it keeps its id.
     pub fn move_to(&self, id: &str, folder: &str) {
-        self.lock().change(id, |kept| kept.folder = folder.to_owned());
+        self.lock().file(id, folder);
     }
 
-    /// Deletes message `id` for good, as another device does.
+    /// Deletes message `id` as another device does, from Deleted Items too: it is in no folder any
+    /// listing names, though its id still says where it is for a while.
     pub fn delete(&self, id: &str) {
-        self.lock().delete(id);
+        self.lock().file(id, &format!("f-{DUMPSTER}"));
+    }
+
+    /// Deletes message `id` for good, as when the time Outlook keeps it for runs out.
+    pub fn purge(&self, id: &str) {
+        self.lock().purge(id);
     }
 
     /// Forgets the delta rounds so far, as Graph does after a while: one that started before now
@@ -239,6 +306,11 @@ impl Graph {
     /// Whether message `id` is read and flagged.
     pub fn flags_of(&self, id: &str) -> Option<(bool, bool)> {
         self.lock().messages.get(id).map(|kept| (kept.read, kept.flagged))
+    }
+
+    /// What was last done with message `id`: 102 answered, 104 forwarded.
+    pub fn verb_of(&self, id: &str) -> Option<i64> {
+        self.lock().messages.get(id).and_then(|kept| kept.verb)
     }
 
     pub fn source_of(&self, id: &str) -> Option<Vec<u8>> {
@@ -272,36 +344,24 @@ impl Graph {
         self.lock().asked.clone()
     }
 
-    /// Turns away the next `count` requests of batches, as too many at once.
-    pub fn busy(&self, count: usize) {
-        self.lock().busy = count;
+    /// The path of every request so far, those in batches each on its own, with its method.
+    pub fn asked_for(&self) -> Vec<String> {
+        self.asked().iter().flat_map(routes::paths).collect()
     }
 
-    /// Answers every request with `status` and `json` from now on, until [`heal`](Self::heal).
-    pub fn fail_with(&self, status: u16, json: &str) {
-        self.lock().failure = Some(Failure { at: None, answer: Ok(refusal(status, json)) });
+    /// Runs only `at_once` requests of each batch from now on, turning the rest away.
+    pub fn run_at_once(&self, at_once: usize) {
+        self.lock().at_once = Some(at_once);
     }
 
-    /// Answers each request whose address holds `at` with `status` and `json` from now on, until
-    /// [`heal`](Self::heal), answering the rest as it should.
-    pub fn fail_at(&self, at: &str, status: u16, json: &str) {
-        self.lock().failure = Some(Failure { at: Some(at.to_owned()), answer: Ok(refusal(status, json)) });
-    }
-
-    /// Fails every request with `error` from now on, until [`heal`](Self::heal).
-    pub fn cut_off(&self, error: FetchError) {
-        self.lock().failure = Some(Failure { at: None, answer: Err(error) });
-    }
-
-    /// Fails each request whose address holds `at` with `error` from now on, until
-    /// [`heal`](Self::heal), answering the rest as it should.
-    pub fn cut_off_at(&self, at: &str, error: FetchError) {
-        self.lock().failure = Some(Failure { at: Some(at.to_owned()), answer: Err(error) });
+    /// Has requests meet `failure` from now on, until [`heal`](Self::heal), before any it met before.
+    pub fn fail(&self, failure: Failure) {
+        self.lock().failures.insert(0, failure);
     }
 
     /// Answers every request as it should again.
     pub fn heal(&self) {
-        self.lock().failure = None;
+        self.lock().failures.clear();
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -327,102 +387,64 @@ impl State {
         let id = self.name("m");
         let folder = kept.folder.clone();
         self.messages.insert(id.clone(), kept);
-        self.record(&id, vec![folder]);
+        self.record(&id, What::Came { folder });
         id
     }
 
-    /// Changes message `id` by `change`, recording it in the folder it left and the one it is in.
-    fn change(&mut self, id: &str, change: impl FnOnce(&mut Kept)) -> bool {
+    /// Changes `fields` of message `id` by `change`: whether Graph has it.
+    fn change(&mut self, id: &str, fields: &[&'static str], change: impl FnOnce(&mut Kept)) -> bool {
         let Some(kept) = self.messages.get_mut(id) else { return false };
-        let before = kept.folder.clone();
         change(kept);
-        let mut folders = vec![before];
-        if kept.folder != folders[0] {
-            folders.push(kept.folder.clone());
+        let folder = kept.folder.clone();
+        self.record(id, What::Fields { folder, fields: fields.iter().copied().collect() });
+        true
+    }
+
+    /// Moves message `id` to `folder`: whether Graph has it.
+    fn file(&mut self, id: &str, folder: &str) -> bool {
+        let Some(kept) = self.messages.get_mut(id) else { return false };
+        let from = std::mem::replace(&mut kept.folder, folder.to_owned());
+        if from != folder {
+            self.record(id, What::Left { from, to: Some(folder.to_owned()) });
         }
-        self.record(id, folders);
         true
     }
 
-    fn delete(&mut self, id: &str) -> bool {
+    /// Lets go of message `id`: whether Graph had it.
+    fn purge(&mut self, id: &str) -> bool {
         let Some(kept) = self.messages.remove(id) else { return false };
-        self.record(id, vec![kept.folder]);
+        self.record(id, What::Left { from: kept.folder, to: None });
         true
     }
 
-    fn record(&mut self, id: &str, folders: Vec<String>) {
+    fn record(&mut self, id: &str, what: What) {
         self.seq += 1;
-        self.changes.push(Change { seq: self.seq, id: id.to_owned(), folders });
+        self.changes.push(Change { seq: self.seq, id: id.to_owned(), what });
     }
 
-    /// The version message `id` is, another with each change to it.
-    fn version(&self, id: &str) -> Option<String> {
-        let last = self.changes.iter().rev().find(|change| change.id == id)?;
-        Some(format!("CQAAABYA{}", last.seq))
-    }
-
-    /// Message `id` as Graph describes it, with every field Ore asks for.
-    fn describe(&self, id: &str) -> Option<Value> {
-        let kept = self.messages.get(id)?;
-        let summary = HeaderSummary::of_message(&kept.source);
-        let recipient =
-            |address: &Address| json!({ "emailAddress": { "name": address.name, "address": address.email } });
-        let recipients = |addresses: &[Address]| addresses.iter().map(recipient).collect::<Vec<_>>();
-        let mut properties = Vec::new();
-        let mut property = |id: &str, value: Option<String>| {
-            if let Some(value) = value {
-                properties.push(json!({ "id": id, "value": value }));
-            }
+    /// The number of the last change to message `id` that its version tells of: any but its being
+    /// read, which Exchange keeps with the folder.
+    fn last_change(&self, id: &str) -> u64 {
+        let tells = |change: &&Change| match &change.what {
+            What::Fields { fields, .. } => fields.iter().any(|field| *field != "isRead"),
+            What::Came { .. } | What::Left { .. } => true,
         };
-        let bracketed = |ids: &[String]| ids.iter().map(|id| format!("<{id}>")).collect::<Vec<_>>().join(" ");
-        property("String 0x1042", summary.in_reply_to.as_ref().map(|id| format!("<{id}>")));
-        property("String 0x1039", (!summary.references.is_empty()).then(|| bracketed(&summary.references)));
-        property("String {00020386-0000-0000-C000-000000000046} Name X-Ore-Draft-ID", summary.draft_id.clone());
-        let header = ore_mime::headers::Headers::parse(&kept.source[..ore_mime::part::header_boundary(&kept.source).0]);
-        property("String 0x1045", header.get("List-Unsubscribe").map(str::to_owned));
-        property("String {00020386-0000-0000-C000-000000000046} Name List-Id", summary.list_id.clone());
-        property("Integer 0xe08", Some(kept.size().to_string()));
-        let preview =
-            String::from_utf8_lossy(&kept.source[ore_mime::part::header_boundary(&kept.source).1..]).trim().to_owned();
-        Some(json!({
-            "id": id,
-            "parentFolderId": kept.folder,
-            "conversationId": conversation(&kept.source),
-            "receivedDateTime": kept.received.to_string(),
-            "subject": summary.subject,
-            "from": summary.from.first().map(recipient),
-            "toRecipients": recipients(&summary.to),
-            "ccRecipients": recipients(&summary.cc),
-            "bccRecipients": recipients(&summary.bcc),
-            "replyTo": recipients(&summary.reply_to),
-            "internetMessageId": summary.message_id.as_ref().map(|id| format!("<{id}>")),
-            "bodyPreview": preview,
-            "hasAttachments": summary.likely_has_attachments || !kept.files.is_empty(),
-            "isRead": kept.read,
-            "isDraft": kept.draft,
-            "changeKey": self.version(id),
-            "flag": { "flagStatus": if kept.flagged { "flagged" } else { "notFlagged" } },
-            "singleValueExtendedProperties": properties,
-        }))
+        self.changes.iter().rev().filter(|change| change.id == id).find(tells).map_or(0, |change| change.seq)
     }
 
-    /// Folder `folder` as Graph describes it.
-    fn describe_folder(&self, folder: &Folder) -> Value {
-        let held = self.messages.values().filter(|kept| kept.folder == folder.id);
-        let (total, unread) = held.fold((0, 0), |(total, unread), kept| (total + 1, unread + u64::from(!kept.read)));
-        json!({
-            "id": folder.id,
-            "displayName": folder.name,
-            "parentFolderId": folder.parent,
-            "childFolderCount": self.folders.iter().filter(|child| child.parent.as_ref() == Some(&folder.id)).count(),
-            "totalItemCount": total,
-            "unreadItemCount": unread,
-        })
+    /// The version message `id` is.
+    fn version(&self, id: &str) -> String {
+        format!("CQAAABYA{}", self.last_change(id))
+    }
+
+    /// When message `id` was last changed.
+    fn modified(&self, id: &str) -> Timestamp {
+        at(1_796_000_000 + self.last_change(id) as i64)
     }
 }
 
 fn refusal(status: u16, json: &str) -> Response {
-    Response { status, content_type: Some(JSON.to_owned()), body: json.as_bytes().to_vec() }
+    Response { status, content_type: Some(JSON.to_owned()), retry_after: None, body: json.as_bytes().to_vec() }
 }
 
 /// The conversation Outlook files the message `source` is in under: one of its own, named by the
@@ -439,12 +461,20 @@ impl Http for Graph {
         if request.url == client(String::new()).token {
             state.trades += 1;
             let tokens = format!(r#"{{"access_token":"token-{}","expires_in":3600}}"#, state.trades);
-            return Ok(Response { status: 200, content_type: Some(JSON.to_owned()), body: tokens.into_bytes() });
+            return Ok(Response {
+                status: 200,
+                content_type: Some(JSON.to_owned()),
+                retry_after: None,
+                body: tokens.into_bytes(),
+            });
         }
         state.asked.push(request.clone());
-        let meets = |failure: &&Failure| failure.at.as_ref().is_none_or(|at| request.url.contains(at.as_str()));
-        if let Some(failure) = state.failure.as_ref().filter(meets) {
-            return failure.answer.clone();
+        let met = failing::meet(&mut state.failures, &request.url, false);
+        if let Some(met) = met {
+            if met.done {
+                routes::answer(&mut state, request);
+            }
+            return met.answer;
         }
         let authorization = request.headers.iter().find(|(name, _)| *name == "Authorization");
         if request.url.starts_with(UPLOADS) {

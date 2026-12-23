@@ -28,7 +28,7 @@ use ore_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::api::{Api, Got, Page, found, query, read, segment};
+use super::api::{Api, Got, Page, query, read, segment};
 use super::batch::Item;
 use super::folders::Folders;
 use super::messages::{self, Message};
@@ -46,8 +46,9 @@ const DELTA_PAGE: usize = 500;
 /// How many of the messages a folder holds here one change set looks for after the first round.
 const SWEEP_LOT: usize = 100;
 /// What a delta round asks of each message it names: enough to set the flags of one Ore holds, and
-/// to tell whether one it lacks is the folder's mail here.
-const DELTA_FIELDS: &str = "receivedDateTime,isRead,isDraft,flag";
+/// to tell whether one it lacks is the folder’s mail here. Graph names a message only as one of these
+/// changes: `changeKey` does with whatever is written on in a draft.
+const DELTA_FIELDS: &str = "receivedDateTime,isRead,isDraft,flag,changeKey";
 /// What a cursor this session writes starts with.
 const VERSION: &str = "graph1:";
 
@@ -384,7 +385,7 @@ impl Reader<'_> {
         let mut sent = Vec::new();
         for (id, answer) in ids.iter().zip(self.api.batch(&items)?) {
             let reference = RemoteRef::new(id.as_str());
-            let folder = match found(answer)? {
+            let folder = match answer? {
                 Some(body) => read::<Filed>(&body)?.parent_folder_id.map(RemoteMailboxId::new),
                 None => None,
             };

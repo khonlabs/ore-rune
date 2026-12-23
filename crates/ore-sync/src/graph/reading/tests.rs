@@ -5,7 +5,7 @@ use ore_net::FetchError;
 
 use super::*;
 use crate::graph::folders;
-use crate::graph::testing::{Graph, account, at, message};
+use crate::graph::testing::{Failure, Graph, account, at, message};
 
 const INBOX: &str = "f-inbox";
 
@@ -330,7 +330,7 @@ fn a_message_is_read_whole_as_its_source() {
     assert!(matches!(source(&api, &RemoteRef::new("gone")), Err(ServerError::Refused(_))));
 
     assert_eq!(graph.asked()[0].takes, LONGEST_SOURCE);
-    graph.cut_off(FetchError::TooLarge);
+    graph.fail(Failure::cut_off(FetchError::TooLarge));
     let refused = source(&api, &RemoteRef::new(ids[0].as_str()));
     assert_eq!(refused, Err(ServerError::Refused("It’s larger than Ore reads.".to_owned())));
 }

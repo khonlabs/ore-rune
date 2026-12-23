@@ -421,7 +421,7 @@ impl State {
                 kept.changed = changed;
             }
         }
-        Response { status: 204, content_type: None, body: Vec::new() }
+        Response { status: 204, content_type: None, retry_after: None, body: Vec::new() }
     }
 
     fn move_event(&mut self, calendar: &str, id: &str, destination: &str) -> Response {

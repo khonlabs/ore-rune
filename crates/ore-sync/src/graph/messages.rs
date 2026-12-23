@@ -11,7 +11,7 @@ use ore_mime::address::{message_ids, trim_references};
 use ore_mime::text;
 use serde::{Deserialize, Deserializer};
 
-use super::api::{Api, found, query, read, segment};
+use super::api::{Api, query, read, segment};
 use super::batch::Item;
 
 /// Graph's fields a message is listed by.
@@ -187,7 +187,7 @@ pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<Stri
         ids.iter().map(|id| Item::get(format!("/me/messages/{}{}", segment(id), query(&pairs)))).collect();
     let (mut messages, mut missing) = (Vec::new(), Vec::new());
     for (id, answer) in ids.iter().zip(api.batch(&items)?) {
-        match found(answer)? {
+        match answer? {
             Some(body) => messages.push(read::<Message>(&body)?),
             None => missing.push(id.clone()),
         }

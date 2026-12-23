@@ -53,7 +53,7 @@ pub(super) fn answer(
         refused(404, "No such service.")
     };
     let body = reply.json.map(|json| json.to_string().into_bytes()).unwrap_or_default();
-    Response { status: reply.status, content_type: Some(JSON.to_owned()), body }
+    Response { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body }
 }
 
 /// A request's query, its values decoded.
@@ -336,6 +336,7 @@ fn batch(state: &mut State, content_type: &str, body: &[u8]) -> Response {
     Response {
         status: 200,
         content_type: Some("multipart/mixed; boundary=batch_fake".to_owned()),
+        retry_after: None,
         body: answers.concat().into_bytes(),
     }
 }

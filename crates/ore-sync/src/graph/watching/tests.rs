@@ -7,7 +7,7 @@ use ore_core::{RemoteMailboxId, SyncScope};
 use ore_net::FetchError;
 
 use crate::graph::GraphAccount;
-use crate::graph::testing::{Graph, account, at, message};
+use crate::graph::testing::{Failure, Graph, account, at, message};
 use crate::{Pace, Unwatched, Watch, WatchHandle};
 
 /// Long enough for a watch asking every millisecond to have asked many times.
@@ -123,7 +123,7 @@ fn a_change_made_while_outlook_was_out_of_reach_is_news_once_it_is_back() {
     let graph = Graph::new();
     let (handle, news, ended) = watching(&account(&graph), Duration::from_millis(1));
     counted(&graph, "f-inbox", 0);
-    graph.cut_off(FetchError::Unreachable("no route to host".to_owned()));
+    graph.fail(Failure::cut_off(FetchError::Unreachable("no route to host".to_owned())));
     arrive(&graph, "f-inbox", "Meanwhile");
     assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout));
 

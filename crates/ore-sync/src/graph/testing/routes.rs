@@ -3,6 +3,8 @@
 //! and batches of requests, answered out of order, as Graph answers them. A request carries at
 //! most 4 MiB, and a batch at most 20 requests.
 
+use std::time::Duration;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ore_core::Timestamp;
@@ -11,7 +13,8 @@ use ore_net::{Method, Request, Response};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde_json::{Value, json};
 
-use super::{File, JSON, Kept, Sent, State, UPLOADS, Upload, listing};
+use super::describing::Asked;
+use super::{DUMPSTER, File, JSON, Kept, Sent, State, UPLOADS, Upload, failing, listing};
 use crate::graph::api::ROOT;
 
 /// The most bytes a request carries.
@@ -53,10 +56,11 @@ pub(super) fn not_found() -> Reply {
 }
 
 fn respond(reply: Reply) -> Response {
-    Response { status: reply.status, content_type: Some(JSON.to_owned()), body: reply.body }
+    Response { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body: reply.body }
 }
 
 /// A request's query, its values decoded, in the order written.
+#[derive(Default)]
 pub(super) struct Query(Vec<(String, String)>);
 
 impl Query {
@@ -71,6 +75,11 @@ impl Query {
                 })
                 .collect(),
         )
+    }
+
+    /// A query that selects `fields`.
+    pub fn selecting(fields: &str) -> Self {
+        Self(vec![("$select".to_owned(), fields.to_owned())])
     }
 
     pub fn get(&self, name: &str) -> Option<&str> {
@@ -125,13 +134,13 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let body = &request.body;
     match (request.method, segments.as_slice()) {
-        (Method::Get, ["me", "mailFolders"]) => children(state, "f-msgfolderroot"),
+        (Method::Get, ["me", "mailFolders"]) => children(state, "f-msgfolderroot", path, query),
         (Method::Get, ["me", "mailFolders", folder]) => match state.folder_id(folder) {
             Some(id) => ok(state.describe_folder(state.folders.iter().find(|folder| folder.id == id).unwrap())),
             None => not_found(),
         },
         (Method::Get, ["me", "mailFolders", folder, "childFolders"]) => match state.folder_id(folder) {
-            Some(id) => children(state, &id),
+            Some(id) => children(state, &id, path, query),
             None => not_found(),
         },
         (Method::Get, ["me", "mailFolders", folder, "messages"]) => listing::list(state, Some(folder), path, query),
@@ -140,14 +149,19 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
             make(state, folder, header(request, "Content-Type"), body)
         }
         (Method::Get, ["me", "messages"]) => listing::list(state, None, path, query),
-        (Method::Get, ["me", "messages", id]) => state.describe(id).map_or_else(not_found, ok),
+        (Method::Get, ["me", "messages", id]) => state.describe(id, &Asked::by(query)).map_or_else(not_found, ok),
         (Method::Get, ["me", "messages", id, "$value"]) => match state.messages.get(*id) {
             Some(kept) => Reply { status: 200, body: kept.source.clone() },
             None => not_found(),
         },
         (Method::Patch, ["me", "messages", id]) => flag(state, id, body),
-        (Method::Delete, ["me", "messages", id]) | (Method::Post, ["me", "messages", id, "permanentDelete"]) => {
-            if state.delete(id) { done() } else { not_found() }
+        (Method::Delete, ["me", "messages", id]) => delete(state, id),
+        (Method::Post, ["me", "messages", id, "permanentDelete"]) => {
+            if state.purge(id) {
+                done()
+            } else {
+                not_found()
+            }
         }
         (Method::Post, ["me", "messages", id, "move"]) => move_to(state, id, body),
         (Method::Post, ["me", "messages", id, "send"]) => send_draft(state, id),
@@ -158,15 +172,16 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
     }
 }
 
-/// The folders in `parent`, all on one page.
-fn children(state: &State, parent: &str) -> Reply {
-    let folders: Vec<Value> = state
-        .folders
-        .iter()
-        .filter(|folder| folder.parent.as_deref() == Some(parent))
-        .map(|folder| state.describe_folder(folder))
-        .collect();
-    ok(json!({ "value": folders }))
+/// The folders in `parent` a listing names, a page of `$top` at a time.
+fn children(state: &State, parent: &str, path: &str, query: &Query) -> Reply {
+    let children = state.folders.iter().filter(|folder| folder.parent.as_deref() == Some(parent) && !folder.hidden);
+    let folders: Vec<Value> = children.map(|folder| state.describe_folder(folder)).collect();
+    let (skip, top) = (query.number("$skip").unwrap_or(0), query.number("$top").unwrap_or(listing::PAGE));
+    let mut answer = json!({ "value": folders.iter().skip(skip).take(top).collect::<Vec<_>>() });
+    if skip + top < folders.len() {
+        answer["@odata.nextLink"] = json!(format!("{ROOT}{path}?{}", query.with("$skip", &(skip + top).to_string())));
+    }
+    ok(answer)
 }
 
 /// `body` as JSON, or the refusal of a body that isn't.
@@ -194,9 +209,33 @@ fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]
     };
     let Some(folder) = state.folder_id(folder) else { return not_found() };
     let received = dated(&source);
-    let kept = Kept { folder, source, received, read: true, flagged: false, draft: true, files: Vec::new() };
+    let kept = Kept { draft: true, ..own(folder, source, received) };
     let id = state.add(kept);
-    made(state.describe(&id).unwrap())
+    made(state.describe(&id, &Asked::whole()).unwrap())
+}
+
+/// A message of the account's own, made from `source`, in `folder`: read.
+fn own(folder: String, source: Vec<u8>, received: Timestamp) -> Kept {
+    Kept {
+        folder,
+        source,
+        received,
+        read: true,
+        flagged: false,
+        draft: false,
+        verb: None,
+        names_draft: true,
+        files: Vec::new(),
+    }
+}
+
+/// Deletes message `id`, as from Deleted Items: one deleted already isn't there to be.
+fn delete(state: &mut State, id: &str) -> Reply {
+    let dumpster = format!("f-{DUMPSTER}");
+    if state.messages.get(id).is_some_and(|kept| kept.folder == dumpster) {
+        return refused(403, "ErrorCannotDeleteObject", "Object cannot be deleted.");
+    }
+    if state.file(id, &dumpster) { done() } else { not_found() }
 }
 
 fn flag(state: &mut State, id: &str, body: &[u8]) -> Reply {
@@ -206,22 +245,33 @@ fn flag(state: &mut State, id: &str, body: &[u8]) -> Reply {
     };
     let read = asked["isRead"].as_bool();
     let flagged = asked["flag"]["flagStatus"].as_str().map(|status| status == "flagged");
-    let changed = state.change(id, |kept| {
+    let properties = asked["singleValueExtendedProperties"].as_array();
+    let property = |id: &str| {
+        let asked = properties?.iter().find(|property| property["id"] == id)?;
+        asked["value"].as_str()?.parse::<i64>().ok()
+    };
+    let verb = property("Integer 0x1081");
+    let changes = [("isRead", read.is_some()), ("flag", flagged.is_some()), ("properties", verb.is_some())];
+    let fields: Vec<&'static str> = changes.iter().filter(|(_, asked)| *asked).map(|(field, _)| *field).collect();
+    let changed = state.change(id, &fields, |kept| {
         kept.read = read.unwrap_or(kept.read);
         kept.flagged = flagged.unwrap_or(kept.flagged);
+        kept.verb = verb.or(kept.verb);
     });
-    if changed { ok(state.describe(id).unwrap()) } else { not_found() }
+    if changed { ok(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }
 
+/// Moves message `id`. A folder gone answers in the same words a message gone does.
 fn move_to(state: &mut State, id: &str, body: &[u8]) -> Reply {
     let asked = match json_of(body) {
         Ok(asked) => asked,
         Err(refusal) => return refusal,
     };
-    let Some(folder) = asked["destinationId"].as_str().and_then(|folder| state.folder_id(folder)) else {
+    let Some(folder) = asked["destinationId"].as_str() else {
         return refused(400, "ErrorInvalidIdMalformed", "Id is malformed.");
     };
-    if state.change(id, |kept| kept.folder = folder) { made(state.describe(id).unwrap()) } else { not_found() }
+    let Some(folder) = state.folder_id(folder) else { return not_found() };
+    if state.file(id, &folder) { made(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }
 
 /// Sends the draft `id`, the files added to it with it, and files it in Sent Items.
@@ -231,10 +281,8 @@ fn send_draft(state: &mut State, id: &str) -> Reply {
         return refused(400, "ErrorInvalidRequest", "Only drafts can be sent.");
     }
     state.sent.push(Sent { source: kept.source.clone(), files: kept.files.clone() });
-    state.change(id, |kept| {
-        kept.folder = "f-sentitems".to_owned();
-        kept.draft = false;
-    });
+    state.file(id, "f-sentitems");
+    state.change(id, &["isDraft"], |kept| kept.draft = false);
     accepted()
 }
 
@@ -246,16 +294,7 @@ fn send_mail(state: &mut State, content_type: Option<&str>, body: &[u8]) -> Repl
     };
     state.sent.push(Sent { source: source.clone(), files: Vec::new() });
     let received = dated(&source);
-    let kept = Kept {
-        folder: "f-sentitems".to_owned(),
-        source,
-        received,
-        read: true,
-        flagged: false,
-        draft: false,
-        files: Vec::new(),
-    };
-    state.add(kept);
+    state.add(own("f-sentitems".to_owned(), source, received));
     accepted()
 }
 
@@ -272,7 +311,11 @@ fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {
     };
     let file = described(&asked, data);
     let name = file.name.clone();
-    if state.change(id, |kept| kept.files.push(file)) { made(json!({ "id": "a1", "name": name })) } else { not_found() }
+    if state.change(id, &["hasAttachments"], |kept| kept.files.push(file)) {
+        made(json!({ "id": "a1", "name": name }))
+    } else {
+        not_found()
+    }
 }
 
 /// The file `asked` describes, holding `data`: a file attachment and an upload's item name its
@@ -348,12 +391,12 @@ pub(super) fn upload(state: &mut State, request: &Request, authorized: bool) -> 
         return respond(ok(json!({ "nextExpectedRanges": [upload.file.data.len().to_string()] })));
     }
     let upload = state.uploads.remove(session).unwrap();
-    state.change(&upload.message, |kept| kept.files.push(upload.file));
+    state.change(&upload.message, &["hasAttachments"], |kept| kept.files.push(upload.file));
     respond(Reply { status: 201, body: Vec::new() })
 }
 
 /// The answers to a batch's requests, in reverse order, as Graph answers in whatever order it got
-/// to them; each of the first it is told to be busy for turned away.
+/// to them; those past as many as it runs at once turned away.
 fn batch(state: &mut State, body: &[u8]) -> Reply {
     let asked = match json_of(body) {
         Ok(asked) => asked,
@@ -364,28 +407,22 @@ fn batch(state: &mut State, body: &[u8]) -> Reply {
         return refused(400, "BadRequest", "A batch holds at most 20 requests.");
     }
     let mut responses = Vec::new();
-    for item in requests {
-        let id = item["id"].clone();
-        if state.busy > 0 {
-            state.busy -= 1;
-            let busy = json!({ "error": { "code": "ApplicationThrottled", "message": "Too many requests." } });
-            responses.push(json!({ "id": id, "status": 429, "body": busy }));
-            continue;
-        }
-        let method = match item["method"].as_str() {
-            Some("GET") => Method::Get,
-            Some("POST") => Method::Post,
-            Some("PATCH") => Method::Patch,
-            Some("PUT") => Method::Put,
-            Some("DELETE") => Method::Delete,
-            _ => return refused(400, "BadRequest", "Unknown method."),
+    for (place, item) in requests.iter().enumerate() {
+        let Some(request) = item_of(item) else { return refused(400, "BadRequest", "Unknown method.") };
+        let answer = if state.at_once.is_some_and(|at_once| place >= at_once) {
+            let reason = "Application is over its MailboxConcurrency limit.";
+            Response {
+                retry_after: Some(Duration::from_secs(1)),
+                ..respond(refused(429, "ApplicationThrottled", reason))
+            }
+        } else {
+            answer_item(state, &request)
         };
-        let mut request = Request::new(method, format!("{ROOT}{}", item["url"].as_str().unwrap_or_default()));
-        if let Some(body) = item.get("body") {
-            request = request.body("application/json", body.to_string());
+        let mut headers = json!({ "Content-Type": JSON });
+        if let Some(retry_after) = answer.retry_after {
+            headers["Retry-After"] = json!(retry_after.as_secs().to_string());
         }
-        let answer = answer(state, &request);
-        let mut response = json!({ "id": id, "status": answer.status, "headers": { "Content-Type": JSON } });
+        let mut response = json!({ "id": item["id"], "status": answer.status, "headers": headers });
         if let Ok(body) = serde_json::from_slice::<Value>(&answer.body) {
             response["body"] = body;
         }
@@ -393,4 +430,47 @@ fn batch(state: &mut State, body: &[u8]) -> Reply {
     }
     responses.reverse();
     ok(json!({ "responses": responses }))
+}
+
+/// What a request within a batch is answered: what fails it, or what it would be on its own.
+fn answer_item(state: &mut State, request: &Request) -> Response {
+    match failing::meet(&mut state.failures, &request.url, true) {
+        Some(met) => {
+            if met.done {
+                answer(state, request);
+            }
+            met.answer.unwrap_or_else(|_| respond(refused(504, "GatewayTimeout", "Outlook didn't answer in time.")))
+        }
+        None => answer(state, request),
+    }
+}
+
+/// The request `item` of a batch is.
+fn item_of(item: &Value) -> Option<Request> {
+    let method = match item["method"].as_str()? {
+        "GET" => Method::Get,
+        "POST" => Method::Post,
+        "PATCH" => Method::Patch,
+        "PUT" => Method::Put,
+        "DELETE" => Method::Delete,
+        _ => return None,
+    };
+    let request = Request::new(method, format!("{ROOT}{}", item["url"].as_str().unwrap_or_default()));
+    Some(match item.get("body") {
+        Some(body) => request.body("application/json", body.to_string()),
+        None => request,
+    })
+}
+
+/// The method and path of `request`, without its query, or those of each request of a batch.
+pub(super) fn paths(request: &Request) -> Vec<String> {
+    let written = |request: &Request| {
+        let path = request.url.strip_prefix(ROOT).unwrap_or(&request.url);
+        format!("{:?} {}", request.method, path.split('?').next().unwrap_or_default())
+    };
+    if !request.url.ends_with("/$batch") {
+        return vec![written(request)];
+    }
+    let batch: Value = serde_json::from_slice(&request.body).unwrap();
+    batch["requests"].as_array().unwrap().iter().filter_map(item_of).map(|item| written(&item)).collect()
 }

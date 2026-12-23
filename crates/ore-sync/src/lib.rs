@@ -28,9 +28,11 @@ pub mod quota;
 mod session;
 mod sign_in;
 pub mod smtp;
+mod standing;
 mod syncing;
 mod transport;
 mod watch;
+mod web;
 
 pub use calendar::{CalendarSession, CallError, EventsRead, Next};
 pub use credentials::{Credentials, RefreshToken};
