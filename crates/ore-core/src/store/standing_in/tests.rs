@@ -247,6 +247,27 @@ fn what_the_person_did_to_a_stand_in_is_done_to_its_servers_copy() {
     }
 }
 
+/// The server kept a copy of its own after all, or an earlier try to file one was made whose answer
+/// never came: filed again, there would be two in its Sent.
+#[test]
+fn a_copy_its_server_lists_before_ore_files_it_is_filed_no_more() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    let sent = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
+    assert_eq!(store.sent_copy(id).unwrap().filed_as, Some(sent));
+
+    let theirs = Header {
+        subject: "Lunch".to_owned(),
+        flags: Flags::SEEN,
+        message_id: Some("<abc@home.example>".to_owned()),
+        ..header("Sent/1", &["Sent"], 6)
+    };
+    store.apply_changes(HOME, read_to_now(SyncScope::Mailbox(name("Sent")), vec![theirs])).unwrap();
+    assert_eq!(filed_in(&store, HOME, "Sent"), [named(&store, HOME, "Sent/1")], "once here too");
+    assert_eq!(store.sent_copy(id), None);
+    assert_eq!(store.file_due(at(60)), [], "and nothing to file");
+}
+
 #[test]
 fn a_stand_in_deleted_for_good_is_filed_on_no_server() {
     let mut store = filing();

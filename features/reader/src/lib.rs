@@ -479,6 +479,19 @@ impl Reader {
         open_conversation::step(&mut self.conversation, event)
     }
 
+    /// Calls each message it knows something of as `now` calls it: one that gave way to another goes
+    /// on showing as it did, under that one's id (`MailStore::goes_on_as`).
+    pub fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        self.conversation = self.conversation.renamed(&now);
+        self.opened = self.opened.drain().map(|(message, opened)| (now(message), opened)).collect();
+        self.untrimmed = self.untrimmed.drain().map(&now).collect();
+        self.remote_images = self.remote_images.drain().map(&now).collect();
+        self.chat.rename(&now);
+        self.transcript.rename(&now);
+        self.summary.rename(&now);
+        self.translations.rename(&now);
+    }
+
     /// Lets the message it shows rest where it came to: shown anew, as when the window turns back
     /// to the mail, it shows in place rather than coming in again.
     pub fn rest(&mut self) {

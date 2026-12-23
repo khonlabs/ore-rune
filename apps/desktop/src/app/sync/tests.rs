@@ -26,7 +26,7 @@ use ore_ui::format;
 use rune::{Key, Runtime};
 
 use super::watching::Watcher;
-use super::{Providers, Revoker, Servers, demo};
+use super::{Providers, Revoker, Servers, demo, reached_since};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
@@ -963,6 +963,19 @@ fn a_message_open_in_another_tab_is_open_there_still_once_its_server_says_it_ane
     assert_ne!(m1, before);
     rt.update(|app, _| app.show_tab(left));
     assert_eq!(rt.state.selection.open(), Some(m1));
+}
+
+/// Stamps from before the clock was set back are later than any now: taken at their word, what failed
+/// would wait for the clock to pass them, or be asked for again at once each time it fails.
+#[test]
+fn a_server_is_reached_since_it_failed_as_far_as_the_clock_tells() {
+    let at = |minute: i64| Timestamp::from_second(1_796_428_800 + minute * 60).unwrap();
+    let now = at(10);
+    assert!(!reached_since(at(5), None, now));
+    assert!(!reached_since(at(5), Some(at(4)), now) && !reached_since(at(5), Some(at(5)), now));
+    assert!(reached_since(at(5), Some(at(6)), now));
+    assert!(reached_since(at(90), Some(at(4)), now) && reached_since(at(90), None, now), "it failed long ago");
+    assert!(!reached_since(at(5), Some(at(90)), now), "it was reached before it failed, for all that tells");
 }
 
 #[test]

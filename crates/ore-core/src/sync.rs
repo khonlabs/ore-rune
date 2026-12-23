@@ -494,12 +494,15 @@ impl Pass {
             // One batch of older mail at a time: the person asks again for more.
             | (Job::Read { read: Read::Back(_), .. }, Event::Synced { .. }) => None,
             (Job::Read { read: Read::On(scope), relisted }, Event::Synced { more: true }) => {
-                // Each scope has given its newest: however much this one has left to say, what is to
-                // be handed over waits for it no longer.
-                if self.plan.is_empty() {
+                // However much the scope has left to say, what the person asked for meanwhile comes
+                // before the rest of it: the older mail they scrolled to, and, once each scope has
+                // given its newest, what is to be handed over.
+                let is_asked = |job: &&Job| matches!(job, Job::Read { read: Read::Back(_), .. });
+                let asked = self.plan.iter().take_while(is_asked).count();
+                if self.plan.len() == asked {
                     self.order = Order::HandOverFirst;
                 }
-                self.plan.push_front(Job::Read { read: Read::On(scope.clone()), relisted: *relisted });
+                self.plan.insert(asked, Job::Read { read: Read::On(scope.clone()), relisted: *relisted });
                 None
             }
             (Job::Read { read, relisted: false }, Event::Unlisted) => {

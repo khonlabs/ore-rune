@@ -126,6 +126,12 @@ impl Provider {
         }
     }
 
+    /// Whether the account's server calls a message by the mailbox it is in, as IMAP does, so that one
+    /// moved goes from the one and comes to the other under a name of its own there.
+    pub fn names_by_mailbox(&self) -> bool {
+        matches!(self, Self::Icloud(_) | Self::Imap(_))
+    }
+
     /// Whether the account's server keeps in its Trash what Ore asks it to delete for good, until
     /// it empties that itself, as Gmail does: Ore isn't let to delete a message there at once.
     pub fn keeps_deleted(&self) -> bool {

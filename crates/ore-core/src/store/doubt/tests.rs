@@ -289,6 +289,37 @@ fn mail_ore_was_found_to_lack_arrives_when_it_came_since_the_account_was_first_r
     assert_eq!(applied.arrived, [named(&store, WORK, "since")], "the other was there all along");
 }
 
+/// A search says a message is there, not that it came: reading it by its name tells that, whichever
+/// of them brings it.
+#[test]
+fn mail_ore_was_found_to_lack_that_a_search_brings_first_arrives_once_it_is_read() {
+    let mut store = listed();
+    let read =
+        |mail| ChangeSet { came: Some(Vec::new()), cursor: Some(cursor("A")), ..upserts(SyncScope::Account, mail) };
+    store.apply_changes(WORK, read(vec![header("newest", &["INBOX"], 5)])).unwrap();
+    let missed = || header("missed", &["INBOX"], 6);
+    let survey = Survey {
+        standings: [header("newest", &["INBOX"], 5), missed()].iter().map(standing).collect(),
+        lacking: vec![missed().reference],
+        ..Survey::default()
+    };
+    store.doubt_unlike(WORK, &survey, at(10));
+
+    let cursors = Cursors::from([(SyncScope::Account, cursor("A"))]);
+    let brought = store.take_thread(WORK, &cursors, vec![upserts(SyncScope::Account, vec![missed()])]).unwrap();
+    let id = named(&store, WORK, "missed");
+    assert_eq!(brought, [id]);
+
+    let due = store.requests_due(WORK).unwrap();
+    assert_eq!(store.claim_doubtful(WORK, due), [missed().reference], "it is read all the same");
+    let applied = store.apply_changes(WORK, upserts(SyncScope::Account, vec![missed()])).unwrap();
+    assert_eq!((applied.inserted, applied.arrived), (Vec::new(), vec![id]));
+    store.answer_doubtful(WORK, &[missed().reference], &done(), due);
+
+    let said = ChangeSet { came: Some(vec![missed().reference]), ..read(vec![missed()]) };
+    assert_eq!(store.apply_changes(WORK, said).unwrap().arrived, [], "once, whatever says so later");
+}
+
 #[test]
 fn messages_in_doubt_are_asked_for_a_few_at_a_time() {
     let mut store = listed();

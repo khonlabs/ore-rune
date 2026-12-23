@@ -51,11 +51,13 @@ impl MailStore {
             if self.is_theirs(message) || !self.lies_in(message, MailboxRole::Inbox) {
                 continue;
             }
-            let members = self.threads.members(message.thread).iter();
+            let thread = message.thread;
+            let members = self.threads.members(thread).iter();
             let snoozed: Vec<MessageId> = members.copied().filter(|id| self.snoozes.contains_key(id)).collect();
             for id in snoozed {
                 self.bring_back(id, now);
             }
+            self.forget_snoozed(thread);
         }
     }
 
@@ -92,9 +94,13 @@ impl MailStore {
     /// Ends message `id`'s snooze once it is back in its inbox, or thrown away: done elsewhere, on
     /// another device or the server's own page, the person has seen to it already.
     pub(super) fn end_snooze_if_filed(&mut self, id: MessageId) {
-        let filed = |message| self.lies_in(message, MailboxRole::Inbox) || self.is_discarded(message);
-        if self.snoozes.contains_key(&id) && self.message(id).is_some_and(filed) {
+        let filed = |message: &&Message| self.lies_in(message, MailboxRole::Inbox) || self.is_discarded(message);
+        if !self.snoozes.contains_key(&id) {
+            return;
+        }
+        if let Some(thread) = self.message(id).filter(filed).map(|message| message.thread) {
             self.set_snooze(id, None);
+            self.forget_snoozed(thread);
         }
     }
 

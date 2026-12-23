@@ -107,7 +107,7 @@ pub(super) fn perform<D: Dial>(
         let Some(folder) = places.folder(&mailbox) else { continue };
         let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else { continue };
         let validity = selected.uid_validity;
-        let set = UidSet::of(names.iter().filter(|name| name.validity == validity).map(|name| name.uid));
+        let set = UidSet::of(Name::uids(&names, validity));
         if set.is_empty() {
             continue;
         }

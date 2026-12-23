@@ -34,6 +34,11 @@ impl Name {
     pub fn reference(&self) -> RemoteRef {
         RemoteRef::new(format!("{}:{}:{}", self.mailbox, self.validity, self.uid))
     }
+
+    /// The UIDs of those of `names`, names of one mailbox, that hold while it is under `validity`.
+    pub fn uids(names: &[Self], validity: u32) -> Vec<u32> {
+        names.iter().filter(|name| name.validity == validity).map(|name| name.uid).collect()
+    }
 }
 
 /// How far a mailbox has been read: the UIDVALIDITY it was read under, the UID new mail is looked

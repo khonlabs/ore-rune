@@ -34,8 +34,8 @@ use ore_core::{AccountId, Action, DeedId, MailStore, MessageId, Scope, ThreadId,
 use ore_ui::format;
 use rune::{Tx, WakeKey};
 
-use super::Syncs;
 use super::searching::Job;
+use super::{Syncs, reached_since};
 use crate::App;
 use crate::app::history::ChangeId;
 
@@ -377,8 +377,7 @@ impl Threads {
     /// Sync last reached `account`'s server `at` then: what failed before may be asked about again at
     /// `now`, in the order each has waited long enough.
     fn reached(&mut self, account: AccountId, at: Timestamp, now: Timestamp) {
-        // Failed later than now, it did so before the clock was set back.
-        if self.unreached.get(&account).is_some_and(|&since| at <= since && since <= now) {
+        if self.unreached.get(&account).is_some_and(|&since| !reached_since(since, Some(at), now)) {
             return;
         }
         self.unreached.remove(&account);
@@ -476,13 +475,14 @@ impl Threads {
 
 impl Syncs {
     /// When, by the window's clock at `now`, the next conversation may be asked about, of an account
-    /// whose server is asked at all: one waiting for its turn, or one that failed before.
+    /// whose server is asked at all: one waiting for its turn, or, while sync stands where it reached
+    /// the server, one that failed before. A full pass under way ends with its own wake.
     fn next_lookup(&self, now: f64) -> Option<f64> {
         let at = format::now();
         let asked = self.lines.iter().filter(|(_, line)| line.syncing.state().waits_for_sign_in().is_none());
-        let due = asked.flat_map(|(&account, _)| {
-            let again =
-                self.threads.due_again(account).map(|again| now + at.duration_until(again).as_secs_f64().max(0.0));
+        let due = asked.flat_map(|(&account, line)| {
+            let again = line.syncing.state().synced_at().and_then(|_| self.threads.due_again(account));
+            let again = again.map(|again| now + at.duration_until(again).as_secs_f64().max(0.0));
             self.threads.due(account).into_iter().chain(again)
         });
         due.min_by(f64::total_cmp)

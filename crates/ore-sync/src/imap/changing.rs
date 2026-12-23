@@ -37,7 +37,7 @@ pub(super) fn perform<D: Dial>(
     for (mailbox, names) in by_mailbox {
         let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else { continue };
         let validity = selected.uid_validity;
-        let set = UidSet::of(names.iter().filter(|name| name.validity == validity).map(|name| name.uid));
+        let set = UidSet::of(Name::uids(&names, validity));
         if set.is_empty() {
             continue;
         }
@@ -145,11 +145,12 @@ pub(super) fn move_to<D: Dial>(
 ) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
     let mut renamed = Vec::new();
     if copies.retried && !link.offers("MOVE")? {
-        let copied = copied_before(link, from, &set, to, &mut copies.taken)?;
+        let copied = copied_before(link, from, &set, to, &copies.taken)?;
         if !copied.is_empty() {
             let done = UidSet::of(copied.iter().map(|(uid, _)| *uid));
             link.select(from, Choose::AsItWas)?;
             link.run(|client| client.uid_expunge(&done))?;
+            copies.taken.extend(copied.iter().map(|(_, copy)| copy.uid));
             let named =
                 copied.into_iter().map(|(uid, copy)| (Name::new(from, validity, uid).reference(), copy.reference()));
             renamed.extend(named);
@@ -169,15 +170,15 @@ pub(super) fn move_to<D: Dial>(
 }
 
 /// The messages of `set` in `from` that have a copy in `to` already, of the same Message-ID and
-/// size: each with its copy's name, added to `taken`, which none is found among. The size tells a
-/// copy from another message of that id, as a note to oneself has one in Sent and one that came. One
-/// without a Message-ID can't be told apart, and isn't among them.
+/// size: each with its copy's name, a copy of its own that isn't among those `taken` already. The size
+/// tells a copy from another message of that id, as a note to oneself has one in Sent and one that
+/// came. One without a Message-ID can't be told apart, and isn't among them.
 fn copied_before<D: Dial>(
     link: &mut Link<D>,
     from: &RemoteMailboxId,
     set: &UidSet,
     to: &RemoteMailboxId,
-    taken: &mut HashSet<u32>,
+    taken: &HashSet<u32>,
 ) -> Result<Vec<(u32, Name)>, ServerError> {
     link.select(from, Choose::AsItWas)?;
     let originals = identified(link, set)?;
@@ -185,12 +186,12 @@ fn copied_before<D: Dial>(
         return Ok(Vec::new());
     }
     let Some(target) = link.open(to, Choose::AsItWas)? else { return Ok(Vec::new()) };
-    let mut copied = Vec::new();
+    let mut copied: Vec<(u32, Name)> = Vec::new();
     for original in originals {
         let same = with_message_id(link, &original.message_id)?;
-        let is_copy = |found: &&Identified| found.size == original.size && !taken.contains(&found.uid);
+        let is_taken = |uid| taken.contains(&uid) || copied.iter().any(|(_, copy)| copy.uid == uid);
+        let is_copy = |found: &&Identified| found.size == original.size && !is_taken(found.uid);
         if let Some(copy) = same.iter().rev().find(is_copy) {
-            taken.insert(copy.uid);
             copied.push((original.uid, Name::new(to, target.uid_validity, copy.uid)));
         }
     }

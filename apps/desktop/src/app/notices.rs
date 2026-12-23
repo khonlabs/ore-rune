@@ -4,7 +4,7 @@
 //! A change's notice closes on its own once it has been up a while, though not while the pointer
 //! rests on it or the window is hidden, and the next change's takes its place. A message's being
 //! sent is told for as long as it is held, which the app ends; a problem stays until the person
-//! closes it. rune-kit's [`ToastStack`] keeps the time. A notice is said where
+//! closes it, and those that come up together are told of as one. rune-kit's [`ToastStack`] keeps the time. A notice is said where
 //! it comes up, a clock at hand or not, and shows from the next poll, which runs before the frame
 //! that follows draws.
 
@@ -93,7 +93,7 @@ impl Notices {
             self.step(ToastEvent::Page { page, now });
         }
         let said = !self.said.is_empty();
-        for notice in std::mem::take(&mut self.said) {
+        for notice in told_together(std::mem::take(&mut self.said)) {
             let (key, secs) = (notice.kind().to_owned(), notice.secs());
             self.step(ToastEvent::Shown { key, options: notice, secs, now });
         }
@@ -200,6 +200,27 @@ pub(crate) fn what_changed(store: &MailStore, action: &Action, counted: Counted)
         | Action::DeleteForever => return None,
     };
     Some(if one { format!("Moved to {to}") } else { format!("Moved {counted} to {to}") })
+}
+
+/// `said` with the problems in it as one notice: as each takes the place of the last, those that came
+/// up together would leave the person the last alone.
+fn told_together(said: Vec<Notice>) -> Vec<Notice> {
+    let mut told: Vec<Notice> = Vec::with_capacity(said.len());
+    for notice in said {
+        let before = told.iter_mut().find_map(|told| match told {
+            Notice::Problem(whys) => Some(whys),
+            _ => None,
+        });
+        match (notice, before) {
+            (Notice::Problem(why), Some(whys)) if whys.contains(&why) => {}
+            (Notice::Problem(why), Some(whys)) => {
+                whys.push(' ');
+                whys.push_str(&why);
+            }
+            (notice, _) => told.push(notice),
+        }
+    }
+    told
 }
 
 #[cfg(test)]

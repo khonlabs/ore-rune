@@ -283,6 +283,28 @@ fn mail_shown_late_is_listed_by_the_next_pass() {
     assert_eq!(held.subjects(), ["Note 3", "Note 2", "Note 1"]);
 }
 
+/// A message read past lies among mail Ore knows: found, it may be old mail unmarked for deletion as
+/// well as mail that came and wasn't shown.
+#[test]
+fn of_the_mail_read_past_only_what_was_received_since_is_said_to_have_come() {
+    let (server, mut held) = read_through(4);
+    let mut session = server.session();
+    let received = |held: &Held, uid| held.messages[&named("INBOX", 101, uid)].received;
+    held.state.progress.new_since = Some(received(&held, 3));
+    server.set_flags("INBOX", 2, &["\\Deleted"]);
+    server.set_flags("INBOX", 4, &["\\Deleted"]);
+    held.sync(&mut session, &scope("INBOX"));
+    server.set_flags("INBOX", 2, &[]);
+    server.set_flags("INBOX", 4, &[]);
+    server.deliver("INBOX", &note(5), &[]);
+
+    let changes = held.sync(&mut session, &scope("INBOX"));
+    assert_eq!(uids(&changes.upserts), [5, 2, 4]);
+    let came = Some(vec![named("INBOX", 101, 5), named("INBOX", 101, 4)]);
+    assert_eq!(changes.came, came, "the older one was there all along");
+    assert_eq!(held.sync(&mut session, &scope("INBOX")).came, None, "nothing was missing");
+}
+
 #[test]
 fn mail_deleted_for_good_here_isnt_missed() {
     let (server, held) = read_through(2);
@@ -476,6 +498,21 @@ fn messages_of_a_mailbox_the_server_fails_to_read_dont_vanish() {
     server.break_mailbox("INBOX");
     let refetched = server.session().refetch(&[named("INBOX", 101, 1)]);
     assert!(matches!(refetched, Err(ServerError::Refused(_))), "{refetched:?}");
+}
+
+#[test]
+fn a_message_the_server_has_and_wont_say_what_it_is_doesnt_vanish() {
+    let (server, _) = read_through(3);
+    server.trouble("INBOX", 2, Some(Trouble::Refused));
+    server.expunge("INBOX", 3);
+    let mut session = server.session();
+    let names = [1, 2, 3].map(|uid| named("INBOX", 101, uid));
+    for asked in [&names[..], &names[1..2]] {
+        let refetched = session.refetch(asked);
+        assert!(matches!(refetched, Err(ServerError::Refused(_))), "{refetched:?}");
+    }
+    let sets = session.refetch(&[names[0].clone(), names[2].clone()]).unwrap();
+    assert_eq!((uids(&sets[0].upserts), &sets[0].vanished[..]), (vec![1], &names[2..]), "asked of without it");
 }
 
 #[test]

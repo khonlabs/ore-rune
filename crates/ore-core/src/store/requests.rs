@@ -335,7 +335,7 @@ impl MailStore {
     /// Message `id`'s server made the change it was asked, giving the message `renamed` as its new
     /// name if it did. When the server's word on it under that name came meanwhile, that stands
     /// for it, and the message it came as goes.
-    fn made(&mut self, account: AccountId, id: MessageId, renamed: Option<RemoteRef>) {
+    pub(super) fn made(&mut self, account: AccountId, id: MessageId, renamed: Option<RemoteRef>) {
         let Some(copy) = self.servers.copy(id).cloned() else { return };
         let waiting = self.waiting_change(id);
         let placed = self.base_on(id, &copy);
@@ -352,6 +352,17 @@ impl MailStore {
         self.keep_copy(account, id, copy);
         self.journal.messages.insert(id);
         self.show_over(id, waiting);
+    }
+
+    /// Whether `account`'s message `id`, which its server no longer has where it was, may have been
+    /// moved from there at Ore's asking, on a server that names it anew where it went.
+    pub(super) fn may_have_moved(&self, account: AccountId, id: MessageId) -> bool {
+        self.account(account).is_some_and(|account| account.provider.names_by_mailbox())
+            && self
+                .servers
+                .requests
+                .get(&id)
+                .is_some_and(|request| request.change.refile.is_some() && request.stage.may_be_done())
     }
 
     /// Drops message `id`'s request, which its server won't make: it shows again what the server

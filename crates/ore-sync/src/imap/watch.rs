@@ -27,6 +27,12 @@ use crate::{Unwatched, Watch, WatchHandle};
 /// How long a quiet wait lasts before it is renewed: well inside the 30 minutes a server waits on
 /// a client that says nothing, and short enough for the routers that forget a quiet connection.
 const RENEW: Duration = Duration::from_secs(9 * 60);
+/// How long a watch that asks as well as waits lets pass before it looks at whether it is wanted
+/// sooner than it was: soon enough that a person coming back to Ore finds it asking as they look.
+pub(super) const STRETCH: Duration = Duration::from_secs(1);
+/// How many times as long as another watch waits between questions one of folders does: what comes to
+/// the Inbox it is told of.
+const TURNS: u32 = 2;
 
 /// A watch of an IMAP account's folders, reached through `D`.
 pub struct ImapWatch<D: Dial> {
@@ -91,14 +97,27 @@ fn follow<S: Private + Wait>(
     client.examine(inbox.as_str().as_bytes()).map_err(failure)?;
     let scope = SyncScope::Mailbox(inbox);
     news(scope.clone());
+    // Since the others were last looked at: an Inbox that keeps having news doesn't put it off.
+    let mut waited = Duration::ZERO;
+    let left = |waited: Duration| handle.left(waited / TURNS).map(|left| left.saturating_mul(TURNS));
     while !handle.is_stopped() {
-        let wait = if others.at_once { handle.pace().wait() * 2 } else { RENEW };
-        let heard = client.idle(wait).map_err(failure)?;
+        let heard = if others.at_once {
+            client.idle_while(|| {
+                let stretch = left(waited)?.min(STRETCH);
+                waited += stretch;
+                Some(stretch)
+            })
+        } else {
+            client.idle(RENEW)
+        };
+        let heard = heard.map_err(failure)?;
         if heard.iter().any(is_news) {
             news(scope.clone());
         }
-        let left = heard.iter().any(|data| matches!(data, Data::Expunge(_)));
-        if left || (others.at_once && heard.is_empty()) {
+        let went = heard.iter().any(|data| matches!(data, Data::Expunge(_)));
+        let is_due = others.at_once && left(waited).is_none();
+        if (went || is_due) && handle.ask() {
+            waited = Duration::ZERO;
             let looked = others.look(client)?;
             looked.changed.into_iter().for_each(&mut *news);
             if looked.meanwhile.iter().any(is_news) {

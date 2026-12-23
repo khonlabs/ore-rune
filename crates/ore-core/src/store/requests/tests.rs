@@ -1,7 +1,7 @@
 use crate::request::HOLD;
 use crate::{
-    AccountId, Action, Call, Change, ChangeSet, Deletion, Flags, MailIntent, MailStore, MailboxId, MessageId, Outcome,
-    Refile, RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope, Work,
+    AccountId, Action, Call, Change, ChangeSet, Deletion, Flags, Header, MailIntent, MailStore, MailboxId, MessageId,
+    Outcome, Refile, RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope, Work,
 };
 
 use crate::store::sync::tests::{
@@ -308,7 +308,7 @@ fn a_try_that_fails_for_a_reason_that_passes_is_made_again_later_as_a_retry() {
 fn an_answer_to_what_a_message_is_no_longer_asked_is_let_be() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::Archive, &[one], 0);
+    act(&mut store, Action::Flag(true), &[one], 0);
     let calls = store.claim(HOME, at(5));
     store.answer(&calls[0], Outcome::Later, at(6));
     let waiting = store.request(one).cloned();
@@ -340,6 +340,58 @@ fn the_servers_word_on_a_moved_message_may_have_come_before_its_answer() {
     assert_eq!(store.message(one).unwrap().flags, Flags::empty(), "as the server has it");
     let archive = mailbox(&store, HOME, "Archive");
     assert_eq!(store.messages_in(Scope::Mailbox(archive)).as_ref(), &[one]);
+}
+
+/// A server that calls a message by the mailbox it is in says only that it is gone from there, whether
+/// or not Ore's own move took it: the answer to that was lost.
+#[test]
+fn a_message_whose_move_may_have_been_made_is_looked_for_where_it_went() {
+    let archive = || SyncScope::Mailbox(name("Archive"));
+    let until = at(3_600);
+    let gone_from_inbox = || {
+        let mut store = synced();
+        let one = named(&store, HOME, "1");
+        act(&mut store, Action::Snooze { until }, &[one], 0);
+        let calls = store.claim(HOME, at(5));
+        store.answer(&calls[0], Outcome::Later, at(6));
+        let gone = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(inbox()) };
+        store.apply_changes(HOME, gone).unwrap();
+        assert_eq!(shown_in(&store, one), [mailbox(&store, HOME, "Archive")]);
+        assert_eq!(store.claim(HOME, at(3_000)), [], "there is nothing left to move");
+        (store, one)
+    };
+
+    let (mut store, one) = gone_from_inbox();
+    let renamed = Header { message_id: Some("<1@example.com>".to_owned()), ..header("Archive/7", &["Archive"], 10) };
+    let found = ChangeSet { upserts: vec![renamed], vanished: vec![reference("1")], ..ChangeSet::new(archive()) };
+    let applied = store.apply_changes(HOME, found).unwrap();
+    assert_eq!((applied.inserted, applied.arrived), (Vec::new(), Vec::new()), "no other message");
+    assert_eq!(store.message_named(HOME, &reference("Archive/7")), Some(one));
+    assert_eq!(store.snoozed_until(one), Some(until), "to come back at its time all the same");
+
+    let (mut store, one) = gone_from_inbox();
+    let not_there = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(archive()) };
+    store.apply_changes(HOME, not_there).unwrap();
+    assert!(store.message(one).is_none(), "deleted elsewhere, then");
+}
+
+/// Never asked, the move can't be why it is gone; and Gmail calls a message the same wherever it is.
+#[test]
+fn a_message_gone_that_ore_never_moved_goes() {
+    let mut store = synced();
+    let one = named(&store, HOME, "1");
+    act(&mut store, Action::Archive, &[one], 0);
+    store.apply_changes(HOME, ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(inbox()) }).unwrap();
+    assert!(store.message(one).is_none());
+
+    let w1 = named(&store, WORK, "w1");
+    act(&mut store, Action::Archive, &[w1], 0);
+    let calls = store.claim(WORK, at(5));
+    store.answer(&calls[0], Outcome::Later, at(6));
+    store
+        .apply_changes(WORK, ChangeSet { vanished: vec![reference("w1")], ..ChangeSet::new(SyncScope::Account) })
+        .unwrap();
+    assert!(store.message(w1).is_none());
 }
 
 #[test]

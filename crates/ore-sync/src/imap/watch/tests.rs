@@ -106,6 +106,40 @@ fn what_changes_in_another_mailbox_is_news_where_the_server_says_how_all_stand_a
     assert_eq!(watch(&server).0, [scope("INBOX")], "asked of each in turn, it waits for the next pass");
 }
 
+/// Each thing the Inbox says ends the wait it is said in: counted from there, a look at the others
+/// would never come due while it has much to say.
+#[test]
+fn a_busy_inbox_doesnt_put_off_the_look_at_the_others() {
+    let server = TestServer::new().offering("LIST-STATUS");
+    server.while_idle((0..6).map(|n| Idle::Deliver { mailbox: "INBOX", source: note(n) }));
+    let mut heard = Vec::new();
+    watching(&server).watch(&WatchHandle::new(Pace::every(Duration::from_secs(2))), &mut |scope| {
+        if heard.is_empty() {
+            server.deliver("Sent", &note(9), &[]);
+        }
+        heard.push(scope);
+    });
+    let inbox = || scope("INBOX");
+    assert_eq!(heard[..6], [inbox(), inbox(), inbox(), inbox(), inbox(), scope("Sent")]);
+}
+
+#[test]
+fn a_person_back_at_ore_has_the_others_looked_at_at_once() {
+    let server = TestServer::new().offering("LIST-STATUS");
+    server.while_idle([Idle::Deliver { mailbox: "INBOX", source: note(1) }, Idle::Quiet]);
+    // A pace at which it never comes to look in its turn.
+    let handle = WatchHandle::new(Pace::every(Duration::MAX));
+    let mut heard = Vec::new();
+    watching(&server).watch(&handle, &mut |scope| {
+        heard.push(scope);
+        if heard.len() == 2 {
+            server.deliver("Sent", &note(2), &[]);
+            handle.set_pace(Pace::CLOSE);
+        }
+    });
+    assert_eq!(heard, ["INBOX", "INBOX", "Sent"].map(scope));
+}
+
 #[test]
 fn mail_that_comes_while_the_other_mailboxes_are_looked_at_isnt_missed() {
     let server = TestServer::new().offering("LIST-STATUS");

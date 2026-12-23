@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 
 use super::{MailStore, Seen, StoreError, Undo};
-use crate::{AccountId, Action, MailIntent, MessageId};
+use crate::{AccountId, Action, MailIntent, MessageId, ThreadId};
 
 /// Names a [`Deed`]: each comes after those done before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -113,6 +113,18 @@ impl MailStore {
     pub fn forget_deed(&mut self, id: DeedId) {
         if self.deeds.kept.remove(&id).is_some() {
             self.journal.deeds.insert(id);
+        }
+    }
+
+    /// Forgets that conversation `thread` was snoozed: back in the inbox before its time, it leaves
+    /// what comes of it there too.
+    pub(super) fn forget_snoozed(&mut self, thread: ThreadId) {
+        let snoozed = self.deeds().filter(|(_, deed)| matches!(deed.action, Action::Snooze { .. })).map(|(id, _)| id);
+        let its = |id: &DeedId| {
+            self.done_to(*id).and_then(|message| self.message(message)).is_some_and(|message| message.thread == thread)
+        };
+        for id in snoozed.filter(its).collect::<Vec<DeedId>>() {
+            self.forget_deed(id);
         }
     }
 

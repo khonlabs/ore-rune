@@ -174,9 +174,11 @@ fn mail_read_past_is_listed_once_gmail_shows_it() {
     server.trouble(ALL_MAIL, 1, None);
     server.trouble(TRASH, 1, None);
     held.state.let_go.insert(in_trash(1));
+    held.state.progress.new_since = Some(held.messages[&in_all_mail(2)].received);
     let changes = held.sync(&mut session, &SyncScope::Account);
     let listed: Vec<_> = changes.upserts.iter().map(|header| &header.reference).collect();
     assert_eq!(listed, [&in_all_mail(1)], "what was deleted for good here stays gone");
+    assert_eq!(changes.came, Some(Vec::new()), "there before the account was first read");
 }
 
 #[test]
@@ -353,4 +355,16 @@ fn messages_of_a_folder_gmail_fails_to_read_dont_vanish() {
     server.break_mailbox(ALL_MAIL);
     let refetched = session.refetch(&[in_all_mail(3)]);
     assert!(matches!(refetched, Err(ore_core::ServerError::Refused(_))), "{refetched:?}");
+}
+
+#[test]
+fn a_message_gmail_has_and_wont_say_what_it_is_doesnt_vanish() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    session.mailboxes().unwrap();
+    server.trouble(ALL_MAIL, 3, Some(Trouble::Refused));
+    let refetched = session.refetch(&[in_all_mail(2), in_all_mail(3)]);
+    assert!(matches!(refetched, Err(ServerError::Refused(_))), "{refetched:?}");
+    let sets = session.refetch(&[in_all_mail(2)]).unwrap();
+    assert_eq!((sets[0].upserts.len(), sets[0].vanished.len()), (1, 0));
 }

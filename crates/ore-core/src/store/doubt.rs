@@ -92,14 +92,23 @@ impl MailStore {
                 let deleted = self.servers.doomed.contains_key(&(account, header.reference.clone()));
                 !deleted && self.servers.named(account, &header.reference).is_none()
             });
-            let references: Vec<RemoteRef> = changes.upserts.iter().map(|header| header.reference.clone()).collect();
             let beside = Doubt::Beside { as_of: cursors.get(&changes.scope).cloned(), scope: changes.scope.clone() };
-            inserted.extend(self.apply_changes(account, changes)?.inserted);
-            for reference in references {
-                if self.servers.named(account, &reference).is_some() {
-                    self.servers.doubts.insert((account, reference), beside.clone());
-                }
+            let names = changes.upserts.iter().map(|header| (account, header.reference.clone()));
+            let doubted: Vec<(NameKey, Option<Doubt>)> =
+                names.map(|key| (key.clone(), self.servers.doubts.remove(&key))).collect();
+            let applied = self.apply_changes(account, changes);
+            for (key, before) in doubted {
+                let is_here = self.servers.named(account, &key.1).is_some();
+                let doubt = match before {
+                    // Found lacking, it is read by its name all the same, which tells whether it came:
+                    // that a search brought it doesn't.
+                    Some(Doubt::Lacking(stage)) if is_here => Some(Doubt::Due(stage)),
+                    _ if is_here => Some(beside.clone()),
+                    before => before,
+                };
+                self.servers.doubts.extend(doubt.map(|doubt| (key, doubt)));
             }
+            inserted.extend(applied?.inserted);
         }
         Ok(inserted)
     }

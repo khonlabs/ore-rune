@@ -23,7 +23,7 @@ use ore_mime::message::{Content, File, ParsedMessage};
 use ore_sync::Session;
 use ore_ui::format;
 
-use super::Stopped;
+use super::{Stopped, reached_since};
 use crate::app::serving::serve;
 use crate::app::wake::Wake;
 
@@ -158,7 +158,7 @@ impl Downloads {
         synced: Option<Timestamp>,
         finished: &mut Finished,
     ) -> Result<(), Stopped> {
-        self.cut_off = self.cut_off.filter(|at| synced <= Some(*at));
+        self.cut_off = self.cut_off.filter(|&at| !reached_since(at, synced, format::now()));
         loop {
             match self.done.try_recv() {
                 Ok(Read::Whole { message, content }) => {

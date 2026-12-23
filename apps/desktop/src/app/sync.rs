@@ -545,6 +545,13 @@ struct Taken {
     refused: Refused,
 }
 
+/// Whether a server sync last reached at `synced` was reached since it failed at `failed`, as far as `now`, read since
+/// both, tells. What the clock was set back from tells nothing: a failure stamped later than `now` is long past, and a
+/// sync stamped so may have been before it.
+fn reached_since(failed: Timestamp, synced: Option<Timestamp>, now: Timestamp) -> bool {
+    failed > now || synced.is_some_and(|synced| failed < synced && synced <= now)
+}
+
 impl App {
     /// This app, its accounts' servers reached through `servers`.
     #[cfg(test)]
@@ -584,9 +591,10 @@ impl App {
         }
         // What couldn't be had for want of its server is asked for again once that is reached.
         let (store, syncs) = (&self.store, &self.syncs);
-        changed |= self.bodies.forget_failed(|message, why, at| {
+        changed |= self.bodies.forget_failed(|message, why, failed| {
             let account = store.message(message).map(|message| message.account);
-            why.stops_all() && account.and_then(|account| syncs.synced_at(account)) > Some(at)
+            let synced = account.and_then(|account| syncs.synced_at(account));
+            why.stops_all() && reached_since(failed, synced, format::now())
         });
         for sourced in polled.sourced {
             changed |= self.sourced(sourced, tx);

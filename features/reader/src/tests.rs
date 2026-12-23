@@ -11,6 +11,7 @@ use ore_ui::{Contrast, PaneStyle, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
+use crate::summary::Summed;
 
 pub(crate) struct Host {
     pub(crate) theme: Theme,
@@ -534,6 +535,22 @@ fn the_reader_shows_the_conversation_messages_it_has_opened_up() {
     assert!(shown.contains(&open));
     let conversation = rt.state.store.conversation(open);
     assert!(shown.iter().all(|id| conversation.contains(id)));
+}
+
+#[test]
+fn what_the_person_did_to_a_message_stays_with_the_one_it_goes_on_as() {
+    let [open, was, is] = [1, 2, 3].map(MessageId);
+    let mut reader = Reader::default();
+    reader.set_opened(was, true);
+    reader.turn_trimmed(was);
+    reader.load_remote_images(was);
+    reader.chat.set_unfold(was, Some(chat::Unfold::Whole));
+    reader.summary = Summary::Gathering { open: was, of: Summed::Message(was) };
+    reader.rename(|message| if message == was { is } else { message });
+    assert_eq!((reader.fold(is, open), reader.fold(was, open)), (Fold::OpenedUp, Fold::Closed));
+    assert!(reader.shows_trimmed(is) && reader.remote_images.contains(&is));
+    assert_eq!(reader.chat.unfold(is), Some(chat::Unfold::Whole));
+    assert_eq!(reader.summary, Summary::Gathering { open: is, of: Summed::Message(is) });
 }
 
 #[test]

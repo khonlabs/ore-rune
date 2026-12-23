@@ -60,6 +60,14 @@ impl Chat {
         self.near.clear();
     }
 
+    /// Calls each message as `now` calls it.
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        self.unfolded = self.unfolded.drain().map(|(message, unfold)| (now(message), unfold)).collect();
+        for message in &mut self.near {
+            *message = now(*message);
+        }
+    }
+
     pub(crate) fn unfold(&self, message: MessageId) -> Option<Unfold> {
         self.unfolded.get(&message).copied()
     }

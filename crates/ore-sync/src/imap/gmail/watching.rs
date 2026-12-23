@@ -16,13 +16,9 @@ use ore_net::stream::Hang;
 
 use super::super::failure::failure;
 use super::super::link::Dial;
-use super::super::watch::{is_news, watch_on};
+use super::super::watch::{STRETCH, is_news, watch_on};
 use super::places::{Folder, Places};
 use crate::{Unwatched, Watch, WatchHandle};
-
-/// How long the watch waits before it looks at whether it is wanted sooner than it was: soon enough
-/// that a person coming back to Ore finds it asking as they look.
-const STRETCH: Duration = Duration::from_secs(1);
 
 /// A watch of a Gmail account on Gmail's IMAP server, reached through `D`.
 pub struct GmailImapWatch<D: Dial> {

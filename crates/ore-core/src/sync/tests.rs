@@ -281,9 +281,9 @@ fn older_mail_asked_for_during_a_pass_is_read_back_once_before_the_other_scopes(
     assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None);
     assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None, "planned once");
     assert!(state.loads_older(&archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(3)), Effect::Sync(inbox()), "the scope read first");
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(4)), Effect::Older(archive()));
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(3)), Effect::Older(archive()), "before the rest");
     assert_eq!(step(&mut state, Event::Older(archive()), at(4)), Effect::None, "being read back already");
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(4)), Effect::Sync(inbox()), "a batch, then on");
     assert_eq!(step(&mut state, Event::Synced { more: false }, at(5)), Effect::Sync(archive()));
     assert!(!state.loads_older(&archive()));
     assert_eq!(step(&mut state, Event::Synced { more: false }, at(6)), Effect::Changed);

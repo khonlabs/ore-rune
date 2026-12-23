@@ -204,8 +204,9 @@ impl MailStore {
         Some(copy)
     }
 
-    /// The person deleted `message` for good: a copy of it Ore was yet to file in Sent on its server
-    /// is filed no more, as it would come back from there.
+    /// The copy Ore was yet to file in Sent on its server of `message`, the one it filed here, is filed
+    /// no more: the person deleted it for good, and it would come back from there, or the server has
+    /// one already, and would have two.
     pub(super) fn leave_unfiled(&mut self, message: MessageId) {
         let unfiled = self.sent_copies.extract_if(.., |_, copy| copy.filed_as == Some(message));
         self.journal.outbox.extend(unfiled.map(|(id, _)| id));

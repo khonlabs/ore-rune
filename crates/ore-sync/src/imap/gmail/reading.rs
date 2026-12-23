@@ -20,7 +20,7 @@ use ore_imap::{Fetch, Selected, UidSet};
 use super::super::link::{Choose, Dial, Link};
 use super::super::names::{Cursor, Name};
 use super::super::outline;
-use super::super::reading::{BATCH, Reread, compare, first_read, list_with, older_batch};
+use super::super::reading::{BATCH, Reread, add_missing, compare, first_read, gone, list_with, older_batch};
 use super::cursor::{AccountCursor, FolderRead};
 use super::places::{Folder, Opening, Places};
 
@@ -160,7 +160,8 @@ pub(super) fn older<D: Dial>(
 /// The messages `references` names, read again, as one change set: each one Gmail has as an
 /// upsert, each one it hasn't as vanished. A name this session never wrote, or of a folder
 /// messages aren't read from, names nothing on the server. A folder they are that won't be chosen
-/// refuses it all: whether it holds them can't be told.
+/// refuses it all, as a message Gmail has and won't say what it is does: whether it holds them can't
+/// be told.
 pub(super) fn refetch<D: Dial>(
     link: &mut Link<D>,
     places: &mut Places,
@@ -175,18 +176,16 @@ pub(super) fn refetch<D: Dial>(
         }
     }
     for (mailbox, names) in by_mailbox {
-        let mut listed = Vec::new();
         if let Some(folder) = places.folder(&mailbox)
             && let Some(selected) = link.open(&mailbox, Choose::Afresh)?
         {
             let validity = selected.uid_validity;
-            let uids: Vec<u32> = names.iter().filter(|name| name.validity == validity).map(|name| name.uid).collect();
-            listed = list(link, places, folder, &mailbox, validity, &uids)?;
+            let listed = list(link, places, folder, &mailbox, validity, &Name::uids(&names, validity))?;
+            changes.vanished.extend(gone(link, validity, &names, &listed)?);
+            changes.upserts.extend(listed);
+        } else {
+            changes.vanished.extend(names.iter().map(Name::reference));
         }
-        let found: HashSet<&RemoteRef> = listed.iter().map(|header| &header.reference).collect();
-        let gone = names.iter().map(Name::reference).filter(|reference| !found.contains(reference));
-        changes.vanished.extend(gone);
-        changes.upserts.extend(listed);
     }
     Ok(changes)
 }
@@ -253,11 +252,8 @@ fn recheck<D: Dial>(
         state.lacks(&reference) && !listed.contains(&reference)
     })?;
     changes.vanished.extend(compared.gone.into_iter().map(named));
-    match list(link, places, pass.folder, &pass.mailbox, validity, &compared.missing) {
-        // Read past for the same reason, most likely: the rest of the pass is none the worse.
-        Err(ServerError::Refused(_)) => {}
-        listed => changes.upserts.extend(listed?),
-    }
+    let missing = list(link, places, pass.folder, &pass.mailbox, validity, &compared.missing);
+    add_missing(changes, missing, &state.progress)?;
     let fetched = Reread::of(&pass.cursor, &pass.selected).fetch(link, &compared.there, "(UID FLAGS X-GM-LABELS)")?;
     let changed: Vec<Rechecked> = fetched.iter().filter_map(Rechecked::of).collect();
     places.learn(link, changed.iter().filter_map(|message| message.labels.as_ref()).flatten())?;

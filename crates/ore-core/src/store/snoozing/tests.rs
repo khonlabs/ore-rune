@@ -252,3 +252,33 @@ fn an_answer_from_someone_else_brings_a_snoozed_conversation_back_as_it_was() {
     assert!(is_read(&store, one) && is_read(&store, two), "the answer is what is unread");
     assert!(!is_read(&store, named(&store, WORK, "w6")));
 }
+
+/// What was done to a conversation is done to the mail of it found later: a snooze that is over isn't.
+#[test]
+fn a_conversation_back_before_its_time_leaves_what_comes_of_it_in_the_inbox() {
+    let earlier = || plans("w0", None, 5);
+    let after = |back: fn(&mut MailStore)| {
+        let (mut store, [one, _]) = snoozed_conversation(3_600);
+        let until = server::at(3_600);
+        let snoozed = store.note_deed(one, Action::Snooze { until }, server::at(30)).unwrap();
+        let read = store.note_deed(one, Action::MarkRead(true), server::at(31)).unwrap();
+        back(&mut store);
+        store.apply_changes(WORK, upserts(SyncScope::Account, vec![earlier()])).unwrap();
+        let found = named(&store, WORK, "w0");
+        store.do_deeds([snoozed, read], &[found], server::at(110));
+        assert!(is_read(&store, found), "the rest of what was done stands");
+        store.snoozed_until(found)
+    };
+    assert_eq!(after(|_| ()), Some(server::at(3_600)), "set aside with the rest");
+    let answered = after(|store| {
+        let answer = vec![plans("w6", Some("w2"), 50)];
+        let applied = store.apply_changes(WORK, upserts(SyncScope::Account, answer)).unwrap();
+        store.wake_answered(&applied.inserted, server::at(100));
+    });
+    assert_eq!(answered, None);
+    let put_back = after(|store| {
+        let back = vec![plans("w1", None, 10), plans("w2", Some("w1"), 20)];
+        store.apply_changes(WORK, upserts(SyncScope::Account, back)).unwrap();
+    });
+    assert_eq!(put_back, None, "moved back to the Inbox on Gmail's own page");
+}

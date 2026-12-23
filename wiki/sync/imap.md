@@ -52,10 +52,12 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   ครั้งต่อไป `UID SEARCH UID <next>:4294967295`; ที่เจอ list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด); จบ pass เทียบสองทาง (`compare`): ชื่อที่ store มีแต่อยู่
   mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มีซึ่งเก่ากว่า oldest>,<oldest>:*` อันที่ไม่อยู่ → vanished, ที่อยู่แต่ Ore ไม่มี →
   list 50 ฉบับใหม่สุดใน pass นั้นเอง (ที่เหลือ pass ถัดไป). ทางที่สองจำเป็นเพราะ cursor เดินหน้าผ่าน UID ไปแล้ว: เมลที่ตอนนั้น server ยังไม่แสดง,
-  ไม่ยอมบอก, หรือติด `\Deleted` อยู่ จะไม่มีวันถูกถามอีก; flag:
+  ไม่ยอมบอก, หรือติด `\Deleted` อยู่ จะไม่มีวันถูกถามอีก. ฉบับที่เจอทางนี้ UID ไม่ใหม่ จึงไม่ใช่ทุกฉบับที่เพิ่งมา: `came` ระบุเฉพาะที่ server ได้รับหลัง
+  `new_since` (`add_missing`) เมลเก่าที่ถูกเอา `\Deleted` ออกจึงไม่ถูกแจ้งเป็นเมลใหม่; flag:
   CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ `ModSeqs::read` (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน; ยังไม่มี หรือเลขถอยหลังอย่าง server
   ที่กู้จาก backup = อ่านทั้งหมด), ไม่มี CONDSTORE อ่านทั้งหมด; mailbox ที่ถูกลบหลัง LIST → ชุดว่าง ให้ LIST ครั้งถัดไปบอก
-- **อ่านใหม่ (`refetch`)** — mailbox ที่หายไป → เมลของมัน vanished; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้
+- **อ่านใหม่ (`refetch`)** — mailbox ที่หายไป → เมลของมัน vanished; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้; ฉบับที่ FETCH ไม่บอก
+  ถูกถามด้วย `UID SEARCH` ก่อนว่ายังอยู่ไหม (`gone`): ไม่บอก ≠ ไม่มี — server ที่อ่านฉบับหนึ่งไม่ออกเคยทำให้ฉบับนั้นหายจาก Ore
 - **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST
   LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED` ที่บอกหมวดของเมล) → `ore_mime::listing::listed`
   (ไฟล์แนบจาก BODYSTRUCTURE, ขนาด base64 นับแบบที่ decode แล้ว); preview จาก `BODY.PEEK[<part>]<0.4096>` (HTML 16384)
@@ -98,7 +100,8 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   FETCH = ข่าวของ `SyncScope::Mailbox(INBOX)`; error → `Failed(failure(error))`; ถูกหยุดระหว่างรอ → `Stopped` ไม่ใช่ error ของ
   connection ที่ถูกวางสาย. connection หนึ่งรอได้ mailbox เดียว: ที่อื่น (`Others`) ดูด้วย STATUS เทียบกับครั้งก่อน เพราะเมลที่ถูกย้ายออกจาก
   Inbox บนอุปกรณ์อื่นหายไปทันทีแต่จะโผล่ที่ใหม่เมื่ออ่านที่นั่น (เดิมรอ full pass ห้านาที) — มี LIST-STATUS (iCloud, Dovecot, Fastmail) →
-  ดูทุก mailbox ทุกสองช่วงของ `Pace` (30/90 s) และทันทีที่มี EXPUNGE; ไม่มี → เฉพาะหลัง EXPUNGE และเฉพาะ mailbox ที่มี role.
+  ดูทุก mailbox ทุกสองช่วงของ `Pace` (30/90 s) และทันทีที่มี EXPUNGE หรือผู้ใช้กลับมาที่ Ore; ไม่มี → เฉพาะหลัง EXPUNGE และเฉพาะ mailbox ที่มี role.
+  นับเวลารอรวมข้ามข่าวของ Inbox (`idle_while` ทีละ 1 s): ทุกข่าวจบ IDLE หนึ่งรอบ ถ้าเริ่มนับใหม่ทุกครั้ง Inbox ที่มีเมลเข้าถี่จะทำให้ที่อื่นไม่ถูกดูเลย.
   ดูครั้งแรกก่อน EXAMINE จึงไม่มีข่าวไหนหล่น; ข่าวของ Inbox ที่มากับคำตอบ STATUS นับด้วย. ไม่มี IDLE → ถาม STATUS ตาม `Pace` แทน (Gmail
   ผ่าน IMAP ที่ไม่มี IDLE → `Unsupported`)
 - **test** — `testing::TestServer` (`bare(prefix)` = account ใหม่ที่มีแค่ Inbox): IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`

@@ -431,6 +431,22 @@ fn a_conversation_filed_while_its_server_is_out_of_reach_is_filed_whole_once_it_
     assert!(titled(&rt.state, MailboxRole::Archive, NOTES).is_some(), "archived with the rest");
 }
 
+/// What failed may be asked about again only once sync says the server is reached, which a full pass
+/// under way doesn't: woken for it meanwhile, the window would find it due still, and wake at once.
+#[test]
+fn a_conversation_due_again_wakes_no_one_while_a_full_pass_is_under_way() {
+    let server = server();
+    let (mut rt, _woken) = synced(&server);
+    let ask = acted_on(1, SYNCED, DEED);
+    rt.update(|app, _| {
+        let syncs = &mut app.syncs;
+        syncs.threads.lookups.insert(ThreadId(u64::MAX), Lookup::Failed(ask, format::now()));
+        assert_eq!(syncs.next_lookup(5.0), Some(5.0), "due, and the server reached");
+        syncs.tell_all(&mut app.store, ore_core::sync::Event::Refresh, format::now());
+        assert_eq!(syncs.next_lookup(5.0), None);
+    });
+}
+
 /// Closed before its server could be asked for the rest of it, a conversation archived is archived whole
 /// once Ore opens again: nothing says so but what Ore kept of it, and left out of the Inbox here alone
 /// it would come back to it on every other device.

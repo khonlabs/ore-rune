@@ -17,7 +17,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ore_core::{
-    Attachments, ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp,
+    Attachments, ChangeSet, Header, Progress, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState,
+    Timestamp,
 };
 use ore_imap::{Fetch, FetchItem, Selected, Structure, UidSet};
 use ore_mime::headers::{Headers, Params};
@@ -172,11 +173,8 @@ fn recheck<D: Dial>(
     })?;
     changes.vanished.extend(compared.gone.into_iter().map(named));
     changes.vanished.sort_unstable();
-    match list(link, mailbox, validity, &compared.missing) {
-        // Read past for the same reason, most likely: the rest of the pass is none the worse.
-        Err(ServerError::Refused(_)) => {}
-        listed => changes.upserts.extend(listed?),
-    }
+    let missing = list(link, mailbox, validity, &compared.missing);
+    add_missing(changes, missing, &state.progress)?;
     for fetch in Reread::of(cursor, selected).fetch(link, &compared.there, "(UID FLAGS)")? {
         if let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags()) {
             changes.flags.push((named(uid), outline::flags(flags)));
@@ -212,6 +210,48 @@ pub(super) fn compare<D: Dial>(
     missing.sort_unstable();
     let missing = missing.split_off(missing.len().saturating_sub(BATCH));
     Ok(Compared { there: UidSet::of(there), gone, missing })
+}
+
+/// Adds the messages `compare` found `missing`, listed, to `changes`. There already as the mailbox
+/// was read past them, they didn't come as those listed beside them did, whose UIDs are new: of them
+/// came only those received since the scope was first read up to the present.
+pub(super) fn add_missing(
+    changes: &mut ChangeSet,
+    missing: Result<Vec<Header>, ServerError>,
+    progress: &Progress,
+) -> Result<(), ServerError> {
+    let missing = match missing {
+        // Read past for the same reason, most likely: the rest of the pass is none the worse.
+        Err(ServerError::Refused(_)) => return Ok(()),
+        missing => missing?,
+    };
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let of = |header: &Header| header.reference.clone();
+    let came = changes.came.get_or_insert_with(|| changes.upserts.iter().map(of).collect());
+    came.extend(missing.iter().filter(|header| progress.is_new(header.received)).map(of));
+    changes.upserts.extend(missing);
+    Ok(())
+}
+
+/// Those of `asked`, names of the mailbox chosen under `validity`, that it no longer has, `listed`
+/// being those it said what they are. One it has and didn't say it of refuses them all: not said, it
+/// isn't gone.
+pub(super) fn gone<D: Dial>(
+    link: &mut Link<D>,
+    validity: u32,
+    asked: &[Name],
+    listed: &[Header],
+) -> Result<Vec<RemoteRef>, ServerError> {
+    let listed: HashSet<&RemoteRef> = listed.iter().map(|header| &header.reference).collect();
+    let unlisted: Vec<(&Name, RemoteRef)> =
+        asked.iter().map(|name| (name, name.reference())).filter(|(_, name)| !listed.contains(name)).collect();
+    let unsaid = UidSet::of(unlisted.iter().filter(|(name, _)| name.validity == validity).map(|(name, _)| name.uid));
+    if !matching(link, &unsaid, "UNDELETED")?.is_empty() {
+        return Err(ServerError::Refused("The server won’t say what a message it has is.".to_owned()));
+    }
+    Ok(unlisted.into_iter().map(|(_, reference)| reference).collect())
 }
 
 /// Those of `uids` the chosen mailbox has that `criteria`, Ore's own words, match.
@@ -271,8 +311,8 @@ impl Reread {
 
 /// The messages `references` names, read again: for each mailbox, a change set with each one the
 /// server has as an upsert and each one it hasn't as vanished. A name this session never wrote
-/// names nothing on the server. A mailbox it lists and won't have chosen refuses it all: whether it
-/// holds them can't be told.
+/// names nothing on the server. A mailbox it lists and won't have chosen refuses it all, as a message
+/// it has and won't say what it is does: whether it holds them can't be told.
 pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
     let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
     let mut unnamed = ChangeSet::new(SyncScope::Account);
@@ -285,15 +325,13 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
     let mut sets = Vec::new();
     for (mailbox, names) in by_mailbox {
         let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
-        let validity = link.open(&mailbox, Choose::Afresh)?.map(|selected| selected.uid_validity);
-        let uids: Vec<u32> = names.iter().filter(|name| Some(name.validity) == validity).map(|name| name.uid).collect();
-        if let Some(validity) = validity {
-            changes.upserts = list(link, &mailbox, validity, &uids)?;
+        if let Some(selected) = link.open(&mailbox, Choose::Afresh)? {
+            let validity = selected.uid_validity;
+            changes.upserts = list(link, &mailbox, validity, &Name::uids(&names, validity))?;
+            changes.vanished = gone(link, validity, &names, &changes.upserts)?;
+        } else {
+            changes.vanished = names.iter().map(Name::reference).collect();
         }
-        let listed: HashSet<&RemoteRef> = changes.upserts.iter().map(|header| &header.reference).collect();
-        let vanished: Vec<RemoteRef> =
-            names.iter().map(Name::reference).filter(|reference| !listed.contains(reference)).collect();
-        changes.vanished = vanished;
         sets.push(changes);
     }
     if !unnamed.vanished.is_empty() {

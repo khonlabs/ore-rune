@@ -40,7 +40,8 @@ pub(super) struct Servers {
     /// The Message-IDs of messages sent that their servers have changed since Ore opened.
     pub(super) renamed: Renamed,
     /// The messages that came here beside sync, found by a search or asked for again, by their names
-    /// on their servers: each arrives once sync says it came ([`ChangeSet::came`](crate::ChangeSet::came)).
+    /// on their servers: each arrives once sync says it came ([`ChangeSet::came`](crate::ChangeSet::came)),
+    /// or, new enough, once it is read by its name.
     pub(super) beside: HashSet<NameKey>,
 }
 

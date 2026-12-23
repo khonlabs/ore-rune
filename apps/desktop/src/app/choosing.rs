@@ -156,14 +156,16 @@ impl App {
         }
     }
 
-    /// Has what is chosen, and what the person knows of the conversation open, in this tab and the
-    /// others, follow each message that gave way to another, as one just sent does to its server's
-    /// copy: it is the same message to the person, so the reader goes on showing it in place.
+    /// Has what is chosen, what the reader knows of the conversation open, in this tab and the
+    /// others, and the answers being written follow each message that gave way to another, as one
+    /// just sent does to its server's copy: it is the same message to the person, so the reader goes
+    /// on showing it in place, as they left it.
     pub(super) fn follow_successors(&mut self) {
         let now = |message| self.store.goes_on_as(message);
         self.selection = self.selection.renamed(now);
-        self.reader.take_up(self.reader.conversation().renamed(now));
+        self.reader.rename(now);
         self.workspace.rename_left(now);
+        self.dock.rename(now);
     }
 
     /// Reads what opening `row` shows, as a mark on it goes ([`message_list::marked_together`]): its
