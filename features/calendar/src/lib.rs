@@ -370,6 +370,17 @@ impl Seen {
     }
 }
 
+/// Keeps `value`, which the page is drawn by, in `kept` as layout reports it: the page is drawn
+/// again when it is another, and not while the page only scrolls.
+/// - Returns: whether it was another.
+fn keep<T: Copy + PartialEq>(kept: &Cell<Option<T>>, value: T, tx: &mut Tx) -> bool {
+    let changed = kept.replace(Some(value)) != Some(value);
+    if !changed {
+        tx.live_only();
+    }
+    changed
+}
+
 /// `at`, its seconds dropped.
 fn to_the_minute(at: Timestamp) -> Timestamp {
     Timestamp::from_second(at.as_second().div_euclid(60) * 60).unwrap_or(at)

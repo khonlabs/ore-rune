@@ -76,6 +76,22 @@ fn events_just_before_midnight_show_whole_side_by_side() {
 }
 
 #[test]
+fn scrolling_the_hours_draws_nothing_again() {
+    let mut rt = window(host(Kind::Week));
+    // Debug builds draw again now and then, to check that nothing would have changed.
+    rt.check_live_only(false);
+    let [x, y, w, h] = element(&rt, "hours").rect;
+    let (before, drawn) = (top_hour(&rt), rt.present_view_commits());
+    for _ in 0..10 {
+        rt.wheel(x + w / 2.0, y + h / 2.0, -20.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(top_hour(&rt) > before, "scrolled on");
+    assert_eq!(rt.present_view_commits(), drawn);
+}
+
+#[test]
 fn overlapping_events_share_the_day_less_the_room_kept_to_press_it() {
     let half = GridPlaced { columns: 2, ..slot(540, 600) };
     let [width, _] = block_size(&half, 48.0, 208.0);

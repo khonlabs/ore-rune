@@ -27,7 +27,7 @@ use crate::details::Hang;
 use crate::dragging::{self, Edge, Grip, Scale, Spot};
 use crate::drawn::Drawn;
 use crate::look::{Look, faded_before};
-use crate::{CalendarHost, Kind, actions, when};
+use crate::{CalendarHost, Kind, actions, keep, when};
 
 /// The scroll viewport's key, which the hours are scrolled by.
 const HOURS: &str = "hours";
@@ -157,9 +157,9 @@ fn days<H: CalendarHost>(host: &H, drawn: &Drawn, hour: f32, scheme: &Scheme) ->
         scheme,
     };
     let mut columns = row().key("day-columns").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_layout_any(
-        move |rect @ [_, _, width, _], _: &mut Tx| {
-            seen.days_width.set(Some(width));
+        move |rect @ [_, _, width, _], tx: &mut Tx| {
             seen.hours.set(Some(rect));
+            keep(&seen.days_width, width, tx);
         },
     );
     for (place, day) in page.days().iter().enumerate() {
