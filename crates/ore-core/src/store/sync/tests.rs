@@ -129,8 +129,8 @@ fn a_change_set_brings_mail_filed_where_its_server_files_it() {
     let (one, two) = (named(&store, HOME, "1"), named(&store, HOME, "2"));
     assert_eq!(applied.inserted, vec![one, two], "in the order the server gave them");
     let inbox = mailbox(&store, HOME, "INBOX");
-    assert_eq!(store.messages_in(Scope::Mailbox(inbox)).as_ref(), &[one]);
-    assert_eq!(store.messages_in(Scope::Mailbox(mailbox(&store, HOME, "Projects"))).as_ref(), &[two]);
+    assert_eq!(store.messages_in(Scope::Mailbox(inbox)), [one]);
+    assert_eq!(store.messages_in(Scope::Mailbox(mailbox(&store, HOME, "Projects"))), [two]);
     let message = store.message(one).unwrap();
     assert_eq!(message.message_id.as_deref(), Some("1@example.com"), "kept as every Message-ID is");
     assert_eq!(message.preview, "What 1 says");
@@ -354,7 +354,7 @@ fn nothing_is_filed_where_contents_follow_from_the_rest() {
     assert_eq!(store.message(id).unwrap().mailboxes, filed);
     assert_eq!(store.server_copy(id).unwrap().mailboxes, filed);
     let flagged = Scope::Mailbox(mailbox(&store, WORK, "STARRED"));
-    assert_eq!(store.messages_in(flagged).as_ref(), &[id], "the flag says what Starred holds");
+    assert_eq!(store.messages_in(flagged), [id], "the flag says what Starred holds");
 }
 
 #[test]
@@ -658,7 +658,7 @@ fn the_servers_copy_of_a_message_sent_takes_the_place_of_the_one_filed_here() {
 
     let copy = named(&store, HOME, "7");
     assert!(store.message(filed).is_none(), "the one filed here gave way");
-    assert_eq!(store.messages_in(Scope::Mailbox(mailbox(&store, HOME, "Sent"))).as_ref(), &[copy]);
+    assert_eq!(store.messages_in(Scope::Mailbox(mailbox(&store, HOME, "Sent"))), [copy]);
     assert_eq!(store.message(copy).unwrap().received, at(31), "as the server has it");
     assert_eq!(store.conversation(original), vec![original, copy], "in the conversation it answers");
     assert_eq!(applied.inserted, vec![copy], "its body is to come from the server");

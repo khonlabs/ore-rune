@@ -9,7 +9,7 @@ use crate::tests::{Host, fill, logo, reading, settle, texts};
 /// The first `n` messages `scope` lists, chosen together.
 fn choosing(scope: Scope, n: usize) -> (Runtime<Host>, Vec<MessageId>) {
     let store = fixture::demo();
-    let rows = store.messages_in(scope).into_owned();
+    let rows = store.messages_in(scope);
     assert!(rows.len() >= n, "the demo lists {n} there");
     let mut rt = reading(store, scope, rows[0], Document::default());
     rt.update(|host, _| {

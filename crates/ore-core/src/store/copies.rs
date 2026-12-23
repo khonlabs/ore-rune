@@ -65,9 +65,9 @@ impl MailStore {
         // one when authors claim the same Message-ID.
         let mut named: HashMap<(ThreadId, String), Vec<usize>> = HashMap::new();
         for &id in ids {
-            let Some((message, message_id)) =
-                self.message(id).and_then(|message| Some((message, message.message_id.as_deref()?)))
-            else {
+            // Copies are of one conversation, so a message on its own in it has none.
+            let shared = self.message(id).filter(|message| self.thread_members(message.thread).len() > 1);
+            let Some((message, message_id)) = shared.and_then(|m| Some((m, m.message_id.as_deref()?))) else {
                 found.push(Copies::of(id));
                 continue;
             };

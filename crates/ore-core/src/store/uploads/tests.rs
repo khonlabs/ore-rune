@@ -426,7 +426,7 @@ fn a_copy_listed_before_its_upload_is_answered_is_the_drafts_once_it_is() {
     store.apply_changes(HOME, account_changes(vec![copy_in_drafts("D2", Some("D-1"), 25)], vec![])).unwrap();
     saved_as(&mut store, &going, "D2", 26);
     assert_eq!(named(&store, HOME, "D2"), id);
-    assert_eq!(store.messages_in(crate::Scope::Mailbox(mailbox(&store, HOME, "Drafts"))).as_ref(), &[id]);
+    assert_eq!(store.messages_in(crate::Scope::Mailbox(mailbox(&store, HOME, "Drafts"))), [id]);
 
     // Thrown away before the answer, it goes from here and from the server.
     save(&mut store, "Saturday?", 40);

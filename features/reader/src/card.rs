@@ -234,7 +234,9 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
             if document.has_remote_images() && !crate::loads_remote_images(host, id) && translated.is_none() {
                 content = content.child(remote_images_withheld::<H>(id, scheme));
             }
-            content = content.child(translated.unwrap_or_else(|| body::view(host, id, document, Amount::Fresh, Room::Across, scheme)));
+            content = content.child(
+                translated.unwrap_or_else(|| body::view(host, id, document, Amount::Fresh, Room::Across, scheme)),
+            );
         }
         Reading::Pending => content = content.child(loading(id, scheme)),
         // Without a body to read, its first lines stand in for it.

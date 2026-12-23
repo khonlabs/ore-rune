@@ -359,7 +359,7 @@ fn a_check_shows_its_loader_only_once_it_runs_long_enough_to_notice() {
 fn by_conversation_the_unread_count_is_of_conversations_as_gmails() {
     let mut store = fixture::demo();
     let inbox = Scope::Mailbox(fixture::WORK_INBOX);
-    let listed = store.messages_in(inbox).into_owned();
+    let listed = store.messages_in(inbox);
     store.apply(&MailIntent::new(Action::MarkRead(false), listed.iter().copied()), fixture::DAY0).unwrap();
     let mut rt = window(store.clone(), Arrangement::default());
     let said = |rt: &Runtime<Host>| {

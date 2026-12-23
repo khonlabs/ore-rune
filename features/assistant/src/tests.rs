@@ -437,7 +437,7 @@ fn each_conversation_has_its_own_chat_and_gets_it_back() {
 #[test]
 fn several_chosen_messages_are_what_the_chat_reads() {
     let store = fixture::demo();
-    let rows = selection::Rows::from(store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX)).into_owned());
+    let rows = selection::Rows::from(store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX)));
     let mut selection = Selection::One(rows[0]);
     let effect = selection::step(&mut selection, selection::Event::Toggle(rows[1]), &rows);
     assert_eq!(effect, selection::Effect::Left, "with a second chosen, neither is open alone");

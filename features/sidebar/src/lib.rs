@@ -93,7 +93,7 @@ fn views<H: SidebarHost>(host: &H, selected: Scope, k: &Kit) -> SidebarSection {
         let scope = view.scope();
         let count = match view {
             View::AllInboxes => unread(host, scope),
-            View::Flagged => arrangement.flagged(store),
+            View::Flagged => store.count(scope),
             View::Snoozed | View::AllSent | View::AllMail => 0,
         };
         let moved = shown.clone();

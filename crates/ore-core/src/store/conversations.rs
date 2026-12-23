@@ -10,11 +10,13 @@
 //! by message, counted once in its conversation and read once in it, by the copy that shows it,
 //! while what is done to it reaches every copy.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Deref;
 
+use foldhash::HashMap;
 use jiff::Timestamp;
 
+use super::copies::Copies;
 use super::index::order_key;
 use crate::{Account, Action, Discarded, MailStore, MailboxId, MessageId, ThreadId};
 
@@ -22,27 +24,27 @@ use crate::{Account, Action, Discarded, MailStore, MailboxId, MessageId, ThreadI
 /// messages the list shows of it: the copies of its message, or its conversation's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Gathering {
-    /// What each row is.
-    each: Row,
     /// The rows, in the list's order.
     rows: Vec<MessageId>,
     /// The messages each row stands for, oldest first, by the row's place in `rows`.
     members: Vec<Vec<MessageId>>,
-    /// The row each listed message lies under, by its place in `rows`.
-    under: HashMap<MessageId, usize>,
-    /// The row each conversation listed lies under, by its place in `rows`. Empty while each row
-    /// is a message.
-    threads: HashMap<ThreadId, usize>,
+    /// What each row is.
+    each: Row,
 }
 
-/// What a row of a list is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What a row of a list is, and where each lies, by its place among the rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Row {
-    /// A message, with every copy of it the list shows.
-    #[default]
-    Message,
+    /// A message, with every copy of it the list shows: the row each of them lies under.
+    Message(HashMap<MessageId, usize>),
     /// A conversation, with every message of it the list shows.
-    Conversation,
+    Conversation(HashMap<ThreadId, usize>),
+}
+
+impl Default for Row {
+    fn default() -> Self {
+        Self::Message(HashMap::default())
+    }
 }
 
 impl Gathering {
@@ -61,8 +63,8 @@ impl Gathering {
         let mut whole = Vec::new();
         for id in chosen {
             let mut shown = match self.each {
-                Row::Message => self.stood_for(store, [id]),
-                Row::Conversation => store.conversation_at(self.lying_with(store, id)),
+                Row::Message(_) => self.stood_for(store, [id]),
+                Row::Conversation(_) => store.conversation_at(self.lying_with(store, id)),
             };
             shown.retain(|id| seen.insert(*id));
             if !shown.is_empty() {
@@ -98,12 +100,6 @@ impl Gathering {
         Some(self.rows.partition_point(|&row| place(row).is_some_and(|row| row < key)))
     }
 
-    /// Whether the list shows `message`: as a row, or under one, as a copy of its message or as a
-    /// conversation's.
-    pub fn shows(&self, message: MessageId) -> bool {
-        self.under.contains_key(&message) || self.rows.contains(&message)
-    }
-
     /// The messages `chosen`, of `store`, stand for, each once, in turn: a message listed stands
     /// for every copy of it the list shows, and a message of a conversation listed (one of its
     /// rows, or one opened from it, as one cited) for every message the list shows of it, oldest
@@ -127,10 +123,19 @@ impl Gathering {
         self.row_of(store, id).filter(|&row| thrown(id) || !thrown(row)).unwrap_or(id)
     }
 
-    /// The row message `id` lies under, or its conversation does, by its place in `rows`.
-    fn place_of(&self, store: &MailStore, id: MessageId) -> Option<usize> {
-        let under = self.under.get(&id);
-        under.or_else(|| store.message(id).and_then(|message| self.threads.get(&message.thread))).copied()
+    /// The row message `id` of `store` lies under, or its conversation does, by its place in
+    /// [`rows`](Self::rows).
+    pub fn place_of(&self, store: &MailStore, id: MessageId) -> Option<usize> {
+        match &self.each {
+            Row::Message(under) => under.get(&id).copied(),
+            Row::Conversation(under) => under.get(&store.message(id)?.thread).copied(),
+        }
+    }
+
+    /// The messages each row stands for, oldest first, in the rows' order. A row lies in the list by the
+    /// last of them, which came later than the copy that shows it, it may be.
+    pub fn members(&self) -> &[Vec<MessageId>] {
+        &self.members
     }
 }
 
@@ -173,40 +178,37 @@ impl MailStore {
     /// `listed`, newest first, as one row a message: each message in place of its newest copy,
     /// by the copy that shows it, standing for every copy of it `listed` holds.
     pub fn gather_by_message(&self, listed: &[MessageId]) -> Gathering {
-        let mut gathering = Gathering::default();
-        for copies in self.by_copies(listed) {
-            let row = gathering.rows.len();
-            gathering.rows.push(copies.shown);
-            gathering.under.extend(copies.all.iter().map(|&id| (id, row)));
-            gathering.members.push(copies.all.into_iter().rev().collect());
+        let mut under = HashMap::with_capacity_and_hasher(listed.len(), Default::default());
+        let (mut rows, mut members) = (Vec::with_capacity(listed.len()), Vec::with_capacity(listed.len()));
+        for Copies { shown, mut all } in self.by_copies(listed) {
+            under.extend(all.iter().map(|&id| (id, rows.len())));
+            all.reverse();
+            rows.push(shown);
+            members.push(all);
         }
-        gathering
+        Gathering { rows, members, each: Row::Message(under) }
     }
 
     /// `listed`, newest first, as one row a conversation: its newest message, in place, by the copy
     /// of it that shows it, standing for every message of it `listed` holds.
     pub fn gather(&self, listed: &[MessageId]) -> Gathering {
-        let mut gathering = Gathering { each: Row::Conversation, ..Gathering::default() };
-        for &id in listed {
-            let next = gathering.rows.len();
-            let row = match self.message(id) {
-                Some(message) => *gathering.threads.entry(message.thread).or_insert(next),
-                None => next,
-            };
-            if row == next {
-                gathering.rows.push(id);
-                gathering.members.push(Vec::new());
+        let mut under: HashMap<ThreadId, usize> = HashMap::default();
+        let (mut rows, mut members): (Vec<MessageId>, Vec<Vec<MessageId>>) = (Vec::new(), Vec::new());
+        for message in listed.iter().filter_map(|id| self.message(*id)) {
+            let row = *under.entry(message.thread).or_insert(rows.len());
+            if row == rows.len() {
+                rows.push(message.id);
+                members.push(Vec::new());
             }
-            gathering.members[row].push(id);
-            gathering.under.insert(id, row);
+            members[row].push(message.id);
         }
-        for (row, members) in gathering.rows.iter_mut().zip(&mut gathering.members) {
+        for (row, members) in rows.iter_mut().zip(&mut members).filter(|(_, members)| members.len() > 1) {
             members.reverse();
             if let Some(copies) = self.by_copies(members).into_iter().find(|copies| copies.all.contains(row)) {
                 *row = copies.shown;
             }
         }
-        gathering
+        Gathering { rows, members, each: Row::Conversation(under) }
     }
 
     /// The conversation `message` belongs to, oldest first, as reading it shows it: each message

@@ -401,7 +401,7 @@ fn the_servers_word_on_a_moved_message_may_have_come_before_its_answer() {
     assert_eq!(store.message_named(HOME, &reference("Archive/7")), Some(one), "the one here takes its name");
     assert_eq!(store.message(one).unwrap().flags, Flags::empty(), "as the server has it");
     let archive = mailbox(&store, HOME, "Archive");
-    assert_eq!(store.messages_in(Scope::Mailbox(archive)).as_ref(), &[one]);
+    assert_eq!(store.messages_in(Scope::Mailbox(archive)), [one]);
 }
 
 /// A server that calls a message by the mailbox it is in says only that it is gone from there, whether

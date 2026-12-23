@@ -29,7 +29,7 @@ fn composed_subject(rt: &Runtime<App>) -> String {
 }
 
 fn drafts(app: &App, mailbox: ore_core::MailboxId) -> Vec<MessageId> {
-    app.store.messages_in(Scope::Mailbox(mailbox)).into_owned()
+    app.store.messages_in(Scope::Mailbox(mailbox))
 }
 
 #[test]

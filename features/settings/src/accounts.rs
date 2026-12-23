@@ -147,12 +147,10 @@ fn accounts<H: SettingsHost>(host: &H, k: &Kit) -> El {
     if accounts.is_empty() {
         return widgets::empty_state(k, "No Accounts", "The accounts you add to Ore are listed here.");
     }
-    let items = accounts
-        .iter()
-        .map(|account| {
-            let line = line::<H>(account, host.sync_status(account.id).as_ref(), k);
-            SortableItem::new(account.id.0.to_string(), account.title(), line)
-        });
+    let items = accounts.iter().map(|account| {
+        let line = line::<H>(account, host.sync_status(account.id).as_ref(), k);
+        SortableItem::new(account.id.0.to_string(), account.title(), line)
+    });
     let list = SortableList::new("settings-accounts")
         .label("Accounts")
         .items(items)

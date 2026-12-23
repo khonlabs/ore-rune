@@ -665,7 +665,7 @@ fn whole(subject: &str, remote: &str, answers: Option<&str>, says: &str) -> Vec<
 /// The synced account's message titled `subject` in its mailbox of `role`, if Ore holds it.
 fn titled(app: &App, role: MailboxRole, subject: &str) -> Option<MessageId> {
     let mailbox = app.store.mailbox_with_role(SYNCED, role)?.id;
-    let messages = app.store.messages_in(Scope::Mailbox(mailbox)).into_owned();
+    let messages = app.store.messages_in(Scope::Mailbox(mailbox));
     messages.into_iter().find(|id| app.store.message(*id).is_some_and(|message| message.subject == subject))
 }
 

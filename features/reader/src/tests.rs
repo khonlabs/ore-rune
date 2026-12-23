@@ -344,9 +344,9 @@ impl ReaderHost for Host {
 pub(crate) fn answered(scope: Scope) -> (Runtime<Host>, MessageId, MessageId) {
     let store = fixture::demo();
     let received = store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
-    let sent = store.messages_in(Scope::Mailbox(fixture::WORK_SENT)).into_owned();
+    let sent = store.messages_in(Scope::Mailbox(fixture::WORK_SENT));
     let reply = store.conversation_at(received).into_iter().find(|id| sent.contains(id)).expect("they answered it");
-    let listed = store.messages_in(scope).into_owned();
+    let listed = store.messages_in(scope);
     let open = if listed.contains(&received) { received } else { reply };
     assert!(listed.contains(&open), "the list shows the conversation");
     let mut rt = reading(store, scope, open, Document::default());

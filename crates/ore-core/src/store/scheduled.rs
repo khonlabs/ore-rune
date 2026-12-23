@@ -9,7 +9,7 @@
 
 use jiff::Timestamp;
 
-use crate::{MailStore, MailboxRole, Message, Organization};
+use crate::{MailStore, MailboxRole, Message, Organization, Scope};
 
 /// Where a message is filed that waits no more, or never did: sent, still being written, come to
 /// the person, or thrown away.
@@ -31,8 +31,8 @@ impl MailStore {
     /// When the next message scheduled on a server goes, seen from `now`: until then, what waits
     /// stays as it is unless the store changes.
     pub fn next_scheduled(&self, now: Timestamp) -> Option<Timestamp> {
-        let ahead = self.accounts.iter().flat_map(|account| self.index.kept_after(&self.messages, account.id, now));
-        ahead.filter_map(|message| self.scheduled_for(message, now)).min()
+        let ahead = self.listings(Scope::AllMail).flat_map(|listing| listing.after(now));
+        ahead.filter_map(|id| self.scheduled_for(self.message(id)?, now)).min()
     }
 }
 

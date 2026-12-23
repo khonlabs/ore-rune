@@ -224,7 +224,7 @@ fn closing_deletes_the_copy_an_upload_on_its_way_leaves_of_a_draft_gone_since() 
 fn drafts_kept(path: &Path) -> (MailStore, Vec<MessageId>) {
     let store = kept_at(path);
     let drafts = store.mailbox_with_role(SYNCED, MailboxRole::Drafts).map(|drafts| drafts.id);
-    let kept = drafts.map(|drafts| store.messages_in(Scope::Mailbox(drafts)).into_owned()).unwrap_or_default();
+    let kept = drafts.map(|drafts| store.messages_in(Scope::Mailbox(drafts))).unwrap_or_default();
     (store, kept)
 }
 

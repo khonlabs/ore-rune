@@ -46,7 +46,7 @@ fn lists(store: &mut MailStore, folder: &str, headers: Vec<Header>) {
 }
 
 fn filed_in(store: &MailStore, folder: &str) -> Vec<MessageId> {
-    store.messages_in(Scope::Mailbox(mailbox(store, HOME, folder))).into_owned()
+    store.messages_in(Scope::Mailbox(mailbox(store, HOME, folder)))
 }
 
 fn taken(id: &str) -> Receipt {

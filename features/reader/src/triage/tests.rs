@@ -366,7 +366,7 @@ fn plus_and_minus_mark_mail_important_or_not_as_gmail_has_them_where_its_account
 fn by_conversation_mark_as_read_reads_the_whole_conversation_its_row_reads_for() {
     let store = fixture::demo();
     let design = Scope::Mailbox(fixture::DESIGN);
-    let listed = store.messages_in(design).into_owned();
+    let listed = store.messages_in(design);
     let row = *store
         .gather(&listed)
         .rows()

@@ -38,9 +38,9 @@ sources:
   `message_list::chosen_rows` ให้ `selection::step` เห็นแถวเป็นข้อความที่เลือกของ conversation นั้น — reply ใหม่ที่มาแทนแถว
   จึงไม่ปิด conversation ที่เปิดอยู่; สิ่งที่ pointer ทำกับแถว (⌘-คลิก, face, เมนู, การลาก) ก็แปลงเป็นข้อความที่เลือกนั้นก่อน
   (`as_chosen`) และ `* u/r/s/t` ถามสิ่งที่แถวแสดง (`Gist`). ตัวเลขไม่อ่านของหัว list และ sidebar นับ conversation แบบ Gmail
-  (`MailStore::unread_conversations`: `Index` เก็บ conversation ที่มีเมลไม่อ่านต่อ mailbox; conversation ที่ถูกเมลใหม่เชื่อมรวมกัน
+  (`MailStore::unread_conversations`: `Index` เก็บเมลไม่อ่านของแต่ละ list ไว้ตาม conversation; conversation ที่ถูกเมลใหม่เชื่อมรวมกัน
   ถูกนับใหม่ตอน insert; `SidebarHost::conversations`), notice นับ conversation ("Archived 2 conversations", `notices::Counted`),
-  และ `Gathering::shows` ให้ `App::scope_showing` เห็นข้อความเก่าของ conversation ใน list (เปิดจาก notification ไม่เปลี่ยน scope).
+  และ `message_list::lists` ให้ `App::scope_showing` เห็นข้อความเก่าของ conversation ใน list (เปิดจาก notification ไม่เปลี่ยน scope).
   ไอคอนของแอปและ Overview ยังนับเป็นข้อความ. แถวไม่อ่าน ติดธง important หรือติด label เมื่อมีฉบับไหนของ conversation ที่อยู่ที่เดียวกับแถวเป็น
   (`ReaderHost::whole_rows`) ปุ่มและคีย์ของแถวจึงกลับสิ่งที่แถวแสดงแบบ Gmail: สิ่งที่*จบ*เครื่องหมาย (Mark as Read, Unflag, Not Important, เอา label ออก)
   ทำกับทุกฉบับ, สิ่งที่*เริ่ม* ทำเท่าที่ Gmail ทำ — Mark as Unread ที่ฉบับใหม่สุดที่มาถึงผู้ใช้ (ไม่ใช่ที่เขาเขียนเองหรือ draft เว้นแต่ไม่มี

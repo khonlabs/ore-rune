@@ -1,12 +1,12 @@
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use foldhash::HashMap;
 use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Discarded, Draft, Leftover, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage,
-    OutboxId, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
+    OutboxId, Placement, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
 };
 
 mod accounts;
@@ -59,7 +59,7 @@ pub use sorting::TabCounts;
 pub use threading::{base_subject, normalize_message_id};
 
 use deeds::Deeds;
-use index::Index;
+use index::{Index, Listing, Shelf};
 use journal::Journal;
 use servers::Servers;
 pub(crate) use threading::same_message_id;
@@ -160,9 +160,10 @@ impl std::error::Error for StoreError {}
 /// holds reaches it as change sets ([`MailStore::apply_changes`]), and what changes here reaches
 /// the server as requests ([`MailStore::claim`]).
 ///
-/// Every mailbox keeps its messages newest first, so a list asks for a slice and finds a row by
-/// id in O(1), however long the mailbox. [`MailStore::revision`] moves on every change, so a view
-/// can cache what it derives.
+/// Every mailbox keeps its messages newest first and knows what of them is unread, however long it
+/// is. [`MailStore::revision`] moves on every change, so a view can keep what it derives, and
+/// [`MailStore::listing_revision`] on those to which mail a list shows, so a list outlives mail read
+/// in it.
 #[derive(Clone, Debug, Default)]
 pub struct MailStore {
     accounts: Vec<Account>,
@@ -204,6 +205,8 @@ pub struct MailStore {
     last_message: u64,
     next_queued: u64,
     revision: u64,
+    /// How many of the changes [`revision`](Self::revision) counts only marked mail, where it is.
+    marks: u64,
     /// Moves with [`revision`](Self::revision) when what search reads in bodies changes.
     text_revision: u64,
 }
@@ -292,12 +295,13 @@ impl MailStore {
     fn join_conversation(&mut self, id: MessageId, named: Named<'_>, trusted: bool) -> ThreadId {
         let joined = self.threads.join(id, named, trusted);
         for moved in joined.moved {
-            let Some(mut message) = self.messages.get(&moved).cloned() else { continue };
-            let discarded = self.discarded_mailboxes(message.account);
-            self.index.remove(&message, &discarded, &self.messages);
-            message.thread = joined.thread;
-            self.index.insert(&message, &discarded, &self.messages);
-            self.messages.insert(moved, message);
+            let Some(message) = self.messages.get(&moved) else { continue };
+            let shelves = self.shelves_of(message);
+            self.index.remove(message, &shelves);
+            if let Some(message) = self.messages.get_mut(&moved) {
+                message.thread = joined.thread;
+                self.index.insert(message, &shelves);
+            }
         }
         joined.thread
     }
@@ -306,6 +310,18 @@ impl MailStore {
     /// contents. What only its servers' copies, and what they are asked, hold changes no revision.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// A number that moves on every change to what `scope` lists, in which conversations and under which
+    /// tabs, and not on mail only read or flagged there: what a list is put together from holds until
+    /// the next. Flagged lists mail by its flag, so there every change counts.
+    pub fn listing_revision(&self, scope: Scope) -> u64 {
+        let by_flag = match scope {
+            Scope::Flagged => true,
+            Scope::Mailbox(id) => self.role(id) == Some(MailboxRole::Flagged),
+            Scope::AllInboxes | Scope::AllSent | Scope::AllMail | Scope::Snoozed => false,
+        };
+        if by_flag { self.revision } else { self.revision - self.marks }
     }
 
     /// A number that moves when what search reads in place of a body changes: a message comes,
@@ -346,22 +362,49 @@ impl MailStore {
         self.messages.get(&id)
     }
 
-    /// What `scope` shows, newest first. One filed mailbox lends its own list; the others are put
-    /// together on each call, so a view keeps the answer for a [`revision`](Self::revision).
-    pub fn messages_in(&self, scope: Scope) -> Cow<'_, [MessageId]> {
-        match scope {
-            Scope::Mailbox(id) => match self.mailbox(id) {
-                Some(m) if m.role == MailboxRole::AllMail => Cow::Owned(self.index.kept(&self.messages, &[m.account])),
-                Some(m) if m.role == MailboxRole::Flagged => Cow::Owned(self.flagged(&[m.account])),
-                Some(_) => Cow::Borrowed(self.index.filed(id)),
-                None => Cow::Borrowed(&[]),
-            },
-            Scope::AllInboxes => Cow::Owned(self.with_role(MailboxRole::Inbox)),
-            Scope::AllSent => Cow::Owned(self.with_role(MailboxRole::Sent)),
-            Scope::AllMail => Cow::Owned(self.index.kept(&self.messages, &self.account_ids())),
-            Scope::Flagged => Cow::Owned(self.flagged(&self.account_ids())),
-            Scope::Snoozed => Cow::Owned(self.snoozed()),
+    /// What `scope` shows, newest first. Put together on each call, so a view keeps the answer for a
+    /// [`listing_revision`](Self::listing_revision).
+    pub fn messages_in(&self, scope: Scope) -> Vec<MessageId> {
+        if scope == Scope::Snoozed { self.snoozed() } else { index::together(self.listings(scope)) }
+    }
+
+    /// Whether `scope` shows `message`.
+    pub fn is_listed(&self, scope: Scope, message: &Message) -> bool {
+        if scope == Scope::Snoozed {
+            self.shows_snoozed(message)
+        } else {
+            self.listings(scope).any(|listing| listing.holds(message))
         }
+    }
+
+    /// How many messages `scope` shows.
+    pub fn count(&self, scope: Scope) -> usize {
+        if scope == Scope::Snoozed { self.snoozed().len() } else { self.listings(scope).map(Listing::count).sum() }
+    }
+
+    /// The lists `scope` shows together, no message in two of them: none for Snoozed, which lists
+    /// mail by its snooze.
+    fn listings(&self, scope: Scope) -> impl Iterator<Item = &Listing> {
+        let each = |shelf: fn(AccountId) -> Shelf| self.accounts.iter().map(|account| shelf(account.id)).collect();
+        let shelves: Vec<Shelf> = match scope {
+            Scope::Mailbox(id) => self.mailbox(id).map(shelf).into_iter().collect(),
+            Scope::AllInboxes => self.with_role(MailboxRole::Inbox).map(shelf).collect(),
+            Scope::AllSent => self.with_role(MailboxRole::Sent).map(shelf).collect(),
+            Scope::AllMail => each(Shelf::Kept),
+            Scope::Flagged => each(Shelf::Flagged),
+            Scope::Snoozed => Vec::new(),
+        };
+        shelves.into_iter().filter_map(|shelf| self.index.get(shelf))
+    }
+
+    /// What any of `mailboxes` shows, newest first.
+    fn in_any_of<'a>(&self, mailboxes: impl Iterator<Item = &'a Mailbox>) -> Vec<MessageId> {
+        index::together(mailboxes.filter_map(|mailbox| self.index.get(shelf(mailbox))))
+    }
+
+    /// Every account's mailboxes with `role`.
+    fn with_role(&self, role: MailboxRole) -> impl Iterator<Item = &Mailbox> {
+        self.mailboxes.iter().filter(move |mailbox| mailbox.role == role)
     }
 
     /// What `scope` is called: a unified scope's name, or its mailbox's. Empty for a mailbox
@@ -375,39 +418,20 @@ impl MailStore {
 
     /// How many unread messages `scope` shows.
     pub fn unread_count(&self, scope: Scope) -> usize {
-        match scope {
-            Scope::Mailbox(id) => match self.role(id) {
-                Some(role) if role.is_derived() => self.count_unread(&self.messages_in(scope)),
-                Some(_) => self.index.unread(id),
-                None => 0,
-            },
-            Scope::AllInboxes | Scope::AllSent => {
-                let role = scope.unified_role();
-                self.mailboxes.iter().filter(|m| Some(m.role) == role).map(|m| self.index.unread(m.id)).sum()
-            }
-            Scope::AllMail | Scope::Flagged | Scope::Snoozed => self.count_unread(&self.messages_in(scope)),
+        if scope == Scope::Snoozed {
+            return self.unread_snoozed().count();
         }
+        self.listings(scope).map(Listing::unread_count).sum()
     }
 
     /// How many conversations have unread mail that `scope` shows, as Gmail counts them while it
     /// lists mail by conversation.
     pub fn unread_conversations(&self, scope: Scope) -> usize {
-        match scope {
-            Scope::Mailbox(id) => match self.role(id) {
-                Some(role) if role.is_derived() => self.count_unread_conversations(&self.messages_in(scope)),
-                Some(_) => self.index.unread_conversations(id),
-                None => 0,
-            },
-            // A conversation is of one account, so each inbox's are apart from the others'.
-            Scope::AllInboxes | Scope::AllSent => {
-                let role = scope.unified_role();
-                let mailboxes = self.mailboxes.iter().filter(|m| Some(m.role) == role);
-                mailboxes.map(|m| self.index.unread_conversations(m.id)).sum()
-            }
-            Scope::AllMail | Scope::Flagged | Scope::Snoozed => {
-                self.count_unread_conversations(&self.messages_in(scope))
-            }
+        if scope == Scope::Snoozed {
+            return self.unread_snoozed().map(|message| message.thread).collect::<BTreeSet<_>>().len();
         }
+        // A conversation is of one account, so each list's are apart from the others'.
+        self.listings(scope).map(Listing::unread_conversations).sum()
     }
 
     /// The messages of `thread`, in no particular order.
@@ -446,63 +470,53 @@ impl MailStore {
         self.mailbox(mailbox).map(|m| m.role)
     }
 
-    /// What every account's mailbox with `role` shows, newest first.
-    fn with_role(&self, role: MailboxRole) -> Vec<MessageId> {
-        let lists: Vec<Cow<'_, [MessageId]>> =
-            self.mailboxes.iter().filter(|m| m.role == role).map(|m| self.messages_in(Scope::Mailbox(m.id))).collect();
-        let lists: Vec<&[MessageId]> = lists.iter().map(AsRef::as_ref).collect();
-        self.index.merge(&self.messages, &lists)
-    }
-
     /// Every message, Trash and Junk included, newest first.
     fn everything(&self) -> Vec<MessageId> {
-        let kept = self.index.kept(&self.messages, &self.account_ids());
-        let mut lists: Vec<&[MessageId]> = vec![&kept];
-        lists.extend(self.mailboxes.iter().filter(|m| m.discarded().is_some()).map(|m| self.index.filed(m.id)));
-        let mut all = self.index.merge(&self.messages, &lists);
-        // Mail in both Trash and Junk is listed by each; equal ids sort side by side.
-        all.dedup();
-        all
+        let kept = self.listings(Scope::AllMail);
+        let discarded = self.mailboxes.iter().filter(|mailbox| mailbox.discarded().is_some());
+        index::together(kept.chain(discarded.filter_map(|mailbox| self.index.get(shelf(mailbox)))))
     }
 
-    fn account_ids(&self) -> Vec<AccountId> {
-        self.accounts.iter().map(|a| a.id).collect()
-    }
-
-    fn flagged(&self, accounts: &[AccountId]) -> Vec<MessageId> {
-        let mut ids = self.index.kept(&self.messages, accounts);
-        ids.retain(|id| self.messages.get(id).is_some_and(Message::is_flagged));
-        ids
-    }
-
-    fn count_unread(&self, ids: &[MessageId]) -> usize {
-        ids.iter().filter(|id| self.messages.get(id).is_some_and(|m| !m.is_read())).count()
-    }
-
-    fn count_unread_conversations(&self, ids: &[MessageId]) -> usize {
-        let unread = ids.iter().filter_map(|id| self.messages.get(id)).filter(|m| !m.is_read());
-        unread.map(|m| m.thread).collect::<std::collections::HashSet<_>>().len()
+    /// The lists `message` shows in.
+    fn shelves_of(&self, message: &Message) -> Vec<Shelf> {
+        let filed = message.mailboxes.iter().copied();
+        let mut shelves: Vec<Shelf> =
+            filed.clone().filter(|id| self.discarded_in(*id).is_some()).map(Shelf::Mailbox).collect();
+        if shelves.is_empty() {
+            shelves.extend(filed.map(Shelf::Mailbox));
+            shelves.push(Shelf::Kept(message.account));
+            shelves.extend(message.is_flagged().then_some(Shelf::Flagged(message.account)));
+        }
+        shelves
     }
 
     /// Stores `message`, replacing the one with its id, and files it. Out of Junk, it is taken at
     /// its word on what it answers, and joins the conversation it says it belongs to.
     fn put(&mut self, mut message: Message) {
-        let discarded = self.discarded_mailboxes(message.account);
         let old = self.messages.remove(&message.id);
         if old.as_ref().is_none_or(|old| old.preview != message.preview) {
             self.text_revision += 1;
         }
         if let Some(old) = old {
-            self.index.remove(&old, &discarded, &self.messages);
+            self.index.remove(&old, &self.shelves_of(&old));
             if self.is_junk(&old) && !self.is_junk(&message) {
                 self.threads.leave(&old);
                 message.thread = self.join_conversation(message.id, Named::from(&message), true);
             }
         }
-        self.index.insert(&message, &discarded, &self.messages);
+        self.index.insert(&message, &self.shelves_of(&message));
         self.journal.messages.insert(message.id);
         self.messages.insert(message.id, message);
         self.revision += 1;
+    }
+
+    /// Shows message `id` filed and flagged as `placement` says.
+    fn show_as(&mut self, id: MessageId, placement: Placement) {
+        let Some(message) = self.messages.get(&id) else { return };
+        let Placement { mailboxes, flags } = placement;
+        let only_marks = message.mailboxes == mailboxes;
+        self.put(Message { mailboxes, flags, ..message.clone() });
+        self.marks += u64::from(only_marks);
     }
 
     /// Forgets `id` entirely: its filing, conversation, body, draft and copy on its server.
@@ -514,15 +528,13 @@ impl MailStore {
     /// Takes `id` out of every list it shows in, as its mailboxes' roles now place it.
     fn unindex(&mut self, id: MessageId) {
         let Some(message) = self.messages.get(&id) else { return };
-        let discarded = self.discarded_mailboxes(message.account);
-        self.index.remove(message, &discarded, &self.messages);
+        self.index.remove(message, &self.shelves_of(message));
     }
 
     /// Puts `id` in every list it shows in, as its mailboxes' roles now place it.
     fn reindex(&mut self, id: MessageId) {
         let Some(message) = self.messages.get(&id) else { return };
-        let discarded = self.discarded_mailboxes(message.account);
-        self.index.insert(message, &discarded, &self.messages);
+        self.index.insert(message, &self.shelves_of(message));
     }
 
     /// [`remove`](Self::remove), for a message already out of every list.
@@ -537,9 +549,15 @@ impl MailStore {
         self.journal.bodies.remove(&id);
         self.revision += 1;
     }
+}
 
-    fn discarded_mailboxes(&self, account: AccountId) -> Vec<MailboxId> {
-        self.mailboxes_of(account).filter(|m| m.discarded().is_some()).map(|m| m.id).collect()
+/// The list a mailbox shows: what is filed in it, or, where its contents follow from the rest of its
+/// account, that.
+fn shelf(mailbox: &Mailbox) -> Shelf {
+    match mailbox.role {
+        MailboxRole::AllMail => Shelf::Kept(mailbox.account),
+        MailboxRole::Flagged => Shelf::Flagged(mailbox.account),
+        _ => Shelf::Mailbox(mailbox.id),
     }
 }
 

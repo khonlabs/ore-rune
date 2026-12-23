@@ -123,7 +123,7 @@ fn a_mention_offers_the_files_of_the_mail_the_chat_reads_and_finds_them_by_name(
     use crate::tests::{click, press, type_text, window};
 
     let store = fixture::demo();
-    let all = store.messages_in(Scope::AllMail).to_vec();
+    let all = store.messages_in(Scope::AllMail);
     let file = offered(&store, all).into_iter().find(|file| file.name == "sync-notes.pdf").unwrap();
     let mut rt = window(Selection::One(file.message), Offer::Ready);
     click(&mut rt, "assistant-button");

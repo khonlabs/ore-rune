@@ -32,7 +32,7 @@ fn answered_twice() -> (MailStore, MessageId, MessageId, MessageId) {
 }
 
 fn inbox_listed(store: &MailStore) -> Vec<MessageId> {
-    store.messages_in(Scope::Mailbox(mailbox(store, HOME, "INBOX"))).into_owned()
+    store.messages_in(Scope::Mailbox(mailbox(store, HOME, "INBOX")))
 }
 
 #[test]

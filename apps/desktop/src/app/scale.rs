@@ -43,7 +43,8 @@ fn scale() {
     drop(store);
 
     let started = now();
-    let (mut rt, woken) = window(App::on_file(path, Outside::memory(std::sync::Arc::<super::fake_web::FakeWeb>::default(), None)));
+    let (mut rt, woken) =
+        window(App::on_file(path, Outside::memory(std::sync::Arc::<super::fake_web::FakeWeb>::default(), None)));
     settle(&mut rt, &woken);
     tell("open the window on it", &[now() - started]);
 
@@ -52,7 +53,11 @@ fn scale() {
     times(rt, "a poll", |rt, _| {
         rt.update(|app, tx| _ = app.poll(0.0, tx));
     });
-    let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("message-list")).map_or([300.0, 100.0, 300.0, 600.0], |e| e.rect);
+    let [x, y, w, h] = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("message-list"))
+        .map_or([300.0, 100.0, 300.0, 600.0], |e| e.rect);
     times(rt, "scroll the list", |rt, _| {
         rt.wheel(x + w / 2.0, y + h / 2.0, -240.0);
         rt.frame(1.0 / 60.0);

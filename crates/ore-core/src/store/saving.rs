@@ -142,6 +142,7 @@ impl MailStore {
         let text_revision = self.text_revision.max(other.text_revision) + 1;
         *self = other;
         self.revision = revision;
+        self.marks = 0;
         self.text_revision = text_revision;
     }
 
