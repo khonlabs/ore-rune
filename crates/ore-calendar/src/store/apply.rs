@@ -45,7 +45,7 @@ impl CalendarStore {
             CalendarIntent::Create { event, notify } => {
                 self.writable(event.calendar)?;
                 let reversal = vec![Work::Delete { target: event.id() }];
-                (Some(Notice::Added), vec![(Work::Create(*event), notify, Some(reversal))])
+                (Some(Notice::Added), vec![(Work::Create(self.counting(*event)), notify, Some(reversal))])
             }
             CalendarIntent::Update { occurrence, scope, changes, notify } => {
                 self.update(&occurrence, scope, changes, notify, &mut random)?
@@ -150,9 +150,27 @@ impl CalendarStore {
 
     /// The request that makes `changes` to the one row `target`, now `original`.
     fn change_one(&self, target: EventId, original: &Event, changes: EventChanges, notify: bool) -> Planned {
+        let changes = self.counting_after(changes, original);
         let reversal = changes.reverting(original);
         let reversal = reversal.map(|back| vec![Work::Update { target: target.clone(), changes: back }]);
         (Work::Update { target, changes }, notify, reversal)
+    }
+
+    /// `event` as its calendar can have it, in the zone it counts in ([`Event::counting_in`]).
+    fn counting(&self, event: Event) -> Event {
+        let zone = self.series_zone(&event);
+        event.counting_in(&zone)
+    }
+
+    /// `changes` to `event`, saying the zone it then counts its instances in when they have it repeat,
+    /// or change when it does.
+    fn counting_after(&self, changes: EventChanges, event: &Event) -> EventChanges {
+        if changes.recurrence.is_none() && changes.time.is_none() {
+            return changes;
+        }
+        let changed = changes.applied_to(event);
+        let counting = self.counting(changed.clone());
+        if counting.time == changed.time { changes } else { EventChanges { time: Some(counting.time), ..changes } }
     }
 
     /// The requests that make `changes`, made to the occurrence `shown`, to all the events of

@@ -1,10 +1,11 @@
 use jiff::Timestamp;
+use jiff::civil::date;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
 use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges};
-use crate::event::{Attendee, Event, EventId, Person, Response, Series, Status};
+use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Series, Status, WorkPlace};
 use crate::intent::{CalendarIntent, IntentError, Notice, Scope, UndoError};
 use crate::recurrence::Recurrence;
 use crate::request::{HOLD, Outcome, Work};
@@ -519,4 +520,33 @@ fn a_calendar_added_back_before_its_removal_reached_its_service_stays() {
     assert!(waiting(&store).is_empty(), "taking it off is let go");
     assert_eq!(store.undo(&change, now()), Err(UndoError::AlreadySaved));
     assert!(store.calendar(TEAM).is_some());
+}
+
+#[test]
+fn whole_days_of_a_kind_that_cant_be_all_day_go_from_midnight_to_midnight() {
+    let mut store = store();
+    let bangkok = Calendar { zone: Some("Asia/Bangkok".to_owned()), ..calendar("work", AccessRole::Owner) };
+    store.apply_calendar_list(ACCOUNT, CalendarList { calendars: vec![bangkok], ..CalendarList::default() });
+    let days = |start: i8, end: i8| EventTime::AllDay { start: date(2026, 12, start), end: date(2026, 12, end) };
+    let midnights = |start: &str, end: &str| EventTime::timed(at(start), at(end), Some("Asia/Bangkok"));
+    let away = Event { kind: Kind::OutOfOffice(KindDetails::default()), ..Event::new(WORK, "away", days(7, 9)) };
+    let mut made = |event: Event| {
+        apply(&mut store, CalendarIntent::Create { event: Box::new(event), notify: false }).unwrap();
+        match waiting(&store).pop() {
+            Some(Work::Create(event)) => event,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(made(away.clone()).time, midnights("2026-12-06T17:00:00Z", "2026-12-08T17:00:00Z"));
+    let at_home = Kind::WorkingLocation(WorkPlace::Home);
+    let week = Event { remote: "week".to_owned(), kind: at_home.clone(), time: days(7, 12), ..away.clone() };
+    assert_eq!(made(week).time, midnights("2026-12-06T17:00:00Z", "2026-12-11T17:00:00Z"));
+    let day = Event { remote: "day".to_owned(), kind: at_home, time: days(7, 8), ..away.clone() };
+    assert_eq!(made(day).time, days(7, 8), "a place for a day is said of the day");
+    let until = |until: &str| {
+        let rule: Rule = format!("FREQ=WEEKLY;UNTIL={until}").parse().unwrap();
+        Series::Recurring(Recurrence::of(&rule))
+    };
+    let focus = Event { remote: "focus".to_owned(), series: until("20261221"), time: days(7, 8), ..away };
+    assert_eq!(made(focus).series, until("20261221T165959Z"), "it ends as its kind of time is written");
 }

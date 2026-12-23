@@ -164,6 +164,17 @@ impl EventTime {
         }
     }
 
+    /// It, written in `zone` when it says none.
+    pub fn written_in(self, zone: &TimeZone) -> Self {
+        match self {
+            Self::Timed { start, end, zone: None, end_zone } => {
+                let zone = zone.iana_name().unwrap_or("UTC").to_owned();
+                Self::Timed { start, end, end_zone: end_zone.or_else(|| Some(zone.clone())), zone: Some(zone) }
+            }
+            written => written,
+        }
+    }
+
     /// The day it starts on, a moment's on the clock of `zone`.
     pub(crate) fn first_day(&self, zone: &TimeZone) -> Date {
         match self {

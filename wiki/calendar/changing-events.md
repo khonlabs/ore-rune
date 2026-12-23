@@ -47,7 +47,8 @@ sources:
     (ข้อถัดไป) ส่วนอื่นทิ้ง (`Setback::Refused`). `Setback::let_go` บอกคำขอที่ทิ้งแล้ว ไม่เหลืออะไรให้ Undo
   - ที่เก็บไว้มีทางออกในรายละเอียดของ event (`unsaved(id)` → Try Again = `retry`, Discard = `discard`) และถูกถามใหม่เมื่อเปิด
     Ore (`Stage::reopened`): ที่ถูกปฏิเสธตอนปิดไม่มีใครได้ยิน
-  - create ของ kind ที่ account ทำไม่ได้ จำ kind นั้นไว้ไม่เสนออีก (`Setback::UnsupportedKind`)
+  - create ของ kind ที่ account ทำไม่ได้ จำ kind นั้นไว้ไม่เสนออีก (`Setback::UnsupportedKind`) — จึงต้องไม่ถูกปฏิเสธเพราะเหตุ
+    อื่น: ดู *สิ่งที่ปฏิทินรับได้* ข้างล่าง
   - คำตอบใหม่ของคำเชิญเดียวกัน และการเปลี่ยนค่าเดียวกันของปฏิทิน แทนอันก่อนที่ยังไม่ถูกถาม
   - `Unsubscribe` ทำทับแบบเดียวกัน: ระหว่างที่มันรอ ปฏิทินไม่อยู่ใน `calendars` และ event ของมันไม่ถูกอ่านออก (`event`,
     `occurrence`, `copies` และหน้าที่วาดกรองด้วยปฏิทินที่ list อยู่ — ไม่ต้องคำนวณ family ใหม่); ทำแล้วหรือไม่พบ =
@@ -86,3 +87,10 @@ sources:
   - ปฏิทินที่หายไป (พร้อม account หรือออกจากรายชื่อ) ไม่ได้รับ reversal และการย้ายจากปฏิทินนั้นก็ไม่ย้ายกลับ (`Work::calendars`:
     move นับทั้งต้นทางและปลายทาง; `UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว และ event ไม่หายระหว่างทางกลับ
   - `is_past_undo` บอกว่าไม่มีอะไรเอาการเปลี่ยนคืนได้อีก ไม่ว่าผู้ใช้ทำอะไรต่อ — app เลิกเสนอ Undo
+- **สิ่งที่ปฏิทินรับได้** (`Event::counting_in`, ทำที่ `apply` ทุก create, update และแผนของ series) — event ที่ผู้ใช้เขียนถูกต้องต้อง
+  ไม่ถูกปฏิเสธเพราะรูปแบบ:
+  - event ที่ซ้ำและมีเวลาบอก zone ที่มันนับ instance เสมอ: [Google](google-calendar.md) ปฏิเสธ series ที่ไม่บอก แม้ปฏิทินมี zone
+    ของตัวเอง
+  - out of office และ focus time เป็นทั้งวันไม่ได้ และ working location ทั้งวันได้ทีละวัน
+    ([calendar-status](https://developers.google.com/workspace/calendar/api/guides/calendar-status)): ทั้งวันของชนิดเหล่านี้จึง
+    บันทึกเป็นเที่ยงคืนถึงเที่ยงคืนใน zone ของปฏิทิน และ `UNTIL` / `EXDATE` ถูกเขียนเป็นแบบมีเวลาตามไปด้วย

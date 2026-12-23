@@ -34,8 +34,11 @@ pub(super) fn wanted(
     zone_of: &dyn Fn(&Event) -> TimeZone,
 ) -> Families {
     let zone = zone_of(series);
-    let after = series_changes(series, edited.time, changes.clone(), &zone).applied_to(series);
+    let mut after = series_changes(series, edited.time, changes.clone(), &zone).applied_to(series);
     let after_zone = zone_of(&after);
+    if after.time != series.time || after.series != series.series {
+        after = after.counting_in(&after_zone);
+    }
     let is_edited = |start: InstanceStart| edited.instance == Some(start);
     let by = match (&changes.time, &series.series) {
         (Some(moved), Series::Recurring(before)) => {

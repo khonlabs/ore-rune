@@ -6,8 +6,8 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::CalendarId;
-use crate::recurrence::Recurrence;
-use crate::time::{EventTime, InstanceStart, Window};
+use crate::recurrence::{Recurrence, SeriesMove};
+use crate::time::{EventTime, InstanceStart, Window, add_days, start_of};
 
 mod extras;
 mod people;
@@ -171,6 +171,27 @@ impl Event {
         changed
     }
 
+    /// This event as its calendar can have it, counted in `zone`. One that repeats says the zone it
+    /// counts its instances in: a calendar asks to be told, even where it would count in its own. And
+    /// whole days of a kind that can't be all-day over them go from midnight to midnight.
+    pub(crate) fn counting_in(self, zone: &TimeZone) -> Event {
+        let time = match &self.time {
+            EventTime::AllDay { start, end } if !self.kind.can_be_all_day(*end <= add_days(*start, 1)) => {
+                EventTime::timed(start_of(*start, zone), start_of(*end, zone), zone.iana_name())
+            }
+            time if matches!(self.series, Series::Recurring(_)) => time.clone().written_in(zone),
+            _ => return self,
+        };
+        let series = match &self.series {
+            Series::Recurring(recurrence) => {
+                let by = SeriesMove::new(&self.time, recurrence, &self.time, &time, zone);
+                Series::Recurring(by.recurrence())
+            }
+            other => other.clone(),
+        };
+        Event { time, series, ..self }
+    }
+
     /// Whether this is a series that makes an instance at `start` by its own rule and dates, counted
     /// in `zone`: not one it leaves out, nor one past its end.
     pub fn makes(&self, start: InstanceStart, zone: &TimeZone) -> bool {
@@ -273,6 +294,16 @@ impl Kind {
             Self::Birthday => "birthday",
             Self::FromMail => "fromGmail",
             Self::Other(name) => name,
+        }
+    }
+
+    /// Whether an event of the kind can be all-day, for one day or for more: time out of the office and
+    /// time to focus are at a time of day, and where someone works all day is said a day at a time.
+    fn can_be_all_day(&self, for_one_day: bool) -> bool {
+        match self {
+            Self::OutOfOffice(_) | Self::FocusTime(_) => false,
+            Self::WorkingLocation(_) => for_one_day,
+            Self::Standard | Self::Birthday | Self::FromMail | Self::Other(_) => true,
         }
     }
 }
