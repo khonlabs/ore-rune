@@ -2,7 +2,6 @@
 
 use jiff::SignedDuration;
 use ore_core::outbox::Failure;
-use ore_core::request::HOLD;
 use ore_core::{Address, Draft, OutboxId, OutgoingAttachment, Phase, Prefill, SaveOutcome, fixture};
 use ore_feature_composer::{self as composer, Request};
 use ore_ui::format;
@@ -125,7 +124,9 @@ pub(super) fn scene_unsaved(s: &mut App) {
     draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
     draft.subject = "Site photos, all 214".to_owned();
     draft.files = vec![scene_file("Site photos 1.zip", 14_200_000), scene_file("Site photos 2.zip", 12_900_000)];
-    if let Err(err) = s.store.save_draft(draft, None, stamp(now - HOLD)) {
+    // Long enough ago for its upload to be due, which waits longer the larger the draft.
+    let saved = stamp(now - SignedDuration::from_hours(1));
+    if let Err(err) = s.store.save_draft(draft, None, saved) {
         return s.report(err);
     }
     let why = "552 5.3.4 The message is larger than the server keeps in Drafts.";
