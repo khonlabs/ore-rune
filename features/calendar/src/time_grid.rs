@@ -34,6 +34,9 @@ use crate::{CalendarHalf, CalendarHost, Kind, actions, when};
 const GUTTER: f32 = 56.0;
 /// The header over each day's column: its weekday and date, and where the person works.
 const DAY_HEADER: f32 = 48.0;
+/// A day this wide has room for its weekday's short name beside its number, and a narrower one for
+/// the initial.
+const WEEKDAY_BESIDE_NUMBER: f32 = 8.0 * space::GRID;
 /// All-day lanes shown before the rest fold into "+N".
 const FOLDED_LANES: usize = 3;
 
@@ -86,20 +89,27 @@ fn day_headers<H: CalendarHost>(
             );
         }
     }
+    let weekday = if day_width(half) < WEEKDAY_BESIDE_NUMBER { when::narrow_weekday } else { when::short_weekday };
     let mut headers = row().key("day-headers").w_full().child(names);
     for (day, place) in page.days().iter().zip(places) {
-        headers = headers.child(day_header::<H>(*day, *day == browsing.today(), place.as_ref(), scheme));
+        headers = headers.child(day_header::<H>(*day, weekday(*day), *day == browsing.today(), place.as_ref(), scheme));
     }
     headers
 }
 
-/// One day's header.
-fn day_header<H: CalendarHost>(day: Date, today: bool, place: Option<&WorkPlace>, scheme: &Scheme) -> El {
+/// One day's header, `weekday` as it has room to say it.
+fn day_header<H: CalendarHost>(
+    day: Date,
+    weekday: String,
+    today: bool,
+    place: Option<&WorkPlace>,
+    scheme: &Scheme,
+) -> El {
     let k = &scheme.kit;
     let date = row()
         .gap(space::XS)
         .center_y()
-        .child(text(when::short_weekday(day)).font(k.ty.ui).color(k.c.text_muted))
+        .child(text(weekday).font(k.ty.ui).color(k.c.text_muted))
         .child(day_number(day, today, scheme));
     let mut header = col()
         .key(format!("day-{day}"))

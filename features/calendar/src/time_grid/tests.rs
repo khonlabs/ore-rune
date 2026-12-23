@@ -80,6 +80,23 @@ fn now_runs_across_today_while_today_is_on_the_page() {
 }
 
 #[test]
+fn the_days_are_headed_within_their_columns_however_narrow() {
+    let mut rt = window(host(Kind::Week));
+    for (width, weekday) in [(1280.0, "Wed"), (720.0, "W"), (600.0, "W")] {
+        rt.set_viewport((width, 600.0), 1.0);
+        settle(&mut rt);
+        let header = element(&rt, "day-2026-12-09");
+        let within = format!("{}/", header.path);
+        let words: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&within)).collect();
+        assert!(words.iter().any(|e| e.text.as_deref() == Some(weekday)), "{width}: {words:?}");
+        let [left, _, wide, _] = header.rect;
+        for [x, _, w, _] in words.iter().map(|e| e.rect) {
+            assert!(x >= left - 0.5 && x + w <= left + wide + 0.5, "{width}: {x} {w} past {left} {wide}");
+        }
+    }
+}
+
+#[test]
 fn a_press_on_a_day_shows_it_alone_and_keeps_the_view() {
     let mut rt = window(host(Kind::Week));
     click(&mut rt, "day-2026-12-11");
