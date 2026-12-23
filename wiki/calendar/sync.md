@@ -25,8 +25,8 @@ service, สิ่งที่คำตอบทำกับ store และใ�
   ทุก service ("There’s no calendar with that ID, or it isn’t shared with you."), อยู่ในรายชื่อแล้ว = แสดงอีกครั้ง; `busy(query)`
   ให้เวลาไม่ว่างของแต่ละคนใน window ตาม id ที่ถาม (คนที่ service ไม่ให้ account เห็น = `Unknown`; ผู้ใช้ไม่ได้อนุญาต =
   `Refused` ที่ไม่หยุดปฏิทิน)
-- **`Job` + `run`** (`ore_sync::calendar::job`) — งานหนึ่งชิ้นบน worker ของ account: `List { token, extras }` (รายชื่อ + สีและ
-  ค่าตั้งเมื่อ `extras`; service ที่ไม่ให้สีหรือค่าตั้งแต่ยังตอบอยู่ = คงของเดิม ไม่ทำให้รายชื่อล้ม), `Perform(calls)` (ทีละคำขอ:
+- **`Job` + `run`** (`ore_sync::calendar::job`) — งานหนึ่งชิ้นบน worker ของ account: `List { since }` (สิ่งที่เปลี่ยนในรายชื่อหลัง
+  token นั้น หรือรายชื่อทั้งหมด + สีและค่าตั้งเมื่อไม่มี; service ที่ไม่ให้สีหรือค่าตั้งแต่ยังตอบอยู่ = คงของเดิม ไม่ทำให้รายชื่อล้ม), `Perform(calls)` (ทีละคำขอ:
   `Gone`/`Trouble`/`Refused` เป็น `Outcome` ของคำขอนั้น, สิ่งที่หยุดทุกอย่างหยุด job และคำขอนั้นกับที่เหลือเป็น `Unreachable`),
   `Read { calendar, read, page }`, `Subscribe { remote }` → `Done` (`Subscribed { remote, result }`), `Busy { query }` → `Done::Busy
   { query, result }`; `Job::failed(error)` =
@@ -38,7 +38,8 @@ service, สิ่งที่คำตอบทำกับ store และใ�
   store (`apply_calendar_list` + สี + ค่าตั้ง, `apply_events` + listing ถัดไป, `answer` → `Setback` ใน `Turn` ให้ app เขียน
   notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
   `Syncing::restarted` = worker ใหม่แทนตัวที่หยุดเอง: อ่านก่อนส่งคำขอ ([รอบของ sync](sync-passes.md)).
-  สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง). `look_back(store, window, now)` = ผู้ใช้ไปที่
+  รายชื่อทั้งหมด สีและค่าตั้งอ่านด้วยกันในรอบแรก, เมื่อผู้ใช้สั่งหรือ sign in ใหม่, เมื่อนาฬิกาถูกตั้งถอย และทุก `WHOLE_EVERY` (1 ชั่วโมง)
+  รอบที่เหลืออ่านแค่สิ่งที่เปลี่ยน: token ของรายชื่อไม่บอกสิทธิ์หรือชื่อที่เจ้าของปฏิทินเปลี่ยน. `look_back(store, window, now)` = ผู้ใช้ไปที่
   `window`: ปฏิทินของ account ที่แสดง (`to_read` ∩ `is_shown`) ได้ `LookBack` ของสิ่งที่ `Past::wanted` ให้ (ลบที่
   `looking_back` อ่านอยู่); `Past` ของ `Syncing` จดเมื่อ `Past` read จบ. `search(store, words, now)` = ทุกปฏิทินที่แสดง ×
   ทุกคำ เป็น `Search` ใหม่ (แทนอันก่อน), `searched(words)` บอกผลเมื่อคำตรงกัน; event ที่เจอลง store ด้วย `apply_events` แบบ

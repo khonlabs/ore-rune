@@ -6,14 +6,14 @@ use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, Setback};
 use ore_calendar::store::Listing;
 use ore_calendar::sync::{Event as SyncEvent, EventRead, FULL_PASS_EVERY, HORIZON, Searched, State};
-use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, EventTime, Window};
+use ore_calendar::{AccessRole, CalendarId, CalendarIntent, CalendarStore, EventTime, Window};
 use ore_core::sync::Status;
 use ore_core::{AccountId, ServerError};
 use ore_net::Method;
 use percent_encoding::percent_decode_str;
 use serde_json::json;
 
-use super::{EXTRAS_EVERY, Syncing, Turn};
+use super::{Syncing, Turn, WHOLE_EVERY};
 use crate::calendar::{CalendarSession, Job, run};
 use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session};
@@ -146,7 +146,7 @@ fn a_later_pass_reads_only_what_changed_and_the_colours_and_settings_once_an_hou
     let from = google.asked().len();
     let later = now() + FULL_PASS_EVERY;
     let job = syncing.wake(&mut store, later);
-    assert_eq!(job, Some(Job::List { token: Some("sync-7".to_owned()), extras: false }));
+    assert_eq!(job, Some(Job::List { since: Some("sync-7".to_owned()) }));
     drive(&mut syncing, &mut store, &mut session(&google), job, later);
     let reads = asked(&google, from);
     assert_eq!(reads.len(), 3, "{reads:?}");
@@ -154,9 +154,40 @@ fn a_later_pass_reads_only_what_changed_and_the_colours_and_settings_once_an_hou
     assert!(reads[2].contains(&format!("calendars/{TEAM}/events syncToken=")), "{reads:?}");
     assert_eq!(titles(&store, SHARED), ["retro", "standup"]);
 
-    let hour_on = now() + EXTRAS_EVERY;
-    let job = syncing.handle(&mut store, SyncEvent::Refresh, hour_on);
-    assert!(matches!(job, Some(Job::List { extras: true, .. })));
+    let job = syncing.wake(&mut store, now() + WHOLE_EVERY);
+    assert_eq!(job, Some(Job::List { since: None }), "the whole list, with the colours and settings");
+}
+
+#[test]
+fn what_a_calendars_owner_changes_of_it_comes_with_the_whole_list() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    // Google Calendar's token says nothing of these.
+    google.change_calendar(TEAM, json!({ "summary": "Old team", "accessRole": "reader" }));
+    let mut session = session(&google);
+    let mut team_at = |now: Timestamp| {
+        let job = syncing.wake(&mut store, now);
+        drive(&mut syncing, &mut store, &mut session, job, now);
+        let team = store.calendar(SHARED).unwrap();
+        (team.summary.clone(), team.access)
+    };
+    assert_eq!(team_at(now() + FULL_PASS_EVERY), ("Team".to_owned(), AccessRole::Writer));
+    assert_eq!(team_at(now() + WHOLE_EVERY), ("Old team".to_owned(), AccessRole::Reader));
+}
+
+#[test]
+fn the_list_is_read_whole_when_the_person_asks_signs_in_again_or_sets_the_clock_back() {
+    let google = google();
+    for (event, at) in [
+        (SyncEvent::Refresh, now()),
+        (SyncEvent::SignedIn, now()),
+        (SyncEvent::Refresh, now() + FULL_PASS_EVERY),
+        (SyncEvent::Reconnect, now() - WHOLE_EVERY),
+    ] {
+        let (mut syncing, mut store) = synced(&google);
+        let job = syncing.handle(&mut store, event.clone(), at);
+        assert_eq!(job, Some(Job::List { since: None }), "{event:?} at {at}");
+    }
 }
 
 #[test]

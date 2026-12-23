@@ -78,18 +78,18 @@ fn offline() -> ServerError {
 }
 
 #[test]
-fn the_list_is_read_from_its_token_with_colours_and_settings_only_when_asked() {
+fn the_list_is_read_from_its_token_and_with_colours_and_settings_only_when_whole() {
     let mut session = Scripted::default();
-    let listed = run(&mut session, Job::List { token: Some("list-1".to_owned()), extras: false });
+    let listed = run(&mut session, Job::List { since: Some("list-1".to_owned()) });
     let calendars = CalendarList { token: Some("list-2".to_owned()), ..CalendarList::default() };
     let bare = AccountRead { calendars: calendars.clone(), palette: None, settings: None };
-    assert_eq!(listed, Done::Listed { extras: false, result: Ok(bare) });
+    assert_eq!(listed, Done::Listed { whole: false, result: Ok(bare) });
     assert_eq!(session.asked, [r#"calendars Some("list-1")"#]);
 
     let mut session = Scripted::default();
-    let listed = run(&mut session, Job::List { token: None, extras: true });
+    let listed = run(&mut session, Job::List { since: None });
     let whole = AccountRead { calendars, palette: Some(Palette::default()), settings: Some(Settings::default()) };
-    assert_eq!(listed, Done::Listed { extras: true, result: Ok(whole) });
+    assert_eq!(listed, Done::Listed { whole: true, result: Ok(whole) });
     assert_eq!(session.asked, ["calendars None", "palette", "settings"]);
 }
 
@@ -97,14 +97,12 @@ fn the_list_is_read_from_its_token_with_colours_and_settings_only_when_asked() {
 fn colours_or_settings_refused_leave_the_accounts_while_a_failure_that_stops_everything_fails_the_list() {
     let refused = ServerError::Refused("Not for this account.".to_owned());
     let mut session = Scripted { settings: Some(Err(refused)), ..Scripted::default() };
-    let Done::Listed { result: Ok(read), .. } = run(&mut session, Job::List { token: None, extras: true }) else {
-        panic!("listed")
-    };
+    let Done::Listed { result: Ok(read), .. } = run(&mut session, Job::List { since: None }) else { panic!("listed") };
     assert_eq!((read.palette, read.settings), (Some(Palette::default()), None));
 
     let mut session = Scripted { palette: Some(Err(offline())), ..Scripted::default() };
-    let listed = run(&mut session, Job::List { token: None, extras: true });
-    assert_eq!(listed, Done::Listed { extras: true, result: Err(offline()) });
+    let listed = run(&mut session, Job::List { since: None });
+    assert_eq!(listed, Done::Listed { whole: true, result: Err(offline()) });
     assert_eq!(session.asked, ["calendars None", "palette"], "nothing more is asked");
 }
 
@@ -170,10 +168,7 @@ fn a_job_no_worker_could_do_fails_with_its_calls_asked_again_later() {
     let failed = Job::Perform(vec![call(1)]).failed(offline());
     let expected = Performed { answers: vec![(call(1), Outcome::Unreachable)], failure: Some(offline()) };
     assert_eq!(failed, Done::Performed(expected));
-    assert_eq!(
-        Job::List { token: None, extras: true }.failed(offline()),
-        Done::Listed { extras: true, result: Err(offline()) }
-    );
+    assert_eq!(Job::List { since: None }.failed(offline()), Done::Listed { whole: true, result: Err(offline()) });
     assert_eq!(
         Job::Subscribe { remote: "team@example.com".to_owned() }.failed(offline()),
         Done::Subscribed { remote: "team@example.com".to_owned(), result: Err(offline()) }

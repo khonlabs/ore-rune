@@ -107,6 +107,15 @@ impl GoogleCalendar {
         self.lock().shared.push(entry);
     }
 
+    /// Changes the calendar `id` itself by `change`, as whoever owns it would: its name, or what it
+    /// lets the account do.
+    pub fn change_calendar(&self, id: &str, change: Value) {
+        let mut state = self.lock();
+        if let Some(kept) = state.calendars.iter_mut().find(|kept| kept.resource["id"] == id) {
+            merge(&mut kept.resource, change);
+        }
+    }
+
     /// Takes the calendar `id` out of the account's list.
     pub fn remove_calendar(&self, id: &str) {
         self.lock().unsubscribe(id);

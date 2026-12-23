@@ -13,9 +13,9 @@ use super::{CalendarSession, CallError, EventsRead};
 /// One job for an account's worker, with what it needs from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
-    /// Read the calendar list from `token` (whole for none), and with it the service's colours and
-    /// the account's settings when `extras`.
-    List { token: Option<String>, extras: bool },
+    /// Read the calendar list: what changed in it since the token `since`; or, for none, all the
+    /// service has of the account beside its events, the list with its colours and settings.
+    List { since: Option<String> },
     /// Hand these calls over, in turn, as the store claimed them.
     Perform(Vec<Call>),
     /// Read a page of `calendar`'s events by `read`: the one `page` names, or the first.
@@ -29,9 +29,10 @@ pub enum Job {
 /// What came of a job.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Done {
-    /// The calendar list, read with the colours and settings when `extras`.
+    /// The calendar list, read `whole`, with the service's colours and the account's settings, or as
+    /// far as it changed.
     Listed {
-        extras: bool,
+        whole: bool,
         result: Result<AccountRead, ServerError>,
     },
     Performed(Performed),
@@ -78,7 +79,7 @@ impl Job {
     /// asked again later.
     pub fn failed(self, error: ServerError) -> Done {
         match self {
-            Self::List { extras, .. } => Done::Listed { extras, result: Err(error) },
+            Self::List { since } => Done::Listed { whole: since.is_none(), result: Err(error) },
             Self::Perform(calls) => Done::Performed(Performed {
                 answers: calls.into_iter().map(|call| (call, Outcome::Unreachable)).collect(),
                 failure: Some(error),
@@ -93,7 +94,7 @@ impl Job {
 /// Does `job` through `session`.
 pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
     match job {
-        Job::List { token, extras } => Done::Listed { extras, result: list(session, token.as_deref(), extras) },
+        Job::List { since } => Done::Listed { whole: since.is_none(), result: list(session, since.as_deref()) },
         Job::Perform(calls) => Done::Performed(perform(session, calls)),
         Job::Read { calendar, read, page } => {
             let result = session.events(&calendar, &read, page.as_deref());
@@ -110,11 +111,12 @@ pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
     }
 }
 
-/// The account's calendar list, with its colours and settings when `extras`. A service that won't
-/// give those, but goes on serving, leaves the account's as they are rather than failing the list.
-fn list(session: &mut dyn CalendarSession, token: Option<&str>, extras: bool) -> Result<AccountRead, ServerError> {
-    let calendars = session.calendars(token)?;
-    if !extras {
+/// What changed in the account's calendar list since the token `since`; for none, all of it, with
+/// its colours and settings. A service that won't give those, but goes on serving, leaves the
+/// account's as they are rather than failing the list.
+fn list(session: &mut dyn CalendarSession, since: Option<&str>) -> Result<AccountRead, ServerError> {
+    let calendars = session.calendars(since)?;
+    if since.is_some() {
         return Ok(AccountRead { calendars, palette: None, settings: None });
     }
     let palette = unless_refused(session.palette())?;
