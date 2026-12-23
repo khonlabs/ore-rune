@@ -73,7 +73,9 @@ sources:
   - *This and following* = split: series เดิมจบก่อน instance นั้น และ series ใหม่ (`following_series`: แขกถูกเชิญใหม่, call ใหม่)
     ต่อจากที่นั่น; ที่ instance แรก = ทั้ง series; split ไม่ได้ = `CantSplit` ไม่ขยายเป็นทั้ง series
   - instance ที่แก้หรือลบแยกไว้อยู่ต่อทั้งสองแบบ: [แก้ทั้ง series](series-changes.md)
-  - ย้ายปฏิทินย้ายทั้ง series ภายใน account เดียว (+ การแก้ที่ปลายทางเป็นอีก step)
+  - ย้ายปฏิทินย้ายทั้ง series ภายใน account เดียว (+ การแก้ที่ปลายทางเป็นอีก step); คำเชิญของคนอื่นและ event ที่ไม่ใช่ชนิดธรรมดา
+    อยู่กับที่ (`StaysOnCalendar` ตาม `Permissions::move_to_another_calendar`;
+    [`events.move`](https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest) รับเฉพาะ `default`)
   - `RemoveCalendar` เอาปฏิทินของคนอื่น (shared, public — `Calendar::is_removable`: ไม่ใช่ primary และ access ไม่ใช่ Owner) ออก
     จากรายชื่อของ account (`Notice::CalendarRemoved`; ของ account เองได้ `IntentError::OwnCalendar` "An account’s own
     calendars stay in its list."); Undo ได้ระหว่าง hold เท่านั้น — หลังจากนั้น service เอาออกไปแล้ว (`UndoError::AlreadySaved`)

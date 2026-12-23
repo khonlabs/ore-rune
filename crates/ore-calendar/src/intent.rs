@@ -128,6 +128,8 @@ pub enum IntentError {
     ReadOnly,
     /// An event moves only between calendars of one account.
     OtherAccount,
+    /// It stays where it is: someone else organizes it, or it is of a kind no calendar moves.
+    StaysOnCalendar,
     /// The series can't be split at that instance: nothing of it is left from there, or its rule
     /// can't be read.
     CantSplit,
@@ -147,6 +149,7 @@ impl fmt::Display for IntentError {
             Self::NotFound => "It’s no longer in the calendar.",
             Self::ReadOnly => "That calendar can only be read.",
             Self::OtherAccount => "Events move only between the calendars of one account.",
+            Self::StaysOnCalendar => "That event can’t go to another calendar.",
             Self::CantSplit => "Nothing of the series is left from this event on.",
             Self::RepeatsWholeSeries => "Whether an event repeats is changed for its whole series.",
             Self::NotInvited => "That calendar isn’t invited to the event.",

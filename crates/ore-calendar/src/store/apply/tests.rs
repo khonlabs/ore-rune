@@ -550,3 +550,16 @@ fn whole_days_of_a_kind_that_cant_be_all_day_go_from_midnight_to_midnight() {
     let focus = Event { remote: "focus".to_owned(), series: until("20261221"), time: days(7, 8), ..away };
     assert_eq!(made(focus).series, until("20261221T165959Z"), "it ends as its kind of time is written");
 }
+
+#[test]
+fn an_event_stays_on_its_calendar_when_someone_else_organizes_it_or_its_kind_goes_nowhere() {
+    let mut store = store();
+    let away = Event { kind: Kind::OutOfOffice(KindDetails::default()), ..meeting(WORK, "away") };
+    store.apply_events(EventPage { calendar: WORK, events: vec![away], removed: Vec::new(), listing: None });
+    for (event, to) in [(id(TEAM, "offsite"), WORK), (id(WORK, "away"), TEAM)] {
+        let changes = EventChanges::default();
+        let moved = CalendarIntent::Move { occurrence: event, to, changes, notify: false };
+        assert_eq!(apply(&mut store, moved), Err(IntentError::StaysOnCalendar));
+    }
+    assert!(store.requests.is_empty());
+}

@@ -15,6 +15,7 @@ use crate::change::EventChanges;
 use crate::event::{Event, EventId, Response, Series};
 use crate::intent::{self, CalendarIntent, Change, IntentError, Notice, Scope, Step, UndoError};
 use crate::occurrence::Occurrence;
+use crate::permissions::Permissions;
 use crate::recurrence::Recurrence;
 use crate::request::{HOLD, Request, Work};
 use crate::time::InstanceStart;
@@ -288,9 +289,13 @@ impl CalendarStore {
         if event.calendar == to {
             return Err(IntentError::Unchanged);
         }
-        let from = self.writable(event.calendar)?.account;
+        let calendar = self.writable(event.calendar)?;
+        let from = calendar.account;
         if self.writable(to)?.account != from {
             return Err(IntentError::OtherAccount);
+        }
+        if !Permissions::of(&event, calendar).move_to_another_calendar {
+            return Err(IntentError::StaysOnCalendar);
         }
         let moved = EventId { calendar: to, ..whole.clone() };
         let back = Work::Move { event: moved.clone(), to: event.calendar };
