@@ -215,10 +215,12 @@ out mail in Trash or Junk and messages whose files add up to more than 2 MB. Not
 waits for you to sign in again: each sign-in it turns down counts toward locking the account.
 
 Ore keeps iCloud and other IMAP accounts in step over IMAP, told at once of what changes in the Inbox by a server that
-can say (IDLE); Gmail and Outlook through their own APIs, asked every 45 seconds whether anything changed, since
-neither tells a desktop app. A Gmail account added with an app password keeps in step over IMAP in Gmail's own terms:
-each message once, filed under its labels, archived by taking the Inbox off, and told at once of what changes in All
-Mail. Its calendars aren't reached that way, and the addresses it sends as are written in Ore, as for other servers. `--demo` opens a demo server in memory instead, beside the demo's other two accounts.
+can say (IDLE); Gmail and Outlook through their own APIs, asked whether anything changed every 15 seconds while you are
+at Ore and every 45 while you aren't, since neither tells a desktop app. A Gmail account added with an app password
+keeps in step over IMAP in Gmail's own terms: each message once, filed under its labels, archived by taking the Inbox
+off, told at once of what arrives, and asked as often of all else. Its calendars aren't reached that way, and the
+addresses it sends as are written in Ore, as for other servers. `--demo` opens a demo server in memory instead, beside
+the demo's other two accounts.
 
 Add Account, at the foot of the sidebar or in Settings › Accounts, adds iCloud (with an app-specific password), Gmail,
 Outlook or any other mail server. Ore signs in before it keeps anything: a password goes in your system's credential

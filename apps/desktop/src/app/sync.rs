@@ -38,7 +38,7 @@ use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, State, Status};
-use ore_core::{Account, AccountId, Body, Call, DraftSave, MailStore, MessageId, ServerError, Timestamp, Work};
+use ore_core::{Account, AccountId, Body, MailStore, MessageId, ServerError, Timestamp};
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
 use ore_sync::{Done, Job, Pace, Session, Syncing, Transport};
@@ -51,6 +51,7 @@ use crate::App;
 use calendars::CalendarSyncs;
 pub(crate) use downloads::Sourced;
 use downloads::{Downloaded, Downloads, Finished, Wanted, worth_fetching};
+use refused::Refused;
 use searching::Searching;
 use surveys::Surveys;
 use threads::Threads;
@@ -64,6 +65,7 @@ pub(crate) mod nearby;
 mod older;
 mod providers;
 mod reconnecting;
+mod refused;
 mod searching;
 mod surveys;
 mod threads;
@@ -115,7 +117,7 @@ struct Polled {
     downloaded: Vec<Downloaded>,
     /// The sources downloaded, each with its bytes or why they couldn't be had.
     sourced: Vec<Sourced>,
-    /// The mail that arrived in each account whose pass has ended, to tell of.
+    /// The mail that arrived in each account, to tell of.
     arrived: Vec<(AccountId, Vec<MessageId>)>,
 }
 
@@ -182,6 +184,12 @@ impl Syncs {
         self.servers.revoker(account)
     }
 
+    /// When `account`'s server was last reached, while the account stands where that left it
+    /// ([`State::synced_at`]).
+    fn synced_at(&self, account: AccountId) -> Option<Timestamp> {
+        self.lines.get(&account)?.syncing.state().synced_at()
+    }
+
     /// Whether any account has been kept up to date with its server since Ore opened, and stands
     /// where that left it.
     pub(crate) fn has_synced(&self) -> bool {
@@ -215,8 +223,8 @@ impl Syncs {
         let mut stopped = Vec::new();
         let mut ahead = Vec::new();
         for (&account, line) in &mut self.lines {
-            let mut refused = Refused::default();
-            match line.poll(store, now, &mut refused) {
+            let mut taken = Taken::default();
+            match line.poll(store, now, &mut taken) {
                 Ok(moved) => {
                     polled.changed |= moved;
                     let watch = || store.account(account).and_then(|account| self.servers.watch(account));
@@ -224,11 +232,10 @@ impl Syncs {
                 }
                 Err(Stopped) => stopped.push(account),
             }
-            polled.problems.extend(refused.told(title(store, account)));
-            ahead.extend(line.take_ahead(store));
-            let arrived = line.take_arrived();
-            if !arrived.is_empty() {
-                polled.arrived.push((account, arrived));
+            polled.problems.extend(taken.refused.told(title(store, account)));
+            ahead.extend(worth_fetching(store, &taken.inserted));
+            if !taken.arrived.is_empty() {
+                polled.arrived.push((account, taken.arrived));
             }
         }
         polled.changed |= !stopped.is_empty();
@@ -303,7 +310,8 @@ impl Syncs {
         let mut finished = Finished::default();
         let mut stopped = Vec::new();
         for (&account, downloads) in &mut self.downloads {
-            if downloads.poll(store, &mut finished).is_err() {
+            let synced = self.lines.get(&account).and_then(|line| line.syncing.state().synced_at());
+            if downloads.poll(store, synced, &mut finished).is_err() {
                 stopped.push(account);
             }
         }
@@ -383,9 +391,8 @@ impl Syncs {
     /// taking the place of each that stopped.
     fn refresh(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
         let mut problems = Vec::new();
-        for id in std::mem::take(&mut self.stopped) {
-            let Some(account) = store.account(id) else { continue };
-            problems.extend(self.start(account, Syncing::restarted(id, now)));
+        for account in std::mem::take(&mut self.stopped) {
+            problems.extend(self.restart(store, account, now));
         }
         self.surveys.hurry(now);
         problems.extend(self.tell_all(store, Event::Refresh, now));
@@ -393,11 +400,25 @@ impl Syncs {
         problems
     }
 
-    /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
-    /// account's credentials, which its syncing checks.
-    fn refresh_account(&mut self, store: &mut MailStore, account: AccountId, now: Timestamp) -> Vec<String> {
+    /// Has another worker take the place of `account`'s, which stopped. What to tell the person when
+    /// it couldn't start.
+    fn restart(&mut self, store: &MailStore, account: AccountId, now: Timestamp) -> Option<String> {
+        self.start(store.account(account)?, Syncing::restarted(account, now))
+    }
+
+    /// The person signed in to `account` again: its server is asked what changed, now, another worker
+    /// taking the place of one that stopped.
+    fn signed_in(&mut self, store: &mut MailStore, account: AccountId, now: Timestamp) -> Vec<String> {
+        if self.stopped.remove(&account) {
+            return self.restart(store, account, now).into_iter().collect();
+        }
+        self.tell(store, account, Event::SignedIn, now)
+    }
+
+    /// Moves `account`'s syncing on by `event` at `now`.
+    fn tell(&mut self, store: &mut MailStore, account: AccountId, event: Event, now: Timestamp) -> Vec<String> {
         let Some(line) = self.lines.get_mut(&account) else { return Vec::new() };
-        match line.handle(store, Event::Refresh, now) {
+        match line.handle(store, event, now) {
             Ok(()) => Vec::new(),
             Err(Stopped) => self.stop(store, vec![account], now),
         }
@@ -438,10 +459,6 @@ struct Line {
     jobs: Sender<Job>,
     /// What came of them.
     done: Receiver<Done>,
-    /// The mail new to Ore in the pass under way, some fetched ahead once it ends.
-    inserted: Vec<MessageId>,
-    /// The mail that arrived in the pass under way, told of once it ends.
-    arrived: Vec<MessageId>,
     /// Whether its server is watched, beside the worker.
     watcher: Watcher,
 }
@@ -456,57 +473,47 @@ impl Line {
     fn start(syncing: Syncing, session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
         #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
         let (jobs, done) = serve("ore-sync", session, wake, |session, job| ore_sync::run(session, job))?;
-        Ok(Self { syncing, jobs, done, inserted: Vec::new(), arrived: Vec::new(), watcher: Watcher::new() })
+        Ok(Self { syncing, jobs, done, watcher: Watcher::new() })
     }
 
-    /// Takes in what the worker finished, gathering what the server refused in `refused`, then what
+    /// Takes in what the worker finished, gathering in `taken` what the app is to act on, then what
     /// came due by `now` and what the server told of unasked, handing the worker its next job.
     /// Whether the syncing moved.
-    fn poll(&mut self, store: &mut MailStore, now: Timestamp, refused: &mut Refused) -> Result<bool, Stopped> {
-        let mut moved = false;
-        loop {
-            let done = match self.done.try_recv() {
-                Ok(done) => done,
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Err(Stopped),
-            };
-            moved = true;
-            let turn = self.syncing.finished(store, done, now);
-            refused.calls.extend(turn.refused);
-            refused.drafts.extend(turn.unsaved);
-            self.inserted.extend(turn.inserted);
-            self.arrived.extend(turn.arrived);
-            self.hand_over(store, turn.job, now)?;
-        }
-        let job = self.syncing.wake(store, now);
-        moved |= job.is_some();
-        self.hand_over(store, job, now)?;
+    fn poll(&mut self, store: &mut MailStore, now: Timestamp, taken: &mut Taken) -> Result<bool, Stopped> {
+        let mut moved = self.take_finished(store, now, taken)?;
+        moved |= self.start_due(store, now)?;
         for scope in self.watcher.take_news(self.syncing.state()) {
             self.handle(store, Event::Pushed(scope), now)?;
         }
         Ok(moved)
     }
 
-    /// Once a pass has ended, the mail new to Ore in it worth fetching ahead: none when it ended
-    /// short, as its server would give none of it either.
-    fn take_ahead(&mut self, store: &MailStore) -> Vec<MessageId> {
-        match self.syncing.state() {
-            State::Working(_) => Vec::new(),
-            State::Resting { .. } => worth_fetching(store, &std::mem::take(&mut self.inserted)),
-            State::Paused { .. } | State::SignedOut => {
-                self.inserted.clear();
-                Vec::new()
-            }
+    /// Takes in what the worker finished by `now`, gathering in `taken` what the app is to act on,
+    /// and hands it the job after. Whether it finished anything.
+    fn take_finished(&mut self, store: &mut MailStore, now: Timestamp, taken: &mut Taken) -> Result<bool, Stopped> {
+        let mut finished = false;
+        loop {
+            let done = match self.done.try_recv() {
+                Ok(done) => done,
+                Err(TryRecvError::Empty) => return Ok(finished),
+                Err(TryRecvError::Disconnected) => return Err(Stopped),
+            };
+            finished = true;
+            let turn = self.syncing.finished(store, done, now);
+            taken.refused.calls.extend(turn.refused);
+            taken.refused.drafts.extend(turn.unsaved);
+            taken.inserted.extend(turn.inserted);
+            taken.arrived.extend(turn.arrived);
+            self.hand_over(store, turn.job, now)?;
         }
     }
 
-    /// Once a pass has ended, however it ended, the mail that arrived in it: here now, whatever
-    /// came of the rest.
-    fn take_arrived(&mut self) -> Vec<MessageId> {
-        match self.syncing.state() {
-            State::Working(_) => Vec::new(),
-            State::Resting { .. } | State::Paused { .. } | State::SignedOut => std::mem::take(&mut self.arrived),
-        }
+    /// Hands the worker what came due by `now`. Whether anything did.
+    fn start_due(&mut self, store: &mut MailStore, now: Timestamp) -> Result<bool, Stopped> {
+        let job = self.syncing.wake(store, now);
+        let is_due = job.is_some();
+        self.hand_over(store, job, now)?;
+        Ok(is_due)
     }
 
     /// Moves the syncing on by `event` at `now`, handing the worker the job it starts.
@@ -531,46 +538,19 @@ fn title(store: &MailStore, account: AccountId) -> &str {
     store.account(account).map_or("an account", Account::title)
 }
 
-/// What an account's server refused in the jobs taken in.
+/// What came of the jobs taken in for the app to act on, each as [`Turn`](ore_sync::Turn) has it.
 #[derive(Debug, Default)]
-struct Refused {
-    /// The calls, each with why: what they did is undone here.
-    calls: Vec<(Call, ServerError)>,
-    /// The drafts it wouldn't keep, each with why: they wait in the Outbox.
-    drafts: Vec<(DraftSave, ServerError)>,
+struct Taken {
+    inserted: Vec<MessageId>,
+    arrived: Vec<MessageId>,
+    refused: Refused,
 }
 
-impl Refused {
-    /// What to tell the person of it, `account` being the account's name: none when the server
-    /// refused nothing.
-    fn told(&self, account: &str) -> impl Iterator<Item = String> + use<> {
-        refusal(account, &self.calls).into_iter().chain(unkept(account, &self.drafts))
-    }
-}
-
-/// What to tell the person when `account`'s server refused the calls in `refused`, each with why:
-/// what they did is undone here. None when it refused nothing.
-fn refusal(account: &str, refused: &[(Call, ServerError)]) -> Option<String> {
-    let (_, why) = refused.first()?;
-    let count: usize = refused.iter().map(|(call, _)| call.references.len()).sum();
-    let deleting = refused.iter().all(|(call, _)| call.work == Work::DeleteForever);
-    Some(match (deleting, count) {
-        (true, 1) => format!("{account} refused to delete a message for good, so it’s back. {why}"),
-        (true, count) => format!("{account} refused to delete {count} messages for good, so they’re back. {why}"),
-        (false, 1) => format!("{account} refused your change to a message, so it’s undone. {why}"),
-        (false, count) => format!("{account} refused your changes to {count} messages, so they’re undone. {why}"),
-    })
-}
-
-/// What to tell the person when `account`'s server refused to keep the drafts in `unkept`, each
-/// with why: they wait in the Outbox, kept on this computer. None when it kept every one.
-fn unkept(account: &str, unkept: &[(DraftSave, ServerError)]) -> Option<String> {
-    let (save, why) = unkept.first()?;
-    Some(match (unkept.len(), save.copy.subject.trim()) {
-        (1, "") => format!("{account} refused to keep your draft, so it waits in the Outbox. {why}"),
-        (1, subject) => format!("{account} refused to keep your draft “{subject}”, so it waits in the Outbox. {why}"),
-        (count, _) => format!("{account} refused to keep {count} of your drafts, so they wait in the Outbox. {why}"),
-    })
+/// Whether a server sync last reached at `synced` was reached since it failed at `failed`, as far as `now`, read since
+/// both, tells. What the clock was set back from tells nothing: a failure stamped later than `now` is long past, and a
+/// sync stamped so may have been before it.
+fn reached_since(failed: Timestamp, synced: Option<Timestamp>, now: Timestamp) -> bool {
+    failed > now || synced.is_some_and(|synced| failed < synced && synced <= now)
 }
 
 impl App {
@@ -590,20 +570,18 @@ impl App {
     }
 
     /// Moves each account's syncing on, its mail's and its calendars': takes in what its workers
-    /// finished and starts what came due, then wakes the window when the next is due. `now` is the
-    /// window's clock. True when what the window shows changed.
-    pub(crate) fn poll_sync(&mut self, now: f64, tx: &mut Tx) -> bool {
+    /// finished and starts what came due. True when what the window shows changed.
+    pub(crate) fn poll_sync(&mut self, tx: &mut Tx) -> bool {
         let at = format::now();
         let polled = self.syncs.poll(&mut self.store, at);
         for problem in polled.problems {
             self.tell(problem);
         }
         let read = self.finish_threads();
-        let calendared = self.poll_calendars(at);
-        match self.syncs.next_wake(&self.store, &self.calendars) {
-            Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
-            None => tx.cancel_wake(SYNC_DUE),
+        if polled.changed || read {
+            self.follow_successors();
         }
+        let calendared = self.poll_calendars(at);
         // A server's list of the addresses an account sends from may have taken away a composer's,
         // and what it says of its Drafts the draft one writes.
         let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
@@ -612,6 +590,13 @@ impl App {
             changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);
         }
+        // What couldn't be had for want of its server is asked for again once that is reached.
+        let (store, syncs) = (&self.store, &self.syncs);
+        changed |= self.bodies.forget_failed(|message, why, failed| {
+            let account = store.message(message).map(|message| message.account);
+            let synced = account.and_then(|account| syncs.synced_at(account));
+            why.stops_all() && reached_since(failed, synced, format::now())
+        });
         for sourced in polled.sourced {
             changed |= self.sourced(sourced, tx);
         }
@@ -628,6 +613,15 @@ impl App {
             self.syncs.download(&self.store, message, Wanted::Now);
         }
         self.bodies.arrived(message, Some(body))
+    }
+
+    /// Wakes the window when the accounts' syncing next has something to do, once all that changes
+    /// mail on this poll has: what changed here goes to its server. `now` is the window's clock.
+    pub(crate) fn wake_for_sync(&self, now: f64, tx: &mut Tx) {
+        match self.syncs.next_wake(&self.store, &self.calendars) {
+            Some(due) => tx.wake_at_key(SYNC_DUE, now + format::now().duration_until(due).as_secs_f64().max(0.0)),
+            None => tx.cancel_wake(SYNC_DUE),
+        }
     }
 
     /// `message` has no body here: asks its server for it, or shows that it can't be had. True when
@@ -652,9 +646,20 @@ impl App {
     }
 
     /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
-    /// account's credentials.
+    /// account's credentials, which its syncing checks.
     pub(crate) fn refresh_account(&mut self, account: AccountId) {
-        for problem in self.syncs.refresh_account(&mut self.store, account, format::now()) {
+        for problem in self.syncs.tell(&mut self.store, account, Event::Refresh, format::now()) {
+            self.tell(problem);
+        }
+    }
+
+    /// The person signed in to `account` again: its mail and its calendars are asked for now, with
+    /// what it signs in with from now on.
+    pub(crate) fn account_signed_in(&mut self, account: AccountId) {
+        let now = format::now();
+        let mut problems = self.syncs.signed_in(&mut self.store, account, now);
+        problems.extend(self.syncs.calendars.signed_in(&self.store, &mut self.calendars, account, now));
+        for problem in problems {
             self.tell(problem);
         }
     }

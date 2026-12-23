@@ -5,11 +5,13 @@
 //! message keeps its name. Doing any of it twice does no more than once, and a message Outlook no
 //! longer has is passed over. Outlook keeps a message in one folder, and has no labels.
 //!
-//! A draft is made in Drafts from its RFC 5322 source, and the copy it replaces deleted. Mail is
-//! sent from its source too, Bcc recipients named, and Outlook files it in Sent itself. A request
-//! carries at most a few megabytes ([`MOST_INLINE`]): a larger message is made a draft without its
-//! files, nor the pictures its HTML shows when it is still too large, which are then added to it
-//! one at a time ([`attaching`]), before that draft is sent.
+//! A draft is made in Drafts from its RFC 5322 source, read and unflagged as Outlook makes one: a
+//! flag is put on it after, as on any message
+//! ([`Provider::flags_kept`](ore_core::Provider::flags_kept)). Mail is sent from its source too, Bcc
+//! recipients named, and Outlook files it in Sent itself. A request carries at most a few megabytes
+//! ([`MOST_INLINE`]): a larger message is made a draft without its files, nor the pictures its HTML
+//! shows when it is still too large, which are then added to it one at a time ([`attaching`]),
+//! before that draft is sent.
 
 use std::borrow::Cow;
 
@@ -93,20 +95,10 @@ fn flag_fields(set: Flags, clear: Flags) -> Option<Value> {
     (!fields.is_empty()).then_some(Value::Object(fields))
 }
 
-/// Makes `source`, the draft `save` uploads, a draft in Drafts, flagged as it shows here, then
-/// deletes the copy it replaces: the name Outlook keeps the new copy under.
+/// Makes `source`, the draft `save` uploads, a draft in Drafts: the name Outlook keeps it under,
+/// read and unflagged.
 pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-    let draft = make(api, &save.mailbox, &fit(source)?).map_err(asked_again)?;
-    // Outlook makes a draft read and unflagged.
-    let set = Flags::empty().with(Flags::FLAGGED, save.flags.contains(Flags::FLAGGED));
-    let clear = Flags::empty().with(Flags::SEEN, !save.flags.contains(Flags::SEEN));
-    if let Some(fields) = flag_fields(set, clear) {
-        done(api.batch(&[Item::patch(format!("/me/messages/{}", segment(draft.as_str())), fields)])?)?;
-    }
-    if let Some(replaced) = &save.replacing {
-        api.delete(&format!("/me/messages/{}", segment(replaced.as_str())))?;
-    }
-    Ok(draft)
+    make(api, &save.mailbox, &fit(source)?).map_err(asked_again)
 }
 
 /// Has Outlook send `message` to its envelope's recipients, those its To and Cc don't name as Bcc.

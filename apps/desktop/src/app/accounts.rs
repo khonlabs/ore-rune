@@ -8,7 +8,7 @@
 //! couldn't be forgotten stays listed, and is forgotten when Ore next opens.
 
 use ore_core::filter::Criteria;
-use ore_core::selection::Event;
+use ore_core::selection::Cause;
 use ore_core::{Account, AccountEdit, AccountId, Filter, MessageId, Scope, StoreError};
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
@@ -44,7 +44,7 @@ impl App {
 
     /// Runs `filter` on the mail account `id` already holds, and says how much it found.
     pub(crate) fn filter_existing(&mut self, id: AccountId, filter: &Filter) {
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         let found = match self.store.filter_existing(id, filter, format::now()) {
             Ok(found) => found,
             Err(err) => return self.report(err),
@@ -55,7 +55,7 @@ impl App {
             n => format!("Filter applied to {n} messages."),
         };
         self.notices.say(Notice::Done(said));
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 
     /// Opens Settings on a new filter for mail from `message`'s sender, over its account's page.
@@ -75,15 +75,13 @@ impl App {
 
     /// Removes account `id` and its mail from this computer, ending Ore's access to it at its
     /// provider too where `removal` says. What the window showed of it goes: a mailbox of its shown
-    /// gives way to All Inboxes, and its messages chosen to the nearest row that stays. `now` is
-    /// the window's clock, for the notices of changes to its mail to close.
+    /// gives way to All Inboxes, and its messages chosen are let go, the list keeping its place at
+    /// the nearest row that stays. `now` is the window's clock, for the notices of changes to its
+    /// mail to close.
     pub(crate) fn remove_account(&mut self, id: AccountId, removal: Removal, now: f64) {
-        // The row to fall back on is one that stays: of the rows going, only those chosen count.
-        let staying: Vec<_> = message_list::chosen_rows(self)
-            .into_iter()
-            .filter(|&m| self.selection.contains(m) || self.store.message(m).is_some_and(|m| m.account != id))
-            .collect();
-        let fallback = self.selection.fallback(&staying);
+        // The row to go on to is one that stays: of the rows going, only those chosen count.
+        let stays = |row| self.selection.contains(row) || self.store.message(row).is_some_and(|m| m.account != id);
+        let stood = self.selection.stood(&message_list::chosen_rows(self).only(stays));
         composer::account_removed(self, id);
         self.forget_closed_originals();
         let Some(account) = self.store.account(id).cloned() else {
@@ -100,7 +98,7 @@ impl App {
         ore_feature_accounts::refresh(self);
         let store = &self.store;
         let forgotten = self.history.forget(|change| match change {
-            Change::Mail(undo) => undo.messages().all(|message| store.message(message).is_none()),
+            Change::Mail(undo) => undo.messages().all(|message| store.message(store.goes_on_as(message)).is_none()),
             Change::Send(queued) => store.queued(*queued).is_none(),
             Change::Calendar(change) => change.account == id,
         });
@@ -113,7 +111,7 @@ impl App {
         ore_feature_outbox::refresh(self);
         match self.scope {
             Scope::Mailbox(mailbox) if self.store.mailbox(mailbox).is_none() => self.open_scope(Scope::AllInboxes),
-            _ => self.choose(Event::Changed { fallback }),
+            _ => self.follow_change(stood, Cause::Elsewhere),
         }
     }
 

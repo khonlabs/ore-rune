@@ -2,12 +2,15 @@
 //! server, with the jobs run in turn as the account's worker would.
 
 use jiff::SignedDuration;
+use ore_core::filter::{Actions, Criteria, Filter};
+use ore_core::new_mail::RECENT;
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
 use ore_core::sync::{Event, FULL_PASS_EVERY, Last, State};
 use ore_core::{
-    Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, OutboxId,
-    Prefill, Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, Upload, fixture,
+    Account, AccountEdit, AccountId, Action, Address, Change, ChangeSet, Draft, DraftId, Flags, Header, MailIntent,
+    MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Reading, RemoteMailbox, Scope, SenderAlias,
+    ServerError, Stage, SyncCursor, SyncScope, Timestamp, Upload, fixture,
 };
 
 use super::{Older, Syncing, Turn};
@@ -282,6 +285,35 @@ fn a_full_pass_with_a_server_in_reach_leaves_mail_waiting_its_turn() {
 }
 
 #[test]
+fn an_answer_that_arrives_brings_back_the_conversation_snoozed_even_one_a_filter_reads() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let inbox = store.mailbox_named(ACCOUNT, &name("INBOX")).unwrap().id;
+    let criteria = Criteria::from("ploy@example.com");
+    let filter = Filter { criteria, actions: Actions { mark_read: true, ..Actions::default() } };
+    for (remote, filters, seconds) in [("m1", Vec::new(), 10), ("m2", vec![filter], 40)] {
+        store.edit_account(ACCOUNT, AccountEdit::Filters(filters)).unwrap();
+        let snoozed = named(&store, remote);
+        store.apply(&MailIntent::one(Action::Snooze { until: at(9_000) }, snoozed), at(seconds)).unwrap();
+        let job = syncing.wake(&mut store, at(seconds + 5));
+        work(&mut syncing, &mut store, &server, job, at(seconds + 5));
+        assert!(!store.message(snoozed).unwrap().is_filed_in(inbox));
+
+        let answered = server.message(&reference(remote)).unwrap();
+        let answer = Header {
+            subject: answered.subject.clone(),
+            in_reply_to: answered.message_id,
+            ..header(&format!("answer to {remote}"), "INBOX", 60)
+        };
+        server.put(answer);
+        let job = syncing.handle(&mut store, Event::Refresh, at(seconds + 10));
+        work(&mut syncing, &mut store, &server, job, at(seconds + 10));
+        assert!(store.message(snoozed).unwrap().is_filed_in(inbox), "{remote}");
+        assert_eq!(store.snoozed_until(snoozed), None, "{remote}");
+    }
+}
+
+#[test]
 fn a_change_the_server_refuses_is_undone_here_and_told() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
@@ -296,11 +328,29 @@ fn a_change_the_server_refuses_is_undone_here_and_told() {
 }
 
 #[test]
+fn a_message_the_server_wont_change_undoes_nothing_of_what_was_done_to_the_rest_with_it() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.protect(reference("m2"));
+    let all = ["m1", "m2", "m3"].map(|remote| named(&store, remote));
+    store.apply(&MailIntent::new(Action::MarkRead(true), all), at(10)).unwrap();
+    let job = syncing.wake(&mut store, at(15));
+    let turn = work(&mut syncing, &mut store, &server, job, at(15));
+    assert_eq!(all.map(|id| store.message(id).unwrap().is_read()), [true, false, true]);
+    assert_eq!(turn.refused.len(), 1);
+    assert_eq!(turn.refused[0].0.references, [reference("m2")]);
+    assert_eq!(store.pending_work(ACCOUNT).changes, 0);
+}
+
+#[test]
 fn a_message_the_server_wont_delete_comes_back() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
     server.protect(reference("m1"));
-    store.apply(&MailIntent::one(Action::DeleteForever, named(&store, "m1")), at(10)).unwrap();
+    let m1 = named(&store, "m1");
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&MailIntent::one(action, m1), at(10)).unwrap();
+    }
     assert_eq!(store.message_named(ACCOUNT, &reference("m1")), None);
 
     let job = syncing.wake(&mut store, at(10));
@@ -373,12 +423,14 @@ fn what_the_person_changes_is_answered_before_anything_in_doubt_is_read_again() 
     let mut session = server.session();
     let job = syncing.wake(&mut store, at(15)).unwrap();
     assert!(matches!(&job, Job::Perform { calls, .. } if calls.len() == 1), "{job:?}");
+    assert!(syncing.is_handing_over());
     let turn = syncing.finished(&mut store, run(&mut session, job), at(15));
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
     assert_eq!(store.waiting_since(m1), None, "answered, with m2 still in doubt");
     assert!(!store.message(m2).unwrap().is_read());
 
     assert_eq!(turn.job, Some(Job::Reread(vec![reference("m2")])));
+    assert!(!syncing.is_handing_over(), "no one waits for that");
     work(&mut syncing, &mut store, &server, turn.job, at(15));
     assert!(store.message(m2).unwrap().is_read());
     assert_eq!(syncing.next_wake(&store), Some(at(0) + FULL_PASS_EVERY), "nothing is in doubt any longer");
@@ -407,6 +459,117 @@ fn a_message_in_doubt_filed_where_ore_doesnt_know_yet_is_read_again_later() {
     let job = syncing.wake(&mut store, again);
     work(&mut syncing, &mut store, &server, job, again);
     assert!(store.message(m2).unwrap().is_read());
+}
+
+/// The account's server is asked how its mail stands, and what Ore is found to lack is read at
+/// `now`: what came of it.
+fn read_lacking(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, now: Timestamp) -> Turn {
+    let survey = server.session().survey(&store.sync_state(ACCOUNT, &SyncScope::Account)).unwrap().unwrap();
+    store.doubt_unlike(ACCOUNT, &survey, now);
+    let job = syncing.wake(store, now);
+    work(syncing, store, server, job, now)
+}
+
+#[test]
+fn mail_a_server_never_said_came_arrives_as_any_other_once_it_is_found_lacking() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let archived = Actions { skip_inbox: true, ..Actions::default() };
+    let filter = Filter { criteria: Criteria::from("news@example.com"), actions: archived };
+    store.edit_account(ACCOUNT, AccountEdit::Filters(vec![filter])).unwrap();
+    store.apply(&MailIntent::one(Action::Mute(true), named(&store, "m1")), at(1)).unwrap();
+
+    server.put_unsaid(header("plans", "INBOX", 60));
+    server.put_unsaid(Header { from: Address::new("News", "news@example.com"), ..header("news", "INBOX", 61) });
+    server.put_unsaid(Header {
+        subject: "Re: About m1".to_owned(),
+        references: vec!["<m1@example.com>".to_owned()],
+        cc: vec![Address::new("Mika", "mika@example.com")],
+        ..header("muted", "INBOX", 62)
+    });
+    // There when Ore first read the account, and passed over then.
+    server.put_unsaid(Header { flags: Flags::FLAGGED, ..header("old", "INBOX", -60) });
+
+    let turn = read_lacking(&mut syncing, &mut store, &server, at(70));
+    assert_eq!(turn.inserted.len(), 4);
+    assert_eq!(turn.arrived, [named(&store, "plans")]);
+    let is_filed = |remote, role| {
+        let mailbox = store.mailbox_with_role(ACCOUNT, role).unwrap().id;
+        store.message(named(&store, remote)).unwrap().is_filed_in(mailbox)
+    };
+    assert!(is_filed("news", MailboxRole::Archive), "as its filter says");
+    assert!(is_filed("muted", MailboxRole::Archive), "kept out of the Inbox with its conversation");
+    assert!(is_filed("old", MailboxRole::Inbox), "neither filtered nor told of");
+}
+
+#[test]
+fn mail_found_lacking_arrives_once_though_its_server_says_later_that_it_came() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.put_unsaid(header("late", "INBOX", 60));
+    let turn = read_lacking(&mut syncing, &mut store, &server, at(70));
+    assert_eq!(turn.arrived, [named(&store, "late")]);
+
+    server.put(header("late", "INBOX", 60));
+    let job = syncing.handle(&mut store, Event::Refresh, at(80));
+    assert_eq!(work(&mut syncing, &mut store, &server, job, at(80)).arrived, []);
+}
+
+/// What the worker answers a read of the account with: `mail`, each by its name and when it came,
+/// and more to read, all that came since `all_since` read.
+fn read_part(mail: &[(&str, i64)], all_since: Option<Timestamp>) -> Done {
+    let mut changes = ChangeSet::new(SyncScope::Account);
+    changes.upserts = mail.iter().map(|&(remote, received)| header(remote, "INBOX", received)).collect();
+    changes.cursor = Some(SyncCursor::new("part"));
+    changes.reading = Reading::On { more: true };
+    changes.all_since = all_since;
+    Done::Synced(Ok(changes))
+}
+
+#[test]
+fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    let now = at(0) + 2 * RECENT;
+    let ago = |hours: i64| now.as_second() - at(0).as_second() - hours * 3_600;
+    let told = |store: &MailStore, turn: &Turn| -> Vec<String> {
+        assert!(matches!(turn.job, Some(Job::Sync { .. })), "it reads on");
+        assert_eq!(turn.inserted, turn.arrived);
+        turn.arrived.iter().map(|id| store.server_copy(*id).unwrap().reference.to_string()).collect()
+    };
+    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), now);
+
+    // More came than one batch lists, over a day and more: one burst.
+    let turn = syncing.finished(&mut store, read_part(&[("a", ago(1)), ("b", ago(2))], None), now);
+    assert_eq!(told(&store, &turn), [""; 0]);
+    let turn = syncing.finished(&mut store, read_part(&[("c", ago(30))], Some(now - RECENT / 2)), now);
+    assert_eq!(told(&store, &turn), [""; 0]);
+    // Then what is too old to be news, for a long while.
+    let long_ago = now - RECENT - SignedDuration::from_hours(1);
+    let turn = syncing.finished(&mut store, read_part(&[("d", ago(70)), ("e", ago(73))], Some(long_ago)), now);
+    assert_eq!(told(&store, &turn), ["a", "b", "c", "d", "e"]);
+    let turn = syncing.finished(&mut store, read_part(&[("f", ago(80))], Some(at(60))), now);
+    assert_eq!(told(&store, &turn), [""; 0], "no news in it");
+    // What comes meanwhile is told of as it comes.
+    let turn = syncing.finished(&mut store, read_part(&[("g", ago(0))], Some(at(60))), now);
+    assert_eq!(told(&store, &turn), ["f", "g"]);
+}
+
+#[test]
+fn what_came_before_a_pass_ended_short_is_told_of_at_once_and_fetched_once_its_server_is_back() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), at(70));
+    let turn = syncing.finished(&mut store, read_part(&[("a", 60)], None), at(70));
+    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), Vec::new()));
+    let turn = syncing.finished(&mut store, Done::Synced(Err(offline())), at(70));
+    assert!(matches!(syncing.state(), State::Paused { .. }));
+    let a = named(&store, "a");
+    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), vec![a]));
+
+    let job = syncing.handle(&mut store, Event::Refresh, at(80));
+    let turn = work(&mut syncing, &mut store, &server, job, at(80));
+    assert_eq!((turn.inserted, turn.arrived), (vec![a], Vec::new()), "told of once");
 }
 
 /// A server keeping drafts: [`server`], listing Drafts too.

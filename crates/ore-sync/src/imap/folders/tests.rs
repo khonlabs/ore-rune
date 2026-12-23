@@ -8,6 +8,11 @@ fn item(attributes: &[&str], name: &str) -> ListItem {
     }
 }
 
+/// The mailboxes `items` lists on a server that isn't iCloud's.
+fn mailboxes(items: Vec<ListItem>) -> Result<Vec<RemoteMailbox>, ServerError> {
+    super::mailboxes(items, Naming::Usual)
+}
+
 fn roles(mailboxes: &[RemoteMailbox]) -> Vec<(&str, MailboxRole)> {
     mailboxes.iter().map(|mailbox| (mailbox.id.as_str(), mailbox.role)).collect()
 }
@@ -85,6 +90,42 @@ fn each_role_goes_to_one_mailbox_and_a_mark_beats_a_name() {
             ("Sent Copies", MailboxRole::Custom),
         ]
     );
+}
+
+#[test]
+fn a_role_goes_to_its_likeliest_name_on_the_server_it_is_on() {
+    let items = || {
+        let names = ["INBOX", "Bulk", "Deleted Messages", "Sent", "Sent Messages", "Trash", "Drafts", "Archive"];
+        names.map(|name| item(&[], name)).to_vec()
+    };
+    let having = |naming: Naming, role: MailboxRole| {
+        let listed = super::mailboxes(items(), naming).unwrap();
+        listed.into_iter().find(|mailbox| mailbox.role == role).map(|mailbox| mailbox.id.as_str().to_owned())
+    };
+    let named = |name: &str| Some(name.to_owned());
+    assert_eq!(having(Naming::Icloud, MailboxRole::Sent), named("Sent Messages"), "“Sent” is another program's");
+    assert_eq!(having(Naming::Icloud, MailboxRole::Trash), named("Deleted Messages"));
+    assert_eq!(having(Naming::Usual, MailboxRole::Sent), named("Sent"));
+    assert_eq!(having(Naming::Usual, MailboxRole::Trash), named("Trash"), "wherever it is listed");
+    assert_eq!(having(Naming::Icloud, MailboxRole::Junk), named("Bulk"), "Yahoo's");
+    assert_eq!(having(Naming::Icloud, MailboxRole::Drafts), named("Drafts"));
+}
+
+#[test]
+fn an_account_is_to_have_a_mailbox_for_each_role_the_server_has_none_for() {
+    let to_be = |names: &[&str], naming, prefix| {
+        let listed = super::mailboxes(names.iter().map(|name| item(&[], name)).collect(), naming).unwrap();
+        let missing = missing(&listed, naming, prefix);
+        missing.iter().map(|mailbox| (mailbox.id.as_str().to_owned(), mailbox.role)).collect::<Vec<_>>()
+    };
+    let (sent, trash) = (MailboxRole::Sent, MailboxRole::Trash);
+    let having = ["INBOX", "Drafts", "Archive", "Junk"];
+    assert_eq!(to_be(&having, Naming::Usual, ""), [("Sent".to_owned(), sent), ("Trash".to_owned(), trash)]);
+    let of_icloud = [("Sent Messages".to_owned(), sent), ("Deleted Messages".to_owned(), trash)];
+    assert_eq!(to_be(&having, Naming::Icloud, ""), of_icloud);
+    let under_inbox = [("INBOX.Sent".to_owned(), sent), ("INBOX.Trash".to_owned(), trash)];
+    assert_eq!(to_be(&having, Naming::Usual, "INBOX."), under_inbox);
+    assert_eq!(to_be(&["INBOX", "Drafts", "Archive", "Junk", "Sent", "Bin"], Naming::Usual, ""), []);
 }
 
 #[test]

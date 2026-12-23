@@ -4,7 +4,7 @@ use ore_core::{
     Timestamp, Upload, Work, fixture,
 };
 
-use crate::tests::{HOME, as_left_by, header, remote, saved, synced};
+use crate::tests::{HOME, as_left_by, delete_forever, header, remote, saved, synced};
 use crate::{Database, Error};
 
 const WORK: AccountId = AccountId(2);
@@ -21,6 +21,7 @@ fn with_labels() -> MailStore {
     store.add_account(work, Vec::new()).unwrap();
     let listing = vec![
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("TRASH"), MailboxRole::Trash, "Trash"),
         RemoteMailbox::new(remote("Label_1"), MailboxRole::Custom, "Design"),
     ];
     store.replace_mailboxes(WORK, listing).unwrap();
@@ -51,7 +52,7 @@ fn ask(store: &mut MailStore) {
     let projects = store.mailbox_named(HOME, &remote("Work/Projects")).unwrap().id;
     let (one, two) = (named(store, HOME, "1"), named(store, HOME, "2"));
     act(store, Action::Move { to: projects, from: None }, one, 0);
-    act(store, Action::DeleteForever, two, 0);
+    delete_forever(store, two, at(0));
     store.claim(HOME, at(5));
 }
 
@@ -62,6 +63,7 @@ fn uploading() -> (MailStore, MessageId, MessageId) {
     let mut listing = vec![
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
         RemoteMailbox::new(remote("Drafts"), MailboxRole::Drafts, "Drafts"),
+        RemoteMailbox::new(remote("Trash"), MailboxRole::Trash, "Trash"),
     ];
     listing.push(RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]));
     store.replace_mailboxes(HOME, listing).unwrap();
@@ -92,7 +94,7 @@ fn what_a_server_is_asked_reads_back_as_it_was_saved() {
     store.claim(WORK, at(5));
     act(&mut store, Action::Flag(true), one, 6);
     act(&mut store, Action::MarkRead(false), w1, 7);
-    act(&mut store, Action::DeleteForever, two, 8);
+    delete_forever(&mut store, two, at(8));
 
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
@@ -131,11 +133,37 @@ fn what_a_server_has_done_leaves_nothing_behind() {
     }
 }
 
+/// A message filed in a mailbox that isn't there is refused by the file, and everything saved with it.
+#[test]
+fn what_is_taken_back_once_a_label_is_gone_is_saved_with_the_rest() {
+    let mut store = with_labels();
+    let w1 = named(&store, WORK, "w1");
+    let label = |store: &MailStore, name: &str| store.mailbox_named(WORK, &remote(name)).map(|mailbox| mailbox.id);
+    let (inbox, design) = (label(&store, "INBOX").unwrap(), label(&store, "Label_1").unwrap());
+    act(&mut store, Action::Labels { add: vec![design], remove: Vec::new() }, w1, 0);
+    let mut listing = vec![
+        RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("TRASH"), MailboxRole::Trash, "Trash"),
+        RemoteMailbox::new(remote("Label_1"), MailboxRole::Custom, "Design"),
+    ];
+    store.replace_mailboxes(WORK, listing.clone()).unwrap();
+    let undo = store.apply(&MailIntent::one(Action::Trash, w1), at(1)).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    listing.retain(|mailbox| mailbox.id != remote("Label_1"));
+    store.replace_mailboxes(WORK, listing).unwrap();
+    store.undo(&undo, at(2));
+    db.save(&store.take_changes()).unwrap();
+    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    assert_eq!(restored.message(w1).unwrap().mailboxes, [inbox]);
+}
+
 #[test]
 fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
     let mut store = with_labels();
     let w1 = named(&store, WORK, "w1");
-    act(&mut store, Action::DeleteForever, w1, 0);
+    delete_forever(&mut store, w1, at(0));
     store.claim(WORK, at(0));
     let deleted = Call { account: WORK, work: Work::DeleteForever, references: vec![RemoteRef::new("w1")], tries: 1 };
     store.answer(&deleted, Outcome::Done { renamed: Vec::new() }, at(1));
@@ -157,7 +185,7 @@ fn a_file_from_before_requests_were_kept_takes_them_once_opened() {
     let loaded = db.load().unwrap();
     assert!(loaded.requests.is_empty() && loaded.waiting.is_empty() && loaded.doomed.is_empty());
     let two = named(&store, HOME, "2");
-    act(&mut store, Action::DeleteForever, two, 0);
+    delete_forever(&mut store, two, at(0));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().doomed, vec![(HOME, RemoteRef::new("2"), Deletion::first(at(0)))]);
 }
@@ -177,6 +205,35 @@ fn where_uploading_each_draft_stands_reads_back_as_it_was_saved() {
     let restored = MailStore::restore(loaded).unwrap();
     let reopened = Upload::Going { stamp: fixture::stamp(at(0)), stage: Stage::Due { at: at(5), tries: 1 } };
     assert_eq!((restored.upload(one), restored.upload(two)), (Some(&reopened), Some(&due)));
+}
+
+#[test]
+fn a_draft_whose_upload_may_have_left_a_copy_is_remembered_until_none_may_have() {
+    let (mut store, _, _) = uploading();
+    store.discard_draft(&DraftId::new("D-1"), None, at(11));
+    let mut db = Database::in_memory().unwrap();
+    let changes = store.take_changes();
+    db.save(&changes).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))], "gone since, its answer is yet to come");
+    assert_eq!(loaded, saved(&changes));
+
+    let mut store = MailStore::restore(loaded).unwrap();
+    store.settle_strays(HOME, &SyncScope::Account, at(4_000));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "stray"), 0);
+}
+
+/// Only a try yet to be answered is known to have been in doubt.
+#[test]
+fn a_file_from_before_strays_were_kept_takes_those_its_uploads_may_have_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, _, _) = uploading();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 32);
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))]);
 }
 
 #[test]

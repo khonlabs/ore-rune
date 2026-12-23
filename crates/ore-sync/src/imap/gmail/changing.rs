@@ -7,23 +7,22 @@
 //! new UID; the labels the change puts on follow, and the Inbox comes off again when the change
 //! didn't put it there. Deleting for good is Gmail's own way: the message moved to Trash, then
 //! expunged there. Both go on once the message has moved, so a try cut short there is finished by
-//! the next, which finds the message where it went ([`moving`](super::moving)); one that can't tell
-//! where that is refuses the call, rather than say it was done.
+//! the next, which finds the message where it went ([`moving`](super::moving)), and so is one whose
+//! message Gmail moved and doesn't show there yet. One that can't tell where that is refuses the
+//! call, rather than say it was done.
 //!
-//! A draft is filed in Gmail's Drafts, which files it in All Mail too, where it is named: the
-//! newest message All Mail gave since that carries its Message-ID. The copy it replaces is
-//! deleted for good.
+//! A draft is filed in Gmail's Drafts ([`filing`](super::filing)), which files it in All Mail too,
+//! where it is named.
 
 use std::collections::BTreeMap;
 
 use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_imap::{Store, UidSet};
 
-use super::super::changing::{Copies, filed, identified, move_to, store};
+use super::super::changing::{Copies, move_to, store};
 use super::super::link::{Choose, Dial, Link};
 use super::super::names::Name;
-use super::super::outline;
-use super::moving::{Carried, Held, Underway, uid_next};
+use super::moving::{Astray, Carried, Held, LOOKS, Underway};
 use super::places::{Folder, Places, Said};
 
 /// What a change comes to at Gmail.
@@ -87,7 +86,8 @@ impl Steps {
 /// with its new name. A message named under a UIDVALIDITY that no longer holds, or in a folder
 /// Gmail doesn't show, is passed over: the next sync says what became of it. One in a folder Gmail
 /// shows and won't open refuses the call. `retried`: the call may have been done in part already,
-/// the messages it moved then `underway` when this session moved them.
+/// the messages it moved then `underway` when this session moved them. What Gmail moved and doesn't
+/// show where it went yet is looked for again by the next tries.
 pub(super) fn perform<D: Dial>(
     link: &mut Link<D>,
     places: &Places,
@@ -102,23 +102,19 @@ pub(super) fn perform<D: Dial>(
     }
     let mut copies = Copies::of(retried);
     let mut renamed = Vec::new();
-    // Whether what became of any can't be told. One gone before the first try went by itself, and is
-    // passed over; before a later one, the try before may have moved it.
-    let mut lost = false;
+    let mut astray = Vec::new();
     for (mailbox, names) in by_mailbox {
         let Some(folder) = places.folder(&mailbox) else { continue };
         let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else { continue };
         let validity = selected.uid_validity;
-        let set = UidSet::of(names.iter().filter(|name| name.validity == validity).map(|name| name.uid));
+        let set = UidSet::of(Name::uids(&names, validity));
         if set.is_empty() {
             continue;
         }
         let from = Held { mailbox: &mailbox, validity, set };
         if steps.forever {
             if folder == Folder::All {
-                let carried = delete_through_trash(link, places, underway, &from)?;
-                // One the try before moved that isn't in Trash any more is deleted already.
-                lost |= if retried { carried.unknown } else { carried.astray };
+                astray.extend(delete_through_trash(link, places, underway, &from)?.astray);
             } else {
                 link.run(|client| client.uid_expunge(&from.set))?;
             }
@@ -134,20 +130,29 @@ pub(super) fn perform<D: Dial>(
             }
             (Folder::Trash | Folder::Spam, None) if steps.out => {
                 let carried = restore(link, places, underway, &from, &steps)?;
-                lost |= carried.astray || (carried.unknown && retried);
+                astray.extend(carried.astray);
                 renamed.extend(carried.renamed);
             }
             _ => labels(link, &from.set, &steps.add, &steps.remove)?,
         }
     }
-    underway.done(&call.references);
-    if lost {
-        return Err(ServerError::Refused(
-            "The connection to Gmail was lost as it moved the mail, and Ore can’t tell whether that was finished."
-                .to_owned(),
-        ));
+    astray.retain(|astray| match astray {
+        Astray::Unseen => true,
+        // Seen in Trash, to be deleted there, it was.
+        Astray::Left => !steps.forever,
+        // Gone before the first try, it went by itself; before a later one, the try before may have
+        // moved it.
+        Astray::Unknown => retried,
+    });
+    if astray.contains(&Astray::Unseen) && call.tries < LOOKS {
+        return Err(ServerError::Unavailable("Gmail moved the mail, and doesn’t show where to yet.".to_owned()));
     }
-    Ok(renamed)
+    underway.done(&call.references);
+    if astray.is_empty() {
+        Ok(renamed)
+    } else {
+        Err(ServerError::Refused("Ore can’t tell whether Gmail finished moving the mail.".to_owned()))
+    }
 }
 
 /// Puts `add` on the messages of `set` in the folder chosen, and takes `remove` off.
@@ -195,9 +200,9 @@ fn delete_through_trash<D: Dial>(
     Ok(carried)
 }
 
-/// Files `source`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft, then deletes
-/// the copy it replaces for good: the name it is kept under, in All Mail. One a try before may have
-/// filed (`again`) is filed only if it isn't there.
+/// Files `source`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft: the name it is
+/// kept under, in All Mail. One a try before may have filed (`again`) is filed only if it isn't
+/// there.
 pub(super) fn save_draft<D: Dial>(
     link: &mut Link<D>,
     places: &Places,
@@ -207,57 +212,8 @@ pub(super) fn save_draft<D: Dial>(
     again: bool,
 ) -> Result<RemoteRef, ServerError> {
     let all_mail = places.of_folder(Folder::All).ok_or_else(|| Folder::All.unshown())?;
-    let filed_before = if again { filed(link, all_mail, source)? } else { None };
-    let kept = match filed_before {
-        Some(kept) => kept,
-        None => file_draft(link, all_mail, save, source)?,
-    };
-    // Sync may have found the copy a try before left, and named it as the one to replace.
-    let replaced = save.replacing.as_ref().and_then(Name::of).filter(|replaced| *replaced != kept);
-    if let Some(replaced) = replaced {
-        delete_named(link, places, underway, &replaced)?;
-    }
+    let kept = underway.drafts.file(link, all_mail, save, source, again)?;
     Ok(kept.reference())
-}
-
-/// Files `source`, the draft `save` uploads, in Gmail's Drafts: its name in `all_mail`, the newest
-/// message there since with its Message-ID.
-fn file_draft<D: Dial>(
-    link: &mut Link<D>,
-    all_mail: &RemoteMailboxId,
-    save: &DraftSave,
-    source: &[u8],
-) -> Result<Name, ServerError> {
-    let lost = || ServerError::Garbled("Gmail kept the draft where Ore can’t find it.".to_owned());
-    let message_id = ore_mime::message::HeaderSummary::of_message(source).message_id.ok_or_else(lost)?;
-    let since = uid_next(link, all_mail)?;
-    let flags = outline::flag_names(save.flags.union(Flags::DRAFT));
-    link.run(|client| client.append(save.mailbox.as_str().as_bytes(), &flags, Some(save.stamp.date), source))?;
-    let selected = link.select(all_mail, Choose::Afresh)?;
-    let filed = identified(link, &UidSet::starting_at(since))?;
-    let kept = filed.iter().filter(|m| m.message_id == message_id).map(|m| m.uid).max().ok_or_else(lost)?;
-    Ok(Name::new(all_mail, selected.uid_validity, kept))
-}
-
-/// Deletes the message `name` names for good, passing over one Gmail no longer has.
-fn delete_named<D: Dial>(
-    link: &mut Link<D>,
-    places: &Places,
-    underway: &mut Underway,
-    name: &Name,
-) -> Result<(), ServerError> {
-    let Some(folder) = places.folder(&name.mailbox) else { return Ok(()) };
-    let selected = link.open(&name.mailbox, Choose::AsItWas)?;
-    if selected.is_none_or(|selected| selected.uid_validity != name.validity) {
-        return Ok(());
-    }
-    let from = Held { mailbox: &name.mailbox, validity: name.validity, set: UidSet::of([name.uid]) };
-    if folder == Folder::All {
-        delete_through_trash(link, places, underway, &from)?;
-        underway.done(&[name.reference()]);
-        return Ok(());
-    }
-    link.run(|client| client.uid_expunge(&from.set))
 }
 
 #[cfg(test)]

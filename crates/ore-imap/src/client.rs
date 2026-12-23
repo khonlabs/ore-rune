@@ -67,7 +67,7 @@ impl<S: Read + Write> Client<S> {
                     client.learn_code(state.code.as_ref());
                     Ok(client)
                 }
-                Condition::Bye => Err(Error::Closed(farewell(&state.text))),
+                Condition::Bye => Err(Error::LetGo(state)),
                 Condition::Preauth => Err(Error::Unsupported(
                     "The server greeted Ore as signed in already, which it doesn’t trust.".to_owned(),
                 )),
@@ -198,7 +198,7 @@ impl<S: Read + Write> Client<S> {
         loop {
             let response = match self.read() {
                 Ok(response) => response,
-                Err(Error::Closed(why)) => return Err(Error::Closed(said_bye(data).unwrap_or(why))),
+                Err(Error::Closed(why)) => return Err(said_bye(data).map_or(Error::Closed(why), Error::LetGo)),
                 Err(error) => return Err(error),
             };
             match response {
@@ -215,10 +215,19 @@ impl<S: Read + Write> Client<S> {
         }
     }
 
+    /// What a command came to whose outcome is `done`, after `data`. A server that said goodbye on
+    /// the way refused the command because it lets the connection go, unless it says that it turned
+    /// down who signs in.
     fn finish(&mut self, done: State, data: Vec<Data>) -> Result<Answer, Error> {
         self.learn_code(done.code.as_ref());
         match done.condition {
             Condition::Ok => Ok(Answer { data, done }),
+            Condition::No | Condition::Bad
+                if done.code != Some(Code::SignInRefused)
+                    && let Some(bye) = said_bye(&data) =>
+            {
+                Err(Error::LetGo(bye))
+            }
             Condition::No => Err(Error::Refused(done)),
             Condition::Bad => Err(Error::Rejected(done)),
             Condition::Bye | Condition::Preauth => {
@@ -255,7 +264,8 @@ impl<S: Read + Write> Client<S> {
 
 impl<S: Private> Client<S> {
     /// Signs in as `username` with `password`: AUTHENTICATE PLAIN where the server offers it,
-    /// LOGIN otherwise. What the server offers is asked again afterwards, unless it said.
+    /// LOGIN otherwise. What the server offers is asked again afterwards, whatever it said of it
+    /// as it let Ore in: that may be what it offers anyone.
     pub fn sign_in(&mut self, username: &str, password: &str) -> Result<(), Error> {
         self.capabilities()?;
         let command = if self.offers("AUTH=PLAIN") {
@@ -270,25 +280,18 @@ impl<S: Private> Client<S> {
         } else {
             Command::new("LOGIN").string(username.as_bytes()).string(password.as_bytes())
         };
+        self.run(&command)?;
         self.capabilities.clear();
-        self.run(&command).map(drop)
+        Ok(())
     }
 }
 
-/// The text of the BYE that came before the connection closed, if one did.
-fn said_bye(data: &[Data]) -> Option<String> {
-    data.iter().rev().find_map(|item| match item {
-        Data::State(State { condition: Condition::Bye, text, .. }) => Some(farewell(text)),
+/// The goodbye among `data`, if the server said one.
+fn said_bye(data: &[Data]) -> Option<State> {
+    data.iter().find_map(|item| match item {
+        Data::State(state) if state.condition == Condition::Bye => Some(state.clone()),
         _ => None,
     })
-}
-
-fn farewell(text: &str) -> String {
-    if text.is_empty() {
-        "The server closed the connection.".to_owned()
-    } else {
-        format!("The server closed the connection: {text}")
-    }
 }
 
 #[cfg(test)]

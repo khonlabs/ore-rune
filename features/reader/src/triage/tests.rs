@@ -194,6 +194,34 @@ fn trash_again_asks_before_deleting_for_good_and_keeping_it_is_the_default() {
     assert!(!rt.state.reader.is_asking());
 }
 
+/// A list may show less of a conversation than its row stands for, as a search does; the question says
+/// how much goes, and what was put back while it was open stays.
+#[test]
+fn a_conversation_in_trash_is_deleted_whole_but_for_what_was_put_back_meanwhile() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    assert!(run_now(&mut rt, Command::Trash));
+    let whole = rt.state.store.conversation_at(received);
+    rt.update(|host, _| host.scope = Scope::Mailbox(fixture::WORK_TRASH));
+    let shown = whole.len();
+    let ask = |rt: &mut Runtime<Host>| {
+        let mut ran = false;
+        rt.update(|host, tx| ran = run_on(host, Command::DeleteForever, &[received], tx));
+        settle(rt);
+        assert!(ran && rt.find("reader-delete-dialog").is_some());
+    };
+    ask(&mut rt);
+    assert!(texts(&rt).contains(&format!("Delete {shown} messages forever?")), "{:?}", texts(&rt));
+
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(Action::MoveToInbox, received), fixture::DAY0).unwrap();
+    });
+    settle(&mut rt);
+    rt.click("reader-delete-confirm");
+    settle(&mut rt);
+    assert!(rt.state.store.message(received).is_some(), "put back, it is kept");
+    assert!(rt.state.store.message(reply).is_none());
+}
+
 #[test]
 fn move_to_lists_where_the_message_can_go_and_moves_it_there() {
     let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
@@ -211,6 +239,18 @@ fn move_to_lists_where_the_message_can_go_and_moves_it_there() {
     assert_eq!(mailboxes(&rt, open), [fixture::RECEIPTS]);
     assert!(!rt.state.reader.is_asking());
     assert!(rt.find(&item(fixture::TRAVEL_JAPAN)).is_none(), "the menu closed");
+}
+
+/// Picked in the menu, a mailbox does what the button of its name does, and what dropping mail on it
+/// in the sidebar does.
+#[test]
+fn move_to_junk_is_junking_and_leaves_what_the_person_wrote() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    run_now(&mut rt, Command::MoveTo);
+    rt.click(&format!("move-to-{}", fixture::WORK_SPAM.0));
+    settle(&mut rt);
+    assert_eq!(discarded(&rt.state.store, received), Some(Discarded::Junk));
+    assert_eq!(discarded(&rt.state.store, reply), None, "what the person wrote is no junk");
 }
 
 #[test]
@@ -248,6 +288,32 @@ fn label_as_puts_a_label_on_and_takes_it_off_leaving_the_rest() {
     rt.click(&item(fixture::DESIGN));
     settle(&mut rt);
     assert!(!wears(&rt).contains(&fixture::DESIGN), "a label every one wears comes off");
+}
+
+/// The row wears a label while any message of it does, so Label as… from it goes on it whole.
+#[test]
+fn by_conversation_label_as_labels_the_whole_conversation_and_takes_a_label_off_all_of_it() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_SENT));
+    let whole = rt.state.store.conversation_at(received);
+    let wearing = |rt: &Runtime<Host>| -> Vec<MessageId> {
+        whole.iter().copied().filter(|id| mailboxes(rt, *id).contains(&fixture::RELEASE)).collect()
+    };
+    let pick = |rt: &mut Runtime<Host>| {
+        assert!(run_now(rt, Command::LabelAs));
+        rt.click(&format!("label-as-{}", fixture::RELEASE.0));
+        settle(rt);
+    };
+    let on = Action::Labels { add: vec![fixture::RELEASE], remove: Vec::new() };
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(on, reply), fixture::DAY0).unwrap();
+    });
+    settle(&mut rt);
+    assert!(whole.len() > 1 && wearing(&rt) == [reply]);
+
+    pick(&mut rt);
+    assert_eq!(wearing(&rt), whole, "worn by some, it goes on them all");
+    pick(&mut rt);
+    assert_eq!(wearing(&rt), [], "worn by all, it comes off them all");
 }
 
 #[test]
@@ -321,6 +387,30 @@ fn by_conversation_mark_as_read_reads_the_whole_conversation_its_row_reads_for()
 
     assert!(run_now(&mut rt, Command::MarkRead(true)));
     assert!(rt.state.store.message(outside).unwrap().is_read(), "the whole conversation is read");
+}
+
+/// Its row turns to unread, and offers Mark as Read, for the one message that is.
+#[test]
+fn by_conversation_mark_as_unread_marks_the_newest_message_that_came() {
+    let (mut rt, received, _) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    let whole = rt.state.store.conversation_at(received);
+    let unread = |rt: &Runtime<Host>| -> Vec<MessageId> {
+        let store = &rt.state.store;
+        whole.iter().copied().filter(|id| !store.message(*id).unwrap().is_read()).collect()
+    };
+    let offered = |rt: &Runtime<Host>, title| crate::offers(&rt.state)[2].iter().any(|o| o.title == title && o.enabled);
+    assert!(run_now(&mut rt, Command::MarkRead(true)));
+    assert_eq!(unread(&rt), []);
+    assert!(offered(&rt, "Mark as Unread") && !offered(&rt, "Mark as Read"));
+
+    assert!(run_now(&mut rt, Command::MarkRead(false)));
+    let store = &rt.state.store;
+    let own = |id: &MessageId| store.is_sent(store.message(*id).unwrap());
+    let newest = whole.iter().copied().rfind(|id| !own(id)).unwrap();
+    assert_eq!(unread(&rt), [newest]);
+    assert!(offered(&rt, "Mark as Read") && !offered(&rt, "Mark as Unread"), "it reads unread already");
+    assert!(run_now(&mut rt, Command::MarkRead(true)));
+    assert_eq!(unread(&rt), []);
 }
 
 #[test]

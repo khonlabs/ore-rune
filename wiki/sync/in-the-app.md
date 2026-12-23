@@ -26,11 +26,11 @@ sources:
     (`can_get_mail`) และ glyph เป็น loader ระหว่าง full pass ของ account ไหนก็ได้ (`is_checking_mail`) ที่นานถึง 1 s
     (`widgets::working_button`)
   - ทางไป server อาจเปิดอีกครั้ง (`app/sync/reconnecting`): เครื่องตื่นจาก sleep (`on_power`), network กลับมาหรือเปลี่ยน
-    (`on_network_change` ขณะ online) → connection จากก่อนนั้นอาจตายแล้วโดยไม่มีอะไรบอก: `Servers::let_go` ทิ้งที่เก็บไว้ใช้ซ้ำ,
+    (`on_network_change` ขณะ online) → connection จากก่อนนั้นอาจตายแล้วโดยไม่มีอะไรบอก: `Servers::let_go` ทิ้งที่เก็บไว้ใช้ซ้ำ (HTTP ของ API และ IMAP ของทุก session: `Way::reopened`),
     ทุก watch ถูกปล่อย (`Watcher::let_go`) แล้ว `Reconnect` ทุก account และปฏิทิน
-  - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`Refused::told`): call ("… refused your change to a message, so it’s undone. …")
-    และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); หยุดพักเงียบ ๆ (สถานะของ account
-    บอกเอง)
+  - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`sync/refused.rs`, `Refused::told`): call ("… refused your change to a message, so it’s
+    undone. …") และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); ที่เลิกเพราะไม่เคยได้คำตอบที่อ่านออกบอกแยกกัน
+    ("Ore couldn’t tell whether … took your change …"): server อาจทำไปแล้ว ไม่ได้ปฏิเสธ; หยุดพักเงียบ ๆ (สถานะของ account บอกเอง)
   - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
     `stopped` จน Get Mail เริ่ม worker ใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`), สิ่งที่
     ถามไปแล้วไม่มีคำตอบ → `store.lose_answers`; worker ใหม่เริ่มจาก `Syncing::restarted` (อ่านก่อน ส่ง request ทีหลัง): การเปลี่ยนที่
@@ -83,33 +83,38 @@ sources:
   - ไม่ลองเลยระหว่างที่ account รอผู้ใช้ sign in ใหม่ (`State::waits_for_sign_in`: `SignedOut`, หยุดพักเพราะ `SignInRefused`)
     — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed(STOPPED)`;
     account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`
-  - ดึงล่วงหน้า: pass ที่จบดี (`Resting`) ส่งเมลใหม่ของ pass (`Turn::inserted`) ผ่าน `worth_fetching`: ไม่เกิน 15 ฉบับ,
-    ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือไฟล์รวมเกิน 2 MB; pass ที่จบสั้นไม่ดึง
-    (เมลที่มาถึงยังถูกบอกเมื่อ pass จบแบบไหนก็ได้: ดู เมลใหม่)
+  - ดึงล่วงหน้า: เมลใหม่ที่ `Syncing` ให้มาแต่ละชุด (`Turn::inserted`, เวลาเดียวกับที่บอก: [เมลใหม่](new-mail.md)) ผ่าน
+    `worth_fetching`: ไม่เกิน 15 ฉบับ, ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือไฟล์รวมเกิน 2 MB;
+    pass ที่จบสั้นไม่ดึง (server ก็คงไม่ให้) เมลใหม่ของมันรอ pass ถัดไปที่ไปถึง server (ที่มาถึงยังถูกบอกทันที)
+  - connection หลุดระหว่างดาวน์โหลด — error ที่หยุดทุกอย่าง (`stops_all`) ถูกลองใหม่เองเมื่อ sync ไปถึง server ของ account หลังจากนั้น
+    (`State::synced_at` ใหม่กว่าตอนล้ม) จึงไม่เกินครั้งละ full pass: ที่ดึงล่วงหน้าหยุดทั้งคิวแล้วต่อจากฉบับเดิม (`Downloads::cut_off`),
+    ที่ reader แสดงอยู่ถูกขอใหม่โดยไม่ต้องกด Try Again (`Bodies::forget_failed`). ที่ server ปฏิเสธเฉพาะฉบับนั้นไม่ลองเอง. ทุกที่ที่เทียบสองเวลานี้ผ่าน
+    `reached_since`: เวลาที่มาทีหลังตอนนี้คือจากก่อนนาฬิกาถูกตั้งถอย จึงไม่รอมันและไม่ถามวน
   - ข้าง ๆ ฉบับที่เปิด (`sync/nearby`): ทุกครั้งที่ฉบับที่ reader เปิดเปลี่ยน (`Nearby::moved`) ถาม disk (`Job::WithoutBodies`)
     ว่าแถวข้าง ๆ ข้างละไม่เกิน 2 แถว (ใกล้ก่อน ถัดลงก่อนถัดขึ้น: +1, −1, +2, −2 ตามแถวที่ list แสดงอยู่ รวมผลค้น) ฉบับไหนยังไม่มี
     body แล้วดึงล่วงหน้า (`Wanted::Ahead`) เฉพาะที่ไฟล์ไม่ใหญ่ (`fetches_ahead`: เกณฑ์เดียวกับเมลใหม่) — เดินไปฉบับถัดไปจึงเปิดทันที
     และเปิดได้แม้ offline; ใน Trash/Junk ก็ดึง (คนกำลังอ่านอยู่ตรงนั้น); disk ตอบไม่ได้ก็เงียบ เพราะ reader ยังดาวน์โหลดเองเมื่อแสดง
   - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
 - **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
-  `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail ด้วย app password → `ImapWatch::all_mail`, Gmail → `GmailWatch` ของ
-  `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ →
-  `None`); `Watcher` ต่อ account ข้าง worker:
+  `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail ด้วย app password → `GmailImapWatch`, Gmail → `GmailWatch` ของ
+  `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ → `None`); `Watcher` ต่อ account ข้าง worker:
   `Off { after }` | `On(Watching)` | `Never`
   - เริ่มเมื่อ full pass ที่จบหลัง `after` ไปถึง server แล้ว (`State::synced_at() > after`) — ไม่เริ่มคู่กับ pass แรก (รหัสผิดจะได้
     ไม่ถูกปฏิเสธสองครั้ง); รันบน `rune::task::spawn` ("ore-watch"), ทุกข่าว/การจบส่งเข้า channel แล้วปลุกหน้าต่าง (`Teller`:
     channel drop ก่อน wake หน้าต่างจึงเห็นว่า watch ที่ panic หายไป)
   - ทุก poll: ข่าว → `Event::Pushed(scope)` (เมลใหม่มาทันทีโดย full pass ถัดไปยังถึงเวลาเดิม); account หยุดพักหรือ `SignedOut`
     → หยุด watch (`Off { after: None }`: ระหว่างนั้น Ore ไม่ถาม server อะไร); watch ล้ม/panic หรือถูกปล่อยเพราะ connection อาจตายแล้ว
-    (`let_go`) → `Off { after: synced_at }` เริ่มใหม่หลัง full pass *ถัดไป* — server ที่ตัด watch ซ้ำ ๆ ถูกลองครั้งละ pass ไม่วน; `Unsupported` / ไม่มี watch → `Never`
+    (`let_go`) → `Off { after: synced_at }` เริ่มใหม่หลัง full pass *ถัดไป* (`synced_at` ที่เป็นอันอื่น ไม่ใช่ที่มากกว่า: นาฬิกาอาจถูกตั้งถอย) — server ที่ตัด watch ซ้ำ ๆ ถูกลองครั้งละ pass ไม่วน; `Unsupported` / ไม่มี watch → `Never`
   - `Watching` drop (account ถูกลบ, worker หยุด, หยุดพัก) → `WatchHandle::stop` วางสายทันที; watch ที่ถูกหยุดไม่บอกอะไรอีก (channel ปิดแล้ว);
     watch ไม่นับใน `is_settled` (มันรอเสมอ) — test ที่ต้องการข่าวรอด้วย `until(...)`, test ที่ต้องไม่มีข่าวใช้ `DemoServer::silent()`
 - **ผู้ใช้มา หันไป และปิด (`app/sync/leaving`)** — `App::focus` → `attend(here)`: กลับมา → ทุก watch เป็น `Pace::CLOSE` (ถามทันที:
   สิ่งที่เพิ่งทำบนมือถือหรือหน้า Gmail เห็นที่นี่เลย) และ account ที่หยุดพักได้ `Reconnect`; หันไป → `Pace::EASY` และ `end_hold`:
   สิ่งที่เปลี่ยนและ draft ที่เขียนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น
-  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_sending`) — `end_hold`, เริ่ม request และ upload ของทุก account แล้วรอคำตอบ
-    รวมไม่เกิน `CLOSE_WAIT` (3 s) จนไม่มีอะไรค้าง (`has_unsent`) และ worker ไม่ได้ถามอะไรอยู่ (`State::is_asking`: upload ของ draft
-    ที่ส่งหรือทิ้งไปแล้วทิ้งสำเนาไว้บน server ซึ่งต้องลบ); ที่ยังไม่ถูกรับอยู่ใน database และไปเมื่อเปิดครั้งหน้า
+  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_sending`) — `end_hold`, เริ่ม request และ upload ของทุก account แล้วรอทุก account
+    พร้อมกัน (`Wake::wait_past`: worker ไหนเสร็จก่อนได้งานถัดไปก่อน server ที่เงียบจึงไม่กันของ account อื่น) ไม่เกิน `CLOSE_WAIT` (3 s) จนไม่มีอะไรค้าง
+    (`has_unsent`) และไม่ได้กำลังส่งอะไรให้ server (`Syncing::is_handing_over`: upload ของ draft ที่ส่งหรือทิ้งไปแล้วทิ้งสำเนาไว้บน server ซึ่งต้องลบ;
+    การอ่านเมลที่สงสัยใหม่ไม่นับ); ที่ยังไม่ถูกรับอยู่ใน database และไปเมื่อเปิดครั้งหน้า. สิ่งที่ server ปฏิเสธตอนนี้ไม่มีใครให้บอกแล้ว: คืนที่นี่และ save
+    ตามปกติ, draft รอใน Outbox พร้อมเหตุผล
 - **เทียบทั้ง account (`app/sync/surveys`)** — `Surveys` ต่อ account: `Asking(Receiver)` | `Asked { since, after }` | `Unsaid`; เมื่อ full
   pass ของ account ไปถึง server แล้ว (พัก และ `synced_at`) ถาม `Session::survey` บน worker ของมันเอง ("ore-survey", session ใหม่, งานเดียว
   แล้วจบ) ครั้งแรกหลังเปิด Ore แล้ววันละครั้ง (`EVERY`); ถามไม่ได้ → อีก 10 นาที (`SOONEST`); Get Mail (`hurry`) ถามใหม่ถ้าถามไปเกิน 10 นาที

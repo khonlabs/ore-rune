@@ -10,16 +10,16 @@
 //! stops it passes, and given up, with a word to the person, when the server won't take it.
 
 use std::collections::HashMap;
+use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 
 use ore_core::outbox::Failure;
-use ore_core::selection::Event;
+use ore_core::selection::Cause;
 use ore_core::{
     Account, AccountId, Draft, MailboxRole, OutboxId, OutgoingMessage, Phase, Receipt, RemoteMailboxId, Scope,
     ServerError, Stamp, StoreError, Timestamp, display_subject,
 };
 use ore_feature_composer as composer;
-use ore_feature_message_list as message_list;
 use ore_mime::builder::{self, Purpose};
 use ore_sync::{SendError, Transport};
 use ore_ui::format;
@@ -50,6 +50,21 @@ struct Job {
     transport: Box<dyn Transport>,
 }
 
+impl Job {
+    /// Builds its message, the same bytes each time from its one stamp, so the copy filed is the
+    /// message that went, and hands it to the server.
+    fn hand_over(&mut self) -> Came {
+        let built = builder::build(&self.message, Purpose::Transmission, self.stamp);
+        match &self.task {
+            Task::Send => {
+                let sent = self.transport.send(&built);
+                Came::Sent(sent.map(|kept_as| Receipt { message_id: built.message_id, kept_as }))
+            }
+            Task::File(sent) => Came::Filed(self.transport.file_sent(&built, sent)),
+        }
+    }
+}
+
 /// What a job does with its message.
 enum Task {
     /// Hands it to the server to deliver.
@@ -64,6 +79,15 @@ impl Task {
         match self {
             Self::Send => Came::Sent(Err(SendError::TurnedBack(why))),
             Self::File(_) => Came::Filed(Err(why)),
+        }
+    }
+
+    /// What came of it when it stopped partway for a problem of Ore's: a message may have gone.
+    fn lost(&self) -> Came {
+        let why = "Ore ran into a problem on the way.".to_owned();
+        match self {
+            Self::Send => Came::Sent(Err(SendError::Uncertain(why))),
+            Self::File(_) => Came::Filed(Err(ServerError::Refused(why))),
         }
     }
 }
@@ -156,17 +180,10 @@ impl Mailer {
     }
 }
 
-/// Does `job` on its account's worker: builds its message, the same bytes each time from its one
-/// stamp, so the copy filed is the message that went, and hands it to the server.
+/// Does `job` on its account's worker. A problem of Ore's with one message is what came of that one:
+/// the worker goes on with those after it.
 fn run(mut job: Job) -> Handed {
-    let built = builder::build(&job.message, Purpose::Transmission, job.stamp);
-    let came = match &job.task {
-        Task::Send => {
-            let sent = job.transport.send(&built);
-            Came::Sent(sent.map(|kept_as| Receipt { message_id: built.message_id, kept_as }))
-        }
-        Task::File(sent) => Came::Filed(job.transport.file_sent(&built, sent)),
-    };
+    let came = panic::catch_unwind(AssertUnwindSafe(|| job.hand_over())).unwrap_or_else(|_| job.task.lost());
     Handed { id: job.id, account: job.account, came }
 }
 
@@ -176,7 +193,7 @@ impl App {
     pub(crate) fn send(&mut self, draft: Draft) {
         let now = format::now();
         let stamp = stamp(now);
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         let hold = self.choices.undo_send;
         match self.store.queue(draft.clone(), stamp, now + hold) {
             Ok(id) if !hold.is_zero() => {
@@ -189,7 +206,7 @@ impl App {
                 composer::go_on(self, draft);
             }
         }
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 
     /// Schedules `draft` to be sent at `at`: it leaves Drafts for the outbox, where the Outbox lists
@@ -197,7 +214,7 @@ impl App {
     /// Refused, it opens again.
     pub(crate) fn schedule(&mut self, draft: Draft, at: Timestamp) {
         let now = format::now();
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         match self.store.schedule(draft.clone(), stamp(now), at) {
             Ok(id) => {
                 let change = self.history.record(Change::Send(id));
@@ -209,7 +226,7 @@ impl App {
                 composer::go_on(self, draft);
             }
         }
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 
     /// Takes back message `id`, sent as `change`, while it is held or scheduled: the notice closes,
@@ -364,6 +381,12 @@ impl App {
     /// Throws message `id` away, scheduled or its tries having failed: the Outbox's Discard.
     pub(crate) fn discard_unsent(&mut self, id: OutboxId) {
         self.store.withdraw(id);
+    }
+
+    /// Files message `id`, which its server never said it took, in Sent as one that went: the Outbox's
+    /// Mark as Sent.
+    pub(crate) fn mark_sent(&mut self, id: OutboxId) {
+        self.store.arrived(id);
     }
 
     /// Shows `account`'s Sent, where a message that may have gone would be.

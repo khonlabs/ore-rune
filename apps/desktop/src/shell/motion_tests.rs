@@ -20,7 +20,12 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("pop-out", "panes/", "new-tab|t-1", "turning to a tab shows it at once"),
     AllowRow::new("pop-out", "-body/overview", "message-4", "a message takes the overview's place at once"),
     AllowRow::new("pop-out", "reader/reader-4", "message-4", "a message takes the last one's place at once"),
-    AllowRow::new("pop-out", "get-mail/", "newer mail", "mail got before its loader shows takes the glyph back at once"),
+    AllowRow::new(
+        "pop-out",
+        "get-mail/",
+        "newer mail",
+        "mail got before its loader shows takes the glyph back at once",
+    ),
     AllowRow::new(
         "pop-out",
         "-written-answer-",
@@ -59,7 +64,9 @@ const ALLOW: &[AllowRow] = &[
         "reader-reply",
         "the page passes under the bar that starts an answer, which floats on glass and fades as the answer comes",
     )
-    .max(24),
+    // Eight in each of the three cells, or ten where the worker has what the answer starts from
+    // within the very frame that asks for it: the page then glides a few points further on.
+    .max(30),
     AllowRow::new(
         "ink-overlap",
         "message-",

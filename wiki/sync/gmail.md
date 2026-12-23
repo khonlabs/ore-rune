@@ -7,7 +7,8 @@ sources:
 
 # Gmail ผ่าน Gmail API (`ore_sync::gmail`)
 
-เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [IMAP](imap.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
+เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Gmail ผ่าน IMAP](gmail-imap.md), [สิ่งที่ยังต้องถาม Gmail จริง](gmail-unknowns.md),
+[Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
 - **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens, timer, address)` → `session()` +
   `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกันและ quota ชุดเดียวกัน) ขอผ่าน `google::Google` ที่ Gmail กับ Google
@@ -31,15 +32,24 @@ sources:
     unit (`messages.get` แบบ `full`/`raw` = 60, `minimal`/`metadata` = 20, `messages.list` = 5, `history.list` = 2,
     `messages.modify` = 5, `messages.batchModify` = 50, batch = ผลรวมของ request ข้างใน; ตาราง `gmail::api::cost`), Google Calendar 600 request; Ore ใช้ 9/10 (`Budget::under`). ทุก request ของ
     account จากทุก worker หักจาก `Quota` เดียว (`Arc` ใน `Google` ที่ clone ไปทุก session/transport/watch): ไม่มีที่ว่าง → รอบน
-    worker ที่ขอ (`Timer::wait`, app ให้ `WorkerClock`: `format::now` + `thread::sleep`) จนส่วนเก่าพ้นนาที. ถูกปฏิเสธเพราะขอเร็วเกิน
-    (429, 403 `rateLimitExceeded`/`userRateLimitExceeded`…) ทั้งที่คุมแล้ว (copy อื่นของ Ore ใช้ quota เดียวกัน) → ทุก request ของ
-    account รอ 1 วินาที เท่าตัวทุกครั้งที่ติดกัน (สูงสุด 64 วิ + เศษวินาทีตามเวลาที่ถูกปฏิเสธ), request ที่ส่งไปก่อนช่วงรอไม่เพิ่ม
-    มัน, request ที่ส่งหลังจากนั้นแล้วผ่าน → เลิกรอ (state machine `quota::step`: `Standing::Clear` / `Held`); request ที่ถูก
-    ปฏิเสธขออีกครั้งหลังรอ รวมไม่เกิน `TRIES` (6) ครั้ง แล้วจึงเป็น `RateLimited` ให้ account หยุดพัก
+    worker ที่ขอ (`Timer::wait`) จนส่วนเก่าพ้นนาที. `Timer` บอกว่าผ่านไปนานเท่าไร ไม่ใช่กี่โมง (app ให้ `WorkerTimer`: `rune::time::now`):
+    นาฬิกาที่ถูกตั้งย้อนจะทำให้ account รอเป็นชั่วโมง
+    - ผู้ขอบอกว่าทำให้ใคร (`Priority`): ปกติของผู้ใช้; ที่ Ore อ่านเองและยาว (อ่านครั้งแรก, ช่องว่าง, survey, เมลที่สงสัย, history ที่ดึงเกิน batch เดียว)
+      ขอผ่าน `Api::in_background` ซึ่งไปได้เฉพาะเมื่อใช้ไปไม่เกินสองในสาม: เมลที่เปิดและเมลใหม่จึงมีที่ว่างทันทีแม้ Ore กำลังไล่อ่านหลายสัปดาห์.
+      การดึงล่วงหน้านับเป็นของผู้ใช้ เพราะเมลที่ผู้ใช้เปิดต่อจากนั้นรอ worker เดียวกัน (และมีไม่กี่ฉบับ)
+    - ที่รออยู่ไปตามตา: ของผู้ใช้ก่อน แล้วตามลำดับที่ขอ; ที่ขอทีหลังแซงได้เฉพาะเมื่อมีที่ว่างพอสำหรับที่รอก่อนมันด้วย batch ใหญ่จึงไม่ต้องรอ request
+      เล็ก ๆ ที่ลงช่องได้เรื่อย ๆ
+    - ข้อจำกัด: worker ของ sync รอ quota อยู่กลาง batch → สิ่งที่ผู้ใช้ทำตอนนั้นส่งหลัง batch นั้น (ไม่เกินราวหนึ่งนาที)
+    - ถูกปฏิเสธเพราะขอเร็วเกิน (429, 403 `rateLimitExceeded`/`userRateLimitExceeded`…) ทั้งที่คุมแล้ว (copy อื่นของ Ore ใช้ quota เดียวกัน)
+      → ทุก request ของ account รอ 1 วินาที เท่าตัวทุกครั้งที่ติดกัน (สูงสุด 64 วิ + เศษวินาทีตามเวลาที่ถูกปฏิเสธ), request ที่ส่งไปก่อน
+      ช่วงรอไม่เพิ่มมัน, request ที่ส่งหลังจากนั้นแล้วผ่าน → เลิกรอ (state machine `quota::step`: `Standing::Clear` / `Held`); request ที่ถูก
+      ปฏิเสธขออีกครั้งหลังรอ รวมไม่เกิน `TRIES` (6) ครั้ง แล้วจึงเป็น `RateLimited` ให้ account หยุดพัก
   - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
     ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
     label นี้); Unread/Starred/Drafts → flag; category (`CATEGORY_PERSONAL/PROMOTIONS/SOCIAL/UPDATES/FORUMS`) ไม่เป็น mailbox แต่เป็น
-    `Header::category` ของเมลแทนที่ Ore เดา (`categories::of`; ไม่มี label หมวด = Primary, ไม่เดา); chat และ mark อื่นของ Gmail ไม่นับ. `Labels` ถือรายการ
+    `Header::category` ของเมลแทนที่ Ore เดา (`categories::of`; ไม่มี label หมวด = Primary, ไม่เดา); mark อื่นของ Gmail ไม่นับ.
+    ข้อความที่มี label `CHAT` (แชตเก่าของ Google) ไม่ใช่เมล: ที่ใดที่ list id ล้วน ขอรายการของ label นั้นมาตัดออก (`messages::chats`)
+    และฉบับที่บรรยายมาแล้วมี label นั้นนับเป็นไม่มี (`Listed::missing`). `Labels` ถือรายการ
     label ของ session: อ่านครั้งแรกที่ต้องใช้, ใหม่ทุก `mailboxes` และเมื่อเมลเอ่ยถึง label ที่ไม่เคยได้ยิน (`placing` → `Places`); ที่ยังไม่
     อยู่ในรายการหลังถามแล้ว = ถูกลบไปแล้ว: ไม่ file อะไร และไม่ถามถึงอีก (Gmail ยังเอ่ยชื่อ label ที่ลบแล้วใน history)
   - cursor (`cursor`) — `gmail2:<history>:<ms ของฉบับเก่าสุด|->:<ที่เหลือ>[:<id ที่ Gmail บรรยายไม่ได้>,…]`; ที่เหลือ (`Left`): `0` =
@@ -53,15 +63,23 @@ sources:
     - `messagesAdded` → `came` และดึงถ้า Ore ต้องการ (`SyncState::wants`), `messagesDeleted` → `vanished`,
       `labelsAdded`/`labelsRemoved` ของเมลที่มี → `ChangeSet::changed` จาก `labelIds` ของ record นั้น (record สุดท้ายของแต่ละ label
       ชนะ), หมวดเปลี่ยนหรือหลุดจาก DRAFT (ส่งแล้ว) → ดึงทั้งฉบับด้วย, ของเมลที่ไม่มี → ดึงเมื่อถูก file ใหม่ ติดดาว หรือออกจาก Spam/Trash.
-      Google รับประกันแค่ id ของเมลใน record กับ `labelIds` ที่เปลี่ยน ไม่รับประกัน label ทั้งหมดของเมล จึงขอเฉพาะที่รับประกัน (`HISTORY_FIELDS`)
+      Google รับประกันแค่ id ของเมลใน record กับ `labelIds` ที่เปลี่ยน ไม่รับประกัน label ทั้งหมดของเมล จึงขอเฉพาะที่รับประกัน (`HISTORY_FIELDS`);
+      record ที่เอ่ยแค่ชื่อเมล (`messages`) ไม่บอกว่าเกิดอะไร (`Record::untold`) → ดึงทั้งฉบับตามที่เป็นตอนนี้
+    - `came` = ที่ history บอกว่ามา กับที่ดึงมาแล้วพบว่า Gmail ได้รับหลัง `Progress::new_since` (`new_to`; ไม่นับที่ลบถาวรที่นี่แล้วถูกเอากลับมา):
+      history ที่ตกหล่นหรือบอกไม่ครบจึงไม่ทำให้เมลใหม่เงียบ
     - เมลที่ต้องดึงเกิน 50 (`Fold::batch`) — ที่เพิ่งมาไปก่อน ใหม่สุดก่อน แล้วจึงที่เหลือตามลำดับ record: archive พันฉบับบนมือถือไม่กันเมลใหม่.
+      ที่เหลือใหม่แค่ไหนอยู่ใน `all_since` (`Cursor::all_since`; ไม่รู้เมื่อที่เพิ่งมายังเหลือ).
       ที่เพิ่งมายังเหลือ → cursor อยู่ที่เดิม, ไม่งั้นตัดที่ขอบ record แล้วอ่านต่อ (`more`); การเปลี่ยนของเมลที่มีลงทั้งหมดทันที
+      ชุดที่ Gmail ไม่มีแล้วทุกฉบับไม่นับเป็นชุด ดึงชุดถัดไปแทน (`list_on`): cursor ที่อยู่ที่เดิมจะเจอชุดเดิมอีกไม่รู้จบ
     - history ที่ Gmail ไม่เก็บแล้ว (404: ปิด Ore ไว้เกินราวสัปดาห์) → ตามให้ทัน (`catch_up`) ไม่ reset: จด history id ใหม่ก่อน แล้วถามว่าทั้ง
-      account เป็นอย่างไร (`surveying::standings`) → ที่ file, flag, หมวดของทุกฉบับที่มี และ `vanished` ของที่ไม่อยู่แล้ว, แล้วอ่าน history
-      ต่อจากเลขที่จด. ที่มาระหว่างนั้น list ทีละ batch (`read_gap`: ถึงฉบับเก่าสุดที่อ่านย้อนไว้) เฉพาะครั้งที่ history ไม่มีอะไรใหม่ ช่องว่างยาวแค่ไหน
-      จึงไม่กันเมลใหม่; ฉบับในช่องว่างที่ history พามาก่อนถึงตาของมันนับว่ามาถึงเหมือนกัน. เลขที่จดเท่ากับเลขปัจจุบันของ account แล้ว Gmail ยังตอบ
+      account เป็นอย่างไร (`surveying::standings`) → ที่ file, flag, หมวดของทุกฉบับที่มี, ฉบับที่ไม่อยู่ในรายการ → `left_out` (หน้าของรายการเลื่อนได้
+      ขณะเมลเปลี่ยน รายการเดียวจึงไม่พิสูจน์ว่าหาย: ถามด้วยชื่ออีกที), แล้วอ่าน history ต่อจากเลขที่จด. ที่มาระหว่างนั้น list ทีละ batch (`read_gap`: ถึงฉบับเก่าสุดที่อ่านย้อนไว้) เฉพาะครั้งที่ history ไม่มีอะไรใหม่ ช่องว่างยาวแค่ไหน
+      จึงไม่กันเมลใหม่. เลขที่จดเท่ากับเลขปัจจุบันของ account แล้ว Gmail ยังตอบ
       404 = ไม่มีอะไรเปลี่ยน ไม่ใช่ขาดช่วงอีกรอบ — snooze, การปิดเสียง, เมลเก่าที่ Load Older มา และ
       body ที่ดาวน์โหลดแล้วอยู่ครบ
+    - ยังไม่รู้: cursor ใหม่คือ `historyId` ของคำตอบหน้าแรก ไม่ใช่เลขของ record สุดท้าย (คำตอบที่ไม่มี record มีแต่เลขนี้). Google ไม่ได้บอกว่าเลขนี้
+      วิ่งนำ record ที่ยังไม่ปรากฏได้หรือไม่; ถ้าได้ การเปลี่ยนนั้นจะถูกข้าม และมีแต่ survey ที่ตามเจอ. ตรวจได้กับ account จริงที่เมลเข้าถี่: จด
+      เลขนี้คู่กับเลขของ record สุดท้าย แล้วดูว่าคำตอบครั้งต่อ ๆ ไปเมื่ออ่านจากเลขเก่ากว่ามี record ที่เลขต่ำกว่าเลขที่จดไว้แต่ไม่เคยเห็นหรือไม่
     - ฉบับที่ Gmail บรรยายไม่ได้ (5xx เฉพาะฉบับ, JSON ที่อ่านไม่ออก) ไม่กันฉบับอื่น: จำ id ไว้ใน cursor (`Failing { id, came }`) แล้วถามใหม่ทุก
       sync; ล้มทุกฉบับจากห้าขึ้นไป หรือค้างเกิน 50 = Gmail ล้มเอง → sync ล้มทั้งครั้ง. ในการอ่านครั้งแรกและ `older` ปล่อยให้ survey หา
     - `older` = list `before:` วินาทีของฉบับเก่าสุด (+1, ข้ามที่มีแล้ว) ทีละ 50; header จาก `format=full` ที่ขอเฉพาะ field ที่ list ใช้
@@ -72,7 +90,7 @@ sources:
     10,000 ฉบับใช้ไม่กี่ร้อย unit
   - เปลี่ยน (`changing`) — `Call` หนึ่งเป็น `Relabel { add, remove }` (flag เป็น Unread/Starred, ที่เหลือ file เมล รวม Spam
     และ Trash ที่เป็น label ธรรมดา), Sent/Drafts/All Mail ไม่ส่ง (Gmail file เอง), `Refile::To` เอาออกจากทุก label ที่ file เมล
-    นอกจากที่ย้ายไป, `DeleteForever` → draft ลบจริงด้วย `drafts.delete` (scope `gmail.modify` ทำได้; ที่อยู่ใน Trash แล้วก็หาเจอ
+    นอกจากที่ย้ายไป, `DeleteForever` → draft ลบจริงด้วย `drafts.delete` (id ของ draft จาก `drafts.list` ครั้งเดียวต่อ call; scope `gmail.modify` ทำได้; ที่อยู่ใน Trash แล้วก็หาเจอ
     ด้วย `includeSpamTrash`), เมลอื่นเข้า Trash ออกจาก Spam และ Inbox (scope นั้นลบถาวรไม่ได้, Gmail ลบเองหลัง 30 วัน: `Deletion::Trashed`);
     ส่งเป็น request เดียวต่อ call: เมลเดียว `messages/{id}/modify`, หลายฉบับ `messages/batchModify` (ไม่เกิน 1,000 ฉบับต่อครั้ง)
     — ห้ามแยกเป็น request ต่อฉบับใน batch: Gmail ติด label ที่ conversation ด้วย และเอาออกจาก conversation เมื่อเมลฉบับสุดท้าย
@@ -80,8 +98,9 @@ sources:
     เป็น conversation) ทั้งที่ไม่มีเมลไหนอยู่ใน Inbox แล้ว; ทำซ้ำไม่เกินครั้งเดียว, Gmail ไม่เปลี่ยนชื่อเมล; เมลที่หาย: `modify`
     ได้ 404 → ข้าม, `batchModify` ถูกปฏิเสธ (404 / `Refused`) → ถามว่ายังมีฉบับไหน (`messages::held`, GET `minimal` ใน batch)
     แล้วขอใหม่กับฉบับที่ยังมี (ชุดเล็กลงทุกรอบ), ทุกฉบับยังอยู่ → คำปฏิเสธนั้น; ถูกปฏิเสธเพราะ label ที่ถูกลบไปแล้ว → list label ใหม่
-    ตัดที่หายออกจาก `remove` แล้วขออีกครั้ง (label ที่จะ *ใส่* หายไป → ปฏิเสธตามเดิม); draft = upload `/drafts` แล้วลบ draft ที่มันแทน
-    (หา id ของ draft จาก `drafts.list`); Gmail ไม่รับ flag พร้อม draft (`Provider::flags_kept`: อ่านแล้ว ไม่ติดดาว) ดาวจึงขอทีหลังแบบการเปลี่ยนอื่น;
+    ตัดที่หายออกจาก `remove` แล้วขออีกครั้ง (label ที่จะ *ใส่* หายไป → ปฏิเสธตามเดิม); draft = upload `/drafts` เป็น draft ใหม่ทุก save
+    (ไม่ใช้ `drafts.update`: Gmail ให้ message id ใหม่ทุกครั้งอยู่ดี, ต้องรู้ id ของ draft ซึ่งได้จาก `drafts.list` เท่านั้น, และมันเขียนทับสิ่งที่ผู้ใช้แก้จากที่อื่น),
+    draft เดิมลบด้วย `DeleteForever`; Gmail ไม่รับ flag พร้อม draft (`Provider::flags_kept`: อ่านแล้ว ไม่ติดดาว) ดาวจึงขอทีหลังแบบการเปลี่ยนอื่น;
     reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว
     `{…}` ไม่เกิน 20 อัน: เมลที่ตอบอาจถูกลบไปแล้ว)
   - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address
@@ -105,5 +124,6 @@ sources:
     conversation (`thread_labels`: ติดเมื่อเมลใดได้ label, ออกเมื่อเมลฉบับสุดท้ายที่มีเสียมันไป), history, draft, `modify`,
     `batchModify` (ฉบับใดไม่มี → 404 ทั้ง request), batch (แต่ละ request เห็นเมลอื่นอย่างก่อน batch: แบบที่แย่สุดของการทำ
     พร้อมกัน), คำค้น (`finding`), send-as (`send_as`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`,
-    `forget_history`, `remove_label` และ `relabel_unsaid` ที่ history ไม่บอก, `leave_first_history_page_empty`), `fail_with`,
-    `cut_off`, `cut_off_uploads` (ตัดเฉพาะ upload), `fail_on` (ล้มเฉพาะเมลฉบับหนึ่ง); history ให้เฉพาะสิ่งที่ Google รับประกัน; `note(from)` = เมลที่ส่งได้จาก address นั้น
+    `forget_history`, `remove_label` ที่ history ไม่บอก, `leave_first_history_page_empty`; การเปลี่ยนใน `unsaid(…)` ไม่มี record, ใน `untold(…)`
+    record เอ่ยแค่ชื่อเมล), `fail_with`,
+    `cut_off`, `cut_off_uploads` (ตัดเฉพาะ upload), `fail_on` (ล้มเฉพาะเมลฉบับหนึ่ง), `pass_over` (รายการข้ามฉบับหนึ่ง); history ให้เฉพาะสิ่งที่ Google รับประกัน; `note(from)` = เมลที่ส่งได้จาก address นั้น

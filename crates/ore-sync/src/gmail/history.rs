@@ -1,7 +1,8 @@
 //! Gmail's history of an account: a record of each change, numbered, kept for a week or more. Its
 //! records since Ore last read them, taken in order, come to what is to be listed, what changed and
 //! what is gone ([`Fold`]). A record promises which labels were put on a message or taken off it,
-//! never which others it carries.
+//! never which others it carries; and some name a message without a word of what happened to it,
+//! which is then read whole.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -58,8 +59,9 @@ fn history_page(api: &Api, start: u64, token: Option<&str>) -> Result<Option<His
 
 /// What a request for the history asks Gmail for of it (its `fields`): what it promises of each
 /// record, and what [`History`] reads.
-const HISTORY_FIELDS: &str = "historyId,nextPageToken,history(id,messagesAdded/message/id,messagesDeleted/message/id,\
-                              labelsAdded(message/id,labelIds),labelsRemoved(message/id,labelIds))";
+const HISTORY_FIELDS: &str = "historyId,nextPageToken,history(id,messages/id,messagesAdded/message/id,\
+                              messagesDeleted/message/id,labelsAdded(message/id,labelIds),\
+                              labelsRemoved(message/id,labelIds))";
 
 /// A page of the account's history.
 #[derive(Deserialize)]
@@ -78,6 +80,9 @@ struct History {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Record {
     id: String,
+    /// Every message it touched, those below among them.
+    #[serde(default)]
+    messages: Vec<Named>,
     #[serde(default)]
     messages_added: Vec<Touched>,
     #[serde(default)]
@@ -92,6 +97,14 @@ impl Record {
     /// Every label it says was put on a message or taken off one.
     pub fn labels(&self) -> impl Iterator<Item = &String> {
         self.labels_added.iter().chain(&self.labels_removed).flat_map(|changed| &changed.label_ids)
+    }
+
+    /// The messages it says no more of than that something happened to them.
+    fn untold(&self) -> impl Iterator<Item = &String> {
+        let moved = self.messages_added.iter().chain(&self.messages_deleted).map(|touched| &touched.message.id);
+        let relabeled = self.labels_added.iter().chain(&self.labels_removed).map(|changed| &changed.message.id);
+        let told: HashSet<&String> = moved.chain(relabeled).collect();
+        self.messages.iter().map(|named| &named.id).filter(move |id| !told.contains(id))
     }
 }
 
@@ -179,11 +192,7 @@ impl<'s> Fold<'s> {
             }
         }
         for deleted in &record.messages_deleted {
-            let id = &deleted.message.id;
-            self.came.retain(|came| came != id);
-            self.list.remove(id);
-            self.relabeled.remove(id);
-            self.deleted.insert(id.clone());
+            self.delete(&deleted.message.id);
         }
         for changed in &record.labels_added {
             self.relabel(changed, true, number, places);
@@ -191,7 +200,21 @@ impl<'s> Fold<'s> {
         for changed in &record.labels_removed {
             self.relabel(changed, false, number, places);
         }
+        for id in record.untold() {
+            if !self.deleted.contains(id) {
+                self.list(id, number);
+            }
+        }
         Ok(())
+    }
+
+    /// Message `id` is gone, as a record says, or as Gmail hasn't it when asked: nothing else that
+    /// happened to it counts.
+    pub fn delete(&mut self, id: &str) {
+        self.came.retain(|came| came != id);
+        self.list.remove(id);
+        self.relabeled.remove(id);
+        self.deleted.insert(id.to_owned());
     }
 
     /// `changed`, by the record numbered `record`, had its labels put `on`, or taken off. That is
@@ -280,7 +303,7 @@ impl<'s> Fold<'s> {
         self.came.iter().any(|came| came == id)
     }
 
-    /// Whether message `id` was deleted.
+    /// Whether message `id` is gone.
     pub fn is_gone(&self, id: &str) -> bool {
         self.deleted.contains(id)
     }

@@ -1,6 +1,6 @@
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Effect, Event, FULL_PASS_EVERY, Last, Order, ServerError, State, Status, step};
+use super::{Effect, Event, FULL_PASS_EVERY, Last, Order, READ_AGAIN_AFTER, ServerError, State, Status, step};
 use crate::{RemoteMailboxId, SyncScope};
 
 fn at(seconds: i64) -> Timestamp {
@@ -281,9 +281,9 @@ fn older_mail_asked_for_during_a_pass_is_read_back_once_before_the_other_scopes(
     assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None);
     assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None, "planned once");
     assert!(state.loads_older(&archive()));
-    assert_eq!(step(&mut state, Event::Synced { more: true }, at(3)), Effect::Sync(inbox()), "the scope read first");
-    assert_eq!(step(&mut state, Event::Synced { more: false }, at(4)), Effect::Older(archive()));
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(3)), Effect::Older(archive()), "before the rest");
     assert_eq!(step(&mut state, Event::Older(archive()), at(4)), Effect::None, "being read back already");
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(4)), Effect::Sync(inbox()), "a batch, then on");
     assert_eq!(step(&mut state, Event::Synced { more: false }, at(5)), Effect::Sync(archive()));
     assert!(!state.loads_older(&archive()));
     assert_eq!(step(&mut state, Event::Synced { more: false }, at(6)), Effect::Changed);
@@ -718,4 +718,75 @@ fn a_pass_that_fails_before_it_hands_over_leaves_that_last_for_the_next() {
     assert_eq!(step(&mut state, Event::Tick, at(95)), Effect::List { hurry: false });
     step(&mut state, Event::Due, at(95));
     assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(96)), Effect::Sync(inbox()));
+}
+
+#[test]
+fn credentials_renewed_while_a_job_with_the_old_ones_is_under_way_are_tried_at_once_when_it_is_turned_down() {
+    for turned_down in [ServerError::SignInRefused("Wrong password.".to_owned()), ServerError::NoCredentials] {
+        let mut state = State::new(at(0));
+        step(&mut state, Event::Tick, at(0));
+        assert_eq!(step(&mut state, Event::SignedIn, at(1)), Effect::None, "the job under way is waited for");
+        // The network changed too: that says nothing of the credentials.
+        step(&mut state, Event::Reconnect, at(1));
+        assert_eq!(step(&mut state, Event::Failed(turned_down.clone()), at(2)), Effect::List { hurry: true });
+
+        assert_eq!(step(&mut state, Event::Failed(turned_down.clone()), at(3)), Effect::Changed, "the new ones");
+        assert_eq!(state.waits_for_sign_in(), Some(turned_down));
+    }
+}
+
+#[test]
+fn signing_in_again_ends_any_pause_and_counts_the_failures_in_a_row_afresh() {
+    let turned_down = ServerError::SignInRefused("Wrong password.".to_owned());
+    for error in [turned_down.clone(), offline()] {
+        let mut state = paused(error, 4);
+        assert_eq!(step(&mut state, Event::SignedIn, at(1)), Effect::List { hurry: true });
+        step(&mut state, Event::Failed(turned_down.clone()), at(2));
+        assert_eq!(pause_left(&state, at(2)), turned_down.pause_after(1));
+    }
+    let mut state = State::SignedOut;
+    assert_eq!(step(&mut state, Event::SignedIn, at(1)), Effect::List { hurry: true });
+}
+
+#[test]
+fn signing_in_again_between_passes_has_the_server_reached_afresh() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(1));
+    assert!(!state.lost_server());
+    assert_eq!(step(&mut state, Event::SignedIn, at(2)), Effect::List { hurry: true });
+    assert!(state.lost_server(), "mail it was turned away with waits to be tried once it answers");
+}
+
+#[test]
+fn what_the_server_says_changed_while_it_lists_is_read_soon_though_the_listing_fails() {
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    step(&mut state, Event::Pushed(inbox()), at(1));
+    step(&mut state, Event::Failed(refused()), at(2));
+    assert_eq!(state.status(), Status::Failed(refused()));
+    assert_eq!(state.next_tick(), Some(at(2) + READ_AGAIN_AFTER), "it may never say so again");
+
+    // With nothing heard, the next comes as ever.
+    assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
+    step(&mut state, Event::Failed(refused()), at(33));
+    assert_eq!(state.next_tick(), Some(at(33) + FULL_PASS_EVERY));
+}
+
+#[test]
+fn a_clock_set_back_makes_no_wait_longer_than_it_was_to_be() {
+    // Resting, and in a pass between full passes that goes on as the clock is set back.
+    let mut resting = reading_inbox();
+    finish(&mut resting, at(3600));
+    let mut between = resting.clone();
+    step(&mut between, Event::Pushed(inbox()), at(3601));
+    for mut state in [resting, between] {
+        assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
+        step(&mut state, Event::Synced { more: false }, at(1));
+        assert_eq!(state.next_tick(), Some(at(0) + FULL_PASS_EVERY));
+    }
+
+    let mut state = paused_from(3600, 3630, offline(), 1);
+    assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::None);
+    assert_eq!(pause_left(&state, at(0)), offline().pause_after(1));
+    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::List { hurry: true }, "tried again soon");
 }

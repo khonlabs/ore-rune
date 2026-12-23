@@ -43,6 +43,21 @@ fn a_connection_the_server_dropped_is_made_again_for_the_call() {
 }
 
 #[test]
+fn a_connection_made_before_the_way_opened_again_isnt_used() {
+    let server = TestServer::new();
+    server.deliver("INBOX", &note(1), &[]);
+    let mut session = server.session();
+    session.mailboxes().unwrap();
+    server.way().reopened();
+    server.take_commands();
+    session.source(&named("INBOX", 101, 1)).unwrap();
+    session.mailboxes().unwrap();
+    assert_eq!(server.connections(), 2, "one more, kept from then on");
+    let signed_in = server.take_commands().first().is_some_and(|command| command.starts_with("AUTHENTICATE"));
+    assert!(signed_in, "nothing is asked on the one from before");
+}
+
+#[test]
 fn a_new_connection_that_breaks_isnt_made_again() {
     let server = TestServer::new();
     server.hang_up();
@@ -57,6 +72,40 @@ fn a_password_the_server_turns_down_is_sign_in_refused() {
     server.change_password("a new one");
     let listed = server.session().mailboxes();
     assert!(matches!(listed, Err(ServerError::SignInRefused(_))), "{listed:?}");
+}
+
+#[test]
+fn a_server_too_busy_to_sign_ore_in_doesnt_turn_the_password_down() {
+    let server = TestServer::new();
+    server.turn_down("AUTHENTICATE", &["NO [ALERT] Too many simultaneous connections. (Failure)"]);
+    let listed = server.session().mailboxes();
+    assert!(matches!(listed, Err(ServerError::Unavailable(_))), "{listed:?}");
+
+    server.turn_down("AUTHENTICATE", &["* BYE Temporary System Error", "NO System Error (Failure)"]);
+    let listed = server.session().mailboxes();
+    let Err(ServerError::Unavailable(why)) = listed else { panic!("for now: {listed:?}") };
+    assert!(why.contains("Temporary System Error"), "{why}");
+}
+
+#[test]
+fn a_server_that_lets_go_as_it_refuses_is_asked_again_on_a_new_connection() {
+    let server = TestServer::new();
+    let mut session = server.session();
+    session.mailboxes().unwrap();
+    server.turn_down("LIST", &["* BYE Temporary System Error", "NO System Error (Failure)"]);
+    session.mailboxes().unwrap();
+    assert_eq!(server.connections(), 2);
+}
+
+#[test]
+fn a_server_that_asks_ore_to_slow_down_isnt_asked_again_at_once() {
+    let server = TestServer::new();
+    let mut session = server.session();
+    session.mailboxes().unwrap();
+    server.turn_down("LIST", &["* BYE [OVERQUOTA] Account exceeded command or bandwidth limits.", "NO Failure"]);
+    let listed = session.mailboxes();
+    assert!(matches!(listed, Err(ServerError::RateLimited(_))), "{listed:?}");
+    assert_eq!(server.connections(), 1);
 }
 
 #[test]

@@ -58,9 +58,12 @@ enum Besides {
     Bursts,
     /// Conversations looked up beside sync, Gmail forgetting its history now and then.
     Threads,
+    /// Changes the history says nothing of but which message they touched.
+    Untold,
     /// Changes the history never says, which only a survey finds.
     Unsaid,
-    /// Gmail forgetting its history, and failing on a message at a time.
+    /// Gmail forgetting its history, failing on a message at a time, and leaving one out of its
+    /// lists.
     Trouble,
 }
 
@@ -69,7 +72,7 @@ impl Besides {
     /// at both ends at once, and that some are found beside sync alone.
     fn changing(self) -> usize {
         match self {
-            Self::Labels | Self::Unsaid | Self::Trouble => usize::MAX,
+            Self::Labels | Self::Untold | Self::Unsaid | Self::Trouble => usize::MAX,
             Self::Bursts => 4,
             Self::Threads => 20,
         }
@@ -145,6 +148,7 @@ impl Run {
         }
         run.settle();
         run.came.clear();
+        run.now += SignedDuration::from_mins(1);
         run
     }
 
@@ -164,8 +168,23 @@ impl Run {
         self.came.insert(id, 0);
     }
 
-    /// Something changes on Gmail's page.
+    /// Something changes on Gmail's page, which its history may say little of.
     fn change_there(&mut self, dice: &mut Dice) {
+        let gmail = self.gmail.clone();
+        match self.besides {
+            Besides::Untold if dice.below(2) == 0 => {
+                self.log.push("there, untold:".to_owned());
+                gmail.untold(|_| self.change_at_gmail(dice));
+            }
+            Besides::Unsaid if dice.below(2) == 0 => {
+                self.log.push("there, unsaid:".to_owned());
+                gmail.unsaid(|_| self.change_at_gmail(dice));
+            }
+            _ => self.change_at_gmail(dice),
+        }
+    }
+
+    fn change_at_gmail(&mut self, dice: &mut Dice) {
         let mut ids = self.gmail.ids();
         ids.truncate(self.besides.changing());
         let id = dice.one_of(&ids);
@@ -200,6 +219,10 @@ impl Run {
                 self.log.push(format!("there: trouble with {id}"));
                 self.gmail.fail_on(id);
             }
+            6 if self.besides == Besides::Trouble => {
+                self.log.push(format!("there: {id} passed over"));
+                self.gmail.pass_over(id);
+            }
             5 if self.besides == Besides::Trouble => {
                 self.log.push("there: trouble with nothing".to_owned());
                 self.gmail.heal();
@@ -209,20 +232,15 @@ impl Run {
                 self.log.push(format!("there: {label} removed"));
                 self.gmail.remove_label(&label);
             }
-            said => {
+            _ => {
                 let marks = ["INBOX", "UNREAD", "STARRED", "IMPORTANT", "TRASH", "CATEGORY_UPDATES"].map(str::to_owned);
                 let every: Vec<String> = marks.into_iter().chain(self.labels.iter().cloned()).collect();
                 let label = dice.one_of(&every).as_str();
                 let carried = self.gmail.labels_of(id).unwrap().iter().any(|carried| carried == label);
                 self.meant.remove(&(id.clone(), label.to_owned()));
                 let (on, off): (&[&str], &[&str]) = if carried { (&[], &[label]) } else { (&[label], &[]) };
-                if self.besides == Besides::Unsaid && said < 8 {
-                    self.log.push(format!("there: {id} gains {on:?}, loses {off:?}, unsaid"));
-                    self.gmail.relabel_unsaid(id, on, off);
-                } else {
-                    self.log.push(format!("there: {id} gains {on:?}, loses {off:?}"));
-                    self.gmail.relabel(id, on, off);
-                }
+                self.log.push(format!("there: {id} gains {on:?}, loses {off:?}"));
+                self.gmail.relabel(id, on, off);
             }
         }
     }
@@ -248,6 +266,10 @@ impl Run {
         self.log.push(format!("here: {action:?} {name}"));
         let before = self.shown(message);
         let is_deleted = action == Action::DeleteForever;
+        if is_deleted {
+            // Only what lies in Trash is deleted for good: it is thrown away first.
+            self.store.apply(&MailIntent::one(Action::Trash, message), self.now).unwrap();
+        }
         let undo = self.store.apply(&MailIntent::one(action, message), self.now).unwrap();
         if is_deleted {
             self.meant.retain(|(id, _), _| *id != name);
@@ -311,9 +333,9 @@ impl Run {
                 self.log.push("sync: takes the answer".to_owned());
                 let turn = self.syncing.finished(&mut self.store, done, self.now);
                 self.refused.extend(turn.refused.iter().map(|(call, why)| format!("{call:?} refused: {why}")));
-                for message in &turn.arrived {
-                    let told = self.store.server_copy(*message).unwrap().reference.to_string();
-                    *self.came.entry(told).or_insert(100) += 1;
+                // One gone since it came is told of by no one.
+                for copy in turn.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
+                    *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
                 }
                 turn.job.map_or(Worker::Idle, Worker::Asked)
             }
@@ -492,6 +514,11 @@ fn mail_found_beside_sync_ends_up_as_gmail_has_it() {
 #[test]
 fn mail_ends_up_as_gmail_has_it_whatever_trouble_gmail_has_in_between() {
     play(200, 12, Besides::Trouble);
+}
+
+#[test]
+fn changes_the_history_only_hints_at_are_read_as_they_happen() {
+    play(200, 12, Besides::Untold);
 }
 
 #[test]

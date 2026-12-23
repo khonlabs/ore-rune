@@ -19,7 +19,7 @@ use ore_feature_workspace::{Place, Shows, TabId};
 use rune::Tx;
 
 use super::{App, Half, Mail};
-use crate::shell::room;
+use crate::shell::{self, room};
 
 mod kept;
 
@@ -56,6 +56,12 @@ impl App {
     /// Whether the person sees the mail that is chosen: in the list, or open in the page.
     pub(crate) fn shows_mail(&self) -> bool {
         [Shows::List, Shows::Page].into_iter().any(|shows| self.shows_pane(shows))
+    }
+
+    /// Whether the person has the page before them: Ore in front, the page showing, and nothing asked
+    /// of them over it, nor Settings or a sheet.
+    pub(crate) fn sees_page(&self) -> bool {
+        self.focused && self.has_panes() && self.shows_pane(Shows::Page) && !shell::asking(self)
     }
 
     /// Goes to the mail, or to the calendar: where the tab that shows has it, else the first tab
@@ -109,13 +115,19 @@ impl App {
 
     /// Where the person is in the mail of the tab that shows.
     pub(crate) fn place(&self) -> Place {
-        Place { scope: self.scope, search: message_list::searched(self).to_owned(), selection: self.selection.clone() }
+        Place {
+            scope: self.scope,
+            search: message_list::searched(self).to_owned(),
+            selection: self.selection.clone(),
+            conversation: self.reader.conversation().clone(),
+        }
     }
 
     /// Takes up where the person was in a tab's mail: at `place`, as far as it is still there. The
-    /// message open there shows in place rather than coming in again.
+    /// message open there shows in place rather than coming in again, its conversation as they left
+    /// it: what came into it since is read as they see it ([`App::follow_conversation`]).
     pub(crate) fn arrive(&mut self, place: Place) {
-        let Place { scope, search, selection } = place;
+        let Place { scope, search, selection, conversation } = place;
         self.selection = Selection::None;
         self.scope = match scope {
             Scope::Mailbox(id) if self.store.mailbox(id).is_none() => Scope::AllInboxes,
@@ -127,10 +139,11 @@ impl App {
         } else {
             message_list::search_for(self, &search);
         }
+        self.reader.leave();
         if selection.messages().all(|message| self.store.message(message).is_some()) {
             self.selection = selection;
+            self.reader.take_up(conversation);
         }
-        self.reader.leave();
     }
 
     /// Opens a tab of `panes`, the list beside the page where that is none, on the mail at `place`,

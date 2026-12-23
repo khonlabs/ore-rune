@@ -43,6 +43,19 @@ impl TestServer {
         self.lock().mailboxes.push(super::Mailbox::new(name, vec!["\\HasNoChildren"], 0, Some(name)));
     }
 
+    /// Renames the person's label `name` to `to`, on every message under it: as Gmail does, none of
+    /// them said to have changed.
+    pub(crate) fn rename_label(&self, name: &str, to: &str) {
+        let mut state = self.lock();
+        for mailbox in &mut state.mailboxes {
+            if mailbox.view.as_deref() == Some(name) {
+                (mailbox.name, mailbox.view) = (to.to_owned(), Some(to.to_owned()));
+            }
+            let labels = mailbox.messages.values_mut().flat_map(|message| &mut message.labels);
+            labels.filter(|label| *label == name).for_each(|label| *label = to.to_owned());
+        }
+    }
+
     /// Files `source` in `mailbox` (All Mail, Trash or Spam) flagged `flags` and labelled `labels`,
     /// as mail arriving or filed elsewhere: its UID.
     pub(crate) fn deliver_labelled(&self, mailbox: &str, source: &str, flags: &[&str], labels: &[&str]) -> u32 {
@@ -61,11 +74,7 @@ impl TestServer {
 
     /// Gives message `uid` of `mailbox` these labels, as another device does.
     pub(crate) fn set_labels(&self, mailbox: &str, uid: u32, labels: &[&str]) {
-        let mut state = self.lock();
-        let modseq = state.next_modseq();
-        state.message_mut(mailbox, uid).labels = labels.iter().map(|label| (*label).to_owned()).collect();
-        state.message_mut(mailbox, uid).modseq = modseq;
-        state.mailbox_mut(mailbox).expect("a mailbox the server has").highest_modseq = modseq;
+        self.lock().set_labels(mailbox, uid, labels);
     }
 
     /// Puts message `uid` of `mailbox` in the conversation of message `with` of `mailbox`.
@@ -87,6 +96,14 @@ impl TestServer {
 }
 
 impl State {
+    pub(super) fn set_labels(&mut self, mailbox: &str, uid: u32, labels: &[&str]) {
+        let modseq = self.next_modseq();
+        let message = self.message_mut(mailbox, uid);
+        message.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+        message.modseq = modseq;
+        self.mailbox_mut(mailbox).expect("a mailbox the server has").highest_modseq = modseq;
+    }
+
     /// The mailbox what is filed in the one named `name` is held in, and the label it is filed
     /// under there: a label's folder files in All Mail.
     pub(super) fn filed_in(&self, name: &str) -> Option<(String, Option<String>)> {

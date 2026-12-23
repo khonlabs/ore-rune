@@ -66,7 +66,7 @@ use std::rc::Rc;
 use ore_core::density::Density;
 use ore_core::newer::Reveal;
 use ore_core::search::BodyHits;
-use ore_core::selection::Event as Choice;
+use ore_core::selection::{Event as Choice, Rows};
 use ore_core::server_search;
 use ore_core::{
     Action, Category, Gathering, MailStore, MailboxRole, Message, MessageId, Scope, SearchQuery, Selection, TabCounts,
@@ -303,13 +303,16 @@ fn lines<H: MessageListHost>(host: &H) -> Rc<Lines> {
 /// The rows as what is chosen reads them ([`MessageListHost::choose`]): each conversation's row
 /// as the message chosen of it, where one is, so a message of it opened (one cited, say) stays
 /// open, and the conversation stays chosen when a reply takes its row over. The rows themselves
-/// while the list is by message.
-pub fn chosen_rows<H: MessageListHost>(host: &H) -> Vec<MessageId> {
+/// while the list is by message. Where the list doesn't show the open or closed message, as once a
+/// message found unread is read, its place among them is kept.
+pub fn chosen_rows<H: MessageListHost>(host: &H) -> Rows {
     let rows = rows(host);
-    if !host.conversations() {
-        return rows.to_vec();
-    }
-    rows.iter().map(|row| as_chosen(host, *row)).collect()
+    let as_chosen = |row: &MessageId| if host.conversations() { as_chosen(host, *row) } else { *row };
+    let listed: Vec<MessageId> = rows.iter().map(as_chosen).collect();
+    let place = host.selection().open().or(host.selection().closed()).filter(|message| !listed.contains(message));
+    // A conversation lies where the newest message the open scope lists of it does.
+    let row = place.map(|message| listed_for(host, message).first().copied().unwrap_or(message));
+    Rows::new(listed, row.and_then(|row| rows.gap_for(host.store(), row)))
 }
 
 /// Whether the open scope lists `message`, as a row or a message of a conversation's: under

@@ -4,7 +4,8 @@
 //! when they only wait for their next try or their time ("1 Message Waiting to Send", "1 Scheduled
 //! Message"). It opens their list, each saying why it hasn't gone, or when it goes, and offering
 //! what can be done with it: send it again, try now or send it now, change or open it, throw it
-//! away, or look in Sent for one that may have arrived after all.
+//! away, or, for one that may have arrived after all, look in Sent, or say that it did where its
+//! server keeps no copy to look for.
 //!
 //! What the Outbox shows is one state machine, [`Outbox`]; what its buttons do goes through
 //! [`OutboxHost`]. The app tells it when the outbox or the drafts changed with [`refresh`].
@@ -37,6 +38,8 @@ pub trait OutboxHost: 'static {
     fn edit_unsent(&mut self, id: OutboxId);
     /// Throws message `id`, unsent or scheduled, away.
     fn discard_unsent(&mut self, id: OutboxId);
+    /// Files message `id`, which its server never said it took, in Sent: the person says it arrived.
+    fn mark_sent(&mut self, id: OutboxId);
     /// Shows `account`'s Sent, where a message that may have arrived would be.
     fn show_sent(&mut self, account: AccountId);
     /// Opens the draft filed as `message`, which its server refused to keep, to be changed.

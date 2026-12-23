@@ -1,6 +1,6 @@
-//! What the window shows when the mail file couldn't be opened: why, and what the person can do
-//! about it. Nothing happens to the file unless they ask: they can look at it, have it opened
-//! again, or set it aside and start over, which waits for their word.
+//! What the window shows when the mail file couldn't be opened, or another Ore has it open: why,
+//! and what the person can do about it. Nothing happens to the file unless they ask: they can look
+//! at it, have it opened again, or set it aside and start over, which waits for their word.
 
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, Tx, col, row, text};
@@ -35,14 +35,22 @@ pub(super) fn page(unopened: &Unopened, k: &Kit) -> El {
                 .build(k)
                 .key("mail-start-over"),
         )
-        .child(
-            Button::new("Try Again")
-                .variant(ButtonVariant::Submit)
-                .on_press(|s: &mut App| s.step_mail(MailEvent::TryAgain))
-                .build(k)
-                .key("mail-try-again"),
-        );
+        .child(try_again(k));
     widgets::empty_state_with_actions(k, "Your mail couldn’t be opened", &unopened.why, actions)
+}
+
+/// That another Ore has the file open: nothing is wrong with it, so it isn't offered to be set aside.
+pub(super) fn in_use(k: &Kit) -> El {
+    let why = "Two at once would write over each other’s mail. Go on in the other one, or quit it and try again.";
+    widgets::empty_state_with_actions(k, "Ore is already open", why, try_again(k))
+}
+
+fn try_again(k: &Kit) -> El {
+    Button::new("Try Again")
+        .variant(ButtonVariant::Submit)
+        .on_press(|s: &mut App| s.step_mail(MailEvent::TryAgain))
+        .build(k)
+        .key("mail-try-again")
 }
 
 /// The question before the file is set aside, while the person is asked. Keeping the file is

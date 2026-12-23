@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+use ore_core::outbox::Failure;
 use ore_core::{
-    Account, AccountId, Draft, DraftId, MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Receipt,
+    Account, AccountId, Draft, DraftId, Flags, MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Receipt,
     RemoteMailboxId, RemoteRef, ServerError, Stamp, SyncScope, SyncState, Timestamp,
 };
 use ore_mime::builder::{self, Purpose};
@@ -153,6 +154,19 @@ fn a_reply_read_from_gmail_before_its_answer_is_taken_in_is_there_once() {
     let (id, receipt) = reply(&gmail, &mut store, original);
     read_on(&gmail, &mut store);
     let copy = only_reply(&store, original);
-    assert_eq!(store.delivered(id, &receipt, at(11)), Some(copy));
+    assert_eq!(store.queued(id), None, "it went: Gmail has it");
+    store.delivered(id, &receipt, at(11));
     assert_eq!(only_reply(&store, original), copy);
+}
+
+#[test]
+fn a_reply_whose_answer_never_came_went_once_gmail_lists_it_under_a_message_id_of_its_own() {
+    let gmail = Gmail::new();
+    let (mut store, original) = read_up_to_now(&gmail);
+    let (id, _) = reply(&gmail, &mut store, original);
+    assert!(store.not_delivered(id, Failure::Uncertain("The connection was lost.".to_owned()), at(11)));
+    read_on(&gmail, &mut store);
+    assert_eq!(store.queued(id), None, "the person isn't asked to send it again");
+    only_reply(&store, original);
+    assert!(store.message(original).unwrap().flags.contains(Flags::ANSWERED));
 }

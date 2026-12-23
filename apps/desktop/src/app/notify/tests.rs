@@ -1,6 +1,7 @@
 //! New mail told of in the system's notifications, notifications in memory standing in for the
 //! system's, and a demo server for the account the mail comes to.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -8,8 +9,9 @@ use std::time::Duration;
 use jiff::SignedDuration;
 use ore_core::new_mail::Notify;
 use ore_core::{
-    Account, AccountId, Action, Address, Attachments, Category, Flags, Header, MailIntent, MailboxRole, MessageId,
-    Platform, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, Selection, Tabs,
+    Account, AccountId, Action, Address, Attachments, Category, Flags, Header, MailIntent, Mailbox, MailboxId,
+    MailboxRole, MessageId, NewMessage, Platform, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    Selection, Tabs, fixture,
 };
 use ore_feature_settings::{Choice, NotificationAccess};
 use ore_sync::demo::DemoServer;
@@ -19,6 +21,8 @@ use rune_notify::{Notification, Permission};
 
 use super::notifier::MemoryNotifier;
 use super::{Asked, access, settings_page};
+use crate::app::fake_web::FakeWeb;
+use crate::app::outside::Outside;
 use crate::app::sync::Providers;
 use crate::app::{App, Half};
 use crate::testing::{demo, rows, settle, shows, window};
@@ -45,6 +49,7 @@ fn header(remote: &str) -> Header {
         received: format::now() - SignedDuration::from_mins(1),
         flags: Flags::empty(),
         message_id: Some(format!("<{remote}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
@@ -311,6 +316,25 @@ fn the_buttons_of_a_notification_act_on_the_whole_conversation() {
 }
 
 #[test]
+fn the_buttons_of_a_notification_open_nothing_in_place_of_what_they_file() {
+    let server = server();
+    let (mut rt, woken, notifier) = allowed(&server);
+    arrive(&mut rt, &woken, &server, &["m2"]);
+    let [open, next] = ["m2", "m1"].map(|remote| named(&rt.state, remote).unwrap());
+    rt.update(|app, _| {
+        let inbox = app.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
+        app.open_scope(Scope::Mailbox(inbox));
+        app.open_message(open);
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(rows(&rt.state), [open, next]);
+
+    click(&mut rt, &woken, &notifier, &format!("mail.{}", open.0), Some("archive"));
+    assert_eq!(rt.state.selection, Selection::Closed(next), "the list keeps its place");
+    assert!(!rt.state.store.message(next).unwrap().is_read(), "no one is there to read it");
+}
+
+#[test]
 fn mail_that_comes_while_notifications_are_off_is_never_told_of() {
     let server = server();
     let notifier = MemoryNotifier::new();
@@ -426,4 +450,56 @@ fn notifications_turned_back_on_in_the_systems_settings_show_once_ore_is_back_at
         settle(&mut rt, &woken);
     }
     assert!(!shows(&rt, "Notifications are off for Ore"));
+}
+
+/// Ore on the mail file at `path`, its notifications through `notifier`.
+fn on_file(path: &Path, notifier: &MemoryNotifier) -> (Runtime<App>, Receiver<()>) {
+    let app = App::on_file(path.to_owned(), Outside::memory(Arc::new(FakeWeb::default()), None));
+    let (mut rt, woken) = window(app.notifying_with(Arc::new(notifier.clone())));
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// The names Ore next takes back, the window taking in what the system says meanwhile.
+fn taken_back(rt: &mut Runtime<App>, woken: &Receiver<()>, notifier: &MemoryNotifier) -> Vec<String> {
+    for _ in 0..500 {
+        settle(rt, woken);
+        let names = |asked| if let Asked::Remove(names) = asked { Some(names) } else { None };
+        if let Some(names) = notifier.take_asked().into_iter().find_map(names) {
+            return names;
+        }
+        // Woken or not: Ore takes them back on a worker, which says nothing of it.
+        woken.recv_timeout(Duration::from_millis(20)).ok();
+    }
+    panic!("nothing was taken back");
+}
+
+#[test]
+fn what_an_earlier_run_left_showing_is_taken_back_once_its_mail_is_dealt_with() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let notifier = MemoryNotifier::allowing(Permission::Allowed);
+    let (mut rt, _woken) = on_file(&path, &notifier);
+    let (home, inbox) = (AccountId(1), MailboxId(1));
+    let mailboxes = vec![Mailbox::new(inbox, home, MailboxRole::Inbox, "INBOX")];
+    let store = &mut rt.state.store;
+    let account = Account::new(home, Provider::Imap(fixture::servers()), "me@home.example", "Me");
+    store.add_account(account, mailboxes).unwrap();
+    let [read, left] = ["Lunch", "Dinner"].map(|subject| {
+        let mail =
+            NewMessage { account: home, mailboxes: vec![inbox], subject: subject.to_owned(), ..Default::default() };
+        store.ingest(mail).unwrap()
+    });
+    store.apply(&MailIntent::one(Action::MarkRead(true), read), format::now()).unwrap();
+    rt.update(|app, tx| app.close(tx));
+    let mail = |message: MessageId| format!("mail.{}", message.0);
+    let gone = mail(MessageId(99));
+    let summary = "summary.1".to_owned();
+    notifier.leave_showing(vec![mail(read), mail(left), gone.clone(), summary.clone(), "calendar’s".to_owned()]);
+    notifier.take_asked();
+
+    let (mut rt, woken) = on_file(&path, &notifier);
+    assert_eq!(taken_back(&mut rt, &woken, &notifier), [mail(read), gone]);
+    rt.update(|app, _| app.perform(MailIntent::one(Action::MarkRead(true), left)));
+    assert_eq!(taken_back(&mut rt, &woken, &notifier), [mail(left), summary]);
 }

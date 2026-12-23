@@ -27,7 +27,6 @@ impl MailStore {
                 && lose(stage)
             {
                 self.journal.messages.insert(*id);
-                self.servers.strays.extend(self.drafts.get(id).map(|draft| (account, draft.id.clone())));
             }
         }
         for (key, deletion) in &mut self.servers.doomed {
@@ -40,6 +39,7 @@ impl MailStore {
                 doubt.stage_mut().map(lose);
             }
         }
+        self.uploads_lost(account, now);
     }
 }
 

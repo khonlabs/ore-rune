@@ -25,14 +25,25 @@ pub(crate) struct Loaded {
     pub(crate) chats_unread: Option<String>,
 }
 
+/// Why the file wasn't opened. It is as it was.
+pub(super) enum Unloaded {
+    /// Another Ore has it open.
+    InUse,
+    /// It can't be read: why, in a sentence or two.
+    Unreadable(String),
+}
+
 /// Opens the file at `path` and restores the stores it holds.
-pub(super) fn load(path: &Path) -> Result<(Database, Loaded), String> {
+pub(super) fn load(path: &Path) -> Result<(Database, Loaded), Unloaded> {
     // Opening changes nothing that isn't Ore's own (a newer Ore's file, another program's), and
     // saying so spares the person a worry.
     let couldnt = |why: &dyn std::fmt::Display| {
-        format!("Ore couldn’t open {}: {why}. Ore left the file as it was.", path.display())
+        Unloaded::Unreadable(format!("Ore couldn’t open {}: {why}. Ore left the file as it was.", path.display()))
     };
-    let mut database = Database::open(path).map_err(|err| couldnt(&err))?;
+    let mut database = Database::open(path).map_err(|err| match err {
+        ore_store::Error::InUse => Unloaded::InUse,
+        err => couldnt(&err),
+    })?;
     let saved = database.load().map_err(|err| couldnt(&err))?;
     let mail = MailStore::restore(saved).map_err(|err| couldnt(&format!("it holds mail that can’t be: {err}")))?;
     let (calendars, calendars_unread) = match database.load_calendars() {

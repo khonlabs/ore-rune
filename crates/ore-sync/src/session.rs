@@ -61,9 +61,9 @@ pub trait Session: Send {
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError>;
 
     /// Keeps `source`, the draft `save` uploads as RFC 5322 source, in the server's Drafts
-    /// (`save.mailbox`) flagged `save.flags`, then deletes the copy it replaces (`save.replacing`),
-    /// passing over one the server no longer has. The name it keeps the new copy under. A save past
-    /// its first try may have left a copy already: sync finds it by the draft's id.
+    /// (`save.mailbox`), flagged `save.flags` as far as the server takes flags with one
+    /// ([`Provider::flags_kept`](ore_core::Provider::flags_kept)): the name it keeps it under. A save
+    /// past its first try may have left a copy already: sync finds it by the draft's id.
     fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError>;
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a

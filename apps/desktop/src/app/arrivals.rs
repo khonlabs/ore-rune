@@ -37,6 +37,7 @@ impl App {
                 Done::Loaded(loaded) => {
                     let Loaded { mail, calendars, calendars_unread, chats, chats_unread } = *loaded;
                     self.store.replace(mail);
+                    self.resume_threads();
                     // What the tabs had open is kept outside the mail file, which may be another than
                     // they were kept of, begun anew or put back from a copy: let go of what isn't
                     // in it before more mail comes, to which it would give the same ids.
@@ -52,9 +53,14 @@ impl App {
                     for why in calendars_unread.into_iter().chain(chats_unread) {
                         self.tell(why);
                     }
+                    self.notifications.look_back();
                     // Where the person was in it as Ore closed.
                     self.arrive(self.workspace.tab().left().clone());
                     self.step_mail(MailEvent::Loaded);
+                    true
+                }
+                Done::InUse(path) => {
+                    self.step_mail(MailEvent::InUse(path));
                     true
                 }
                 Done::Unopened(unopened) => {

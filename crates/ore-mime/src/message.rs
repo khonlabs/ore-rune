@@ -236,6 +236,9 @@ pub struct HeaderSummary {
     pub reply_to: Vec<Address>,
     pub date: Option<Timestamp>,
     pub message_id: Option<String>,
+    /// `X-Google-Original-Message-ID`: the Message-ID it was handed to Gmail with, where Gmail sent
+    /// it under one of its own.
+    pub original_message_id: Option<String>,
     pub in_reply_to: Option<String>,
     /// Oldest first; a header listing thousands keeps only the root and the newest.
     pub references: Vec<String>,
@@ -262,6 +265,7 @@ impl HeaderSummary {
             reply_to: list("Reply-To"),
             date: headers.get("Date").and_then(date::parse),
             message_id: ids("Message-ID").into_iter().next(),
+            original_message_id: ids("X-Google-Original-Message-ID").into_iter().next(),
             in_reply_to: ids("In-Reply-To").into_iter().next(),
             references: address::trim_references(ids("References")),
             draft_id: headers.get("X-Ore-Draft-ID").map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned),

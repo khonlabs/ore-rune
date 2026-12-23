@@ -63,7 +63,7 @@ const MAX_LINE_LEN: usize = 998;
 /// reads no clock and draws no random number.
 pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built {
     let from = address::mailbox(&message.from.email);
-    let message_id = format!("{:032x}@{}", stamp.unique, id_domain(&from));
+    let message_id = stamp.message_id(&message.from.email);
     let is_draft = purpose == Purpose::Draft;
 
     let mut head = Vec::new();
@@ -240,16 +240,6 @@ fn fields(head: &[u8], dropping: &[&str]) -> Vec<u8> {
         }
     }
     kept
-}
-
-/// The domain of a Message-ID: the sender's, when it is a plain ASCII host name.
-fn id_domain(from: &str) -> &str {
-    from.rsplit_once('@')
-        .map(|(_, domain)| domain)
-        .filter(|domain| {
-            !domain.is_empty() && domain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-        })
-        .unwrap_or("localhost")
 }
 
 fn format_list(addresses: &[Address]) -> String {

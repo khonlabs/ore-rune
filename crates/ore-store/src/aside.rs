@@ -7,6 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::Error;
+use crate::holding::{self, Hold};
 
 /// The folder beside the database that backups go in.
 const BACKUPS: &str = "Backups";
@@ -38,6 +39,7 @@ pub(crate) fn set_aside(path: &Path, stamp: &str) -> Result<Option<PathBuf>, Err
         return Ok(None);
     }
 
+    let _hold = Hold::take(path, holding::CLOSING)?;
     let backup = new_folder(&folder.join(BACKUPS), &format!("{} {stamp}", stem.to_string_lossy()))?;
     let mut moved: Vec<Moved> = Vec::new();
     for name in present {

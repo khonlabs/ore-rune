@@ -6,9 +6,11 @@ use std::time::Duration;
 use ore_core::request::HOLD;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Draft, DraftId, Mailbox, MailboxId, MailboxRole, MessageId, Phase, Prefill,
-    Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Scope, SenderAlias, ServerError, Stage, fixture,
+    Account, AccountEdit, AccountId, Answer, ChangeSet, Draft, DraftId, Header, Mailbox, MailboxId, MailboxRole,
+    MessageId, Phase, Prefill, Provider, Receipt, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Scope,
+    SenderAlias, ServerError, Stage, SyncScope, fixture,
 };
+use ore_feature_composer as composer;
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, SendError, Session, Transport, Watch};
@@ -34,6 +36,8 @@ struct Script {
     /// The name it says it keeps each copy under, when it says.
     kept_as: Option<RemoteRef>,
     filing_answers: VecDeque<ServerError>,
+    /// The subject of a message Ore trips over as it hands it over.
+    trips_on: Option<&'static str>,
     /// Each copy it was given to file in Sent: where, and the copy as it was given.
     filed: Vec<(RemoteMailboxId, String)>,
 }
@@ -90,7 +94,9 @@ impl Transport for Server {
         if let Some(error) = script.answers.pop_front() {
             return Err(error);
         }
-        script.taken.push(String::from_utf8_lossy(&message.bytes).into());
+        let source = String::from_utf8_lossy(&message.bytes).into_owned();
+        assert!(!script.trips_on.is_some_and(|subject| source.contains(subject)), "a problem of Ore's");
+        script.taken.push(source);
         Ok(script.kept_as.clone())
     }
 
@@ -360,6 +366,41 @@ fn a_message_that_may_have_arrived_says_so_and_can_be_thrown_away() {
     assert!(server.taken().is_empty());
 }
 
+#[test]
+fn a_message_the_person_says_arrived_is_filed_in_sent_here_and_on_its_server() {
+    let server = Server::default();
+    server.refuse_next(SendError::Uncertain("The connection dropped.".to_owned()));
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "It did arrive");
+    let (id, phase) = only_queued(&rt.state);
+    assert!(phase.maybe_sent(), "{phase:?}");
+
+    click(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, &format!("outbox-{}-mark-sent", id.0));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(server.taken().is_empty(), "it isn't sent again");
+    let filed = server.filed();
+    let [(_, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}") };
+    let sent = rt.state.store.mailbox_with_role(fixture::PERSONAL, MailboxRole::Sent).unwrap().id;
+    let newest = rt.state.store.message(in_mailbox(&rt.state, sent)[0]).unwrap();
+    assert_eq!(newest.subject, "It did arrive");
+    let message_id = newest.message_id.as_deref().expect("the one it went with");
+    assert!(copy.contains(&format!("Message-ID: <{message_id}>")), "one message, here and there:\n{copy}");
+}
+
+#[test]
+fn a_message_ore_trips_over_holds_back_none_after_it() {
+    let server = Server::default();
+    server.script().trips_on = Some("Trouble");
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Trouble");
+    let (_, phase) = only_queued(&rt.state);
+    assert!(matches!(phase, Phase::Unsent { maybe_sent: true, .. }), "it waits for the person: {phase:?}");
+    send_from_personal(&mut rt, &woken, "The next one");
+    assert_eq!(server.taken().len(), 1);
+}
+
 /// A new message from the work account to Ploy, saying `words`.
 fn note(app: &mut App, words: &str) -> Draft {
     note_from(app, fixture::WORK, words)
@@ -627,6 +668,51 @@ fn mail_sent_from_the_demo_account_comes_back_from_its_server() {
     assert!(!rt.state.store.message(arrived).is_some_and(|m| m.is_read()), "new");
 }
 
+/// To the person a message just sent is the same one once its server's copy takes its place, though
+/// that comes as another: it stays open, and the answer they are writing to it stays under it.
+#[test]
+fn a_message_just_sent_goes_on_as_its_servers_copy_with_the_answer_being_written_to_it() {
+    let server = demo::server(&demo::account());
+    let (mut rt, woken) = sending_from_demo(&server);
+    let name = RemoteRef::new("sent-now");
+    let mut filed = None;
+    rt.update(|app, _| {
+        let draft = Draft { subject: "Lunch".to_owned(), ..note_from(app, demo::ACCOUNT, "Noon?") };
+        let now = format::now();
+        let id = app.store.queue(draft, stamp(now), now).unwrap();
+        app.store.send_due(now);
+        let receipt = Receipt { message_id: "ours@ore.example".to_owned(), kept_as: Some(name.clone()) };
+        filed = app.store.delivered(id, &receipt, now);
+        app.open_scope(Scope::Mailbox(app.store.mailbox_with_role(demo::ACCOUNT, MailboxRole::Sent).unwrap().id));
+        app.open_message(filed.unwrap());
+    });
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "reader-reply");
+    testing::type_text(&mut rt, "Or one?");
+    assert!(rt.find("composer-1-inline").is_some());
+
+    rt.update(|app, _| {
+        let sent = app.store.mailbox_with_role(demo::ACCOUNT, MailboxRole::Sent).unwrap().remote.clone().unwrap();
+        let copy = Header {
+            reference: name.clone(),
+            mailboxes: vec![sent],
+            subject: "Lunch".to_owned(),
+            ..testing::arriving("theirs")
+        };
+        let came = ChangeSet { upserts: vec![copy], ..ChangeSet::new(SyncScope::Account) };
+        app.store.apply_changes(demo::ACCOUNT, came).unwrap();
+        app.follow_successors();
+    });
+    settle(&mut rt, &woken);
+    let copy = rt.state.store.message_named(demo::ACCOUNT, &name);
+    assert_ne!(copy, filed, "another message to Ore");
+    assert_eq!(rt.state.selection.open(), copy);
+    assert!(rt.find("composer-1-inline").is_some(), "the answer is where it was");
+    rt.update(|app, _| assert!(composer::open(app, composer::Request::Answer(copy.unwrap(), Answer::Reply))));
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-2-inline").is_none(), "asked for again, it is the same answer");
+}
+
 #[test]
 fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_in_again() {
     let server = demo::server(&demo::account());
@@ -751,11 +837,20 @@ fn a_copy_that_cant_be_filed_for_now_is_filed_later_quietly() {
 }
 
 #[test]
-fn a_copy_the_server_wont_take_is_given_up_with_a_word() {
+fn a_copy_the_server_wont_take_is_given_up_after_a_few_tries_with_a_word() {
     let server = Server::default();
-    server.refuse_next_copy(ServerError::Refused("Sent is full.".to_owned()));
+    for _ in 0..5 {
+        server.refuse_next_copy(ServerError::Refused("Sent is full.".to_owned()));
+    }
     let (mut rt, woken) = sending_from_personal(&server);
     send_from_personal(&mut rt, &woken, "Given up");
+    for tries in 1..5 {
+        let stages = copies(&rt.state);
+        assert!(matches!(stages[..], [Stage::Due { tries: tried, .. }] if tried == tries), "{tries}: {stages:?}");
+        assert!(told(&rt).is_empty(), "what stops it may pass");
+        rt.update(|app, _| app.store.hurry_outbox(fixture::PERSONAL, format::now()));
+        settle(&mut rt, &woken);
+    }
 
     assert!(server.filed().is_empty());
     assert!(copies(&rt.state).is_empty(), "not tried again");

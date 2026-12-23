@@ -4,6 +4,9 @@
 //! it ([`listing`]): the same people, subject and files, under the same part ids, as once it is
 //! read whole.
 
+use std::collections::HashSet;
+use std::iter;
+
 use ore_core::{Header, RemoteRef, ServerError, Timestamp};
 use ore_mime::content_id;
 use ore_mime::headers::Params;
@@ -14,7 +17,7 @@ use serde::Deserialize;
 use super::api::{Api, MAILBOX, cost, query, read};
 use super::batch::Item;
 use super::categories;
-use super::labels::{self, Labels, Places};
+use super::labels::{self, CHAT, Labels, Places};
 
 /// How deep a message's MIME tree is read for its list: deeper than mail nests its text and files.
 /// A part nested deeper still is read once the message is read whole.
@@ -46,6 +49,13 @@ pub(super) struct Message {
     pub payload: Option<Payload>,
 }
 
+impl Message {
+    /// Whether it carries `label`.
+    pub fn carries(&self, label: &str) -> bool {
+        self.label_ids.iter().any(|carried| carried == label)
+    }
+}
+
 /// A page of the messages a query finds, newest first: each by its id and conversation.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,20 +73,34 @@ pub(super) fn list(api: &Api, pairs: &[(&str, &str)]) -> Result<Listing, ServerE
         .ok_or_else(|| ServerError::Garbled("Gmail has no list of messages.".to_owned()))
 }
 
-/// The id of every message Gmail has under `label`, newest first, or of every one at all for none,
-/// Spam and Trash included.
-pub(super) fn under(api: &Api, label: Option<&str>) -> Result<Vec<String>, ServerError> {
-    every(api, label.map(|label| ("labelIds", label)))
+/// The id of every message Gmail has under `label`, newest first, Spam and Trash included.
+pub(super) fn under(api: &Api, label: &str) -> Result<Vec<String>, ServerError> {
+    every(api, &[("labelIds", label)])
+}
+
+/// The id of every message there is, newest first, Spam and Trash included: all of the account's
+/// mail.
+pub(super) fn mail(api: &Api) -> Result<Vec<String>, ServerError> {
+    let mut mail = every(api, &[])?;
+    let chats = chats(api, None)?;
+    mail.retain(|id| !chats.contains(id));
+    Ok(mail)
+}
+
+/// The ids of the chats Gmail lists among the account's mail, those the query `words` finds.
+pub(super) fn chats(api: &Api, words: Option<&str>) -> Result<HashSet<String>, ServerError> {
+    let picks: Vec<_> = iter::once(("labelIds", CHAT)).chain(words.map(|words| ("q", words))).collect();
+    Ok(every(api, &picks)?.into_iter().collect())
 }
 
 /// The id of every message Gmail has that came at `second` since 1970 or after, newest first, Spam
 /// and Trash included.
 pub(super) fn since(api: &Api, second: i64) -> Result<Vec<String>, ServerError> {
-    every(api, Some(("q", &format!("after:{second}"))))
+    every(api, &[("q", &format!("after:{second}"))])
 }
 
 /// The id of every message the query `picks`, page after page.
-fn every(api: &Api, picks: Option<(&str, &str)>) -> Result<Vec<String>, ServerError> {
+fn every(api: &Api, picks: &[(&str, &str)]) -> Result<Vec<String>, ServerError> {
     let mut ids = Vec::new();
     let mut page_token: Option<String> = None;
     loop {
@@ -97,7 +121,7 @@ fn every(api: &Api, picks: Option<(&str, &str)>) -> Result<Vec<String>, ServerEr
 pub(super) struct Listed {
     /// The headers Ore lists those it has by, in the order asked.
     pub headers: Vec<Header>,
-    /// The ids of those it hasn't.
+    /// The ids of those it hasn't, a chat among them: it is no mail.
     pub missing: Vec<String>,
     /// The ids of those it has and failed to describe, each with why. One message it can't describe
     /// is no reason to leave the others unread.
@@ -138,8 +162,8 @@ pub(super) fn listed_alone(api: &Api, labels: &mut Labels, ids: &[String]) -> Re
     let (mut found, mut listed) = (Vec::new(), Listed::default());
     for (id, answer) in ids.iter().zip(api.batch(&items)?) {
         match answer.and_then(|body| body.as_deref().map(read::<Message>).transpose()) {
-            Ok(Some(message)) => found.push(message),
-            Ok(None) => listed.missing.push(id.clone()),
+            Ok(Some(message)) if !message.carries(CHAT) => found.push(message),
+            Ok(_) => listed.missing.push(id.clone()),
             Err(why) => listed.failed.push((id.clone(), why)),
         }
     }

@@ -34,20 +34,70 @@ impl Name {
     pub fn reference(&self) -> RemoteRef {
         RemoteRef::new(format!("{}:{}:{}", self.mailbox, self.validity, self.uid))
     }
+
+    /// The UIDs of those of `names`, names of one mailbox, that hold while it is under `validity`.
+    pub fn uids(names: &[Self], validity: u32) -> Vec<u32> {
+        names.iter().filter(|name| name.validity == validity).map(|name| name.uid).collect()
+    }
 }
 
-/// How far a mailbox has been read: the UIDVALIDITY it was read under, the UID new mail starts
-/// from, the mod-sequence its flags were last read at (CONDSTORE), the oldest UID it is read back
+/// How far a mailbox has been read: the UIDVALIDITY it was read under, the UID new mail is looked
+/// for from, the mod-sequences its flags were read at (CONDSTORE), the oldest UID it is read back
 /// to, and the UIDs found but not yet listed, which are listed newest first. Every message from
 /// `oldest` up to `next` is listed, or among `unlisted`, or gone.
+///
+/// It goes no further than what was read: a server may count a change in the numbers it says of a
+/// mailbox (UIDNEXT, HIGHESTMODSEQ) a moment before it shows the change, as Gmail does, and a cursor
+/// moved to them would leave it behind for good.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Cursor {
     pub validity: u32,
+    /// Past the newest message found so far.
     pub next: u32,
-    pub modseq: Option<u64>,
+    pub modseq: ModSeqs,
     pub oldest: u32,
     /// Ascending, without repeats.
     pub unlisted: Vec<u32>,
+}
+
+/// The mod-sequences a mailbox said it was at as the last two passes began, none where it kept
+/// none. What changed is read from the earlier, so each change is read by two passes: one the
+/// server counted and didn't show yet to the first is there for the second. Once a mailbox said the
+/// same twice, nothing of it is read until it says another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ModSeqs {
+    /// Up to where every change has been read.
+    pub read: Option<u64>,
+    /// Where the mailbox last said it was.
+    pub said: Option<u64>,
+}
+
+impl ModSeqs {
+    /// Moves on at the end of a pass that began with the mailbox at `now`.
+    pub fn passed(&mut self, now: Option<u64>) {
+        *self = Self { read: self.said, said: now };
+    }
+
+    /// Has all of the mailbox read again by the next pass, whatever it says changed.
+    pub fn forget(&mut self) {
+        self.read = None;
+    }
+
+    /// Those `field` writes: `90/100`, a side none was kept at `-`, or one for both when they are
+    /// the same.
+    fn of(field: &str) -> Option<Self> {
+        let one = |written: &str| match written {
+            "-" => Some(None),
+            modseq => modseq.parse().ok().map(Some),
+        };
+        let (read, said) = field.split_once('/').unwrap_or((field, field));
+        Some(Self { read: one(read)?, said: one(said)? })
+    }
+
+    fn field(self) -> String {
+        let one = |modseq: Option<u64>| modseq.map_or_else(|| "-".to_owned(), |modseq| modseq.to_string());
+        if self.read == self.said { one(self.said) } else { format!("{}/{}", one(self.read), one(self.said)) }
+    }
 }
 
 /// What every cursor starts with, so one written by an older session reads as none.
@@ -72,32 +122,27 @@ impl Cursor {
     pub fn read<'w>(fields: &mut impl Iterator<Item = &'w str>) -> Option<Self> {
         let validity = fields.next()?.parse().ok()?;
         let next = fields.next()?.parse().ok()?;
-        let modseq = match fields.next()? {
-            "-" => None,
-            modseq => Some(modseq.parse().ok()?),
-        };
+        let modseq = ModSeqs::of(fields.next()?)?;
         let oldest = fields.next()?.parse().ok()?;
         let unlisted = uids(fields.next()?)?;
         Some(Self { validity, next, modseq, oldest, unlisted })
     }
 
     /// The cursor as fields between spaces, none of them empty or holding a space:
-    /// `<uidvalidity> <next> <modseq|-> <oldest> <unlisted|->`.
+    /// `<uidvalidity> <next> <mod-sequences> <oldest> <unlisted|->`.
     pub fn fields(&self) -> String {
-        let modseq = self.modseq.map_or_else(|| "-".to_owned(), |modseq| modseq.to_string());
         let unlisted = if self.unlisted.is_empty() { "-".to_owned() } else { ranges(&self.unlisted) };
-        format!("{} {} {modseq} {} {unlisted}", self.validity, self.next, self.oldest)
+        format!("{} {} {} {} {unlisted}", self.validity, self.next, self.modseq.field(), self.oldest)
     }
 
-    /// Takes `found`, the UIDs from `next` on, as new mail still to list, and moves `next` past
-    /// them and past `uid_next`, the UID the mailbox said its next message gets.
-    pub fn take_new(&mut self, found: &[u32], uid_next: Option<u32>) {
+    /// Takes `found`, the UIDs from `next` on, as new mail still to list, and moves `next` past them.
+    pub fn take_new(&mut self, found: &[u32]) {
         let found = found.iter().copied().filter(|&uid| uid >= self.next);
         self.unlisted.extend(found);
         self.unlisted.sort_unstable();
         self.unlisted.dedup();
         let past_found = self.unlisted.last().map_or(0, |&uid| uid.saturating_add(1));
-        self.next = self.next.max(past_found).max(uid_next.unwrap_or(0));
+        self.next = self.next.max(past_found);
     }
 
     /// The newest `count` UIDs still to list, taken off the list.

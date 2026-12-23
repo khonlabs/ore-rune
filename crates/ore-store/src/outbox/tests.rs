@@ -1,10 +1,13 @@
 use jiff::Timestamp;
 use ore_core::outbox::Failure;
-use ore_core::{MailStore, MailboxRole, Phase, Receipt, RemoteMailbox, ServerError, Stage, Stamp, fixture};
+use ore_core::{
+    ChangeSet, Draft, DraftId, Header, MailStore, MailboxRole, Phase, Prefill, Receipt, RemoteMailbox, RemoteRef,
+    ServerError, Stage, Stamp, SyncScope, fixture,
+};
 use rusqlite::Connection;
 
 use crate::Database;
-use crate::tests::{HOME, as_left_by, drafting, imap_account, remote, saved};
+use crate::tests::{HOME, as_left_by, drafting, header, imap_account, remote, saved};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_796_428_800 + seconds).unwrap()
@@ -88,6 +91,21 @@ fn each_phase_reads_back_as_it_stands() {
 }
 
 #[test]
+fn only_a_save_that_has_a_message_on_its_way_waits_for_the_disk() {
+    let (mut store, id, mut db) = sent(&[]);
+    let waits = |db: &Database| count(db, "SELECT synchronous FROM pragma_synchronous") == 2;
+    assert!(!waits(&db), "held, it can still be taken back");
+
+    store.send_due(at(5));
+    db.save(&store.take_changes()).unwrap();
+    assert!(waits(&db), "lost to a power cut, it would go twice");
+
+    store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
+    db.save(&store.take_changes()).unwrap();
+    assert!(!waits(&db));
+}
+
+#[test]
 fn a_message_scheduled_reads_back_with_its_time_and_is_dated_again_when_it_goes() {
     let (mut store, mut draft) = drafting(&[]);
     draft.to = "Ploy <ploy@x.com>".to_owned();
@@ -111,6 +129,32 @@ fn a_messages_files_are_written_once() {
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 1);
     assert_eq!(db.load().unwrap().outbox[0].draft.files, store.queued(id).unwrap().draft.files);
+}
+
+/// A message just sent has a Message-ID of its server's own once its copy there comes, and an answer
+/// waiting to go names it by that one, whichever run of Ore sends it.
+#[test]
+fn what_a_waiting_answer_names_anew_reads_back_so() {
+    let (mut store, answer, mut db) = sent(&[]);
+    let listing = [("INBOX", MailboxRole::Inbox), ("Drafts", MailboxRole::Drafts), ("Sent", MailboxRole::Sent)];
+    let listing = listing.map(|(name, role)| RemoteMailbox::new(remote(name), role, name));
+    store.replace_mailboxes(HOME, listing.into()).unwrap();
+    let first = Draft {
+        to: "ploy@x.com".to_owned(),
+        ..Draft::start(DraftId::new("D-2"), &Prefill::default(), store.account(HOME).unwrap())
+    };
+    let first = store.queue(first, STAMP, at(1)).unwrap();
+    assert_eq!(store.send_due(at(1)), [first]);
+    let receipt = Receipt { message_id: "b@x".to_owned(), kept_as: Some(RemoteRef::new("sent-1")) };
+    store.delivered(first, &receipt, at(2)).unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let copy = Header { message_id: Some("<theirs@x>".to_owned()), ..header("sent-1", "Sent") };
+    store.apply_changes(HOME, ChangeSet { upserts: vec![copy], ..ChangeSet::new(SyncScope::Account) }).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let loaded = db.load().unwrap().outbox.into_iter().find(|queued| queued.id == answer).unwrap();
+    assert_eq!(loaded.draft.in_reply_to.as_deref(), Some("theirs@x"));
+    assert_eq!(loaded.draft.references, ["a@x", "theirs@x"]);
 }
 
 #[test]

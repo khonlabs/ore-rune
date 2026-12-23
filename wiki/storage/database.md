@@ -14,7 +14,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   `take_changes()` อ่านแต่ละ record ตามที่เป็น *ตอนนี้* เป็น `Changes` (เมลที่ read, flag แล้ว archive ใน frame เดียว
   เขียนครั้งเดียว); store ไม่เก็บ body หรือ bytes ของไฟล์เอง
 - **`ore_store::Database`** — SQLite ไฟล์เดียว (WAL, `synchronous=normal`, foreign keys, `secure_delete`: แถวที่ลบและ page
-  ที่ว่างถูกเขียนทับด้วยศูนย์): `save(&Changes)` ใน
+  ที่ว่างถูกเขียนทับด้วยศูนย์; `normal` ไม่รอ disk ทุก commit ไฟดับจึงเสีย commit ท้าย ๆ ได้ แต่ save ที่มีเมลกำลังออกเดินทาง (`Phase::Sending`) ใช้
+  `full` และ `fullfsync`: หายไปแล้วเมลจะถูกส่งซ้ำ): `save(&Changes)` ใน
   transaction เดียว (record update ที่เดิม ไม่ลบแล้วสร้างใหม่ — body และการ file ไม่หาย; เมลที่ถูกลบออกก่อน เมลที่ใหม่เข้าทีหลัง:
   draft ที่ถูก file ใหม่ใน save เดียวกันจึงไม่ชนกับแถวเดิมของมัน; account ที่ถูกลบออกหลังสุด: draft ที่ย้ายออกจากมันแล้วไม่ไปกับมัน),
   `load()` → `Saved` → `MailStore::restore`, `body(id)` อ่านทีละ body. ไฟล์ของ draft ที่ bytes หายไปถูกละไว้ตอน `load` (Ore
@@ -31,6 +32,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - `MessageId` ไม่ถูกใช้ซ้ำแม้เมลถูกลบถาวรแล้ว: ตาราง `last_message` (V28) เก็บ id ล่าสุดที่เคยให้ (`Changes::last_message` → `Saved::last_message`) เพราะแชต,
     notification และแท็บที่จำไว้อ้างเมลด้วย id ได้นานกว่าตัวเมล; ถ้าใช้ซ้ำ แชตจะแนบเมลใหม่ที่ผู้ใช้ไม่ได้เลือกไปให้ผู้ให้บริการ AI. ไฟล์จากก่อน V28 เริ่มนับต่อจาก id สูงสุดทั้งใน
     `message` และใน `chat`. V27 ไม่ทำอะไรแล้ว (เคยสร้างตาราง `note` ของ feature ที่เอาออก) แต่เลขยังอยู่ เพราะไฟล์ที่ผ่านมันมาแล้วมีอยู่จริง
+  - `MailboxId` ก็เช่นกัน: ตาราง `last_mailbox` (V31) เก็บ id ล่าสุดที่เคยให้ เพราะ filter อ้าง label ด้วย id และอยู่ได้นานกว่า label;
+    ถ้าใช้ซ้ำ filter ของ label ที่ลบไปแล้วจะไปติด label ที่สร้างใหม่. ไฟล์จากก่อน V31 เริ่มนับต่อจาก id สูงสุดใน `mailbox` และใน filter
+  - สิ่งที่ทำกับทั้ง conversation ที่ยังทำไม่ครบ: ตาราง `deed` (V32, `deeds.rs`; action เป็น JSON) — ดู [conversation ที่เหลือ](../sync/rest-of-conversation.md)
   - รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22, `pictures.rs`)
   - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
     ทีละตัว) — ไม่มีรูปแบบคือ NULL
@@ -46,7 +50,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - เมลที่ mute ไว้กับ conversation: ตาราง `mute` (V19: message, `ON DELETE CASCADE`); `Changes::muted(id)` มากับเมลนั้น
   - สิ่งที่ server มี (V6): `mailbox.remote` (ชื่อของ mailbox บน server), `server_copy` + `server_filed` (ชื่อของเมลบน
     server, flag และที่ file ตามที่ server บอกล่าสุด; `Changes::server_copy(id)` มากับเมลนั้น เหมือน draft), `sync_progress`
-    (cursor + `reached_end` ต่อ scope; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
+    (cursor, `reached_end` และ `new_since` ต่อ scope; `new_since` (V30) มาแทน `caught_up`: scope ที่เคยอ่านถึงปัจจุบันแล้วได้เวลาของฉบับใหม่สุดที่เก็บไว้
+    ซึ่งไม่ลงวันที่ล่วงหน้า; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
     ใน `Changes` ชุดเดียวชื่อหนึ่งย้ายจากเมลเก่าไปเมลใหม่ได้ — `MailStore::restore` เป็นที่ตรวจว่าชื่อหนึ่งเป็นของเมลเดียว
   - สิ่งที่ draft และเมลที่ส่งแล้วต้องรู้ให้ไปต่อเหมือนเดิม (V29; NULL = เก็บก่อนมี): `outbox.filed_as` (ฉบับใน Sent ที่นี่ซึ่งสำเนาที่
     ยังต้อง file คือฉบับเดียวกัน), `server_copy.wording` (`Wording` ของ draft ที่ server แก้ในที่), `attachment.given_name`
@@ -56,6 +61,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
   - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
     `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
+  - draft ที่ upload อาจทิ้งสำเนาไว้บน server โดย Ore ไม่รู้ชื่อ (V33): `stray` (account + draft id → เมื่อไร) ห้อยกับ account ไม่ใช่ `draft` เพราะ
+    ต้องอยู่ต่อหลัง draft ถูกส่งหรือทิ้ง; `Changes::strays()` / `no_strays()` ([ลืมเมื่อไร](../sync/server-copy.md))
   - draft ที่ server ไม่ยอมเก็บ (V14): `refused_draft` (เหตุผลที่ server ให้) ห้อยกับ `draft` เหมือน `upload` และไม่อยู่พร้อมกัน
     ในเมลเดียว (`Upload::Going` เขียน `upload` ลบ `refused_draft`, `Refused` กลับกัน, ไม่มีทั้งสองลบทั้งสอง): ปิด Ore แล้วเปิด
     draft ก็ยังรอใน Outbox
@@ -66,8 +73,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
   - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู [Avatars](../mail/avatars.md))
   - ไฟล์ที่ server ยังไม่ list (V12): `message.unlisted_files` — NULL = list แล้ว (แถว `attachment` คือไฟล์ทั้งหมด),
-    0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`. `message.files_read` (V30): 1 = ไฟล์ตามที่เมลเอง
-    บอก (`Read`), 0 = ตามที่ server บอก — เมลที่เก็บก่อน V30 เป็น 0 ทั้งหมด จึงถูกอ่านใหม่เมื่อเปิด
+    0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`. `message.files_read` (V34): 1 = ไฟล์ตามที่เมลเอง
+    บอก (`Read`), 0 = ตามที่ server บอก — เมลที่เก็บก่อน V34 เป็น 0 ทั้งหมด จึงถูกอ่านใหม่เมื่อเปิด
     ([ดาวน์โหลด](../sync/in-the-app.md))
   - ปฏิทิน (V13, `ore_store::calendar`): `calendar_account` (สี, ค่าตั้ง, kind ที่ service ไม่รับ, token ของรายชื่อ),
     `calendar` (+ ระยะที่อ่าน: `unread` / `glimpsed` / `read` + token / `rereading` + since), `calendar_event` (สำเนาของ
@@ -116,6 +123,14 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `MailEffect::StartOver(path)` → `Disk::start_over(path, stamp)`: `Database::set_aside` ย้ายไฟล์ + `-wal`/`-shm`/
     `-journal` ไป `Backups/Mail <yyyy-mm-dd hh.mm.ss>[ n]` ข้างไฟล์ (ย้ายครบหรือไม่ย้ายเลย: ย้ายไม่ได้กลางทางก็ย้ายคืน)
     แล้วเปิดไฟล์ใหม่ว่าง ๆ; ย้ายไม่ได้ → กลับ `Unopened` พร้อมเหตุผล ไม่มีอะไรถูกลบ
+- **Ore ตัวเดียวต่อไฟล์** — Ore สองตัวบนไฟล์เดียวกันต่างนับ id ของเมลใหม่ต่อจากที่ตัวเองโหลดมา แล้วเขียนทับแถวของกันและกัน จึงกันสองชั้น:
+  - `only_instance()` (`rune::single_instance`, ทุก platform, demo ใช้ id ของตัวเอง) ใน `run()` ก่อน `App::new()` แตะไฟล์ใด: ตัวที่สองส่งลิงก์ให้
+    ตัวแรกแล้วจบ. มันพลาดได้ (ติดต่อตัวแรกไม่ได้ก็ถือว่าตัวเองเป็นตัวแรก, บน Mac ตัวที่รันนอก bundle ไม่นับกับแอป) จึงไม่ใช่สิ่งที่รักษาไฟล์
+  - `ore_store::holding::Hold` คือสิ่งที่รักษาไฟล์: lock ของระบบบน `Mail.sqlite.lock` ข้าง ๆ ถือไว้ตลอดอายุของ `Database` (และระหว่าง `set_aside`);
+    ระบบปล่อยเองเมื่อ process จบไม่ว่าจบแบบไหน. ไฟล์ lock ไม่ถูกลบ: ลบแล้วสองตัวอาจต่างถือ lock ของคนละไฟล์ชื่อเดียวกัน.
+    ตัวที่มาทีหลังรอ 3 s (`CLOSING`: ตัวเก่ากำลังปิด) แล้ว `Error::InUse` → `Mail::InUse(path)`: "Ore is already open" มีแค่ Try Again
+    ไม่มี Start Over เพราะไฟล์ไม่ได้เสีย
+  - test ที่อยากเห็นไฟล์ขณะ Ore ยังเปิดอยู่อ่านจากสำเนา (`testing::kept_at`)
 - **ค้นหาใน body** — `MailStore::search` ตรวจ header ใน memory และถาม `BodyIndex` เรื่อง body; ความหมายของ
   "body มีคำนี้" นิยามครั้งเดียวที่ `ore-core` (`Folded` + `Reach`: Prefix/Whole ตามขอบคำ, ไทยหาได้ทุกที่ในคำ) และ
   `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(query.body_needles())` → `BodyHits`

@@ -2,16 +2,16 @@
 //! demo server.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::SignedDuration;
-use ore_core::sync::State;
+use ore_core::sync::{Event, State};
 use ore_core::{
-    Action, Flags, MailIntent, MailStore, MailboxRole, MessageId, RemoteRef, Scope, ServerError, SyncState,
+    Account, AccountId, Action, Flags, MailIntent, MailStore, MailboxRole, MessageId, Provider, RemoteRef, Scope,
+    ServerError, SyncState,
 };
-use ore_store::Database;
 use ore_sync::demo::DemoServer;
 use ore_sync::{Pace, Session};
 use ore_ui::format;
@@ -24,7 +24,7 @@ use crate::App;
 use crate::app::fake_web::FakeWeb;
 use crate::app::outside::Outside;
 use crate::app::stamp;
-use crate::testing::{click, settle, type_text, window};
+use crate::testing::{arriving, click, inbox_server, kept_at, settle, type_text, window};
 
 fn offline() -> ServerError {
     ServerError::Unavailable("No connection.".to_owned())
@@ -95,6 +95,39 @@ fn a_change_the_server_couldnt_take_before_closing_is_kept_for_when_ore_opens_ag
     rt.update(|app, tx| app.close(tx));
     assert!(!is_read(&server, "m1"));
     assert_eq!(rt.state.store.unsent_changes(SYNCED), 1);
+}
+
+/// One server that says nothing, waited for first, keeps no other from being asked what comes up as
+/// it answers: here, what changed while it was being read.
+#[test]
+fn closing_waits_for_all_servers_at_once() {
+    const BESIDE: AccountId = AccountId(9);
+    let (silent, beside) = (server(), inbox_server());
+    beside.put(arriving("b1"));
+    let (release, released) = channel::<()>();
+    let released = Mutex::new(released);
+    let before = move |errand| {
+        if errand == Errand::Change {
+            released.lock().unwrap().recv().ok();
+        }
+    };
+    let (mut rt, woken) = opened(Hooked::new(&silent, before).beside(BESIDE, &beside));
+    let account = Account::new(BESIDE, Provider::Demo, "me@beside.example", "Me");
+    rt.update(|app, _| app.store.add_account(account, Vec::new()).unwrap());
+    settle(&mut rt, &woken);
+
+    let b1 = rt.state.store.message_named(BESIDE, &RemoteRef::new("b1")).unwrap();
+    let m1 = named(&rt.state, "m1").unwrap();
+    rt.update(|app, _| {
+        app.perform(MailIntent::one(Action::MarkRead(true), m1));
+        app.perform(MailIntent::one(Action::MarkRead(true), b1));
+        let _ = app.syncs.tell(&mut app.store, BESIDE, Event::Refresh, format::now());
+        app.syncs.finish_changes(&mut app.store, rune::time::now() + Duration::from_secs(1));
+        assert_eq!(app.store.unsent_changes(SYNCED), 1, "its server says nothing");
+        assert_eq!(app.store.unsent_changes(BESIDE), 0, "this one's answer is kept");
+    });
+    assert!(is_read(&beside, "b1"));
+    drop(release);
 }
 
 #[test]
@@ -176,7 +209,9 @@ fn closing_deletes_the_copy_an_upload_on_its_way_leaves_of_a_draft_gone_since() 
     let draft = save_plans(&mut rt);
     rt.frame(1.0 / 60.0);
     uploading.recv_timeout(Duration::from_secs(10)).expect("the draft is on its way");
-    rt.state.store.apply(&MailIntent::one(Action::DeleteForever, draft), format::now()).unwrap();
+    for action in [Action::Trash, Action::DeleteForever] {
+        rt.state.store.apply(&MailIntent::one(action, draft), format::now()).unwrap();
+    }
 
     rt.update(|app, tx| app.close(tx));
     // Long enough for the server to keep the copy, had closing not waited for it.
@@ -187,7 +222,7 @@ fn closing_deletes_the_copy_an_upload_on_its_way_leaves_of_a_draft_gone_since() 
 
 /// What the mail file at `path` keeps in the synced account's Drafts.
 fn drafts_kept(path: &Path) -> (MailStore, Vec<MessageId>) {
-    let store = MailStore::restore(Database::open(path).unwrap().load().unwrap()).unwrap();
+    let store = kept_at(path);
     let drafts = store.mailbox_with_role(SYNCED, MailboxRole::Drafts).map(|drafts| drafts.id);
     let kept = drafts.map(|drafts| store.messages_in(Scope::Mailbox(drafts)).into_owned()).unwrap_or_default();
     (store, kept)

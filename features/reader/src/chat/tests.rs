@@ -5,7 +5,7 @@ use ore_core::{Address, Answer, Attachment, Document, MailStore, MessageId, NewM
 use rune::{Key, KeyEvent, Mods, PointerPress, Runtime};
 
 use super::*;
-use crate::tests::{Host, reading, settle, texts};
+use crate::tests::{Host, mark_read, open_anew, reading, settle, texts};
 use crate::{bubble, menu, shown as reading_now};
 
 /// The demo's conversation about the Reader's design, its newest message open as a chat, each
@@ -127,6 +127,28 @@ fn a_bubble_says_what_its_sender_wrote_without_the_history_it_quotes() {
     }
     assert!(!shown.iter().any(|text| text.contains("Earlier, someone wrote")), "the quote is hidden");
     assert!(!shown.iter().any(|text| text.ends_with("wrote:")), "and the line over it");
+}
+
+#[test]
+fn a_dot_marks_what_was_new_as_the_person_opened_the_chat_and_what_they_marked_unread() {
+    let (mut rt, _, conversation) = design();
+    let dots = |rt: &Runtime<Host>| -> Vec<Option<String>> {
+        let dot = |id: &MessageId| {
+            let key = format!("reader-bubble-{}-unread", id.0);
+            rt.elements().into_iter().find(|element| element.key.as_deref() == Some(&key))?.label
+        };
+        conversation.iter().map(dot).collect()
+    };
+    let says = |dots: [Option<&str>; 3]| dots.map(|dot| dot.map(str::to_owned)).to_vec();
+    for (at, &message) in conversation.iter().enumerate() {
+        mark_read(&mut rt, message, at < 2);
+    }
+    open_anew(&mut rt);
+    assert_eq!(dots(&rt), says([None, None, Some("Unread")]));
+    mark_read(&mut rt, conversation[2], true);
+    assert_eq!(dots(&rt), says([None, None, Some("New")]), "read by being opened, it still says it was new");
+    mark_read(&mut rt, conversation[0], false);
+    assert_eq!(dots(&rt), says([Some("Unread"), None, Some("New")]));
 }
 
 #[test]

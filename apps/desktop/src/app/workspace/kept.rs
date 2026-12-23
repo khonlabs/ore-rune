@@ -2,7 +2,7 @@
 //! share the width, and where in the mail the person was. Kept as Ore closes, as the rest of how
 //! the window is laid out is.
 
-use ore_core::{MailboxId, MessageId, Scope, Selection};
+use ore_core::{MailboxId, MessageId, OpenConversation, Scope, Selection};
 use ore_feature_workspace::{KeptPane, KeptTab, Place, Shows, Stand, Workspace};
 use rune::prefs::{FromPrefsValue, ToPrefsValue};
 use rune::rune_json::Value;
@@ -24,6 +24,15 @@ struct TabKept {
     scope: String,
     /// The message open.
     open: Option<u64>,
+    /// The messages of its conversation the person has seen, each with whether it was new to them,
+    /// so that what comes before the next run is met as new.
+    met: Vec<MetKept>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct MetKept {
+    message: u64,
+    new: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,13 +57,31 @@ impl FromPrefsValue for KeptWorkspace {
 
 impl ToPrefsValue for TabKept {
     fn to_prefs_value(&self) -> Result<Value, String> {
-        object([("panes", &self.panes), ("scope", &self.scope), ("open", &self.open)])
+        object([("panes", &self.panes), ("scope", &self.scope), ("open", &self.open), ("met", &self.met)])
     }
 }
 
 impl FromPrefsValue for TabKept {
     fn from_prefs_value(value: &Value) -> Option<Self> {
-        Some(Self { panes: field(value, "panes")?, scope: field(value, "scope")?, open: optional(value, "open") })
+        Some(Self {
+            panes: field(value, "panes")?,
+            scope: field(value, "scope")?,
+            open: optional(value, "open"),
+            // A run that kept none leaves it to be met as it is found.
+            met: optional(value, "met").unwrap_or_default(),
+        })
+    }
+}
+
+impl ToPrefsValue for MetKept {
+    fn to_prefs_value(&self) -> Result<Value, String> {
+        object([("message", &self.message), ("new", &self.new)])
+    }
+}
+
+impl FromPrefsValue for MetKept {
+    fn from_prefs_value(value: &Value) -> Option<Self> {
+        Some(Self { message: field(value, "message")?, new: field(value, "new")? })
     }
 }
 
@@ -89,6 +116,7 @@ impl KeptWorkspace {
                 panes: panes.collect(),
                 scope: scope_name(place.scope),
                 open: place.selection.open().map(|message| message.0),
+                met: place.conversation.met().map(|(message, new)| MetKept { message: message.0, new }).collect(),
             }
         });
         Self { tabs: tabs.collect(), shown }
@@ -103,7 +131,9 @@ impl KeptWorkspace {
             });
             let selection = tab.open.map_or(Selection::None, |message| Selection::One(MessageId(message)));
             let scope = scope_named(&tab.scope).unwrap_or(Scope::AllInboxes);
-            KeptTab { panes: panes.collect(), place: Place { scope, search: String::new(), selection } }
+            let conversation = OpenConversation::taken_up(tab.met.iter().map(|met| (MessageId(met.message), met.new)));
+            let place = Place { scope, search: String::new(), selection, conversation };
+            KeptTab { panes: panes.collect(), place }
         });
         Workspace::restored(tabs.collect(), self.shown)
     }

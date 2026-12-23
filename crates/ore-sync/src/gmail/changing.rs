@@ -17,11 +17,12 @@
 //! goes to Trash, out of Spam and the Inbox, and Gmail empties Trash after 30 days: Ore isn't let
 //! delete mail itself (see [`SCOPES`](super::SCOPES)).
 //!
-//! A draft is kept in Gmail's own drafts, and the copy it replaces deleted. Gmail stars none it is
-//! given: a star is put on it after, as on any message
-//! ([`Provider::flags_kept`](ore_core::Provider::flags_kept)). A reply, drafted or sent, joins the
-//! conversation of the message it answers, which Gmail finds by its Message-ID, or else of an
-//! earlier one it names.
+//! A draft is kept in Gmail's own drafts, each save as a draft of its own rather than over the one
+//! before (`drafts.update`): Gmail would give it a new message id all the same, and write over what
+//! the person changed in it elsewhere. Gmail stars none it is given: a star is put on it after, as
+//! on any message ([`Provider::flags_kept`](ore_core::Provider::flags_kept)). A reply, drafted or
+//! sent, joins the conversation of the message it answers, which Gmail finds by its Message-ID, or
+//! else of an earlier one it names.
 //! Gmail files what it sends in Sent itself, Bcc recipients named, under a Message-ID of its own in
 //! place of the one the message came with: its copy is known by the name its answer gives.
 
@@ -29,7 +30,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::slice;
 
-use ore_core::{Call, DraftSave, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
+use ore_core::{Call, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::HeaderSummary;
 use serde::Deserialize;
@@ -158,9 +159,9 @@ impl Relabel {
     }
 }
 
-/// Keeps `source`, the draft `save` uploads, in Gmail's drafts, then deletes the copy it replaces:
-/// the name Gmail keeps the new copy under.
-pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+/// Keeps `source`, a draft written here, in Gmail's drafts, in the conversation of the message it
+/// answers: the name Gmail keeps it under.
+pub(super) fn save_draft(api: &Api, source: &[u8]) -> Result<RemoteRef, ServerError> {
     #[derive(Deserialize)]
     struct Draft {
         message: Message,
@@ -168,9 +169,6 @@ pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<R
     let message = thread_of(api, source)?.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
     let answer = api.upload("/drafts", &json!({ "message": message }), source, cost::NEW_DRAFT).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
-    if let Some(replaced) = &save.replacing {
-        delete_drafts(api, slice::from_ref(replaced))?;
-    }
     Ok(RemoteRef::new(draft.message.id))
 }
 

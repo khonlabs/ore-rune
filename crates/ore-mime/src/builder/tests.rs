@@ -101,14 +101,6 @@ fn one_stamp_builds_the_same_bytes() {
 }
 
 #[test]
-fn a_message_id_never_takes_an_unsafe_domain() {
-    assert_eq!(id_domain("me@icloud.com"), "icloud.com");
-    assert_eq!(id_domain("ploy@ตัวอย่าง.th"), "localhost");
-    assert_eq!(id_domain("nobody"), "localhost");
-    assert_eq!(id_domain("a@"), "localhost");
-}
-
-#[test]
 fn file_names_keep_their_own_words() {
     for name in ["my filename.pdf", "ไฟล์ filename.pdf"] {
         let mut message = outgoing("jane@x.com");

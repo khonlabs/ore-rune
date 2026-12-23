@@ -80,7 +80,7 @@ fn a_menu_on_a_row_not_chosen_acts_on_it_and_leaves_the_open_message_open() {
 fn a_menu_on_a_chosen_row_acts_on_every_chosen_message() {
     let (mut rt, rows) = inbox();
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });
@@ -102,7 +102,7 @@ fn a_row_opens_in_a_tab_of_its_own_and_several_conversations_do_not() {
     assert_eq!(rt.state.selection, Selection::One(rows[0]), "and the open message stays open");
 
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });
@@ -137,7 +137,7 @@ fn the_menu_adds_its_messages_to_the_assistant_where_there_is_one() {
 
     // On a chosen row, every chosen message goes.
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });
@@ -188,6 +188,7 @@ fn escape_closes_the_menu_and_a_message_gone_takes_it_away() {
     assert!(rt.find("reader-menu-menu").is_none());
     assert!(!rt.state.reader.is_asking());
 
+    apply(&mut rt, Action::Trash, rows[1]);
     right_click(&mut rt, rows[1]);
     apply(&mut rt, Action::DeleteForever, rows[1]);
     assert!(rt.find("reader-menu-menu").is_none(), "nothing left to act on");
@@ -229,7 +230,7 @@ fn the_menu_mutes_a_conversation_and_offers_to_unmute_it_after() {
 fn the_menu_forwards_its_messages_as_files() {
     let (mut rt, rows) = inbox();
     rt.update(|host, _| {
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });
@@ -263,6 +264,11 @@ fn a_messages_more_button_opens_its_menu_to_answer_print_and_download_it() {
     assert!(rt.find("reader-menu-print").is_none());
 }
 
+/// In the Inbox, as Gmail lets the person's own mail be too.
+fn in_inbox() -> Action {
+    Action::Labels { add: vec![fixture::WORK_INBOX], remove: Vec::new() }
+}
+
 /// Gmail's ⋮ is one message's own menu: what it does, it does to that message and no other.
 #[test]
 fn a_messages_more_menu_acts_on_that_message_alone() {
@@ -278,7 +284,7 @@ fn a_messages_more_menu_acts_on_that_message_alone() {
         // All of it read, in the Inbox and without a flag: what the menu does shows on what it did it to.
         let conversation = rt.state.store.conversation_at(received);
         rt.update(|host, _| {
-            for action in [Action::MarkRead(true), Action::Flag(false), Action::MoveToInbox] {
+            for action in [Action::MarkRead(true), Action::Flag(false), in_inbox()] {
                 host.store.apply(&MailIntent::new(action, conversation.iter().copied()), fixture::DAY0).unwrap();
             }
         });
@@ -292,11 +298,26 @@ fn a_messages_more_menu_acts_on_that_message_alone() {
     }
 }
 
+#[test]
+fn a_messages_own_menu_labels_that_message_and_ticks_what_it_wears_itself() {
+    let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
+    let wears = |rt: &Runtime<Host>, id| mailboxes(rt, id).contains(&fixture::RELEASE);
+    let pick_label = |rt: &mut Runtime<Host>| {
+        pick(rt, &format!("reader-message-{}-more", received.0));
+        pick(rt, "reader-menu-label");
+        pick(rt, &format!("menu-label-as-{}", fixture::RELEASE.0));
+    };
+    pick_label(&mut rt);
+    assert!(wears(&rt, received) && !wears(&rt, reply));
+    pick_label(&mut rt);
+    assert!(!wears(&rt, received), "it wears it whole, whatever the rest of the conversation does");
+}
+
 /// It is conversations that are muted: from a message's own menu too, all of one leaves the Inbox.
 #[test]
 fn muting_from_a_messages_own_menu_mutes_its_conversation_whole() {
     let (mut rt, received, reply) = answered(Scope::Mailbox(fixture::WORK_INBOX));
-    apply(&mut rt, Action::MoveToInbox, reply);
+    apply(&mut rt, in_inbox(), reply);
     pick(&mut rt, &format!("reader-message-{}-more", received.0));
     pick(&mut rt, "reader-menu-mute");
     for id in [received, reply] {

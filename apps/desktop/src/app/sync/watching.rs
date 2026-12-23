@@ -22,8 +22,8 @@ use crate::app::wake::Wake;
 
 /// Whether an account's server is watched.
 pub(super) enum Watcher {
-    /// Not watched: a watch starts once a full pass that ended after `after` has reached the
-    /// server, or any full pass that has, when there is no `after`.
+    /// Not watched: a watch starts once a full pass has reached the server, other than the one that
+    /// ended at `after`, when there is an `after`.
     Off { after: Option<Timestamp> },
     /// Watched.
     On(Watching),
@@ -83,7 +83,7 @@ impl Watcher {
             Self::On(_) if matches!(state, State::Paused { .. } | State::SignedOut) => {
                 *self = Self::Off { after: None };
             }
-            Self::Off { after } if state.synced_at() > *after => {
+            Self::Off { after } if state.synced_at().is_some() && state.synced_at() != *after => {
                 *self = match watch() {
                     None => Self::Never,
                     // With no thread to give, the account is read a pass at a time, as one unwatched.

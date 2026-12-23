@@ -9,12 +9,13 @@
 //! folder Ore was shown has the folders listed again, once; one still unlisted is hidden from IMAP,
 //! and is passed over until the folders are listed afresh.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
+use ore_imap::{ListItem, Selected};
 
 use super::super::folders::{self, MARKS};
-use super::super::link::{Dial, Link};
+use super::super::link::{Choose, Dial, Link};
 
 /// What Gmail marks its folders with: the special uses of RFC 6154, and Important (RFC 8457).
 const GMAIL_MARKS: [(&str, MailboxRole); 8] =
@@ -70,6 +71,21 @@ impl Folder {
         }
     }
 
+    /// Opens it, which is `mailbox`, afresh. All Mail holds the rest of the account: without it
+    /// nothing is read.
+    pub fn open<D: Dial>(self, link: &mut Link<D>, mailbox: &RemoteMailboxId) -> Result<Opening, ServerError> {
+        match link.open(mailbox, Choose::Afresh) {
+            Ok(Some(selected)) => Ok(Opening::Open(selected)),
+            Ok(None) if self == Self::All => Err(self.unshown()),
+            Ok(None) => Ok(Opening::Gone),
+            // While Gmail still talks to Ore, it is this folder alone that it won't open.
+            Err(ServerError::Refused(_) | ServerError::Unavailable(_)) if self != Self::All && link.is_connected() => {
+                Ok(Opening::Closed)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// What Gmail not showing it over IMAP comes to.
     pub fn unshown(self) -> ServerError {
         let name = match self {
@@ -81,6 +97,15 @@ impl Folder {
             "Gmail doesn’t show Ore {name}. In Gmail’s settings, under Labels, turn on “Show in IMAP” for {name}."
         ))
     }
+}
+
+/// What came of opening a [`Folder`].
+pub(super) enum Opening {
+    Open(Selected),
+    /// Trash or Spam, no longer shown over IMAP.
+    Gone,
+    /// Trash or Spam, which Gmail won't open for now: what it holds can't be told.
+    Closed,
 }
 
 /// How a change says a mailbox to Gmail.
@@ -110,7 +135,11 @@ impl Places {
         if !link.offers("X-GM-EXT-1")? {
             return Err(ServerError::Refused("The server isn’t Gmail’s: it doesn’t speak Gmail’s IMAP.".to_owned()));
         }
-        let listed = link.run(|client| client.list())?;
+        Self::of(link.run(|client| client.list())?)
+    }
+
+    /// The folders `listed`, as Gmail lists them.
+    pub fn of(listed: Vec<ListItem>) -> Result<Self, ServerError> {
         let mailboxes = folders::marked(listed, &GMAIL_MARKS)?;
         if !mailboxes.iter().any(|mailbox| mailbox.role == MailboxRole::AllMail) {
             return Err(Folder::All.unshown());
@@ -121,6 +150,11 @@ impl Places {
     /// The account's mailboxes.
     pub fn mailboxes(&self) -> &[RemoteMailbox] {
         &self.mailboxes
+    }
+
+    /// The labels Gmail shows, each by the folder it is.
+    pub fn labels(&self) -> BTreeSet<RemoteMailboxId> {
+        self.mailboxes.iter().map(|mailbox| mailbox.id.clone()).collect()
     }
 
     /// Lists the folders again where any of `labels` names none listed, once: those that still

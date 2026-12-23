@@ -41,6 +41,7 @@ pub(crate) fn header(remote: &str, mailbox: &str, seconds: i64) -> Header {
         received: Timestamp::from_second(1_796_428_800 + seconds).unwrap(),
         flags: Flags::empty(),
         message_id: Some(format!("<{remote}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
@@ -64,7 +65,11 @@ pub(crate) fn server() -> DemoServer {
 /// How far a scope was read, and what it holds here.
 fn read(cursor: &str, known: &[&str]) -> SyncState {
     SyncState {
-        progress: Progress { cursor: Some(SyncCursor::new(cursor)), reached_end: true, caught_up: true },
+        progress: Progress {
+            cursor: Some(SyncCursor::new(cursor)),
+            reached_end: true,
+            new_since: Some(Timestamp::UNIX_EPOCH),
+        },
         known: known.iter().map(|remote| reference(remote)).collect(),
         ..SyncState::default()
     }
@@ -332,8 +337,8 @@ fn a_server_out_of_reach_or_with_nowhere_to_keep_it_turns_mail_back() {
     assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().upserts.is_empty());
 }
 
-/// The upload of the owner's draft "Plans" to Drafts, in place of the copy `replacing` names.
-pub(crate) fn draft_save(replacing: Option<&str>) -> DraftSave {
+/// The upload of the owner's draft "Plans" to Drafts.
+pub(crate) fn draft_save() -> DraftSave {
     DraftSave {
         account: AccountId(1),
         message: MessageId(7),
@@ -348,7 +353,6 @@ pub(crate) fn draft_save(replacing: Option<&str>) -> DraftSave {
         stamp: Stamp { date: Timestamp::from_second(1_796_428_900).unwrap(), unique: 7 },
         mailbox: name("Drafts"),
         flags: Flags::SEEN.union(Flags::DRAFT),
-        replacing: replacing.map(reference),
         tries: 1,
     }
 }
@@ -365,9 +369,9 @@ fn upload(server: &DemoServer, save: &DraftSave) -> Result<RemoteRef, ServerErro
 }
 
 #[test]
-fn a_draft_saved_to_it_is_kept_in_drafts_in_place_of_the_copy_it_replaces() {
+fn a_draft_saved_to_it_is_kept_in_drafts() {
     let server = DemoServer::new(drafts_listing());
-    let first = draft_save(None);
+    let first = draft_save();
     let kept = upload(&server, &first).unwrap();
     let (copy, source) = only_in(&server, "Drafts");
     assert_eq!(copy.reference, kept);
@@ -375,23 +379,14 @@ fn a_draft_saved_to_it_is_kept_in_drafts_in_place_of_the_copy_it_replaces() {
     assert_eq!((copy.draft_id.as_ref(), copy.received), (first.copy.draft.as_ref(), first.stamp.date));
     assert!(String::from_utf8_lossy(&source).contains("Half written."));
 
-    let again = DraftSave { replacing: Some(kept.clone()), ..draft_save(None) };
-    let replaced = upload(&server, &again).unwrap();
-    assert_ne!(replaced, kept, "a name no message had");
-    assert_eq!(only_in(&server, "Drafts").0.reference, replaced);
-    let read = read("1", &[kept.as_str()]);
-    let synced = server.session().sync(&SyncScope::Account, &read).unwrap();
-    assert_eq!(synced.vanished, vec![kept.clone()], "the copy it replaced went");
-
-    let gone_already = DraftSave { replacing: Some(kept), ..draft_save(None) };
-    assert!(upload(&server, &gone_already).is_ok(), "one already gone is passed over");
+    assert_ne!(upload(&server, &first).unwrap(), kept, "each save under a name no message had");
 }
 
 #[test]
 fn a_draft_with_nowhere_to_go_is_refused() {
     let server = DemoServer::new(listing());
     let refused = ServerError::Refused("The server has no mailbox “Drafts”.".to_owned());
-    assert_eq!(upload(&server, &draft_save(None)), Err(refused));
+    assert_eq!(upload(&server, &draft_save()), Err(refused));
     let mut session = server.session();
     assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().upserts.is_empty());
 }

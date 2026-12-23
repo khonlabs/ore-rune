@@ -10,6 +10,7 @@ use ore_core::{
 };
 
 use super::*;
+use crate::testing::kept_at;
 
 const HOME: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
@@ -190,14 +191,12 @@ fn a_failed_save_is_tried_again_by_the_clock_until_it_is_written() {
     assert!(disk.finished.recv_timeout(Duration::from_millis(100)).is_err());
     free(&path);
 
-    let written = || Database::open(&path).unwrap().load().unwrap();
     let deadline = rune::time::now() + Duration::from_secs(10);
-    while MailStore::restore(written()).unwrap().accounts().is_empty() {
+    while kept_at(&path).accounts().is_empty() {
         assert!(rune::time::now() < deadline, "it is written with nothing else to save");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let (_, loaded) = reopen(&path);
-    assert_eq!(loaded.messages_in(Scope::AllMail), store.messages_in(Scope::AllMail));
+    assert_eq!(kept_at(&path).messages_in(Scope::AllMail), store.messages_in(Scope::AllMail));
 }
 
 #[test]
@@ -213,6 +212,20 @@ fn closing_writes_the_last_changes_before_it_returns() {
 
     let (_, loaded) = reopen(&path);
     assert_eq!(loaded.accounts(), store.accounts(), "written before closing returned");
+}
+
+#[test]
+fn an_ore_opened_as_another_closes_waits_for_it_and_finds_what_it_saved_last() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut closing, _) = reopen(&path);
+    let opening = start(Source::File(path.clone()));
+    assert!(opening.finished.recv_timeout(Duration::from_millis(200)).is_err(), "not while the other has it open");
+
+    let mut store = fixture::demo();
+    closing.close(store.take_changes(), CalendarChanges::default());
+    let Done::Loaded(loaded) = next(&opening) else { panic!("it opens once the other closed it") };
+    assert_eq!(loaded.mail.accounts(), store.accounts());
 }
 
 /// Whether the files of the database at `path`, its log included, hold `bytes` anywhere.

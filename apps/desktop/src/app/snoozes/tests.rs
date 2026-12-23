@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use ore_core::{Action, MailIntent, MessageId, Scope, fixture};
+use ore_core::{Action, MailIntent, MessageId, Scope, Selection, fixture};
 use ore_ui::format;
 use rune::Runtime;
 
@@ -59,4 +59,26 @@ fn snoozed_mail_comes_back_to_the_inbox_unread_at_its_time() {
     assert!(!read(&rt.state, first), "unread, as new");
     assert_eq!(rt.state.store.snoozed_until(first), None);
     assert!(rows(&rt.state).contains(&first));
+}
+
+#[test]
+fn a_snooze_coming_due_on_the_open_message_opens_nothing_in_its_place() {
+    let mut app = testing::demo();
+    app.open_scope(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let snoozed = [rows(&app)[0], rows(&app)[1]];
+    let soon = format::now() + Duration::from_millis(500);
+    for (message, until) in [(snoozed[0], soon), (snoozed[1], soon + Duration::from_secs(3600))] {
+        app.store.apply(&MailIntent::one(Action::Snooze { until }, message), format::now()).unwrap();
+        app.store.apply(&MailIntent::one(Action::MarkRead(false), message), format::now()).unwrap();
+    }
+    app.open_scope(Scope::Snoozed);
+    app.open_message(snoozed[0]);
+    let (mut rt, woken) = window(app);
+
+    std::thread::sleep(Duration::from_millis(550));
+    rt.frame(1.0);
+    settle(&mut rt, &woken);
+    assert!(in_inbox(&rt.state, snoozed[0]), "back");
+    assert_eq!(rt.state.selection, Selection::Closed(snoozed[1]), "the list keeps its place");
+    assert!(!read(&rt.state, snoozed[1]), "nothing opened, so nothing read");
 }

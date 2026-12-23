@@ -648,6 +648,10 @@ impl OutboxHost for App {
         App::discard_unsent(self, id);
     }
 
+    fn mark_sent(&mut self, id: OutboxId) {
+        App::mark_sent(self, id);
+    }
+
     fn show_sent(&mut self, account: AccountId) {
         App::show_sent(self, account);
     }

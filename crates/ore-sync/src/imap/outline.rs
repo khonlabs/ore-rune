@@ -3,7 +3,7 @@
 //! before its body is read. And IMAP's flags in the store's terms.
 
 use ore_core::Flags;
-use ore_imap::{Single, Structure};
+use ore_imap::{Fetch, Selected, Single, Structure};
 use ore_mime::content_id;
 use ore_mime::headers::Params;
 use ore_mime::layout::{Leaf, Outline};
@@ -25,6 +25,20 @@ pub(super) fn flags(names: &[String]) -> Flags {
         .iter()
         .filter(|(_, name)| names.iter().any(|written| written.eq_ignore_ascii_case(name)))
         .fold(Flags::empty(), |flags, &(flag, _)| flags.union(flag))
+}
+
+/// Whether the message `fetch` tells of is marked to be deleted: gone, but for its mailbox being
+/// expunged.
+pub(super) fn is_deleted(fetch: &Fetch) -> bool {
+    fetch.flags().is_some_and(|flags| flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Deleted")))
+}
+
+/// Those of `flags` the mailbox `selected` keeps: a keyword (`$Forwarded`) it doesn't is refused,
+/// and the rest of what is asked with it.
+pub(super) fn kept(flags: Flags, selected: &Selected) -> Flags {
+    let is_kept = |name: &str| name.starts_with('\\') || selected.keeps(name);
+    let kept = FLAGS.iter().filter(|(_, name)| is_kept(name)).fold(Flags::empty(), |kept, &(flag, _)| kept.union(flag));
+    flags.intersection(kept)
 }
 
 /// The IMAP flags `flags` are kept as.

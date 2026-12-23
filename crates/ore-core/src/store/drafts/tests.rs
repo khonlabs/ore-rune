@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK_DRAFTS};
+use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK, WORK_DRAFTS, WORK_INBOX};
+use crate::store::tests::delete_forever;
 use crate::{
     Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Saved, Scope,
 };
@@ -86,6 +87,25 @@ fn a_draft_the_person_flagged_stays_flagged() {
     store.apply(&MailIntent::new(Action::Flag(true), [id]), fixture::DAY0).unwrap();
     store.save_draft(written, None, fixture::stamp(at(120))).unwrap();
     assert!(store.message(id).unwrap().is_flagged());
+}
+
+#[test]
+fn a_draft_snoozed_and_muted_is_so_still_once_saved_again() {
+    let mut store = store();
+    let mut written = draft(&store, "D-1");
+    written.send_from(store.account(WORK).unwrap(), "nok@ore.example");
+    let id = store.save_draft(written.clone(), None, fixture::stamp(at(60))).unwrap();
+    let in_inbox = Action::Labels { add: vec![WORK_INBOX], remove: Vec::new() };
+    for action in [Action::Mute(true), in_inbox, Action::Snooze { until: at(9_000) }] {
+        store.apply(&MailIntent::new(action, [id]), at(70)).unwrap();
+    }
+    store.save_draft(written.clone(), None, fixture::stamp(at(120))).unwrap();
+    assert_eq!((store.snoozed_until(id), store.is_muted(id)), (Some(at(9_000)), true));
+
+    let mut moved = written;
+    moved.send_from(store.account(PERSONAL).unwrap(), "nok@example.com");
+    store.save_draft(moved, None, fixture::stamp(at(180))).unwrap();
+    assert_eq!((store.snoozed_until(id), store.is_muted(id)), (None, false), "in another account, it is another");
 }
 
 #[test]
@@ -208,7 +228,7 @@ fn a_draft_is_what_is_filed_in_drafts_written_here_or_elsewhere() {
 fn deleting_a_drafts_message_forever_forgets_the_draft() {
     let mut store = store();
     let id = store.save_draft(draft(&store, "D-1"), None, fixture::stamp(at(60))).unwrap();
-    store.apply(&MailIntent::new(Action::DeleteForever, [id]), fixture::DAY0).unwrap();
+    delete_forever(&mut store, &[id], fixture::DAY0);
     assert_eq!(store.draft_message(&DraftId::new("D-1")), None);
 }
 

@@ -132,13 +132,13 @@ impl Server {
         let standing = |header: &Header| Standing {
             mailboxes: header.mailboxes.clone(),
             flags: header.flags,
-            category: header.category,
+            category: Some(header.category),
         };
         let standings = self.messages.iter().map(|(name, kept)| (name.clone(), standing(&kept.header))).collect();
         let place = state.progress.cursor.as_ref().map(Place::of).transpose()?;
         let Some(place) = place.filter(|place| place.version <= self.version) else {
             // Yet to be read, or to be read anew: what Ore lacks is on its way.
-            return Ok(Survey { standings, lacking: Vec::new() });
+            return Ok(Survey { standings, ..Survey::default() });
         };
         let is_lacking = |kept: &&Kept| {
             let header = &kept.header;
@@ -147,7 +147,8 @@ impl Server {
         };
         let mut lacking: Vec<&Kept> = self.messages.values().filter(is_lacking).collect();
         lacking.sort_unstable_by_key(|kept| Reverse(Age::of(kept)));
-        Ok(Survey { standings, lacking: lacking.into_iter().map(|kept| kept.header.reference.clone()).collect() })
+        let lacking = lacking.into_iter().map(|kept| kept.header.reference.clone()).collect();
+        Ok(Survey { standings, lacking, ..Survey::default() })
     }
 
     /// The server read for the first time, or anew after a `reset`: everything, from the first

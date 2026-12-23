@@ -14,7 +14,7 @@
 //!
 //! Mail sent through it ([`DemoServer::transport`]) is filed in its Sent, as Gmail's is, and what
 //! the account sends itself arrives in its Inbox; it goes nowhere else. A draft saved to it is
-//! kept as a message of its own, in place of the copy it replaces.
+//! kept as a message of its own.
 //!
 //! A watch of it ([`DemoServer::watch`]) hears of each change made to it elsewhere: mail arriving,
 //! and messages changed or deleted by another device. What Ore asks of it, it already knows. A
@@ -190,6 +190,13 @@ impl DemoServer {
         self.change_elsewhere(|server| server.put(header, source));
     }
 
+    /// Keeps `header` with no sync ever saying it came, as a server that lost its record of it.
+    pub fn put_unsaid(&self, header: Header) {
+        // No change it tells of has this version.
+        let kept = Kept { source: Arc::default(), version: 0, header };
+        lock(&self.server).messages.insert(kept.header.reference.clone(), kept);
+    }
+
     /// Makes `change` to the message it calls `reference`, as another device does.
     pub fn change(&self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
         self.change_elsewhere(|server| server.change(reference, change));
@@ -301,17 +308,12 @@ impl Server {
         Ok(())
     }
 
-    /// Keeps `source` as a draft in `save.mailbox`, in place of the copy `save.replacing` names:
-    /// the name it keeps it under.
+    /// Keeps `source` as a draft in `save.mailbox`: the name it keeps it under.
     fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
         if !self.lists(&save.mailbox) {
             return Err(ServerError::Refused(format!("The server has no mailbox “{}”.", save.mailbox)));
         }
-        let reference = self.file(source, save.mailbox.clone(), save.flags, save.stamp.date);
-        if let Some(replaced) = &save.replacing {
-            self.delete(replaced);
-        }
-        Ok(reference)
+        Ok(self.file(source, save.mailbox.clone(), save.flags, save.stamp.date))
     }
 
     /// Keeps `source` as a message of its own, filed in `mailbox` and flagged `flags`, which came

@@ -4,6 +4,11 @@ use crate::command::Command;
 use crate::response::{Code, Condition, Data, State};
 use crate::testing::{Wire, client, sent};
 
+/// The server's goodbye, as read.
+fn bye(code: Option<Code>, text: &str) -> State {
+    State { condition: Condition::Bye, code, text: text.into() }
+}
+
 #[test]
 fn a_greeting_may_say_what_the_server_offers() {
     let client = client("STARTTLS LITERAL+", "");
@@ -14,8 +19,8 @@ fn a_greeting_may_say_what_the_server_offers() {
 
 #[test]
 fn a_server_that_turns_ore_away_says_why() {
-    let error = Client::greet(Wire::new("* BYE Too many connections\r\n")).err();
-    assert_eq!(error, Some(Error::Closed("The server closed the connection: Too many connections".into())));
+    let error = Client::greet(Wire::new("* BYE [UNAVAILABLE] Too many connections\r\n")).err();
+    assert_eq!(error, Some(Error::LetGo(bye(Some(Code::Unavailable), "Too many connections"))));
 }
 
 #[test]
@@ -73,7 +78,32 @@ fn an_outcome_for_a_command_never_sent_is_garbled() {
 #[test]
 fn a_server_that_says_bye_then_closes_says_why() {
     let mut client = client("", "* BYE Shutting down\r\n");
-    assert_eq!(client.noop(), Err(Error::Closed("The server closed the connection: Shutting down".into())));
+    assert_eq!(client.noop(), Err(Error::LetGo(bye(None, "Shutting down"))));
+}
+
+#[test]
+fn a_command_refused_after_a_goodbye_was_refused_because_the_server_lets_go() {
+    let mut client = client("", "* BYE Temporary System Error\r\na1 NO System Error (Failure)\r\n");
+    assert_eq!(client.noop(), Err(Error::LetGo(bye(None, "Temporary System Error"))));
+}
+
+#[test]
+fn who_signs_in_turned_down_with_a_goodbye_was_turned_down_all_the_same() {
+    let said = "* BYE Too many tries\r\na1 NO [AUTHENTICATIONFAILED] Invalid credentials\r\n";
+    let mut client = client("AUTH=PLAIN SASL-IR", said);
+    assert!(matches!(client.sign_in("me", "pw"), Err(Error::Refused(State { code: Some(Code::SignInRefused), .. }))));
+}
+
+#[test]
+fn a_code_with_an_address_in_it_is_read_past() {
+    let said = "a1 NO [WEBALERT https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=AKgn%7E_-] Web login \
+                required. (Failure)\r\n";
+    let refused = client("AUTH=PLAIN SASL-IR", said).sign_in("me", "pw");
+    let Err(Error::Refused(state)) = refused else { panic!("refused: {refused:?}") };
+    assert_eq!(
+        (state.code, state.text.as_str()),
+        (Some(Code::Other("WEBALERT".into())), "Web login required. (Failure)")
+    );
 }
 
 #[test]
@@ -132,10 +162,17 @@ fn a_go_ahead_for_nothing_is_garbled() {
 
 #[test]
 fn sign_in_uses_plain_with_its_response_on_the_line_where_the_server_takes_it() {
-    let mut client = client("AUTH=PLAIN SASL-IR", "a1 OK [CAPABILITY IMAP4rev1 MOVE] Welcome\r\n");
+    let mut client = client("AUTH=PLAIN SASL-IR", "a1 OK Welcome\r\n");
     client.sign_in("me@icloud.com", "abcd-efgh").unwrap();
     assert_eq!(sent(&client), "a1 AUTHENTICATE PLAIN AG1lQGljbG91ZC5jb20AYWJjZC1lZmdo\r\n");
-    assert!(client.offers("MOVE"), "what the server offers once signed in is kept");
+}
+
+#[test]
+fn what_a_server_offers_is_asked_again_once_signed_in_though_it_said() {
+    let script = "a1 OK [CAPABILITY IMAP4rev1] Welcome\r\n* CAPABILITY IMAP4rev1 UIDPLUS\r\na2 OK\r\n";
+    let mut client = client("AUTH=PLAIN SASL-IR", script);
+    client.sign_in("me", "pw").unwrap();
+    assert_eq!(client.capabilities().unwrap(), ["IMAP4rev1", "UIDPLUS"]);
 }
 
 #[test]
@@ -211,6 +248,8 @@ fn errors_read_as_sentences() {
     let state = |text: &str| State { condition: Condition::No, code: None, text: text.into() };
     assert_eq!(Error::Refused(state("Mailbox is full")).to_string(), "The server said: Mailbox is full");
     assert_eq!(Error::Rejected(state("")).to_string(), "The server refused without saying why.");
+    assert_eq!(Error::LetGo(bye(None, "Shutting down")).to_string(), "The server closed the connection: Shutting down");
+    assert_eq!(Error::LetGo(bye(None, "")).to_string(), "The server closed the connection.");
     assert_eq!(
         Error::Closed("The server took too long to answer.".into()).to_string(),
         "The server took too long to answer."

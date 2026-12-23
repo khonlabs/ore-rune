@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use ore_core::chat::ConversationView;
 use ore_core::document::RemoteContent;
+use ore_core::selection::Event;
 use ore_core::{
     Account, AccountId, Action, Address, Body, MailIntent, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
     Provider, Scope, fixture,
@@ -99,7 +100,7 @@ fn undo_takes_back_the_move_not_the_reading_that_followed() {
 }
 
 #[test]
-fn several_chosen_are_not_read_and_leave_together_for_the_row_below_them() {
+fn several_chosen_are_not_read_and_leave_together_opening_nothing_in_their_place() {
     let mut app = demo();
     let ids = rows(&app);
     let unread: Vec<MessageId> = ids.iter().copied().filter(|id| !app.store.message(*id).unwrap().is_read()).collect();
@@ -114,7 +115,7 @@ fn several_chosen_are_not_read_and_leave_together_for_the_row_below_them() {
     let last = ids.iter().rposition(|id| unread[..2].contains(id)).unwrap();
     let below = ids.get(last + 1).copied().unwrap_or(ids[last - 1]);
     app.perform(MailIntent::new(Action::Archive, message_list::stood_for(&app, unread[..2].iter().copied())));
-    assert_eq!(app.selection, Selection::One(below), "the row below the last of them opens");
+    assert_eq!(app.selection, Selection::Closed(below), "the list keeps its place at the row below them");
 
     assert!(app.undo(0.0));
     let mut chosen: Vec<MessageId> = app.selection.messages().collect();
@@ -123,6 +124,47 @@ fn several_chosen_are_not_read_and_leave_together_for_the_row_below_them() {
     expected.sort_unstable();
     assert_eq!(chosen, expected, "undo chooses them again");
     assert!(!is_read(&app, unread[1]), "as they were");
+}
+
+/// The demo's inboxes searched for unread mail, the second of what that finds opened, and what it
+/// found: read by being opened, the open one is no longer among the rows.
+fn found_unread() -> (App, Vec<MessageId>) {
+    let mut app = demo();
+    message_list::search_for(&mut app, "is:unread");
+    let found = rows(&app);
+    assert!(found.len() >= 3, "the demo has unread mail in its inboxes");
+    app.open_message(found[1]);
+    assert!(!rows(&app).contains(&found[1]), "read, so it isn't found any more");
+    (app, found)
+}
+
+#[test]
+fn a_message_the_list_no_longer_shows_stays_open_as_the_person_marks_it() {
+    let (mut app, found) = found_unread();
+    for action in [Action::Flag(true), Action::MarkImportant(true), Action::Flag(false)] {
+        app.perform_on_rows(MailIntent::one(action.clone(), found[1]));
+        assert_eq!(app.selection, Selection::One(found[1]), "{action:?}");
+    }
+    // Another row's own button is about that row alone.
+    app.perform_on_rows(MailIntent::one(Action::Archive, found[0]));
+    assert_eq!(app.selection, Selection::One(found[1]));
+    assert!(!app.store.message(found[2]).unwrap().is_read());
+}
+
+#[test]
+fn the_arrows_and_filing_go_on_from_where_the_row_of_the_open_message_was() {
+    /// What the person does with the message open.
+    type Press = fn(&mut App, MessageId);
+    let steps: [(&str, Press, usize); 3] = [
+        ("↓", |app, _| assert!(message_list::step(app, 1)), 2),
+        ("↑", |app, _| assert!(message_list::step(app, -1)), 0),
+        ("e", |app, open| app.perform_on_rows(MailIntent::one(Action::Archive, open)), 2),
+    ];
+    for (key, press, expected) in steps {
+        let (mut app, found) = found_unread();
+        press(&mut app, found[1]);
+        assert_eq!(app.selection, Selection::One(found[expected]), "{key}");
+    }
 }
 
 #[test]
@@ -564,9 +606,11 @@ fn changes_are_written_while_ore_runs() {
     click(&mut rt, &woken, &format!("message-{}", message.0));
     assert!(texts(&rt).iter().any(|text| text == "Noon?"));
 
-    // Another connection to the same file sees them, with Ore still running.
+    let kept = rt.state.store.message(message).cloned();
+    // Cut off before it closes, which would write what is left: the next run finds them.
+    drop(rt);
     let (mut again, woken_again) = on_file(&path);
-    assert_eq!(again.state.store.message(message), rt.state.store.message(message));
+    assert_eq!(again.state.store.message(message), kept.as_ref());
     click(&mut again, &woken_again, &format!("message-{}", message.0));
     assert!(texts(&again).iter().any(|text| text == "Noon?"), "its body too");
 }
@@ -615,6 +659,25 @@ fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
     assert_eq!(role(&rt, "mail-failed"), Some("alert"));
     assert!(texts(&rt).iter().any(|text| text == "Your mail couldn’t be opened"));
     assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
+}
+
+#[test]
+fn a_second_ore_on_the_same_mail_says_so_and_opens_it_once_the_first_is_closed() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut first, _woken) = on_file(&path);
+    let message = add_mail(&mut first.state);
+
+    let (mut second, woken) = window(App::on_file(path.clone(), Outside::memory(Arc::new(FakeWeb::default()), None)));
+    settle(&mut second, &woken);
+    assert_eq!(second.state.mail, Mail::InUse(path));
+    assert!(texts(&second).iter().any(|text| text == "Ore is already open"));
+    assert_eq!(role(&second, "mail-start-over"), None, "nothing is wrong with the file");
+
+    first.update(|app, tx| app.close(tx));
+    click(&mut second, &woken, "mail-try-again");
+    assert_eq!(second.state.mail, Mail::Open);
+    assert!(second.state.store.message(message).is_some(), "with what the first saved as it closed");
 }
 
 /// Ore on a file at `path` that isn't a database, showing why it can't be opened.
@@ -749,7 +812,7 @@ fn a_message_of_the_conversation_opened_from_elsewhere_stays_open_on_its_row() {
     app.open_message(older);
     assert_eq!(app.selection.open(), Some(older));
     // Something else changes the store: what is open stays, and its row reads as chosen.
-    app.choose(Event::Changed { fallback: None });
+    app.follow_change(app.stood(), Cause::Elsewhere);
     assert_eq!(app.selection.open(), Some(older));
     assert!(message_list::chosen_rows(&app).contains(&older));
 }

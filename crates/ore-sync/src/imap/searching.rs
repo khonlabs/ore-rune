@@ -174,7 +174,8 @@ fn search_mailbox<D: Dial>(
     if place.is_some_and(|place| place.validity != validity) {
         return Ok(none());
     }
-    let mut uids = link.run(|client| client.uid_search_keys(&looked.keys))?.uids;
+    let keys: Vec<SearchKey> = looked.keys.iter().cloned().chain([SearchKey::Undeleted]).collect();
+    let mut uids = link.run(|client| client.uid_search_keys(&keys))?.uids;
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.dedup();
     let named = |uid: u32| Name::new(mailbox, validity, uid).reference();

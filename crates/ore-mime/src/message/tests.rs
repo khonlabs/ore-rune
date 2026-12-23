@@ -83,7 +83,7 @@ fn the_header_block_alone_gives_the_same_summary() {
     let file = encode_base64_lines(&vec![7; 1 << 20]);
     let draft = format!(
         "From: A <a@x.com>\r\nTo: b@x.com, C <c@x.com>\r\nCc: d@x.com\r\nSubject: =?UTF-8?B?4Lib4Lij4Liw4LiK4Li44Lih?=\r\n\
-         Message-ID: <m1@x>\r\nIn-Reply-To: <m0@x>\r\nReferences: <r@x> <m0@x>\r\nX-Ore-Draft-ID: draft-1\r\n\
+         Message-ID: <m1@x>\r\nX-Google-Original-Message-ID: <ours@x>\r\nIn-Reply-To: <m0@x>\r\nReferences: <r@x> <m0@x>\r\nX-Ore-Draft-ID: draft-1\r\n\
          Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n--b\r\n\
          Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n{file}\r\n--b--\r\n"
     );
@@ -103,6 +103,8 @@ fn the_header_block_alone_gives_the_same_summary() {
     let summary = HeaderSummary::of_message(draft.as_bytes());
     assert_eq!(summary.draft_id.as_deref(), Some("draft-1"));
     assert_eq!(summary.to.iter().map(|to| to.email.as_str()).collect::<Vec<_>>(), ["b@x.com", "c@x.com"]);
+    assert_eq!(summary.message_id.as_deref(), Some("m1@x"));
+    assert_eq!(summary.original_message_id.as_deref(), Some("ours@x"));
     assert_eq!(summary.in_reply_to.as_deref(), Some("m0@x"));
     assert_eq!(summary.references, ["r@x", "m0@x"]);
     assert_eq!(HeaderSummary::of_message(messages[1].as_bytes()).draft_id, None);

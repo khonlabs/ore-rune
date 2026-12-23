@@ -143,6 +143,13 @@ impl fmt::Debug for Translations {
 }
 
 impl Translations {
+    /// Calls each message as `now` calls it.
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        for (message, _) in &mut self.of {
+            *message = now(*message);
+        }
+    }
+
     /// Where `message`'s translation stands.
     pub(crate) fn of(&self, message: MessageId) -> &Translation {
         static NONE: Translation = Translation::None;
