@@ -57,6 +57,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(servers::V36)?),
     |c| Ok(c.execute_batch(servers::V37)?),
     |c| Ok(c.execute_batch(servers::V38)?),
+    |c| Ok(c.execute_batch(V39)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -494,6 +495,10 @@ CREATE INDEX deed_account ON deed (account);
 /// lost some: each is read again as it is next opened. A later step that sets it back to 0 has every
 /// message read again by an Ore that makes more of them.
 const V34: &str = "ALTER TABLE message ADD COLUMN files_read INTEGER NOT NULL DEFAULT 0;";
+
+/// No address is looked for by itself here: search finds people in the store in memory. An index of
+/// them only had to be written with each message.
+const V39: &str = "DROP INDEX address_email;";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

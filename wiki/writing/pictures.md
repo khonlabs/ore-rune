@@ -69,7 +69,7 @@ sources:
   แล้วปล่อยเมื่อไม่มี composer ถือ; ระหว่างนั้นเป็นช่องสีเรียบขนาดเดียวกับรูป (`own_size` อ่านแค่ header) คำรอบ ๆ จึงไม่ขยับ. ที่ส่งไปคือไฟล์เดิมทั้งไฟล์ ไม่ว่าแสดงเล็กแค่ไหน
 - ส่ง: `formatted::html` เขียน `<img src="cid:…" width="…" style="max-width:100%">` แทนชื่อ (ใต้ลิงก์กดได้) — `width` เป็น attribute เพราะ Outlook บน Windows ไม่อ่านจาก style;
   `builder` ใส่รูปที่ HTML อ้างจริงเป็น multipart/related รูปที่ลบออกจากข้อความแล้วไม่ไป
-- drafts และ Outbox เก็บรูปใน `draft_picture` / `outbox_picture` (`ore-store/src/pictures.rs`: เขียนรูปใหม่ครั้งเดียวตาม Content-ID และลบที่ draft ไม่มีแล้ว) ส่วนขนาดอยู่กับ mark ใน
+- drafts และ Outbox เก็บรูปใน `draft_picture` / `outbox_picture` (`ore-store/src/drafts.rs`: เขียนรูปใหม่ครั้งเดียวตาม Content-ID และลบที่ draft ไม่มีแล้ว) ส่วนขนาดอยู่กับ mark ใน
   column `formatting` ([schema](../storage/schema.md))
 
 ## ที่ยังไม่มี

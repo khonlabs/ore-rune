@@ -5,20 +5,20 @@
 //! instead. Outlook lists hits newest first, and at most a thousand of them.
 //!
 //! A page lists at most its limit of hits new to Ore in each part; the hits Ore holds come with
-//! them, costing nothing. Mail in folders Ore doesn't list is no hit. New mail is one like any other:
-//! sync says that it came ([`ChangeSet::came`](ore_core::ChangeSet::came)).
+//! them, costing nothing ([`crate::searching`]). Mail in folders Ore doesn't list is no hit. New mail
+//! is one like any other: sync says that it came ([`ChangeSet::came`]).
 
 use ore_core::search::{DateBound, Field, Term};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    Flags, Header, Reached, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
-    ServerSearch, TimeZone, Timestamp,
+    ChangeSet, Flags, RemoteMailbox, SearchHits, SearchPage, SearchQuery, ServerError, ServerSearch, TimeZone,
+    Timestamp,
 };
-use serde::{Deserialize, Serialize};
 
 use super::api::{Api, Got, Page, query, segment};
-use super::messages::{self, Fetched, Message};
+use super::messages::{self, Message};
 use super::reading::by_folder;
+use crate::searching::{self, Find, Finds};
 
 /// How many hits one page of a listing holds: room to pass over those Ore holds.
 const LISTING: &str = "100";
@@ -27,26 +27,14 @@ const FIELDS: &str = "parentFolderId,receivedDateTime,isRead,flag,hasAttachments
 /// What KQL reads within a word as its own: property restrictions, wildcards and groups. A word
 /// is read as it is otherwise, in any script.
 const KQL_SYNTAX: [char; 7] = ['(', ')', ':', '=', '<', '>', '*'];
-/// What every token starts with, so one written by an older session reads as garbled.
-const VERSION: &str = "graph-search1:";
 /// How far KQL's whole days are widened, so a day in any time zone falls inside them: a day.
 const DAY: i64 = 86_400;
 
-/// Where one part of the search goes on from: the folder it looks in (none for the whole
-/// account), the link to the page of hits it stopped in (none for the first), and how many of that
-/// page's hits it covered.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Place {
-    folder: Option<String>,
-    link: Option<String>,
-    covered: usize,
-}
-
-/// What a part's page came to.
-struct Part {
-    hits: SearchHits,
-    /// Where its next page starts, and the oldest hit this one covers, when it has more.
-    more: Option<(Place, RemoteRef)>,
+/// Outlook, asked for one search.
+struct Finder<'a> {
+    api: &'a Api,
+    search: &'a ServerSearch,
+    wanted: Wanted,
 }
 
 /// What the query asks of Outlook, and what is checked on each hit it lists.
@@ -68,86 +56,26 @@ pub(super) fn search(
     found: &mut dyn FnMut(SearchHits),
 ) -> Result<SearchPage, ServerError> {
     let Some(wanted) = wanted(&search.query, search.now, &search.tz)? else { return Ok(SearchPage::default()) };
-    let parts: Vec<Place> = match &search.after {
-        None => first_places(&search.area),
-        Some(token) => read_token(token)?,
-    };
-    let mut page = SearchPage::default();
-    let mut next = Vec::new();
-    for place in parts {
-        let part = search_part(api, search, &wanted, place)?;
-        if !part.hits.hits.is_empty() {
-            found(part.hits);
-        }
-        if let Some((place, oldest)) = part.more {
-            next.push(place);
-            page.frontier.push(Reached::Hit(oldest));
-        }
-    }
-    page.next = (!next.is_empty()).then(|| write_token(&next));
-    Ok(page)
+    searching::search(&mut Finder { api, search, wanted }, search, found)
 }
 
-/// Where each part of a search of `area` starts: one for the account, or one for each folder.
-fn first_places(area: &SearchArea) -> Vec<Place> {
-    let start = |folder: Option<String>| Place { folder, link: None, covered: 0 };
-    match area {
-        SearchArea::AllMail | SearchArea::Anywhere => vec![start(None)],
-        SearchArea::Mailboxes(folders) => {
-            folders.iter().map(|folder| start(Some(folder.as_str().to_owned()))).collect()
-        }
-    }
-}
-
-/// A page of the part that goes on from `place`, finding what is `wanted`.
-fn search_part(api: &Api, search: &ServerSearch, wanted: &Wanted, place: Place) -> Result<Part, ServerError> {
-    let known = |id: &str| search.known.contains(&RemoteRef::new(id));
-    let mut hits: Vec<String> = Vec::new();
-    let mut unknown: Vec<String> = Vec::new();
-    let mut walked: Option<String> = None;
-    let mut link = place.link.clone();
-    let mut skip = place.covered;
-    let more = loop {
-        let at = link.clone().unwrap_or_else(|| first_page(place.folder.as_deref(), wanted));
-        let page: Page<Message> = match api.read(&at, None)? {
+impl searching::Finder for Finder<'_> {
+    fn finds(&mut self, folder: Option<&str>, link: Option<&str>) -> Result<Option<Finds>, ServerError> {
+        let at = link.map_or_else(|| first_page(folder, &self.wanted), str::to_owned);
+        let page: Page<Message> = match self.api.read(&at, None)? {
             Got::Found(page) => page,
             // The folder is gone: it has no hits.
-            Got::Missing | Got::Expired => break None,
+            Got::Missing | Got::Expired => return Ok(None),
         };
-        let full = page.value.iter().enumerate().skip(skip).find_map(|(index, entry)| {
-            walked = Some(entry.id.clone());
-            if is_hit(entry, wanted, search) {
-                hits.push(entry.id.clone());
-                if !known(&entry.id) {
-                    unknown.push(entry.id.clone());
-                }
-            }
-            (unknown.len() == search.limit).then_some(index + 1)
-        });
-        match (full, page.next_link) {
-            // The page is full partway through Outlook's: the next goes on from there.
-            (Some(index), _) if index < page.value.len() => break Some(Place { covered: index, link, ..place }),
-            (Some(_), Some(next)) => break Some(Place { link: Some(next), covered: 0, ..place }),
-            (_, None) => break None,
-            (None, Some(next)) => {
-                link = Some(next);
-                skip = 0;
-            }
-        }
-    };
-    let Fetched { found, .. } = messages::fetch(api, &unknown)?;
-    let headers: Vec<Header> = found
-        .iter()
-        .filter_map(|message| Some(messages::header(message, listed(message, search)?.id.clone())))
-        .collect();
-    // Gone between the search and the listing, or one Outlook won't describe: no hit.
-    hits.retain(|id| known(id) || headers.iter().any(|header| header.reference.as_str() == id));
-    let hits: Vec<RemoteRef> = hits.into_iter().map(RemoteRef::new).collect();
-    let more = more.map(|place| {
-        let oldest = hits.last().cloned().unwrap_or_else(|| RemoteRef::new(walked.unwrap_or_default()));
-        (place, oldest)
-    });
-    Ok(Part { hits: SearchHits { hits, changes: by_folder(headers) }, more })
+        let find = |entry: Message| Find { is_hit: is_hit(&entry, &self.wanted, self.search), id: entry.id };
+        Ok(Some(Finds { found: page.value.into_iter().map(find).collect(), next: page.next_link }))
+    }
+
+    fn list(&mut self, ids: &[String]) -> Result<Vec<ChangeSet>, ServerError> {
+        let found = messages::fetch(self.api, ids)?.found;
+        let header = |message| Some(messages::header(message, listed(message, self.search)?.id.clone()));
+        Ok(by_folder(found.iter().filter_map(header).collect()))
+    }
 }
 
 /// The first page of a part looking in `folder` (the whole account, for none).
@@ -270,20 +198,6 @@ fn kql_value(value: &str, phrase: bool) -> String {
         || value.chars().any(|c| c.is_whitespace() || c.is_control() || KQL_SYNTAX.contains(&c));
     let operator = matches!(value, "AND" | "OR" | "NOT" | "NEAR");
     if phrase || syntax || operator || value.is_empty() { format!("\\\"{value}\\\"") } else { value.to_owned() }
-}
-
-#[expect(clippy::expect_used, reason = "places are strings and numbers, which JSON always holds")]
-fn write_token(places: &[Place]) -> SearchToken {
-    let json = serde_json::to_string(places).expect("places are plain data");
-    SearchToken::new(format!("{VERSION}{json}"))
-}
-
-fn read_token(token: &SearchToken) -> Result<Vec<Place>, ServerError> {
-    token
-        .as_str()
-        .strip_prefix(VERSION)
-        .and_then(|json| serde_json::from_str(json).ok())
-        .ok_or_else(|| ServerError::Garbled("Ore couldn’t read where the search stopped.".to_owned()))
 }
 
 #[cfg(test)]

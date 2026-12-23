@@ -1,6 +1,7 @@
 ---
 sources:
   - crates/ore-core/src/server_search.rs
+  - crates/ore-sync/src/searching.rs
   - features/message-list/src/servers.rs
   - apps/desktop/src/app/sync/searching.rs
 ---
@@ -43,6 +44,9 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   `search(…, ServerHits { hits, frontier })` รวม hit ของ server ที่ยังอยู่ในที่ที่ค้นและผ่านสิ่งที่ store ตัดสินเองได้
   (`Matcher::admits`: ยังไม่อ่าน, flag, ไฟล์, วันที่ — คำเป็นเรื่องของ server) กับผลของมันเอง ไม่เอาที่เก่ากว่า frontier
 - **`Session::search(search, found)`** — หน้าหนึ่ง ใหม่สุดก่อน ไม่เปลี่ยนอะไรบน server; query ที่ server ค้นไม่ได้ → `Refused`
+  - Gmail กับ Outlook (`ore_sync::searching`): สอง service นี้ให้ hit ใหม่สุดก่อนทีละหน้าของมันเอง จึงแบ่งหน้าด้วยกฎเดียวกัน — ไล่หน้าของ
+    service ไปจนครบ `limit` ฉบับที่ Ore ไม่มี (ที่มีแล้วไม่นับ และไม่ list ซ้ำ), token จำต่อ part ว่าอยู่หน้าไหนของ service และครอบไปแล้วกี่
+    ฉบับในหน้านั้น นับฉบับที่ไม่ใช่ hit ด้วย (Outlook คัดเองอีกชั้น: อ่านหรือไม่เปลี่ยนได้ระหว่างหน้า). token อยู่แค่ใน memory ไม่เคยลงดิสก์
   - IMAP: ดู [IMAP › ค้น](imap.md); demo: `DemoServer` ค้นเองแบบง่าย ๆ (ไม่ใช้ matcher ของ Ore — แบบที่ server จริงมีของมันเอง):
     คำอยู่ใน header, ชื่อไฟล์ หรือคำของ body (ไม่สนตัวพิมพ์), ไม่รวม Trash/Junk เว้นแต่ `Anywhere`, หน้าละ `limit` hit ใหม่ ใหม่สุดก่อน,
     token = hit สุดท้ายที่หน้าครอบ `<วินาที> <ชื่อ>`; เมลที่เปลี่ยนหลัง version ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync;

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::{OutgoingAttachment, RemoteMailboxId, SyncCursor, SyncScope, SyncState};
+use ore_core::{OutgoingAttachment, Reached, RemoteMailboxId, RemoteRef, SyncCursor, SyncScope, SyncState};
 
 use super::*;
 use crate::Session;
@@ -162,22 +162,6 @@ fn a_query_asking_nothing_finds_nothing_and_words_left_out_alone_are_refused() {
     assert!(wanted(&SearchQuery::default(), at(0), &TimeZone::UTC).unwrap().is_none());
     let refused = wanted(&SearchQuery::parse("-spam"), at(0), &TimeZone::UTC);
     assert!(matches!(refused, Err(ServerError::Refused(_))));
-}
-
-#[test]
-fn where_a_search_stopped_is_read_back_as_written() {
-    let places = vec![
-        Place { folder: None, link: None, covered: 0 },
-        Place {
-            folder: Some(INBOX.to_owned()),
-            link: Some("https://graph.microsoft.com/next".to_owned()),
-            covered: 12,
-        },
-    ];
-    assert_eq!(read_token(&write_token(&places)), Ok(places));
-    for garbled in ["gmail-search1\nx - -", "graph-search1:{", "graph-search1:[{\"folder\":1}]"] {
-        assert!(matches!(read_token(&SearchToken::new(garbled)), Err(ServerError::Garbled(_))), "{garbled}");
-    }
 }
 
 #[test]

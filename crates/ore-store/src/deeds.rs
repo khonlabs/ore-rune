@@ -2,44 +2,42 @@
 //! all their servers have of them. What it was is a JSON object (json.rs) naming the kind of action.
 
 use ore_core::{AccountId, Action, Changes, Deed, DeedId, MailboxId, MessageId, Seen};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, Transaction};
 use serde_json::Value;
 
-use crate::Error;
 use crate::codec::{id, items, key, list, micros, timestamp};
 use crate::json::{self, Fields, Object, moment, moment_of};
+use crate::rows::{put, remove};
+use crate::{Error, rows};
 
 /// Keeps the deeds `changes` note, and forgets those over.
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for (id, Deed { account, message, action, seen: Seen { at, newest, held } }) in changes.deeds() {
         let held: Vec<String> = held.iter().cloned().collect();
-        tx.prepare_cached(
-            "INSERT INTO deed (id, account, message, action, at, newest, held) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (id) DO UPDATE SET account = ?2, message = ?3, action = ?4, at = ?5, newest = ?6, held = ?7",
-        )?
-        .execute(params![
-            key(id.0)?,
-            key(account.0)?,
-            key(message.0)?,
-            json::text(&written(action)),
-            micros(*at),
-            newest.map(micros),
-            list(&held),
-        ])?;
+        put(
+            tx,
+            "deed",
+            &[("id", &key(id.0)?)],
+            &[
+                ("account", &key(account.0)?),
+                ("message", &key(message.0)?),
+                ("action", &json::text(&written(action))),
+                ("at", &micros(*at)),
+                ("newest", &newest.map(micros)),
+                ("held", &list(&held)),
+            ],
+        )?;
     }
     for deed in changes.deeds_over() {
-        tx.prepare_cached("DELETE FROM deed WHERE id = ?1")?.execute([key(deed.0)?])?;
+        remove(tx, "deed", &[("id", &key(deed.0)?)])?;
     }
     Ok(())
 }
 
 /// The deeds kept, in the order they were done.
 pub(crate) fn load(connection: &Connection) -> Result<Vec<(DeedId, Deed)>, Error> {
-    let mut statement =
-        connection.prepare("SELECT id, account, message, action, at, newest, held FROM deed ORDER BY id")?;
-    let mut rows = statement.query([])?;
-    let mut deeds = Vec::new();
-    while let Some(row) = rows.next()? {
+    let deeds = "SELECT id, account, message, action, at, newest, held FROM deed ORDER BY id";
+    rows::read(connection, deeds, |row| {
         let deed = Deed {
             account: AccountId(id(row.get(1)?)?),
             message: MessageId(id(row.get(2)?)?),
@@ -50,9 +48,8 @@ pub(crate) fn load(connection: &Connection) -> Result<Vec<(DeedId, Deed)>, Error
                 held: items(&row.get::<_, String>(6)?)?.into_iter().collect(),
             },
         };
-        deeds.push((DeedId(id(row.get(0)?)?), deed));
-    }
-    Ok(deeds)
+        Ok((DeedId(id(row.get(0)?)?), deed))
+    })
 }
 
 /// `action` as its column holds it.

@@ -6,21 +6,16 @@
 //! away, it leaves at once: what it may have left among the drafts on its server is one `leftover`
 //! row, of its names there and nothing it says, until that is taken away.
 
-use std::sync::Arc;
-
 use ore_core::{
-    AccountId, Changes, Draft, DraftId, Left, Leftover, MessageId, OutboxId, OutgoingAttachment, Phase, Queued,
-    RemoteRef, SentCopy, Stage, Stamp, Timestamp,
+    AccountId, Changes, Draft, Left, Leftover, MessageId, OutboxId, Phase, Queued, RemoteRef, SentCopy, Stage, Stamp,
+    Timestamp,
 };
 use rusqlite::{Connection, Row, Transaction, params};
 
-use crate::Error;
-use crate::codec::{id, items, key, list, micros, timestamp, unique, unique_hex};
-use crate::enclosures::{self, Pictures};
-use crate::formattings;
-use crate::load::{place, places, signature};
-use crate::pictures::{self, Holder};
-use crate::requests;
+use crate::codec::{id, key, micros, timestamp, unique, unique_hex};
+use crate::drafts::{self, Holder};
+use crate::rows::{put, remove};
+use crate::{Error, requests, rows};
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for queued in changes.queued() {
@@ -31,11 +26,11 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
     }
     for left in changes.leftovers() {
         leftover(tx, left)?;
-        tx.prepare_cached("DELETE FROM outbox WHERE id = ?1")?.execute([key(left.id.0)?])?;
+        remove(tx, "outbox", &[("id", &key(left.id.0)?)])?;
     }
     for gone in changes.unqueued() {
         for table in ["outbox", "leftover"] {
-            tx.prepare_cached(&format!("DELETE FROM {table} WHERE id = ?1"))?.execute([key(gone.0)?])?;
+            remove(tx, table, &[("id", &key(gone.0)?)])?;
         }
     }
     Ok(())
@@ -53,40 +48,34 @@ pub(crate) struct Loaded {
 fn leftover(tx: &Transaction<'_>, leftover: &Leftover) -> Result<(), Error> {
     let (tag, at, tries) = requests::columns(&leftover.stage);
     let (left, name) = left_columns(&leftover.left);
-    tx.prepare_cached(
-        "INSERT INTO leftover (id, account, message_id, left_as, left_name, stage, at, tries)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT (id) DO UPDATE SET left_as = ?4, left_name = ?5, stage = ?6, at = ?7, tries = ?8",
-    )?
-    .execute(params![
-        key(leftover.id.0)?,
-        key(leftover.account.0)?,
-        leftover.message_id,
-        left,
-        name.map(RemoteRef::as_str),
-        tag,
-        at,
-        tries
-    ])?;
-    Ok(())
+    put(
+        tx,
+        "leftover",
+        &[("id", &key(leftover.id.0)?)],
+        &[
+            ("account", &key(leftover.account.0)?),
+            ("message_id", &leftover.message_id),
+            ("left_as", &left),
+            ("left_name", &name.map(RemoteRef::as_str)),
+            ("stage", &tag),
+            ("at", &at),
+            ("tries", &tries),
+        ],
+    )
 }
 
 /// What messages gone from the outbox left on their servers, oldest first.
 fn leftovers(connection: &Connection) -> Result<Vec<Leftover>, Error> {
-    let mut leftovers = Vec::new();
-    let mut statement = connection
-        .prepare("SELECT id, account, message_id, left_as, left_name, stage, at, tries FROM leftover ORDER BY id")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        leftovers.push(Leftover {
+    let left_there = "SELECT id, account, message_id, left_as, left_name, stage, at, tries FROM leftover ORDER BY id";
+    rows::read(connection, left_there, |row| {
+        Ok(Leftover {
             id: OutboxId(id(row.get(0)?)?),
             account: AccountId(id(row.get(1)?)?),
             message_id: row.get(2)?,
             left: left(row.get(3)?, row.get(4)?)?,
             stage: requests::stage(&row.get::<_, String>(5)?, row.get(6)?, row.get(7)?)?,
-        });
-    }
-    Ok(leftovers)
+        })
+    })
 }
 
 /// What there may be of a message among the drafts on its server as its columns hold it: what it is,
@@ -112,8 +101,7 @@ fn left(tag: Option<String>, name: Option<String>) -> Result<Left, Error> {
     })
 }
 
-/// Writes message `id`, `draft` stamped `stamp`, standing as `columns` say: the whole message the
-/// first time, and after that where it stands and what it answers, which a server may name anew.
+/// Writes message `id`, `draft` stamped `stamp`, standing as `columns` say, and its files the first time.
 fn message(
     tx: &Transaction<'_>,
     id: OutboxId,
@@ -123,94 +111,49 @@ fn message(
 ) -> Result<(), Error> {
     let id = key(id.0)?;
     let (left, name) = left_columns(&columns.left);
-    tx.prepare_cached(
-        "INSERT INTO outbox (id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
-             in_reply_to, refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent,
-             enclosure, formatting, filed_as, left_as, left_name, looks, asked)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-             ?23, ?24, ?25, ?26, ?27)
-         ON CONFLICT (id) DO UPDATE SET in_reply_to = ?10, refs = ?11, sent = ?14, stage = ?16, due = ?17, tries = ?18,
-             error = ?19, maybe_sent = ?20, filed_as = ?23, left_as = ?24, left_name = ?25, looks = ?26, asked = ?27",
-    )?
-    .execute(params![
+    drafts::save(
+        tx,
+        Holder::Outbox,
         id,
-        key(draft.account.0)?,
-        draft.id.as_str(),
-        draft.from,
-        draft.to,
-        draft.cc,
-        draft.bcc,
-        draft.subject,
-        draft.text,
-        draft.in_reply_to,
-        list(&draft.references),
-        draft.signature.as_ref().map(|signature| signature.block.as_str()),
-        draft.signature.as_ref().map(|signature| key(signature.after as u64)).transpose()?,
-        micros(stamp.date),
-        unique_hex(stamp.unique),
-        columns.tag,
-        columns.due.map(micros),
-        columns.tries,
-        columns.error,
-        columns.maybe_sent,
-        enclosures::column(draft.enclosure.as_ref()),
-        formattings::column(&draft.formatting),
-        columns.filed_as,
-        left,
-        name.map(RemoteRef::as_str),
-        columns.looks,
-        columns.asked,
-    ])?;
-    enclosures::save_pictures(tx, Pictures::Outbox, id, draft.enclosure.as_ref())?;
-    pictures::save(tx, Holder::Outbox, id, draft)?;
+        draft,
+        &[
+            ("account", &key(draft.account.0)?),
+            ("draft", &draft.id.as_str()),
+            ("sent", &micros(stamp.date)),
+            ("stamp", &unique_hex(stamp.unique)),
+            ("stage", &columns.tag),
+            ("due", &columns.due.map(micros)),
+            ("tries", &columns.tries),
+            ("error", &columns.error),
+            ("maybe_sent", &columns.maybe_sent),
+            ("filed_as", &columns.filed_as),
+            ("left_as", &left),
+            ("left_name", &name.map(RemoteRef::as_str)),
+            ("looks", &columns.looks),
+            ("asked", &columns.asked),
+        ],
+    )?;
     let mut file = tx.prepare_cached(
         "INSERT INTO outbox_file (message, position, name, mime_type, data) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (message, position) DO NOTHING",
     )?;
     for (position, attached) in draft.files.iter().enumerate() {
-        file.execute(params![id, key(position as u64)?, attached.name, attached.mime_type, &attached.data[..]])?;
+        file.execute(params![id, position as i64, attached.name, attached.mime_type, &attached.data[..]])?;
     }
     Ok(())
 }
 
-/// Each message in the outbox, oldest first, with its files' bytes: they are few, and each is
-/// ready to go as it stands.
+/// Each message in the outbox, oldest first.
 pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
-    let mut rows = Vec::new();
-    let mut statement = connection.prepare(
-        "SELECT id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text, in_reply_to,
-             refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent, enclosure,
-             formatting, filed_as, left_as, left_name, looks, asked
-         FROM outbox ORDER BY id",
-    )?;
-    let mut query = statement.query([])?;
-    while let Some(row) = query.next()? {
-        rows.push(read(row)?);
-    }
-    let places = places(rows.iter().map(|(id, ..)| *id));
-
-    let mut statement =
-        connection.prepare("SELECT message, name, mime_type, data FROM outbox_file ORDER BY message, position")?;
-    let mut query = statement.query([])?;
-    while let Some(row) = query.next()? {
-        let place = place(&places, OutboxId(id(row.get(0)?)?), "a file in the outbox")?;
-        let data: Vec<u8> = row.get(3)?;
-        let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(data) };
-        rows[place].1.files.push(file);
-    }
-    for (holder, image) in enclosures::load_pictures(connection, Pictures::Outbox)? {
-        let place = place(&places, OutboxId(id(holder)?), "a picture in the outbox")?;
-        if let Some(enclosure) = &mut rows[place].1.enclosure {
-            enclosure.images.push(image);
-        }
-    }
-    for (holder, picture) in pictures::load(connection, Holder::Outbox)? {
-        let place = place(&places, OutboxId(id(holder)?), "a picture set in a message in the outbox")?;
-        rows[place].1.pictures.push(picture);
-    }
+    let drafts = drafts::load(connection, Holder::Outbox)?;
+    let standing =
+        "SELECT sent, stamp, stage, due, tries, error, maybe_sent, filed_as, left_as, left_name, looks, asked
+                    FROM outbox ORDER BY id";
+    let standing = rows::read(connection, standing, read)?;
 
     let mut loaded = Loaded { outbox: Vec::new(), sent_copies: Vec::new(), leftovers: leftovers(connection)? };
-    for (id, draft, stamp, standing) in rows {
+    for ((key, draft), (stamp, standing)) in drafts.into_iter().zip(standing) {
+        let id = OutboxId(id(key)?);
         match standing {
             Standing::Queued(phase) => loaded.outbox.push(Queued { id, draft, stamp, phase }),
             Standing::Copy { stage, filed_as } => {
@@ -221,41 +164,24 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
     Ok(loaded)
 }
 
-/// One row: the message, without its files, and where it stands.
-fn read(row: &Row<'_>) -> Result<(OutboxId, Draft, Stamp, Standing), Error> {
-    let draft = Draft {
-        id: DraftId::new(row.get::<_, String>(2)?),
-        account: AccountId(id(row.get(1)?)?),
-        from: row.get(3)?,
-        to: row.get(4)?,
-        cc: row.get(5)?,
-        bcc: row.get(6)?,
-        subject: row.get(7)?,
-        text: row.get(8)?,
-        formatting: formattings::read(row.get(21)?)?,
-        pictures: Vec::new(),
-        files: Vec::new(),
-        in_reply_to: row.get(9)?,
-        references: items(&row.get::<_, String>(10)?)?,
-        signature: signature(row.get(11)?, row.get(12)?)?,
-        enclosure: enclosures::read(row.get(20)?)?,
-    };
-    let stamp = Stamp { date: timestamp(row.get(13)?)?, unique: unique(&row.get::<_, String>(14)?)? };
+/// When a row's message was sent, and where it stands.
+fn read(row: &Row<'_>) -> Result<(Stamp, Standing), Error> {
+    let stamp = Stamp { date: timestamp(row.get(0)?)?, unique: unique(&row.get::<_, String>(1)?)? };
     let count = |column: usize| -> Result<u32, Error> {
         u32::try_from(row.get::<_, i64>(column)?).map_err(|_| Error::Corrupt("a count of tries".to_owned()))
     };
     let columns = Columns {
-        tag: row.get::<_, String>(15)?,
-        due: row.get::<_, Option<i64>>(16)?.map(timestamp).transpose()?,
-        tries: count(17)?,
-        error: row.get(18)?,
-        maybe_sent: row.get(19)?,
-        filed_as: row.get(22)?,
-        left: left(row.get(23)?, row.get(24)?)?,
-        looks: count(25)?,
-        asked: count(26)?,
+        tag: row.get::<_, String>(2)?,
+        due: row.get::<_, Option<i64>>(3)?.map(timestamp).transpose()?,
+        tries: count(4)?,
+        error: row.get(5)?,
+        maybe_sent: row.get(6)?,
+        filed_as: row.get(7)?,
+        left: left(row.get(8)?, row.get(9)?)?,
+        looks: count(10)?,
+        asked: count(11)?,
     };
-    Ok((OutboxId(id(row.get(0)?)?), draft, stamp, columns.standing()?))
+    Ok((stamp, columns.standing()?))
 }
 
 /// Where a message of the outbox stands: on its way, or gone with its copy for Sent yet to be

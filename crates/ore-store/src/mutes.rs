@@ -4,31 +4,25 @@
 use ore_core::{Changes, MessageId};
 use rusqlite::{Connection, Transaction};
 
-use crate::Error;
 use crate::codec::{id, key};
+use crate::rows::{put, remove};
+use crate::{Error, rows};
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for message in changes.messages() {
         let id = key(message.id.0)?;
-        let statement = if changes.muted(message.id) {
-            "INSERT INTO mute (message) VALUES (?1) ON CONFLICT (message) DO NOTHING"
+        if changes.muted(message.id) {
+            put(tx, "mute", &[("message", &id)], &[])?;
         } else {
-            "DELETE FROM mute WHERE message = ?1"
-        };
-        tx.prepare_cached(statement)?.execute([id])?;
+            remove(tx, "mute", &[("message", &id)])?;
+        }
     }
     Ok(())
 }
 
 /// The messages muted with their conversations.
 pub(crate) fn load(connection: &Connection) -> Result<Vec<MessageId>, Error> {
-    let mut mutes = Vec::new();
-    let mut statement = connection.prepare("SELECT message FROM mute ORDER BY message")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        mutes.push(MessageId(id(row.get(0)?)?));
-    }
-    Ok(mutes)
+    rows::read(connection, "SELECT message FROM mute ORDER BY message", |row| Ok(MessageId(id(row.get(0)?)?)))
 }
 
 #[cfg(test)]

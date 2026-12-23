@@ -48,8 +48,7 @@ use crate::busy::BusyQuery;
 use crate::calendar::CalendarId;
 use crate::time::Window;
 
-mod adding;
-mod finding;
+mod asked;
 mod pass;
 mod past;
 mod read;
@@ -57,8 +56,7 @@ mod search;
 
 use pass::{Job, Kind, Standing, Streak, Took};
 
-pub use adding::Adding;
-pub use finding::Finding;
+pub use asked::{Adding, Asked, Finding};
 pub use pass::{Order, Pass};
 pub use past::Past;
 pub use read::{EventRead, Page};
@@ -190,23 +188,6 @@ impl State {
         self.reads_aside().filter_map(|(calendar, read)| match read {
             EventRead::Matching(words) => Some((calendar, words.as_str())),
             _ => None,
-        })
-    }
-
-    /// The ids of the calendars being added to the account's list, or to be in the pass under way,
-    /// as the person gave them.
-    pub fn subscribing(&self) -> impl Iterator<Item = &str> + '_ {
-        self.jobs().filter_map(|job| match job {
-            Job::Subscribe(remote) => Some(remote.as_str()),
-            Job::List { .. } | Job::Perform | Job::Read { .. } | Job::Busy(_) => None,
-        })
-    }
-
-    /// What is asked of when people are busy, or to be in the pass under way.
-    pub fn finding_busy(&self) -> impl Iterator<Item = &BusyQuery> + '_ {
-        self.jobs().filter_map(|job| match job {
-            Job::Busy(query) => Some(query),
-            Job::List { .. } | Job::Perform | Job::Read { .. } | Job::Subscribe(_) => None,
         })
     }
 

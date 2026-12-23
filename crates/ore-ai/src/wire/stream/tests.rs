@@ -36,7 +36,6 @@ fn an_event_split_anywhere_reads_the_same() {
         let mut text = listening.hear(&bytes[..cut]);
         text.push_str(&listening.hear(&bytes[cut..]));
         assert_eq!(text, "สวัสดี ครับ", "cut at {cut}");
-        assert_eq!(listening.so_far(), "สวัสดี ครับ");
         assert_eq!(listening.end(200), Ok("สวัสดี ครับ".to_owned()));
     }
 }

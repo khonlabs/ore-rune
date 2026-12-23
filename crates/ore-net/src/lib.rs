@@ -75,7 +75,10 @@ struct Agents {
 
 impl Agents {
     fn new() -> Self {
-        let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
+        let tls = TlsConfig::builder()
+            .root_certs(RootCerts::PlatformVerifier)
+            .unversioned_rustls_crypto_provider(stream::cryptography())
+            .build();
         let base = || {
             Agent::config_builder()
                 .https_only(true)

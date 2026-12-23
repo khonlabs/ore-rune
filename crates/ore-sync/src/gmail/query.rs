@@ -1,7 +1,7 @@
 //! What a search asks, in Gmail's own search words: the query its search box reads, which Gmail's
 //! API and its IMAP server (X-GM-RAW) both search by.
 
-use ore_core::search::{DateBound, Field, Term};
+use ore_core::search::{DateBound, Term};
 use ore_core::{Categories, Category, SearchQuery, TimeZone, Timestamp};
 
 /// `query` in Gmail's search words: each group of terms one word, its terms in braces when there
@@ -46,18 +46,8 @@ fn categories(wanted: Categories) -> String {
 
 /// `term` as one of Gmail's search words.
 fn term(term: &Term) -> String {
-    let field = match term.field {
-        Field::Any => "",
-        Field::From => "from:",
-        Field::To => "to:",
-        Field::Cc => "cc:",
-        Field::Bcc => "bcc:",
-        Field::Subject => "subject:",
-        Field::Filename => "filename:",
-        Field::List => "list:",
-    };
     let sign = if term.negated { "-" } else { "" };
-    format!("{sign}{field}{}", quoted(&term.value, term.phrase))
+    format!("{sign}{}{}", term.field.operator(), quoted(&term.value, term.phrase))
 }
 
 /// `value` as Gmail reads it as it is: in quotes when it is a phrase, or holds what Gmail would

@@ -81,8 +81,8 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   `SUBJECT`, คำที่เอาออก → `NOT`, วันที่ → `SINCE`/`BEFORE` เป็นวันใน `tz` (ใกล้สุดที่ IMAP ทำได้), `UNSEEN`/`SEEN`,
   `FLAGGED`/`UNFLAGGED`; หน้าละไม่เกิน `limit` hit ใหม่ต่อ mailbox ใหม่สุดก่อนตาม UID,
   hit ที่ Ore มีมาด้วยฟรี; hit ที่เลย UID ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync, mailbox ที่ UIDVALIDITY ไม่ตรงกับที่ sync อ่าน
-  ข้ามจน sync อ่านใหม่; mailbox ที่ server ไม่ยอมค้นข้ามไป เว้นแต่ไม่ยอมเลยสักที่ (→ `Refused`); token = `imap-search1` แล้ว
-  บรรทัดละ mailbox ที่ยังมีอีก `<validity> <below> <mailbox>`
+  ข้ามจน sync อ่านใหม่; mailbox ที่ server ไม่ยอมค้นข้ามไป เว้นแต่ไม่ยอมเลยสักที่ (→ `Refused`); token บอก
+  UIDVALIDITY และ UID ที่หน้าถัดไปอยู่ต่ำกว่า ของแต่ละ mailbox ที่ยังมีอีก
   - ไฟล์ (`searching/files`): IMAP ไม่มี key สำหรับ `has:attachment` และ `filename:` จึงถาม server ด้วยส่วนที่เหลือของ query แล้วขอ
     `BODYSTRUCTURE` ของที่เจอทีละ 100 ฉบับ ใหม่สุดก่อน ตัดสินด้วยไฟล์ที่เมลจะถูก list ด้วย (`listing::attachments`; รูปในเนื้อความไม่นับ) และชื่อแบบเดียวกับที่
     store เทียบ (`Matcher`) — list ต่อเฉพาะที่ผ่าน. หน้าหนึ่งดูไม่เกิน 500 ฉบับต่อ mailbox จึงจบโดยไม่มี hit ได้: frontier เป็นเวลาของฉบับสุดท้ายที่ดู

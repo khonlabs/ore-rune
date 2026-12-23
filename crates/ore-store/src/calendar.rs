@@ -15,10 +15,11 @@ use ore_calendar::event::{Event, EventId};
 use ore_calendar::request::{Request, RequestId, Stage, Tries};
 use ore_calendar::store::{CalendarAccount, CalendarChanges, Listed, Listing, SavedCalendars};
 use ore_core::AccountId;
-use rusqlite::{Connection, Row, Transaction, params};
+use rusqlite::{Connection, Row, Transaction};
 
-use crate::Error;
 use crate::codec::{id, items, key, list, micros, timestamp};
+use crate::rows::{Cell, put, remove};
+use crate::{Error, rows};
 
 mod json;
 
@@ -101,14 +102,13 @@ fn records<T>(
     unreadable: &mut Vec<Error>,
 ) -> Result<Vec<T>, Error> {
     let mut records = Vec::new();
-    let mut statement = connection.prepare(query)?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
+    rows::each(connection, query, |row| {
         match read(row) {
             Ok(record) => records.push(record),
             Err(why) => unreadable.push(why),
         }
-    }
+        Ok(())
+    })?;
     Ok(records)
 }
 
@@ -155,29 +155,22 @@ pub(crate) fn clear(tx: &Transaction<'_>) -> Result<(), Error> {
 
 fn save_account(tx: &Transaction<'_>, account: AccountId, kept: Option<&CalendarAccount>) -> Result<(), Error> {
     let account = key(account.0)?;
-    let Some(kept) = kept else {
-        tx.prepare_cached("DELETE FROM calendar_account WHERE account = ?1")?.execute([account])?;
-        return Ok(());
-    };
+    let Some(kept) = kept else { return remove(tx, "calendar_account", &[("account", &account)]) };
     let Settings { default_event_minutes, reminds_answered_only, adds_calls } = kept.settings;
     let unsupported: Vec<String> = kept.unsupported.iter().cloned().collect();
-    tx.prepare_cached(
-        "INSERT INTO calendar_account
-             (account, palette, default_event_minutes, reminds_answered_only, adds_calls, unsupported, list_token)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT (account) DO UPDATE SET palette = ?2, default_event_minutes = ?3, reminds_answered_only = ?4,
-             adds_calls = ?5, unsupported = ?6, list_token = ?7",
-    )?
-    .execute(params![
-        account,
-        json::text(&json::palette(&kept.palette)),
-        default_event_minutes,
-        reminds_answered_only,
-        adds_calls,
-        list(&unsupported),
-        kept.list_token,
-    ])?;
-    Ok(())
+    put(
+        tx,
+        "calendar_account",
+        &[("account", &account)],
+        &[
+            ("palette", &json::text(&json::palette(&kept.palette))),
+            ("default_event_minutes", &default_event_minutes),
+            ("reminds_answered_only", &reminds_answered_only),
+            ("adds_calls", &adds_calls),
+            ("unsupported", &list(&unsupported)),
+            ("list_token", &kept.list_token),
+        ],
+    )
 }
 
 fn account(row: &Row<'_>) -> Result<(AccountId, CalendarAccount), Error> {
@@ -196,27 +189,20 @@ fn account(row: &Row<'_>) -> Result<(AccountId, CalendarAccount), Error> {
 
 fn save_calendar(tx: &Transaction<'_>, id: CalendarId, listed: Option<&Listed>) -> Result<(), Error> {
     let id = key(id.0)?;
-    let Some(Listed { calendar, listing }) = listed else {
-        tx.prepare_cached("DELETE FROM calendar WHERE id = ?1")?.execute([id])?;
-        return Ok(());
-    };
+    let Some(Listed { calendar, listing }) = listed else { return remove(tx, "calendar", &[("id", &id)]) };
     let (listing, token, since) = listing_columns(listing);
-    // Updated in place rather than replaced, which would take its events with it.
-    tx.prepare_cached(
-        "INSERT INTO calendar (id, account, body, listing, listing_token, listing_since)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (id) DO UPDATE SET account = ?2, body = ?3, listing = ?4, listing_token = ?5,
-             listing_since = ?6",
-    )?
-    .execute(params![
-        id,
-        key(calendar.account.0)?,
-        json::text(&json::calendar(calendar)),
-        listing,
-        token,
-        since
-    ])?;
-    Ok(())
+    put(
+        tx,
+        "calendar",
+        &[("id", &id)],
+        &[
+            ("account", &key(calendar.account.0)?),
+            ("body", &json::text(&json::calendar(calendar))),
+            ("listing", &listing),
+            ("listing_token", &token),
+            ("listing_since", &since),
+        ],
+    )
 }
 
 fn calendar(row: &Row<'_>) -> Result<Listed, Error> {
@@ -249,20 +235,12 @@ fn listing(tag: &str, token: Option<String>, since: Option<i64>) -> Result<Listi
 }
 
 fn save_event(tx: &Transaction<'_>, id: &EventId, row: Option<&Event>) -> Result<(), Error> {
-    let calendar = key(id.calendar.0)?;
-    let instance = json::instance(id.instance);
+    let (calendar, instance) = (key(id.calendar.0)?, json::instance(id.instance));
+    let named: [Cell<'_>; 3] = [("calendar", &calendar), ("event", &id.event), ("instance", &instance)];
     match row {
-        None => tx
-            .prepare_cached("DELETE FROM calendar_event WHERE calendar = ?1 AND event = ?2 AND instance = ?3")?
-            .execute(params![calendar, id.event, instance])?,
-        Some(row) => tx
-            .prepare_cached(
-                "INSERT INTO calendar_event (calendar, event, instance, body) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (calendar, event, instance) DO UPDATE SET body = ?4",
-            )?
-            .execute(params![calendar, id.event, instance, json::text(&json::event(row))])?,
-    };
-    Ok(())
+        Some(row) => put(tx, "calendar_event", &named, &[("body", &json::text(&json::event(row)))]),
+        None => remove(tx, "calendar_event", &named),
+    }
 }
 
 fn event(row: &Row<'_>) -> Result<Event, Error> {
@@ -281,30 +259,24 @@ fn event(row: &Row<'_>) -> Result<Event, Error> {
 
 fn save_request(tx: &Transaction<'_>, id: RequestId, request: Option<&Request>) -> Result<(), Error> {
     let id = key(id.0)?;
-    let Some(request) = request else {
-        tx.prepare_cached("DELETE FROM calendar_request WHERE id = ?1")?.execute([id])?;
-        return Ok(());
-    };
+    let Some(request) = request else { return remove(tx, "calendar_request", &[("id", &id)]) };
     let (stage, at, tries, reason) = stage_columns(&request.stage);
-    tx.prepare_cached(
-        "INSERT INTO calendar_request (id, calendar, work, notify, reached, stage, at, asked, troubles, reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT (id) DO UPDATE SET calendar = ?2, work = ?3, notify = ?4, reached = ?5, stage = ?6, at = ?7,
-             asked = ?8, troubles = ?9, reason = ?10",
-    )?
-    .execute(params![
-        id,
-        key(request.work.calendar().0)?,
-        json::text(&json::work(&request.work)),
-        request.notify,
-        request.reached,
-        stage,
-        at,
-        tries.asked,
-        tries.troubles,
-        reason,
-    ])?;
-    Ok(())
+    put(
+        tx,
+        "calendar_request",
+        &[("id", &id)],
+        &[
+            ("calendar", &key(request.work.calendar().0)?),
+            ("work", &json::text(&json::work(&request.work))),
+            ("notify", &request.notify),
+            ("reached", &request.reached),
+            ("stage", &stage),
+            ("at", &at),
+            ("asked", &tries.asked),
+            ("troubles", &tries.troubles),
+            ("reason", &reason),
+        ],
+    )
 }
 
 fn request(row: &Row<'_>) -> Result<Request, Error> {

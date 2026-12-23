@@ -44,10 +44,6 @@ impl Occurrence {
         self.event.calendar == id.calendar && self.instance == id.instance && event == id.event
     }
 
-    pub fn is_recurring(&self) -> bool {
-        self.instance.is_some()
-    }
-
     /// Every copy of it on the calendars shown, the one it is shown as first.
     pub fn copies(&self) -> impl Iterator<Item = &Event> {
         std::iter::once(&self.event).chain(&self.also_on).map(|copy| &**copy)
