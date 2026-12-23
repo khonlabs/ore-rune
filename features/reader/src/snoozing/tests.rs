@@ -53,13 +53,13 @@ fn b_opens_snooze_with_single_keys_as_gmail_has_it() {
 #[test]
 fn mail_thrown_away_is_not_snoozed() {
     let (mut rt, _) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
-    rt.update(|host, tx| {
-        run(host, Command::Trash, tx);
+    rt.update(|host, _| {
+        run(host, Command::Trash);
     });
     settle(&mut rt);
     assert!(rt.find("reader-snooze").is_none());
     let mut ran = true;
-    rt.update(|host, tx| ran = run(host, Command::Snooze, tx));
+    rt.update(|host, _| ran = run(host, Command::Snooze));
     assert!(!ran);
 }
 

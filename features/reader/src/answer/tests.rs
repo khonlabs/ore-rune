@@ -26,7 +26,7 @@ fn draft() -> (Runtime<Host>, MessageId) {
 /// Chooses the Inbox's newest two messages, the open one and the next, as ⇧-clicking the second
 /// does; the newest, chosen first.
 fn choose_two(rt: &mut Runtime<Host>) -> MessageId {
-    let rows = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX)).into_owned();
+    let rows = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX));
     rt.update(|host, _| {
         let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);

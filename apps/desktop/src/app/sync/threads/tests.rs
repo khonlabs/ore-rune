@@ -363,8 +363,8 @@ fn what_is_done_to_a_conversation_while_it_is_asked_about_is_done_to_what_comes(
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     rt.update(|app, tx| {
         app.open_message(answer);
-        app.look_up_threads(tx.clock(), tx);
-        app.act(answer, RowAct::Archive, tx);
+        app.look_up_threads(tx.clock());
+        app.act(answer, RowAct::Archive);
         assert_ne!(app.selection.open(), Some(answer), "the next conversation opened");
     });
     settle(&mut rt, &woken);
@@ -381,7 +381,7 @@ fn a_conversation_left_before_its_server_answers_is_read_whole() {
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     rt.update(|app, tx| {
         app.open_message(answer);
-        app.look_up_threads(tx.clock(), tx);
+        app.look_up_threads(tx.clock());
         ore_feature_message_list::step(app, 1);
         assert_ne!(app.selection.open(), Some(answer));
     });
@@ -398,8 +398,8 @@ fn what_is_undone_before_the_server_answers_isnt_done_to_what_comes() {
     list(&mut rt, &woken, MailboxRole::Inbox);
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     rt.update(|app, tx| {
-        app.act(answer, RowAct::Archive, tx);
-        app.look_up_threads(tx.clock(), tx);
+        app.act(answer, RowAct::Archive);
+        app.look_up_threads(tx.clock());
         assert!(app.undo(0.0));
     });
     settle(&mut rt, &woken);
@@ -665,7 +665,7 @@ fn whole(subject: &str, remote: &str, answers: Option<&str>, says: &str) -> Vec<
 /// The synced account's message titled `subject` in its mailbox of `role`, if Ore holds it.
 fn titled(app: &App, role: MailboxRole, subject: &str) -> Option<MessageId> {
     let mailbox = app.store.mailbox_with_role(SYNCED, role)?.id;
-    let messages = app.store.messages_in(Scope::Mailbox(mailbox)).into_owned();
+    let messages = app.store.messages_in(Scope::Mailbox(mailbox));
     messages.into_iter().find(|id| app.store.message(*id).is_some_and(|message| message.subject == subject))
 }
 
@@ -685,7 +685,7 @@ fn open_in(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, messa
 
 /// Does `act` to the row of `message`, from a button of its own.
 fn act(rt: &mut Runtime<App>, message: MessageId, act: RowAct) {
-    rt.update(|app, tx| app.act(message, act, tx));
+    rt.update(|app, _| app.act(message, act));
 }
 
 /// The conversations asked about or to be, in order.

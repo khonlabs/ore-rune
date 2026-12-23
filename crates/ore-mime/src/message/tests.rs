@@ -194,7 +194,8 @@ fn a_bare_invitation_is_a_file() {
 fn inline_parts_are_images_only() {
     let source = "Subject: Loading\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n\
                   --b\r\nContent-Type: text/html\r\n\r\n\
-                  <meta http-equiv=\"refresh\" content=\"0;url=cid:page\"><img src=\"cid:logo\">\r\n\
+                  <meta http-equiv=\"refresh\" content=\"0;url=cid:page\"><img src=\"cid:logo\">\
+                  <img src=\"cid:banner\"><img src=\"cid:page\"><img src=\"cid:doc\">\r\n\
                   --b\r\nContent-Type: image/png\r\nContent-ID: <logo>\r\nContent-Transfer-Encoding: base64\r\n\r\n\
                   iVBORw==\r\n\
                   --b\r\nContent-Type: application/octet-stream; name=\"banner.jpg\"\r\nContent-ID: <banner>\r\n\r\n\
@@ -203,9 +204,8 @@ fn inline_parts_are_images_only() {
                   <img src=\"https://t.example/o.gif\">\r\n\
                   --b\r\nContent-Type: application/xhtml+xml\r\nContent-ID: <doc>\r\n\r\n<html/>\r\n--b--\r\n";
     let message = ParsedMessage::parse(source.as_bytes());
-    let mut images: Vec<&str> = message.inline_images().into_keys().collect();
-    images.sort_unstable();
-    assert_eq!(images, ["banner", "logo"]);
+    let images = message.content().body.images;
+    assert_eq!(images.iter().map(|image| image.content_id.as_str()).collect::<Vec<_>>(), ["logo", "banner"]);
     assert!(message.attachments().iter().any(|part| part.content_id() == Some("page")));
 }
 

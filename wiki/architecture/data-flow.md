@@ -9,8 +9,9 @@ sources:
 # Data flow
 
 **อ่าน:** `MailStore` → `*Host::store()` → `view` (ทุก frame ที่ state เปลี่ยน; idle window ไม่วาดอะไร)
-- สิ่งที่ต้องรวมจากหลาย list (All Inboxes, All Mail) คำนวณครั้งเดียวต่อ `MailStore::revision()` ผ่าน `rune::Selector`
-  (`message_list::rows`) ไม่ใช่ทุกแถว
+- แถวของ list (`message_list::rows`) ประกอบครั้งเดียวผ่าน `rune::Selector` ต่อ `MailStore::listing_revision(scope)` ซึ่งขยับเมื่อ
+  สิ่งที่ scope แสดงเปลี่ยน ไม่ใช่เมื่อเมลแค่ถูกอ่านหรือติดธง; สิ่งที่ขึ้นกับการอ่านหรือธงด้วย (ผลค้น, ตัวเลขของแท็บ, Overview) ใช้
+  `MailStore::revision()`. ตัวเลขไม่อ่านถาม store ได้ทุก frame ไม่ต้อง cache ([ความเร็ว](../tooling/speed.md))
 
 **เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply_to_rows` → `App::perform_on_rows` (`MailStore::reach`; ปุ่มของ
 notification: `App::perform_on_rows_unseen`; เมนูของข้อความเดียว:
@@ -29,10 +30,18 @@ notification: `App::perform_on_rows_unseen`; เมนูของข้อค�
 **ส่ง:** composer → `ComposerHost::save_draft` + `send` → `MailStore::queue` (Held) → `App::poll` → `send_due` → disk จด phase →
 `Mailer` (worker) ทำ `Errand` → `Report` + wake → `Report::keep` ใส่ลง store: ขั้นต่อไป, ไปแล้ว (file ใน Sent) หรือล้ม (`Phase`) → `outbox::refresh` (ทุก poll)
 
+**`App::poll` (`app/poll.rs`)** ดูทุกอย่างใหม่ทุก frame เป็นขั้นที่พึ่งขั้นก่อนหน้า: `take_news` (สิ่งที่ thread อื่นและระบบส่งมา; ก่อน sync
+account ที่เพิ่งเพิ่มจึงเริ่มเลย) → `move_mail_on` (sync, ส่ง แล้ว save ก่อนขอ body ใด ๆ เพราะ disk ทำงานตามลำดับ) → `follow_mail` (list,
+sidebar, เมนู, notice, ปฏิทิน) → `refresh_pages` (body, หน้าเมล, reader และ composer ที่ตามมัน)
+- **ปลุกครั้งเดียว** — ท้าย poll `wake_for_next` ตั้ง `NEXT_DUE` ที่เวลาที่เร็วสุดใน `next_due` รายการเดียวของทุกอย่างที่รอนาฬิกา (hold ของ outbox,
+  snooze, sync, เที่ยงคืนของ list, นาทีของปฏิทิน, reminder, notice, …). การปลุกทำอย่างเดียวคือให้ poll อีกรอบ ซึ่งหาเวลาใหม่ทั้งหมดเสมอ
+  key เดียวจึงพอ: ของใหม่ที่ต้องรอเวลาเพิ่มบรรทัดใน `next_due` ไม่ตั้ง wake เอง
+
 **บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
 (write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ
 
-**งานนอก UI thread:** `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →
+**งานนอก UI thread:** งานที่ถามครั้งหนึ่งตอบครั้งหนึ่งใช้ `Workers` (`app/workers.rs`) ซึ่งนับเองว่ามีอะไรยังไม่ถูกรับเข้า (`is_idle`) และ
+ให้งานที่เริ่ม worker ไม่ได้ตอบทางเดียวกัน (`answer`); connection ที่ถือไว้ใช้ `app/serving.rs`. `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ,
   sign-in ที่เริ่มแล้วจบครบ)
@@ -58,7 +67,7 @@ notification: `App::perform_on_rows_unseen`; เมนูของข้อค�
 
 **sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
 (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`, `answer_save`) → `take_changes` (เมลกับ cursor ใน
-transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pass, request หรือการหยุดพักถึงเวลา. session ต่อ server ใน worker เท่านั้น
+transaction เดียว) → view; `Syncs::next_wake` บอกว่า pass, request หรือการหยุดพักถึงเวลาเมื่อไร. session ต่อ server ใน worker เท่านั้น
 **body จาก server:** reader แสดง → disk ไม่มี (`Done::Body(_, Ok(None))`) → `body_missing` → `Downloads::want` → worker
 (`Session::source` + `ParsedMessage::content`) → wake → `poll_sync` (`set_body`/`set_file` → `take_changes` → disk) →
 `Bodies::downloaded` → reader

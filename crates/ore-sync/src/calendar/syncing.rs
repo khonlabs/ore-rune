@@ -208,8 +208,7 @@ impl Syncing {
     /// they gave: the store's calendar on the list, or why it isn't there. Those still being added
     /// are followed on.
     pub fn take_added(&mut self) -> Vec<(String, Result<CalendarId, ServerError>)> {
-        let ended = self.adding.extract_if(.., |adding| adding.ended().is_some());
-        ended.filter_map(|adding| Some((adding.remote().to_owned(), adding.ended()?.clone()))).collect()
+        self.adding.extract_if(.., |adding| adding.ended().is_some()).filter_map(Adding::into_ended).collect()
     }
 
     /// The person asked at `now` when the people of `query` are busy, in place of what they asked
@@ -222,8 +221,7 @@ impl Syncing {
     /// How the last time the person asked when people are busy ended, once it has: what they asked,
     /// and when each is busy or why that isn't known. Given once.
     pub fn take_busy(&mut self) -> Option<(BusyQuery, Result<BusyTimes, ServerError>)> {
-        let finding = self.finding.take_if(|finding| finding.ended().is_some())?;
-        Some((finding.query().clone(), finding.ended()?.clone()))
+        self.finding.take_if(|finding| finding.ended().is_some())?.into_ended()
     }
 
     /// Ends what the person is still waiting on with `why` (each calendar being added, and when
@@ -291,7 +289,7 @@ impl Syncing {
     fn take_subscribed(
         &mut self,
         store: &mut CalendarStore,
-        remote: &str,
+        remote: &String,
         result: Result<Box<Calendar>, ServerError>,
     ) -> Event {
         let (answer, event) = match result {
@@ -302,7 +300,7 @@ impl Syncing {
             }
             Err(error) => (Err(error.clone()), Event::Failed(error)),
         };
-        for adding in self.adding.iter_mut().filter(|adding| adding.remote() == remote) {
+        for adding in self.adding.iter_mut().filter(|adding| adding.is_for(remote)) {
             adding.answered(answer.clone());
         }
         event

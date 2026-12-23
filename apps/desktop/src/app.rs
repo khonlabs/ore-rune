@@ -27,9 +27,12 @@ mod notify;
 mod outbox;
 mod outside;
 mod phone;
+mod poll;
 mod prefs;
 mod quitting;
 mod random;
+#[cfg(test)]
+mod scale;
 mod scenes;
 mod scheduled;
 mod serving;
@@ -40,7 +43,6 @@ mod sync;
 mod unsubscribing;
 mod updates;
 mod wake;
-mod web_pages;
 mod welcome;
 mod workers;
 mod workspace;
@@ -56,7 +58,7 @@ use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, MessageList};
 use ore_feature_outbox::Outbox;
 use ore_feature_overview::Overview;
-use ore_feature_reader::{self as reader, Reader};
+use ore_feature_reader::Reader;
 use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
 use ore_feature_workspace::Workspace;
@@ -65,7 +67,7 @@ use ore_ui::keys::Lead;
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::{Tx, WakeKey, Waker};
+use rune::{Tx, Waker};
 use rune_kit::shell::PaneState;
 
 use accent::ChosenAccent;
@@ -82,7 +84,7 @@ pub(crate) use files::Folders;
 pub(crate) use history::History;
 use history::{Change, ChangeId};
 use icon::Icon;
-use invitations::{Invitations, Wanted};
+use invitations::Invitations;
 use keys::{Keys, Said};
 use layout::Frame;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
@@ -108,13 +110,12 @@ pub(crate) use updates::Demo as DemoUpdates;
 use updates::Updating;
 pub(crate) use updates::{data_dir, quit_for_update, this_copy};
 use wake::Wake;
-use web_pages::WebPages;
 use welcome::Mark;
 
-use crate::shell::{self, MenuBar};
+use crate::shell::MenuBar;
 
 /// Ore's id among the system's apps: where its files are kept is named after it.
-const APP_ID: &str = "com.khonlabs.ore";
+const APP_ID: &str = ore_update::BUNDLE_ID;
 /// The demo as the system knows it: its own app, beside the person's Ore.
 const DEMO_ID: &str = "com.khonlabs.ore.demo";
 
@@ -145,19 +146,6 @@ pub(crate) fn only_instance() -> bool {
     }
     rune::single_instance(APP_ID)
 }
-
-/// The wake that closes a notice once its time is up.
-const NOTICE_DUE: WakeKey = WakeKey::new(1);
-
-/// The wake that keeps a draft once the person has paused typing.
-const DRAFT_DUE: WakeKey = WakeKey::new(2);
-
-/// The wake that asks the servers for what the search field holds once the person has paused
-/// typing.
-const SEARCH_DUE: WakeKey = WakeKey::new(5);
-
-/// The wake as the day ends, when the list's dates count from the next.
-const DATES_DUE: WakeKey = WakeKey::new(8);
 
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
@@ -190,8 +178,6 @@ pub struct App {
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
-    /// The pages the reader shows as their senders laid them out, in web views.
-    pub(crate) web_pages: WebPages,
     /// The invitations the messages the reader shows carry, read and matched to the calendars.
     pub(crate) invitations: Invitations,
     /// The message the rows beside it were last fetched around.
@@ -286,7 +272,7 @@ impl App {
     /// or changes the person's.
     pub fn new() -> Self {
         let web = Arc::new(Web::new());
-        if rune::is_headless() || asks_for_demo() {
+        if cfg!(debug_assertions) && (rune::is_headless() || asks_for_demo()) {
             // Starting clears away the saves cut off as Ore last closed: the demo's folders are its
             // own, for a save under way in the person's own Ore to go on.
             let mut app = Self::demo(web, AppDirs::new(DEMO_ID).as_ref().map(Folders::of));
@@ -367,7 +353,6 @@ impl App {
             calendar: Calendar::new(kept.calendar_view, kept.calendar_choices),
             disk,
             bodies: Bodies::new(web.clone(), wake.clone()),
-            web_pages: WebPages::new(wake.clone()),
             invitations: Invitations::new(format::zone(), wake.clone()),
             nearby: Nearby::default(),
             avatars: Avatars::new(logos, wake.clone()),
@@ -383,13 +368,13 @@ impl App {
             sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
             notifications: Notifications::start(notifier, wake.clone()),
-            phone: Phone::start(dialer, wake.clone()),
+            phone: phone::through(dialer, wake.clone()),
             alerts: Alerts::default(),
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
             assistant: Assistant::new(kept.ai, http.clone(), ai_keys, wake.clone()),
-            unsubscribing: Unsubscribing::new(http, wake.clone()),
+            unsubscribing: unsubscribing::through(http, wake.clone()),
             assistant_panel: ore_feature_assistant::Panel::default(),
             system_language,
             text_scale: kept.text_scale,
@@ -432,111 +417,6 @@ impl App {
     pub(crate) fn setup(&mut self, waker: Waker) {
         self.wake.set(waker);
         self.mark.load(self.wake.waker());
-    }
-
-    /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
-    /// its way, moves each account's syncing on, saves what changed, starts what the window now
-    /// needs, has the icon, the default mail app's row and the menu bar follow, and shows and closes
-    /// notices and moves the calendar on by the clock, `now`. The list moves on screen as what it
-    /// shows does. True when what it shows changed.
-    pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let list = self.list_on_screen();
-        let accented = self.take_accent();
-        self.follow_appearance(tx);
-        let tiles = self.files.transfers().shown();
-        let changed = self.take_disk(tx);
-        let attached = self.take_attached(now);
-        self.take_files(tx);
-        let kept = composer::poll(self, now);
-        match self.dock.next_due() {
-            Some(due) => tx.wake_at_key(DRAFT_DUE, due),
-            None => tx.cancel_wake(DRAFT_DUE),
-        }
-        let mailed = self.take_reports() | self.poll_snoozes(now, tx) | self.poll_unsubscribing();
-        // Before syncing moves on, so an account just added starts at once, and what a click on a
-        // notification asks of a server is asked in this pass.
-        let signed = self.take_signed_in(tx);
-        self.take_keys();
-        self.take_calls();
-        let clicked = self.hear_notifications(tx);
-        let synced = self.poll_sync(tx);
-        let mailed = self.follow_conversation() | self.start_due(now) | mailed;
-        self.wake_for_sync(now, tx);
-        self.wake_for_outbox(now, tx);
-        self.follow_notifications();
-        // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
-        self.save_changes();
-        // After all that changed the outbox and the drafts: a question about one gone closes.
-        let outboxed = ore_feature_outbox::refresh(self);
-        let asked = message_list::refresh(self, now);
-        match message_list::next_due(self) {
-            Some(due) => tx.wake_at_key(SEARCH_DUE, due),
-            None => tx.cancel_wake(SEARCH_DUE),
-        }
-        if let Some(due) = message_list::dates_due(self, now) {
-            tx.wake_at_key(DATES_DUE, due);
-        }
-        let scheduled = self.follow_scheduled(now, tx);
-        if let Some(why) = self.preferences.failure() {
-            self.tell(why);
-        }
-        self.follow_unread();
-        let linked = self.follow_mail_app();
-        let updated = self.poll_updates(now, tx);
-        shell::settle_sidebar(self);
-        let menus = shell::menu_bar(self);
-        self.menu_bar.show(menus);
-        let told = self.notices.poll(now, tx.window_visible());
-        match self.notices.next_due() {
-            Some(due) => tx.wake_at_key(NOTICE_DUE, due),
-            None => tx.cancel_wake(NOTICE_DUE),
-        }
-        let faces = self.refresh_faces() | self.mark.settle();
-        let ticked = self.poll_calendar(now, tx);
-        self.poll_alerts(now, tx);
-        // A conversation asked for as Markdown, or summed up, goes once every body it needs has
-        // come, and a message to translate once its own has.
-        let read = self.refresh_bodies()
-            | self.refresh_web_pages(tx)
-            | reader::poll_transcript(self, tx)
-            | reader::poll_summary(self)
-            | reader::poll_translations(self);
-        // After all that moved what the panes show.
-        self.follow_calendar_pane();
-        // What the reader asks about mail gone meanwhile goes with it: the window's keys wait on it.
-        let closed = reader::follow_store(self);
-        // An answer written under a conversation the reader no longer shows moves on from it.
-        let answers_followed = composer::follow_reader(self);
-        if attached || composer::comes_up(self) {
-            tx.animated();
-        }
-        let quitting = self.follow_quit(now, tx);
-        let assisted = self.poll_assistant(now);
-        self.look_nearby();
-        self.look_up_threads(now, tx);
-        self.move_list(list, tx);
-        read | (self.files.transfers().shown() != tiles)
-            | self.refresh_invitations()
-            | faces
-            | scheduled
-            | changed
-            | attached
-            | kept
-            | closed
-            | answers_followed
-            | mailed
-            | signed
-            | clicked
-            | synced
-            | outboxed
-            | asked
-            | told
-            | linked
-            | updated
-            | ticked
-            | accented
-            | assisted
-            | quitting
     }
 
     /// Takes in what the keychain's worker said: a secret forgotten is listed to forget no more,
@@ -668,35 +548,11 @@ impl App {
             && self.syncs.is_idle()
             && self.sign_ins.is_idle()
             && self.notifications.is_settled()
-            && self.phone.is_settled()
+            && self.phone.is_idle()
             && self.accent_is_settled()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
             && self.updating.as_ref().is_none_or(Updating::is_settled)
             && self.assistant.is_idle()
-    }
-
-    /// Reads the invitations of the messages the reader shows, once their bodies are read, and
-    /// keeps where each stands on the calendars; has the calendars that don't show one yet read
-    /// again.
-    fn refresh_invitations(&mut self) -> bool {
-        let wanted: Vec<Wanted> = reader::shown(self)
-            .into_iter()
-            .filter(|&message| self.bodies.reading(message).document().is_some())
-            .filter_map(|message| self.store.message(message))
-            .filter_map(|message| {
-                let file = message.attachments.invitation()?;
-                Some(Wanted { message: message.id, account: message.account, part: file.part.clone() })
-            })
-            .collect();
-        // The person's as it is now: the calendar's own waits for it to show.
-        let zone = format::zone();
-        let bodies = &self.bodies;
-        let changed =
-            self.invitations.refresh(&mut self.disk, &wanted, &self.calendars, &zone, |message| bodies.keeps(message));
-        for account in self.invitations.take_awaited() {
-            self.await_invitation(account);
-        }
-        changed
     }
 
     /// Carries out `intent`, the person's in the window, on the messages it names and no others
@@ -757,6 +613,13 @@ impl App {
         self.notices.say(Notice::Problem(problem));
         self.told_while_quitting();
     }
+
+    /// Tells the person of each of `problems`.
+    fn tell_all(&mut self, problems: impl IntoIterator<Item = String>) {
+        for problem in problems {
+            self.tell(problem);
+        }
+    }
 }
 
 impl Default for App {
@@ -765,7 +628,8 @@ impl Default for App {
     }
 }
 
-/// Whether this run asks for the demo: `--demo`, in a debug build.
+/// Whether this run asks for the demo: `--demo`, in a debug build. What ships has neither it nor the
+/// [`SCENES`] built on it.
 fn asks_for_demo() -> bool {
     cfg!(debug_assertions) && rune::extra_args().iter().any(|arg| arg == "--demo")
 }

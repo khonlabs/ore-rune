@@ -11,15 +11,12 @@ use crate::json::{self, Fields, Object};
 
 /// `filters` in their column.
 pub(crate) fn column(filters: &[Filter]) -> String {
-    json::text(&Value::Array(filters.iter().map(filter).collect()))
+    json::list_text(filters, filter)
 }
 
 /// The filters a column holds.
 pub(crate) fn read(column: &str) -> Result<Vec<Filter>, Error> {
-    match json::parse(column, "list of filters")? {
-        Value::Array(items) => items.iter().map(filter_of).collect(),
-        _ => Err(Error::Corrupt("a list of filters that isn’t a list".into())),
-    }
+    json::list_of(column, "filter", filter_of)
 }
 
 fn filter(filter: &Filter) -> Value {

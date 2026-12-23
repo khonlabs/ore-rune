@@ -3,14 +3,14 @@
 //! and each needle is looked up as its [`Lookup`] says: where that only narrows the texts down,
 //! each is read and checked. So the database finds just what `BodyTexts` would, in memory.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use ore_core::MessageId;
 use ore_core::search::{BodyHits, IndexText, Lookup, Needle};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::Error;
 use crate::codec::{id, key};
+use crate::{Error, rows};
 
 /// The fewest characters the index of Thai by every three can look up; shorter Thai is read for
 /// in the Thai it keeps.
@@ -24,9 +24,22 @@ const TEXT: &str = "SELECT COALESCE(b.plain, m.preview) FROM message m LEFT JOIN
 const EVERY_TEXT: &str =
     "SELECT m.id, COALESCE(b.plain, m.preview) FROM message m LEFT JOIN body b ON b.message = m.id";
 
-/// Takes `text` as what search reads of `message`, in place of what it read before.
-pub(crate) fn index(connection: &Connection, message: i64, text: &str) -> Result<(), Error> {
-    unindex(connection, message)?;
+/// Has search read each of `messages` anew, or no more where there is no record of it. It is for the end of
+/// a save: before each statement that could be undone by itself, SQLite has an index write out what it
+/// gathered, as a part of its own to be merged with the others later.
+pub(crate) fn read_anew(connection: &Connection, messages: &BTreeSet<i64>) -> Result<(), Error> {
+    for &message in messages {
+        connection.prepare_cached("DELETE FROM search_words WHERE rowid = ?1")?.execute([message])?;
+        connection.prepare_cached("DELETE FROM search_thai WHERE rowid = ?1")?.execute([message])?;
+        if let Some(text) = text(connection, message)? {
+            index(connection, message, &text)?;
+        }
+    }
+    Ok(())
+}
+
+/// Takes `text` as what search reads of `message`, which it has read nothing of.
+fn index(connection: &Connection, message: i64, text: &str) -> Result<(), Error> {
     let indexed = IndexText::of(text);
     connection
         .prepare_cached("INSERT INTO search_words (rowid, words) VALUES (?1, ?2)")?
@@ -39,27 +52,15 @@ pub(crate) fn index(connection: &Connection, message: i64, text: &str) -> Result
     Ok(())
 }
 
-/// Takes `message` out of the indexes: it is gone.
-pub(crate) fn unindex(connection: &Connection, message: i64) -> Result<(), Error> {
-    connection.prepare_cached("DELETE FROM search_words WHERE rowid = ?1")?.execute([message])?;
-    connection.prepare_cached("DELETE FROM search_thai WHERE rowid = ?1")?.execute([message])?;
-    Ok(())
-}
-
 /// Indexes every message's search text: for mail written before the indexes were.
 pub(crate) fn index_all(connection: &Connection) -> Result<(), Error> {
-    let mut every = connection.prepare(EVERY_TEXT)?;
-    let mut rows = every.query([])?;
-    while let Some(row) = rows.next()? {
-        index(connection, row.get(0)?, &row.get::<_, String>(1)?)?;
-    }
-    Ok(())
+    rows::each(connection, EVERY_TEXT, |row| index(connection, row.get(0)?, &row.get::<_, String>(1)?))
 }
 
 /// What search reads of `message`: its body's plain text, or its preview while it has none.
 /// `None` for a message there is no record of.
-pub(crate) fn text(connection: &Connection, message: MessageId) -> Result<Option<String>, Error> {
-    Ok(connection.prepare_cached(TEXT)?.query_row([key(message.0)?], |row| row.get(0)).optional()?)
+pub(crate) fn text(connection: &Connection, message: i64) -> Result<Option<String>, Error> {
+    Ok(connection.prepare_cached(TEXT)?.query_row([message], |row| row.get(0)).optional()?)
 }
 
 /// The messages whose search text holds each of `needles`.
@@ -116,38 +117,25 @@ fn checked(
     let mut holding = HashSet::new();
     match narrowed {
         Some(narrowed) => {
-            let mut text = connection.prepare_cached(TEXT)?;
             for message in narrowed {
-                let mut rows = text.query([key(message.0)?])?;
-                if let Some(row) = rows.next()?
-                    && needle.is_in(&row.get::<_, String>(0)?)
-                {
+                if text(connection, key(message.0)?)?.is_some_and(|text| needle.is_in(&text)) {
                     holding.insert(message);
                 }
             }
         }
-        None => {
-            let mut every = connection.prepare_cached(EVERY_TEXT)?;
-            let mut rows = every.query([])?;
-            while let Some(row) = rows.next()? {
-                if needle.is_in(&row.get::<_, String>(1)?) {
-                    holding.insert(MessageId(id(row.get(0)?)?));
-                }
+        None => rows::each(connection, EVERY_TEXT, |row| {
+            if needle.is_in(&row.get::<_, String>(1)?) {
+                holding.insert(MessageId(id(row.get(0)?)?));
             }
-        }
+            Ok(())
+        })?,
     }
     Ok(holding)
 }
 
 /// The messages a query of `sql` on `parameter` gives the rowids of.
 fn found(connection: &Connection, sql: &str, parameter: &str) -> Result<HashSet<MessageId>, Error> {
-    let mut query = connection.prepare_cached(sql)?;
-    let mut rows = query.query([parameter])?;
-    let mut messages = HashSet::new();
-    while let Some(row) = rows.next()? {
-        messages.insert(MessageId(id(row.get(0)?)?));
-    }
-    Ok(messages)
+    connection.prepare_cached(sql)?.query_and_then([parameter], |row| Ok(MessageId(id(row.get(0)?)?)))?.collect()
 }
 
 /// `words` as a full-text query for them one after another, the last whole or, when `prefix`,

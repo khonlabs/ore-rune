@@ -30,6 +30,7 @@ mod calendar;
 mod chats;
 mod codec;
 mod deeds;
+mod drafts;
 mod enclosures;
 mod filters;
 mod formattings;
@@ -39,9 +40,9 @@ mod load;
 mod logos;
 mod mutes;
 mod outbox;
-mod pictures;
 mod private;
 mod requests;
+mod rows;
 mod save;
 mod schema;
 mod scrub;
@@ -61,12 +62,17 @@ use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
 use ore_core::{Body, Changes, MessageId, Queued, Saved};
 use rusqlite::Connection;
+use rusqlite::config::DbConfig;
 
 pub use calendar::Unreadable;
 use holding::Hold;
 
 /// How long a write waits on another program holding the file (a backup, say) before it fails.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How many statements are kept ready to run again: more than there are, for each message a save writes
+/// takes dozens.
+const STATEMENTS: usize = 256;
 
 /// The mail database: a file, or memory for a run that keeps nothing.
 pub struct Database {
@@ -109,6 +115,10 @@ impl Database {
         // over: a removed account's mail is gone from this computer ([`Database::scrub`]).
         connection.pragma_update(None, "secure_delete", true)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
+        connection.set_prepared_statement_cache_capacity(STATEMENTS);
+        // Each is planned once, whatever values it is given: else SQLite makes it anew from its text each time
+        // it is run again, for a plan that might suit the new ones better.
+        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         schema::migrate(&mut connection)?;
         Ok(Self { connection, _hold: hold })
     }
@@ -183,7 +193,7 @@ impl Database {
     /// saved: for an [excerpt](ore_core::search::excerpt) of where a search found it. `None` for
     /// a message that isn't saved.
     pub fn search_text(&self, message: MessageId) -> Result<Option<String>, Error> {
-        search::text(&self.connection, message)
+        search::text(&self.connection, codec::key(message.0)?)
     }
 
     /// What an earlier run learned of `domain`'s logo; `None` when nothing was.

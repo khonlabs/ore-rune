@@ -15,12 +15,9 @@ use std::time::Duration;
 
 use ore_core::{Phase, Stage, display_subject};
 use ore_feature_composer::{self as composer, Quit};
-use rune::{QuitReason, QuitResponse, Tx, WakeKey};
+use rune::{QuitReason, QuitResponse, Tx};
 
 use super::App;
-
-/// The wake that has the window say what quitting waits for.
-const QUIT_DUE: WakeKey = WakeKey::new(13);
 
 /// How long quitting waits before it says what for, in seconds.
 const QUIET_SECS: f64 = 1.0;
@@ -65,8 +62,6 @@ pub(crate) enum Event {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Effect {
     None,
-    /// Look again at this time.
-    LookAt(f64),
     /// Go on quitting.
     GoOn,
     /// Call quitting off.
@@ -81,8 +76,7 @@ impl Quitting {
                 (Self::Saying, Effect::None)
             }
             (Self::No | Self::Failed, Event::Asked { unfinished: true, now }) => {
-                let says_at = now + QUIET_SECS;
-                (Self::Waiting { says_at }, Effect::LookAt(says_at))
+                (Self::Waiting { says_at: now + QUIET_SECS }, Effect::None)
             }
             (Self::Now, Event::Asked { .. }) => (Self::Now, Effect::GoOn),
             (_, Event::Asked { unfinished: false, .. })
@@ -104,6 +98,11 @@ impl Quitting {
     /// Whether Ore waits to quit.
     pub(super) fn is_waiting(self) -> bool {
         matches!(self, Self::Waiting { .. } | Self::Saying)
+    }
+
+    /// When the window says what Ore waits for, by its clock, while it is quiet about it.
+    pub(super) fn says_at(self) -> Option<f64> {
+        if let Self::Waiting { says_at } = self { Some(says_at) } else { None }
     }
 
     /// Whether the window says what Ore waits for.
@@ -143,12 +142,12 @@ impl App {
         // No one is left to take back what is held.
         self.send_held();
         let event = Event::Asked { unfinished: !self.unfinished().is_empty(), now: tx.clock() };
-        match self.quitting.step(event) {
-            Effect::GoOn => return QuitResponse::Quit,
-            Effect::LookAt(at) => tx.wake_at_key(QUIT_DUE, at),
-            Effect::None | Effect::CallOff => {}
+        if self.quitting.step(event) == Effect::GoOn {
+            return QuitResponse::Quit;
         }
         self.close_settings();
+        // A window out of sight draws no frame for this, to look at what is due.
+        self.wake_for_next(tx.clock(), tx);
         QuitResponse::Defer
     }
 
@@ -182,7 +181,6 @@ impl App {
     fn step_quitting(&mut self, event: Event, tx: &mut Tx) {
         match self.quitting.step(event) {
             Effect::None => {}
-            Effect::LookAt(at) => tx.wake_at_key(QUIT_DUE, at),
             Effect::GoOn => tx.request_quit(),
             Effect::CallOff => tx.cancel_quit(),
         }

@@ -47,9 +47,8 @@ impl App {
 
     /// The way to each server and calendar service may have opened again at `now`.
     pub(super) fn reconnect(&mut self, now: Timestamp) {
-        for problem in self.syncs.reconnect(&mut self.store, &mut self.calendars, now) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.reconnect(&mut self.store, &mut self.calendars, now);
+        self.tell_all(problems);
     }
 }
 

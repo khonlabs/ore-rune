@@ -11,15 +11,12 @@ use crate::json::{self, Fields, Object};
 
 /// `sorted` in their column.
 pub(crate) fn column(sorted: &[SortedSender]) -> String {
-    json::text(&Value::Array(sorted.iter().map(sender).collect()))
+    json::list_text(sorted, sender)
 }
 
 /// The senders a column holds.
 pub(crate) fn read(column: &str) -> Result<Vec<SortedSender>, Error> {
-    match json::parse(column, "list of sorted senders")? {
-        Value::Array(items) => items.iter().map(sender_of).collect(),
-        _ => Err(Error::Corrupt("a list of sorted senders that isn’t a list".into())),
-    }
+    json::list_of(column, "sorted sender", sender_of)
 }
 
 fn sender(sender: &SortedSender) -> Value {

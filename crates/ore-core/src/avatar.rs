@@ -10,9 +10,9 @@
 //! found to have none [`LACKING_MAX_AGE`] ago, and when the web couldn't be reached
 //! [`UNREACHED_RETRY`] ago. A logo asked for again that doesn't come leaves the old one in place.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
+use foldhash::HashMap;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::MailStore;

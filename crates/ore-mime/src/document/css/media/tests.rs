@@ -113,7 +113,6 @@ fn nested_media_hold_where_both_do() {
     let window = |scheme, width| Window { scheme, width: Px::new(width) };
     assert!(both.holds(window(ColorScheme::Dark, 400.0)));
     assert!(!both.holds(window(ColorScheme::Light, 400.0)) && !both.holds(window(ColorScheme::Dark, 800.0)));
-    assert!(dark.holds_at_any_width(ColorScheme::Dark) && !both.holds_at_any_width(ColorScheme::Dark));
     assert!(Media::of("(prefers-color-scheme: light)").within(&dark).never());
     assert!(!Media::ALL.never());
 }

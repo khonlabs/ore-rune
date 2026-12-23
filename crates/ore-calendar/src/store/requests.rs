@@ -215,17 +215,6 @@ impl CalendarStore {
         true
     }
 
-    /// Takes back changes their services haven't heard of, or refused: all of them, or none when
-    /// one may be with its service or a later change waits on one ([`droppable`](Self::droppable)).
-    pub fn cancel(&mut self, ids: &[RequestId]) -> bool {
-        let droppable = self.droppable(ids.iter().copied());
-        let all = ids.iter().all(|id| droppable.contains(id));
-        if all {
-            droppable.into_iter().rev().for_each(|id| self.drop_request(id));
-        }
-        all
-    }
-
     /// The requests made to `account`'s calendars, in the order they were made.
     fn requests_of(&self, account: AccountId) -> impl Iterator<Item = &Request> {
         self.requests.values().filter(move |request| {

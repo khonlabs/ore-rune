@@ -17,6 +17,7 @@ use crate::{
 };
 
 use super::filing;
+use super::index::Shelf;
 
 /// What becomes of the mail filed in a mailbox, and of what is yet to be filed there, as the account's
 /// server lists its mailboxes anew. Of a mailbox where neither changes, there is nothing to say.
@@ -123,7 +124,7 @@ impl MailStore {
         self.mailboxes.extend(after);
         self.sort_mailboxes();
         for &id in &gone {
-            self.index.forget_mailbox(id);
+            self.index.forget(Shelf::Mailbox(id));
         }
         for id in affected {
             self.settle(organization, id, &fates);

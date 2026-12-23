@@ -9,7 +9,8 @@ use ore_calendar::calendar::edit::CalendarEdit;
 use ore_calendar::calendar::{Calendar, CalendarId, Palette};
 use ore_calendar::event::Reminders;
 use ore_calendar::intent::CalendarIntent;
-use ore_ui::{icons, space, widgets};
+use ore_ui::widgets::{self, Answer, Confirm};
+use ore_ui::{icons, space};
 use rune::{El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, IconButton, IconButtonVariant, Kit, Select, SelectAppearance, SelectOption,
@@ -300,31 +301,19 @@ fn footer<H: CalendarHost>(calendar: &Calendar, k: &Kit) -> El {
         )
 }
 
-/// Whether to take `calendar` off its account's list, asked over the sheet. Keeping it is the
-/// default.
+/// Whether to take `calendar` off its account's list, asked over the sheet.
 fn confirm_removal<H: CalendarHost>(calendar: &Calendar, k: &Kit, layer: &mut Vec<El>) {
     let said = "It’s taken off this account’s calendar list everywhere, on the web and your other devices too. \
                 You can add it again by its ID.";
-    let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Neutral)
-        .on_press(back::<H>)
-        .build(k)
-        .key(format!("{KEY}-remove-cancel"))
-        .default_button()
-        .autofocus();
-    let remove = Button::new("Remove Calendar")
-        .variant(ButtonVariant::Danger)
-        .on_press(remove::<H>)
-        .build(k)
-        .key(format!("{KEY}-remove-confirm"));
-    let title = widgets::dialog_title(&format!("Remove “{}”?", calendar.title()));
-    Dialog::new(format!("{KEY}-removal"), title)
-        .child(widgets::dialog_text(k, said))
-        .footer(row().gap(space::SM).child(cancel).child(remove))
-        .fit()
-        .open(true)
-        .on_close(back::<H>)
-        .build(k, layer);
+    Confirm {
+        key: &format!("{KEY}-removal"),
+        title: widgets::dialog_title(&format!("Remove “{}”?", calendar.title())),
+        body: Some(widgets::dialog_text(k, said)),
+        go: Answer { says: "Remove Calendar", key: &format!("{KEY}-remove-confirm"), variant: ButtonVariant::Danger },
+        stay: Answer { says: "Cancel", key: &format!("{KEY}-remove-cancel"), variant: ButtonVariant::Neutral },
+        stay_first: true,
+    }
+    .build(k, remove::<H>, |host: &mut H, _: &mut Tx| back(host), layer);
 }
 
 #[cfg(test)]

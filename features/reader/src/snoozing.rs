@@ -9,8 +9,8 @@
 use ore_core::later::Snooze;
 use ore_core::{Action, MailIntent, Message, MessageId};
 use ore_ui::{Scheme, format, icons};
-use rune::{El, PointerPress, Tx, el};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune::{El, PointerPress, el};
+use rune_kit::{Kit, Menu, MenuItem};
 
 use crate::triage::{self, Command, Extent};
 use crate::{Asking, ReaderHost, newest_first};
@@ -23,20 +23,8 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Opt
     }
     let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
     let open = matches!(host.reader().asking, Some(Asking::Snooze));
-    let mut trigger = IconButton::new(&icons::CLOCK)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Snooze…")
-        .help("Snooze…")
-        .on_press(|host: &mut H| host.reader_mut().asking = Some(Asking::Snooze));
-    if let Some(hint) = triage::keys(Command::Snooze).hint(host.single_keys()) {
-        trigger = trigger.shortcut(hint);
-    }
-    let menu = Menu::new("reader-snooze")
-        .label("Snooze until")
-        .group_label("Snooze until")
-        .trigger(trigger.build(k).key("reader-snooze"))
-        .open(open)
-        .on_close(triage::dismiss::<H>);
+    let menu = triage::menu(host, ("snooze", &icons::CLOCK, "Snooze…", Command::Snooze), "Snooze until", open, k)
+        .group_label("Snooze until");
     Some(items::<H>(&ids, Extent::Rows, "snooze").into_iter().fold(menu, Menu::item))
 }
 
@@ -74,9 +62,9 @@ pub(crate) fn items<H: ReaderHost>(messages: &[MessageId], extent: Extent, prefi
             MenuItem::new(snooze.title())
                 .key(format!("reader-{prefix}-{}", key(snooze)))
                 .description(format::coming(until, now))
-                .on_select_tx(move |host: &mut H, tx: &mut Tx| {
+                .on_select(move |host: &mut H| {
                     triage::dismiss(host);
-                    extent.apply(host, intent.clone(), tx);
+                    extent.apply(host, intent.clone());
                 })
         })
         .collect()

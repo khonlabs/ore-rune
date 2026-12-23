@@ -1,0 +1,68 @@
+---
+sources:
+  - Cargo.toml
+  - apps/desktop/Cargo.toml
+  - scripts/release/linux.sh
+  - scripts/release/macos.sh
+---
+
+# ขนาดของแอป
+
+เกี่ยวข้อง: [Release](release.md), [Bump Rune](rune.md), [อัปเดต Ore](../app/updates.md)
+
+ผู้ใช้โหลด Ore ทั้งไฟล์ใหม่ทุกครั้งที่อัปเดต ขนาดจึงเป็นค่าใช้จ่ายที่จ่ายซ้ำ ไม่ใช่แค่ตอนติดตั้ง. วัดบน Linux x86_64 (2026-12-23):
+
+| | ก่อน (`5780425`) | หลัง |
+| --- | --- | --- |
+| `ore` ที่ส่งให้ผู้ใช้ | 69.5 MB | 53.8 MB |
+| บีบแล้ว (deflate) | 32.7 MB | 26.0 MB |
+
+## ขนาดประกอบจากอะไร
+
+ราวครึ่งหนึ่งของไฟล์คือโค้ดและข้อมูลของ Rune (ราว 27 MB) โค้ดของ Ore เองมีราว 7 MB: ตัดบรรทัดใน Ore ช่วยให้อ่านง่ายขึ้น แต่แทบไม่ทำให้แอปเล็กลง. ก้อนข้อมูลที่ใหญ่ที่สุดคือ shader
+ของ Vulkan ใน `rune-gpu` (1.5 MB) และฟอนต์ Inter สามน้ำหนัก (0.6 MB) ซึ่งใช้ทั้งคู่. ตารางสำหรับ unwind เมื่อ panic มีราว 5.4 MB
+
+## อะไรทำให้มันเล็ก
+
+- **`opt-level = "s"`** ใน `[profile.release]` ที่ลดได้ส่วนใหญ่มาจากตรงนี้ เพราะโค้ดส่วนใหญ่ทำงานครั้งเดียวต่อการกดหนึ่งครั้ง ไม่ได้วนในลูป.
+  `aws-lc-sys` เห็น `"s"` แล้ว build แบบเล็กของมันเอง (`OPENSSL_SMALL`: ตารางของ elliptic curve เล็กลง ไม่มี AES-GCM แบบ AVX-512) เหลือราว 1 MB; เข้ารหัสช้าลง
+  (ไม่ได้วัด) แต่เวลาของการต่อ server เกือบทั้งหมดคือรอ network
+- **`lto = "fat"`, `codegen-units = 1`** ทิ้งโค้ดที่ไม่มีใครเรียกข้าม crate และ **`strip = "symbols"`** เอาชื่อ function ออก (13 MB) script ของ release จึงไม่ต้อง strip เอง
+- **feature ของ Rune** เลือกทีละตัวใน root `Cargo.toml` แทน default: ไม่มีวิดีโอ เสียง PDF และ browser. LTO ทิ้งส่วนใหญ่ของมันอยู่แล้ว จึงได้คืนแค่ราว 0.3 MB แต่
+  ไม่ต้อง compile
+- **feature `tools`** ของ `ore-desktop` (`--snap`, `--tree` และที่เหลือของ `rune/devtools`) เปิดไว้สำหรับคนที่ทำ Ore; script ของ release build ด้วย
+  `--no-default-features`. demo และ scene มีเฉพาะ debug build
+
+## อะไรที่ยัง build ให้เร็ว
+
+`[profile.release.package.*]` ที่ `opt-level = 3` คือสิ่งที่วนในลูปแน่น: ชุดที่ Rune เลือกให้แอปของมันเอง (วาดด้วย CPU, จัดวาง, การเคลื่อนไหว, SVG, shape ตัวอักษร), SQLite, `ore-layout` และ
+`ore-core` ซึ่งไล่ดูเมลทั้งหมด. วัดด้วย `scale` (`apps/desktop/src/app/scale.rs`, 50,000 ฉบับ, ms ที่ดีที่สุดจากสามรอบ):
+
+| | ทุกอย่างที่ 3 | `"s"` ไม่มี `ore-core` | `"s"` กับ `ore-core` ที่ 3 |
+| --- | --- | --- | --- |
+| รับเมลเข้า | 486 | 547 | 491 |
+| เปิดหน้าต่าง | 613 | 717 | 659 |
+| เปิด mailbox อื่น | 58.2 | 75.6 | 60.7 |
+| เลื่อน list | 5.8 | 4.7 | 4.8 |
+| เมลถัดไป | 49.5 | 41.5 | 40.7 |
+
+คอลัมน์แรกคือ `5780425` ซึ่งใช้ Rune ตัวเก่า: ที่เลื่อนและเปลี่ยนเมลเร็วขึ้นมาจาก Rune ตัวใหม่. `ore-core` ที่ 3 ทำให้ไฟล์ใหญ่ขึ้น 0.4 MB; `ore-store` ที่ 3 ได้คืนแค่ 5 ms จาก 130 ms ตอนอ่านไฟล์ จึงไม่ได้อยู่ในชุด.
+ก่อนเพิ่ม crate เข้าชุดนี้ให้วัดแบบเดียวกัน: `cargo test --profile release-quick -p ore-desktop scale -- --ignored --nocapture`
+
+## วัดอย่างไร
+
+```sh
+cargo install cargo-bloat --locked
+CARGO_PROFILE_RELEASE_STRIP=none cargo bloat --release -p ore-desktop --bin ore --no-default-features --crates
+```
+
+ไม่มี `STRIP=none` มันไม่เห็นชื่ออะไรเลย. ไม่ใส่ `--crates` จะได้ทีละ function. ขนาดที่ผู้ใช้ได้จริงคือไฟล์หลัง `strip` และ script ของ release พิมพ์ขนาดของไฟล์ดาวน์โหลดทุกครั้ง
+
+## ที่คิดแล้วไม่ทำ
+
+- **`panic = "abort"`** ได้ราว 5 MB แต่ outbox (`apps/desktop/src/app/outbox.rs`) และ Rune รับ panic ไว้เพื่อทำงานต่อ: การส่งที่ล้มต้องไม่พาทั้งแอปล้มไปกับ draft ที่เปิดอยู่
+- **รวม function ที่เหมือนกันตอน link** (`--icf=all` ของ lld) ได้ 0.5 MB และ `--icf=safe` ไม่ได้เลย ไม่คุ้มกับ flag เฉพาะ platform
+- **ตัด WGSL compiler ของ Rune** (0.6 MB) Rune มี shader ที่ compile ไว้แล้ว แต่เราลองกับการ์ดจอทุกแบบไม่ได้ว่าไม่มีตัวไหนต้องใช้มัน
+- **`ring` แทน `aws-lc`** ได้คืนไม่ถึง 1 MB และทิ้งตัวที่ rustls ใช้เป็นหลัก
+- **relocation แบบบีบ** (`-z pack-relative-relocs`) ได้ไม่เกิน 1.4 MB แต่ต้องมี glibc 2.36 ขณะที่ Ore รองรับ 2.35
+- **`rune::credentials` แทน `keyring`** ที่เก็บรหัสผ่านต้องอ่านของที่ผู้ใช้เก็บไว้แล้วได้ ขนาดที่ได้คืนเล็กเกินกว่าจะเสี่ยง

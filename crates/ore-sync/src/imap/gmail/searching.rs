@@ -11,19 +11,18 @@ use std::collections::HashSet;
 use ore_core::server_search::SearchArea;
 use ore_core::thread_search::related;
 use ore_core::{
-    ChangeSet, Header, RemoteMailboxId, SearchHits, SearchPage, ServerError, ServerSearch, SyncCursor, SyncScope,
-    ThreadSearch,
+    ChangeSet, RemoteMailboxId, SearchHits, SearchPage, ServerError, ServerSearch, SyncCursor, SyncScope, ThreadSearch,
 };
 use ore_imap::SearchKey;
 
-use super::super::link::{Choose, Dial, Link};
-use super::super::names::Name;
-use super::super::searching::{Looked, Place, Synced, read_token, search_in};
-use super::super::threads::{MOST, key};
+use super::super::link::{Dial, Link};
+use super::super::searching::{Looked, Place, Synced, find, search_in};
+use super::super::threads::{key, newest_lacked};
 use super::cursor::AccountCursor;
 use super::places::{Folder, Places};
 use super::reading::{list, thread_of};
 use crate::gmail::query::words;
+use crate::searching::read_token;
 
 /// One page of what Gmail finds for `search`, each folder's hits to `found` as soon as they are
 /// read.
@@ -46,9 +45,9 @@ pub(super) fn search<D: Dial>(
         parts.push((looked(folder, mailbox, within), None));
     }
     if let Some(token) = &search.after {
-        let places_left = read_token(token)?;
+        let left: Vec<Place> = read_token(token)?;
         parts.retain_mut(|(looked, place)| {
-            *place = places_left.iter().find(|left| left.mailbox == looked.mailbox).cloned();
+            *place = left.iter().find(|left| left.mailbox == looked.mailbox.as_str()).cloned();
             place.is_some()
         });
     }
@@ -101,26 +100,9 @@ pub(super) fn search_thread<D: Dial>(
         return Ok(Vec::new());
     };
     let Some(all_mail) = places.of_folder(Folder::All).cloned() else { return Ok(Vec::new()) };
-    let selected = link.select(&all_mail, Choose::Afresh)?;
-    let validity = selected.uid_validity;
-    let unread_from = match synced(thread.cursors.get(&SyncScope::Account), Folder::All, &all_mail) {
-        // Read under UIDs that no longer hold, or in words this session doesn't write: sync reads
-        // it anew before anything in it is named.
-        Synced::To { validity: read_under, .. } if read_under != validity => return Ok(Vec::new()),
-        Synced::Unreadable => return Ok(Vec::new()),
-        Synced::To { next, .. } => Some(next),
-        Synced::Never => None,
-    };
-    let mut uids = link.run(|client| client.uid_search_keys(std::slice::from_ref(&key)))?.uids;
-    uids.sort_unstable_by(|a, b| b.cmp(a));
-    uids.dedup();
-    let lacked: Vec<u32> = uids
-        .into_iter()
-        .filter(|&uid| unread_from.is_none_or(|next| uid < next))
-        .filter(|&uid| !thread.known.contains(&Name::new(&all_mail, validity, uid).reference()))
-        .take(MOST)
-        .collect();
-    let mut upserts: Vec<Header> = list(link, places, Folder::All, &all_mail, validity, &lacked)?;
+    let synced = synced(thread.cursors.get(&SyncScope::Account), Folder::All, &all_mail);
+    let found = find(link, &all_mail, synced, &[key], &thread.known)?;
+    let mut upserts = list(link, places, Folder::All, &all_mail, found.validity, &newest_lacked(&found))?;
     if gmails.is_none() {
         let kept: HashSet<_> =
             related(upserts.clone(), &thread.message_ids).into_iter().map(|header| header.reference).collect();

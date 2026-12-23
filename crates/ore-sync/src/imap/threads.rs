@@ -11,9 +11,10 @@ use ore_core::thread_search::related;
 use ore_core::{ChangeSet, Header, RemoteMailboxId, RemoteRef, ServerError, SyncScope, ThreadSearch};
 use ore_imap::SearchKey;
 
-use super::link::{Choose, Dial, Link};
-use super::names::{Cursor, Name};
+use super::link::{Dial, Link};
+use super::names::Cursor;
 use super::reading::list;
+use super::searching::{Found, Synced, find};
 use crate::session::mailbox_scopes;
 
 /// How many of the conversation's ids the server is asked for: the first, which each answer
@@ -25,7 +26,7 @@ const SEARCHED_IDS: usize = 4;
 const FIELDS: [&str; 3] = ["Message-ID", "In-Reply-To", "References"];
 
 /// The most of a mailbox's finds listed, its newest.
-pub(super) const MOST: usize = 50;
+const MOST: usize = 50;
 
 /// What the server has of `thread` that Ore lacks: a change set for each mailbox it was found in.
 pub(super) fn search_thread<D: Dial>(link: &mut Link<D>, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
@@ -98,26 +99,14 @@ fn search_mailbox<D: Dial>(
     key: &SearchKey,
     mailbox: &RemoteMailboxId,
 ) -> Result<Vec<Header>, ServerError> {
-    let selected = link.select(mailbox, Choose::Afresh)?;
-    let validity = selected.uid_validity;
-    let unread_from = match thread.cursors.get(&SyncScope::Mailbox(mailbox.clone())).map(Cursor::of) {
-        // Read under UIDs that no longer hold, or in words this session doesn't write: sync reads
-        // it anew before anything in it is named.
-        Some(Some(cursor)) if cursor.validity != validity => return Ok(Vec::new()),
-        Some(None) => return Ok(Vec::new()),
-        Some(Some(cursor)) => Some(cursor.next),
-        None => None,
-    };
-    let mut uids = link.run(|client| client.uid_search_keys(&[key.clone(), SearchKey::Undeleted]))?.uids;
-    uids.sort_unstable_by(|a, b| b.cmp(a));
-    uids.dedup();
-    let lacked: Vec<u32> = uids
-        .into_iter()
-        .filter(|&uid| unread_from.is_none_or(|next| uid < next))
-        .filter(|&uid| !thread.known.contains(&Name::new(mailbox, validity, uid).reference()))
-        .take(MOST)
-        .collect();
-    list(link, mailbox, validity, &lacked)
+    let synced = Synced::of(thread.cursors.get(&SyncScope::Mailbox(mailbox.clone())).map(Cursor::of));
+    let found = find(link, mailbox, synced, &[key.clone(), SearchKey::Undeleted], &thread.known)?;
+    list(link, mailbox, found.validity, &newest_lacked(&found))
+}
+
+/// The newest [`MOST`] of what was `found` that Ore lacks.
+pub(super) fn newest_lacked(found: &Found) -> Vec<u32> {
+    found.uids.iter().filter(|(_, known)| !known).map(|&(uid, _)| uid).take(MOST).collect()
 }
 
 #[cfg(test)]

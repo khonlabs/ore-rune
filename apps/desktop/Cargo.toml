@@ -17,6 +17,10 @@ path = "src/main.rs"
 test = false
 
 [features]
+default = ["tools"]
+# What looking at Ore while working on it takes: `--snap`, `--tree` and the rest of Rune's flags in a
+# debug build, and what its tests read of a window. A release leaves it out.
+tools = ["rune/devtools"]
 # `rune dev` live function-body patching.
 hot = ["rune/hot"]
 
@@ -43,7 +47,6 @@ ore-oauth.workspace = true
 ore-sync.workspace = true
 ore-ui.workspace = true
 ore-update.workspace = true
-ore-webview.workspace = true
 # The system's own Save dialog.
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit.workspace = true

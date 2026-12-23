@@ -99,11 +99,7 @@ impl Platform for Refused {
 }
 
 fn refusing(waker: Waker) -> UpdaterService {
-    let copy = Copy {
-        bundle_id: "com.khonlabs.ore".to_owned(),
-        version: VERSION.to_owned(),
-        updates: std::env::temp_dir().join("ore-test-updates"),
-    };
+    let copy = Copy { version: VERSION.to_owned(), updates: std::env::temp_dir().join("ore-test-updates") };
     let approve: QuitRequester = Arc::new(|_, reply| reply(QuitDecision::Approved));
     ore_update::start_with(&copy, Box::new(|| Some(Arc::new(Refused) as Arc<dyn Platform>)), approve, waker)
 }

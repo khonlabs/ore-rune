@@ -10,7 +10,7 @@ use crate::{add_file, add_source, reads_file};
 /// The panel open on the conversation that came with `name`, a file of the demo's.
 fn chatting_about(name: &str) -> (Runtime<Host>, GivenFile) {
     let store = fixture::demo();
-    let all = store.messages_in(Scope::AllMail).to_vec();
+    let all = store.messages_in(Scope::AllMail);
     let file = offered(&store, all).into_iter().find(|file| file.name == name).expect("the demo carries the file");
     let mut rt = window(Selection::One(file.message), Offer::Ready);
     click(&mut rt, "assistant-button");
@@ -49,7 +49,7 @@ fn a_file_of_the_conversation_is_added_with_one_press_and_goes_with_what_is_aske
 #[test]
 fn a_file_is_added_from_its_own_menu_with_the_panel_closed() {
     let store = fixture::demo();
-    let all = store.messages_in(Scope::AllMail).to_vec();
+    let all = store.messages_in(Scope::AllMail);
     let file = offered(&store, all).into_iter().next().expect("the demo carries files");
     let mut rt = window(Selection::One(file.message), Offer::Ready);
     assert!(reads_file(&rt.state, file.message, &file.part));
@@ -66,7 +66,7 @@ fn a_file_is_added_from_its_own_menu_with_the_panel_closed() {
 #[test]
 fn a_file_no_model_is_given_is_not_offered_nor_is_any_while_the_assistant_isnt_ready() {
     let store = fixture::demo();
-    let all = store.messages_in(Scope::AllMail).to_vec();
+    let all = store.messages_in(Scope::AllMail);
     let file = offered(&store, all).into_iter().next().expect("the demo carries files");
     let mut unready = window(Selection::One(file.message), Offer::Unready);
     assert!(!reads_file(&unready.state, file.message, &file.part));

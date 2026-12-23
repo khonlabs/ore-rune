@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 
+use super::index::order_key;
 use crate::{
     Action, MailIntent, MailStore, MailboxId, MailboxRole, Message, MessageId, Organization, StoreError, ThreadId,
 };
@@ -76,9 +77,22 @@ impl MailStore {
 
     /// The snoozed messages, newest first.
     pub(super) fn snoozed(&self) -> Vec<MessageId> {
-        let mut ids = self.index.kept(&self.messages, &self.account_ids());
-        ids.retain(|id| self.snoozes.contains_key(id));
-        ids
+        let mut snoozed: Vec<&Message> = self.snoozed_shown().collect();
+        snoozed.sort_by_key(|message| order_key(message));
+        snoozed.into_iter().map(|message| message.id).collect()
+    }
+
+    pub(super) fn unread_snoozed(&self) -> impl Iterator<Item = &Message> {
+        self.snoozed_shown().filter(|message| !message.is_read())
+    }
+
+    /// Whether Snoozed shows `message`: snoozed, and not thrown away.
+    pub(super) fn shows_snoozed(&self, message: &Message) -> bool {
+        self.snoozes.contains_key(&message.id) && !self.is_discarded(message)
+    }
+
+    fn snoozed_shown(&self) -> impl Iterator<Item = &Message> {
+        self.snoozes.keys().filter_map(|id| self.message(*id)).filter(|message| self.shows_snoozed(message))
     }
 
     /// Snoozes message `id` until `until`, or ends its snooze.

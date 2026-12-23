@@ -5,51 +5,53 @@
 
 use std::ops::Range;
 
-use ore_core::MessageId;
 use ore_ui::format::Period;
 use ore_ui::space;
 use rune::{El, row, text};
 use rune_kit::Kit;
 
-/// A line of the list: a period's header, or a row.
+/// A line of the list: a period's header, or a row, by its place among the rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Line {
     Header(Period),
-    Row(MessageId),
+    Row(usize),
 }
 
-/// The list's lines, and which of them are headers.
+/// How the list's rows lie under their headers.
 #[derive(Debug, Default)]
 pub(crate) struct Lines {
-    lines: Vec<Line>,
-    /// Where each header stands among the lines, in order.
+    /// How many rows there are.
+    rows: usize,
+    /// The period each header names, in order.
+    periods: Vec<Period>,
+    /// Where each header stands among the lines.
     headers: Vec<usize>,
 }
 
 impl Lines {
-    /// `rows`, newest first, each run of them that `period` puts in one period under its header.
-    /// A row whose period isn't to be had stays under the header before it.
-    pub(crate) fn of(rows: &[MessageId], period: impl Fn(MessageId) -> Option<Period>) -> Self {
-        let mut lines = Self { lines: Vec::with_capacity(rows.len() + HEADERS_EXPECTED), headers: Vec::new() };
-        let mut headed: Vec<Period> = Vec::new();
-        for &row in rows {
-            // Newest first, a period's rows lie together: one already headed heads none again.
-            if let Some(period) = period(row).filter(|period| !headed.contains(period)) {
-                headed.push(period);
-                lines.headers.push(lines.lines.len());
-                lines.lines.push(Line::Header(period));
-            }
-            lines.lines.push(Line::Row(row));
+    /// `rows`, each run of them that `period` puts in one period under its header. They lie newest
+    /// first, so a period's lie together, and where each ends is found without asking after every row.
+    pub(crate) fn of<R>(rows: &[R], period: impl Fn(&R) -> Period) -> Self {
+        let mut lines = Self { rows: rows.len(), ..Self::default() };
+        let mut row = 0;
+        while let Some(first) = rows.get(row) {
+            let here = period(first);
+            lines.headers.push(row + lines.headers.len());
+            lines.periods.push(here);
+            row += rows[row..].partition_point(|row| period(row) == here);
         }
         lines
     }
 
     pub(crate) fn get(&self, line: usize) -> Option<Line> {
-        self.lines.get(line).copied()
+        match self.headers.binary_search(&line) {
+            Ok(header) => Some(Line::Header(self.periods[header])),
+            Err(above) => (line < self.len()).then(|| Line::Row(line - above)),
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.lines.len()
+        self.rows + self.headers.len()
     }
 
     /// Where the headers stand among the lines.
@@ -66,14 +68,10 @@ impl Lines {
 
     /// How many rows lie before line `line`: every row, from the end on.
     fn rows_before(&self, line: usize) -> usize {
-        let line = line.min(self.lines.len());
+        let line = line.min(self.len());
         line - self.headers.partition_point(|&header| header < line)
     }
 }
-
-/// How many headers a list is laid out for before it has to grow: today, yesterday, the week,
-/// and a few months.
-const HEADERS_EXPECTED: usize = 8;
 
 /// How tall a header is, whatever the rows' density: a caption and the space round it.
 pub const HEADER_HEIGHT: f32 = 4.0 * space::GRID;

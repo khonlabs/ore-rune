@@ -48,8 +48,11 @@ use composing::{scene_draft, scene_outbox, scene_unsaved, scene_unsettled};
 /// A named state for headless snapshots: its name, and how it changes the launch state.
 pub(crate) type Scene = (&'static str, fn(&mut App));
 
-/// `--snap out.png --scene reading` renders the window in that state.
-pub(crate) const SCENES: &[Scene] = &[
+/// `--snap out.png --scene reading` renders the window in that state. What ships has none, as it has no demo
+/// to build them on ([`super::asks_for_demo`]).
+pub(crate) const SCENES: &[Scene] = if cfg!(debug_assertions) { ALL } else { &[] };
+
+const ALL: &[Scene] = &[
     ("reading", scene_open_first),
     // …in the accent the person chose in System Settings, in place of ember.
     ("reading-accent", |s: &mut App| {

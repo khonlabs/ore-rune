@@ -4,8 +4,8 @@
 
 use jiff::Timestamp;
 use ore_core::{
-    Category, Directory, Discarded, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers,
-    SyncScope, Unsubscribe,
+    Category, Directory, Discarded, Enclosed, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security,
+    Servers, SyncScope, Unsubscribe,
 };
 
 use crate::Error;
@@ -146,6 +146,29 @@ pub(crate) trait Tagged: Sized {
     fn from_tag(tag: &str) -> Option<Self>;
 }
 
+/// Gives a kind whose values carry nothing more their tags.
+macro_rules! tags {
+    ($kind:literal, $type:ty { $($variant:ident => $tag:literal),+ $(,)? }) => {
+        impl $crate::codec::Tagged for $type {
+            const KIND: &'static str = $kind;
+
+            fn tag(&self) -> &'static str {
+                match self {
+                    $(Self::$variant => $tag,)+
+                }
+            }
+
+            fn from_tag(tag: &str) -> Option<Self> {
+                Some(match tag {
+                    $($tag => Self::$variant,)+
+                    _ => return None,
+                })
+            }
+        }
+    };
+}
+pub(crate) use tags;
+
 /// The value `tag` stands for, or why it can't be read. Tags are the file's own: never what a
 /// person is shown, which may change.
 pub(crate) fn tagged<T: Tagged>(tag: &str) -> Result<T, Error> {
@@ -193,125 +216,29 @@ pub(crate) fn provider(tag: &str, servers: Option<Servers>) -> Result<Provider, 
 pub(crate) const IMAP: &str = "imap";
 pub(crate) const SMTP: &str = "smtp";
 
-impl Tagged for Security {
-    const KIND: &'static str = "connection security";
-
-    fn tag(&self) -> &'static str {
-        match self {
-            Security::Tls => "tls",
-            Security::StartTls => "starttls",
-        }
-    }
-
-    fn from_tag(tag: &str) -> Option<Self> {
-        Some(match tag {
-            "tls" => Security::Tls,
-            "starttls" => Security::StartTls,
-            _ => return None,
-        })
-    }
-}
-
-impl Tagged for Organization {
-    const KIND: &'static str = "organization";
-
-    fn tag(&self) -> &'static str {
-        match self {
-            Organization::Folders => "folders",
-            Organization::Labels => "labels",
-        }
-    }
-
-    fn from_tag(tag: &str) -> Option<Self> {
-        Some(match tag {
-            "folders" => Organization::Folders,
-            "labels" => Organization::Labels,
-            _ => return None,
-        })
-    }
-}
-
-impl Tagged for MailboxRole {
-    const KIND: &'static str = "mailbox role";
-
-    fn tag(&self) -> &'static str {
-        match self {
-            MailboxRole::Inbox => "inbox",
-            MailboxRole::Flagged => "flagged",
-            MailboxRole::Important => "important",
-            MailboxRole::Drafts => "drafts",
-            MailboxRole::Sent => "sent",
-            MailboxRole::Archive => "archive",
-            MailboxRole::AllMail => "all_mail",
-            MailboxRole::Junk => "junk",
-            MailboxRole::Trash => "trash",
-            MailboxRole::Custom => "custom",
-        }
-    }
-
-    fn from_tag(tag: &str) -> Option<Self> {
-        Some(match tag {
-            "inbox" => MailboxRole::Inbox,
-            "flagged" => MailboxRole::Flagged,
-            "important" => MailboxRole::Important,
-            "drafts" => MailboxRole::Drafts,
-            "sent" => MailboxRole::Sent,
-            "archive" => MailboxRole::Archive,
-            "all_mail" => MailboxRole::AllMail,
-            "junk" => MailboxRole::Junk,
-            "trash" => MailboxRole::Trash,
-            "custom" => MailboxRole::Custom,
-            _ => return None,
-        })
-    }
-}
-
-impl Tagged for Discarded {
-    const KIND: &'static str = "place for mail thrown away";
-
-    fn tag(&self) -> &'static str {
-        match self {
-            Discarded::Junk => "junk",
-            Discarded::Trash => "trash",
-        }
-    }
-
-    fn from_tag(tag: &str) -> Option<Self> {
-        Some(match tag {
-            "junk" => Discarded::Junk,
-            "trash" => Discarded::Trash,
-            _ => return None,
-        })
-    }
-}
-
-impl Tagged for Category {
-    const KIND: &'static str = "category";
-
-    fn tag(&self) -> &'static str {
-        match self {
-            Category::Primary => "primary",
-            Category::Promotions => "promotions",
-            Category::Social => "social",
-            Category::Updates => "updates",
-            Category::Forums => "forums",
-        }
-    }
-
-    fn from_tag(tag: &str) -> Option<Self> {
-        Some(match tag {
-            "primary" => Category::Primary,
-            "promotions" => Category::Promotions,
-            "social" => Category::Social,
-            "updates" => Category::Updates,
-            "forums" => Category::Forums,
-            _ => return None,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests;
+tags!("connection security", Security { Tls => "tls", StartTls => "starttls" });
+tags!("organization", Organization { Folders => "folders", Labels => "labels" });
+tags!("mailbox role", MailboxRole {
+    Inbox => "inbox",
+    Flagged => "flagged",
+    Important => "important",
+    Drafts => "drafts",
+    Sent => "sent",
+    Archive => "archive",
+    AllMail => "all_mail",
+    Junk => "junk",
+    Trash => "trash",
+    Custom => "custom",
+});
+tags!("place for mail thrown away", Discarded { Junk => "junk", Trash => "trash" });
+tags!("category", Category {
+    Primary => "primary",
+    Promotions => "promotions",
+    Social => "social",
+    Updates => "updates",
+    Forums => "forums",
+});
+tags!("way of enclosing a message", Enclosed { Forward => "forward", Quote => "quote" });
 
 /// A body's way to leave its list, as its `unsubscribe_by` and `unsubscribe` columns hold it:
 /// the kind of way, and its address.
@@ -334,3 +261,6 @@ pub(crate) fn unsubscribe_of(by: Option<String>, link: Option<String>) -> Result
         other => Err(Error::Corrupt(format!("an unknown way to unsubscribe “{other}”"))),
     }
 }
+
+#[cfg(test)]
+mod tests;

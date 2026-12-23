@@ -43,7 +43,7 @@ impl TransferEncoding {
     pub fn decoded_len(self, bytes: &[u8]) -> usize {
         match self {
             Self::Identity => bytes.len(),
-            Self::Base64 => Base64Decoder::new(&STANDARD_SEXTETS).count(bytes),
+            Self::Base64 => Base64Decoder::default().count(bytes),
             Self::QuotedPrintable => decode_quoted_printable(bytes, QpMode::Body).len(),
         }
     }
@@ -61,13 +61,7 @@ impl TransferEncoding {
 ///
 /// Well-formed input decodes exactly as a strict decoder decodes it.
 pub fn decode_base64(bytes: &[u8]) -> Vec<u8> {
-    Base64Decoder::new(&STANDARD_SEXTETS).decode(bytes)
-}
-
-/// base64url (RFC 4648 §5), padded or not, as Gmail hands over message parts: [`decode_base64`]
-/// with `-` and `_` in place of `+` and `/`.
-pub fn decode_base64_url(bytes: &[u8]) -> Vec<u8> {
-    Base64Decoder::new(&URL_SEXTETS).decode(bytes)
+    Base64Decoder::default().decode(bytes)
 }
 
 /// How many bytes a line of base64 carries: 76 characters, the most a line may have.
@@ -111,9 +105,10 @@ pub(crate) fn encode_base64(bytes: &[u8]) -> String {
 const PADDING: u8 = 0xFE;
 const SKIPPED: u8 = 0xFF;
 
-/// The 6-bit value of each byte of a base64 alphabet, [`PADDING`] for `=` and [`SKIPPED`] for the
+/// The 6-bit value of each byte of the base64 alphabet, [`PADDING`] for `=` and [`SKIPPED`] for the
 /// rest.
-const fn sextets(alphabet: &[u8; 64]) -> [u8; 256] {
+static SEXTETS: [u8; 256] = {
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut table = [SKIPPED; 256];
     let mut value = 0;
     while value < 64 {
@@ -122,27 +117,20 @@ const fn sextets(alphabet: &[u8; 64]) -> [u8; 256] {
     }
     table[b'=' as usize] = PADDING;
     table
-}
-
-static STANDARD_SEXTETS: [u8; 256] = sextets(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
-static URL_SEXTETS: [u8; 256] = sextets(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+};
 
 /// Reads sextets into quanta of four, writing three bytes for each.
-struct Base64Decoder<'t> {
-    table: &'t [u8; 256],
+#[derive(Default)]
+struct Base64Decoder {
     quantum: u32,
     filled: u8,
 }
 
-impl<'t> Base64Decoder<'t> {
-    fn new(table: &'t [u8; 256]) -> Self {
-        Self { table, quantum: 0, filled: 0 }
-    }
-
+impl Base64Decoder {
     fn decode(mut self, bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(bytes.len() / 4 * 3 + 2);
-        for &byte in self.without_footer(bytes) {
-            match self.table[usize::from(byte)] {
+        for &byte in without_footer(bytes) {
+            match SEXTETS[usize::from(byte)] {
                 SKIPPED => {}
                 PADDING => self.flush(&mut out),
                 sextet => {
@@ -163,8 +151,8 @@ impl<'t> Base64Decoder<'t> {
     /// `decode(bytes).len()`, counted in the same pass without writing a byte.
     fn count(mut self, bytes: &[u8]) -> usize {
         let mut count = 0;
-        for &byte in self.without_footer(bytes) {
-            match self.table[usize::from(byte)] {
+        for &byte in without_footer(bytes) {
+            match SEXTETS[usize::from(byte)] {
                 SKIPPED => {}
                 PADDING => count += self.take_partial(),
                 _ => {
@@ -177,14 +165,6 @@ impl<'t> Base64Decoder<'t> {
             }
         }
         count + self.take_partial()
-    }
-
-    /// `bytes` up to the first line past a `=` that isn't base64.
-    fn without_footer<'b>(&self, bytes: &'b [u8]) -> &'b [u8] {
-        let Some(padding) = memchr::memchr(b'=', bytes) else { return bytes };
-        let is_base64 = |line: &&[u8]| line.trim_ascii().iter().all(|&byte| self.table[usize::from(byte)] != SKIPPED);
-        let lines = bytes[padding..].split_inclusive(|&byte| byte == b'\n');
-        &bytes[..padding + lines.take_while(is_base64).map(<[u8]>::len).sum::<usize>()]
     }
 
     /// Writes the whole bytes of a partial quantum: two sextets hold one byte, three hold two.
@@ -200,6 +180,14 @@ impl<'t> Base64Decoder<'t> {
         self.filled = 0;
         whole
     }
+}
+
+/// `bytes` of base64 up to the first line past a `=` that isn't.
+fn without_footer(bytes: &[u8]) -> &[u8] {
+    let Some(padding) = memchr::memchr(b'=', bytes) else { return bytes };
+    let is_base64 = |line: &&[u8]| line.trim_ascii().iter().all(|&byte| SEXTETS[usize::from(byte)] != SKIPPED);
+    let lines = bytes[padding..].split_inclusive(|&byte| byte == b'\n');
+    &bytes[..padding + lines.take_while(is_base64).map(<[u8]>::len).sum::<usize>()]
 }
 
 // MARK: - Quoted-printable

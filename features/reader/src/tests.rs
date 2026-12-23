@@ -163,13 +163,13 @@ impl ReaderHost for Host {
         self.conversation_view = view;
     }
 
-    fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
+    fn apply(&mut self, intent: MailIntent) {
         self.store.apply(&intent, fixture::DAY0).unwrap();
     }
 
-    fn apply_to_rows(&mut self, intent: MailIntent, tx: &mut Tx) {
+    fn apply_to_rows(&mut self, intent: MailIntent) {
         let reached = self.rows().reach(&self.store, &intent.action, &intent.messages);
-        self.apply(MailIntent::new(intent.action, reached), tx);
+        self.apply(MailIntent::new(intent.action, reached));
     }
 
     fn reader(&self) -> &Reader {
@@ -198,12 +198,6 @@ impl ReaderHost for Host {
             None => Picture::Pending,
         }
     }
-
-    fn original(&self, _: MessageId) -> OriginalView<'_> {
-        OriginalView::Drawn
-    }
-
-    fn place_original(&mut self, _: MessageId, _: OriginalPlace) {}
 
     fn open_link(&mut self, href: &Href, _: &mut Tx) {
         self.opened.push(href.clone());
@@ -344,9 +338,9 @@ impl ReaderHost for Host {
 pub(crate) fn answered(scope: Scope) -> (Runtime<Host>, MessageId, MessageId) {
     let store = fixture::demo();
     let received = store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
-    let sent = store.messages_in(Scope::Mailbox(fixture::WORK_SENT)).into_owned();
+    let sent = store.messages_in(Scope::Mailbox(fixture::WORK_SENT));
     let reply = store.conversation_at(received).into_iter().find(|id| sent.contains(id)).expect("they answered it");
-    let listed = store.messages_in(scope).into_owned();
+    let listed = store.messages_in(scope);
     let open = if listed.contains(&received) { received } else { reply };
     assert!(listed.contains(&open), "the list shows the conversation");
     let mut rt = reading(store, scope, open, Document::default());

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::{RemoteMailboxId, SearchQuery, SyncCursor, SyncState, TimeZone, Timestamp};
+use ore_core::{Reached, RemoteMailboxId, RemoteRef, SearchQuery, SyncCursor, SyncState, TimeZone, Timestamp};
 
 use super::*;
 use crate::Session;
@@ -71,18 +71,6 @@ fn reached(hit: &str) -> Vec<Reached> {
 
 fn listed(part: &SearchHits) -> Vec<String> {
     part.changes.iter().flat_map(|changes| changes.upserts.iter().map(|header| header.subject.clone())).collect()
-}
-
-#[test]
-fn where_a_search_stopped_is_read_back_as_written() {
-    let places = vec![
-        Place { label: None, page: None, covered: 0 },
-        Place { label: Some("Label_1".to_owned()), page: Some("1844".to_owned()), covered: 12 },
-    ];
-    assert_eq!(read_token(&write_token(&places)), Ok(places));
-    for garbled in ["imap-search1\n1 2 INBOX", "gmail-search1\nx - -", "gmail-search1\n1 -"] {
-        assert!(matches!(read_token(&SearchToken::new(garbled)), Err(ServerError::Garbled(_))), "{garbled}");
-    }
 }
 
 #[test]

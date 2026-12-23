@@ -6,10 +6,10 @@
 use std::sync::LazyLock;
 
 use ore_calendar::zones::{city, region, world_zones};
-use ore_ui::settings::{section, setting};
+use ore_ui::settings::{Setting, section, setting};
 use ore_ui::space;
 use rune::{El, col, row, text};
-use rune_kit::{Combobox, ComboboxOption, ComboboxState, Kit, Select, SelectOption, Switch};
+use rune_kit::{Combobox, ComboboxOption, ComboboxState, Kit, Select, SelectOption};
 
 use crate::when::hour;
 use crate::{CalendarChoice, CalendarHost, WeekStart, WorkingHours};
@@ -177,18 +177,12 @@ fn menu<H: CalendarHost>(
         .build(k, layer)
 }
 
-/// A setting turned on or off, `words` its name and what it does; `choice` makes the flipped
-/// choice. Keyed by what it chooses.
+/// A setting turned on or off, `words` its name and what it does; `choice` makes the choice turned
+/// to. Keyed by what it chooses.
 fn switch<H: CalendarHost>(k: &Kit, words: (&str, &str), on: bool, choice: fn(bool) -> CalendarChoice) -> El {
     let (name, detail) = words;
     let key = format!("calendar-{}", name.to_lowercase().replace(' ', "-"));
-    let control = Switch::new(on)
-        .label(name)
-        .hide_label()
-        .on_toggle(move |host: &mut H| host.make_calendar_choice(choice(!on)))
-        .build(k)
-        .key(key);
-    setting(k, name, detail, control)
+    Setting { key: &key, name, detail }.switch(k, on, move |host: &mut H, on| host.make_calendar_choice(choice(on)))
 }
 
 /// The second zone: none, or a city's, found by searching the world's.

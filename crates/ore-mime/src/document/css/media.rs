@@ -67,14 +67,6 @@ impl Media {
         self.lists.iter().all(|list| list.iter().any(|query| query.truth(&holds) == Truth::True))
     }
 
-    /// Whether it holds in a window of `scheme`, however wide.
-    pub fn holds_at_any_width(&self, scheme: ColorScheme) -> bool {
-        self.widths()
-            .into_iter()
-            .chain([Px::ZERO, Window::wide(scheme).width])
-            .all(|width| self.holds(Window { scheme, width }))
-    }
-
     /// Whether it holds in no window: the rules inside never apply.
     pub fn never(&self) -> bool {
         let widths = self.widths().into_iter().chain([Px::ZERO]);

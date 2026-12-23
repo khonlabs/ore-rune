@@ -1,7 +1,6 @@
 //! Ore on Windows: installed for the person alone in `%LOCALAPPDATA%\Programs\Ore` by Rune's own
-//! per-user installer, which is Ore itself (`setup.exe` is `ore.exe` carrying the release, and
-//! `ore.exe --uninstall` takes it out), and kept current by swapping that whole folder for the
-//! newer release's.
+//! per-user installer (`setup.exe`, [`crate::setup`]), kept current by swapping that whole folder for
+//! the newer release's, and taken out by Ore itself (`ore.exe --uninstall`).
 //!
 //! Two things are Ore's own, beside what the installer registers:
 //! - **A copy Inno Setup installed**, as Ore's installer was before, is taken over as it first
@@ -27,13 +26,8 @@ use rune_update::win_install::{self, Identity, ProductSpec, UNINSTALL_KEY};
 use rune_update::windows::supervisor::SupervisorConfig;
 use rune_update::windows::{WindowsOptions, WindowsPlatform};
 
-use crate::{APP, ARTIFACT, CHANNEL, Copy};
-
-/// The program, at the top of the install folder and of each release's zip.
-const EXE: &str = "ore.exe";
-
-/// Inno Setup's entry for Ore among installed programs: its `AppId`, as Inno Setup keys it.
-const INNO_ENTRY: &str = "{ACF9B1AC-526F-456D-927F-9DE3E259AC88}_is1";
+use crate::Copy;
+use crate::setup::{EXE, INNO_ENTRY, product};
 
 /// What Inno Setup left beside `ore.exe`: its uninstaller and the record it uninstalls from.
 const INNO_FILES: [&str; 2] = ["unins000.exe", "unins000.dat"];
@@ -43,17 +37,11 @@ const MAILTO_CLASS: &str = r"Software\Classes\Ore.mailto";
 const CAPABILITIES: &str = r"Software\Khon Labs\Ore\Capabilities";
 const REGISTERED_APPLICATIONS: &str = r"Software\RegisteredApplications";
 
-/// Ore as Rune's installer knows it: its entry among installed programs and its notifications'
-/// identity are both Ore's bundle identifier; no URL scheme of its own (`mailto:` is registered
-/// as Windows' Default apps expects, [`register_mail_app`]).
-fn product(copy: &Copy) -> ProductSpec {
-    ProductSpec::new("Ore", &copy.bundle_id, EXE, &copy.version)
-        .with_app_artifact(APP, ARTIFACT)
-        .with_channels(CHANNEL, CHANNEL)
-        .with_publisher("Khon Labs")
-        .with_homepage("https://khonlabs.com/ore")
-        .with_scheme("")
-        .with_family("", vec![INNO_ENTRY.to_owned()])
+/// Installs the release this program carries, and exits once that is done; returns when it carries none
+/// or isn't asked to. Rune's installer uninstalls as well, when asked to as Ore is.
+pub(crate) fn install(version: &str) {
+    leave_mail_apps_if_uninstalling();
+    win_install::run_if_asked_with_product(|| Some(product(version)), || None);
 }
 
 /// Settles the install `exe` runs from, before the updater looks at it: a copy Inno Setup
@@ -61,7 +49,7 @@ fn product(copy: &Copy) -> ProductSpec {
 /// build keeps itself current.
 pub(crate) fn settle(exe: &Path, config: &UpdaterConfig) {
     let Some(root) = exe.parent() else { return };
-    let spec = product(&copy_of(config));
+    let spec = product(&config.current_version);
     if let Err(why) = adopt_inno_install(&spec, root) {
         eprintln!("updater: couldn't take over the install Inno Setup made: {why}");
     }
@@ -81,28 +69,17 @@ pub(crate) fn platform(
     transport: Arc<dyn Transport>,
     store: Arc<dyn UpdateStore>,
 ) -> Option<Arc<dyn Platform>> {
-    let options = WindowsOptions { product: Some(product(&copy_of(&config))), ..WindowsOptions::default() };
+    let options = WindowsOptions { product: Some(product(&config.current_version)), ..WindowsOptions::default() };
     let windows =
         WindowsPlatform::build(exe, config, feed, transport, Some(store), Some(Arc::new(DefaultHooks)), options)?;
     Some(windows)
 }
 
-/// The copy `config` was made for.
-fn copy_of(config: &UpdaterConfig) -> Copy {
-    Copy {
-        bundle_id: config.bundle_id.clone(),
-        version: config.current_version.clone(),
-        updates: config.updates_dir.clone().unwrap_or_default(),
-    }
-}
-
 /// The helper's configuration: after an update's swap it refreshes Ore's entry among installed
 /// programs; an uninstall first takes Ore out of the mail apps Windows offers.
 pub(crate) fn host<D: FnOnce() -> Option<PathBuf>>(copy: &Copy, host: ApplyHostConfig<D>) -> ApplyHostConfig<D> {
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--uninstall") {
-        unregister_mail_app();
-    }
-    let spec = product(copy);
+    leave_mail_apps_if_uninstalling();
+    let spec = product(&copy.version);
     host.with_windows(move || SupervisorConfig { product: Some(spec), ..SupervisorConfig::default() })
 }
 
@@ -152,9 +129,13 @@ fn register_mail_app(exe: &Path) -> Result<(), String> {
     set(REGISTERED_APPLICATIONS, "Ore", CAPABILITIES)
 }
 
-/// Takes Ore out of the mail apps Windows offers. What is already gone stays gone.
-fn unregister_mail_app() {
-    if let Ok(apps) = CURRENT_USER.open(REGISTERED_APPLICATIONS) {
+/// Takes Ore out of the mail apps Windows offers when this process was started to uninstall it. What is
+/// already gone stays gone.
+fn leave_mail_apps_if_uninstalling() {
+    if std::env::args_os().nth(1).is_none_or(|arg| arg != "--uninstall") {
+        return;
+    }
+    if let Ok(apps) = CURRENT_USER.open_write(REGISTERED_APPLICATIONS) {
         apps.delete_value("Ore").ok();
     }
     CURRENT_USER.delete_tree(MAILTO_CLASS).ok();

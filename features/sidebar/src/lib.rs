@@ -17,7 +17,7 @@ mod taking;
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, Carried, MailStore, Mailbox, MailboxId, MailboxRole, Scope};
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Icon, Tx};
+use rune::{El, Icon};
 use rune_kit::Kit;
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
 
@@ -31,7 +31,7 @@ const ROW: f32 = 4.0 * space::GRID;
 pub trait SidebarHost: 'static {
     fn store(&self) -> &MailStore;
     fn selected_scope(&self) -> Scope;
-    fn select_scope(&mut self, scope: Scope, tx: &mut Tx);
+    fn select_scope(&mut self, scope: Scope);
     fn arrangement(&self) -> &Arrangement;
     fn arrangement_mut(&mut self) -> &mut Arrangement;
     /// The person arranged the sidebar anew: keep the arrangement for the next launch.
@@ -93,7 +93,7 @@ fn views<H: SidebarHost>(host: &H, selected: Scope, k: &Kit) -> SidebarSection {
         let scope = view.scope();
         let count = match view {
             View::AllInboxes => unread(host, scope),
-            View::Flagged => arrangement.flagged(store),
+            View::Flagged => store.count(scope),
             View::Snoozed | View::AllSent | View::AllMail => 0,
         };
         let moved = shown.clone();
@@ -146,7 +146,7 @@ pub fn status_key(account: AccountId) -> String {
 
 fn finish<H: SidebarHost>(row: SidebarRow, scope: Scope, count: usize, selected: Scope, k: &Kit) -> El {
     let mut row =
-        row.height(ROW).selected(selected == scope).on_select(move |host: &mut H, tx| host.select_scope(scope, tx));
+        row.height(ROW).selected(selected == scope).on_select(move |host: &mut H, _| host.select_scope(scope));
     if count > 0 {
         row = row.badge(count.to_string());
     }

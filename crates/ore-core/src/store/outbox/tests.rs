@@ -61,7 +61,7 @@ fn reply(store: &mut MailStore) -> (Draft, MessageId) {
 }
 
 fn in_mailbox(store: &MailStore, mailbox: crate::MailboxId) -> Vec<MessageId> {
-    store.messages_in(Scope::Mailbox(mailbox)).into_owned()
+    store.messages_in(Scope::Mailbox(mailbox))
 }
 
 fn phase(store: &MailStore, id: OutboxId) -> Phase {
@@ -248,7 +248,7 @@ fn a_message_that_may_have_gone_went_once_its_server_lists_its_copy() {
         };
         lists(&mut store, copy);
         assert_eq!(store.outbox().count(), 0, "renamed: {renamed}");
-        assert_eq!(store.messages_in(Scope::AllSent).into_owned(), [named(&store, WORK, "sent-1")], "there once");
+        assert_eq!(store.messages_in(Scope::AllSent), [named(&store, WORK, "sent-1")], "there once");
         assert!(store.message(asked).unwrap().flags.contains(Flags::ANSWERED));
         assert_eq!(store.outbox_due(), None, "nothing is left to send or to file");
         assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id], "nor kept on the disk");

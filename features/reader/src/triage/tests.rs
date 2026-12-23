@@ -2,7 +2,7 @@ use ore_core::{Document, MailStore, Scope, Selection, fixture};
 use rune::{Key, KeyPlatform, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, answered, command as command_mods, press, reading, settle, texts, type_key};
+use crate::tests::{Host, answered, command as command_mods, press, reading, rect, settle, texts, type_key};
 
 /// The first message `scope` lists, open beside it.
 fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
@@ -13,7 +13,7 @@ fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
 
 fn run_now(rt: &mut Runtime<Host>, command: Command) -> bool {
     let mut ran = false;
-    rt.update(|host, tx| ran = run(host, command, tx));
+    rt.update(|host, _| ran = run(host, command));
     settle(rt);
     ran
 }
@@ -181,7 +181,11 @@ fn trash_again_asks_before_deleting_for_good_and_keeping_it_is_the_default() {
     assert!(rt.find("reader-delete-dialog").is_some());
     assert_eq!(rt.presented_focus_key(), Some("reader-delete-cancel"));
     let subject = rt.state.store.message(open).unwrap().display_subject().to_owned();
-    assert!(texts(&rt).iter().any(|t| t.contains(&subject)), "it says which message");
+    let says = rt.elements().into_iter().find(|e| e.text.as_ref().is_some_and(|t| t.contains("gone for good")));
+    let says = says.expect("it says what comes of it");
+    assert!(says.text.unwrap().replace('\n', "").contains(&subject), "it says which message");
+    let dialog = rect(&rt, "reader-delete-dialog");
+    assert!(says.rect[0] + says.rect[2] <= dialog[0] + dialog[2], "its words wrap within it");
     rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
     settle(&mut rt);
     assert!(rt.find("reader-delete-dialog").is_none());
@@ -205,7 +209,7 @@ fn a_conversation_in_trash_is_deleted_whole_but_for_what_was_put_back_meanwhile(
     let shown = whole.len();
     let ask = |rt: &mut Runtime<Host>| {
         let mut ran = false;
-        rt.update(|host, tx| ran = run_on(host, Command::DeleteForever, &[received], tx));
+        rt.update(|host, _| ran = run_on(host, Command::DeleteForever, &[received]));
         settle(rt);
         assert!(ran && rt.find("reader-delete-dialog").is_some());
     };
@@ -366,7 +370,7 @@ fn plus_and_minus_mark_mail_important_or_not_as_gmail_has_them_where_its_account
 fn by_conversation_mark_as_read_reads_the_whole_conversation_its_row_reads_for() {
     let store = fixture::demo();
     let design = Scope::Mailbox(fixture::DESIGN);
-    let listed = store.messages_in(design).into_owned();
+    let listed = store.messages_in(design);
     let row = *store
         .gather(&listed)
         .rows()

@@ -16,25 +16,21 @@ use ore_update::{
     Answer, Copy, Platform, QuitDecision, QuitRequester, Report, Snapshot, StageStep, Target, Ticket, UpdaterService,
     View, Waker,
 };
-use rune::{AppHandle, QuitReason, Tx, WakeKey};
+use rune::{AppHandle, QuitReason, Tx};
 
 use super::{App, Notice, Notices};
 
 /// This copy's version, as its app says it: the workspace's.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The wake that redraws a download's progress while the row is in front of the person: the
+/// How often a download's progress redraws while the row is in front of the person, in seconds: the
 /// updater wakes the window for each step only while the person's own look is on its way.
-const PROGRESS_DUE: WakeKey = WakeKey::new(9);
-
-/// How often a download's progress redraws, in seconds.
 const PROGRESS_STEP: f64 = 0.25;
 
-/// This copy, as the updater knows it: Ore's bundle identifier and version, downloading into
-/// Ore's cache. None without a cache folder, and the row is left out.
+/// This copy, as the updater knows it: Ore's version, downloading into Ore's cache. None without a cache folder, and the row is left out.
 pub(crate) fn this_copy() -> Option<Copy> {
     let updates = rune::dirs::AppDirs::new(super::APP_ID)?.cache().join("Updates");
-    Some(Copy { bundle_id: super::APP_ID.to_owned(), version: VERSION.to_owned(), updates })
+    Some(Copy { version: VERSION.to_owned(), updates })
 }
 
 /// Where Ore keeps the person's data, which an uninstall the person asked to purge removes.
@@ -213,19 +209,17 @@ impl App {
     }
 
     /// Takes in what the updater did, by `now` on the window's clock. True when where the updates
-    /// stand changed: what the row, the sidebar's button and Ore's menu show. While the row is in
-    /// front of the person, a download's progress moves on.
-    pub(crate) fn poll_updates(&mut self, now: f64, tx: &mut Tx) -> bool {
+    /// stand changed: what the row, the sidebar's button and Ore's menu show.
+    pub(crate) fn poll_updates(&mut self, tx: &mut Tx) -> bool {
+        self.updating.as_mut().is_some_and(|updating| updating.poll(tx, &mut self.notices))
+    }
+
+    /// When to look again for a download's progress to move on in the row, by the window's clock at
+    /// `now`: `None` but while one goes on with the row in front of the person.
+    pub(super) fn progress_due(&self, now: f64) -> Option<f64> {
+        let record = self.updating.as_ref()?.record()?;
         let watched = self.settings.page() == Some(Page::General);
-        let Some(updating) = &mut self.updating else { return false };
-        let changed = updating.poll(tx, &mut self.notices);
-        let downloading = updating.record().is_some_and(|record| matches!(record.phase(), Phase::Downloading { .. }));
-        if watched && downloading {
-            tx.wake_at_key(PROGRESS_DUE, now + PROGRESS_STEP);
-        } else {
-            tx.cancel_wake(PROGRESS_DUE);
-        }
-        changed
+        (watched && matches!(record.phase(), Phase::Downloading { .. })).then_some(now + PROGRESS_STEP)
     }
 
     /// Puts an update downloaded in place as Ore quits.
@@ -243,11 +237,7 @@ pub(crate) struct Demo;
 impl Demo {
     /// The demo's updater, quitting for Restart to Update unasked.
     pub(crate) fn start(waker: Waker) -> UpdaterService {
-        let copy = Copy {
-            bundle_id: super::APP_ID.to_owned(),
-            version: VERSION.to_owned(),
-            updates: std::env::temp_dir().join("ore-demo-updates"),
-        };
+        let copy = Copy { version: VERSION.to_owned(), updates: std::env::temp_dir().join("ore-demo-updates") };
         let approve: QuitRequester = Arc::new(|_, reply| reply(QuitDecision::Approved));
         ore_update::start_with(&copy, Box::new(|| Some(Arc::new(Demo) as Arc<dyn Platform>)), approve, waker)
     }

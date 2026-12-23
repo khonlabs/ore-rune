@@ -18,14 +18,16 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   เมื่อไม่มี copy ที่เชื่อแค่ key เดิมเหลือแล้ว. targets: `darwin-aarch64` (zip ของ Ore.app, แตกด้วย
   ditto), `macos-arm64-dmg` (ดาวน์โหลดเองเมื่อ app แทนตัวเองไม่ได้), `windows-x64` (zip: `ore.exe` + notices), `windows-x64-setup`,
   `linux-x64-appimage`. `release.json` เดิมยังเขียนต่อเป็นสะพานให้ copy ก่อนย้ายมา `rune-update`
-- **`ore-update`** — แค่ config ของ Ore: `Copy` (bundle id, version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
+- **`ore-update`** — แค่ config ของ Ore: `BUNDLE_ID`, `Copy` (version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
   แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled` เพราะ release ยังไม่ sign),
   store ไฟล์ `Updates/updater.json`; `platform` สร้างตาม OS บน worker: `MacPlatform` (สลับ Ore.app ทั้ง bundle หลังเช็ก
   codesign + bundle id + version), `Linux` (AppImage), `windows::platform`; `run_if_asked` ต้นสุดของ `run()` ส่ง process ให้ helper
-  ของ Rune (`--apply-update`, Windows: `--install-windows` / `--uninstall` ด้วย)
-- **Windows** — ติดตั้งด้วย installer ของ Rune เอง (`rune bundle --format win-setup`: `setup.exe` = `ore.exe` + overlay ของ release,
-  feature `win-install`): `%LOCALAPPDATA%\Programs\Ore`, `install.json`, entry `com.khonlabs.ore` ใน Apps (= AUMID ของ notification),
-  `ore.exe --uninstall`; อัปเดตสลับทั้ง folder. Ore ทำเองอีกสองอย่าง (`ore-update/src/windows.rs`): copy ที่ Inno Setup เคยติดตั้ง
+  ของ Rune (`--apply-update`, Windows: `--uninstall` ด้วย)
+- **Windows** — ติดตั้งด้วย installer ของ Rune เอง (feature `win-install`) ใน `setup.exe` ซึ่งเป็นโปรแกรมเล็กของมันเอง (`apps/setup`)
+  ที่มี zip ของ release ต่อท้าย (overlay `RNWINSETUP_V1`) — zip เดียวกับที่ updater ดาวน์โหลด. ชื่อ, id และผู้ผลิตอยู่ที่เดียวคือ
+  `ore_update::setup::product` ที่ทั้งการติดตั้ง อัปเดต และถอนใช้: `%LOCALAPPDATA%\Programs\Ore`, `install.json`, entry
+  `com.khonlabs.ore` ใน Apps (= AUMID ของ notification), `ore.exe --uninstall`; อัปเดตสลับทั้ง folder.
+  Ore ทำเองอีกสองอย่าง (`ore-update/src/windows.rs`): copy ที่ Inno Setup เคยติดตั้ง
   ถูกรับมา (register แบบ installer ของ Rune, ลบ entry `{ACF9B1AC-…}_is1` และ `unins000.*`) ก่อน swap ครั้งแรกจะทิ้ง uninstaller;
   และลงทะเบียน Ore เป็นแอปเมลใน Default apps (`Ore.mailto`, `Capabilities`, `RegisteredApplications`) ทุกครั้งที่รันจาก install,
   ลบออกตอน `--uninstall`
@@ -42,7 +44,7 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   error ของ look ที่ขอ → `Last::Failed`, install ล้ม → `tx.cancel_quit()` + `Notice::Problem`; `take_handoff_quit` →
   `fast_exit_hide_after_last(true)` แล้ว `tx.relaunch()` (หรือ `quit`); quit ขอผ่าน `AppHandle::request_quit_then(QuitReason::Update)`
   (`quit_for_update`); ตอนปิด (`App::close`) `quitting()` + `finish_quit()` ให้ของที่ Ready เข้าที่ก่อน process จบ (Rune จบแบบ
-  fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`PROGRESS_DUE`) ให้ bar เดิน (updater ปลุก
+  fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`progress_due`) ให้ bar เดิน (updater ปลุก
   หน้าต่างทุก step เฉพาะตอนผู้ใช้กด Check Now); headless ไม่แตะ feed: scene `settings-updates` และ `update-ready` ใช้ `Demo`
   (`Platform` ที่ดาวน์โหลดเป็นขั้น ๆ แล้วใส่ได้). Windows: `set_app_icon_resource(1)`; release ไม่มี console window.
   Linux: Ore ที่ update เปิดขึ้นมาแทนรอตัวเก่าจบใน `rune::single_instance` ซึ่ง `run()` เรียกก่อนแตะเมล (ดู

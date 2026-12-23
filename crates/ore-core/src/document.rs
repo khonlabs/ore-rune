@@ -11,7 +11,6 @@
 
 mod blocks;
 mod fresh;
-mod layout;
 mod link;
 pub mod look;
 mod markdown;
@@ -28,7 +27,6 @@ pub use blocks::{
     Track, TrackSize,
 };
 pub use fresh::{Fresh, fresh};
-pub use layout::{Approximation, Approximations, Layout, LayoutChoice};
 pub use link::{Destination, Href, LinkCheck, LinkRisk};
 pub use look::{
     Alignment, Anchor, Blend, BlendShape, Border, Case, Clear, Color, ColorScheme, Cross, Direction, Extent, FamilyId,

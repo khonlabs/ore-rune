@@ -202,8 +202,7 @@ fn pictures_are_taken_out_of_the_message_that_shows_them() {
         assert_eq!(header_lines(&left).len(), header_lines(&without).len());
         let [left, without] = [&left, &without].map(|bytes| ParsedMessage::parse(bytes));
         assert_eq!(left.body(), without.body(), "the words as they would be built without them");
-        assert!(left.inline_images().is_empty(), "none left");
-        assert_eq!(left.attachments().len(), attachments.len());
+        assert_eq!(left.body().attachments.len(), attachments.len(), "none left");
     }
 
     // Both taken out, one after the other, leave the words alone.

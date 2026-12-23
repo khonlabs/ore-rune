@@ -91,7 +91,7 @@ fn a_mailbox_renamed_on_its_server_keeps_its_place_and_its_mail() {
 
     let mailbox = store.mailbox(projects).unwrap();
     assert_eq!((mailbox.name.as_str(), mailbox.depth()), ("Plans", 1));
-    assert_eq!(store.messages_in(Scope::Mailbox(projects)).as_ref(), &[named(&store, HOME, "1")]);
+    assert_eq!(store.messages_in(Scope::Mailbox(projects)), [named(&store, HOME, "1")]);
 }
 
 #[test]
@@ -171,11 +171,11 @@ fn an_archive_made_by_the_first_message_filed_there_is_the_one_the_rest_go_to() 
     store.replace_mailboxes(OUTLOOK, archive_made()).unwrap();
 
     assert_eq!(mailbox(&store, OUTLOOK, "made"), archive, "the same, by another name");
-    let filed: Vec<MessageId> = store.messages_in(Scope::Mailbox(archive)).to_vec();
+    let filed: Vec<MessageId> = store.messages_in(Scope::Mailbox(archive));
     assert_eq!(filed, [snoozed, waiting, asked, first]);
     assert_eq!(store.snoozed_until(snoozed), Some(at(900)));
     let restored = MailStore::restore(saved(&store.clone().take_changes())).unwrap();
-    assert_eq!(restored.messages_in(Scope::Mailbox(archive)).as_ref(), filed);
+    assert_eq!(restored.messages_in(Scope::Mailbox(archive)), filed);
 
     // What was on its way when the Archive was made is asked again, by its name now: that does no more.
     store.answer(&on_its_way[0], Outcome::Later, at(41));
@@ -213,7 +213,7 @@ fn mail_on_its_way_to_a_mailbox_gone_goes_to_the_one_now_playing_its_part() {
     store.replace_mailboxes(OUTLOOK, listing).unwrap();
 
     assert_eq!(store.mailbox(projects).unwrap().role, MailboxRole::Archive);
-    assert_eq!(store.messages_in(Scope::Mailbox(projects)).as_ref(), &[asked, waiting]);
+    assert_eq!(store.messages_in(Scope::Mailbox(projects)), [asked, waiting]);
     let calls = store.claim(OUTLOOK, at(60));
     assert_eq!(calls.iter().map(|call| call.references.len()).sum::<usize>(), 2);
 }
@@ -305,7 +305,7 @@ fn mail_in_a_folder_thrown_away_shows_as_thrown_away_until_the_folder_is_put_bac
     let projects = mailbox(&store, HOME, "Projects");
     let shown = |store: &MailStore| {
         let flagged = store.messages_in(Scope::Flagged).len();
-        (store.messages_in(Scope::AllMail).to_vec(), flagged, store.unread_count(Scope::Mailbox(projects)))
+        (store.messages_in(Scope::AllMail), flagged, store.unread_count(Scope::Mailbox(projects)))
     };
     let takes_other = |store: &MailStore| {
         let other = store.message(other).unwrap();
@@ -373,7 +373,7 @@ fn mail_known_here_alone_moves_to_the_mailbox_now_playing_its_part() {
     assert_ne!(new_drafts, drafts);
     assert_eq!(store.message(draft).unwrap().mailboxes, vec![new_drafts]);
     assert_eq!(store.message(filed).unwrap().mailboxes, vec![mailbox(&store, HOME, "INBOX")], "never lost");
-    assert_eq!(store.messages_in(Scope::Mailbox(new_drafts)).as_ref(), &[draft]);
+    assert_eq!(store.messages_in(Scope::Mailbox(new_drafts)), [draft]);
 }
 
 #[test]
@@ -398,8 +398,8 @@ fn a_mailbox_recast_shows_its_mail_by_its_new_part() {
     store.replace_mailboxes(HOME, listing).unwrap();
 
     assert_eq!(store.mailbox(projects).unwrap().role, MailboxRole::Trash, "the same mailbox, recast");
-    assert_eq!(store.messages_in(Scope::AllMail).as_ref(), &[other], "out of the way now");
-    assert_eq!(store.messages_in(Scope::Mailbox(projects)).as_ref(), &[recast]);
+    assert_eq!(store.messages_in(Scope::AllMail), [other], "out of the way now");
+    assert_eq!(store.messages_in(Scope::Mailbox(projects)), [recast]);
     assert_eq!(store.unread_count(Scope::Mailbox(projects)), 1);
     assert!(store.discarded(store.message(recast).unwrap()).is_some());
 }
@@ -420,7 +420,7 @@ fn mail_leaves_a_mailbox_recast_as_one_whose_contents_follow_from_the_rest() {
     assert_eq!(store.mailbox(travel).unwrap().role, MailboxRole::AllMail);
     assert_eq!(store.message(id).unwrap().mailboxes, vec![inbox]);
     assert_eq!(store.server_copy(id).unwrap().mailboxes, vec![inbox]);
-    assert_eq!(store.messages_in(Scope::Mailbox(travel)).as_ref(), &[id], "All Mail holds it by itself");
+    assert_eq!(store.messages_in(Scope::Mailbox(travel)), [id], "All Mail holds it by itself");
 }
 
 #[test]

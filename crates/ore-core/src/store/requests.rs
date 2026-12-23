@@ -314,10 +314,7 @@ impl MailStore {
             self.journal.messages.insert(id);
         }
         if Placement::of(message) != shown {
-            let mut message = message.clone();
-            message.mailboxes = shown.mailboxes;
-            message.flags = shown.flags;
-            self.put(message);
+            self.show_as(id, shown);
         }
     }
 

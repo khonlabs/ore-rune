@@ -95,10 +95,6 @@ pub(crate) struct Assistant {
     workers: Workers<Job, Done>,
     /// The last request's id.
     asked: u64,
-    /// How many requests the workers are at.
-    working: usize,
-    /// What came of requests no worker could start, for the next look.
-    unstarted: Vec<Done>,
     /// The requests waiting for their mail to be read: the chat's questions, and styles to learn.
     reads: Reads,
     /// The answers being written that the person can leave off, by their requests, each with
@@ -113,16 +109,7 @@ impl Assistant {
     pub(crate) fn new(setup: Setup, http: Arc<dyn Http>, vault: Arc<dyn Vault>, wake: Wake) -> Self {
         let heard = wake.clone();
         let workers = Workers::new("ore-ai", AT_ONCE, wake.clone(), move |job| run(&*http, &*vault, &heard, job));
-        Self {
-            setup,
-            workers,
-            asked: 0,
-            working: 0,
-            unstarted: Vec::new(),
-            reads: Reads::default(),
-            coming: HashMap::new(),
-            wake,
-        }
+        Self { setup, workers, asked: 0, reads: Reads::default(), coming: HashMap::new(), wake }
     }
 
     pub(crate) fn setup(&self) -> &Setup {
@@ -185,7 +172,7 @@ impl Assistant {
             }
             None => {
                 let provider = self.setup.provider.unwrap_or(Provider::OpenAi);
-                self.came(Done::Answered { ask, purpose, provider, answer: Err(Failure::NotSetUp) });
+                self.workers.answer(Done::Answered { ask, purpose, provider, answer: Err(Failure::NotSetUp) });
             }
         }
     }
@@ -212,18 +199,14 @@ impl Assistant {
     }
 
     /// What the workers did since the last look.
-    pub(crate) fn done(&mut self) -> Vec<Done> {
-        let mut done = std::mem::take(&mut self.unstarted);
-        let finished: Vec<Done> = self.workers.finished().collect();
-        self.working -= finished.len();
-        done.extend(finished);
-        done
+    pub(crate) fn done(&self) -> Vec<Done> {
+        self.workers.finished().collect()
     }
 
     /// Whether every request has come back and been looked at, and no question waits for its
     /// mail.
     pub(crate) fn is_idle(&self) -> bool {
-        self.working == 0 && self.unstarted.is_empty() && self.reads.is_empty()
+        self.workers.is_idle() && self.reads.is_empty()
     }
 
     fn next(&mut self) -> AskId {
@@ -232,16 +215,10 @@ impl Assistant {
     }
 
     /// Hands `job` to a worker; when none can start, it fails with the next look.
-    fn start(&mut self, job: Job) {
-        match self.workers.ask(job) {
-            Ok(()) => self.working += 1,
-            Err(job) => self.came(unstarted(job)),
+    fn start(&self, job: Job) {
+        if let Err(job) = self.workers.ask(job) {
+            self.workers.answer(unstarted(job));
         }
-    }
-
-    fn came(&mut self, done: Done) {
-        self.unstarted.push(done);
-        self.wake.wake();
     }
 }
 

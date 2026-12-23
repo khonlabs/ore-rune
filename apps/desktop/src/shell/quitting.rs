@@ -1,10 +1,11 @@
 //! What the window says while Ore waits to quit ([`Quitting`](crate::app::Quitting)): the messages
 //! on their way and the files being saved, what quitting now does to them, and the two ways out of
-//! the wait. Not quitting is the emphasised one: Return and Escape lose nothing.
+//! the wait. Not quitting is the default: Return and Escape lose nothing.
 
-use ore_ui::{Scheme, format, space, widgets};
+use ore_ui::widgets::{self, Answer, Confirm};
+use ore_ui::{Scheme, format, space};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Loader};
+use rune_kit::{ButtonVariant, Loader};
 
 use crate::App;
 use crate::app::Unfinished;
@@ -23,31 +24,15 @@ pub(super) fn dialog(s: &App, scheme: &Scheme, layer: &mut Vec<El>) {
         .child(Loader::new().size(space::MD).build(k))
         .child(said(format::quoted(&names)).shrink());
     let body = col().gap(space::SM).child(under_way).child(said(lost_by_quitting(&unfinished)));
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new("Quit Now")
-                .variant(ButtonVariant::Danger)
-                .on_press(|s: &mut App, tx: &mut Tx| s.quit_now(tx))
-                .build(k)
-                .key("quit-now"),
-        )
-        .child(
-            Button::new("Don’t Quit")
-                .variant(ButtonVariant::Submit)
-                .on_press(|s: &mut App, tx: &mut Tx| s.stay(tx))
-                .build(k)
-                .key("quit-stay")
-                .default_button()
-                .autofocus(),
-        );
-    Dialog::new("quit-waits", title(&unfinished))
-        .child(widgets::dialog_body(k, body))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close_tx(|s: &mut App, tx: &mut Tx| s.stay(tx))
-        .build(k, layer);
+    Confirm {
+        key: "quit-waits",
+        title: title(&unfinished),
+        body: Some(widgets::dialog_body(k, body)),
+        go: Answer { says: "Quit Now", key: "quit-now", variant: ButtonVariant::Danger },
+        stay: Answer { says: "Don’t Quit", key: "quit-stay", variant: ButtonVariant::Submit },
+        stay_first: false,
+    }
+    .build(k, |s: &mut App, tx: &mut Tx| s.quit_now(tx), |s: &mut App, tx: &mut Tx| s.stay(tx), layer);
 }
 
 /// What Ore does before it quits.

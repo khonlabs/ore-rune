@@ -311,7 +311,7 @@ fn a_message_no_longer_shown_isnt_read_again() {
 
 /// Every message of the demo, thrown away or kept.
 fn every_message(store: &MailStore) -> Vec<MessageId> {
-    let mut all = store.messages_in(Scope::AllMail).into_owned();
+    let mut all = store.messages_in(Scope::AllMail);
     for trash in [fixture::PERSONAL_TRASH, fixture::PERSONAL_JUNK, fixture::WORK_TRASH] {
         all.extend(store.messages_in(Scope::Mailbox(trash)).iter().copied());
     }

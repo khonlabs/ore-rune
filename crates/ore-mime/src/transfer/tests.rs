@@ -75,13 +75,6 @@ fn base64_round_trips_in_76_column_lines() {
 }
 
 #[test]
-fn base64url_decodes_padded_and_unpadded() {
-    let data = [0xFB, 0xFF, 0xFE, 0x00, 0x41];
-    assert_eq!(decode_base64_url(b"-__-AEE"), data);
-    assert_eq!(decode_base64_url(b"-__-AEE="), data);
-}
-
-#[test]
 fn encodings_are_named_without_case() {
     assert_eq!(TransferEncoding::from_header(Some(" Base64 ")), TransferEncoding::Base64);
     assert_eq!(TransferEncoding::from_header(Some("Quoted-Printable")), TransferEncoding::QuotedPrintable);

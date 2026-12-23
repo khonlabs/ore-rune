@@ -6,10 +6,10 @@
 use ore_core::Platform;
 use ore_core::new_mail::Notify;
 use rune::{El, Tx, text};
-use rune_kit::{Button, Kit, SegmentedControl, Switch};
+use rune_kit::{Button, Kit};
 
 use crate::{Choice, SettingsHost};
-use ore_ui::settings::{setting, setting_with_detail};
+use ore_ui::settings::{Setting, setting_with_detail};
 
 /// Whether the system shows Ore's notifications, as the host last heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,33 +66,25 @@ pub(crate) fn why_unavailable(platform: Platform) -> &'static str {
 }
 
 fn new_mail_choice<H: SettingsHost>(chosen: Notify, k: &Kit) -> El {
-    let titles = Notify::ALL.map(Notify::title);
-    let picked = Notify::ALL.iter().position(|&notify| notify == chosen);
-    let control = SegmentedControl::new(&titles, picked)
-        .label("Notify about new mail")
-        .fit()
-        .on_pick(|host: &mut H, picked, _| {
-            if let Some(&notify) = Notify::ALL.get(picked) {
-                host.make_choice(Choice::NotifyNewMail(notify));
-            }
-        })
-        .build(k)
-        .key("settings-notify-new-mail");
-    let detail = "A notification for each new message in an inbox, with buttons to mark it read, archive, \
-                  trash or reply. Primary leaves out what the other inbox tabs take.";
-    setting(k, "Notify about new mail", detail, control)
+    let new_mail = Setting {
+        key: "settings-notify-new-mail",
+        name: "Notify about new mail",
+        detail: "A notification for each new message in an inbox, with buttons to mark it read, archive, \
+                 trash or reply. Primary leaves out what the other inbox tabs take.",
+    };
+    new_mail.picker(k, &Notify::ALL, Notify::title, chosen, |host: &mut H, notify| {
+        host.make_choice(Choice::NotifyNewMail(notify));
+    })
 }
 
 fn alerts_switch<H: SettingsHost>(on: bool, k: &Kit) -> El {
-    let control = Switch::new(on)
-        .label("Alert before events")
-        .hide_label()
-        .on_toggle(move |host: &mut H| host.make_choice(Choice::EventAlerts(!on)))
-        .build(k)
-        .key("settings-event-alerts");
-    let detail = "A notification before each event, as its reminders ask, with Join for a video call and \
-                  Snooze.";
-    setting(k, "Alert before events", detail, control)
+    let alerts = Setting {
+        key: "settings-event-alerts",
+        name: "Alert before events",
+        detail: "A notification before each event, as its reminders ask, with Join for a video call and \
+                 Snooze.",
+    };
+    alerts.switch(k, on, |host: &mut H, on| host.make_choice(Choice::EventAlerts(on)))
 }
 
 fn denied<H: SettingsHost>(platform: Platform, purpose: &str, k: &Kit) -> El {

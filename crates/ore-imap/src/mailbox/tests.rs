@@ -57,7 +57,6 @@ fn select_says_what_the_mailbox_holds() {
             uid_validity: 3_857_529_045,
             uid_next: Some(4392),
             highest_modseq: Some(715_194_045_007),
-            read_only: false,
             kept_flags: None,
         }
     );
@@ -84,14 +83,7 @@ fn select_on_a_server_without_mod_sequences() {
     assert!(sent(&client).starts_with("a1 SELECT {9}\r\n"), "a name in UTF-8 goes as a literal");
     assert_eq!(
         selected,
-        Selected {
-            exists: 0,
-            uid_validity: 1,
-            uid_next: None,
-            highest_modseq: None,
-            read_only: true,
-            kept_flags: None
-        },
+        Selected { exists: 0, uid_validity: 1, uid_next: None, highest_modseq: None, kept_flags: None },
         "a UIDNEXT of 0 says nothing"
     );
 }
@@ -124,14 +116,7 @@ fn examine_chooses_a_mailbox_to_look_at_alone() {
     assert_eq!(sent(&client), "a1 EXAMINE \"INBOX\" (CONDSTORE)\r\n");
     assert_eq!(
         examined,
-        Selected {
-            exists: 3,
-            uid_validity: 7,
-            uid_next: None,
-            highest_modseq: Some(90),
-            read_only: true,
-            kept_flags: None
-        }
+        Selected { exists: 3, uid_validity: 7, uid_next: None, highest_modseq: Some(90), kept_flags: None }
     );
 }
 

@@ -14,8 +14,9 @@ use std::collections::VecDeque;
 
 use ore_core::file_risk::FileRisk;
 use ore_core::{Doubt, Draft, LimitSetBy, MessageLimit, OutgoingAttachment};
-use ore_ui::{Scheme, format, space, widgets};
-use rune::{El, TextEdit, Tx, row, text};
+use ore_ui::widgets::{self, Answer};
+use ore_ui::{Scheme, format, space};
+use rune::{El, TextEdit, Tx, row};
 use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 
 use crate::dock::ComposerId;
@@ -221,32 +222,24 @@ fn confirm<H: ComposerHost>(
     layer: &mut Vec<El>,
 ) {
     let k = &scheme.kit;
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new(asked.act)
-                .variant(ButtonVariant::Danger)
-                .on_press(move |host: &mut H, tx: &mut Tx| go_ahead(host, id, tx))
-                .build(k)
-                .key(id.key(&format!("{}-confirm", asked.key))),
-        )
-        .child(
-            Button::new(asked.keep)
-                .variant(ButtonVariant::Submit)
-                .on_press(move |host: &mut H| stay(host, id))
-                .build(k)
-                .key(id.key(&format!("{}-cancel", asked.key)))
-                .default_button()
-                .autofocus(),
-        );
-    let said = text(asked.said.clone().into_owned()).font(k.ty.ui).color(k.c.text_base).wrap();
-    Dialog::new(id.key(asked.key), asked.title)
-        .child(widgets::dialog_body(k, said))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close(move |host: &mut H| stay(host, id))
-        .build(k, layer);
+    widgets::Confirm {
+        key: &id.key(asked.key),
+        title: asked.title.to_owned(),
+        body: Some(widgets::dialog_text(k, asked.said.clone())),
+        go: Answer { says: asked.act, key: &id.key(&format!("{}-confirm", asked.key)), variant: ButtonVariant::Danger },
+        stay: Answer {
+            says: asked.keep,
+            key: &id.key(&format!("{}-cancel", asked.key)),
+            variant: ButtonVariant::Submit,
+        },
+        stay_first: false,
+    }
+    .build(
+        k,
+        move |host: &mut H, tx: &mut Tx| go_ahead(host, id, tx),
+        move |host: &mut H, _: &mut Tx| stay(host, id),
+        layer,
+    );
 }
 
 /// Whether to send a message that might not be what the person meant, as Gmail asks: going ahead
@@ -292,9 +285,8 @@ fn send_anyway<H: ComposerHost>(
     } else {
         (by_default(go_ahead, go_ahead_key), cancel.build(k).key(cancel_key))
     };
-    let said = text(message).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key("send-anyway"), title)
-        .child(widgets::dialog_body(k, said))
+        .child(widgets::dialog_text(k, message))
         .footer(row().gap(space::SM).child(go_ahead).child(cancel))
         .fit()
         .open(true)
@@ -327,9 +319,8 @@ fn alert<H: ComposerHost>(id: ComposerId, said: &Alert, scheme: &Scheme, layer: 
         .key(id.key("alert-ok"))
         .default_button()
         .autofocus();
-    let message = text(said.message.clone()).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key("alert"), said.title.clone())
-        .child(widgets::dialog_body(k, message))
+        .child(widgets::dialog_text(k, said.message.clone()))
         .footer(row().child(ok))
         .fit()
         .open(true)

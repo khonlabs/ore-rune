@@ -11,7 +11,7 @@ use crate::tests::{Host, answered, carrying, line, picture, reading, secondary_p
 /// The personal Inbox, its first message open beside it, and its rows.
 fn inbox() -> (Runtime<Host>, Vec<MessageId>) {
     let store = fixture::demo();
-    let rows = store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX)).into_owned();
+    let rows = store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX));
     assert!(rows.len() >= 3, "the demo has three there");
     let rt = reading(store, Scope::Mailbox(fixture::PERSONAL_INBOX), rows[0], Document::default());
     (rt, rows)

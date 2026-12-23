@@ -95,7 +95,7 @@ sources:
     overview; `weekday` / `weekday_initial` / `full_day` ("Saturday 5 December") และ `part_of_day(now).greeting()`
     ("Good morning" / "Good afternoon" / "Good evening")
   - `day_end` คือเที่ยงคืนถัดไปใน zone: list จำไว้ (`dates_until`) — `refresh` คืน true เมื่อวันที่นับจากเปลี่ยน (เที่ยงคืน, ตั้ง
-    นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น (`DATES_DUE`) แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
+    นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
@@ -105,7 +105,9 @@ sources:
   `chip` (ป้ายเล็กปลายมนสูง `CHIP` 24: glyph + คำ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น; `dialog_text` เมื่อเนื้อหา
   เป็นคำล้วน: ตัดขึ้นบรรทัดใหม่ในความกว้างของ dialog; `dialog_title` เมื่อชื่อมีคำที่คนอื่นตั้ง: title ของ Dialog ตัดบรรทัดแค่ระหว่างคำ
-  ที่อยู่ยาวจึงล้นออกนอก dialog ถ้าไม่ผ่านมัน) และ `ellipsis_toggle`
+  ที่อยู่ยาวจึงล้นออกนอก dialog ถ้าไม่ผ่านมัน), `Confirm` (คำถามก่อนทำสิ่งที่เอาคืนไม่ได้หรือที่ควรคิดก่อน: ปุ่มที่ทำกับปุ่มที่คงไว้
+  อย่างเดิม ซึ่งเป็นค่าเริ่มต้นเสมอ — Return กดมัน, Space ก็เช่นกันเพราะมันถือ focus, และ Escape ปิดแบบเดียวกัน; `LinkCheckDialog`
+  คือคำถามนั้นของลิงก์ที่อาจหลอก), `note` กับ `loader` (คำและ loader ที่ท้ายรายการบอกว่ายังมีอะไรจะมา) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
   และ `working_button` (`IconButton` GhostMuted ที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง

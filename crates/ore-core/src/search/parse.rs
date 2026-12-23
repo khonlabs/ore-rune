@@ -106,16 +106,27 @@ fn category(token: &Token) -> Option<Categories> {
     Some(Categories::only(named))
 }
 
+/// The field `key` names, as typed before a colon.
 fn field(key: &str) -> Option<Field> {
-    match key {
-        "from" => Some(Field::From),
-        "to" => Some(Field::To),
-        "cc" => Some(Field::Cc),
-        "bcc" => Some(Field::Bcc),
-        "subject" => Some(Field::Subject),
-        "filename" => Some(Field::Filename),
-        "list" => Some(Field::List),
-        _ => None,
+    Field::NAMED.into_iter().find(|field| field.operator().strip_suffix(':') == Some(key))
+}
+
+impl Field {
+    /// Those a search names.
+    const NAMED: [Self; 7] = [Self::From, Self::To, Self::Cc, Self::Bcc, Self::Subject, Self::Filename, Self::List];
+
+    /// What names it before a value, as a person types it and as Gmail reads it: nothing for anywhere.
+    pub fn operator(self) -> &'static str {
+        match self {
+            Self::Any => "",
+            Self::From => "from:",
+            Self::To => "to:",
+            Self::Cc => "cc:",
+            Self::Bcc => "bcc:",
+            Self::Subject => "subject:",
+            Self::Filename => "filename:",
+            Self::List => "list:",
+        }
     }
 }
 

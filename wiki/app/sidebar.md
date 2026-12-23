@@ -14,8 +14,8 @@ sources:
   - ลาก view ด้วย rune-kit `Reorder` (`ReorderLanding::HalfRow` แบบ sidebar ของ desktop): `move_view` ย้ายในหมู่ที่แสดง
     ตัวที่ซ่อน (All Sent เมื่อมี account เดียว) คงที่ของมัน; กดโดยไม่ลากยังเป็นการเลือก
   - กดชื่อ account ปิด mailbox ของมันออกจากสายตาและเปิดคืน (`SidebarSection::on_toggle`, header บอก expanded)
-  - badge: All Inboxes นับที่ยังไม่อ่าน, Flagged นับที่ flag ไว้ (สิ่งที่รอผู้ใช้; คำนวณครั้งเดียวต่อ `revision` ด้วย
-    `rune::Selector`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
+  - badge: All Inboxes นับที่ยังไม่อ่าน, Flagged นับที่ flag ไว้ (สิ่งที่รอผู้ใช้; `MailStore::count`),
+    All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
   - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
 - **ลากเมลมาวางบน mailbox (`sidebar/taking`, `ore_core` `store/moving.rs`, `app/filing`)** — แถว mailbox ของ account รับ `Carried`
   ที่ลากออกจาก list (ดู [ลากเมลมาวาง](assistant-chat.md)); view ข้าม account ไม่รับ และยังลากเรียงกันได้เหมือนเดิม

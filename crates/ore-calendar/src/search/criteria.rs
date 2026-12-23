@@ -108,16 +108,7 @@ fn is_who(from: &Term, to: &Term) -> bool {
 /// What `term` looks for as it is typed, whether it is left out aside: in quotes where the word alone
 /// would say something else, as `OR` does.
 fn said(term: &Term) -> String {
-    let field = match term.field {
-        Field::Any => "",
-        Field::From => "from:",
-        Field::To => "to:",
-        Field::Cc => "cc:",
-        Field::Bcc => "bcc:",
-        Field::Subject => "subject:",
-        Field::Filename => "filename:",
-        Field::List => "list:",
-    };
+    let field = term.field.operator();
     let is_the_word = || {
         let read = SearchQuery::parse(&term.value).clauses;
         read == [[Term::new(term.value.as_str(), Field::Any)]]

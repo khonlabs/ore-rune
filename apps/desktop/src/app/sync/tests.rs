@@ -229,8 +229,7 @@ pub(super) fn synced(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
 /// The demo account's message about `subject`.
 fn titled(app: &App, subject: &str) -> MessageId {
     let mailboxes: Vec<MailboxId> = app.store.mailboxes_of(demo::ACCOUNT).map(|mailbox| mailbox.id).collect();
-    let messages =
-        mailboxes.into_iter().flat_map(|mailbox| app.store.messages_in(Scope::Mailbox(mailbox)).into_owned());
+    let messages = mailboxes.into_iter().flat_map(|mailbox| app.store.messages_in(Scope::Mailbox(mailbox)));
     messages.into_iter().find(|id| app.store.message(*id).is_some_and(|message| message.subject == subject)).unwrap()
 }
 
@@ -669,7 +668,7 @@ fn a_message_kept_nowhere_goes_to_an_account_added_once_its_drafts_is_listed() {
     let added = Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me");
     rt.update(|app, _| app.store.add_account(added, Vec::new()).unwrap());
     let drafts = |app: &App| app.store.mailbox_with_role(SYNCED, MailboxRole::Drafts).map(|drafts| drafts.id);
-    let kept = |app: &App| drafts(app).map(|drafts| app.store.messages_in(Scope::Mailbox(drafts)).into_owned());
+    let kept = |app: &App| drafts(app).map(|drafts| app.store.messages_in(Scope::Mailbox(drafts)));
     until(&mut rt, &woken, |app| kept(app).is_some_and(|kept| !kept.is_empty()));
     let [draft] = kept(&rt.state).unwrap()[..] else { panic!("one draft kept") };
     let draft = rt.state.store.message(draft).unwrap();

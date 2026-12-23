@@ -83,7 +83,7 @@ fn with_nothing_chosen_nothing_is_on() {
 #[test]
 fn with_several_chosen_answering_and_the_conversation_are_off_and_filing_on() {
     let mut rt = design();
-    let rows: Vec<MessageId> = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX)).into_owned();
+    let rows: Vec<MessageId> = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX));
     rt.update(|host, _| {
         let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);

@@ -4,9 +4,8 @@
 //! ([`crate::Account::sorted`]) and holds for all their mail, what is here and what comes. No
 //! server hears of it: the tabs are Ore's, on this computer.
 
-use std::collections::HashSet;
-
-use crate::{AccountEdit, AccountId, Action, Category, MailStore, Message, MessageId, Tabs, ThreadId, same_email};
+use super::index::Listing;
+use crate::{AccountEdit, AccountId, Action, Category, MailStore, Message, MessageId, Scope, Tabs, same_email};
 
 /// A sender of an account an intent sorted into a tab, and where it was sorted before: none
 /// while their mail showed as it came in.
@@ -54,14 +53,18 @@ impl MailStore {
         listed.iter().filter(shows).copied().collect()
     }
 
-    /// How much of `listed` is unread under each tab while `tabs` are on: messages, or the
+    /// How much of what `scope` lists is unread under each tab while `tabs` are on: messages, or the
     /// conversations they are of when `conversations`, as Gmail counts them.
-    pub fn unread_in_tabs(&self, listed: &[MessageId], tabs: Tabs, conversations: bool) -> TabCounts {
+    pub fn unread_in_tabs(&self, scope: Scope, tabs: Tabs, conversations: bool) -> TabCounts {
         let mut counts = TabCounts::default();
-        let mut counted: HashSet<(Category, ThreadId)> = HashSet::new();
-        for message in listed.iter().filter_map(|id| self.message(*id)).filter(|m| !m.is_read()) {
-            let tab = self.tab_of(message, tabs);
-            if !conversations || counted.insert((tab, message.thread)) {
+        for conversation in self.listings(scope).flat_map(Listing::unread) {
+            let messages = conversation.iter().filter_map(|id| self.message(*id));
+            let mut under: Vec<Category> = messages.map(|message| self.tab_of(message, tabs)).collect();
+            if conversations {
+                under.sort_unstable();
+                under.dedup();
+            }
+            for tab in under {
                 counts.0[tab as usize] += 1;
             }
         }

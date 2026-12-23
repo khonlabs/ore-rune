@@ -1,4 +1,4 @@
-use ore_core::{Account, Action, MailIntent, Mailbox, MailboxId, MailboxRole, Provider, fixture};
+use ore_core::{Account, Mailbox, MailboxId, MailboxRole, Provider, fixture};
 
 use super::*;
 
@@ -96,22 +96,6 @@ fn an_account_closes_and_opens_again() {
     assert_eq!(arrangement.closed().collect::<Vec<_>>(), [fixture::PERSONAL]);
     arrangement.toggle(fixture::PERSONAL);
     assert!(!arrangement.is_closed(fixture::PERSONAL));
-}
-
-#[test]
-fn the_flagged_count_follows_the_store() {
-    let mut store = fixture::demo();
-    let arrangement = Arrangement::default();
-    let before = arrangement.flagged(&store);
-    assert_eq!(before, store.messages_in(Scope::Flagged).len());
-
-    let unflagged = store
-        .messages_in(Scope::AllMail)
-        .iter()
-        .copied()
-        .find(|&id| store.message(id).is_some_and(|message| !message.is_flagged()));
-    store.apply(&MailIntent::new(Action::Flag(true), unflagged), fixture::DAY0).unwrap();
-    assert_eq!(arrangement.flagged(&store), before + 1);
 }
 
 #[test]

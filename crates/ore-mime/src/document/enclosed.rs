@@ -1,19 +1,28 @@
-//! A message's page as it goes inside another message ([`enclosed`]): written out from the tree a
-//! browser builds of it, as safe as Ore shows it ([`original`](super::original)), and kept to
-//! itself. Its elements stand for its `<html>` and `<body>` where its styles or theirs ask for
-//! them, its style sheets reach only into those, and nothing it leaves open or closes twice
-//! changes what is around it.
+//! A message's page as it goes inside another message ([`enclosed`]): one that answers it, passes it
+//! on or prints it.
+//!
+//! The page comes from whoever sent the message, so it is rewritten rather than trusted: built into
+//! the tree a browser builds of it ([`Tree`]) and written out again from what is known to do nothing
+//! but show ([`writing`]), its styles as safe as its elements ([`styles`]). And it is kept to itself:
+//! elements of its own stand for its `<html>` and `<body>` where its styles or theirs ask for them,
+//! its style sheets reach only into those, and nothing it leaves open or closes twice changes what is
+//! around it.
 //!
 //! What it shows from the web, and where its links lead, is left as its sender wrote it: Ore passes
 //! the message on, and whoever shows it next decides what it loads.
 
+mod scoping;
+mod styles;
+mod writing;
+
 use std::collections::HashSet;
 
 use super::css;
-use super::original::{Element, For, Target, attribute, push_attribute, written};
 use super::tree::{Tag, Tree};
 use crate::content_id;
 use crate::layout::PLACED;
+use styles::declarations;
+use writing::{push_attribute, written};
 
 /// A page as it goes inside another message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -32,13 +41,13 @@ pub(crate) fn enclosed(
     html: &str,
     scope: &str,
     files: &HashSet<String>,
-    picture: impl FnMut(&str) -> Option<String>,
+    mut picture: impl FnMut(&str) -> Option<String>,
 ) -> Option<Enclosed> {
     let tree = Tree::parse(html);
     if !tree.is_whole {
         return None;
     }
-    let mut message = Message { scope, files, picture };
+    let mut message = Message { scope, files, picture: &mut picture };
     let (sheets, page) = written(&tree, &mut message);
     let styled = !sheets.is_empty();
     let mut standing_for = |name: &str| {
@@ -71,7 +80,7 @@ fn inside(attributes: &[(String, String)], page: &str) -> String {
 
 /// What `tag`, a page's `<html>` or `<body>`, says of the page, as a `<div>` says it: its colours
 /// and backdrop, which HTML had attributes for, as styles under its own.
-fn attributes<T: Target>(tag: &Tag, target: &mut T) -> Vec<(String, String)> {
+fn attributes(tag: &Tag, message: &mut Message) -> Vec<(String, String)> {
     let mut styles = Vec::new();
     let mut kept = Vec::new();
     for (key, value) in &tag.attributes {
@@ -83,81 +92,55 @@ fn attributes<T: Target>(tag: &Tag, target: &mut T) -> Vec<(String, String)> {
             "text" => styles.extend(color("color")),
             "background" => {
                 let backdrop = format!("background-image: url(\"{}\")", value.trim());
-                styles.extend(Some(declarations_of(&backdrop, target)).filter(|style| !style.is_empty()));
+                styles.push(declarations(&backdrop, message));
             }
             "class" | "id" | "lang" | "dir" => kept.push((key.clone(), value.clone())),
             _ => {}
         }
     }
-    let own = tag.attribute("style").and_then(|style| attribute("div", "style", style, target));
-    styles.extend(own);
+    styles.extend(tag.attribute("style").map(|style| declarations(style, message)));
+    styles.retain(|style| !style.is_empty());
     if !styles.is_empty() {
         kept.push(("style".to_owned(), styles.join("; ")));
     }
     kept
 }
 
-fn declarations_of<T: Target>(style: &str, target: &mut T) -> String {
-    attribute("div", "style", style, target).unwrap_or_default()
+/// The message a page goes inside.
+struct Message<'m> {
+    /// The class of the element that stands for the page's `<html>`; the `<div>` in it stands for its
+    /// `<body>`.
+    scope: &'m str,
+    /// Content-IDs of its files: a picture Ore placed in the page for one is left out.
+    files: &'m HashSet<String>,
+    /// The address of any other picture of a Content-ID: `None` for one left out.
+    picture: &'m mut dyn FnMut(&str) -> Option<String>,
 }
 
-/// Another message, where an element of class `scope` stands for the page, the pictures Ore placed
-/// in it for `files` are left out, and any other of a Content-ID is at the address `picture` gives.
-struct Message<'a, F> {
-    scope: &'a str,
-    files: &'a HashSet<String>,
-    picture: F,
-}
-
-impl<F: FnMut(&str) -> Option<String>> Target for Message<'_, F> {
-    fn styled_for(&self) -> For<'_> {
-        For::Message { scope: self.scope }
-    }
-
-    fn element(&self, tag: &Tag) -> Element {
-        match tag.name.as_str() {
-            "img" if self.is_file(tag) => Element::LeftOut,
-            // What each holds shows where it can't play or load.
-            "object" | "video" | "audio" => Element::Opened,
-            "map" => Element::Kept("map"),
-            "area" => Element::Kept("area"),
-            name => Element::of(name),
-        }
-    }
-
-    /// Links within the page, and those on a picture's parts.
-    fn keeps(&self, name: &str, key: &str) -> bool {
-        matches!(
-            (name, key),
-            ("a" | "map", "name") | ("img", "usemap") | ("area", "shape" | "coords") | ("a" | "area", "target")
-        )
-    }
-
-    fn link(&self, written: &str) -> Option<String> {
-        (!runs(written) && !is_scheme(written, "data")).then(|| written.trim().to_owned())
-    }
-
-    fn addresses(&mut self, written: &[&str]) -> Option<Vec<String>> {
-        written.iter().map(|written| self.at(written.trim())).collect()
-    }
-}
-
-impl<F: FnMut(&str) -> Option<String>> Message<'_, F> {
-    /// Whether picture `tag` is one Ore placed in the page for a file of the message.
+impl Message<'_> {
+    /// Whether `tag` is a picture Ore placed in the page for a file of the message.
     fn is_file(&self, tag: &Tag) -> bool {
         let shown = || tag.attribute("src").and_then(content_id::named_by);
-        tag.attributes.len() == 2
+        tag.name == "img"
+            && tag.attributes.len() == 2
             && tag.attribute("style") == Some(PLACED)
             && shown().is_some_and(|id| self.files.contains(&id))
     }
 
-    /// The address of the picture at `written`.
-    fn at(&mut self, written: &str) -> Option<String> {
+    /// The address the picture at `written`, as the page wrote it, is written with: `None` for one
+    /// left out.
+    fn address(&mut self, written: &str) -> Option<String> {
+        let written = written.trim();
         if is_scheme(written, "cid") {
             return (self.picture)(&content_id::named_by(written)?);
         }
         (!written.is_empty() && !runs(written)).then(|| written.to_owned())
     }
+}
+
+/// What a link to `written`, as the page wrote it, is written as: `None` for one left out.
+fn link(written: &str) -> Option<String> {
+    (!runs(written) && !is_scheme(written, "data")).then(|| written.trim().to_owned())
 }
 
 /// Whether address `written` runs what it holds.

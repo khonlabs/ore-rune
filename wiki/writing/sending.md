@@ -94,7 +94,7 @@ Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที�
     ฉบับที่ออกเดินทางแล้ว undo ไม่ได้ notice ของมันจึงปิด → `start_on_their_way`: save phase ที่มันอยู่ แล้ว `Disk::note`;
     `hand_over` ให้ worker เมื่อ disk ตอบ `Done::Noted` ว่าเขียนแล้วเท่านั้น (save นี้รอจนถึง disk จริง; Ore ที่ถูกตัดกลางทาง หรือไฟดับ จึงรู้ตอนเปิดว่าอะไรอาจเกิดไปแล้ว ไม่ส่งซ้ำเอง;
     save ที่ล้มก็ตอบ: ผู้ใช้รู้จาก `SaveFailed` แล้ว และ disk เต็มไม่ห้ามใครส่งเมล). ขั้น "ส่ง draft" ผ่านทางเดียวกันอีกรอบ ชื่อจึงอยู่บน disk ก่อน; แล้ว `tidy_up`: สำเนาที่ต้อง file และ draft ที่ต้องลบ.
-    `wake_for_outbox` ปลุกหน้าต่างตอน `outbox_due` (`OUTBOX_DUE`) หลัง `poll_sync` เพราะ sync อาจเร่งเมลที่รออยู่
+    หน้าต่างตื่นตอน `outbox_due` ซึ่งอ่านท้าย poll เพราะ sync อาจเร่งเมลที่รออยู่
   - `ask_for` (UI thread) — ที่ถามไม่ได้ล้มทันทีโดยไม่ถึง server: อ่านเป็นเมลที่ส่งได้ไม่ได้แล้ว (Settings เปลี่ยน)
     → `Refused`; Sent ไม่มีชื่อบน server แล้ว → `Refused` (สำเนา); `Syncs::transport` — account รอ sign-in ใหม่
     (`waits_for_sign_in`) → error นั้น (`Later`: ลองไปก็ถูกปฏิเสธ และ server นับไว้), ไม่มี transport → `Refused` ("Ore can’t
@@ -104,8 +104,8 @@ Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที�
     รวมทุกขั้นของการจับมือ TLS) ถ่วงแค่เมลของ account ตัวเอง ไม่ถ่วง account อื่น; `Job` ถือ `Errand` และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน);
     เมลถูก `build` บน worker (`Purpose::Transmission`; `Built` ยืมไฟล์ ไม่ copy, ดู [Mail format](../mail/format.md)) เฉพาะขั้นที่ต้องใช้ทั้งฉบับ; panic ระหว่างทำเป็นผลของ errand นั้น
     (`Errand::lost`: กำลังส่ง = `Uncertain`, กำลังประกอบ = `Refused` ที่อาจทิ้ง draft ไว้) — ถ้าปล่อยให้ worker ตาย ฉบับนั้นค้าง `Sending` และทุกฉบับหลังมันไม่ไปอีกเลยจนเปิด Ore ใหม่; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
-    เป็น `Unavailable` (`Later`) ใน `reports` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out` ต่อ
-    account) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
+    เป็น `Unavailable` (`Later`) ใน `reports` ครั้งถัดไป (`Workers::answer`); `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า
+    ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
   - ปิด Ore — การออกรอทุกฉบับที่กำลังไป ([ออกจาก Ore](../app/quitting.md)); `App::close` จึงมีงานเฉพาะเมื่อระบบไม่รอ: ฉบับที่ยัง Held ไปเลย
     (ถ้ารอเปิดครั้งหน้าอาจออกช้าไปหลายวัน), ทำทุกขั้นที่ทัน `CLOSE_WAIT` (`finish_sending_by`: disk จด → server ตอบ → ขั้นต่อไป; ไม่ `Refresh` เพราะเปิดครั้งหน้า sync เอง)
     — ฉบับที่ server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent" — แล้ว file สำเนาและลบของที่ค้างในเวลาที่เหลือ; ที่ยังไม่กลับ → `reopened`. ฉบับที่ `Settling` ไม่รั้งการออก:

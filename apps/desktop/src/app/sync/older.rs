@@ -74,9 +74,8 @@ impl App {
     /// Asks the open scope's servers for a batch of the older mail they hold: `again` when the
     /// person asks after it failed.
     pub(crate) fn load_older(&mut self, again: bool) {
-        for problem in self.syncs.load_older(&mut self.store, self.scope, again, format::now()) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.load_older(&mut self.store, self.scope, again, format::now());
+        self.tell_all(problems);
     }
 
     /// The person turned to other mail: older mail that couldn't be read is theirs to ask for

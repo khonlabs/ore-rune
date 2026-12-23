@@ -93,7 +93,7 @@ impl MessageListHost for Host {
         self.conversations
     }
 
-    fn act(&mut self, row: MessageId, act: RowAct, _: &mut rune::Tx) {
+    fn act(&mut self, row: MessageId, act: RowAct) {
         self.acts.push((row, act));
     }
 
@@ -257,13 +257,13 @@ impl Host {
 fn rows_follow_the_scope_and_the_store() {
     let mut host = host(Scope::AllInboxes);
     let inboxes = rows(&host);
-    assert_eq!(inboxes.rows(), host.store.messages_in(Scope::AllInboxes).into_owned());
+    assert_eq!(inboxes.rows(), host.store.messages_in(Scope::AllInboxes));
     assert!(Rc::ptr_eq(&inboxes, &rows(&host)), "unchanged, the rows are reused");
 
     host.store.apply(&MailIntent::one(Action::Archive, inboxes[0]), fixture::DAY0).unwrap();
     assert_eq!(rows(&host).len(), inboxes.len() - 1);
     host.scope = Scope::Flagged;
-    assert_eq!(rows(&host).rows(), host.store.messages_in(Scope::Flagged).into_owned());
+    assert_eq!(rows(&host).rows(), host.store.messages_in(Scope::Flagged));
 }
 
 #[test]
@@ -336,7 +336,7 @@ fn ending_the_search_shows_the_scope_again_and_looks_in_all_mail_next_time() {
     host.answer_finds();
     search_within(&mut host, Within::Scope);
     end_search(&mut host);
-    assert_eq!(rows(&host).rows(), host.store.messages_in(Scope::AllInboxes).into_owned());
+    assert_eq!(rows(&host).rows(), host.store.messages_in(Scope::AllInboxes));
     assert_eq!(host.list.field.text, "");
     assert_eq!(host.list.within, Within::AllMail);
     assert_eq!(title(&host), "All Inboxes");
@@ -629,7 +629,7 @@ fn by_conversation_the_heading_counts_conversations_and_those_unread() {
     let mut rt = window(Scope::Mailbox(ore_core::fixture::WORK_INBOX));
     rt.update(|s, _| {
         s.conversations = true;
-        let listed = s.store.messages_in(Scope::Mailbox(ore_core::fixture::WORK_INBOX)).into_owned();
+        let listed = s.store.messages_in(Scope::Mailbox(ore_core::fixture::WORK_INBOX));
         s.store.apply(&MailIntent::new(Action::MarkRead(false), listed), Timestamp::UNIX_EPOCH).unwrap();
     });
     rt.frame(1.0 / 60.0);
@@ -843,11 +843,11 @@ fn rows_from_the_last_few_days_say_yesterday_and_the_weekday() {
 #[test]
 fn the_rows_dates_count_from_a_new_day_once_the_last_one_ends() {
     let mut host = host(Scope::AllInboxes);
-    assert_eq!(dates_due(&host, 0.0), None, "nothing counted yet");
+    assert_eq!(dates_due(&host), None, "nothing counted yet");
     refresh(&mut host, 0.0);
     let until = host.list.dates_until.expect("counted from today");
     assert_eq!(until, format::day_end(format::now()));
-    assert!(dates_due(&host, 5.0).is_some_and(|due| due > 5.0), "woken as the day ends");
+    assert_eq!(dates_due(&host), Some(until), "woken as the day ends");
     assert!(!refresh(&mut host, 1.0), "the same day shows the same");
 
     // As though the day it counted from had ended.
@@ -923,7 +923,7 @@ fn a_row_names_the_labels_it_wears_but_the_one_the_list_shows() {
 fn by_conversation_a_row_names_the_labels_of_every_message_of_it() {
     let mut rt = window(Scope::Mailbox(fixture::WORK_INBOX));
     let received = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
-    let sent = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_SENT)).into_owned();
+    let sent = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_SENT));
     let conversation = rt.state.store.conversation_at(received);
     let reply = *conversation.iter().find(|id| sent.contains(id)).expect("the person answered it");
     let on = Action::Labels { add: vec![fixture::RELEASE], remove: Vec::new() };

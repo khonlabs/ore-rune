@@ -6,7 +6,7 @@ Ore, a local-first desktop mail client, rebuilt in Rust on [Rune](https://github
 
 - Rust 1.99.1 (installed automatically from `rust-toolchain.toml`)
 - macOS, Windows or Linux (Linux: `libxkbcommon-dev libwayland-dev`)
-- Optional: `cargo install --git https://github.com/anomalyco/rune --rev 17a55c41e19014c720fa2f42746b84b18d28524c rune-cli` for `rune dev`
+- Optional: `cargo install --git https://github.com/anomalyco/rune --rev 2dbc911bc05c131f40a56a0d7cef424e5b948df0 rune-cli` for `rune dev`
 
 ## Develop
 
@@ -40,9 +40,8 @@ else (`docs:`, `chore:`, a plain title) releases nothing. The workflow builds as
   of Ore to update from. It is signed with Khon Labs' Developer ID and notarized, and should stay so: without the
   signing secrets it comes out signed ad hoc, which macOS asks about before a first open.
 - `scripts/release/windows.sh` builds Ore for 64-bit Windows: an installer that puts it in the person's own
-  `%LOCALAPPDATA%\Programs\Ore` without an administrator (Rune's own, `rune bundle --format win-setup`: `ore.exe`
-  carrying what it installs, which installs, uninstalls and updates itself), and a zip for copies of Ore to update
-  from. Neither is signed yet.
+  `%LOCALAPPDATA%\Programs\Ore` without an administrator, and a zip for copies of Ore to update from, which is what
+  the installer (`apps/setup`, a small program of its own) carries and installs. Neither is signed yet.
 - `scripts/release/linux.sh` builds Ore for 64-bit Linux PCs (x86_64) on Ubuntu 22.04, so it needs no newer glibc
   than 2.35: an AppImage, one file a person marks as a program and opens, which copies of Ore also update from, in
   place, wherever the person keeps it. It isn't signed.
@@ -277,8 +276,8 @@ download has come), and puts it in place as you quit, or at once with Restart to
 as opencode does: a download goes in only when Khon Labs' release key signed it in the feed
 (`https://updates.khonlabs.com/ore/stable/latest.json`), the feed's release never goes backwards and, on a Mac, Ore.app
 checks out whole. A copy that can't replace itself (still on its disk image, or in a folder it can't write to) offers
-the download instead. On Windows Ore is its own installer: `setup.exe` puts it in `%LOCALAPPDATA%\Programs\Ore`, and
-Settings › Apps uninstalls it; a copy the earlier Inno Setup installer put there is taken over on its next launch.
+the download instead. On Windows `setup.exe` puts Ore in `%LOCALAPPDATA%\Programs\Ore`, and Settings › Apps
+uninstalls it; a copy the earlier Inno Setup installer put there is taken over on its next launch.
 
 Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
 move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you

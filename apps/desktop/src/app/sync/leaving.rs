@@ -96,9 +96,8 @@ impl App {
         if !here {
             self.store.end_hold(now);
         }
-        for problem in self.syncs.attend(&mut self.store, here, now) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.attend(&mut self.store, here, now);
+        self.tell_all(problems);
     }
 
     /// Ore is closing: what changed here goes to its servers now, and closing waits a little for

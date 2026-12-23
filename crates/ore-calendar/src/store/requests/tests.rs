@@ -247,32 +247,6 @@ fn an_event_of_a_kind_its_account_cant_have_is_kept_and_the_kind_not_offered_aga
 }
 
 #[test]
-fn a_change_is_taken_back_before_its_service_hears_of_it_and_only_then() {
-    let mut store = store();
-    let edit = store.queue(retitle("review", "Design review"), false, now() + HOLD);
-    assert!(store.cancel(&[edit]));
-    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("review"));
-    assert!(store.claim(ACCOUNT, later(5)).is_empty());
-    assert_eq!(store.take_changes().requests, [(edit, None)]);
-
-    let asked = store.queue(retitle("review", "Design review"), false, now() + HOLD);
-    claim_one(&mut store, later(5));
-    assert!(!store.cancel(&[asked]), "its service may have it already");
-    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review"));
-}
-
-#[test]
-fn a_change_another_waits_on_is_taken_back_only_with_it() {
-    let mut store = store();
-    let first = store.queue(retitle("review", "Design review"), false, now() + HOLD);
-    let second = store.queue(Work::Delete { target: id(WORK, "review") }, false, now() + HOLD);
-    assert!(!store.cancel(&[first]));
-    assert!(store.cancel(&[first, second]));
-    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("review"));
-    assert_eq!(store.event(&id(WORK, "review")).map(|row| row.status), Some(Status::Confirmed));
-}
-
-#[test]
 fn a_later_answer_to_an_invitation_takes_the_place_of_one_not_sent_yet() {
     let mut store = store();
     let invited = Event {

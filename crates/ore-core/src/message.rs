@@ -226,7 +226,7 @@ impl Message {
     }
 
     /// Files a person would save, as listed: inline images don't count.
-    pub fn files(&self) -> impl Iterator<Item = &Attachment> {
+    pub fn files(&self) -> impl Iterator<Item = &Attachment> + Clone {
         self.attachments.listed().iter().filter(|a| !a.inline)
     }
 

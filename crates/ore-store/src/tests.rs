@@ -12,9 +12,11 @@ use ore_core::{
     Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SearchQuery, Security,
     Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, StatementStatus};
 
 use super::*;
+
+mod speed;
 
 pub(crate) const HOME: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
@@ -69,6 +71,7 @@ const UNDO: &[&str] = &[
      INSERT INTO of_draft SELECT account, draft, max(since) FROM stray GROUP BY account, draft; \
      DROP TABLE stray; ALTER TABLE of_draft RENAME TO stray;",
     "ALTER TABLE mailbox DROP COLUMN within;",
+    "CREATE INDEX address_email ON address (email);",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -297,6 +300,29 @@ fn a_message_saved_again_keeps_its_body_and_files() {
     assert_eq!(loaded.messages, [(m, NewMessage::from(store.message(m).unwrap().clone()))]);
     assert_eq!(db.body(m).unwrap(), Some(Body::text("Noon?")));
     assert_eq!(written(&db, m, "2").as_deref(), Some(&b"%PDF"[..]), "and its file");
+}
+
+#[test]
+fn a_message_marked_writes_its_own_row_and_nothing_else() {
+    let mut store = store();
+    let m = add(&mut store, &[INBOX], "Lunch");
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    apply(&mut store, Action::MarkRead(true), m);
+    let before = db.connection.total_changes();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.connection.total_changes() - before, 1, "not its addresses, its files or its words");
+}
+
+#[test]
+fn a_statement_run_again_is_not_planned_again() {
+    let db = Database::in_memory().unwrap();
+    for message in 1..=3 {
+        let mut addresses = db.connection.prepare_cached("SELECT name FROM address WHERE message = ?1").unwrap();
+        assert!(!addresses.exists([message]).unwrap());
+        assert_eq!(addresses.get_status(StatementStatus::RePrepare), 0);
+    }
 }
 
 #[test]

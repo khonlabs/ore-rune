@@ -1,3 +1,5 @@
+use ore_core::Enclosed;
+
 use super::*;
 
 fn enclosure(html: Option<&str>) -> Enclosure {

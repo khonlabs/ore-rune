@@ -8,15 +8,11 @@ use ore_core::{Account, Address, Timestamp};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
 use ore_feature_workspace::Shows;
 use ore_ui::format;
-use rune::{Tx, WakeKey};
 
 use super::history::{Change, ChangeId};
 use super::notices::Notice;
 use super::prefs::Preference;
 use super::{App, random_number};
-
-/// The wake that moves the calendar on to the next minute while it shows.
-const MINUTE_DUE: WakeKey = WakeKey::new(6);
 
 /// How many of the newest messages say whom the person exchanges mail with.
 const CORRESPONDENCE: usize = 2_000;
@@ -147,18 +143,14 @@ impl App {
         }
     }
 
-    /// Moves the calendar on with the clock while it shows, waking for the next minute, and has the
-    /// calendars read for what its page shows and isn't here yet; `now` is the window's clock. True
-    /// when what it shows changed.
-    pub(super) fn poll_calendar(&mut self, now: f64, tx: &mut Tx) -> bool {
+    /// Moves the calendar on with the clock while it shows, and has the calendars read for what its
+    /// page shows and isn't here yet. True when what it shows changed.
+    pub(super) fn poll_calendar(&mut self) -> bool {
         if !self.shows_calendar() {
-            tx.cancel_wake(MINUTE_DUE);
             return false;
         }
         let changed = self.calendar.keep_time();
         self.read_what_is_seen();
-        let wait = format::now().duration_until(self.calendar.half.next_minute());
-        tx.wake_at_key(MINUTE_DUE, now + wait.as_secs_f64().max(0.0));
         changed
     }
 

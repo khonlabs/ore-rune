@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use ore_core::document::{
-    Alignment, Anchor, Approximation, Cell, Clear, Columns, Direction, Extent, Flex, Frame, Gap, Grid, Href, Item,
-    Length, List, ListKind, Look, Marker, Px, Share, Side, Sides, Space, Table, VerticalAlign,
+    Alignment, Anchor, Cell, Clear, Columns, Direction, Extent, Flex, Frame, Gap, Grid, Href, Item, Length, List,
+    ListKind, Look, Marker, Px, Share, Side, Sides, Space, Table, VerticalAlign,
 };
 
 use super::super::css::{Declared, Dimension, Display, Placement, Stroke, VerticalValue};
@@ -21,10 +21,10 @@ use super::tables::{RowLook, Section, TableParts, span};
 use super::{Builder, Declaration, Element, Ends, Open, Variables};
 
 /// The element being opened.
-pub(super) struct Placing<'t> {
+pub(super) struct Placing<'t, 's> {
     pub tag: &'t Tag,
     pub content: Content,
-    pub element: Element,
+    pub element: Element<'s>,
     pub styled: Styled,
     pub variables: Variables,
     /// Where it goes, where it is a link.
@@ -48,7 +48,7 @@ pub(super) enum Place {
 
 impl<'s> Builder<'s> {
     /// Opens the element `placing` says, `after` being what a sheet writes after what it holds.
-    pub(super) fn place(&mut self, placing: Placing<'_>, after: Vec<&'s [Declaration]>) {
+    pub(super) fn place(&mut self, placing: Placing<'_, 's>, after: Vec<&'s [Declaration]>) {
         let Placing { tag, content, element, styled: Styled { declared, display }, variables, link } = placing;
         let name = tag.name.as_str();
         let (place, display) = self.place_of(&declared, display, content);
@@ -127,7 +127,6 @@ impl<'s> Builder<'s> {
         if display.is_table_part() {
             if !matches!(self.container(), Container::Table(_)) {
                 if !self.has_room() {
-                    self.approximations.insert(Approximation::NestingCut);
                     return (Place::Boxed(Role::Block), Display::Block);
                 }
                 self.hold_loose_box();
@@ -400,15 +399,11 @@ impl<'s> Builder<'s> {
         if matches!(name, "html" | "body") && role == Role::Block && self.containers.is_empty() {
             return (self.open_page(tag, declared, Inner::of(tag, declared, display)), Space::default());
         }
-        let own = own_room(name, self.open.iter().rev().skip(1).any(|open| is_list(&open.element.name)));
+        let own = own_room(name, self.open.iter().rev().skip(1).any(|open| is_list(open.element.name)));
         let mut look = self.look(declared);
         let inner = Inner::of(tag, declared, display);
         let is_level = role != Role::Item;
         if !self.has_room() && (is_level || inner.is_container()) {
-            let is_cut = role != Role::Block || inner.is_container() || look.shows();
-            if is_cut {
-                self.approximations.insert(Approximation::NestingCut);
-            }
             if role == Role::Item {
                 self.open_own(Container::Frame(role, Frame { look, ..Frame::default() }));
                 return (Ends::Nothing, Space::default());

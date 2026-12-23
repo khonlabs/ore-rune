@@ -160,7 +160,7 @@ fn reply_and_send(rt: &mut Runtime<App>, woken: &Receiver<()>) {
 }
 
 fn in_mailbox(app: &App, mailbox: MailboxId) -> Vec<MessageId> {
-    app.store.messages_in(Scope::Mailbox(mailbox)).into_owned()
+    app.store.messages_in(Scope::Mailbox(mailbox))
 }
 
 /// The one message in the outbox, and where it stands.

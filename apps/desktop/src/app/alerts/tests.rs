@@ -83,15 +83,19 @@ fn a_reminder_alerts_once_as_the_clock_passes_it_and_the_next_look_is_due_then()
 
     let first = follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
     assert_eq!(first.post, [], "nothing has gone off since the alerts began");
-    assert_eq!(first.next, Some(at("2026-12-07T09:50:00Z")), "when the stand-up's reminder goes off");
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T09:50:00Z")), "when the stand-up's reminder goes off");
 
     let due = follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z");
     assert_eq!(due.post, [told("Stand-up", "10:00 – 10:30 · In 10 minutes")]);
-    assert_eq!(due.next, Some(at("2026-12-07T10:50:01Z")), "nothing else goes off: looked at again in an hour");
+    assert_eq!(
+        alerts.next_due(),
+        Some(at("2026-12-07T10:50:01Z")),
+        "nothing else goes off: looked at again in an hour"
+    );
 
     let again = follow(&mut alerts, &calendars, "2026-12-07T09:51:00Z");
     assert_eq!(again.post, [], "told once");
-    assert_eq!(again.next, due.next, "not looked at again before it is due");
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T10:50:01Z")), "not looked at again before it is due");
 }
 
 #[test]
@@ -105,13 +109,13 @@ fn what_went_off_before_the_alerts_began_is_never_told() {
 fn an_event_added_since_the_last_look_is_looked_at_at_once() {
     let mut calendars = calendars(Vec::new());
     let mut alerts = Alerts::default();
-    let empty = follow(&mut alerts, &calendars, "2026-12-07T09:00:00Z");
-    assert_eq!(empty.next, Some(at("2026-12-07T09:00:00Z") + AHEAD));
+    follow(&mut alerts, &calendars, "2026-12-07T09:00:00Z");
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T09:00:00Z") + AHEAD));
 
     put(&mut calendars, vec![meeting("Review", "2026-12-07T09:20:00Z")], Vec::new());
     let added = follow(&mut alerts, &calendars, "2026-12-07T09:01:00Z");
     assert_eq!(added.post, []);
-    assert_eq!(added.next, Some(at("2026-12-07T09:10:00Z")), "the calendars changed: looked at again");
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T09:10:00Z")), "the calendars changed: looked at again");
     let due = follow(&mut alerts, &calendars, "2026-12-07T09:10:01Z");
     assert_eq!(due.post, [told("Review", "09:20 – 09:50 · In 10 minutes")]);
 }
@@ -126,7 +130,7 @@ fn a_snoozed_alert_shows_again_saying_how_soon_its_event_starts_then() {
     snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
     let waiting = follow(&mut alerts, &calendars, "2026-12-07T09:51:00Z");
     assert_eq!(waiting.post, []);
-    assert_eq!(waiting.next, Some(at("2026-12-07T09:51:00Z") + SNOOZE), "wakes for the alert put off");
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T09:51:00Z") + SNOOZE), "wakes for the alert put off");
     let shown = follow(&mut alerts, &calendars, "2026-12-07T09:56:00Z");
     assert_eq!(shown.post, [told("Stand-up", "10:00 – 10:30 · In 4 minutes")]);
 
@@ -224,7 +228,8 @@ fn an_event_with_no_length_is_alerted_of_at_its_start_and_again_when_put_off() {
     };
     let calendars = calendars(vec![pill]);
     let mut alerts = Alerts::default();
-    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z").next, Some(start));
+    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+    assert_eq!(alerts.next_due(), Some(start));
     let due = follow(&mut alerts, &calendars, "2026-12-07T10:00:00.01Z").post;
     assert_eq!(due.len(), 1, "it hasn’t ended before anyone could be told");
 
@@ -238,8 +243,8 @@ fn a_clock_set_back_has_what_it_passed_go_off_when_its_moment_comes() {
     let mut alerts = Alerts::default();
     // The clock was a day ahead.
     follow(&mut alerts, &calendars, "2026-12-08T09:30:00Z");
-    let right = follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
-    assert_eq!(right.next, Some(at("2026-12-07T09:50:00Z")), "looked at again at once, by the clock as it is");
+    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T09:50:00Z")), "looked at again at once, by the clock as it is");
     assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
 }
 
@@ -268,10 +273,10 @@ fn another_zone_has_the_reminders_of_whole_days_go_off_by_its_clocks_at_once() {
     let mut alerts = Alerts::default();
     let [bangkok, tokyo] = ["Asia/Bangkok", "Asia/Tokyo"].map(|zone| TimeZone::get(zone).unwrap());
     // 17:00 in Bangkok is 10:00 UTC, in Tokyo 08:00.
-    let first = alerts.follow(&calendars, true, at("2026-12-07T07:30:00Z"), &bangkok);
-    assert_eq!(first.next, Some(at("2026-12-07T07:30:00Z") + AHEAD));
-    let there = alerts.follow(&calendars, true, at("2026-12-07T07:40:00Z"), &tokyo);
-    assert_eq!(there.next, Some(at("2026-12-07T08:00:00Z")));
+    alerts.follow(&calendars, true, at("2026-12-07T07:30:00Z"), &bangkok);
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T07:30:00Z") + AHEAD));
+    alerts.follow(&calendars, true, at("2026-12-07T07:40:00Z"), &tokyo);
+    assert_eq!(alerts.next_due(), Some(at("2026-12-07T08:00:00Z")));
     assert_eq!(alerts.follow(&calendars, true, at("2026-12-07T08:00:01Z"), &tokyo).post.len(), 1);
     let back = alerts.follow(&calendars, true, at("2026-12-07T08:05:00Z"), &bangkok);
     assert_eq!(back.take_back, Vec::<String>::new(), "it is on the same day still");

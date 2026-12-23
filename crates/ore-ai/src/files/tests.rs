@@ -22,7 +22,7 @@ fn text(name: &str, says: &str) -> ReadFile {
 
 /// The demo's messages that carry a PDF, with the part it is.
 fn pdfs(store: &MailStore) -> Vec<(MessageId, String, u64)> {
-    let all = store.messages_in(ore_core::Scope::AllMail).to_vec();
+    let all = store.messages_in(ore_core::Scope::AllMail);
     offered(store, all)
         .into_iter()
         .filter(|file| file.kind == Kind::Whole(Format::Pdf))
@@ -157,7 +157,7 @@ fn bytes_show_how_many_they_are_and_go_out_as_base64() {
 #[test]
 fn the_demo_offers_its_pdfs_and_pictures() {
     let store = fixture::demo();
-    let all = store.messages_in(ore_core::Scope::AllMail).to_vec();
+    let all = store.messages_in(ore_core::Scope::AllMail);
     let offered = offered(&store, all);
     assert!(offered.iter().any(|file| file.name == "sync-notes.pdf" && file.kind == Kind::Whole(Format::Pdf)));
     assert!(offered.iter().any(|file| file.kind.name() == "Picture"));

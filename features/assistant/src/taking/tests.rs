@@ -13,7 +13,7 @@ fn chatting() -> (Runtime<Host>, Vec<MessageId>) {
     let mut rt = window_beside_mail(Selection::One(design(&store)));
     rt.update(|host, _| assert!(open(host)));
     settle(&mut rt);
-    (rt, store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX)).into_owned())
+    (rt, store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX)))
 }
 
 /// The middle of the element keyed `key`.

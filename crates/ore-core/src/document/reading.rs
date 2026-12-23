@@ -3,7 +3,7 @@
 
 use super::blocks::{Block, collect_images, visit};
 use super::look::{ColorScheme, Layer, Px, Sides};
-use super::{Approximations, Color, FamilyId, Href, Image, ImageSource, SourceId};
+use super::{Color, FamilyId, Href, Image, ImageSource, SourceId};
 
 /// A body's blocks, top to bottom, and where its pictures come from, as a window reads them.
 ///
@@ -25,8 +25,6 @@ pub struct Document {
     scheme: Option<ColorScheme>,
     /// How other windows read the page, where that is not as this reading is.
     readings: Vec<(Windows, Document)>,
-    /// See [`Document::approximations`].
-    approximations: Approximations,
 }
 
 /// What a page is painted on: its `<body>`'s fill and what it paints over it, and the room the page
@@ -104,11 +102,6 @@ impl Document {
         Self { families, ..self }
     }
 
-    /// The page, whose drawing comes near it in `approximations`.
-    pub fn approximating(self, approximations: Approximations) -> Self {
-        Self { approximations, ..self }
-    }
-
     /// The page read in `scheme`, a colour scheme it says it reads in: drawn on that scheme's
     /// canvas, whether it sets colours of its own or leaves them to it.
     pub fn drawn_in(self, scheme: ColorScheme) -> Self {
@@ -117,7 +110,7 @@ impl Document {
 
     /// The page as most windows read it, and as those of each of `readings` do. Each was read on
     /// from the sources of the one before, its own list starting with them, so a picture has one id
-    /// in all of them; each keeps the longest list, and what drawing any of them comes near.
+    /// in all of them; each keeps the longest list.
     pub fn with_readings(mut self, readings: Vec<(Windows, Document)>) -> Self {
         let sources = readings
             .iter()
@@ -131,12 +124,9 @@ impl Document {
                 && sources.starts_with(&self.sources),
             "every reading names pictures alike"
         );
-        let approximations =
-            readings.iter().fold(self.approximations, |all, (_, reading)| all.union(reading.approximations));
-        let shared =
-            |reading: Document| Document { sources: sources.clone(), approximations, readings: Vec::new(), ..reading };
+        let shared = |reading: Document| Document { sources: sources.clone(), readings: Vec::new(), ..reading };
         self.readings = readings.into_iter().map(|(windows, reading)| (windows, shared(reading))).collect();
-        Self { sources, approximations, ..self }
+        Self { sources, ..self }
     }
 
     /// The page as `window` reads it.
@@ -155,12 +145,6 @@ impl Document {
 
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
-    }
-
-    /// What drawing the page comes near rather than lays out as a browser does, in any reading
-    /// of it: none for a page drawn as it asks, and for one Ore wrote itself.
-    pub fn approximations(&self) -> Approximations {
-        self.approximations
     }
 
     /// Where the pictures come from, each once: a [`SourceId`] is a place in this list.

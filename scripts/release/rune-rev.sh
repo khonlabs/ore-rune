@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Prints the Rune revision the root Cargo.toml pins every anomalyco/rune line to (scripts/arch-check.sh
-# holds them to one), for installing Rune's own tools at that same revision: rune (rune-cli), which
-# builds the Windows installer, and rune-update-sign (rune-update), which signs the release feed.
+# holds them to one), for installing Rune's own tools at that same revision: rune-update-sign
+# (rune-update), which signs the release feed.
 #
-#   cargo install --locked --git https://github.com/anomalyco/rune --rev "$(scripts/release/rune-rev.sh)" rune-cli
+#   cargo install --locked --git https://github.com/anomalyco/rune --rev "$(scripts/release/rune-rev.sh)" \
+#     rune-update --features manifest-sign --bin rune-update-sign
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

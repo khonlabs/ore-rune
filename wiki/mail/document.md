@@ -7,7 +7,7 @@ sources:
 
 # เนื้อหาเมล (Document)
 
-เกี่ยวข้อง: [Mail format](format.md), [จัดหน้าเมล](layout.md), [หน้าเมลที่วาด](page.md), [Original Layout](original-layout.md)
+เกี่ยวข้อง: [Mail format](format.md), [จัดหน้าเมล](layout.md), [หน้าเมลที่วาด](page.md)
 
 HTML ในเมลมาจากใครก็ได้ จึง **อ่าน ไม่ run**: `Document` บอกได้แค่สิ่งที่แสดงได้อย่างปลอดภัย. ทางของหน้าเมลมีสามช่วง แต่ละช่วงไม่รู้จักช่วงถัดไป:
 
@@ -56,7 +56,7 @@ HTML ──ore-mime──▶ Document ──ore-layout──▶ Fragment ──o
   ทำเป็นลิงก์ที่โทรตัวเลขของมัน. ใช้กับ notes ของ event (`ore_calendar::notes`: ลิงก์ที่เขียนไว้แล้วชนะเบอร์หรือ address ที่อยู่ใน
   มัน); เมลไม่หาเบอร์ในข้อความ เหมือนเดิม (มีแค่ลิงก์ `tel:` ที่ผู้ส่งเขียน)
 - **เปิด** — `App::open_link`: `Destination::Mail` → composer ของ Ore, `Destination::Phone` → `App::call` → `Phone`
-  (`app/phone.rs`, worker "ore-phone"): `Dialer::dial` — `SystemDialer` = crate `open` (`open` ของ macOS, `xdg-open`/`gio` ของ Linux,
+  (`app/phone.rs`, `Workers` ชื่อ "ore-phone"): `Dialer::dial` — `SystemDialer` = crate `open` (`open` ของ macOS, `xdg-open`/`gio` ของ Linux,
   `ShellExecuteW` ของ Windows) เพราะ `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:`; `MemoryDialer` ใน
   `Outside::memory` (demo, scene, test: เบอร์ของ demo เป็นของสมมติ ไม่เคยถึงแอปโทรจริง); ไม่มีแอปไหนโทรได้ → notice
   "Couldn’t call … : no app on this computer makes calls."; web ไปทาง Rune (`open_url_then`) เหมือนเดิม
@@ -84,19 +84,21 @@ HTML ──ore-mime──▶ Document ──ore-layout──▶ Fragment ──o
   เส้นของตัวเองแทนเส้นที่โปรแกรมเมลใส่มา (`gmail_quote`) จึงไม่มีสองเส้น
 - **whitespace** (`flow.rs`) — ยุบแบบ CSS ข้าม element; ย่อหน้าที่มีแต่ nbsp ซึ่ง Outlook ใช้เว้นบรรทัดเป็นบรรทัดว่างหนึ่งบรรทัด; tab ในข้อความที่เก็บช่องว่างไว้เป็น space จนถึง
   ช่องละ 8 ตัว
-- **ขีดจำกัด** — อ่านเป็น linear ในขนาด input. เกินแล้วหน้ายังอ่านได้แต่ขาดบางอย่าง ซึ่ง `Document::approximations` บอกไว้: กล่องซ้อน `MAX_NESTING` 32,
-  รูป `MAX_IMAGES` 256 source, การ match selector ทั้งหน้า `MATCHING_BUDGET` 4,000,000 ครั้ง. ใน release build ใช้ราว 0.1 ms ต่อ KB (เมลทั่วไป 1–4 ms,
+- **ขีดจำกัด** — อ่านเป็น linear ในขนาด input. เกินแล้วหน้ายังอ่านได้แต่ขาดบางอย่าง: กล่องซ้อน `MAX_NESTING` 32,
+  รูป `MAX_IMAGES` 256 source, การ match selector ทั้งหน้า `MATCHING_BUDGET` 4,000,000 ครั้ง, declaration ที่ rule ให้ element ทั้งหน้ารวมกัน
+  `STYLING_BUDGET` 128 MiB (หมดแล้ว sheet เลิกมีผล), custom property `MAX_VARIABLES` 2,048 ตัวต่อ element และค่าที่มี `var()` ตามไปอ่านไม่เกิน `MAX_READ_BYTES`
+  16 KB (property ที่เรียกกันต่อเป็นทอดโตแบบยกกำลัง), attribute `MAX_ATTRIBUTES` 256 ตัวต่อ element. ใน release build ใช้ราว 0.1 ms ต่อ KB (เมลทั่วไป 1–4 ms,
   หน้า 1.4 MB ราว 0.3 s) ที่ยาวกว่า 16 KB จึงอ่านบน worker ([app/bodies](page.md))
 - web address ที่เขียนเป็นข้อความกลายเป็นลิงก์
 
-## หน้าที่เขียนกลับเป็น HTML (`document/original.rs`)
+## หน้าที่เขียนกลับเป็น HTML (`document/enclosed.rs`)
 
-ทางเดียวที่เมลของคนอื่นออกจาก tree เป็น HTML อีกครั้ง: `written(tree,
-target)` เขียนแต่ element, attribute และ style ที่ปลอดภัย และ `Target` ตอบเรื่องที่ต่างกันตามที่ไป (element ไหนอยู่ ลิงก์และรูป
-ชี้ไปไหน style ใช้กับอะไร). มีสองที่ไป: `View` (Original Layout ใน web view) และเมลที่ห่อไปในเมลอื่นหรือในหน้าที่พิมพ์
-(`document/enclosed.rs`: `enclosed(html, scope, files, picture)` → `Enclosed { styles, page }`)
+ทางเดียวที่เมลของคนอื่นออกจาก tree เป็น HTML อีกครั้ง คือเมื่อมันถูกห่อไปในเมลอื่น (ตอบ, ส่งต่อ) หรือในหน้าที่พิมพ์
+- **เขียนใหม่จากที่รู้ว่าแสดงได้อย่างเดียว** ไม่ใช่ลบที่รู้ว่าอันตราย: element, attribute และ style ที่ไม่อยู่ในรายการไม่ถูกเขียน และ style ที่ browser อาจอ่านได้
+  อีกแบบ (escape, วงเล็บหรือ quote ที่ไม่ปิด) ถูกทิ้งทั้ง declaration (`styles::is_plain`)
+- ลิงก์และรูปจากเว็บยังชี้ไปที่ที่ผู้ส่งเขียน เว้นแต่ address ที่ run ได้: Ore แค่ส่งเมลต่อ คนที่แสดงมันเป็นคนเลือกว่าจะโหลดอะไร
 - เมลที่ห่อไปอยู่ในหน้าของคนอื่น `html` กับ `body` ของมันจึงเป็น `<div>` สองชั้นที่ถือ attribute เดิม (พื้น, `dir`, `lang`, style)
-  และทุก selector ใน sheet ของมันถูกจำกัดไว้ใต้ class ของชั้นนอก (`original/scoping.rs`: `html`/`:root` → `.scope`,
+  และทุก selector ใน sheet ของมันถูกจำกัดไว้ใต้ class ของชั้นนอก (`enclosed/scoping.rs`: `html`/`:root` → `.scope`,
   `body` → `.scope > div`) — style ของเมลต้นทางไม่แตะคำที่ผู้ใช้เขียน และของเมลสองฉบับไม่ปนกัน
 - กล่องอยู่ที่ที่มันยืน: `position`, `transform` และ margin ติดลบถูกตัดแบบ Gmail (`styles::moves`) เมลต้นทางจึงเลื่อนมาทับคำที่
   ผู้ใช้เขียนข้างบนไม่ได้. `<style media=…>` ใช้เฉพาะที่ media ของมันจริง (`Tree::sheets` บอก media คู่กับ text ทั้งที่ reader อ่าน

@@ -4,7 +4,6 @@ use ore_core::sync::Status;
 use ore_core::{AccountId, Carried, MailStore, MailboxId, Scope};
 use ore_feature_accounts as accounts;
 use ore_feature_sidebar::{Arrangement, SidebarHost};
-use rune::Tx;
 
 use crate::App;
 
@@ -17,7 +16,7 @@ impl SidebarHost for App {
         self.scope
     }
 
-    fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
+    fn select_scope(&mut self, scope: Scope) {
         self.show_scope(scope);
     }
 

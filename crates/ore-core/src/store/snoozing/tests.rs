@@ -26,7 +26,7 @@ fn snooze(store: &mut MailStore, id: MessageId, until: Timestamp) -> Undo {
 }
 
 fn in_scope(store: &MailStore, scope: Scope) -> Vec<MessageId> {
-    store.messages_in(scope).into_owned()
+    store.messages_in(scope)
 }
 
 #[test]

@@ -11,7 +11,7 @@ use ore_calendar::time::InstanceStart;
 use serde_json::Value;
 
 use crate::Error;
-use crate::codec::Tagged;
+use crate::codec::tags;
 
 mod event;
 mod work;
@@ -80,29 +80,6 @@ pub(super) fn event_id_of(value: &Value) -> Result<EventId, Error> {
         event: fields.text("event")?,
         instance: instance_of(&fields.text("instance")?)?,
     })
-}
-
-/// Tags for kinds that carry nothing more. Each kind's tags are matched in full, so a kind added
-/// to the domain doesn't compile until it has one.
-macro_rules! tags {
-    ($kind:literal, $type:ty { $($variant:ident => $tag:literal),+ $(,)? }) => {
-        impl Tagged for $type {
-            const KIND: &'static str = $kind;
-
-            fn tag(&self) -> &'static str {
-                match self {
-                    $(Self::$variant => $tag,)+
-                }
-            }
-
-            fn from_tag(tag: &str) -> Option<Self> {
-                Some(match tag {
-                    $($tag => Self::$variant,)+
-                    _ => return None,
-                })
-            }
-        }
-    };
 }
 
 tags!("event status", Status { Confirmed => "confirmed", Tentative => "tentative", Cancelled => "cancelled" });

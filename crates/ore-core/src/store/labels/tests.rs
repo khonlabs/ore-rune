@@ -4,7 +4,7 @@ use crate::{Action, Labeled, MailIntent, MailStore, MailboxId, MailboxRole, Mess
 /// The two newest messages of an Inbox whose mail has labels: both wear Design, the second Release too.
 fn labelled() -> (MailStore, MessageId, MessageId) {
     let mut store = fixture::demo();
-    let listed = store.messages_in(Scope::Mailbox(WORK_INBOX)).into_owned();
+    let listed = store.messages_in(Scope::Mailbox(WORK_INBOX));
     let mut label = |id, add: &[_], remove: &[_]| {
         let action = Action::Labels { add: add.to_vec(), remove: remove.to_vec() };
         store.apply(&MailIntent::one(action, id), DAY0).unwrap();

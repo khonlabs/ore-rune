@@ -17,6 +17,7 @@ use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use rustls::crypto::{self, CryptoProvider};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -261,14 +262,18 @@ fn handshake(error: io::Error) -> ConnectError {
     if tls { ConnectError::Untrusted(error.to_string()) } else { ConnectError::Unreachable(broke(&error)) }
 }
 
+/// The cryptography of every TLS connection Ore makes, to the web as to a mail server.
+pub(crate) fn cryptography() -> Arc<CryptoProvider> {
+    Arc::new(crypto::aws_lc_rs::default_provider())
+}
+
 /// The one TLS configuration every connection shares: the system's certificate checks, made the
 /// first time a connection needs them.
 fn config() -> Result<Arc<ClientConfig>, rustls::Error> {
     static CONFIG: OnceLock<Result<Arc<ClientConfig>, rustls::Error>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-            let config = ClientConfig::builder_with_provider(provider)
+            let config = ClientConfig::builder_with_provider(cryptography())
                 .with_safe_default_protocol_versions()?
                 .with_platform_verifier()?
                 .with_no_client_auth();

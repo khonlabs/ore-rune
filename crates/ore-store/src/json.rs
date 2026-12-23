@@ -25,6 +25,24 @@ pub(crate) fn parse(column: &str, what: &str) -> Result<Value, Error> {
     serde_json::from_str(column).map_err(|err| Error::Corrupt(format!("a {what} that can’t be read: {err}")))
 }
 
+/// `items` as a column holding nothing else keeps them: a list of what `each` makes of them.
+pub(crate) fn list_text<T>(items: &[T], each: impl Fn(&T) -> Value) -> String {
+    text(&Value::Array(items.iter().map(each).collect()))
+}
+
+/// The items of the list a column holds, each as `read` reads it; `what` names one, for what
+/// [`Error::Corrupt`] says.
+pub(crate) fn list_of<T>(
+    column: &str,
+    what: &str,
+    read: impl FnMut(&Value) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    match parse(column, &format!("list of {what}s"))? {
+        Value::Array(items) => items.iter().map(read).collect(),
+        _ => Err(Error::Corrupt(format!("a list of {what}s that isn’t a list"))),
+    }
+}
+
 /// A JSON object being written, leaving out each field at its zero value.
 #[derive(Default)]
 pub(crate) struct Object(Map<String, Value>);

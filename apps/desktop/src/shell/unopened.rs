@@ -2,9 +2,10 @@
 //! and what the person can do about it. Nothing happens to the file unless they ask: they can look
 //! at it, have it opened again, or set it aside and start over, which waits for their word.
 
-use ore_ui::{Scheme, space, widgets};
+use ore_ui::widgets::{self, Answer, Confirm};
+use ore_ui::{Scheme, space};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::App;
 use crate::app::{Mail, MailEvent, Unopened};
@@ -53,9 +54,7 @@ fn try_again(k: &Kit) -> El {
         .key("mail-try-again")
 }
 
-/// The question before the file is set aside, while the person is asked. Keeping the file is
-/// the default: Cancel is the emphasised button, at the end where a dialog's default goes, and
-/// Return, Space and Escape all keep it. Only a deliberate press starts over.
+/// The question before the file is set aside, while the person is asked.
 pub(super) fn dialog(s: &App, scheme: &Scheme, layer: &mut Vec<El>) {
     if !matches!(s.mail, Mail::ConfirmingStartOver(_)) {
         return;
@@ -67,29 +66,18 @@ pub(super) fn dialog(s: &App, scheme: &Scheme, layer: &mut Vec<El>) {
          computer, such as drafts not yet sent, stays in the backup.",
     ];
     let body = col().gap(space::SM).children(says.map(|line| text(line).font(k.ty.ui).color(k.c.text_base).wrap()));
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new("Start Over")
-                .variant(ButtonVariant::Danger)
-                .on_press(|s: &mut App| s.step_mail(MailEvent::StartOver))
-                .build(k)
-                .key("mail-start-over-confirm"),
-        )
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Submit)
-                .on_press(|s: &mut App| s.step_mail(MailEvent::KeepFile))
-                .build(k)
-                .key("mail-start-over-cancel")
-                .default_button()
-                .autofocus(),
-        );
-    Dialog::new("mail-start-over-check", "Set your mail aside and start over?")
-        .child(widgets::dialog_body(k, body))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close(|s: &mut App| s.step_mail(MailEvent::KeepFile))
-        .build(k, layer);
+    Confirm {
+        key: "mail-start-over-check",
+        title: "Set your mail aside and start over?".to_owned(),
+        body: Some(widgets::dialog_body(k, body)),
+        go: Answer { says: "Start Over", key: "mail-start-over-confirm", variant: ButtonVariant::Danger },
+        stay: Answer { says: "Cancel", key: "mail-start-over-cancel", variant: ButtonVariant::Submit },
+        stay_first: false,
+    }
+    .build(
+        k,
+        |s: &mut App| s.step_mail(MailEvent::StartOver),
+        |s: &mut App, _: &mut Tx| s.step_mail(MailEvent::KeepFile),
+        layer,
+    );
 }

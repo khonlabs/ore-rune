@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use super::index::Shelf;
 use crate::{
     Account, AccountEdit, AccountId, MailStore, Mailbox, MailboxId, MessageId, OutboxId, SenderAlias, StoreError,
 };
@@ -126,7 +127,8 @@ impl MailStore {
         self.mutes.retain(|message| !messages.contains(message));
         let forgotten = self.servers.forget_account(id, &messages);
         self.journal.deeds.extend(self.deeds.forget_account(id));
-        self.index.forget(id, &mailboxes);
+        let shelves = mailboxes.into_iter().map(Shelf::Mailbox).chain([Shelf::Kept(id), Shelf::Flagged(id)]);
+        shelves.for_each(|shelf| self.index.forget(shelf));
         self.threads.forget(id);
         self.mailboxes.retain(|m| m.account != id);
         self.accounts.remove(position);

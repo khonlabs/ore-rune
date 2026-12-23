@@ -84,6 +84,6 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **ไฟล์เสี่ยง** (`files/opening`) — ที่ `file_risk::assess` บอกว่า run code, ไม่ใช่ชนิดที่ผู้ส่งบอก หรือเปิดเป็นหน้าเว็บ ขึ้น dialog บอกเหตุผลก่อน:
   Cancel เป็น default, เปิดได้ด้วย Open Anyway เท่านั้น
 - **รูปที่แสดงในหน้า** — รูปที่ข้อความแนบมาเพื่อแสดงในเนื้อเมล (`Attachment::inline`) ไม่มี tile แต่เป็นไฟล์เหมือนกัน: secondary press บนรูป
-  เปิดเมนูของข้อความนั้นที่ขึ้นต้นด้วย Open Picture และ Save Picture… (`menu::open_on_message`) ทั้งในหน้าที่วาดและใน
-  [Original Layout](original-layout.md) โดย `Message::pictured` หา part จาก content id. รูปที่ใหญ่กว่า icon หยุดคีย์ Tab ได้ (Menu key
+  เปิดเมนูของข้อความนั้นที่ขึ้นต้นด้วย Open Picture และ Save Picture… (`menu::open_on_message`)
+  โดย `Message::pictured` หา part จาก content id. รูปที่ใหญ่กว่า icon หยุดคีย์ Tab ได้ (Menu key
   เปิดเมนู) ส่วน icon กับ spacer ที่หน้าใช้จัดวางไม่หยุด. รูปจากเว็บหรือที่เขียนไว้ในหน้าเอง (`data:`) ไม่ใช่ part ของข้อความ จึงไม่มีสองรายการนี้

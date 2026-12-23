@@ -406,7 +406,7 @@ impl Run {
     fn edit(&mut self, shown: &Occurrence, scope: Scope, dice: &mut Dice) -> EventChanges {
         let name = format!("Edited {}", self.draw());
         let repeats = ["RRULE:FREQ=WEEKLY", "RRULE:FREQ=DAILY;COUNT=4"].map(str::to_owned);
-        let whole = !shown.is_recurring() || scope == Scope::AllEvents;
+        let whole = shown.instance.is_none() || scope == Scope::AllEvents;
         let same = EventChanges::default();
         match dice.below(10) {
             0 | 1 => EventChanges { title: Some(name), ..same },

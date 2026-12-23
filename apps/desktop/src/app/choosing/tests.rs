@@ -201,7 +201,7 @@ fn the_open_message_chosen_again_brings_its_page_back_into_sight() {
 fn mail_under_another_tab_of_the_inbox_gone_to_shows_under_its_own() {
     let (mut rt, woken) = listing_inboxes();
     rt.update(|app, _| message_list::choose_tab(app, Some(Category::Primary)));
-    let inbox = rt.state.store.messages_in(Scope::AllInboxes).into_owned();
+    let inbox = rt.state.store.messages_in(Scope::AllInboxes);
     let elsewhere = |id: &MessageId| rt.state.store.message(*id).unwrap().category == Category::Promotions;
     let offer = inbox.into_iter().find(elsewhere).expect("an offer in the inbox");
     rt.update(|app, _| app.show_scope(Scope::Flagged));

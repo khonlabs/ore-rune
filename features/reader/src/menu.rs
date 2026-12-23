@@ -373,9 +373,9 @@ pub(crate) fn item<H: ReaderHost>(
         .key(format!("reader-menu-{key}"))
         .icon(glyph)
         .danger(command == Command::DeleteForever)
-        .on_select_tx(move |host: &mut H, tx: &mut Tx| {
+        .on_select(move |host: &mut H| {
             triage::dismiss(host);
-            triage::run_within(host, extent, command, &messages, tx);
+            triage::run_within(host, extent, command, &messages);
         });
     match triage::keys(command).hint(single_keys) {
         Some(hint) => item.shortcut(hint),

@@ -1,0 +1,29 @@
+[package]
+name = "ore-setup"
+description = "Ore's installer for Windows: a small program that carries a release and installs it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "ore-setup"
+# Ore's own: its icon, maker and version, under this program's name.
+build = "../desktop/build.rs"
+
+[[bin]]
+name = "ore-setup"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "ore-setup-pack"
+path = "src/pack.rs"
+test = false
+
+[dependencies]
+ore-update.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true
