@@ -7,7 +7,7 @@ use std::mem;
 use jiff::Timestamp;
 use ore_core::ServerError;
 
-use super::{Effect, Event, EventRead, FULL_PASS_EVERY, Last, Page, Progress, State};
+use super::{Effect, Event, EventRead, FULL_PASS_EVERY, Last, Page, Progress, State, TRY_AGAIN_AFTER};
 use crate::busy::BusyQuery;
 use crate::calendar::CalendarId;
 
@@ -55,9 +55,13 @@ pub(super) enum Standing {
     /// The failures that paused the account before the pass, none of its jobs having gone well since:
     /// one more like them pauses it for longer.
     Failing(Streak),
+    /// The way to the service perhaps closing and opening again since the job under way was asked,
+    /// perhaps over the way that closed: should that job find no service, it says nothing of the way
+    /// there is now, which is tried soon ([`TRY_AGAIN_AFTER`]).
+    Reopened,
     /// The person signing in again since the job under way was asked, perhaps with the credentials
     /// there were: should that job be turned down for those, it says nothing of the new ones, which
-    /// are tried at once.
+    /// are tried at once. Nor does it of the way there is, as when that [reopened](Self::Reopened).
     Renewed,
 }
 
@@ -254,11 +258,13 @@ impl Pass {
             return State::SignedOut;
         }
         let failures = match self.standing {
+            Standing::Reopened | Standing::Renewed if matches!(error, ServerError::Unavailable(_)) => 0,
             Standing::Failing(streak) if streak.error.is_like(&error) => streak.failures + 1,
-            Standing::Answered | Standing::Failing(_) | Standing::Renewed => 1,
+            Standing::Answered | Standing::Failing(_) | Standing::Reopened | Standing::Renewed => 1,
         };
+        let pause = if failures == 0 { TRY_AGAIN_AFTER } else { error.pause_after(failures) };
         let order = if self.job == Job::Perform { Order::ReadFirst } else { self.order };
-        State::Paused { until: now + error.pause_after(failures), error, failures, order }
+        State::Paused { since: now, until: now + pause, error, failures, order }
     }
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in

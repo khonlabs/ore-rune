@@ -4,10 +4,13 @@ use ore_core::sync::Status;
 
 use super::pass::{Pass, Standing};
 use super::{
-    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Order, Page, Progress, State, step,
+    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Order, Page, Progress, State,
+    TRY_AGAIN_AFTER, step,
 };
 use crate::store::Listing;
 use crate::{CalendarId, Window};
+
+mod at_random;
 
 pub(super) const WORK: CalendarId = CalendarId(1);
 pub(super) const HOME: CalendarId = CalendarId(2);
@@ -27,7 +30,8 @@ pub(super) fn refused() -> ServerError {
 /// Paused until `until` by `error`, the `failures`th like it in a row, before a pass that hands over
 /// first.
 pub(super) fn paused(until: i64, error: ServerError, failures: u32) -> State {
-    State::Paused { until: at(until), error, failures, order: Order::HandOverFirst }
+    let since = at(until) - error.pause_after(failures);
+    State::Paused { since, until: at(until), error, failures, order: Order::HandOverFirst }
 }
 
 /// The next page of a read of what changed since `sync-1`.
@@ -253,15 +257,39 @@ fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
 }
 
 #[test]
-fn a_pause_ends_early_when_the_person_asks_or_the_way_may_be_open_again() {
-    let mut state = paused(30, offline(), 1);
-    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::List { hurry: true });
-
+fn a_pause_the_service_asked_for_ends_early_only_when_the_person_asks() {
     let slowed = ServerError::RateLimited("Google Calendar asked Ore to slow down for a while.".to_owned());
     let mut state = paused(120, slowed, 1);
-    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::None, "the service asked to wait");
+    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::None);
     assert_eq!(step(&mut state, Event::Due, at(6)), Effect::None);
     assert_eq!(step(&mut state, Event::Refresh, at(7)), Effect::List { hurry: true });
+}
+
+#[test]
+fn the_way_opening_again_starts_the_count_of_failures_afresh() {
+    // However long the way was closed, the service is tried soon once it opens.
+    let mut state = paused(600, offline(), 6);
+    assert_eq!(step(&mut state, Event::Reconnect, at(300)), Effect::List { hurry: true });
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(301)), Effect::Changed);
+    assert_eq!(state, paused(331, offline(), 1));
+}
+
+#[test]
+fn a_failure_on_the_way_that_closed_is_tried_again_soon_on_the_way_there_is() {
+    // The network comes back while the job asked over the one that went is still waiting.
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Reconnect, at(10)), Effect::None);
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(12)), Effect::Changed);
+    assert_eq!(state.next_tick(), Some(at(12) + TRY_AGAIN_AFTER));
+    assert_eq!(step(&mut state, Event::Tick, at(17)), Effect::List { hurry: true });
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(18)), Effect::Changed);
+    assert_eq!(state, paused(48, offline(), 1), "the first failure on the way there is now");
+
+    // Coming back over and over, it has a service that is down tried no oftener.
+    assert_eq!(step(&mut state, Event::Reconnect, at(19)), Effect::Changed);
+    assert_eq!(state.next_tick(), Some(at(18) + TRY_AGAIN_AFTER));
+    assert_eq!(step(&mut state, Event::Reconnect, at(20)), Effect::Changed);
+    assert_eq!(state.next_tick(), Some(at(18) + TRY_AGAIN_AFTER));
 }
 
 #[test]

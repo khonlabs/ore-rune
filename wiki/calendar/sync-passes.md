@@ -8,7 +8,7 @@ sources:
 เกี่ยวข้อง: [ปฏิทินบน service](sync.md), [แก้ปฏิทิน](changing-events.md), [Sync ต่อ account](../sync/account-sync.md)
 
 State machine หนึ่งตัวต่อ account แยกจากของเมล (`ore_core::sync`): service ของปฏิทินที่ล้มหยุดแค่ปฏิทิน.
-`State::{Resting { next, last }, Working(Pass), Paused { until, error, failures, order }, SignedOut}`, `Last::{Never,
+`State::{Resting { next, last }, Working(Pass), Paused { since, until, error, failures, order }, SignedOut}`, `Last::{Never,
 Synced { at, skipped }, Failed { at, why }}`; `step(&mut State, Event, now) -> Effect` (`List { hurry }`, `Perform`,
 `Read { calendar, page }`, `Changed`, `None`) และ `ore_sync::calendar::Syncing` ทำสิ่งที่ขอกับ store และ worker. ใช้กฎหยุดพัก
 ของเมลซ้ำ (`ServerError::pause_after`, `is_like`) และ `Status` ตัวเดียวกัน (sidebar แสดงแบบเดียวกัน)
@@ -30,7 +30,9 @@ Synced { at, skipped }, Failed { at, why }}`; `step(&mut State, Event, now) -> E
 - ล้ม — ปฏิทินที่อ่านไม่ได้ (refused, garbled …) ถูกข้าม (`Last::Synced { skipped }` + `unread()` บอกเหตุผล) ให้ที่เหลือ
   ไปต่อ; สิ่งที่หยุดทุกอย่าง (ติดต่อไม่ได้, ขอถี่ไป, sign in ถูกปฏิเสธ) หยุดพักนานขึ้นทุกครั้งที่ซ้ำ; ไม่มี credential =
   `SignedOut` จนกว่าจะ `SignedIn` หรือ `Refresh`. `SignedIn` ระหว่าง job ที่ถูกปฏิเสธด้วยรหัสเดิม (`Standing::Renewed`) → รอบใหม่ทันที
-  เหมือน sync ของเมล
+  เหมือน sync ของเมล. ทางที่เปิดใหม่ (`Reconnect`) เริ่มนับการล้มใหม่: job ที่ถามไปบนทางเดิมแล้วล้ม (`Standing::Reopened`)
+  ไม่บอกอะไรเรื่องทางใหม่ จึงลองอีกใน `TRY_AGAIN_AFTER` (5 วินาที) ไม่ใช่พักตามจำนวนครั้งที่สะสม และขณะหยุดพักไม่ลองถี่กว่านั้น
+  แม้เครือข่ายจะเปิดปิดรัว ๆ.
 - ย้อนไปก่อน `HORIZON` (`LookBack(stretches)`) — sync เก็บแค่หนึ่งปีย้อนหลัง; หน้าที่ไปไกลกว่านั้นให้ปฏิทินที่แสดงอ่านช่วงนั้น
   (`Past(window)`) เป็นรอบเงียบของตัวเองระหว่าง full pass (status คงที่รอบก่อนบอก) หรือต่อท้าย job ของรอบที่ทำอยู่; หยุดพัก
   หรือ signed out = ไม่อ่าน. ช่วงที่อ่านไม่ได้ไม่ทำให้ปฏิทินเป็น "อ่านไม่ได้" (`skipped`): ปฏิทินยังตรงกับ service อยู่ และช่วงนั้น

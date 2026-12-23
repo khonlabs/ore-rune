@@ -14,8 +14,9 @@
 //! here go to the service as they come due: before the next job of a pass, or in a short pass of
 //! their own between full passes. A calendar that can't be read lets the pass go on; a failure
 //! that stops everything (no connection, too many requests, a sign-in turned down) pauses the
-//! account's calendars, longer each time it happens again in a row, until the person signs in to it
-//! again ([`Event::SignedIn`]).
+//! account's calendars, longer each time it happens again in a row. The way to the service opening
+//! again starts that count afresh ([`Event::Reconnect`]), as does the person signing in to it again
+//! ([`Event::SignedIn`]).
 //!
 //! Handing over goes before reading, so that the service has what changed here before it says how
 //! the calendars stand. Where handing over is what stopped everything, the pass after reads first
@@ -68,6 +69,11 @@ pub const FULL_PASS_EVERY: SignedDuration = SignedDuration::from_mins(5);
 /// starts ([`Event::Look`]).
 pub const LOOKED_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
+/// How long after a failure a service is tried again when the way to it may have opened meanwhile:
+/// time for the network to come up, and the most often a service that is down is tried however often
+/// the way seems to open.
+const TRY_AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(5);
+
 /// How far back from now a calendar's events are kept in step: older ones are read when the
 /// person goes to them ([`EventRead::Past`]).
 pub const HORIZON: SignedDuration = SignedDuration::from_hours(365 * 24);
@@ -83,9 +89,10 @@ pub enum State {
     Resting { next: Timestamp, last: Last },
     /// A pass is under way.
     Working(Pass),
-    /// Failures that stop everything paused syncing until `until`: `error` is the `failures`th
-    /// like it in a row. The pass after it goes in `order`.
-    Paused { until: Timestamp, error: ServerError, failures: u32, order: Order },
+    /// Failures that stop everything paused syncing from `since` until `until`: `error` is the
+    /// `failures`th like it in a row, none of them counting once the way to the service may have
+    /// opened again. The pass after it goes in `order`.
+    Paused { since: Timestamp, until: Timestamp, error: ServerError, failures: u32, order: Order },
     /// Ore has no credentials for the account. Nothing is tried until the person gives some.
     SignedOut,
 }
@@ -102,7 +109,7 @@ impl State {
     /// keeps from the person what changed at the service.
     pub fn restarted(now: Timestamp) -> Self {
         let error = ServerError::Unavailable("Ore’s calendar worker for this account stopped.".to_owned());
-        Self::Paused { until: now, error, failures: 0, order: Order::ReadFirst }
+        Self::Paused { since: now, until: now, error, failures: 0, order: Order::ReadFirst }
     }
 
     /// Where it stands, as the person is shown it. Handing over requests between full passes, it
@@ -248,7 +255,8 @@ impl State {
             Self::Resting { next, .. } | Self::Working(Pass { kind: Kind::Between { next, .. }, .. }) => {
                 *next = (*next).min(now + FULL_PASS_EVERY);
             }
-            Self::Paused { until, error, failures, .. } => {
+            Self::Paused { since, until, error, failures, .. } => {
+                *since = (*since).min(now);
                 *until = (*until).min(now + error.pause_after(*failures));
             }
             Self::Working(_) | Self::SignedOut => {}
@@ -302,7 +310,8 @@ pub enum Event {
     /// The person signed in to the account again. Whatever paused it is over, and what failed for
     /// the credentials it had says nothing of those it has now.
     SignedIn,
-    /// The way to services may have opened again: the network changed, the computer woke.
+    /// The way to services may have opened again: the network changed, the computer woke. A pause for
+    /// want of a connection ends, and what failed before it says nothing of the way there is now.
     Reconnect,
     /// Mail brought an invitation the account's calendars don't show yet: a full pass now, as
     /// when the person asks, but a paused account waits out its pause and a signed-out one asks
@@ -445,8 +454,15 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 pass.find_busy_next(query);
                 Effect::None
             }
-            Event::Refresh | Event::Reconnect | Event::Invited => {
+            Event::Refresh | Event::Invited => {
                 pass.again |= !pass.covers_full_pass();
+                Effect::None
+            }
+            Event::Reconnect => {
+                pass.again |= !pass.covers_full_pass();
+                if pass.standing != Standing::Renewed {
+                    pass.standing = Standing::Reopened;
+                }
                 Effect::None
             }
             Event::SignedIn => {
@@ -467,7 +483,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 }
             },
         },
-        State::Paused { until, error, failures, order } => {
+        State::Paused { since, until, error, failures, order } => {
             let in_a_row = || Standing::Failing(Streak { error: error.clone(), failures: *failures });
             let pass = match event {
                 Event::Tick if *until <= now => Pass::resumed(in_a_row(), *order, false),
@@ -477,7 +493,13 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 }
                 Event::SignedIn => Pass::resumed(Standing::Answered, *order, true),
                 Event::Reconnect if matches!(error, ServerError::Unavailable(_)) => {
-                    Pass::resumed(in_a_row(), *order, true)
+                    let soonest = *since + TRY_AGAIN_AFTER;
+                    if now < soonest {
+                        *failures = 0;
+                        *until = soonest.min(*until);
+                        return Effect::Changed;
+                    }
+                    Pass::resumed(Standing::Answered, *order, true)
                 }
                 _ => return Effect::None,
             };
