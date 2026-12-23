@@ -36,7 +36,14 @@ fn a_go_ahead_carries_its_text() {
 fn outcomes_carry_their_tag_condition_code_and_text() {
     let (tag, state) = tagged("a7 OK [READ-WRITE] SELECT completed\r\n");
     assert_eq!(tag, "a7");
-    assert_eq!(state, State { condition: Condition::Ok, code: Some(Code::ReadWrite), text: "SELECT completed".into() });
+    assert_eq!(
+        state,
+        State {
+            condition: Condition::Ok,
+            code: Some(Code::Other("READ-WRITE".into())),
+            text: "SELECT completed".into()
+        }
+    );
     let (_, state) = tagged("a8 no [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n");
     assert_eq!(state.condition, Condition::No);
     assert_eq!(state.code, Some(Code::SignInRefused));

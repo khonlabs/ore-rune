@@ -84,11 +84,6 @@ impl Listening {
         added
     }
 
-    /// What the model wrote so far.
-    pub fn so_far(&self) -> &str {
-        &self.text
-    }
-
     /// The whole answer, its body having ended after `status`; or why there is none to use.
     pub fn end(mut self, status: u16) -> Result<String, Failure> {
         let mut added = String::new();

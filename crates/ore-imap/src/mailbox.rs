@@ -19,8 +19,6 @@ pub struct Selected {
     /// The mod-sequence of its latest change (CONDSTORE): none on a server or a mailbox that
     /// doesn't keep them.
     pub highest_modseq: Option<u64>,
-    /// Whether it can't be changed through this connection.
-    pub read_only: bool,
     /// The flags it keeps for good (PERMANENTFLAGS): none when the server didn't say, which
     /// leaves it to keep any.
     pub kept_flags: Option<Vec<String>>,
@@ -124,8 +122,7 @@ impl<S: Read + Write> Client<S> {
         }
         let uid_validity = uid_validity
             .ok_or_else(|| Error::Garbled("The server didn’t say what the mailbox’s UIDs are good for.".to_owned()))?;
-        let read_only = matches!(answer.done.code, Some(Code::ReadOnly));
-        Ok(Selected { exists: exists.unwrap_or(0), uid_validity, uid_next, highest_modseq, read_only, kept_flags })
+        Ok(Selected { exists: exists.unwrap_or(0), uid_validity, uid_next, highest_modseq, kept_flags })
     }
 
     /// How `mailbox`, named as the server lists it, stands, without choosing it. Not for the mailbox
