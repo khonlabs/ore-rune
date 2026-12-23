@@ -43,7 +43,7 @@ fn flags_are_set_and_cleared() {
     server.deliver("INBOX", &note(1), &["\\Seen"]);
     server.deliver("INBOX", &note(2), &[]);
     let work = change(Flags::FLAGGED, Flags::SEEN, None);
-    let renamed = server.session().perform(&call(work, &[named("INBOX", 101, 1), named("INBOX", 101, 2)], 1));
+    let renamed = server.session().perform(&call(work, &[named("INBOX", 101, 1), named("INBOX", 101, 2)], 1)).renamed();
     assert_eq!(renamed, Ok(Vec::new()));
     assert_eq!(flags(&server, "INBOX", 1), ["\\Flagged"]);
     assert_eq!(flags(&server, "INBOX", 2), ["\\Flagged"]);
@@ -53,7 +53,7 @@ fn flags_are_set_and_cleared() {
 fn a_move_names_each_message_as_the_server_does_after_it() {
     let server = notes(3);
     let moved = [named("INBOX", 101, 1), named("INBOX", 101, 3)];
-    let renamed = server.session().perform(&call(read_and_archive(), &moved, 1)).unwrap();
+    let renamed = server.session().perform(&call(read_and_archive(), &moved, 1)).renamed().unwrap();
     let expected = vec![(moved[0].clone(), named("Archive", 104, 1)), (moved[1].clone(), named("Archive", 104, 2))];
     assert_eq!(renamed, expected);
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![2], vec![1, 2]));
@@ -64,7 +64,7 @@ fn a_move_names_each_message_as_the_server_does_after_it() {
 #[test]
 fn without_move_a_message_is_copied_then_deleted() {
     let server = notes(3).without("MOVE");
-    let renamed = server.session().perform(&call(read_and_archive(), &[named("INBOX", 101, 2)], 1)).unwrap();
+    let renamed = server.session().perform(&call(read_and_archive(), &[named("INBOX", 101, 2)], 1)).renamed().unwrap();
     assert_eq!(renamed, vec![(named("INBOX", 101, 2), named("Archive", 104, 1))]);
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 3], vec![1]));
     let commands = server.take_commands();
@@ -81,7 +81,7 @@ fn without_move_a_move_tried_again_doesnt_copy_what_the_try_before_did() {
     server.deliver("Archive", &note(1).replace("<note-1@", "<re.note-1@"), &[]);
 
     let moved = [named("INBOX", 101, 1), named("INBOX", 101, 2)];
-    let renamed = server.session().perform(&call(read_and_archive(), &moved, 2)).unwrap();
+    let renamed = server.session().perform(&call(read_and_archive(), &moved, 2)).renamed().unwrap();
     let expected = vec![(moved[0].clone(), named("Archive", 104, 1)), (moved[1].clone(), named("Archive", 104, 3))];
     assert_eq!(renamed, expected, "note 1's copy is the one the try before made");
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![3], vec![1, 2, 3]));
@@ -101,7 +101,7 @@ fn without_move_one_copy_stands_for_one_original_alone_whichever_mailbox_they_we
         server.deliver(held, &note(1), &[]);
     }
     let (work, both) = trash_both();
-    server.session().perform(&call(work, &both, 2)).unwrap();
+    server.session().perform(&call(work, &both, 2)).renamed().unwrap();
     assert_eq!((server.uids("INBOX"), server.uids("Sent")), (Vec::new(), Vec::new()));
     assert_eq!(server.uids("Trash"), [1, 2], "Sent's is copied before it is deleted");
 }
@@ -114,7 +114,7 @@ fn without_move_another_message_of_the_same_id_isnt_taken_for_a_copy() {
     server.deliver("Trash", &received, &[]);
     server.deliver("Sent", &note(1), &[]);
     let (work, both) = trash_both();
-    server.session().perform(&call(work, &both, 2)).unwrap();
+    server.session().perform(&call(work, &both, 2)).renamed().unwrap();
     assert!(server.uids("Sent").is_empty());
     assert_eq!(server.source("Trash", 2), Some(note(1)), "Sent's is copied before it is deleted");
 }
@@ -124,7 +124,7 @@ fn deleting_for_good_takes_only_what_it_names() {
     let server = notes(3);
     // Marked deleted by another device, which leaves it to be expunged.
     server.set_flags("INBOX", 3, &["\\Deleted"]);
-    let renamed = server.session().perform(&call(Work::DeleteForever, &[named("INBOX", 101, 1)], 1));
+    let renamed = server.session().perform(&call(Work::DeleteForever, &[named("INBOX", 101, 1)], 1)).renamed();
     assert_eq!(renamed, Ok(Vec::new()));
     assert_eq!(server.uids("INBOX"), [2, 3]);
 }
@@ -133,8 +133,8 @@ fn deleting_for_good_takes_only_what_it_names() {
 fn messages_numbered_afresh_or_in_a_mailbox_gone_are_passed_over() {
     let server = notes(2);
     let stale = [named("INBOX", 99, 1), named("Gone", 7, 1), RemoteRef::new("not a name")];
-    assert_eq!(server.session().perform(&call(read_and_archive(), &stale, 1)), Ok(Vec::new()));
-    assert_eq!(server.session().perform(&call(Work::DeleteForever, &stale, 1)), Ok(Vec::new()));
+    assert_eq!(server.session().perform(&call(read_and_archive(), &stale, 1)).renamed(), Ok(Vec::new()));
+    assert_eq!(server.session().perform(&call(Work::DeleteForever, &stale, 1)).renamed(), Ok(Vec::new()));
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 2], Vec::new()));
 }
 
@@ -143,15 +143,18 @@ fn a_message_taken_away_meanwhile_costs_the_rest_of_a_change_nothing() {
     for server in [notes(3), notes(3).without("MOVE")] {
         let server = server.refusing_the_gone();
         let mut session = server.session();
-        session.perform(&call(change(Flags::SEEN, Flags::empty(), None), &[named("INBOX", 101, 3)], 1)).unwrap();
+        session
+            .perform(&call(change(Flags::SEEN, Flags::empty(), None), &[named("INBOX", 101, 3)], 1))
+            .renamed()
+            .unwrap();
         // Another device deletes one with the mailbox chosen here already.
         server.expunge("INBOX", 1);
 
         let asked = [named("INBOX", 101, 1), named("INBOX", 101, 2)];
-        let renamed = session.perform(&call(read_and_archive(), &asked, 1));
+        let renamed = session.perform(&call(read_and_archive(), &asked, 1)).renamed();
         assert_eq!(renamed, Ok(vec![(asked[1].clone(), named("Archive", 104, 1))]));
         assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![3], vec![1]));
-        let gone = session.perform(&call(read_and_archive(), &asked, 1));
+        let gone = session.perform(&call(read_and_archive(), &asked, 1)).renamed();
         assert_eq!(gone, Ok(Vec::new()), "none of them is there any more");
     }
 }
@@ -161,7 +164,7 @@ fn a_flag_the_mailbox_doesnt_keep_isnt_asked_of_it() {
     let server = notes(1);
     server.keep_flags("INBOX", &["\\Seen", "\\Answered", "\\Deleted"]);
     let work = change(Flags::SEEN.union(Flags::FORWARDED), Flags::empty(), None);
-    let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1));
+    let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1)).renamed();
     assert_eq!(done, Ok(Vec::new()));
     assert_eq!(flags(&server, "INBOX", 1), ["\\Seen"]);
 }
@@ -171,7 +174,7 @@ fn a_change_in_a_mailbox_the_server_wont_open_is_refused_not_taken_as_made() {
     let server = notes(1);
     server.break_mailbox("INBOX");
     for work in [read_and_archive(), Work::DeleteForever] {
-        let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1));
+        let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1)).renamed();
         assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
     }
 }
@@ -190,14 +193,14 @@ fn a_change_of_thousands_of_messages_goes_in_commands_a_server_reads() {
         }
         let named_all: Vec<RemoteRef> = far_apart(2_000).into_iter().map(|uid| named("INBOX", 101, uid)).collect();
         let mut session = server.session();
-        let renamed = session.perform(&call(read_and_archive(), &named_all, 1)).unwrap();
+        let renamed = session.perform(&call(read_and_archive(), &named_all, 1)).renamed().unwrap();
         let expected: Vec<(RemoteRef, RemoteRef)> =
             named_all.into_iter().zip((1..).map(|uid| named("Archive", 104, uid))).collect();
         assert!(renamed == expected, "each message named as each command filed it: {}", renamed.len());
         assert_eq!((server.uids("INBOX").len(), server.uids("Archive").len()), (2_000, 2_000));
 
         let rest: Vec<RemoteRef> = server.uids("INBOX").into_iter().map(|uid| named("INBOX", 101, uid)).collect();
-        session.perform(&call(Work::DeleteForever, &rest, 1)).unwrap();
+        session.perform(&call(Work::DeleteForever, &rest, 1)).renamed().unwrap();
         assert!(server.uids("INBOX").is_empty());
     }
 }
@@ -209,7 +212,7 @@ fn a_message_is_filed_in_one_mailbox_at_a_time() {
     let labels = Refile::Labels { add: vec![mailbox("Archive")], remove: Vec::new() };
     for refile in [two, labels] {
         let work = change(Flags::empty(), Flags::empty(), Some(refile));
-        let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1));
+        let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1)).renamed();
         assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
     }
     assert_eq!(server.uids("INBOX"), [1]);

@@ -121,7 +121,7 @@ fn a_call_changes_every_message_it_names_in_one_request() {
     let mut session = testing::account(&gmail).session();
     let refile = Refile::Labels { add: ids(&["INBOX", "Label_1"]), remove: ids(&["TRASH"]) };
     let asked = call(change(Flags::SEEN, Flags::empty(), Some(refile)), &[&first, &second]);
-    assert_eq!(session.perform(&asked), Ok(Vec::new()), "Gmail renames nothing");
+    assert_eq!(session.perform(&asked).renamed(), Ok(Vec::new()), "Gmail renames nothing");
     for id in [&first, &second] {
         let mut labels = gmail.labels_of(id).unwrap();
         labels.sort();
@@ -141,9 +141,13 @@ fn one_message_is_changed_by_its_own_request() {
     let id = put(&gmail, 1, &["INBOX", "UNREAD"]);
     let mut session = testing::account(&gmail).session();
     let read = || change(Flags::SEEN, Flags::empty(), None);
-    session.perform(&call(read(), &[&id])).unwrap();
+    session.perform(&call(read(), &[&id])).renamed().unwrap();
     assert_eq!(gmail.labels_of(&id).unwrap(), ["INBOX"]);
-    assert_eq!(session.perform(&call(read(), &["gone"])), Ok(Vec::new()), "one Gmail no longer has is passed over");
+    assert_eq!(
+        session.perform(&call(read(), &["gone"])).renamed(),
+        Ok(Vec::new()),
+        "one Gmail no longer has is passed over"
+    );
     assert_eq!(
         posted(&gmail),
         [format!("/gmail/v1/users/me/messages/{id}/modify"), "/gmail/v1/users/me/messages/gone/modify".to_owned()]
@@ -157,7 +161,7 @@ fn messages_gmail_no_longer_has_are_passed_over() {
     let second = put(&gmail, 2, &["INBOX"]);
     let third = put(&gmail, 3, &["INBOX"]);
     let mut session = testing::account(&gmail).session();
-    assert_eq!(session.perform(&call(archive(), &[&first, "gone", &second])), Ok(Vec::new()));
+    assert_eq!(session.perform(&call(archive(), &[&first, "gone", &second])).renamed(), Ok(Vec::new()));
     assert!([&first, &second].iter().all(|id| gmail.labels_of(id).unwrap().is_empty()));
     let batch_modify = "/gmail/v1/users/me/messages/batchModify";
     // Turned down, Ore asks which of them Gmail has, and asks again of those.
@@ -166,10 +170,10 @@ fn messages_gmail_no_longer_has_are_passed_over() {
     let body: serde_json::Value = serde_json::from_slice(&last.body).unwrap();
     assert_eq!(body["ids"], json!([first, second]));
 
-    assert_eq!(session.perform(&call(archive(), &[&third, "gone"])), Ok(Vec::new()));
+    assert_eq!(session.perform(&call(archive(), &[&third, "gone"])).renamed(), Ok(Vec::new()));
     assert_eq!(gmail.labels_of(&third).unwrap(), Vec::<String>::new());
     assert_eq!(posted(&gmail).last().unwrap(), &format!("/gmail/v1/users/me/messages/{third}/modify"));
-    assert_eq!(session.perform(&call(archive(), &["gone", "lost"])), Ok(Vec::new()), "none left to change");
+    assert_eq!(session.perform(&call(archive(), &["gone", "lost"])).renamed(), Ok(Vec::new()), "none left to change");
 }
 
 #[test]
@@ -179,7 +183,7 @@ fn deleting_for_good_puts_mail_in_trash_out_of_spam_and_the_inbox() {
     // Trashed and deleted here before Gmail heard of either.
     let inbox = put(&gmail, 2, &["INBOX"]);
     let mut session = testing::account(&gmail).session();
-    session.perform(&call(Work::DeleteForever, &[&spam, &inbox])).unwrap();
+    session.perform(&call(Work::DeleteForever, &[&spam, &inbox])).renamed().unwrap();
     assert_eq!([&spam, &inbox].map(|id| gmail.labels_of(id).unwrap()), [["TRASH"], ["TRASH"]]);
 }
 
@@ -196,7 +200,7 @@ fn a_draft_deleted_for_good_is_gone_from_gmail_wherever_it_is() {
     let letter = put(&gmail, 1, &["TRASH"]);
 
     let deleted = [sent.as_str(), "gone", &letter, thrown_away.as_str()];
-    assert_eq!(session.perform(&call(Work::DeleteForever, &deleted)), Ok(Vec::new()));
+    assert_eq!(session.perform(&call(Work::DeleteForever, &deleted)).renamed(), Ok(Vec::new()));
     assert_eq!([&sent, &thrown_away].map(|id| gmail.labels_of(id.as_str())), [None, None]);
     assert_eq!(gmail.labels_of(&letter).unwrap(), ["TRASH"], "Gmail empties its Trash of it later");
     assert_eq!(gmail.drafts().iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(), [kept.as_str()]);
@@ -211,8 +215,12 @@ fn a_call_gmail_refuses_fails_whole() {
     let labelled =
         || change(Flags::empty(), Flags::empty(), Some(Refile::Labels { add: ids(&["Label_9"]), remove: vec![] }));
     let refused = Err(ServerError::Refused("Invalid label: Label_9".to_owned()));
-    assert_eq!(session.perform(&call(labelled(), &[&first])), refused);
-    assert_eq!(session.perform(&call(labelled(), &[&first, &second])), refused, "turned down with each message there");
+    assert_eq!(session.perform(&call(labelled(), &[&first])).renamed(), refused);
+    assert_eq!(
+        session.perform(&call(labelled(), &[&first, &second])).renamed(),
+        refused,
+        "turned down with each message there"
+    );
     assert_eq!(gmail.labels_of(&first).unwrap(), ["INBOX"]);
 }
 
@@ -229,13 +237,13 @@ fn a_label_deleted_since_is_as_good_as_taken_off() {
     // Reading it and taking the label off is one call; that the label is gone doesn't undo the rest.
     let refile = Refile::Labels { add: vec![], remove: ids(&["Label_1"]) };
     let asked = change(Flags::SEEN, Flags::empty(), Some(refile));
-    assert_eq!(session.perform(&call(asked.clone(), &[&first])), Ok(Vec::new()));
-    assert_eq!(session.perform(&call(asked, &[&first, &second])), Ok(Vec::new()));
+    assert_eq!(session.perform(&call(asked.clone(), &[&first])).renamed(), Ok(Vec::new()));
+    assert_eq!(session.perform(&call(asked, &[&first, &second])).renamed(), Ok(Vec::new()));
     assert_eq!([&first, &second].map(|id| gmail.labels_of(id).unwrap()), [["INBOX"], ["INBOX"]]);
 
     // Moving to it can't be done, so nothing is.
     let refile = Refile::Labels { add: ids(&["Label_1"]), remove: ids(&["INBOX"]) };
-    let moved = session.perform(&call(change(Flags::empty(), Flags::empty(), Some(refile)), &[&first]));
+    let moved = session.perform(&call(change(Flags::empty(), Flags::empty(), Some(refile)), &[&first])).renamed();
     assert_eq!(moved, Err(ServerError::Refused("Invalid label: Label_1".to_owned())));
     assert_eq!(gmail.labels_of(&first).unwrap(), ["INBOX"]);
 }
@@ -246,7 +254,7 @@ fn archiving_a_whole_conversation_takes_it_out_of_gmails_inbox() {
     let (thread, messages) = conversation(&gmail);
     let mut session = testing::account(&gmail).session();
     let references: Vec<&str> = messages.iter().map(String::as_str).collect();
-    session.perform(&call(archive(), &references)).unwrap();
+    session.perform(&call(archive(), &references)).renamed().unwrap();
     assert!(messages.iter().all(|message| !carries(&gmail.labels_of(message).unwrap(), "INBOX")));
     assert_eq!(gmail.thread_labels(&thread), ["UNREAD"], "the conversation is out of the Inbox too");
 }
@@ -327,12 +335,12 @@ fn a_draft_sent_or_discarded_is_deleted_and_leaves_no_copy_in_trash() {
     let kept = session.save_draft(&save, &message).unwrap();
     let mail = put(&gmail, 1, &["INBOX"]);
 
-    session.perform(&call(Work::DeleteForever, &[discarded.as_str(), &mail])).unwrap();
+    session.perform(&call(Work::DeleteForever, &[discarded.as_str(), &mail])).renamed().unwrap();
     assert_eq!(gmail.drafts().iter().map(|(_, message)| message.as_str()).collect::<Vec<_>>(), [kept.as_str()]);
     assert!(gmail.labels_of(discarded.as_str()).is_none(), "gone, not in Trash among what the person threw away");
     assert!(carries(&gmail.labels_of(&mail).unwrap(), "TRASH"), "mail beside it goes to Trash, as ever");
 
-    session.perform(&call(Work::DeleteForever, &[discarded.as_str()])).unwrap();
+    session.perform(&call(Work::DeleteForever, &[discarded.as_str()])).renamed().unwrap();
     assert_eq!(gmail.drafts().len(), 1, "one gone already is passed over");
 }
 

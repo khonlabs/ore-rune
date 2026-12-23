@@ -105,7 +105,7 @@ fn mail_archived_here_is_archived_on_the_server_and_kept_here_once() {
     let calls = store.claim(ACCOUNT, later);
     assert_eq!(calls.len(), 1);
     for call in &calls {
-        let renamed = session.perform(call).unwrap();
+        let renamed = session.perform(call).renamed().unwrap();
         store.answer(call, Outcome::Done { renamed }, later);
     }
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 3], vec![1]));
@@ -205,7 +205,7 @@ fn a_new_account_has_its_mailboxes_made_as_mail_is_first_filed_there() {
         let refile = Some(Refile::To(vec![archive.clone()]));
         let work = Work::Change(Change { set: Flags::empty(), clear: Flags::empty(), refile });
         let call = Call { account: AccountId(1), work, references: vec![named("INBOX", 101, 1)], tries: 2 };
-        assert_eq!(session.perform(&call).unwrap().len(), 1);
+        assert_eq!(session.perform(&call).renamed().unwrap().len(), 1);
         assert_eq!((server.uids("INBOX"), server.uids(archive.as_str())), (vec![], vec![1]));
 
         let save = DraftSave { mailbox: drafts.clone(), ..draft_save() };
@@ -229,7 +229,7 @@ fn a_folder_of_the_persons_own_deleted_elsewhere_isnt_made_again() {
     let refile = Some(Refile::To(vec![mailbox("Receipts")]));
     let work = Work::Change(Change { set: Flags::empty(), clear: Flags::empty(), refile });
     let call = Call { account: AccountId(1), work, references: vec![named("INBOX", 101, 1)], tries: 1 };
-    assert!(matches!(server.session().perform(&call), Err(ServerError::Refused(_))));
+    assert!(matches!(server.session().perform(&call).renamed(), Err(ServerError::Refused(_))));
     assert_eq!(server.uids("INBOX"), [1]);
     assert!(!server.take_commands().iter().any(|command| command.starts_with("CREATE")));
 }

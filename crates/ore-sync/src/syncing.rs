@@ -280,6 +280,7 @@ impl Syncing {
         for Answer { call, reply } in performed.answers {
             match reply {
                 Reply::Done(renamed) => store.answer(&call, Outcome::Done { renamed }, now),
+                Reply::Gone => store.answer(&call, Outcome::Gone, now),
                 Reply::Later => store.answer(&call, Outcome::Later, now),
                 Reply::Refused { why, read_back } => {
                     store.answer(&call, Outcome::Refused, now);

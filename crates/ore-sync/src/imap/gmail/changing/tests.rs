@@ -47,7 +47,7 @@ fn sorted(mut labels: Vec<String>) -> Vec<String> {
 fn flags_are_set_and_cleared_where_the_message_is() {
     let server = gmail();
     let work = Work::Change(Change { set: Flags::SEEN.union(Flags::FLAGGED), clear: Flags::empty(), refile: None });
-    let renamed = server.gmail_session().perform(&call(work, &[in_all_mail(1), in_trash(1)])).unwrap();
+    let renamed = server.gmail_session().perform(&call(work, &[in_all_mail(1), in_trash(1)])).renamed().unwrap();
     assert!(renamed.is_empty());
     assert_eq!(sorted(server.flags(ALL_MAIL, 1)), ["\\Flagged", "\\Seen"]);
     assert_eq!(sorted(server.flags(TRASH, 1)), ["\\Flagged", "\\Seen"]);
@@ -57,7 +57,8 @@ fn flags_are_set_and_cleared_where_the_message_is() {
 fn archiving_takes_the_inbox_off_and_labelling_puts_labels_on() {
     let server = gmail();
     let mut session = server.gmail_session();
-    let renamed = session.perform(&call(relabel(&["Receipts"], &["INBOX", "Work"]), &[in_all_mail(1)])).unwrap();
+    let renamed =
+        session.perform(&call(relabel(&["Receipts"], &["INBOX", "Work"]), &[in_all_mail(1)])).renamed().unwrap();
     assert!(renamed.is_empty(), "a label changed renames nothing");
     assert_eq!(server.labels(ALL_MAIL, 1), ["Receipts"]);
     let stored: Vec<String> =
@@ -72,7 +73,7 @@ fn archiving_takes_the_inbox_off_and_labelling_puts_labels_on() {
 fn what_gmail_alone_files_is_left_as_it_is() {
     let server = gmail();
     let work = relabel(&["[Gmail]/Sent Mail", "[Gmail]/Starred"], &["[Gmail]/Drafts", "[Gmail]/All Mail"]);
-    server.gmail_session().perform(&call(work, &[in_all_mail(1)])).unwrap();
+    server.gmail_session().perform(&call(work, &[in_all_mail(1)])).renamed().unwrap();
     assert_eq!(server.labels(ALL_MAIL, 1), ["\\Inbox", "Work"]);
 }
 
@@ -81,12 +82,12 @@ fn trash_and_spam_are_folders_mail_moves_into_and_is_renamed_there() {
     let server = gmail();
     server.deliver_labelled(ALL_MAIL, &note(3), &[], &["\\Inbox"]);
     let mut session = server.gmail_session();
-    let renamed = session.perform(&call(relabel(&["[Gmail]/Trash"], &["INBOX"]), &[in_all_mail(1)])).unwrap();
+    let renamed = session.perform(&call(relabel(&["[Gmail]/Trash"], &["INBOX"]), &[in_all_mail(1)])).renamed().unwrap();
     assert_eq!(renamed, [(in_all_mail(1), in_trash(2))]);
     assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (vec![2], vec![1, 2]));
     assert_eq!(server.labels(TRASH, 2), ["Work"], "out of the Inbox, its labels kept");
 
-    let renamed = session.perform(&call(relabel(&["[Gmail]/Spam"], &["INBOX"]), &[in_all_mail(2)])).unwrap();
+    let renamed = session.perform(&call(relabel(&["[Gmail]/Spam"], &["INBOX"]), &[in_all_mail(2)])).renamed().unwrap();
     assert_eq!(renamed, [(in_all_mail(2), in_spam(1))]);
     assert_eq!(server.uids(ALL_MAIL), Vec::<u32>::new());
 }
@@ -95,7 +96,7 @@ fn trash_and_spam_are_folders_mail_moves_into_and_is_renamed_there() {
 fn mail_taken_out_of_trash_comes_back_to_all_mail_under_a_new_name() {
     let server = gmail();
     let mut session = server.gmail_session();
-    let renamed = session.perform(&call(relabel(&["INBOX"], &["[Gmail]/Trash"]), &[in_trash(1)])).unwrap();
+    let renamed = session.perform(&call(relabel(&["INBOX"], &["[Gmail]/Trash"]), &[in_trash(1)])).renamed().unwrap();
     assert_eq!(renamed, [(in_trash(1), in_all_mail(2))]);
     assert_eq!(server.uids(TRASH), Vec::<u32>::new());
     assert_eq!(sorted(server.labels(ALL_MAIL, 2)), ["Receipts", "\\Inbox"]);
@@ -106,7 +107,7 @@ fn mail_taken_out_of_spam_into_a_label_alone_leaves_the_inbox_off() {
     let server = gmail();
     server.deliver_labelled(SPAM, &note(3), &[], &[]);
     let mut session = server.gmail_session();
-    let renamed = session.perform(&call(relabel(&["Work"], &["[Gmail]/Spam"]), &[in_spam(1)])).unwrap();
+    let renamed = session.perform(&call(relabel(&["Work"], &["[Gmail]/Spam"]), &[in_spam(1)])).renamed().unwrap();
     assert_eq!(renamed, [(in_spam(1), in_all_mail(2))]);
     assert_eq!(server.labels(ALL_MAIL, 2), ["Work"]);
 }
@@ -115,7 +116,7 @@ fn mail_taken_out_of_spam_into_a_label_alone_leaves_the_inbox_off() {
 fn mail_moved_from_trash_to_spam_goes_straight_there() {
     let server = gmail();
     let work = relabel(&["[Gmail]/Spam"], &["[Gmail]/Trash"]);
-    let renamed = server.gmail_session().perform(&call(work, &[in_trash(1)])).unwrap();
+    let renamed = server.gmail_session().perform(&call(work, &[in_trash(1)])).renamed().unwrap();
     assert_eq!(renamed, [(in_trash(1), in_spam(1))]);
 }
 
@@ -124,7 +125,7 @@ fn deleting_for_good_goes_through_trash() {
     let server = gmail();
     server.deliver_labelled(ALL_MAIL, &note(3), &[], &[]);
     let mut session = server.gmail_session();
-    let renamed = session.perform(&call(Work::DeleteForever, &[in_all_mail(1), in_trash(1)])).unwrap();
+    let renamed = session.perform(&call(Work::DeleteForever, &[in_all_mail(1), in_trash(1)])).renamed().unwrap();
     assert!(renamed.is_empty());
     assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (vec![2], Vec::new()));
 }
@@ -142,7 +143,7 @@ fn mail_moved_out_of_trash_as_the_connection_drops_gets_its_labels_on_the_next()
     let mut session = server.gmail_session();
     // A connection kept from before: the call is made again at once, on a new one.
     session.mailboxes().unwrap();
-    assert_eq!(session.perform(&restore), Ok(vec![(in_trash(1), in_all_mail(2))]));
+    assert_eq!(session.perform(&restore).renamed(), Ok(vec![(in_trash(1), in_all_mail(2))]));
     assert_eq!(sorted(server.labels(ALL_MAIL, 2)), ["Receipts", "Work"], "labelled, and out of the Inbox");
     assert_eq!(server.connections(), 2);
 }
@@ -151,11 +152,11 @@ fn mail_moved_out_of_trash_as_the_connection_drops_gets_its_labels_on_the_next()
 fn mail_moved_out_of_trash_as_the_connection_drops_gets_its_labels_when_asked_again_later() {
     let (server, restore) = restored_as_the_connection_drops();
     let mut session = server.gmail_session();
-    let dropped = session.perform(&restore);
+    let dropped = session.perform(&restore).renamed();
     assert!(matches!(dropped, Err(ServerError::Unavailable(_))), "{dropped:?}");
     assert_eq!(server.uids(TRASH), Vec::<u32>::new(), "it was moved all the same");
     server.deliver_labelled(ALL_MAIL, &note(9), &[], &["\\Inbox"]);
-    assert_eq!(session.perform(&again(&restore)), Ok(vec![(in_trash(1), in_all_mail(2))]));
+    assert_eq!(session.perform(&again(&restore)).renamed(), Ok(vec![(in_trash(1), in_all_mail(2))]));
     assert_eq!(sorted(server.labels(ALL_MAIL, 2)), ["Receipts", "Work"]);
     assert_eq!(server.labels(ALL_MAIL, 3), ["\\Inbox"], "mail that came meanwhile is left as it is");
 }
@@ -163,8 +164,8 @@ fn mail_moved_out_of_trash_as_the_connection_drops_gets_its_labels_when_asked_ag
 #[test]
 fn mail_moved_out_of_trash_before_ore_restarted_is_refused_not_said_to_be_labelled() {
     let (server, restore) = restored_as_the_connection_drops();
-    server.gmail_session().perform(&restore).unwrap_err();
-    let retried = server.gmail_session().perform(&again(&restore));
+    server.gmail_session().perform(&restore).renamed().unwrap_err();
+    let retried = server.gmail_session().perform(&again(&restore)).renamed();
     assert!(matches!(retried, Err(ServerError::Refused(_))), "{retried:?}");
 }
 
@@ -174,21 +175,21 @@ fn mail_gmail_moved_and_doesnt_show_yet_is_seen_to_once_it_does() {
     let mut session = server.gmail_session();
     let restore = call(relabel(&["Work"], &["[Gmail]/Trash"]), &[in_trash(1)]);
     server.fall_behind(ALL_MAIL);
-    let unseen = session.perform(&restore);
+    let unseen = session.perform(&restore).renamed();
     assert!(matches!(unseen, Err(ServerError::Unavailable(_))), "{unseen:?}");
     assert_eq!(server.uids(TRASH), Vec::<u32>::new(), "it was moved all the same");
     server.catch_up(ALL_MAIL);
-    assert_eq!(session.perform(&again(&restore)), Ok(vec![(in_trash(1), in_all_mail(2))]));
+    assert_eq!(session.perform(&again(&restore)).renamed(), Ok(vec![(in_trash(1), in_all_mail(2))]));
     assert_eq!(sorted(server.labels(ALL_MAIL, 2)), ["Receipts", "Work"], "labelled, and out of the Inbox");
 
     let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
     server.fall_behind(TRASH);
-    let unseen = session.perform(&delete);
+    let unseen = session.perform(&delete).renamed();
     assert!(matches!(unseen, Err(ServerError::Unavailable(_))), "{unseen:?}");
-    let unseen = session.perform(&again(&delete));
+    let unseen = session.perform(&again(&delete)).renamed();
     assert!(matches!(unseen, Err(ServerError::Unavailable(_))), "not said to be deleted: {unseen:?}");
     server.catch_up(TRASH);
-    assert_eq!(session.perform(&again(&delete)), Ok(Vec::new()));
+    assert_eq!(session.perform(&again(&delete)).renamed(), Ok(Vec::new()));
     assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (vec![2], Vec::new()));
 }
 
@@ -198,8 +199,8 @@ fn mail_gmail_never_shows_where_it_went_is_refused_in_the_end() {
     let mut session = server.gmail_session();
     let restore = call(relabel(&["Work"], &["[Gmail]/Trash"]), &[in_trash(1)]);
     server.fall_behind(ALL_MAIL);
-    session.perform(&restore).unwrap_err();
-    let last = session.perform(&Call { tries: super::LOOKS, ..restore });
+    session.perform(&restore).renamed().unwrap_err();
+    let last = session.perform(&Call { tries: super::LOOKS, ..restore }).renamed();
     assert!(matches!(last, Err(ServerError::Refused(_))), "{last:?}");
 }
 
@@ -209,8 +210,8 @@ fn mail_deleted_in_trash_as_the_connection_drops_is_deleted() {
     server.hang_up_after("UID EXPUNGE");
     let mut session = server.gmail_session();
     let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
-    session.perform(&delete).unwrap_err();
-    assert_eq!(session.perform(&again(&delete)), Ok(Vec::new()));
+    session.perform(&delete).renamed().unwrap_err();
+    assert_eq!(session.perform(&again(&delete)).renamed(), Ok(Vec::new()));
     assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (Vec::new(), vec![1]));
 }
 
@@ -223,9 +224,9 @@ fn a_call_cut_short_in_one_folder_keeps_what_it_did_in_another() {
     server.hang_up_after("UID MOVE 2");
     let restore = call(relabel(&["Work"], &["[Gmail]/Trash", "[Gmail]/Spam"]), &[in_trash(2), in_spam(1)]);
     let mut session = server.gmail_session();
-    session.perform(&restore).unwrap_err();
-    let renamed = session.perform(&again(&restore)).unwrap();
-    assert_eq!(renamed, [(in_spam(1), in_all_mail(2)), (in_trash(2), in_all_mail(3))]);
+    session.perform(&restore).renamed().unwrap_err();
+    let renamed = session.perform(&again(&restore)).renamed().unwrap();
+    assert_eq!(renamed, [(in_trash(2), in_all_mail(3)), (in_spam(1), in_all_mail(2))]);
     assert_eq!((server.labels(ALL_MAIL, 2), server.labels(ALL_MAIL, 3)), (vec!["Work".into()], vec!["Work".into()]));
 }
 
@@ -235,7 +236,7 @@ fn mail_still_in_trash_is_restored_beside_what_a_try_before_lost_sight_of() {
     server.deliver_labelled(TRASH, &note(3), &[], &[]);
     server.expunge(TRASH, 1);
     let restore = call(relabel(&["Work"], &["[Gmail]/Trash"]), &[in_trash(1), in_trash(2)]);
-    let retried = server.gmail_session().perform(&again(&restore));
+    let retried = server.gmail_session().perform(&again(&restore)).renamed();
     assert!(matches!(retried, Err(ServerError::Refused(_))), "what became of one isn't known: {retried:?}");
     assert_eq!(server.labels(ALL_MAIL, 2), ["Work"], "the other is restored whole");
 }
@@ -246,9 +247,9 @@ fn mail_moved_to_trash_to_be_deleted_as_the_connection_drops_is_deleted_there_on
     let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
     server.hang_up_after("UID MOVE");
     let mut session = server.gmail_session();
-    session.perform(&delete).unwrap_err();
+    session.perform(&delete).renamed().unwrap_err();
     assert_eq!(server.uids(TRASH), [1, 2]);
-    assert_eq!(session.perform(&again(&delete)), Ok(Vec::new()));
+    assert_eq!(session.perform(&again(&delete)).renamed(), Ok(Vec::new()));
     assert_eq!((server.uids(ALL_MAIL), server.uids(TRASH)), (Vec::new(), vec![1]), "it alone, for good");
 }
 
@@ -257,8 +258,8 @@ fn mail_moved_to_trash_to_be_deleted_before_ore_restarted_is_refused_not_said_to
     let server = gmail();
     let delete = call(Work::DeleteForever, &[in_all_mail(1)]);
     server.hang_up_after("UID MOVE");
-    server.gmail_session().perform(&delete).unwrap_err();
-    let retried = server.gmail_session().perform(&again(&delete));
+    server.gmail_session().perform(&delete).renamed().unwrap_err();
+    let retried = server.gmail_session().perform(&again(&delete)).renamed();
     assert!(matches!(retried, Err(ServerError::Refused(_))), "{retried:?}");
 }
 
@@ -269,11 +270,11 @@ fn a_change_in_a_folder_gmail_wont_open_is_refused_not_taken_as_made() {
     session.mailboxes().unwrap();
     server.break_mailbox(TRASH);
     for work in [relabel(&["Work"], &["[Gmail]/Trash"]), Work::DeleteForever] {
-        let done = session.perform(&call(work, &[in_trash(1)]));
+        let done = session.perform(&call(work, &[in_trash(1)])).renamed();
         assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
     }
     server.hide(TRASH);
-    let done = session.perform(&call(Work::DeleteForever, &[in_trash(1)]));
+    let done = session.perform(&call(Work::DeleteForever, &[in_trash(1)])).renamed();
     assert_eq!(done, Ok(Vec::new()), "one Gmail lists no more is passed over");
 }
 
@@ -282,7 +283,7 @@ fn messages_named_under_another_folder_or_numbering_are_passed_over() {
     let server = gmail();
     let stale = crate::imap::testing::named(ALL_MAIL, 99, 1);
     let elsewhere = crate::imap::testing::named("Work", 1, 1);
-    let renamed = server.gmail_session().perform(&call(Work::DeleteForever, &[stale, elsewhere])).unwrap();
+    let renamed = server.gmail_session().perform(&call(Work::DeleteForever, &[stale, elsewhere])).renamed().unwrap();
     assert!(renamed.is_empty());
     assert_eq!(server.uids(ALL_MAIL), [1]);
 }
@@ -304,7 +305,7 @@ fn a_draft_is_filed_in_drafts_named_in_all_mail_and_deleted_for_good_once_replac
 
     let again = DraftSave { stamp: Stamp { unique: 8, ..first.stamp }, ..first };
     assert_eq!(upload(&mut session, &again), in_all_mail(3));
-    session.perform(&call(Work::DeleteForever, &[kept])).unwrap();
+    session.perform(&call(Work::DeleteForever, &[kept])).renamed().unwrap();
     assert_eq!(server.uids(ALL_MAIL), [1, 3]);
     assert_eq!(server.uids(TRASH), [1], "for good, not left in Trash");
 }

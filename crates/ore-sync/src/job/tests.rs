@@ -8,9 +8,9 @@ use super::{
     Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, PARTS, Performed, ReadBack, Reply, Reread, SaveAnswer,
     SaveReply, TRIES_UNREAD, run,
 };
-use crate::Session;
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
 use crate::demo::{DemoServer, DemoSession};
+use crate::{Answered, Session};
 
 fn call(work: Work, references: &[&str]) -> Call {
     Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
@@ -220,9 +220,9 @@ impl Session for Stubborn {
         Err(ServerError::Refused("No.".to_owned()))
     }
 
-    fn perform(&mut self, _: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, _: &Call) -> Answered {
         self.performed += 1;
-        Err(self.why.clone())
+        Answered { each: Vec::new(), rest: Some(self.why.clone()) }
     }
 
     fn save_draft(&mut self, _: &DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
@@ -271,8 +271,11 @@ impl Session for Dropping {
         self.session.older(scope, state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        if call.references.contains(&self.dropped) { Err(offline()) } else { self.session.perform(call) }
+    fn perform(&mut self, call: &Call) -> Answered {
+        if call.references.contains(&self.dropped) {
+            return Answered { each: Vec::new(), rest: Some(offline()) };
+        }
+        self.session.perform(call)
     }
 
     fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {

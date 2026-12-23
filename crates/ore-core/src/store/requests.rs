@@ -85,13 +85,17 @@ impl MailStore {
         calls
     }
 
-    /// Takes the server's answer to `call`, which [`claim`](Self::claim) handed out, at `now`. A
-    /// message no longer asked what the call asked, as one deleted or replaced since, is let be.
+    /// Takes what became, at `now`, of the messages of `call`, which [`claim`](Self::claim) handed out,
+    /// or a part of them. A message no longer asked what the call asked, as one deleted or replaced
+    /// since, is let be.
     pub fn answer(&mut self, call: &Call, outcome: Outcome, now: Timestamp) {
-        if let Outcome::Done { renamed } = &outcome {
-            for (old, new) in renamed {
-                self.rename_doom(call.account, old, new);
+        match &outcome {
+            Outcome::Done { renamed } => {
+                renamed.iter().for_each(|(old, new)| self.rename_doom(call.account, old, new));
             }
+            // One deleted for good here meanwhile needs deleting no more.
+            Outcome::Gone => call.references.iter().for_each(|gone| self.undoom(call.account, gone)),
+            Outcome::Later | Outcome::Refused => {}
         }
         for reference in &call.references {
             match &call.work {
@@ -314,6 +318,7 @@ impl MailStore {
                 let renamed = renamed.iter().find(|(old, _)| old == reference).map(|(_, new)| new.clone());
                 self.made(call.account, id, renamed);
             }
+            Outcome::Gone => self.copy_gone(call.account, id),
             Outcome::Later => {
                 if let Some(request) = self.servers.requests.get_mut(&id) {
                     step(&mut request.stage, Event::Later(now));
@@ -404,7 +409,7 @@ impl MailStore {
                 step(stage, Event::Later(now));
             }
             Outcome::Done { .. } if keeps_deleted => *deletion = Deletion::Trashed { since: now },
-            Outcome::Done { .. } | Outcome::Refused => {
+            Outcome::Done { .. } | Outcome::Gone | Outcome::Refused => {
                 self.servers.doomed.remove(&key);
             }
         }

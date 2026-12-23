@@ -36,7 +36,9 @@ sources:
   (`Work::Change(Change<RemoteMailboxId>)` หรือ `DeleteForever`). แจกครั้งเดียวจนกว่าจะ `answer`
 - **`answer(&call, Outcome, now)`** — `Done { renamed }` → ทำลงใน copy (ชื่อใหม่ เช่น IMAP move ด้วย COPYUID; ถ้าคำบอกของ
   server ใต้ชื่อนั้นมาก่อนแล้ว ฉบับนั้นยืนแทนและฉบับที่มาซ้ำออก) | `Later` → ลองใหม่ทีหลัง (15 s เท่าตัวถึง 1 ชม.
-  เหมือน outbox, `retry::wait_after`) | `Refused` → ทิ้ง. คำตอบของสิ่งที่เมลไม่ได้ขออยู่แล้ว (ลบ, แทนที่, try อื่น) ไม่ทำอะไร
+  เหมือน outbox, `retry::wait_after`) | `Refused` → ทิ้ง | `Gone` → server ไม่มีเมลนั้นแล้ว: ไปจากที่นี่แบบเดียวกับที่ sync บอกว่า `vanished`
+  (`copy_gone`; draft ที่ save ค้างอยู่ upload ใหม่) — จะรอให้ sync บอกไม่ได้: delta ของ folder บอกว่าเมลออกจาก folder *เดิม* ซึ่งที่นี่ย้ายมันออกไปแล้ว.
+  `call` ของคำตอบคือส่วนที่ออกมาแบบเดียวกัน เมลหนึ่งได้คำตอบเดียว. คำตอบของสิ่งที่เมลไม่ได้ขออยู่แล้ว (ลบ, แทนที่, try อื่น) ไม่ทำอะไร
 - **`Stage`** state machine (`request::step`): `Due { at, tries }` ⇄ `Asked { since, tries }` ด้วย `Tick`, `Later`, `Hurry`
   (`hurry(account, now)` ตอนทางไป server เปิดอีกครั้ง), `Again(now)` (เปลี่ยนอีกครั้งระหว่างรอ: `Due` ที่ถึงก่อน `now + HOLD`
   เลื่อนไปที่นั่น — save ติด ๆ กันจึงไปครั้งเดียว; `Asked` ไม่เปลี่ยน); เปิด Ore ใหม่ `Asked` → `Due` ทันทีเป็น retry (`tries > 1`

@@ -22,7 +22,7 @@ use ore_mime::builder::Built;
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
-use ore_sync::{CalendarSession, Session, Transport, Watch};
+use ore_sync::{Answered, CalendarSession, Session, Transport, Watch};
 use ore_ui::format;
 use rune::dirs::AppDirs;
 use rune::{Key, Runtime};
@@ -81,7 +81,7 @@ impl Session for Panics {
         panic!("a bug in the session")
     }
 
-    fn perform(&mut self, _: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, _: &ore_core::Call) -> Answered {
         panic!("a bug in the session")
     }
 
@@ -806,7 +806,7 @@ impl Session for HookedSession {
         self.session.older(scope, state)
     }
 
-    fn perform(&mut self, call: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, call: &ore_core::Call) -> Answered {
         (self.before)(Errand::Change);
         self.session.perform(call)
     }

@@ -413,7 +413,7 @@ impl MailStore {
     /// whose latest save is yet to be uploaded, is uploaded anew. One that may have been moved, by a
     /// try whose answer never came, is taken for moved: reading where it went finds it there, under
     /// its name there, or finds it gone.
-    fn copy_gone(&mut self, account: AccountId, id: MessageId) {
+    pub(super) fn copy_gone(&mut self, account: AccountId, id: MessageId) {
         if self.is_uploading(id) {
             self.servers.forget_copy(account, id);
             self.journal.messages.insert(id);

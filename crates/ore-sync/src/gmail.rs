@@ -41,7 +41,7 @@ use ore_mime::builder::Built;
 use ore_net::Http;
 use ore_oauth::AccessTokens;
 
-use crate::{SendError, Session, Timer, Transport};
+use crate::{Answered, SendError, Session, Timer, Transport};
 use api::Api;
 use cursor::Cursor;
 use labels::Labels;
@@ -127,10 +127,9 @@ impl Session for GmailSession {
         reading::older(&self.api, &mut self.labels, state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        changing::perform(&self.api, &mut self.labels, call)?;
+    fn perform(&mut self, call: &Call) -> Answered {
         // Gmail never renames a message.
-        Ok(Vec::new())
+        Answered::as_one(call, changing::perform(&self.api, &mut self.labels, call).map(|()| Vec::new()))
     }
 
     fn save_draft(&mut self, _: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {

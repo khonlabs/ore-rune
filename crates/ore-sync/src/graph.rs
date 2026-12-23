@@ -41,7 +41,7 @@ use ore_net::Http;
 use ore_oauth::{AccessTokens, Client, Identity};
 
 use crate::session::mailbox_scopes;
-use crate::{SendError, Session, Timer, Transport};
+use crate::{Answered, SendError, Session, Timer, Transport};
 use api::Api;
 use folders::Folders;
 pub use watching::GraphWatch;
@@ -155,7 +155,7 @@ impl Session for GraphSession {
         reading::older(&api, self.folders()?, folder(scope)?, state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, call: &Call) -> Answered {
         changing::perform(&self.api, call)
     }
 

@@ -28,8 +28,11 @@ sources:
     range ของ folder → list, เก่ากว่า → ปล่อยให้ Load Older, ที่หายจาก folder → หาตาม id: อยู่ folder อื่น (placement; ที่ออกจาก Drafts
     อ่านใหม่ทั้งฉบับ เพราะถูกส่งจากที่อื่นแล้วไม่ใช่ draft) หรือหายไป (`vanished`); รอบที่ Graph ลืมแล้ว (410) → เริ่มรอบแรกใหม่ (id ไม่เคย stale จึงไม่ต้องลืมอะไร); `older` = list ก่อน `back`
     ทีละ 50; `refetch` ตาม id; `source` = `$value`
-  - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → คู่ชื่อใหม่);
-    `Refile::To` ต้องมี folder เดียว, label → `Refused`; `DeleteForever` → `permanentDelete`; เมลที่หายข้ามไป, ซ้ำได้ไม่เกินครั้ง
+  - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → ชื่อใหม่); Graph ตอบเป็นรายฉบับ
+    แต่ละขั้นจึงขอเฉพาะฉบับที่ขั้นก่อนยังไม่ได้คำตอบสุดท้าย และ call ที่ขาดกลางทางบอกได้ว่าทำอะไรไปแล้ว; 404 = เมลไม่อยู่แล้ว (`Gone`) แต่ 404 ของ `move`
+    อาจหมายถึง folder ปลายทาง ([เอกสาร](https://learn.microsoft.com/en-us/graph/api/message-move)ไม่บอกว่าตอบอะไรเมื่อขาดอย่างไหน) จึงถามเมลนั้นตาม id: ยังอยู่ → folder
+    หายไป (`Refused` แล้ว folder ถูก list ใหม่พร้อมการอ่านกลับ), ไม่อยู่ → `Gone`; `Refile::To` ต้องมี folder เดียว, label → `Refused`;
+    `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้ง
     เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
     (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
   - `GraphTransport` — ส่งสำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี

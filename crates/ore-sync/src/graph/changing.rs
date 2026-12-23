@@ -1,9 +1,10 @@
 //! Changing Outlook: a message's flags and folder, deleting for good, drafts, and mail sent.
 //!
 //! A call goes in steps, a batch of messages at a time: its flags first (read, and flagged for
-//! follow-up; Outlook keeps no others a client sets), then the move. Ids outlive moves, so a moved
-//! message keeps its name. Doing any of it twice does no more than once, and a message Outlook no
-//! longer has is passed over. Outlook keeps a message in one folder, and has no labels.
+//! follow-up; Outlook keeps no others a client sets), then the move. Outlook answers for each message
+//! by itself, so each step is taken of those the last one left to go on with, and a call cut short
+//! says what it did before. Ids outlive moves, so a moved message keeps its name. Doing any of it twice
+//! does no more than once. Outlook keeps a message in one folder, and has no labels.
 //!
 //! A draft is made in Drafts from its RFC 5322 source, read and unflagged as Outlook makes one: a
 //! flag is put on it after, as on any message
@@ -20,61 +21,106 @@ use ore_mime::builder::Built;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::api::{Api, Outcome, asked_again, literal, query, read, segment};
+use super::api::{Api, asked_again, literal, query, read, segment};
 use super::attaching::{self, MOST_INLINE, Part};
 use super::batch::Item;
-use crate::SendError;
+use crate::{Answered, Fate, SendError};
 
-/// Does what `call` asks of each message it names: the names it gave with new ones, should
-/// Outlook rename one it moved.
-pub(super) fn perform(api: &Api, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-    let each = |item: &dyn Fn(&RemoteRef) -> Item| call.references.iter().map(item).collect::<Vec<Item>>();
-    let change = match &call.work {
-        Work::DeleteForever => {
-            let path = |message: &RemoteRef| format!("/me/messages/{}/permanentDelete", segment(message.as_str()));
-            done(api.batch(&each(&|message| Item::post_empty(path(message))))?)?;
-            return Ok(Vec::new());
-        }
-        Work::Change(change) => change,
-    };
-    let to = match &change.refile {
-        None => None,
-        Some(Refile::To(folders)) => match folders.as_slice() {
-            [folder] => Some(folder),
-            _ => return Err(ServerError::Refused("Outlook keeps a message in one folder at a time.".to_owned())),
-        },
-        Some(Refile::Labels { .. }) => return Err(ServerError::Refused("Outlook has no labels.".to_owned())),
-    };
-    let path = |message: &RemoteRef| format!("/me/messages/{}", segment(message.as_str()));
-    if let Some(fields) = flag_fields(change.set, change.clear) {
-        done(api.batch(&each(&|message| Item::patch(path(message), fields.clone())))?)?;
-    }
-    let Some(folder) = to else {
-        return Ok(Vec::new());
-    };
-    let destination = json!({ "destinationId": folder.as_str() });
-    let answers = api.batch(&each(&|message| Item::post(format!("{}/move", path(message)), destination.clone())))?;
-    let mut renamed = Vec::new();
-    for (message, answer) in call.references.iter().zip(answers) {
-        if let Some(body) = answer? {
-            let moved: Made = read(&body)?;
-            if moved.id != message.as_str() {
-                renamed.push((message.clone(), RemoteRef::new(moved.id)));
+/// Does what `call` asks of each message it names, a step of it at a time: what became of each, as far
+/// as it came.
+pub(super) fn perform(api: &Api, call: &Call) -> Answered {
+    let mut steps = Steps { api, messages: &call.references, fates: vec![None; call.references.len()] };
+    let rest = steps.take(&call.work).err();
+    let told = call.references.iter().cloned().zip(steps.fates);
+    Answered { each: told.filter_map(|(message, fate)| Some((message, fate?))).collect(), rest }
+}
+
+/// The steps of a call, each asked of the messages the ones before it left unsettled.
+struct Steps<'a> {
+    api: &'a Api,
+    messages: &'a [RemoteRef],
+    /// What became of each message, once that is known.
+    fates: Vec<Option<Fate>>,
+}
+
+impl Steps<'_> {
+    /// Takes the steps `work` comes to. An error is what kept those left unsettled from being done.
+    fn take(&mut self, work: &Work) -> Result<(), ServerError> {
+        let change = match work {
+            Work::Change(change) => change,
+            Work::DeleteForever => {
+                let delete = |message: &str| Item::post_empty(format!("{message}/permanentDelete"));
+                return self.ask(delete, |_, answer| Some(answer.map_or(Fate::Gone, |_| Fate::DONE)));
             }
+        };
+        let to = match &change.refile {
+            None => None,
+            Some(Refile::To(folders)) => match folders.as_slice() {
+                [folder] => Some(folder),
+                _ => return Err(ServerError::Refused("Outlook keeps a message in one folder at a time.".to_owned())),
+            },
+            Some(Refile::Labels { .. }) => return Err(ServerError::Refused("Outlook has no labels.".to_owned())),
+        };
+        if let Some(fields) = flag_fields(change.set, change.clear) {
+            self.ask(
+                |message| Item::patch(message.to_owned(), fields.clone()),
+                |_, answer| answer.is_none().then_some(Fate::Gone),
+            )?;
         }
+        if let Some(folder) = to {
+            self.move_to(folder)?;
+        }
+        for fate in &mut self.fates {
+            fate.get_or_insert(Fate::DONE);
+        }
+        Ok(())
     }
-    Ok(renamed)
+
+    /// Moves each message to `folder`. Outlook answers a move the same whether it keeps the message no
+    /// more or the folder, so a message it couldn't find one of is asked for by itself.
+    fn move_to(&mut self, folder: &RemoteMailboxId) -> Result<(), ServerError> {
+        let destination = json!({ "destinationId": folder.as_str() });
+        let post = |message: &str| Item::post(format!("{message}/move"), destination.clone());
+        self.ask(post, |message, answer| Some(moved(message, &answer?)))?;
+        let look = |message: &str| Item::get(format!("{message}{}", query(&[("$select", "id")])));
+        self.ask(look, |_, answer| {
+            let no_folder = || Fate::Refused(ServerError::Refused("The folder it was to go to is gone.".to_owned()));
+            Some(answer.map_or(Fate::Gone, |_| no_folder()))
+        })
+    }
+
+    /// Asks what `item` makes of the path of each message not settled yet, and settles it as `settle`
+    /// makes of the answer, none when Outlook has nothing there; or as refused, when it was.
+    fn ask(
+        &mut self,
+        item: impl Fn(&str) -> Item,
+        settle: impl Fn(&RemoteRef, Option<Vec<u8>>) -> Option<Fate>,
+    ) -> Result<(), ServerError> {
+        let open: Vec<usize> = (0..self.messages.len()).filter(|&at| self.fates[at].is_none()).collect();
+        let path = |message: &RemoteRef| format!("/me/messages/{}", segment(message.as_str()));
+        let items: Vec<Item> = open.iter().map(|&at| item(&path(&self.messages[at]))).collect();
+        self.api.each(&items, |index, outcome| {
+            let at = open[index];
+            self.fates[at] = match outcome {
+                Ok(answer) => settle(&self.messages[at], answer),
+                Err(why) => Some(Fate::Refused(why)),
+            };
+        })
+    }
+}
+
+/// What became of `message`, which Outlook answered a move of with `answer`.
+fn moved(message: &RemoteRef, answer: &[u8]) -> Fate {
+    match read::<Made>(answer) {
+        Ok(made) => Fate::Done { renamed: (made.id != message.as_str()).then(|| RemoteRef::new(made.id)) },
+        Err(unread) => Fate::Refused(unread),
+    }
 }
 
 /// What Outlook answered making something, or moving it: the name it keeps it under.
 #[derive(Deserialize)]
 pub(super) struct Made {
     pub id: String,
-}
-
-/// Each answer one of a batch's: none refused, a message no longer there passed over.
-fn done(answers: Vec<Outcome>) -> Result<(), ServerError> {
-    answers.into_iter().try_for_each(|answer| answer.map(drop))
 }
 
 /// The fields that set the flags in `set` and clear those in `clear` that Outlook keeps: none when

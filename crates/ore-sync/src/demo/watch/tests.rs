@@ -68,7 +68,7 @@ fn what_ore_asks_of_the_server_and_changes_that_change_nothing_are_not_news() {
         if heard.len() == 1 {
             let call =
                 Call { account: AccountId(1), work: Work::Change(read()), references: vec![reference("m1")], tries: 1 };
-            session.perform(&call).unwrap();
+            session.perform(&call).renamed().unwrap();
             server.change(&reference("gone"), &read());
             server.delete(&reference("gone"));
             // What changed before the server failed is told first: nothing more did.

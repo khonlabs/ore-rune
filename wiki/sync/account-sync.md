@@ -65,7 +65,8 @@ sources:
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
   `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `older(scope, state)` → batch ใหม่สุดของเมลที่เก่ากว่า
   ฉบับเก่าสุดที่อ่านถึง (`Reading::Back`; ชื่อที่ server เปลี่ยนชุดแล้วหรือ cursor ที่อ่านไม่ออก → ชุดว่าง: sync ถัดไปอ่านใหม่),
-  `perform(call)` → ชื่อใหม่, `refetch(refs)` → เมลตามชื่อ อ่านใหม่ (`vanished` เฉพาะที่ server บอกว่าไม่มีแล้ว; server ที่ไม่ยอมบอก
+  `perform(call)` → `Answered`: ชะตาของแต่ละฉบับที่ server ตอบถึง (`Fate`: `Done` พร้อมชื่อใหม่ | `Gone` | `Refused`) และเหตุที่ไม่ได้ตอบถึงที่เหลือ
+  (`rest`; server ที่ตอบทั้งชุดเป็นคำเดียว — IMAP, Gmail — ใช้ `Answered::as_one`), `refetch(refs)` → เมลตามชื่อ อ่านใหม่ (`vanished` เฉพาะที่ server บอกว่าไม่มีแล้ว; server ที่ไม่ยอมบอก
   → `Refused` ไม่ใช่หายไป), `survey()` → `Survey` ว่าเมลทั้งหมดบน server เป็นอย่างไรตอนนี้ (`None` = server
   แบบนี้ไม่บอก: ค่า default; Gmail ทั้งสองทาง, IMAP และ demo บอก), `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, message)` → เก็บ draft
@@ -84,10 +85,10 @@ sources:
   ไม่หยุดทุกอย่างเป็น `None` ให้ alias ที่มีอยู่คงไว้; ที่หยุดทุกอย่างทำให้ list ล้ม); `Perform { calls, saves }` ส่งทีละ
   call แล้ว upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเสีย server ไป (`Reach`):
   `Unavailable` ครั้งเดียวยังสงสัยอยู่ (อาจล้มเพราะสิ่งนั้นเอง) สิ่งถัดไปเป็นตัวบอก, สองครั้งติดกันหรือความล้มเหลวอื่นที่หยุดทุกอย่าง →
-  ที่เหลือเป็น `Later` โดยไม่ได้ลอง; call ของหลายฉบับที่ถูกปฏิเสธถูกขอใหม่แยกกัน (`apart`: ทีละ `PARTS` = 16 ส่วน ส่วนที่ยังถูกปฏิเสธแบ่งต่อจนถึงทีละฉบับ;
-  ถูกปฏิเสธทุกส่วน = ปฏิเสธสิ่งที่ขอ ไม่แบ่งต่อ) ฉบับที่ server ไม่ยอมเปลี่ยนจึงไม่ถอนสิ่งที่ทำกับฉบับอื่น; draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธถูกอ่านกลับ
-  (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จักที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อย
-  อ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ; `Reread(refs)` อ่านเมลที่สงสัยใหม่พร้อมกันทีเดียว ถูกปฏิเสธ → ทีละฉบับ ให้ฉบับที่ server
+  ที่เหลือเป็น `Later` โดยไม่ได้ลอง; call หนึ่งกลายเป็น `Answer` หนึ่งต่อแบบที่ฉบับของมันออกมา จึงไม่มีฉบับไหนถูกขอซ้ำเพราะฉบับข้าง ๆ; ชุดที่ server ปฏิเสธเป็น
+  คำเดียวถูกขอใหม่แยกกัน (`apart`: ทีละ `PARTS` = 16 ส่วน ส่วนที่ยังถูกปฏิเสธแบ่งต่อจนถึงทีละฉบับ; ถูกปฏิเสธทุกส่วน = ปฏิเสธสิ่งที่ขอ ไม่แบ่งต่อ); draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธ และฉบับที่ถูก
+  ปฏิเสธเป็นรายฉบับ (server อาจทำไปแล้วบางส่วน เช่น flag) ถูกอ่านกลับ (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จักที่ที่มัน file) — การลบที่อ่านกลับ
+  ไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อยอ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ; `Reread(refs)` อ่านเมลที่สงสัยใหม่พร้อมกันทีเดียว ถูกปฏิเสธ → ทีละฉบับ ให้ฉบับที่ server
   ไม่ยอมบอกไม่ขวางฉบับอื่น (`Reread { answers: Vec<DoubtAnswer>, failure }`: `Read(ReadBack)` | `Later` | `Refused`)
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
   `claim` + `claim_saves` → `Perform`, ว่างทั้งคู่ → `claim_doubtful` → `Reread`, ว่างอีกก็ `Performed` ทันที, `read_on`),

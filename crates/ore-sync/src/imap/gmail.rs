@@ -34,7 +34,7 @@ use ore_mime::builder::Built;
 use super::link::{Dial, Link};
 use super::reading::source;
 use crate::smtp::{self, Submission};
-use crate::{SendError, Session, Transport};
+use crate::{Answered, SendError, Session, Transport};
 use moving::Underway;
 use places::Places;
 pub use watching::GmailImapWatch;
@@ -108,10 +108,11 @@ impl<D: Dial> Session for GmailImapSession<D> {
         self.call(|link, places, _| reading::older(link, places, state))
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        self.change(|link, places, underway, again| {
+    fn perform(&mut self, call: &Call) -> Answered {
+        let renamed = self.change(|link, places, underway, again| {
             changing::perform(link, places, underway, call, again || call.tries > 1)
-        })
+        });
+        Answered::as_one(call, renamed)
     }
 
     fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {

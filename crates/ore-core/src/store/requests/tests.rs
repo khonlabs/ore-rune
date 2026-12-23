@@ -305,6 +305,25 @@ fn a_try_that_fails_for_a_reason_that_passes_is_made_again_later_as_a_retry() {
 }
 
 #[test]
+fn a_message_its_server_no_longer_has_goes_as_one_that_vanished_and_its_deletion_is_done() {
+    let mut store = synced();
+    let [one, two, three] = ["1", "2", "3"].map(|remote| named(&store, HOME, remote));
+    act(&mut store, Action::Archive, &[one, two, three], 0);
+    let calls = store.claim(HOME, at(5));
+    act(&mut store, Action::Flag(true), &[one], 6);
+    delete_forever(&mut store, &[two], at(6));
+
+    let of =
+        |names: &[&str]| Call { references: names.iter().map(|name| reference(name)).collect(), ..calls[0].clone() };
+    store.answer(&of(&["1", "2"]), Outcome::Gone, at(7));
+    store.answer(&of(&["3"]), done(), at(7));
+
+    assert!(store.message(one).is_none(), "whatever waited goes with it");
+    assert_eq!(shown_in(&store, three), [mailbox(&store, HOME, "Archive")]);
+    assert_eq!((store.claim(HOME, at(60)), store.pending_work(HOME).changes), (vec![], 0), "nothing left to delete");
+}
+
+#[test]
 fn an_answer_to_what_a_message_is_no_longer_asked_is_let_be() {
     let mut store = synced();
     let one = named(&store, HOME, "1");

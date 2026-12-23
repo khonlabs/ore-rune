@@ -228,7 +228,7 @@ impl MailStore {
                 Outcome::Later => {
                     step(stage, Event::Later(now));
                 }
-                Outcome::Done { .. } | Outcome::Refused => {
+                Outcome::Done { .. } | Outcome::Gone | Outcome::Refused => {
                     self.servers.doubts.remove(&key);
                 }
             }

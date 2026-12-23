@@ -190,12 +190,15 @@ pub enum Work {
     DeleteForever,
 }
 
-/// How the server answered a call.
+/// What became of the messages of a call: of all it names, whoever asked it having told those apart
+/// that something else became of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// It did it. A message it gave a new name to, as an IMAP move does, is called so from now on:
-    /// each pair is a name the call gave and the message's new one.
+    /// The server did it. A message it gave a new name to, as an IMAP move does, is called so from now
+    /// on: each pair is a name the call gave and the message's new one.
     Done { renamed: Vec<(RemoteRef, RemoteRef)> },
+    /// The server has them no more: they go from here as those a sync says vanished do.
+    Gone,
     /// It didn't, for a reason that passes: asked again, later each time.
     Later,
     /// It won't, ever. A change is dropped, and its messages show again what the server has; a

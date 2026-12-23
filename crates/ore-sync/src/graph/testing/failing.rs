@@ -14,6 +14,8 @@ pub(crate) struct Failure {
     answer: Result<Response, FetchError>,
     /// Only requests whose address holds this, on their own or in a batch.
     at: Option<String>,
+    /// How many of those are answered as they should be before one meets it.
+    spared: usize,
     /// How many more requests meet it; none for all.
     left: Option<usize>,
     /// The request is done all the same: only its answer is lost.
@@ -35,16 +37,21 @@ impl Failure {
 
     /// The connection fails.
     pub fn cut_off(error: FetchError) -> Self {
-        Self { answer: Err(error), at: None, left: None, done: false }
+        Self { answer: Err(error), at: None, spared: 0, left: None, done: false }
     }
 
     fn answering(response: Response) -> Self {
-        Self { answer: Ok(response), at: None, left: None, done: false }
+        Self { answer: Ok(response), at: None, spared: 0, left: None, done: false }
     }
 
     /// Only for requests whose address holds `at`, on their own or in a batch.
     pub fn at(self, at: &str) -> Self {
         Self { at: Some(at.to_owned()), ..self }
+    }
+
+    /// Only once `spared` it is for were answered as they should be.
+    pub fn after(self, spared: usize) -> Self {
+        Self { spared, ..self }
     }
 
     /// For the next `times` it is for alone.
@@ -82,6 +89,10 @@ pub(super) fn meet(failures: &mut Vec<Failure>, url: &str, within: bool) -> Opti
     };
     let index = failures.iter().position(|failure| failure.left != Some(0) && is_for(failure))?;
     let failure = &mut failures[index];
+    if failure.spared > 0 {
+        failure.spared -= 1;
+        return None;
+    }
     if let Some(left) = &mut failure.left {
         *left -= 1;
     }

@@ -40,7 +40,7 @@ pub use job::{
     Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
 };
 pub use quota::Timer;
-pub use session::Session;
+pub use session::{Answered, Fate, Session};
 pub use sign_in::sign_in;
 pub use syncing::{Older, Syncing, Turn};
 pub use transport::{SendError, Transport};

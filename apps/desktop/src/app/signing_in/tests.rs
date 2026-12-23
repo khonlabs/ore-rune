@@ -14,7 +14,7 @@ use ore_feature_settings::Removal;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Error, Keychain, MemoryKeychain};
 use ore_mime::builder::Built;
-use ore_sync::{CalendarSession, Session, Transport, Watch};
+use ore_sync::{Answered, CalendarSession, Session, Transport, Watch};
 use rune::{Key, Mods, Runtime};
 
 use super::SignIn;
@@ -341,8 +341,10 @@ impl Session for Signed {
         self.session.older(scope, state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        self.signed_in()?;
+    fn perform(&mut self, call: &Call) -> Answered {
+        if let Err(refused) = self.signed_in() {
+            return Answered { each: Vec::new(), rest: Some(refused) };
+        }
         self.session.perform(call)
     }
 

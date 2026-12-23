@@ -11,6 +11,8 @@ use ore_net::FetchError;
 use super::*;
 use crate::graph::testing::{Failure, Graph, UPLOADS, account, at, built, message, note, note_showing};
 
+mod in_step;
+
 fn call(work: Work, references: &[&str]) -> Call {
     Call {
         account: AccountId(1),
@@ -44,23 +46,30 @@ fn picture(id: &str, size: usize) -> InlineImage {
     InlineImage { content_id: format!("{id}@ore"), mime_type: "image/png".to_owned(), data }
 }
 
+/// What became of each message of a call, in the order it names them, and what kept it from the rest.
+fn fates(answered: Answered) -> (Vec<(String, Fate)>, Option<ServerError>) {
+    let named = |(message, fate): (RemoteRef, Fate)| (message.as_str().to_owned(), fate);
+    (answered.each.into_iter().map(named).collect(), answered.rest)
+}
+
 #[test]
-fn flags_are_set_on_each_message_and_one_gone_passed_over() {
+fn flags_are_set_on_each_message_and_one_gone_is_said_to_be() {
     let graph = Graph::new();
     let ids = arrived(&graph, 2);
     let api = account(&graph).api;
 
-    let renamed = perform(
+    let answered = perform(
         &api,
         &call(change(Flags::SEEN.union(Flags::FLAGGED), Flags::empty(), None), &[&ids[0], &ids[1], "gone"]),
     );
 
-    assert_eq!(renamed, Ok(Vec::new()));
+    let each = vec![(ids[0].clone(), Fate::DONE), (ids[1].clone(), Fate::DONE), ("gone".to_owned(), Fate::Gone)];
+    assert_eq!(fates(answered), (each, None));
     assert_eq!(graph.flags_of(&ids[0]), Some((true, true)));
     assert_eq!(graph.flags_of(&ids[1]), Some((true, true)));
     assert_eq!(graph.asked().len(), 1);
 
-    perform(&api, &call(change(Flags::empty(), Flags::FLAGGED, None), &[&ids[0]])).unwrap();
+    perform(&api, &call(change(Flags::empty(), Flags::FLAGGED, None), &[&ids[0]])).renamed().unwrap();
     assert_eq!(graph.flags_of(&ids[0]), Some((true, false)));
 }
 
@@ -69,9 +78,10 @@ fn flags_outlook_doesnt_keep_ask_nothing_of_it() {
     let graph = Graph::new();
     let ids = arrived(&graph, 1);
 
-    perform(&account(&graph).api, &call(change(Flags::ANSWERED.union(Flags::DRAFT), Flags::empty(), None), &[&ids[0]]))
-        .unwrap();
+    let unkept = change(Flags::ANSWERED.union(Flags::DRAFT), Flags::empty(), None);
+    let answered = perform(&account(&graph).api, &call(unkept, &[&ids[0]]));
 
+    assert_eq!(fates(answered), (vec![(ids[0].clone(), Fate::DONE)], None));
     assert!(graph.asked().is_empty());
 }
 
@@ -82,12 +92,67 @@ fn a_message_moved_keeps_its_name_and_its_flags_are_set_first() {
     let api = account(&graph).api;
     let moving = call(change(Flags::SEEN, Flags::empty(), to(&["f-archive"])), &[&ids[0], &ids[1]]);
 
-    assert_eq!(perform(&api, &moving), Ok(Vec::new()));
+    assert_eq!(perform(&api, &moving).renamed(), Ok(Vec::new()));
     // Asked again, it does no more.
-    assert_eq!(perform(&api, &moving), Ok(Vec::new()));
+    assert_eq!(perform(&api, &moving).renamed(), Ok(Vec::new()));
 
     assert_eq!(graph.folder_of(&ids[0]).as_deref(), Some("f-archive"));
     assert_eq!(graph.flags_of(&ids[1]), Some((true, false)));
+}
+
+#[test]
+fn a_message_outlook_wont_move_keeps_none_of_the_rest_and_has_none_asked_twice() {
+    let graph = Graph::new();
+    let ids = arrived(&graph, 40);
+    let refused = &ids[7];
+    graph.fail(Failure::refusing(403, "ErrorAccessDenied").at(&format!("/{refused}/move")));
+    let names: Vec<&str> = ids.iter().map(String::as_str).collect();
+
+    let reading = change(Flags::SEEN, Flags::empty(), to(&["f-archive"]));
+    let (each, rest) = fates(perform(&account(&graph).api, &call(reading, &names)));
+
+    assert_eq!(rest, None);
+    let undone: Vec<&String> = each.iter().filter(|(_, fate)| *fate != Fate::DONE).map(|(id, _)| id).collect();
+    assert_eq!((each.len(), undone), (40, vec![refused]));
+    let asked = graph.asked_for();
+    let times = |what: String| asked.iter().filter(|asked| **asked == what).count();
+    assert!(ids.iter().all(|id| times(format!("Patch /me/messages/{id}")) == 1));
+    assert!(ids.iter().all(|id| times(format!("Post /me/messages/{id}/move")) == 1));
+}
+
+#[test]
+fn a_call_cut_short_says_what_it_did_before() {
+    let graph = Graph::new();
+    let ids = arrived(&graph, 45);
+    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("$batch").after(2));
+    let names: Vec<&str> = ids.iter().map(String::as_str).collect();
+
+    let archive = change(Flags::empty(), Flags::empty(), to(&["f-archive"]));
+    let (each, rest) = fates(perform(&account(&graph).api, &call(archive, &names)));
+
+    let done: Vec<(String, Fate)> = ids[..40].iter().map(|id| (id.clone(), Fate::DONE)).collect();
+    assert_eq!(each, done);
+    assert!(matches!(rest, Some(ServerError::Unavailable(_))), "{rest:?}");
+}
+
+#[test]
+fn a_move_that_finds_nothing_tells_a_message_gone_from_a_folder_gone() {
+    let graph = Graph::new();
+    graph.folder("f-paid", "Paid", "f-inbox");
+    let ids = arrived(&graph, 2);
+    graph.purge(&ids[1]);
+    let api = account(&graph).api;
+    let moving = call(change(Flags::empty(), Flags::empty(), to(&["f-paid"])), &[&ids[0], &ids[1]]);
+
+    let done = vec![(ids[0].clone(), Fate::DONE), (ids[1].clone(), Fate::Gone)];
+    assert_eq!(fates(perform(&api, &moving)), (done, None));
+
+    graph.move_to(&ids[0], "f-inbox");
+    graph.remove_folder("f-paid");
+    let (each, rest) = fates(perform(&api, &moving));
+    assert!(matches!(&each[0].1, Fate::Refused(ServerError::Refused(why)) if why.contains("folder")), "{each:?}");
+    assert_eq!((&each[1].1, rest), (&Fate::Gone, None));
+    assert_eq!(graph.folder_of(&ids[0]).as_deref(), Some("f-inbox"));
 }
 
 #[test]
@@ -101,18 +166,20 @@ fn outlook_keeps_a_message_in_one_folder_and_has_no_labels() {
         change(Flags::empty(), Flags::empty(), to(&["f-archive", "f-inbox"])),
         change(Flags::empty(), Flags::empty(), labels),
     ] {
-        assert!(matches!(perform(&api, &call(work, &[&ids[0]])), Err(ServerError::Refused(_))));
+        let (each, rest) = fates(perform(&api, &call(work, &[&ids[0]])));
+        assert!(each.is_empty() && matches!(rest, Some(ServerError::Refused(_))));
     }
     assert!(graph.asked().is_empty());
 }
 
 #[test]
-fn mail_deleted_for_good_is_gone_and_one_gone_already_passed_over() {
+fn mail_deleted_for_good_is_gone_and_one_gone_already_is_said_to_be() {
     let graph = Graph::new();
     let ids = arrived(&graph, 1);
 
-    perform(&account(&graph).api, &call(Work::DeleteForever, &[&ids[0], "gone"])).unwrap();
+    let answered = perform(&account(&graph).api, &call(Work::DeleteForever, &[&ids[0], "gone"]));
 
+    assert_eq!(fates(answered).0, [(ids[0].clone(), Fate::DONE), ("gone".to_owned(), Fate::Gone)]);
     assert_eq!(graph.folder_of(&ids[0]), None);
 }
 

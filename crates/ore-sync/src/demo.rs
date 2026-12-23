@@ -35,7 +35,7 @@ use ore_mime::builder::Built;
 use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_mime::{listing, part};
 
-use crate::{SendError, Session, Transport};
+use crate::{Answered, SendError, Session, Transport};
 
 mod calendar;
 mod reading;
@@ -362,6 +362,20 @@ impl Server {
         self.mailboxes.iter().any(|listed| listed.id == *mailbox)
     }
 
+    /// Does what `call` asks of each message it names, unless it refuses one of them.
+    fn perform(&mut self, call: &Call) -> Result<(), ServerError> {
+        if let Some(refusal) = self.refusal(call) {
+            return Err(refusal);
+        }
+        for reference in &call.references {
+            match &call.work {
+                Work::Change(change) => self.change(reference, change),
+                Work::DeleteForever => self.delete(reference),
+            }
+        }
+        Ok(())
+    }
+
     /// Why it refuses `call`, when it does.
     fn refusal(&self, call: &Call) -> Option<ServerError> {
         if let Work::Change(change) = &call.work
@@ -425,18 +439,9 @@ impl Session for DemoSession {
         server.older(state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        let mut server = self.call()?;
-        if let Some(refusal) = server.refusal(call) {
-            return Err(refusal);
-        }
-        for reference in &call.references {
-            match &call.work {
-                Work::Change(change) => server.change(reference, change),
-                Work::DeleteForever => server.delete(reference),
-            }
-        }
-        Ok(Vec::new())
+    fn perform(&mut self, call: &Call) -> Answered {
+        let done = self.call().and_then(|mut server| server.perform(call));
+        Answered::as_one(call, done.map(|()| Vec::new()))
     }
 
     fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
