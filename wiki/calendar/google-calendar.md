@@ -25,9 +25,10 @@ sources:
   - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
     event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
     `Matching(words)` ส่ง `q=words` (Google ค้นชื่อ ที่ รายละเอียด และคน) ไม่จำกัดเวลา;
-    `Between`/`Past`/`Matching` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`
-    (token หมดอายุ = `Expired`) จาก 404 (ปฏิทินหายจาก Google = `Refused`): ปฏิทินที่หายถูกข้ามพร้อมเหตุผล ไม่ถูกอ่านใหม่
-    ทั้งหมด
+    `Between`/`Past`/`Matching` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก token
+    ของ `Changes` ที่ Google ไม่รับ (410 หมดอายุ; 400 = ค่าที่ส่งใช้ไม่ได้ ซึ่งใน read นี้มีแต่ token ที่เป็นค่าของ Google เอง:
+    ทั้งคู่ = `Expired` ไม่งั้นปฏิทินนั้นค้างที่ token เสียไปตลอด; read ทั้งหมดที่ได้ 400 อีก = `Refused` จึงไม่วน) จาก 404
+    (ปฏิทินหายจาก Google = `Refused`): ปฏิทินที่หายถูกข้ามพร้อมเหตุผล ไม่ถูกอ่านใหม่ทั้งหมด
   - token ของรายชื่อไม่บอกสิ่งที่เจ้าของเปลี่ยนที่ตัวปฏิทินเอง (ชื่อ, สิทธิ์ของ account บนมัน):
     [reference ของ `calendarList.list`](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list)
     ว่าไว้อย่างนั้น รายชื่อจึงต้องอ่านทั้งหมดเป็นระยะด้วย (`WHOLE_EVERY`, ดู [Sync ปฏิทิน](sync.md))

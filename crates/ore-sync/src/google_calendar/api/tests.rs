@@ -162,6 +162,23 @@ fn what_isnt_in_google_calendars_words_says_nothing_of_an_event() {
 }
 
 #[test]
+fn a_sync_token_google_calendar_no_longer_takes_reads_the_calendar_whole() {
+    let changes = EventRead::Changes("s1".to_owned());
+    let since = EventRead::Since(at("2025-12-06T00:00:00Z"));
+    let run_out = refusing(410, "fullSyncRequired", "Sync token is no longer valid, a full sync is required.");
+    let unread = refusing(400, "invalid", "Invalid sync token value.");
+    let google = Scripted::answering(vec![run_out, unread.clone(), unread]);
+    let api = api(&google);
+    assert!(matches!(api.events("c", &changes, None), Ok(Events::Expired)));
+    assert!(matches!(api.events("c", &changes, None), Ok(Events::Expired)));
+    assert_eq!(
+        api.events("c", &since, None).unwrap_err(),
+        ServerError::Refused("Invalid sync token value.".to_owned()),
+        "a read by no token has none to lose"
+    );
+}
+
+#[test]
 fn a_token_turned_down_is_put_in_google_calendars_words() {
     let google = Scripted::answering(vec![answer(401, "{}"), answer(401, "{}")]);
     assert_eq!(

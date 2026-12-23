@@ -8,8 +8,9 @@
 //! version a change was made on (412). They count only in Google Calendar's own words: an event it is
 //! said to have nothing of goes from here too, so anything else on the way saying so isn't taken for
 //! it. A read of a calendar's events tells the two kinds of nothing apart: a calendar gone (404) is
-//! not a sync token run out (410). Asking when people are busy, a refusal for what the person didn't
-//! allow Ore when they signed in stops only that question.
+//! not a sync token Google Calendar no longer takes (410, or 400 for one it can't read). Asking when
+//! people are busy, a refusal for what the person didn't allow Ore when they signed in stops only
+//! that question.
 
 use std::sync::Arc;
 
@@ -79,7 +80,8 @@ pub(super) enum Reply<T> {
 #[derive(Debug)]
 pub(super) enum Events {
     Page(EventsPage),
-    /// The sync token read by has run out (410): the calendar is to be read whole again.
+    /// Google Calendar doesn't take the sync token read by: it ran out (410), or isn't one it can
+    /// read (400). The calendar is to be read whole again.
     Expired,
     /// Google Calendar has no such calendar, or no longer lets the account read it.
     Missing,
@@ -155,7 +157,7 @@ impl Api {
         let response = self.send(Request::get(format!("{}{}", events(calendar), query(&pairs))))?;
         match response.status {
             200..=299 => Ok(Events::Page(google::read(&CALENDAR, &response.body)?)),
-            410 if is_said(&response) && matches!(read, EventRead::Changes(_)) => Ok(Events::Expired),
+            400 | 410 if is_said(&response) && matches!(read, EventRead::Changes(_)) => Ok(Events::Expired),
             404 if is_said(&response) => Ok(Events::Missing),
             status => Err(self.google.refusal(status, &response.body)),
         }
