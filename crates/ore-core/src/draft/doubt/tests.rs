@@ -67,7 +67,7 @@ fn a_picture_among_the_words_is_a_file() {
         mime_type: "image/jpeg".to_owned(),
         data: std::sync::Arc::from(&b"\xff\xd8\xff"[..]),
     };
-    let mark = Marked { range: 23..39, mark: Mark::Picture(picture.content_id.clone()) };
+    let mark = Marked { range: 23..39, mark: Mark::Picture { id: picture.content_id.clone(), width: None } };
     draft.pictures.push(picture);
     assert_eq!(draft.doubt(&account()), no_files("attached"), "one taken out again, kept for undoing that, is none");
     draft.formatting.marks.push(mark);

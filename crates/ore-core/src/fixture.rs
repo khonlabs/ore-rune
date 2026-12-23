@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Address, Attachment, Body, Category, Enclosed, Enclosure, Flags, InlineImage, MailStore,
-    Mailbox, MailboxId, MailboxRole, Message, NewMessage, Organization, Provider, Security, Server, Servers, Stamp,
-    filename,
+    Mailbox, MailboxId, MailboxRole, Message, NewMessage, Organization, OutgoingAttachment, Provider, Security, Server,
+    Servers, Stamp, filename,
 };
 
 /// Servers for an IMAP account in tests and scenes, which no test connects to.
@@ -70,6 +70,15 @@ pub fn quote(attribution: &str, said: &str) -> Enclosure {
 /// A forward of `said`, plain text alone, under `block`.
 pub fn forward(block: &str, said: &str) -> Enclosure {
     Enclosure { kind: Enclosed::Forward, ..quote(block, said) }
+}
+
+/// A picture for the person to write with: the one the demo's design conversation is about.
+pub fn picture() -> OutgoingAttachment {
+    OutgoingAttachment {
+        name: READER.name.to_owned(),
+        mime_type: READER.mime_type.to_owned(),
+        data: Arc::from(READER.data),
+    }
 }
 
 /// The person's answer to `answered`, mail of the work account, scheduled on Gmail's own page to go
@@ -315,6 +324,9 @@ fn preview(body: &str) -> String {
 
 const UNREAD: Flags = Flags::empty();
 
+/// The Reader page as Ploy drew it.
+const READER: File = File::new("reader-round-2.png", "image/png", include_bytes!("fixture/files/reader-round-2.png"));
+
 const SEEDS: &[Seed] = &[
     // Work: a conversation in Design, answered once and waiting on a second answer.
     Seed {
@@ -326,7 +338,7 @@ const SEEDS: &[Seed] = &[
         at: -DAY + 9 * HOUR + 20 * MINUTE,
         message_id: "reader-r2@ore.example",
         thread: Some("gm-reader"),
-        files: &[File::new("reader-round-2.png", "image/png", include_bytes!("fixture/files/reader-round-2.png"))],
+        files: &[READER],
         ..Seed::BASE
     },
     Seed {

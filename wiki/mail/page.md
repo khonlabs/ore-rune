@@ -86,7 +86,7 @@ sources:
   - รูป decode บน image worker ของ Rune (`Loader::decode`): ไม่เกิน 4096 px ต่อด้าน / 16 Mpx ตามขนาดจริง (ภาพเคลื่อนไหวจึงเคลื่อนไหว); ใหญ่กว่านั้น
     เช่นรูปจากกล้อง ย่อระหว่าง decode เหลือด้านละไม่เกิน 2048 px จนถึง 120 Mpx, เกินนั้นแสดงคำของมัน;
     แต่ละรูปเป็น state machine `Slot` (Fetching → Decoding → Decoded | Missing)
-  - รูปจากเว็บ fetch เฉพาะข้อความที่ผู้ใช้อนุญาต ผ่าน `ore_net::Fetch` ที่ inject ได้ (test ไม่ออกเน็ต) ทีละไม่เกิน
+  - รูปจากเว็บในเมลที่ได้รับ fetch เฉพาะข้อความที่ผู้ใช้อนุญาต (รูปที่ผู้ใช้วางเองมากับคำที่ copy: [รูปในเนื้อความ](../writing/pictures.md)) ผ่าน `ore_net::Fetch` ที่ inject ได้ (test ไม่ออกเน็ต) ทีละไม่เกิน
     4 request (`Workers`, `app/workers.rs`); job ที่ยังรอของข้อความที่ปิดไปแล้วถูกทิ้ง
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
   - เมลดีไซน์ end to end (`app/bodies/designed_tests.rs`): หน้าตัวอย่างใน `app/bodies/designed/` (แต่งขึ้นเอง ไม่ใช่เมลของใคร —

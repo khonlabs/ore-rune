@@ -114,12 +114,12 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
                 _ => None,
             })
             .or_else(typed);
-        if let Some(picture) = over.iter().find(|marked| matches!(marked.mark, Mark::Picture(_))) {
+        if let Some(picture) = over.iter().find(|marked| matches!(marked.mark, Mark::Picture { .. })) {
             if run.start == picture.range.start
-                && let (Mark::Picture(id), Some(named)) = (&picture.mark, text.get(picture.range.clone()))
+                && let (Mark::Picture { id, width }, Some(named)) = (&picture.mark, text.get(picture.range.clone()))
             {
                 link_into(link, html);
-                picture_into(id, named, html);
+                picture_into(id, *width, named, html);
                 html.push_str(if link.is_some() { "</a>" } else { "" });
             }
             continue;
@@ -174,14 +174,20 @@ fn link_into(link: Option<&str>, html: &mut String) {
     }
 }
 
-/// The picture `id` as an `<img>` naming its file, from `named`, the `[image: name]` it is set over.
-fn picture_into(id: &str, named: &str, html: &mut String) {
+/// The picture `id` as an `<img>` naming its file, from `named`, the `[image: name]` it is set over:
+/// `width` points wide where the person made it so, and never wider than what it is read in. The width is
+/// an attribute, which Outlook goes by and styles don't reach.
+fn picture_into(id: &str, width: Option<u32>, named: &str, html: &mut String) {
     let name = named.strip_prefix("[image: ").and_then(|rest| rest.strip_suffix(']')).unwrap_or_default();
     html.push_str("<img src=\"cid:");
     escape_into(id, html);
     html.push_str("\" alt=\"");
     escape_into(name, html);
-    html.push_str("\" style=\"max-width:100%\">");
+    html.push('"');
+    if let Some(width) = width {
+        html.push_str(&format!(" width=\"{width}\""));
+    }
+    html.push_str(" style=\"max-width:100%\">");
 }
 
 #[cfg(test)]

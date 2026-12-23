@@ -436,7 +436,7 @@ fn a_rewrite_keeps_the_pictures_links_and_lists_it_writes_over_and_takes_back_as
 
     let text = "pls look at the plan\nlunch friday\n[image: cat.png]";
     let plan = Mark::Link("https://ore.example/plan".to_owned());
-    let cat = Mark::Picture("ore_1_d1".to_owned());
+    let cat = Mark::Picture { id: "ore_1_d1".to_owned(), width: None };
     let was = Formatting {
         marks: vec![
             Marked { range: 12..20, mark: plan.clone() },

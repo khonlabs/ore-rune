@@ -10,7 +10,7 @@ sources:
 
 # ส่งเมล (`ore_core::outbox`, `store/outbox.rs`, `app/outbox`, `features/outbox`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์และรูปในข้อความ](files.md), [ตั้งเวลาส่ง](scheduling.md)
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์ในข้อความ](files.md), [ตั้งเวลาส่ง](scheduling.md)
 
 เมลที่ส่งออกจาก Drafts ไปรอใน outbox ของ store แต่ละฉบับมี `Phase` และเปลี่ยนได้ทาง `outbox::step(&mut Phase, Event) -> Effect`
 ทางเดียว; store เก็บสิ่งที่ step ทิ้งไว้ app ทำ effect. ที่ถามผู้ใช้ก่อนส่ง (ใหญ่เกิน, ว่าง, ลืมแนบ) composer ถามจบก่อนเมลมาถึงที่นี่ ทั้ง Send และ

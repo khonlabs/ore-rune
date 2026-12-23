@@ -1,9 +1,12 @@
 //! Messages being written and on their way: drafts, and what the Outbox lists.
 
 use jiff::SignedDuration;
+use ore_core::formatting::{Mark, Marked};
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
-use ore_core::{Address, Draft, OutboxId, OutgoingAttachment, Phase, Prefill, SaveOutcome, fixture};
+use ore_core::{
+    Address, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill, SaveOutcome, fixture, picture_label,
+};
 use ore_feature_composer::{self as composer, Request};
 use ore_ui::format;
 
@@ -44,6 +47,24 @@ pub(super) fn with_files(s: &mut App, count: usize, step: usize) {
         ..Prefill::default()
     };
     composer::open_with_files(s, &prefill, files.collect());
+}
+
+/// A message being written with a picture among its words, as one pasted there stands.
+pub(super) fn with_picture(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let OutgoingAttachment { name, mime_type, data } = fixture::picture();
+    let label = picture_label(&name);
+    let Some(mut draft) = scene_draft(s, "ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>")
+    else {
+        return;
+    };
+    let Some(content_id) = draft.new_picture_ids().next() else { return };
+    let says = "พลอยครับ\n\nเทียบกับรอบแรกแล้ว แบบนี้อ่านง่ายกว่าเยอะ\n";
+    draft.text = format!("{says}{label}\nฝากดูระยะตรงหัวข้ออีกนิดนะครับ");
+    let picture = Mark::Picture { id: content_id.clone(), width: Some(400) };
+    draft.formatting.marks = vec![Marked { range: says.len()..says.len() + label.len(), mark: picture }];
+    draft.pictures = vec![InlineImage { content_id, mime_type, data }];
+    composer::go_on(s, draft);
 }
 
 /// A message from the work account to `to` about `subject`, for a scene.

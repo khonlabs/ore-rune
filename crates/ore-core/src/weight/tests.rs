@@ -46,7 +46,7 @@ fn an_attached_message_goes_as_it_stands() {
 fn only_the_pictures_set_among_the_words_go() {
     let mut draft = Draft { text: "[image: doi.png]".to_owned(), pictures: vec![picture("doi@ore", 57)], ..draft() };
     assert_eq!((draft.pictures_set(), draft.files_size()), (0, 0), "it was taken out again");
-    draft.formatting.marks.push(Marked { range: 0..16, mark: Mark::Picture("doi@ore".to_owned()) });
+    draft.formatting.marks.push(Marked { range: 0..16, mark: Mark::Picture { id: "doi@ore".to_owned(), width: None } });
     assert_eq!((draft.pictures_set(), draft.files_size(), beyond_words(&draft)), (1, 57, 78));
 }
 

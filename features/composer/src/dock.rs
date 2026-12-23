@@ -108,7 +108,7 @@ impl Composer {
     /// Whether files are on their way into it: ones the person attached, or those of the message
     /// they made it a forward of.
     pub(crate) fn awaits_files(&self) -> bool {
-        self.carrying == Carrying::Asked || self.writing().is_some_and(|writing| !writing.coming.is_empty())
+        self.carrying == Carrying::Asked || self.writing().is_some_and(Writing::awaits_files)
     }
 
     /// Whether it asks whether to close, something of its message being lost by it
@@ -148,7 +148,7 @@ impl Composer {
             }
             Opened::New | Opened::Edit(_) => draft.has_content(),
         };
-        holds || !writing.coming.is_empty() || writing.assist.holds_theirs()
+        holds || writing.awaits_files() || writing.assist.holds_theirs()
     }
 
     /// Gives the keyboard back to the field it was in last.

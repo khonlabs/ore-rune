@@ -3,35 +3,24 @@
 //! message's HTML under a Content-ID of its own.
 
 use super::Draft;
-use crate::formatting::Mark;
 
 impl Draft {
-    /// A Content-ID for a picture set in it now: one no picture of its own, or of the message it
-    /// encloses, goes by. Plain and in lowercase, as Content-IDs are kept, so the HTML names it as
+    /// Content-IDs for pictures set in it now: those no picture of its own, or of the message it
+    /// encloses, goes by. Plain and in lowercase, as Content-IDs are kept, so the HTML names each as
     /// it is (`cid:`).
-    pub fn new_picture_id(&self) -> String {
+    pub fn new_picture_ids(&self) -> impl Iterator<Item = String> + '_ {
         let own: String =
             self.id.as_str().chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
         let taken = |id: &str| {
             let enclosed = self.enclosure.iter().flat_map(|enclosure| &enclosure.images);
-            self.pictures.iter().chain(enclosed).any(|picture| picture.content_id == id)
+            self.holds_picture(id) || enclosed.into_iter().any(|picture| picture.content_id == id)
         };
-        (1..).map(|n| format!("ore_{n}_{own}")).find(|id| !taken(id)).unwrap_or_default()
+        (1u32..).map(move |n| format!("ore_{n}_{own}")).filter(move |id| !taken(id))
     }
 
-    /// The Content-IDs of the pictures set among its words that it doesn't hold: words copied out of
-    /// another message came without them.
-    pub fn pictures_lacking(&self) -> Vec<String> {
-        let mut lacking: Vec<String> = Vec::new();
-        for marked in &self.formatting.marks {
-            if let Mark::Picture(id) = &marked.mark
-                && !lacking.contains(id)
-                && !self.pictures.iter().any(|picture| picture.content_id == *id)
-            {
-                lacking.push(id.clone());
-            }
-        }
-        lacking
+    /// Whether it holds picture `id`: its words can be set with it.
+    pub fn holds_picture(&self, id: &str) -> bool {
+        self.pictures.iter().any(|picture| picture.content_id == id)
     }
 }
 

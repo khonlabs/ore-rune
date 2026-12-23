@@ -1,7 +1,8 @@
 //! What the app does for the composers docked in its window. The message an answer, or a draft
 //! written elsewhere, starts from is read on the disk thread ([`App::read_original`]); one not on
 //! this computer is downloaded from its server first, and read once it came ([`Originals`]). The
-//! files the person attaches are read on workers of their own ([`Attaching`]). Drafts are kept in
+//! files the person attaches are read on workers of their own ([`Attaching`]), and the pictures they
+//! paste along with words got on others ([`Pasting`]). Drafts are kept in
 //! and thrown out of the store, from which the disk writes them as it writes every change; a message
 //! sent goes to the outbox (`outbox.rs`). A `mailto:` link, from a message or from the system,
 //! opens a composer filled in as it asks.
@@ -24,11 +25,13 @@ use crate::App;
 
 mod attaching;
 mod originals;
+mod pasting;
 
 pub(crate) use attaching::Attaching;
 use attaching::FileRead;
 use originals::Effect;
 pub(crate) use originals::Originals;
+pub(crate) use pasting::Pasting;
 
 impl App {
     /// Whether the reader shows the conversation `message` is in, in a pane of the tab that shows:
@@ -194,10 +197,16 @@ impl App {
         self.attaching.start(batch, paths, &self.dock);
     }
 
-    /// Hands the composers the files read for them since the last look, at `now`, and goes on to those
-    /// behind them. True when any came.
+    /// Gets the pictures at `addresses` for `batch`, off the UI thread.
+    pub(crate) fn fetch_pictures(&mut self, batch: FileBatch, addresses: Vec<String>) {
+        self.pasting.start(batch, addresses);
+    }
+
+    /// Hands the composers the files read and the pictures got for them since the last look, at `now`,
+    /// and goes on to those behind them. True when any came.
     pub(crate) fn take_attached(&mut self, now: f64) -> bool {
-        let attached = self.attaching.attached(&self.dock);
+        let mut attached = self.attaching.attached(&self.dock);
+        attached.extend(self.pasting.got(&self.dock));
         let came = !attached.is_empty();
         for FileRead { batch, index, read } in attached {
             composer::attach(self, batch, index, read, now);

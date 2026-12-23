@@ -4,13 +4,12 @@ sources:
   - crates/ore-core/src/picture.rs
   - features/composer/src/files.rs
   - features/composer/src/dropping.rs
-  - features/composer/src/pictures.rs
   - apps/desktop/src/app/compose.rs
 ---
 
-# ไฟล์และรูปในข้อความ (`ore_core::{weight, picture}`, `composer/{files,dropping,pictures}`, `app/compose`)
+# ไฟล์ในข้อความ (`ore_core::{weight, picture}`, `composer/{files,dropping}`, `app/compose`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [Composer](composer.md), [ส่งเมล](sending.md), [ไฟล์แนบที่ได้รับ](../mail/attachments.md)
+เกี่ยวข้อง: [รูปในเนื้อความ](pictures.md), [เขียนเมล: เนื้อหาและ draft](drafts.md), [Composer](composer.md), [ส่งเมล](sending.md), [ไฟล์แนบที่ได้รับ](../mail/attachments.md)
 
 - **ข้อความหนึ่งฉบับหนักเท่าไร (`weight.rs`)** — ที่เดียวที่คิดเรื่องนี้. server วัดตัวข้อความ ไม่ใช่ไฟล์: ไฟล์และรูปไปเป็น base64 พร้อมขึ้นบรรทัดทุก
   76 ตัว (หนักขึ้นราว 37 %) เมลที่แนบ (`message/rfc822`) ไปตามที่เป็น และรูปที่ลบออกจากข้อความแล้วไม่ไป. แต่บริการบอกผู้ใช้เป็นขนาดไฟล์
@@ -55,22 +54,3 @@ sources:
     หรือ device ไม่มีวันจบ. Mac เก็บเอกสารบางชนิด (`.pages`, `.rtfd`, `.app`) เป็น folder จึงบอกทางไปต่อ (บีบเป็น .zip) แทนที่จะบอกว่าอ่านไม่ได้
   - ชนิดที่ส่งไปมาจากนามสกุล ยกเว้นรูป ซึ่งดูจาก byte แรก (`OutgoingAttachment::read`, `picture::picture_type`): HEIC ที่ชื่อ `.jpg` ไปเป็น
     `image/heic` และแนบเป็นไฟล์ ไม่ใช่รูปในข้อความที่ผู้รับเปิดไม่ได้
-- **รูปในเนื้อความ (`Draft::pictures`, `Mark::Picture`, `composer/pictures.rs`, `app/bodies/drafted.rs`)** — แบบ Gmail:
-  ปุ่ม Insert Photo (`composer-{n}-insert-photo`, dialog เลือกรูป) และไฟล์ที่ลากลงบนข้อความ (`Place::Text`) ที่เป็นรูปที่เมล
-  แสดงได้ (`picture::shows_in_mail`: png, jpeg, gif, webp) ถูกวางตรง caret, ไฟล์อื่นแนบตามปกติ; ลากลงที่อื่นของ composer = แนบ (`Place::Files`)
-  - รูปที่ลากมาลง **ตรงที่ caret อยู่ตอนวาง** แม้จะมาถึงทีหลัง: ตำแหน่งนั้นถูกเลื่อนตามที่ผู้ใช้เขียนระหว่างรอ (`Coming::follow`) สิ่งที่เลือกไว้และ caret ไม่ขยับจากคำเดิม
-    และหลายรูปเรียงตามที่เลือก. รูปที่ ⌘V แทนสิ่งที่เลือก เพราะเกิดตอนที่ผู้ใช้สั่ง. ระหว่างผู้ช่วยเขียนทับข้อความ หรือ input method ยังประกอบคำอยู่ รูปรอใน `coming`
-    (`Writing::take_in`): ข้อความที่เปลี่ยนระหว่างนั้นทำให้คำตอบของผู้ช่วยถูกทิ้ง
-  - ⌘V (`pictures::pasted`, `on_input_paste` ของทุก field): รูปอย่างเดียวบน clipboard (เช่น screenshot) วางตรง caret ชื่อ `image.png`
-    แบบ Gmail, ไฟล์ที่ copy มาไปทาง `Place::Text`; ใน To/Cc/Bcc/Subject ซึ่งถือได้แต่คำ ทั้งคู่แนบ. รูปที่มากับคำ (เช่นตารางที่ copy มา) วางเป็นคำตามปกติ —
-    เว้นแต่คำนั้นเป็น address เว็บเดียว: Copy Image ของ Safari วาง address ของรูปไว้ข้างรูปเป็นข้อความ (ช่องในตารางที่มี address มากับ HTML ที่ไม่มี `<img`).
-    คำที่ copy หรือ cut จาก composer หนึ่งไปวางในอีกอันพารูปของมันไปด้วย (`pictures::bring_along`: จาก composer ที่ยังเปิดอยู่ หรือ
-    จาก Drafts: `MailStore::drafted_picture`); รูปที่ไม่มีใครถือแล้ววางเป็นคำของมัน ไม่ใช่รูปที่ผู้รับเปิดไม่ได้
-  - รูปคือ `Mark::Picture(content_id)` ทับข้อความ `[image: ชื่อไฟล์]` (`picture_label`, แบบที่ Gmail เขียนรูปใน plain text) ซึ่ง
-    ในกล่องพิมพ์เป็น pill ของ Rune (`picture:{id}`, caret ข้ามทั้งก้อน, ลบทั้งก้อน) วาดด้วย `pill_inline_image` ตามขนาดจริงไม่เกิน
-    480 pt; ระหว่าง decode แสดงชื่อ. `Draft::new_picture_id` ไม่ซ้ำกับรูปของตัวเองหรือของเมลที่มันห่อ
-  - app decode รูปบน image worker ของ Rune (`Bodies::refresh_drafted` จาก `Dock::pictures()`; รูปจากกล้องที่ใหญ่กว่า 16 Mpx ถูกย่อ — [หน้าเมล](../mail/page.md))
-    แล้วปล่อยเมื่อไม่มี composer ถือ; ที่ส่งไปคือไฟล์เดิมทั้งไฟล์
-  - ส่ง: `formatted::html` เขียน `<img src="cid:…">` แทนชื่อ (รูปที่อยู่ใต้ลิงก์กดได้), `builder` ใส่รูปที่ HTML อ้างจริงเป็น multipart/related (รูปที่ลบออก
-    จากข้อความแล้วไม่ไป); drafts และ Outbox เก็บรูป (`draft_picture` / `outbox_picture`, V22, `ore-store/src/pictures.rs`: เขียน
-    รูปใหม่ครั้งเดียวตาม Content-ID และลบที่ draft ไม่มีแล้ว)
