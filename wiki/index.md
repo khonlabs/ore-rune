@@ -18,7 +18,7 @@
 - [Conversation](mail/conversation.md) — การ์ดของแต่ละข้อความ พับ/ขยาย header และเนื้อหาที่ตัด
 - [Chat](mail/chat.md) — อ่าน conversation เป็น bubble, `fresh` ตัดประวัติและ signature, transcript
 - [Avatars](mail/avatars.md) — logo ของผู้ส่ง: domain ไหนถามได้ ถามเมื่อไร และจำนานแค่ไหน
-- [ไฟล์แนบ](mail/attachments.md) — ชื่อไฟล์ที่ปลอดภัย การเปิดและบันทึก ไฟล์เสี่ยง
+- [ไฟล์แนบ](mail/attachments.md) — ชื่อไฟล์ที่ปลอดภัย การเปิด บันทึก และพิมพ์ ไฟล์เสี่ยง
 - [ค้นหาเมลในเครื่อง](mail/search.md) — ช่องค้น operator แบบ Gmail, filter และ excerpt
 - [แท็บของ Inbox](mail/inbox-tabs.md) — หมวด Primary/Promotions/… เดาหรืออ่านจาก Gmail อย่างไร และการจัดผู้ส่งเอง
 - [เลือกเมล](mail/selection.md) — state machine ของแถวที่เลือก, reader ที่ตามไป และ context menu

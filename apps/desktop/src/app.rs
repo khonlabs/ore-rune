@@ -277,8 +277,8 @@ impl App {
     pub fn new() -> Self {
         let web = Arc::new(Web::new());
         if rune::is_headless() || asks_for_demo() {
-            // Starting empties the folders files open from: the demo's are its own, for the files
-            // the person has open from their mail to stay.
+            // Starting clears away the saves cut off as Ore last closed: the demo's folders are its
+            // own, for a save under way in the person's own Ore to go on.
             let mut app = Self::demo(web, AppDirs::new(DEMO_ID).as_ref().map(Folders::of));
             // Snapshots leave the demo account out: each scene that shows it adds it.
             if !rune::is_headless() {
@@ -346,7 +346,7 @@ impl App {
         let workspace = kept.workspace.restored();
         let mut disk = Disk::start(source, wake.clone());
         if let Some(folders) = &folders {
-            disk.empty(folders.written());
+            disk.tidy(folders.clone());
         }
         let mut app = Self {
             theme: Theme::ore(),
@@ -430,12 +430,9 @@ impl App {
         let list = self.list_on_screen();
         let accented = self.take_accent();
         self.follow_appearance(tx);
-        let saving = self.files.transfers().saving();
-        let changed = self.take_disk(tx);
-        self.take_moved(tx);
-        let attached = self.take_attached(now);
-        // A file's Save button shows whether it is being saved.
-        let changed = changed || attached || self.files.transfers().saving() != saving;
+        let chips = self.files.transfers().shown();
+        let changed = self.take_disk(tx) | self.take_attached(now);
+        self.take_placed(tx);
         let kept = composer::poll(self, now);
         match self.dock.next_due() {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
@@ -501,7 +498,8 @@ impl App {
         self.look_nearby();
         self.look_up_threads(now, tx);
         self.move_list(list, tx);
-        read | self.refresh_invitations()
+        read | (self.files.transfers().shown() != chips)
+            | self.refresh_invitations()
             | faces
             | scheduled
             | changed

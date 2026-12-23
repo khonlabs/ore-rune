@@ -1621,6 +1621,7 @@ dependencies = [
  "rune-kit",
  "rune-notify",
  "rusqlite",
+ "rustix",
  "tempfile",
  "winresource",
  "xattr",

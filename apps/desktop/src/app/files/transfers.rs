@@ -1,0 +1,425 @@
+//! What is under way with files: each open, save and print is a transfer, moved on by
+//! [`Transfers::step`], which says what the app does next.
+//!
+//! The disk writes the file out first ([`Effect::Write`]). A file whose message was never
+//! downloaded isn't there to write: the message is asked for from its server ([`Step::Fetching`]),
+//! and the disk asked once more when it has come. What can't be had is said with the server's
+//! reason.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ore_core::{MessageId, Platform, filename};
+use ore_feature_reader::FileState;
+
+use super::folders::Folders;
+use super::write::{Destination, Out};
+use super::{FileRef, because, listed};
+
+/// One open, save or print, from the person's asking until it opens or is where they chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct TransferId(u64);
+
+impl fmt::Display for TransferId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// The files of one Save All, which ends once each is saved or couldn't be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BatchId(u64);
+
+/// Why messages couldn't be downloaded, each with what to tell the person.
+pub(crate) type Failed = BTreeMap<MessageId, String>;
+
+struct Transfer {
+    what: What,
+    /// What messages about it call it: the file's name on disk, or the subject of what it prints.
+    name: String,
+    goal: Goal,
+    step: Step,
+}
+
+/// What a transfer writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum What {
+    /// A message's file.
+    File(FileRef),
+    /// The page that prints these messages, oldest first.
+    Page(Vec<MessageId>),
+    /// A message's source, as an `.eml` file.
+    Source,
+}
+
+/// What it is written for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Goal {
+    /// The system opens it.
+    Open,
+    /// The person has it where they chose; `batch` when they saved several at once.
+    Save { to: Destination, batch: Option<BatchId> },
+}
+
+/// How far a transfer has come.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Step {
+    /// The disk writes it out, from what is on this computer.
+    Writing,
+    /// Not all of it was here. The messages `awaited` are on their way from their servers; those in
+    /// `failed` couldn't be had.
+    Fetching { awaited: BTreeSet<MessageId>, failed: Failed },
+    /// What could be had has come, and the disk writes it out again.
+    Rewriting { failed: Failed },
+    /// It is written, and on its way to where the person chose.
+    Placing,
+}
+
+/// The files of a Save All still under way, and what became of the others.
+struct Batch {
+    left: usize,
+    /// The names of those that couldn't be saved, by why.
+    failed: Vec<(String, Vec<String>)>,
+}
+
+/// What moves a transfer on.
+#[derive(Debug)]
+pub(crate) enum Event {
+    /// The person asked to open `file`, named `name` on disk.
+    Open { file: FileRef, name: String },
+    /// The person asked to print `messages`, a conversation about `subject`, oldest first.
+    Print { subject: String, messages: Vec<MessageId> },
+    /// The person chose where to save `file`, named `name` on disk.
+    Save { file: FileRef, name: String, to: Destination },
+    /// The person chose `folder` to save `files` in, each with its name on disk.
+    SaveAll { files: Vec<(FileRef, String)>, folder: PathBuf },
+    /// The person chose where to save `data`, a message's source named `name`.
+    Put { name: String, data: Arc<[u8]>, to: Destination },
+    /// What the disk made of a transfer's file.
+    Written(TransferId, Result<Written, String>),
+    /// `message` was downloaded, for whatever waits for it, or why it couldn't be.
+    Fetched { message: MessageId, came: Result<(), String> },
+    /// A saved file is where the person chose, or couldn't be put there.
+    Placed(TransferId, Result<(), String>),
+}
+
+/// What the disk made of a file it was to write out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Written {
+    /// It is written, here.
+    At(PathBuf),
+    /// Nothing is: these messages, which hold it, aren't on this computer whole.
+    Without(Vec<MessageId>),
+}
+
+/// What a step asks of the app.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// Have the disk write `file` out to `out`, answering for `id`.
+    Write { id: TransferId, file: FileRef, out: Out },
+    /// Have the disk write the page that prints `messages` out to `out`, answering for `id`. Those
+    /// in `failed` say on it why they aren't there whole.
+    WritePage { id: TransferId, messages: Vec<MessageId>, failed: Failed, out: Out },
+    /// Have `message` downloaded, answering as [`Event::Fetched`].
+    Fetch(MessageId),
+    /// Have the system open the file at `path`, named `name`.
+    Open { path: PathBuf, name: String },
+    /// As [`Effect::Open`], of what had to come from the server first: the person may have gone
+    /// elsewhere than `messages` meanwhile.
+    OpenLate { path: PathBuf, name: String, messages: Vec<MessageId> },
+    /// Put the file written at `from` at `to`, answering for `id`.
+    Place { id: TransferId, from: PathBuf, to: Destination },
+    /// Put `data` at `to` by way of `from`, answering for `id` as [`Effect::Place`] does.
+    Put { id: TransferId, data: Arc<[u8]>, from: PathBuf, to: Destination },
+    /// Tell the person what went wrong, in a sentence.
+    Tell(String),
+}
+
+/// The transfers under way.
+pub(crate) struct Transfers {
+    /// Where files are written; `None` when the system gave Ore no folder of the person's.
+    folders: Option<Folders>,
+    next: u64,
+    live: BTreeMap<TransferId, Transfer>,
+    batches: BTreeMap<BatchId, Batch>,
+}
+
+/// Why a file can't be written anywhere.
+const NO_FOLDER: &str = "Ore found no folder of yours to write it to";
+
+/// Why a file isn't here though its message was downloaded for it.
+const NOT_SENT: &str = "its server didn’t send it";
+
+impl Transfers {
+    pub(crate) fn new(folders: Option<Folders>) -> Self {
+        Self { folders, next: 0, live: BTreeMap::new(), batches: BTreeMap::new() }
+    }
+
+    pub(crate) fn step(&mut self, event: Event) -> Vec<Effect> {
+        match event {
+            // A file that is opening already opens once.
+            Event::Open { file, .. } if self.is_opening(&file) => Vec::new(),
+            Event::Open { file, name } => self.start(What::File(file), name, Goal::Open),
+            Event::Print { subject, messages } => self.start(What::Page(messages), subject, Goal::Open),
+            // A file being saved twice, to two places, is two saves.
+            Event::Save { file, name, to } => self.start(What::File(file), name, Goal::Save { to, batch: None }),
+            Event::SaveAll { files, folder } => self.save_all(files, &folder),
+            Event::Put { name, data, to } => self.put(name, data, to),
+            Event::Written(id, written) => self.written(id, written),
+            Event::Fetched { message, came } => self.fetched(message, &came),
+            Event::Placed(id, placed) => match self.live.remove(&id) {
+                Some(transfer) => self.end(transfer, placed),
+                None => Vec::new(),
+            },
+        }
+    }
+
+    /// What is under way with `message`'s file `part`, which its chip shows. An open the disk has
+    /// yet to write is over in a moment, and shows nothing.
+    pub(crate) fn state(&self, message: MessageId, part: &str) -> FileState {
+        let file = FileRef::new(message, part);
+        let is_under_way = |what| self.showing().any(|(of, state)| *of == file && state == what);
+        // A save before an open: its Save button is about it alone.
+        [FileState::Saving, FileState::Opening].into_iter().find(|&what| is_under_way(what)).unwrap_or_default()
+    }
+
+    /// The files whose chips show something under way, each with what: when it changes, they do.
+    pub(crate) fn shown(&self) -> Vec<(FileRef, FileState)> {
+        self.showing().map(|(file, state)| (file.clone(), state)).collect()
+    }
+
+    fn showing(&self) -> impl Iterator<Item = (&FileRef, FileState)> {
+        self.live.values().filter_map(|transfer| match (&transfer.what, &transfer.goal, &transfer.step) {
+            (What::File(_), Goal::Open, Step::Writing) => None,
+            (What::File(file), Goal::Open, _) => Some((file, FileState::Opening)),
+            (What::File(file), Goal::Save { .. }, _) => Some((file, FileState::Saving)),
+            (What::Page(_) | What::Source, ..) => None,
+        })
+    }
+
+    /// Whether no file is opening or being saved.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.live.is_empty()
+    }
+
+    /// Where the save dialog opens.
+    pub(crate) fn downloads(&self) -> Option<PathBuf> {
+        self.folders.as_ref().and_then(Folders::downloads).map(PathBuf::from)
+    }
+
+    fn is_opening(&self, file: &FileRef) -> bool {
+        self.live.values().any(|transfer| !transfer.is_save() && transfer.what == What::File(file.clone()))
+    }
+
+    fn start(&mut self, what: What, name: String, goal: Goal) -> Vec<Effect> {
+        let id = self.next_id();
+        let transfer = Transfer { what, name, goal, step: Step::Writing };
+        self.write(id, transfer, Failed::new())
+    }
+
+    /// Saves each of `files` in `folder`, those that share a name numbered in the order given.
+    fn save_all(&mut self, files: Vec<(FileRef, String)>, folder: &Path) -> Vec<Effect> {
+        let batch = BatchId(self.next);
+        self.batches.insert(batch, Batch { left: files.len(), failed: Vec::new() });
+        let mut named: BTreeMap<String, usize> = BTreeMap::new();
+        let mut effects = Vec::new();
+        for (file, name) in files {
+            let nth = named.entry(name.clone()).or_default();
+            *nth += 1;
+            let to = Destination::Folder { folder: folder.to_owned(), name: name.clone(), nth: *nth };
+            effects.extend(self.start(What::File(file), name, Goal::Save { to, batch: Some(batch) }));
+        }
+        effects
+    }
+
+    /// Puts `data` where the person chose: it is here already, so the disk has nothing to write.
+    fn put(&mut self, name: String, data: Arc<[u8]>, to: Destination) -> Vec<Effect> {
+        let id = self.next_id();
+        let goal = Goal::Save { to: to.clone(), batch: None };
+        let transfer = Transfer { what: What::Source, name, goal, step: Step::Placing };
+        let Some(from) = self.folders.as_ref().map(|folders| folders.on_its_way(id)) else {
+            return self.end(transfer, Err(NO_FOLDER.to_owned()));
+        };
+        self.live.insert(id, transfer);
+        vec![Effect::Put { id, data, from, to }]
+    }
+
+    fn next_id(&mut self) -> TransferId {
+        let id = TransferId(self.next);
+        self.next += 1;
+        id
+    }
+
+    /// Has the disk write `transfer` out as it now stands, with why the messages in `failed` can't
+    /// be had.
+    fn write(&mut self, id: TransferId, transfer: Transfer, failed: Failed) -> Vec<Effect> {
+        let Some(folders) = &self.folders else { return self.end(transfer, Err(NO_FOLDER.to_owned())) };
+        let passing = || Out::Passing(folders.on_its_way(id));
+        let effect = match &transfer.what {
+            What::File(file) => {
+                let out = match &transfer.goal {
+                    Goal::Open => Out::Copy { folder: folders.copies_of(file), name: transfer.name.clone() },
+                    Goal::Save { .. } => passing(),
+                };
+                Effect::Write { id, file: file.clone(), out }
+            }
+            What::Page(messages) => {
+                let name = filename::on_disk(&format!("{}.html", transfer.name), Platform::current());
+                let out = Out::Copy { folder: folders.page_of(id), name };
+                Effect::WritePage { id, messages: messages.clone(), failed, out }
+            }
+            // Never left to the disk to write.
+            What::Source => return Vec::new(),
+        };
+        self.live.insert(id, transfer);
+        vec![effect]
+    }
+
+    /// The disk is done with `transfer`'s file. One it hadn't the bytes of is fetched, once.
+    fn written(&mut self, id: TransferId, written: Result<Written, String>) -> Vec<Effect> {
+        let Some(transfer) = self.live.remove(&id) else { return Vec::new() };
+        let fetched = match &transfer.step {
+            Step::Writing => None,
+            Step::Rewriting { failed } => Some(failed.clone()),
+            // The disk has nothing of these to write.
+            Step::Fetching { .. } | Step::Placing => {
+                self.live.insert(id, transfer);
+                return Vec::new();
+            }
+        };
+        match (written, fetched) {
+            (Ok(Written::At(path)), fetched) => self.hand_on(id, transfer, path, fetched.is_some()),
+            (Ok(Written::Without(missing)), None) => self.fetch(id, transfer, missing),
+            (Ok(Written::Without(missing)), Some(mut failed)) => {
+                failed.extend(missing.into_iter().map(|message| (message, NOT_SENT.to_owned())));
+                self.rewrite(id, transfer, failed)
+            }
+            (Err(why), _) => self.end(transfer, Err(why)),
+        }
+    }
+
+    /// `transfer`'s file is written at `path`: it opens, or goes where the person chose. `late` is
+    /// one that had to be fetched first.
+    fn hand_on(&mut self, id: TransferId, transfer: Transfer, path: PathBuf, late: bool) -> Vec<Effect> {
+        match transfer.goal.clone() {
+            Goal::Save { to, .. } => {
+                self.live.insert(id, Transfer { step: Step::Placing, ..transfer });
+                vec![Effect::Place { id, from: path, to }]
+            }
+            Goal::Open if late => {
+                let messages = transfer.what.messages();
+                vec![Effect::OpenLate { path, name: transfer.name, messages }]
+            }
+            Goal::Open => vec![Effect::Open { path, name: transfer.name }],
+        }
+    }
+
+    /// Has the messages `missing` downloaded for `transfer`.
+    fn fetch(&mut self, id: TransferId, transfer: Transfer, missing: Vec<MessageId>) -> Vec<Effect> {
+        let effects = missing.iter().copied().map(Effect::Fetch).collect();
+        let step = Step::Fetching { awaited: missing.into_iter().collect(), failed: Failed::new() };
+        self.live.insert(id, Transfer { step, ..transfer });
+        effects
+    }
+
+    /// `message` came, or couldn't be had: every transfer that waited for it alone goes on.
+    fn fetched(&mut self, message: MessageId, came: &Result<(), String>) -> Vec<Effect> {
+        let mut ready = Vec::new();
+        for (&id, transfer) in &mut self.live {
+            let Step::Fetching { awaited, failed } = &mut transfer.step else { continue };
+            if awaited.remove(&message) {
+                if let Err(why) = came {
+                    failed.insert(message, why.clone());
+                }
+                if awaited.is_empty() {
+                    ready.push(id);
+                }
+            }
+        }
+        let mut effects = Vec::new();
+        for id in ready {
+            let Some(transfer) = self.live.remove(&id) else { continue };
+            let Step::Fetching { failed, .. } = &transfer.step else { continue };
+            let failed = failed.clone();
+            effects.extend(self.rewrite(id, transfer, failed));
+        }
+        effects
+    }
+
+    /// Has the disk write `transfer` out again, unless all it is made of is among the `failed`:
+    /// then it ends, with the first reason.
+    fn rewrite(&mut self, id: TransferId, mut transfer: Transfer, failed: Failed) -> Vec<Effect> {
+        if transfer.what.messages().iter().all(|message| failed.contains_key(message)) {
+            let why = failed.into_values().next().unwrap_or_else(|| NOT_SENT.to_owned());
+            return self.end(transfer, Err(why));
+        }
+        transfer.step = Step::Rewriting { failed: failed.clone() };
+        self.write(id, transfer, failed)
+    }
+
+    /// `transfer` is over. What went wrong is said at once, or, of a file saved with others, once
+    /// the last of them is over.
+    fn end(&mut self, transfer: Transfer, came: Result<(), String>) -> Vec<Effect> {
+        let doing = transfer.doing();
+        let batch = match transfer.goal {
+            Goal::Save { batch: Some(batch), .. } => batch,
+            Goal::Save { batch: None, .. } | Goal::Open => {
+                let told = came.err().map(|why| Effect::Tell(couldnt(doing, &[transfer.name], &why)));
+                return told.into_iter().collect();
+            }
+        };
+        let Some(rest) = self.batches.get_mut(&batch) else { return Vec::new() };
+        rest.left -= 1;
+        if let Err(why) = came {
+            match rest.failed.iter_mut().find(|(known, _)| *known == why) {
+                Some((_, names)) => names.push(transfer.name),
+                None => rest.failed.push((why, vec![transfer.name])),
+            }
+        }
+        if rest.left > 0 {
+            return Vec::new();
+        }
+        let failed = self.batches.remove(&batch).map(|over| over.failed).unwrap_or_default();
+        if failed.is_empty() {
+            return Vec::new();
+        }
+        let said: Vec<String> = failed.iter().map(|(why, names)| couldnt(doing, names, why)).collect();
+        vec![Effect::Tell(said.join(" "))]
+    }
+}
+
+impl Transfer {
+    fn is_save(&self) -> bool {
+        matches!(self.goal, Goal::Save { .. })
+    }
+
+    /// What it does, as a message about it says.
+    fn doing(&self) -> &'static str {
+        match (&self.goal, &self.what) {
+            (Goal::Save { .. }, _) => "save",
+            (Goal::Open, What::Page(_)) => "print",
+            (Goal::Open, What::File(_) | What::Source) => "open",
+        }
+    }
+}
+
+impl What {
+    /// The messages it is made of.
+    fn messages(&self) -> Vec<MessageId> {
+        match self {
+            Self::File(file) => vec![file.message],
+            Self::Page(messages) => messages.clone(),
+            Self::Source => Vec::new(),
+        }
+    }
+}
+
+/// What to tell the person of the files `names` that couldn't be opened, saved or printed.
+fn couldnt(doing: &str, names: &[String], why: &str) -> String {
+    because(&format!("Couldn’t {doing} {}", listed(names)), why)
+}
+
+#[cfg(test)]
+mod tests;

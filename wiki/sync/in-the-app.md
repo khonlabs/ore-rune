@@ -68,7 +68,7 @@ sources:
   - source ของเมลตามที่ server เก็บ (`Downloads::want_source`, คิว `sources` มาก่อน body ทุกฉบับเพราะผู้ใช้รออยู่) คืนเป็น
     `Sourced` (bytes หรือเหตุผล) ไม่เก็บลง store — สำหรับ Download Message และ Forward as Attachment (`app/sources.rs`)
   - ทุกฉบับที่ขอได้ `Downloaded` กลับเสมอ (body หรือเหตุผล): เก็บไม่ได้, หายจาก server หรือจากที่นี่ระหว่างรอคิว (`GONE`),
-    worker หยุด (`DOWNLOADS_STOPPED`) — reader และ composer ที่รอจึงไม่ค้าง
+    worker หยุด (`DOWNLOADS_STOPPED`), account ถูกลบ (`REMOVED`) — reader, composer และไฟล์ที่รอเปิดหรือบันทึกจึงไม่ค้าง
   - เก็บ: `set_body` + `read_files` + `set_file` ทุกไฟล์ — **เมลที่อ่านทั้งฉบับคือความจริงของไฟล์** ไม่ใช่ header: โครงที่ server
     บอกไม่รู้ว่าหน้าเมลแสดงรูปไหน (logo ที่หน้าแสดงจะค้างเป็นไฟล์ รูปที่หน้าไม่แสดงจะหายไป) และ part ที่ติดป้ายผิดเป็นอะไรแน่.
     draft ที่ผู้ใช้เขียนต่อที่นี่ระหว่างดาวน์โหลดไม่ถูกทับ

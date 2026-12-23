@@ -4,16 +4,15 @@
 //! ([`App::download_source`]): [`Sources`] waits for them, and says what to do once every one has
 //! come, or why one couldn't.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_core::compose::forward_subject;
 use ore_core::{MessageId, OutgoingAttachment, Platform, Prefill, filename};
 use ore_feature_composer as composer;
-use rune::{FileDialogOptions, Tx};
+use rune::Tx;
 
 use super::App;
-use super::files::Event as FileEvent;
+use super::files::{Destination, Event as FileEvent};
 use super::sync::{Asked, Sourced};
 
 /// The sources asked for, each request waiting for its messages'.
@@ -37,7 +36,7 @@ struct Waiting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Wanted {
     /// To save the one message's at `to`, named `name`.
-    Save { to: PathBuf, name: String },
+    Save { to: Destination, name: String },
     /// To forward them all, each a file named as `names` says, in the order asked.
     Forward { names: Vec<String> },
 }
@@ -55,7 +54,7 @@ pub(crate) enum Event {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Save `data` at `to`, named `name`.
-    Save { name: String, data: Arc<[u8]>, to: PathBuf },
+    Save { name: String, data: Arc<[u8]>, to: Destination },
     /// Start a message forwarding `messages` as `files`, the first one's account writing it.
     Forward { messages: Vec<MessageId>, files: Vec<OutgoingAttachment> },
     /// Tell the person, in a sentence.
@@ -156,16 +155,8 @@ impl App {
     pub(crate) fn download_message(&mut self, message: MessageId, tx: &mut Tx) {
         let Some(found) = self.store.message(message) else { return };
         let name = file_name(found.display_subject(), &[]);
-        let options = FileDialogOptions {
-            title: "Download Message".to_owned(),
-            directory: self.files.transfers().downloads(),
-            file_name: Some(name.clone()),
-            ..FileDialogOptions::default()
-        };
-        tx.save_file(options, move |app: &mut App, chosen, tx| match chosen {
-            Ok(Some(to)) => app.ask_sources(vec![message], Wanted::Save { to, name }, tx),
-            Ok(None) => {}
-            Err(err) => app.tell(couldnt("download", &name, &err.to_string())),
+        self.ask_where("Download Message", name, tx, move |app, name, to, tx| {
+            app.ask_sources(vec![message], Wanted::Save { to, name }, tx);
         });
     }
 

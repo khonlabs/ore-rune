@@ -14,9 +14,8 @@
 //! where they hold them ([`Disk::excerpts`]). A find the window asked for again before its turn
 //! came is skipped: the window waits only on the last.
 //!
-//! A file the person opens or saves is written out from where its bytes are kept
-//! ([`Disk::write_file`]); what an earlier run wrote out goes as the disk starts
-//! ([`Disk::empty`]), before anything is written. A composer answering a message, or going on
+//! A file the person opens or saves, and the page that prints a conversation, are written out from
+//! where their bytes are kept ([`files`](self::files)). A composer answering a message, or going on
 //! with a draft written elsewhere, starts from the message's text and files ([`Disk::original`]).
 //!
 //! The logos of the domains people write from are kept beside the mail, so a logo the web gave is
@@ -44,9 +43,8 @@
 //! window waits on the disk: the app is going, and what isn't written then is lost.
 
 use std::collections::HashSet;
-use std::io::{self, Write as _};
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Weak};
@@ -61,17 +59,17 @@ use ore_feature_composer::{ComposerId, Original};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_mime::content_id;
 use ore_mime::enclosing::enclosable;
-use ore_mime::printout::{self, Printout};
+use ore_mime::printout::Printout;
 use ore_mime::text::quotable_text;
 use ore_store::Database;
 
-use super::files::{self, FileRef, TransferId};
+use super::files::{FileRef, Folders, Out, TransferId, Written, why};
 use super::mail::Unopened;
-use super::random::random_number;
 use super::wake::Wake;
 pub(crate) use opening::Loaded;
 use opening::load;
 
+mod files;
 mod opening;
 
 /// The longest closing waits for the last changes to be written.
@@ -113,8 +111,8 @@ pub(crate) enum Done {
     /// The excerpts a request asked for, one for each of its messages: `None` where the body
     /// doesn't hold the words.
     Excerpts(ExcerptRequest, Result<Vec<Option<String>>, String>),
-    /// A file written out for a transfer: false when its bytes aren't on this computer.
-    Written(TransferId, Result<bool, String>),
+    /// What was made of a transfer's file.
+    Written(TransferId, Result<Written, String>),
     /// A message's calendar file, for its invitation: `None` where its bytes aren't on this
     /// computer.
     Invitation(MessageId, Result<Option<Arc<[u8]>>, String>),
@@ -171,18 +169,20 @@ enum Job {
         search: BodySearch,
     },
     Excerpts(ExcerptRequest),
-    /// Write `file` out to `to`, for transfer `id`.
+    /// Write `file` out to `out`, for transfer `id`. Its message names it `content_id` where its
+    /// page shows it.
     WriteFile {
         id: TransferId,
         file: FileRef,
-        to: PathBuf,
+        content_id: Option<String>,
+        out: Out,
     },
-    /// Write the page that prints `printout`, of `messages`, out to `to`, for transfer `id`.
+    /// Write the page that prints `printout`, of `messages`, out to `out`, for transfer `id`.
     Print {
         id: TransferId,
         printout: Box<Printout>,
         messages: Vec<MessageId>,
-        to: PathBuf,
+        out: Out,
     },
     /// Read `files` whole, for the assistant's request `ask`.
     Files {
@@ -191,8 +191,8 @@ enum Job {
     },
     /// Read a message for composer `composer`.
     Original(ComposerId, OriginalWanted),
-    /// Remove these folders of files written out, and what they hold.
-    Empty(Vec<PathBuf>),
+    /// Clear out what earlier runs wrote into these folders.
+    Tidy(Folders),
     /// Read back what was kept of a domain's logo.
     RecallLogo(String),
     /// Keep what the web said of a domain's logo.
@@ -341,25 +341,6 @@ impl Disk {
         self.send(Job::Excerpts(request));
     }
 
-    /// Writes `file` out to `to`, whole, from what was saved before it; it is done as
-    /// [`Done::Written`] for `id`. False when the disk can't take it: it is closed, or its
-    /// thread stopped.
-    pub(crate) fn write_file(&mut self, id: TransferId, file: FileRef, to: PathBuf) -> bool {
-        self.send(Job::WriteFile { id, file, to })
-    }
-
-    /// Writes the page that prints `printout`, of `messages`, out to `to`, with their bodies as
-    /// they are here; answers as [`Done::Written`] for `id`. False when the disk can't take it.
-    pub(crate) fn print(
-        &mut self,
-        id: TransferId,
-        printout: Box<Printout>,
-        messages: Vec<MessageId>,
-        to: PathBuf,
-    ) -> bool {
-        self.send(Job::Print { id, printout, messages, to })
-    }
-
     /// Reads `files` whole, from what was saved before, for the assistant's request `ask`; they
     /// come as [`Done::Files`]. False when the disk can't take it: it is closed, or its thread
     /// stopped.
@@ -372,11 +353,6 @@ impl Disk {
     /// composer to say. False when the disk can't take it: it is closed, or its thread stopped.
     pub(crate) fn original(&mut self, composer: ComposerId, wanted: OriginalWanted) -> bool {
         self.send(Job::Original(composer, wanted))
-    }
-
-    /// Removes `folders`, of files an earlier run wrote out, before the disk writes any more.
-    pub(crate) fn empty(&mut self, folders: Vec<PathBuf>) {
-        self.send(Job::Empty(folders));
     }
 
     /// Reads back what an earlier run kept of `domain`'s logo; it comes as [`Done::Logo`].
@@ -524,17 +500,13 @@ impl Keeper {
                 let cut = self.excerpts(&request);
                 self.answer(Done::Excerpts(request, cut));
             }
-            Job::WriteFile { id, file, to } => {
-                let written = self.write_file(&file, &to).map_err(|err| err.to_string());
-                self.answer(Done::Written(id, written));
+            Job::WriteFile { id, file, content_id, out } => {
+                let written = self.write_file(&file, content_id.as_deref(), &out);
+                self.answer(Done::Written(id, written.map_err(|err| why(&err))));
             }
-            Job::Print { id, printout, messages, to } => {
-                let bodies: Vec<Option<Body>> =
-                    messages.iter().map(|&message| self.body(message).ok().flatten()).collect();
-                let nonce = format!("{:032x}", random_number());
-                let page = printout::page(&printout, &bodies, &nonce);
-                let written = files::write_whole(&to, |out| out.write_all(page.as_bytes()).map(|()| true));
-                self.answer(Done::Written(id, written.map_err(|err| err.to_string())));
+            Job::Print { id, printout, messages, out } => {
+                let written = self.print(&printout, &messages, &out);
+                self.answer(Done::Written(id, written.map_err(|err| why(&err))));
             }
             Job::Files { ask, files } => {
                 let read = files.iter().map(|file| self.file(file.message, &file.part).ok().flatten()).collect();
@@ -544,7 +516,7 @@ impl Keeper {
                 let original = self.original(wanted);
                 self.answer(Done::Original(composer, original));
             }
-            Job::Empty(folders) => files::empty(&folders),
+            Job::Tidy(folders) => folders.tidy(rune::time::system_now()),
             Job::RecallLogo(domain) => {
                 let kept = self.recall_logo(&domain);
                 self.answer(Done::Logo(domain, kept));
@@ -663,16 +635,6 @@ impl Keeper {
         database.without_bodies(&unsaved).map_err(|err| err.to_string())
     }
 
-    /// Writes `file` out to `to`: from a save still to be written, else from the file. False
-    /// when neither holds it.
-    fn write_file(&self, file: &FileRef, to: &Path) -> io::Result<bool> {
-        if let Some(data) = self.unsaved.file(file.message, &file.part) {
-            return files::write_whole(to, |out| out.write_all(data).map(|()| true));
-        }
-        let Some(database) = &self.database else { return Ok(false) };
-        files::write_whole(to, |out| database.write_file(file.message, &file.part, out).map_err(io::Error::other))
-    }
-
     /// What a composer starts from, as `wanted` asks: a message's text, plain with its quotes
     /// marked, its HTML with the pictures that shows, and its files. A body or a file that isn't
     /// here, or can't be read, is left out.
@@ -771,3 +733,5 @@ impl Keeper {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::HeldUp;
