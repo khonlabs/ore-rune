@@ -6,7 +6,7 @@ sources:
 
 # Gmail ผ่าน IMAP (`ore_sync::imap::gmail`)
 
-เกี่ยวข้อง: [IMAP](imap.md), [Gmail API](gmail.md), [Sync ต่อ account](account-sync.md)
+เกี่ยวข้อง: [IMAP](imap.md), [Gmail API](gmail.md), [สิ่งที่ยังต้องถาม Gmail จริง](gmail-unknowns.md), [Sync ต่อ account](account-sync.md)
 
 `GmailImapSession<D: Dial>` คือ session ของ account Gmail ที่ sign in ด้วย app password (`Provider::GmailImap`) อ่านเหมือน Gmail
 API: scope เดียว `SyncScope::Account`, `Organization::Labels`, เมลฉบับเดียวต่อข้อความ (ไม่ซ้ำใน Inbox/Important/label) และ
@@ -26,7 +26,7 @@ X-GM-EXT-1 → `Refused` ("isn’t Gmail’s")
   ยังอ่านได้ ถือว่าไม่เคยเห็น label ไหน. label ที่เปลี่ยนชื่อเป็น mailbox ใหม่ที่นี่ (LIST ไม่มี id ให้รู้ว่าเป็นอันเดิม)
 - อ่าน (`reading`) — แต่ละ pass SELECT ทุก folder ใหม่ (HIGHESTMODSEQ ของตอนนี้) แล้ว list ครั้งละ folder ละ batch
   (All Mail ก่อน) พร้อม `X-GM-LABELS X-GM-THRID`; `thread_hint` = X-GM-THRID เป็นเลขฐาน 16 (ตัวเดียวกับ `threadId` ของ
-  Gmail API); จบ pass เทียบกับที่ Ore มีสองทางแบบ IMAP (`compare`: ที่หายไป → vanished, ที่ cursor ผ่านไปแล้วแต่ Ore ขาด → list) แล้วอ่าน
+  Gmail API); จบ pass เทียบกับที่ Ore มีสองทางแบบ IMAP (`compare`: ที่หายไป → vanished, ที่ cursor ผ่านไปแล้วแต่ Ore ขาด → list, `came` และ `gone` แบบเดียวกัน) แล้วอ่าน
   label/flag ที่เปลี่ยน (CHANGEDSINCE) → `placements` + `flags`; `older` อ่านย้อน folder แรกที่ยังไม่ถึงต้น;
   Trash/Spam ที่ Gmail ไม่ยอมเปิดหรือเปิดไม่ได้ตอนนี้ทั้งที่ connection ยังอยู่ (`Closed`) → อ่านที่เหลือต่อ cursor ของมันคงเดิมและ
   เมลของมันไม่ vanished; All Mail เปิดไม่ได้ = sync ล้ม

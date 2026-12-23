@@ -30,13 +30,15 @@
 
 ## Sync
 
-- [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และเมลที่อาจไม่ตรงกับ server
+- [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และสำเนา draft ที่ upload ทิ้งไว้
+- [เมลที่อาจไม่ตรงกับ server](sync/in-doubt.md) — สิ่งที่ sync อาจพลาด: survey ของทั้ง account, เมลที่การค้นนำมา และการอ่านใหม่ทีละชุด
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
 - [Sync ต่อ account](sync/account-sync.md) — state machine ของ pass, การล้มและหยุดพัก, `Session`, `Transport`, `Watch`, demo server
 - [Gmail API](sync/gmail.md) — session ของ Gmail: history, label, quota, batch, draft, ส่ง, ค้น และ send-as
 - [Microsoft Graph](sync/outlook.md) — session ของ Outlook: folder, delta, batch, ไฟล์ใหญ่ และค้นด้วย KQL
 - [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE และสำเนาใน Sent
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
+- [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
 - [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, ดาวน์โหลด, watch, demo และเครื่องหมายใน sidebar
 - [เมลเก่า: Load Older](sync/older-mail.md) — อ่านย้อนทีละ batch เมื่อ list ใกล้ท้าย
 - [ค้นบน server](sync/server-search.md) — ค้นข้าม account ทีละ part, frontier และการแปล query ของแต่ละ provider
