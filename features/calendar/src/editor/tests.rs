@@ -162,6 +162,12 @@ fn escape_closes_it_wherever_the_keyboard_is() {
     type_into(&mut rt, "title", "Gym");
     press(&mut rt, Key::Escape);
     assert!(shown(&rt, &key("keep")), "a change made: it asks first");
+    // A field that never hears the keyboard left it is drawn from an empty one: its hint over
+    // what was typed.
+    assert!(!rt.state.half.editor.editor().unwrap().fields.title.focused);
+    press(&mut rt, Key::Enter);
+    press(&mut rt, Key::Text("nastics".to_owned()));
+    assert_eq!(draft(&rt).unwrap().event().title, "Gymnastics", "kept, and typed on");
 }
 
 #[test]

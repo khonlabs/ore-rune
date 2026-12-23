@@ -349,11 +349,12 @@ impl Panel {
         }
     }
 
-    /// The open editor's fields, for a field to edit.
+    /// The fields of the editor shown, for a field to edit: behind the question about its changes
+    /// too, which takes the keyboard from one of them.
     fn fields_mut(&mut self) -> &mut Fields {
         match &mut self.editing {
-            Editing::Open(editor) => &mut editor.fields,
-            Editing::Closed | Editing::Discarding { .. } => {
+            Editing::Open(editor) | Editing::Discarding { editor, .. } => &mut editor.fields,
+            Editing::Closed => {
                 self.nowhere = Fields::default();
                 &mut self.nowhere
             }
