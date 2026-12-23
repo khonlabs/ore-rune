@@ -78,7 +78,7 @@ pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals};
 use disk::{Disk, Source};
 use files::Files;
-pub(crate) use files::{Folders, listed};
+pub(crate) use files::Folders;
 pub(crate) use history::History;
 use history::{Change, ChangeId};
 use icon::Icon;

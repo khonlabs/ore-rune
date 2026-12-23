@@ -2,11 +2,11 @@
 //! to be sent later.
 
 use ore_core::{Draft, Timestamp, Typed, Unsendable, parse_typed};
+use ore_ui::format;
 
 use crate::asking::{Alert, Asking, ask, stop_asking};
 use crate::autosave::Effect;
 use crate::dock::{Composer, ComposerId, Stage};
-use crate::start::listed;
 use crate::writing::{Field, Writing};
 use crate::{ComposerHost, following};
 
@@ -180,7 +180,7 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
             Some(Alert { then, ..Alert::new("Couldn’t Send", "Add at least one recipient.") })
         }
         Err(Unsendable::Unreadable(entries)) => {
-            let message = format!("Check the recipient addresses: {}.", listed(&entries));
+            let message = format!("Check the recipient addresses: {}.", format::quoted(&entries));
             Some(Alert { then: first_unreadable(&writing.draft), ..Alert::new("Couldn’t Send", message) })
         }
     };

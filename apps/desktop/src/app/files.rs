@@ -42,6 +42,7 @@ use std::time::Instant;
 
 use ore_core::{Attachment, MessageId, OutgoingAttachment, Platform};
 use ore_feature_reader::{self as reader, FileState};
+use ore_ui::format;
 use rune::{FileDialogOptions, OpenPathError, Tx};
 
 pub(crate) use folders::Folders;
@@ -150,15 +151,10 @@ pub(super) fn because(said: &str, why: &str) -> String {
     if why.ends_with('.') { format!("{said}. {why}") } else { format!("{said}: {why}.") }
 }
 
-/// `names` as a sentence lists files: each in quotes, the first two of many.
-pub(crate) fn listed(names: &[String]) -> String {
-    let quoted = |names: &[String]| names.iter().map(|name| format!("“{name}”")).collect::<Vec<_>>().join(", ");
-    match names {
-        [] => String::new(),
-        [only] => quoted(std::slice::from_ref(only)),
-        [first @ .., last] if first.len() < 3 => format!("{} and “{last}”", quoted(first)),
-        [first, second, rest @ ..] => format!("“{first}”, “{second}” and {} others", rest.len()),
-    }
+/// What to tell the person of the files `names`, which Ore couldn't open, save or send on, as `doing`
+/// says, and `why`.
+pub(super) fn couldnt(doing: &str, names: &[impl AsRef<str>], why: &str) -> String {
+    because(&format!("Couldn’t {doing} {}", format::quoted(names)), why)
 }
 
 #[cfg(test)]
@@ -252,7 +248,7 @@ impl App {
             }
             // The person changed their mind.
             Ok(None) => {}
-            Err(err) => app.tell(because(&format!("Couldn’t save “{name}”"), &err.to_string())),
+            Err(err) => app.tell(couldnt("save", &[name], &err.to_string())),
         });
     }
 
@@ -363,7 +359,7 @@ impl App {
                 OpenPathError::Failed(why) => why,
                 other => other.to_string(),
             };
-            self.tell(because(&format!("Couldn’t open “{name}”"), &why));
+            self.tell(couldnt("open", &[name], &why));
         }
     }
 }

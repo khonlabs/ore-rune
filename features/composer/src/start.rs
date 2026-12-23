@@ -354,28 +354,13 @@ pub(crate) fn forward_incomplete(text_missing: bool, missing: &[String]) -> Opti
     let said = match (text_missing, missing.is_empty()) {
         (false, true) => return None,
         (true, true) => "The original message couldn’t be read in full, so only its preview is included.".to_owned(),
-        (false, false) => format!("Couldn’t attach {} from the original message.", listed(missing)),
+        (false, false) => format!("Couldn’t attach {} from the original message.", format::quoted(missing)),
         (true, false) => format!(
             "The original message couldn’t be read in full, so only its preview is included, and {} couldn’t be attached.",
-            listed(missing)
+            format::quoted(missing)
         ),
     };
     Some(Alert::new("Forward Incomplete", format!("{said} Check your connection, then forward it again.")))
-}
-
-/// The most names a sentence lists: more would hide what it has to say.
-const LISTED: usize = 5;
-
-/// `names`, each in quotes, as a sentence lists them: “a”, “b” and “c”, or, of many, the first and how
-/// many more.
-pub(crate) fn listed(names: &[String]) -> String {
-    let quoted = |names: &[String]| names.iter().map(|name| format!("“{name}”")).collect::<Vec<_>>().join(", ");
-    match names {
-        [] => String::new(),
-        [name] => quoted(std::slice::from_ref(name)),
-        [rest @ .., last] if names.len() <= LISTED => format!("{} and “{last}”", quoted(rest)),
-        _ => format!("{} and {} more", quoted(&names[..LISTED - 1]), names.len() - (LISTED - 1)),
-    }
 }
 
 fn original_unavailable() -> Alert {
@@ -407,7 +392,7 @@ fn draft_incomplete(missing: &[String]) -> Alert {
         "Draft Incomplete",
         format!(
             "Couldn’t open {}, so this is a copy of the draft without {it}. The draft itself stays in Drafts as it was.",
-            listed(missing)
+            format::quoted(missing)
         ),
     )
 }

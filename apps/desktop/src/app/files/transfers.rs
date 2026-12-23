@@ -16,7 +16,7 @@ use ore_feature_reader::FileState;
 
 use super::folders::Folders;
 use super::write::{Destination, Out};
-use super::{FileRef, because, listed};
+use super::{FileRef, couldnt};
 
 /// One open, save or print, from the person's asking until it opens or is where they chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -461,11 +461,6 @@ impl What {
             Self::Held(_) => Vec::new(),
         }
     }
-}
-
-/// What to tell the person of the files `names` that couldn't be opened, saved or printed.
-fn couldnt(doing: &str, names: &[String], why: &str) -> String {
-    because(&format!("Couldn’t {doing} {}", listed(names)), why)
 }
 
 #[cfg(test)]

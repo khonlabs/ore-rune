@@ -2,12 +2,12 @@
 //! on their way and the files being saved, what quitting now does to them, and the two ways out of
 //! the wait. Not quitting is the emphasised one: Return and Escape lose nothing.
 
-use ore_ui::{Scheme, space, widgets};
+use ore_ui::{Scheme, format, space, widgets};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Loader};
 
 use crate::App;
-use crate::app::{Unfinished, listed};
+use crate::app::Unfinished;
 
 pub(super) fn dialog(s: &App, scheme: &Scheme, layer: &mut Vec<El>) {
     if !s.quitting.is_saying() {
@@ -21,7 +21,7 @@ pub(super) fn dialog(s: &App, scheme: &Scheme, layer: &mut Vec<El>) {
         .gap(space::SM)
         .center_y()
         .child(Loader::new().size(space::MD).build(k))
-        .child(said(listed(&names)).shrink());
+        .child(said(format::quoted(&names)).shrink());
     let body = col().gap(space::SM).child(under_way).child(said(lost_by_quitting(&unfinished)));
     let footer = row()
         .gap(space::SM)

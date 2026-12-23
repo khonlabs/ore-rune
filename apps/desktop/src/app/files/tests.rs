@@ -26,15 +26,6 @@ fn demo(root: &Path) -> App {
     App::demo(Arc::new(FakeWeb::default()), Some(folders(root)))
 }
 
-#[test]
-fn several_files_are_listed_as_a_sentence_lists_them() {
-    let names: Vec<String> = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"].map(str::to_owned).into();
-    assert_eq!(listed(&names[..1]), "“a.pdf”");
-    assert_eq!(listed(&names[..2]), "“a.pdf” and “b.pdf”");
-    assert_eq!(listed(&names[..3]), "“a.pdf”, “b.pdf” and “c.pdf”");
-    assert_eq!(listed(&names), "“a.pdf”, “b.pdf” and 2 others");
-}
-
 /// The message in `scope` with the file `name`, and the file's part.
 fn with_file(store: &MailStore, scope: Scope, name: &str) -> (MessageId, String) {
     store

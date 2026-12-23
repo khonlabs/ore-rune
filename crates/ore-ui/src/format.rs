@@ -153,6 +153,24 @@ pub fn file_stamp(at: Timestamp) -> String {
     file_stamp_in(at, &zone())
 }
 
+/// The most names a sentence lists: more would hide what it has to say.
+const NAMES_LISTED: usize = 5;
+
+/// `names`, of files say, each in quotes, as a sentence lists them: “a”, “b” and “c”, or, of many, the
+/// first and how many more.
+pub fn quoted(names: &[impl AsRef<str>]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("“{}”", name.as_ref())).collect();
+    match quoted.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] if names.len() <= NAMES_LISTED => format!("{} and {last}", rest.join(", ")),
+        many => {
+            let (first, rest) = many.split_at(NAMES_LISTED - 1);
+            format!("{} and {} more", first.join(", "), rest.len())
+        }
+    }
+}
+
 /// A file's size as people read it, in decimal units: `512 bytes`, `88 KB`, `1.5 MB`, `12 MB`.
 /// Under ten of a unit above KB shows one decimal; everything else is whole.
 pub fn file_size(bytes: u64) -> String {

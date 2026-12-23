@@ -18,7 +18,6 @@ use crate::asking::{Alert, tell};
 use crate::dock::{ComposerId, Stage};
 use crate::leaving::go_on_closing;
 use crate::preparing::{self, Given};
-use crate::start::listed;
 
 pub(crate) mod coming;
 pub(crate) mod opening;
@@ -159,17 +158,18 @@ fn said(unattached: &[Unattached]) -> String {
     let left_out = |names: &[String]| if names.len() == 1 { "it isn’t attached" } else { "they aren’t attached" };
     let mut sentences = Vec::new();
     if !unreadable.is_empty() {
-        sentences.push(format!("Couldn’t read {}, so {}.", listed(&unreadable), left_out(&unreadable)));
+        sentences.push(format!("Couldn’t read {}, so {}.", format::quoted(&unreadable), left_out(&unreadable)));
     }
     match &folders[..] {
         [] => {}
         [folder] => sentences.push(format!("“{folder}” is a folder. Compress it, then attach the .zip.")),
-        _ => sentences.push(format!("{} are folders. Compress them, then attach the .zip files.", listed(&folders))),
+        _ => sentences
+            .push(format!("{} are folders. Compress them, then attach the .zip files.", format::quoted(&folders))),
     }
     if !too_large.is_empty() {
         sentences.push(format!(
             "{} would take the message past {}, the most any mail service takes, so {}.",
-            listed(&too_large),
+            format::quoted(&too_large),
             format::file_size(OutgoingMessage::MOST_FILES),
             left_out(&too_large)
         ));

@@ -255,15 +255,6 @@ fn a_reading_for_a_composer_that_has_closed_is_dropped() {
 }
 
 #[test]
-fn names_are_listed_as_a_sentence_lists_them() {
-    let names = |names: &[&str]| listed(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
-    assert_eq!(names(&[]), "");
-    assert_eq!(names(&["a"]), "“a”");
-    assert_eq!(names(&["a", "b"]), "“a” and “b”");
-    assert_eq!(names(&["a", "b", "c"]), "“a”, “b” and “c”");
-}
-
-#[test]
 fn a_forward_encloses_the_original_as_it_was_written_with_its_pictures() {
     let mut host = Host::new();
     let lunch = message(&host.store, "lunch@example.org");

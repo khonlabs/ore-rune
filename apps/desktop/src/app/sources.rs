@@ -13,7 +13,7 @@ use ore_feature_composer as composer;
 use rune::Tx;
 
 use super::App;
-use super::files::{Destination, Event as FileEvent, because};
+use super::files::{Destination, Event as FileEvent, couldnt};
 use super::sync::{Asked, Sourced};
 
 /// The sources asked for, each request waiting for its messages'.
@@ -121,7 +121,7 @@ impl Waiting {
         match self.wanted {
             Wanted::Save { to, name } => match got.into_iter().next() {
                 Some((_, Ok(data))) => vec![Effect::Save { name, data, to }],
-                Some((_, Err(why))) => vec![Effect::Tell(couldnt("download", &name, &why))],
+                Some((_, Err(why))) => vec![Effect::Tell(couldnt("download", &[name], &why))],
                 None => Vec::new(),
             },
             Wanted::Forward { names } => {
@@ -133,7 +133,7 @@ impl Waiting {
                             messages.push(message);
                             files.push(OutgoingAttachment { name, mime_type: "message/rfc822".to_owned(), data });
                         }
-                        Err(why) => effects.push(Effect::Tell(couldnt("forward", &name, &why))),
+                        Err(why) => effects.push(Effect::Tell(couldnt("forward", &[name], &why))),
                     }
                 }
                 if !files.is_empty() {
@@ -143,11 +143,6 @@ impl Waiting {
             }
         }
     }
-}
-
-/// What went wrong `doing` something to `name`, in a sentence.
-fn couldnt(doing: &str, name: &str, why: &str) -> String {
-    because(&format!("Couldn’t {doing} “{name}”"), why)
 }
 
 /// The file `subject`'s message is saved or forwarded as, which `is_taken` says no other has:
