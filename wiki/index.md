@@ -57,7 +57,8 @@
 
 ## Storage
 
-- [เมลบน disk](storage/database.md) — journal, SQLite schema, disk thread, ค้นใน body และการลบไม่ให้เหลือร่องรอย
+- [เมลบน disk](storage/database.md) — journal, SQLite, disk thread, ค้นใน body, Ore ตัวเดียวต่อไฟล์ และการลบไม่ให้เหลือร่องรอย
+- [schema ของไฟล์เมล](storage/schema.md) — แต่ละตารางและ column เก็บอะไร มาจาก migration ไหน และทำไม
 
 ## Writing
 

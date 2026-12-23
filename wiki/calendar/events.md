@@ -9,7 +9,7 @@ sources:
 
 domain ของปฏิทินแยกจากเมล (crate ของตัวเอง ใช้ `ore-core` แค่ `AccountId`) เพราะคนละเรื่องกันทั้งข้อมูลและกฎ: ไม่มี UI,
 disk, network หรือนาฬิกา (เวลา "ตอนนี้" เป็น argument เสมอ) feature ใช้ได้ (เหมือน `ore-core`). disk ของปฏิทินอยู่ใน
-`ore-store` (V13, ดู [เมลบน disk](../storage/database.md)) ส่วนสิ่งที่ขอ service อยู่ใน `ore-sync` (ดู [Sync ปฏิทิน](sync.md))
+`ore-store` (V13, ดู [schema ของไฟล์เมล](../storage/schema.md)) ส่วนสิ่งที่ขอ service อยู่ใน `ore-sync` (ดู [Sync ปฏิทิน](sync.md))
 
 - **ตัวตน** — `CalendarId` เป็นเลขที่ store ให้ (id ของ service อยู่ใน `Calendar.remote`); `EventId { calendar, event,
   instance }` ใช้ทั้งกับแถวและ occurrence: `event` คือ id ของ event เดี่ยวหรือของ series, `instance` คือที่ที่ series วาง

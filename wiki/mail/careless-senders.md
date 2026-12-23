@@ -31,7 +31,7 @@ Ore คือ **ไม่มี part ไหนหายไปโดยไม่�
   จึงใช้ part แรกที่เป็นหน้าได้
 - **ของใน `related` ที่ไม่มี Content-ID** — HTML อ้างถึงไม่ได้ จึงเป็นไฟล์ตั้งแต่ตอน list ไม่ต้องรออ่าน HTML
 - **รูปของหน้าที่ส่งเป็น `attachment`** — nodemailer 6 ทำอย่างนี้กับทุกรูปที่ฝัง. ก่อนอ่าน HTML มันเป็นไฟล์ อ่านแล้วจึงรู้ว่าหน้าแสดงมัน
-  และไม่ list ([`Attachments::Read`](../storage/database.md))
+  และไม่ list ([`Attachments::Read`](../storage/schema.md))
 - **`multipart/appledouble`** (Mac, RFC 1740) — ไฟล์เดียวในสองครึ่งชื่อเดียวกัน ครึ่ง `application/applefile` เปิดที่ไหนไม่ได้นอกจาก Mac
   รุ่นเก่า จึงไม่ list
 - **text ที่ทุก part มีชื่อ** — โค้ดที่ตั้งชื่อให้ทุก part (`setFileName` ของ JavaMail). text ที่มีชื่อคือไฟล์ เว้นแต่ทั้งเมลไม่มีข้อความอื่น: อ่านทั้ง
