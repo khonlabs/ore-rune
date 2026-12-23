@@ -1,7 +1,7 @@
 use ore_core::{
     Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, DraftVersion, Hold, MailIntent, MailStore,
     MailboxRole, MessageId, Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, SavedCopy,
-    Stage, SyncScope, Timestamp, Upload, Work, fixture,
+    Stage, SyncScope, Timestamp, Upload, UploadTry, Work, fixture,
 };
 
 use crate::tests::{HOME, as_left_by, delete_forever, header, remote, saved, synced};
@@ -75,6 +75,11 @@ fn uploading() -> (MailStore, MessageId, MessageId) {
     store.claim_saves(HOME, at(5));
     let two = save(&mut store, "D-2", 10);
     (store, one, two)
+}
+
+/// A try at uploading HOME's draft "D-1", by the Message-ID its copy went with.
+fn tried(message_id: &str) -> UploadTry {
+    UploadTry { account: HOME, draft: DraftId::new("D-1"), message_id: message_id.to_owned() }
 }
 
 fn rows(db: &Database, table: &str) -> i64 {
@@ -254,7 +259,8 @@ fn a_draft_whose_upload_may_have_left_a_copy_is_remembered_until_none_may_have()
     let changes = store.take_changes();
     db.save(&changes).unwrap();
     let loaded = db.load().unwrap();
-    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))], "gone since, its answer is yet to come");
+    let message_id = fixture::stamp(at(0)).message_id("me@home.example");
+    assert_eq!(loaded.strays, [(tried(&message_id), at(5))], "gone since, its answer is yet to come");
     assert_eq!(loaded.strays, saved(&changes).strays);
 
     let mut store = MailStore::restore(loaded).unwrap();
@@ -272,7 +278,31 @@ fn a_file_from_before_strays_were_kept_takes_those_its_uploads_may_have_left() {
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     as_left_by(&path, 32);
     let loaded = Database::open(&path).unwrap().load().unwrap();
-    assert_eq!(loaded.strays, vec![(HOME, DraftId::new("D-1"), at(5))]);
+    assert_eq!(loaded.strays, [(tried(""), at(5))]);
+}
+
+/// Of a draft with one row for all its tries, the last alone is known, and not by which Message-ID.
+#[test]
+fn a_file_from_before_each_try_was_told_apart_keeps_what_it_knew_to_be_in_doubt() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, _, _) = uploading();
+    store.discard_draft(&DraftId::new("D-2"), None, at(11));
+    store.lose_answers(HOME, at(12));
+    assert_eq!(store.claim_saves(HOME, at(60)).len(), 1);
+    let mut db = Database::open(&path).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "stray"), 2, "each try's");
+    drop(db);
+    as_left_by(&path, 35);
+
+    let mut db = Database::open(&path).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.strays, [(tried(""), at(60))]);
+    let mut store = MailStore::restore(loaded).unwrap();
+    store.settle_strays(HOME, &SyncScope::Account, at(4_000));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "stray"), 0);
 }
 
 #[test]

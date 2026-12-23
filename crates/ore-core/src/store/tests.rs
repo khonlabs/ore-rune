@@ -796,7 +796,7 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
         doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), deletion.clone())).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
-        strays: changes.strays().map(|(account, draft, since)| (account, draft.clone(), since)).collect(),
+        strays: changes.strays().map(|(upload, since)| (upload.clone(), since)).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
         mutes: changes.messages().filter(|m| changes.muted(m.id)).map(|m| m.id).collect(),

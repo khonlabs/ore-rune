@@ -63,8 +63,8 @@ sources:
     (`leave_unfiled`): server มีอยู่แล้ว
   - flag ที่ server ของ account อาจไม่บอกแม้เมลมี (`Provider::flags_unsaid`: ตอบแล้ว/ส่งต่อแล้ว บน Gmail และ Outlook) คงอยู่ตามที่ Ore มี ไม่ว่า server
     พูดถึง flag มาทางไหน (upsert, `flags`, `changed`): ใส่ที่เดียวใน `show_server_state`
-  - สำเนาของ draft ที่เขียนที่นี่ (`Header::draft_id` จาก `X-Ore-Draft-ID`, `drafts_copy` → `DraftsCopy`) — ชื่อใหม่ใน Drafts ที่ draft id
-    ตรงกับ draft ของ account นี้: `Of` = เป็นสำเนาของมัน (draft ยังไม่มีสำเนา หรือสำเนาหายในชุดเดียวกัน ขณะ upload ที่ไม่รู้ผลเดินทางอยู่),
+  - สำเนาของ draft ที่เขียนที่นี่ (`Header::draft_id` จาก `X-Ore-Draft-ID` และ upload ที่สงสัย, `drafts_copy` → `DraftsCopy`) — ชื่อใหม่ใน Drafts
+    ที่เป็นของ draft ของ account นี้: `Of` = เป็นสำเนาของมัน (draft ยังไม่มีสำเนา หรือสำเนาหายในชุดเดียวกัน ขณะ upload ที่ไม่รู้ผลเดินทางอยู่),
     `Stray` = สำเนาที่ upload อาจทิ้งไว้โดย Ore ไม่รู้ชื่อ (ข้างล่าง) → ถูกปล่อย (`LettingGo`) ไม่กลับมาเป็น draft ของเมลที่ส่งหรือทิ้งแล้ว,
     `Apart` = draft ที่เขียนบนเครื่องอื่นหรือแก้ที่อื่น → เป็นเมลของตัวเอง ไม่มีฝั่งไหน
     ถูกลบทิ้ง; ที่ mailbox อื่น (draft ที่ถูกทิ้งลง Trash หรือส่งไปแล้วที่อื่น) เป็นเมลธรรมดา. ระหว่าง upload draft ที่นี่ชนะ: ชื่อที่รู้จักมาอีกครั้งยังเป็นของ
@@ -109,11 +109,16 @@ sources:
 ## สำเนา draft ที่ upload ทิ้งไว้ (`store/strays.rs`)
 
 upload ที่แจกไปแล้วอาจถึง server ไม่ว่าคำตอบจะมาหรือไม่ (connection หลุด, server ล้มหลังเก็บ, Ore ปิด) และ draft อาจถูกส่งหรือทิ้งไป
-แล้วเมื่อสำเนานั้นถูก list. `servers.strays` จึงจำ account + draft id ตั้งแต่ upload ถูกแจก ลง disk ด้วย (`stray`, V33):
+แล้วเมื่อสำเนานั้นถูก list. `servers.strays` จึงจำ upload *แต่ละครั้ง* (`UploadTry`: account, draft id, Message-ID ที่ครั้งนั้นใช้คนเดียว: `DraftSave::stamp_of_try`)
+ตั้งแต่ถูกแจก ลง disk ด้วย (`stray`):
 
-- `Awaited { since }` — upload แรกที่กำลังไป: `Saved` บอกชื่อสำเนาแล้ว หรือ `Refused` ว่าไม่มี → ลืม
-- `InDoubt { since }` — มี upload ที่ไม่เคยได้คำตอบ (`Later`, `lose_answers`, Ore ปิดก่อน): ครั้งถัดไปได้คำตอบก็ยังไม่ลืม เพราะแต่ละครั้งอาจ
+- `Awaited { since }` — กำลังไป: `Saved` บอกชื่อสำเนาแล้ว หรือ `Refused` ว่าไม่มี → ลืม
+- `InDoubt { since }` — ไม่เคยได้คำตอบ (`Later`, `lose_answers`, Ore ปิดก่อน): ครั้งถัดไปได้คำตอบก็ยังไม่ลืม เพราะแต่ละครั้งอาจ
   ทิ้งไว้ฉบับหนึ่ง. ลืมเมื่อ Drafts (หรือทั้ง account) ถูกอ่านถึงปัจจุบันหลังจากนั้นหนึ่งชั่วโมง (`settle_strays`, `Syncing::finished` เรียก): ถ้ามี
   สำเนามันถูก list ไปแล้ว. นับจากการอ่านไม่ใช่จากปฏิทินอย่างเดียว — ปิด Ore ไปสองเดือนสำเนาก็ยังถูกจำได้ และตารางไม่โตเพราะทุกแถวจบที่การอ่าน
 - เลยจากนั้น สำเนาที่ถือ draft id เดียวกันคือฉบับที่แก้ที่อื่น ไม่ถูกลบ — เหตุที่ไม่จำไว้นาน ๆ เผื่อไว้: ลบงานของผู้ใช้แย่กว่ามี draft ซ้ำ.
   draft ของ Ore เครื่องอื่นไม่มีทางถูกนับเป็นของที่นี่: take up แล้วได้ draft id ใหม่ (`Draft::take_up`) id หนึ่งจึงเป็นของเครื่องเดียว
+- รู้จักสำเนาจากอะไร (`strayed`) — server ที่ให้ชื่อใหม่เมื่อ draft เปลี่ยน: draft id. server ที่แก้ในที่ (Outlook): Message-ID ของครั้งที่สงสัยเท่านั้น เพราะ draft id
+  ติดอยู่กับสำเนาที่ถูกเขียนต่อที่อื่นซึ่ง Ore ปล่อยไว้แล้วลืมชื่อ (`Elsewhere`) ถ้าดู draft id มันจะถูกลบในฐานะของตกค้างของ upload อื่น; และ Exchange อาจไม่เก็บ draft id เลย
+  ([header `X-` ถูกจำเมื่อเมลถูกส่งถึงเท่านั้น](https://learn.microsoft.com/en-us/exchange/client-developer/exchange-web-services/how-to-provision-x-headers-by-using-ews-in-exchange)).
+  ถ้า server เปลี่ยน Message-ID ด้วย → เหลือ draft ซ้ำหนึ่งฉบับ ไม่มีอะไรหาย. ที่ยังพลาดได้: สำเนาที่คำตอบหายแล้วถูกเขียนต่อที่อื่นก่อน Ore เห็นมันครั้งแรก ยังนับเป็นของ Ore

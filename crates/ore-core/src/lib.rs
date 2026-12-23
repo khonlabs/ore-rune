@@ -94,5 +94,5 @@ pub use store::{
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;
 pub use unsubscribe::Unsubscribe;
-pub use upload::{DraftSave, Hold, RefusedDraft, SaveOutcome, SavedCopy, Upload};
+pub use upload::{DraftSave, Hold, RefusedDraft, SaveOutcome, SavedCopy, Upload, UploadTry};
 pub use weight::{LimitSetBy, MessageLimit};

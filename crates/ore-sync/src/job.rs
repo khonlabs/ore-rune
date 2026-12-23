@@ -408,7 +408,7 @@ fn in_turn<T, R>(
 /// How the server answers the upload of `save`, built here as its copy; a failure only when it
 /// stops everything.
 fn save_reply(session: &mut dyn Session, save: &DraftSave) -> Result<SaveReply, ServerError> {
-    match session.save_draft(save, &build(&save.copy, Purpose::Draft, save.stamp)) {
+    match session.save_draft(save, &build(&save.copy, Purpose::Draft, save.stamp_of_try())) {
         Ok(copy) => Ok(SaveReply::Saved(copy)),
         Err(error) if error.stops_all() => Err(error),
         Err(error) if may_yet_be_read(&error, save.tries) => Ok(SaveReply::Later),

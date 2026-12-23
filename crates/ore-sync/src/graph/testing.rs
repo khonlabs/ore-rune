@@ -78,6 +78,8 @@ struct State {
     at_once: Option<usize>,
     /// MAPI properties can be set on drafts only.
     only_drafts_properties: bool,
+    /// What Exchange drops of a draft as it is made.
+    drops: Vec<Dropped>,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -92,6 +94,15 @@ struct Folder {
     hidden: bool,
     /// It is a search folder: it lists what a search finds, and holds nothing.
     searches: bool,
+}
+
+/// A header of a draft made from MIME that Exchange may not keep: Microsoft doesn't say of either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dropped {
+    /// `X-Ore-Draft-ID`, as one it keeps of mail that was delivered alone.
+    DraftId,
+    /// Its Message-ID, for one of its own.
+    MessageId,
 }
 
 /// A message as Graph keeps it.
@@ -189,6 +200,7 @@ impl Graph {
             failures: Vec::new(),
             at_once: None,
             only_drafts_properties: false,
+            drops: Vec::new(),
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -335,6 +347,11 @@ impl Graph {
     /// doesn't.
     pub fn keep_properties_of_drafts_only(&self) {
         self.lock().only_drafts_properties = true;
+    }
+
+    /// Has every draft made from now on lose what `dropped` names.
+    pub fn drop_of_drafts(&self, dropped: &[Dropped]) {
+        self.lock().drops = dropped.to_vec();
     }
 
     pub fn source_of(&self, id: &str) -> Option<Vec<u8>> {

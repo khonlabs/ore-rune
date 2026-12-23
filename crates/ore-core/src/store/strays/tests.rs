@@ -1,6 +1,9 @@
-use crate::store::sync::tests::{HOME, WORK, at, header, inbox, listed, name, named, reference, upserts};
+use crate::store::sync::tests::{HOME, WORK, at, header, home_listing, inbox, listed, name, named, reference, upserts};
 use crate::store::tests::saved;
-use crate::{Draft, DraftId, Flags, Header, MailStore, Prefill, SaveOutcome, SyncScope, fixture};
+use crate::{
+    Account, Directory, Draft, DraftId, DraftSave, Flags, Header, MailStore, Outcome, Prefill, Provider, SaveOutcome,
+    SyncScope, UploadTry, Work, fixture,
+};
 
 fn drafts() -> SyncScope {
     SyncScope::Mailbox(name("Drafts"))
@@ -15,6 +18,12 @@ fn in_doubt() -> MailStore {
     store.discard_draft(&DraftId::new("D-1"), None, at(6));
     store.answer_save(&save, SaveOutcome::Later, at(6));
     store
+}
+
+/// The try whose answer was lost [`in_doubt`].
+fn lost() -> UploadTry {
+    let message_id = fixture::stamp(at(0)).message_id("me@home.example");
+    UploadTry { account: HOME, draft: DraftId::new("D-1"), message_id }
 }
 
 /// Whether a copy of "D-1" the server lists in HOME's Drafts shows here.
@@ -41,7 +50,7 @@ fn a_copy_with_the_drafts_id_was_written_elsewhere_once_drafts_was_read_long_eno
     for (store, scope) in [(&mut store, drafts()), (&mut whole, SyncScope::Account)] {
         store.take_changes();
         store.settle_strays(HOME, &scope, at(3_606));
-        assert_eq!(store.take_changes().no_strays().collect::<Vec<_>>(), [(HOME, &DraftId::new("D-1"))]);
+        assert_eq!(store.take_changes().no_strays().collect::<Vec<_>>(), [&lost()]);
         assert!(shows_a_copy(store), "{scope:?}");
     }
 }
@@ -63,15 +72,95 @@ fn an_account_removed_takes_what_was_in_doubt_with_it() {
     store.take_changes();
     store.remove_account(HOME).unwrap();
     let changes = store.take_changes();
-    assert_eq!(changes.no_strays().collect::<Vec<_>>(), [(HOME, &DraftId::new("D-1"))]);
+    assert_eq!(changes.no_strays().collect::<Vec<_>>(), [&lost()]);
 }
 
 #[test]
 fn what_is_in_doubt_is_so_for_an_account_that_is_here() {
     let mut kept = saved(&in_doubt().take_changes());
-    assert_eq!(kept.strays, [(HOME, DraftId::new("D-1"), at(6))]);
+    assert_eq!(kept.strays, [(lost(), at(6))]);
     assert!(!shows_a_copy(&mut MailStore::restore(kept.clone()).unwrap()));
     kept.accounts.retain(|(account, _)| account.id != HOME);
     kept.progress.clear();
     assert!(MailStore::restore(kept).is_err());
+}
+
+/// HOME on a server that changes drafts in place, "D-1" written there and `tries` tries at uploading it
+/// lost, each a day after the last: the next try, handed out.
+fn in_place(tries: i64) -> (MailStore, DraftSave) {
+    let mut store = MailStore::new();
+    let outlook = Account::new(HOME, Provider::Microsoft(Directory::Personal), "me@home.example", "Me");
+    store.add_account(outlook, Vec::new()).unwrap();
+    store.replace_mailboxes(HOME, home_listing()).unwrap();
+    let draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(HOME).unwrap());
+    store.save_draft(draft, None, fixture::stamp(at(0))).unwrap();
+    for day in 1..=tries {
+        let lost = store.claim_saves(HOME, at(day * 86_400)).remove(0);
+        store.answer_save(&lost, SaveOutcome::Later, at(day * 86_400));
+    }
+    let next = store.claim_saves(HOME, at((tries + 1) * 86_400)).remove(0);
+    (store, next)
+}
+
+/// The copy `reference` a try sent with `message_id` left in Drafts, with the draft's id where its
+/// server keeps that.
+fn copy_of(try_reference: &str, message_id: &str, names_draft: bool) -> Header {
+    Header {
+        flags: Flags::SEEN.union(Flags::DRAFT),
+        message_id: Some(format!("<{message_id}>")),
+        draft_id: names_draft.then(|| DraftId::new("D-1")),
+        ..header(try_reference, &["Drafts"], 5)
+    }
+}
+
+fn message_id_of(save: &DraftSave) -> String {
+    save.stamp_of_try().message_id(&save.copy.from.email)
+}
+
+#[test]
+fn where_drafts_change_in_place_a_copy_is_known_by_the_try_that_left_it() {
+    for names_draft in [true, false] {
+        let (mut store, second) = in_place(1);
+        let first = DraftSave { tries: 1, ..second.clone() };
+        assert_ne!(message_id_of(&first), message_id_of(&second));
+        store.answer_save(&second, SaveOutcome::Saved(reference("D2").into()), at(200_000));
+
+        let left = copy_of("D1", &message_id_of(&first), names_draft);
+        store.apply_changes(HOME, upserts(drafts(), vec![left])).unwrap();
+        assert_eq!(store.message_named(HOME, &reference("D1")), None, "a try's that was lost: {names_draft}");
+        let calls = store.claim(HOME, at(200_000));
+        assert_eq!(
+            calls.iter().map(|call| (&call.work, &call.references[..])).collect::<Vec<_>>(),
+            [(&Work::LetGo(None), &[reference("D1")][..])]
+        );
+    }
+}
+
+/// Written on elsewhere, it keeps the draft's id and its own Message-ID, and is one no more.
+#[test]
+fn where_drafts_change_in_place_a_copy_whose_try_was_answered_is_no_stray_while_another_is_in_doubt() {
+    let (mut store, second) = in_place(1);
+    store.answer_save(&second, SaveOutcome::Saved(reference("D2").into()), at(200_000));
+    store.discard_draft(&DraftId::new("D-1"), None, at(200_001));
+    let let_go = store.claim(HOME, at(200_001)).remove(0);
+    store.answer(&let_go, Outcome::Elsewhere, at(200_002));
+
+    let written_on = copy_of("D2", &message_id_of(&second), true);
+    store.apply_changes(HOME, upserts(drafts(), vec![written_on])).unwrap();
+    assert!(store.message_named(HOME, &reference("D2")).is_some());
+    assert_eq!(store.claim(HOME, at(300_000)), []);
+}
+
+#[test]
+fn a_try_yet_to_be_answered_got_there_when_its_copy_is_listed() {
+    for names_draft in [true, false] {
+        let (mut store, first) = in_place(0);
+        let there = copy_of("D1", &message_id_of(&first), names_draft);
+        store.apply_changes(HOME, upserts(drafts(), vec![there])).unwrap();
+        let id = named(&store, HOME, "D1");
+        assert_eq!(store.draft(id).map(|draft| &draft.id), Some(&DraftId::new("D-1")), "{names_draft}");
+        store.answer_save(&first, SaveOutcome::Saved(reference("D1").into()), at(86_401));
+        assert_eq!(store.upload(id), None);
+        assert_eq!(store.claim(HOME, at(90_000)), [], "it is the draft's copy");
+    }
 }

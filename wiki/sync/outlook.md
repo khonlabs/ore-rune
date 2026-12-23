@@ -40,7 +40,7 @@ sources:
     หายไป (`Refused` แล้ว folder ถูก list ใหม่พร้อมการอ่านกลับ), ไม่อยู่ → `Gone`; `Refile::To` ต้องมี folder เดียว, label → `Refused`;
     `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้งเดียว. `LetGo` อ่านสำเนาทั้งฉบับก่อน: ไม่ใช่ draft แล้วหรือพูดอย่างอื่น → `Elsewhere` ไม่ลบ; ยังเป็นของ Ore → `DELETE`
     ธรรมดา ซึ่งยังกู้ได้จาก Recoverable Items เผื่อมีใครเขียนต่อระหว่างอ่านกับลบ. draft ที่เขียนที่นี่ = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
-    (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
+    (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม [Message-ID ของครั้งนั้น](server-copy.md))
   - ตอบแล้ว/ส่งต่อแล้ว — Outlook ไม่มี field ให้ แต่เก็บสิ่งที่ทำกับเมล *ล่าสุด* อย่างเดียวเป็น `Integer 0x1081`
     ([MS-OXOMSG](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxomsg/87a8b6b8-59a4-4859-9dcd-8b0f36e3d729): 102 ตอบ,
     103 ตอบทุกคน, 104 ส่งต่อ) กับ icon ที่ `0x1080` (261, 262). อ่านพร้อม property อื่นตอน list และอ่านตาม id; delta ขอไม่ได้ จึงไม่พูดถึง. ที่ไม่ได้บอกไม่ใช่ "ไม่ได้ตอบ"
@@ -75,4 +75,5 @@ sources:
     (`SyncScope::Mailbox`); folder ที่หายทำให้ list folder ใหม่ในการถามครั้งถัดไป; หยุดก่อนเริ่ม → ไม่ถามอะไร
   - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http` ที่ **ไม่ใจดีกว่าของจริง**: delta ไม่บอกการเปลี่ยนของ field ที่ไม่ได้ขอ, อ่านแล้ว/ยังไม่อ่านมาแค่ `{id, isRead}`,
     เมลที่ออกแล้วกลับมามาแค่ `@removed`, เวลาเป็นวินาทีเต็ม, เมลที่ลบถาวรยังตอบตาม id อยู่ใน folder ที่ไม่มีรายการไหนบอก, batch ปัดส่วนที่เกิน. test ที่ผ่านกับของปลอมที่ใจดี
-    เคยซ่อนบัคห้าตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`)
+    เคยซ่อนบัคห้าตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`).
+    ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง

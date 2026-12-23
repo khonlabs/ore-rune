@@ -382,7 +382,7 @@ impl MailStore {
     }
 
     /// What the message `header` describes, filed in `mailboxes`, is to the drafts written here, by
-    /// its name and by the draft's id its copies carry. `vanished` are the messages the server says
+    /// its name and by what its copies carry ([`strays`](super::strays)). `vanished` are the messages the server says
     /// are gone along with it.
     fn drafts_copy(
         &self,
@@ -404,8 +404,9 @@ impl MailStore {
         }
         let drafts = self.mailbox_with_role(account, MailboxRole::Drafts).map(|drafts| drafts.id);
         let in_drafts = drafts.is_some_and(|drafts| mailboxes.contains(&drafts));
-        let Some(draft) = header.draft_id.as_ref().filter(|_| in_drafts) else { return DraftsCopy::Apart };
-        let in_doubt = self.may_have_strayed(account, draft);
+        let strayed = self.strayed(account, header);
+        let in_doubt = strayed.is_some();
+        let Some(draft) = strayed.or(header.draft_id.as_ref()).filter(|_| in_drafts) else { return DraftsCopy::Apart };
         let stray = if in_doubt { DraftsCopy::Stray } else { DraftsCopy::Apart };
         let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
         let Some(id) = own else { return stray };

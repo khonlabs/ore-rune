@@ -52,10 +52,10 @@ impl MailStore {
     /// saved for a draft that moved to another account, whose own upload is another server's to
     /// answer.
     pub fn answer_save(&mut self, save: &DraftSave, outcome: SaveOutcome, now: Timestamp) {
-        if let Some(draft) = save.copy.draft.clone() {
+        if let Some(upload) = save.as_try() {
             match &outcome {
-                SaveOutcome::Saved(_) | SaveOutcome::Refused(_) => self.upload_answered((save.account, draft)),
-                SaveOutcome::Later => self.upload_lost((save.account, draft), now),
+                SaveOutcome::Saved(_) | SaveOutcome::Refused(_) => self.upload_answered(upload),
+                SaveOutcome::Later => self.upload_lost(upload, now),
             }
         }
         let stayed = self.messages.get(&save.message).is_some_and(|message| message.account == save.account);
@@ -181,8 +181,9 @@ impl MailStore {
             flags: message.flags,
             tries: stage.tries(),
         };
-        let key = (account, draft.id.clone());
-        self.await_upload(key, now);
+        if let Some(upload) = save.as_try() {
+            self.await_upload(upload, now);
+        }
         self.set_upload(id, Upload::Going { stamp, hold: hold.handed_out(now), stage });
         Some(save)
     }

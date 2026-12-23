@@ -8,7 +8,7 @@
 
 use ore_core::{
     AccountId, Change, Changes, Deletion, DraftId, DraftVersion, Flags, Hold, MailboxId, MessageId, Refile, RemoteRef,
-    Request, Stage, Stamp, Timestamp, Upload,
+    Request, Stage, Stamp, Timestamp, Upload, UploadTry,
 };
 use rusqlite::{Connection, Transaction, params};
 
@@ -55,16 +55,16 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
         tx.prepare_cached("DELETE FROM doomed WHERE account = ?1 AND name = ?2")?
             .execute(params![key(account.0)?, reference.as_str()])?;
     }
-    for (account, draft, since) in changes.strays() {
+    for (UploadTry { account, draft, message_id }, since) in changes.strays() {
         tx.prepare_cached(
-            "INSERT INTO stray (account, draft, since) VALUES (?1, ?2, ?3)
-             ON CONFLICT (account, draft) DO UPDATE SET since = ?3",
+            "INSERT INTO stray (account, draft, message_id, since) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (account, draft, message_id) DO UPDATE SET since = ?4",
         )?
-        .execute(params![key(account.0)?, draft.as_str(), micros(since)])?;
+        .execute(params![key(account.0)?, draft.as_str(), message_id, micros(since)])?;
     }
-    for (account, draft) in changes.no_strays() {
-        tx.prepare_cached("DELETE FROM stray WHERE account = ?1 AND draft = ?2")?
-            .execute(params![key(account.0)?, draft.as_str()])?;
+    for UploadTry { account, draft, message_id } in changes.no_strays() {
+        tx.prepare_cached("DELETE FROM stray WHERE account = ?1 AND draft = ?2 AND message_id = ?3")?
+            .execute(params![key(account.0)?, draft.as_str(), message_id])?;
     }
     Ok(())
 }
@@ -224,14 +224,16 @@ pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRe
     Ok(doomed)
 }
 
-/// The drafts whose uploads may have left a copy on their account's server that Ore wasn't told of,
-/// each with when the last went.
-pub(crate) fn strays(connection: &Connection) -> Result<Vec<(AccountId, DraftId, Timestamp)>, Error> {
+/// The uploads that may have left a copy on their account's server that Ore wasn't told of, each with
+/// when it went or was lost.
+pub(crate) fn strays(connection: &Connection) -> Result<Vec<(UploadTry, Timestamp)>, Error> {
     let mut strays = Vec::new();
-    let mut statement = connection.prepare("SELECT account, draft, since FROM stray ORDER BY account, draft")?;
+    let mut statement = connection
+        .prepare("SELECT account, draft, message_id, since FROM stray ORDER BY account, draft, message_id")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        strays.push((AccountId(id(row.get(0)?)?), DraftId::new(row.get::<_, String>(1)?), timestamp(row.get(2)?)?));
+        let (account, draft) = (AccountId(id(row.get(0)?)?), DraftId::new(row.get::<_, String>(1)?));
+        strays.push((UploadTry { account, draft, message_id: row.get(2)? }, timestamp(row.get(3)?)?));
     }
     Ok(strays)
 }

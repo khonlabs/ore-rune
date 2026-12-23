@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{is_as_known, read_whole};
 use crate::graph::testing::in_step::{ACCOUNT, InStep};
-use crate::graph::testing::{Failure, Graph, account};
+use crate::graph::testing::{Dropped, Failure, Graph, account};
 
 /// Has draft `id` say `text` where it said `was`, as written on in Outlook on another device.
 fn write_on(graph: &Graph, id: &str, was: &str, text: &str) {
@@ -214,4 +214,93 @@ fn a_draft_sent_elsewhere_that_cant_be_read_back_yet_comes_once_it_can() {
     ore.refresh();
     assert!(ore.is_in(&draft, "f-sentitems"));
     assert_eq!(ore.store.pending_work(ACCOUNT).changes, 0);
+}
+
+/// Every way Exchange may keep the headers of a draft it makes.
+const KEPT: [&[Dropped]; 4] =
+    [&[], &[Dropped::DraftId], &[Dropped::MessageId], &[Dropped::DraftId, Dropped::MessageId]];
+
+/// The next draft made is made, but Ore isn't told.
+fn lose_an_answer(graph: &Graph) {
+    let lost = Failure::cut_off(FetchError::Unanswered("reset".to_owned()));
+    graph.fail(lost.by(Method::Post).at("/mailFolders").though_done().times(1));
+}
+
+#[test]
+fn a_draft_stays_the_one_written_here_whatever_of_its_headers_outlook_keeps() {
+    for dropped in KEPT {
+        let graph = Graph::new();
+        graph.drop_of_drafts(dropped);
+        let (mut ore, draft) = uploaded(&graph, "Friday?");
+        ore.refresh();
+        assert_eq!(ore.drafts(), named(&[(&draft, "Friday?")]), "{dropped:?}");
+        ore.writes("Friday at noon?");
+        ore.hands_over();
+        ore.refresh();
+        let [draft] = graph.ids_in("f-drafts").try_into().unwrap();
+        assert_eq!(ore.drafts(), named(&[(&draft, "Friday at noon?")]), "{dropped:?}");
+        assert!(ore.store.draft(ore.id(&draft).unwrap()).is_some(), "{dropped:?}: with all Ore knows of it");
+    }
+}
+
+#[test]
+fn a_draft_uploaded_without_an_answer_is_there_once_in_the_end() {
+    for dropped in KEPT {
+        let graph = Graph::new();
+        graph.drop_of_drafts(dropped);
+        let mut ore = InStep::with(&graph);
+        ore.writes("Friday?");
+        lose_an_answer(&graph);
+        ore.hands_over();
+        assert_eq!(graph.ids_in("f-drafts").len(), 1);
+        ore.refresh();
+        ore.now += SignedDuration::from_mins(1);
+        ore.wake();
+        ore.refresh();
+        // Under a Message-ID Ore never gave it, nothing tells it from one written elsewhere: it stays.
+        let once = if dropped.contains(&Dropped::MessageId) { 2 } else { 1 };
+        assert_eq!(graph.ids_in("f-drafts").len(), once, "{dropped:?}");
+        assert_eq!(ore.drafts().len(), once, "{dropped:?}");
+        let id = ore.store.draft_message(&DraftId::new("D-1")).unwrap();
+        assert!(ore.store.server_copy(id).is_some_and(|_| ore.store.upload(id).is_none()), "{dropped:?}");
+    }
+}
+
+#[test]
+fn a_draft_thrown_away_whose_upload_was_never_answered_doesnt_come_back() {
+    for dropped in [&[][..], &[Dropped::DraftId]] {
+        let graph = Graph::new();
+        graph.drop_of_drafts(dropped);
+        let mut ore = InStep::with(&graph);
+        ore.writes("Friday?");
+        lose_an_answer(&graph);
+        ore.hands_over();
+        ore.store.discard_draft(&DraftId::new("D-1"), None, ore.now);
+        ore.refresh();
+        assert_eq!((ore.drafts(), graph.ids_in("f-drafts")), (vec![], vec![]), "{dropped:?}");
+    }
+}
+
+/// The copy written on elsewhere, let be, carries the draft's id still while an upload before it is in
+/// doubt.
+#[test]
+fn a_draft_written_on_elsewhere_is_never_taken_for_what_a_lost_upload_left() {
+    let graph = Graph::new();
+    let mut ore = InStep::with(&graph);
+    ore.writes("Friday?");
+    lose_an_answer(&graph);
+    ore.hands_over();
+    ore.now += SignedDuration::from_mins(1);
+    ore.wake();
+    ore.refresh();
+    let [draft] = graph.ids_in("f-drafts").try_into().unwrap();
+
+    write_on(&graph, &draft, "Friday?", "Saturday?");
+    ore.writes("Friday at noon?");
+    ore.hands_over();
+    ore.refresh();
+    let said: Vec<String> = ore.drafts().into_iter().map(|(_, text)| text).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said.contains(&"Saturday?".to_owned()) && said.contains(&"Friday at noon?".to_owned()), "{said:?}");
+    assert_eq!(graph.ids_in("f-drafts").len(), 2);
 }

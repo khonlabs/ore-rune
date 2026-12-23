@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use super::MailStore;
 use super::journal::{AccountRecord, Changes, Journal, MessageRecord, OutboxRecord};
 use crate::{
-    Account, AccountId, Deed, DeedId, Deletion, Draft, DraftId, Mailbox, MailboxId, MessageId, NewMessage, Progress,
-    Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
+    Account, AccountId, Deed, DeedId, Deletion, Draft, Mailbox, MailboxId, MessageId, NewMessage, Progress, Queued,
+    RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload, UploadTry,
 };
 
 /// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
@@ -38,7 +38,7 @@ pub struct Saved {
     pub uploads: Vec<(MessageId, Upload)>,
     /// The drafts an upload of may have left a copy on their account's server that no one here was
     /// told of, each with when the last went.
-    pub strays: Vec<(AccountId, DraftId, Timestamp)>,
+    pub strays: Vec<(UploadTry, Timestamp)>,
     /// The accounts not here whose secret the system's credential store was yet to forget.
     pub secrets_to_forget: Vec<AccountId>,
     /// When each snoozed message was to come back to its inbox.
@@ -103,8 +103,8 @@ impl MailStore {
         for (id, upload) in saved.uploads {
             store.restore_upload(id, upload)?;
         }
-        for (account, draft, since) in saved.strays {
-            store.restore_stray(account, draft, since)?;
+        for (upload, since) in saved.strays {
+            store.restore_stray(upload, since)?;
         }
         for id in saved.secrets_to_forget {
             store.list_secret_to_forget(id);

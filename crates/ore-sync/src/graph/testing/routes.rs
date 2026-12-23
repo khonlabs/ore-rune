@@ -14,7 +14,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 use serde_json::{Value, json};
 
 use super::describing::Asked;
-use super::{DUMPSTER, File, JSON, Kept, Sent, State, UPLOADS, Upload, failing, listing};
+use super::{DUMPSTER, Dropped, File, JSON, Kept, Sent, State, UPLOADS, Upload, failing, listing};
 use crate::graph::api::ROOT;
 
 /// The most bytes a request carries.
@@ -210,9 +210,18 @@ fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]
     };
     let Some(folder) = state.folder_id(folder) else { return not_found() };
     let received = dated(&source);
-    let kept = Kept { draft: true, ..own(folder, source, received) };
+    let source =
+        if state.drops.contains(&Dropped::MessageId) { renamed(&source, state.messages.len()) } else { source };
+    let names_draft = !state.drops.contains(&Dropped::DraftId);
+    let kept = Kept { draft: true, names_draft, ..own(folder, source, received) };
     let id = state.add(kept);
     made(state.describe(&id, &Asked::whole()).unwrap())
+}
+
+/// `source` with a Message-ID of Exchange's own, its `count`th.
+fn renamed(source: &[u8], count: usize) -> Vec<u8> {
+    let given = format!("<{}>", HeaderSummary::of_message(source).message_id.unwrap());
+    String::from_utf8_lossy(source).replacen(&given, &format!("<DB9P{count}@outlook.example>"), 1).into_bytes()
 }
 
 /// A message of the account's own, made from `source`, in `folder`: read.

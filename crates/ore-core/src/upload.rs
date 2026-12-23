@@ -3,21 +3,22 @@
 //! run of saves goes as one, and only once the server has the save before it, so a draft is on its
 //! way at most once at a time. Once the server has it, the copy it takes the place of is let go of
 //! ([`Work::LetGo`](crate::Work::LetGo)), asked again until the server makes it: a save is done when
-//! its copy is kept, whatever comes of the old one, which stays if it was sent or written on elsewhere. Whoever talks to the server takes what
-//! is due as [`DraftSave`]s and answers each with a
+//! its copy is kept, whatever comes of the old one, which stays if it was sent or written on
+//! elsewhere. Whoever talks to the server takes what is due as [`DraftSave`]s and answers each with a
 //! [`SaveOutcome`] ([`MailStore::claim_saves`](crate::MailStore::claim_saves),
 //! [`MailStore::answer_save`](crate::MailStore::answer_save)).
 //!
-//! The copy carries the draft's id (`X-Ore-Draft-ID`), by which sync tells a draft's own copy from
-//! any other: one an upload left on the server without Ore hearing so (a try in doubt) is
-//! deleted from the server, and one that comes from no draft here is a draft written elsewhere.
+//! The copy carries the draft's id (`X-Ore-Draft-ID`) and a Message-ID each try has to itself
+//! ([`UploadTry`]), by which sync tells a draft's own copy from any other: one an upload left on the
+//! server without Ore hearing so (a try in doubt) is deleted from the server, and one that comes from
+//! no draft here is a draft written elsewhere.
 
 use jiff::{SignedDuration, Timestamp};
 
 use crate::request::HOLD;
 use crate::{
-    AccountId, Draft, DraftVersion, Flags, MessageId, OutgoingMessage, RemoteMailboxId, RemoteRef, Stage, Stamp,
-    Wording,
+    AccountId, Draft, DraftId, DraftVersion, Flags, MessageId, OutgoingMessage, RemoteMailboxId, RemoteRef, Stage,
+    Stamp, Wording,
 };
 
 /// A draft written here whose latest save its server lacks, and why it lacks it.
@@ -124,15 +125,41 @@ pub struct DraftSave {
     pub message: MessageId,
     /// What the copy says: the draft as it was saved, addressed to what its fields name.
     pub copy: OutgoingMessage,
-    /// What makes the copy its own, as [`Upload::stamp`].
+    /// The save's own stamp, by which its answer is known ([`stamp_of_try`](Self::stamp_of_try) is what
+    /// the copy goes with).
     pub stamp: Stamp,
     /// The server's Drafts, where the copy goes.
     pub mailbox: RemoteMailboxId,
     /// How the copy is flagged: as the draft shows here.
     pub flags: Flags,
-    /// Which try this is. Past the first, an earlier one may have left a copy on the server: sync
-    /// finds it by the draft's id and deletes it.
+    /// Which try this is. Past the first, an earlier one may have left a copy on the server, which
+    /// goes once sync finds it ([`UploadTry`]).
     pub tries: u32,
+}
+
+impl DraftSave {
+    /// What makes the copy this try leaves its own: another than any other try's, for a copy whose try
+    /// was never answered to be told from one whose was.
+    pub fn stamp_of_try(&self) -> Stamp {
+        self.stamp.of_try(self.tries)
+    }
+
+    /// This try, where the draft is known by its id.
+    pub(crate) fn as_try(&self) -> Option<UploadTry> {
+        let message_id = self.stamp_of_try().message_id(&self.copy.from.email);
+        Some(UploadTry { account: self.account, draft: self.copy.draft.clone()?, message_id })
+    }
+}
+
+/// One try at uploading a draft written here: what the copy it may have left on the account's server
+/// is known by.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UploadTry {
+    pub account: AccountId,
+    /// The draft, whose id its every copy carries, where the server keeps that.
+    pub draft: DraftId,
+    /// The Message-ID the try's copy alone was sent with; empty where Ore didn't keep it yet.
+    pub message_id: String,
 }
 
 /// A draft's copy as its server keeps it once it was uploaded.
