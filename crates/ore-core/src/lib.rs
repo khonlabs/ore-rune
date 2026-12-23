@@ -81,7 +81,7 @@ pub use search::{Location, SearchQuery};
 pub use secret::Secret;
 pub use selection::{Carried, Selection};
 pub use server::{Protocol, Security, Server, Servers};
-pub use server_search::{SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
+pub use server_search::{Reached, SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
     AccountRecord, Changes, Gathered, Gathering, MailStore, PendingWork, Saved, Seen, StoreError, TabCounts, Undo,
     base_subject, normalize_message_id,

@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::search::{self, BodyIndex};
-use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits, ServerSearch};
+use crate::server_search::{PAGE, Reached, SearchArea, SearchHits, ServerHits, ServerSearch};
 use crate::thread_search::ThreadSearch;
 use crate::{
     AccountId, Categories, ChangeSet, Cursors, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox,
@@ -259,14 +259,17 @@ impl MailStore {
         self.servers.of(account).map(|(_, copy)| copy.reference.clone()).collect()
     }
 
-    /// How far back a page of `account`'s search reached, by the oldest hit of each part with more
-    /// to give (`frontier`): the newest of them, as kept here.
-    pub fn search_frontier(&self, account: AccountId, frontier: &[RemoteRef]) -> Option<Timestamp> {
+    /// How far back a page of `account`'s search reached, by how far it did in each part with more
+    /// to give (`frontier`): the newest of them.
+    pub fn search_frontier(&self, account: AccountId, frontier: &[Reached]) -> Option<Timestamp> {
         frontier
             .iter()
-            .filter_map(|reference| self.message_named(account, reference))
-            .filter_map(|id| self.message(id))
-            .map(|message| message.received)
+            .filter_map(|reached| match reached {
+                Reached::Hit(hit) => {
+                    self.message_named(account, hit).and_then(|id| self.message(id)).map(|hit| hit.received)
+                }
+                Reached::Mail(came) => Some(*came),
+            })
             .max()
     }
 }

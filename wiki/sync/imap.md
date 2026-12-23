@@ -50,10 +50,17 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
 - **ค้น (`searching`)** — ทีละ mailbox ตามลำดับที่ sync อ่าน (All Mail/Flagged ไม่ค้น: เป็นสำเนาของที่อื่น; `AllMail` ไม่รวม
   Junk/Trash), ด้วย key ที่ query กลายเป็น (`UID SEARCH`): กลุ่มคำละ key (OR ระหว่างคำในกลุ่ม), คำ → `TEXT`/`FROM`/`TO`/`CC`/
   `SUBJECT`, คำที่เอาออก → `NOT`, วันที่ → `SINCE`/`BEFORE` เป็นวันใน `tz` (ใกล้สุดที่ IMAP ทำได้), `UNSEEN`/`SEEN`,
-  `FLAGGED`/`UNFLAGGED`; ไฟล์ → `Refused` (IMAP ไม่มี key ให้); หน้าละไม่เกิน `limit` hit ใหม่ต่อ mailbox ใหม่สุดก่อนตาม UID,
+  `FLAGGED`/`UNFLAGGED`; หน้าละไม่เกิน `limit` hit ใหม่ต่อ mailbox ใหม่สุดก่อนตาม UID,
   hit ที่ Ore มีมาด้วยฟรี; hit ที่เลย UID ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync, mailbox ที่ UIDVALIDITY ไม่ตรงกับที่ sync อ่าน
   ข้ามจน sync อ่านใหม่; mailbox ที่ server ไม่ยอมค้นข้ามไป เว้นแต่ไม่ยอมเลยสักที่ (→ `Refused`); token = `imap-search1` แล้ว
   บรรทัดละ mailbox ที่ยังมีอีก `<validity> <below> <mailbox>`
+  - ไฟล์ (`searching/files`): IMAP ไม่มี key สำหรับ `has:attachment` และ `filename:` จึงถาม server ด้วยส่วนที่เหลือของ query แล้วขอ
+    `BODYSTRUCTURE` ของที่เจอทีละ 100 ฉบับ ใหม่สุดก่อน ตัดสินด้วยไฟล์ที่เมลจะถูก list ด้วย (`listing::attachments`; รูปในเนื้อความไม่นับ) และชื่อแบบเดียวกับที่
+    store เทียบ (`Matcher`) — list ต่อเฉพาะที่ผ่าน. หน้าหนึ่งดูไม่เกิน 500 ฉบับต่อ mailbox จึงจบโดยไม่มี hit ได้: frontier เป็นเวลาของฉบับสุดท้ายที่ดู
+    (`Reached::Mail`) และหน้าถัดไปดูต่อใต้นั้น. ถามแค่ไฟล์ล้วน → ไล่ทั้ง mailbox ทีละหน้า ข้ามฉบับที่ Ore มี เพราะ store ตัดสินเองแล้ว; มีคำด้วย → ฉบับที่ Ore มีก็ถูก
+    ดู เพราะคำอาจอยู่ใน body ที่ยังไม่ได้ดาวน์โหลด. โครงอ่านไม่ออก → ไม่เจอด้วยชื่อ แต่ `has:attachment` ปล่อยให้ store ตัดสินจาก Content-Type.
+    `filename:a OR คำ` → `Refused`: ฝั่งหนึ่ง server รู้ อีกฝั่งโครงรู้ ไม่มีใครตอบได้ทั้งสอง. กล่องใหญ่ที่หาชื่อซึ่งไม่มีอยู่ถูกไล่จนหมดตราบที่ผู้ใช้ยังรอผล (หน้าละ
+    ~5 command) — ไม่มีทางลัด: key ที่ใกล้สุด (`HEADER Content-Type multipart/mixed`) พลาดเมลที่เป็นไฟล์ล้วน
 - **draft** — APPEND ลง Drafts พร้อม flag + `\Draft` ลงวันที่ที่ save; ชื่อจาก APPENDUID, ไม่มี → เมลใหม่สุดที่ Message-ID ตรงกัน;
   แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้าม; mailbox ของสำเนานั้น server ไม่ยอมเปิด → `Refused` ก่อน APPEND ไม่ให้มีสองฉบับ);
   ลองซ้ำ (connection หลุดหลัง APPEND หรือ `tries > 1`) → หาด้วย Message-ID ใน Drafts ก่อน: เก็บไว้แล้วก็ไม่ APPEND อีก

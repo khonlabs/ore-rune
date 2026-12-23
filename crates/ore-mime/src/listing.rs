@@ -19,8 +19,12 @@ use crate::transfer::TransferEncoding;
 /// it, its flags and any conversation id of the server's own are the server's to say: none here.
 pub fn listed(header: &[u8], outline: &Outline, preview: String, reference: RemoteRef, received: Timestamp) -> Header {
     let summary = HeaderSummary::new(&Headers::parse(header));
-    let attachments = Layout::new(outline).attachments().iter().map(stored_attachment).collect();
-    header_of(summary, preview, attachments, reference, received)
+    header_of(summary, preview, attachments(outline), reference, received)
+}
+
+/// The files and pictures a message with MIME tree `outline` is listed with.
+pub fn attachments(outline: &Outline) -> Vec<ore_core::Attachment> {
+    Layout::new(outline).attachments().iter().map(stored_attachment).collect()
 }
 
 /// A preview read from `start`, the first bytes of a message's text part as sent: encoded as

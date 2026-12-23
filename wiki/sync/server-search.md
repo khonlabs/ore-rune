@@ -16,7 +16,8 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   `limit` (`PAGE` = 25 hit ใหม่ต่อ part), `now` + `tz` ของวันที่ใน query
   - session ตอบทีละ part ที่ server ค้นแยกกัน (IMAP: ทีละ mailbox, demo: ทั้ง account) เป็น `SearchHits` (hit ทั้งหมดของ part
     ใหม่สุดก่อน + header ของที่ Ore ไม่มี เป็น change set ที่ไม่มี cursor: ไม่ขยับ scope ไหน และไม่ "มาถึง" — ไม่ notify) แล้วจบหน้า
-    ด้วย `SearchPage` (`next`: `SearchToken` ของหน้าถัดไป, `frontier`: hit เก่าสุดของแต่ละ part ที่ยังมีอีก)
+    ด้วย `SearchPage` (`next`: `SearchToken` ของหน้าถัดไป, `frontier`: แต่ละ part ที่ยังมีอีกดูย้อนไปถึงไหน — `Reached::Hit` hit เก่าสุดของหน้า
+    หรือ `Reached::Mail` เวลาของฉบับสุดท้ายที่ดู เมื่อ session ต้องคัดสิ่งที่ server เจออีกชั้น (ไฟล์บน IMAP) จึงดูไปไกลได้โดยไม่มี hit)
   - `Search` (state machine ของการค้นทั้งชุด, เลข `number` แยกคำตอบของการค้นก่อนหน้า) ถือ `Part` ต่อ account:
     `Reading { after, frontier }` | `More { next, frontier }` | `Done` | `Failed { why, after, frontier }`; `step(&mut Search, Event)
     -> Vec<Ask>`: `Found` (hit ที่เก็บแล้ว เรียงตามที่มา ไม่ซ้ำ) / `Ended` / `Failed` มีผลเฉพาะ part ที่กำลังอ่าน, `More { again }`
@@ -36,7 +37,7 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   (`category:` ล้วนกับ IMAP/Outlook); `list:` เป็น Gmail `list:`, IMAP `HEADER LIST-ID`, Outlook ค้นไม่ได้ → `Refused`;
   `server_search(…)` ประกอบ `ServerSearch`; `take_hits(account, cursors, hits)` เก็บ header ของฉบับที่ยังไม่มี (`take_found`, ดู
   เมลที่อาจไม่ตรงกับ server; `cursors` = ที่ sync อ่านถึงตอนถาม) (change set ที่ชื่อ mailbox ไม่รู้จักถูกปฏิเสธ
-  แบบ sync) คืน id ตามลำดับที่ server ให้; `search_frontier` = เวลาของ hit ใหม่สุดใน frontier ของหน้า;
+  แบบ sync) คืน id ตามลำดับที่ server ให้; `search_frontier` = เวลาใหม่สุดใน frontier ของหน้า;
   `search(…, ServerHits { hits, frontier })` รวม hit ของ server ที่ยังอยู่ในที่ที่ค้นและผ่านสิ่งที่ store ตัดสินเองได้
   (`Matcher::admits`: ยังไม่อ่าน, flag, ไฟล์, วันที่ — คำเป็นเรื่องของ server) กับผลของมันเอง ไม่เอาที่เก่ากว่า frontier
 - **`Session::search(search, found)`** — หน้าหนึ่ง ใหม่สุดก่อน ไม่เปลี่ยนอะไรบน server; query ที่ server ค้นไม่ได้ → `Refused`

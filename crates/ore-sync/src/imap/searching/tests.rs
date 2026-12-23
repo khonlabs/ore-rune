@@ -2,15 +2,15 @@ use std::collections::{HashMap, HashSet};
 
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch, SyncScope, TimeZone,
-    Timestamp,
+    Reached, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch, SyncScope,
+    TimeZone, Timestamp,
 };
 
 use crate::Session;
 use crate::imap::testing::{Held, TestServer, mailbox, named, scope};
 
 /// A plain message from Ploy about `subject`, saying `says`.
-fn mail(subject: &str, says: &str) -> String {
+pub(super) fn mail(subject: &str, says: &str) -> String {
     format!(
         "From: Ploy <ploy@example.com>\r\nTo: Me <me@example.com>\r\nSubject: {subject}\r\n\
          Date: Tue, 1 Jan 2030 09:00:00 +0000\r\nMessage-ID: <{subject}@example.com>\r\n\
@@ -20,7 +20,7 @@ fn mail(subject: &str, says: &str) -> String {
 
 /// The page of a search for `input` in `area` that starts `after`, given what `held` holds of
 /// each mailbox it names, the server listing what it lists.
-fn asking(
+pub(super) fn asking(
     session: &mut impl Session,
     input: &str,
     area: SearchArea,
@@ -45,13 +45,13 @@ fn asking(
 }
 
 /// One page of `search`: each part found, and where the page ended.
-fn search(session: &mut impl Session, search: &ServerSearch) -> (Vec<SearchHits>, SearchPage) {
+pub(super) fn search(session: &mut impl Session, search: &ServerSearch) -> (Vec<SearchHits>, SearchPage) {
     let mut parts = Vec::new();
     let page = session.search(search, &mut |part| parts.push(part)).expect("the server answers");
     (parts, page)
 }
 
-fn listed(part: &SearchHits) -> Vec<String> {
+pub(super) fn listed(part: &SearchHits) -> Vec<String> {
     part.changes.iter().flat_map(|changes| changes.upserts.iter().map(|header| header.subject.clone())).collect()
 }
 
@@ -105,9 +105,10 @@ fn a_page_lists_its_limit_of_new_hits_and_the_next_goes_on_below_them() {
         }
     }
     let hits = |uids: &[u32]| uids.iter().map(|&uid| named("Archive", validity, uid)).collect::<Vec<_>>();
+    let to = |uid| vec![Reached::Hit(named("Archive", validity, uid))];
     assert_eq!(
         pages,
-        vec![(vec![hits(&[5, 4])], hits(&[4])), (vec![hits(&[3, 2])], hits(&[2])), (vec![hits(&[1])], Vec::new()),],
+        vec![(vec![hits(&[5, 4])], to(4)), (vec![hits(&[3, 2])], to(2)), (vec![hits(&[1])], Vec::new())],
         "newest first, each page below the last"
     );
 }
@@ -179,15 +180,13 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
 }
 
 #[test]
-fn a_search_for_files_is_refused_before_any_connection() {
+fn a_search_for_a_files_name_or_something_else_is_refused_before_any_connection() {
     let server = TestServer::new();
     let mut session = server.session();
-    let mut asked = asking(&mut session, "has:attachment", SearchArea::AllMail, &[], None, 25);
+    let asked = asking(&mut session, "filename:report OR invoice", SearchArea::AllMail, &[], None, 25);
     let connections = server.connections();
     let refused = session.search(&asked, &mut |_| {});
     assert!(matches!(refused, Err(ServerError::Refused(_))), "{refused:?}");
-    asked.query = SearchQuery::parse("filename:report.pdf");
-    assert!(matches!(session.search(&asked, &mut |_| {}), Err(ServerError::Refused(_))));
     assert_eq!(server.connections(), connections);
 }
 
