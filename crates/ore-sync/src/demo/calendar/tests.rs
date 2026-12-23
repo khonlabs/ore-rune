@@ -4,8 +4,8 @@ use ore_calendar::busy::{BusyQuery, FreeBusy};
 use ore_calendar::change::EventChanges;
 use ore_calendar::event::{Availability, Conference, ConferenceStatus};
 use ore_calendar::intent::new_event;
-use ore_calendar::request::{HOLD, Setback};
-use ore_calendar::store::Listing;
+use ore_calendar::request::{HOLD, RequestId, Setback, Work};
+use ore_calendar::store::{Call, Listing};
 use ore_calendar::sync::{FULL_PASS_EVERY, State};
 use ore_calendar::{
     AccessRole, Calendar, CalendarId, CalendarIntent, CalendarStore, Event, EventId, EventTime, Recurrence, Rule,
@@ -13,7 +13,7 @@ use ore_calendar::{
 };
 use ore_core::{AccountId, ServerError};
 
-use super::{DemoCalendar, meet};
+use super::{DemoCalendar, NO_CALENDAR, meet};
 use crate::calendar::{CalendarSession, Job, Syncing, Turn, run};
 
 const ACCOUNT: AccountId = AccountId(1);
@@ -222,6 +222,107 @@ fn an_event_moved_leaves_its_calendar_for_the_other() {
     assert!(pass(&mut syncing, &mut store, &service, now() + HOLD + FULL_PASS_EVERY).is_empty());
     assert!(!shown(&store, MINE).contains(&"review".to_owned()));
     assert!(shown(&store, TEAM).contains(&"review".to_owned()));
+}
+
+/// The changes that make an event `title`.
+fn retitled(title: &str) -> EventChanges {
+    EventChanges { title: Some(title.to_owned()), ..EventChanges::default() }
+}
+
+#[test]
+fn a_change_leaves_what_another_device_changed_of_the_event_meanwhile() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
+    let changes = retitled("Design review");
+    let intent = CalendarIntent::Update { occurrence: review.clone(), scope: Scope::AllEvents, changes, notify: false };
+    store.apply(intent, now(), || 7).unwrap();
+    let moved = Event { location: "Room 4B".to_owned(), ..service.event(MINE, "review").unwrap() };
+    service.put(MINE, moved);
+
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    let kept = service.event(MINE, "review").unwrap();
+    assert_eq!((kept.title.as_str(), kept.location.as_str()), ("Design review", "Room 4B"));
+    assert_eq!(store.event(&review).map(|event| event.location.clone()), Some("Room 4B".to_owned()));
+}
+
+#[test]
+fn an_event_isnt_put_on_a_calendar_that_is_gone_and_stays_where_it_was() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let team = store.calendar(id_of(&store, TEAM)).unwrap().clone();
+    let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
+    let moving =
+        CalendarIntent::Move { occurrence: review, to: team.id, changes: EventChanges::default(), notify: false };
+    store.apply(moving, now(), || 7).unwrap();
+    let time = EventTime::timed(at("2026-12-10T07:00:00Z"), at("2026-12-10T08:00:00Z"), None);
+    let making = new_event(&team, time, &mut || 5);
+    store.apply(CalendarIntent::Create { event: Box::new(making), notify: false }, now(), || 8).unwrap();
+    service.list(vec![store.calendar(id_of(&store, MINE)).unwrap().clone()]);
+
+    let setbacks = pass(&mut syncing, &mut store, &service, now() + HOLD);
+    let refused = |setback: &Setback| match setback {
+        Setback::Refused { reason, .. } | Setback::NotSaved { reason, .. } => reason == NO_CALENDAR,
+        Setback::DeletedElsewhere { .. } | Setback::UnsupportedKind { .. } => false,
+    };
+    assert!(setbacks.len() == 2 && setbacks.iter().all(refused), "{setbacks:?}");
+    assert!(service.event(MINE, "review").is_some());
+    assert_eq!(shown(&store, MINE), ["review"]);
+}
+
+#[test]
+fn an_instance_its_series_no_longer_makes_goes_by_its_own_id() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let instance = standup_on_the_14th(&store);
+    let changes = retitled("Standup with Ploy");
+    let intent =
+        CalendarIntent::Update { occurrence: instance.clone(), scope: Scope::ThisEvent, changes, notify: false };
+    store.apply(intent, now(), || 7).unwrap();
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    assert_eq!(service.event(TEAM, "standup_20261214T023000Z").unwrap().title, "Standup with Ploy");
+
+    // Another device has the series start an hour later.
+    let later = EventTime::timed(at("2026-11-30T03:30:00Z"), at("2026-11-30T03:45:00Z"), None);
+    let mut elsewhere = service.session();
+    let whole = instance.whole();
+    let work =
+        Work::Update { target: whole.clone(), changes: EventChanges { time: Some(later), ..EventChanges::default() } };
+    let answer = elsewhere.perform(&call(work, &store)).unwrap();
+    let gone = EventId { event: "standup_20261214T023000Z".to_owned(), ..whole };
+    assert_eq!(answer.removed, [gone]);
+    assert!(service.event(TEAM, "standup_20261214T023000Z").is_none());
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD + FULL_PASS_EVERY).is_empty());
+    assert_eq!(shown(&store, TEAM), ["standup"], "every device hears of it");
+}
+
+#[test]
+fn an_event_deleted_is_put_back_with_what_another_device_changed_of_it() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
+    let intent = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::AllEvents, notify: false };
+    let deleted = store.apply(intent, now(), || 7).unwrap();
+    service.put(MINE, Event { location: "Room 4B".to_owned(), ..service.event(MINE, "review").unwrap() });
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    assert!(service.event(MINE, "review").is_none());
+
+    store.undo(&deleted, now() + HOLD).unwrap();
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    assert_eq!(service.event(MINE, "review").map(|event| event.location), Some("Room 4B".to_owned()));
+}
+
+/// `work` on the calendars of `store`, as another device's Ore asks for it.
+fn call(work: Work, store: &CalendarStore) -> Call {
+    Call {
+        request: RequestId(1),
+        account: ACCOUNT,
+        work,
+        notify: false,
+        reached: false,
+        calendars: store.calendars().into_iter().map(|calendar| (calendar.id, calendar.remote.clone())).collect(),
+        rows: Vec::new(),
+    }
 }
 
 #[test]
