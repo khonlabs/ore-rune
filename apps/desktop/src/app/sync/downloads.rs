@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ore_core::{
-    Account, AccountId, Attachments, Body, MailStore, MailboxRole, Message, MessageId, RemoteRef, ServerError,
-    StoreError,
+    Account, AccountId, Attachments, Body, DraftVersion, MailStore, MailboxRole, Message, MessageId, RemoteRef,
+    ServerCopy, ServerError, StoreError,
 };
 use ore_mime::message::{Content, File, ParsedMessage};
 use ore_sync::Session;
@@ -73,9 +73,11 @@ enum Passing {
     TurnedAway,
 }
 
-/// A message for a worker to download: its server's name for it, and what of it.
+/// A message for a worker to download: its server's name for it, which version of a draft it was
+/// last said to be, and what of it.
 struct Download {
     reference: RemoteRef,
+    version: Option<DraftVersion>,
     wanted: Wanted,
 }
 
@@ -88,7 +90,11 @@ enum Read {
 }
 
 /// What came of downloading a message: the message, or why its server didn't give it.
-type Came = Result<Read, ServerError>;
+struct Came {
+    /// Which version of a draft it was asked for as.
+    version: Option<DraftVersion>,
+    read: Result<Read, ServerError>,
+}
 
 /// A message's source downloaded: its bytes, or why they couldn't be had.
 #[derive(Debug)]
@@ -155,27 +161,37 @@ impl Downloads {
         finished: &mut Finished,
     ) -> Result<(), Stopped> {
         if let Some((ask, came)) = self.main.take()? {
-            if let Err(why) = &came
+            if let Err(why) = &came.read
                 && why.stops_all()
             {
                 self.give_up(why, finished);
             }
-            finished.take(store, ask, came);
+            self.take_in(store, ask, came, finished);
         }
         if let Passing::Open(lane) = &mut self.passing
             && let Some((ask, came)) = lane.take()?
         {
-            if came.as_ref().is_err_and(ServerError::stops_all) {
+            if came.read.as_ref().is_err_and(ServerError::stops_all) {
                 // Not its last word: it may only let no more in than are in already. The message
                 // is tried again in the main lane, which is.
                 self.queue.add(ask);
                 self.passing = Passing::TurnedAway;
             } else {
-                finished.take(store, ask, came);
+                self.take_in(store, ask, came, finished);
             }
         }
         self.go_on(store, finished)?;
         self.pass(store, session, finished)
+    }
+
+    /// Takes in what came of `ask`. A draft its server said is in another version meanwhile is asked
+    /// for again: what came may be from before.
+    fn take_in(&mut self, store: &mut MailStore, ask: Ask, came: Came, finished: &mut Finished) {
+        let is_other = store.server_copy(ask.message).is_some_and(|copy| copy.version != came.version);
+        match came.read {
+            Ok(_) if is_other => self.queue.add(ask),
+            read => finished.take(store, ask, read),
+        }
     }
 
     /// Each message someone is left waiting for once a worker has stopped, said in `finished` with
@@ -203,7 +219,7 @@ impl Downloads {
             return Ok(());
         }
         match next(&mut self.queue, store, |_| true, finished) {
-            Some((ask, reference)) => self.main.give(ask, reference),
+            Some((ask, copy)) => self.main.give(ask, copy),
             None => Ok(()),
         }
     }
@@ -235,24 +251,24 @@ impl Downloads {
         }
         let Passing::Open(lane) = &mut self.passing else { return Ok(()) };
         match next(&mut self.queue, store, may_pass, finished) {
-            Some((ask, reference)) => lane.give(ask, reference),
+            Some((ask, copy)) => lane.give(ask, copy),
             None => Ok(()),
         }
     }
 }
 
-/// The next of `queue` that `may` go, and its server's name for it. Those gone from their server
+/// The next of `queue` that `may` go, and its copy on its server. Those gone from their server
 /// since they were asked for, or from here, go to `finished`, with nothing to download.
-fn next(
+fn next<'s>(
     queue: &mut Queue,
-    store: &MailStore,
+    store: &'s MailStore,
     may: impl Fn(&Ask) -> bool,
     finished: &mut Finished,
-) -> Option<(Ask, RemoteRef)> {
+) -> Option<(Ask, &'s ServerCopy)> {
     loop {
         let ask = queue.take(&may)?;
         match store.server_copy(ask.message) {
-            Some(copy) => return Some((ask, copy.reference.clone())),
+            Some(copy) => return Some((ask, copy)),
             None => finished.fail(ask, &ServerError::Refused(GONE.to_owned())),
         }
     }
@@ -260,7 +276,10 @@ fn next(
 
 impl Lane {
     fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        let (jobs, done) = serve("ore-download", session, wake, |session, job| download(session, &job))?;
+        let (jobs, done) = serve("ore-download", session, wake, |session, job: Download| Came {
+            read: download(session, &job),
+            version: job.version,
+        })?;
         Ok(Self { jobs, done, at: None })
     }
 
@@ -273,10 +292,11 @@ impl Lane {
         }
     }
 
-    /// Hands it `ask`, which its server calls `reference`, being free.
-    fn give(&mut self, ask: Ask, reference: RemoteRef) -> Result<(), Stopped> {
+    /// Hands it `ask`, whose copy on its server is `copy`, being free.
+    fn give(&mut self, ask: Ask, copy: &ServerCopy) -> Result<(), Stopped> {
         self.at = Some(ask);
-        self.jobs.send(Download { reference, wanted: ask.wanted }).map_err(|_| Stopped)
+        let (reference, version) = (copy.reference.clone(), copy.version.clone());
+        self.jobs.send(Download { reference, version, wanted: ask.wanted }).map_err(|_| Stopped)
     }
 }
 
@@ -299,9 +319,9 @@ impl Passing {
 
 impl Finished {
     /// Takes in what came of `ask`: a body is kept in `store`.
-    fn take(&mut self, store: &mut MailStore, ask: Ask, came: Came) {
+    fn take(&mut self, store: &mut MailStore, ask: Ask, read: Result<Read, ServerError>) {
         let message = ask.message;
-        match came {
+        match read {
             Ok(Read::Whole(content)) => match keep(store, message, content) {
                 Ok(body) => self.downloaded.push(Downloaded { message, body: Ok(body) }),
                 Err(why) => self.fail(ask, &why),
@@ -361,7 +381,7 @@ fn is_long(store: &MailStore, message: MessageId) -> bool {
 }
 
 /// Downloads a message through `session`: whole, read; or its source.
-fn download(session: &mut dyn Session, job: &Download) -> Came {
+fn download(session: &mut dyn Session, job: &Download) -> Result<Read, ServerError> {
     let source = session.source(&job.reference)?;
     Ok(match job.wanted {
         Wanted::Source => Read::Source(source),

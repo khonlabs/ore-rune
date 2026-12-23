@@ -1,4 +1,4 @@
-use ore_core::{Address, Attachments, DraftId, Flags, RemoteMailboxId, RemoteRef, ServerError};
+use ore_core::{Address, Attachments, DraftId, DraftVersion, Flags, RemoteMailboxId, RemoteRef, ServerError};
 use serde_json::{Value, json};
 
 use super::{Message, fetch, header};
@@ -25,6 +25,7 @@ fn full() -> Value {
         "hasAttachments": true,
         "isRead": true,
         "isDraft": false,
+        "changeKey": "CQAAABYAAAD",
         "flag": { "flagStatus": "Flagged" },
         "singleValueExtendedProperties": [
             { "id": "String 0x1042", "value": "<plans@example.com>" },
@@ -55,6 +56,15 @@ fn a_message_is_listed_by_what_graph_says_of_it() {
     assert_eq!(header.thread_hint.as_deref(), Some("conv-1"));
     assert_eq!(header.attachments, Attachments::Unlisted { files: true });
     assert_eq!(header.draft_id, Some(DraftId::new("draft-7")));
+    assert_eq!(header.version, None, "what mail received says never changes, whatever else does");
+}
+
+#[test]
+fn a_draft_is_listed_with_its_version() {
+    let mut draft = full();
+    draft["isDraft"] = true.into();
+    let header = header(&described(draft)).unwrap();
+    assert_eq!(header.version, Some(DraftVersion::new("CQAAABYAAAD")));
 }
 
 #[test]

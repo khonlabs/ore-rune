@@ -58,7 +58,11 @@ sources:
   - ชื่อที่รู้จักของ draft ที่เขียนที่นี่ถูก list อีกครั้งแต่ไม่ใช่ draft แล้ว (ส่งจากที่อื่น) หรือถูกแก้ที่อื่นหลัง upload ล่าสุด → `Apart`: ฉบับของ server
     เข้าแทน ไม่เหลือ draft ให้ส่งซ้ำ (ที่นี่มี save ใหม่กว่าค้างอยู่ → draft ไปต่อโดยไม่มีสำเนานั้น). server ส่วนใหญ่ให้ชื่อใหม่ทุกครั้งที่ draft
     ถูกแก้ แต่ Outlook แก้ในที่ชื่อเดิม (`Provider::changes_drafts_in_place`) จึงเทียบ `Wording` (ผู้รับ หัวเรื่อง และต้นข้อความตามที่
-    server บอก) กับที่ list ครั้งแรกหลัง upload; แก้เฉพาะท้ายข้อความยาว ๆ จึงยังมองไม่เห็นจากการ list
+    server บอก) กับที่ list ครั้งแรกหลัง upload; แก้เฉพาะท้ายข้อความยาว ๆ หรือเฉพาะไฟล์ จึงยังมองไม่เห็นจากการ list
+  - draft ที่เขียนที่อื่นบน server แบบนั้น: `Header::version` (`DraftVersion`; เมลอื่นและ provider อื่นเป็น `None`) บอกว่าเป็นฉบับแก้ครั้งไหน. พูดเหมือนเดิมแต่
+    version ต่าง → `MessageId` เดิม แต่ body และไฟล์ที่เก็บไว้ถูกลืม (`forget_body` → `Changes::forgotten_bodies`) และไฟล์กลับไปเป็นตามที่ server บอก เพื่อให้
+    ถูกอ่านใหม่เมื่อเปิด: ที่นี่ที่เดียวที่ body ของ id หนึ่งเปลี่ยนได้. version ขยับแม้แค่ flag เปลี่ยน อ่านซ้ำเกินจำเป็นได้ แต่ไม่มีทางแสดงไฟล์เก่า. draft ที่เขียนต่อที่นี่
+    ไม่ใช้กฎนี้ ใช้ `Wording` เท่านั้น เพราะ upload ของ Ore เองก็ขยับ version
   - Message-ID เก็บและส่งกลับ (In-Reply-To, References) ตามตัวอักษรที่ผู้ส่งเขียน เทียบกันแบบไม่สนตัวเล็กใหญ่ (`same_message_id`):
     บาง client จับ conversation ด้วยตัวอักษรตรงกันเท่านั้น; เมลที่เก็บไว้ก่อนนี้เรียนตัวเขียนจริงเมื่อ server list มันอีกครั้ง
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
@@ -75,7 +79,7 @@ sources:
   `reached_end`): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;
   All Mail: ทุก scope ยกเว้น Trash/Junk; mailbox หนึ่ง: scope ของมัน หรือ scope ทั้ง account (mailbox role All Mail ไม่นับ
   Trash/Junk, role Flagged ไม่มี)
-- **`ServerCopy { reference, mailboxes, flags, wording }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
+- **`ServerCopy { reference, mailboxes, flags, wording, version }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ ([สิ่งที่ขอ server](requests.md)) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins }`: known = ชื่อเมลของทั้ง account หรือที่ server
   file ใน mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server; let_go = ที่ลบถาวรที่นี่แล้ว server ยังอาจมี: `lacks` = ไม่มีที่นี่และไม่ใช่ที่ลบ,

@@ -57,6 +57,7 @@ pub(crate) fn arriving(remote: &str) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: Category::Primary,
     }

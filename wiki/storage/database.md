@@ -10,7 +10,7 @@ sources:
 memory ถือสิ่งที่หน้าต่างวาด (account, mailbox, header ของเมล); disk ถือ fact ทั้งหมดรวม body. ส่วนที่คำนวณได้
 (conversation, list ของแต่ละ mailbox) คำนวณใหม่ตอนโหลด ไม่เก็บ จึงไม่มีทางค้าง
 
-- **`MailStore` จด journal** — id ของ record ที่เปลี่ยน + body และไฟล์แนบที่เพิ่งมา (`set_body`, `set_file`);
+- **`MailStore` จด journal** — id ของ record ที่เปลี่ยน + body และไฟล์แนบที่เพิ่งมา (`set_body`, `set_file`) หรือที่ต้องลืม;
   `take_changes()` อ่านแต่ละ record ตามที่เป็น *ตอนนี้* เป็น `Changes` (เมลที่ read, flag แล้ว archive ใน frame เดียว
   เขียนครั้งเดียว); store ไม่เก็บ body หรือ bytes ของไฟล์เอง
 - **`ore_store::Database`** — SQLite ไฟล์เดียว (WAL, `synchronous=normal`, foreign keys, `secure_delete`: แถวที่ลบและ page
@@ -51,6 +51,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - สิ่งที่ draft และเมลที่ส่งแล้วต้องรู้ให้ไปต่อเหมือนเดิม (V29; NULL = เก็บก่อนมี): `outbox.filed_as` (ฉบับใน Sent ที่นี่ซึ่งสำเนาที่
     ยังต้อง file คือฉบับเดียวกัน), `server_copy.wording` (`Wording` ของ draft ที่ server แก้ในที่), `attachment.given_name`
     (ชื่อไฟล์ตามที่ผู้ใช้ตั้ง เมื่อชื่อที่แสดงถูก sanitize ไปแล้ว: ที่ส่งออกคือชื่อของผู้ใช้)
+  - ฉบับแก้ของ draft บน server ที่แก้ draft ในที่ (V31): `server_copy.version` (NULL = ไม่ใช่ draft แบบนั้น หรือเก็บก่อน V31: อ่านใหม่เมื่อ server พูดถึงมันอีก).
+    version เปลี่ยน → `Changes::forgotten_bodies` ลบแถว `body` และ `file` ของเมลนั้น แล้ว index กลับไปใช้ preview
   - สิ่งที่ขอ server (V7, `ore_store::requests`): `request` + `request_mailbox` (`in`/`out`), `waiting` (เวลาที่เปลี่ยนล่าสุด),
     `doomed` (account + ชื่อ); ทั้งหมดห้อยกับ `server_copy` หรือ account จึงหายตามกัน; `Changes::request(id)` /
     `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
@@ -121,7 +123,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(query.body_needles())` → `BodyHits`
   ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
   - search text ของเมล = `body.plain` หรือ preview จนกว่า body จะมา; `save` index ใหม่เมื่อ preview เปลี่ยน (ไม่มี body)
-    หรือ body มา, ลบเมลก็ลบจาก index; v2 migration index เมลที่มีอยู่แล้ว
+    หรือ body มาหรือถูกลืม, ลบเมลก็ลบจาก index; v2 migration index เมลที่มีอยู่แล้ว
   - `IndexText::of` (core) ให้ 2 อย่าง: คำที่ fold แล้วคั่นด้วย space → `search_words` (FTS5 contentless,
     tokenizer `ascii` ที่ตัดแค่ space จึงตัดคำตรงกับ core ทุกตัว) และ Thai runs → `search_thai` (FTS5 `trigram`)
   - `Needle::lookup` (core) บอกวิธีหา: `Word` (prefix/whole token) และ `Thai` (trigram ≥ 3 ตัวอักษร, สั้นกว่านั้น `instr`

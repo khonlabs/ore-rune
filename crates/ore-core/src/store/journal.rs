@@ -20,7 +20,8 @@ pub(super) struct Journal {
     pub accounts: BTreeSet<AccountId>,
     pub messages: BTreeSet<MessageId>,
     pub outbox: BTreeSet<OutboxId>,
-    pub bodies: BTreeMap<MessageId, Body>,
+    /// Each body that came, or none where the one there was is forgotten, with the message's files.
+    pub bodies: BTreeMap<MessageId, Option<Body>>,
     pub files: BTreeMap<FileKey, Arc<[u8]>>,
     /// The scopes whose progress changed: read further, or forgotten.
     pub progress: BTreeSet<ScopeKey>,
@@ -80,18 +81,18 @@ pub(super) enum OutboxRecord {
 /// The store's changes, each record as it last stood: an account with its mailboxes or an account
 /// gone, a message with the draft it is filed for, its copy on its server and what the server is
 /// yet to be asked or sent of it, a message gone for good, a message in the outbox, its copy for
-/// Sent yet to be filed or nothing left of it, a body or a file that came, how far a scope of a
-/// server has been read or that it is read no more, a message to delete for good from a server or
-/// one deleted, and an account not here whose secret is still to forget or is forgotten. An
-/// account gone has each of its messages, outbox messages, scopes and messages to delete gone
-/// among them too, and its secret listed to forget. Applying them in any order leaves a copy as the
-/// store is, but for one rule: a record's account comes before it.
+/// Sent yet to be filed or nothing left of it, a body or a file that came or is forgotten, how far
+/// a scope of a server has been read or that it is read no more, a message to delete for good from
+/// a server or one deleted, and an account not here whose secret is still to forget or is
+/// forgotten. An account gone has each of its messages, outbox messages, scopes and messages to
+/// delete gone among them too, and its secret listed to forget. Applying them in any order leaves a
+/// copy as the store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
     messages: BTreeMap<MessageId, Option<MessageRecord>>,
     outbox: BTreeMap<OutboxId, Option<OutboxRecord>>,
-    bodies: BTreeMap<MessageId, Body>,
+    bodies: BTreeMap<MessageId, Option<Body>>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
     progress: BTreeMap<ScopeKey, Option<Progress>>,
     doomed: BTreeMap<NameKey, Option<Deletion>>,
@@ -204,12 +205,18 @@ impl Changes {
 
     /// Bodies that came, each for a message that is still there.
     pub fn bodies(&self) -> impl Iterator<Item = (MessageId, &Body)> {
-        self.bodies.iter().map(|(id, body)| (*id, body))
+        self.bodies.iter().filter_map(|(id, body)| Some((*id, body.as_ref()?)))
     }
 
     /// The body of `message` among them, if one came.
     pub fn body(&self, message: MessageId) -> Option<&Body> {
-        self.bodies.get(&message)
+        self.bodies.get(&message)?.as_ref()
+    }
+
+    /// Messages whose body is forgotten, with the bytes of their files: each says something else on
+    /// its server now. A file of one among [`files`](Self::files) came since.
+    pub fn forgotten_bodies(&self) -> impl Iterator<Item = MessageId> + '_ {
+        self.bodies.iter().filter(|(_, body)| body.is_none()).map(|(id, _)| *id)
     }
 
     /// Files that came, each of a message that is still there: the message, the file's part in
@@ -258,8 +265,8 @@ impl Changes {
     }
 
     /// These changes followed by `later`: where both have a record, `later`'s stands, and a
-    /// message gone for good takes its body and files with it. What a copy that missed some
-    /// changes (a write that failed) needs to catch up.
+    /// message gone for good takes its body and files with it, as a body forgotten takes its files.
+    /// What a copy that missed some changes (a write that failed) needs to catch up.
     pub fn merge(&mut self, later: Changes) {
         self.accounts.extend(later.accounts);
         for (id, record) in later.messages {
@@ -270,6 +277,7 @@ impl Changes {
             self.messages.insert(id, record);
         }
         self.outbox.extend(later.outbox);
+        self.files.retain(|(of, _), _| !matches!(later.bodies.get(of), Some(None)));
         self.bodies.extend(later.bodies);
         self.files.extend(later.files);
         self.progress.extend(later.progress);
@@ -298,7 +306,7 @@ impl Changes {
         self.outbox.insert(id, record);
     }
 
-    pub(super) fn record_body(&mut self, id: MessageId, body: Body) {
+    pub(super) fn record_body(&mut self, id: MessageId, body: Option<Body>) {
         self.bodies.insert(id, body);
     }
 

@@ -20,7 +20,9 @@ sources:
   - เมล (`messages`) — header จาก field ของ Graph (ผู้ส่ง ผู้รับ subject preview, `isRead`/`flag`/`isDraft` → SEEN/FLAGGED/DRAFT)
     + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน (และ `List-Unsubscribe`, `0x1045`, ที่บอกว่าเป็นเมล
     bulk ให้เดาหมวด); Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
-    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ
+    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ. draft ได้ `changeKey` เป็น `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
+    [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag) จึงรู้ว่าไฟล์หรือท้ายข้อความ
+    อาจต่างจากที่อ่านไว้ แม้ subject และ preview เหมือนเดิม
   - อ่าน (`reading`) — ทีละ folder (`SyncScope::Mailbox`; `Account` → `Refused`), cursor `graph1:` + JSON (`back` = เวลาของฉบับ
     เก่าสุดที่อ่าน, phase `Listing`/`FirstRound`/`Sweeping`/`Rounds`): ครั้งแรก list ใหม่สุดทีละ 50 จนครบ 200 แล้ว delta รอบแรก
     (ทุกฉบับใน folder: เอาที่มาระหว่าง list เข้า, ตั้ง flag ของที่มี) ตามด้วย sweep ทีละ 100 หาฉบับที่ออกจาก folder ไปโดยไม่เห็น;

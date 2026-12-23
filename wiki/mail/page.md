@@ -70,7 +70,8 @@ sources:
   เมื่อมีพจนานุกรมของระบบ — ไม่ใช่ link พจนานุกรม ICU4X (~3.8 MB) เข้า Ore บน macOS
 - **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
   - body ขอจาก disk thread ตอนข้อความถูกแสดง; ไม่มีบน disk → `App::body_missing` ขอจาก server ของมัน (`app/sync`)
-    (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(`ServerError`)); reader เห็นเป็น `Reading`: Pending
+    (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(`ServerError`); draft ที่ถูกแก้บน server → Outdated คือแสดง
+    ของเดิมระหว่างอ่านใหม่ [| Stale เมื่ออ่านใหม่ไม่ได้]: [ดาวน์โหลด](../sync/downloads.md)); reader เห็นเป็น `Reading`: Pending
     (ไม่แสดงอะไรช่วงที่ปกติใช้ — ไม่ให้หน้ากระโดดจาก preview เป็น body — แล้วเป็น `Loader` เมื่อนานถึง 0.5 s), Read (Document),
     Unavailable (ไม่มี body และไม่อยู่บน server ที่ Ore ไปถึง หรืออ่านไม่ได้ — แสดง preview แทน), Failed (server ให้ไม่ได้:
     callout เตือนบอกเหตุผล + Try Again เหนือ preview; Try Again = `Bodies::forget` ให้อ่านใหม่ disk ก่อนแล้ว server;

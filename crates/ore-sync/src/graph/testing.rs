@@ -197,6 +197,16 @@ impl Graph {
         self.lock().change(id, |kept| kept.flagged = flagged);
     }
 
+    /// Makes message `id` a draft, as one the account is writing.
+    pub fn set_draft(&self, id: &str) {
+        self.lock().change(id, |kept| kept.draft = true);
+    }
+
+    /// Has draft `id` say `source` instead, as another device writing on in it does: it keeps its id.
+    pub fn rewrite(&self, id: &str, source: &[u8]) {
+        self.lock().change(id, |kept| kept.source = source.to_vec());
+    }
+
     /// Moves message `id` to `folder`, as another device does: it keeps its id.
     pub fn move_to(&self, id: &str, folder: &str) {
         self.lock().change(id, |kept| kept.folder = folder.to_owned());
@@ -337,6 +347,12 @@ impl State {
         self.changes.push(Change { seq: self.seq, id: id.to_owned(), folders });
     }
 
+    /// The version message `id` is, another with each change to it.
+    fn version(&self, id: &str) -> Option<String> {
+        let last = self.changes.iter().rev().find(|change| change.id == id)?;
+        Some(format!("CQAAABYA{}", last.seq))
+    }
+
     /// Message `id` as Graph describes it, with every field Ore asks for.
     fn describe(&self, id: &str) -> Option<Value> {
         let kept = self.messages.get(id)?;
@@ -375,6 +391,7 @@ impl State {
             "hasAttachments": summary.likely_has_attachments || !kept.files.is_empty(),
             "isRead": kept.read,
             "isDraft": kept.draft,
+            "changeKey": self.version(id),
             "flag": { "flagStatus": if kept.flagged { "flagged" } else { "notFlagged" } },
             "singleValueExtendedProperties": properties,
         }))

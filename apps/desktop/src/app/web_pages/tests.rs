@@ -139,7 +139,7 @@ impl Setup {
             }
         }
         let remote = self.remote;
-        self.bodies.refresh(&mut self.disk, shown, &[], |_| remote);
+        self.bodies.refresh(&mut self.disk, shown, &[], |_| None, |_| remote);
         self.pages.refresh(&mut self.bodies, shown, 1.0, |_| remote)
     }
 

@@ -4,8 +4,8 @@
 //! files, but not which, nor their parts. Its files are listed once it is read whole.
 
 use ore_core::{
-    Address, Attachments, Category, DraftId, Flags, Header, RemoteMailboxId, RemoteRef, ServerError, Traits,
-    single_line,
+    Address, Attachments, Category, DraftId, DraftVersion, Flags, Header, RemoteMailboxId, RemoteRef, ServerError,
+    Traits, single_line,
 };
 use ore_mime::address::{message_ids, trim_references};
 use ore_mime::text;
@@ -16,7 +16,7 @@ use super::batch::Item;
 
 /// Graph's fields a message is listed by.
 const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,subject,from,toRecipients,ccRecipients,\
-                      bccRecipients,replyTo,internetMessageId,bodyPreview,hasAttachments,isRead,isDraft,flag";
+                      bccRecipients,replyTo,internetMessageId,bodyPreview,hasAttachments,isRead,isDraft,changeKey,flag";
 
 /// The MAPI properties a message is listed by besides its fields.
 mod property {
@@ -68,6 +68,8 @@ pub(super) struct Message {
     pub is_read: Option<bool>,
     #[serde(default)]
     pub is_draft: Option<bool>,
+    #[serde(default)]
+    pub change_key: Option<String>,
     #[serde(default)]
     pub flag: Option<FollowUp>,
     #[serde(default, deserialize_with = "nullable")]
@@ -207,6 +209,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         list_id: message.property(property::LIST_ID).map(single_line).filter(|id| !id.trim().is_empty()),
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
+        version: message.change_key.as_deref().filter(|_| message.is_draft == Some(true)).map(DraftVersion::new),
         category,
     })
 }

@@ -599,6 +599,7 @@ fn header(remote: &str, subject: &str, minutes: i64, filed: &str) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: ore_core::Category::Primary,
     }

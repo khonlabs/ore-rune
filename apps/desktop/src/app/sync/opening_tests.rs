@@ -1,10 +1,18 @@
 //! Messages opened whose server has more of them than is here, or hasn't given them yet.
 
-use ore_core::{Attachment, Attachments, Body, Header, MailboxRole, RemoteRef, ServerError};
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use ore_core::{
+    Attachment, Attachments, Body, DraftVersion, Flags, Header, MailboxRole, MessageId, RemoteMailboxId, RemoteRef,
+    ServerError,
+};
 use ore_feature_reader::Reading;
 use ore_ui::format;
+use rune::Runtime;
 
-use super::tests::{named, open, saying, server, synced, trashed};
+use super::tests::{keeping_drafts, named, open, saying, server, synced, trashed};
+use crate::App;
 use crate::testing::{settle, shows};
 
 fn offline() -> ServerError {
@@ -95,6 +103,92 @@ fn only_the_message_still_shown_is_read_again_however_many_were_passed_on_the_wa
     assert_eq!(server.calls(), before + 2, "it, and the one on its way as it was opened");
 }
 
+/// A draft its server changes in place, in `version`: nothing it lists says what changed in it.
+fn draft(version: &str) -> Header {
+    Header {
+        mailboxes: vec![RemoteMailboxId::new("Drafts")],
+        flags: Flags::DRAFT.union(Flags::SEEN),
+        version: Some(DraftVersion::new(version)),
+        attachments: Attachments::Unlisted { files: version != "1" },
+        ..trashed("d1")
+    }
+}
+
+#[test]
+fn a_draft_changed_elsewhere_while_it_shows_goes_on_showing_until_it_is_read_anew() {
+    let server = keeping_drafts();
+    server.put_whole(draft("1"), saying("The terms so far."));
+    let (mut rt, woken) = synced(&server);
+    let d1 = open(&mut rt, &woken, MailboxRole::Drafts, "d1");
+    assert!(shows(&rt, "The terms so far."));
+
+    let hold = server.hold(RemoteRef::new("d1"));
+    server.put_whole(draft("2"), with_file("contract.pdf"));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    until_version(&mut rt, &woken, d1, "2");
+    assert!(shows(&rt, "The terms so far."), "nothing goes blank");
+    drop(hold);
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Your quote."));
+    assert!(shows(&rt, "contract.pdf"));
+}
+
+#[test]
+fn a_draft_changed_elsewhere_since_it_was_last_shown_is_read_anew_once_opened() {
+    let server = keeping_drafts();
+    server.put_whole(draft("1"), saying("The terms so far."));
+    server.put_whole(trashed("m3"), saying("Something else."));
+    let (mut rt, woken) = synced(&server);
+    open(&mut rt, &woken, MailboxRole::Drafts, "d1");
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+
+    server.put_whole(draft("2"), with_file("contract.pdf"));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    open(&mut rt, &woken, MailboxRole::Drafts, "d1");
+    assert!(shows(&rt, "Your quote."));
+    assert!(shows(&rt, "contract.pdf"));
+
+    // Only how it stands there changed: what it says is read again, and is as it was.
+    server.put_whole(draft("3"), with_file("contract.pdf"));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Your quote.") && shows(&rt, "contract.pdf"));
+}
+
+#[test]
+fn a_draft_changed_elsewhere_stays_as_it_was_while_its_server_cant_give_it_and_comes_once_it_can() {
+    let server = keeping_drafts();
+    server.put_whole(draft("1"), saying("The terms so far."));
+    let (mut rt, woken) = synced(&server);
+    let d1 = open(&mut rt, &woken, MailboxRole::Drafts, "d1");
+    let hold = server.hold(RemoteRef::new("d1"));
+    server.put_whole(draft("2"), with_file("contract.pdf"));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    until_version(&mut rt, &woken, d1, "2");
+    server.fail_with(Some(offline()));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "The terms so far.") && !shows(&rt, "Couldn’t download this message."));
+
+    server.fail_with(None);
+    drop(hold);
+    rt.update(|app, _| app.reconnect(format::now()));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Your quote."));
+}
+
+/// Lets the window take in what comes until `draft` is in `version` here, and draws it.
+fn until_version(rt: &mut Runtime<App>, woken: &Receiver<()>, draft: MessageId, version: &str) {
+    let is_there = |app: &App| {
+        app.store.server_copy(draft).and_then(|copy| copy.version.as_ref()).is_some_and(|now| now.as_str() == version)
+    };
+    while !is_there(&rt.state) {
+        woken.recv_timeout(Duration::from_secs(10)).expect("a pass wakes the window");
+        rt.frame(1.0 / 60.0);
+    }
+    rt.frame(1.0 / 60.0);
+}
+
 #[test]
 fn a_note_opened_while_a_long_message_downloads_shows_without_waiting_for_it() {
     let server = server();
@@ -109,7 +203,7 @@ fn a_note_opened_while_a_long_message_downloads_shows_without_waiting_for_it() {
     rt.frame(1.0 / 60.0);
     rt.update(|app, _| app.open_message(m4));
     while !shows(&rt, "Lunch at noon?") {
-        woken.recv_timeout(std::time::Duration::from_secs(10)).expect("the note comes");
+        woken.recv_timeout(Duration::from_secs(10)).expect("the note comes");
         rt.frame(1.0 / 60.0);
     }
     drop(hold);

@@ -75,6 +75,7 @@ fn header(remote: &str, mailboxes: &[&str], from: Address, ago: SignedDuration) 
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        version: None,
         list_id: None,
         category: crate::Category::Primary,
     }

@@ -8,9 +8,9 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use ore_core::{
-    Account, AccountId, Address, Attachment, Attachments, Body, Draft, DraftId, InlineImage, Mailbox, MailboxId,
-    MessageId, NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, Server,
-    ServerCopy, Servers, Signature, SyncCursor, SyncScope, Wording,
+    Account, AccountId, Address, Attachment, Attachments, Body, Draft, DraftId, DraftVersion, InlineImage, Mailbox,
+    MailboxId, MessageId, NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias,
+    Server, ServerCopy, Servers, Signature, SyncCursor, SyncScope, Wording,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
@@ -221,7 +221,8 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
 /// Each synced message's copy on its server, with the mailboxes the server files it in.
 fn servers(connection: &Connection) -> Result<Vec<(MessageId, ServerCopy)>, Error> {
     let mut copies = Vec::new();
-    let mut statement = connection.prepare("SELECT message, name, flags, wording FROM server_copy ORDER BY message")?;
+    let mut statement =
+        connection.prepare("SELECT message, name, flags, wording, version FROM server_copy ORDER BY message")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let copy = ServerCopy {
@@ -229,6 +230,7 @@ fn servers(connection: &Connection) -> Result<Vec<(MessageId, ServerCopy)>, Erro
             mailboxes: Vec::new(),
             flags: flags(row.get(2)?)?,
             wording: row.get::<_, Option<String>>(3)?.map(Wording::new),
+            version: row.get::<_, Option<String>>(4)?.map(DraftVersion::new),
         };
         copies.push((MessageId(id(row.get(0)?)?), copy));
     }

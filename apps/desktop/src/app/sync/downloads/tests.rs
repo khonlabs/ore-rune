@@ -5,9 +5,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use ore_core::{
-    Account, AccountId, Attachment, Attachments, Body, ChangeSet, Draft, DraftId, Header, MailStore, MailboxRole,
-    Message, MessageId, NewMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError,
-    SyncScope, Timestamp, fixture,
+    Account, AccountId, Attachment, Attachments, Body, ChangeSet, Draft, DraftId, DraftVersion, Header, MailStore,
+    MailboxRole, Message, MessageId, NewMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    ServerError, SyncScope, Timestamp, fixture,
 };
 use ore_mime::message::ParsedMessage;
 use ore_sync::demo::DemoServer;
@@ -225,6 +225,22 @@ fn a_message_fetched_ahead_that_the_reader_comes_to_show_is_waited_for_from_then
     mail.server.fail_with(Some(unreachable()));
     assert_eq!(mail.rest(), ["new: No connection."]);
     assert_eq!(mail.server.calls(), 1, "one download for both");
+}
+
+#[test]
+fn a_draft_its_server_changed_while_it_downloaded_is_downloaded_again() {
+    let mut mail = downloading(&[("draft", 900)]);
+    let hold = mail.server.hold(RemoteRef::new("draft"));
+    mail.want("draft", Wanted::Now);
+    assert_eq!(mail.look(), [""; 0]);
+
+    let changed =
+        Header { version: Some(DraftVersion::new("2")), ..mail.server.message(&RemoteRef::new("draft")).unwrap() };
+    let changes = ChangeSet { upserts: vec![changed], ..ChangeSet::new(SyncScope::Account) };
+    mail.store.apply_changes(ACCOUNT, changes).unwrap();
+    drop(hold);
+    assert_eq!(mail.rest(), ["draft"], "told once");
+    assert_eq!(mail.server.calls(), 2, "what came first may be from before");
 }
 
 #[test]

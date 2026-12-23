@@ -56,7 +56,7 @@ impl Setup {
                 changed |= self.bodies.arrived(message, body.unwrap());
             }
         }
-        self.bodies.refresh(&mut self.disk, shown, &self.read, |_| allows_web) | changed
+        self.bodies.refresh(&mut self.disk, shown, &self.read, |_| None, |_| allows_web) | changed
     }
 
     /// Refreshes until everything asked for has come, as the window does each time it's woken.
