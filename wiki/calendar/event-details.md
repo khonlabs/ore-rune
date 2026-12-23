@@ -54,7 +54,7 @@ sources:
   เมื่อปฏิทินนี้ตอบได้), `may_delete`, `may_edit` (แก้รายละเอียด หรือแค่สีและการเตือนของตัวเอง), `may_duplicate` (อ่านได้และมี
   ปฏิทินให้ใส่สำเนา), `may_move` (แก้รายละเอียดได้: ลากและ ⌥ + ลูกศรได้ — `actions::may_move(occurrence, store)` ให้ view ถาม
   ทีละ chip), ซ้ำหรือไม่ และ `hosting` (ผู้ใช้จัดและมีแขก) — รายละเอียด, ตารางคีย์ และเมนูของ event อ่านจากที่เดียวกัน.
-  `new_event` (วันที่หน้าไป), `new_event_from` (เวลาที่ให้: ดับเบิลคลิกบนชั่วโมง), `edit` (ไม่เปิดซ้ำเมื่อ editor แก้ event นั้น
+  `new_event` (วันที่หน้าไป), `quick_event_from` / `quick_event_at` (เวลาที่กดหรือวาดบนหน้า: เปิดใน quick editor), `edit` (ไม่เปิดซ้ำเมื่อ editor แก้ event นั้น
   อยู่แล้ว) และ `duplicate` สร้าง `Draft` แล้วเปิด editor (id ของ event ใหม่และ call มาจาก `CalendarHost::random`: app สุ่มจาก
   ระบบ, test นับขึ้น); `respond` / `delete` / `reschedule` (เวลาใหม่ของการลากและ `nudge`) เริ่มคำถาม (`asking`), `join` เปิด
   ลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน), `email_guests` ปิดรายละเอียดให้ composer
@@ -80,23 +80,28 @@ sources:
   เมื่อ event หายหรือปฏิทินของมันซ่อน event (`Calendar::is_shown`), เมนูของปฏิทินที่ไม่อยู่ในรายชื่อแล้ว, คำถามเรื่องการลบหรือคำตอบของ
   event ที่หายไป (`asking::follow`; คำถามของการบันทึกอยู่ต่อ เพราะที่เขียนไว้ต้องไม่หายเงียบ: การบันทึกบอกเองว่า event ไม่อยู่แล้ว) —
   จึงไม่มีเมนูที่วาดไม่ได้ค้าง `is_asking` และไม่มีคีย์ไปถึง event ที่มองไม่เห็น
-- **ลาก** (`dragging`) — event ที่ย้ายได้ (`may_move`) ลากใน Day/Week ข้ามวันและลงชั่วโมงทีละ 15 นาที ขอบล่างของ block ในวันที่
-  มันจบ (`{key}-end`, cursor ResizeNs, กดเฉย ๆ ยังเปิดรายละเอียด) ยืด/หด, แถบทั้งวันข้ามวันอย่างเดียว, ใน Month ข้ามวันและลง
-  สัปดาห์โดยคงเวลาของวัน; ลากบนชั่วโมงที่ว่างวาด event ใหม่ที่เปิดใน editor และดับเบิลคลิกวาง event ยาว `default_event_minutes`
-  ที่ต้น 15 นาทีนั้น. state machine `Dragging` (`Still` / `Pressed(Grip)` / `Moving { id, days, minutes }` / `Lengthening { id,
-  minutes }` / `Drawing { day, from, to }`) กับ `step(&mut Dragging, Event) -> Option<Effect>`: `Press(Grip::{Event, End,
-  Hours})`, `Travel` (วัน สัปดาห์ และนาทีจากจุดกด ตาม `Scale` ของ view — ยังเป็นการกดจนไปครึ่ง 15 นาทีหรือครึ่งวัน), `Release {
-  clicks }`, `Cancel` (Escape) → `Effect::Lifted` (ปิดรายละเอียดและเมนูของ event), `Drop` (`moving::{moved, lengthened,
-  drawn}` แล้ว `actions::reschedule` ผ่านคำถามเดียวกับ editor หรือเปิด editor ของ event ที่วาด), `Place` (ดับเบิลคลิก →
-  `moving::quarter_start` → `actions::new_event_from`); ระหว่าง editor เปิดไม่มีอะไรถูกกด; `Travel` ที่จะพา event ออกนอกหน้าทั้งตัว
-  ไม่ถูกรับ (`stays_on_page`) — ghost หยุดที่ที่สุดท้ายที่หน้าแสดง ไม่ใช่ไปวางที่มองไม่เห็น. Rune ส่ง drag ให้ element ลึกสุดที่มี
-  handler เท่านั้น: block ที่ย้ายไม่ได้จึงไม่ส่งการลากต่อให้คอลัมน์. ระหว่างลาก ตัวเดิมจาง (`dragging::held`, cursor Grabbing)
-  และ ghost (`Dragging::ghost`: สำเนาที่เวลาใหม่ หรือ event ไม่มีชื่อบนปฏิทินที่ event ใหม่ไป) ลอยขึ้น (`chips::lifted`: พื้น
-  `bg_base` + เงา raised, key `lifted-{day}`, `lifted-all-day`, `lifted-{วันแรกของสัปดาห์}`): ในชั่วโมงอยู่ที่ช่องของตัวเดิม
-  เมื่อเริ่มที่เดิม (ยืด/หด) ไม่งั้นเต็มวัน, ในเดือนอยู่แถวแรกที่ว่างทุกวันของมัน (`MonthRow::free_row`) ไม่งั้นแถว "N more" —
-  ไม่บัง event อื่น. `chips::{block_shape, bar_shape, line_shape}` วาดรูปร่างอย่างเดียว `chips::presses` ใส่การกด (เปิด, เมนู)
-  ให้ chip และขอบ. scene `calendar-drag-move`, `calendar-drag-end`, `calendar-drag-draw`, `calendar-drag-month` (design review
-  ของ demo)
+- **ลาก** (`dragging`) — event ที่ย้ายได้ (`may_move`) ลากใน Day/Week ข้ามวันและลงชั่วโมงทีละ 15 นาที, แถบทั้งวันและใน Month
+  ข้ามวันโดยคงเวลาของวัน; กด ⌥ ค้างตอนกดพาสำเนาไปแทน; ขอบบนและล่างของ block เปลี่ยนเวลาเริ่มและจบ. ข้ามเลน: จากชั่วโมงขึ้นเลน
+  ทั้งวันเป็น event ของวันนั้นทั้งวัน และกลับลงมาได้เวลาที่ 15 นาทีใต้ pointer. ที่ว่าง: ลากบนชั่วโมงหรือข้ามวันวาด event ใหม่,
+  กดเฉย ๆ วางมันตรงนั้น — ทั้งคู่เปิดใน quick editor ([Editor](editor.md)); การกดที่ปิดสิ่งที่เปิดอยู่บนหน้า (รายละเอียด เมนู
+  quick editor) ปิดอย่างเดียว เว้นแต่เป็นครั้งที่สองของดับเบิลคลิก
+  - **state machine** — `Dragging::{Still, Pressed { grip, closed }, Moving { id, copy, days, minutes, crossing }, Resizing { id,
+    edge, minutes }, Drawing, DrawingDays}` กับ `step(&mut Dragging, Event) -> Option<Effect>`; `Grip` บอกว่ากดอะไร และ `Drop`
+    ที่ได้ไปทาง `actions::reschedule` / `copy_to` ผ่านคำถามเดียวกับ editor. ระหว่าง editor เปิดข้างหน้า การกดปิดรายละเอียดและ
+    ปล่อย event ที่เลือกได้ แต่ไม่จับอะไร: event ที่กำลังแก้ต้องอยู่อย่างที่ editor แสดง
+  - **วันใต้ pointer** — จำนวนวันที่ย้าย = วันของช่องที่ pointer อยู่ − วันของช่องที่กด (`DayCells::day_at` จาก layout ล่าสุดใน
+    `Seen`) ไม่ใช่ระยะทางหารความกว้าง: สิ่งที่จับจึงอยู่ใต้ pointer เสมอ ทริปที่จับที่วันที่สองวางวันที่สองตรงนั้น และช่องที่ pointer อยู่คือ
+    ช่องที่ลง. `Lanes` อ่านนาทีและการข้ามเลนจาก rect ของชั่วโมงและเลนทั้งวัน. มือที่สั่นไม่ถึง `SLOP` (4 pt) ยังเป็นการกด แม้อยู่ริมช่อง
+  - **เลื่อนหน้าเอง** — พา event หรือวาดถึงขอบของชั่วโมงแล้วหน้าเลื่อนต่อ (`scroll_drag_auto_scroll` เฉพาะตอน `is_carrying`): Rune
+    ส่งการลากซ้ำหลังเลื่อนทุกครั้งด้วยจุดเดิมในหน้าต่างแต่จุดใหม่ใน element นาทีจึงวัดจาก `drag.y − drag.start_y`
+  - `Travel` ที่จะพา event ออกนอกหน้าทั้งตัวไม่ถูกรับ (`stays_on_page`) — ghost หยุดที่ที่สุดท้ายที่หน้าแสดง ไม่ใช่ไปวางที่มองไม่เห็น.
+    เวลาที่ลงคิดจาก event ใน store ตอนปล่อย: sync ที่เปลี่ยนมันระหว่างลากไม่ถูกทับ และ event ที่ถูกลบไม่กลับมา. Rune ส่ง drag ให้
+    element ลึกสุดที่มี handler เท่านั้น: block ที่ย้ายไม่ได้จึงไม่ส่งการลากต่อให้คอลัมน์
+  - **ghost** (`Dragging::ghost`: สำเนาที่เวลาใหม่ หรือ event ไม่มีชื่อบนปฏิทินที่ event ใหม่ไป) ลอยขึ้น (`chips::lifted`, key
+    `lifted-{day}`, `lifted-all-day`, `lifted-{วันแรกของสัปดาห์}`) โดยตัวเดิมจาง (`dragging::held`): ในชั่วโมงอยู่ที่ช่องของตัวเดิม
+    เมื่อเริ่มที่เดิม (ยืด/หด) ไม่งั้นเต็มวัน, ในเดือนอยู่แถวแรกที่ว่างทุกวันของมัน (`MonthRow::free_row`) ไม่งั้นแถว "N more" —
+    ไม่บัง event อื่น. `chips::{block_shape, bar_shape, line_shape}` วาดรูปร่างอย่างเดียว `chips::presses` ใส่การกด (เปิด, เมนู)
+    ให้ chip และขอบ. scene `calendar-drag-*` (design review ของ demo)
 - **screen reader** — chip ทุกแบบ (`chips::picks`) เสนอ action ของมันเองนอกจากเปิด (`chips/spoken`, `El::a11y_action`): Edit
   เมื่อ `actions::edits`, Move 15 Minutes Earlier/Later และ Move to the Day Before/After เฉพาะที่ย้ายมันได้จริง
   (`actions::nudged_from`: event ทั้งวันย้ายได้แค่ทีละวัน), Delete เมื่อลบได้ — แต่ละอันเลือก event ก่อนแล้วไปทางเดียวกับเมนู

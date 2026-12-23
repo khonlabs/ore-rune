@@ -143,6 +143,80 @@ fn an_event_dragged_across_a_day_and_down_the_hours_moves_there_once_let_go() {
 }
 
 #[test]
+fn a_press_that_trembles_over_the_line_between_days_is_still_a_press() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let tuesday = date(2026, 12, 8);
+    let [x, y, _, _] = element(&rt, &when::event_key_on(&standup, tuesday)).rect;
+    let (from, by) = ((x + 1.0, y + 3.0), [-3.0, 0.0]);
+    carry(&mut rt, from, by);
+    assert!(!rt.state.half.dragging.is_carrying());
+    let_go(&mut rt, from, by);
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
+}
+
+/// Changes the account's own calendar as syncing it would: `events` as they are now, `removed` gone.
+fn sync(rt: &mut Runtime<Host>, events: Vec<ore_calendar::Event>, removed: Vec<EventId>) {
+    rt.update(|host, _| {
+        host.store.apply_events(ore_calendar::store::EventPage { calendar: OWN, events, removed, listing: None });
+        crate::follow(host);
+    });
+    settle(rt);
+}
+
+#[test]
+fn an_event_moved_or_deleted_elsewhere_while_it_is_carried_takes_the_drag_as_it_is_now() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let tuesday = date(2026, 12, 8);
+    let at_standup = grab(&rt, &standup, tuesday);
+    let by = [0.0, rt.state.choices.hour_height.points()];
+    carry(&mut rt, at_standup, by);
+    // An hour later there: the hour it is carried goes on from it.
+    let later = crate::tests::meeting(OWN, "Standup", "2026-12-08T10:00:00Z", "2026-12-08T10:30:00Z");
+    sync(&mut rt, vec![later], Vec::new());
+    let_go(&mut rt, at_standup, by);
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T11:00:00Z", "2026-12-08T11:30:00Z"));
+
+    let at_standup = grab(&rt, &standup, tuesday);
+    carry(&mut rt, at_standup, by);
+    sync(&mut rt, Vec::new(), vec![standup.clone()]);
+    assert!(!shown(&rt, &format!("lifted-{tuesday}")), "nothing left to carry");
+    let_go(&mut rt, at_standup, by);
+    assert_eq!(rt.state.half.dragging, dragging::Dragging::Still);
+    assert_eq!(rt.state.store.occurrence(&standup), None);
+}
+
+#[test]
+fn an_event_carried_to_the_hours_edge_scrolls_them_on_and_lands_under_the_pointer() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let tuesday = date(2026, 12, 8);
+    // The hours open at nine, on Standup.
+    let [_, top, _, _] = element(&rt, HOURS).rect;
+    let at_standup = grab(&rt, &standup, tuesday);
+    let by = [0.0, top + 4.0 - at_standup.1];
+    let first_seen = hours_under(&rt, tuesday, top);
+    carry(&mut rt, at_standup, by);
+    rt.pointer_move(at_standup.0, at_standup.1 + by[1] - 1.0);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(hours_under(&rt, tuesday, top) < first_seen - 120, "the early morning scrolled down");
+    let_go(&mut rt, at_standup, by);
+    let EventTime::Timed { start, .. } = time_of(&rt, &standup) else { panic!("still at a time") };
+    let landed = start.duration_since(at("2026-12-08T00:00:00Z")).as_mins() as i32;
+    let pointer = hours_under(&rt, tuesday, at_standup.1 + by[1]);
+    assert!((landed - pointer).abs() <= 15, "at minute {landed}, the pointer over {pointer}");
+}
+
+/// The minute of `day`'s hours at `y` in the window.
+fn hours_under(rt: &Runtime<Host>, day: Date, y: f32) -> i32 {
+    let [_, top, _, _] = element(rt, &format!("hours-{day}")).rect;
+    ((y - top) / rt.state.choices.hour_height.points() * 60.0) as i32
+}
+
+#[test]
 fn an_event_carried_past_the_pages_edge_holds_at_its_last_day() {
     let mut rt = window(host(Kind::Week));
     let standup = id(OWN, "Standup");
@@ -317,4 +391,15 @@ fn nothing_is_dragged_while_the_editor_is_open() {
     carry(&mut rt, at_standup, by);
     let_go(&mut rt, at_standup, by);
     assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
+
+    // Pressed, an event shows its details, and the page around them closes them.
+    click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
+    assert_eq!(rt.state.half.browsing().details(), Some(&standup));
+    let (x, y) = hours_at(&rt, date(2026, 12, 12), 11 * 60);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.half.browsing().details(), None);
+    assert!(rt.state.half.editor.is_beside() && !rt.state.half.is_asking(), "the editor as it was");
 }

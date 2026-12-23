@@ -148,6 +148,34 @@ fn an_event_dragged_across_the_month_moves_to_the_day_it_is_let_go_on_at_its_own
 }
 
 #[test]
+fn an_event_lands_on_the_day_under_the_pointer_however_short_the_way() {
+    let mut rt = window(host(Kind::Month));
+    let standup = event(OWN, "Standup");
+    let on =
+        |day: &str| EventTime::timed(at(&format!("{day}T09:00:00Z")), at(&format!("{day}T09:15:00Z")), Some("UTC"));
+    // Grabbed by its left end, most of the way across its own day and it is still there.
+    let at_standup = grab(&rt, &standup, date(2026, 12, 8));
+    let [day, week] = day_and_week(&rt);
+    let across = [0.8 * day, 0.0];
+    carry(&mut rt, at_standup, across);
+    let_go(&mut rt, at_standup, across);
+    assert_eq!(time_of(&rt, &standup), on("2026-12-08"));
+    // A little way back, over the line, and it is the day before.
+    let back = [-0.2 * day, 0.0];
+    carry(&mut rt, at_standup, back);
+    let_go(&mut rt, at_standup, back);
+    assert_eq!(time_of(&rt, &standup), on("2026-12-07"));
+    // Down into the first of the next week's room, less than half a week on.
+    let at_standup = grab(&rt, &standup, date(2026, 12, 7));
+    let cell = element(&rt, "cell-2026-12-07").rect;
+    let down = [0.0, cell[1] + cell[3] - at_standup.1 + 4.0];
+    assert!(down[1] < week);
+    carry(&mut rt, at_standup, down);
+    let_go(&mut rt, at_standup, down);
+    assert_eq!(time_of(&rt, &standup), on("2026-12-14"));
+}
+
+#[test]
 fn days_dragged_back_across_the_month_keep_their_length() {
     let mut rt = window(host(Kind::Month));
     let offsite = event(TEAM, "Offsite");
@@ -195,6 +223,14 @@ fn a_drag_across_the_days_draws_a_new_event_over_every_day_it_crosses() {
     assert!(shown(&rt, &format!("lifted-{}", date(2026, 12, 21))), "on the next week too, so far");
     let_go(&mut rt, from, by);
     assert_eq!(quick(&rt), Some(EventTime::AllDay { start: tuesday, end: date(2026, 12, 25) }));
+
+    // From the end of one day just into the next: both.
+    let mut rt = window(host(Kind::Month));
+    let [x, y, w, h] = element(&rt, &format!("cell-{tuesday}")).rect;
+    let (from, by) = ((x + w - 5.0, y + h - 4.0), [10.0, 0.0]);
+    carry(&mut rt, from, by);
+    let_go(&mut rt, from, by);
+    assert_eq!(quick(&rt), Some(EventTime::AllDay { start: tuesday, end: date(2026, 12, 17) }));
 }
 
 #[test]

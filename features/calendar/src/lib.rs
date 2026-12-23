@@ -381,17 +381,31 @@ struct Seen {
     /// Where the day and the week's all-day lane and hours were last laid out, in window points.
     all_day: Cell<Option<[f32; 4]>>,
     hours: Cell<Option<[f32; 4]>>,
-    /// How large a week of the month is, in points; none before the month is first laid out.
-    week_size: Cell<Option<[f32; 2]>>,
+    /// Where the month's first week was last laid out, in window points, the others alike under it;
+    /// none before the month is first laid out.
+    first_week: Cell<Option<[f32; 4]>>,
     /// How large the year's months are together, in points; none before the year is first laid
     /// out.
     year_size: Cell<Option<[f32; 2]>>,
 }
 
 impl Seen {
-    /// Where the day and the week's two lanes were last laid out: none while either isn't.
-    fn lanes(&self) -> Option<dragging::Lanes> {
-        Some(dragging::Lanes { all_day: self.all_day.get()?, hours: self.hours.get()? })
+    /// Where the day and the week's two lanes were last laid out: none on `page` of another view, or
+    /// before the hours are first laid out.
+    fn lanes(&self, page: &Page) -> Option<dragging::Lanes> {
+        let hours = self.hours.get().filter(|_| page.kind().has_hours())?;
+        Some(dragging::Lanes { all_day: self.all_day.get(), hours })
+    }
+
+    /// Where the days of `page` were last laid out, to drag events across: none in the year and the
+    /// schedule, which nothing is dragged across, or before they are first laid out.
+    fn day_cells(&self, page: &Page) -> Option<dragging::DayCells> {
+        let (row, across) = match page.kind() {
+            Kind::Month => (self.first_week.get()?, 7),
+            Kind::Day | Kind::Week => (self.hours.get()?, page.days().len()),
+            Kind::Year | Kind::Schedule => return None,
+        };
+        Some(dragging::DayCells { row, across })
     }
 }
 
@@ -471,7 +485,7 @@ pub fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
 /// is picked.
 pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
     let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { days: days as f32, minutes: minutes as f32, ..Default::default() };
+    let travel = dragging::Travel { days, minutes: minutes as f32, ..Default::default() };
     hold(host, dragging::Grip::Event(id), travel);
     true
 }
@@ -481,7 +495,7 @@ pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> b
 /// would add it. False when nothing is picked.
 pub fn carry_copy_of_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
     let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { days: days as f32, minutes: minutes as f32, ..Default::default() };
+    let travel = dragging::Travel { days, minutes: minutes as f32, ..Default::default() };
     hold(host, dragging::Grip::Copy(id), travel);
     true
 }
@@ -515,7 +529,7 @@ pub fn draw_across<H: CalendarHost>(host: &mut H, day: Date, from: i32, to: i32)
 /// the all-day lane would, and holds it there.
 pub fn draw_days<H: CalendarHost>(host: &mut H, from: Date, to: Date) {
     let days = from.until(to).map_or(0, |span| span.get_days());
-    let travel = dragging::Travel { days: days as f32, ..Default::default() };
+    let travel = dragging::Travel { days, ..Default::default() };
     hold(host, dragging::Grip::Empty(dragging::Spot::Day(from)), travel);
 }
 

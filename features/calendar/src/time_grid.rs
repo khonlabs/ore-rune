@@ -24,7 +24,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 use crate::chips::{self, BAR, Continues, GAP, LANE, across};
 use crate::day::day_number;
 use crate::details::Hang;
-use crate::dragging::{self, Grip, Scale, Spot};
+use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::{Look, faded_before};
@@ -183,9 +183,6 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         return None;
     }
     let layout = place_month_row(spans, &vec![Vec::new(); days], lanes);
-    // Bars cross the days of a week; a day's page has none to cross to, but its hours.
-    let across_days = if days > 1 { day_width(half) } else { 0.0 };
-    let drag = Scale { day: across_days, week: 0.0, hour: 0.0 };
     let by_id: HashMap<EventId, &Occurrence> =
         drawn.spanning.iter().map(|occurrence| (occurrence.id(), occurrence)).collect();
     let top = |lane: usize| lane as f32 * LANE + GAP;
@@ -197,8 +194,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
             let column = ((drag.x / width).floor().max(0.0) as usize).min(days.len() - 1);
             Spot::Day(days[column])
         };
-        let scale = Scale { day: across_days, week: 0.0, hour: 0.0 };
-        area = dragging::draggable::<H>(area, scale, move |drag| Grip::Empty(spot(drag)));
+        area = dragging::draggable::<H>(area, move |drag| Grip::Empty(spot(drag)));
     }
     for bar in &layout.bars {
         let Some(occurrence) = by_id.get(&bar.id) else { continue };
@@ -207,7 +203,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         let look = Look::new(occurrence, store, zone, faded_before(host), picked, scheme);
         let mut chip = chips::bar::<H>(occurrence, &look, continues, store, zone, scheme);
         if actions::may_move(occurrence, store) {
-            chip = dragging::movable::<H>(chip, drag, bar.id.clone(), actions::may_copy(occurrence, store));
+            chip = dragging::movable::<H>(chip, bar.id.clone(), actions::may_copy(occurrence, store));
         }
         if half.dragging.holds(&bar.id) {
             chip = dragging::held(chip);

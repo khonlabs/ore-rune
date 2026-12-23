@@ -283,11 +283,14 @@ impl Panel {
         self.editor().filter(|editor| editor.form == Form::Quick).map(|editor| editor.draft.event())
     }
 
-    /// Closes the quick editor, its title let go, as the page it hangs on moves away.
-    pub(crate) fn close_quick(&mut self) {
-        if self.is_quick() {
+    /// Closes the quick editor, its title let go, as the page it hangs on moves away or is pressed
+    /// elsewhere. False when it wasn't open.
+    pub(crate) fn close_quick(&mut self) -> bool {
+        let quick = self.is_quick();
+        if quick {
             step(&mut self.editing, Event::Close);
         }
+        quick
     }
 
     /// Whether it asks something over the window: whether to let changes go, one of its menus, how

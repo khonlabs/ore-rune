@@ -19,12 +19,12 @@ use ore_calendar::layout::{GridPlaced, days_of, drawn_minutes, grid_items, grid_
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::instant;
 use ore_ui::{Scheme, space};
-use rune::{Cursor, El, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, row, text};
+use rune::{Cursor, DragAutoScroll, El, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, row, text};
 
 use super::GUTTER;
 use crate::chips::{self, GAP};
 use crate::details::Hang;
-use crate::dragging::{self, Edge, Grip, Scale, Spot};
+use crate::dragging::{self, Edge, Grip, Spot};
 use crate::drawn::Drawn;
 use crate::look::{Look, faded_before};
 use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, actions, keep, when};
@@ -59,6 +59,8 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
     }
     let ruled = ruled.child(ruler(hour, scheme, when::hour)).child(days(host, drawn, hour, scheme));
     let revealed = details_block(host, drawn);
+    // What is carried to the hours' edge scrolls them on; a press there doesn't.
+    let scrolls_on = DragAutoScroll::default().on_pointer_drag(half.dragging.is_carrying());
     col()
         .key(HOURS)
         .w_full()
@@ -66,6 +68,7 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
         .min_h(0.0)
         .py(INSET)
         .scroll(ScrollSpec::default())
+        .scroll_drag_auto_scroll(scrolls_on)
         .on_mount(move |host: &mut H, tx: &mut Tx| {
             match &revealed {
                 Some(block) => tx.scroll_center_in_instant(HOURS, block.clone()),
@@ -151,12 +154,11 @@ fn ruler(hour: f32, scheme: &Scheme, label: impl Fn(u8) -> String) -> El {
     side
 }
 
-/// How the page's hours are drawn: an hour's height and a day's width, in points; how a drag across
-/// them is measured; and the event a drag would land, wherever it lands.
+/// How the page's hours are drawn: an hour's height and a day's width, in points; and the event a
+/// drag would land, wherever it lands.
 struct Grid<'a> {
     hour: f32,
     day_width: f32,
-    drag: Scale,
     ghost: Option<Occurrence>,
     scheme: &'a Scheme,
 }
@@ -168,15 +170,7 @@ fn days<H: CalendarHost>(host: &H, drawn: &Drawn, hour: f32, scheme: &Scheme) ->
     let page = half.browsing().page();
     let seen = half.seen.clone();
     let day_width = super::day_width(half);
-    // Events cross the days of a week; a day's page has none to cross to.
-    let across = if page.days().len() > 1 { day_width } else { 0.0 };
-    let grid = Grid {
-        hour,
-        day_width,
-        drag: Scale { day: across, week: 0.0, hour },
-        ghost: half.ghost(drawn, host.calendars()),
-        scheme,
-    };
+    let grid = Grid { hour, day_width, ghost: half.ghost(drawn, host.calendars()), scheme };
     let mut columns = row().key("day-columns").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_layout_any(
         move |rect @ [_, _, width, _], tx: &mut Tx| {
             seen.hours.set(Some(rect));
@@ -232,7 +226,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
         Some(_) => {
             let hour = grid.hour;
             let spot = move |drag: &rune::Drag| Spot::Hour { day, minute: (drag.y / hour * 60.0).floor() as i32 };
-            dragging::draggable::<H>(column, grid.drag, move |drag| Grip::Empty(spot(drag)))
+            dragging::draggable::<H>(column, move |drag| Grip::Empty(spot(drag)))
         }
         None => column.on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().pick(None)),
     };
@@ -255,7 +249,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
             let (first, last) = days_of(&occurrence.time, zone);
             let edges = Edges { start: first == day, end: last == day, height: size[1] };
             let copies = actions::may_copy(occurrence, store);
-            block = movable::<H>(block, occurrence.id(), copies, edges, grid, &key);
+            block = movable::<H>(block, occurrence.id(), copies, edges, &key);
         }
         if half.dragging.holds(&slot.id) {
             block = dragging::held(block);
@@ -300,7 +294,7 @@ struct Edges {
 
 /// `block` of event `id`, keyed `key`, moved by dragging it, or a copy of it where it `copies`; and
 /// made to start or end otherwise by the `edges` that are its own.
-fn movable<H: CalendarHost>(block: El, id: EventId, copies: bool, edges: Edges, grid: &Grid, key: &str) -> El {
+fn movable<H: CalendarHost>(block: El, id: EventId, copies: bool, edges: Edges, key: &str) -> El {
     let mut block = block;
     for (edge, own) in [(Edge::Start, edges.start), (Edge::End, edges.end)] {
         let Some(reach) = own.then(|| edge_reach(edge, edges.height)).flatten() else { continue };
@@ -312,9 +306,9 @@ fn movable<H: CalendarHost>(block: El, id: EventId, copies: bool, edges: Edges, 
         let grip =
             el().key(format!("{key}-{name}")).pin(Some(0.0), top, Some(0.0), bottom).h(reach).cursor(Cursor::ResizeNs);
         let grip = chips::presses::<H>(grip, id.clone());
-        block = block.child(dragging::draggable::<H>(grip, grid.drag, move |_| Grip::Edge(held.clone(), edge)));
+        block = block.child(dragging::draggable::<H>(grip, move |_| Grip::Edge(held.clone(), edge)));
     }
-    dragging::movable::<H>(block, grid.drag, id, copies)
+    dragging::movable::<H>(block, id, copies)
 }
 
 /// How far into a block `height` points tall its `edge` reaches, to drag it: the bottom a third of

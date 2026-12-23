@@ -20,7 +20,7 @@ use rune::{El, Tx, col, el, row, text};
 use crate::chips::{self, BAR, Continues, LANE, across};
 use crate::day::{DAY_NUMBER, month_day_number};
 use crate::details::Hang;
-use crate::dragging::{self, Grip, Scale, Spot};
+use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::{Look, faded_before};
@@ -30,8 +30,8 @@ use crate::{CalendarHost, Kind, actions, when};
 const WEEKDAYS: f32 = space::XL;
 /// Above a day's events: its number, and the room around it.
 const NUMBERED: f32 = DAY_NUMBER + 2.0 * space::XS;
-/// A week as large as one usually is, before the month is first laid out.
-const USUAL_WEEK: [f32; 2] = [140.0 * space::GRID, 15.0 * space::GRID];
+/// Where a week as large as one usually is lies, before the month is first laid out.
+const USUAL_WEEK: [f32; 4] = [0.0, 0.0, 140.0 * space::GRID, 15.0 * space::GRID];
 /// How strongly the ground of a day of the months either side steps back, its number being quieter
 /// too.
 const OTHER_MONTH_GROUND: f32 = 0.02;
@@ -41,12 +41,10 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
     let half = host.calendar_half();
     let page = half.browsing().page();
     let weeks: Vec<&[Date]> = page.days().chunks(7).collect();
-    let [width, height] = half.seen.week_size.get().unwrap_or(USUAL_WEEK);
-    let rows = rows_fitting(height);
+    let [_, _, width, height] = half.seen.first_week.get().unwrap_or(USUAL_WEEK);
     let month = Month {
-        rows,
+        rows: rows_fitting(height),
         day_width: width / 7.0,
-        drag: Scale { day: width / 7.0, week: height, hour: 0.0 },
         ghost: half.ghost(drawn, host.calendars()),
         scheme,
     };
@@ -57,9 +55,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         if index == 0 {
             // The weeks share the month alike: the first says how large they are.
             let seen = half.seen.clone();
-            drawn_week = drawn_week.on_layout_any(move |[_, _, width, height], _: &mut Tx| {
-                seen.week_size.set(Some([width, height]));
-            });
+            drawn_week = drawn_week.on_layout_any(move |rect, _: &mut Tx| seen.first_week.set(Some(rect)));
         }
         grid = grid.child(drawn_week);
     }
@@ -92,11 +88,10 @@ fn weekdays(week: &[Date], scheme: &Scheme) -> El {
 }
 
 /// How the month's weeks are drawn: how many lanes of events each day has room for, how wide it is,
-/// how a drag across them is measured, and the event a drag would land, wherever it lands.
+/// and the event a drag would land, wherever it lands.
 struct Month<'a> {
     rows: usize,
     day_width: f32,
-    drag: Scale,
     ghost: Option<Occurrence>,
     scheme: &'a Scheme,
 }
@@ -119,7 +114,7 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
     let browsing = half.browsing();
     let (shown_month, today) = (browsing.anchor().month(), browsing.today());
     let numbered_week = host.calendar_choices().week_numbers.then(|| week_number(week)).flatten();
-    let draws = host.calendars().default_calendar().is_some().then_some(month.drag);
+    let draws = host.calendars().default_calendar().is_some();
     let mut days = row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     for (column, day) in week.iter().enumerate() {
         let number = if column == 0 { numbered_week } else { None };
@@ -146,7 +141,7 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
             chip = dragging::held(chip);
         }
         if actions::may_move(occurrence, store) {
-            chip = dragging::movable::<H>(chip, month.drag, id, actions::may_copy(occurrence, store));
+            chip = dragging::movable::<H>(chip, id, actions::may_copy(occurrence, store));
         }
         chip
     };
@@ -247,9 +242,8 @@ struct Cell {
 
 /// A day of the week: its number, which shows the day on its own, and the week's number by the
 /// first when the person shows those. A press on the rest of it lets go of the event picked and,
-/// where `draws` measures a drag across the month, places a new event of the day, and a drag draws
-/// one across the days.
-fn day_cell<H: CalendarHost>(cell: Cell, draws: Option<Scale>, scheme: &Scheme) -> El {
+/// where it `draws`, places a new event of the day, and a drag draws one across the days.
+fn day_cell<H: CalendarHost>(cell: Cell, draws: bool, scheme: &Scheme) -> El {
     let Cell { day, today, in_month, week, edge } = cell;
     let k = &scheme.kit;
     let number = row()
@@ -276,8 +270,8 @@ fn day_cell<H: CalendarHost>(cell: Cell, draws: Option<Scale>, scheme: &Scheme) 
         .border_sides([0.0, if edge { 0.5 } else { 0.0 }, 0.0, 0.0], k.c.border_muted)
         .child(head);
     cell = match draws {
-        Some(scale) => dragging::draggable::<H>(cell, scale, move |_| Grip::Empty(Spot::Day(day))),
-        None => cell.on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().pick(None)),
+        true => dragging::draggable::<H>(cell, move |_| Grip::Empty(Spot::Day(day))),
+        false => cell.on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().pick(None)),
     };
     if !in_month {
         cell = cell.fill(k.c.text_base.alpha(OTHER_MONTH_GROUND));
