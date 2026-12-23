@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_imap::{Store, UidSet};
+use ore_mime::builder::Built;
 
 use super::super::changing::{Copies, filed, identified, move_to, store};
 use super::super::link::{Choose, Dial, Link};
@@ -195,7 +196,7 @@ fn delete_through_trash<D: Dial>(
     Ok(carried)
 }
 
-/// Files `source`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft, then deletes
+/// Files `message`, the draft `save` uploads, in Gmail's Drafts, flagged as a draft, then deletes
 /// the copy it replaces for good: the name it is kept under, in All Mail. One a try before may have
 /// filed (`again`) is filed only if it isn't there.
 pub(super) fn save_draft<D: Dial>(
@@ -203,14 +204,14 @@ pub(super) fn save_draft<D: Dial>(
     places: &Places,
     underway: &mut Underway,
     save: &DraftSave,
-    source: &[u8],
+    message: &Built,
     again: bool,
 ) -> Result<RemoteRef, ServerError> {
     let all_mail = places.of_folder(Folder::All).ok_or_else(|| Folder::All.unshown())?;
-    let filed_before = if again { filed(link, all_mail, source)? } else { None };
+    let filed_before = if again { filed(link, all_mail, message)? } else { None };
     let kept = match filed_before {
         Some(kept) => kept,
-        None => file_draft(link, all_mail, save, source)?,
+        None => file_draft(link, all_mail, save, message)?,
     };
     // Sync may have found the copy a try before left, and named it as the one to replace.
     let replaced = save.replacing.as_ref().and_then(Name::of).filter(|replaced| *replaced != kept);
@@ -220,22 +221,23 @@ pub(super) fn save_draft<D: Dial>(
     Ok(kept.reference())
 }
 
-/// Files `source`, the draft `save` uploads, in Gmail's Drafts: its name in `all_mail`, the newest
+/// Files `message`, the draft `save` uploads, in Gmail's Drafts: its name in `all_mail`, the newest
 /// message there since with its Message-ID.
 fn file_draft<D: Dial>(
     link: &mut Link<D>,
     all_mail: &RemoteMailboxId,
     save: &DraftSave,
-    source: &[u8],
+    message: &Built,
 ) -> Result<Name, ServerError> {
     let lost = || ServerError::Garbled("Gmail kept the draft where Ore can’t find it.".to_owned());
-    let message_id = ore_mime::message::HeaderSummary::of_message(source).message_id.ok_or_else(lost)?;
     let since = uid_next(link, all_mail)?;
     let flags = outline::flag_names(save.flags.union(Flags::DRAFT));
-    link.run(|client| client.append(save.mailbox.as_str().as_bytes(), &flags, Some(save.stamp.date), source))?;
+    link.run(|client| {
+        client.append(save.mailbox.as_str().as_bytes(), &flags, Some(save.stamp.date), &message.bytes())
+    })?;
     let selected = link.select(all_mail, Choose::Afresh)?;
     let filed = identified(link, &UidSet::starting_at(since))?;
-    let kept = filed.iter().filter(|m| m.message_id == message_id).map(|m| m.uid).max().ok_or_else(lost)?;
+    let kept = filed.iter().filter(|m| m.message_id == message.message_id).map(|m| m.uid).max().ok_or_else(lost)?;
     Ok(Name::new(all_mail, selected.uid_validity, kept))
 }
 

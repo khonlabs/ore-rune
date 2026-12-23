@@ -153,8 +153,8 @@ impl Session for GraphSession {
         changing::perform(&self.api, call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        changing::save_draft(&self.api, save, source)
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+        changing::save_draft(&self.api, save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

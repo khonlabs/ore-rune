@@ -23,7 +23,6 @@
 //! The demo accounts' calendars keep in step with a calendar service in memory of their own
 //! ([`DemoCalendar`]).
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -32,8 +31,8 @@ use ore_core::{
     RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
     Timestamp, Work, same_email,
 };
-use ore_mime::builder::{Built, adding_bcc};
-use ore_mime::message::ParsedMessage;
+use ore_mime::builder::Built;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 
 use crate::{SendError, Session, Transport};
 
@@ -277,10 +276,10 @@ impl Server {
             .is_some_and(|address| message.envelope.recipients.iter().any(|recipient| same_email(recipient, address)));
         let inbox = to_itself.then(|| self.role(MailboxRole::Inbox).ok_or_else(|| refused("The server has no Inbox.")));
         let inbox = inbox.transpose()?;
-        let (copy, received) = senders_copy(message)?;
-        self.file(&copy, sent, Flags::SEEN, received);
+        let received = sent_at(message)?;
+        self.file(&message.senders_copy().bytes(), sent, Flags::SEEN, received);
         if let Some(inbox) = inbox {
-            self.file(&message.bytes, inbox, Flags::empty(), received);
+            self.file(&message.bytes(), inbox, Flags::empty(), received);
         }
         Ok(())
     }
@@ -295,19 +294,19 @@ impl Server {
         let filed =
             |kept: &Kept| kept.header.message_id.as_deref() == message_id && kept.header.mailboxes.contains(sent);
         if !self.messages.values().any(filed) {
-            let (copy, received) = senders_copy(message)?;
-            self.file(&copy, sent.clone(), Flags::SEEN, received);
+            let received = sent_at(message)?;
+            self.file(&message.senders_copy().bytes(), sent.clone(), Flags::SEEN, received);
         }
         Ok(())
     }
 
-    /// Keeps `source` as a draft in `save.mailbox`, in place of the copy `save.replacing` names:
+    /// Keeps `message` as a draft in `save.mailbox`, in place of the copy `save.replacing` names:
     /// the name it keeps it under.
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
         if !self.lists(&save.mailbox) {
             return Err(ServerError::Refused(format!("The server has no mailbox “{}”.", save.mailbox)));
         }
-        let reference = self.file(source, save.mailbox.clone(), save.flags, save.stamp.date);
+        let reference = self.file(&message.bytes(), save.mailbox.clone(), save.flags, save.stamp.date);
         if let Some(replaced) = &save.replacing {
             self.delete(replaced);
         }
@@ -410,8 +409,8 @@ impl Session for DemoSession {
         Ok(Vec::new())
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        self.call()?.save_draft(save, source)
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+        self.call()?.save_draft(save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
@@ -470,13 +469,10 @@ fn call(server: &Mutex<Server>) -> Result<MutexGuard<'_, Server>, ServerError> {
     }
 }
 
-/// The copy of `message` its sender keeps, naming its Bcc recipients, and when it was sent.
-fn senders_copy(message: &Built) -> Result<(Cow<'_, [u8]>, Timestamp), ServerError> {
-    let copy = adding_bcc(&message.bytes, &message.envelope);
-    let date = ParsedMessage::parse(&copy).summary().date;
-    let received =
-        date.ok_or_else(|| ServerError::Refused("The server takes no message without a date.".to_owned()))?;
-    Ok((copy, received))
+/// When `message` was sent, as it says.
+fn sent_at(message: &Built) -> Result<Timestamp, ServerError> {
+    let date = HeaderSummary::of_message(&message.header()).date;
+    date.ok_or_else(|| ServerError::Refused("The server takes no message without a date.".to_owned()))
 }
 
 /// The server, even if a thread panicked holding it: each change leaves it whole.

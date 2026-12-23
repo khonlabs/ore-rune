@@ -2,6 +2,7 @@ use ore_core::{
     AccountId, Call, Change, ChangeSet, DraftSave, Flags, MailboxRole, RemoteMailbox, RemoteRef, SearchHits,
     SearchPage, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch, Work,
 };
+use ore_mime::builder::Built;
 
 use super::{
     Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
@@ -165,7 +166,7 @@ impl Session for Stubborn {
         Err(ServerError::Refused("No.".to_owned()))
     }
 
-    fn save_draft(&mut self, _: &DraftSave, _: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, _: &DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
         Err(ServerError::Refused("No.".to_owned()))
     }
 
@@ -215,8 +216,8 @@ impl Session for Dropping {
         if call.references.contains(&self.dropped) { Err(offline()) } else { self.session.perform(call) }
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        self.session.save_draft(save, source)
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+        self.session.save_draft(save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

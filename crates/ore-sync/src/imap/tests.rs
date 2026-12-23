@@ -153,7 +153,7 @@ fn a_copy_larger_than_the_server_takes_is_refused_before_any_of_it_goes() {
 fn a_copy_a_server_filed_itself_is_left_as_it_is_and_one_only_like_it_is_another() {
     let (server, smtp) = (TestServer::new(), TestSmtp::new(PASSWORD));
     let message = sent_note(Address::email("anan@example.org"));
-    let kept = String::from_utf8(message.bytes.clone()).unwrap();
+    let kept = String::from_utf8(message.bytes()).unwrap();
     let longer_id = kept.replace(&message.message_id, &format!("{}.2", message.message_id));
     server.deliver("Sent", &longer_id, &[]);
     transport(&server, &smtp).file_sent(&message, &mailbox("Sent")).unwrap();

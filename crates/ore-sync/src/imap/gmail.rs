@@ -108,9 +108,9 @@ impl<D: Dial> Session for GmailImapSession<D> {
         })
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
         self.change(|link, places, underway, again| {
-            changing::save_draft(link, places, underway, save, source, again || save.tries > 1)
+            changing::save_draft(link, places, underway, save, message, again || save.tries > 1)
         })
     }
 

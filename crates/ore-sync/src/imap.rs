@@ -36,7 +36,7 @@ use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
     ServerSearch, SyncScope, SyncState, ThreadSearch,
 };
-use ore_mime::builder::{Built, adding_bcc};
+use ore_mime::builder::Built;
 
 pub use dial::ImapServer;
 pub use gmail::{GmailImapSession, GmailImapTransport};
@@ -88,8 +88,8 @@ impl<D: Dial> Session for ImapSession<D> {
         self.link.call(|link, again| changing::perform(link, call, again || call.tries > 1))
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        self.link.call(|link, again| changing::save_draft(link, save, source, again))
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+        self.link.call(|link, again| changing::save_draft(link, save, message, again))
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
@@ -130,8 +130,7 @@ impl<S: Submission, D: Dial> Transport for ImapTransport<S, D> {
     }
 
     fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
-        let copy = adding_bcc(&message.bytes, &message.envelope);
-        self.link.call(|link, _| changing::file_sent(link, sent, &copy, &message.message_id))
+        self.link.call(|link, _| changing::file_sent(link, sent, &message.senders_copy()))
     }
 }
 

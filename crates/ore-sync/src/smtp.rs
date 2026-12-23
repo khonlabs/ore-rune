@@ -67,11 +67,16 @@ pub(crate) fn sign_in<S: Read + Write + Private>(
 }
 
 /// Hands `message` to the server `submission` reaches, on a connection of its own, for it to
-/// deliver to the message's envelope.
+/// deliver to the message's envelope: in 7-bit text where the server takes no more than that.
 pub(crate) fn submit<S: Submission>(submission: &mut S, message: &Built) -> Result<(), SendError> {
     let mut client = submission.dial().map_err(SendError::TurnedBack)?;
     let envelope = &message.envelope;
-    match client.send(&envelope.from, &envelope.recipients, &message.bytes) {
+    let bytes = if message.is_eight_bit() && !client.takes_eight_bit() {
+        message.in_seven_bits().bytes()
+    } else {
+        message.bytes()
+    };
+    match client.send(&envelope.from, &envelope.recipients, &bytes) {
         Ok(()) => {
             client.quit();
             Ok(())

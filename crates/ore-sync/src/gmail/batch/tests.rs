@@ -76,20 +76,8 @@ fn a_batch_missing_an_answer_or_not_multipart_is_garbled() {
 }
 
 #[test]
-fn a_boundary_is_one_no_content_holds() {
-    assert_eq!(boundary(&[b"hello"]), "=_ore_batch_0");
-    assert_eq!(boundary(&[b"x =_ore_batch_0 y", b"=_ore_batch_1"]), "=_ore_batch_2");
-}
-
-#[test]
-fn parts_are_written_between_their_boundaries() {
-    let parts = [
-        Part { fields: vec![("Content-Type", "application/json".to_owned())], content: b"{}" },
-        Part { fields: vec![("Content-Type", "message/rfc822".to_owned())], content: b"Subject: Hi\r\n\r\nBody" },
-    ];
-    assert_eq!(
-        String::from_utf8(multipart(&parts, "B")).unwrap(),
-        "--B\r\nContent-Type: application/json\r\n\r\n{}\r\n\
-         --B\r\nContent-Type: message/rfc822\r\n\r\nSubject: Hi\r\n\r\nBody\r\n--B--\r\n"
-    );
+fn a_boundary_is_one_no_request_holds() {
+    let item = |path: &str| Item::get(path.to_owned(), 1);
+    assert_eq!(boundary(&[&item("/hello")]), "=_ore_batch_0");
+    assert_eq!(boundary(&[&item("/x=_ore_batch_0y"), &item("/=_ore_batch_1")]), "=_ore_batch_2");
 }

@@ -64,7 +64,7 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   หลุด → `Unavailable`, 530/534/535 → `SignInRefused`, 4xx (MAIL/RCPT/หลังข้อความ/AUTH 454) → `Unavailable`, 5xx/
   Unsupported/Unsendable/TooLarge → `Refused`, อ่านไม่ออก → `Garbled`, ไม่มีคำตอบหลังข้อความ → `SendError::Uncertain`;
   `file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
-  (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND สำเนา `adding_bcc` พร้อม `\Seen` ลงวันที่จาก Date
+  (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND สำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) พร้อม `\Seen` ลงวันที่จาก Date
 - **watch (`ImapWatch<D: Dial>`)** — connection ของตัวเอง (dial เมื่อเริ่ม บน thread ของ watch), ลงทะเบียน `HangUp` กับ
   `WatchHandle`, ไม่มี IDLE → `Unsupported`; หา Inbox ด้วย `LIST "" INBOX` (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) →
   EXAMINE → บอกข่าวของ scope หนึ่งครั้ง (เมลที่มาระหว่าง pass อ่าน mailbox กับ watch เริ่มอยู่ในนั้นแล้ว IDLE ไม่บอก) →

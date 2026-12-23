@@ -6,6 +6,7 @@ use ore_core::{
     Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias,
     ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
+use ore_mime::builder::Built;
 use ore_net::Request;
 
 /// The longest source of a message Ore reads from any server ([`Session::source`]): of the 150 MB
@@ -76,11 +77,10 @@ pub trait Session: Send {
     /// session checks first.
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError>;
 
-    /// Keeps `source`, the draft `save` uploads as RFC 5322 source, in the server's Drafts
-    /// (`save.mailbox`) flagged `save.flags`, then deletes the copy it replaces (`save.replacing`),
+    /// Keeps `message`, the draft `save` uploads, in the server's Drafts (`save.mailbox`) flagged `save.flags`, then deletes the copy it replaces (`save.replacing`),
     /// passing over one the server no longer has. The name it keeps the new copy under. A save past
     /// its first try may have left a copy already: sync finds it by the draft's id.
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError>;
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError>;
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
     /// change set with each one the server has as an upsert, and each one it hasn't as vanished.

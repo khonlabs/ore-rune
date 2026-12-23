@@ -202,8 +202,7 @@ fn a_message_is_filed_in_one_mailbox_at_a_time() {
 
 /// Uploads the draft `save` describes.
 fn upload(session: &mut impl Session, save: &DraftSave) -> Result<RemoteRef, ServerError> {
-    let source = builder::build(&save.copy, Purpose::Draft, save.stamp).bytes;
-    session.save_draft(save, &source)
+    session.save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp))
 }
 
 #[test]

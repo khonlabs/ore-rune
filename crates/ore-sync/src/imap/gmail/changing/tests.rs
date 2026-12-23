@@ -243,8 +243,7 @@ fn messages_named_under_another_folder_or_numbering_are_passed_over() {
 
 /// The draft `save` describes, saved in Gmail's Drafts.
 fn upload(session: &mut impl Session, save: &DraftSave) -> RemoteRef {
-    let source = builder::build(&save.copy, Purpose::Draft, save.stamp).bytes;
-    session.save_draft(save, &source).expect("Gmail keeps it")
+    session.save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp)).expect("Gmail keeps it")
 }
 
 #[test]

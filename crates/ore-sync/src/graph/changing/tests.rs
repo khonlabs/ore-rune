@@ -4,7 +4,7 @@ use ore_core::{
     AccountId, Address, Change, DraftId, DraftSave, Flags, InlineImage, MessageId, OutgoingAttachment, OutgoingMessage,
     Stamp,
 };
-use ore_mime::builder::{self, Purpose, detach_files};
+use ore_mime::builder::{self, Purpose};
 use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_net::FetchError;
 
@@ -132,7 +132,7 @@ fn save(
         ..OutgoingMessage::default()
     };
     let stamp = Stamp { date: at(1_796_428_800), unique: 7 };
-    let source = builder::build(&copy, Purpose::Draft, stamp).bytes;
+    let message = builder::build(&copy, Purpose::Draft, stamp);
     let save = DraftSave {
         account: AccountId(1),
         message: MessageId(1),
@@ -143,7 +143,7 @@ fn save(
         replacing,
         tries: 1,
     };
-    save_draft(&account(graph).api, &save, &source)
+    save_draft(&account(graph).api, &save, &message)
 }
 
 #[test]
@@ -176,7 +176,8 @@ fn a_draft_too_large_for_a_request_is_made_then_given_its_files() {
     let kept: Vec<(String, usize)> =
         graph.files_of(draft.as_str()).unwrap().into_iter().map(|file| (file.name, file.data.len())).collect();
     assert_eq!(kept, vec![("small.pdf".to_owned(), 1_000), ("large.pdf".to_owned(), 5_000_000)]);
-    assert!(detach_files(&graph.source_of(draft.as_str()).unwrap()).is_none(), "its source carries no files");
+    let source = graph.source_of(draft.as_str()).unwrap();
+    assert!(ParsedMessage::parse(&source).attachments().is_empty(), "its source carries no files");
 }
 
 #[test]
@@ -201,7 +202,7 @@ fn mail_goes_from_its_source_naming_its_bcc_recipients_and_outlook_files_it_in_s
     let sent = graph.sent();
     assert_eq!(sent.len(), 1);
     let summary = HeaderSummary::of_message(&sent[0].source);
-    assert_eq!(summary.bcc, vec![Address::new("", "anan@example.org")]);
+    assert_eq!(summary.bcc, vec![Address::new("Anan", "anan@example.org")]);
     assert_eq!(summary.message_id.as_deref(), Some(built.message_id.as_str()));
     assert_eq!(graph.ids_in("f-sentitems").len(), 1);
 }
@@ -289,9 +290,10 @@ fn a_large_message_whose_file_failed_to_go_is_turned_back_its_draft_deleted() {
 fn a_large_message_sent_again_first_deletes_what_the_try_before_left() {
     let graph = Graph::new();
     let built = note(vec![file("large.pdf", 5_000_000)]);
-    let left = detach_files(&adding_bcc(&built.bytes, &built.envelope)).unwrap().bytes;
+    let mut left = built.senders_copy();
+    left.take_files();
     let api = account(&graph).api;
-    api.create("/me/mailFolders/drafts/messages", "text/plain", STANDARD.encode(&left).into_bytes()).unwrap();
+    api.create("/me/mailFolders/drafts/messages", "text/plain", STANDARD.encode(left.bytes()).into_bytes()).unwrap();
 
     send(&api, &built).unwrap();
 
@@ -312,10 +314,9 @@ fn a_large_message_whose_sending_went_unanswered_may_have_gone() {
 #[test]
 fn a_message_too_large_without_its_files_is_refused() {
     let graph = Graph::new();
-    let mut built = note(Vec::new());
-    built.bytes.extend(std::iter::repeat_n(b'a', MOST_INLINE));
+    let long = OutgoingMessage { text: "a".repeat(MOST_INLINE), ..note_showing(Vec::new(), Vec::new()) };
 
-    let sent = send(&account(&graph).api, &built);
+    let sent = send(&account(&graph).api, &built(long));
 
     assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Refused(why))) if why.contains("larger")));
     assert!(graph.asked().is_empty());

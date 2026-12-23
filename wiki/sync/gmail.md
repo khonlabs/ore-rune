@@ -90,7 +90,7 @@ sources:
     อื่นที่ไม่ใช่ของ account เอง (address หลัก Gmail ส่งได้เสมอ จึงไม่ถาม) อ่านรายการทุกครั้ง (เปลี่ยนได้ใน settings ของ Gmail): address
     ที่ไม่อยู่ในรายการหรือรอ verify → `Refused` พร้อมเหตุผลที่บอกว่าแก้ที่ไหน (Gmail จะส่งในนาม address หลักแทนเงียบ ๆ),
     รายการที่หยุดทุกอย่าง → error นั้น, ที่อ่านไม่ได้ด้วยเหตุอื่น → ส่งต่อ (ให้ Gmail ตัดสิน)
-  - `GmailTransport` — `senders::confirm` ก่อน แล้ว upload `/messages/send` พร้อม Bcc ของ envelope (`adding_bcc`), Gmail เก็บใน Sent เอง (`file_sent` ไม่มี
+  - `GmailTransport` — `senders::confirm` ก่อน แล้ว upload `/messages/send` เป็นสำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc), Gmail เก็บใน Sent เอง (`file_sent` ไม่มี
     อะไรต้องทำ) ด้วย Message-ID ของ Gmail แทนของ Ore จึงคืน `id` ในคำตอบเป็นชื่อสำเนา (คำตอบอ่านไม่ออก = ไปแล้วแต่ไม่รู้ชื่อ); ไม่มีคำตอบหลังส่ง (`FetchError::Unanswered`) หรือ Gmail ล้มกลางทาง
     (5xx ที่ไม่ใช่ 503 หรือการจำกัดจำนวน) → `SendError::Uncertain` เพราะเมลอาจไปแล้ว, ต่อไม่ติดหรือ 503 → `TurnedBack(Unavailable)`
   - ค้น (`searching`) — `SearchQuery` เป็นคำค้นของ Gmail (กลุ่ม OR เป็น `{…}`, `-` = ไม่เอา, field, `is:unread`, `is:starred`,

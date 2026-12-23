@@ -21,12 +21,13 @@
 use std::sync::Arc;
 
 use ore_core::ServerError;
+use ore_mime::builder::Built;
 use ore_net::{Http, Method, Request, Response};
 use ore_oauth::AccessTokens;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::batch::{self, Answer, Item, Part};
+use super::batch::{self, Answer, Item};
 use crate::SendError;
 use crate::google::{self, Google, Service, is_throttled};
 pub(super) use crate::google::{asked_again, query};
@@ -131,25 +132,29 @@ impl Api {
         Ok(self.google.found(self.google.send(request, units)?)?.is_some())
     }
 
-    /// Sends `message`, as RFC 5322 source, to `path` with `metadata`, what Gmail is to do with it,
+    /// Sends `message`, as its bytes, to `path` with `metadata`, what Gmail is to do with it,
     /// by a method costing `units`: what Gmail answered. Uncertain when the answer never came, or
     /// Gmail failed on its way: it may have it.
     pub fn upload(
         &self,
         path: &str,
         metadata: &serde_json::Value,
-        message: &[u8],
+        message: &Built,
         units: Units,
     ) -> Result<Vec<u8>, SendError> {
-        let metadata = metadata.to_string().into_bytes();
-        let boundary = batch::boundary(&[&metadata, message]);
-        let parts = [
-            Part { fields: vec![("Content-Type", "application/json; charset=UTF-8".to_owned())], content: &metadata },
-            Part { fields: vec![("Content-Type", "message/rfc822".to_owned())], content: message },
-        ];
+        let boundary = message.boundary();
+        let before = format!(
+            "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n\
+             --{boundary}\r\nContent-Type: message/rfc822\r\n\r\n"
+        );
+        let after = format!("\r\n--{boundary}--\r\n");
+        // The message is written into the request itself: it may be tens of megabytes.
+        let mut body = Vec::with_capacity(before.len() + message.size() + after.len());
+        body.extend_from_slice(before.as_bytes());
+        message.write(&mut body);
+        body.extend_from_slice(after.as_bytes());
         let url = format!("{HOST}{UPLOAD}{path}{}", query(&[("uploadType", "multipart")]));
-        let request = Request::post(url)
-            .body(&format!("multipart/related; boundary={boundary}"), batch::multipart(&parts, &boundary));
+        let request = Request::post(url).body(&format!("multipart/related; boundary=\"{boundary}\""), body);
         let response = self.google.ask(request, units)?;
         if response.status >= 500 && response.status != 503 && !is_throttled(response.status, &response.body) {
             return Err(SendError::Uncertain(format!("Gmail failed taking it in ({}).", response.status)));
@@ -216,8 +221,7 @@ impl Api {
 
     /// The answer to each of `items`, asked in one batch, and when it went.
     fn ask_batch(&self, items: &[&Item]) -> Result<(Vec<Answer>, Sent), ServerError> {
-        let contents: Vec<&[u8]> = items.iter().map(|item| item.path.as_bytes()).collect();
-        let boundary = batch::boundary(&contents);
+        let boundary = batch::boundary(items);
         let request = Request::post(format!("{HOST}{BATCH}"))
             .body(&format!("multipart/mixed; boundary={boundary}"), batch::write(items, &boundary));
         let units = items.iter().map(|item| item.units).sum();

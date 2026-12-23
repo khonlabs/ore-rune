@@ -90,7 +90,7 @@ impl Transport for Server {
         if let Some(error) = script.answers.pop_front() {
             return Err(error);
         }
-        script.taken.push(String::from_utf8_lossy(&message.bytes).into());
+        script.taken.push(String::from_utf8_lossy(&message.bytes()).into());
         Ok(script.kept_as.clone())
     }
 
@@ -99,7 +99,7 @@ impl Transport for Server {
         if let Some(error) = script.filing_answers.pop_front() {
             return Err(error);
         }
-        script.filed.push((sent.clone(), String::from_utf8_lossy(&message.bytes).into()));
+        script.filed.push((sent.clone(), String::from_utf8_lossy(&message.bytes()).into()));
         Ok(())
     }
 }
