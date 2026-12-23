@@ -5,6 +5,8 @@
 //! Queries Level 4 has a feature it doesn't know be; a condition that comes to neither doesn't hold.
 //! Reading is linear in the condition's length: brackets are looked into at most [`MAX_DEPTH`] deep.
 
+use super::closing;
+
 /// The deepest brackets in a condition are looked into; deeper ones are unknown.
 pub(super) const MAX_DEPTH: usize = 8;
 
@@ -137,7 +139,7 @@ pub(super) fn pieces(text: &str) -> Option<Vec<Piece<'_>>> {
     let mut rest = text.trim_start();
     while !rest.is_empty() {
         if let Some(inner) = rest.strip_prefix('(') {
-            let close = closing(inner)?;
+            let close = closing(inner, '(', ')')?;
             pieces.push(Piece::Group(&inner[..close]));
             rest = &inner[close + 1..];
         } else {
@@ -151,18 +153,4 @@ pub(super) fn pieces(text: &str) -> Option<Vec<Piece<'_>>> {
         rest = rest.trim_start();
     }
     Some(pieces)
-}
-
-/// Where the bracket opened just before `text` closes, as an index into `text`.
-fn closing(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    for (index, c) in text.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 0 => return Some(index),
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }

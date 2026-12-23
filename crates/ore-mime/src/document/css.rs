@@ -67,52 +67,77 @@ fn declaration(written: &str) -> Option<Declaration> {
     (!property.is_empty() && !value.is_empty()).then(|| Declaration { property, value: value.to_owned(), important })
 }
 
-/// `text` split at each `separator` that is outside brackets and quotes.
-pub(crate) fn split_outside(text: &str, separator: char) -> impl Iterator<Item = &str> {
-    let mut depth = 0usize;
-    let mut quote = None;
-    let mut start = 0;
-    let mut pieces = Vec::new();
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(') => depth += 1,
-            (None, ')') => depth = depth.saturating_sub(1),
-            (None, c) if c == separator && depth == 0 => {
-                pieces.push(&text[start..index]);
-                start = index + c.len_utf8();
-            }
-            _ => {}
+/// The characters of `text` outside its strings (`"…"`, `'…'`), with where each is: in one, a bracket
+/// or a comma is a character like any other.
+pub(crate) fn outside_strings(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut string = None;
+    text.char_indices().filter(move |&(_, c)| match string {
+        Some(quote) => {
+            string = string.filter(|_| c != quote);
+            false
         }
-    }
-    pieces.push(&text[start..]);
-    pieces.into_iter()
+        None if matches!(c, '"' | '\'') => {
+            string = Some(c);
+            false
+        }
+        None => true,
+    })
 }
 
-/// The words of a value, split at whitespace outside brackets and quotes: `1px solid rgb(0, 0, 0)`
+/// `text` split at each `separator` that is outside brackets and strings.
+pub(crate) fn split_outside(text: &str, separator: char) -> impl Iterator<Item = &str> {
+    split_where(text, move |c| c == separator)
+}
+
+/// The words of a value, split at whitespace outside brackets and strings: `1px solid rgb(0, 0, 0)`
 /// is three.
 fn words(value: &str) -> Vec<&str> {
-    let mut words = Vec::new();
-    let (mut depth, mut quote, mut start) = (0usize, None, None);
-    for (index, c) in value.char_indices() {
-        if quote.is_none() && depth == 0 && c.is_ascii_whitespace() {
-            words.extend(start.take().map(|start| &value[start..index]));
-            continue;
-        }
-        start.get_or_insert(index);
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(') => depth += 1,
-            (None, ')') => depth = depth.saturating_sub(1),
+    split_where(value, |c| c.is_ascii_whitespace()).filter(|word| !word.is_empty()).collect()
+}
+
+/// `text` split at each character outside brackets and strings that `separates` what is around it.
+fn split_where<'t>(text: &'t str, separates: impl Fn(char) -> bool + 't) -> impl Iterator<Item = &'t str> {
+    let mut depth = 0usize;
+    let separators = outside_strings(text).filter(move |&(_, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
             _ => {}
         }
+        depth == 0 && separates(c)
+    });
+    split_at(text, separators)
+}
+
+/// `text` split at `separators`, characters of it in order, each with where it is.
+pub(crate) fn split_at<'t>(
+    text: &'t str,
+    mut separators: impl Iterator<Item = (usize, char)> + 't,
+) -> impl Iterator<Item = &'t str> {
+    let mut next = Some(0);
+    std::iter::from_fn(move || {
+        let start = next?;
+        let separator = separators.next();
+        next = separator.map(|(at, c)| at + c.len_utf8());
+        Some(&text[start..separator.map_or(text.len(), |(at, _)| at)])
+    })
+}
+
+/// Where the bracket `open` just before `text` closes, as an index into `text`: at the `close` that
+/// pairs with it, outside strings.
+fn closing(text: &str, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, c) in outside_strings(text) {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            if depth == 0 {
+                return Some(index);
+            }
+            depth -= 1;
+        }
     }
-    words.extend(start.map(|start| &value[start..]));
-    words
+    None
 }
 
 /// What a shorthand's one to four `values` give the top, right, bottom and left, or a box's corners

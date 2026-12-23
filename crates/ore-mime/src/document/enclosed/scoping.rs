@@ -2,6 +2,8 @@
 //! element the page is in holds ([`scoped`]), so a sheet that styles every link or paragraph
 //! leaves the words around the page as they are.
 
+use super::super::css::{outside_strings, split_at};
+
 /// `selectors`, a rule's list of them, each reaching only into the element of class `scope`, which
 /// stands for the page's `<html>`, and the `<div>` in it for its `<body>`. Empty when none of them
 /// can be told so.
@@ -44,37 +46,16 @@ fn is_combinator(c: char) -> bool {
 
 /// The selectors of the list `selectors`: a comma in brackets or a string parts none.
 fn list(selectors: &str) -> impl Iterator<Item = &str> {
-    let commas = outside(selectors).filter(|(_, c)| *c == ',').map(|(at, _)| at);
-    let ends: Vec<usize> = commas.chain([selectors.len()]).collect();
-    let starts = std::iter::once(0).chain(ends.clone().into_iter().map(|end| end + 1));
-    starts.zip(ends).map(|(start, end)| &selectors[start..end])
-}
-
-/// The characters of `text` outside its brackets and strings, with where each is.
-fn outside(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut depth = 0_usize;
-    let mut quote = None;
-    text.char_indices().filter(move |&(_, c)| match (quote, c) {
-        (Some(open), c) => {
-            if c == open {
-                quote = None;
-            }
-            false
+    let commas = outside_strings(selectors).filter(move |&(_, c)| {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ => {}
         }
-        (None, '"' | '\'') => {
-            quote = Some(c);
-            false
-        }
-        (None, '(' | '[') => {
-            depth += 1;
-            false
-        }
-        (None, ')' | ']') => {
-            depth = depth.saturating_sub(1);
-            false
-        }
-        (None, _) => depth == 0,
-    })
+        depth == 0 && c == ','
+    });
+    split_at(selectors, commas)
 }
 
 #[cfg(test)]

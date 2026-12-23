@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::Declaration;
+use super::{Declaration, closing, outside_strings, split_outside};
 
 /// Deepest nested `var(…)` expansion before giving up (protects against cyclic references).
 const MAX_SUBSTITUTION_DEPTH: usize = 8;
@@ -84,7 +84,7 @@ impl Variables {
         while let Some(at) = find_var(rest) {
             out.push_str(&rest[..at]);
             let after_open = &rest[at + 4..];
-            let close = closing_paren(after_open)?;
+            let close = closing(after_open, '(', ')')?;
             let inside = &after_open[..close];
             let substituted = self.substitute_one(inside, depth + 1)?;
             if out.len() + substituted.len() > MAX_EXPANDED_BYTES {
@@ -98,10 +98,9 @@ impl Variables {
     }
 
     fn substitute_one(&self, inside: &str, depth: usize) -> Option<String> {
-        let (name, fallback) = match first_top_level_comma(inside) {
-            Some(comma) => (inside[..comma].trim(), Some(inside[comma + 1..].trim())),
-            None => (inside.trim(), None),
-        };
+        let name = split_outside(inside, ',').next().unwrap_or(inside);
+        let fallback = inside.get(name.len() + 1..).map(str::trim);
+        let name = name.trim();
         if !name.starts_with("--") {
             return None;
         }
@@ -117,67 +116,15 @@ impl Variables {
     }
 }
 
-/// Fast ASCII case-insensitive check for `var(`.
 fn contains_var(value: &str) -> bool {
     find_var(value).is_some()
 }
 
-/// Byte index of the first `,` outside nested brackets and quotes.
-fn first_top_level_comma(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), ch) if ch == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(') => depth += 1,
-            (None, ')') => depth = depth.saturating_sub(1),
-            (None, ',') if depth == 0 => return Some(index),
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Byte index of the next ASCII case-insensitive `var(` outside quotes.
+/// Where the first `var(` outside strings is, in whatever case.
 fn find_var(value: &str) -> Option<usize> {
     let bytes = value.as_bytes();
-    let mut quote: Option<u8> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match (quote, b) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, b'"' | b'\'') => quote = Some(b),
-            (None, _) if i + 4 <= bytes.len() && bytes[i..i + 4].eq_ignore_ascii_case(b"var(") => {
-                let boundary_before = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'-');
-                if boundary_before {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-        i += 1
-    }
-    None
-}
-
-/// Index of the `)` closing the `(` right before `text`, ignoring brackets inside quotes.
-fn closing_paren(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), ch) if ch == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(') => depth += 1,
-            (None, ')') if depth == 0 => return Some(index),
-            (None, ')') => depth -= 1,
-            _ => {}
-        }
-    }
-    None
+    outside_strings(value).map(|(at, _)| at).find(|&at| {
+        let named = bytes[at..].get(..4).is_some_and(|name| name.eq_ignore_ascii_case(b"var("));
+        named && !bytes[..at].last().is_some_and(|before| before.is_ascii_alphanumeric() || *before == b'-')
+    })
 }

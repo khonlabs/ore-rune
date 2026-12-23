@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use super::super::split_outside;
+use super::super::{closing, split_outside};
 use super::{AttrMatcher, AttrOp, Combinator, Compound, Generated, Pseudo, Selector, add_spec};
 
 /// The most compounds kept in one selector: `.a .b > tr + tr > td.c` is five.
@@ -143,7 +143,7 @@ impl Compound {
                     rest = &body[end..];
                 }
                 '[' => {
-                    let close = bracket_end(&rest[1..], '[', ']')?;
+                    let close = closing(&rest[1..], '[', ']')?;
                     compound.attributes.push(AttrMatcher::parse(&rest[1..1 + close])?);
                     rest = &rest[1 + close + 1..];
                 }
@@ -243,7 +243,7 @@ impl Pseudo {
         let name = body[..end].to_ascii_lowercase();
         let after_name = &body[end..];
         if let Some(after_paren) = after_name.strip_prefix('(') {
-            let close = bracket_end(after_paren, '(', ')')?;
+            let close = closing(after_paren, '(', ')')?;
             let arg = after_paren[..close].trim();
             let tail = &after_paren[close + 1..];
             let pseudo = match name.as_str() {
@@ -350,22 +350,4 @@ fn compound_end(text: &str) -> Option<usize> {
         }
     }
     (paren == 0 && bracket == 0 && quote.is_none()).then_some(text.len())
-}
-
-/// Closing delimiter index matching `open_ch` right before `text`, skipping quoted strings.
-fn bracket_end(text: &str, open_ch: char, close_ch: char) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(q), ch) if ch == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, ch) if ch == open_ch => depth += 1,
-            (None, ch) if ch == close_ch && depth == 0 => return Some(index),
-            (None, ch) if ch == close_ch => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }

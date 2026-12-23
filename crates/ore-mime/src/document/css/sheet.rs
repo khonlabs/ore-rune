@@ -19,7 +19,7 @@ use ore_core::document::{Px, Window};
 use super::conditions::{self, Condition, Truth};
 use super::media::Media;
 use super::selectors::{Ancestor, Generated, Selector};
-use super::{Declaration, Declared, split_outside};
+use super::{Declaration, Declared, closing, split_outside};
 
 /// The most ancestors a selector looks among: deeper than any page's own nesting of boxes.
 pub(crate) const MAX_ANCESTORS: usize = 128;
@@ -323,24 +323,7 @@ pub(crate) fn without_comments(text: &str) -> String {
 /// Where the block opened by the `{` that `text` starts with closes, as an index into `text`;
 /// `None` when it never does.
 pub(crate) fn block_end(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '{') => depth += 1,
-            (None, '}') => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    closing(text.strip_prefix('{')?, '{', '}').map(|close| close + 1)
 }
 
 /// What follows the at-rule `text` starts with: past its block, or past its `;` when it has none.
