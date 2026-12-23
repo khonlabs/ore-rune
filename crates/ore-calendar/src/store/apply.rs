@@ -140,7 +140,8 @@ impl CalendarStore {
             Reach::Following { series, at } => {
                 let zone = self.series_zone(&series);
                 let calendar = self.calendars.get(&series.calendar).ok_or(IntentError::NotFound)?;
-                let rest = self.split_off(&series, at)?;
+                let (_, rest) = self.split(&series, at)?;
+                let rest = rest.ok_or(IntentError::CantSplit)?;
                 let following = intent::following_series(&series, at, rest, calendar, &zone, random);
                 let following = intent::series_changes(&following, &shown.time, changes, &zone).applied_to(&following);
                 let split = Work::Split { series: series.id(), at, following: Some(following) };
@@ -170,7 +171,7 @@ impl CalendarStore {
                 (Some(Notice::Deleted), vec![(Work::Delete { target: series.id() }, notify, None)])
             }
             Reach::Following { series, at } => {
-                self.split_off(&series, at)?;
+                self.split(&series, at)?;
                 let split = Work::Split { series: series.id(), at, following: None };
                 (Some(Notice::EventsDeleted), vec![(split, notify, None)])
             }
@@ -247,11 +248,12 @@ impl CalendarStore {
         }
     }
 
-    /// The lines that carry `series` on from its instance at `at`, once it is split there.
-    fn split_off(&self, series: &Event, at: InstanceStart) -> Result<Recurrence, IntentError> {
+    /// `series` split at its instance at `at`: the lines that end it before, and those that carry it
+    /// on from there, when any would ([`Recurrence::split`]).
+    fn split(&self, series: &Event, at: InstanceStart) -> Result<(Recurrence, Option<Recurrence>), IntentError> {
         let Series::Recurring(recurrence) = &series.series else { return Err(IntentError::CantSplit) };
         let split = recurrence.split(at, series.time.instance_start(), &self.series_zone(series));
-        split.map(|(_, following)| following).ok_or(IntentError::CantSplit)
+        split.ok_or(IntentError::CantSplit)
     }
 
     /// Calendar `id`, when the person can change its events.
