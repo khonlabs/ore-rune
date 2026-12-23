@@ -16,8 +16,14 @@ use serde_json::{Map, Value, json};
 /// The whole of `event`, for Google Calendar to make it under Ore's id for it. Who organizes it
 /// is the calendar it is made on; its UID, Google Calendar's to give.
 pub(super) fn event(event: &Event) -> Value {
+    let mut body = whole(event);
+    body["id"] = event.remote.clone().into();
+    body
+}
+
+/// Everything of `event` but the id it goes by.
+fn whole(event: &Event) -> Value {
     let mut body = Map::new();
-    body.insert("id".to_owned(), event.remote.clone().into());
     body.insert("status".to_owned(), standing(event.status).into());
     put_text(&mut body, "summary", &event.title);
     put_text(&mut body, "description", &event.details);
@@ -117,9 +123,14 @@ pub(super) fn recurrence(lines: &[String]) -> Value {
     json!({ "recurrence": lines })
 }
 
-/// An event deleted put back.
-pub(super) fn restored() -> Value {
-    json!({ "status": "confirmed" })
+/// `event`, deleted, put back as it was. Google Calendar keeps all of an event deleted, with what
+/// was changed elsewhere before it was, so that needs only its status; of an instance of a series it
+/// keeps no more than where its series put it.
+pub(super) fn restored(event: &Event) -> Value {
+    match event.series {
+        Series::Instance { .. } => whole(event),
+        Series::Single | Series::Recurring(_) => json!({ "status": standing(event.status) }),
+    }
 }
 
 /// A change to how a calendar shows in the account's list. Colours are written as themselves, which

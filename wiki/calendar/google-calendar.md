@@ -64,7 +64,11 @@ sources:
     - split — สาม request ที่อันไหนก็อาจเป็นอันสุดท้ายที่ไปถึง ลำดับจึงเป็น: สร้าง series ที่ต่อ → patch การซ้ำของ series เดิมตามแถวของ
       call → ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`). ค้างกลางทางจึงเห็น event ซ้ำชั่วคราวแทนที่จะเสียส่วนที่เหลือของ
       series; series เดิมถูกปฏิเสธ = series ที่ต่อถูกเอาออก และครั้งใหม่ทำให้มันกลับมา (patch ทั้ง body: id ที่เคยใช้สร้างใหม่ไม่ได้)
-    - restore = patch `status: confirmed`; delete: 410 = `Gone`; เปลี่ยนรายชื่อ = patch `calendarList` (`colorRgbFormat=true`)
+    - restore — event เดี่ยวหรือ series: patch แค่ `status` กลับเป็นที่มันมี (confirmed หรือ tentative) เพราะ Google เก็บรายละเอียดไว้
+      [ให้กู้คืน](https://developers.google.com/workspace/calendar/api/v3/reference/events#resource) พร้อมสิ่งที่เครื่องอื่นเปลี่ยนก่อน
+      มันถูกลบ. instance: patch ทั้งเนื้อหา เพราะของ instance ที่ยกเลิก Google เก็บแค่ที่ของมัน. ไม่มีสำเนา (404/410: ลบไปก่อนที่
+      Google จะเคยได้ยิน หรือลบไปนานจนถูกทิ้ง) = สร้างใหม่ตามที่ Ore มี ไม่ใช่ "ถูกลบที่อื่น"
+    - delete: 410 = `Gone`; เปลี่ยนรายชื่อ = patch `calendarList` (`colorRgbFormat=true`)
   - เพิ่มปฏิทิน (`subscribe`) — `POST users/me/calendarList` ด้วย `{ id, selected: true, hidden: false }` (Google เพิ่มแบบไม่แสดง
     event ถ้าไม่บอก); 409 = อยู่ในรายชื่อแล้ว (อาจซ่อนอยู่) → patch ให้แสดงอีกครั้ง; 404 = `Refused(NOT_FOUND)`. อยู่ใน scope
     `calendar.calendarlist` ที่ขออยู่แล้ว

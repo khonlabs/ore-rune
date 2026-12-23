@@ -441,15 +441,44 @@ fn an_edit_of_an_event_deleted_meanwhile_finds_it_gone() {
 #[test]
 fn an_event_deleted_is_put_back() {
     let google = google();
-    google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
-    let lunch = kept(&google, PRIMARY, "lunch");
-    google.put(
-        PRIMARY,
-        json!({ "id": "lunch", "status": "cancelled", "summary": "Lunch", "start": { "date": "2026-12-08" } }),
+    let lunch = json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } });
+    for (status, was) in [("confirmed", Status::Confirmed), ("tentative", Status::Tentative)] {
+        google.put(PRIMARY, lunch.clone().merged(json!({ "status": status })));
+        let had = kept(&google, PRIMARY, "lunch");
+        google.put(PRIMARY, lunch.clone().merged(json!({ "status": "cancelled" })));
+        let answer = perform(&google, &call(Work::Restore(had), Vec::new(), false)).unwrap();
+        assert_eq!(answer.events[0].status, was);
+        assert_eq!(google.event(PRIMARY, "lunch").unwrap()["status"], status);
+    }
+}
+
+#[test]
+fn an_event_google_calendar_has_no_copy_of_is_put_back_by_making_it() {
+    let google = google();
+    let answer = perform(&google, &call(Work::Restore(review()), Vec::new(), false)).unwrap();
+    assert_eq!(
+        (answer.events[0].remote.as_str(), answer.events[0].time.clone()),
+        (review().remote.as_str(), review().time)
     );
-    let answer = perform(&google, &call(Work::Restore(lunch), Vec::new(), false)).unwrap();
-    assert_eq!(answer.events[0].status, Status::Confirmed);
-    assert_eq!(google.event(PRIMARY, "lunch").unwrap()["status"], "confirmed");
+    assert_eq!(google.ids(PRIMARY), [review().remote]);
+}
+
+#[test]
+fn an_instance_deleted_is_put_back_as_it_was() {
+    let google = google();
+    standup(&google);
+    let moved = json!({ "id": "standup_20261214T023000Z", "summary": "Standup, late", "recurringEventId": "standup",
+                        "originalStartTime": { "dateTime": "2026-12-14T02:30:00Z" },
+                        "start": { "dateTime": "2026-12-14T04:00:00Z" }, "end": { "dateTime": "2026-12-14T04:30:00Z" } });
+    google.put(PRIMARY, moved);
+    let had = kept(&google, PRIMARY, "standup_20261214T023000Z");
+    let deleting = Work::Delete { target: had.id() };
+    perform(&google, &call(deleting, vec![had.clone()], false)).unwrap();
+    assert!(google.event(PRIMARY, &had.remote).unwrap().get("summary").is_none(), "no more is kept of it than where");
+
+    let answer = perform(&google, &call(Work::Restore(had.clone()), Vec::new(), false)).unwrap();
+    let back = &answer.events[0];
+    assert_eq!((back.id(), back.title.as_str(), &back.time), (had.id(), "Standup, late", &had.time));
 }
 
 #[test]

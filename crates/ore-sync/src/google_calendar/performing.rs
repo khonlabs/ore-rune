@@ -69,9 +69,13 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
         Work::Restore(event) => {
             let target = event.id();
             let remote = remote_id(api, calendar, &target, Some(event))?;
-            match api.patch(calendar, &remote, &body::restored(), telling, None)? {
+            match api.patch(calendar, &remote, &body::restored(event), telling, None)? {
                 Reply::Done(restored) if is_cancelled(&restored) => {
                     Err(refused("Google Calendar wouldn’t put the event back."))
+                }
+                // Deleted before Google Calendar ever heard of it, or so long ago that it kept no copy.
+                Reply::Gone if target.instance.is_none() => {
+                    answer(id, vec![make(api, calendar, event, call)?], Vec::new())
                 }
                 reply => answer(id, vec![changed(reply)?], Vec::new()),
             }
