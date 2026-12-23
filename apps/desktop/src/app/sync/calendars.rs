@@ -21,7 +21,7 @@ use ore_calendar::request::{RequestId, Work};
 use ore_calendar::sync::{Event, Searched, State};
 use ore_calendar::{CalendarId, CalendarStore, Setback, Window};
 use ore_core::sync::Status;
-use ore_core::{AccountId, MailStore, ServerError, Timestamp};
+use ore_core::{Account, AccountId, MailStore, ServerError, Timestamp};
 use ore_sync::CalendarSession;
 use ore_sync::calendar::{self, Done, Job, Syncing};
 use ore_ui::format;
@@ -179,42 +179,76 @@ impl CalendarSyncs {
             if self.lines.contains_key(&id) || self.unreached.contains(&id) || self.stopped.contains(&id) {
                 continue;
             }
-            let Some(session) = servers.calendar(account) else {
-                self.unreached.insert(id);
-                continue;
-            };
-            match Line::start(id, session, now, wake) {
-                Ok(line) => {
-                    self.lines.insert(id, line);
-                }
-                Err(err) => {
-                    self.stopped.insert(id);
-                    let title = account.title();
-                    problems.push(format!(
-                        "Ore couldn’t start keeping {title}’s calendars up to date: {err}. Get Mail tries again."
-                    ));
-                }
+            problems.extend(self.start(servers, account, Syncing::new(id, now), wake));
+        }
+    }
+
+    /// Keeps `account`'s calendars up to date from where `syncing` stands, by a worker of its own,
+    /// when Ore reaches its calendar service. What to tell the person when the worker couldn't start.
+    fn start(&mut self, servers: &mut dyn Servers, account: &Account, syncing: Syncing, wake: &Wake) -> Option<String> {
+        let id = account.id;
+        let Some(session) = servers.calendar(account) else {
+            self.unreached.insert(id);
+            return None;
+        };
+        match Line::start(syncing, session, wake) {
+            Ok(line) => {
+                self.lines.insert(id, line);
+                None
+            }
+            Err(err) => {
+                self.stopped.insert(id);
+                let title = account.title();
+                Some(format!("Ore couldn’t start keeping {title}’s calendars up to date: {err}. Get Mail tries again."))
             }
         }
     }
 
-    /// Get Mail, and Refresh Calendars: asks every account's calendar service what changed, now.
-    /// Accounts whose workers stopped start again from the next poll.
-    pub(super) fn refresh(&mut self, mail: &MailStore, store: &mut CalendarStore, now: Timestamp) -> Vec<String> {
-        self.stopped.clear();
-        self.tell_all(mail, store, &Event::Refresh, now)
+    /// Get Mail, and Refresh Calendars: asks every account's calendar service what changed, now,
+    /// another worker taking the place of each that stopped.
+    pub(super) fn refresh(
+        &mut self,
+        servers: &mut dyn Servers,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        now: Timestamp,
+        wake: &Wake,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        for account in std::mem::take(&mut self.stopped) {
+            problems.extend(self.restart(servers, mail, account, now, wake));
+        }
+        problems.extend(self.tell_all(mail, store, &Event::Refresh, now));
+        problems
     }
 
-    /// The person signed in to `account` again: its calendar service is asked what changed, now. One
-    /// whose worker stopped starts again from the next poll.
+    /// Has another worker take the place of `account`'s, which stopped: it reads first, as handing
+    /// over a change may be what stopped it. What to tell the person when it couldn't start.
+    fn restart(
+        &mut self,
+        servers: &mut dyn Servers,
+        mail: &MailStore,
+        account: AccountId,
+        now: Timestamp,
+        wake: &Wake,
+    ) -> Option<String> {
+        self.start(servers, mail.account(account)?, Syncing::restarted(account, now), wake)
+    }
+
+    /// The person signed in to `account` again: its calendar service is asked what changed, now,
+    /// another worker taking the place of one that stopped.
     pub(super) fn signed_in(
         &mut self,
+        servers: &mut dyn Servers,
         mail: &MailStore,
         store: &mut CalendarStore,
         account: AccountId,
         now: Timestamp,
+        wake: &Wake,
     ) -> Vec<String> {
-        self.stopped.remove(&account);
+        if self.stopped.remove(&account) {
+            return self.restart(servers, mail, account, now, wake).into_iter().collect();
+        }
         self.tell(mail, store, account, Event::SignedIn, now)
     }
 
@@ -392,12 +426,13 @@ struct Line {
 }
 
 impl Line {
-    /// `account`'s calendars kept up to date from `now` through `session`, held by a worker of its
-    /// own, which wakes the window through `wake` each time it is done with a job, and as it ends.
-    fn start(account: AccountId, session: Box<dyn CalendarSession>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
+    /// An account's calendars kept up to date from where `syncing` stands through `session`, held by a
+    /// worker of its own, which wakes the window through `wake` each time it is done with a job, and
+    /// as it ends.
+    fn start(syncing: Syncing, session: Box<dyn CalendarSession>, wake: &Wake) -> io::Result<Self> {
         #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
         let (jobs, done) = serve("ore-calendar", session, wake, |session, job| calendar::run(session, job))?;
-        Ok(Self { syncing: Syncing::new(account, now), jobs, done })
+        Ok(Self { syncing, jobs, done })
     }
 
     fn is_at_work(&self) -> bool {
@@ -659,7 +694,7 @@ impl App {
         if !self.syncs.calendars.can_refresh() {
             return false;
         }
-        for problem in self.syncs.calendars.refresh(&self.store, &mut self.calendars, format::now()) {
+        for problem in self.syncs.refresh_calendars(&self.store, &mut self.calendars, format::now()) {
             self.tell(problem);
         }
         true

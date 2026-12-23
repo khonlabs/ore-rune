@@ -63,6 +63,8 @@ enum Breaks {
     Finding,
     /// Asking for a change, in its first session alone.
     Performing,
+    /// Asking for a change, in every session.
+    EachPerforming,
 }
 
 impl Servers for Calendars {
@@ -125,7 +127,7 @@ impl CalendarSession for Breaking {
     }
 
     fn perform(&mut self, call: &ore_calendar::Call) -> Result<ore_calendar::request::Answer, CallError> {
-        assert!(self.at != Breaks::Performing, "a bug in asking for a change");
+        assert!(!matches!(self.at, Breaks::Performing | Breaks::EachPerforming), "a bug in asking for a change");
         self.session.perform(call)
     }
 
@@ -497,6 +499,23 @@ fn a_change_asked_of_a_worker_that_stopped_is_asked_again_once_get_mail_starts_a
     settle(&mut rt, &woken);
     assert!(service.event(MINE, "review").is_none(), "asked again by the worker Get Mail started");
     assert!(rt.state.calendars.event(&review).is_none());
+}
+
+#[test]
+fn a_change_that_stops_each_worker_keeps_nothing_new_from_the_person() {
+    let service = service();
+    let (mut rt, woken) = window_on(Calendars { service: service.clone(), breaks: Breaks::EachPerforming });
+    settle(&mut rt, &woken);
+    let review = event_id(&rt, MINE, "review");
+    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
+    rt.state.calendars.apply(delete, format::now() - HOLD, || 1).unwrap();
+    settle(&mut rt, &woken);
+    service.put(MINE, meeting("lunch", 3 * 60));
+
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    let lunch = EventId { event: "lunch".to_owned(), ..review };
+    assert!(rt.state.calendars.event(&lunch).is_some(), "read before the change stops this worker too");
 }
 
 #[test]

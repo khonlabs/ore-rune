@@ -99,5 +99,6 @@ service, สิ่งที่คำตอบทำกับ store และใ�
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
   - worker ที่หยุดเอง → บอกผู้ใช้ ("Ore stopped keeping …’s calendars up to date …"), account อยู่ใน `stopped` จน Get Mail;
     คำขอที่ถามไปแล้วแต่คำตอบไม่มีวันมา (worker หยุดกลาง `Perform`) กลับไปรอ (`store.lose_answers` = `Unreachable`; call
-    ครั้งหน้าบอก `reached` ให้ดูก่อนว่าทำไปแล้วหรือยัง) และ Get Mail ถามมันใหม่ — ไม่งั้นมันค้าง `Asked` จนปิด Ore;
+    ครั้งหน้าบอก `reached` ให้ดูก่อนว่าทำไปแล้วหรือยัง) และ Get Mail ถามมันใหม่ — ไม่งั้นมันค้าง `Asked` จนปิด Ore.
+    worker ที่มาแทนเริ่มจาก `restarted`: อ่านก่อนแล้วค่อยส่งการแก้ เพราะการแก้นั้นอาจเป็นสิ่งที่หยุดอันก่อน;
     `is_settled` รอจนไม่มีปฏิทินไหนอยู่ระหว่าง pass
