@@ -25,6 +25,7 @@ fn a_month_view_shows_every_week_holding_one_of_its_days() {
     // February 2027 starts on a Monday and has four weeks exactly.
     assert_eq!(month_weeks(date(2027, 2, 1), Weekday::Monday).len(), 4);
     assert_eq!(month_weeks(date(2026, 8, 1), Weekday::Monday).len(), 6);
+    assert_eq!(month_weeks(date(9999, 12, 1), Weekday::Monday).len(), 5, "the last month there is ends too");
 }
 
 #[test]
