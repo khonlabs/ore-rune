@@ -22,7 +22,7 @@ fn the_week_heads_a_column_for_each_day_and_says_where_the_person_works() {
     }
     assert!(shows(&rt, "Bangkok HQ"), "Monday at the office");
     assert!(!shows(&rt, "works-2026-12-07"), "not drawn as an event");
-    assert_eq!(element(&rt, "day-2026-12-09").label.as_deref(), Some("Wed 9 Dec"));
+    assert_eq!(element(&rt, "day-2026-12-09").label.as_deref(), Some("Wed 9 Dec, today"));
 }
 
 #[test]
@@ -45,6 +45,8 @@ fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
     assert!(offsite.rect[1] >= lane.rect[1] && offsite.rect[1] < lane.rect[1] + lane.rect[3], "in the lane");
     let tuesday = element(&rt, "day-2026-12-08").rect;
     assert!(standup.rect[0] >= tuesday[0] && standup.rect[0] < tuesday[0] + tuesday[2], "under Tuesday");
+    let said = "Standup, Tue 8 Dec, 09:00 – 09:15, nok@ore.example";
+    assert_eq!(standup.label.as_deref(), Some(said), "what the page says by its place and its colour");
     let late = event(OWN, "Late call");
     let (friday, saturday) =
         (when::event_key_on(&late, date(2026, 12, 11)), when::event_key_on(&late, date(2026, 12, 12)));

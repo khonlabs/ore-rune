@@ -93,7 +93,7 @@ fn day_cell<H: CalendarHost>(day: Date, today: bool, banded: bool, busy: bool, s
         .grow(1.0)
         .center()
         .role("button")
-        .label(when::weekday_and_date(day))
+        .label(when::spoken_day(day, today))
         .child(circle)
         .on_press(move |host: &mut H, tx: &mut Tx| show_day(host, day, tx));
     if busy {

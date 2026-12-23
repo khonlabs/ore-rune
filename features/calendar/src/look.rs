@@ -67,6 +67,8 @@ pub(crate) struct Look {
     /// What its title says: its own, [`UNTITLED`], or "Busy" where only free and busy times can
     /// be seen.
     pub title: String,
+    /// The name of the calendar it is on.
+    pub calendar: String,
     /// What kind of time it is, for the few kinds with a mark of their own.
     pub symbol: Option<&'static Icon>,
     /// The contrast the window is drawn at.
@@ -110,6 +112,7 @@ impl Look {
             picked,
             readable,
             title,
+            calendar: calendar.map(|calendar| calendar.title().to_owned()).unwrap_or_default(),
             symbol: symbol(&event.kind),
             contrast: scheme.contrast,
         }

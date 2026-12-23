@@ -47,7 +47,7 @@ fn the_month_shows_its_own_days_in_weeks_from_the_persons_first_day() {
     }
     assert!(!shown(&rt, "mini-month-2026-11-30"), "the first week's Monday is November's");
     assert!(!shown(&rt, "mini-month-2027-01-01"));
-    assert_eq!(element(&rt, "mini-month-2026-12-09").label.as_deref(), Some("Wed 9 Dec"));
+    assert_eq!(element(&rt, "mini-month-2026-12-09").label.as_deref(), Some("Wed 9 Dec, today"));
 }
 
 #[test]

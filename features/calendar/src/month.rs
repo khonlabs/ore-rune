@@ -262,7 +262,7 @@ fn day_cell<H: CalendarHost>(cell: Cell, draws: Option<Scale>, scheme: &Scheme) 
         .key(format!("day-{day}"))
         .radius(DAY_NUMBER / 2.0)
         .role("button")
-        .label(when::weekday_and_date(day))
+        .label(when::spoken_day(day, today))
         .help(format!("Show {}", when::weekday_and_date(day)))
         .child(month_day_number(day, today, in_month, scheme));
     let number = k.interactive(number).on_press(move |host: &mut H| {

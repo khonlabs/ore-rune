@@ -49,3 +49,16 @@ fn a_list_says_how_an_event_across_days_stands_on_each_of_them() {
     let days = EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) };
     assert_eq!(on_day(&days, date(2026, 12, 11), utc), "All day");
 }
+
+#[test]
+fn a_screen_reader_hears_the_day_of_an_event_wherever_it_is_drawn() {
+    let utc = &TimeZone::UTC;
+    let standup = EventTime::timed(at("2026-12-08T09:00:00Z"), at("2026-12-08T09:15:00Z"), None);
+    assert_eq!(spoken(&standup, utc), "Tue 8 Dec, 09:00 – 09:15");
+    let holiday = EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 11) };
+    assert_eq!(spoken(&holiday, utc), "Thu 10 Dec, All day");
+    let offsite = EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) };
+    assert_eq!(spoken(&offsite, utc), range(&offsite, utc), "its days say it already");
+    assert_eq!(spoken_day(date(2026, 12, 9), true), "Wed 9 Dec, today");
+    assert_eq!(spoken_day(date(2026, 12, 8), false), "Tue 8 Dec");
+}

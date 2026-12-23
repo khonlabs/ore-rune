@@ -287,7 +287,7 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
     cell.key(format!("year-{day}"))
         .hover_group()
         .role("button")
-        .label(when::weekday_and_date(day))
+        .label(when::spoken_day(day, stands == Stands::Today))
         .child(circle)
         .on_press(move |host: &mut H, tx: &mut Tx| {
             let half = host.calendar_half_mut();

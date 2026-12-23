@@ -110,7 +110,7 @@ fn day_header<H: CalendarHost>(day: Date, today: bool, place: Option<&WorkPlace>
         .gap(2.0)
         .items_center()
         .role("button")
-        .label(when::weekday_and_date(day))
+        .label(when::spoken_day(day, today))
         .help(format!("Show {}", when::weekday_and_date(day)))
         .child(date);
     if let Some(place) = place {

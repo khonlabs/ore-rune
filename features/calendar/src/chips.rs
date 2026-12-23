@@ -272,16 +272,18 @@ pub(crate) fn across(key: String, [first, span, days]: [usize; 3], top: f32, chi
         .child(row().w_frac(fraction(span)).px(GAP).child(chip.key(key)))
 }
 
-/// What a screen reader says of an event: its title, when, the person's answer and its calendar.
+/// What a screen reader says of an event: its title, its day and time, the person's answer and its
+/// calendar, which its colour says on the page.
 pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> String {
-    let mut parts = vec![look.title.clone(), words::range(&occurrence.time, zone)];
-    match look.answer {
-        Answer::Awaiting => parts.push("awaiting your answer".to_owned()),
-        Answer::Maybe => parts.push("maybe".to_owned()),
-        Answer::Declined => parts.push("declined".to_owned()),
-        Answer::Confirmed => {}
-    }
-    parts.join(", ")
+    let answer = match look.answer {
+        Answer::Awaiting => "awaiting your answer",
+        Answer::Maybe => "maybe",
+        Answer::Declined => "declined",
+        Answer::Confirmed => "",
+    };
+    let when = when::spoken(&occurrence.time, zone);
+    let parts = [look.title.as_str(), when.as_str(), answer, look.calendar.as_str()];
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
 /// `chip`, picking its event and opening its details when pressed, and its menu when

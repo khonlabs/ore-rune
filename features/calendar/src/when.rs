@@ -32,9 +32,23 @@ pub(crate) fn on_day(time: &EventTime, day: Date, zone: &TimeZone) -> String {
     }
 }
 
+/// When an event happens, for a screen reader to say wherever the event is drawn: its day, which
+/// the page says by where it draws it, and its time; the run of days or times of one across days.
+pub(crate) fn spoken(time: &EventTime, zone: &TimeZone) -> String {
+    let (first, last) = days_of(time, zone);
+    let time = range(time, zone);
+    if first == last { format!("{}, {time}", weekday_and_date(first)) } else { time }
+}
+
 /// A day with its weekday: `Wed 9 Dec`.
 pub(crate) fn weekday_and_date(day: Date) -> String {
     day.strftime("%a %-d %b").to_string()
+}
+
+/// A day of a page for a screen reader, which can't see today's circle: `Wed 9 Dec, today`.
+pub(crate) fn spoken_day(day: Date, today: bool) -> String {
+    let named = weekday_and_date(day);
+    if today { format!("{named}, today") } else { named }
 }
 
 /// A short weekday: `Wed`.
