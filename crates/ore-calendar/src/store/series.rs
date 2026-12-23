@@ -59,9 +59,10 @@ pub(super) fn wanted(
     let edited_id = after.occurrence_at(now_at, &after_zone);
     let whole = series.id();
     let own = family.family(&whole).filter_map(|row| Some((row, row.series.instance_start()?)));
-    let mut placed: Vec<_> = own.map(|(row, from)| (row, from, place(from))).collect();
     // Where two would go to one place, the one edited has it, then one that stays.
-    placed.sort_by_key(|&(_, from, to)| (!is_edited(from), from != to));
+    let placed = own.map(|(row, from)| (row, from, place(from)));
+    let mut placed: Vec<_> = placed.filter(|&(_, from, to)| is_edited(from) || to != now_at).collect();
+    placed.sort_by_key(|&(_, from, to)| from != to);
     let mut wanted = Families::default();
     for (row, from, to) in placed.into_iter().filter(|&(_, _, to)| after.makes(to, &after_zone)) {
         let time = match &changes.time {

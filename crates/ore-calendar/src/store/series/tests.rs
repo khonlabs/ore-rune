@@ -211,6 +211,21 @@ fn the_occurrence_moved_is_where_it_was_put_whatever_was_its_own() {
 }
 
 #[test]
+fn the_occurrence_moved_isnt_replaced_by_one_that_goes_to_the_same_day() {
+    // The first of each month goes to the 31st of the one before, and November hasn't one.
+    let monthly = Series::Recurring(Recurrence::of(&"FREQ=MONTHLY;BYMONTHDAY=1".parse().unwrap()));
+    let series = Event { series: monthly, time: hour("2026-12-01T09:00:00Z"), ..mondays() };
+    let first = series.instance_row(series.time.instance_start(), &TimeZone::UTC);
+    let first = Event { title: "Review".to_owned(), remote: "first".to_owned(), ..first };
+    let mut store = CalendarStore::new();
+    let work = Calendar { access: AccessRole::Owner, ..Calendar::new(CalendarId(0), ACCOUNT, "work", "Work") };
+    store.apply_calendar_list(ACCOUNT, CalendarList { calendars: vec![work], complete: true, ..Default::default() });
+    store.apply_events(read_all(vec![series, first]));
+    change(&mut store, "2027-01-01", Scope::AllEvents, moved_to("2026-12-31T09:00:00Z"));
+    assert_eq!(shown(&store), ["Planning 20261231T090000Z"]);
+}
+
+#[test]
 fn a_repeat_chosen_for_an_event_moved_on_its_own_makes_it_once() {
     let mut store = store();
     change(&mut store, "2026-12-14", Scope::ThisEvent, moved_to("2026-12-16T09:00:00Z"));
