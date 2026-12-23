@@ -63,7 +63,7 @@ use rune::{El, Selector, Tx, col, row};
 pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
 pub use header::{heading, navigation, new_event_button, refresh_button};
-pub use page::{Kind, Page, Weeks, month_and_year, stepped};
+pub use page::{Kind, Page, Weeks, month_and_year};
 pub use settings::settings_page;
 
 use drawn::Drawn;
