@@ -434,14 +434,8 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 enter(state, State::Working(pass))
             }
             Event::Shown(calendars) => ask(state, calendars.into_iter().map(Job::read)),
-            Event::LookBack(stretches) => {
-                let reads = stretches.into_iter().map(|(calendar, window)| (calendar, EventRead::Past(window)));
-                ask(state, reads.map(Job::read_aside))
-            }
-            Event::Search(searches) => {
-                let reads = searches.into_iter().map(|(calendar, words)| (calendar, EventRead::Matching(words)));
-                ask(state, reads.map(Job::read_aside))
-            }
+            Event::LookBack(stretches) => ask(state, stretches.into_iter().map(Job::look_back)),
+            Event::Search(searches) => ask(state, searches.into_iter().map(Job::search)),
             Event::Subscribe(remote) => ask(state, [Job::Subscribe(remote)]),
             Event::FindBusy(query) => ask(state, [Job::Busy(query)]),
             _ => Effect::None,
@@ -468,14 +462,12 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 Effect::None
             }
             Event::LookBack(stretches) => {
-                let reads = stretches.into_iter().map(|(calendar, window)| (calendar, EventRead::Past(window)));
-                pass.plan.extend(reads.map(Job::read_aside));
+                pass.plan.extend(stretches.into_iter().map(Job::look_back));
                 Effect::None
             }
             Event::Search(searches) => {
                 pass.plan.retain(|job| !job.searches());
-                let reads = searches.into_iter().map(|(calendar, words)| (calendar, EventRead::Matching(words)));
-                pass.plan.extend(reads.map(Job::read_aside));
+                pass.plan.extend(searches.into_iter().map(Job::search));
                 Effect::None
             }
             Event::Subscribe(remote) => {

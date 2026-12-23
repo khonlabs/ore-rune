@@ -10,6 +10,7 @@ use ore_core::ServerError;
 use super::{Effect, Event, EventRead, FULL_PASS_EVERY, Last, Page, Progress, State, TRY_AGAIN_AFTER};
 use crate::busy::BusyQuery;
 use crate::calendar::CalendarId;
+use crate::time::Window;
 
 /// A pass under way: the job with the account's worker, and what comes after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,8 +109,17 @@ impl Job {
         Self::Read { calendar, page: None }
     }
 
-    /// Reading `calendar` by `read` from its start: for a stretch before the horizon, or a search.
-    pub(super) fn read_aside((calendar, read): (CalendarId, EventRead)) -> Self {
+    /// Reading a calendar for a stretch before the horizon.
+    pub(super) fn look_back((calendar, stretch): (CalendarId, Window)) -> Self {
+        Self::read_aside(calendar, EventRead::Past(stretch))
+    }
+
+    /// Reading what its service's search finds on a calendar for some words.
+    pub(super) fn search((calendar, words): (CalendarId, String)) -> Self {
+        Self::read_aside(calendar, EventRead::Matching(words))
+    }
+
+    fn read_aside(calendar: CalendarId, read: EventRead) -> Self {
         Self::Read { calendar, page: Some(Page { read, token: None }) }
     }
 

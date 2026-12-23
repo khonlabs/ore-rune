@@ -135,14 +135,19 @@ fn a_snoozed_alert_shows_again_saying_how_soon_its_event_starts_then() {
 }
 
 #[test]
-fn an_alert_put_off_isnt_shown_again_for_an_event_deleted_or_declined_meanwhile() {
-    let mut calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
-    let mut alerts = Alerts::default();
-    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
-    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
-    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
-    put(&mut calendars, Vec::new(), vec![id("Stand-up")]);
-    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:56:00Z").post, []);
+fn an_alert_put_off_isnt_shown_again_for_an_event_deleted_or_moved_meanwhile() {
+    let deleted = (Vec::new(), vec![id("Stand-up")]);
+    let moved = (vec![meeting("Stand-up", "2026-12-08T10:00:00Z")], Vec::new());
+    for (events, removed) in [deleted, moved] {
+        let mut calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
+        let mut alerts = Alerts::default();
+        follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+        assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
+        snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
+        put(&mut calendars, events, removed);
+        let after = follow(&mut alerts, &calendars, "2026-12-07T09:56:00Z");
+        assert_eq!((after.post, after.take_back), (Vec::new(), Vec::new()), "one moved has its own reminder then");
+    }
 }
 
 #[test]
@@ -236,18 +241,6 @@ fn a_clock_set_back_has_what_it_passed_go_off_when_its_moment_comes() {
     let right = follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
     assert_eq!(right.next, Some(at("2026-12-07T09:50:00Z")), "looked at again at once, by the clock as it is");
     assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
-}
-
-#[test]
-fn an_alert_put_off_isnt_shown_again_for_an_event_moved_meanwhile() {
-    let mut calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
-    let mut alerts = Alerts::default();
-    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
-    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z").post.len(), 1);
-    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
-    put(&mut calendars, vec![meeting("Stand-up", "2026-12-08T10:00:00Z")], Vec::new());
-    let moved = follow(&mut alerts, &calendars, "2026-12-07T09:56:00Z");
-    assert_eq!((moved.post, moved.take_back), (Vec::new(), Vec::new()), "its own reminder tells of it tomorrow");
 }
 
 #[test]
