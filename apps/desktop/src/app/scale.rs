@@ -37,10 +37,7 @@ fn scale() {
     drop((mail, changes));
 
     let saved = once("load the file", || Database::open(&path).unwrap().load().unwrap());
-    let before = resident();
-    let store = once("restore the store", || MailStore::restore(saved).unwrap());
-    println!("{:>28}  {:8.1} MiB", "the store in memory", resident().saturating_sub(before) as f64 / (1 << 20) as f64);
-    drop(store);
+    drop(once("restore the store", || MailStore::restore(saved).unwrap()));
 
     let started = now();
     let (mut rt, woken) =
@@ -97,10 +94,10 @@ fn scale() {
     rt.update(|app, _| message_list::focus_search(app));
     rt.frame(1.0 / 60.0);
     let typed: Vec<char> = "budget review from:person is:unread".chars().collect();
-    times(rt, "type in the search field", |rt, nth| type_text(rt, &typed[nth % typed.len()].to_string()));
-    let started = now();
-    settle(rt, &woken);
-    tell("find it in every body", &[now() - started]);
+    times(rt, "type a letter and find it", |rt, nth| {
+        type_text(rt, &typed[nth % typed.len()].to_string());
+        settle(rt, &woken);
+    });
 }
 
 /// Does `what` once, and tells how long it took.
@@ -117,7 +114,7 @@ fn times(rt: &mut Runtime<App>, name: &str, mut what: impl FnMut(&mut Runtime<Ap
     let took: Vec<Duration> = (0..TIMES)
         .map(|nth| {
             let started = now();
-            what(rt, nth);
+            measured(rt, nth, &mut what);
             let took = now() - started;
             for _ in 0..40 {
                 rt.frame(1.0 / 60.0);
@@ -126,6 +123,12 @@ fn times(rt: &mut Runtime<App>, name: &str, mut what: impl FnMut(&mut Runtime<Ap
         })
         .collect();
     tell(name, &took);
+}
+
+/// Does `what` once: never inlined, so a profile tells it from the frames that follow.
+#[inline(never)]
+fn measured(rt: &mut Runtime<App>, nth: usize, what: &mut impl FnMut(&mut Runtime<App>, usize)) {
+    what(rt, nth);
 }
 
 fn tell(name: &str, took: &[Duration]) {
@@ -141,10 +144,4 @@ fn tell(name: &str, took: &[Duration]) {
 
 fn now() -> Instant {
     rune::time::now()
-}
-
-/// How much memory this process holds, in bytes; none where the system doesn't say so in `/proc`.
-fn resident() -> usize {
-    let status = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
-    status.split(' ').nth(1).and_then(|pages| pages.parse::<usize>().ok()).unwrap_or(0) * 4096
 }
