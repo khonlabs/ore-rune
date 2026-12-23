@@ -20,7 +20,7 @@ use ore_calendar::store::Call;
 use ore_calendar::{CalendarId, Event, EventId, InstanceStart, Series};
 use ore_core::ServerError;
 
-use super::api::{Api, Reply};
+use super::api::{Api, Reply, Telling};
 use super::body;
 use super::mapping::{self, Mapped};
 use super::resources;
@@ -37,12 +37,13 @@ const NO_CALENDAR: &str = "Google Calendar no longer has the calendar the event 
 pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
     let id = call.work.calendar();
     let calendar = remote_calendar(call, id).ok_or(CallError::Gone)?;
+    let telling = Telling::guests(call.notify);
     match &call.work {
         Work::Create(event) => answer(id, vec![make(api, calendar, event, call)?], Vec::new()),
         Work::Update { target, changes } => update(api, call, calendar, target, changes),
         Work::Delete { target } => {
             let event = remote_id(api, calendar, target, row(call, target))?;
-            match api.delete(calendar, &event, call.notify)? {
+            match api.delete(calendar, &event, telling)? {
                 Reply::Done(()) => Ok(Answer::default()),
                 Reply::Gone => Err(CallError::Gone),
                 Reply::Conflict => Err(conflict()),
@@ -55,19 +56,20 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
                 refused("Ore can’t tell which of the event’s guests this calendar is, so it can’t answer for it.")
             })?;
             let body = body::response(&guest.email, *response, comment.as_deref());
-            let answered = changed(api.patch(calendar, &event, &body, call.notify, None)?)?;
+            // An organizer whose calendar isn't Google's hears the answer by email or not at all.
+            let answered = changed(api.patch(calendar, &event, &body, Telling::Outsiders, None)?)?;
             answer(id, vec![answered], Vec::new())
         }
         Work::Move { event, to } => {
             let destination = remote_calendar(call, *to).ok_or_else(|| refused(NO_CALENDAR))?;
-            let moved = move_to(api, calendar, &event.event, destination, call.notify)?;
+            let moved = move_to(api, calendar, &event.event, destination, telling)?;
             answer(*to, vec![moved], vec![event.whole()])
         }
         Work::Split { series, at, following } => split(api, call, calendar, series, *at, following.as_ref()),
         Work::Restore(event) => {
             let target = event.id();
             let remote = remote_id(api, calendar, &target, Some(event))?;
-            match api.patch(calendar, &remote, &body::restored(), call.notify, None)? {
+            match api.patch(calendar, &remote, &body::restored(), telling, None)? {
                 Reply::Done(restored) if is_cancelled(&restored) => {
                     Err(refused("Google Calendar wouldn’t put the event back."))
                 }
@@ -120,7 +122,7 @@ fn make(api: &Api, calendar: &str, event: &Event, call: &Call) -> Result<resourc
     {
         return Ok(made);
     }
-    match api.insert(calendar, &body::event(event), call.notify)? {
+    match api.insert(calendar, &body::event(event), Telling::guests(call.notify))? {
         Reply::Done(made) => Ok(made),
         // Taken by the try whose answer was lost: Ore's ids are its own.
         Reply::Conflict => made(api, calendar, &event.remote)?.ok_or(CallError::Gone),
@@ -146,9 +148,9 @@ fn move_to(
     calendar: &str,
     id: &str,
     destination: &str,
-    notify: bool,
+    telling: Telling,
 ) -> Result<resources::Event, CallError> {
-    let error = match api.move_to(calendar, id, destination, notify) {
+    let error = match api.move_to(calendar, id, destination, telling) {
         Ok(Reply::Done(moved)) => return Ok(moved),
         Ok(Reply::Conflict) => return Err(conflict()),
         Ok(Reply::Gone) => None,
@@ -180,9 +182,10 @@ fn update(
 ) -> Result<Answer, CallError> {
     let event = remote_id(api, calendar, target, row(call, target))?;
     let instance = target.instance.is_some();
+    let telling = Telling::guests(call.notify);
     let Some(guests) = &changes.guests else {
         let body = body::changes(changes, None, instance);
-        let edited = changed(api.patch(calendar, &event, &body, call.notify, None)?)?;
+        let edited = changed(api.patch(calendar, &event, &body, telling, None)?)?;
         return answer(target.calendar, vec![edited], Vec::new());
     };
     for _ in 0..MOST_RACES {
@@ -192,7 +195,7 @@ fn update(
             return Err(refused("Google Calendar didn’t give the event’s whole guest list, so Ore can’t change it."));
         }
         let body = body::changes(changes, Some(&guests.applied_to(&latest.attendees)), instance);
-        match api.patch(calendar, &event, &body, call.notify, latest.etag.as_deref())? {
+        match api.patch(calendar, &event, &body, telling, latest.etag.as_deref())? {
             Reply::Conflict => continue,
             reply => return answer(target.calendar, vec![changed(reply)?], Vec::new()),
         }
@@ -218,12 +221,13 @@ fn split(
     let Series::Recurring(ending) = &master.series else {
         return Err(refused("The event doesn’t repeat any more on Google Calendar."));
     };
+    let telling = Telling::guests(call.notify);
     let following = following.map(|following| carry_on(api, calendar, following, call)).transpose()?;
-    let ended = api.patch(calendar, &series.event, &body::recurrence(&ending.lines), call.notify, None);
+    let ended = api.patch(calendar, &series.event, &body::recurrence(&ending.lines), telling, None);
     let ended = match ended.map_err(CallError::from).and_then(changed) {
         Err(error @ (CallError::Gone | CallError::Server(ServerError::Refused(_)))) => {
             if let Some(following) = &following {
-                api.delete(calendar, &following.id, call.notify)?;
+                api.delete(calendar, &following.id, telling)?;
             }
             return Err(error);
         }
@@ -236,7 +240,7 @@ fn split(
             && !row.remote.is_empty()
     });
     for instance in later {
-        match api.delete(calendar, &instance.remote, call.notify)? {
+        match api.delete(calendar, &instance.remote, telling)? {
             Reply::Done(()) | Reply::Gone => removed.push(instance.id()),
             Reply::Conflict => return Err(conflict()),
         }
@@ -249,7 +253,8 @@ fn split(
 fn carry_on(api: &Api, calendar: &str, following: &Event, call: &Call) -> Result<resources::Event, CallError> {
     match make(api, calendar, following, call) {
         Err(CallError::Gone) => {
-            changed(api.patch(calendar, &following.remote, &body::event(following), call.notify, None)?)
+            let telling = Telling::guests(call.notify);
+            changed(api.patch(calendar, &following.remote, &body::event(following), telling, None)?)
         }
         made => made,
     }

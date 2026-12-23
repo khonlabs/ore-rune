@@ -59,10 +59,13 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
     ]);
     let api = api(&google);
     let body = json!({ "summary": "Hi" });
-    assert!(matches!(api.insert("c", &json!({ "id": "a" }), true).unwrap(), Reply::Done(_)));
-    assert!(matches!(api.patch("c", "a/b", &body, false, Some("\"7\"")).unwrap(), Reply::Done(_)));
-    assert!(matches!(api.delete("c", "a", true).unwrap(), Reply::Done(())));
-    assert!(matches!(api.move_to("c", "a", "team@group.calendar.google.com", false).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.insert("c", &json!({ "id": "a" }), Telling::Everyone).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.patch("c", "a/b", &body, Telling::Outsiders, Some("\"7\"")).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.delete("c", "a", Telling::Everyone).unwrap(), Reply::Done(())));
+    assert!(matches!(
+        api.move_to("c", "a", "team@group.calendar.google.com", Telling::Nobody).unwrap(),
+        Reply::Done(_)
+    ));
     assert!(matches!(api.patch_calendar("c", &json!({ "selected": false })).unwrap(), Reply::Done(_)));
     let instance = api.instance("c", "s", InstanceStart::Day(date(2026, 12, 7))).unwrap();
     assert_eq!(instance.map(|instance| instance.id).as_deref(), Some("s_20261207"));
@@ -84,7 +87,7 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
         (
             Method::Patch,
             format!(
-                "{base}/calendars/c/events/a%2Fb?sendUpdates=none&conferenceDataVersion=1&supportsAttachments=true"
+                "{base}/calendars/c/events/a%2Fb?sendUpdates=externalOnly&conferenceDataVersion=1&supportsAttachments=true"
             )
             .as_str()
         )
@@ -122,8 +125,8 @@ fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
     let api = api(&google);
     assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
     assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
-    assert!(matches!(api.insert("c", &json!({}), false).unwrap(), Reply::Conflict));
-    assert!(matches!(api.patch("c", "a", &json!({}), false, Some("\"1\"")).unwrap(), Reply::Conflict));
+    assert!(matches!(api.insert("c", &json!({}), Telling::Nobody).unwrap(), Reply::Conflict));
+    assert!(matches!(api.patch("c", "a", &json!({}), Telling::Nobody, Some("\"1\"")).unwrap(), Reply::Conflict));
     assert_eq!(
         api.event("c", "a").unwrap_err(),
         ServerError::Refused("You need to have writer access to this calendar.".to_owned())
@@ -142,7 +145,7 @@ fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
 fn a_change_past_what_google_calendar_lets_an_account_make_fails_alone() {
     let used_up = refusing(403, "quotaExceeded", "Calendar usage limits exceeded.");
     let google = Scripted::answering(vec![used_up; crate::quota::TRIES as usize]);
-    let turned_down = api(&google).insert("c", &json!({}), true);
+    let turned_down = api(&google).insert("c", &json!({}), Telling::Everyone);
     assert_eq!(turned_down.unwrap_err(), ServerError::Unavailable(TOO_MANY_CHANGES.to_owned()));
 }
 
@@ -191,7 +194,7 @@ fn a_patch_spends_three_times_what_any_other_request_does_of_the_accounts_quota(
         google.asked().len() - 1
     };
     let reads = in_a_minute(|api| drop(api.event("c", "a")));
-    let patches = in_a_minute(|api| drop(api.patch("c", "a", &json!({}), false, None)));
+    let patches = in_a_minute(|api| drop(api.patch("c", "a", &json!({}), Telling::Nobody, None)));
     assert_eq!(patches, reads / 3);
 }
 

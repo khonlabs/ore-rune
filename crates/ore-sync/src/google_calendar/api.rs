@@ -89,6 +89,32 @@ pub(super) enum Events {
     Missing,
 }
 
+/// Whom Google Calendar tells of a change to an event, by email.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Telling {
+    /// Every guest.
+    Everyone,
+    /// Only those whose calendar isn't Google's: the email is all that tells it of the change.
+    Outsiders,
+    Nobody,
+}
+
+impl Telling {
+    /// The guests are told, when the person wants them to be.
+    pub fn guests(notify: bool) -> Self {
+        if notify { Self::Everyone } else { Self::Nobody }
+    }
+
+    /// The word for it in a query (`sendUpdates`).
+    fn name(self) -> &'static str {
+        match self {
+            Self::Everyone => "all",
+            Self::Outsiders => "externalOnly",
+            Self::Nobody => "none",
+        }
+    }
+}
+
 /// The way to an account's calendars on Google Calendar. Each clone asks with the same access
 /// token, and spends from the same allowance of the account's quota.
 #[derive(Clone)]
@@ -186,23 +212,23 @@ impl Api {
         }
     }
 
-    /// Makes the event `body` on `calendar`, telling its guests when `notify`.
-    pub fn insert(&self, calendar: &str, body: &Value, notify: bool) -> Result<Reply<Event>, ServerError> {
-        let url = format!("{}{}", events(calendar), query(&changing(notify)));
+    /// Makes the event `body` on `calendar`, telling those `telling` says.
+    pub fn insert(&self, calendar: &str, body: &Value, telling: Telling) -> Result<Reply<Event>, ServerError> {
+        let url = format!("{}{}", events(calendar), query(&changing(telling)));
         self.reply(json(Request::post(url), body))
     }
 
-    /// Changes the event `id` on `calendar` by `body`, telling its guests when `notify`; with
-    /// `version`, only if nobody changed it since.
+    /// Changes the event `id` on `calendar` by `body`, telling those `telling` says; with `version`,
+    /// only if nobody changed it since.
     pub fn patch(
         &self,
         calendar: &str,
         id: &str,
         body: &Value,
-        notify: bool,
+        telling: Telling,
         version: Option<&str>,
     ) -> Result<Reply<Event>, ServerError> {
-        let url = format!("{}/{}{}", events(calendar), segment(id), query(&changing(notify)));
+        let url = format!("{}/{}{}", events(calendar), segment(id), query(&changing(telling)));
         let mut request = json(Request::new(Method::Patch, url), body);
         if let Some(version) = version {
             request = request.header("If-Match", version);
@@ -210,9 +236,9 @@ impl Api {
         self.reply(request)
     }
 
-    /// Deletes the event `id` on `calendar`, telling its guests when `notify`.
-    pub fn delete(&self, calendar: &str, id: &str, notify: bool) -> Result<Reply<()>, ServerError> {
-        let url = format!("{}/{}{}", events(calendar), segment(id), query(&[("sendUpdates", send_updates(notify))]));
+    /// Deletes the event `id` on `calendar`, telling those `telling` says.
+    pub fn delete(&self, calendar: &str, id: &str, telling: Telling) -> Result<Reply<()>, ServerError> {
+        let url = format!("{}/{}{}", events(calendar), segment(id), query(&[("sendUpdates", telling.name())]));
         self.status(&self.send(Request::new(Method::Delete, url))?)
     }
 
@@ -222,9 +248,9 @@ impl Api {
         calendar: &str,
         id: &str,
         destination: &str,
-        notify: bool,
+        telling: Telling,
     ) -> Result<Reply<Event>, ServerError> {
-        let pairs = [("destination", destination), ("sendUpdates", send_updates(notify))];
+        let pairs = [("destination", destination), ("sendUpdates", telling.name())];
         let url = format!("{}/{}/move{}", events(calendar), segment(id), query(&pairs));
         self.reply(Request::post(url))
     }
@@ -291,14 +317,10 @@ fn events(calendar: &str) -> String {
     format!("{HOST}/calendars/{}/events", segment(calendar))
 }
 
-/// What every request that makes or changes an event asks: whether its guests are told, that calls
-/// are asked for and kept (`conferenceDataVersion`), and attached files kept.
-fn changing(notify: bool) -> [(&'static str, &'static str); 3] {
-    [("sendUpdates", send_updates(notify)), ("conferenceDataVersion", "1"), ("supportsAttachments", "true")]
-}
-
-fn send_updates(notify: bool) -> &'static str {
-    if notify { "all" } else { "none" }
+/// What every request that makes or changes an event asks: who is told, that calls are asked for and
+/// kept (`conferenceDataVersion`), and attached files kept.
+fn changing(telling: Telling) -> [(&'static str, &'static str); 3] {
+    [("sendUpdates", telling.name()), ("conferenceDataVersion", "1"), ("supportsAttachments", "true")]
 }
 
 fn json(request: Request, body: &Value) -> Request {

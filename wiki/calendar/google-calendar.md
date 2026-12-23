@@ -53,7 +53,11 @@ sources:
       412 → ทำใหม่บนฉบับใหม่ (ไม่เกิน 3 ครั้ง แล้ว `Trouble`); รายชื่อไม่ครบ (`attendeesOmitted`) = `Refused`
     - instance ที่ยังไม่มี id ที่นี่หาจาก `instances?originalStart=…&showDeleted=true` (ไม่เดา id)
     - respond — patch `attendeesOmitted: true` กับแขกที่เป็นปฏิทินนี้คนเดียว: คำตอบของคนอื่นไม่ถูกเขียนทับ; ไม่มีแถวของ event
-      เหลือที่นี่ = `Gone`
+      เหลือที่นี่ = `Gone`. `sendUpdates=externalOnly` เสมอ: คำตอบ
+      [ไปถึงผู้จัดบน Google Calendar เอง](https://developers.google.com/workspace/calendar/api/concepts/inviting-attendees-to-events)
+      ส่วนผู้จัดที่อยู่นอก Google รู้ได้ทางเมลเท่านั้น และค่านี้ส่งเมลเฉพาะคนนอก Google
+      ([reference](https://developers.google.com/workspace/calendar/api/v3/reference/events/patch)). เอกสารพูดถึง "guests" ไม่ได้พูดถึง
+      ผู้จัดตรง ๆ: ที่เมลไปถึงผู้จัดด้วยเป็นสิ่งที่ Ore เชื่อ ไม่ใช่สิ่งที่ Google เขียนไว้
     - move — `move?destination=` ก่อนเสมอ: การดูปลายทางก่อนบอกอะไรไม่ได้ เพราะปฏิทินที่ event เคยอยู่มีสำเนาที่ยกเลิกของมัน
       และปฏิทินที่ถูกเชิญมีสำเนาของคำเชิญ. ไม่รับ → event ที่ยังอยู่และปลายทางเป็นผู้จัด = ครั้งก่อนย้ายไปแล้ว (คำตอบหาย);
       คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
@@ -71,7 +75,7 @@ sources:
   - event ที่ซ้ำต้องบอก zone ที่มันนับ (`timeZone` ของทั้งเริ่มและจบ) ไม่งั้น Google ปฏิเสธ ("Missing time zone definition for start
     time."): store เติมให้ตอน event เริ่มซ้ำหรือเปลี่ยนเวลา (ดู [แก้ปฏิทิน](changing-events.md))
   - สิ่งที่เอกสารไม่บอกและ Ore (กับ `testing::GoogleCalendar`) ทำตามที่เชื่อ — ลองกับ service จริงเมื่อมีโอกาส แล้วแก้ที่นี่: คำตอบต่อ
-    ทั้ง series ไปถึงทุก instance ที่ยังอยู่ รวมที่ตอบแยกไว้
+    ทั้ง series ไปถึงทุก instance ที่ยังอยู่ รวมที่ตอบแยกไว้; `externalOnly` ไปถึงผู้จัดนอก Google ตามที่ว่าข้างบน
   - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http` ที่ตั้งใจให้เข้มเท่าของจริง: ปฏิเสธ event ที่ Google
     ไม่รับด้วยเหตุผลของมัน (`testing/checks.rs`: id, zone ของ series, ชนิดของ `UNTIL`, การเตือน, kind บนปฏิทินที่ไม่ใช่ primary …),
     token ของรายชื่อไม่บอกสิ่งที่เจ้าของเปลี่ยน (`change_calendar`), event ที่ยกเลิกมาแค่ id กับที่ของมัน, series ที่

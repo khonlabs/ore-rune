@@ -236,7 +236,9 @@ fn an_answer_to_an_invitation_is_the_calendars_alone() {
     assert_eq!((me.response, me.comment.as_deref()), (Response::Accepted, Some("See you")));
     let anan = answer.events[0].attendees.iter().find(|guest| guest.is("anan@example.com")).unwrap();
     assert_eq!(anan.response, Response::NeedsAction);
-    assert_eq!(sent(google.asked().last().unwrap())["attendeesOmitted"], true);
+    let asked = google.asked().pop().unwrap();
+    assert_eq!(sent(&asked)["attendeesOmitted"], true);
+    assert!(asked.url.contains("sendUpdates=externalOnly"), "an organizer elsewhere hears of it by email only");
 
     let mut stranger = row;
     stranger.attendees.retain(|guest| !guest.is_self);
