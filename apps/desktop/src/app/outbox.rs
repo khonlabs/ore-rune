@@ -45,69 +45,41 @@ struct Job {
 pub(crate) struct Mailer {
     /// Each account's worker, made when the account first sends.
     accounts: HashMap<AccountId, Workers<Job, Report>>,
-    /// What came of the errands no worker could start for: they failed for now.
-    unstarted: Vec<Report>,
-    /// How many of the errands given to it for each account have yet to come back, run or not.
-    out: HashMap<AccountId, usize>,
     wake: Wake,
 }
 
 impl Mailer {
     pub(crate) fn new(wake: Wake) -> Self {
-        Self { accounts: HashMap::new(), unstarted: Vec::new(), out: HashMap::new(), wake }
+        Self { accounts: HashMap::new(), wake }
     }
 
     /// Runs `job` on its account's worker, once those before it for the account have been. When no
     /// worker can start, what came of it comes with the next look, at once: it failed for now.
     fn run(&mut self, job: Job) {
-        let account = job.errand.account;
-        *self.out.entry(account).or_default() += 1;
         let wake = &self.wake;
-        let worker = self.accounts.entry(account).or_insert_with(|| Workers::new("ore-send", 1, wake.clone(), run));
+        let worker = self.accounts.entry(job.errand.account);
+        let worker = worker.or_insert_with(|| Workers::new("ore-send", 1, wake.clone(), run));
         if let Err(job) = worker.ask(job) {
             let why = ServerError::Unavailable("Ore couldn’t start sending.".to_owned());
-            self.unstarted.push(job.errand.failed(why));
-            self.wake.wake();
+            worker.answer(job.errand.failed(why));
         }
     }
 
     /// What came of the errands run since the last look.
-    fn reports(&mut self) -> Vec<Report> {
-        let mut reports = std::mem::take(&mut self.unstarted);
-        for worker in self.accounts.values() {
-            reports.extend(worker.finished());
-        }
-        self.came_back(&reports);
-        reports
+    fn reports(&self) -> Vec<Report> {
+        self.accounts.values().flat_map(Workers::finished).collect()
     }
 
     /// What came of every errand given to it, waiting until `deadline` for those still out: the
     /// window is closing, with no later look. The messages of those that haven't come back by then are
     /// left on their way.
-    fn finish(&mut self, deadline: Instant) -> Vec<Report> {
-        let mut reports = self.reports();
-        let mut waited = Vec::new();
-        for (account, worker) in &self.accounts {
-            let out = self.out.get(account).copied().unwrap_or_default();
-            waited.extend((0..out).map_while(|_| worker.wait(deadline)));
-        }
-        self.came_back(&waited);
-        reports.append(&mut waited);
-        reports
-    }
-
-    /// Counts `reports` back in.
-    fn came_back(&mut self, reports: &[Report]) {
-        for report in reports {
-            if let Some(out) = self.out.get_mut(&report.account) {
-                *out -= 1;
-            }
-        }
+    fn finish(&self, deadline: Instant) -> Vec<Report> {
+        self.accounts.values().flat_map(|worker| std::iter::from_fn(|| worker.wait(deadline))).collect()
     }
 
     /// Whether every errand given to it has come back, what came of it taken in.
     pub(crate) fn is_idle(&self) -> bool {
-        self.out.values().all(|&out| out == 0)
+        self.accounts.values().all(Workers::is_idle)
     }
 }
 

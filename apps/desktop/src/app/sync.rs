@@ -590,9 +590,7 @@ impl App {
             self.syncs.read_again_only(&reader::shown(self));
         }
         let polled = self.syncs.poll(&mut self.store, at);
-        for problem in polled.problems {
-            self.tell(problem);
-        }
+        self.tell_all(polled.problems);
         let read = self.finish_threads();
         if polled.changed || read {
             self.follow_successors();
@@ -672,9 +670,8 @@ impl App {
     /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
     /// account's credentials, which its syncing checks.
     pub(crate) fn refresh_account(&mut self, account: AccountId) {
-        for problem in self.syncs.tell(&mut self.store, account, Event::Refresh, format::now()) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.tell(&mut self.store, account, Event::Refresh, format::now());
+        self.tell_all(problems);
     }
 
     /// The person signed in to `account` again: its mail and its calendars are asked for now, with
@@ -684,9 +681,7 @@ impl App {
         let mut problems = self.syncs.signed_in(&mut self.store, account, now);
         let Syncs { servers, calendars, wake, .. } = &mut self.syncs;
         problems.extend(calendars.signed_in(servers.as_mut(), &self.store, &mut self.calendars, account, now, wake));
-        for problem in problems {
-            self.tell(problem);
-        }
+        self.tell_all(problems);
     }
 
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.
@@ -710,9 +705,8 @@ impl App {
         if !self.syncs.can_refresh() {
             return false;
         }
-        for problem in self.syncs.refresh(&mut self.store, &mut self.calendars, format::now()) {
-            self.tell(problem);
-        }
+        let problems = self.syncs.refresh(&mut self.store, &mut self.calendars, format::now());
+        self.tell_all(problems);
         true
     }
 }

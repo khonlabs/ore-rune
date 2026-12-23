@@ -30,7 +30,7 @@ sources:
     "Couldn’t make Ore the default…" ค้างข้างเครื่องหมายถูกตลอด run; เมื่อ Ore เป็น default แถวบอก "Email links open in Ore."
     พร้อมเครื่องหมายถูกเสมอ ไม่ว่ามาทางไหน แม้ copy ที่ขอเองไม่ได้ (Unable)
   - ไม่เก็บข้าม launch: ระบบถือคำตอบ และ app อื่นเปลี่ยนได้ลับหลัง Ore
-  - `DefaultMailApp` (app): lookup บน worker ของมันเอง (`rune::task::serve`; เริ่มไม่ได้ = ไม่มีแถว), future ของ
+  - `DefaultMailApp` (app): lookup บน `Workers` ทีละครั้ง ("ore-mail-app"), future ของ
     `AppHandle::register_url_scheme("mailto")` ที่ `poll` ถามด้วย waker ของหน้าต่าง (`Wake::task_waker`), `is_settled`
     ให้ `--settle` รอคำตอบ; `LaunchServices` (macos.rs) ใช้ `NSWorkspace::URLForApplicationToOpenURL` (objc2 ที่ bind เป็น
     safe จึงไม่มี unsafe) เทียบ path ของ bundle ไม่ใช่ bundle id (build อื่นของ Ore ไม่นับ)

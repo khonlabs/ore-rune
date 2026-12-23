@@ -7,9 +7,7 @@
 mod macos;
 
 use std::future::Future;
-use std::ops::ControlFlow;
 use std::pin::Pin;
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
@@ -18,6 +16,7 @@ use rune::UrlSchemeError;
 
 use super::App;
 use super::wake::Wake;
+use super::workers::Workers;
 
 #[cfg(target_os = "macos")]
 pub(crate) use macos::LaunchServices;
@@ -57,36 +56,19 @@ impl EmailLinks for DemoLinks {
 pub(crate) struct DefaultMailApp {
     record: MailApp,
     links: Arc<dyn EmailLinks>,
-    /// Where lookups go, to the worker.
-    lookups: Sender<()>,
-    /// Its answers.
-    found: Receiver<Handler>,
-    /// How many lookups it has yet to answer.
-    looking: usize,
+    /// Lookups of the app that opens them, one at a time.
+    lookups: Workers<(), Handler>,
     /// The system's answer to Ore's asking, while it is on its way.
     claim: Option<Claim>,
     wake: Wake,
 }
 
 impl DefaultMailApp {
-    /// Asks `links` from now on, on a worker of its own; `None` when it can't start, and the row
-    /// is left out.
-    pub(crate) fn start(links: Arc<dyn EmailLinks>, wake: Wake) -> Option<Self> {
-        let (lookups, inbox) = mpsc::channel();
-        let (finds, found) = mpsc::channel();
-        let (asked, waking) = (links.clone(), wake.clone());
-        rune::task::serve("ore-mail-app", inbox, move |()| {
-            // Sending fails only once the window has gone, and with it anyone to tell.
-            match finds.send(asked.opened_by()) {
-                Ok(()) => {
-                    waking.wake();
-                    ControlFlow::Continue(())
-                }
-                Err(_) => ControlFlow::Break(()),
-            }
-        })
-        .ok()?;
-        Some(Self { record: MailApp::default(), links, lookups, found, looking: 0, claim: None, wake })
+    /// Asks `links` from now on.
+    pub(crate) fn new(links: Arc<dyn EmailLinks>, wake: Wake) -> Self {
+        let asked = links.clone();
+        let lookups = Workers::new("ore-mail-app", 1, wake.clone(), move |()| asked.opened_by());
+        Self { record: MailApp::default(), links, lookups, claim: None, wake }
     }
 
     pub(crate) fn record(&self) -> &MailApp {
@@ -95,19 +77,15 @@ impl DefaultMailApp {
 
     /// Whether every answer asked of the system has come.
     pub(crate) fn is_settled(&self) -> bool {
-        self.looking == 0 && self.claim.is_none()
+        self.lookups.is_idle() && self.claim.is_none()
     }
 
     /// Takes in `event`, and does what it calls for.
     pub(crate) fn step(&mut self, event: MailAppEvent) {
         match self.record.step(event) {
             MailAppEffect::None => {}
-            MailAppEffect::LookUp => {
-                // The worker goes only with the window.
-                if self.lookups.send(()).is_ok() {
-                    self.looking += 1;
-                }
-            }
+            // One that can't start leaves the row looking it up, until Ore comes back to the front.
+            MailAppEffect::LookUp => _ = self.lookups.ask(()),
             MailAppEffect::Claim => self.claim = Some(self.links.claim()),
         }
     }
@@ -116,8 +94,7 @@ impl DefaultMailApp {
     /// what the row shows changed.
     pub(crate) fn poll(&mut self, seen: bool) -> bool {
         let mut changed = false;
-        while let Ok(handler) = self.found.try_recv() {
-            self.looking -= 1;
+        for handler in self.lookups.finished().collect::<Vec<_>>() {
             self.step(MailAppEvent::Found(handler));
             changed = true;
         }
@@ -143,7 +120,7 @@ impl DefaultMailApp {
 impl App {
     /// Offers the row in Settings › General, asking `links` which app opens email links.
     pub(crate) fn offer_mail_app(&mut self, links: Arc<dyn EmailLinks>) {
-        self.mail_app = DefaultMailApp::start(links, self.wake.clone());
+        self.mail_app = Some(DefaultMailApp::new(links, self.wake.clone()));
     }
 
     /// Asks the system to make Ore the app that opens email links, as the row's button does.

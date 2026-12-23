@@ -82,6 +82,28 @@ fn a_few_jobs_are_done_at_once_and_dropped_ones_never() {
 }
 
 #[test]
+fn workers_are_idle_once_what_came_of_every_job_is_taken_in() {
+    let gate = Arc::new(Gate::default());
+    let (workers, woken) = doubling(gate.clone());
+    assert!(workers.is_idle(), "nothing was asked");
+    for n in 0..AT_ONCE as u32 + 2 {
+        assert!(workers.ask(n).is_ok());
+    }
+    gate.wait_holding(AT_ONCE);
+    workers.drop_waiting(|_| true);
+    assert!(!workers.is_idle(), "those under way are still to come");
+    gate.open();
+    assert_eq!(finished(&workers, &woken, AT_ONCE).len(), AT_ONCE);
+    assert!(workers.is_idle(), "those dropped never come");
+
+    // What is answered without a worker comes the same way.
+    workers.answer(7);
+    assert!(!workers.is_idle());
+    assert_eq!(finished(&workers, &woken, 1), [7]);
+    assert!(workers.is_idle());
+}
+
+#[test]
 fn closing_waits_for_a_job_until_its_deadline_and_no_longer() {
     let gate = Arc::new(Gate::default());
     let (workers, _woken) = doubling(gate.clone());
@@ -92,6 +114,7 @@ fn closing_waits_for_a_job_until_its_deadline_and_no_longer() {
 
     gate.open();
     assert_eq!(workers.wait(rune::time::now() + Duration::from_secs(10)), Some(8));
+    assert_eq!(workers.wait(rune::time::now() + Duration::from_secs(10)), None, "nothing is left to wait for");
 }
 
 #[test]

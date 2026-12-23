@@ -14,14 +14,13 @@
 #[cfg(target_os = "macos")]
 mod macos;
 
-use std::ops::ControlFlow;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_ui::{Accent, Theme};
 
 use super::App;
 use super::wake::Wake;
+use super::workers::Workers;
 
 /// The system's record of the accent the person chose.
 pub(crate) trait AccentSetting: Send + Sync + 'static {
@@ -50,53 +49,29 @@ impl AccentSetting for AlwaysChosen {
 
 /// Whether the person chose an accent, kept up to date with the system.
 pub(crate) struct ChosenAccent {
-    /// Where questions go, to the worker.
-    asks: Sender<()>,
-    /// Its answers.
-    answers: Receiver<bool>,
-    /// How many questions it has yet to answer.
-    asking: usize,
+    /// The system, asked one question at a time, so the last answer is the latest.
+    system: Workers<(), bool>,
     /// The latest answer; none chosen until the first comes.
     chosen: bool,
 }
 
 impl ChosenAccent {
-    /// Asks `setting` now and from then on, on a worker of its own; `None` when the worker can't
-    /// start, and Ore keeps its own accent.
-    fn start(setting: Arc<dyn AccentSetting>, wake: Wake) -> Option<Self> {
-        let (asks, inbox) = mpsc::channel();
-        let (answer, answers) = mpsc::channel();
-        rune::task::serve("ore-accent", inbox, move |()| {
-            // Sending fails only once the window has gone, and with it anyone to tell.
-            match answer.send(setting.chosen()) {
-                Ok(()) => {
-                    wake.wake();
-                    ControlFlow::Continue(())
-                }
-                Err(_) => ControlFlow::Break(()),
-            }
-        })
-        .ok()?;
-        let mut accent = Self { asks, answers, asking: 0, chosen: false };
+    /// Asks `setting` now and from then on.
+    fn start(setting: Arc<dyn AccentSetting>, wake: Wake) -> Self {
+        let accent = Self { system: Workers::new("ore-accent", 1, wake, move |()| setting.chosen()), chosen: false };
         accent.ask();
-        Some(accent)
+        accent
     }
 
-    /// Asks the system again.
-    fn ask(&mut self) {
-        // The worker goes only with the window.
-        if self.asks.send(()).is_ok() {
-            self.asking += 1;
-        }
+    /// Asks the system again. Where it can't be asked, the latest answer stands.
+    fn ask(&self) {
+        self.system.ask(()).ok();
     }
 
     /// Takes in the answers come since the last look: whether the person chose an accent, by
     /// the latest.
     fn take(&mut self) -> bool {
-        for chosen in self.answers.try_iter() {
-            self.asking -= 1;
-            self.chosen = chosen;
-        }
+        self.chosen = self.system.finished().last().unwrap_or(self.chosen);
         self.chosen
     }
 }
@@ -104,19 +79,19 @@ impl ChosenAccent {
 impl App {
     /// Follows the accent chosen in `setting` from now on, in place of the system's record.
     pub(super) fn follow_accent(&mut self, setting: Arc<dyn AccentSetting>) {
-        self.accent = ChosenAccent::start(setting, self.wake.clone());
+        self.accent = Some(ChosenAccent::start(setting, self.wake.clone()));
     }
 
     /// Asks again whether the person chose an accent, as Ore comes back to the front.
-    pub(super) fn ask_accent(&mut self) {
-        if let Some(accent) = &mut self.accent {
+    pub(super) fn ask_accent(&self) {
+        if let Some(accent) = &self.accent {
             accent.ask();
         }
     }
 
     /// Whether the system has answered every question about the accent.
     pub(super) fn accent_is_settled(&self) -> bool {
-        self.accent.as_ref().is_none_or(|accent| accent.asking == 0)
+        self.accent.as_ref().is_none_or(|accent| accent.system.is_idle())
     }
 
     /// Has the theme take the accent the person chose, in the colours the system now has for it,

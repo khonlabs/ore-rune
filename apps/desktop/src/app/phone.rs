@@ -5,14 +5,13 @@
 //! took is told of. A run on the demo (the scenes, tests, `--demo`) keeps the calls it is asked to
 //! place ([`MemoryDialer`]): its numbers are made up, and could ring someone.
 
-use std::ops::ControlFlow;
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ore_core::document::{Destination, Href};
 
 use super::App;
 use super::wake::Wake;
+use super::workers::Workers;
 
 /// Why a call wasn't placed, when the system had no app to place it.
 const NO_APP: &str = "no app on this computer makes calls";
@@ -69,87 +68,42 @@ impl Dialer for MemoryDialer {
     }
 }
 
-/// A call the system didn't place, and why.
-struct Unplaced {
+/// Calls on their way to the system, one at a time.
+pub(crate) type Phone = Workers<Href, Placed>;
+
+/// What came of the call to `number`: why the system didn't place it, where it didn't.
+pub(crate) struct Placed {
     number: Href,
-    why: String,
+    placed: Result<(), String>,
 }
 
-/// The window's side of phone links: calls go to a worker, and what came of each comes back.
-pub(crate) struct Phone {
-    /// Where calls go; why there is nowhere, when no worker started.
-    calls: Result<Sender<Href>, String>,
-    /// What came of each call: `None` once placed.
-    answers: Receiver<Option<Unplaced>>,
-    /// How many calls the system has yet to answer.
-    dialling: usize,
-}
-
-impl Phone {
-    /// Hands calls to `dialer` from now on, on a worker that wakes the window through `wake` once
-    /// each is placed or not.
-    pub(crate) fn start(dialer: Arc<dyn Dialer>, wake: Wake) -> Self {
-        let (calls, inbox) = mpsc::channel();
-        let (answer, answers) = mpsc::channel();
-        let worker = move |number: Href| {
-            let unplaced = dialer.dial(&number).err().map(|why| Unplaced { number, why });
-            // Sending fails only once the window has gone, and with it anyone to tell.
-            if answer.send(unplaced).is_err() {
-                return ControlFlow::Break(());
-            }
-            wake.wake();
-            ControlFlow::Continue(())
-        };
-        let calls = match rune::task::serve("ore-phone", inbox, worker) {
-            Ok(()) => Ok(calls),
-            Err(err) => Err(format!("Ore couldn’t start the thread that places calls: {err}")),
-        };
-        Self { calls, answers, dialling: 0 }
-    }
-
-    /// Whether the system has answered every call asked of it.
-    pub(crate) fn is_settled(&self) -> bool {
-        self.dialling == 0
-    }
-
-    /// Asks the system to call `number`; why it can't be asked, when there is no worker to ask.
-    fn call(&mut self, number: Href) -> Result<(), String> {
-        let calls = self.calls.as_ref().map_err(Clone::clone)?;
-        // The worker goes only with the window.
-        if calls.send(number).is_ok() {
-            self.dialling += 1;
-        }
-        Ok(())
-    }
-
-    /// The calls the system didn't place since the last look.
-    fn take_unplaced(&mut self) -> Vec<Unplaced> {
-        let answers: Vec<Option<Unplaced>> = self.answers.try_iter().collect();
-        self.dialling -= answers.len();
-        answers.into_iter().flatten().collect()
-    }
+/// Hands calls to `dialer`, waking the window through `wake` once each is placed or not.
+pub(crate) fn through(dialer: Arc<dyn Dialer>, wake: Wake) -> Phone {
+    Workers::new("ore-phone", 1, wake, move |number: Href| Placed { placed: dialer.dial(&number), number })
 }
 
 impl App {
     /// Calls `number`, a phone link, with the computer's app for calls.
     pub(crate) fn call(&mut self, number: &Href) {
         debug_assert_eq!(number.destination(), Destination::Phone);
-        if let Err(why) = self.phone.call(number.clone()) {
-            self.tell(format!("Couldn’t call {}: {why}.", dialled(number)));
+        if self.phone.ask(number.clone()).is_err() {
+            self.tell(format!("Couldn’t call {}: Ore couldn’t start asking.", dialled(number)));
         }
     }
 
     /// Places calls through `dialer` from now on.
     #[cfg(test)]
     pub(crate) fn dialling_with(mut self, dialer: Arc<dyn Dialer>) -> Self {
-        self.phone = Phone::start(dialer, self.wake.clone());
+        self.phone = through(dialer, self.wake.clone());
         self
     }
 
     /// Tells of the calls the system didn't place.
     pub(super) fn take_calls(&mut self) {
-        for Unplaced { number, why } in self.phone.take_unplaced() {
-            self.tell(format!("Couldn’t call {}: {why}.", dialled(&number)));
+        for Placed { number, placed } in self.phone.finished().collect::<Vec<_>>() {
+            if let Err(why) = placed {
+                self.tell(format!("Couldn’t call {}: {why}.", dialled(&number)));
+            }
         }
     }
 }

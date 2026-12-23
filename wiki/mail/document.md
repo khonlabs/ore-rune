@@ -56,7 +56,7 @@ HTML ──ore-mime──▶ Document ──ore-layout──▶ Fragment ──o
   ทำเป็นลิงก์ที่โทรตัวเลขของมัน. ใช้กับ notes ของ event (`ore_calendar::notes`: ลิงก์ที่เขียนไว้แล้วชนะเบอร์หรือ address ที่อยู่ใน
   มัน); เมลไม่หาเบอร์ในข้อความ เหมือนเดิม (มีแค่ลิงก์ `tel:` ที่ผู้ส่งเขียน)
 - **เปิด** — `App::open_link`: `Destination::Mail` → composer ของ Ore, `Destination::Phone` → `App::call` → `Phone`
-  (`app/phone.rs`, worker "ore-phone"): `Dialer::dial` — `SystemDialer` = crate `open` (`open` ของ macOS, `xdg-open`/`gio` ของ Linux,
+  (`app/phone.rs`, `Workers` ชื่อ "ore-phone"): `Dialer::dial` — `SystemDialer` = crate `open` (`open` ของ macOS, `xdg-open`/`gio` ของ Linux,
   `ShellExecuteW` ของ Windows) เพราะ `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:`; `MemoryDialer` ใน
   `Outside::memory` (demo, scene, test: เบอร์ของ demo เป็นของสมมติ ไม่เคยถึงแอปโทรจริง); ไม่มีแอปไหนโทรได้ → notice
   "Couldn’t call … : no app on this computer makes calls."; web ไปทาง Rune (`open_url_then`) เหมือนเดิม

@@ -32,7 +32,8 @@ notification: `App::perform_on_rows_unseen`; เมนูของข้อค�
 **บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
 (write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ
 
-**งานนอก UI thread:** `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →
+**งานนอก UI thread:** งานที่ถามครั้งหนึ่งตอบครั้งหนึ่งใช้ `Workers` (`app/workers.rs`) ซึ่งนับเองว่ามีอะไรยังไม่ถูกรับเข้า (`is_idle`) และ
+ให้งานที่เริ่ม worker ไม่ได้ตอบทางเดียวกัน (`answer`); connection ที่ถือไว้ใช้ `app/serving.rs`. `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ,
   sign-in ที่เริ่มแล้วจบครบ)

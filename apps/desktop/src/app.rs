@@ -385,13 +385,13 @@ impl App {
             sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
             notifications: Notifications::start(notifier, wake.clone()),
-            phone: Phone::start(dialer, wake.clone()),
+            phone: phone::through(dialer, wake.clone()),
             alerts: Alerts::default(),
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
             assistant: Assistant::new(kept.ai, http.clone(), ai_keys, wake.clone()),
-            unsubscribing: Unsubscribing::new(http, wake.clone()),
+            unsubscribing: unsubscribing::through(http, wake.clone()),
             assistant_panel: ore_feature_assistant::Panel::default(),
             system_language,
             text_scale: kept.text_scale,
@@ -670,7 +670,7 @@ impl App {
             && self.syncs.is_idle()
             && self.sign_ins.is_idle()
             && self.notifications.is_settled()
-            && self.phone.is_settled()
+            && self.phone.is_idle()
             && self.accent_is_settled()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
             && self.updating.as_ref().is_none_or(Updating::is_settled)
@@ -758,6 +758,13 @@ impl App {
     fn tell(&mut self, problem: String) {
         self.notices.say(Notice::Problem(problem));
         self.told_while_quitting();
+    }
+
+    /// Tells the person of each of `problems`.
+    fn tell_all(&mut self, problems: impl IntoIterator<Item = String>) {
+        for problem in problems {
+            self.tell(problem);
+        }
     }
 }
 

@@ -4,7 +4,7 @@ use ore_core::{Body, MessageId, Unsubscribe};
 use ore_net::{FetchError, Http, Request, Response};
 use rune::Runtime;
 
-use super::Unsubscribing;
+use super::through;
 use crate::App;
 use crate::testing::{click, demo, rows, settle, told, window};
 
@@ -25,7 +25,7 @@ impl Http for List {
 /// leaves `way`, open.
 fn reading(list: Arc<List>, way: Unsubscribe) -> (Runtime<App>, std::sync::mpsc::Receiver<()>, MessageId) {
     let mut app = demo();
-    app.unsubscribing = Unsubscribing::new(list, app.wake.clone());
+    app.unsubscribing = through(list, app.wake.clone());
     let (mut rt, woken) = window(app);
     let newest = rows(&rt.state)[0];
     let body = Body { unsubscribe: Some(way), ..Body::text("News of the week.") };
