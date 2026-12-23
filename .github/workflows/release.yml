@@ -165,7 +165,10 @@ jobs:
   macos:
     name: macOS
     needs: plan
-    runs-on: macos-15
+    # An Intel Mac, though Ore is built for Apple silicon: GitHub is short of its own Apple silicon ones,
+    # and gives up on a job that has waited 15 minutes for one. macos.sh names what it builds for, and
+    # neither it nor the install check opens the app, so the Mac they run on makes no difference.
+    runs-on: macos-15-intel
     timeout-minutes: 120
     env:
       # Signed and notarized once the signing secrets are set; ad hoc until then.
