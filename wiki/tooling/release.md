@@ -14,11 +14,15 @@ sources:
   publish สร้าง tag และ GitHub Release ให้; หรือ Run workflow + publish;
   pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish; ไม่มี secret ของการ sign → Mac sign แบบ ad hoc
   (ตอนนี้ release แบบนี้: macOS ถามก่อนเปิดครั้งแรก และ keychain ถามใหม่หลังอัปเดตเพราะ ad hoc signature เปลี่ยนทุก build)
-  - `scripts/release/macos.sh` (runner `macos-15`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
+  - `scripts/release/macos.sh` (runner `macos-15-intel`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
     `apps/desktop/bundle/`, sign แบบ ad hoc (`UNSIGNED=1`) หรือด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime; CI import
     .p12 ลง keychain ชั่วคราว) และ
     เช็กกับ requirement เดียวกับ updater, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
     DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG
+    - runner เป็น Mac แบบ Intel เพราะ GitHub มีเครื่อง Apple silicon ไม่พอ และยกเลิก job ที่รอเครื่องครบ 15 นาที (`The job was not acquired by Runner`:
+      [community #211885](https://github.com/orgs/community/discussions/211885)) release จึงล้มทั้งที่โค้ดไม่ผิด. ไม่เสียอะไร: script บอก target เอง และไม่มีขั้นไหนเปิดแอป
+      — ที่ลองคือการติดตั้ง ไม่ใช่การเปิด (เครื่อง Intel เปิดแอป arm64 ไม่ได้)
+    - อยู่ที่ macOS 15 เพื่อ link กับ SDK เดิม: สิ่งที่ระบบวาดให้แอป (ขอบหน้าต่าง, เมนู, dialog) เปลี่ยนหน้าตาเมื่อ link กับ SDK 26
   - `scripts/release/windows.sh` (runner `windows-2022`, Git Bash) — build `x86_64-pc-windows-msvc`, zip ของ `ore.exe` ให้
     updater, installer ของ Rune (`rune bundle --format win-setup`, ต้องมี marker `RNWININSTALL_V1` ใน `ore.exe`); ยังไม่ sign; C runtime อยู่ใน `ore.exe` เอง (`+crt-static` ใน
     `.cargo/config.toml`) จึงไม่ต้องมี Visual C++ Redistributable
