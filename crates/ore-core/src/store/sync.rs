@@ -305,66 +305,68 @@ impl MailStore {
         let stand_in = self.stand_in_for(account, &header, &mailboxes);
         let new = arriving(account, header, mailboxes);
         let known = self.servers.named(account, &copy.reference).or_else(|| self.renamed(&new, vanished));
-        match known.and_then(|id| self.messages.get(&id)) {
-            // Filed as a draft written here, it is that draft's copy no more, whatever it says.
-            Some(message) if !self.drafts.contains_key(&message.id) && says_the_same(message, &new) => {
-                let id = message.id;
-                let before = self.servers.copy(id).and_then(|before| before.version.clone());
-                let changed = match (&before, &copy.version) {
-                    (Some(before), Some(now)) => !before.is_marked_as(now),
-                    (before, now) => before.is_some() != now.is_some(),
-                };
-                // A server may say a message anew, and sorts it again where it sorts mail itself. Its
-                // size, its list and its Message-ID as written it says each time it lists it: one
-                // Ore kept before it kept those learns them so. What files it has is Ore's reading
-                // of what the server says, which a later Ore reads better, but of a draft in another
-                // version, whose files may be others now.
-                let said = Message {
-                    message_id: message_id(new.message_id),
-                    preview: new.preview,
-                    size: new.size.or(message.size),
-                    list_id: new.list_id.or_else(|| message.list_id.clone()),
-                    category: new.category,
-                    attachments: if changed { new.attachments } else { message.attachments.told(new.attachments) },
-                    ..message.clone()
-                };
-                if said != *message {
-                    self.put(said);
-                }
-                if changed {
-                    self.forget_body(id);
-                }
-                // Listed again as it was, it says what it was read whole to say.
-                let version = if changed { copy.version } else { before.or(copy.version) };
-                self.show_server_state(account, id, ServerCopy { version, ..copy });
-            }
-            _ => {
-                // The message of that name changed beyond what changes on a server, or is the
-                // stand-in for this one, named or not: either gives way to the server's.
-                let inheritance = match known.or(stand_in) {
-                    // A draft with a save the server lacks goes on without the copy that was its own.
-                    Some(draft) if self.is_uploading(draft) => {
-                        self.servers.forget_copy(account, draft);
-                        self.journal.messages.insert(draft);
-                        None
-                    }
-                    // Listed by the server, it needs no filing there any more.
-                    Some(stale) => {
-                        self.leave_unfiled(stale);
-                        self.give_way(stale)
-                    }
-                    None => None,
-                };
-                let id = MessageId(self.last_message + 1);
-                self.insert_checked(id, new);
-                self.keep_copy(account, id, copy);
-                if let Some(inheritance) = inheritance {
-                    self.inherit(id, inheritance);
-                }
-                return Some(Inserted { id, named_anew: known.is_none() });
-            }
+        let same = known.and_then(|id| self.messages.get(&id)).filter(|message| says_the_same(message, &new));
+        // Filed as a draft written here, it is that draft's copy no more, whatever it says.
+        if let Some(id) = same.map(|message| message.id).filter(|id| !self.drafts.contains_key(id)) {
+            self.said_again(id, new, copy);
+            return None;
         }
-        None
+        // The message of that name changed beyond what changes on a server, or is the stand-in for this
+        // one, named or not: either gives way to the server's.
+        let inheritance = match known.or(stand_in) {
+            // A draft with a save the server lacks goes on without the copy that was its own.
+            Some(draft) if self.is_uploading(draft) => {
+                self.servers.forget_copy(account, draft);
+                self.journal.messages.insert(draft);
+                None
+            }
+            // Listed by the server, it needs no filing there any more.
+            Some(stale) => {
+                self.leave_unfiled(stale);
+                self.give_way(stale)
+            }
+            None => None,
+        };
+        let id = MessageId(self.last_message + 1);
+        self.insert_checked(id, new);
+        self.keep_copy(account, id, copy);
+        if let Some(inheritance) = inheritance {
+            self.inherit(id, inheritance);
+        }
+        Some(Inserted { id, named_anew: known.is_none() })
+    }
+
+    /// Takes message `id` as its server says it anew: `new`, which says the same, and `copy`, its copy
+    /// there. A server sorts mail again where it sorts mail itself. The size, the list and the
+    /// Message-ID as written it says each time it lists the message: one Ore kept before it kept those
+    /// learns them so. What files the message has is Ore's reading of what the server says, which a later
+    /// Ore reads better, but of a draft in another version, whose files may be others now.
+    fn said_again(&mut self, id: MessageId, new: NewMessage, copy: ServerCopy) {
+        let Some(message) = self.messages.get(&id) else { return };
+        let before = self.servers.copy(id).and_then(|before| before.version.clone());
+        let changed = match (&before, &copy.version) {
+            (Some(before), Some(now)) => !before.is_marked_as(now),
+            (before, now) => before.is_some() != now.is_some(),
+        };
+        let said = Message {
+            message_id: message_id(new.message_id),
+            preview: new.preview,
+            size: new.size.or(message.size),
+            list_id: new.list_id.or_else(|| message.list_id.clone()),
+            category: new.category,
+            attachments: if changed { new.attachments } else { message.attachments.told(new.attachments) },
+            ..message.clone()
+        };
+        let account = message.account;
+        if said != *message {
+            self.put(said);
+        }
+        if changed {
+            self.forget_body(id);
+        }
+        // Listed again as it was, it says what it was read whole to say.
+        let version = if changed { copy.version } else { before.or(copy.version) };
+        self.show_server_state(account, id, ServerCopy { version, ..copy });
     }
 
     /// The message here that `new` is, under a name its server gave it since: one of the
