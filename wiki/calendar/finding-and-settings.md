@@ -57,7 +57,8 @@ sources:
   24 pt (เท่าปุ่มเล็ก) ที่ขึ้นบรรทัดใหม่ตามความกว้าง (`flex_wrap`), วงสีหมึก 2 pt รอบจุดที่เลือกวาดในที่ที่เป้าเว้นไว้ทุกจุด การเลือก
   จึงไม่ขยับจุดไหน, ทุกจุดบอกชื่อทั้ง tooltip และ screen reader (`radio` ใน `radiogroup`) ตามที่ Google Calendar เรียก
   ("Graphite", "Tomato": `colors.get` ให้แต่ id กับ hex ชื่อจึงอยู่ใน `calendar.rs`, id ที่ Google เพิ่มทีหลังเป็น "Color 25"), และนำหน้าได้ด้วยสีของปฏิทิน
-  เอง (`lead`, key `…-color-own`: ไม่มี id ใน palette). ไม่มี `on_pick` = จุดจางและกดไม่ได้ (สิทธิ์ไม่ให้แก้สี)
+  เอง (`lead`, key `…-color-own`: ไม่มี id ใน palette). ทั้งแถวเป็นที่หยุดเดียวของ Tab (จุดที่เลือก) แล้วลูกศรเลือกไปตามจุด:
+  เลือกผ่านได้เพราะทั้งสองที่บันทึกเมื่อกด Save เท่านั้น. ไม่มี `on_pick` = จุดจางและกดไม่ได้ (สิทธิ์ไม่ให้แก้สี)
 - **Calendar Settings…** (`sidebar::calendar_settings`) — เมนูของแถวปฏิทินใน sidebar (หลังเส้นคั่น ก่อน Hide from List)
   เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง) ที่แก้ค่าในรายชื่อ
   ของ account — ค่าเดียวกันบนเว็บและทุกเครื่อง: Name (ว่าง = ชื่อของมันเอง; Return บันทึก), Color (`ColorPicker` ด้วยสีของปฏิทินจาก
