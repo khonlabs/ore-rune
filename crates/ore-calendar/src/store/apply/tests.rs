@@ -241,6 +241,26 @@ fn an_edit_to_all_events_moves_the_series_as_the_occurrence_moved() {
 }
 
 #[test]
+fn a_series_that_keeps_its_days_is_left_as_it_is_when_one_of_them_is_dropped_on_another() {
+    let mut store = store();
+    let weekdays: Rule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".parse().unwrap();
+    let standup =
+        Event { remote: "standup".to_owned(), series: Series::Recurring(Recurrence::of(&weekdays)), ..mondays() };
+    let page = EventPage { calendar: WORK, events: vec![standup], removed: Vec::new(), listing: None };
+    store.apply_events(page);
+    let friday = EventId { event: "standup".to_owned(), ..planning_on("2026-12-11") };
+    let saturday = EventTime::timed(at("2026-12-12T09:00:00Z"), at("2026-12-12T10:00:00Z"), Some("UTC"));
+    let changes = EventChanges { time: Some(saturday), ..EventChanges::default() };
+    for scope in [Scope::ThisAndFollowing, Scope::AllEvents] {
+        let intent =
+            CalendarIntent::Update { occurrence: friday.clone(), scope, changes: changes.clone(), notify: false };
+        assert_eq!(apply(&mut store, intent), Err(IntentError::Unchanged), "{scope:?}: every weekday still");
+    }
+    let intent = CalendarIntent::Move { occurrence: friday, to: TEAM, changes, notify: false };
+    assert_eq!(apply(&mut store, intent).unwrap().requests().count(), 1, "moved, with nothing to edit there");
+}
+
+#[test]
 fn an_edit_to_this_and_the_following_events_carries_the_series_on_as_a_new_one() {
     let mut store = store();
     let third = planning_on("2026-12-21");

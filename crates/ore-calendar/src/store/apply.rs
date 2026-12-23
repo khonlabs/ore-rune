@@ -133,6 +133,9 @@ impl CalendarStore {
             }
             Reach::Series(series) => {
                 let changes = intent::series_changes(&series, &shown.time, changes, &self.series_zone(&series));
+                if changes.is_empty() {
+                    return Err(IntentError::Unchanged);
+                }
                 let reversal =
                     changes.reverting(&series).map(|back| Work::Update { target: series.id(), changes: back });
                 (Some(notice), vec![(Work::Update { target: series.id(), changes }, notify, reversal)])
@@ -143,8 +146,12 @@ impl CalendarStore {
                 let (_, rest) = self.split(&series, at)?;
                 let rest = rest.ok_or(IntentError::CantSplit)?;
                 let following = intent::following_series(&series, at, rest, calendar, &zone, random);
-                let following = intent::series_changes(&following, &shown.time, changes, &zone).applied_to(&following);
-                let split = Work::Split { series: series.id(), at, following: Some(following) };
+                let changes = intent::series_changes(&following, &shown.time, changes, &zone);
+                if changes.is_empty() {
+                    return Err(IntentError::Unchanged);
+                }
+                let following = Some(changes.applied_to(&following));
+                let split = Work::Split { series: series.id(), at, following };
                 (Some(Notice::EventsChanged), vec![(split, notify, None)])
             }
         };
@@ -198,11 +205,8 @@ impl CalendarStore {
         let moved = EventId { calendar: to, ..whole.clone() };
         let back = Work::Move { event: moved.clone(), to: event.calendar };
         let mut planned = vec![(Work::Move { event: whole, to }, notify, Some(back))];
+        let changes = intent::series_changes(&event, &shown.time, changes, &self.series_zone(&event));
         if !changes.is_empty() {
-            let changes = match event.series {
-                Series::Recurring(_) => intent::series_changes(&event, &shown.time, changes, &self.series_zone(&event)),
-                Series::Single | Series::Instance { .. } => changes,
-            };
             let reversal = changes.reverting(&event).map(|back| Work::Update { target: moved.clone(), changes: back });
             planned.push((Work::Update { target: moved, changes }, notify, reversal));
         }

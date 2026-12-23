@@ -5,17 +5,17 @@
 
 use std::collections::HashSet;
 
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::ical::{Moment, Property};
-use crate::repeat;
 use crate::rule::{Ends, Rule};
 use crate::time::{InstanceStart, Window, add_days, instant, zone_named};
 
+mod moved;
 mod series;
 
+pub use moved::SeriesMove;
 use series::{Series, whole_day};
 
 /// Room either side of a window for an all-day instance, whose day is read in the person's zone
@@ -246,24 +246,6 @@ impl Recurrence {
     pub fn replacing_rule(&self, rule: &Rule) -> Recurrence {
         let others = self.lines.iter().filter(|line| kind_of(line) != LineKind::Rule).cloned();
         Recurrence { lines: std::iter::once(rule_line(rule)).chain(others).collect() }
-    }
-
-    /// The recurrence of a series whose first day moved from `old` to `new`: a rule that takes its
-    /// day from the first day moves with it ([`repeat::following`]), weekly on that weekday alone
-    /// or monthly on its date or its weekday's place, so a series moved a day on still repeats
-    /// where it went. Any other line stays as written.
-    pub fn moving_first_day(&self, old: Date, new: Date) -> Recurrence {
-        let lines = self.lines.iter().map(|line| {
-            let moved = (old != new && kind_of(line) == LineKind::Rule)
-                .then(|| rule_of(line))
-                .flatten()
-                .and_then(|rule| Some(repeat::following(&rule, old, new)).filter(|moved| *moved != rule));
-            match moved {
-                Some(rule) => rule_line(&rule),
-                None => line.clone(),
-            }
-        });
-        Recurrence { lines: lines.collect() }
     }
 }
 

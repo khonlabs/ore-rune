@@ -46,8 +46,9 @@ sources:
   ไม่ต้องคำนวณ family ใหม่); ทำแล้วหรือไม่พบ = `remove_calendar` ทิ้งปฏิทินพร้อม event และคำขออื่นที่ไปถึงมัน; ปฏิเสธ =
   ปฏิทินกลับมา (`Setback::Refused`)
 - **Intent** (`CalendarIntent` → `CalendarStore::apply`) — การแก้ในภาษาของผู้ใช้ กับ `Scope` ของ series: *This event*
-  (instance ได้แถวของตัวเองทันที; การเปลี่ยนการซ้ำทำกับ instance ไม่ได้), *All events* (เวลาเลื่อนตามที่ occurrence เลื่อน
-  บนนาฬิกาของ series และ series รายสัปดาห์วันเดียวย้ายวันตาม), *This and following* (split: series เดิมจบก่อน instance นั้น
+  (instance ได้แถวของตัวเองทันที; การเปลี่ยนการซ้ำทำกับ instance ไม่ได้), *All events* (ทั้ง series ย้ายเหมือนที่ occurrence
+  ถูกย้าย มาที่เวลาบนนาฬิกาที่มันได้ — ของ zone ใหม่เมื่อเปลี่ยน zone — และวันกับการซ้ำไปตามกฎของ series: `SeriesMove` ใน
+  [Event](events.md); การย้ายที่ไม่เปลี่ยนอะไรของ series เลยเป็น `Unchanged` ไม่มีคำขอ), *This and following* (split: series เดิมจบก่อน instance นั้น
   และ series ใหม่ — `following_series`: แขกถูกเชิญใหม่, call ใหม่ — ต่อจากที่นั่น; ที่ instance แรก = ทั้ง series; split ไม่ได้
   = `CantSplit` ไม่ขยายเป็นทั้ง series). ย้ายปฏิทินย้ายทั้ง series ภายใน account เดียว (+ การแก้ที่ปลายทางเป็นอีก step).
   ได้ `Change` (`Notice` ให้ app เขียนข้อความ, `account` ที่มันแตะ — การเปลี่ยนหนึ่งถึง account เดียวเสมอ — + step พร้อม

@@ -103,31 +103,19 @@ fn a_series_moves_as_its_occurrence_did_and_a_weekly_one_follows_it_to_its_new_w
 }
 
 #[test]
-fn a_monthly_series_moved_to_another_day_takes_its_date_or_weekday_with_it() {
-    // Tuesday 15 December 2026, 09:00 in Bangkok: the 15th, and the third Tuesday.
-    let first = EventTime::timed(at("2026-12-15T02:00:00Z"), at("2026-12-15T03:00:00Z"), Some("Asia/Bangkok"));
-    let monthly = |rule: &str| Event { time: first.clone(), ..mondays(rule) };
-    // Its occurrence starting at `from`, moved a day on to start at 10:00 at `to`.
-    let rule_after = |series: &Event, from: &str, to: &str| {
-        let occurrence = series.time.moved_to(InstanceStart::At(at(from)), &bangkok());
-        let start = at(to);
-        let moved = EventTime::timed(start, start + jiff::SignedDuration::from_hours(1), Some("Asia/Bangkok"));
+fn a_series_whose_days_stay_moves_on_the_clock_alone() {
+    let weekdays = mondays("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+    // Tuesday's, dropped on Wednesday at 10:00, then on Wednesday at the time it has.
+    let occurrence = weekdays.time.moved_to(InstanceStart::At(at("2026-12-15T02:00:00Z")), &bangkok());
+    let dropped = |start: &str| {
+        let moved = weekdays.time.moved_to(InstanceStart::At(at(start)), &bangkok());
         let changes = EventChanges { time: Some(moved), ..EventChanges::default() };
-        let changed = series_changes(series, &occurrence, changes, &bangkok());
-        let first = EventTime::timed(at("2026-12-16T03:00:00Z"), at("2026-12-16T04:00:00Z"), Some("Asia/Bangkok"));
-        assert_eq!(changed.time, Some(first), "the series' first day moves on a day");
-        changed.recurrence
+        series_changes(&weekdays, &occurrence, changes, &bangkok())
     };
-    let repeats = |rule: &str| Some(RecurrenceChange::Repeats(Recurrence::of(&rule.parse().unwrap())));
-
-    let third_tuesday = monthly("FREQ=MONTHLY;BYDAY=3TU");
-    let moved = rule_after(&third_tuesday, "2027-01-19T02:00:00Z", "2027-01-20T03:00:00Z");
-    assert_eq!(moved, repeats("FREQ=MONTHLY;BYDAY=3WE"));
-    let fifteenth = monthly("FREQ=MONTHLY;BYMONTHDAY=15;COUNT=6");
-    let moved = rule_after(&fifteenth, "2027-01-15T02:00:00Z", "2027-01-16T03:00:00Z");
-    assert_eq!(moved, repeats("FREQ=MONTHLY;COUNT=6;BYMONTHDAY=16"));
-    let weekdays = monthly("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
-    assert_eq!(rule_after(&weekdays, "2027-01-19T02:00:00Z", "2027-01-20T03:00:00Z"), None, "several days stay");
+    let later = EventTime::timed(at("2026-12-07T03:00:00Z"), at("2026-12-07T04:00:00Z"), Some("Asia/Bangkok"));
+    let changed = EventChanges { time: Some(later), ..EventChanges::default() };
+    assert_eq!(dropped("2026-12-16T03:00:00Z"), changed, "from the first Monday on, still every weekday");
+    assert!(dropped("2026-12-16T02:00:00Z").is_empty(), "and there is nothing to change");
 }
 
 #[test]
