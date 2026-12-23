@@ -159,6 +159,7 @@ fn how_mailboxes_stand_is_asked_in_one_command_where_the_server_answers_so() {
         uid_next: Some(9),
         uid_validity: Some(7),
         highest_modseq: Some(90),
+        append_limit: None,
     };
     assert_eq!(statuses.of, [inbox]);
     assert!(statuses.meanwhile.contains(&Data::Exists(4)), "what it says of the mailbox chosen isn't lost");

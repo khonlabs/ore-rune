@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use ore_net::stream::{Private, Wait};
 
-use crate::Client;
+use crate::response::{self, Response};
+use crate::{Client, Error, reader};
 
 /// Where a script has the server keep quiet: the read there waits in vain, as one past its time
 /// limit does, and the script goes on after it.
@@ -112,6 +113,11 @@ pub(crate) fn client(capabilities: &str, script: &str) -> Client<Wire> {
         Ok(client) => client,
         Err(error) => panic!("the greeting is read: {error}"),
     }
+}
+
+/// What `wire`, a whole response, says, as it is read off a connection.
+pub(crate) fn parse(wire: &[u8]) -> Result<Response, Error> {
+    response::parse(reader::read_response(&mut io::BufReader::new(wire))?)
 }
 
 /// What `client` sent.

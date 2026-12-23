@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::slice;
 
 use ore_core::{Call, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
-use ore_mime::builder::{Built, adding_bcc};
+use ore_mime::builder::Built;
 use ore_mime::message::HeaderSummary;
 use serde::Deserialize;
 use serde_json::json;
@@ -159,15 +159,15 @@ impl Relabel {
     }
 }
 
-/// Keeps `source`, a draft written here, in Gmail's drafts, in the conversation of the message it
+/// Keeps `message`, a draft written here, in Gmail's drafts, in the conversation of the message it
 /// answers: the name Gmail keeps it under.
-pub(super) fn save_draft(api: &Api, source: &[u8]) -> Result<RemoteRef, ServerError> {
+pub(super) fn save_draft(api: &Api, message: &Built) -> Result<RemoteRef, ServerError> {
     #[derive(Deserialize)]
     struct Draft {
         message: Message,
     }
-    let message = thread_of(api, source)?.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    let answer = api.upload("/drafts", &json!({ "message": message }), source, cost::NEW_DRAFT).map_err(asked_again)?;
+    let thread = thread_of(api, message)?.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
+    let answer = api.upload("/drafts", &json!({ "message": thread }), message, cost::NEW_DRAFT).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
     Ok(RemoteRef::new(draft.message.id))
 }
@@ -218,20 +218,19 @@ fn drafts(api: &Api, messages: &[RemoteRef]) -> Result<HashMap<RemoteRef, String
 /// Has Gmail send `message` to its envelope's recipients, those its To and Cc don't name as Bcc,
 /// in the conversation of the message it answers: the name Gmail keeps its copy under.
 pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-    let source = adding_bcc(&message.bytes, &message.envelope);
-    let thread = thread_of(api, &source).map_err(SendError::TurnedBack)?;
+    let thread = thread_of(api, message).map_err(SendError::TurnedBack)?;
     let metadata = thread.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    let answer = api.upload("/messages/send", &metadata, &source, cost::SEND)?;
+    let answer = api.upload("/messages/send", &metadata, &message.senders_copy(), cost::SEND)?;
     // It went, whatever the answer reads as: one that can't be read only leaves the copy unnamed.
     let kept: Option<Message> = read(&answer).ok();
     Ok(kept.map(|kept| RemoteRef::new(kept.id)))
 }
 
-/// The conversation of the message `source` answers, found by the Message-ID its In-Reply-To names,
+/// The conversation of the message `message` answers, found by the Message-ID its In-Reply-To names,
 /// else the last its References do; or, where Gmail doesn't have that message, of the newest it has
 /// of the others its References name.
-fn thread_of(api: &Api, source: &[u8]) -> Result<Option<String>, ServerError> {
-    let summary = HeaderSummary::of_message(source);
+fn thread_of(api: &Api, message: &Built) -> Result<Option<String>, ServerError> {
+    let summary = HeaderSummary::of_message(&message.header());
     let Some(answered) = summary.in_reply_to.or_else(|| summary.references.last().cloned()) else {
         return Ok(None);
     };

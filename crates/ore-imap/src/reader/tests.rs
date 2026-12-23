@@ -1,9 +1,9 @@
 use std::io::{BufReader, Cursor};
 
-use super::{MAX_LINE, announced_literal, read_response};
+use super::{MAX_LINE, Received, announced_literal, read_response};
 use crate::Error;
 
-fn responses(wire: &[u8]) -> Vec<Result<Vec<u8>, Error>> {
+fn responses(wire: &[u8]) -> Vec<Result<Received, Error>> {
     let mut reader = BufReader::new(Cursor::new(wire.to_vec()));
     let mut read = Vec::new();
     loop {
@@ -19,23 +19,25 @@ fn responses(wire: &[u8]) -> Vec<Result<Vec<u8>, Error>> {
 #[test]
 fn each_response_is_read_to_its_line_end() {
     let read = responses(b"* OK ready\r\na1 OK done\r\n");
-    assert_eq!(read[0].as_deref().unwrap(), b"* OK ready\r\n");
-    assert_eq!(read[1].as_deref().unwrap(), b"a1 OK done\r\n");
+    assert_eq!(read[0], Ok(Received { line: b"* OK ready\r\n".to_vec(), literals: Vec::new() }));
+    assert_eq!(read[1].as_ref().unwrap().line, b"a1 OK done\r\n");
     assert!(matches!(read[2], Err(Error::Closed(_))), "then the connection ends");
 }
 
 #[test]
-fn a_literal_and_the_rest_of_its_line_are_part_of_the_response() {
+fn a_literal_is_read_apart_from_the_line_that_goes_on_after_it() {
     let wire = b"* 1 FETCH (BODY[] {12}\r\nHi\r\nthere!\r\n UID 7)\r\na1 OK\r\n";
     let read = responses(wire);
-    assert_eq!(read[0].as_deref().unwrap(), b"* 1 FETCH (BODY[] {12}\r\nHi\r\nthere!\r\n UID 7)\r\n");
-    assert_eq!(read[1].as_deref().unwrap(), b"a1 OK\r\n");
+    let line = b"* 1 FETCH (BODY[] {12}\r\n UID 7)\r\n".to_vec();
+    assert_eq!(read[0], Ok(Received { line, literals: vec![(24, b"Hi\r\nthere!\r\n".to_vec())] }));
+    assert_eq!(read[1].as_ref().unwrap().line, b"a1 OK\r\n");
 }
 
 #[test]
 fn literals_follow_one_another() {
     let wire = b"* LIST () \"/\" {3}\r\nabc {2}\r\nde\r\n";
-    assert_eq!(responses(wire)[0].as_deref().unwrap(), &wire[..]);
+    let line = b"* LIST () \"/\" {3}\r\n {2}\r\n\r\n".to_vec();
+    assert_eq!(responses(wire)[0], Ok(Received { line, literals: vec![(19, b"abc".to_vec()), (25, b"de".to_vec())] }));
 }
 
 #[test]

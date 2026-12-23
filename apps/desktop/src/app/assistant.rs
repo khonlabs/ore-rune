@@ -317,7 +317,7 @@ fn request(call: Call) -> Request {
         Method::Get => ore_net::Method::Get,
         Method::Post => ore_net::Method::Post,
     };
-    Request { method, url: call.url, headers: call.headers, body: call.body, quiet: THINKING }
+    Request { headers: call.headers, body: call.body, ..Request::new(method, call.url) }.quiet_for(THINKING)
 }
 
 fn unreached(err: FetchError) -> Failure {

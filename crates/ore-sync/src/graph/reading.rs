@@ -32,6 +32,7 @@ use super::api::{Api, Got, Page, found, query, read, segment};
 use super::batch::Item;
 use super::folders::Folders;
 use super::messages::{self, Message};
+use crate::session::LONGEST_SOURCE;
 
 /// How many of a folder's newest messages its first read lists: a list's worth several times over.
 /// Older ones are read back when asked for.
@@ -180,7 +181,7 @@ pub(super) fn is_new(message: &Message, folder: &RemoteMailboxId, cursors: &Hash
 
 /// The whole of message `reference`, as its RFC 5322 source.
 pub(super) fn source(api: &Api, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
-    api.bytes(&format!("/me/messages/{}/$value", segment(reference.as_str())))?
+    api.bytes(&format!("/me/messages/{}/$value", segment(reference.as_str())), LONGEST_SOURCE)?
         .ok_or_else(|| ServerError::Refused("Outlook no longer has that message.".to_owned()))
 }
 

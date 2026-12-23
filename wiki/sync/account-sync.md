@@ -68,7 +68,7 @@ sources:
   `perform(call)` → ชื่อใหม่, `refetch(refs)` → เมลตามชื่อ อ่านใหม่ (`vanished` เฉพาะที่ server บอกว่าไม่มีแล้ว; server ที่ไม่ยอมบอก
   → `Refused` ไม่ใช่หายไป), `survey()` → `Survey` ว่าเมลทั้งหมดบน server เป็นอย่างไรตอนนี้ (`None` = server
   แบบนี้ไม่บอก: ค่า default; Gmail ทั้งสองทาง, IMAP และ demo บอก), `source(ref)` → เมลทั้งฉบับ
-  (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
+  (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, message)` → เก็บ draft
   ใน Drafts ด้วย flag เท่าที่ server รับพร้อม draft (`Provider::flags_kept`) คืนชื่อใหม่ (IMAP APPEND, Gmail drafts); สำเนาที่มันแทนถูกลบด้วย `perform`,
   `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู [ค้นบน server](server-search.md)), `search_thread(thread)` → สิ่งที่ server
   มีของ conversation หนึ่งซึ่ง Ore ไม่มี (ดู [conversation ที่เหลือจาก server](rest-of-conversation.md)), `senders` → address ที่ account ส่งในนามได้
@@ -120,7 +120,7 @@ sources:
   (ตามเวลาที่มา แล้วชื่อ): cursor `<version> <วินาที> <ชื่อ>` จำฉบับเก่าสุดที่อ่านถึง, อ่านต่อข้ามเมลที่ไม่รู้จักซึ่งเก่ากว่านั้น,
   `older` ให้ batch ใหม่สุดที่เก่ากว่านั้น จนถึงฉบับแรก (`reached_end`). เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
   (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`; `change_unsaid`, `put_unsaid` = เปลี่ยนหรือมาโดยไม่มี sync ไหนบอก), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
-  ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
+  ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`Built::senders_copy`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
   ที่ไม่เคยมีใคร) และเมลที่ส่งถึงตัวเอง (`receiving_at(address)`) เข้า Inbox อีกฉบับ (ไม่มี Bcc, ยังไม่อ่าน); ไม่มี Sent หรือ
   ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน; `file_sent` file สำเนาแบบเดียวกันเมื่อ Sent ยังไม่มี Message-ID
   นั้น. `save_draft` file draft แบบเดียวกัน (เวลาที่ save); mailbox ที่ไม่ list → `Refused`.

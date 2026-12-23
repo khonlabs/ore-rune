@@ -6,6 +6,13 @@ use ore_core::{
     Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias,
     ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
+use ore_mime::builder::Built;
+use ore_net::Request;
+
+/// The longest source of a message Ore reads from any server ([`Session::source`]): of the 150 MB
+/// Outlook lets a message carry, base64 makes 205 MB. No other server takes as much, and
+/// `ore_imap` reads as much of one.
+pub(crate) const LONGEST_SOURCE: u64 = 256 << 20;
 
 /// The order a server's mailboxes are read in, where each is read by itself: what the person looks
 /// at first, first.
@@ -18,6 +25,16 @@ const READ_ORDER: [MailboxRole; 7] = [
     MailboxRole::Junk,
     MailboxRole::Trash,
 ];
+
+/// Why the answer `service` gave `request` wasn't read: it is longer than the request takes, which
+/// is as long as a message gets only where it asks for one whole.
+pub(crate) fn too_long(service: &str, request: &Request) -> ServerError {
+    ServerError::Refused(if request.takes >= LONGEST_SOURCE {
+        "It’s larger than Ore reads.".to_owned()
+    } else {
+        format!("{service}’s answer is larger than Ore reads.")
+    })
+}
 
 /// A connection to one account's server, which the account's worker holds. Each call blocks until
 /// the server answers or gives up, so a session is only ever used on its worker, one call at a
@@ -60,11 +77,11 @@ pub trait Session: Send {
     /// session checks first.
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError>;
 
-    /// Keeps `source`, the draft `save` uploads as RFC 5322 source, in the server's Drafts
-    /// (`save.mailbox`), flagged `save.flags` as far as the server takes flags with one
+    /// Keeps `message`, the draft `save` uploads, in the server's Drafts (`save.mailbox`), flagged
+    /// `save.flags` as far as the server takes flags with one
     /// ([`Provider::flags_kept`](ore_core::Provider::flags_kept)): the name it keeps it under. A save
     /// past its first try may have left a copy already: sync finds it by the draft's id.
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError>;
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError>;
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
     /// change set with each one the server has as an upsert, and each one it hasn't as vanished.
@@ -84,7 +101,7 @@ pub trait Session: Send {
 
     /// The whole of the message the server calls `reference`, as its RFC 5322 source: what it
     /// says, and the files it came with. A message the server no longer has is refused: the next
-    /// sync says it vanished.
+    /// sync says it vanished. So is one longer than Ore reads ([`LONGEST_SOURCE`]).
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError>;
 
     /// One page of what the server finds for `search`, newest first, changing nothing there. Each

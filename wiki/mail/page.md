@@ -74,6 +74,7 @@ sources:
     (ไม่แสดงอะไรช่วงที่ปกติใช้ — ไม่ให้หน้ากระโดดจาก preview เป็น body — แล้วเป็น `Loader` เมื่อนานถึง 0.5 s), Read (Document),
     Unavailable (ไม่มี body และไม่อยู่บน server ที่ Ore ไปถึง หรืออ่านไม่ได้ — แสดง preview แทน), Failed (server ให้ไม่ได้:
     callout เตือนบอกเหตุผล + Try Again เหนือ preview; Try Again = `Bodies::forget` ให้อ่านใหม่ disk ก่อนแล้ว server;
+    `Refused` (หายไปแล้ว, ใหญ่กว่าที่ Ore อ่าน) ไม่มีปุ่ม เพราะขอกี่ครั้งก็ได้คำตอบเดิม;
     server ไม่ให้ account เข้าแล้ว (`wants_sign_in`) และ account มี `Reconnection` → ปุ่ม Reconnect… (`reader-reconnect-{id}`,
     `ReaderHost::reconnect` → `accounts::renew`) แทน Try Again เพราะขอซ้ำไม่ช่วย; sign in ใหม่สำเร็จ (`end_sign_in` →
     `App::reconnected`) → `Bodies::forget_failed` ของ account นั้น body จึงมาเองโดยไม่ต้องกดอะไรอีก; ที่ล้มเพราะไม่มี connection มาเองเช่นกัน
@@ -96,10 +97,17 @@ sources:
     เห็นบนหน้าที่มันอยู่ (พื้นใต้คำเป็นสี selection ของ Kit หน้านั้น). เมลดีไซน์แบบใหม่ที่วาดผิดควรได้หน้าตัวอย่างที่นี่
 - **`ore-net`** — `Web` (ureq agent ของรูปกับของ API): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ; รูป: timeout 30 s, ไม่เกิน 8 MB; API (`Http`):
-  status ใดก็ได้เป็นคำตอบ (body ของ 4xx บอกเหตุผล), ไม่เกิน 96 MB. เวลานับจากที่ไม่มีอะไรขยับ ไม่ใช่จากต้น request: ส่งไม่ออกเลย
+  status ใดก็ได้เป็นคำตอบ (body ของ 4xx บอกเหตุผล; ขาดกลางทางก็ยังเป็นการปฏิเสธ), ยาวไม่เกินที่ request รับ (`Request::takes`: `ANSWER`
+  32 MB ตามปกติ; source ของเมลทั้งฉบับขอถึง `LONGEST_SOURCE` 256 MB เพราะ Outlook ให้เมลหนึ่งมีไฟล์ได้ 150 MB = 205 MB เป็น base64
+  และ Gmail ห่อ source เป็น base64 อีกชั้น; ที่บอกความยาวเกินไม่ถูกอ่านเลย). เวลานับจากที่ไม่มีอะไรขยับ ไม่ใช่จากต้น request: ส่งไม่ออกเลย
   `STUCK` (60 s) หรือเงียบนานกว่าที่สิ่งที่ขอควรใช้ (`Request::quiet`: `QUIET` 45 s ตามปกติ, `TAKING_IN` 2 นาที เมื่อ body ใหญ่กว่า
   `LIGHT` 256 KB หรือ request ที่ทำซ้ำไม่ได้, `THINKING` 5 นาที: model ที่คิดก่อนตอบ) — เมลใหญ่บน connection ช้าจึงไปจนจบ และ
   connection ที่ตายแล้วไม่ถ่วง account ห้านาที. `Http::let_go` ทิ้ง connection ที่เก็บไว้ใช้ซ้ำ (agent ใหม่). ไม่มีคำตอบ
-  แยกสองแบบ: `Unreachable` (ยังไม่ได้ถาม: หาชื่อ server ไม่เจอ, ต่อไม่ติด, cert ไม่ผ่าน) / `Unanswered` (connection ขาดหรือช้า
-  เกินหลังต่อแล้ว: server อาจได้ request ไปทั้งก้อน — เมลที่ส่งอาจไปแล้ว). แยกด้วย *เมื่อไหร่* ที่ล้ม ไม่ใช่ด้วยชนิดของ error
-  (`reaching.rs`): resolver และ connector ของ agent ติดเครื่องหมาย `NotReached` ให้ทุกอย่างที่ล้มก่อน request ออก
+  แยกสองแบบ: `Unreachable` (ยังไม่ได้ถาม: หาชื่อ server ไม่เจอ, ต่อไม่ติด, cert ไม่ผ่าน, ขาดก่อน request ออกครบ — ลองใหม่เองได้) /
+  `Unanswered` (ขาดหรือเงียบหลัง request ออกครบ: server อาจได้ไปทั้งก้อน — เมลที่ส่งอาจไปแล้ว). แยกด้วย *เมื่อไหร่* ที่ล้ม ไม่ใช่ด้วยชนิดของ
+  error (`reaching.rs`): resolver, connector และ connection ที่เขียนไม่ออกติดเครื่องหมาย `NotAsked` — byte ที่ระบบไม่รับไปส่งไม่มีทางถึง
+  server และ `Content-Length` บอก server เองว่าที่ได้ไปไม่ครบ
+  - **server ที่ตอบก่อนได้ request ครบ** (413 ของไฟล์ที่ใหญ่เกิน) — ureq เขียน body จนจบก่อนอ่าน และเขียนไม่ออก = ล้มทั้งคำขอ คำตอบที่มาถึงแล้วจึงหาย.
+    `Lasting` อยู่ *ใต้* TLS (rustls ส่งของค้างก่อนอ่านเสมอ เขียนไม่ออกจึงอ่านไม่ได้): เขียน request ไม่ออกแล้วกลืนที่เหลือ อ่านคำตอบที่มาถึงก่อนขาด
+    ไม่มี → `NotAsked`; TLS เขียนเองระหว่างอ่านคำตอบได้ (KeyUpdate) ล้มตอนนั้นไม่นับ เพราะ request ออกครบแล้ว (`Going`) — นับผิดคือเมลไปสองฉบับ. `Listening` อยู่ *เหนือ* TLS: ฟังทุกครั้งที่ส่งไปเป็นสองเท่าของครั้งก่อน เริ่มที่ 1 MB (Windows ฟังทีละ 0.5 s จึงฟังน้อยครั้ง) ถูกปฏิเสธ
+    (4xx/5xx) → ไม่ส่งต่อ และไม่ใช้ connection นั้นซ้ำ; ตอบรับหรือชี้ไปที่อื่นก่อนครบ → ส่งต่อจนจบ

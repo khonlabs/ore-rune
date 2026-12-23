@@ -16,7 +16,9 @@
 //! a file added to one) says so instead ([`Api::create`]): asked twice, it makes two.
 
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ore_core::{Secret, ServerError};
 use ore_net::{FetchError, Http, Method, Request, Response};
@@ -26,7 +28,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use super::batch::{self, Answer, Item};
-use crate::SendError;
+use crate::session::too_long;
+use crate::{SendError, Timer};
 
 /// Where Graph answers, and the version of it Ore speaks.
 pub(super) const ROOT: &str = "https://graph.microsoft.com/v1.0";
@@ -56,6 +59,21 @@ pub(super) enum Got<T> {
     Expired,
 }
 
+/// How an upload session took what it was asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// It has the file up to this byte, and waits for the rest; none when it doesn't say.
+    UpTo(Option<usize>),
+    /// It has the file whole, and added it to its message.
+    Whole,
+    /// It didn't expect those bytes: it has them, or lacks some before them.
+    Elsewhere,
+    /// It failed, or never answered: it may do better soon.
+    Failed(ServerError),
+    /// It takes no more, for this reason.
+    Refused(ServerError),
+}
+
 /// One page of a collection Graph lists, with the link to the next, or, at the end of a delta
 /// round, the link the next round starts from.
 #[derive(Debug, Deserialize)]
@@ -73,11 +91,12 @@ pub(super) struct Page<T> {
 pub(crate) struct Api {
     http: Arc<dyn Http>,
     tokens: Arc<AccessTokens>,
+    timer: Arc<dyn Timer>,
 }
 
 impl Api {
-    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
-        Self { http, tokens }
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>) -> Self {
+        Self { http, tokens, timer }
     }
 
     /// What Graph keeps `at`, read as `T`: at a path under its root, or a link it handed out. A
@@ -103,9 +122,9 @@ impl Api {
         })
     }
 
-    /// The bytes Graph keeps at `path`, as they are: none when it keeps nothing there.
-    pub fn bytes(&self, path: &str) -> Result<Option<Vec<u8>>, ServerError> {
-        let request = Request::get(url(path)?).header("Prefer", IMMUTABLE_IDS);
+    /// The bytes Graph keeps at `path`, up to `most`, as they are: none when it keeps nothing there.
+    pub fn bytes(&self, path: &str, most: u64) -> Result<Option<Vec<u8>>, ServerError> {
+        let request = Request::get(url(path)?).header("Prefer", IMMUTABLE_IDS).taking(most);
         Ok(match got(self.send(request)?)? {
             Got::Found(bytes) => Some(bytes),
             Got::Missing | Got::Expired => None,
@@ -133,21 +152,43 @@ impl Api {
         }
     }
 
-    /// Puts `chunk`, the bytes of a file that `range` names, where an upload session Outlook opened
-    /// takes them: a link that carries its own leave, so the account's token never goes with it.
-    pub fn upload(&self, link: &str, range: String, chunk: Vec<u8>) -> Result<(), ServerError> {
-        if !link.starts_with("https://") {
-            return Err(ServerError::Garbled("Outlook pointed Ore somewhere it can’t send a file safely.".to_owned()));
+    /// Hands the upload session at `link` the bytes of `file` that `piece` names.
+    pub fn put(&self, link: &str, file: &[u8], piece: Range<usize>) -> Taken {
+        let range = format!("bytes {}-{}/{}", piece.start, piece.end - 1, file.len());
+        let request = Request::new(Method::Put, link).header("Content-Range", range);
+        self.session(request.body("application/octet-stream", &file[piece]))
+    }
+
+    /// Asks the upload session at `link` how far its file has come.
+    pub fn how_far(&self, link: &str) -> Taken {
+        self.session(Request::get(link))
+    }
+
+    /// What an upload session answers `request`, which its link lets in by itself: the account's
+    /// token never goes with it.
+    fn session(&self, request: Request) -> Taken {
+        if !request.url.starts_with("https://") {
+            let why = "Outlook pointed Ore somewhere it can’t send a file safely.".to_owned();
+            return Taken::Refused(ServerError::Garbled(why));
         }
-        let request =
-            Request::new(Method::Put, link).header("Content-Range", range).body("application/octet-stream", chunk);
-        let response = self.http.send(&request).map_err(|error| asked_again(unanswered(error)))?;
+        let response = match self.http.send(&request) {
+            Ok(response) => response,
+            Err(error) => return Taken::Failed(asked_again(unanswered(&request, error))),
+        };
         match response.status {
-            200..=299 => Ok(()),
+            201 => Taken::Whole,
+            200..=299 => Taken::UpTo(expected_next(&response.body)),
+            416 => Taken::Elsewhere,
             // The session's leave ran out, or Outlook forgot it: the message goes again later.
-            401 | 403 | 404 => Err(ServerError::Unavailable("Outlook stopped taking the file.".to_owned())),
-            status => Err(refusal(status, said(&response.body), Asked::InBatch)),
+            401 | 403 | 404 => Taken::Refused(ServerError::Unavailable("Outlook stopped taking the file.".to_owned())),
+            status @ (408 | 500..) => Taken::Failed(refusal(status, said(&response.body), Asked::InBatch)),
+            status => Taken::Refused(refusal(status, said(&response.body), Asked::InBatch)),
         }
+    }
+
+    /// Waits `how_long` on the thread that asks.
+    pub fn wait(&self, how_long: Duration) {
+        self.timer.wait(how_long);
     }
 
     /// What Graph answers each of `items`, asked in batches, in the order asked. One Graph turned
@@ -201,13 +242,13 @@ impl Api {
         let token = self.tokens.token().map_err(SendError::TurnedBack)?;
         let authorization = request.headers.len();
         request.headers.push(("Authorization", bearer(&token)));
-        let response = self.http.send(&request).map_err(unanswered)?;
+        let response = self.http.send(&request).map_err(|error| unanswered(&request, error))?;
         if response.status != 401 {
             return Ok(response);
         }
         self.tokens.rejected(&token);
         request.headers[authorization].1 = bearer(&self.tokens.token().map_err(SendError::TurnedBack)?);
-        self.http.send(&request).map_err(unanswered)
+        self.http.send(&request).map_err(|error| unanswered(&request, error))
     }
 }
 
@@ -222,7 +263,7 @@ pub(super) fn who(http: &dyn Http, access: &Secret) -> Result<Identity, ServerEr
     }
     let request = Request::get(format!("{ROOT}/me{}", query(&[("$select", "displayName,mail,userPrincipalName")])))
         .header("Authorization", bearer(access));
-    let response = http.send(&request).map_err(|error| asked_again(unanswered(error)))?;
+    let response = http.send(&request).map_err(|error| asked_again(unanswered(&request, error)))?;
     let me: Me = match got(response)? {
         Got::Found(body) => read(&body)?,
         Got::Missing | Got::Expired => {
@@ -257,6 +298,19 @@ pub(super) fn literal(value: &str) -> String {
 pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, ServerError> {
     serde_json::from_slice(body)
         .map_err(|_| ServerError::Garbled("Outlook answered in a way Ore couldn’t read.".to_owned()))
+}
+
+/// The byte an upload session waits for next, as `body`, its answer, says: the start of the first range
+/// it lists (`"26214400-"`, or the number alone).
+fn expected_next(body: &[u8]) -> Option<usize> {
+    #[derive(Deserialize)]
+    struct Session {
+        // Outlook writes it either way: <https://github.com/microsoftgraph/msgraph-sdk-serviceissues/issues/39>.
+        #[serde(rename = "nextExpectedRanges", alias = "NextExpectedRanges")]
+        ranges: Vec<String>,
+    }
+    let session: Session = serde_json::from_slice(body).ok()?;
+    session.ranges.first()?.split('-').next()?.trim().parse().ok()
 }
 
 /// What `answer`, one of a batch's, brought: what Graph said when it did as asked, none when it
@@ -362,13 +416,11 @@ fn refusal(status: u16, said: Option<Said>, asked: Asked) -> ServerError {
     }
 }
 
-/// What no answer from Graph means: not asked, Outlook unavailable for now; asked, with the answer
+/// What no answer from Graph to `request` means: not asked, Outlook unavailable for now; asked, with the answer
 /// lost on the way, uncertain; answered at a length Ore won't read, refused.
-fn unanswered(error: FetchError) -> SendError {
+fn unanswered(request: &Request, error: FetchError) -> SendError {
     match error {
-        FetchError::TooLarge => {
-            SendError::TurnedBack(ServerError::Refused("Outlook’s answer is larger than Ore reads.".to_owned()))
-        }
+        FetchError::TooLarge => SendError::TurnedBack(too_long("Outlook", request)),
         FetchError::Unanswered(why) => SendError::Uncertain(format!("Outlook’s answer never came: {why}")),
         error => SendError::TurnedBack(ServerError::Unavailable(error.to_string())),
     }

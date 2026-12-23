@@ -18,6 +18,7 @@ use ore_feature_composer as composer;
 use ore_feature_settings::Removal;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Keychain, MemoryKeychain};
+use ore_mime::builder::Built;
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
@@ -82,7 +83,7 @@ impl Session for Panics {
         panic!("a bug in the session")
     }
 
-    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
         panic!("a bug in the session")
     }
 
@@ -807,9 +808,9 @@ impl Session for HookedSession {
         self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
         (self.before)(Errand::SaveDraft);
-        self.session.save_draft(save, source)
+        self.session.save_draft(save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

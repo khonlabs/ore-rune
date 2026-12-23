@@ -7,14 +7,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ore_core::{RemoteMailbox, RemoteMailboxId, ServerError};
-use ore_imap::{Client, Error, Private, Selected};
+use ore_imap::{Client, Error, Private, Selected, Wait};
 
 use super::failure::failure;
 use super::folders::{self, Naming};
 
 /// How a session reaches its server: what makes a connection, private and signed in.
 pub trait Dial: Send {
-    type Connection: Private + Send;
+    type Connection: Private + Wait + Send;
 
     /// A connection to the server, private and signed in.
     fn dial(&mut self) -> Result<Client<Self::Connection>, ServerError>;

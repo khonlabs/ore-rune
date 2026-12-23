@@ -1,6 +1,7 @@
 use ore_core::outbox::Failure;
-use ore_core::{Address, ServerError};
-use ore_mime::builder::Built;
+use ore_core::{Address, OutgoingAttachment, OutgoingMessage, ServerError, Stamp, Timestamp};
+use ore_mime::builder::{self, Built, Purpose};
+use ore_mime::message::ParsedMessage;
 use ore_net::stream::ConnectError;
 
 use super::submit;
@@ -32,15 +33,55 @@ fn a_message_goes_to_everyone_its_envelope_names_on_a_connection_of_its_own() {
 
     let message = message();
     let recipients = vec!["ploy@example.com".to_owned(), "anan@example.org".to_owned()];
-    let taken = Taken { from: "me@demo.example".to_owned(), recipients, message: message.bytes.clone() };
+    let taken = Taken { from: "me@demo.example".to_owned(), recipients, message: message.bytes() };
     assert_eq!(server.taken(), [taken], "Bcc in the envelope alone");
-    assert!(!String::from_utf8_lossy(&message.bytes).contains("anan@"), "the message names no Bcc");
+    assert!(!String::from_utf8_lossy(&message.bytes()).contains("anan@"), "the message names no Bcc");
     let commands = server.commands();
     assert!(commands.iter().any(|command| command.starts_with("AUTH PLAIN ")), "signed in: {commands:?}");
     assert_eq!(commands.last().map(String::as_str), Some("QUIT"), "and closed");
 
     send(&server).unwrap();
     assert_eq!((server.taken().len(), server.connections()), (2, 2));
+}
+
+#[test]
+fn an_attached_message_keeps_its_eight_bit_text_and_goes_in_ascii_where_the_server_takes_no_other() {
+    let enclosed = "From: ploy@example.com\r\nSubject: Lunch\r\n\r\nเที่ยงนี้ที่เดิม\r\n";
+    let forward = OutgoingMessage {
+        from: Address::new("Me", "me@demo.example"),
+        to: vec![Address::email("ploy@example.com")],
+        attachments: vec![OutgoingAttachment {
+            name: "Lunch.eml".to_owned(),
+            mime_type: "message/rfc822".to_owned(),
+            data: enclosed.as_bytes().into(),
+        }],
+        ..OutgoingMessage::default()
+    };
+    let stamp = Stamp { date: Timestamp::from_second(1_796_428_800).unwrap(), unique: 1 };
+    let message = builder::build(&forward, Purpose::Transmission, stamp);
+    // What the server says it takes, and what the attachment arrives as.
+    let greetings = [
+        (None, " BODY=8BITMIME", "message/rfc822"),
+        (Some("250-smtp.example.com\r\n250 AUTH PLAIN"), "", "application/octet-stream"),
+    ];
+    for (greeting, said, mime_type) in greetings {
+        let server = TestSmtp::new(PASSWORD);
+        if let Some(greeting) = greeting {
+            server.answer("EHLO", greeting);
+        }
+
+        submit(&mut server.submission(keeping(Some(PASSWORD))), &message).unwrap();
+
+        let commands = server.commands();
+        let from = commands.iter().find(|command| command.starts_with("MAIL FROM:")).unwrap();
+        assert!(from.ends_with(said) && from.contains("8BITMIME") != said.is_empty(), "{from}");
+        let [taken] = server.taken().try_into().unwrap();
+        assert_eq!(taken.message.is_ascii(), said.is_empty());
+        let arrived = ParsedMessage::parse(&taken.message);
+        let [file] = arrived.attachments().try_into().unwrap();
+        assert_eq!((file.sent_filename(), file.mime_type()), (Some("Lunch.eml"), mime_type));
+        assert_eq!(file.decoded().as_ref(), enclosed.as_bytes(), "byte for byte");
+    }
 }
 
 #[test]

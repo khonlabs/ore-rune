@@ -111,8 +111,8 @@ struct GoogleAccount {
     calendar: GoogleCalendarAccount,
 }
 
-/// What times an account's requests to an API that gives it a quota, by a clock no one sets, and
-/// waits on the worker that asks.
+/// What times an account's requests to an API that gives it a quota, or that wait for its service to
+/// do better, by a clock no one sets, and waits on the worker that asks.
 struct WorkerTimer {
     started: Instant,
 }
@@ -173,7 +173,8 @@ impl Providers {
             Provider::Microsoft(_) => {
                 let (keychain, microsoft) = (self.keychain.clone()?, self.microsoft.as_ref()?);
                 let outlook = self.outlook.entry(account.id).or_insert_with(|| {
-                    GraphAccount::new(microsoft.http.clone(), microsoft.tokens(keychain, account.id))
+                    let tokens = microsoft.tokens(keychain, account.id);
+                    GraphAccount::new(microsoft.http.clone(), tokens, Arc::new(WorkerTimer::start()))
                 });
                 Some(Reached::Outlook(outlook))
             }

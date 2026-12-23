@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 
-use super::{Code, Condition, Data, Fetch, FetchItem, ListItem, Response, State, Status, parse};
+use super::{Code, Condition, Data, Fetch, FetchItem, ListItem, Response, State, Status};
+use crate::testing::parse;
 use crate::{Error, UidSet};
 
 fn untagged(line: &str) -> Data {
@@ -183,12 +184,24 @@ fn a_status_says_how_a_mailbox_stands() {
             uid_next: Some(44292),
             uid_validity: Some(7),
             highest_modseq: Some(90),
+            append_limit: None,
         })
     );
     let said_little = Status { name: b"Junk".to_vec(), messages: Some(0), ..Status::default() };
     assert_eq!(untagged("* STATUS Junk (MESSAGES 0) \r\n"), Data::Status(said_little));
     let said_nothing = Status { name: b"Archive".to_vec(), ..Status::default() };
     assert_eq!(untagged("* STATUS Archive ()\r\n"), Data::Status(said_nothing));
+}
+
+#[test]
+fn a_status_says_how_large_a_message_the_mailbox_takes() {
+    let limit = |line: &str| match untagged(line) {
+        Data::Status(status) => (String::from_utf8(status.name).unwrap(), status.append_limit),
+        other => panic!("“{line}” is a status, not {other:?}"),
+    };
+    assert_eq!(limit("* STATUS INBOX (APPENDLIMIT 257890)\r\n"), ("INBOX".to_owned(), Some(257_890)));
+    assert_eq!(limit("* STATUS \"Sent Mail\" (MESSAGES 2 appendlimit NIL) \r\n"), ("Sent Mail".to_owned(), None));
+    assert_eq!(limit("* STATUS {4}\r\nSent (X-NEW (1 \"a\") APPENDLIMIT 0)\r\n"), ("Sent".to_owned(), Some(0)));
 }
 
 #[test]

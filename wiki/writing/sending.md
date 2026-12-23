@@ -60,7 +60,7 @@ sources:
       draft ย้ายเข้า conversation ของสำเนา. composer ที่เปิดค้างถือ draft เดิม จึงแปลงชื่อเมื่อมัน save หรือส่ง (`named_anew`; จำไว้เท่าที่ Ore เปิดอยู่).
       ฉบับที่ออกไปก่อนสำเนามาถึงแก้ไม่ได้แล้ว
   - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
-    error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่ไม่จำกัด; ปฏิเสธ → ลองใหม่จนครบ `FILING_TRIES` (5) เพราะ
+    error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่ไม่จำกัด; ปฏิเสธ (เช่นใหญ่กว่าที่ server รับ) → ลองใหม่จนครบ `FILING_TRIES` (5) เพราะ
     NO ของ IMAP มักเป็นเรื่องชั่วคราวที่ server ไม่บอก code แล้วจึงทิ้งและคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
     ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน; ผู้ใช้ลบฉบับใน Sent ที่นี่ถาวรก่อน (`SentCopy::filed_as`) →
     ไม่ file แล้ว (`leave_unfiled`) ไม่งั้นมันกลับมาจาก server
@@ -83,7 +83,7 @@ sources:
     ฉบับก่อนจาก account เดียวกัน และ server ที่ตอบช้าหรือเงียบจน connection ยอมแพ้ (`ore_net::stream`: 60 s ต่อการอ่าน
     รวมทุกขั้นของการจับมือ TLS) ถ่วงแค่เมลของ account ตัวเอง ไม่ถ่วง account อื่น; `Job` ถือ `OutgoingMessage`, `Task`
     (`Send` | `File(ชื่อ Sent บน server)`) และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน); `run` บน worker: `build`
-    (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; panic ระหว่างทำเป็นผลของ job นั้น (`Task::lost`: เมล = `Uncertain`,
+    (`Purpose::Transmission`; `Built` ยืมไฟล์จาก job ไม่ copy, ดู [Mail format](../mail/format.md)) แล้ว `Transport::send` หรือ `file_sent`; panic ระหว่างทำเป็นผลของ job นั้น (`Task::lost`: เมล = `Uncertain`,
     สำเนา = `Refused`) — ถ้าปล่อยให้ worker ตาย ฉบับนั้นค้าง `Sending` และทุกฉบับหลังมันไม่ไปอีกเลยจนเปิด Ore ใหม่; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
     เป็น `Unavailable` (`Later`) ใน `handed` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out` ต่อ
     account) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)

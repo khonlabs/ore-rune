@@ -283,8 +283,8 @@ fn mail_sent_through_it_is_kept_in_sent_bcc_and_all() {
     assert_eq!(copy.message_id.as_deref(), Some(message.message_id.as_str()));
     assert_eq!(copy.received, Timestamp::from_second(1_796_428_800).unwrap(), "when it was sent");
     assert_eq!(copy.flags, Flags::SEEN, "read, as the sender wrote it");
-    assert_eq!(copy.bcc, vec![Address::new("", "anan@example.org")], "the sender's copy says who had it blind");
-    assert!(String::from_utf8_lossy(&source).starts_with("Bcc: anan@example.org\r\n"));
+    assert_eq!(copy.bcc, vec![anan()], "the sender's copy says who had it blind");
+    assert!(String::from_utf8_lossy(&source).starts_with("Bcc: Anan <anan@example.org>\r\n"));
     assert!(server.message(&copy.reference).is_some());
 }
 
@@ -308,7 +308,7 @@ fn a_copy_filed_in_sent_is_filed_once_and_not_beside_the_one_it_kept() {
     transport.file_sent(&message, &name("Sent")).unwrap();
     let (copy, source) = only_in(&server, "Sent");
     assert_eq!((copy.flags, copy.message_id.as_deref()), (Flags::SEEN, Some(message.message_id.as_str())));
-    assert!(String::from_utf8_lossy(&source).starts_with("Bcc: anan@example.org\r\n"));
+    assert!(String::from_utf8_lossy(&source).starts_with("Bcc: Anan <anan@example.org>\r\n"));
     transport.file_sent(&message, &name("Sent")).unwrap();
     only_in(&server, "Sent");
 
@@ -364,8 +364,7 @@ fn drafts_listing() -> Vec<RemoteMailbox> {
 
 /// `save` as the worker uploads it.
 fn upload(server: &DemoServer, save: &DraftSave) -> Result<RemoteRef, ServerError> {
-    let source = builder::build(&save.copy, Purpose::Draft, save.stamp).bytes;
-    server.session().save_draft(save, &source)
+    server.session().save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp))
 }
 
 #[test]

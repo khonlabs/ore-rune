@@ -47,6 +47,21 @@ impl Answer {
     }
 }
 
+/// A command sent, whose outcome hasn't come.
+pub(crate) struct Underway {
+    tag: String,
+    /// The untagged data that came so far, in order.
+    data: Vec<Data>,
+}
+
+/// How far sending a command went.
+pub(crate) enum Sent {
+    /// All of it went: its outcome is to come.
+    Whole(Underway),
+    /// The server had its outcome before it was ready for the rest.
+    Answered(Answer),
+}
+
 /// Where a command's wait ended.
 enum Waited {
     /// The server is ready for the rest of the command.
@@ -133,39 +148,48 @@ impl<S: Read + Write> Client<S> {
     }
 
     /// Sends `command` and reads until its outcome: the data that came with it, when it was done.
-    pub(crate) fn run(&mut self, command: &Command) -> Result<Answer, Error> {
-        let tag = self.next_tag();
-        let mut data = Vec::new();
-        let mut line = format!("{tag} ").into_bytes();
+    pub(crate) fn run(&mut self, command: &Command<'_>) -> Result<Answer, Error> {
+        match self.send(command)? {
+            Sent::Whole(underway) => self.outcome(underway),
+            Sent::Answered(answer) => Ok(answer),
+        }
+    }
+
+    /// Sends `command`, each part of it once the server is ready for it.
+    pub(crate) fn send(&mut self, command: &Command<'_>) -> Result<Sent, Error> {
+        let mut underway = Underway { tag: self.next_tag(), data: Vec::new() };
+        let mut line = format!("{} ", underway.tag).into_bytes();
         for piece in command.pieces() {
-            match piece {
-                Piece::Text(text) => line.extend_from_slice(text),
-                Piece::Literal(bytes) if self.takes_unasked(bytes.len()) => {
-                    line.extend_from_slice(format!("{{{}+}}\r\n", bytes.len()).as_bytes());
-                    self.write(&line)?;
-                    line.clear();
-                    self.write(bytes)?;
+            let (bytes, unasked) = match piece {
+                Piece::Text(text) => {
+                    line.extend_from_slice(text);
+                    continue;
                 }
                 Piece::Literal(bytes) => {
-                    line.extend_from_slice(format!("{{{}}}\r\n", bytes.len()).as_bytes());
-                    if let Some(done) = self.go_ahead(&mut line, &tag, &mut data)? {
-                        return self.finish(done, data);
-                    }
-                    self.write(bytes)?;
+                    let unasked = self.takes_unasked(bytes.len());
+                    let plus = if unasked { "+" } else { "" };
+                    line.extend_from_slice(format!("{{{}{plus}}}", bytes.len()).as_bytes());
+                    (bytes.as_ref(), unasked)
                 }
-                Piece::Continuation(reply) => {
-                    line.extend_from_slice(b"\r\n");
-                    if let Some(done) = self.go_ahead(&mut line, &tag, &mut data)? {
-                        return self.finish(done, data);
-                    }
-                    self.write(reply)?;
-                }
+                Piece::Continuation(reply) => (reply.as_slice(), false),
+            };
+            line.extend_from_slice(b"\r\n");
+            self.write(&line)?;
+            line.clear();
+            if !unasked && let Waited::Done(done) = self.wait(&underway.tag, &mut underway.data)? {
+                return self.finish(done, underway.data).map(Sent::Answered);
             }
+            self.write(bytes)?;
         }
         line.extend_from_slice(b"\r\n");
         self.write(&line)?;
-        match self.wait(&tag, &mut data)? {
-            Waited::Done(done) => self.finish(done, data),
+        Ok(Sent::Whole(underway))
+    }
+
+    /// Reads until the outcome of the command under way, sent whole.
+    pub(crate) fn outcome(&mut self, mut underway: Underway) -> Result<Answer, Error> {
+        match self.wait(&underway.tag, &mut underway.data)? {
+            Waited::Done(done) => self.finish(done, underway.data),
             Waited::GoAhead => Err(Error::Garbled("The server asked for more than the command held.".to_owned())),
         }
     }
@@ -174,17 +198,6 @@ impl<S: Read + Write> Client<S> {
     fn next_tag(&mut self) -> String {
         self.tag = self.tag.wrapping_add(1);
         format!("a{}", self.tag)
-    }
-
-    /// Sends `line`, then waits for the server to be ready for the rest of the command: or for
-    /// its outcome, when it won't have the rest.
-    fn go_ahead(&mut self, line: &mut Vec<u8>, tag: &str, data: &mut Vec<Data>) -> Result<Option<State>, Error> {
-        self.write(line)?;
-        line.clear();
-        Ok(match self.wait(tag, data)? {
-            Waited::GoAhead => None,
-            Waited::Done(done) => Some(done),
-        })
     }
 
     /// Whether a literal of `size` bytes goes without waiting for the server to be ready.
@@ -252,8 +265,7 @@ impl<S: Read + Write> Client<S> {
     }
 
     fn read(&mut self) -> Result<Response, Error> {
-        let bytes = reader::read_response(&mut self.connection)?;
-        response::parse(&bytes)
+        response::parse(reader::read_response(&mut self.connection)?)
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {

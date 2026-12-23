@@ -7,6 +7,7 @@ use jiff::Timestamp;
 
 use crate::Error;
 use crate::parse::Cursor;
+use crate::reader::Received;
 use crate::structure::{self, Structure};
 use crate::uids::{UidRange, UidSet};
 
@@ -134,6 +135,8 @@ pub struct Status {
     pub uid_validity: Option<u32>,
     /// The mod-sequence of its latest change (CONDSTORE).
     pub highest_modseq: Option<u64>,
+    /// The largest message it takes, in bytes (APPENDLIMIT); none too where it has no limit.
+    pub append_limit: Option<u64>,
 }
 
 /// What a FETCH said of one message.
@@ -228,6 +231,14 @@ impl Fetch {
             _ => None,
         })
     }
+
+    /// [`body`](Self::body), handed over whole: a message may be tens of megabytes.
+    pub fn into_body(self, section: &str) -> Option<Vec<u8>> {
+        self.items.into_iter().rev().find_map(|item| match item {
+            FetchItem::Body { section: sent, data: Some(data) } if sent.eq_ignore_ascii_case(section) => Some(data),
+            _ => None,
+        })
+    }
 }
 
 /// One item of a FETCH.
@@ -262,9 +273,9 @@ pub enum FetchItem {
     Unreadable,
 }
 
-/// Reads `bytes`, one whole response as the reader read it.
-pub fn parse(bytes: &[u8]) -> Result<Response, Error> {
-    let mut cursor = Cursor::new(bytes);
+/// What `received` says.
+pub(crate) fn parse(received: Received) -> Result<Response, Error> {
+    let mut cursor = Cursor::new(&received.line, received.literals);
     let response = if cursor.eat(b'+') {
         cursor.eat(b' ');
         Response::Continue(cursor.rest())
@@ -468,6 +479,7 @@ fn status(cursor: &mut Cursor<'_>) -> Result<Status, Error> {
             "UIDNEXT" => status.uid_next = Some(cursor.number32()?),
             "UIDVALIDITY" => status.uid_validity = Some(cursor.number32()?),
             "HIGHESTMODSEQ" => status.highest_modseq = Some(cursor.number()?),
+            "APPENDLIMIT" => status.append_limit = if cursor.eat_word(b"NIL") { None } else { Some(cursor.number()?) },
             _ => cursor.skip_value()?,
         }
         cursor.spaces();

@@ -1,11 +1,14 @@
 use super::{Disposition, Parameters, Single, Structure, structure};
 use crate::Error;
 use crate::parse::Cursor;
-use crate::response::{Data, Response, parse};
+use crate::reader::read_response;
+use crate::response::{Data, Response};
+use crate::testing::parse;
 
 /// What `written` describes, read to its end.
 fn read(written: &str) -> Result<Structure, Error> {
-    let mut cursor = Cursor::new(written.as_bytes());
+    let received = read_response(&mut format!("{written}\r\n").as_bytes())?;
+    let mut cursor = Cursor::new(&received.line, received.literals);
     let structure = structure(&mut cursor)?;
     assert!(cursor.at_end(), "read whole: {written}");
     Ok(structure)

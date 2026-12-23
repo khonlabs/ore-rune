@@ -94,7 +94,7 @@ impl Transport for Server {
         if let Some(error) = script.answers.pop_front() {
             return Err(error);
         }
-        let source = String::from_utf8_lossy(&message.bytes).into_owned();
+        let source = String::from_utf8_lossy(&message.bytes()).into_owned();
         assert!(!script.trips_on.is_some_and(|subject| source.contains(subject)), "a problem of Ore's");
         script.taken.push(source);
         Ok(script.kept_as.clone())
@@ -105,7 +105,7 @@ impl Transport for Server {
         if let Some(error) = script.filing_answers.pop_front() {
             return Err(error);
         }
-        script.filed.push((sent.clone(), String::from_utf8_lossy(&message.bytes).into()));
+        script.filed.push((sent.clone(), String::from_utf8_lossy(&message.bytes()).into()));
         Ok(())
     }
 }

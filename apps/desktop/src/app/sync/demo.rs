@@ -79,14 +79,15 @@ pub(crate) fn server(owner: &Account) -> DemoServer {
         let received = DAY0 + SignedDuration::from_mins(sample.at);
         let whole =
             builder::build(&message, Purpose::Transmission, Stamp { date: received, unique: STAMP + u128::from(n) });
-        let listed = ParsedMessage::parse(&whole.bytes).listed(RemoteRef::new(format!("demo-{n}")), received);
+        let source = whole.bytes();
+        let listed = ParsedMessage::parse(&source).listed(RemoteRef::new(format!("demo-{n}")), received);
         let header = Header {
             mailboxes: vec![RemoteMailboxId::new(sample.mailbox)],
             flags: sample.flags,
             category: sample.category,
             ..listed
         };
-        server.put_whole(header, whole.bytes);
+        server.put_whole(header, source);
         built.push((sample.key, whole.message_id, references));
     }
     server

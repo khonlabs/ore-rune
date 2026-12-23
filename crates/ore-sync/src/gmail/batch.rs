@@ -2,14 +2,12 @@
 //! written out as HTTP, and is answered by a body of the same kind, each answer matched to its
 //! request by Content-ID (RFC 2046 §5.1). Gmail takes up to 100 at a time, but runs a batch's
 //! requests together, and a few dozen at once trip its limit on what one account may run together:
-//! a batch holds [`MOST`]. The same multipart writing sends a message with what Gmail is to do with
-//! it ([`multipart`]).
+//! a batch holds [`MOST`].
 //!
 //! A batch only reads. Gmail runs its requests side by side, each finding the account as it was
 //! before the others: changes run so undo each other, as a conversation kept in the Inbox by
 //! requests that each took one of its messages out shows ([`changing`](super::changing)).
 
-use memchr::memmem;
 use ore_core::ServerError;
 use ore_mime::part;
 
@@ -39,25 +37,19 @@ pub(super) struct Answer {
     pub body: Vec<u8>,
 }
 
-/// One part of a multipart body: its header fields and its content, as sent.
-pub(super) struct Part<'c> {
-    pub fields: Vec<(&'static str, String)>,
-    pub content: &'c [u8],
-}
-
-/// The body of the batch asking for `items`, between `boundary`s, each named by where it is in the
-/// batch.
+/// The body of the batch asking for `items`, between `boundary`s ([`boundary`]), each named by where it
+/// is in the batch.
 pub(super) fn write(items: &[&Item], boundary: &str) -> Vec<u8> {
-    let requests: Vec<Vec<u8>> = items.iter().map(|&item| request(item)).collect();
-    let parts: Vec<Part<'_>> = requests
-        .iter()
-        .enumerate()
-        .map(|(index, request)| Part {
-            fields: vec![("Content-Type", "application/http".to_owned()), ("Content-ID", format!("<{index}>"))],
-            content: request,
-        })
-        .collect();
-    multipart(&parts, boundary)
+    let mut body = String::new();
+    for (index, item) in items.iter().enumerate() {
+        body += &format!(
+            "--{boundary}\r\nContent-Type: application/http\r\nContent-ID: <{index}>\r\n\r\n\
+             GET {} HTTP/1.1\r\n\r\n\r\n",
+            item.path
+        );
+    }
+    body += &format!("--{boundary}--\r\n");
+    body.into_bytes()
 }
 
 /// The answer to each of the `count` requests of a batch, in the order they were asked, from
@@ -77,37 +69,16 @@ pub(super) fn read(content_type: &str, body: &[u8], count: usize) -> Result<Vec<
     answers.into_iter().collect::<Option<Vec<_>>>().ok_or_else(garbled)
 }
 
-/// `parts` as a multipart body between `boundary`s, which none of them holds ([`boundary`]).
-pub(super) fn multipart(parts: &[Part<'_>], boundary: &str) -> Vec<u8> {
-    let mut body = Vec::new();
-    for part in parts {
-        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-        for (name, value) in &part.fields {
-            body.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
-        }
-        body.extend_from_slice(b"\r\n");
-        body.extend_from_slice(part.content);
-        body.extend_from_slice(b"\r\n");
-    }
-    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-    body
-}
-
-/// A boundary that none of `contents` holds, so none of them ends its part early.
-pub(super) fn boundary(contents: &[&[u8]]) -> String {
+/// A boundary that none of `items` holds, so none of them ends its part early.
+pub(super) fn boundary(items: &[&Item]) -> String {
     let mut attempt = 0_u64;
     loop {
         let boundary = format!("=_ore_batch_{attempt}");
-        if contents.iter().all(|content| memmem::find(content, boundary.as_bytes()).is_none()) {
+        if items.iter().all(|item| !item.path.contains(&boundary)) {
             return boundary;
         }
         attempt += 1;
     }
-}
-
-/// `item` written out as the HTTP request it is.
-fn request(item: &Item) -> Vec<u8> {
-    format!("GET {} HTTP/1.1\r\n\r\n", item.path).into_bytes()
 }
 
 /// The HTTP answer `bytes` hold: its status line, header fields, an empty line and its body.

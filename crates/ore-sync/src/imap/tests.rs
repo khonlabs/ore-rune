@@ -4,6 +4,7 @@ use ore_core::{
     MessageId, Outcome, Provider, Refile, RemoteMailboxId, Scope, Security, Server, ServerError, Servers, SyncScope,
     SyncState, Timestamp, Work,
 };
+use ore_mime::builder::{self, Purpose};
 
 use super::ImapTransport;
 use super::testing::{Held, PASSWORD, TestDial, TestServer, USERNAME, keeping, mailbox, named, note, scope};
@@ -142,10 +143,19 @@ fn a_message_goes_through_smtp_and_its_copy_is_filed_in_sent_once_bcc_and_all() 
 }
 
 #[test]
+fn a_copy_larger_than_the_server_takes_is_refused_before_any_of_it_goes() {
+    let (server, smtp) = (TestServer::new().offering("APPENDLIMIT=100"), TestSmtp::new(PASSWORD));
+    let filed = transport(&server, &smtp).file_sent(&sent_note(Address::email("anan@example.org")), &mailbox("Sent"));
+    assert!(matches!(&filed, Err(ServerError::Refused(why)) if why.contains("the server takes")), "{filed:?}");
+    assert!(server.uids("Sent").is_empty());
+    assert!(server.take_commands().iter().all(|command| !command.contains("APPEND")), "nothing was sent for nothing");
+}
+
+#[test]
 fn a_copy_a_server_filed_itself_is_left_as_it_is_and_one_only_like_it_is_another() {
     let (server, smtp) = (TestServer::new(), TestSmtp::new(PASSWORD));
     let message = sent_note(Address::email("anan@example.org"));
-    let kept = String::from_utf8(message.bytes.clone()).unwrap();
+    let kept = String::from_utf8(message.bytes()).unwrap();
     let longer_id = kept.replace(&message.message_id, &format!("{}.2", message.message_id));
     server.deliver("Sent", &longer_id, &[]);
     transport(&server, &smtp).file_sent(&message, &mailbox("Sent")).unwrap();
@@ -199,7 +209,7 @@ fn a_new_account_has_its_mailboxes_made_as_mail_is_first_filed_there() {
         assert_eq!((server.uids("INBOX"), server.uids(archive.as_str())), (vec![], vec![1]));
 
         let save = DraftSave { mailbox: drafts.clone(), ..draft_save() };
-        session.save_draft(&save, note(2).as_bytes()).unwrap();
+        session.save_draft(&save, &builder::build(&save.copy, Purpose::Draft, save.stamp)).unwrap();
         assert_eq!(server.uids(drafts.as_str()), [1]);
         let mut transport = transport(&server, &smtp);
         for _ in 0..2 {

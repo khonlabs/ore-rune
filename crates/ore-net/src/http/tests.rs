@@ -167,3 +167,42 @@ fn a_request_lets_its_service_keep_quiet_as_long_as_what_it_asks_takes() {
     assert_eq!(patient.quiet, Duration::from_secs(5 * 60), "a model thinks before it answers");
     assert_eq!(patient.body("message/rfc822", vec![b'a'; LIGHT + 1]).quiet, THINKING, "never less than it had");
 }
+
+/// A service on this computer that answers the one request made of it with `answer`: where it is.
+fn answering(answer: Vec<u8>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}/", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut asked = Vec::new();
+        while !asked.ends_with(b"\r\n\r\n") {
+            let mut next = [0];
+            stream.read_exact(&mut next).unwrap();
+            asked.extend(next);
+        }
+        // Left off by whoever finds it too long.
+        stream.write_all(&answer).ok();
+    });
+    at
+}
+
+#[test]
+fn an_answer_is_read_up_to_what_its_request_takes() {
+    let long = [&b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"[..], &[b'a'; 5000]].concat();
+    let said_long = b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n".to_vec();
+    let taking = |most, answer: &[u8]| Web::new().send(&Request::get(answering(answer.to_vec())).taking(most));
+    assert_eq!(taking(5000, &long).map(|answer| answer.body.len()), Ok(5000));
+    assert_eq!(taking(4999, &long), Err(FetchError::TooLarge));
+    assert_eq!(taking(4999, &said_long), Err(FetchError::TooLarge), "without a byte of it read");
+    assert_eq!(Request::get("https://example.com/").takes, ANSWER);
+}
+
+#[test]
+fn a_refusal_whose_words_break_off_is_still_a_refusal() {
+    let broken = b"HTTP/1.1 413 Too Large\r\nContent-Length: 500\r\n\r\n{\"error\":".to_vec();
+    let refused = Web::new().send(&Request::get(answering(broken)));
+    assert_eq!(refused, Ok(Response { status: 413, content_type: None, body: Vec::new() }));
+    let broken = b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{".to_vec();
+    let answered = Web::new().send(&Request::get(answering(broken)));
+    assert!(matches!(answered, Err(FetchError::Unanswered(_))), "{answered:?}");
+}

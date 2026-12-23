@@ -133,8 +133,8 @@ impl Session for GmailSession {
         Ok(Vec::new())
     }
 
-    fn save_draft(&mut self, _: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
-        changing::save_draft(&self.api, source)
+    fn save_draft(&mut self, _: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+        changing::save_draft(&self.api, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

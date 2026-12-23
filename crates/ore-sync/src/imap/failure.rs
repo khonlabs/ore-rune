@@ -37,7 +37,7 @@ pub(super) fn failure(error: Error) -> ServerError {
         Error::Closed(_) => ServerError::Unavailable,
         Error::LetGo(state) => turned_away(state).unwrap_or(ServerError::Unavailable),
         Error::Refused(state) | Error::Rejected(state) => reason(state).unwrap_or(ServerError::Refused),
-        Error::Unsupported(_) => ServerError::Refused,
+        Error::Unsupported(_) | Error::MessageTooLarge { .. } => ServerError::Refused,
         Error::Garbled(_) | Error::TooLarge => ServerError::Garbled,
     };
     kind(error.to_string())
