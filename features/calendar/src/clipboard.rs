@@ -54,8 +54,9 @@ pub(crate) fn cut<H: CalendarHost>(host: &mut H, id: &ore_calendar::event::Event
     may_delete && copy(host, id) && actions::delete(host, id)
 }
 
-/// Adds a copy of the event kept where [`Clipboard`] says, and picks it. False when nothing is
-/// kept, or there is no calendar to put it on.
+/// Adds a copy of the event kept where [`Clipboard`] says, picked once it is there, as every event
+/// added is ([`asking::act`]): one with guests asks first whether they hear of it. False when
+/// nothing is kept, or there is no calendar to put it on.
 pub(crate) fn paste<H: CalendarHost>(host: &mut H) -> bool {
     let half = host.calendar_half();
     let Some(kept) = half.clipboard.kept.clone() else { return false };
@@ -64,9 +65,7 @@ pub(crate) fn paste<H: CalendarHost>(host: &mut H) -> bool {
     let time = pasted(&kept.time, picked.as_ref(), half.clipboard.spot, half.browsing(), half.zone());
     let moved = Occurrence { time, ..kept };
     let Some(draft) = Draft::duplicate(&moved, store, &mut || host.random()) else { return false };
-    let id = draft.event().id();
     asking::act(host, asking::Event::saving(draft));
-    host.calendar_half_mut().browsing_mut().pick(Some(id));
     true
 }
 

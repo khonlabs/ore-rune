@@ -7,8 +7,9 @@
 //! or settles the change, which [`step`] gives back for the host to make.
 
 use ore_calendar::draft::{Draft, Save};
-use ore_calendar::event::{EventId, Response};
+use ore_calendar::event::{Event as CalendarEvent, EventId, Response, Series};
 use ore_calendar::intent::{CalendarIntent, Scope};
+use ore_calendar::layout::days_of;
 use ore_ui::{Scheme, space};
 use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, Dialog};
@@ -160,25 +161,38 @@ pub(crate) fn step(asking: &mut Asking, event: Event) -> Option<CalendarIntent> 
     }
 }
 
-/// Moves the calendar's questions on by `event`, and makes the change once it is settled: a
-/// deleted event is no longer picked, and the editor closes on the event it saved or deleted. A
-/// change refused leaves both as they were: the editor keeps what was written in it, as the
-/// person is told why, say the event was deleted elsewhere meanwhile.
+/// Moves the calendar's questions on by `event`, and makes the change once it is settled: an event
+/// added is picked where the page shows it, a deleted one no longer is, and the editor closes on the
+/// event it saved or deleted. A change refused leaves both as they were: the editor keeps what was
+/// written in it, as the person is told why, say the event was deleted elsewhere meanwhile.
 pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     let half = host.calendar_half_mut();
     let Some(intent) = step(&mut half.asking, event) else { return };
     let deletes = matches!(intent, CalendarIntent::Delete { .. });
+    let added = match &intent {
+        CalendarIntent::Create { event, .. } => {
+            let (first, _) = days_of(&event.time, half.zone());
+            half.browsing().page().contains(first).then(|| first_occurrence(event))
+        }
+        _ => None,
+    };
     let closes_editor = half.editor.is_done_by(&intent);
     if !host.change_calendars(intent) {
         return;
     }
     let half = host.calendar_half_mut();
-    if deletes {
-        half.browsing_mut().pick(None);
+    if deletes || added.is_some() {
+        half.browsing_mut().pick(added);
     }
     if closes_editor {
         half.editor.done();
     }
+}
+
+/// The first time a new `event` happens: the event itself, or a series' first instance.
+fn first_occurrence(event: &CalendarEvent) -> EventId {
+    let repeats = matches!(event.series, Series::Recurring(_));
+    EventId { instance: repeats.then(|| event.time.instance_start()), ..event.id() }
 }
 
 /// The question waiting, as a dialog over the window.
