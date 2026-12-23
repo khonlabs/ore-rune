@@ -9,6 +9,7 @@ use ore_mime::document::from_text;
 use super::*;
 use crate::app::disk::{Disk, Done, Source};
 use crate::app::fake_web::FakeWeb;
+use crate::testing::photograph;
 
 /// A picture 4 by 2 points, and the same written into a page.
 const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#;
@@ -148,6 +149,29 @@ fn pictures_of_the_message_itself_show_at_once() {
     assert!(is_drawn(t.bodies.picture(open, SourceId(1))), "written into the page");
     assert!(matches!(t.bodies.picture(open, SourceId(2)), Picture::Unavailable), "a part the message lacks");
     assert!(t.asked().is_empty());
+}
+
+#[test]
+fn a_photograph_larger_than_is_drawn_shows_scaled_down() {
+    // As a 24-megapixel camera takes one.
+    let photograph = InlineImage { data: photograph(6000, 4000).into(), ..picture("doi@x") };
+    let mut t = setup(FakeWeb::default());
+    let open = t.open(Body { images: vec![photograph], ..page(r#"<img src="cid:doi@x" alt="Doi">"#) });
+    t.settle(&[open], false);
+    let Picture::Loaded(shown) = t.bodies.picture(open, SourceId(0)) else { panic!("it is there") };
+    assert_eq!(shown.size(), Some([2048, 1365]), "{:?}", shown.error());
+}
+
+#[test]
+fn a_file_that_says_it_is_larger_than_any_photograph_isnt_decoded() {
+    let mut claims = photograph(1, 1);
+    claims[16..24].copy_from_slice(&[60_000u32.to_be_bytes(), 60_000u32.to_be_bytes()].concat());
+    let mut t = setup(FakeWeb::default());
+    let bomb = InlineImage { data: claims.into(), ..picture("bomb@x") };
+    let open = t.open(Body { images: vec![bomb], ..page(r#"<img src="cid:bomb@x" alt="Words">"#) });
+    t.settle(&[open], false);
+    let Picture::Loaded(shown) = t.bodies.picture(open, SourceId(0)) else { panic!("it is there") };
+    assert!(shown.error().is_some(), "its words show");
 }
 
 #[test]

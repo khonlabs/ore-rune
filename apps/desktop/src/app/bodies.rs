@@ -5,9 +5,10 @@
 //! reader says why until the person tries again or it is no longer shown. One up to
 //! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a millisecond's
 //! work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image
-//! workers, within [`PICTURE_LIMITS`]. Those on the web are fetched only once the person allows
-//! them for their message, [`FETCHED_AT_ONCE`] at a time. What the reader stops showing is let go,
-//! except for the last [`KEPT`] messages shown, so going back to one of them is instant.
+//! workers, one larger than [`PICTURE_LIMITS`] scaled down. Those on the web are fetched only once
+//! the person allows them for their message, [`FETCHED_AT_ONCE`] at a time. What the reader stops
+//! showing is let go, except for the last [`KEPT`] messages shown, so going back to one of them is
+//! instant.
 //!
 //! The assistant's chat reads bodies the same way, for the mail a question is about: those are
 //! read for their words alone, no picture asked for, and let go once it has them.
@@ -39,7 +40,7 @@ use ore_feature_composer::ComposerId;
 use ore_feature_reader::{self as reader, Picture, Reading};
 use ore_mime::document::of_body;
 use ore_net::{Fetch, FetchError};
-use rune::{Image, ImageCache, ImageLimits};
+use rune::{Image, ImageCache, ImageLimits, probe_raster};
 
 use super::App;
 use super::disk::Disk;
@@ -59,9 +60,17 @@ const KEPT: usize = 8;
 /// The most pictures fetched from the web at once.
 const FETCHED_AT_ONCE: usize = 4;
 
-/// The largest picture decoded: 4096 pixels a side, 16 million in all (64 MB as RGBA). Larger
-/// ones show their words instead.
+/// The largest picture decoded at its own size: 4096 pixels a side, 16 million in all (64 MB as RGBA).
 const PICTURE_LIMITS: ImageLimits = ImageLimits::new().with_max_side(4096).with_max_pixels(4096 * 4096);
+
+/// How many pixels a side a larger one is decoded at: more than a message shows a picture at, however
+/// dense its display.
+const SCALED_TO: f32 = 2048.0;
+
+/// The largest picture decoded so: any a camera takes, up to a medium format's. Larger ones show their
+/// words instead, as a file of a few bytes can claim to be any size.
+const LARGE_PICTURE_LIMITS: ImageLimits =
+    PICTURE_LIMITS.with_max_source_side(16_384).with_max_source_pixels(120_000_000);
 
 pub(crate) struct Bodies {
     kept: HashMap<MessageId, Kept>,
@@ -534,10 +543,18 @@ impl Loader {
         Some(slot)
     }
 
-    /// A picture's bytes, decoding.
+    /// A picture's bytes, decoding: at its own size, moving if it moves, or scaled down where that is more
+    /// than is drawn, as a photograph's is.
     fn decode(&self, bytes: impl Into<Arc<[u8]>>) -> Slot {
         let bytes = bytes.into();
-        Slot::Decoding(self.images.load_with_limits(bytes.clone(), PICTURE_LIMITS), bytes)
+        let is_large =
+            probe_raster(&bytes, PICTURE_LIMITS).is_err() && probe_raster(&bytes, LARGE_PICTURE_LIMITS).is_ok();
+        let image = if is_large {
+            self.images.load_scaled_with_limits(bytes.clone(), SCALED_TO, 1.0, LARGE_PICTURE_LIMITS)
+        } else {
+            self.images.load_with_limits(bytes.clone(), PICTURE_LIMITS)
+        };
+        Slot::Decoding(image, bytes)
     }
 }
 

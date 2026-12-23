@@ -80,7 +80,8 @@ sources:
   - body ที่ server ให้ไม่ได้ถูกปล่อยเมื่อไม่ได้แสดง (แม้อยู่ใน 8 ล่าสุด) เปิดอีกครั้งจึงลองใหม่
   - body ไม่เกิน 64 KB แปลงเป็น Document ใน frame ที่มาถึง (~1 ms); ยาวกว่านั้นแปลงบน worker (`rune::task::spawn`)
   - รูป `cid:` มาจาก `InlineImage` ที่มากับ body ซึ่งเก็บไว้คู่กับ Document
-  - รูป decode บน image worker ของ Rune (`ImageCache::load_with_limits`, ไม่เกิน 4096 px ต่อด้าน / 16 Mpx);
+  - รูป decode บน image worker ของ Rune (`Loader::decode`): ไม่เกิน 4096 px ต่อด้าน / 16 Mpx ตามขนาดจริง (ภาพเคลื่อนไหวจึงเคลื่อนไหว); ใหญ่กว่านั้น
+    เช่นรูปจากกล้อง ย่อระหว่าง decode เหลือด้านละไม่เกิน 2048 px จนถึง 120 Mpx, เกินนั้นแสดงคำของมัน;
     แต่ละรูปเป็น state machine `Slot` (Fetching → Decoding → Decoded | Missing)
   - รูปจากเว็บ fetch เฉพาะข้อความที่ผู้ใช้อนุญาต ผ่าน `ore_net::Fetch` ที่ inject ได้ (test ไม่ออกเน็ต) ทีละไม่เกิน
     4 request (`Workers`, `app/workers.rs`); job ที่ยังรอของข้อความที่ปิดไปแล้วถูกทิ้ง

@@ -228,6 +228,12 @@ pub(crate) fn sent_from(rt: &Runtime<App>, id: u32) -> String {
     node.value().expect("the address chosen").to_owned()
 }
 
+/// A grey picture `width` by `height` pixels, as a PNG.
+pub(crate) fn photograph(width: u32, height: u32) -> Vec<u8> {
+    let pixels = vec![0x80; width as usize * height as usize * 4];
+    rune::Pixels::from_rgba(width, height, pixels).to_png().unwrap()
+}
+
 /// What the notices showing say, oldest first, each with its id.
 pub(crate) fn told(rt: &Runtime<App>) -> Vec<(u64, String)> {
     rt.state.notices.showing().map(|(id, notice)| (id, notice.text().to_owned())).collect()

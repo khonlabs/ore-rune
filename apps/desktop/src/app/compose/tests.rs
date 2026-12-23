@@ -18,8 +18,8 @@ use super::originals::Originals;
 use crate::app::App;
 use crate::app::sync::Providers;
 use crate::testing::{
-    SERVED, click, command, demo, inbox_server, press, reading, rows, sent_from, served, settle, shift_command, shows,
-    texts, told, type_text, typing, window,
+    SERVED, click, command, demo, inbox_server, photograph, press, reading, rows, sent_from, served, settle,
+    shift_command, shows, texts, told, type_text, typing, window,
 };
 
 /// The subject of the answer written under the conversation, as its card is named.
@@ -698,4 +698,21 @@ fn a_message_comes_to_what_it_is_said_to() {
     let built = build(&message, Purpose::Transmission, fixture::stamp(fixture::DAY0)).bytes.len() as f64;
     let said = message.sent_size() as f64;
     assert!((said / built - 1.0).abs() < 0.02, "said to be {said} bytes, it is {built}");
+}
+
+#[test]
+fn a_photograph_off_a_camera_shows_among_the_words_it_was_dropped_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("DSC_0001.png");
+    std::fs::write(&path, photograph(6000, 4000)).unwrap();
+    let (mut rt, woken) = window(demo());
+    click(&mut rt, &woken, "new-message");
+    let message = rt.find("composer-1-body");
+    rt.drop_files(vec![path], message);
+    settle(&mut rt, &woken);
+    let (composer, picture) = rt.state.dock.pictures().next().expect("set among its words");
+    let shown = rt.state.bodies.drafted_picture(composer, &picture.content_id);
+    let ore_feature_reader::Picture::Loaded(shown) = shown else { panic!("it is there") };
+    assert_eq!(shown.wait(), Ok([2048, 1365]), "scaled down to what is drawn");
+    assert_eq!(&picture.data[16..24], [6000u32.to_be_bytes(), 4000u32.to_be_bytes()].concat(), "and goes whole");
 }
