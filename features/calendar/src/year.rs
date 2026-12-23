@@ -16,7 +16,7 @@ use rune_kit::over;
 
 use crate::busyness::{Counts, Heat};
 use crate::day::DAY_NUMBER;
-use crate::header::show;
+use crate::header::show_on;
 use crate::page::month_and_year;
 use crate::{Aside, CalendarHost, Kind, keep, when};
 
@@ -196,10 +196,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
         .role("button")
         .help(format!("Show {}", month_and_year(month)))
         .child(text(ore_calendar::describe::month_name(month.month())).font(name_font).color(ink).truncate());
-    let name = k.interactive(name).on_press(move |host: &mut H| {
-        show(host, Kind::Month);
-        host.calendar_half_mut().browsing_mut().go_to(month);
-    });
+    let name = k.interactive(name).on_press(move |host: &mut H| show_on(host, Kind::Month, month));
     let heading = row().w_full().pl((layout.inset() - space::XS).max(0.0)).child(name);
     let weeks = six_weeks(month, browsing.weeks().first);
     let initials = weeks[0].iter().map(|day| {
@@ -312,8 +309,7 @@ fn open_doubled<H: CalendarHost>(host: &mut H, button: PointerButton, at: Pointe
     match first.filter(|first| button == PointerButton::Primary && doubled(first)) {
         Some(DayPress { day, .. }) => {
             tx.cancel_pointer();
-            show(host, Kind::Day);
-            host.calendar_half_mut().browsing_mut().go_to(day);
+            show_on(host, Kind::Day, day);
         }
         None => tx.live_only(),
     }

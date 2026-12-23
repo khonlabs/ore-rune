@@ -27,7 +27,7 @@ use crate::day::day_number;
 use crate::details::Hang;
 use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
-use crate::header::show;
+use crate::header::show_on;
 use crate::look::{Look, faded_before};
 use crate::{CalendarHalf, CalendarHost, Kind, actions, when};
 
@@ -133,10 +133,7 @@ fn day_header<H: CalendarHost>(
     if let Some(place) = place {
         header = header.child(work_place(place, scheme));
     }
-    k.interactive(header).radius(k.radius.md).on_press(move |host: &mut H| {
-        show(host, Kind::Day);
-        host.calendar_half_mut().browsing_mut().go_to(day);
-    })
+    k.interactive(header).radius(k.radius.md).on_press(move |host: &mut H| show_on(host, Kind::Day, day))
 }
 
 /// Where the person works on a day: home, an office, or elsewhere.

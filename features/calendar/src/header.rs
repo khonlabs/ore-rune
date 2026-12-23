@@ -298,6 +298,12 @@ pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) -> bool {
     shown
 }
 
+/// Shows `day` in `kind`, kept as [`show`] keeps it.
+pub(crate) fn show_on<H: CalendarHost>(host: &mut H, kind: Kind, day: Date) {
+    show(host, kind);
+    host.calendar_half_mut().browsing_mut().go_to(day);
+}
+
 /// Shows event `id` on `day`, picked, in the view that draws it ([`Browsing::reveal`]), kept for
 /// the next time the calendar opens when it is another.
 ///
