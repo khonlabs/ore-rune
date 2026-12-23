@@ -513,6 +513,10 @@ impl ReaderHost for App {
         App::save_file(self, message, part, tx);
     }
 
+    fn save_files(&mut self, message: MessageId, tx: &mut Tx) {
+        App::save_files(self, message, tx);
+    }
+
     fn file_state(&self, message: MessageId, part: &str) -> FileState {
         App::file_state(self, message, part)
     }

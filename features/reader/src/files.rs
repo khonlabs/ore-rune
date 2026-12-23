@@ -1,22 +1,32 @@
-//! A message's files: a chip for each that opens it when pressed, a button on it that saves it,
-//! and the same two in its context menu. A file that could harm the person (it runs code, isn't
-//! the kind of file its sender says, or opens as a web page) waits for their word before it
-//! opens, as a link that could mislead does. The menu of a file a model can be given, a PDF, a
-//! picture or text, also has the assistant read it, once the person has set one up.
+//! What a message came with, under what it says: a tile for each file, its kind on its colour, its
+//! name over its size. Pressing one opens it ([`opening`]), the button at its end saves it, and its
+//! context menu does the same ([`menu`]). A name too long for its tile is cut in the middle, where
+//! it says least: how it starts, which version it is and its extension stay.
+//!
+//! Several files are counted and weighed over their tiles, and saved together there. Many of them
+//! show their first few until the person asks for the rest, so the next message stays near.
+//!
+//! A message whose server says only that it has files (Microsoft Graph) lists them once it is read
+//! whole. Until then, one tile stands where theirs will, and says how far they have come.
 
-use ore_ai::{GivenFile, Offer};
-use ore_core::file_risk::{self, FileRisk};
-use ore_core::{Attachment, MessageId, Platform};
-use ore_ui::{Scheme, format, icons, space, widgets};
-use rune::{El, PointerPress, Tx, col, el, icon, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonMetrics, IconButtonVariant, Kit, Loader, Menu,
-    MenuItem,
-};
+mod menu;
+mod opening;
 
-use crate::{Asking, ReaderHost};
+use ore_core::{Attachment, Message, MessageId, Platform, file_risk};
+use ore_ui::prose::TextScale;
+use ore_ui::widgets::{self, WORK_SHOWS_AFTER};
+use ore_ui::{Scheme, format, icons, space, surface};
+use rune::{El, PointerPress, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
-/// What is under way with a file, which its chip shows with a spinner in place of its Save button.
+use crate::{Asking, ReaderHost, Reading};
+
+pub(crate) use menu::FileMenu;
+pub use opening::ask_before_opening;
+pub(crate) use opening::{FileCheck, open};
+
+/// What is under way with a file, which its tile says in place of its size, a spinner in place of
+/// its Save button's glyph.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FileState {
     /// Nothing: it opens and saves as the person asks.
@@ -29,249 +39,240 @@ pub enum FileState {
 }
 
 impl FileState {
-    /// What is being done to file `name`; `None` when nothing is.
-    fn doing(self, name: &str) -> Option<String> {
+    /// What is being done to the file, in a word; `None` when nothing is.
+    fn doing(self) -> Option<&'static str> {
         match self {
             Self::Idle => None,
-            Self::Opening => Some(format!("Opening {name}")),
-            Self::Saving => Some(format!("Saving {name}")),
+            Self::Opening => Some("Opening"),
+            Self::Saving => Some("Saving"),
         }
     }
 }
 
-/// A file the person pressed, held because opening it could harm them, until they say whether to
-/// open it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FileCheck {
-    message: MessageId,
-    part: String,
-    risk: FileRisk,
+/// How many files show before the person asks for the rest. Past `most`, only the `first` do:
+/// never so few left out that showing them would have taken hardly more room.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    most: usize,
+    first: usize,
 }
 
-/// The menu of what can be done with a file, open where the person pressed it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct FileMenu {
-    message: MessageId,
-    part: String,
-    at: PointerPress,
+impl Room {
+    /// In a thread's card, two tiles or more to a row.
+    pub(crate) const CARD: Self = Self { most: 12, first: 8 };
+    /// In a chat's bubble, mostly one to a row, which keeps the messages round it in sight.
+    pub(crate) const BUBBLE: Self = Self { most: 6, first: 4 };
 }
 
-impl FileMenu {
-    /// Where the menu opened, when it is `message`'s file `part`'s.
-    pub(crate) fn at_if_of(&self, message: MessageId, part: &str) -> Option<PointerPress> {
-        (self.message == message && self.part == part).then_some(self.at)
+/// How wide a tile is where there is room: two stand side by side in a card as the window opens,
+/// one in a bubble. Narrower than this, a tile is as wide as what it stands in.
+const TILE: f32 = 30.0 * space::GRID;
+/// How large its kind is shown: as tall as its two lines.
+const KIND: f32 = 4.0 * space::GRID;
+/// The room it keeps at its end for the button that saves its file.
+const SAVE_ROOM: f32 = 5.0 * space::GRID;
+
+/// What `message` came with, as far as Ore knows, in the `room` it has: none when it came with
+/// nothing.
+pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, room: Room, scheme: &Scheme) -> Option<El> {
+    let files: Vec<&Attachment> = message.files().collect();
+    if files.is_empty() {
+        return message.has_files().then(|| unlisted(host, message.id, scheme));
     }
+    let id = message.id;
+    let folds = files.len() > room.most;
+    let all = !folds || host.reader().all_files.contains(&id);
+    let shown = if all { files.len() } else { room.first };
+    let tiles = files.iter().take(shown).map(|file| tile(host, id, file, scheme));
+    let tiles = row().w_full().gap(space::SM).flex_wrap().children(tiles);
+    let mut view = col().key(format!("reader-files-{}", id.0)).w_full().gap(space::SM);
+    if files.len() > 1 {
+        view = view.child(head::<H>(id, &files, scheme));
+    }
+    view = view.child(tiles);
+    if folds {
+        view = view.child(fold::<H>(id, files.len() - room.first, all, scheme));
+    }
+    Some(view)
 }
 
-/// `message`'s files, a chip each, side by side and wrapping.
-pub(crate) fn chips<H: ReaderHost>(host: &H, message: MessageId, files: &[&Attachment], scheme: &Scheme) -> El {
-    let chips = files.iter().map(|file| chip(host, message, file, scheme));
-    row().key(format!("reader-files-{}", message.0)).w_full().gap(space::SM).flex_wrap().children(chips)
+/// How many `files` `message` came with and how large they are together, and the button that saves
+/// them all.
+fn head<H: ReaderHost>(message: MessageId, files: &[&Attachment], scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let size = format::file_size(files.iter().map(|file| file.size).sum());
+    let save = Button::new("Save All…")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H, tx: &mut Tx| host.save_files(message, tx))
+        .build(k)
+        .key(format!("reader-files-{}-save", message.0));
+    row()
+        .w_full()
+        .gap(space::SM)
+        .center_y()
+        .child(text(format!("{} files · {size}", files.len())).font(k.ty.small).color(k.c.text_muted).truncate())
+        .child(save)
 }
 
-/// One file: its name and size, which open it, and a button that saves it, a spinner in its
-/// place while either is under way. Its context menu does the same.
-fn chip<H: ReaderHost>(host: &H, message: MessageId, file: &Attachment, scheme: &Scheme) -> El {
+/// The button under a message's first files that shows the `rest`, and puts them away again.
+fn fold<H: ReaderHost>(message: MessageId, rest: usize, shown: bool, scheme: &Scheme) -> El {
+    Button::new(if shown { "Show Fewer".to_owned() } else { format!("Show {rest} More") })
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .expanded(shown)
+        .on_press(move |host: &mut H| host.reader_mut().turn_files(message))
+        .build(&scheme.kit)
+        .key(format!("reader-files-{}-more", message.0))
+        .self_start()
+}
+
+/// One file: its kind, its name and its size, which open it, and over their end the button that
+/// saves it. The two stand beside each other for the keys and for assistive technology, which
+/// take a button in a button for one.
+fn tile<H: ReaderHost>(host: &H, message: MessageId, file: &Attachment, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let c = &k.c;
+    let words = Words::of(host.text_scale(), k);
     let name = file.file_name(Platform::current());
     let size = format::file_size(file.size);
-    let key = chip_key(message, &file.part);
-    // The name as sent, hidden characters spelled out, when cleaning changed it.
-    let help = match &file.sent_as {
-        Some(sent_as) => format!("{name}\nSent as “{sent_as}”"),
-        None => name.clone(),
-    };
-    let (open_part, menu_part) = (file.part.clone(), file.part.clone());
-    let opens = row()
-        .key(key.clone())
+    let key = file_key(message, &file.part);
+    let doing = host.file_state(message, &file.part).doing();
+
+    let said = |says: String| text(says).font(words.detail).color(c.text_muted).truncate().w_full();
+    let detail = widgets::work_slot(
+        said(size.clone()).key("size"),
+        doing.map(|doing| said(format!("{doing}…")).key("doing")),
+        WORK_SHOWS_AFTER,
+    );
+    let lines = col()
         .grow(1.0)
         .min_w(0.0)
-        .gap(space::XS)
+        .child(
+            text(name.clone()).font(words.name).color(c.text_base).truncate_middle().help_when_truncated(name.clone()),
+        )
+        .child(detail.w_full().h(words.detail.line_height));
+
+    let (open_part, menu_part) = (file.part.clone(), file.part.clone());
+    let mut opens = row()
+        .key(key.clone())
+        .w_full()
+        .gap(space::SM)
         .center_y()
-        .pl(space::SM)
-        .pr(space::XS)
-        .py(space::XS)
+        .padding(space::SM)
+        // Clear of the button at its end.
+        .pr(SAVE_ROOM)
+        .radius(k.radius.md)
+        .continuous_corners()
         .role("button")
-        .label(format!("Open {name}, {size}"))
-        .help(help)
-        .child(icon(&icons::FILE, 16.0).color(c.icon_muted))
-        .child(text(name.clone()).font(k.ty.small).color(c.text_base).truncate().shrink())
-        .child(text(size).font(k.ty.small).color(c.text_muted))
+        .focusable(true)
+        // As a file does in the system's own lists.
+        .press_on_return()
+        .label(match doing {
+            Some(doing) => format!("{doing} {name}"),
+            None => format!("Open {name}, {size}"),
+        })
+        .child(widgets::file_tile(scheme, file_risk::extension(&name).as_deref(), words.scale.length(KIND)))
+        .child(lines)
         .on_press(move |host: &mut H, tx: &mut Tx| open(host, message, &open_part, tx))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| {
-            host.reader_mut().asking = Some(Asking::FileMenu(FileMenu { message, part: menu_part.clone(), at }));
+            menu::open_menu(host, message, &menu_part, at);
         });
-    let at = host.reader().file_menu(message, &file.part);
-    let opens = menu(host, message, &file.part, at, k.interactive(opens)).build_trigger(k);
+    if let Some(sent_as) = &file.sent_as {
+        // Hidden characters spelled out: cleaning took them from the name it shows.
+        opens = opens.help(format!("{name}\nSent as “{sent_as}”"));
+    }
+    let opens = menu::trigger(host, message, &file.part, k.interactive(opens), scheme);
 
-    let trailing = if let Some(doing) = host.file_state(message, &file.part).doing(&name) {
-        // The size of the button it stands in for, so nothing beside it moves.
-        let side = k.metrics.icon_button.unwrap_or_else(|| IconButtonMetrics::kit(k)).get(ControlSize::Small).size;
-        el().key(format!("{key}-busy")).size(side, side).center().label(doing).child(Loader::new().size(14.0).build(k))
-    } else {
-        let part = file.part.clone();
-        IconButton::new(&icons::SAVE)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label(format!("Save {name}…"))
-            .help("Save…")
-            .on_press(move |host: &mut H, tx: &mut Tx| host.save_file(message, &part, tx))
-            .build(k)
-            .key(format!("{key}-save"))
+    let part = file.part.clone();
+    let glyph = widgets::working_glyph(k, &icons::SAVE, ControlSize::Small, doing.is_some(), WORK_SHOWS_AFTER);
+    let save = IconButton::from_el(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(format!("Save {name}…"))
+        .help("Save…")
+        .on_press(move |host: &mut H, tx: &mut Tx| host.save_file(message, &part, tx))
+        .build(k)
+        .key(format!("{key}-save"));
+    frame(words.scale, scheme)
+        .child(opens.w_full())
+        .child(row().pin(None, Some(0.0), Some(space::SM), Some(0.0)).center_y().child(save))
+}
+
+/// What stands where `message`'s files will: that it has some, and how far they have come, which
+/// is as far as the message has.
+fn unlisted<H: ReaderHost>(host: &H, message: MessageId, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let c = &k.c;
+    let (says, comes) = match host.reading(message) {
+        Reading::Pending => ("Coming with the message", true),
+        // What it says was known already, and it is asked for whole beside it, or was in vain.
+        Reading::Read(_) => ("Not downloaded yet", false),
+        Reading::Failed(_) => ("Not downloaded", false),
+        Reading::Unavailable => ("Not on this computer", false),
     };
-    row()
-        .max_w(CHIP_MAX_WIDTH)
+    let words = Words::of(host.text_scale(), k);
+    let (kind, mark) = (words.scale.length(KIND), words.scale.length(space::MD));
+    let glyph = widgets::work_slot(
+        icon(&icons::PAPERCLIP, mark).color(c.icon_muted).key("glyph"),
+        comes.then(|| Loader::new().size(mark).color(c.icon_muted).build(k).key("loader")),
+        WORK_SHOWS_AFTER,
+    );
+    let lines = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text("Files").font(words.name).color(c.text_base))
+        .child(text(says).font(words.detail).color(c.text_muted).truncate());
+    let line = row()
+        .w_full()
+        .gap(space::SM)
         .center_y()
-        .pr(space::XS)
+        .padding(space::SM)
+        .child(el().size(kind, kind).center().child(glyph.size(mark, mark)))
+        .child(lines);
+    frame(words.scale, scheme).key(format!("reader-files-{}-unlisted", message.0)).child(line)
+}
+
+/// How a tile's words are set: as large as the person reads what came with them, the tile with
+/// them.
+struct Words {
+    scale: TextScale,
+    name: TextStyle,
+    detail: TextStyle,
+}
+
+impl Words {
+    fn of(scale: TextScale, k: &Kit) -> Self {
+        Self { scale, name: scale.style(k.ty.small_medium), detail: scale.style(k.ty.small) }
+    }
+}
+
+/// A tile, empty, for words at `scale`.
+fn frame(scale: TextScale, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    el().w(scale.length(TILE))
+        .min_w(0.0)
+        .shrink()
         .radius(k.radius.md)
-        .clip_rounded(k.radius.md)
-        .border(1.0, c.border_muted)
-        .child(opens)
-        .child(trailing)
+        .continuous_corners()
+        .border(surface::LINE, surface::hairline(k))
 }
 
-/// The widest a chip grows: a long name is cut short within it, whole in its tooltip.
-const CHIP_MAX_WIDTH: f32 = 40.0 * space::SM;
-
-fn chip_key(message: MessageId, part: &str) -> String {
+fn file_key(message: MessageId, part: &str) -> String {
     format!("reader-file-{}-{part}", message.0)
-}
-
-/// The context menu of `message`'s file `part`, on `trigger`: open where the person pressed
-/// when `at` is some, closed otherwise. It has the assistant read the file too, where one is set
-/// up and the file is of a kind a model is given.
-fn menu<H: ReaderHost>(host: &H, message: MessageId, part: &str, at: Option<PointerPress>, trigger: El) -> Menu {
-    let asks = host.assistant().offer() == Offer::Ready
-        && host.store().attachment(message, part).is_ok_and(|file| GivenFile::of(message, file).is_some());
-    let (open_part, save_part, ask_part) = (part.to_owned(), part.to_owned(), part.to_owned());
-    let menu = rune_kit::context_menu(format!("{}-menu", chip_key(message, part)), trigger, at)
-        .label("File")
-        .item(MenuItem::new("Open").key("reader-file-menu-open").on_select_tx(move |host: &mut H, tx: &mut Tx| {
-            dismiss(host);
-            open(host, message, &open_part, tx);
-        }))
-        .item(MenuItem::new("Save…").key("reader-file-menu-save").on_select_tx(move |host: &mut H, tx: &mut Tx| {
-            dismiss(host);
-            host.save_file(message, &save_part, tx);
-        }))
-        .on_close(dismiss::<H>);
-    if !asks {
-        return menu;
-    }
-    menu.separator().item(
-        MenuItem::new("Add to Assistant").key("reader-file-menu-assistant").icon(&icons::SPARKLES).on_select(
-            move |host: &mut H| {
-                dismiss(host);
-                host.add_file_to_assistant(message, &ask_part);
-            },
-        ),
-    )
-}
-
-/// The person asked to open `message`'s file `part`: it opens, or waits for their word when
-/// opening it could harm them.
-pub(crate) fn open<H: ReaderHost>(host: &mut H, message: MessageId, part: &str, tx: &mut Tx) {
-    if !ask_before_opening(host, message, part) {
-        host.open_file(message, part, tx);
-    }
-}
-
-/// Asks the person whether to open `message`'s file `part`, when opening it could harm them:
-/// judged by the name it is written under, whose extension decides the app that opens it. False
-/// when it couldn't, and nothing is asked.
-pub fn ask_before_opening<H: ReaderHost>(host: &mut H, message: MessageId, part: &str) -> bool {
-    let Ok(file) = host.store().attachment(message, part) else { return false };
-    let platform = Platform::current();
-    let Some(risk) = file_risk::assess(&file.file_name(platform), &file.mime_type, platform) else { return false };
-    host.reader_mut().asking = Some(Asking::OpenFile(FileCheck { message, part: part.to_owned(), risk }));
-    true
 }
 
 /// What the reader lays over the window for files: the open context menu, and the question
 /// whether to open a file that could harm the person.
 pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
-    let k = &scheme.kit;
     match &host.reader().asking {
-        Some(Asking::FileMenu(open)) => {
-            menu(host, open.message, &open.part, Some(open.at), el()).build_overlay(k, layer);
-        }
+        Some(Asking::FileMenu(open)) => menu::overlay(host, open, scheme, layer),
         Some(Asking::OpenFile(check)) => {
-            if let Ok(file) = host.store().attachment(check.message, &check.part) {
-                dialog::<H>(check, file, k, layer);
+            if let Some(file) = check.file(host.store()) {
+                opening::dialog::<H>(check, file, &scheme.kit, layer);
             }
         }
         _ => {}
-    }
-}
-
-/// Whether to open a file that could harm the person, and why it could. Staying is the default,
-/// as for a link: Cancel is the emphasised button, where a dialog's default goes, and Return
-/// presses it. Only a deliberate press of Open Anyway opens the file.
-fn dialog<H: ReaderHost>(check: &FileCheck, file: &Attachment, k: &Kit, layer: &mut Vec<El>) {
-    let lines = reasons(check.risk, file).into_iter().enumerate().map(|(i, line)| {
-        let line = text(line).font(k.ty.ui).wrap();
-        // The first says what the file is; the rest why that matters.
-        if i == 0 { line.color(k.c.text_base) } else { line.color(k.c.text_muted) }
-    });
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new("Open Anyway")
-                .variant(ButtonVariant::Danger)
-                .on_press(open_anyway::<H>)
-                .build(k)
-                .key("reader-file-open-anyway"),
-        )
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Submit)
-                .on_press(dismiss::<H>)
-                .build(k)
-                .key("reader-file-cancel")
-                .default_button()
-                .autofocus(),
-        );
-    Dialog::new("reader-file-check", "Open this file?")
-        .child(widgets::dialog_body(k, col().gap(space::SM).children(lines)))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close(dismiss::<H>)
-        .build(k, layer);
-}
-
-/// What the risk of opening `file` is, a sentence each: what the file is, what its extension
-/// does, the name it was sent as when cleaning changed it, and what to weigh.
-fn reasons(risk: FileRisk, file: &Attachment) -> Vec<String> {
-    let name = file.file_name(Platform::current());
-    let extension = file_risk::extension(&name).unwrap_or_default();
-    let mut lines = match risk {
-        FileRisk::RunsCode => {
-            let kind = file_risk::kind(&name).map(|kind| format!(" ({kind})")).unwrap_or_default();
-            vec![format!("“{name}” can run code or open another app."), format!("Its extension is .{extension}{kind}.")]
-        }
-        FileRisk::Mislabeled { sent_as, opens_as } => vec![
-            format!("“{name}” isn’t the kind of file the sender says it is."),
-            format!("The sender labelled it {sent_as}, but its extension .{extension} opens it as {opens_as}."),
-        ],
-        FileRisk::OpensInBrowser => vec![
-            format!("“{name}” opens as a web page in your browser."),
-            "A page opened from this computer can look like any site, a sign-in form included. Don’t enter a \
-             password or card number in it."
-                .to_owned(),
-        ],
-    };
-    if let Some(sent_as) = &file.sent_as {
-        lines.push(format!("The sender named it “{sent_as}”."));
-    }
-    lines.push("Open it only if you trust the sender and were expecting this file.".to_owned());
-    lines
-}
-
-fn open_anyway<H: ReaderHost>(host: &mut H, tx: &mut Tx) {
-    if let Some(Asking::OpenFile(check)) = host.reader_mut().asking.take() {
-        host.open_file(check.message, &check.part, tx);
     }
 }
 

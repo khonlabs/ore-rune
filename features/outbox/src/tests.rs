@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use ore_core::outbox::Failure;
 use ore_core::{
-    Draft, DraftId, MailboxRole, Prefill, Receipt, RemoteMailbox, RemoteMailboxId, SaveOutcome, Stamp, Upload, fixture,
+    Draft, DraftId, MailboxRole, OutgoingAttachment, Prefill, Receipt, RemoteMailbox, RemoteMailboxId, SaveOutcome,
+    Stamp, Upload, fixture,
 };
 use ore_ui::{Contrast, PaneStyle, Theme, format};
 use rune::{Cx, Env, Runtime, col};
@@ -121,10 +122,22 @@ fn store() -> MailStore {
 /// Sends a message about `subject` to `to` from the work account; its first try fails with
 /// `failure`, or it stays held when there is none.
 fn sent(store: &mut MailStore, subject: &str, to: &str, failure: Option<Failure>) -> OutboxId {
+    sent_with(store, subject, to, Vec::new(), failure)
+}
+
+/// The same, carrying `files`.
+fn sent_with(
+    store: &mut MailStore,
+    subject: &str,
+    to: &str,
+    files: Vec<OutgoingAttachment>,
+    failure: Option<Failure>,
+) -> OutboxId {
     let account = store.account(fixture::WORK).expect("the work account").clone();
     let mut draft = Draft::start(DraftId::new(subject), &Prefill::default(), &account);
     draft.to = to.to_owned();
     draft.subject = subject.to_owned();
+    draft.files = files;
     let stamp = Stamp { date: fixture::DAY0, unique: u128::from(store.outbox().count() as u64) };
     let Some(failure) = failure else {
         return store.queue(draft, stamp, fixture::DAY0 + Duration::from_secs(5)).unwrap();
@@ -249,6 +262,34 @@ fn the_list_shows_why_each_message_hasnt_gone_unsent_first() {
     click(&mut rt, "outbox-button");
     assert_eq!(rt.state.outbox, Outbox::Closed);
     assert!(!shown(&rt, &format!("outbox-{}", plan.0)));
+}
+
+#[test]
+fn a_message_says_how_large_the_files_it_carries_are() {
+    let file = |name: &str, size: usize| OutgoingAttachment {
+        name: name.to_owned(),
+        mime_type: "video/quicktime".to_owned(),
+        data: vec![0; size].into(),
+    };
+    let mut store = store();
+    let bare = sent(&mut store, "Quarterly plan", "pim@ore.example", refused());
+    let one = sent_with(&mut store, "Site visit", "ploy@ore.example", vec![file("a.mov", 2_400_000)], refused());
+    let two = vec![file("a.mov", 2_400_000), file("b.mov", 800_000)];
+    let two = sent_with(&mut store, "Site visits", "ploy@ore.example", two, later());
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+
+    assert!(!shown(&rt, &format!("outbox-{}-files", bare.0)));
+    for (id, count, size) in [(one, "1 file", "2.4 MB"), (two, "2 files", "3.2 MB")] {
+        let row = format!("outbox-{}-files/", id.0);
+        let says: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|element| element.path.contains(&row))
+            .filter_map(|element| element.label.or(element.text))
+            .collect();
+        assert_eq!(says, [count, size]);
+    }
 }
 
 #[test]

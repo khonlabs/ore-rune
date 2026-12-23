@@ -93,8 +93,8 @@ pub(crate) enum Effect {
     Failed(Error),
     /// The person followed a link in it, read in a window of the `window` colour scheme.
     Follow { href: Href, window: ColorScheme },
-    /// The person asked for a menu at this point of the window.
-    Menu { x: f32, y: f32 },
+    /// The person asked for a menu at this point of the window, over `picture` if on one.
+    Menu { x: f32, y: f32, picture: Option<ImageSource> },
 }
 
 /// What the reader shows of a page in a state.
@@ -213,9 +213,10 @@ fn said<V>(state: &mut State<V>, room: Room, number: u64, event: PageEvent) -> V
         PageEvent::Measured { needed_width, height } => measured(state, room, Size { needed_width, height }),
         // Read in the scheme the window reads its document in, which reads its links alike.
         PageEvent::Link(href) => vec![Effect::Follow { href, window: reading.look.scheme }],
-        PageEvent::Menu { x, y, .. } => {
+        PageEvent::Menu { x, y, picture, .. } => {
             let [left, top, ..] = room.frame;
-            vec![Effect::Menu { x: left + x * opened.zoom, y: top + y * opened.zoom }]
+            let picture = picture.and_then(|id| opened.sources.get(id.index())).cloned();
+            vec![Effect::Menu { x: left + x * opened.zoom, y: top + y * opened.zoom, picture }]
         }
         PageEvent::Gone => {
             *state = State::Unavailable;

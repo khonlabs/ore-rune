@@ -11,7 +11,7 @@ sources:
   pane นั้นมีไว้เพื่อมัน (`raised`); แบบ Joined (`PaneStyle`) ทั้งหน้าต่างเป็น `bg_base` ผิวเดียว sidebar แถบบน และ pane คั่นกันด้วยเส้นบาง ชั้นน้อยลงหนึ่งขั้น; ความลึกมาจากขั้นของความสว่างและเส้นบาง 1 pt (เงาเดียวที่มีคือ `surface::lift`: y 1, blur 2 ใต้สิ่งที่ลอย);
   สีมาจาก "คน" (face) และ signal เท่านั้น ที่เหลือเป็นเทากลางล้วน; control เป็นสี่เหลี่ยมมุมมน (ไม่ใช่ capsule) ตาม `RADIUS`, มุมทุกผิวเป็น
   continuous corner และซ้อนกันแบบ concentric (รัศมีลูก = รัศมีแม่ − ระยะห่าง); state ทุกแบบเบา: hover = ink 5 %, press = ink 8 %,
-  focus = เส้นบางสี `MUTED` (`PaletteFocus::Custom`) ไม่ใช่สีน้ำเงิน; กระจก (glass) ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวและทุก control
+  focus = เส้นบางสี `MUTED` (`PaletteFocus::Custom`) ไม่ใช่สีน้ำเงิน ทั้ง control ของ kit และสิ่งที่ Ore วาดเอง (`Cx::focus_ring` ใน `shell::view`); กระจก (glass) ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวและทุก control
   เป็นสีเรียบสีเดียว (`theme::flat`: ปุ่มทึบ, switch และ radio ไม่มีเงาสะท้อน); ปุ่มทึบ (`Submit`) มีหนึ่งเดียวต่อ pane หรือ dialog
   นอกจาก New Message ของแถบบน
 - **พื้นหน้าต่างและ shell** — `SplitView` ใช้ `bg_deep` เป็นพื้นทึบของหน้าต่าง (ทึบโดยตั้งใจ: หน้าต่างโปร่งทำให้ Rune ไม่ให้ present lease
@@ -29,8 +29,9 @@ sources:
     ทุก `Scheme` และตาม contrast ของมัน)
   - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { fill, ink }`: สีเรียบของวงกลม + สีตัวอักษรบนมัน) สำหรับ face, การ์ดของคนคนนั้น
     ใน overview (สีเดียวกับ face ของเขา ระดับเดียวจาง ๆ ทับ `layer_01`) และชนิดไฟล์ เท่านั้น;
-    `Scheme::tint_of(name)` เลือกจากชื่อ (FNV-1a ของชื่อที่ trim และเป็น ASCII ตัวเล็ก) คนเดิมหรือนามสกุลไฟล์เดิมจึงได้สีเดิม
-    ทุกที่ทุกครั้ง — `ore-ui` ไม่รู้ว่าชื่อนั้นคือ email
+    `Scheme::tint_of(name)` เลือกจากชื่อ (FNV-1a ของชื่อที่ trim และเป็น ASCII ตัวเล็ก) คนเดิมจึงได้สีเดิม
+    ทุกที่ทุกครั้ง — `ore-ui` ไม่รู้ว่าชื่อนั้นคือ email; `Scheme::tint_of_kind(extension)` ให้ชนิดไฟล์ที่คนจำเป็นสีได้สีนั้น (PDF แดง, ตาราง
+    เขียว, เอกสารฟ้า, สไลด์อำพัน, รูปม่วง, zip คราม, เสียงและวิดีโอชมพู) นามสกุลอื่นได้สีแบบเดียวกับชื่อ
   - **รูปทรง** — `RADIUS` xs 6 (badge, ปุ่มไอคอน) · sm 10 (ปุ่ม, แท็บ, segmented, แถว, `cluster`) · md 12 (การ์ด, ช่องกรอก, `raised`) ·
     lg 20 (pane) · xl 28 (dialog): การ์ดใน pane ห่าง 8, ใน dialog ห่าง 16 จึงร่วมศูนย์กลางมุมกันพอดี; `theme::shapes` ตั้ง metrics ของ rune-kit
     (ไม่มีอะไรมนเกินครึ่งความสูง); popup เป็นกระจกฝ้า (blur 24, สีของมัน 88 %); `theme::soften` ให้ทุก elevation ของ kit เหลือขอบ + `lift`
@@ -99,14 +100,16 @@ sources:
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
   `glyph_tile` (glyph สี accent บน tile `layer_02` มุมโค้ง 2/9 ของด้าน: mark ของ welcome และ guide ของ sheet account — ซ่อนจาก
-  assistive technology เพราะคำอยู่ข้าง ๆ), `file_tile` (ชนิดของไฟล์: นามสกุลไม่เกินสี่ตัวบนสีของมัน หรือ glyph ไฟล์),
+  assistive technology เพราะคำอยู่ข้าง ๆ), `file_tile` (ชนิดของไฟล์: นามสกุลไม่เกินสี่ตัวบนสีของมัน หรือ glyph ไฟล์ — ตัวอักษร
+  และมุมเป็นสัดส่วนของด้าน จึงใช้ได้ทุกขนาด),
   `chip` (ป้ายเล็กปลายมนสูง `CHIP` 24: glyph + คำ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น; `dialog_text` เมื่อเนื้อหา
   เป็นคำล้วน: ตัดขึ้นบรรทัดใหม่ในความกว้างของ dialog) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
   และ `working_button` (`IconButton` GhostMuted ที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง
-  `CHECK_SHOWS_AFTER` (1 s, กฎเดียวกับเครื่องหมายใน sidebar) แล้ว `Loader` เข้าแทน — loader `enter_delay` และ glyph ออกด้วย
+  `CHECK_SHOWS_AFTER` (1 s, กฎเดียวกับเครื่องหมายใน sidebar) แล้ว `Loader` เข้าแทน; `work_slot` คือกฎนั้นสำหรับสองอย่างใดก็ได้ที่ผลัดที่กัน และ
+  `working_glyph` สำหรับ glyph ในปุ่มของตัวเอง, สิ่งที่คนรออยู่ตรงนั้นใช้ `WORK_SHOWS_AFTER` (0.5 s) — loader `enter_delay` และ glyph ออกด้วย
   `child_exit_motion` ที่หน่วงเท่ากัน; งานที่จบเร็วกว่านั้นไม่มีอะไรกระพริบ เพราะ glyph ที่กลับมาระหว่างออกกลับทันที และ loader
   ที่ยังรอหายไปโดยไม่มีใครเห็น)
 - **keys** — `ore_ui::keys`: `Keys` (คีย์เดี่ยว + chord ของ action หนึ่ง), `Press` (คีย์ที่กด + ตัวที่พิมพ์เมื่อคีย์เดี่ยวใช้ได้),

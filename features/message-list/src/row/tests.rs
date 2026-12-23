@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ore_core::density::Density;
-use ore_core::{MessageId, Scope, fixture};
+use ore_core::{Message, MessageId, Scope, fixture};
 use ore_ui::{face, format};
 use rune::Runtime;
 
@@ -89,6 +89,23 @@ fn a_row_shows_its_flag_and_importance_only_while_it_has_them() {
         let important = crate::tests::has(&rt, &format!("message-{}-marked-important", id.0));
         assert_eq!(important, store.importance(message) == Some(true), "{id:?} important as it is");
     }
+}
+
+#[test]
+fn a_rows_name_says_that_its_message_carries_files() {
+    let rt = listed(Density::Full);
+    let named = |id: MessageId| {
+        let row = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(&row::key(id)));
+        row.and_then(|row| row.label)
+    };
+    let store = &rt.state.store;
+    let mut seen = [false; 2];
+    for (id, name) in rows(&rt.state).iter().filter_map(|&id| Some((id, named(id)?))) {
+        let files = store.message(id).is_some_and(Message::has_files);
+        assert_eq!(name.contains(", has attachments"), files, "{name:?}");
+        seen[usize::from(files)] = true;
+    }
+    assert_eq!(seen, [true; 2], "rows of both kinds are on screen");
 }
 
 #[test]

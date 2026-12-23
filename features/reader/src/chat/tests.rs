@@ -1,11 +1,11 @@
 use jiff::SignedDuration;
 use ore_core::chat::{ChatOrder, ConversationView};
-use ore_core::document::{Block, Text};
+use ore_core::document::{Block, Href, LinkSpan, Text};
 use ore_core::{Address, Answer, Attachment, Document, MailStore, MessageId, NewMessage, Scope, fixture};
 use rune::{Key, KeyEvent, Mods, PointerPress, Runtime};
 
 use super::*;
-use crate::tests::{Host, mark_read, open_anew, reading, settle, texts};
+use crate::tests::{Host, mark_read, open_anew, reading, rect, settle, tab_to, texts};
 use crate::{bubble, menu, shown as reading_now};
 
 /// The demo's conversation about the Reader's design, its newest message open as a chat, each
@@ -49,12 +49,6 @@ fn switch(rt: &mut Runtime<Host>, view: ConversationView) {
     assert!(rt.find(&key).is_some(), "the toolbar's {key} shows");
     rt.click(&key);
     settle(rt);
-}
-
-/// Where the element keyed `key` is drawn.
-fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
-    let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
-    found.unwrap_or_else(|| panic!("{key} is shown")).rect
 }
 
 fn balloon(message: MessageId) -> String {
@@ -213,6 +207,24 @@ fn a_bubble_opens_whole_by_its_chevron_or_return_and_brief_again() {
 }
 
 #[test]
+fn return_on_a_link_within_a_bubble_follows_it_and_leaves_the_bubble_as_it_is() {
+    let (mut rt, open, _) = design();
+    let to = "https://x.example/agenda";
+    let href = Href::parse(to).unwrap();
+    let link = LinkSpan { range: 0..10, href: href.clone() };
+    let linked = Block::Paragraph(Text::new("The agenda".to_owned(), Vec::new(), vec![link]));
+    rt.update(|host, _| {
+        host.bodies.insert(open, Some(Document::new(vec![linked], Vec::new())));
+    });
+    settle(&mut rt);
+    let whole = format!("reader-message-{}-reply", open.0);
+    tab_to(&mut rt, to);
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.opened, [href]);
+    assert!(rt.find(&whole).is_none(), "the bubble stays brief");
+}
+
+#[test]
 fn a_bubbles_three_dots_show_the_history_it_quotes_where_it_was_and_hide_it_again() {
     let (mut rt, open, conversation) = design();
     let trimmed = |message: MessageId| format!("reader-trimmed-{}", message.0);
@@ -352,7 +364,7 @@ fn a_bubbles_menu_answers_it_and_copies_what_it_says() {
     click(&mut rt, "reader-menu-reply");
     assert_eq!(rt.state.answers, [(answer, Answer::Reply)]);
 
-    rt.update(|host, _| menu::open_on_bubble(host, open, PointerPress { x: 200.0, y: 200.0 }));
+    rt.update(|host, _| menu::open_on_message(host, open, None, PointerPress { x: 200.0, y: 200.0 }));
     settle(&mut rt);
     for key in ["reply-all", "forward", "archive", "trash", "flag"] {
         assert!(rt.find(&format!("reader-menu-{key}")).is_some(), "{key}");

@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 
+use crate::document::ImageSource;
 use crate::{AccountId, Address, Category, MailboxId, MessageId, Platform, ThreadId};
 
 /// A message's state flags, as IMAP and every other provider keep them.
@@ -232,6 +233,15 @@ impl Message {
     /// Whether it carries files a person would save, listed yet or not.
     pub fn has_files(&self) -> bool {
         self.attachments.has_files()
+    }
+
+    /// The part of it that `picture`, one its page shows, is: `None` for one on the web or written
+    /// into the page itself.
+    pub fn pictured(&self, picture: &ImageSource) -> Option<&Attachment> {
+        let ImageSource::Attached(shown) = picture else { return None };
+        // A page names it in lowercase, whatever case its sender wrote.
+        let is_shown = |part: &&Attachment| part.content_id.as_ref().is_some_and(|id| id.to_lowercase() == *shown);
+        self.attachments.listed().iter().find(is_shown)
     }
 
     /// The subject to show: "(No subject)" for a blank one.

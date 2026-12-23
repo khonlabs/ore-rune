@@ -56,7 +56,8 @@ fn reading_file(root: &Path, scope: Scope, name: &str) -> (Runtime<App>, mpsc::R
     (rt, woken, message, part)
 }
 
-fn chip(message: MessageId, part: &str) -> String {
+/// The key of the tile of file `part` of `message`.
+fn tile(message: MessageId, part: &str) -> String {
     format!("reader-file-{}-{part}", message.0)
 }
 
@@ -73,7 +74,7 @@ fn opened(rt: &mut Runtime<App>) -> Vec<PathBuf> {
 fn pressing_a_file_opens_a_copy_written_out_of_the_mail() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, part) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
-    click(&mut rt, &woken, &chip(message, &part));
+    click(&mut rt, &woken, &tile(message, &part));
     let [copy] = &opened(&mut rt)[..] else { panic!("one file opens") };
     assert!(copy.ends_with(format!("Opened/{}-{part}/sync-notes.pdf", message.0)), "{}", copy.display());
     let bytes = fs::read(copy).unwrap();
@@ -87,7 +88,7 @@ fn a_file_that_isnt_what_its_sender_says_opens_only_once_the_person_says_so() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, part) =
         reading_file(root.path(), Scope::Mailbox(fixture::WORK_SPAM), "claim-formfdp.html");
-    click(&mut rt, &woken, &chip(message, &part));
+    click(&mut rt, &woken, &tile(message, &part));
     assert!(rt.find("reader-file-check-dialog").is_some());
     assert!(opened(&mut rt).is_empty(), "nothing is written or opened while it asks");
     assert!(!folders(root.path()).opened().exists());
@@ -102,7 +103,7 @@ fn a_file_that_isnt_what_its_sender_says_opens_only_once_the_person_says_so() {
 fn saving_asks_where_and_puts_the_file_there() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, part) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
-    click(&mut rt, &woken, &format!("{}-save", chip(message, &part)));
+    click(&mut rt, &woken, &format!("{}-save", tile(message, &part)));
     let (kind, options) = rt.file_dialog().expect("the Save dialog");
     assert_eq!(kind, FileDialogKind::Save);
     assert_eq!(options.file_name.as_deref(), Some("sync-notes.pdf"));
@@ -122,7 +123,7 @@ fn saving_asks_where_and_puts_the_file_there() {
 fn a_save_the_person_cancels_writes_nothing() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, part) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
-    click(&mut rt, &woken, &format!("{}-save", chip(message, &part)));
+    click(&mut rt, &woken, &format!("{}-save", tile(message, &part)));
     rt.resolve_file_dialog(None).unwrap();
     settle(&mut rt, &woken);
     assert!(rt.state.files.transfers().is_idle());
@@ -134,7 +135,7 @@ fn a_save_the_person_cancels_writes_nothing() {
 fn a_save_that_cant_be_put_there_says_why() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, part) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
-    click(&mut rt, &woken, &format!("{}-save", chip(message, &part)));
+    click(&mut rt, &woken, &format!("{}-save", tile(message, &part)));
     // A folder that isn't there.
     rt.resolve_file_dialog(Some(root.path().join("Gone/notes.pdf"))).unwrap();
     settle(&mut rt, &woken);
@@ -145,17 +146,17 @@ fn a_save_that_cant_be_put_there_says_why() {
 fn a_file_opened_again_is_the_copy_its_app_may_still_have() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, part) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
-    click(&mut rt, &woken, &chip(message, &part));
+    click(&mut rt, &woken, &tile(message, &part));
     let [copy] = &opened(&mut rt)[..] else { panic!("one file opens") };
     assert!(fs::metadata(copy).unwrap().permissions().readonly(), "an app asks where to keep what is changed in it");
-    click(&mut rt, &woken, &chip(message, &part));
+    click(&mut rt, &woken, &tile(message, &part));
     assert_eq!(opened(&mut rt), [copy.as_path()]);
 
     drop(rt);
     // Ore starts again, into an update say, a moment later.
     let (mut rt, woken, message, part) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
     assert!(copy.exists(), "the app that shows it still has its file");
-    click(&mut rt, &woken, &chip(message, &part));
+    click(&mut rt, &woken, &tile(message, &part));
     assert_eq!(opened(&mut rt), [copy.as_path()]);
 }
 
@@ -163,7 +164,7 @@ fn a_file_opened_again_is_the_copy_its_app_may_still_have() {
 fn the_save_dialog_offers_the_files_kind_so_it_keeps_its_extension() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, part) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
-    click(&mut rt, &woken, &format!("{}-save", chip(message, &part)));
+    click(&mut rt, &woken, &format!("{}-save", tile(message, &part)));
     let (_, options) = rt.file_dialog().expect("the Save dialog");
     let kinds: Vec<_> = options.filters.iter().map(|(name, own)| (name.as_str(), own[0].as_str())).collect();
     assert_eq!(kinds, [("PDF", "pdf"), ("All Files", "*")]);
@@ -173,7 +174,7 @@ fn the_save_dialog_offers_the_files_kind_so_it_keeps_its_extension() {
     settle(&mut rt, &woken);
     assert!(root.path().join("notes.pdf").exists());
 
-    click(&mut rt, &woken, &format!("{}-save", chip(message, &part)));
+    click(&mut rt, &woken, &format!("{}-save", tile(message, &part)));
     let typed = SaveFileChoice { path: root.path().join("mine"), filter_index: Some(1) };
     rt.resolve_save_file_dialog(Some(typed)).unwrap();
     settle(&mut rt, &woken);
@@ -210,6 +211,15 @@ fn serving(root: &Path, server: &DemoServer) -> (Runtime<App>, mpsc::Receiver<()
     (rt, woken, message)
 }
 
+/// Opens `message` in the window, which has it from its server.
+fn open(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, message: MessageId) {
+    rt.update(|app, _| {
+        app.open_scope(Scope::AllInboxes);
+        app.open_message(message);
+    });
+    settle(rt, woken);
+}
+
 /// The demo in a window, its files written under `root`, beside an account `server` serves that has
 /// the message [`notes`], open, and nothing of it but what its server lists: the message.
 fn downloading(root: &Path, server: &DemoServer) -> (Runtime<App>, mpsc::Receiver<()>, MessageId, HeldUp) {
@@ -232,9 +242,12 @@ fn said(rt: &Runtime<App>) -> Vec<String> {
     told(rt).into_iter().map(|(_, said)| said).collect()
 }
 
-/// Runs frames until `rt` shows `key`.
-fn until(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
-    while rt.find(key).is_none() {
+/// Runs frames until `rt` shows `tile`, saying `says`.
+fn until(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, tile: &str, says: &str) {
+    let shown = |rt: &Runtime<App>| {
+        rt.elements().into_iter().any(|e| e.key.as_deref() == Some(tile) && e.label.as_deref() == Some(says))
+    };
+    while !shown(rt) {
         woken.recv_timeout(std::time::Duration::from_secs(10)).expect("finished work wakes the window");
         rt.frame(1.0 / 60.0);
     }
@@ -245,16 +258,16 @@ fn a_file_waited_for_opens_from_the_message_its_server_says_anew_meanwhile() {
     let root = TempDir::new().unwrap();
     let server = inbox_server();
     let (header, whole) = notes();
-    server.put_whole(header.clone(), whole.clone());
+    server.put_whole(header.clone(), whole);
     let hold = server.hold(header.reference.clone());
     let (mut rt, woken, before) = serving(root.path(), &server);
     rt.update(|app, _| {
         app.open_scope(Scope::AllInboxes);
         app.open_message(before);
     });
-    until(&mut rt, &woken, &chip(before, "2"));
-    rt.click(&chip(before, "2"));
-    until(&mut rt, &woken, &format!("{}-busy", chip(before, "2")));
+    until(&mut rt, &woken, &tile(before, "2"), "Open Plan.pdf, 21 MB");
+    rt.click(&tile(before, "2"));
+    until(&mut rt, &woken, &tile(before, "2"), "Opening Plan.pdf");
 
     server.put_whole(Header { subject: "Said anew".to_owned(), ..header.clone() }, whole);
     rt.update(|app, _| assert!(app.get_mail()));
@@ -278,11 +291,11 @@ fn a_file_waited_for_opens_from_the_message_its_server_says_anew_meanwhile() {
 fn a_file_pressed_while_its_message_downloads_opens_once_it_is_here() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, held) = downloading(root.path(), &inbox_server());
-    let chip = chip(message, "2");
-    assert!(rt.find(&chip).is_some(), "its file shows while the message downloads");
-    rt.click(&chip);
+    let tile = tile(message, "2");
+    assert!(rt.find(&tile).is_some(), "its file shows while the message downloads");
+    rt.click(&tile);
     rt.update(|app, _| app.disk.let_go(held));
-    until(&mut rt, &woken, &format!("{chip}-busy"));
+    until(&mut rt, &woken, &tile, "Opening Plan.pdf");
     assert_eq!(rt.state.file_state(message, "2"), FileState::Opening);
     settle(&mut rt, &woken);
     let [copy] = &opened(&mut rt)[..] else { panic!("it opens: {:?}", said(&rt)) };
@@ -295,7 +308,7 @@ fn a_file_pressed_while_its_message_downloads_opens_once_it_is_here() {
 fn a_file_saved_while_its_message_downloads_is_where_the_person_chose_once_it_is_here() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, held) = downloading(root.path(), &inbox_server());
-    rt.click(&format!("{}-save", chip(message, "2")));
+    rt.click(&format!("{}-save", tile(message, "2")));
     rt.frame(1.0 / 60.0);
     let to = root.path().join("Plan.pdf");
     rt.resolve_file_dialog(Some(to.clone())).unwrap();
@@ -312,7 +325,7 @@ fn a_file_its_server_cant_give_says_the_servers_reason() {
     let server = inbox_server();
     let (mut rt, woken, message, held) = downloading(root.path(), &server);
     server.fail_with(Some(ServerError::Unavailable("The server can’t be reached.".to_owned())));
-    rt.click(&chip(message, "2"));
+    rt.click(&tile(message, "2"));
     rt.update(|app, _| app.disk.let_go(held));
     settle(&mut rt, &woken);
     assert!(opened(&mut rt).is_empty());
@@ -324,7 +337,7 @@ fn a_file_its_server_cant_give_says_the_servers_reason() {
 fn a_file_that_comes_once_the_person_has_gone_on_is_offered_to_them() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, held) = downloading(root.path(), &inbox_server());
-    rt.click(&chip(message, "2"));
+    rt.click(&tile(message, "2"));
     rt.update(|app, _| {
         app.open_scope(Scope::Mailbox(fixture::RELEASE));
         app.disk.let_go(held);
@@ -343,19 +356,18 @@ fn a_file_that_comes_once_the_person_has_gone_on_is_offered_to_them() {
 fn a_file_on_its_way_from_an_account_removed_ends_with_it() {
     let root = TempDir::new().unwrap();
     let (mut rt, woken, message, held) = downloading(root.path(), &inbox_server());
-    rt.click(&chip(message, "2"));
+    rt.click(&tile(message, "2"));
     rt.update(|app, _| app.disk.let_go(held));
-    until(&mut rt, &woken, &format!("{}-busy", chip(message, "2")));
+    until(&mut rt, &woken, &tile(message, "2"), "Opening Plan.pdf");
     rt.update(|app, tx| app.remove_account(SERVED, ore_feature_settings::Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert!(opened(&mut rt).is_empty());
     assert_eq!(said(&rt), ["Couldn’t open “Plan.pdf”. Its account was removed."]);
 }
 
-/// Has the window save every file of `message`, in `folder`.
+/// Has the window save every file of `message`, which is open, in `folder`.
 fn save_files(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, message: MessageId, folder: &Path) {
-    rt.update(|app, tx| app.save_files(message, tx));
-    rt.frame(1.0 / 60.0);
+    click(rt, woken, &format!("reader-files-{}-save", message.0));
     let (kind, options) = rt.file_dialog().expect("the folder dialog");
     assert_eq!((kind, options.title.as_str()), (FileDialogKind::Folder, "Save Attachments"));
     rt.resolve_file_dialog(Some(folder.to_owned())).unwrap();
@@ -374,6 +386,7 @@ fn saving_every_file_puts_each_in_the_folder_chosen_and_replaces_none_there() {
         --b\r\nContent-Type: text/csv; name=\"costs.csv\"\r\nContent-Disposition: attachment\r\n\r\n1,2\r\n--b--\r\n";
     server.put_whole(arriving("trip"), &whole[..]);
     let (mut rt, woken, message) = serving(root.path(), &server);
+    open(&mut rt, &woken, message);
     let folder = root.path().join("Trip");
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("IMG.jpg"), b"mine").unwrap();
@@ -392,28 +405,48 @@ fn saving_every_file_puts_each_in_the_folder_chosen_and_replaces_none_there() {
 
 #[test]
 fn a_picture_the_page_shows_opens_and_saves_as_a_file_does() {
+    /// A picture of one pixel.
+    const PNG: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     let root = TempDir::new().unwrap();
     let server = inbox_server();
-    let whole = b"Subject: Trip\r\nMIME-Version: 1.0\r\n\
+    let whole = format!(
+        "Subject: Trip\r\nMIME-Version: 1.0\r\n\
         Content-Type: multipart/related; boundary=\"b\"\r\n\r\n\
-        --b\r\nContent-Type: text/html\r\n\r\n<p>Look: <img src=\"cid:Photo@Phone\"></p>\r\n\
+        --b\r\nContent-Type: text/html\r\n\r\n\
+        <p>Look: <img src=\"cid:Photo@Phone\" width=\"300\" height=\"200\"></p>\r\n\
         --b\r\nContent-Type: image/png; name=\"IMG_1.png\"\r\nContent-ID: <Photo@Phone>\r\n\
         Content-Disposition: inline; filename=\"IMG_1.png\"\r\n\
-        Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b--\r\n";
-    server.put_whole(arriving("trip"), &whole[..]);
+        Content-Transfer-Encoding: base64\r\n\r\n{PNG}\r\n--b--\r\n"
+    );
+    server.put_whole(arriving("trip"), whole.into_bytes());
     let (mut rt, woken, message) = serving(root.path(), &server);
-    rt.update(|app, _| {
-        app.open_scope(Scope::AllInboxes);
-        app.open_message(message);
-    });
-    settle(&mut rt, &woken);
+    open(&mut rt, &woken, message);
     assert_eq!(rt.state.store.message(message).unwrap().files().count(), 0, "it is no file of the message");
 
-    rt.update(|app, tx| app.open_file(message, "2", tx));
-    settle(&mut rt, &woken);
+    let picture = format!("reader-picture-{}-0", message.0);
+    secondary_click(&mut rt, &woken, &picture);
+    click(&mut rt, &woken, "reader-menu-open-picture");
     let [copy] = &opened(&mut rt)[..] else { panic!("the picture opens: {:?}", said(&rt)) };
     assert!(copy.ends_with("IMG_1.png"), "{}", copy.display());
-    assert_eq!(fs::read(copy).unwrap(), b"\x89PNG\r\n\x1a\n");
+    let bytes = fs::read(copy).unwrap();
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    secondary_click(&mut rt, &woken, &picture);
+    click(&mut rt, &woken, "reader-menu-save-picture");
+    let to = root.path().join("Kept.png");
+    rt.resolve_file_dialog(Some(to.clone())).unwrap();
+    settle(&mut rt, &woken);
+    assert_eq!(fs::read(to).unwrap(), bytes);
+    assert!(said(&rt).is_empty());
+}
+
+/// Opens the context menu of what `key` names.
+fn secondary_click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
+    let ([x, y, w, h], _) = rt.presented(key).unwrap_or_else(|| panic!("{key} isn’t shown"));
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    settle(rt, woken);
 }
 
 #[test]
@@ -426,7 +459,7 @@ fn with_nowhere_to_write_opening_a_file_says_so() {
         app.open_message(message);
     });
     settle(&mut rt, &woken);
-    click(&mut rt, &woken, &chip(message, &part));
+    click(&mut rt, &woken, &tile(message, &part));
     assert_eq!(said(&rt), ["Couldn’t open “sync-notes.pdf”: Ore found no folder of yours to write it to."]);
     assert!(opened(&mut rt).is_empty());
 }

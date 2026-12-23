@@ -168,9 +168,59 @@ fn a_server_is_asked_once_the_query_says_enough() {
 
 #[test]
 fn shown_words_are_the_positive_terms_of_a_field() {
-    let query = SearchQuery::parse(r#"from:ploy budget -draft "next week" subject:q4 a"#);
-    assert_eq!(query.shown_words(Field::From), ["ploy", "budget", "next week"]);
-    assert_eq!(query.shown_words(Field::Subject), ["budget", "next week", "q4"]);
+    let query = SearchQuery::parse(r#"from:ploy budget -draft "next week" subject:q4 filename:.xlsx a"#);
+    let shown = |field| query.shown_words(field).iter().map(|word| word.text().to_owned()).collect::<Vec<_>>();
+    assert_eq!(shown(Field::From), ["ploy", "budget", "next week"]);
+    assert_eq!(shown(Field::Subject), ["budget", "next week", "q4"]);
+    assert_eq!(shown(Field::Filename), ["budget", "next week", ".xlsx"]);
+}
+
+#[test]
+fn words_are_marked_where_they_are_found_and_no_further() {
+    let marked = |input: &str, field, text: &str| -> Vec<String> {
+        let words = SearchQuery::parse(input).shown_words(field);
+        word_ranges(&words, text).into_iter().map(|range| text[range].to_owned()).collect()
+    };
+    assert_eq!(marked("plan", Field::Any, "Plans explained"), ["Plan"], "a word being typed");
+    assert_eq!(marked(r#""next week""#, Field::Any, "Next weekend or next week"), ["next week"], "a phrase, whole");
+    assert_eq!(marked("filename:4021", Field::Filename, "IMG4021.jpg"), ["4021"], "a file, by any part of its name");
+}
+
+/// Mail that says nothing of the file it carries.
+fn with_quotation() -> Message {
+    Message {
+        subject: "Please see attached".to_owned(),
+        preview: String::new(),
+        attachments: vec![Attachment {
+            name: "ใบเสนอราคา_Siam-Cement_2026.pdf".to_owned(),
+            mime_type: "application/pdf".to_owned(),
+            size: 14 << 20,
+            ..Attachment::default()
+        }]
+        .into(),
+        ..message()
+    }
+}
+
+#[test]
+fn words_find_mail_by_what_its_files_are_called() {
+    let m = with_quotation();
+    for input in
+        ["filename:ใบเสนอราคา", "ใบเสนอราคา", "siam-cement", "attached siam", "ใบเสนอราคา_Siam-Cement_2026.pdf"]
+    {
+        assert!(finds(input, &m, Some("")), "{input:?} should find it");
+    }
+    for input in ["ement", "attached -siam", "subject:siam"] {
+        assert!(!finds(input, &m, Some("")), "{input:?} should not");
+    }
+}
+
+#[test]
+fn a_picture_a_page_shows_is_no_file_to_find_it_by() {
+    let mut m = with_quotation();
+    let picture = Attachment { name: "logo.png".to_owned(), inline: true, ..Attachment::default() };
+    m.attachments = vec![picture].into();
+    assert!(!finds("logo", &m, Some("")));
 }
 
 #[test]
@@ -182,7 +232,7 @@ fn folding_ignores_case_accents_and_spacing_but_keeps_thai_marks() {
 
 #[test]
 fn words_match_from_where_they_start() {
-    let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let words = |w: &[&str]| w.iter().map(|w| Needle::new(w, Reach::Prefix).unwrap()).collect::<Vec<_>>();
     let text = "Plans for the explanation";
     assert_eq!(word_ranges(&words(&["plan"]), text), vec![0..4]);
     // Ranges are of the original text, accents and all.
@@ -384,6 +434,21 @@ fn a_size_asked_finds_mail_whose_size_is_known() {
         assert_eq!(matcher(input).admits(&m), found, "{input:?}");
     }
     assert!(matcher("budget").matches(&m, &bodies));
+}
+
+#[test]
+fn mail_of_no_known_size_is_at_least_as_large_as_its_files() {
+    let m = with_quotation();
+    assert_eq!(m.size, None);
+    for (input, found) in [
+        ("larger:10M", true),
+        ("larger:14M", false),
+        ("smaller:20M", false),
+        ("larger:10M smaller:20M", false),
+        ("larger:10M siam", true),
+    ] {
+        assert_eq!(finds(input, &m, None), found, "{input:?}");
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@ use ore_core::document::{
     Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
 };
 use ore_core::open_conversation::Held;
-use ore_core::{Action, Gathering, MailStore, Scope, Selection, Unsubscribe, fixture};
+use ore_core::{Action, Attachments, Gathering, MailStore, NewMessage, Scope, Selection, Unsubscribe, fixture};
 use ore_ui::{Contrast, PaneStyle, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
@@ -35,12 +35,15 @@ pub(crate) struct Host {
     pictures: HashMap<(MessageId, SourceId), Image>,
     /// Every picture that will come has: the rest can't be shown.
     settled: bool,
-    opened: Vec<Href>,
+    /// The links followed, in turn.
+    pub(crate) opened: Vec<Href>,
     /// The files opened, each as `(message, part)`.
     pub(crate) opened_files: Vec<(MessageId, String)>,
     /// The files the person asked to save.
     pub(crate) saved_files: Vec<(MessageId, String)>,
-    /// The files being saved.
+    /// The messages whose files the person asked to save together, each time.
+    pub(crate) saved_all: Vec<MessageId>,
+    /// What is under way with files.
     pub(crate) files: HashMap<(MessageId, String), FileState>,
     /// The composers asked for, each answering a message.
     pub(crate) answers: Vec<(MessageId, Answer)>,
@@ -221,6 +224,10 @@ impl ReaderHost for Host {
         self.saved_files.push((message, part.to_owned()));
     }
 
+    fn save_files(&mut self, message: MessageId, _: &mut Tx) {
+        self.saved_all.push(message);
+    }
+
     fn file_state(&self, message: MessageId, part: &str) -> FileState {
         self.files.get(&(message, part.to_owned())).copied().unwrap_or_default()
     }
@@ -369,7 +376,7 @@ fn linked(content: &str, linked: &str, to: &str) -> Block {
     Block::Paragraph(Text::new(content.to_owned(), Vec::new(), vec![link]))
 }
 
-fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
+pub(crate) fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
     Placed {
         source: SourceId(source),
         alt: alt.to_owned(),
@@ -380,7 +387,7 @@ fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
 }
 
 /// Pictures side by side in a line.
-fn line(pictures: Vec<Placed>) -> Block {
+pub(crate) fn line(pictures: Vec<Placed>) -> Block {
     Block::Inline(pictures.into_iter().map(Atom::Image).collect())
 }
 
@@ -389,6 +396,24 @@ pub(crate) fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
     let store = fixture::demo();
     let open = store.messages_in(Scope::AllInboxes)[0];
     (reading(store, Scope::AllInboxes, open, document), open)
+}
+
+/// A message to all inboxes that says nothing and came with `attachments`, open in a window `size`
+/// points wide and tall.
+pub(crate) fn carrying(attachments: impl Into<Attachments>, size: (f32, f32)) -> (Runtime<Host>, MessageId) {
+    let mut store = fixture::demo();
+    let newest = store.message(store.messages_in(Scope::AllInboxes)[0]).unwrap().clone();
+    let message = NewMessage {
+        subject: "เอกสารประกอบการประชุม".to_owned(),
+        attachments: attachments.into(),
+        message_id: None,
+        in_reply_to: None,
+        references: Vec::new(),
+        thread_hint: None,
+        ..NewMessage::from(newest)
+    };
+    let message = store.ingest(message).unwrap();
+    (reading_sized(store, Scope::AllInboxes, message, Document::default(), size), message)
 }
 
 /// `open` open in the reader beside `scope`, its body `document`.
@@ -424,6 +449,7 @@ pub(crate) fn reading_sized(
         opened: Vec::new(),
         opened_files: Vec::new(),
         saved_files: Vec::new(),
+        saved_all: Vec::new(),
         files: HashMap::new(),
         answers: Vec::new(),
         covering: false,
@@ -514,6 +540,32 @@ pub(crate) fn press(rt: &mut Runtime<Host>, key: Key, mods: Mods) -> bool {
 pub(crate) fn type_key(rt: &mut Runtime<Host>, key: char) -> bool {
     let mods = Mods { shift: key.is_uppercase(), ..Mods::default() };
     hand_over(rt, &KeyEvent { key: Key::Text(key.to_string()), mods }, Some(key))
+}
+
+/// Moves the window's focus to `key` by Tab alone.
+pub(crate) fn tab_to(rt: &mut Runtime<Host>, key: &str) {
+    for _ in 0..64 {
+        if rt.presented_focus_key() == Some(key) {
+            return;
+        }
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+    }
+    panic!("Tab never reaches {key}");
+}
+
+/// Presses the element keyed `key` with the pointer's other button, in its middle.
+pub(crate) fn secondary_press(rt: &mut Runtime<Host>, key: &str) {
+    let ([x, y, w, h], _) = rt.presented(key).unwrap_or_else(|| panic!("{key} isn’t shown"));
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    settle(rt);
+}
+
+/// Where the element keyed `key` is drawn: left, top, width and height.
+pub(crate) fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+    let shown = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+    shown.unwrap_or_else(|| panic!("{key} isn’t shown")).rect
 }
 
 fn hand_over(rt: &mut Runtime<Host>, event: &KeyEvent, single: Option<char>) -> bool {

@@ -5,14 +5,15 @@
 //! one message it starts with the ways to answer it, or to go on with it when it is a draft. One
 //! conversation opens in a tab of its own from there.
 //!
-//! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and so has each message
-//! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either files
-//! and marks that message alone, where a row's menu and the toolbar's go on its conversation whole
-//! ([`Extent`]). Either has
-//! Summarize Message and Translate under the ways to answer it, while the person has an assistant;
-//! and ends with Copy, on a bubble: what the message says itself, as plain text; then Print and
-//! Download Message, its source as
-//! an `.eml` file; then Filter Messages Like This and Block its sender ([`blocking`]). While the person has an assistant, Add to Assistant has its chat beside the
+//! A message has the same menu where it is read ([`open_on_message`]): on its bubble in a chat, on
+//! its page as its sender laid it out, and on a picture it carries, where the menu starts with
+//! opening and saving that. So has each message shown in full in a thread, under its More button
+//! (⋮), as in Gmail ([`more_button`]). Both file and mark that message alone, where a row's menu
+//! and the toolbar's go on its conversation whole ([`Extent`]). Both have Summarize Message and
+//! Translate under the ways to answer it, while the person has an assistant; and end with Copy,
+//! where it is read: what the message says itself, as plain text; then Print and Download Message,
+//! its source as an `.eml` file; then Filter Messages Like This and Block its sender
+//! ([`blocking`]). While the person has an assistant, Add to Assistant has its chat beside the
 //! mail read the messages too. Forward as Attachment starts a message carrying the messages as
 //! files.
 //!
@@ -25,7 +26,7 @@
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
 use ore_ai::Offer;
-use ore_core::document::{ColorScheme, fresh, plain};
+use ore_core::document::{ColorScheme, ImageSource, fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, Tx, el};
@@ -33,7 +34,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry,
 
 use crate::triage::{self, Command, Extent, Filing};
 use crate::{
-    Asking, ReaderHost, answer, blocking, body, labeling, newest_first, snoozing, sorting, summary, toolbar,
+    Asking, ReaderHost, answer, blocking, body, files, labeling, newest_first, snoozing, sorting, summary, toolbar,
     translation,
 };
 
@@ -47,6 +48,8 @@ pub(crate) struct MessagesMenu {
     submenu: Option<Submenu>,
     /// What it was opened on.
     on: Opened,
+    /// The part of the message that is the picture it was opened on, if it was on one.
+    picture: Option<String>,
 }
 
 /// A submenu of the menu's.
@@ -63,8 +66,9 @@ pub(crate) enum Submenu {
 enum Opened {
     /// Rows of the list.
     Rows,
-    /// A chat's bubble: the menu ends with Copy.
-    Bubble,
+    /// A message where it is read, its bubble, its page or a picture in it: the menu ends with
+    /// Copy.
+    Message,
     /// A message's More button, in a thread.
     More,
     /// The toolbar's More button, on the chosen messages.
@@ -76,25 +80,34 @@ impl Opened {
     fn extent(self) -> Extent {
         match self {
             Self::Rows | Self::Toolbar => Extent::Rows,
-            Self::Bubble | Self::More => Extent::Messages,
+            Self::Message | Self::More => Extent::Messages,
         }
     }
 }
 
 impl MessagesMenu {
+    /// The messages it acts on.
+    pub(crate) fn messages(&self) -> &[MessageId] {
+        &self.messages
+    }
+
     /// The messages whose rows the list outlines while the menu is open: none for the toolbar's,
     /// which is on the chosen rows, outlined as chosen already.
     pub(crate) fn outlined(&self) -> &[MessageId] {
         match self.on {
             Opened::Toolbar => &[],
-            Opened::Rows | Opened::Bubble | Opened::More => &self.messages,
+            Opened::Rows | Opened::Message | Opened::More => &self.messages,
         }
+    }
+
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        self.messages.iter_mut().for_each(|message| *message = now(*message));
     }
 }
 
 /// The toolbar's More menu, open on `messages`, the chosen ones.
 pub(crate) fn on_toolbar(messages: Vec<MessageId>) -> Asking {
-    Asking::Menu(MessagesMenu { messages, at: None, submenu: None, on: Opened::Toolbar })
+    Asking::Menu(MessagesMenu { messages, at: None, submenu: None, on: Opened::Toolbar, picture: None })
 }
 
 /// Whether the toolbar's More menu is open.
@@ -106,13 +119,22 @@ pub(crate) fn toolbar_open<H: ReaderHost>(host: &H) -> bool {
 /// chosen row stands for when `row` is one of them, else on what `row` alone does.
 pub fn open_menu<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
     let messages = crate::stood_for(host, host.selection().menu_targets(row));
-    host.reader_mut().asking =
-        Some(Asking::Menu(MessagesMenu { messages, at: Some(at), submenu: None, on: Opened::Rows }));
+    let menu = MessagesMenu { messages, at: Some(at), submenu: None, on: Opened::Rows, picture: None };
+    host.reader_mut().asking = Some(Asking::Menu(menu));
 }
 
-/// Opens the context menu of `message`'s bubble in the chat, where the person pressed it, `at`.
-pub(crate) fn open_on_bubble<H: ReaderHost>(host: &mut H, message: MessageId, at: PointerPress) {
-    let menu = MessagesMenu { messages: vec![message], at: Some(at), submenu: None, on: Opened::Bubble };
+/// Opens the context menu of `message` where it is read, where the person pressed it, `at`: on its
+/// bubble or its page, or on `picture`, one its page shows. One it carries is opened and saved
+/// from there.
+pub fn open_on_message<H: ReaderHost>(
+    host: &mut H,
+    message: MessageId,
+    picture: Option<&ImageSource>,
+    at: PointerPress,
+) {
+    let carried = host.store().message(message).zip(picture).and_then(|(message, picture)| message.pictured(picture));
+    let picture = carried.map(|part| part.part.clone());
+    let menu = MessagesMenu { messages: vec![message], at: Some(at), submenu: None, on: Opened::Message, picture };
     host.reader_mut().asking = Some(Asking::Menu(menu));
 }
 
@@ -149,7 +171,8 @@ fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
         .label("More")
         .help("More")
         .on_press(move |host: &mut H| {
-            let menu = MessagesMenu { messages: vec![message], at: None, submenu: None, on: Opened::More };
+            let menu =
+                MessagesMenu { messages: vec![message], at: None, submenu: None, on: Opened::More, picture: None };
             host.reader_mut().asking = Some(Asking::Menu(menu));
         });
     Menu::new(format!("reader-message-{}-more-menu", message.0))
@@ -157,10 +180,10 @@ fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
         .open(open)
 }
 
-/// For one message, how to write from it, and for any, forwarding them as files; for a
-/// conversation in the list, the tab of its own it opens in, where the window works in tabs; then
-/// where `messages` go, as the toolbar files them, and the other mailboxes they can be moved to;
-/// then how they are marked.
+/// For a picture, opening and saving it; for one message, how to write from it, and for any,
+/// forwarding them as files; for a conversation in the list, the tab of its own it opens in, where
+/// the window works in tabs; then where `messages` go, as the toolbar files them, and the other
+/// mailboxes they can be moved to; then how they are marked.
 /// `base` is the menu without its items.
 fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], base: Menu, k: &Kit) -> Menu {
     let store = host.store();
@@ -170,12 +193,17 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         n => format!("{n} Messages"),
     };
     let mut menu = base.label(label).on_close(triage::dismiss::<H>);
+    if let (Some(part), [only]) = (&open.picture, ids.as_slice())
+        && store.attachment(*only, part).is_ok()
+    {
+        menu = picture_items::<H>(*only, part).into_iter().fold(menu, Menu::item).separator();
+    }
     if let [only] = ids.as_slice() {
         menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item);
     }
     menu = menu.item(forward_as_attachment::<H>(&ids)).separator();
     // What a message's own buttons did before its More took them: high up, where they are found.
-    if let (Opened::Bubble | Opened::More, [only]) = (open.on, ids.as_slice()) {
+    if let (Opened::Message | Opened::More, [only]) = (open.on, ids.as_slice()) {
         let summarize = summary::menu_item::<H>(host, *only, triage::dismiss::<H>);
         let translate = translation::menu_item::<H>(host, *only, triage::dismiss::<H>);
         if summarize.is_some() || translate.is_some() {
@@ -229,9 +257,9 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     if host.assistant().offer() != Offer::Off {
         menu = menu.separator().item(add_to_assistant::<H>(&ids));
     }
-    if let (Opened::Bubble | Opened::More, [only]) = (open.on, ids.as_slice()) {
+    if let (Opened::Message | Opened::More, [only]) = (open.on, ids.as_slice()) {
         menu = menu.separator();
-        if open.on == Opened::Bubble {
+        if open.on == Opened::Message {
             menu = menu.item(copy::<H>(*only, body::window(k)));
         }
         menu = menu.item(print::<H>(*only)).item(download::<H>(*only));
@@ -243,6 +271,26 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         }
     }
     menu
+}
+
+/// The items that open and save `part` of `message`, a picture its page shows, as the menu of a
+/// file does.
+fn picture_items<H: ReaderHost>(message: MessageId, part: &str) -> [MenuItem; 2] {
+    let (open, save) = (part.to_owned(), part.to_owned());
+    [
+        MenuItem::new("Open Picture").key("reader-menu-open-picture").icon(&icons::OPEN_OUTSIDE).on_select_tx(
+            move |host: &mut H, tx: &mut Tx| {
+                triage::dismiss(host);
+                files::open(host, message, &open, tx);
+            },
+        ),
+        MenuItem::new("Save Picture…").key("reader-menu-save-picture").icon(&icons::SAVE).on_select_tx(
+            move |host: &mut H, tx: &mut Tx| {
+                triage::dismiss(host);
+                host.save_file(message, &save, tx);
+            },
+        ),
+    ]
 }
 
 /// The item that starts a message carrying `messages` as files, as Gmail's Forward as Attachment.

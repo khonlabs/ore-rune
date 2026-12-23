@@ -15,7 +15,7 @@ use std::f32::consts::PI;
 
 use ore_core::chat::{Bubble, Side};
 use ore_core::document::fresh;
-use ore_core::{Attachment, Message, MessageId};
+use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
@@ -85,7 +85,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, sch
         .focusable(true)
         .keyboard_focus_only()
         .on_key(move |host: &mut H, key: &KeyEvent, tx: &mut Tx| on_key(host, open, id, key, tx))
-        .on_secondary_press(move |host: &mut H, at, _: &mut Tx| menu::open_on_bubble(host, id, at))
+        .on_secondary_press(move |host: &mut H, at, _: &mut Tx| menu::open_on_message(host, id, None, at))
 }
 
 /// Who sent `message`: "You", or their name and, whole, their address; pressing it opens the
@@ -124,7 +124,6 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
     if let Some(invited) = host.invitation(id) {
         content = content.child(invitation::card::<H>(id, invited, scheme));
     }
-    let files: Vec<&Attachment> = message.files().collect();
     content = content.children(summary::of_message(host, id, k)).children(translation::line(host, id, k));
     match (translation::shown(host, id), host.reading(id)) {
         // In the person's language, once they asked: all of it, in place of its own words.
@@ -137,7 +136,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
             }
             let page = body::shown(document, k);
             let said = fresh(page);
-            if said.is_empty() && files.is_empty() {
+            if said.is_empty() && !message.has_files() {
                 content = content.child(
                     text("No text").key(format!("reader-bubble-{}-empty", id.0)).font(k.ty.small).color(k.c.text_faint),
                 );
@@ -160,10 +159,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
             content = content.child(card::preview(message, host.text_scale(), scheme));
         }
     }
-    if !files.is_empty() {
-        content = content.child(files::chips(host, id, &files, scheme));
-    }
-    content
+    content.children(files::view(host, message, files::Room::BUBBLE, scheme))
 }
 
 /// The button under a long message's first blocks that shows the rest.
@@ -233,12 +229,16 @@ pub(crate) fn turn<H: ReaderHost>(host: &mut H, message: MessageId) {
     chat.set_unfold(message, next);
 }
 
-/// Return opens the focused bubble whole or brief again; ↑ and ↓ go to the bubble above and below.
+/// Return opens the focused bubble whole or brief again, but on a link or a file within it does
+/// what that does; ↑ and ↓ go to the bubble above and below.
 fn on_key<H: ReaderHost>(host: &mut H, open: MessageId, message: MessageId, key: &KeyEvent, tx: &mut Tx) -> bool {
     let by: isize = match key.key {
         Key::Enter => {
-            turn(host, message);
-            return true;
+            let own = tx.focused() == Some(self::key(message).as_str());
+            if own {
+                turn(host, message);
+            }
+            return own;
         }
         Key::Up => -1,
         Key::Down => 1,

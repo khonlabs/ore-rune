@@ -20,6 +20,11 @@ use super::{keys, notices, quitting, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
 
+/// How wide the ring round what has the keys' focus is, and how far off its edge it stands: as the
+/// kit's own.
+const FOCUS_RING: f32 = 2.0;
+const FOCUS_GAP: f32 = 1.0;
+
 /// The window: the top bar over the sidebar and the panes of the tab that shows, the composers
 /// docked over the foot of the panes. The bar starts with the switch between the mail and the
 /// calendar and the button that gets new mail, then has the tabs where the window works in tabs,
@@ -36,6 +41,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.keyboard_focus_only();
     let dark = s.choices.appearance.is_dark(cx.system_dark());
     let scheme = s.theme.scheme(dark, Contrast::of(cx), s.choices.panes);
+    // What Ore draws itself, such as a message's file, shows the keys' focus as the kit's controls
+    // beside it do.
+    cx.focus_ring(FOCUS_RING, FOCUS_GAP, scheme.kit.c.border_focus);
     let width = cx.window_size().0;
 
     // Dialogs and other layers over the window.

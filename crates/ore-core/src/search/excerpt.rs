@@ -3,7 +3,7 @@
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::word_ranges;
+use super::{Needle, word_ranges};
 
 /// The most of what comes before the first match an excerpt keeps, in characters: enough to read
 /// the match in, little enough that it stays in sight in a narrow row.
@@ -16,7 +16,7 @@ const LENGTH: usize = 200;
 /// its runs of whitespace as one space and `…` where it starts inside the text. It starts where
 /// a word does when one starts close enough, and never inside a character a reader sees as one.
 /// `None` when none of `words` is in `text`.
-pub fn excerpt(words: &[String], text: &str) -> Option<String> {
+pub fn excerpt(words: &[Needle], text: &str) -> Option<String> {
     let first = word_ranges(words, text).into_iter().next()?;
     let start = lead_start(&text[..first.start]);
     let mut excerpt = String::new();

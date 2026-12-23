@@ -2,9 +2,11 @@ use std::sync::Arc;
 
 use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK, WORK_DRAFTS, WORK_INBOX};
+use crate::search::BodyHits;
 use crate::store::tests::delete_forever;
 use crate::{
     Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Saved, Scope,
+    SearchQuery, ServerHits, TimeZone,
 };
 
 fn at(seconds: i64) -> Timestamp {
@@ -58,6 +60,20 @@ fn a_saved_draft_is_filed_in_its_accounts_drafts() {
     assert_eq!(changes.draft(id).map(|d| d.subject.as_str()), Some("Lunch"));
     let body = changes.body(id).unwrap();
     assert_eq!(body.plain, "Friday at noon?\nAt the usual place.");
+}
+
+#[test]
+fn a_draft_is_found_by_how_large_its_files_are_and_what_they_are_called() {
+    let mut store = store();
+    let video = Draft { files: vec![file("site-visit.mov", &vec![0; 3 << 20])], ..draft(&store, "D-1") };
+    let id = store.save_draft(video, None, fixture::stamp(at(60))).unwrap();
+    let find = |input: &str| {
+        let (query, bodies) = (SearchQuery::parse(input), BodyHits::default());
+        store.search(&query, Scope::AllMail, at(100), &TimeZone::UTC, &bodies, ServerHits::default())
+    };
+    assert_eq!(find("larger:2M in:drafts"), [id]);
+    assert_eq!(find("site-visit in:drafts"), [id]);
+    assert!(find("larger:4M in:drafts").is_empty());
 }
 
 #[test]

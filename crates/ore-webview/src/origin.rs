@@ -60,6 +60,14 @@ impl Origin {
         format!("{}{PICTURE}{}", self.base, id.0)
     }
 
+    /// The picture whose address `address` is; `None` for any other.
+    pub fn pictured(self, address: &str) -> Option<SourceId> {
+        match route("GET", address.strip_prefix(self.base)?)? {
+            Route::Picture(id) => Some(id),
+            Route::Page => None,
+        }
+    }
+
     /// The policy the page is served under: its styles are its own and its pictures come from
     /// Ore; nothing else loads, runs, sends or is framed, and no address is read against another.
     pub fn policy(self) -> String {

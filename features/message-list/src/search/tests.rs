@@ -37,8 +37,9 @@ fn a_query_shows_its_results_once_its_bodies_are_found() {
     let found = search.shown().expect("its results");
     assert!(!search.is_finding());
     assert_eq!(found.found_at, Some(7));
-    assert_eq!(found.marks.body, ["budget"]);
-    assert_eq!(found.marks.sender, ["budget", "ploy"]);
+    let marked = |words: &[Needle]| words.iter().map(|word| word.text().to_owned()).collect::<Vec<_>>();
+    assert_eq!(marked(&found.marks.body), ["budget"]);
+    assert_eq!(marked(&found.marks.sender), ["budget", "ploy"]);
 }
 
 #[test]

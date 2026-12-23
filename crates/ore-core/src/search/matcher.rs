@@ -56,14 +56,16 @@ impl Matcher {
     ///
     /// [`MailStore::stands`]: crate::MailStore::stands
     pub fn matches(&self, message: &Message, bodies: &dyn BodyIndex) -> bool {
-        self.admits(message)
-            && (message.size.is_some() || !self.weighs())
-            && self.finds(&Document::new(message, bodies))
+        self.admits(message) && self.weighs_enough(message) && self.finds(&Document::new(message, bodies))
     }
 
-    /// Whether the query asks how large mail is (`larger:`, `smaller:`).
-    fn weighs(&self) -> bool {
-        self.larger.is_some() || self.smaller.is_some()
+    /// Whether `message` is known to be of the size asked for. One of no known size, as a draft's
+    /// and what a server doesn't say, is at least as large as the files it carries.
+    fn weighs_enough(&self, message: &Message) -> bool {
+        let files = || message.attachments.listed().iter().map(|file| file.size).sum();
+        let (least, most) = (message.size.unwrap_or_else(files), message.size);
+        self.larger.is_none_or(|larger| least > larger)
+            && self.smaller.is_none_or(|smaller| most.is_some_and(|most| most < smaller))
     }
 
     /// Whether the query's words are in `document`, whatever it is: every group has a term whose
@@ -109,6 +111,17 @@ fn groups(query: &SearchQuery) -> Vec<Vec<Compiled>> {
         .iter()
         .map(|group| group.iter().filter_map(|t| compile(t, short_words_count)).collect::<Vec<_>>())
         .filter(|group| !group.is_empty())
+        .collect()
+}
+
+/// The words and phrases of `query` a result marks in `field`, as they are looked for there.
+pub(super) fn shown_words(query: &SearchQuery, field: Field) -> Vec<Needle> {
+    query
+        .terms()
+        .filter(|term| !term.negated && (term.field == Field::Any || term.field == field))
+        .filter_map(|term| compile(term, false))
+        .flat_map(|term| term.needles)
+        .filter(|needle| needle.text().chars().count() > 1)
         .collect()
 }
 
@@ -181,7 +194,9 @@ impl Part {
     fn of(field: Field) -> &'static [Part] {
         use Held::*;
         match field {
-            Field::Any => &[Part::Held(Subject), Part::Held(Sender), Part::Held(Recipients), Part::Body],
+            Field::Any => {
+                &[Part::Held(Subject), Part::Held(Sender), Part::Held(Recipients), Part::Held(Files), Part::Body]
+            }
             Field::From => &[Part::Held(Sender)],
             Field::To => &[Part::Held(Recipients)],
             Field::Cc => &[Part::Held(Copied)],

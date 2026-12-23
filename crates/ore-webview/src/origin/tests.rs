@@ -38,6 +38,16 @@ fn the_page_and_each_picture_are_found_and_nothing_else_is() {
 }
 
 #[test]
+fn a_picture_is_known_by_the_address_it_was_given() {
+    for origin in [WEBKIT, WEBVIEW2] {
+        assert_eq!(origin.pictured(&origin.picture(SourceId(7))), Some(SourceId(7)), "{origin:?}");
+        for elsewhere in [origin.page(), "https://shop.example/picture/7".to_owned(), "/picture/7".to_owned()] {
+            assert_eq!(origin.pictured(&elsewhere), None, "{elsewhere}");
+        }
+    }
+}
+
+#[test]
 fn the_page_loads_pictures_only_from_ore_and_nothing_else_at_all() {
     for (origin, source) in [(WEBKIT, "ore-mail:"), (WEBVIEW2, "https://ore-mail.localhost")] {
         let policy = origin.policy();
