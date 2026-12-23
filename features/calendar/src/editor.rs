@@ -28,6 +28,7 @@ use ore_calendar::draft::{Draft, GuestError};
 use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::repeat::CustomRepeat;
+use ore_core::single_line;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, DateFieldState, Dialog, IconButton, IconButtonVariant, TimeFieldState};
@@ -195,8 +196,39 @@ impl Editor {
         self.fields.show(&self.draft, zone);
     }
 
-    /// Hands the draft the start or end the person set in its fields, when it differs from the
-    /// draft's: a date or time typed and not yet committed by leaving its field counts too.
+    /// Hands the draft what the person wrote in `field`; the guests there wait to be added.
+    fn take_words(&mut self, field: Field, zone: &TimeZone) {
+        let words = self.fields.edit(field).text.clone();
+        self.change(zone, |draft| match field {
+            // However a break got into it, a title is on one line.
+            Field::Title => draft.set_title(single_line(&words)),
+            Field::Location => draft.set_location(words),
+            Field::Notes => draft.set_notes(words),
+            Field::Decline => draft.set_decline_message(words),
+            Field::Place => draft.set_place_name(words),
+            Field::Guests => {}
+        });
+    }
+
+    /// Hands the draft what its fields show and it doesn't have yet: a word an input method is still
+    /// composing, a date or a time typed whose field is not yet left.
+    fn take_all(&mut self, zone: &TimeZone) {
+        for field in Field::ALL {
+            if self.fields.edit_mut(field).finish_composition() {
+                self.take_words(field, zone);
+            }
+        }
+        self.take_times(zone);
+    }
+
+    /// Hands the draft the start and the end as their fields show them.
+    fn take_times(&mut self, zone: &TimeZone) {
+        self.take_time(Bound::Start, zone);
+        self.take_time(Bound::End, zone);
+    }
+
+    /// Hands the draft the start or end the person set in its fields, when they show otherwise than
+    /// the draft: a date or time typed and not yet committed by leaving its field counts too.
     fn take_time(&mut self, bound: Bound, zone: &TimeZone) {
         let all_day = self.draft.event().time.is_all_day();
         let fields = self.fields.bound(bound);
@@ -398,6 +430,10 @@ enum Field {
     Place,
 }
 
+impl Field {
+    const ALL: [Self; 6] = [Self::Title, Self::Location, Self::Notes, Self::Guests, Self::Decline, Self::Place];
+}
+
 /// The start or the end of the event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bound {
@@ -518,9 +554,7 @@ pub(crate) fn close<H: CalendarHost>(host: &mut H) {
 /// is made. False when there is nothing to save.
 pub(crate) fn save<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     edit(host, |editor, host| {
-        let zone = host.calendar_half().zone();
-        editor.take_time(Bound::Start, zone);
-        editor.take_time(Bound::End, zone);
+        editor.take_all(host.calendar_half().zone());
         guests::add_typed(editor, host);
     });
     let Some(editor) = host.calendar_half().editor.editor() else { return false };

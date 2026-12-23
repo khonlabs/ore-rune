@@ -193,6 +193,17 @@ fn saving_with_a_guest_that_isnt_an_address_out_of_sight_goes_to_the_field_that_
 }
 
 #[test]
+fn a_word_still_being_composed_is_saved_as_the_person_saw_it() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    press(&mut rt, Key::Text("Lunch ".to_owned()));
+    rt.ime(rune::Ime::Preedit("ขนมจีน".to_owned(), None, Vec::new()));
+    settle(&mut rt);
+    assert!(save(&mut rt));
+    assert!(wednesday(&rt).contains(&"Lunch ขนมจีน".to_owned()), "{:?}", wednesday(&rt));
+}
+
+#[test]
 fn guests_typed_and_not_yet_added_join_as_it_saves() {
     let mut rt = window(host(Kind::Week));
     act(&mut rt, actions::new_event);
@@ -210,6 +221,22 @@ fn guests_typed_and_not_yet_added_join_as_it_saves() {
     let planning = rt.state.store.occurrences(window, &TimeZone::UTC);
     let planning = planning.iter().find(|occurrence| occurrence.event.title == "Planning").unwrap();
     assert!(planning.event.attendees.iter().any(|guest| guest.email == "mika@ore.example"));
+}
+
+#[test]
+fn lines_pasted_into_a_field_of_one_line_keep_their_words_apart() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    rt.paste("Quarterly review\r\nทีมผลิตภัณฑ์\n");
+    click(&mut rt, &key("location"));
+    rt.paste("Siam Paragon\nBangkok");
+    click(&mut rt, &key("guests-field"));
+    rt.paste("ann@ore.example\nBo Lee <bo@ore.example>\ncy@ore.example");
+    press(&mut rt, Key::Enter);
+    let event = draft(&rt).unwrap().event();
+    assert_eq!((event.title.as_str(), event.location.as_str()), ("Quarterly review ทีมผลิตภัณฑ์", "Siam Paragon Bangkok"));
+    let guests: Vec<&str> = event.guests().map(|guest| guest.email.as_str()).collect();
+    assert_eq!(guests, ["ann@ore.example", "bo@ore.example", "cy@ore.example"]);
 }
 
 #[test]

@@ -11,7 +11,7 @@ use ore_ui::{icons, space};
 use rune::{AutoComplete, El, Tx, col, row, text};
 use rune_kit::{Checkbox, IconButton, IconButtonVariant, Kit, State, TextInput};
 
-use super::sections::{Sections, section as titled};
+use super::sections::{Sections, paste, section as titled, take};
 use super::{Editor, Field, KEY, edit, find_time, suggestions};
 use crate::CalendarHost;
 use crate::actions::address;
@@ -56,10 +56,8 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
             .auto_complete(AutoComplete::List)
             .active_descendant(suggestions::active_row(editor))
             .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Guests))
-            .on_change(|host: &mut H, _: &mut Tx| {
-                edit(host, |editor, _| editor.guest_error = None);
-                suggestions::suggest(host);
-            })
+            .on_change(|host: &mut H, _: &mut Tx| take(host, Field::Guests))
+            .on_input_paste(|host: &mut H, content, _: &mut Tx| paste(host, Field::Guests, content.text()))
             .on_key(suggestions::key::<H>)
             .on_submit(|host: &mut H, _: &mut Tx| edit(host, add_typed))
             .build(k)
