@@ -469,13 +469,12 @@ fn pick_in_turn<H: CalendarHost>(host: &mut H, steps: isize, tx: &mut Tx) -> boo
 /// show in its place, or the year shows no day's events beside it.
 fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, String)> {
     let half = host.calendar_half();
-    let (browsing, zone) = (half.browsing(), half.zone());
+    let browsing = half.browsing();
     let page = browsing.page();
     let shown = half.shown.borrow();
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
-    let id = drawn.step_from(browsing.picked(), steps, page.days(), zone, |id| shown.place(page, id).is_some())?;
-    let key = shown.place(page, &id)?.key.clone();
-    Some((id, key))
+    let id = drawn.step_from(browsing.picked(), steps, shown.ids(page))?;
+    Some((id.clone(), shown.place(page, id)?.key.clone()))
 }
 
 /// Shows the details of the event picked, while they don't show, scrolling the event into view

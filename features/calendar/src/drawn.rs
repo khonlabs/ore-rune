@@ -3,7 +3,7 @@
 //! day and week views write under the date rather than draw as an event. The keyboard goes through
 //! the events in the order the days list them.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -23,14 +23,16 @@ pub(crate) struct Drawn {
     pub timed: Vec<Vec<Occurrence>>,
     /// Where the person works each day, by the day's place on the page.
     pub places: Vec<Option<WorkPlace>>,
+    /// The place of each event in the order the keyboard goes through them: day by day, as each day
+    /// lists them ([`Drawn::of_day`]), one on several days on its first.
+    order: HashMap<EventId, usize>,
 }
 
 impl Drawn {
     /// `occurrences` sorted out for the page of `days` (in order), read in `zone`. Declined events
     /// stay only while the person shows them.
     pub(crate) fn new(occurrences: &[Occurrence], days: &[Date], zone: &TimeZone, declined: bool) -> Self {
-        let mut drawn =
-            Self { spanning: Vec::new(), timed: vec![Vec::new(); days.len()], places: vec![None; days.len()] };
+        let mut drawn = Self { timed: vec![Vec::new(); days.len()], places: vec![None; days.len()], ..Self::default() };
         for occurrence in occurrences {
             let on = page_days(days, days_of(&occurrence.time, zone));
             match &occurrence.event.kind {
@@ -38,6 +40,13 @@ impl Drawn {
                 _ if !is_event(occurrence, declined) => {}
                 _ if is_spanning(&occurrence.time, zone) => drawn.spanning.push(occurrence.clone()),
                 _ => on.for_each(|day| drawn.timed[day].push(occurrence.clone())),
+            }
+        }
+        for (place, &day) in days.iter().enumerate() {
+            let ids: Vec<EventId> = drawn.of_day(place, day, zone).into_iter().map(Occurrence::id).collect();
+            for id in ids {
+                let next = drawn.order.len();
+                drawn.order.entry(id).or_insert(next);
             }
         }
         drawn
@@ -61,39 +70,23 @@ impl Drawn {
         events
     }
 
-    /// The event `steps` on (back, when negative) from `picked` among the page's that `shown` says
-    /// were drawn, in the order the keyboard goes through them ([`Drawn::in_order`]): with none of
-    /// them picked, the first, or the last going back. None past either end.
-    pub(crate) fn step_from(
+    /// The event `steps` on (back, when negative) from `picked` among `shown`, those of the page's
+    /// that were drawn, in the order the keyboard goes through them: with none of them picked, the
+    /// first, or the last going back. None past either end.
+    pub(crate) fn step_from<'a>(
         &self,
         picked: Option<&EventId>,
         steps: isize,
-        days: &[Date],
-        zone: &TimeZone,
-        shown: impl Fn(&EventId) -> bool,
-    ) -> Option<EventId> {
-        let order: Vec<EventId> = self.in_order(days, zone).into_iter().filter(|id| shown(id)).collect();
-        let next = match picked.and_then(|picked| order.iter().position(|id| id == picked)) {
+        shown: impl Iterator<Item = &'a EventId>,
+    ) -> Option<&'a EventId> {
+        let mut shown: Vec<(usize, &EventId)> = shown.filter_map(|id| Some((*self.order.get(id)?, id))).collect();
+        shown.sort_unstable_by_key(|&(place, _)| place);
+        let next = match picked.and_then(|picked| shown.iter().position(|&(_, id)| id == picked)) {
             Some(at) => at.checked_add_signed(steps)?,
-            None if steps < 0 => order.len().checked_sub(1)?,
+            None if steps < 0 => shown.len().checked_sub(1)?,
             None => 0,
         };
-        order.into_iter().nth(next)
-    }
-
-    /// The page's events, each once, day by day of `days` as each day lists them ([`Drawn::of_day`]).
-    fn in_order(&self, days: &[Date], zone: &TimeZone) -> Vec<EventId> {
-        let mut seen = HashSet::new();
-        let mut order = Vec::new();
-        for (place, &day) in days.iter().enumerate() {
-            for occurrence in self.of_day(place, day, zone) {
-                let id = occurrence.id();
-                if seen.insert(id.clone()) {
-                    order.push(id);
-                }
-            }
-        }
-        order
+        shown.get(next).map(|&(_, id)| id)
     }
 }
 
