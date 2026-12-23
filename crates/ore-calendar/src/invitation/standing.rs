@@ -1,5 +1,7 @@
 //! Where an invitation in mail stands on the person's calendars: their copy of its event, which an
-//! answer goes to, and what else of theirs happens at the same time.
+//! answer goes to, when that happens now, and what else of theirs happens at the same time. Mail
+//! stays as it was sent, so an older invitation than the last one says a time the event has moved
+//! from; the calendar's is the time an answer is for.
 //!
 //! The person's copy is the one on one of their own calendars, each account's primary one, where
 //! invitations land: a copy on someone else's calendar they only see answers for that someone, if
@@ -16,13 +18,18 @@ use crate::event::{Event, EventId, Response, Series};
 use crate::occurrence::Occurrence;
 use crate::permissions::Permissions;
 use crate::store::CalendarStore;
+use crate::time::{EventTime, InstanceStart, instant};
 
 /// An invitation as the person's calendars see it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
     pub event: OnCalendar,
-    /// Their other timed events at the invitation's time that take it, in the order a day shows
-    /// them: what they'd have to miss to come. None for an all-day invitation or one called off.
+    /// When it happens on their calendar, where that is another time than the invitation says:
+    /// moved since, a time a guest proposes, or an update the calendar hasn't had yet.
+    pub moved: Option<EventTime>,
+    /// Their other timed events that take its time (their calendar's, once it is there), in the
+    /// order a day shows them: what they'd have to miss to come. None for an all-day event or one
+    /// called off.
     pub clashes: Vec<Occurrence>,
 }
 
@@ -43,11 +50,25 @@ impl Invitation {
     /// Where it stands on the calendars in `store`, for whoever got it through `account`; all-day
     /// days and clashes read in `display`, the person's zone.
     pub fn standing(&self, store: &CalendarStore, account: AccountId, display: &TimeZone) -> Standing {
-        Standing { event: self.on_calendar(store, account), clashes: self.clashes(store, display) }
+        let copy = self.copy(store, account);
+        let time = copy.as_ref().map_or(&self.time, |copy| &copy.time);
+        Standing {
+            event: self.on_calendar(store, copy.as_ref()),
+            moved: (!self.cancelled && !self.is_at(time, display)).then(|| time.clone()),
+            clashes: self.clashes(store, time, display),
+        }
     }
 
-    fn on_calendar(&self, store: &CalendarStore, account: AccountId) -> OnCalendar {
-        let Some(copy) = self.copy(store, account) else { return OnCalendar::Missing };
+    /// Whether `time` is when it says its event happens. One that says no end says nothing of it.
+    fn is_at(&self, time: &EventTime, display: &TimeZone) -> bool {
+        let [ours, theirs] = [&self.time, time].map(|time| time.window(display));
+        self.time.is_all_day() == time.is_all_day()
+            && ours.start == theirs.start
+            && (ours.end == theirs.end || ours.end == ours.start)
+    }
+
+    fn on_calendar(&self, store: &CalendarStore, copy: Option<&Occurrence>) -> OnCalendar {
+        let Some(copy) = copy else { return OnCalendar::Missing };
         let id = copy.id();
         let target = if self.is_series() { id.whole() } else { id };
         let may_answer =
@@ -95,17 +116,36 @@ impl Invitation {
         match (self.instance, &copy.series) {
             // Invited to one instance alone, which the calendar keeps as an event of its own.
             (Some(_), Series::Single) | (None, Series::Single | Series::Recurring(_)) => store.occurrence(&whole),
-            (Some(start), _) => store.occurrence(&EventId { instance: Some(start), ..whole }),
+            (Some(start), _) => {
+                let instance = |start| store.occurrence(&EventId { instance: Some(start), ..whole.clone() });
+                instance(start).or_else(|| instance(self.as_counted_in(&store.occurrence(&whole)?.time, start)?))
+            }
             (None, Series::Instance { .. }) => None,
         }
     }
 
-    /// The person's own events that take the time it asks for, besides its own copies.
-    fn clashes(&self, store: &CalendarStore, display: &TimeZone) -> Vec<Occurrence> {
-        if self.cancelled || self.time.is_all_day() {
+    /// The instance `start` names in a series first at `first` when it names it in the other way
+    /// than the series counts: the one that day, for a series at a time of day, or on the day it
+    /// starts, for one of whole days. None when it names it in the series' own way.
+    fn as_counted_in(&self, first: &EventTime, start: InstanceStart) -> Option<InstanceStart> {
+        match (start, first) {
+            (InstanceStart::Day(day), EventTime::Timed { start: first, .. }) => {
+                let local = day.to_datetime(self.zone.to_datetime(*first).time());
+                Some(InstanceStart::At(instant(local, &self.zone)))
+            }
+            (InstanceStart::At(at), EventTime::AllDay { .. }) => {
+                Some(InstanceStart::Day(self.zone.to_datetime(at).date()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The person's own events that take `time`, when it happens, besides its own copies.
+    fn clashes(&self, store: &CalendarStore, time: &EventTime, display: &TimeZone) -> Vec<Occurrence> {
+        if self.cancelled || time.is_all_day() {
             return Vec::new();
         }
-        let window = self.time.window(display);
+        let window = time.window(display);
         store
             .own_occurrences(window, display)
             .into_iter()

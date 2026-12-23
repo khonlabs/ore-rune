@@ -147,6 +147,23 @@ fn one_the_calendars_dont_show_awaits_its_account_once_and_stands_anew_when_they
 }
 
 #[test]
+fn one_the_calendars_show_at_another_time_awaits_its_account_and_says_when_that_is() {
+    let mut setup = setup();
+    let start: Timestamp = "2026-12-09T07:00:00Z".parse().unwrap();
+    let wednesday = EventTime::timed(start, start + SignedDuration::from_hours(1), Some("Asia/Bangkok"));
+    setup.put(vec![Event { time: wednesday.clone(), ..offsite_copy() }]);
+    setup.arrive(Some(OFFSITE.as_bytes()));
+    setup.settle();
+    let moved = |setup: &Setup| setup.invitations.invited(MESSAGE).unwrap().standing.moved.clone();
+    assert_eq!(moved(&setup), Some(wednesday));
+    assert_eq!(setup.invitations.take_awaited(), [ACCOUNT], "the mail may be the newer of the two");
+
+    setup.put(vec![offsite_copy()]);
+    assert!(setup.refresh(true));
+    assert_eq!(moved(&setup), None, "the calendar caught up");
+}
+
+#[test]
 fn a_cancellation_awaits_nothing() {
     let mut setup = setup();
     let cancelled = OFFSITE.replace("METHOD:REQUEST", "METHOD:CANCEL");

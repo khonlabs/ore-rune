@@ -51,7 +51,7 @@ fn on_calendar() -> EventId {
 }
 
 fn standing(event: OnCalendar) -> Standing {
-    Standing { event, clashes: Vec::new() }
+    Standing { event, moved: None, clashes: Vec::new() }
 }
 
 /// An event of the person's own called `title`, at the offsite's time.
@@ -121,6 +121,30 @@ fn an_invitation_shows_above_the_message_what_when_where_and_who_organizes_it() 
 }
 
 #[test]
+fn an_event_moved_since_the_mail_says_when_the_calendar_has_it() {
+    let answerable = OnCalendar::Answerable { answer: Response::Accepted, target: on_calendar() };
+    let start: Timestamp = "2026-12-09T07:00:00Z".parse().unwrap();
+    let wednesday = EventTime::timed(start, start + SignedDuration::from_hours(1), Some("Asia/Bangkok"));
+    let moved = Standing { moved: Some(wednesday), ..standing(answerable.clone()) };
+    let (rt, open) = carrying(offsite(), moved);
+    let when = text_of(&rt, &card_key(open, "when")).unwrap();
+    assert!(when.ends_with("10:00 – 11:00"), "what the mail says: {when}");
+    let now = text_of(&rt, &card_key(open, "moved")).unwrap();
+    assert!(now.starts_with("On your calendar: Wednesday 9 December") && now.ends_with("14:00 – 15:00"), "{now}");
+
+    let (rt, open) = carrying(offsite(), standing(answerable));
+    assert!(!shown(&rt, &card_key(open, "moved")));
+}
+
+#[test]
+fn a_file_of_more_events_says_how_many_more() {
+    let (rt, open) = carrying(offsite(), standing(OnCalendar::Missing));
+    assert!(!shown(&rt, &card_key(open, "others")));
+    let (rt, open) = carrying(Invitation { others: 1, ..offsite() }, standing(OnCalendar::Missing));
+    assert_eq!(text_of(&rt, &card_key(open, "others")).as_deref(), Some("1 more event in this file"));
+}
+
+#[test]
 fn a_message_without_an_invitation_shows_no_card() {
     let (mut rt, open) = carrying(offsite(), standing(OnCalendar::Missing));
     rt.update(|host, _| {
@@ -145,9 +169,9 @@ fn going_answers_the_invitation_on_the_persons_calendar() {
 }
 
 #[test]
-fn an_invitation_not_on_the_calendar_yet_says_so_and_one_the_person_may_not_answer_offers_nothing() {
+fn an_invitation_not_on_the_calendar_says_so_and_one_the_person_may_not_answer_offers_nothing() {
     let (mut rt, open) = carrying(offsite(), standing(OnCalendar::Missing));
-    assert_eq!(text_of(&rt, &card_key(open, "missing")).as_deref(), Some("Not on your calendar yet"));
+    assert_eq!(text_of(&rt, &card_key(open, "missing")).as_deref(), Some("Not on your calendar"));
     assert!(!shown(&rt, &card_key(open, "going")));
 
     rt.update(|host, _| {
@@ -220,4 +244,9 @@ fn headlines_say_what_the_invitation_tells_of_its_event() {
     assert_eq!(headline_words(&invitation), "Offsite");
     invitation.method = Method::Counter;
     assert_eq!(headline_words(&invitation), "ploy@ore.example proposes another time: Offsite");
+    let mika = Attendee { organizer: true, ..Attendee::new("mika@ore.example") };
+    invitation.attendees.insert(0, mika);
+    assert_eq!(headline_words(&invitation), "ploy@ore.example proposes another time: Offsite", "not who it goes to");
+    invitation.method = Method::DeclineCounter;
+    assert_eq!(headline_words(&invitation), "New time declined: Offsite");
 }

@@ -5,8 +5,8 @@
 //! its body: its calendar file from the disk, then read as an [`Invitation`] in the person's zone on
 //! a worker, as a file can be as large as [`LARGEST_INVITATION`](ore_core::LARGEST_INVITATION).
 //! Where it stands on their calendars ([`Invitation::standing`]) is worked out as it is read, and
-//! again whenever the calendars change; one their calendars don't show yet has its account's read
-//! again, once ([`take_awaited`](Invitations::take_awaited)). What the reader no longer keeps the
+//! again whenever the calendars change; one their calendars don't show, or show at another time, has
+//! its account's read again, once ([`take_awaited`](Invitations::take_awaited)). What the reader no longer keeps the
 //! body of is let go; when the person chooses another zone, every invitation is read again in it.
 
 use std::collections::HashMap;
@@ -27,7 +27,7 @@ pub(crate) struct Invitations {
     reader: Workers<Unread, Read>,
     /// The zone they are read in: the person's.
     zone: TimeZone,
-    /// The accounts whose calendars don't show an invitation read since the last look.
+    /// The accounts whose calendars don't show an invitation read since the last look as it says.
     awaited: Vec<AccountId>,
 }
 
@@ -154,8 +154,8 @@ impl Invitations {
         }
     }
 
-    /// The accounts whose calendars don't show an invitation read since the last look, once each:
-    /// to read them again, as it may have come since.
+    /// The accounts whose calendars don't show an invitation read since the last look as it says,
+    /// once each: to read them again, as it may have come since.
     pub(crate) fn take_awaited(&mut self) -> Vec<AccountId> {
         std::mem::take(&mut self.awaited)
     }
@@ -178,7 +178,7 @@ impl Invitations {
 
     /// Keeps `invitation`, read from `message`'s calendar file, with where it stands on the
     /// `calendars`; its account's are awaited when it asks the person to come and they don't show
-    /// it yet. True when it shows.
+    /// it, or show it at another time. True when it shows.
     fn show(
         &mut self,
         message: MessageId,
@@ -192,7 +192,8 @@ impl Invitations {
         };
         let standing = invitation.standing(calendars, account, &self.zone);
         let asks = invitation.method == Method::Request && !invitation.cancelled;
-        if asks && standing.event == OnCalendar::Missing && !self.awaited.contains(&account) {
+        let shows_as_asked = standing.event != OnCalendar::Missing && standing.moved.is_none();
+        if asks && !shows_as_asked && !self.awaited.contains(&account) {
             self.awaited.push(account);
         }
         let shown = Shown { invitation, account, standing, revision: calendars.revision() };

@@ -114,15 +114,16 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     บอกว่า `X-MICROSOFT-CDO-ALLDAYEVENT:TRUE` คือทั้งวัน. `zone` คือที่ที่ series นับวัน (นิยามเองก็ได้) เพราะ `EventTime` จำได้แค่
     ชื่อ IANA; `others` นับ event อื่นในไฟล์เดียวกัน (ตั๋วไป–กลับ) ไม่นับ instance ที่แก้แยกของ series เดียวกัน
   - `Invitation::reply` เขียน iTIP REPLY สำหรับส่งคำตอบทางเมลให้ปฏิทินที่รับคำตอบแบบนั้น
-  - `Invitation::standing(store, account, display)` → `Standing { event, clashes }` คือคำเชิญอยู่ตรงไหนบนปฏิทินของผู้ใช้.
+  - `Invitation::standing(store, account, display)` → `Standing { event, moved, clashes }` คือคำเชิญอยู่ตรงไหนบนปฏิทินของผู้ใช้.
     `event: OnCalendar::{Missing, Answerable { answer, target }, Held(id)}`: สำเนาหาด้วย UID **เฉพาะบนปฏิทิน primary** (ของ
     ผู้ใช้เอง: ปฏิทินของเพื่อนร่วมงานที่แชร์มาไม่ใช่ที่ตอบได้) และ**organizer ต้องตรงกัน** (`same_email`; สำเนาที่ไม่มี organizer
     คือของผู้ใช้เอง) — เมลจากใครก็ใส่ UID ของประชุมจริงได้ คำตอบจากการ์ดจึงไม่ไปถึง event ของคนอื่น; เลือกของ account ที่เมลมาถึง
     ก่อน แล้วที่ผู้ใช้เป็นแขก; instance หาผ่าน
-    `occurrence` (instance ที่ series ไม่สร้างจริง = `Missing`); `target` คือทั้ง series เมื่อคำเชิญเป็นของ series
+    `occurrence` (instance ที่ series ไม่สร้างจริง = `Missing`; RECURRENCE-ID เป็นวันของ series ที่มีเวลา หรือกลับกัน ก็หาเจอ); `target` คือทั้ง series เมื่อคำเชิญเป็นของ series
     (`is_series`); ตอบได้เมื่อ `Permissions::of(..).respond` ไม่งั้น `Held` (ผู้ใช้จัดเอง, ปฏิทินอ่านได้อย่างเดียว).
-    `clashes` = event ของผู้ใช้เอง (`own_occurrences`) ที่มีเวลา ไม่ว่าง (`takes_time`) UID อื่น และทับเวลาจริง ๆ; คำเชิญทั้งวัน
-    หรือที่ยกเลิกไม่มี
+    `moved` = เวลาบนปฏิทินเมื่อไม่ตรงกับที่เมลบอก: เมลเก่าไม่เปลี่ยนตาม event และคำตอบไปถึง event ตามที่ปฏิทินมี จึงต้องบอกเวลานั้น
+    (บอกแค่ว่าต่าง ไม่บอกว่าฝั่งไหนใหม่กว่า: Ore ไม่ได้เก็บ `sequence` ของ event ที่ Google ให้มา). `clashes` = event ของผู้ใช้เอง (`own_occurrences`) ที่มีเวลา ไม่ว่าง
+    (`takes_time`) UID อื่น และทับเวลาบนปฏิทินนั้น (หรือเวลาในเมลเมื่อปฏิทินไม่มี); event ทั้งวันหรือที่ยกเลิกไม่มี
 - **คำของ event** (`words`, `describe`) — `words::when` ("Tuesday 8 December · 09:00 – 09:15"), `range`, `days` และ
   `ANSWERS` (Yes / Maybe / No) ที่รายละเอียดของปฏิทินและการ์ดในเมลใช้ร่วม; `describe::repeats(event)` และ
   `describe::invitation_repeats(invitation)` บอกการซ้ำด้วยกฎเดียวกัน (zone ของ event เองก่อน). ประโยคต้องจริงกับ instance ที่กฎสร้าง
