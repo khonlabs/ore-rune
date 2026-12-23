@@ -72,6 +72,7 @@ impl MailStore {
         }
         let mut messages = saved.messages;
         messages.sort_by_key(|(id, _)| *id);
+        store.messages.reserve(messages.len());
         for (id, message) in messages {
             if store.messages.contains_key(&id) {
                 return Err(StoreError::DuplicateMessage(id));

@@ -31,6 +31,8 @@ struct Thread {
     hint: Option<Arc<str>>,
     members: Vec<MessageId>,
     tokens: Vec<Token>,
+    /// Whether two of them may have one `Message-ID`.
+    may_hold_copies: bool,
 }
 
 /// What a message says of the conversation it belongs to.
@@ -131,6 +133,7 @@ impl Threads {
         }
 
         let comes_first = own.as_ref().is_some_and(|own| !names.carriers.contains_key(own));
+        let may_be_a_copy = message.message_id.is_some() && !comes_first;
         if let Some(own) = &own {
             names.carriers.entry(Arc::clone(own)).or_default().push(id);
         }
@@ -153,6 +156,7 @@ impl Threads {
                 thread.hint = hint;
             }
             thread.members.push(id);
+            thread.may_hold_copies |= may_be_a_copy;
         }
         for token in tokens {
             let is_own = matches!((&token, &own), (Token::MessageId(id), Some(own)) if id == own);
@@ -209,6 +213,12 @@ impl Threads {
         self.threads.get(&thread).map_or(&[], |t| t.members.as_slice())
     }
 
+    /// Whether two messages of `thread` may have one `Message-ID`: a conversation where none came under
+    /// one that another had holds no copies, and needn't be looked through for them.
+    pub fn may_hold_copies(&self, thread: ThreadId) -> bool {
+        self.threads.get(&thread).is_some_and(|thread| thread.may_hold_copies)
+    }
+
     /// `account`'s messages whose `Message-ID` is `message_id`, junk's left out.
     pub fn carriers(&self, account: AccountId, message_id: &str) -> &[MessageId] {
         let carriers = self.names.get(&account).map(|names| &names.carriers);
@@ -218,7 +228,8 @@ impl Threads {
     fn open(&mut self, account: AccountId, subject: String, hint: Option<Arc<str>>) -> ThreadId {
         self.next += 1;
         let id = ThreadId(self.next);
-        self.threads.insert(id, Thread { account, subject, hint, members: Vec::new(), tokens: Vec::new() });
+        let thread = Thread { account, subject, hint, members: Vec::new(), tokens: Vec::new(), may_hold_copies: false };
+        self.threads.insert(id, thread);
         id
     }
 
@@ -232,6 +243,7 @@ impl Threads {
         names.threads.extend(loser.tokens.iter().map(|token| (token.clone(), into)));
         if let Some(winner) = self.threads.get_mut(&into) {
             winner.members.extend(&loser.members);
+            winner.may_hold_copies |= loser.may_hold_copies;
             winner.tokens.extend(loser.tokens);
             if winner.hint.is_none() {
                 winner.hint = loser.hint;
@@ -288,6 +300,8 @@ pub(crate) fn same_message_id(a: &str, b: &str) -> bool {
 /// prefixes (`Re:`, `RE[2]:`, `Fwd:`, `AW:`…) dropped, whitespace runs made one space, any case.
 pub fn base_subject(subject: &str) -> String {
     const PREFIXES: &[&str] = &["re", "fw", "fwd", "aw", "wg", "sv", "vs", "antw", "tr", "rif", "res"];
+    /// A prefix ends before this many characters, whatever number it carries.
+    const LONGEST: usize = 12;
     let mut rest = subject;
     loop {
         rest = rest.trim_start();
@@ -297,18 +311,24 @@ pub fn base_subject(subject: &str) -> String {
             rest = &rest[close + 1..];
             continue;
         }
-        let head: String = rest.chars().take(12).collect();
-        let Some(colon) = head.find(':') else { break };
-        let word = head[..colon].to_lowercase();
-        let stem_len = word.find(|c: char| !c.is_alphabetic()).unwrap_or(word.len());
-        let (stem, counter) = word.split_at(stem_len);
-        let is_counter = counter.is_empty() || counter.starts_with('[') || counter.starts_with('(');
-        if !PREFIXES.contains(&stem) || !is_counter {
+        let Some((word, after)) = rest.split_once(':').filter(|(word, _)| word.chars().count() < LONGEST) else {
+            break;
+        };
+        let (stem, counter) = word.split_at(word.find(|c: char| !c.is_alphabetic()).unwrap_or(word.len()));
+        let is_counter = counter.is_empty() || counter.starts_with(['[', '(']);
+        if !is_counter || !PREFIXES.iter().any(|prefix| stem.eq_ignore_ascii_case(prefix)) {
             break;
         }
-        rest = &rest[colon + 1..];
+        rest = after;
     }
-    rest.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    let mut base = String::with_capacity(rest.len());
+    for word in rest.split_whitespace() {
+        if !base.is_empty() {
+            base.push(' ');
+        }
+        base.push_str(word);
+    }
+    base.to_lowercase()
 }
 
 /// Whether two base subjects name one conversation: the same, or one extends the other with words

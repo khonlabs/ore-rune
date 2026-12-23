@@ -7,7 +7,7 @@ sources:
 
 # สำเนาของข้อความเดียวกันและ list แบบ conversation (`store/copies`, `MailStore::gather`)
 
-เกี่ยวข้อง: [จัดการเมล](triage.md), [Conversation](conversation.md)
+เกี่ยวข้อง: [จัดการเมล](triage.md), [Conversation](conversation.md), [ความเร็ว](../tooling/speed.md)
 
 - **สำเนาของข้อความเดียวกัน (`store/copies.rs`, `Copies`)** — ข้อความเดียวอาจมีหลายฉบับใน account เดียว: ส่งถึงผู้ใช้และถึง
   list ที่เขาเป็นสมาชิก (เช่น Google Groups) มันมาตรงจากผู้ส่งหนึ่งฉบับ และมาจาก list อีกฉบับ (Message-ID เดียวกัน, มี `List-Id`,

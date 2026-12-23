@@ -16,26 +16,30 @@
 //! still theirs. The copy shown is never the list's while the author's own is at hand, so a copy
 //! that only says it came through a list can hide nothing but itself.
 
-use std::collections::HashMap;
-
+use foldhash::HashMap;
 use jiff::Timestamp;
 
 use crate::address::same_email;
 use crate::{MailStore, Message, MessageId, ThreadId, normalize_message_id};
 
 /// The copies of one message at hand: one or more.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Copies {
+#[derive(Clone, Debug)]
+pub(super) struct Copies<'a> {
     /// The copy that shows the message: as its sender wrote it rather than as a list passed it
     /// on, the first of those to come.
-    pub shown: MessageId,
+    pub shown: &'a Message,
     /// Every copy, in the order they were given.
-    pub all: Vec<MessageId>,
+    pub all: Vec<&'a Message>,
 }
 
-impl Copies {
-    fn of(id: MessageId) -> Self {
-        Self { shown: id, all: vec![id] }
+impl<'a> Copies<'a> {
+    fn of(message: &'a Message) -> Self {
+        Self { shown: message, all: vec![message] }
+    }
+
+    /// Whether `id` is one of them.
+    pub fn holds(&self, id: MessageId) -> bool {
+        self.all.iter().any(|copy| copy.id == id)
     }
 }
 
@@ -57,36 +61,33 @@ fn passed_on_for(copy: &Message, other: &Message) -> bool {
 }
 
 impl MailStore {
-    /// `ids` put together by message: each message's copies among them, in `ids`' order, the
-    /// messages in the order their first copy comes. An id of no message here stands alone.
-    pub(super) fn by_copies(&self, ids: &[MessageId]) -> Vec<Copies> {
+    /// `messages` put together by message: each one's copies among them, in the order given, the
+    /// messages in the order their first copy comes.
+    pub(super) fn by_copies<'a>(&self, messages: impl IntoIterator<Item = &'a Message>) -> Vec<Copies<'a>> {
         let mut found: Vec<Copies> = Vec::new();
         // The messages found by conversation and Message-ID, by their place in `found`: more than
         // one when authors claim the same Message-ID.
-        let mut named: HashMap<(ThreadId, String), Vec<usize>> = HashMap::new();
-        for &id in ids {
-            // Copies are of one conversation, so a message on its own in it has none.
-            let shared = self.message(id).filter(|message| self.thread_members(message.thread).len() > 1);
-            let Some((message, message_id)) = shared.and_then(|m| Some((m, m.message_id.as_deref()?))) else {
-                found.push(Copies::of(id));
+        let mut named: HashMap<(ThreadId, String), Vec<usize>> = HashMap::default();
+        for message in messages {
+            let may_be_one = self.threads.may_hold_copies(message.thread);
+            let Some(message_id) = message.message_id.as_deref().filter(|_| may_be_one) else {
+                found.push(Copies::of(message));
                 continue;
             };
             let places = named.entry((message.thread, normalize_message_id(message_id))).or_default();
             // Against the copy shown alone: a copy that only says it came through a list never
             // joins its author's copies to another's.
-            let by_its_author =
-                |copies: &Copies| self.message(copies.shown).is_some_and(|shown| same_author(shown, message));
-            match places.iter().copied().find(|&place| by_its_author(&found[place])) {
+            match places.iter().copied().find(|&place| same_author(found[place].shown, message)) {
                 Some(place) => {
                     let copies = &mut found[place];
-                    copies.all.push(id);
-                    if self.message(copies.shown).is_none_or(|shown| rank(message) < rank(shown)) {
-                        copies.shown = id;
+                    copies.all.push(message);
+                    if rank(message) < rank(copies.shown) {
+                        copies.shown = message;
                     }
                 }
                 None => {
                     places.push(found.len());
-                    found.push(Copies::of(id));
+                    found.push(Copies::of(message));
                 }
             }
         }
