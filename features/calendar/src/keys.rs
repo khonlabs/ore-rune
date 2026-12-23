@@ -315,14 +315,16 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     let half = host.calendar_half();
     let browsing = half.browsing();
     let height = host.calendar_choices().hour_height;
-    let hours = browsing.kind().has_hours();
+    let searching = half.is_searching();
+    let hours = half.shows_hours();
     let store = host.calendars();
-    let picked = browsing.picked().and_then(|id| Actions::of(store, id));
+    let picked_id = half.picked();
+    let picked = picked_id.and_then(|id| Actions::of(store, id));
     let editor = half.editor.editor();
     // While the editor is open, what would change the event picked behind it waits.
     let free = editor.is_none();
     let answers = free && picked.as_ref().is_some_and(|actions| actions.answer.is_some());
-    let editing_picked = browsing.picked().is_some_and(|id| half.editor.edits(id));
+    let editing_picked = picked_id.is_some_and(|id| half.editor.edits(id));
     let offer = |&(command, keys): &(Command, Keys)| {
         let (title, enabled) = match command {
             Command::NewEvent => (command.title(), store.default_calendar().is_some()),
@@ -331,7 +333,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
                 Some(editor) if editor.draft().is_new() => ("Add Event", half.editor.can_save()),
                 _ => (command.title(), half.editor.can_save()),
             },
-            Command::Show(kind) => (kind.title(), kind != browsing.kind()),
+            Command::Show(kind) => (kind.title(), kind != browsing.kind() || searching),
             Command::Today => (command.title(), true),
             Command::GoToDate => (command.title(), !half.go_to.is_open()),
             Command::Previous => (stepping(browsing.page(), -1), true),
@@ -352,7 +354,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             Command::Accept | Command::Maybe | Command::Decline => (command.title(), answers),
             Command::Nudge(nudge) => {
                 let (days, minutes) = nudge.by();
-                let moves = browsing.picked().and_then(|id| actions::nudged(store, id, days, minutes, half.zone()));
+                let moves = picked_id.and_then(|id| actions::nudged(store, id, days, minutes, half.zone()));
                 (command.title(), free && moves.is_some())
             }
             Command::Copy => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_duplicate)),
@@ -362,7 +364,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             }
             Command::Paste => (command.title(), free && half.clipboard.holds() && store.default_calendar().is_some()),
             Command::Delete => (command.title(), free && picked.as_ref().is_some_and(|actions| actions.may_delete)),
-            Command::Deselect => (command.title(), browsing.picked().is_some()),
+            Command::Deselect => (command.title(), picked_id.is_some()),
         };
         // The menu bar's own Copy, Cut and Paste keep these keys for text.
         let keys = if command.is_clipboard() { NONE } else { keys };
@@ -382,7 +384,10 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::NewEvent => actions::new_event(host),
         Command::QuickEvent => quick_event::open(host),
         Command::Save => editor::save(host),
-        Command::Show(kind) => show(host, kind),
+        Command::Show(kind) => {
+            let searching = host.calendar_half().is_searching();
+            show(host, kind) || searching
+        }
         Command::Today => {
             go_to_today(host, tx);
             true
@@ -432,9 +437,10 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::Paste => clipboard::paste(host),
         Command::Delete => with_picked(host, |host, id| actions::delete(host, id)),
         Command::Deselect => {
-            let browsing = host.calendar_half_mut().browsing_mut();
-            let picked = browsing.picked().is_some();
-            browsing.pick(None);
+            let picked = host.calendar_half().picked().is_some();
+            if picked {
+                host.calendar_half_mut().browsing_mut().pick(None);
+            }
             picked
         }
     }
@@ -442,7 +448,7 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
 
 /// Does `does` with the event picked, while one is.
 fn with_picked<H: CalendarHost>(host: &mut H, does: impl FnOnce(&mut H, &EventId) -> bool) -> bool {
-    match host.calendar_half().browsing().picked().cloned() {
+    match host.calendar_half().picked().cloned() {
         Some(id) => does(host, &id),
         None => false,
     }
@@ -480,7 +486,7 @@ fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, String
 fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     let half = host.calendar_half();
     let browsing = half.browsing();
-    let Some(id) = browsing.picked().filter(|_| browsing.details().is_none()).cloned() else { return false };
+    let Some(id) = half.picked().filter(|_| browsing.details().is_none()).cloned() else { return false };
     if let Some(place) = half.shown.borrow().place(browsing.page(), &id) {
         tx.scroll_into_view(place.key.clone());
     }
@@ -490,7 +496,7 @@ fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
 
 /// Makes an hour of the day and the week as tall as `to` says from what it is, while they show.
 fn zoom<H: CalendarHost>(host: &mut H, to: impl FnOnce(HourHeight) -> Option<HourHeight>, tx: &mut Tx) -> bool {
-    if !host.calendar_half().browsing().kind().has_hours() {
+    if !host.calendar_half().shows_hours() {
         return false;
     }
     let height = host.calendar_choices().hour_height;

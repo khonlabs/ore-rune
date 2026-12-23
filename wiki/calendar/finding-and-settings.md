@@ -34,7 +34,7 @@ sources:
     "Searched {accounts} for older events.". ไม่แสดงเมื่อไม่มีคำที่ถามได้หรือไม่มี account ที่มีปฏิทิน; สถานะอ่านจาก
     `services_searched(words)` ทุก frame (คำใหม่ = ยังไม่ถาม). scene `calendar-search-older` (kickoff ของ demo)
 - **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
-  เสนอ: view (d w m y a x ของ Google Calendar หรือ ⌘1–⌘6 ตามแบบ Apple Calendar), Today (t; ⌘T เป็น New Tab ทุกที่), Go to Date… (g, ⇧⌘T), หน้าก่อน/
+  เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ตามแบบ Apple Calendar), Today (t; ⌘T เป็น New Tab ทุกที่), Go to Date… (g, ⇧⌘T), หน้าก่อน/
   ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น, ← / →), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+
   หรือ ⌘=, ⌘-, ⌘0; ทำเฉพาะ view ที่มีชั่วโมง), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ
   event ใหม่, เปิดเมื่อ `Panel::can_save`), Next / Previous Event (↓ หรือ Tab / ↑ หรือ ⇧Tab; ไม่อยู่ในเมนู — เลือก event ถัดไป/
@@ -46,7 +46,8 @@ sources:
   `NONE` ไม่ขึ้นใน Settings), ย้าย (`Nudge`: ⌥↑ / ⌥↓ เร็ว/ช้าลง 15 นาที, ⌥← / ⌥→ วันก่อน/วันถัดไป ผ่าน `actions::nudge`
   — เปิดเมื่อ `actions::nudged` ให้เวลาใหม่: event ทั้งวันไม่ย้ายด้วยนาที), Delete Event (Backspace, Delete, ⌘⌫), Deselect
   Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event ทำกับ event ที่เลือกผ่าน `Actions::of` ตัวเดียวกับรายละเอียดและเมนูของ event
-  จึงเปิด/ปิดตรงกันทุกที่. ระหว่าง editor เปิด สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (Open, คำตอบ, ย้าย, Delete) รอ — ⌫ บน
+  จึงเปิด/ปิดตรงกันทุกที่. ระหว่างค้น event ที่เลือกไว้อยู่หลังผลค้น มองไม่เห็น จึงไม่มีคีย์หรือเมนูไหนทำอะไรกับมัน (`CalendarHalf::picked`)
+  แต่ยังเลือกอยู่เมื่อหน้ากลับมา; view ที่แสดงอยู่เปิดในเมนูระหว่างค้น เพราะไปหามันคือจบการค้น. ระหว่าง editor เปิด สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (Open, คำตอบ, ย้าย, Delete) รอ — ⌫ บน
   switch ที่ focus อยู่จึงไม่ลบ event; chord (⌘S) ทำงานแม้กำลังพิมพ์ คีย์เดี่ยวไม่ ส่วนคีย์ที่ไม่ได้กด ⌘ ⌃ หรือ ⌥ (ลูกศร, Tab,
   Return, ⌫) เป็นของช่องที่กำลังพิมพ์ (`command_for` ไม่ตอบ) และ ⌥ + ลูกศรช่องก็เก็บไว้เลื่อน caret. `takes(keys)` บอกหน้าต่างว่าคีย์ไหนเป็นของปฏิทิน (⌘N ของ New Message เป็นของ New Event
   ขณะครึ่งปฏิทินแสดง). `command_for(press, tx)`, `run(host, command, tx)`,

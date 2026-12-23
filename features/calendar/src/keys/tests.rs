@@ -175,6 +175,40 @@ fn zooming_keeps_the_time_in_the_middle_of_the_hours_there() {
 }
 
 #[test]
+fn the_keys_leave_the_event_picked_alone_while_a_search_covers_the_page() {
+    let mut rt = window(host(Kind::Week));
+    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    rt.update(|host, _| {
+        host.half.browsing_mut().pick(Some(standup.clone()));
+        host.half.search_for("offsite");
+    });
+    settle(&mut rt);
+    let commands = [
+        Command::OpenEvent,
+        Command::Edit,
+        Command::Duplicate,
+        Command::Copy,
+        Command::Cut,
+        Command::Delete,
+        Command::Deselect,
+        Command::Nudge(Nudge::Later),
+        Command::ZoomIn,
+    ];
+    for command in commands {
+        assert!(!offered(&rt, command).1, "{command:?}");
+        let mut done = true;
+        rt.update(|host, tx| done = run(host, command, tx));
+        assert!(!done, "{command:?}");
+    }
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
+
+    assert!(offered(&rt, Command::Show(Kind::Week)).1, "the week is behind the search");
+    assert!(type_key(&mut rt, 'w'));
+    assert!(!rt.state.half.is_searching());
+    assert_eq!(picked(&rt).as_deref(), Some("Standup"), "in sight again, picked as it was");
+}
+
+#[test]
 fn the_menu_offers_what_would_do_something_now() {
     let mut rt = window(host(Kind::Week));
     let enabled =

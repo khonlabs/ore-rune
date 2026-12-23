@@ -259,6 +259,17 @@ impl CalendarHalf {
         self.search.is_on()
     }
 
+    /// The event picked, for the keys and the menus to act on: none while what a search finds shows
+    /// in the page's place, the event out of sight behind it.
+    pub(crate) fn picked(&self) -> Option<&EventId> {
+        self.browsing.picked().filter(|_| !self.is_searching())
+    }
+
+    /// Whether the hours of the day or the week show, not what a search finds in their place.
+    pub(crate) fn shows_hours(&self) -> bool {
+        self.browsing.kind().has_hours() && !self.is_searching()
+    }
+
     /// Searches for `words`, as if typed in the search field.
     pub fn search_for(&mut self, words: &str) {
         self.search.search_for(words);
@@ -414,7 +425,7 @@ pub fn reveal_event<H: CalendarHost>(host: &mut H, id: EventId) {
 /// Asks about deleting the picked event, as its Delete Event item does: which of a series' events,
 /// and whether to tell its guests. False when nothing is picked, or the person may not delete it.
 pub fn ask_to_delete<H: CalendarHost>(host: &mut H) -> bool {
-    match host.calendar_half().browsing().picked().cloned() {
+    match host.calendar_half().picked().cloned() {
         Some(id) => actions::delete(host, &id),
         None => false,
     }
@@ -435,7 +446,7 @@ pub fn type_quick_event<H: CalendarHost>(host: &mut H, words: &str) -> bool {
 /// Opens the picked event in the editor, as its Edit Event item does. False when nothing is picked,
 /// or the person may not change it.
 pub fn edit_picked<H: CalendarHost>(host: &mut H) -> bool {
-    match host.calendar_half().browsing().picked().cloned() {
+    match host.calendar_half().picked().cloned() {
         Some(id) => actions::edit(host, &id),
         None => false,
     }
