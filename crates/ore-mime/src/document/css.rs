@@ -255,7 +255,6 @@ pub(crate) struct Declared {
 
 impl Declared {
     /// What a `style` attribute declares, its important declarations last.
-    #[cfg(test)]
     pub fn read(style: &str) -> Self {
         let mut declared = Self::default();
         let all: Vec<Declaration> = declarations(style).collect();
@@ -265,7 +264,6 @@ impl Declared {
     }
 
     /// Applies those of `declarations` that are `important` or not, in order.
-    #[cfg(test)]
     pub fn apply_all(&mut self, declarations: &[Declaration], important: bool) {
         self.apply_all_with(declarations, important, &Variables::default());
     }

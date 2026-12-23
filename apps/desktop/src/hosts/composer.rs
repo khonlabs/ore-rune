@@ -4,10 +4,12 @@
 use std::path::PathBuf;
 
 use ore_ai::AskId;
+use ore_core::copied::CopiedPicture;
 use ore_core::document::SourceId;
 use ore_core::{Address, Document, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
 use ore_feature_composer::{ComposerHost, ComposerId, Dock, FileBatch};
 use ore_feature_reader::{Picture, Reading};
+use ore_mime::document::copied_pictures;
 use rune::Tx;
 
 use crate::App;
@@ -36,6 +38,14 @@ impl ComposerHost for App {
 
     fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
         App::read_files(self, batch, paths);
+    }
+
+    fn copied_pictures(&self, html: &str) -> Vec<CopiedPicture> {
+        copied_pictures(html)
+    }
+
+    fn fetch_pictures(&mut self, batch: FileBatch, addresses: Vec<String>) {
+        App::fetch_pictures(self, batch, addresses);
     }
 
     fn open_file(&mut self, file: OutgoingAttachment, tx: &mut Tx) {

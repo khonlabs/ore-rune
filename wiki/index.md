@@ -31,7 +31,8 @@
 
 ## Sync
 
-- [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และสำเนา draft ที่ upload ทิ้งไว้
+- [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และเมลที่ server บอกเข้ามาที่นี่อย่างไร
+- [สำเนาของ draft บน server](sync/draft-copies.md) — สำเนาไหนเป็นของ draft ไหน, ใครแก้หรือส่งจากที่อื่น และที่ upload ทิ้งไว้
 - [เมลที่อาจไม่ตรงกับ server](sync/in-doubt.md) — สิ่งที่ sync อาจพลาด: survey ของทั้ง account, เมลที่การค้นนำมา และการอ่านใหม่ทีละชุด
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
 - [Sync ต่อ account](sync/account-sync.md) — state machine ของ pass, การล้มและหยุดพัก, `Session`, `Transport`, `Watch`, demo server
@@ -67,7 +68,8 @@
 ## Writing
 
 - [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — คำตอบเริ่มจากอะไร รูปแบบข้อความ คำถามก่อนส่ง `mailto:` Drafts ใน store และการ upload
-- [ไฟล์และรูปในข้อความ](writing/files.md) — แนบและวางรูปอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
+- [ไฟล์ในข้อความ](writing/files.md) — แนบอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
+- [รูปในเนื้อความ](writing/pictures.md) — วางรูปจากที่ไหนได้ คลิกเพื่อเปลี่ยนขนาด และรูปแบบไหนเอามาไม่ได้
 - [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore
 - [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
 - [Outbox](writing/outbox.md) — รายการของเมลที่ยังไม่ไปและ draft ที่ไม่ได้ save: แต่ละแถวบอกอะไรและให้ทำอะไร

@@ -1,11 +1,19 @@
 use super::*;
 
 #[test]
-fn a_picture_shows_at_its_own_size_within_what_a_composer_shows() {
-    assert_eq!(fitted([200, 100]), Some([200.0, 100.0]));
-    assert_eq!(fitted([960, 480]), Some([480.0, 240.0]), "wide: narrowed to fit");
-    assert_eq!(fitted([300, 1200]), Some([120.0, 480.0]), "tall: shortened to fit");
-    assert_eq!(fitted([0, 10]), None);
+fn a_picture_goes_in_no_larger_than_a_composer_shows_at_once() {
+    assert_eq!(best_fit([200, 100]), None, "small: at its own size");
+    assert_eq!(best_fit([480, 480]), None);
+    assert_eq!(best_fit([960, 480]), Some(480), "wide");
+    assert_eq!(best_fit([300, 1200]), Some(120), "tall");
+    assert_eq!(best_fit([1, 100_000]), Some(1), "never nothing");
+}
+
+#[test]
+fn a_picture_shows_as_wide_as_it_is_sent_and_no_wider_than_the_message() {
+    assert_eq!(shown_size([200, 100], None, 500.0), [200.0, 100.0]);
+    assert_eq!(shown_size([200, 100], Some(320.0), 500.0), [320.0, 160.0], "pulled larger");
+    assert_eq!(shown_size([2000, 1000], None, 500.0), [500.0, 250.0], "at its own size, as wide as there is room");
 }
 
 mod setting {
@@ -49,7 +57,11 @@ mod setting {
         assert!(draft.text.starts_with("Look: [image: cat.png]"), "set where the caret was: {:?}", draft.text);
         let [picture] = &draft.pictures[..] else { panic!("one picture set") };
         assert_eq!((picture.content_id.as_str(), picture.mime_type.as_str()), ("ore_1_d1", "image/png"));
-        let set = draft.formatting.marks.iter().find(|marked| marked.mark == Mark::Picture("ore_1_d1".to_owned()));
+        let set = draft
+            .formatting
+            .marks
+            .iter()
+            .find(|marked| marked.mark == Mark::Picture { id: "ore_1_d1".to_owned(), width: None });
         assert_eq!(set.map(|marked| marked.range.clone()), Some(6..22));
         assert_eq!(draft.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["plan.pdf"]);
         assert!(texts(&rt).iter().any(|text| text.contains("[image: cat.png]")), "named until it is ready");
@@ -204,6 +216,174 @@ mod pasting {
         command(&mut rt, Key::Command('v'), false, false);
         let draft = written(&rt);
         assert!(draft.text.contains("[image: image.png]"), "its name stays: {:?}", draft.text);
-        assert!(draft.pictures.is_empty() && draft.pictures_lacking().is_empty());
+        assert!(draft.pictures.is_empty() && draft.formatting.marks.is_empty());
+    }
+}
+
+mod with_words {
+    use ore_core::OutgoingAttachment;
+    use ore_core::formatting::{Mark, Marked};
+    use rune::{ClipboardContent, Key, Runtime};
+
+    use crate::tests::{Host, click, command, file, only, settle, texts, type_text, writing_new};
+    use crate::writing::Field;
+    use crate::{Unattached, attach, poll};
+
+    /// A picture so wide and tall, as far as its first bytes say.
+    fn png(width: u32, height: u32) -> OutgoingAttachment {
+        let mut data = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        data.extend(width.to_be_bytes());
+        data.extend(height.to_be_bytes());
+        OutgoingAttachment { data: data.into(), ..file("", "image/png") }
+    }
+
+    /// `html` pasted after "Here: " in a new message, reading as `words` in plain text.
+    fn pasted(html: &str, words: &str) -> Runtime<Host> {
+        let mut rt = writing_new();
+        rt.update(|host, _| {
+            let id = host.dock.composers()[0].id;
+            host.dock.writing_mut(id).unwrap().focus(Field::Body);
+        });
+        settle(&mut rt);
+        type_text(&mut rt, "Here: ");
+        rt.paste_content(ClipboardContent::new(words).with_html(html));
+        settle(&mut rt);
+        rt
+    }
+
+    /// Picture `index` of those fetched together is `read`.
+    fn fetched(rt: &mut Runtime<Host>, index: usize, read: Result<OutgoingAttachment, Unattached>) {
+        let batch = rt.state.fetches[0].0;
+        rt.update(|host, tx| attach(host, batch, index, read, tx.clock()));
+        settle(rt);
+    }
+
+    fn body(rt: &Runtime<Host>) -> &str {
+        &only(rt).edit(Field::Body).text
+    }
+
+    /// The pictures the draft is set with: where each is, by what it goes, and how wide.
+    fn set(rt: &Runtime<Host>) -> Vec<(&str, &str, Option<u32>)> {
+        let draft = &only(rt).draft;
+        let mut set = Vec::new();
+        for Marked { range, mark } in &draft.formatting.marks {
+            if let Mark::Picture { id, width } = mark {
+                set.push((&draft.text[range.clone()], id.as_str(), *width));
+            }
+        }
+        set
+    }
+
+    const PAGE: &str = "<p>A <img src=\"https://ore.example/cat.png\" alt=\"cat\" width=\"120\" height=\"80\"> and \
+                        <b>a <img src=\"https://ore.example/dog.png\"></b> dog</p>";
+
+    #[test]
+    fn pictures_pasted_among_words_stand_where_they_were_and_come_as_they_can() {
+        let mut rt = pasted(PAGE, "A and a dog");
+        assert_eq!(body(&rt), "Here: A [image: cat] and a [image: image.png] dog");
+        let [(_, addresses)] = rt.state.fetches.as_slice() else { panic!("one batch, not {:?}", rt.state.fetches) };
+        assert_eq!(addresses, &["https://ore.example/cat.png", "https://ore.example/dog.png"]);
+        assert_eq!(set(&rt), [], "the draft names no picture it doesn't hold");
+        assert_eq!(only(&rt).draft.text, body(&rt), "only their names, as words");
+
+        fetched(&mut rt, 1, Ok(png(1920, 1080)));
+        assert_eq!(set(&rt), [("[image: image.png]", "ore_2_d1", Some(480))], "as wide as one goes in at");
+        fetched(&mut rt, 0, Ok(png(1200, 800)));
+        let both = [("[image: cat]", "ore_1_d1", Some(120)), ("[image: image.png]", "ore_2_d1", Some(480))];
+        assert_eq!(set(&rt), both, "the first as wide as its page showed it");
+        assert!(only(&rt).draft.formatting.marks.iter().any(|marked| marked.mark == Mark::Bold), "the words as copied");
+        assert_eq!(rt.state.dock.composers().len(), 1);
+        assert!(!only(&rt).awaits_files());
+    }
+
+    #[test]
+    fn what_was_pasted_is_one_step_to_undo_and_comes_back_whole() {
+        let mut rt = pasted(PAGE, "A and a dog");
+        command(&mut rt, Key::Command('z'), false, false);
+        assert_eq!(body(&rt), "Here: ");
+        assert!(!only(&rt).awaits_files(), "nothing in the message waits for them");
+        fetched(&mut rt, 0, Ok(png(120, 80)));
+        fetched(&mut rt, 1, Err(Unattached::Unavailable));
+        assert!(!texts(&rt).iter().any(|text| text.contains("Couldn’t")), "nor is one lost worth telling of");
+        assert_eq!(body(&rt), "Here: ");
+
+        command(&mut rt, Key::Command('z'), true, false);
+        rt.update(|host, tx| _ = poll(host, tx.clock()));
+        settle(&mut rt);
+        assert_eq!(set(&rt), [("[image: cat]", "ore_1_d1", Some(120))], "the one that came");
+        assert!(body(&rt).ends_with("a [image: image.png] dog"), "the other, its name");
+    }
+
+    #[test]
+    fn one_that_cant_be_had_is_its_name_and_the_person_is_told_once() {
+        let mut rt = pasted(PAGE, "A and a dog");
+        fetched(&mut rt, 0, Err(Unattached::Unavailable));
+        assert!(!texts(&rt).iter().any(|text| text.contains("Couldn’t Paste")), "not before the last has come");
+        fetched(&mut rt, 1, Err(Unattached::Unavailable));
+        assert!(texts(&rt).iter().any(|text| text == "Couldn’t Paste Pictures"));
+        assert!(texts(&rt).iter().any(|text| text.starts_with("2 pictures couldn’t be downloaded")));
+        assert_eq!(body(&rt), "Here: A [image: cat] and a [image: image.png] dog");
+        assert_eq!(only(&rt).edit(Field::Body).pills().count(), 0, "words like any other");
+        assert_eq!(set(&rt), []);
+    }
+
+    #[test]
+    fn sending_waits_for_them_and_not_for_one_taken_out_again() {
+        let mut rt = pasted(PAGE, "A and a dog");
+        rt.update(|host, _| {
+            let id = host.dock.composers()[0].id;
+            host.dock.edit_mut(id, Field::To).insert("ploy@ore.example");
+            host.dock.writing_mut(id).unwrap().typed(Field::To, 0.0);
+        });
+        let id = rt.state.dock.composers()[0].id;
+        assert!(!rt.state.dock.can_send(id), "a picture is still to come");
+        fetched(&mut rt, 0, Ok(png(120, 80)));
+        assert!(!rt.state.dock.can_send(id));
+        // The other is taken out: Backspace after it takes it whole.
+        rt.update(|host, _| {
+            let at = host.dock.writing(id).unwrap().edit(Field::Body).text.find(" dog").unwrap();
+            host.dock.edit_mut(id, Field::Body).set_caret(at);
+        });
+        rt.key(rune::KeyEvent { key: Key::Backspace, mods: rune::Mods::default() });
+        settle(&mut rt);
+        assert_eq!(body(&rt), "Here: A [image: cat] and a  dog");
+        assert!(rt.state.dock.can_send(id));
+        click(&mut rt, "composer-1-send");
+        let [sent] = rt.state.sent.as_slice() else { panic!("sent") };
+        assert_eq!(sent.pictures.len(), 1);
+    }
+
+    #[test]
+    fn the_same_picture_twice_is_fetched_once_and_shows_at_each_size() {
+        let twice = "<img src=\"https://ore.example/a.png\" width=\"40\"> or <img src=\"https://ore.example/a.png\" \
+                     width=\"2000\" height=\"1000\">";
+        let mut rt = pasted(twice, "or");
+        assert_eq!(rt.state.fetches[0].1, ["https://ore.example/a.png"]);
+        fetched(&mut rt, 0, Ok(png(2000, 1000)));
+        let shown = [("[image: image.png]", "ore_1_d1", Some(40)), ("[image: image.png]", "ore_1_d1", Some(480))];
+        assert_eq!(set(&rt), shown);
+        assert_eq!(only(&rt).draft.pictures.len(), 1);
+    }
+
+    #[test]
+    fn words_go_on_being_written_while_pictures_come() {
+        let mut rt = pasted(PAGE, "A and a dog");
+        type_text(&mut rt, ", both ours");
+        fetched(&mut rt, 0, Ok(png(120, 80)));
+        fetched(&mut rt, 1, Ok(png(120, 80)));
+        assert_eq!(body(&rt), "Here: A [image: cat] and a [image: image.png] dog, both ours");
+        assert_eq!(only(&rt).edit(Field::Body).focus, body(&rt).len(), "the caret where they write");
+        command(&mut rt, Key::Command('z'), false, false);
+        assert_eq!(body(&rt), "Here: A [image: cat] and a [image: image.png] dog", "a picture coming is no step");
+        assert_eq!(set(&rt).len(), 2);
+    }
+
+    #[test]
+    fn words_without_pictures_are_pasted_as_ever() {
+        let mut rt = pasted("<p>Only <b>words</b></p>", "Only words");
+        assert_eq!(body(&rt), "Here: Only words");
+        assert!(rt.state.fetches.is_empty());
+        command(&mut rt, Key::Command('z'), false, false);
+        assert_eq!(body(&rt), "Here: ");
     }
 }

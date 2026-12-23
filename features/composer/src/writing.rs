@@ -9,17 +9,22 @@ use ore_core::{
     Account, Address, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
     parse_typed,
 };
-use rune::TextEdit;
 use rune::machine::Attempt;
+use rune::{RetainedRegion, TextEdit};
 
 use crate::answering::Carrying;
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
-use crate::files::coming::{Come, Coming};
+use crate::files::coming::{Come, Coming, Spot};
 use crate::files::removed::{Removed, Says, Taken};
 use crate::files::{Place, Unattached};
+use crate::picked::Sizing;
 use crate::suggestions::Suggesting;
 use crate::{formatting, recipients};
+
+mod pictures;
+
+pub(crate) use pictures::Picked;
 
 /// One of a composer's fields the person types in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -149,6 +154,11 @@ pub(crate) struct Writing {
     /// ([`inline`](crate::inline)), so the field with the keyboard doesn't scroll to its caret, which
     /// would cut that short.
     pub(crate) comes_up: bool,
+    /// How wide the message is, in points, as it was last laid out: no picture shows wider.
+    pub(crate) column: Option<f32>,
+    pub(crate) sizing: Sizing,
+    /// Where what goes round the picture picked is drawn.
+    pub(crate) round: RetainedRegion,
 }
 
 impl Writing {
@@ -181,6 +191,9 @@ impl Writing {
             shows_formatting: true,
             shows_recipients: resume == Field::To,
             comes_up: false,
+            column: None,
+            sizing: Sizing::default(),
+            round: RetainedRegion::default(),
         }
     }
 
@@ -299,18 +312,6 @@ impl Writing {
         *into = typed;
         let reformatted = field == Field::Body && self.take_formatting();
         changed || reformatted
-    }
-
-    /// Takes how the message is formatted into the draft. True when that changed it.
-    ///
-    /// A field tells of a change to its words alone: bold undone, or Return ending a list on an
-    /// empty item, changes none, and is found by asking. So it is asked before the draft is sent or
-    /// left ([`settle`](Self::settle)), and as the clock passes ([`tick`](Self::tick)).
-    fn take_formatting(&mut self) -> bool {
-        let formatted = formatting::of(&self.body);
-        let changed = formatted != self.draft.formatting;
-        self.draft.formatting = formatted;
-        changed
     }
 
     /// The clock reached `now`: whether to keep the draft, as the person paused.
@@ -433,9 +434,11 @@ impl Writing {
     fn go_from(&mut self, account: &Account, email: &str) -> bool {
         let (account_before, from_before) = (self.draft.account, self.draft.from.clone());
         let own_end = self.draft.own_text_end();
-        self.take_formatting();
+        // With the pictures still to come, for them to stand where they do in the body it makes anew.
+        self.draft.formatting = formatting::of(&self.body);
         self.draft.send_from(account, email);
         if self.draft.account == account_before && self.draft.from == from_before {
+            self.take_formatting();
             return false;
         }
         if self.body.text != self.draft.text {
@@ -446,6 +449,7 @@ impl Writing {
             self.body.focused = focused;
             self.body.set_caret(if caret <= own_end { caret } else { self.draft.own_text_end() });
         }
+        self.take_formatting();
         true
     }
 
@@ -581,8 +585,14 @@ impl Writing {
         read: Result<OutgoingAttachment, Unattached>,
         now: f64,
     ) -> Vec<Unattached> {
+        let stand = self.coming.stand_of(attempt, index);
         let fits = |file: &OutgoingAttachment| file.data.len() as u64 <= self.room();
-        let read = read.and_then(|file| if fits(&file) { Ok(file) } else { Err(Unattached::TooLarge(file.name)) });
+        let name = |file: OutgoingAttachment| stand.map_or(file.name, |stand| stand.name.clone());
+        let read = read.and_then(|file| if fits(&file) { Ok(file) } else { Err(Unattached::TooLarge(name(file))) });
+        // One lost that isn't among the words any more is nothing to tell the person of.
+        if read.is_err() && stand.is_some_and(|stand| !self.sets(&stand.content_id)) {
+            return self.stop(attempt, index, now);
+        }
         self.coming.came(attempt, index, read);
         self.take_in(now)
     }
@@ -594,81 +604,26 @@ impl Writing {
         self.take_in(now)
     }
 
-    /// Puts what has come in the message at `now`: attached, or set among its words, once those hold
-    /// still. A picture put there while the assistant writes over them would have its answer thrown
-    /// away, and one while an input method composes a word would break the word. Gives the files that
-    /// couldn't be attached, once none picked with them is left to come.
+    /// Puts what has come in the message at `now`: attached, or among its words, once those hold still
+    /// ([`holds_still`](Self::holds_still)). Gives the files that couldn't be attached, once none picked
+    /// with them is left to come.
     pub(crate) fn take_in(&mut self, now: f64) -> Vec<Unattached> {
-        let still = !self.assist.is_working() && !self.body.is_composing();
-        while let Some(Come { attempt, file, at }) = self.coming.next(still) {
-            match at {
-                Some(at) => self.set_picture_at(attempt, at, file, now),
-                None => self.attach(vec![file], now),
+        let still = self.holds_still();
+        while let Some(Come { attempt, file, into }) = self.coming.next(still) {
+            match into {
+                Spot::At(at) => self.set_picture_at(attempt, at, file, now),
+                Spot::Standing(stand) => self.stand_in(stand, file, now),
+                Spot::Attached => self.attach(vec![file], now),
             }
         }
         self.coming.left_out()
     }
 
-    /// Takes `picture`, which the person pasted at `now`, as `into` says ([`give`](Self::give)).
-    pub(crate) fn take_pasted(&mut self, picture: OutgoingAttachment, into: Place, now: f64) {
-        self.give(picture, into);
-        self.edited(now);
-    }
-
-    /// Takes `picture` as `into` says: a file of its own, or set among the words where the caret is, in
-    /// place of what is selected, as one step ⌘Z takes back.
-    pub(crate) fn give(&mut self, picture: OutgoingAttachment, into: Place) {
-        match into {
-            Place::Files => self.draft.files.push(picture),
-            Place::Text => {
-                let (start, end) = self.body.range();
-                self.put_picture(start..end, picture);
-                self.take(Field::Body);
-            }
-        }
-    }
-
-    /// Sets `picture`, which `attempt` brought, at `at` among the message's words at `now`, as one step
-    /// ⌘Z takes back. The person is elsewhere in them by now: what they selected stays selected, and
-    /// the caret where it was between the words, or after the picture where they went nowhere.
-    fn set_picture_at(&mut self, attempt: Attempt, at: usize, picture: OutgoingAttachment, now: f64) {
-        // Not in the name of a picture that has come to stand there since, which it would replace.
-        let at = self.body.pills().find(|(pill, _)| pill.start < at && at < pill.end).map_or(at, |(pill, _)| pill.end);
-        let (start, end) = self.body.range();
-        let (backwards, was) = (self.body.focus < self.body.anchor, self.body.text.len());
-        self.put_picture(at..at, picture);
-        let len = self.body.text.len() - was;
-        let start = if start >= at { start + len } else { start };
-        let end = if end > at { end + len } else { end.max(start) };
-        let (anchor, focus) = if backwards { (end, start) } else { (start, end) };
-        self.body.set_selection(anchor, focus);
-        self.coming.set(attempt, at, len);
-        self.draft.text.clone_from(&self.body.text);
-        self.take_formatting();
-        self.edited(now);
-    }
-
-    /// Puts `picture` in the message over `target`. It goes as a picture of its own, named in plain text
-    /// as Gmail names one (`[image: name]`).
-    fn put_picture(&mut self, target: Range<usize>, picture: OutgoingAttachment) {
-        let content_id = self.draft.new_picture_id();
-        let label = ore_core::picture_label(&picture.name);
-        self.body.replace_with_pill(target, formatting::picture_pill(&content_id), &label);
-        let OutgoingAttachment { mime_type, data, .. } = picture;
-        self.draft.pictures.push(ore_core::InlineImage { content_id, mime_type, data });
-    }
-
-    /// Leaves of the pictures `lost` the names they are set over, as words: there is no picture to show.
-    pub(crate) fn name_in_words(&mut self, lost: &[String]) {
-        if lost.is_empty() {
-            return;
-        }
-        let is_lost = |mark: &rune::Mark| {
-            mark.pill_id().and_then(formatting::pictured).is_some_and(|id| lost.iter().any(|lost| lost == id))
-        };
-        let kept = self.body.marks().iter().filter(|marked| !is_lost(&marked.mark)).cloned().collect();
-        self.body.set_marks(kept);
-        self.take_formatting();
+    /// Whether its words hold still, for pictures to go among them. One put there while the assistant
+    /// writes over them would have its answer thrown away, and one while an input method composes a
+    /// word would break the word.
+    pub(crate) fn holds_still(&self) -> bool {
+        !self.assist.is_working() && !self.body.is_composing()
     }
 
     /// The title bar's words: the subject, once there is one.

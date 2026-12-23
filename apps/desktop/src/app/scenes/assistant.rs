@@ -62,7 +62,12 @@ impl Http for DemoProvider {
             _ if asked.matches("** · ").count() == 1 => MESSAGE_SUMMARY,
             _ => SUMMARY,
         };
-        Ok(Response { status: 200, content_type: Some("application/json".to_owned()), retry_after: None, body: body.as_bytes().to_vec() })
+        Ok(Response {
+            status: 200,
+            content_type: Some("application/json".to_owned()),
+            retry_after: None,
+            body: body.as_bytes().to_vec(),
+        })
     }
 }
 

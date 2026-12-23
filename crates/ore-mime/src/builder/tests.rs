@@ -322,7 +322,7 @@ fn pictures_the_person_set_go_with_its_html_and_those_taken_out_dont() {
     let message = OutgoingMessage {
         text: "Look: [image: cat.png]".to_owned(),
         formatting: ore_core::Formatting {
-            marks: vec![Marked { range: 6..22, mark: Mark::Picture("ore_1_d1".to_owned()) }],
+            marks: vec![Marked { range: 6..22, mark: Mark::Picture { id: "ore_1_d1".to_owned(), width: None } }],
             lines: Vec::new(),
         },
         pictures: vec![picture("ore_1_d1"), picture("ore_2_d1")],

@@ -20,6 +20,10 @@ pub(crate) struct Host {
     pub(crate) reads: Vec<(ComposerId, MessageId, bool)>,
     /// Each batch of files a composer asked to have read.
     pub(crate) file_reads: Vec<(FileBatch, Vec<PathBuf>)>,
+    /// Each batch of pictures a composer asked to have fetched, by their addresses.
+    pub(crate) fetches: Vec<(FileBatch, Vec<String>)>,
+    /// What each picture a composer holds shows, once it is ready.
+    pub(crate) pictures: std::collections::HashMap<String, rune::Image>,
     /// How many times a draft was kept.
     pub(crate) saves: usize,
     /// Each draft whose composer the person was done with.
@@ -50,6 +54,8 @@ impl Host {
             drafts: 0,
             reads: Vec::new(),
             file_reads: Vec::new(),
+            fetches: Vec::new(),
+            pictures: std::collections::HashMap::new(),
             saves: 0,
             finished: Vec::new(),
             opened: Vec::new(),
@@ -88,6 +94,25 @@ impl ComposerHost for Host {
 
     fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
         self.file_reads.push((batch, paths));
+    }
+
+    fn copied_pictures(&self, html: &str) -> Vec<CopiedPicture> {
+        // As `src="…" alt="…" width="…" height="…"`, each in quotes.
+        let said = |tag: &str, name: &str| {
+            let (_, value) = tag.split_once(&format!("{name}=\""))?;
+            Some(value.split_once('"')?.0.to_owned())
+        };
+        let shows = |tag: &str| ore_core::copied::Shows::Picture {
+            name: said(tag, "alt"),
+            width: said(tag, "width").and_then(|width| width.parse().ok()),
+            height: said(tag, "height").and_then(|height| height.parse().ok()),
+        };
+        let tags = html.split("<img").skip(1).filter_map(|rest| rest.split('>').next());
+        tags.filter_map(|tag| Some(CopiedPicture { address: said(tag, "src")?, shows: shows(tag) })).collect()
+    }
+
+    fn fetch_pictures(&mut self, batch: FileBatch, addresses: Vec<String>) {
+        self.fetches.push((batch, addresses));
     }
 
     fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
@@ -142,8 +167,8 @@ impl ComposerHost for Host {
         Picture::Pending
     }
 
-    fn picture(&self, _composer: ComposerId, _content_id: &str) -> Picture<'_> {
-        Picture::Pending
+    fn picture(&self, _composer: ComposerId, content_id: &str) -> Picture<'_> {
+        self.pictures.get(content_id).map_or(Picture::Pending, Picture::Loaded)
     }
 
     fn answers_here(&self, message: MessageId) -> bool {
@@ -204,6 +229,13 @@ pub(crate) fn writing_new() -> Runtime<Host> {
 pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
+}
+
+/// Waits until nothing moves any more.
+pub(crate) fn rest(rt: &mut Runtime<Host>) {
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
 }
 
 pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {

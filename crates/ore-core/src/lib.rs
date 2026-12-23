@@ -14,6 +14,7 @@ mod change;
 pub mod charset;
 pub mod chat;
 pub mod compose;
+pub mod copied;
 pub mod density;
 pub mod document;
 mod draft;

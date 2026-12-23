@@ -277,22 +277,31 @@ pub(crate) fn put_over(body: &mut TextEdit, target: Range<usize>, text: &str, fo
     body.set_selection(start, start + text.len());
 }
 
-/// What a picture's pill is called in the editor: [`PICTURE`] and its Content-ID.
-pub(crate) fn picture_pill(content_id: &str) -> String {
-    format!("{PICTURE}{content_id}")
+/// What a picture's pill is called in the editor: [`PICTURE`], its Content-ID and, where it doesn't show at
+/// its own size, how wide it does, [`WIDE`] before that.
+pub(crate) fn picture_pill(content_id: &str, width: Option<u32>) -> String {
+    match width {
+        Some(width) => format!("{PICTURE}{content_id}{WIDE}{width}"),
+        None => format!("{PICTURE}{content_id}"),
+    }
 }
 
-/// The Content-ID of the picture pill `pill` is, if it is one.
-pub(crate) fn pictured(pill: &str) -> Option<&str> {
-    pill.strip_prefix(PICTURE)
+/// The Content-ID of the picture pill `pill` is, if it is one, and how wide it shows.
+pub(crate) fn pictured(pill: &str) -> Option<(&str, Option<u32>)> {
+    let picture = pill.strip_prefix(PICTURE)?;
+    let sized = picture.rsplit_once(WIDE).and_then(|(id, width)| Some((id, Some(width.parse().ok()?))));
+    Some(sized.unwrap_or((picture, None)))
 }
 
 /// What a pill standing for a picture is called before its Content-ID.
 const PICTURE: &str = "picture:";
 
+/// What stands between a picture's Content-ID and how wide it shows: no Content-ID Ore makes has one.
+const WIDE: char = '*';
+
 fn rune_mark(mark: &Mark) -> rune::Mark {
     match mark {
-        Mark::Picture(content_id) => rune::Mark::Pill(picture_pill(content_id)),
+        Mark::Picture { id, width } => rune::Mark::Pill(picture_pill(id, *width)),
         Mark::Bold => rune::Mark::Bold,
         Mark::Italic => rune::Mark::Italic,
         Mark::Underline => rune::Mark::Underline,
@@ -310,7 +319,10 @@ fn mark(mark: &rune::Mark) -> Option<Mark> {
         rune::Mark::Strike => Mark::Strike,
         rune::Mark::Link(href) => Mark::Link(href.clone()),
         rune::Mark::Color(color) => Mark::Color(color.clone()),
-        rune::Mark::Pill(pill) => Mark::Picture(pictured(pill)?.to_owned()),
+        rune::Mark::Pill(pill) => {
+            let (id, width) = pictured(pill)?;
+            Mark::Picture { id: id.to_owned(), width }
+        }
         _ => return None,
     })
 }

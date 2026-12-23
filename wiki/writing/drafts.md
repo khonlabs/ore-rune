@@ -9,7 +9,7 @@ sources:
 
 # เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
 
-เกี่ยวข้อง: [Composer](composer.md), [ไฟล์และรูปในข้อความ](files.md), [ส่งเมล](sending.md)
+เกี่ยวข้อง: [Composer](composer.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
 
@@ -47,7 +47,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   Underline, Strikethrough, สีตัวอักษร (เมนูสีของ Gmail), Numbered / Bulleted List, Indent Less / More, Quote, Remove
   Formatting และ Insert Link (dialog ที่เติม `https://` หรือ `mailto:` เอง). กล่องพิมพ์เป็น rich `TextEdit` ของ Rune ที่รับแค่
   mark และ block เหล่านี้ (ไม่มีขนาดตัวอักษร: Rune ไม่มี mark ของขนาด)
-  - `Draft::formatting` = `Formatting { marks, lines }` — mark (`Bold` … `Link(href)`, `Color(hex)`) เป็นช่วง byte ของ `text`,
+  - `Draft::formatting` = `Formatting { marks, lines }` — mark (`Bold` … `Link(href)`, `Color(hex)`, [`Picture`](pictures.md)) เป็นช่วง byte ของ `text`,
     line ทีละบรรทัด (`Paragraph` | `Bullet(level)` | `Numbered(level)` | `Quote`); `Formatting::replace` ขยับมันตามที่ text
     เปลี่ยน (signature ที่ตาม From ไป) จึงไม่ลอยไปทับคำอื่น. drafts และ Outbox เก็บมัน (column `formatting`, V21,
     `ore-store/src/formattings.rs`)
@@ -64,7 +64,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ที่หายไปจาก Drafts แล้ว (`Saving::Left`) จึงยังเก็บมัน ส่วนชิปอย่างเดียวไม่
 - **ถามก่อนส่ง (`Draft::doubt(account)`, `leaving::go`, `Asking::SendAnyway`)** — ส่งได้แล้วแต่อาจไม่ใช่ที่ตั้งใจ → ถามก่อน (Send
   Anyway / Schedule Anyway หรือ Cancel กลับไปแก้) ทีละข้อตามลำดับ: `Doubt::TooLarge` ใหญ่กว่าที่บริการของ account รับ
-  ([ไฟล์และรูปในข้อความ](files.md)), `Doubt::Empty` ไม่มี subject และไม่มีข้อความของผู้ใช้ (signature ไม่นับ, ข้อความที่ forward หรือ quote
+  ([ไฟล์ในข้อความ](files.md)), `Doubt::Empty` ไม่มี subject และไม่มีข้อความของผู้ใช้ (signature ไม่นับ, ข้อความที่ forward หรือ quote
   นับ), `Doubt::NoFiles` ข้อความพูดถึงไฟล์แนบแต่ไม่มีไฟล์. ถามหลังผ่านเรื่องผู้รับแล้ว ตอบแล้วไม่ถามซ้ำ (`Asked::Anyway`)
   - ใหญ่เกินเป็นคำถาม ไม่ใช่คำปฏิเสธ เพราะผู้ดูแลของ Google Workspace และ Microsoft 365 ตั้งขีดของตัวเองได้และ Ore ไม่มีทางเห็น;
     Cancel เป็น default ของข้อนี้ข้อเดียว เพราะไปต่อแล้วมักถูกตีกลับ

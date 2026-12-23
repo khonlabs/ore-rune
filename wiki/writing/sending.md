@@ -12,7 +12,7 @@ sources:
 
 # ส่งเมล (`ore_core::outbox`, `store/outbox.rs`, `app/outbox`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์และรูปในข้อความ](files.md), [ตั้งเวลาส่ง](scheduling.md),
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์ในข้อความ](files.md), [ตั้งเวลาส่ง](scheduling.md),
 [Outbox](outbox.md) (สิ่งที่ผู้ใช้เห็นและทำได้), [ส่งผ่าน Outlook](../sync/outlook-sending.md)
 
 เมลที่ส่งออกจาก Drafts ไปรอใน outbox ของ store แต่ละฉบับมี `Phase` และเปลี่ยนได้ทาง `outbox::step(&mut Phase, Event) -> Effect`

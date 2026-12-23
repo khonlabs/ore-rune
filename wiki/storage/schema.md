@@ -28,7 +28,7 @@ sources:
 - สิ่งที่ทำกับทั้ง conversation ที่ยังทำไม่ครบ: ตาราง `deed` (V32, `deeds.rs`; action เป็น JSON) — ดู [conversation ที่เหลือ](../sync/rest-of-conversation.md)
 - รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22, `pictures.rs`)
 - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
-  ทีละตัว) — ไม่มีรูปแบบคือ NULL
+  ทีละตัว รูปมีช่องที่ห้าเป็นความกว้างเมื่อไม่ใช่ขนาดของมันเอง) — ไม่มีรูปแบบคือ NULL
 - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
   จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source, Outlook ขนาดที่ Exchange
   เก็บ (`PidTagMessageSize`)
@@ -58,7 +58,7 @@ sources:
 - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
   `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาเจอเมื่อ list)
 - upload ของ draft ที่อาจทิ้งสำเนาไว้บน server โดย Ore ไม่รู้ชื่อ (V33): `stray` (account + draft id + `message_id` ของครั้งนั้น → เมื่อไร; V37 แยกทีละครั้ง, ที่มาก่อนนั้น
-  `message_id` = '') ห้อยกับ account ไม่ใช่ `draft` เพราะต้องอยู่ต่อหลัง draft ถูกส่งหรือทิ้ง; `Changes::strays()` / `no_strays()` ([ลืมเมื่อไร](../sync/server-copy.md))
+  `message_id` = '') ห้อยกับ account ไม่ใช่ `draft` เพราะต้องอยู่ต่อหลัง draft ถูกส่งหรือทิ้ง; `Changes::strays()` / `no_strays()` ([ลืมเมื่อไร](../sync/draft-copies.md))
 - draft ที่ server ไม่ยอมเก็บ (V14): `refused_draft` (เหตุผลที่ server ให้) ห้อยกับ `draft` เหมือน `upload` และไม่อยู่พร้อมกัน
   ในเมลเดียว (`Upload::Going` เขียน `upload` ลบ `refused_draft`, `Refused` กลับกัน, ไม่มีทั้งสองลบทั้งสอง): ปิด Ore แล้วเปิด
   draft ก็ยังรอใน Outbox

@@ -35,7 +35,7 @@ sources:
     หายไป (`Refused` แล้ว folder ถูก list ใหม่พร้อมการอ่านกลับ), ไม่อยู่ → `Gone`; ปลายทางเป็น [Archive ที่ account ยังไม่มี](outlook-reading.md) → หาหรือสร้างแล้วขอย้ายใหม่; `Refile::To` ต้องมี folder เดียว, label → `Refused`;
     `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้งเดียว. `LetGo` อ่านสำเนาทั้งฉบับก่อน: ไม่ใช่ draft แล้วหรือพูดอย่างอื่น → `Elsewhere` ไม่ลบ; ยังเป็นของ Ore → `DELETE`
     ธรรมดา ซึ่งยังกู้ได้จาก Recoverable Items เผื่อมีใครเขียนต่อระหว่างอ่านกับลบ. draft ที่เขียนที่นี่ = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
-    (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม [Message-ID ของครั้งนั้น](server-copy.md))
+    (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม [Message-ID ของครั้งนั้น](draft-copies.md))
   - ตอบแล้ว/ส่งต่อแล้ว — Outlook ไม่มี field ให้ แต่เก็บสิ่งที่ทำกับเมล *ล่าสุด* อย่างเดียวเป็น `Integer 0x1081`
     ([MS-OXOMSG](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxomsg/87a8b6b8-59a4-4859-9dcd-8b0f36e3d729): 102 ตอบ,
     103 ตอบทุกคน, 104 ส่งต่อ) กับ icon ที่ `0x1080` (261, 262). อ่านพร้อม property อื่นตอน list และอ่านตาม id; delta ขอไม่ได้ จึงไม่พูดถึง. ที่ไม่ได้บอกไม่ใช่ "ไม่ได้ตอบ"

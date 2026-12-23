@@ -134,10 +134,10 @@ fn files_that_couldnt_be_attached_are_given_once_the_last_has_come_or_is_stopped
     let attempt = writing.expect(vec!["plan.pdf".to_owned(), "film.mov".to_owned()], Place::Files);
     let unreadable = || Err(Unattached::Unreadable("plan.pdf".to_owned()));
     assert_eq!(writing.came(attempt, 0, unreadable(), 2.0), [], "said once the last has come");
-    assert!(!writing.coming.is_empty(), "one is still on its way");
+    assert!(writing.awaits_files(), "one is still on its way");
     assert_eq!(writing.came(attempt, 0, unreadable(), 2.0), [], "it came once");
     assert_eq!(writing.stop(attempt, 1, 2.0), [Unattached::Unreadable("plan.pdf".to_owned())]);
-    assert!(writing.coming.is_empty(), "the person stopped the last");
+    assert!(!writing.awaits_files(), "the person stopped the last");
     assert_eq!(writing.stop(attempt, 1, 2.0), [], "stopped once");
 }
 

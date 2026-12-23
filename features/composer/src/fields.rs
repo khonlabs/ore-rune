@@ -4,14 +4,16 @@
 
 use ore_core::{Account, AccountId, ends_line, joined_lines};
 use ore_ui::{Scheme, space};
-use rune::{AutoComplete, ClipboardContent, El, InputCause, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextInput};
+use rune::{AutoComplete, ClipboardContent, El, InputCause, InputPress, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextAreaMetrics, TextInput,
+};
 
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
 use crate::files::Place;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, dropping, formatting, pictures, recipients, suggestions};
+use crate::{ComposerHost, dropping, picked, pictures, recipients, suggestions};
 
 /// The labels' column, wide enough for "Subject".
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
@@ -79,10 +81,11 @@ pub(crate) fn recipients<H: ComposerHost>(
 /// Files dropped or pasted on it are set in it where they are pictures, as in Gmail, and attached
 /// otherwise; so is a picture pasted on its own. It is `rows` lines tall at the least.
 pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, rows: usize, scheme: &Scheme) -> El {
-    let shown = pictures::shown(host, id, writing);
+    let shown = pictures::shown(host, id, writing, scheme);
+    let padding = scheme.kit.metrics.text_area.unwrap_or_else(|| TextAreaMetrics::kit(&scheme.kit)).padding;
     // It takes no typing while the assistant works on it.
     let body = TextArea::new(writing.edit(Field::Body))
-        .pill_inline_image(move |pill| shown.get(formatting::pictured(pill)?).cloned())
+        .pill_inline_image(move |pill| shown.get(pill).cloned())
         .read_only(writing.assist.is_working())
         .plain()
         .width(None)
@@ -98,11 +101,20 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
             pictures::pasted(host, id, content, Place::Text, tx.clock())
         })
+        .on_input_press(move |host: &mut H, press: &InputPress, _: &mut Tx| picked::pressed(host, id, press))
         .build(&scheme.kit)
         .key(id.key(key(Field::Body)))
+        .on_layout_tx(move |host: &mut H, [_, _, width, _]: [f32; 4], tx: &mut Tx| {
+            // Where it is changes with every scroll, and nothing of the message with that.
+            let column = width - 2.0 * padding;
+            match host.dock_mut().writing_mut(id).filter(|writing| writing.column != Some(column)) {
+                Some(writing) => writing.column = Some(column),
+                None => tx.live_only(),
+            }
+        })
         .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, Field::Body, text, tx));
     // In line with the header's labels.
-    dropping::message::<H>(body, id).px(space::MD).py(space::SM)
+    dropping::message::<H>(picked::over::<H>(body, id, writing, scheme), id).px(space::MD).py(space::SM)
 }
 
 /// `field` of a composer that waits to start, holding what the person types ahead in `edit`: where
@@ -400,7 +412,7 @@ fn typed<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, tx: &Tx) {
         _ => writing.typed(field, tx.clock()),
     }
     if field == Field::Body {
-        pictures::bring_along(host, id);
+        pictures::bring_along(host, id, tx.clock());
     }
 }
 

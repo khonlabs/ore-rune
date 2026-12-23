@@ -11,7 +11,7 @@ sources:
 # ส่งผ่าน Outlook (`graph::sending`, `graph::making`)
 
 เกี่ยวข้อง: [ส่งเมล](../writing/sending.md) (phase ของฉบับหนึ่ง และใครถามเมื่อไร), [Microsoft Graph](outlook.md), [การถาม Microsoft Graph](outlook-api.md),
-[ไฟล์และรูปในข้อความ](../writing/files.md)
+[ไฟล์ในข้อความ](../writing/files.md), [รูปในเนื้อความ](../writing/pictures.md)
 
 กฎที่ต้องจริงเสมอ: **เมลหนึ่งฉบับไปไม่เกินครั้งเดียว และ Ore รู้เองว่ามันไปหรือยัง**. สองข้อนี้ได้มาจากชื่อ: Outlook ส่ง draft ที่มันเก็บไว้ และสำเนาใน Sent ถือ
 [id เดิมของ draft](https://learn.microsoft.com/en-us/graph/outlook-immutable-id) (immutable id). ทุกฉบับไม่ว่าเล็กหรือใหญ่จึงเป็น draft ก่อน จดชื่อลง disk แล้วค่อยส่ง

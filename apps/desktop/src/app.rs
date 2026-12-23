@@ -75,7 +75,7 @@ pub(crate) use assistant::Purpose;
 use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 pub(crate) use calendar::{Calendar, Half};
-use compose::{Attaching, Originals};
+use compose::{Attaching, Originals, Pasting};
 use disk::{Disk, Source};
 use files::Files;
 pub(crate) use files::Folders;
@@ -210,6 +210,8 @@ pub struct App {
     originals: Originals,
     /// The files the person attaches, being read.
     attaching: Attaching,
+    /// The pictures the person pasted along with words, on their way.
+    pasting: Pasting,
     /// What hands the messages sent to their servers.
     mailer: Mailer,
     /// What keeps each account up to date with its server.
@@ -364,7 +366,7 @@ impl App {
             calendars: CalendarStore::new(),
             calendar: Calendar::new(kept.calendar_view, kept.calendar_choices),
             disk,
-            bodies: Bodies::new(web, wake.clone()),
+            bodies: Bodies::new(web.clone(), wake.clone()),
             web_pages: WebPages::new(wake.clone()),
             invitations: Invitations::new(format::zone(), wake.clone()),
             nearby: Nearby::default(),
@@ -375,6 +377,7 @@ impl App {
             dock: Dock::default(),
             originals: Originals::default(),
             attaching: Attaching::new(wake.clone()),
+            pasting: Pasting::new(web, wake.clone()),
             mailer: Mailer::new(wake.clone()),
             syncs: Syncs::new(servers, wake.clone()),
             sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
