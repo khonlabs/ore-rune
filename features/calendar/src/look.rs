@@ -240,15 +240,24 @@ pub(crate) fn calendar_tint(calendar: &Calendar, dark: bool) -> Color {
 /// A calendar colour as a window shows it: kept as it is on a dark window, deepened on a light
 /// one. Google's calendar colours are pastels made for white text on its old web pages: as an
 /// edge or a dot on a light window they wash out, so there they are given more saturation and less
-/// brightness.
+/// brightness. A grey, which has no hue to deepen, stays a grey and is darkened further instead.
 fn shown(color: Color, dark: bool) -> Color {
     if dark {
         return color;
     }
     let (hue, saturation, brightness) = hsb([srgb_encode(color.r), srgb_encode(color.g), srgb_encode(color.b)]);
-    let [r, g, b] = rgb(hue, saturation.max(0.55), brightness.min(0.78));
+    let deepened = saturation.max((2.0 * saturation).min(DEEP));
+    let brightest = BRIGHTEST_GREY + (BRIGHTEST - BRIGHTEST_GREY) * (deepened / DEEP).min(1.0);
+    let [r, g, b] = rgb(hue, deepened, brightness.min(brightest));
     Color { r: srgb_decode(r), g: srgb_decode(g), b: srgb_decode(b), a: 1.0 }
 }
+
+/// How saturated a pastel is made on a light window, at least.
+const DEEP: f32 = 0.55;
+/// The brightest a colour stays on a light window, and a grey, which has its brightness alone to
+/// stand out by.
+const BRIGHTEST: f32 = 0.78;
+const BRIGHTEST_GREY: f32 = 0.6;
 
 /// Hue (0 to 6, by sixths of the wheel), saturation and brightness of an sRGB colour.
 fn hsb([r, g, b]: [f32; 3]) -> (f32, f32, f32) {

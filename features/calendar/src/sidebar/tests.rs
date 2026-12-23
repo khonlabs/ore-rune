@@ -180,3 +180,15 @@ fn an_account_without_calendars_is_listed_only_while_it_waits_for_sign_in() {
         assert!(!shows(&rt, "ploy@ore.example"), "{status:?}");
     }
 }
+
+#[test]
+fn a_calendars_tick_stands_out_from_its_colour_however_pale() {
+    let theme = ore_ui::Theme::ore();
+    let k = &theme.scheme(true, ore_ui::Contrast::Standard, ore_ui::PaneStyle::Separate).kit;
+    for grey in (0..=20).map(|step| step as f32 / 20.0) {
+        let tint = rune::Color { r: grey, g: grey, b: grey, a: 1.0 };
+        let (box_light, tick_light) = (tint.luminance() + 0.05, tick(tint, k).luminance() + 0.05);
+        let contrast = box_light.max(tick_light) / box_light.min(tick_light);
+        assert!(contrast > 2.99, "{contrast}:1 on {grey}");
+    }
+}

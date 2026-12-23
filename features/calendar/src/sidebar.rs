@@ -22,12 +22,14 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 use crate::look::calendar_tint;
 use crate::{CalendarHost, search};
 
-
 /// The side of a calendar's box, and how round its corners are.
 const BOX: f32 = 14.0;
 const BOX_RADIUS: f32 = 3.0;
 /// How thick the box's outline is while its calendar's events are hidden.
 const BOX_LINE: f32 = 1.5;
+/// How light a calendar's colour is, as its luminance, for its box to be ticked in black: white
+/// stands out 3:1 from any darker one.
+const PALE: f32 = 0.3;
 
 /// The context menu open on a calendar's row, where the person pressed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,10 +145,15 @@ pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Ve
 fn check_box(tint: rune::Color, ticked: bool, k: &Kit) -> El {
     let shape = el().size(BOX, BOX).radius(BOX_RADIUS).center();
     if ticked {
-        shape.fill(tint).child(icon(&icons::CHECK, 10.0).color(k.c.white))
+        shape.fill(tint).child(icon(&icons::CHECK, 10.0).color(tick(tint, k)))
     } else {
         shape.border(BOX_LINE, tint)
     }
+}
+
+/// The ink of the tick in a box of `tint`.
+fn tick(tint: rune::Color, k: &Kit) -> rune::Color {
+    if tint.luminance() > PALE { k.c.black } else { k.c.white }
 }
 
 /// The context menu of `calendar`'s row, on `trigger`: open where the person pressed when `at` is

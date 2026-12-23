@@ -250,3 +250,13 @@ fn the_stripes_cover_half_the_tile_and_run_on_into_the_next() {
         }
     }
 }
+
+#[test]
+fn a_grey_calendar_stays_grey_on_a_light_window_and_stands_out_from_it() {
+    for grey in [0xE1E1E1, 0xC2C2C2, 0x616161, 0x000000] {
+        let color = shown(srgb(grey), false);
+        let [r, g, b] = encoded(color);
+        assert!((r - g).abs() < 0.01 && (g - b).abs() < 0.01, "{grey:06X}: {:?}", [r, g, b]);
+        assert!(contrast(color, Color::WHITE) >= 2.5, "{grey:06X}: {:?}", [r, g, b]);
+    }
+}
