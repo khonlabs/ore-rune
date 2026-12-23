@@ -13,8 +13,9 @@ sources:
 
 - **Search Options** (`search::options`) — ปุ่มกรวยข้างช่องค้นเปิดฟอร์มแบบ search options ของ Google Calendar: Has the
   words, Who (ผู้จัดหรือแขก → `from:x OR to:x`), Doesn't have (`-คำ`), Date จาก–ถึง (`after:` วันแรก, `before:` วันหลังวันสุดท้าย).
-  เปิดมาอ่านจากช่องค้น (`ore_calendar::search::Criteria::read`) — สิ่งที่ฟอร์มพูดไม่ได้ (`subject:`, `filename:`, OR อื่น) อยู่ใน
-  Has the words ตามที่พิมพ์ — Search หรือ Return เขียนกลับเป็น operator (`Criteria::typed`) แล้วปิด, Reset ล้าง, Escape ปิดโดยไม่เขียน.
+  เปิดมาอ่านจากช่องค้น (`ore_calendar::search::Criteria::read`) — สิ่งที่ฟอร์มพูดไม่ได้ (`subject:`, `filename:`, OR อื่น,
+  `newer_than:`) อยู่ใน Has the words ตามที่พิมพ์ — Search หรือ Return เขียนกลับเป็น operator (`Criteria::typed`) แล้วปิด, Reset ล้าง,
+  Escape ปิดโดยไม่เขียน. เขียนแล้วอ่านกลับต้องค้นเรื่องเดิม: คำที่พิมพ์ค้าง (`"` ไม่ปิด, `OR` ท้าย) ถูกปิดก่อนต่อช่องอื่น.
   `Index::search` ใช้ `after:`/`before:` เป็นช่วงวันของ event (series ตามครั้งแรกในช่วง; วันอย่างเดียวไม่มีคำยังไม่หาอะไร)
 - **ค้น** (`search`) — ช่องค้น ("Search Events") อยู่หัว sidebar ของปฏิทิน เหนือ mini month กว้างเต็ม sidebar แบบเดิม (key
   `calendar-search`) toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ; ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ

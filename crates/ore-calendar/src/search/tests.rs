@@ -141,6 +141,33 @@ fn after_and_before_narrow_the_words_to_the_days_between() {
     assert_eq!(first, [Some(InstanceStart::At(at("2027-01-04T09:00:00Z")))], "a series by its first time in them");
     assert!(find(&events, "weekly after:2028-01-01").is_empty(), "nor one with none in them");
     assert_eq!(all(&events, "sync before:2026-12-02"), ["Sync early", "Sync weekly"]);
+    let overnight = [event("n", "Sync overnight", "2026-12-09T23:30:00Z")];
+    assert_eq!(all(&overnight, "sync after:2026-12-10"), ["Sync overnight"]);
+    assert!(find(&overnight, "sync after:2026-12-10 before:2026-12-10").is_empty(), "no days between");
+}
+
+#[test]
+fn a_series_that_comes_seldom_is_found_however_far_ahead() {
+    let line = "RRULE:FREQ=YEARLY;INTERVAL=9;BYMONTH=2;BYMONTHDAY=29".to_owned();
+    let seldom = Event {
+        series: Series::Recurring(Recurrence { lines: vec![line] }),
+        ..event("s", "Leap", "2024-02-29T09:00:00Z")
+    };
+    let found = find(&[seldom], "leap after:2026-01-01");
+    assert_eq!(found.coming[0].instance, Some(InstanceStart::At(at("2060-02-29T09:00:00Z"))));
+}
+
+#[test]
+fn series_that_never_end_are_found_from_a_day_on_without_placing_all_their_years() {
+    // Placed to the last year there is, these take minutes.
+    let daily = |n: usize| Event {
+        series: Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=DAILY".to_owned()] }),
+        ..event(&format!("d{n}"), "Standup", "2020-01-06T09:00:00Z")
+    };
+    let events: Vec<Event> = (0..MOST).map(daily).collect();
+    let found = find(&events, "standup after:2026-12-10");
+    let tenth = Some(InstanceStart::At(at("2026-12-10T09:00:00Z")));
+    assert_eq!(found.coming.iter().filter(|standup| standup.instance == tenth).count(), MOST);
 }
 
 #[test]
@@ -273,4 +300,6 @@ fn a_service_is_asked_nothing_for_a_search_it_cant_look_for() {
     assert!(asked("-draft").is_empty());
     assert!(asked("filename:deck").is_empty());
     assert!(asked("before:2025/01/01 has:attachment").is_empty());
+    assert!(asked("budget bcc:nok").is_empty(), "no event says that of anyone");
+    assert_eq!(asked("budget -bcc:nok"), ["budget"]);
 }

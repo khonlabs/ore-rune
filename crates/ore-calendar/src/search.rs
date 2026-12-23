@@ -55,7 +55,8 @@ impl Found {
 pub const MOST: usize = 100;
 
 /// How far ahead of now a series is looked through for its next time, and behind now for its last:
-/// two years, as far as the calendar is read either way and a little more.
+/// two years, as far as the calendar is read either way and a little more. Within the days a search
+/// names, which may never end, it is looked through this far at first.
 const REACH: SignedDuration = SignedDuration::from_hours(2 * 366 * 24);
 
 /// The shown calendars' events made ready to search: each part of an event folded for search the
@@ -104,6 +105,9 @@ impl Index {
             (None, None) => None,
             (after, before) => Some(Window::new(after.unwrap_or(Timestamp::MIN), before.unwrap_or(Timestamp::MAX))),
         };
+        if within.is_some_and(|within| within.start >= within.end) {
+            return Found::default();
+        }
         let found: Vec<Occurrence> = self
             .events
             .iter()
@@ -139,16 +143,31 @@ impl Index {
         let zone = |event: &Event| self.zones.get(&event.calendar).cloned();
         let own_rows = self.own_rows.get(&event.calendar).and_then(|series| series.get(event.remote.as_str()));
         let own_row = |start| own_rows.is_some_and(|starts| starts.contains(&start));
-        if let Some(within) = within {
-            return occurrence::first_in(event, within, false, display, zone, own_row);
-        }
-        if !matches!(event.series, Series::Recurring(_)) {
-            return Some(Occurrence::new(Arc::clone(event), event.time.clone(), event.series.instance_start()));
+        let first_in = |window| occurrence::first_in(event, window, false, display, zone, own_row);
+        match (within, &event.series) {
+            (Some(within), Series::Recurring(_)) => {
+                // Further each time, so that a series is placed little past where it is found.
+                let mut from = within.start.max(event.time.window(display).start);
+                let mut reach = REACH;
+                while from < within.end {
+                    let to = from.saturating_add(reach).map_or(within.end, |to| to.min(within.end));
+                    let first = first_in(Window::new(from, to));
+                    if first.is_some() {
+                        return first;
+                    }
+                    (from, reach) = (to, reach.saturating_mul(2));
+                }
+                return None;
+            }
+            (Some(within), _) => return first_in(within),
+            (None, Series::Recurring(_)) => {}
+            (None, _) => {
+                return Some(Occurrence::new(Arc::clone(event), event.time.clone(), event.series.instance_start()));
+            }
         }
         let next = Window::new(now, now.saturating_add(REACH).unwrap_or(Timestamp::MAX));
         let last = Window::new(now.saturating_sub(REACH).unwrap_or(Timestamp::MIN), now);
-        occurrence::first_in(event, next, false, display, zone, own_row)
-            .or_else(|| occurrence::first_in(event, last, true, display, zone, own_row))
+        first_in(next).or_else(|| occurrence::first_in(event, last, true, display, zone, own_row))
     }
 }
 
@@ -158,9 +177,13 @@ impl Index {
 /// the first set of alternatives (`OR`) is asked once for each. Words left out, file names, which
 /// such a search doesn't look in, and further alternatives aren't asked for, so it may find more
 /// than `query` does: what it finds is searched here as the rest. Nothing when `query` names
-/// nothing such a search can look for.
+/// nothing such a search can look for, or what no event has ([`Part::of`]).
 pub fn service_searches(query: &SearchQuery) -> Vec<String> {
     let asked = |term: &Term| !term.negated && term.field != Field::Filename;
+    let on_no_event = |term: &Term| !term.negated && Part::of(term.field).is_empty();
+    if query.clauses.iter().any(|group| group.iter().all(on_no_event)) {
+        return Vec::new();
+    }
     let mut always: Vec<&str> = Vec::new();
     let mut either: Option<&[Term]> = None;
     for group in &query.clauses {
