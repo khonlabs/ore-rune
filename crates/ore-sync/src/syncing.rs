@@ -10,8 +10,8 @@ use std::mem;
 use ore_core::new_mail::is_recent;
 use ore_core::sync::{Effect, Event, State, step};
 use ore_core::{
-    AccountId, Call, ChangeSet, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, SaveOutcome,
-    SenderAlias, ServerError, StoreError, SyncScope, Timestamp, Upload,
+    AccountId, Call, ChangeSet, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, Rest, SaveOutcome,
+    SenderAlias, ServerError, StoreError, SyncScope, Timestamp, Upload, Work,
 };
 
 use crate::{Answer, Done, DoubtAnswer, DoubtReply, Job, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply};
@@ -214,23 +214,23 @@ impl Syncing {
     pub fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn {
         let mut turn = Turn::default();
         let mut more_may_come = true;
-        self.handing_over = false;
+        let handed_over = mem::take(&mut self.handing_over);
         let event = match done {
-            Done::Listed(Ok(listing)) => match take_listing(store, self.account, listing.mailboxes, listing.senders) {
+            Done::Listed(Ok(listing)) => match self.take_listing(store, listing.mailboxes, listing.senders, now) {
                 Ok(()) => Event::Listed(listing.scopes),
                 Err(error) => Event::Failed(not_taken(error)),
             },
             Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
             Done::Synced(Ok(changes)) => {
                 let (scope, reading) = (changes.scope.clone(), changes.reading);
-                let leaves_new_mail = changes.leaves_new_mail(now);
+                let rest = changes.rest(now);
                 match self.take(store, changes, now) {
                     Ok(()) => {
                         if reading == (Reading::On { more: false }) {
                             store.settle_strays(self.account, &scope, now);
                         }
-                        more_may_come = leaves_new_mail;
-                        Event::Synced { more: reading == (Reading::On { more: true }) }
+                        more_may_come = rest == Rest::New;
+                        Event::Synced { rest }
                     }
                     Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
                     Err(error) => Event::Failed(not_taken(error)),
@@ -245,12 +245,16 @@ impl Syncing {
             _ => None,
         };
         // Requests that came due during the job go before the pass's next one: noted, they start
-        // nothing yet.
-        if self.requests_due(store, now) {
+        // nothing yet. More of them than are handed over at once take turns with what the pass has to
+        // read.
+        if !handed_over && self.requests_due(store, now) {
             step(&mut self.state, Event::Due, now);
         }
         let lost = self.state.lost_server();
         turn.job = self.handle(store, event, now);
+        if turn.job.is_none() && self.requests_due(store, now) {
+            turn.job = self.handle(store, Event::Due, now);
+        }
         if lost && !self.state.lost_server() {
             store.hurry_outbox(self.account, now);
         }
@@ -278,23 +282,33 @@ impl Syncing {
     fn take_answers(&mut self, store: &mut MailStore, performed: Performed, turn: &mut Turn, now: Timestamp) -> Event {
         let mut failure = performed.failure;
         for Answer { call, reply } in performed.answers {
+            let mut read = None;
             match reply {
                 Reply::Done(renamed) => store.answer(&call, Outcome::Done { renamed }, now),
+                Reply::Gone => store.answer(&call, Outcome::Gone, now),
                 Reply::Later => store.answer(&call, Outcome::Later, now),
+                Reply::Elsewhere { read_back } => {
+                    store.answer(&call, Outcome::Elsewhere, now);
+                    read = read_back;
+                }
                 Reply::Refused { why, read_back } => {
                     store.answer(&call, Outcome::Refused, now);
-                    if let Some(read_back) = read_back
-                        && let Err(error) = self.show(store, read_back, now)
-                    {
-                        failure.get_or_insert(not_taken(error));
+                    // Letting go of a draft's copy is nothing the person asked for: it shows again.
+                    if !matches!(call.work, Work::LetGo(_)) {
+                        turn.refused.push((call, why));
                     }
-                    turn.refused.push((call, why));
+                    read = read_back;
                 }
+            }
+            if let Some(read_back) = read
+                && let Err(error) = self.show(store, read_back, now)
+            {
+                failure.get_or_insert(not_taken(error));
             }
         }
         for SaveAnswer { save, reply } in performed.saves {
             match reply {
-                SaveReply::Saved(reference) => store.answer_save(&save, SaveOutcome::Saved(reference), now),
+                SaveReply::Saved(copy) => store.answer_save(&save, SaveOutcome::Saved(copy), now),
                 SaveReply::Later => store.answer_save(&save, SaveOutcome::Later, now),
                 SaveReply::Refused(why) => {
                     store.answer_save(&save, SaveOutcome::Refused(why.to_string()), now);
@@ -325,9 +339,22 @@ impl Syncing {
         performed_or(reread.failure)
     }
 
+    /// Takes the `mailboxes` the server lists into the store at `now`, and the `senders`, when it says.
+    fn take_listing(
+        &self,
+        store: &mut MailStore,
+        mailboxes: Vec<RemoteMailbox>,
+        senders: Option<Vec<SenderAlias>>,
+        now: Timestamp,
+    ) -> Result<(), StoreError> {
+        store.replace_mailboxes(self.account, mailboxes)?;
+        store.doubt_unfiled(self.account, now);
+        senders.map_or(Ok(()), |senders| store.list_senders(self.account, senders))
+    }
+
     /// Shows messages read again from the server as it now has them, in the mailboxes it now lists.
     fn show(&mut self, store: &mut MailStore, read_back: ReadBack, now: Timestamp) -> Result<(), StoreError> {
-        store.replace_mailboxes(self.account, read_back.mailboxes)?;
+        self.take_listing(store, read_back.mailboxes, None, now)?;
         read_back.changes.into_iter().try_for_each(|changes| self.take(store, changes, now))
     }
 
@@ -354,20 +381,6 @@ impl Syncing {
 /// How a job that asked the server something went: done, or stopped short by `failure`.
 fn performed_or(failure: Option<ServerError>) -> Event {
     failure.map_or(Event::Performed, Event::Failed)
-}
-
-/// Takes the `mailboxes` `account`'s server lists into `store`, and the `senders`, when it says.
-fn take_listing(
-    store: &mut MailStore,
-    account: AccountId,
-    mailboxes: Vec<RemoteMailbox>,
-    senders: Option<Vec<SenderAlias>>,
-) -> Result<(), StoreError> {
-    store.replace_mailboxes(account, mailboxes)?;
-    match senders {
-        Some(senders) => store.list_senders(account, senders),
-        None => Ok(()),
-    }
 }
 
 /// A server's answer the store wouldn't take, as a failure of the server's.

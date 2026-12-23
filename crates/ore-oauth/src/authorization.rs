@@ -5,11 +5,40 @@ use std::fmt;
 use ore_core::ServerError;
 
 use crate::pkce::random_text;
+use crate::refusal::Refusal;
 use crate::{Client, Pkce, form};
+
+/// What a sign-in is for, which decides whom its page offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose<'a> {
+    /// Adding an account: the page has the person choose which. Left to itself, it signs in whoever
+    /// their browser is signed in as without a word, and one more account could never be added.
+    Add,
+    /// Signing the account at this address in again: the page offers it first, and is done at once
+    /// where their browser is signed in to it.
+    Renew(&'a str),
+}
+
+impl<'a> Purpose<'a> {
+    /// What the page is asked for it, named alike by Microsoft
+    /// (<https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow>) and
+    /// Google (<https://developers.google.com/identity/openid-connect/openid-connect>). Google hands
+    /// a desktop app a refresh token whatever it is asked
+    /// (<https://developers.google.com/identity/protocols/oauth2/native-app>), so consent need not
+    /// be asked for again to have one.
+    fn asked(self) -> (&'static str, &'a str) {
+        match self {
+            Self::Add => ("prompt", "select_account"),
+            Self::Renew(address) => ("login_hint", address),
+        }
+    }
+}
 
 /// One sign-in: the page to send the person to, and what tells its answer from any other.
 #[derive(Clone, Debug)]
 pub struct Authorization {
+    /// The service whose page it is, as people know it.
+    service: &'static str,
     /// What the page sends back as it was given, so that an answer to another sign-in, or one made
     /// up, is told apart.
     state: String,
@@ -19,15 +48,15 @@ pub struct Authorization {
 }
 
 impl Authorization {
-    /// The sign-in page of `client`'s service, which sends the browser back to `redirect`, with the
-    /// person's address `hint`ed where Ore knows it.
-    pub fn new(client: &Client, redirect: &str, hint: Option<&str>) -> Self {
-        Self::with(client, redirect, hint, random_text(), Pkce::new())
+    /// The sign-in page of `client`'s service, which sends the browser back to `redirect`, for a
+    /// sign-in for `purpose`.
+    pub fn new(client: &Client, redirect: &str, purpose: Purpose) -> Self {
+        Self::with(client, redirect, purpose, random_text(), Pkce::new())
     }
 
-    pub(crate) fn with(client: &Client, redirect: &str, hint: Option<&str>, state: String, pkce: Pkce) -> Self {
+    pub(crate) fn with(client: &Client, redirect: &str, purpose: Purpose, state: String, pkce: Pkce) -> Self {
         let scope = client.scopes.join(" ");
-        let mut pairs = vec![
+        let pairs = [
             ("client_id", client.id.as_str()),
             ("redirect_uri", redirect),
             ("response_type", "code"),
@@ -35,12 +64,10 @@ impl Authorization {
             ("code_challenge", pkce.challenge()),
             ("code_challenge_method", "S256"),
             ("state", state.as_str()),
+            purpose.asked(),
         ];
-        if let Some(hint) = hint.filter(|hint| !hint.is_empty()) {
-            pairs.push(("login_hint", hint));
-        }
         let url = format!("{}?{}", client.authorize, form::encode(&pairs));
-        Self { state, pkce, redirect: redirect.to_owned(), url }
+        Self { service: client.service, state, pkce, redirect: redirect.to_owned(), url }
     }
 
     /// The page to open in the person's browser.
@@ -63,7 +90,7 @@ impl Authorization {
         if let Some(error) = value("error") {
             return Err(match error {
                 "access_denied" => SignInError::Declined,
-                _ => SignInError::Refused(value("error_description").unwrap_or(error).to_owned()),
+                _ => SignInError::Refused(Refusal::of(error, None).told(self.service)),
             });
         }
         if value("state") != Some(self.state.as_str()) {
@@ -81,7 +108,7 @@ impl Authorization {
 pub enum SignInError {
     /// The person didn't let Ore in.
     Declined,
-    /// The service wouldn't, saying why.
+    /// The service wouldn't, or didn't say what Ore needs to know: what to tell the person of it.
     Refused(String),
     /// What came back answers no sign-in Ore asked for.
     Mismatched,
@@ -99,7 +126,7 @@ impl fmt::Display for SignInError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Declined => f.write_str("Ore wasn’t given access."),
-            Self::Refused(why) => write!(f, "The sign-in didn’t go through: {why}"),
+            Self::Refused(why) => f.write_str(why),
             Self::Mismatched => f.write_str("The answer from the sign-in page doesn’t match this sign-in. Try again."),
             Self::Stopped => f.write_str("The sign-in was cancelled."),
             Self::NoRefreshToken => f.write_str(

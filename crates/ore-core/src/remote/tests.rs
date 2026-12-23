@@ -26,3 +26,14 @@ fn a_new_change_set_changes_nothing_and_keeps_the_cursor() {
     assert!(changes.upserts.is_empty() && changes.flags.is_empty());
     assert!(changes.placements.is_empty() && changes.vanished.is_empty());
 }
+
+#[test]
+fn versions_of_a_draft_say_the_same_where_they_were_read_to_or_nothing_changed_between() {
+    let version = |mark: &str, says: &str| DraftVersion::new(mark).saying(says);
+    assert_eq!(version("1", "a").says_as(&version("2", "a")), Some(true), "flagged between, say");
+    assert_eq!(version("1", "a").says_as(&version("2", "b")), Some(false));
+    assert_eq!(version("1", "a").says_as(&DraftVersion::new("1")), Some(true));
+    assert_eq!(version("1", "a").says_as(&DraftVersion::new("2")), None);
+    assert_eq!(DraftVersion::new("1").says_as(&DraftVersion::new("2")), None);
+    assert_eq!(version("1", "a").saying("b"), version("1", "b"), "read anew");
+}

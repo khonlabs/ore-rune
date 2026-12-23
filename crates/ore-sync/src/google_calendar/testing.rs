@@ -396,7 +396,7 @@ fn not_found() -> Response {
 
 /// The answer to a request done that has nothing to say.
 fn done() -> Response {
-    Response { status: 204, content_type: None, body: Vec::new() }
+    Response { status: 204, content_type: None, retry_after: None, body: Vec::new() }
 }
 
 fn decode(text: &str) -> String {

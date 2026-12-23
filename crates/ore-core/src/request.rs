@@ -15,7 +15,7 @@
 use jiff::{SignedDuration, Timestamp};
 
 use crate::retry::wait_after;
-use crate::{AccountId, Change, RemoteMailboxId, RemoteRef};
+use crate::{AccountId, Change, DraftVersion, RemoteMailboxId, RemoteRef};
 
 /// How long a change made here waits before its server is asked: long enough to take it back
 /// with Undo at once, and for a run of changes to one message to go as one. The person turning from
@@ -81,11 +81,16 @@ impl Stage {
 /// 30 days Gmail keeps it, by when it is gone from there.
 const TRASH_KEPT: SignedDuration = SignedDuration::from_hours(45 * 24);
 
-/// Where a message deleted for good here stands on its server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a message that is gone from here for good stands on its server, which may have it still.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Deletion {
-    /// The server is to be asked to delete it, or is being asked.
+    /// The person deleted it: the server is to be asked to delete it, or is being asked.
     Asked(Stage),
+    /// It is a copy of a draft that Ore has no more use for, another having taken its place, or the
+    /// draft having been sent or thrown away: the server is to be asked to delete that copy, or is being
+    /// asked. `version` is the one Ore last knew of it, where its server changes drafts in place: what
+    /// was sent or written on elsewhere since is no copy of Ore's any more, and stays.
+    LettingGo { version: Option<DraftVersion>, stage: Stage },
     /// The server did all it lets Ore do at `since`, and keeps the message in its Trash until it
     /// empties that ([`Provider::keeps_deleted`](crate::Provider::keeps_deleted)). It stays gone
     /// here while it is there: the person deleted it.
@@ -93,22 +98,36 @@ pub enum Deletion {
 }
 
 impl Deletion {
-    /// To be asked from `at` on.
+    /// To be asked from `at` on, the person having deleted the message.
     pub fn first(at: Timestamp) -> Self {
         Self::Asked(Stage::first(at))
+    }
+
+    /// To be asked from `at` on, Ore letting go of the copy of a draft it last knew in `version`.
+    pub fn letting_go(version: Option<DraftVersion>, at: Timestamp) -> Self {
+        Self::LettingGo { version, stage: Stage::first(at) }
     }
 
     /// Where asking the server for it stands; none once it did what it lets Ore do.
     pub fn stage(&self) -> Option<&Stage> {
         match self {
-            Self::Asked(stage) => Some(stage),
+            Self::Asked(stage) | Self::LettingGo { stage, .. } => Some(stage),
             Self::Trashed { .. } => None,
         }
     }
 
     pub(crate) fn stage_mut(&mut self) -> Option<&mut Stage> {
         match self {
-            Self::Asked(stage) => Some(stage),
+            Self::Asked(stage) | Self::LettingGo { stage, .. } => Some(stage),
+            Self::Trashed { .. } => None,
+        }
+    }
+
+    /// What the server is asked for it; none once it did what it lets Ore do.
+    pub(crate) fn work(&self) -> Option<Work> {
+        match self {
+            Self::Asked(_) => Some(Work::DeleteForever),
+            Self::LettingGo { version, .. } => Some(Work::LetGo(version.clone())),
             Self::Trashed { .. } => None,
         }
     }
@@ -123,6 +142,7 @@ impl Deletion {
     pub(crate) fn reopened(self) -> Self {
         match self {
             Self::Asked(stage) => Self::Asked(stage.reopened()),
+            Self::LettingGo { version, stage } => Self::LettingGo { version, stage: stage.reopened() },
             trashed @ Self::Trashed { .. } => trashed,
         }
     }
@@ -175,6 +195,11 @@ pub struct Call {
     pub work: Work,
     /// The messages, by their names on the server.
     pub references: Vec<RemoteRef>,
+    /// The mailbox the server last said they are in, for a call that files them elsewhere on a server
+    /// that would from wherever they have come to lie, as Outlook does, whose names outlive moves: one
+    /// it has elsewhere now was filed or thrown away there since, and isn't to be fetched from there
+    /// unseen. None for any other.
+    pub from: Option<RemoteMailboxId>,
     /// Which try this is. Past the first, the server may have done it already: what is asked
     /// again is to be checked first where doing it twice isn't the same as once (an IMAP move
     /// whose message has gone from where it was).
@@ -186,18 +211,39 @@ pub struct Call {
 pub enum Work {
     /// Change each message's flags and filing so.
     Change(Change<RemoteMailboxId>),
-    /// Delete each message for good.
+    /// Delete each message for good, whatever it is by now: the person asked for it.
     DeleteForever,
+    /// Let go of each copy of a draft: delete it if it is a draft still, saying what it said in this
+    /// version, where the server changes drafts in place. Any other was sent or written on elsewhere, and
+    /// is left as it is. Without a version, being a draft is all that is known to hold it to.
+    LetGo(Option<DraftVersion>),
 }
 
-/// How the server answered a call.
+impl Work {
+    /// Whether it deletes the messages, which are gone from here already.
+    pub fn deletes(&self) -> bool {
+        match self {
+            Self::DeleteForever | Self::LetGo(_) => true,
+            Self::Change(_) => false,
+        }
+    }
+}
+
+/// What became of the messages of a call: of all it names, whoever asked it having told those apart
+/// that something else became of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// It did it. A message it gave a new name to, as an IMAP move does, is called so from now on:
-    /// each pair is a name the call gave and the message's new one.
+    /// The server did it. A message it gave a new name to, as an IMAP move does, is called so from now
+    /// on: each pair is a name the call gave and the message's new one.
     Done { renamed: Vec<(RemoteRef, RemoteRef)> },
+    /// The server has them no more: they go from here as those a sync says vanished do.
+    Gone,
     /// It didn't, for a reason that passes: asked again, later each time.
     Later,
+    /// It didn't, as they were changed elsewhere since Ore last heard of them. Filed in another mailbox
+    /// than Ore had them, they are asked again later, for where they are then; copies of drafts to be let
+    /// go of are such no more, and are let be, to be read again from the server.
+    Elsewhere,
     /// It won't, ever. A change is dropped, and its messages show again what the server has; a
     /// message to delete for good is let be, and is to be read again from the server, which keeps
     /// it.

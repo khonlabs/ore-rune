@@ -15,7 +15,11 @@ sources:
 - kind เก็บเป็น tag คงที่ (`codec::Tagged`, match ครบทุก variant) ไม่ใช้ชื่อที่แสดงผู้ใช้ ไม่ใช้ตัวเลข
 - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
   คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
-- เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดู [ส่งเมล](../writing/sending.md)
+- เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดู [ส่งเมล](../writing/sending.md). ของ server ที่ส่ง draft (V36): `left_as` + `left_name` (สิ่งที่อาจมีของฉบับนั้นใน Drafts ของ server:
+  `unnamed` / `spoiled` / `ready` และชื่อของมัน; `Left`), `looks` + `asked` (ถามแล้วกี่ครั้งว่าไปหรือยัง). ฉบับ Outlook ที่ค้างมาจาก Ore ก่อน V36 เริ่มเป็น `unnamed`: รุ่นนั้นอาจทิ้ง draft ของ
+  เมลใหญ่ไว้โดยไม่ได้จดชื่อ
+- draft ที่ฉบับซึ่งออกจาก outbox แล้วอาจทิ้งไว้บน server: ตาราง `leftover` (V36: Message-ID, `left_as`/`left_name` และ `stage` ของการขอลบ; ไม่มีเนื้อหา) ห้อยกับ account; id คือ id ที่มันมีใน
+  outbox จึงไม่ถูกใช้ซ้ำตราบที่ยังอยู่
 - `MessageId` ไม่ถูกใช้ซ้ำแม้เมลถูกลบถาวรแล้ว: ตาราง `last_message` (V28) เก็บ id ล่าสุดที่เคยให้ (`Changes::last_message` → `Saved::last_message`) เพราะแชต,
   notification และแท็บที่จำไว้อ้างเมลด้วย id ได้นานกว่าตัวเมล; ถ้าใช้ซ้ำ แชตจะแนบเมลใหม่ที่ผู้ใช้ไม่ได้เลือกไปให้ผู้ให้บริการ AI. ไฟล์จากก่อน V28 เริ่มนับต่อจาก id สูงสุดทั้งใน
   `message` และใน `chat`. V27 ไม่ทำอะไรแล้ว (เคยสร้างตาราง `note` ของ feature ที่เอาออก) แต่เลขยังอยู่ เพราะไฟล์ที่ผ่านมันมาแล้วมีอยู่จริง
@@ -41,6 +45,7 @@ sources:
   (cursor, `reached_end` และ `new_since` ต่อ scope; `new_since` (V30) มาแทน `caught_up`: scope ที่เคยอ่านถึงปัจจุบันแล้วได้เวลาของฉบับใหม่สุดที่เก็บไว้
   ซึ่งไม่ลงวันที่ล่วงหน้า; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
   ใน `Changes` ชุดเดียวชื่อหนึ่งย้ายจากเมลเก่าไปเมลใหม่ได้ — `MailStore::restore` เป็นที่ตรวจว่าชื่อหนึ่งเป็นของเมลเดียว
+- folder ที่ถูกทิ้งทั้งก้อน: `mailbox.within` (V38, `trash`/`junk`; NULL = ไม่ได้ถูกทิ้ง หรือ server ยังไม่ได้ list ใหม่ตั้งแต่ก่อน V38)
 - สิ่งที่ draft และเมลที่ส่งแล้วต้องรู้ให้ไปต่อเหมือนเดิม (V29; NULL = เก็บก่อนมี): `outbox.filed_as` (ฉบับใน Sent ที่นี่ซึ่งสำเนาที่
   ยังต้อง file คือฉบับเดียวกัน), `server_copy.wording` (`Wording` ของ draft ที่ server แก้ในที่), `attachment.given_name`
   (ชื่อไฟล์ตามที่ผู้ใช้ตั้ง เมื่อชื่อที่แสดงถูก sanitize ไปแล้ว: ที่ส่งออกคือชื่อของผู้ใช้)
@@ -48,11 +53,12 @@ sources:
   version เปลี่ยน → `Changes::forgotten_bodies` ลบแถว `body` และ `file` ของเมลนั้น แล้ว index กลับไปใช้ preview
 - สิ่งที่ขอ server (V7, `ore_store::requests`): `request` + `request_mailbox` (`in`/`out`), `waiting` (เวลาที่เปลี่ยนล่าสุด),
   `doomed` (account + ชื่อ); ทั้งหมดห้อยกับ `server_copy` หรือ account จึงหายตามกัน; `Changes::request(id)` /
-  `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
+  `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`. `doomed.draft_copy` + `version` (V37): สำเนาของ draft ที่ Ore ปล่อย ไม่ใช่เมลที่ผู้ใช้ลบ;
+  แถวจากก่อนหน้านั้นแยกไม่ออก จึงเป็นการลบของผู้ใช้ตามเดิม
 - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
-  `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
-- draft ที่ upload อาจทิ้งสำเนาไว้บน server โดย Ore ไม่รู้ชื่อ (V33): `stray` (account + draft id → เมื่อไร) ห้อยกับ account ไม่ใช่ `draft` เพราะ
-  ต้องอยู่ต่อหลัง draft ถูกส่งหรือทิ้ง; `Changes::strays()` / `no_strays()` ([ลืมเมื่อไร](../sync/server-copy.md))
+  `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาเจอเมื่อ list)
+- upload ของ draft ที่อาจทิ้งสำเนาไว้บน server โดย Ore ไม่รู้ชื่อ (V33): `stray` (account + draft id + `message_id` ของครั้งนั้น → เมื่อไร; V37 แยกทีละครั้ง, ที่มาก่อนนั้น
+  `message_id` = '') ห้อยกับ account ไม่ใช่ `draft` เพราะต้องอยู่ต่อหลัง draft ถูกส่งหรือทิ้ง; `Changes::strays()` / `no_strays()` ([ลืมเมื่อไร](../sync/draft-copies.md))
 - draft ที่ server ไม่ยอมเก็บ (V14): `refused_draft` (เหตุผลที่ server ให้) ห้อยกับ `draft` เหมือน `upload` และไม่อยู่พร้อมกัน
   ในเมลเดียว (`Upload::Going` เขียน `upload` ลบ `refused_draft`, `Refused` กลับกัน, ไม่มีทั้งสองลบทั้งสอง): ปิด Ore แล้วเปิด
   draft ก็ยังรอใน Outbox

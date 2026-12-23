@@ -1,5 +1,5 @@
 use ore_core::{
-    AccountId, Call, Change, ChangeSet, DraftSave, Flags, MailboxRole, RemoteMailbox, RemoteRef, SearchHits,
+    AccountId, Call, Change, ChangeSet, DraftSave, Flags, MailboxRole, RemoteMailbox, RemoteRef, SavedCopy, SearchHits,
     SearchPage, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch, Work,
 };
 use ore_mime::builder::Built;
@@ -8,12 +8,19 @@ use super::{
     Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, PARTS, Performed, ReadBack, Reply, Reread, SaveAnswer,
     SaveReply, TRIES_UNREAD, run,
 };
-use crate::Session;
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
 use crate::demo::{DemoServer, DemoSession};
+use crate::graph::testing::{Failure, Graph, account, at, message};
+use crate::{Answered, Session};
 
 fn call(work: Work, references: &[&str]) -> Call {
-    Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
+    Call {
+        account: AccountId(1),
+        work,
+        references: references.iter().map(|r| reference(r)).collect(),
+        from: None,
+        tries: 1,
+    }
 }
 
 fn read() -> Work {
@@ -96,7 +103,7 @@ fn refused_and_done(answers: &[Answer]) -> (Vec<&RemoteRef>, Vec<&RemoteRef>) {
 #[test]
 fn a_message_the_server_wont_change_leaves_the_rest_of_its_call_done() {
     let (server, names) = holding(4, &[1]);
-    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), from: None, tries: 1 };
     let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
     let (refused, changed) = refused_and_done(&done.answers);
     assert_eq!((refused, changed), (vec![&names[1]], vec![&names[0], &names[2], &names[3]]));
@@ -114,7 +121,7 @@ fn a_message_the_server_wont_change_leaves_the_rest_of_its_call_done() {
 #[test]
 fn one_message_among_a_thousand_is_found_in_a_few_asks_and_a_change_refused_of_all_in_fewer() {
     let (server, names) = holding(1_000, &[700]);
-    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), from: None, tries: 1 };
     let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
     let (refused, changed) = refused_and_done(&done.answers);
     assert_eq!((refused, changed.len()), (vec![&names[700]], 999));
@@ -182,7 +189,7 @@ fn drafts_are_uploaded_after_the_calls_each_as_its_copy() {
     assert_eq!(save, &first);
     assert!(matches!(&refused.reply, SaveReply::Refused(ServerError::Refused(_))), "{refused:?}");
     assert_eq!(performed.failure, None);
-    let copy = server.message(kept).unwrap();
+    let copy = server.message(&kept.reference).unwrap();
     assert_eq!((copy.mailboxes, copy.flags), (vec![name("Drafts")], first.flags));
     assert_eq!((copy.subject, copy.draft_id), (first.copy.subject, first.copy.draft), "built as its copy");
 }
@@ -220,12 +227,12 @@ impl Session for Stubborn {
         Err(ServerError::Refused("No.".to_owned()))
     }
 
-    fn perform(&mut self, _: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, _: &Call) -> Answered {
         self.performed += 1;
-        Err(self.why.clone())
+        Answered { each: Vec::new(), rest: Some(self.why.clone()) }
     }
 
-    fn save_draft(&mut self, _: &DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, _: &DraftSave, _: &Built) -> Result<SavedCopy, ServerError> {
         Err(self.why.clone())
     }
 
@@ -271,11 +278,14 @@ impl Session for Dropping {
         self.session.older(scope, state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        if call.references.contains(&self.dropped) { Err(offline()) } else { self.session.perform(call) }
+    fn perform(&mut self, call: &Call) -> Answered {
+        if call.references.contains(&self.dropped) {
+            return Answered { each: Vec::new(), rest: Some(offline()) };
+        }
+        self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         self.session.save_draft(save, message)
     }
 
@@ -373,6 +383,23 @@ fn a_message_the_server_wont_say_of_leaves_the_rest_read_again() {
         .map(|answer| (answer.references[0].as_str(), matches!(answer.reply, DoubtReply::Read(_))))
         .collect();
     assert_eq!(read, [("m1", true), ("m2", false), ("m3", true)]);
+    assert_eq!(reread.failure, None);
+}
+
+#[test]
+fn a_message_the_server_says_nothing_of_as_it_reads_others_is_asked_for_again_apart() {
+    let graph = Graph::new();
+    let source = message("ploy@example.com", "Hi", "1@x");
+    let ids = [0, 1].map(|n| RemoteRef::new(graph.put(&source, "f-inbox", at(n))));
+    graph.fail(Failure::refusing(500, "ErrorInternalServerError").at(&format!("/me/messages/{}?", ids[0])));
+
+    let Done::Reread(reread) = run(&mut account(&graph).session(), Job::Reread(ids.to_vec())) else { panic!() };
+
+    let [read, unsaid] = reread.answers.as_slice() else { panic!("{:?}", reread.answers) };
+    let DoubtReply::Read(read_back) = &read.reply else { panic!("{read:?}") };
+    let found: Vec<_> = read_back.changes.iter().flat_map(|changes| &changes.upserts).collect();
+    assert_eq!((read.references.as_slice(), &found[0].reference, found.len()), (&ids[1..], &ids[1], 1));
+    assert_eq!(*unsaid, DoubtAnswer { references: ids[..1].to_vec(), reply: DoubtReply::Later });
     assert_eq!(reread.failure, None);
 }
 

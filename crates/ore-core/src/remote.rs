@@ -11,7 +11,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Address, Attachments, Category, Change, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement, new_mail,
+    Address, Attachments, Category, Change, Discarded, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement,
+    new_mail,
 };
 
 macro_rules! name {
@@ -65,12 +66,44 @@ name!(
     SearchToken
 );
 name!(
-    /// What a draft says and carries on a server that changes drafts in place
-    /// ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)), in the
-    /// provider's own words: another whenever it is changed, whether in what it says or only in how
-    /// it stands.
+    /// Which version of a draft a server that changes drafts in place has
+    /// ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): the server's
+    /// own mark, without a space in it, which is another whenever anything of the draft changes, were it
+    /// how it is flagged or something the server did itself; and, where the draft was read whole, what
+    /// it says and carries, in the provider's own words ([`saying`](Self::saying)).
     DraftVersion
 );
+
+impl DraftVersion {
+    /// This version, read whole: it says and carries what `says` stands for, which is the same of two
+    /// versions that a person writing on finds the same.
+    pub fn saying(&self, says: impl fmt::Display) -> Self {
+        Self::new(format!("{} {says}", self.mark()))
+    }
+
+    /// Whether this version says and carries what `other` does: none when that can't be told, the server
+    /// having marked them apart and one never having been read whole.
+    pub fn says_as(&self, other: &Self) -> Option<bool> {
+        match (self.says(), other.says()) {
+            (Some(one), Some(other)) => Some(one == other),
+            _ => self.is_marked_as(other).then_some(true),
+        }
+    }
+
+    /// Whether nothing at all changed of the draft between this version and `other`.
+    pub(crate) fn is_marked_as(&self, other: &Self) -> bool {
+        self.mark() == other.mark()
+    }
+
+    /// What it says and carries, where it was read whole.
+    pub(crate) fn says(&self) -> Option<&str> {
+        self.as_str().split_once(' ').map(|(_, says)| says)
+    }
+
+    fn mark(&self) -> &str {
+        self.as_str().split_once(' ').map_or(self.as_str(), |(mark, _)| mark)
+    }
+}
 
 /// What one sync reads: the whole account at once (Gmail's history, the demo server), or one of
 /// its mailboxes (an IMAP folder).
@@ -125,6 +158,11 @@ pub struct SyncState {
     /// Those of `known` Ore filed itself as they were sent, which their server has yet to describe:
     /// it may have sent them otherwise, as Gmail does under a Message-ID of its own.
     pub stand_ins: HashSet<RemoteRef>,
+    /// Those of `known` that are drafts, whose words may change where the server changes drafts in
+    /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)).
+    pub drafts: HashSet<RemoteRef>,
+    /// Of the whole account, on a server read a mailbox at a time: how far each mailbox was read.
+    pub mailboxes: HashMap<RemoteMailboxId, Progress>,
 }
 
 impl SyncState {
@@ -150,6 +188,11 @@ pub struct RemoteMailbox {
     pub name: String,
     /// Where it sits under its parents; as [`Mailbox::path`](crate::Mailbox::path).
     pub path: Vec<String>,
+    /// As [`Mailbox::within`](crate::Mailbox::within).
+    pub within: Option<Discarded>,
+    /// What the server called it while it was yet to be made, where Ore offers one the server makes only
+    /// as mail first goes there ([`once_called`](Self::once_called)).
+    pub formerly: Option<RemoteMailboxId>,
 }
 
 impl RemoteMailbox {
@@ -157,13 +200,29 @@ impl RemoteMailbox {
     pub fn new(id: RemoteMailboxId, role: MailboxRole, name: impl Into<String>) -> Self {
         let name = name.into();
         let path = if role == MailboxRole::Custom { vec![name.clone()] } else { Vec::new() };
-        Self { id, role, name, path }
+        Self { id, role, name, path, within: None, formerly: None }
     }
 
     /// A folder of the person's own under parents: `["Projects", "2026"]` is named "2026".
     pub fn nested(id: RemoteMailboxId, path: Vec<String>) -> Self {
         let name = path.last().cloned().unwrap_or_default();
-        Self { id, role: MailboxRole::Custom, name, path }
+        Self { id, role: MailboxRole::Custom, name, path, within: None, formerly: None }
+    }
+
+    /// It, thrown away `within` Junk or Trash, where it is.
+    pub fn lying_in(self, within: Option<Discarded>) -> Self {
+        Self { within, ..self }
+    }
+
+    /// It, listed as `formerly` as long as it was yet to be made: it is the same mailbox, with what was
+    /// filed there and what still is to be.
+    pub fn once_called(self, formerly: RemoteMailboxId) -> Self {
+        Self { formerly: Some(formerly), ..self }
+    }
+
+    /// Where mail filed in it lies thrown away; as [`Mailbox::discarded`](crate::Mailbox::discarded).
+    pub fn discarded(&self) -> Option<Discarded> {
+        self.role.discarded().or(self.within)
     }
 }
 
@@ -269,8 +328,9 @@ pub struct ChangeSet {
     pub categories: Vec<(RemoteRef, Category)>,
     /// Messages the server no longer has.
     pub vanished: Vec<RemoteRef>,
-    /// Messages here that a list of all the server has left out: gone, or passed over as the mail
-    /// moved while it was read, page after page. Each is read again by its name, which says.
+    /// Messages it says nothing certain of: here, and left out of a list of all the server has (gone,
+    /// or passed over as the mail moved while it was read, page after page), or named by the server,
+    /// which wouldn't or couldn't describe them. Each is read again by its name, which says.
     pub left_out: Vec<RemoteRef>,
     /// The messages that came to the server since the scope was last read, from a server that tells
     /// them from those filed anew: of what is new to Ore, only these arrived. `None` when it
@@ -331,11 +391,26 @@ impl ChangeSet {
         self.reading == Reading::On { more: true }
     }
 
-    /// Whether what it leaves to read may bring new mail yet, at `now`: mail that came, and
+    /// What it leaves to read on of its scope, at `now`: new mail is what came
     /// [recently](new_mail::is_recent).
-    pub fn leaves_new_mail(&self, now: Timestamp) -> bool {
-        self.more() && self.all_since.is_none_or(|since| new_mail::is_recent(since, now))
+    pub fn rest(&self, now: Timestamp) -> Rest {
+        match self.all_since {
+            _ if !self.more() => Rest::Nothing,
+            Some(since) if !new_mail::is_recent(since, now) => Rest::Old,
+            _ => Rest::New,
+        }
     }
+}
+
+/// What a change set leaves to read on of its scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    /// Nothing, or nothing it was to read: it is read up to the present, or was read back.
+    Nothing,
+    /// What the server has to say of old mail alone.
+    Old,
+    /// New mail too, perhaps.
+    New,
 }
 
 /// A synced message's copy on its server: its name there, and where the server last said it is
@@ -349,10 +424,10 @@ pub struct ServerCopy {
     pub flags: Flags,
     /// What it says, in its server's words, of a draft written here that the server would change in
     /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): none
-    /// until the server lists it since its latest save was uploaded.
+    /// where the server wasn't heard say so since its latest save was uploaded.
     pub wording: Option<Wording>,
     /// Which version of a draft its server changes in place this is: what was read of another is no
-    /// longer what it says.
+    /// longer what it says. Of a draft written here, the last that was known to say what Ore uploaded.
     pub version: Option<DraftVersion>,
 }
 
@@ -372,7 +447,7 @@ impl Wording {
         &self.0
     }
 
-    pub(crate) fn of(header: &Header) -> Self {
+    pub fn of(header: &Header) -> Self {
         let named = |addresses: &[Address]| addresses.iter().map(|to| to.email.as_str()).collect::<Vec<_>>().join(" ");
         let lines =
             [named(&header.to), named(&header.cc), named(&header.bcc), header.subject.clone(), header.preview.clone()];

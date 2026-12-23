@@ -206,7 +206,7 @@ impl Api {
                         again.push(index);
                         continue;
                     }
-                    _ => match self.google.found(Response { status, content_type: None, body }) {
+                    _ => match self.google.found(Response { status, content_type: None, retry_after: None, body }) {
                         Err(error @ (ServerError::Unavailable(_) | ServerError::Refused(_))) => Err(error),
                         found => Ok(found?),
                     },

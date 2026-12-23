@@ -4,15 +4,19 @@
 //! ([`standing_in`](super::standing_in)). Where the account's
 //! server keeps no copy of what it sends, the message stays on as a [`SentCopy`] until Ore has
 //! filed the copy there too. A message whose server lists its copy in Sent before it answered, or
-//! though it never did, went: that copy is the one kept, and nothing more is filed.
+//! though it never did, went: that copy is the one kept, and nothing more is filed. One that leaves
+//! otherwise may leave a draft on its server, which is taken away ([`leftovers`](super::leftovers)).
+//!
+//! Where the account's server sends the drafts it keeps, that draft is known here for what it is, by
+//! its name or its Message-ID, for as long as it is one: no sync lists it among the person's.
 
 use jiff::Timestamp;
 
-use crate::outbox::{self, Effect, Event, Failure, Phase, Queued, Receipt, SentCopy};
+use crate::outbox::{self, Effect, Event, Failed, Look, Phase, Queued, Receipt, SentCopy};
 use crate::request::{self, Stage};
 use crate::{
-    AccountId, Draft, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Placement, ServerError,
-    Stamp, StoreError,
+    AccountId, Draft, Flags, Header, Left, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Placement,
+    RemoteRef, ServerError, Stamp, StoreError,
 };
 
 use super::same_message_id;
@@ -59,15 +63,18 @@ impl MailStore {
         self.outbox.get(&id)
     }
 
-    /// When a message in the outbox next moves on by the clock: a hold ends, a try is due, or a
-    /// copy for Sent is to be filed.
+    /// When a message in the outbox next moves on by the clock: a hold ends, a try is due, its server
+    /// is to be asked what became of it, a copy for Sent is to be filed, or a draft left on a server to
+    /// be taken away.
     pub fn outbox_due(&self) -> Option<Timestamp> {
         let queued = self.outbox.values().filter_map(|queued| queued.phase.due());
-        queued.chain(self.sent_copies.values().filter_map(|copy| copy.stage.due())).min()
+        let copies = self.sent_copies.values().filter_map(|copy| copy.stage.due());
+        let leftovers = self.leftovers.values().filter_map(|leftover| leftover.stage.due());
+        queued.chain(copies).chain(leftovers).min()
     }
 
-    /// Starts each message due at `now` on its way, oldest first, and gives them, for each to be
-    /// handed to its account's server.
+    /// Moves on each message due at `now`, oldest first, and gives them, for each to be handed to its
+    /// account's server for what its phase says.
     pub fn send_due(&mut self, now: Timestamp) -> Vec<OutboxId> {
         let due: Vec<OutboxId> = self
             .outbox
@@ -79,7 +86,8 @@ impl MailStore {
     }
 
     /// Tries `account`'s mail again at once, at `now`, that waits for a later try: messages to go,
-    /// and copies for Sent to be filed. Its server was out of reach, and is in reach again.
+    /// copies for Sent to be filed, and drafts to be taken away. Its server was out of reach, and is in
+    /// reach again.
     pub fn hurry_outbox(&mut self, account: AccountId, now: Timestamp) {
         let waiting: Vec<OutboxId> =
             self.outbox.values().filter(|queued| queued.account() == account).map(|queued| queued.id).collect();
@@ -91,13 +99,30 @@ impl MailStore {
                 self.journal.outbox.insert(copy.id);
             }
         }
+        self.hurry_leftovers(account, now);
     }
 
     /// Ore is closing: each message held for the person to take back is past that, and starts on
     /// its way now, oldest first. Gives them, for each to be handed to its account's server.
     pub fn send_held(&mut self) -> Vec<OutboxId> {
         let queued: Vec<OutboxId> = self.outbox.keys().copied().collect();
-        queued.into_iter().filter(|&id| self.step_outbox(id, Event::Closing).0 == Effect::Send).collect()
+        queued.into_iter().filter(|&id| self.step_outbox(id, Event::Closing).0 == Effect::HandOver).collect()
+    }
+
+    /// The server of message `id` has it ready to be sent at `now`, as its draft `name`. True when it
+    /// is on its way: it is to be handed over once the name is on the disk, which tells what became of
+    /// it whatever happens then. A message that left the outbox meanwhile, found to have gone in a try
+    /// before, isn't sent again: its draft is taken away.
+    pub fn prepared(&mut self, id: OutboxId, name: RemoteRef, now: Timestamp) -> bool {
+        if let Some(listed) = self.queued(id).and_then(|queued| self.servers.named(queued.account(), &name)) {
+            // A sync listed it as any other draft, before anything told it from one.
+            self.remove(listed);
+        }
+        let is_on_its_way = self.step_outbox(id, Event::Prepared(Some(name.clone()))).0 == Effect::HandOver;
+        if !is_on_its_way {
+            self.left_since(id, Left::Spoiled(name), now);
+        }
+        is_on_its_way
     }
 
     /// The server took message `id` at `at`, as `receipt` says: it leaves the outbox, and the copy
@@ -136,24 +161,46 @@ impl MailStore {
         filed
     }
 
-    /// `account`'s server lists `header`, filed in `mailboxes`: in Sent, under a Message-ID a message
-    /// in the outbox was handed over with, it is that message's copy, and the message went. It leaves
-    /// the outbox as one its server answered for, and what it answers is marked answered; a try of
-    /// it still on its way finds it gone, whatever comes of that.
+    /// `account`'s server lists `header`, filed in `mailboxes`: no draft, but by the name of the one a
+    /// message in the outbox is sent as, or in Sent, under a Message-ID one was handed over with, it is
+    /// that message's copy, and the message went. It leaves the outbox as one its server answered for,
+    /// and what it answers is marked answered; a try of it still on its way finds it gone, whatever
+    /// comes of that.
     pub(super) fn found_in_sent(&mut self, account: AccountId, header: &Header, mailboxes: &[MailboxId]) {
-        if !self.mailbox_with_role(account, MailboxRole::Sent).is_some_and(|sent| mailboxes.contains(&sent.id)) {
+        if self.is_unsent(account, header, mailboxes) {
             return;
         }
         let Some(from) = self.account(account) else { return };
+        let sent = self.mailbox_with_role(account, MailboxRole::Sent);
+        let is_in_sent = sent.is_some_and(|sent| mailboxes.contains(&sent.id));
         let mut queued = self.outbox.values().filter(|queued| queued.account() == account);
         let went = queued.find(|queued| {
-            let ours = queued.message_id(from);
-            header.message_ids().any(|id| same_message_id(id, &ours))
+            let is_its_draft = queued.phase.draft() == Some(&header.reference);
+            is_its_draft || is_in_sent && has_message_id(header, &queued.message_id(from))
         });
         let Some(id) = went.map(|queued| queued.id) else { return };
         if let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Found) {
             self.mark_answered(&queued.draft, header.received);
         }
+    }
+
+    /// Whether `header`, which `account`'s server lists as a draft filed in `mailboxes`, is one a
+    /// message is sent as, not one the person wrote: a message in the outbox, one that left it and
+    /// whose draft is yet to be taken away, or one that went, which its server has yet to file in Sent.
+    pub(super) fn is_outgoing(&self, account: AccountId, header: &Header, mailboxes: &[MailboxId]) -> bool {
+        let Some(from) = self.account(account).filter(|account| account.provider.sends_drafts()) else { return false };
+        if !self.is_unsent(account, header, mailboxes) {
+            return false;
+        }
+        let name = &header.reference;
+        let is_queued =
+            |queued: &Queued| queued.phase.draft() == Some(name) || has_message_id(header, &queued.message_id(from));
+        let leftovers = self.leftovers.values().filter(|leftover| leftover.account == account);
+        self.outbox.values().filter(|queued| queued.account() == account).any(is_queued)
+            || leftovers
+                .into_iter()
+                .any(|leftover| leftover.left.name() == Some(name) || has_message_id(header, &leftover.message_id))
+            || self.servers.named(account, name).is_some_and(|id| self.stands_in(id))
     }
 
     /// Starts filing each copy for Sent due at `now`, oldest first, and gives them, for each to be
@@ -212,9 +259,21 @@ impl MailStore {
         self.journal.outbox.extend(unfiled.map(|(id, _)| id));
     }
 
-    /// A try of message `id` failed at `now`, for `failure`. False when it wasn't on its way.
-    pub fn not_delivered(&mut self, id: OutboxId, failure: Failure, now: Timestamp) -> bool {
-        self.step_outbox(id, Event::Failed(failure, now)).0 == Effect::Changed
+    /// A try of message `id` failed at `now`, as `failed` says. False when it wasn't on its way.
+    pub fn not_delivered(&mut self, id: OutboxId, failed: impl Into<Failed>, now: Timestamp) -> bool {
+        let failed = failed.into();
+        let left = failed.left.clone();
+        if self.step_outbox(id, Event::Failed(failed, now)).0 == Effect::Changed {
+            return true;
+        }
+        self.left_since(id, left.unwrap_or(Left::Nothing), now);
+        false
+    }
+
+    /// The server of message `id`, whose answer to a try never came, was asked at `now` what became of
+    /// it, and doesn't have it as gone but as `look` says. False when it wasn't being asked.
+    pub fn not_settled(&mut self, id: OutboxId, look: Look, now: Timestamp) -> bool {
+        self.step_outbox(id, Event::Looked(look, now)).0 == Effect::Changed
     }
 
     /// Takes message `id` back while it is held or scheduled: Undo. Gives its draft, for the
@@ -240,7 +299,7 @@ impl MailStore {
         if self.account(queued.account()).is_none() {
             return Err(StoreError::UnknownAccount(queued.account()));
         }
-        if self.outbox.contains_key(&queued.id) {
+        if self.is_queued_as(queued.id) {
             return Err(StoreError::DuplicateQueued(queued.id));
         }
         self.next_queued = self.next_queued.max(queued.id.0);
@@ -254,12 +313,17 @@ impl MailStore {
         if self.account(copy.account()).is_none() {
             return Err(StoreError::UnknownAccount(copy.account()));
         }
-        if self.outbox.contains_key(&copy.id) || self.sent_copies.contains_key(&copy.id) {
+        if self.is_queued_as(copy.id) {
             return Err(StoreError::DuplicateQueued(copy.id));
         }
         self.next_queued = self.next_queued.max(copy.id.0);
         self.sent_copies.insert(copy.id, SentCopy { stage: copy.stage.reopened(), ..copy });
         Ok(())
+    }
+
+    /// Whether a message in the outbox, or what is still to be done for one that left it, has `id`.
+    pub(super) fn is_queued_as(&self, id: OutboxId) -> bool {
+        self.outbox.contains_key(&id) || self.sent_copies.contains_key(&id) || self.leftovers.contains_key(&id)
     }
 
     /// Marks the message `draft` answers, wherever it is filed here, as answered at `at`: its
@@ -291,7 +355,7 @@ impl MailStore {
     /// was scheduled is dated now, as it goes then.
     fn start(&mut self, id: OutboxId, event: Event, now: Timestamp) -> bool {
         let scheduled = self.outbox.get(&id).is_some_and(|queued| matches!(queued.phase, Phase::Scheduled { .. }));
-        let started = self.step_outbox(id, event).0 == Effect::Send;
+        let started = self.step_outbox(id, event).0 == Effect::HandOver;
         if let (true, Some(queued)) = (started && scheduled, self.outbox.get_mut(&id)) {
             queued.stamp.date = now;
         }
@@ -299,19 +363,34 @@ impl MailStore {
     }
 
     /// Moves message `id` on by `event`, keeping what the step leaves. Gives the step's effect, and
-    /// the message when it left the outbox.
+    /// the message when it left the outbox. Where its server is handed mail whole, there is nothing to
+    /// prepare.
     fn step_outbox(&mut self, id: OutboxId, event: Event) -> (Effect, Option<Queued>) {
+        let Some(account) = self.outbox.get(&id).map(Queued::account) else { return (Effect::None, None) };
+        let sends_drafts = self.account(account).is_some_and(|account| account.provider.sends_drafts());
         let Some(queued) = self.outbox.get_mut(&id) else { return (Effect::None, None) };
-        let effect = outbox::step(&mut queued.phase, event);
+        let is_answered_for = event == Event::Sent;
+        let mut effect = outbox::step(&mut queued.phase, event);
+        if effect == Effect::HandOver && !sends_drafts && matches!(queued.phase, Phase::Preparing { .. }) {
+            effect = outbox::step(&mut queued.phase, Event::Prepared(None));
+        }
         let left = match effect {
             Effect::None => return (effect, None),
-            Effect::Changed | Effect::Send => None,
+            Effect::Changed | Effect::HandOver => None,
             Effect::Delivered | Effect::Removed => self.outbox.remove(&id),
         };
         self.journal.outbox.insert(id);
         self.revision += 1;
+        if let Some(queued) = left.as_ref().filter(|_| !is_answered_for) {
+            self.leave(queued);
+        }
         (effect, left)
     }
+}
+
+/// Whether `header` says the message has gone by the Message-ID `ours`.
+fn has_message_id(header: &Header, ours: &str) -> bool {
+    header.message_ids().any(|id| same_message_id(id, ours))
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use jiff::Timestamp;
 
 use super::*;
 use crate::fixture::{self, PERSONAL};
-use crate::{Account, Address, Mailbox, NewMessage, Provider};
+use crate::{Account, Address, Mailbox, MailboxRole, NewMessage, Provider};
 
 const INBOX: MailboxId = MailboxId(1);
 const SENT: MailboxId = MailboxId(2);

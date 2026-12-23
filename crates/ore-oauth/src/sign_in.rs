@@ -6,7 +6,7 @@
 use ore_core::Secret;
 use ore_net::Http;
 
-use crate::{Authorization, Client, Identity, Loopback, SignInError, Stopper, exchange};
+use crate::{Authorization, Client, Identity, Loopback, Purpose, SignInError, Stopper, exchange};
 
 /// A sign-in under way: the page, and the way back to Ore waiting for the person.
 pub struct SignIn {
@@ -48,11 +48,10 @@ pub struct SignedIn {
 }
 
 impl SignIn {
-    /// Opens the way back to Ore for a sign-in on `client`'s page, the person's address `hint`ed
-    /// where Ore knows it.
-    pub fn begin(client: Client, hint: Option<&str>) -> Result<Self, SignInError> {
+    /// Opens the way back to Ore for a sign-in on `client`'s page, for `purpose`.
+    pub fn begin(client: Client, purpose: Purpose) -> Result<Self, SignInError> {
         let loopback = Loopback::open()?;
-        let authorization = Authorization::new(&client, &loopback.redirect(), hint);
+        let authorization = Authorization::new(&client, &loopback.redirect(), purpose);
         Ok(Self { client, authorization, loopback })
     }
 

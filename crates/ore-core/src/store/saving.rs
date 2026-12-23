@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use super::MailStore;
 use super::journal::{AccountRecord, Changes, Journal, MessageRecord, OutboxRecord};
 use crate::{
-    Account, AccountId, Deed, DeedId, Deletion, Draft, DraftId, Mailbox, MailboxId, MessageId, NewMessage, Progress,
-    Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload,
+    Account, AccountId, Deed, DeedId, Deletion, Draft, Leftover, Mailbox, MailboxId, MessageId, NewMessage, Progress,
+    Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload, UploadTry,
 };
 
 /// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
@@ -24,6 +24,8 @@ pub struct Saved {
     pub outbox: Vec<Queued>,
     /// The messages gone whose copy for Sent was yet to be filed on their server.
     pub sent_copies: Vec<SentCopy>,
+    /// What messages gone from the outbox may have left on their servers, yet to be taken away.
+    pub leftovers: Vec<Leftover>,
     /// Each synced message's copy on its server.
     pub servers: Vec<(MessageId, ServerCopy)>,
     /// How far each account's server has been read, scope by scope.
@@ -38,7 +40,7 @@ pub struct Saved {
     pub uploads: Vec<(MessageId, Upload)>,
     /// The drafts an upload of may have left a copy on their account's server that no one here was
     /// told of, each with when the last went.
-    pub strays: Vec<(AccountId, DraftId, Timestamp)>,
+    pub strays: Vec<(UploadTry, Timestamp)>,
     /// The accounts not here whose secret the system's credential store was yet to forget.
     pub secrets_to_forget: Vec<AccountId>,
     /// When each snoozed message was to come back to its inbox.
@@ -56,7 +58,8 @@ pub struct Saved {
 impl MailStore {
     /// A store holding what was `saved`, its conversations and lists worked out again as each
     /// message first came, in the order they came. A message that was on its way out may have
-    /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)); what a
+    /// arrived: its server is asked, or it waits for the person
+    /// ([`Phase::reopened`](crate::Phase::reopened)); what a
     /// server was being asked is asked again ([`Stage::reopened`](crate::Stage::reopened)). Having come from where it was
     /// saved, none of it is a change to save, but for a draft that came with fewer files than it was
     /// saved with ([`list_files_left`](Self::list_files_left)).
@@ -85,6 +88,9 @@ impl MailStore {
         for copy in saved.sent_copies {
             store.restore_sent_copy(copy)?;
         }
+        for leftover in saved.leftovers {
+            store.restore_leftover(leftover)?;
+        }
         for (id, copy) in saved.servers {
             store.restore_copy(id, copy)?;
         }
@@ -103,8 +109,8 @@ impl MailStore {
         for (id, upload) in saved.uploads {
             store.restore_upload(id, upload)?;
         }
-        for (account, draft, since) in saved.strays {
-            store.restore_stray(account, draft, since)?;
+        for (upload, since) in saved.strays {
+            store.restore_stray(upload, since)?;
         }
         for id in saved.secrets_to_forget {
             store.list_secret_to_forget(id);
@@ -171,7 +177,9 @@ impl MailStore {
         }
         for id in journal.outbox {
             let queued = self.outbox.get(&id).cloned().map(OutboxRecord::Queued);
-            let record = queued.or_else(|| self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy));
+            let copy = || self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy);
+            let leftover = || self.leftovers.get(&id).cloned().map(OutboxRecord::Leftover);
+            let record = queued.or_else(copy).or_else(leftover);
             changes.record_outbox(id, record);
         }
         for (id, body) in journal.bodies {
@@ -189,7 +197,7 @@ impl MailStore {
             changes.record_progress(key, progress);
         }
         for key in journal.doomed {
-            let deletion = self.servers.doomed.get(&key).copied();
+            let deletion = self.servers.doomed.get(&key).cloned();
             changes.record_doom(key, deletion);
         }
         for key in journal.strays {

@@ -452,7 +452,7 @@ impl App {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
             None => tx.cancel_wake(DRAFT_DUE),
         }
-        let mailed = self.take_handed() | self.poll_snoozes(now, tx) | self.poll_unsubscribing();
+        let mailed = self.take_reports() | self.poll_snoozes(now, tx) | self.poll_unsubscribing();
         // Before syncing moves on, so an account just added starts at once, and what a click on a
         // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in(tx);

@@ -5,21 +5,20 @@
 //! instead. Outlook lists hits newest first, and at most a thousand of them.
 //!
 //! A page lists at most its limit of hits new to Ore in each part; the hits Ore holds come with
-//! them, costing nothing. A hit Ore lacks among the mail sync has read of its folder came since
-//! sync last read it: it is new mail, left to sync. Mail in folders Ore doesn't show is no hit.
+//! them, costing nothing. Mail in folders Ore doesn't list is no hit. New mail is one like any other:
+//! sync says that it came ([`ChangeSet::came`](ore_core::ChangeSet::came)).
 
 use ore_core::search::{DateBound, Field, Term};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    Flags, MailboxRole, Reached, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
+    Flags, Header, Reached, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
     ServerSearch, TimeZone, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
 use super::api::{Api, Got, Page, query, segment};
-use super::folders::Folders;
-use super::messages::{self, Message};
-use super::reading::{by_folder, is_new};
+use super::messages::{self, Fetched, Message};
+use super::reading::by_folder;
 
 /// How many hits one page of a listing holds: room to pass over those Ore holds.
 const LISTING: &str = "100";
@@ -62,10 +61,9 @@ struct Wanted {
 }
 
 /// One page of what Outlook finds for `search`, each part's hits to `found` as soon as they are
-/// read. Mail is a hit only in `folders` Ore shows.
+/// read.
 pub(super) fn search(
     api: &Api,
-    folders: &Folders,
     search: &ServerSearch,
     found: &mut dyn FnMut(SearchHits),
 ) -> Result<SearchPage, ServerError> {
@@ -77,7 +75,7 @@ pub(super) fn search(
     let mut page = SearchPage::default();
     let mut next = Vec::new();
     for place in parts {
-        let part = search_part(api, folders, search, &wanted, place)?;
+        let part = search_part(api, search, &wanted, place)?;
         if !part.hits.hits.is_empty() {
             found(part.hits);
         }
@@ -102,13 +100,7 @@ fn first_places(area: &SearchArea) -> Vec<Place> {
 }
 
 /// A page of the part that goes on from `place`, finding what is `wanted`.
-fn search_part(
-    api: &Api,
-    folders: &Folders,
-    search: &ServerSearch,
-    wanted: &Wanted,
-    place: Place,
-) -> Result<Part, ServerError> {
+fn search_part(api: &Api, search: &ServerSearch, wanted: &Wanted, place: Place) -> Result<Part, ServerError> {
     let known = |id: &str| search.known.contains(&RemoteRef::new(id));
     let mut hits: Vec<String> = Vec::new();
     let mut unknown: Vec<String> = Vec::new();
@@ -124,7 +116,7 @@ fn search_part(
         };
         let full = page.value.iter().enumerate().skip(skip).find_map(|(index, entry)| {
             walked = Some(entry.id.clone());
-            if is_hit(entry, wanted, folders, search) {
+            if is_hit(entry, wanted, search) {
                 hits.push(entry.id.clone());
                 if !known(&entry.id) {
                     unknown.push(entry.id.clone());
@@ -143,10 +135,13 @@ fn search_part(
             }
         }
     };
-    let (found, _) = messages::fetch(api, &unknown)?;
-    let headers = found.iter().map(messages::header).collect::<Result<Vec<_>, _>>()?;
-    // Gone between the search and the listing: no hit.
-    hits.retain(|id| known(id) || found.iter().any(|message| message.id == *id));
+    let Fetched { found, .. } = messages::fetch(api, &unknown)?;
+    let headers: Vec<Header> = found
+        .iter()
+        .filter_map(|message| Some(messages::header(message, listed(message, search)?.id.clone())))
+        .collect();
+    // Gone between the search and the listing, or one Outlook won't describe: no hit.
+    hits.retain(|id| known(id) || headers.iter().any(|header| header.reference.as_str() == id));
     let hits: Vec<RemoteRef> = hits.into_iter().map(RemoteRef::new).collect();
     let more = more.map(|place| {
         let oldest = hits.last().cloned().unwrap_or_else(|| RemoteRef::new(walked.unwrap_or_default()));
@@ -166,24 +161,27 @@ fn first_page(folder: Option<&str>, wanted: &Wanted) -> String {
     format!("{base}{}", query(&pairs))
 }
 
-/// Whether `entry`, one Outlook listed, is a hit: in a folder the search shows, as `wanted` asks,
-/// and not new mail Ore lacks, which is sync's to bring.
-fn is_hit(entry: &Message, wanted: &Wanted, folders: &Folders, search: &ServerSearch) -> bool {
-    let Some(folder) = entry.folder().filter(|folder| folders.shows(folder)) else { return false };
-    let hidden = matches!(folders.role(&folder), Some(MailboxRole::Junk | MailboxRole::Trash));
-    if search.area == SearchArea::AllMail && hidden {
+/// The mailbox `message` is in, when it is one Ore lists.
+fn listed<'s>(message: &Message, search: &'s ServerSearch) -> Option<&'s RemoteMailbox> {
+    let folder = message.folder()?;
+    search.mailboxes.iter().find(|mailbox| mailbox.id == folder)
+}
+
+/// Whether `entry`, one Outlook listed, is a hit: where the search looks, and as `wanted` asks.
+fn is_hit(entry: &Message, wanted: &Wanted, search: &ServerSearch) -> bool {
+    let Some(mailbox) = listed(entry, search) else { return false };
+    if search.area == SearchArea::AllMail && mailbox.discarded().is_some() {
         return false;
     }
-    let received = entry.received_date_time.as_deref().and_then(|at| at.parse::<Timestamp>().ok());
+    let received = entry.received();
     let flags = entry.flags();
     let fits = |wanted: Option<bool>, has: bool| wanted.is_none_or(|wanted| wanted == has);
     let in_dates = wanted.after.is_none_or(|after| received.is_some_and(|received| received >= after))
         && wanted.before.is_none_or(|before| received.is_some_and(|received| received < before));
-    let as_asked = in_dates
+    in_dates
         && fits(wanted.unread, !flags.contains(Flags::SEEN))
         && fits(wanted.flagged, flags.contains(Flags::FLAGGED))
-        && fits(wanted.attachment, entry.has_attachments == Some(true));
-    as_asked && (search.known.contains(&RemoteRef::new(entry.id.as_str())) || !is_new(entry, &folder, &search.cursors))
+        && fits(wanted.attachment, entry.has_attachments == Some(true))
 }
 
 /// What `query` asks of Outlook, its dates the moments they stand for in `tz`; none for a query

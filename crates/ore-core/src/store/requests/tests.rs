@@ -1,7 +1,8 @@
 use crate::request::HOLD;
 use crate::{
-    AccountId, Action, Call, Change, ChangeSet, Deletion, Flags, Header, MailIntent, MailStore, MailboxId, MessageId,
-    Outcome, Refile, RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope, Work,
+    Account, AccountId, Action, Call, Change, ChangeSet, Deletion, Directory, Flags, Header, MailIntent, MailStore,
+    MailboxId, MessageId, Outcome, Provider, Refile, RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope,
+    Work,
 };
 
 use crate::store::sync::tests::{
@@ -33,7 +34,7 @@ fn act(store: &mut MailStore, action: Action, messages: &[MessageId], seconds: i
 
 /// A call asking `account`'s server for `work`, of the messages it calls `references`.
 fn call(account: AccountId, work: Work, references: &[&str], tries: u32) -> Call {
-    Call { account, work, references: references.iter().map(|r| reference(r)).collect(), tries }
+    Call { account, work, references: references.iter().map(|r| reference(r)).collect(), from: None, tries }
 }
 
 fn move_to(remote: &str) -> Work {
@@ -200,7 +201,49 @@ fn messages_asked_the_same_go_to_the_server_in_one_call() {
     act(&mut store, Action::Flag(true), &[two], 0);
 
     let calls = store.claim(HOME, at(5));
-    assert_eq!(calls, [call(HOME, move_to("Archive"), &["1", "3"], 1), call(HOME, flags(Flags::FLAGGED), &["2"], 1)]);
+    assert_eq!(calls, [call(HOME, flags(Flags::FLAGGED), &["2"], 1), call(HOME, move_to("Archive"), &["1", "3"], 1)]);
+}
+
+/// How many messages each of `calls` names, with what it asks of them.
+fn sizes(calls: &[Call]) -> Vec<(&Work, usize)> {
+    calls.iter().map(|call| (&call.work, call.references.len())).collect()
+}
+
+#[test]
+fn thousands_go_a_lot_at_a_time_and_what_the_person_does_after_goes_with_the_next() {
+    let mut store = MailStore::new();
+    let outlook = Account::new(HOME, Provider::Microsoft(Directory::Personal), "me@home.example", "Me");
+    let most = outlook.provider.changes_at_once();
+    store.add_account(outlook, Vec::new()).unwrap();
+    store.replace_mailboxes(HOME, home_listing()).unwrap();
+    let count = 2 * most + 50;
+    let mail = (0..count).map(|n| header(&format!("m{n}"), &["INBOX"], n as i64)).collect();
+    store.apply_changes(HOME, upserts(inbox(), mail)).unwrap();
+    let here = |store: &MailStore, n: usize| named(store, HOME, &format!("m{n}"));
+
+    let archived: Vec<MessageId> = (0..count - 2).map(|n| here(&store, n)).collect();
+    act(&mut store, Action::Archive, &archived, 0);
+    let (archive, flag) = (move_to("Archive"), flags(Flags::FLAGGED));
+    let first = store.claim(HOME, at(5));
+    assert_eq!(sizes(&first), [(&archive, most)]);
+    assert_eq!(first[0].from, Some(name("INBOX")), "Outlook would move them from wherever they are");
+    assert_eq!(store.requests_due(HOME), Some(at(5)), "the rest is due still");
+
+    let (last, before) = (here(&store, count - 1), here(&store, count - 2));
+    act(&mut store, Action::Archive, &[last], 10);
+    act(&mut store, Action::Flag(true), &[before], 10);
+    store.answer(&first[0], done(), at(16));
+    let second = store.claim(HOME, at(16));
+    assert_eq!(sizes(&second), [(&flag, 1), (&archive, most - 1)]);
+    let asked = &second[1].references;
+    assert_eq!(asked[0], reference(&format!("m{}", count - 1)), "the last archived goes ahead of the rest");
+    assert!(asked.iter().all(|asked| !first[0].references.contains(asked)));
+
+    second.iter().for_each(|call| store.answer(call, done(), at(20)));
+    let third = store.claim(HOME, at(20));
+    assert_eq!(sizes(&third), [(&archive, count - 1 - most - (most - 1))]);
+    third.iter().for_each(|call| store.answer(call, done(), at(25)));
+    assert_eq!((store.requests_due(HOME), store.pending_work(HOME).changes), (None, 0));
 }
 
 #[test]
@@ -302,6 +345,25 @@ fn a_try_that_fails_for_a_reason_that_passes_is_made_again_later_as_a_retry() {
 
     store.hurry(HOME, at(20));
     assert_eq!(store.claim(HOME, at(20)), [call(HOME, move_to("Archive"), &["1"], 2)], "asked as a retry");
+}
+
+#[test]
+fn a_message_its_server_no_longer_has_goes_as_one_that_vanished_and_its_deletion_is_done() {
+    let mut store = synced();
+    let [one, two, three] = ["1", "2", "3"].map(|remote| named(&store, HOME, remote));
+    act(&mut store, Action::Archive, &[one, two, three], 0);
+    let calls = store.claim(HOME, at(5));
+    act(&mut store, Action::Flag(true), &[one], 6);
+    delete_forever(&mut store, &[two], at(6));
+
+    let of =
+        |names: &[&str]| Call { references: names.iter().map(|name| reference(name)).collect(), ..calls[0].clone() };
+    store.answer(&of(&["1", "2"]), Outcome::Gone, at(7));
+    store.answer(&of(&["3"]), done(), at(7));
+
+    assert!(store.message(one).is_none(), "whatever waited goes with it");
+    assert_eq!(shown_in(&store, three), [mailbox(&store, HOME, "Archive")]);
+    assert_eq!((store.claim(HOME, at(60)), store.pending_work(HOME).changes), (vec![], 0), "nothing left to delete");
 }
 
 #[test]

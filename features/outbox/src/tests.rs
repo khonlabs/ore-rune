@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use ore_core::outbox::Failure;
 use ore_core::{
-    Draft, DraftId, MailboxRole, OutgoingAttachment, Prefill, Receipt, RemoteMailbox, RemoteMailboxId, SaveOutcome,
-    Stamp, Upload, fixture,
+    Account, Directory, Draft, DraftId, MailboxRole, OutgoingAttachment, Prefill, Provider, Receipt, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, SaveOutcome, Stamp, Upload, fixture,
 };
 use ore_ui::{Contrast, PaneStyle, Theme, format};
 use rune::{Cx, Env, Runtime, col};
@@ -148,6 +148,22 @@ fn sent_with(
     id
 }
 
+/// Sends a message about `subject` from an Outlook account, whose server never said whether it took it:
+/// Ore is to ask.
+fn unsettled(store: &mut MailStore, subject: &str) -> OutboxId {
+    let outlook = Account::new(AccountId(9), Provider::Microsoft(Directory::Personal), "nok@outlook.example", "Nok");
+    let mut draft = Draft::start(DraftId::new(subject), &Prefill::default(), &outlook);
+    draft.to = "ploy@ore.example".to_owned();
+    draft.subject = subject.to_owned();
+    store.add_account(outlook, Vec::new()).unwrap();
+    let id = store.queue(draft, fixture::stamp(fixture::DAY0), fixture::DAY0).unwrap();
+    assert_eq!(store.send_due(fixture::DAY0), [id]);
+    assert!(store.prepared(id, RemoteRef::new("D1"), fixture::DAY0));
+    let lost = Failure::Uncertain("Outlook’s answer never came.".to_owned());
+    assert!(store.not_delivered(id, lost, fixture::DAY0));
+    id
+}
+
 /// Writes a draft about `subject` in the work account, `seconds` in, which its server refuses to
 /// keep. The account keeps its drafts on its server from then on.
 fn unsaved(store: &mut MailStore, subject: &str, seconds: u64) -> MessageId {
@@ -265,6 +281,26 @@ fn the_list_shows_why_each_message_hasnt_gone_unsent_first() {
 }
 
 #[test]
+fn a_message_ore_is_finding_out_about_says_so_with_nothing_to_press() {
+    let mut store = store();
+    let notes = sent(&mut store, "Notes", "ploy@ore.example", later());
+    let lease = unsettled(&mut store, "Lease");
+    assert_eq!(title(&waiting(&store)), "1 Message Being Checked, 1 Message Waiting to Send");
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+
+    let listed: Vec<Listed> = waiting(&rt.state.store).iter().map(Entry::listed).collect();
+    assert_eq!(listed, [Listed::Message(lease), Listed::Message(notes)]);
+    assert!(shows(&rt, "sends it again only if it didn’t go."));
+    assert!(shows(&rt, "Outlook’s answer never came."));
+    assert!(shows(&rt, "Checking whether it was sent…"));
+    assert!(!shows(&rt, "This message may already have been sent."), "nothing for the person to look into yet");
+    for button in ["send", "edit", "discard", "show-sent"] {
+        assert!(!shown(&rt, &format!("outbox-{}-{button}", lease.0)), "{button}");
+    }
+}
+
+#[test]
 fn a_message_says_how_large_the_files_it_carries_are() {
     let file = |name: &str, size: usize| OutgoingAttachment {
         name: name.to_owned(),
@@ -300,7 +336,7 @@ fn sending_again_puts_the_message_on_its_way_with_nothing_to_press() {
     click(&mut rt, "outbox-button");
     click(&mut rt, &format!("outbox-{}-send", plan.0));
 
-    assert_eq!(rt.state.store.queued(plan).unwrap().phase, Phase::Sending { tries: 2, maybe_sent: false });
+    assert_eq!(rt.state.store.queued(plan).unwrap().phase, Phase::Sending { tries: 2, maybe_sent: false, draft: None });
     assert!(shows(&rt, "Sending…"));
     assert!(!shown(&rt, &format!("outbox-{}-send", plan.0)));
     assert!(!shown(&rt, &format!("outbox-{}-discard", plan.0)));
@@ -357,7 +393,7 @@ fn a_message_that_may_have_arrived_says_so_and_asks_before_going_again() {
     assert!(shows(&rt, "Send “Contract” again?"));
     assert!(matches!(rt.state.store.queued(lost).unwrap().phase, Phase::Unsent { .. }), "not before the yes");
     click(&mut rt, "outbox-question-confirm");
-    assert_eq!(rt.state.store.queued(lost).unwrap().phase, Phase::Sending { tries: 2, maybe_sent: true });
+    assert_eq!(rt.state.store.queued(lost).unwrap().phase, Phase::Sending { tries: 2, maybe_sent: true, draft: None });
     assert_eq!(rt.state.outbox, Outbox::Open);
 }
 
@@ -560,7 +596,7 @@ fn a_scheduled_message_says_when_it_goes_and_can_go_now_or_be_changed() {
     assert!(shows(&rt, "Send Now"));
 
     click(&mut rt, &format!("outbox-{}-send", soon.0));
-    assert_eq!(rt.state.store.queued(soon).unwrap().phase, Phase::Sending { tries: 1, maybe_sent: false });
+    assert_eq!(rt.state.store.queued(soon).unwrap().phase, Phase::Sending { tries: 1, maybe_sent: false, draft: None });
     click(&mut rt, &format!("outbox-{}-edit", edited.0));
     assert_eq!(rt.state.edited, [edited]);
     assert!(!shown(&rt, "outbox-button"), "nothing waits for the person, or for a time");

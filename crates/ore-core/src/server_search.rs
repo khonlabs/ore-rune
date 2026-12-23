@@ -47,8 +47,9 @@ pub struct ServerSearch {
     pub area: SearchArea,
     /// The account's mailboxes as the store keeps them, for a server searched a mailbox at a time.
     pub mailboxes: Vec<RemoteMailbox>,
-    /// How far sync has read each of the account's scopes. Mail on the server past that is new
-    /// mail, sync's to bring: a search leaves what of it Ore lacks.
+    /// How far sync has read each of the account's scopes. Mail on the server past that is new mail: a
+    /// search leaves what of it Ore lacks to sync, unless the account's syncs say of mail Ore holds that
+    /// it came ([`ChangeSet::came`]).
     pub cursors: Cursors,
     /// The messages Ore holds of the account: a hit among them is shown as it is, and only the rest
     /// are listed.

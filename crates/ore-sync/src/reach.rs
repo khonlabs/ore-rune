@@ -18,13 +18,14 @@ pub(crate) enum Reach {
 }
 
 impl Reach {
-    /// How it stands after `answered`, what the server came to being asked one thing.
-    fn after<R>(self, answered: &Result<R, ServerError>) -> Self {
-        match (self, answered) {
+    /// Notes that the server answered one thing asked of it, or how that failed: a failure that
+    /// doesn't stop everything is an answer.
+    pub fn heard(&mut self, failure: Option<&ServerError>) {
+        *self = match (mem::replace(self, Self::Held), failure.filter(|why| why.stops_all())) {
             (Self::Lost(why), _) => Self::Lost(why),
-            (_, Ok(_)) => Self::Held,
-            (Self::Held, Err(why @ ServerError::Unavailable(_))) => Self::InDoubt(why.clone()),
-            (Self::Held | Self::InDoubt(_), Err(why)) => Self::Lost(why.clone()),
+            (_, None) => Self::Held,
+            (Self::Held, Some(why @ ServerError::Unavailable(_))) => Self::InDoubt(why.clone()),
+            (Self::Held | Self::InDoubt(_), Some(why)) => Self::Lost(why.clone()),
         }
     }
 
@@ -51,7 +52,7 @@ pub(crate) fn in_turn<T, R>(
             return (item, later());
         }
         let answered = answer(&item);
-        *reach = mem::replace(reach, Reach::Held).after(&answered);
+        reach.heard(answered.as_ref().err());
         (item, answered.unwrap_or_else(|_| later()))
     });
     answered.collect()

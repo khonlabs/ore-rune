@@ -17,26 +17,22 @@
 //! asked again once the account may, a few times, before the account stops for a while
 //! ([`ServerError::RateLimited`]).
 //!
-//! A failure that says nothing of the request itself stops everything, and only what the API says of
-//! the request refuses it: each change refused is undone here, so taking a proxy's page, or an
-//! administrator's no, for the API refusing it would undo all the person did. A page is no answer of
-//! an API's, whatever its status, and nothing it was given in place of was done.
-//!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
 //! more, and their failure is the API unavailable for now ([`Google::send`]). A request that does
-//! more each time it goes says so instead ([`Google::ask`]).
+//! more each time it goes says so instead ([`Google::ask`]). An answer that isn't the API's says
+//! nothing of the request ([`web`]).
 
 use std::sync::Arc;
 
 use ore_core::{Secret, ServerError};
-use ore_net::{FetchError, Http, Request, Response, TAKING_IN};
+use ore_net::{Http, Request, Response, TAKING_IN};
 use ore_oauth::{AccessTokens, Client};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 
 use crate::SendError;
 use crate::quota::{Budget, Priority, Quota, Sent, TRIES, Timer, Units};
-use crate::session::too_long;
+use crate::web::{self, bearer};
+pub(crate) use crate::web::{asked_again, query, segment};
 
 /// Google's page people sign in on.
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -60,9 +56,6 @@ const SCOPES: [&str; 8] = [
     "https://www.googleapis.com/auth/calendar.events.freebusy",
 ];
 
-/// What a query's values keep as they are: what an address never needs escaped (RFC 3986 §2.3).
-const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
-
 /// Why Google turns down a request when an account asks too much too fast.
 const THROTTLED: [&str; 4] = ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"];
 
@@ -77,6 +70,7 @@ const SHUT_OUT: [&str; 3] = ["domainPolicy", "accessNotConfigured", "SERVICE_DIS
 /// Google gave it, when it gave one.
 pub fn client(id: String, secret: Option<String>) -> Client {
     Client {
+        service: "Google",
         authorize: AUTHORIZE.to_owned(),
         token: TOKEN.to_owned(),
         revoke: Some(REVOKE.to_owned()),
@@ -208,13 +202,9 @@ impl Google {
     /// down for asking too much. A page in the API's place is no answer: it wasn't asked.
     fn spend(&self, request: &Request, units: Units) -> Result<(Response, Sent), SendError> {
         let sent = self.quota.spend(units, self.priority);
-        let response = self.http.send(request).map_err(|error| self.unanswered(request, error))?;
-        if is_page(&response) {
-            return Err(SendError::TurnedBack(ServerError::Unavailable(format!(
-                "Something on the way to {} answered in its place: your network may want you to sign in to it.",
-                self.service.name
-            ))));
-        }
+        let name = self.service.name;
+        let response = self.http.send(request).map_err(|error| web::unanswered(name, request, error))?;
+        let response = web::answered(name, response)?;
         if is_throttled(response.status, &response.body) {
             self.quota.throttled(sent);
         }
@@ -276,44 +266,11 @@ impl Google {
             _ => ServerError::Unavailable(format!("{name} answered {status}, and didn’t say why.")),
         }
     }
-
-    /// What no answer from the API to `request` means: not asked, unavailable for now; asked, with the answer
-    /// lost on the way, uncertain; answered at a length Ore won't read, refused.
-    fn unanswered(&self, request: &Request, error: FetchError) -> SendError {
-        let name = self.service.name;
-        match error {
-            FetchError::TooLarge => SendError::TurnedBack(too_long(name, request)),
-            FetchError::Unanswered(why) => SendError::Uncertain(format!("{name}’s answer never came: {why}")),
-            error => SendError::TurnedBack(ServerError::Unavailable(error.to_string())),
-        }
-    }
 }
 
 /// `body`, JSON `service` answered, read as `T`.
 pub(crate) fn read<'a, T: Deserialize<'a>>(service: &Service, body: &'a [u8]) -> Result<T, ServerError> {
-    serde_json::from_slice(body)
-        .map_err(|_| ServerError::Garbled(format!("{} answered in a way Ore couldn’t read.", service.name)))
-}
-
-/// What a query with `pairs` adds to a path: none for none.
-pub(crate) fn query(pairs: &[(&str, &str)]) -> String {
-    let pairs: Vec<String> =
-        pairs.iter().map(|(name, value)| format!("{name}={}", utf8_percent_encode(value, UNRESERVED))).collect();
-    if pairs.is_empty() { String::new() } else { format!("?{}", pairs.join("&")) }
-}
-
-/// `segment` of a path, escaped: an id Google gives may hold `@`, `#` or `/`.
-pub(crate) fn segment(segment: &str) -> String {
-    utf8_percent_encode(segment, UNRESERVED).to_string()
-}
-
-/// What a request comes to where asking it again does no more than asking once: one that may have
-/// been done is asked again later, the API being unavailable for now.
-pub(crate) fn asked_again(error: SendError) -> ServerError {
-    match error {
-        SendError::TurnedBack(error) => error,
-        SendError::Uncertain(why) => ServerError::Unavailable(why),
-    }
+    web::read(service.name, body)
 }
 
 /// Whether Google turned a request down, by what its `body` says, as one the person didn't allow
@@ -328,27 +285,9 @@ pub(crate) fn is_throttled(status: u16, body: &[u8]) -> bool {
     status == 429 || status == 403 && reasons(body).is_some_and(|said| said.has_any(&THROTTLED))
 }
 
-/// Whether `response` is a page for a person to look at, which none of Google's APIs answers with: a
-/// proxy's, or one of a network that wants signing in to. The pages Google's own servers put before
-/// the APIs do give, down, busy, or given more than they take (5xx, 429, 413), mean what they say.
-/// What says it is JSON is the API's, whether or not Ore can read it.
-fn is_page(response: &Response) -> bool {
-    if matches!(response.status, 413 | 429 | 500..) {
-        return false;
-    }
-    match &response.content_type {
-        Some(kind) => kind.trim_start().to_ascii_lowercase().starts_with("text/html"),
-        None => response.body.trim_ascii_start().starts_with(b"<"),
-    }
-}
-
 /// Why Google turned a request down, by what `body` says; none when it said nothing Ore reads.
 pub(crate) fn reasons(body: &[u8]) -> Option<Said> {
     serde_json::from_slice::<Refusal>(body).ok().map(|refusal| refusal.error)
-}
-
-fn bearer(token: &Secret) -> String {
-    format!("Bearer {}", token.expose())
 }
 
 /// How Google says why it turned a request down (Google's JSON error format).

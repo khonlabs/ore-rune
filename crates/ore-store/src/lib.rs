@@ -59,7 +59,7 @@ use ore_ai::{ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, SavedCalendars};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
-use ore_core::{Body, Changes, MessageId, Phase, Saved};
+use ore_core::{Body, Changes, MessageId, Queued, Saved};
 use rusqlite::Connection;
 
 pub use calendar::Unreadable;
@@ -114,10 +114,10 @@ impl Database {
     }
 
     /// Writes `changes`, all or none of them. The disk is waited for only where they have a message
-    /// on its way to its server: that lost to a power cut, the message would go again as if it hadn't
-    /// left.
+    /// under way to its server: that lost to a power cut, the message would go again as if it hadn't
+    /// left, or be put together there again beside the first.
     pub fn save(&mut self, changes: &Changes) -> Result<(), Error> {
-        let is_sending = changes.queued().any(|queued| matches!(queued.phase, Phase::Sending { .. }));
+        let is_sending = changes.queued().any(|Queued { phase, .. }| phase.is_under_way());
         self.connection.pragma_update(None, "synchronous", if is_sending { "full" } else { "normal" })?;
         let tx = self.connection.transaction()?;
         save::changes(&tx, changes)?;

@@ -52,7 +52,7 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
     let google = Scripted::answering(vec![
         answer(200, event),
         answer(200, event),
-        Response { status: 204, content_type: None, body: Vec::new() },
+        Response { status: 204, content_type: None, retry_after: None, body: Vec::new() },
         answer(200, event),
         answer(200, r#"{"id":"c"}"#),
         answer(200, r#"{"items":[{"id":"s_20261207"}]}"#),

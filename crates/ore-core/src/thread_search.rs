@@ -6,8 +6,7 @@
 //! search of All Mail looks, in every mailbox but Trash and Junk.
 //!
 //! What the server has that Ore lacks comes back as change sets with no cursor, kept as a search's
-//! hits are: they move no scope on, and none of the mail they bring arrived. Mail sync has yet to
-//! read is left to sync. A server searched by Message-IDs may find more than the conversation (a
+//! hits are: they move no scope on, and none of the mail they bring arrived. A server searched by Message-IDs may find more than the conversation (a
 //! header field is searched for text within it): only the mail [`related`] to it is listed.
 
 use std::collections::HashSet;
@@ -27,8 +26,8 @@ pub struct ThreadSearch {
     pub message_ids: Vec<String>,
     /// The account's mailboxes as the store keeps them, for a server searched a mailbox at a time.
     pub mailboxes: Vec<RemoteMailbox>,
-    /// How far sync has read each of the account's scopes. Mail on the server past that is new
-    /// mail, sync's to bring: the search leaves what of it Ore lacks.
+    /// How far sync has read each of the account's scopes; as
+    /// [`ServerSearch::cursors`](crate::ServerSearch::cursors).
     pub cursors: Cursors,
     /// The messages Ore holds of the account: none of them is listed again.
     pub known: HashSet<RemoteRef>,

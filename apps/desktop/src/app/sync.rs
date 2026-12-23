@@ -71,7 +71,7 @@ mod surveys;
 mod threads;
 mod watching;
 
-pub(crate) use providers::{Providers, Revoker, Servers};
+pub(crate) use providers::{Providers, Revoker, Servers, WorkerTimer};
 
 /// Why an account whose worker stopped is kept here alone, until Get Mail.
 const STOPPED: &str = "Ore stopped keeping this account up to date after a problem of its own. Get Mail tries again.";

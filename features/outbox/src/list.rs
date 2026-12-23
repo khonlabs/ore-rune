@@ -37,8 +37,8 @@ fn about(waiting: &[Entry<'_>], k: &Kit) -> El {
 }
 
 /// What the entries listed have in common, said once whichever kinds are among them: messages
-/// waiting for the person, messages Ore still tries, drafts their servers refused, messages
-/// scheduled.
+/// waiting for the person, messages Ore still tries, messages that may have gone, drafts their
+/// servers refused, messages scheduled.
 pub(crate) fn summary(waiting: &[Entry<'_>]) -> String {
     let has = |kind: Kind| waiting.iter().any(|entry| entry.kind() == kind);
     let messages = match (has(Kind::Unsent), has(Kind::Trying)) {
@@ -52,13 +52,16 @@ pub(crate) fn summary(waiting: &[Entry<'_>]) -> String {
         (false, true) => Some("These messages haven’t gone yet. Ore keeps trying to send them."),
         (false, false) => None,
     };
-    let drafts = has(Kind::Unsaved).then_some(match messages {
+    let checking = has(Kind::Checking).then_some(
+        "When a server doesn’t say whether it took a message, Ore finds out, and sends it again only if it didn’t go.",
+    );
+    let drafts = has(Kind::Unsaved).then_some(match messages.or(checking) {
         Some(_) => "Drafts that couldn’t be saved on the server are kept on this computer until you open or discard them.",
         None => "These drafts couldn’t be saved on the server. They’re kept on this computer until you open or discard them.",
     });
     let scheduled = has(Kind::Scheduled)
         .then_some("Scheduled messages go at their time if Ore is open then, or as soon as it opens after.");
-    messages.into_iter().chain(drafts).chain(scheduled).collect::<Vec<_>>().join(" ")
+    messages.into_iter().chain(checking).chain(drafts).chain(scheduled).collect::<Vec<_>>().join(" ")
 }
 
 /// One message: what it is, why it hasn't gone, and its buttons.
@@ -68,7 +71,8 @@ fn message<H: OutboxHost>(store: &MailStore, queued: &Queued, k: &Kit) -> El {
         Phase::Unsent { maybe_sent: true, .. } => (&icons::QUESTION, k.c.warning.icon, "May have been sent"),
         Phase::Unsent { .. } => (&icons::WARNING, k.c.warning.icon, "Not sent"),
         Phase::Scheduled { .. } => (&icons::CLOCK, k.c.icon_muted, "Scheduled"),
-        Phase::Held { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => {
+        Phase::Settling { .. } => (&icons::CLOCK, k.c.icon_muted, "Checking whether it was sent"),
+        Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => {
             (&icons::CLOCK, k.c.icon_muted, "Waiting to send")
         }
     };
@@ -148,8 +152,8 @@ pub(crate) fn keeps_sent(store: &MailStore, queued: &Queued) -> bool {
     store.account(queued.account()).is_none_or(|account| account.provider.keeps_sent())
 }
 
-/// Why it hasn't gone, and when it is tried again or goes; first, that it may have gone after all
-/// in an earlier try.
+/// Why it hasn't gone, or isn't known to have, and when it is tried again or goes; first, that it may
+/// have gone after all in an earlier try.
 fn why(store: &MailStore, queued: &Queued, k: &Kit) -> Vec<El> {
     // While it is on its way again, the person has said to send it anyway.
     let warning = (queued.phase.maybe_sent() && queued.phase.takes_requests()).then(|| {
@@ -167,7 +171,12 @@ fn why(store: &MailStore, queued: &Queued, k: &Kit) -> Vec<El> {
             vec![quiet(error.clone(), k), quiet(format!("Trying again at {}.", format::time_of_day(*at)), k)]
         }
         Phase::Scheduled { at } => vec![quiet(format!("Sends {}.", format::coming(*at, format::now())), k)],
-        Phase::Sending { .. } | Phase::Held { .. } => vec![quiet("Sending…".to_owned(), k)],
+        Phase::Settling { error, .. } => {
+            vec![quiet(error.clone(), k), quiet("Checking whether it was sent…".to_owned(), k)]
+        }
+        Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } => {
+            vec![quiet("Sending…".to_owned(), k)]
+        }
     };
     warning.into_iter().chain(stands).collect()
 }
@@ -187,7 +196,7 @@ fn line() -> El {
     row().w_full().gap(space::SM).center_y().pt(space::XS)
 }
 
-/// What can be done with a message: none while it is on its way.
+/// What can be done with a message: none while it is on its way, or may have gone and Ore finds out.
 fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str, k: &Kit) -> Option<El> {
     let id = queued.id;
     let maybe_sent = queued.phase.maybe_sent();
@@ -195,7 +204,7 @@ fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str,
         Phase::Unsent { .. } => (if maybe_sent { "Send Again…" } else { "Send Again" }, maybe_sent),
         Phase::Retrying { .. } => ("Try Now", false),
         Phase::Scheduled { .. } => ("Send Now", false),
-        Phase::Sending { .. } | Phase::Held { .. } => return None,
+        Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Settling { .. } => return None,
     };
     let mut buttons = line();
     let account = queued.account();

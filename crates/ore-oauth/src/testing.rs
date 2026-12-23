@@ -8,6 +8,7 @@ use crate::Client;
 
 pub(crate) fn client() -> Client {
     Client {
+        service: "Example",
         authorize: "https://accounts.example/authorize".to_owned(),
         token: "https://accounts.example/token".to_owned(),
         revoke: Some("https://accounts.example/revoke".to_owned()),
@@ -47,5 +48,10 @@ impl Http for Server {
 }
 
 pub(crate) fn answer(status: u16, json: &str) -> Response {
-    Response { status, content_type: Some("application/json".to_owned()), body: json.as_bytes().to_vec() }
+    Response {
+        status,
+        content_type: Some("application/json".to_owned()),
+        retry_after: None,
+        body: json.as_bytes().to_vec(),
+    }
 }

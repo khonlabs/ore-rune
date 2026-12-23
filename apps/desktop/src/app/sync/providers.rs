@@ -113,12 +113,12 @@ struct GoogleAccount {
 
 /// What times an account's requests to an API that gives it a quota, or that wait for its service to
 /// do better, by a clock no one sets, and waits on the worker that asks.
-struct WorkerTimer {
+pub(crate) struct WorkerTimer {
     started: Instant,
 }
 
 impl WorkerTimer {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self { started: rune::time::now() }
     }
 }

@@ -34,7 +34,12 @@ impl Http for Scripted {
 }
 
 fn ok(json: &str) -> Result<Response, FetchError> {
-    Ok(Response { status: 200, content_type: Some("application/json".to_owned()), body: json.as_bytes().to_vec() })
+    Ok(Response {
+        status: 200,
+        content_type: Some("application/json".to_owned()),
+        retry_after: None,
+        body: json.as_bytes().to_vec(),
+    })
 }
 
 /// A Chat Completions answer saying `text`, or the models listed, as the request asks.

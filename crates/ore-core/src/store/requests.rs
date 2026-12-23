@@ -1,18 +1,19 @@
 //! What each account's server is asked, so it has what changed here: each synced message's
-//! change, and each message deleted for good. A synced message shows its server's copy with the
+//! change, and each message gone from here for good, deleted or the copy of a draft let go of. A synced message shows its server's copy with the
 //! change being asked made over it, and over that the change that waits; whatever moves beneath
 //! (the server's own changes, a request answered or refused) leaves what waits standing over it.
 //! A draft on its way to its server goes whole, flags and all: what changed of it waits for its
 //! upload ([`uploads`](super::uploads)).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
 
 use jiff::Timestamp;
 
 use crate::request::{Effect, Event, HOLD, step};
 use crate::{
-    AccountId, Call, Change, Deletion, MailStore, MailboxId, MailboxRole, MessageId, Outcome, Placement, RemoteRef,
-    Request, ServerCopy, Stage, StoreError, Upload, Work,
+    AccountId, Call, Change, Deletion, Discarded, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, Outcome,
+    Placement, Provider, Refile, RemoteMailboxId, RemoteRef, Request, ServerCopy, Stage, StoreError, Upload, Work,
 };
 
 use super::journal::NameKey;
@@ -45,58 +46,112 @@ impl MailStore {
     /// is over and that no request is ahead of, and each request and deletion due again. Each is
     /// handed out once, until its call is answered ([`answer`](Self::answer)); messages asked the
     /// same thing at the same try go in one call.
+    ///
+    /// It is a lot at a time, of as many messages as its server changes in a few seconds
+    /// ([`Provider::changes_at_once`]); the rest stays due. What there is least of goes first, and what
+    /// was done last of what is asked the same, so that nothing the person does waits behind thousands.
     pub fn claim(&mut self, account: AccountId, now: Timestamp) -> Vec<Call> {
-        if self.account(account).is_none() {
+        let Some(most) = self.account(account).map(|account| account.provider.changes_at_once()) else {
             return Vec::new();
-        }
+        };
         self.release_waiting(account, now, |since| since + HOLD <= now);
+        let mut alike = self.due(account, now);
+        alike.sort_by_key(|alike| alike.asked.len());
         let mut calls = Vec::new();
-        let requested: Vec<MessageId> = self.requests_of(account).map(|(id, _)| id).collect();
-        for id in requested {
-            let (Some(request), Some(copy)) = (self.servers.requests.get(&id), self.servers.copy(id)) else { continue };
-            let mut stage = request.stage;
-            if step(&mut stage, Event::Tick(now)) != Effect::Ask {
-                continue;
+        let mut left = most;
+        for Alike { work, from, tries, mut asked } in alike {
+            asked.sort_by_key(|(at, _)| Reverse(*at));
+            asked.truncate(left);
+            if asked.is_empty() {
+                break;
             }
-            let reference = copy.reference.clone();
-            match request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone()) {
-                Some(change) => {
-                    self.set_request_stage(id, stage);
-                    gather(&mut calls, account, Work::Change(change), reference, stage.tries());
-                }
-                // A mailbox with no name on the server can't be asked for.
-                None => self.drop_request(id),
-            }
-        }
-        let doomed: Vec<NameKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
-        for key in doomed {
-            let Some(deletion) = self.servers.doomed.get_mut(&key) else { continue };
-            if deletion.is_over(now) {
-                self.undoom(account, &key.1);
-                continue;
-            }
-            let Some(stage) = deletion.stage_mut() else { continue };
-            if step(stage, Event::Tick(now)) == Effect::Ask {
-                let tries = stage.tries();
-                self.journal.doomed.insert(key.clone());
-                gather(&mut calls, account, Work::DeleteForever, key.1, tries);
-            }
+            left -= asked.len();
+            let references = asked.into_iter().filter_map(|(_, asked)| self.ask(asked, now)).collect();
+            calls.push(Call { account, work, references, from, tries: tries + 1 });
         }
         calls
     }
 
-    /// Takes the server's answer to `call`, which [`claim`](Self::claim) handed out, at `now`. A
-    /// message no longer asked what the call asked, as one deleted or replaced since, is let be.
-    pub fn answer(&mut self, call: &Call, outcome: Outcome, now: Timestamp) {
-        if let Outcome::Done { renamed } = &outcome {
-            for (old, new) in renamed {
-                self.rename_doom(call.account, old, new);
+    /// What `account`'s server is to be asked at `now`, together where it is the same, with since when
+    /// each is due. What can't be asked, or needs to be no more, is let go of.
+    fn due(&mut self, account: AccountId, now: Timestamp) -> Vec<Alike> {
+        let mut due: Vec<Alike> = Vec::new();
+        let mut gather = |work: Work, from: Option<RemoteMailboxId>, stage: &Stage, asked: Asked| {
+            let Some(at) = stage.due().filter(|at| *at <= now) else { return };
+            let tries = stage.tries();
+            let is_alike = |alike: &&mut Alike| alike.tries == tries && alike.work == work && alike.from == from;
+            match due.iter_mut().find(is_alike) {
+                Some(alike) => alike.asked.push((at, asked)),
+                None => due.push(Alike { work, from, tries, asked: vec![(at, asked)] }),
             }
+        };
+        let mut unaskable = Vec::new();
+        for (id, request) in self.requests_of(account) {
+            match request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone()) {
+                Some(change) => {
+                    let from = self.leaves_from(account, id, request);
+                    gather(Work::Change(change), from, &request.stage, Asked::Change(id));
+                }
+                // A mailbox with no name on the server can't be asked for.
+                None => unaskable.push(id),
+            }
+        }
+        let mut over = Vec::new();
+        for (key, deletion) in self.doomed_of(account) {
+            match (deletion.work(), deletion.stage()) {
+                (Some(work), Some(stage)) => gather(work, None, stage, Asked::Deletion(key.clone())),
+                _ if deletion.is_over(now) => over.push(key.1.clone()),
+                _ => {}
+            }
+        }
+        unaskable.into_iter().for_each(|id| self.drop_request(id));
+        over.into_iter().for_each(|reference| self.undoom(account, &reference));
+        due
+    }
+
+    /// The mailbox `account`'s message `id` is to be filed out of by `request` ([`Call::from`]).
+    fn leaves_from(&self, account: AccountId, id: MessageId, request: &Request) -> Option<RemoteMailboxId> {
+        let outlives_moves = |provider: &Provider| !provider.names_by_mailbox();
+        self.account(account).filter(|account| outlives_moves(&account.provider))?;
+        match (&request.change.refile, self.servers.copy(id)?.mailboxes.as_slice()) {
+            (Some(Refile::To(_)), [mailbox]) => self.mailbox(*mailbox)?.remote.clone(),
+            _ => None,
+        }
+    }
+
+    /// Notes that the server is asked `asked` at `now`: the message to ask it of.
+    fn ask(&mut self, asked: Asked, now: Timestamp) -> Option<RemoteRef> {
+        match asked {
+            Asked::Change(id) => {
+                let reference = self.servers.copy(id)?.reference.clone();
+                step(&mut self.servers.requests.get_mut(&id)?.stage, Event::Tick(now));
+                self.journal.messages.insert(id);
+                Some(reference)
+            }
+            Asked::Deletion(key) => {
+                step(self.servers.doomed.get_mut(&key)?.stage_mut()?, Event::Tick(now));
+                self.journal.doomed.insert(key.clone());
+                Some(key.1)
+            }
+        }
+    }
+
+    /// Takes what became, at `now`, of the messages of `call`, which [`claim`](Self::claim) handed out,
+    /// or a part of them. A message no longer asked what the call asked, as one deleted or replaced
+    /// since, is let be.
+    pub fn answer(&mut self, call: &Call, outcome: Outcome, now: Timestamp) {
+        match &outcome {
+            Outcome::Done { renamed } => {
+                renamed.iter().for_each(|(old, new)| self.rename_doom(call.account, old, new));
+            }
+            // One deleted for good here meanwhile needs deleting no more.
+            Outcome::Gone => call.references.iter().for_each(|gone| self.undoom(call.account, gone)),
+            Outcome::Later | Outcome::Elsewhere | Outcome::Refused => {}
         }
         for reference in &call.references {
             match &call.work {
                 Work::Change(_) => self.answer_change(call, reference, &outcome, now),
-                Work::DeleteForever => self.answer_doom(call, reference, &outcome, now),
+                Work::DeleteForever | Work::LetGo(_) => self.answer_doom(call, reference, &outcome, now),
             }
         }
     }
@@ -158,29 +213,61 @@ impl MailStore {
     pub(super) fn doom(&mut self, id: MessageId, now: Timestamp) {
         let (Some(message), Some(copy)) = (self.messages.get(&id), self.servers.copy(id)) else { return };
         let (account, reference) = (message.account, copy.reference.clone());
-        self.doom_named(account, reference, now);
+        self.doom_named(account, reference, Deletion::first(now));
     }
 
-    /// Whether `account`'s message its server calls `reference`, and says is filed in `mailboxes`,
-    /// was deleted for good here and is to stay gone: its server is yet to delete it, or has it in
-    /// its Trash still. One put back elsewhere since is wanted again, and forgotten as deleted.
-    pub(super) fn stays_deleted(&mut self, account: AccountId, reference: &RemoteRef, mailboxes: &[MailboxId]) -> bool {
-        let stays = self.is_doomed(account, reference, mailboxes);
+    /// Notes that the message its server calls `reference` in `account` is to go from there, as
+    /// `deletion` says.
+    pub(super) fn doom_named(&mut self, account: AccountId, reference: RemoteRef, deletion: Deletion) {
+        let key = (account, reference);
+        self.servers.doomed.insert(key.clone(), deletion);
+        self.journal.doomed.insert(key);
+    }
+
+    /// Whether `account`'s message `header` describes, which its server files in `mailboxes`, went
+    /// from here for good and is to stay gone: its server is yet to delete it, or has it in its Trash
+    /// still. One put back elsewhere since is wanted again, and forgotten as deleted, and so is the copy
+    /// of a draft let go of that was sent or written on elsewhere since.
+    pub(super) fn stays_deleted(&mut self, account: AccountId, header: &Header, mailboxes: &[MailboxId]) -> bool {
+        let stays = self.is_doomed(account, &header.reference, mailboxes)
+            && !self.is_no_copy_any_more(account, header, mailboxes);
         if !stays {
-            self.undoom(account, reference);
+            self.undoom(account, &header.reference);
         }
         stays
     }
 
-    /// Whether `account`'s message its server calls `reference` was deleted for good here and, filed
-    /// in `mailboxes` as its server says, would stay gone ([`stays_deleted`](Self::stays_deleted)):
-    /// nothing is decided by asking.
+    /// Whether what `header` describes, filed in `mailboxes`, was the copy of a draft Ore lets go of and
+    /// is none any more: what another device made of it since. Only a server that changes drafts in
+    /// place still calls it what it did. One that may be either is Ore's copy until its server is asked
+    /// to delete it, and looks ([`Work::LetGo`]).
+    fn is_no_copy_any_more(&self, account: AccountId, header: &Header, mailboxes: &[MailboxId]) -> bool {
+        let key = (account, header.reference.clone());
+        let Some(Deletion::LettingGo { version, .. }) = self.servers.doomed.get(&key) else { return false };
+        let says_as_let_go = || header.version.as_ref()?.says_as(version.as_ref()?);
+        self.changes_drafts_in_place(account)
+            && (!self.is_draft_there(account, header, mailboxes) || says_as_let_go() == Some(false))
+    }
+
+    /// Whether what `header` describes, filed in `mailboxes`, is a draft on `account`'s server.
+    pub(super) fn is_draft_there(&self, account: AccountId, header: &Header, mailboxes: &[MailboxId]) -> bool {
+        let drafts = self.mailbox_with_role(account, MailboxRole::Drafts);
+        header.flags.contains(Flags::DRAFT) || drafts.is_some_and(|drafts| mailboxes.contains(&drafts.id))
+    }
+
+    /// Whether `account`'s server changes a draft written on elsewhere in place, under its name.
+    pub(super) fn changes_drafts_in_place(&self, account: AccountId) -> bool {
+        self.account(account).is_some_and(|account| account.provider.changes_drafts_in_place())
+    }
+
+    /// Whether `account`'s message its server calls `reference` went from here for good and, filed in
+    /// `mailboxes` as its server says, is yet to go from there: nothing is decided by asking.
     pub(super) fn is_doomed(&self, account: AccountId, reference: &RemoteRef, mailboxes: &[MailboxId]) -> bool {
         match self.servers.doomed.get(&(account, reference.clone())) {
             None => false,
-            Some(Deletion::Asked(_)) => true,
+            Some(Deletion::Asked(_) | Deletion::LettingGo { .. }) => true,
             Some(Deletion::Trashed { .. }) => {
-                self.mailbox_with_role(account, MailboxRole::Trash).is_some_and(|trash| mailboxes.contains(&trash.id))
+                mailboxes.iter().any(|mailbox| self.discarded_in(*mailbox) == Some(Discarded::Trash))
             }
         }
     }
@@ -314,7 +401,8 @@ impl MailStore {
                 let renamed = renamed.iter().find(|(old, _)| old == reference).map(|(_, new)| new.clone());
                 self.made(call.account, id, renamed);
             }
-            Outcome::Later => {
+            Outcome::Gone => self.copy_gone(call.account, id),
+            Outcome::Later | Outcome::Elsewhere => {
                 if let Some(request) = self.servers.requests.get_mut(&id) {
                     step(&mut request.stage, Event::Later(now));
                     self.journal.messages.insert(id);
@@ -354,10 +442,16 @@ impl MailStore {
         self.show_over(id, waiting);
     }
 
+    /// Whether `account`'s server calls a message by the mailbox it is in
+    /// ([`Provider::names_by_mailbox`]).
+    pub(super) fn names_by_mailbox(&self, account: AccountId) -> bool {
+        self.account(account).is_some_and(|account| account.provider.names_by_mailbox())
+    }
+
     /// Whether `account`'s message `id`, which its server no longer has where it was, may have been
     /// moved from there at Ore's asking, on a server that names it anew where it went.
     pub(super) fn may_have_moved(&self, account: AccountId, id: MessageId) -> bool {
-        self.account(account).is_some_and(|account| account.provider.names_by_mailbox())
+        self.names_by_mailbox(account)
             && self
                 .servers
                 .requests
@@ -366,31 +460,34 @@ impl MailStore {
     }
 
     /// Drops message `id`'s request, which its server won't make: it shows again what the server
-    /// has, with what waits made over it. Back in its inbox by that, it is neither snoozed nor muted
-    /// any more: it never left.
+    /// has, with what waits made over it.
     fn drop_request(&mut self, id: MessageId) {
-        let in_inbox =
-            |store: &Self| store.message(id).is_some_and(|message| store.lies_in(message, MailboxRole::Inbox));
-        let was_out = !in_inbox(self);
+        let was_out = !self.is_in_inbox(id);
         let waiting = self.waiting_change(id);
         if self.servers.requests.remove(&id).is_some() {
             self.journal.messages.insert(id);
         }
         self.show_over(id, waiting);
-        if was_out && in_inbox(self) {
+        if was_out {
+            self.let_back_in(id);
+        }
+    }
+
+    /// Whether message `id` lies in its account's Inbox.
+    pub(super) fn is_in_inbox(&self, id: MessageId) -> bool {
+        self.message(id).is_some_and(|message| self.lies_in(message, MailboxRole::Inbox))
+    }
+
+    /// Notes that what took message `id` out of its Inbox isn't done after all: back there, it is neither
+    /// snoozed nor muted any more, as it never left.
+    pub(super) fn let_back_in(&mut self, id: MessageId) {
+        if self.is_in_inbox(id) {
             self.set_snooze(id, None);
             self.set_muted(id, false);
         }
     }
 
-    fn set_request_stage(&mut self, id: MessageId, stage: Stage) {
-        if let Some(request) = self.servers.requests.get_mut(&id) {
-            request.stage = stage;
-            self.journal.messages.insert(id);
-        }
-    }
-
-    /// The server's answer, at `now`, to deleting for good the message it calls `reference`.
+    /// The server's answer, at `now`, to deleting the message it calls `reference`.
     fn answer_doom(&mut self, call: &Call, reference: &RemoteRef, outcome: &Outcome, now: Timestamp) {
         let key = (call.account, reference.clone());
         let keeps_deleted = self.account(call.account).is_some_and(|account| account.provider.keeps_deleted());
@@ -404,7 +501,7 @@ impl MailStore {
                 step(stage, Event::Later(now));
             }
             Outcome::Done { .. } if keeps_deleted => *deletion = Deletion::Trashed { since: now },
-            Outcome::Done { .. } | Outcome::Refused => {
+            Outcome::Done { .. } | Outcome::Gone | Outcome::Elsewhere | Outcome::Refused => {
                 self.servers.doomed.remove(&key);
             }
         }
@@ -428,7 +525,7 @@ impl MailStore {
 
     /// `account`'s changes that wait, each since when, that no request or upload is ahead of.
     fn releasable(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {
-        self.waiting_of(account).filter(|(id, _)| !self.servers.requests.contains_key(id) && !self.is_uploading(*id))
+        self.waiting_of(account).filter(|(id, _)| !self.servers.requests.contains_key(id) && !self.awaits_upload(*id))
     }
 
     fn waiting_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {
@@ -436,7 +533,7 @@ impl MailStore {
         self.servers.waiting.iter().filter(move |(id, _)| of(id)).map(|(id, since)| (*id, *since))
     }
 
-    /// The names of `account`'s messages deleted for good here that its server may have still.
+    /// The names of `account`'s messages gone from here for good that its server may have still.
     pub(super) fn let_go(&self, account: AccountId) -> HashSet<RemoteRef> {
         self.doomed_of(account).map(|(key, _)| key.1.clone()).collect()
     }
@@ -446,13 +543,23 @@ impl MailStore {
     }
 }
 
-/// Puts asking `work` of the message its server calls `reference`, at try `tries`, in the call
-/// that asks the same at the same try, or in a call of its own.
-fn gather(calls: &mut Vec<Call>, account: AccountId, work: Work, reference: RemoteRef, tries: u32) {
-    match calls.iter_mut().find(|call| call.work == work && call.tries == tries) {
-        Some(call) => call.references.push(reference),
-        None => calls.push(Call { account, work, references: vec![reference], tries }),
-    }
+/// What is due to be asked the same of an account's server, at the same try.
+struct Alike {
+    work: Work,
+    /// The mailbox they are to be filed out of ([`Call::from`]).
+    from: Option<RemoteMailboxId>,
+    /// How many tries there were before.
+    tries: u32,
+    /// Of what it is to be asked, each with when it came due.
+    asked: Vec<(Timestamp, Asked)>,
+}
+
+/// What a server is asked for one message's sake.
+enum Asked {
+    /// The request of this message.
+    Change(MessageId),
+    /// That the message of this name be deleted.
+    Deletion(NameKey),
 }
 
 #[cfg(test)]

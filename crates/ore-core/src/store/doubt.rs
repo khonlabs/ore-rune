@@ -29,8 +29,8 @@ use super::journal::NameKey;
 use super::sync::Names;
 use crate::request::{Effect, Event, step};
 use crate::{
-    AccountId, ChangeSet, Cursors, Flags, MailStore, MessageId, Outcome, RemoteRef, ServerCopy, Stage, Standing,
-    StoreError, Survey, SyncCursor, SyncScope, SyncState,
+    AccountId, ChangeSet, Cursors, Flags, MailStore, MessageId, Organization, Outcome, RemoteRef, ServerCopy, Stage,
+    Standing, StoreError, Survey, SyncCursor, SyncScope, SyncState,
 };
 
 /// How many messages in doubt are read again at once: what the person changes meanwhile waits no
@@ -48,7 +48,7 @@ const SURVEYED: Flags = Flags::SEEN.union(Flags::FLAGGED);
 pub(super) enum Doubt {
     /// What a list or a search said of it, beside what sync read of `scope` up to `as_of`: none
     /// where that says nothing of how the message stood, the scope yet to be read, or the message
-    /// left out of a list of all it holds. The scope hasn't been read on since.
+    /// left out of what was said. The scope hasn't been read on since.
     Beside { scope: SyncScope, as_of: Option<SyncCursor> },
     /// Something may have changed of it unseen: its server is asked for it again.
     Due(Stage),
@@ -120,24 +120,50 @@ impl MailStore {
     pub fn read_on(&mut self, account: AccountId, scope: &SyncScope, now: Timestamp) -> SyncState {
         let state = self.sync_state(account, scope);
         let mut turns = turns(now);
-        self.servers.doubts.retain(|(of, _), doubt| match doubt {
-            Doubt::Beside { scope: beside, as_of } if *of == account && beside == scope => {
-                let nothing_missed = as_of.is_some() && *as_of == state.progress.cursor;
-                if !nothing_missed && let Some(turn) = turns.next() {
-                    *doubt = Doubt::Due(Stage::first(turn));
-                }
-                !nothing_missed
+        let beside = |doubt: &Doubt| match doubt {
+            // One of the whole account, where that is read a mailbox at a time, is any of theirs.
+            Doubt::Beside { scope: beside, as_of } if beside == scope || *beside == SyncScope::Account => {
+                Some(as_of.clone())
             }
-            _ => true,
-        });
+            _ => None,
+        };
+        let doubts = self.servers.doubts.iter().filter(|((of, _), _)| *of == account);
+        let due: Vec<(NameKey, Option<SyncCursor>)> =
+            doubts.filter_map(|(key, doubt)| Some((key.clone(), beside(doubt)?))).collect();
+        for (key, as_of) in due {
+            self.servers.doubts.remove(&key);
+            if as_of.is_some() && as_of == state.progress.cursor {
+                continue;
+            }
+            let is_here = self.servers.named(account, &key.1).is_some();
+            let doubted: fn(Stage) -> Doubt = if is_here { Doubt::Due } else { Doubt::Lacking };
+            // One a search brought, gone since, is nothing to ask for.
+            if let Some(turn) = turns.next().filter(|_| is_here || as_of.is_none()) {
+                self.servers.doubts.insert(key, doubted(Stage::first(turn)));
+            }
+        }
         state
     }
 
-    /// Doubts `account`'s messages `left_out` of a list of all `scope` holds
+    /// Doubts `account`'s messages `left_out` of what a sync of `scope` said
     /// ([`ChangeSet::left_out`]): each is due once the scope is next read on.
     pub(super) fn doubt_left_out(&mut self, account: AccountId, scope: &SyncScope, left_out: Vec<RemoteRef>) {
         for reference in left_out {
             self.doubt(account, reference, Doubt::Beside { scope: scope.clone(), as_of: None });
+        }
+    }
+
+    /// Doubts `account`'s messages filed in no mailbox, at `now`, where each is in one: they lay in
+    /// folders gone since, and may have been moved out of them before
+    /// ([`replace_mailboxes`](Self::replace_mailboxes)).
+    pub fn doubt_unfiled(&mut self, account: AccountId, now: Timestamp) {
+        if self.account(account).is_none_or(|account| account.organization != Organization::Folders) {
+            return;
+        }
+        let unfiled = self.servers.of(account).filter(|(_, copy)| copy.mailboxes.is_empty());
+        let unfiled: Vec<RemoteRef> = unfiled.map(|(_, copy)| copy.reference.clone()).collect();
+        for (reference, turn) in unfiled.into_iter().zip(turns(now)) {
+            self.doubt(account, reference, Doubt::Due(Stage::first(turn)));
         }
     }
 
@@ -225,10 +251,10 @@ impl MailStore {
             let key = (account, reference.clone());
             let Some(stage) = self.servers.doubts.get_mut(&key).and_then(Doubt::stage_mut) else { continue };
             match outcome {
-                Outcome::Later => {
+                Outcome::Later | Outcome::Elsewhere => {
                     step(stage, Event::Later(now));
                 }
-                Outcome::Done { .. } | Outcome::Refused => {
+                Outcome::Done { .. } | Outcome::Gone | Outcome::Refused => {
                     self.servers.doubts.remove(&key);
                 }
             }

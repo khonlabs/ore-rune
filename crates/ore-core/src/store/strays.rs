@@ -1,41 +1,44 @@
 //! Copies of drafts that uploads may have left on their servers without Ore hearing so. An upload
 //! handed out may get there whatever comes of its answer: the connection is lost, the server fails
-//! after keeping it, Ore closes. A copy sync then lists in Drafts, carrying the draft's id, is one
-//! the draft here doesn't own up to: another of the one it has, or of one sent or thrown away
-//! since. It goes from the server, rather than come back as a draft of its own
-//! ([`sync`](super::sync)).
+//! after keeping it, Ore closes. A copy sync then lists in Drafts is one the draft here doesn't own up
+//! to: another of the one it has, or of one sent or thrown away since. It goes from the server, rather
+//! than come back as a draft of its own ([`sync`](super::sync)).
 //!
-//! So each draft uploaded is noted from the moment its upload is handed out, saved with the rest,
-//! until the upload's answer names its copy or says there is none. One whose answer never came
-//! stays in doubt until its account's Drafts has been read up to the present [`SETTLED`] after: a
-//! copy left there was listed by then. From then on a copy carrying the draft's id was written
-//! elsewhere. A draft Ore on another computer uploaded is never taken for a stray: a draft's id is
-//! of the one computer it is written on ([`Draft::take_up`](crate::Draft::take_up) gives the draft
-//! an id of its own).
+//! So each try at an upload is noted from the moment it is handed out, saved with the rest, until its
+//! answer names its copy or says there is none. One whose answer never came stays in doubt until its
+//! account's Drafts has been read up to the present [`SETTLED`] after: a copy left there was listed by
+//! then. From then on such a copy was written elsewhere. A draft Ore on another computer uploaded is
+//! never taken for a stray: a draft's id is of the one computer it is written on
+//! ([`Draft::take_up`](crate::Draft::take_up) gives the draft an id of its own), and a try's Message-ID
+//! of the one try.
+//!
+//! Most servers give a draft written on another name, and a copy without a known one that carries the
+//! draft's id is then a try's. One that changes drafts in place has the id stay on what was written on
+//! or sent elsewhere, which Ore lets be and so knows by name no more ([`Work::LetGo`](crate::Work::LetGo)):
+//! there the try's own Message-ID tells, and the id is not needed, which Exchange may not keep of a
+//! message that was never delivered.
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::{AccountId, DraftId, MailStore, MailboxRole, StoreError, SyncScope};
+use crate::{AccountId, DraftId, Header, MailStore, MailboxRole, StoreError, SyncScope, UploadTry};
+
+use super::same_message_id;
 
 /// How long after an upload whose answer never came its copy may be yet to show: its server may
 /// go on with it a while after the connection was lost, and list it a while after that.
 const SETTLED: SignedDuration = SignedDuration::from_hours(1);
 
-/// A draft written here by its account and id: what every copy of it on that account's server
-/// carries.
-pub(super) type DraftKey = (AccountId, DraftId);
-
-/// Where a draft's uploads stand that may have left a copy no one here knows the name of.
+/// Where a try at an upload stands that may have left a copy no one here knows the name of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stray {
-    /// One is on its way since `since`, and it alone may have: its answer tells.
+    /// It is on its way since `since`: its answer tells.
     Awaited { since: Timestamp },
-    /// One was never answered. The last went, or was lost, at `since`.
+    /// It was never answered: it was lost, or Ore closed, at `since` at the latest.
     InDoubt { since: Timestamp },
 }
 
 impl Stray {
-    /// When the last upload that may have left a copy went.
+    /// When the try went, or was lost.
     pub(super) fn since(self) -> Timestamp {
         match self {
             Self::Awaited { since } | Self::InDoubt { since } => since,
@@ -44,43 +47,44 @@ impl Stray {
 }
 
 impl MailStore {
-    /// Whether a copy of `draft` in its Drafts on `account`'s server, not known by its name, may be
-    /// one an upload left there.
-    pub(super) fn may_have_strayed(&self, account: AccountId, draft: &DraftId) -> bool {
-        self.servers.strays.contains_key(&(account, draft.clone()))
-    }
-
-    /// Notes that an upload of the draft `key` names is handed out at `now`.
-    pub(super) fn await_upload(&mut self, key: DraftKey, now: Timestamp) {
-        let stray = match self.servers.strays.get(&key) {
-            None | Some(Stray::Awaited { .. }) => Stray::Awaited { since: now },
-            Some(Stray::InDoubt { .. }) => Stray::InDoubt { since: now },
+    /// The draft written here of which `header`, in Drafts on `account`'s server and not known by its
+    /// name, may be a copy that an upload left there.
+    pub(super) fn strayed(&self, account: AccountId, header: &Header) -> Option<&DraftId> {
+        let in_place = self.changes_drafts_in_place(account);
+        let is_its_copy = |upload: &UploadTry| match in_place {
+            true => header.message_ids().any(|id| same_message_id(id, &upload.message_id)),
+            false => header.draft_id.as_ref() == Some(&upload.draft),
         };
-        self.set_stray(key, stray);
+        let mut tries = self.servers.strays.keys().filter(|upload| upload.account == account);
+        tries.find(|upload| is_its_copy(upload)).map(|upload| &upload.draft)
     }
 
-    /// Notes that the upload of the draft `key` names, handed out before, was answered: it left no
-    /// copy but the one the answer named, if any. What one before it left is in doubt still.
-    pub(super) fn upload_answered(&mut self, key: DraftKey) {
-        if let Some(Stray::Awaited { .. }) = self.servers.strays.get(&key) {
-            self.servers.strays.remove(&key);
-            self.journal.strays.insert(key);
+    /// Notes that `upload` is handed out at `now`.
+    pub(super) fn await_upload(&mut self, upload: UploadTry, now: Timestamp) {
+        self.set_stray(upload, Stray::Awaited { since: now });
+    }
+
+    /// Notes that `upload` was answered: it left no copy but the one the answer named, if any. What a
+    /// try before it left is in doubt still.
+    pub(super) fn upload_answered(&mut self, upload: UploadTry) {
+        if self.servers.strays.remove(&upload).is_some() {
+            self.journal.strays.insert(upload);
         }
     }
 
-    /// Notes that the answer to the upload of the draft `key` names was lost at `now`.
-    pub(super) fn upload_lost(&mut self, key: DraftKey, now: Timestamp) {
-        self.set_stray(key, Stray::InDoubt { since: now });
+    /// Notes that the answer to `upload` was lost at `now`.
+    pub(super) fn upload_lost(&mut self, upload: UploadTry, now: Timestamp) {
+        self.set_stray(upload, Stray::InDoubt { since: now });
     }
 
     /// Notes that the answer to every upload on its way to `account`'s server was lost at `now`.
     pub(super) fn uploads_lost(&mut self, account: AccountId, now: Timestamp) {
-        let awaited = |(key, stray): (&DraftKey, &Stray)| {
-            (key.0 == account && matches!(stray, Stray::Awaited { .. })).then(|| key.clone())
+        let awaited = |(upload, stray): (&UploadTry, &Stray)| {
+            (upload.account == account && matches!(stray, Stray::Awaited { .. })).then(|| upload.clone())
         };
-        let lost: Vec<DraftKey> = self.servers.strays.iter().filter_map(awaited).collect();
-        for key in lost {
-            self.upload_lost(key, now);
+        let lost: Vec<UploadTry> = self.servers.strays.iter().filter_map(awaited).collect();
+        for upload in lost {
+            self.upload_lost(upload, now);
         }
     }
 
@@ -97,31 +101,26 @@ impl MailStore {
         if !holds_drafts {
             return;
         }
-        let settled = |key: &DraftKey, stray: &mut Stray| {
-            key.0 == account && matches!(stray, Stray::InDoubt { since } if *since + SETTLED <= now)
+        let settled = |upload: &UploadTry, stray: &mut Stray| {
+            upload.account == account && matches!(stray, Stray::InDoubt { since } if *since + SETTLED <= now)
         };
         let settled = self.servers.strays.extract_if(.., settled);
-        self.journal.strays.extend(settled.map(|(key, _)| key));
+        self.journal.strays.extend(settled.map(|(upload, _)| upload));
     }
 
-    /// Takes back a draft an upload of may have left a copy on `account`'s server, the last having
-    /// gone at `since`, as it was saved: whatever Ore closed before hearing is in doubt.
-    pub(super) fn restore_stray(
-        &mut self,
-        account: AccountId,
-        draft: DraftId,
-        since: Timestamp,
-    ) -> Result<(), StoreError> {
-        if self.account(account).is_none() {
-            return Err(StoreError::UnknownAccount(account));
+    /// Takes back a try at an upload that may have left a copy on its account's server, having gone or
+    /// been lost at `since`, as it was saved: whatever Ore closed before hearing is in doubt.
+    pub(super) fn restore_stray(&mut self, upload: UploadTry, since: Timestamp) -> Result<(), StoreError> {
+        if self.account(upload.account).is_none() {
+            return Err(StoreError::UnknownAccount(upload.account));
         }
-        self.servers.strays.insert((account, draft), Stray::InDoubt { since });
+        self.servers.strays.insert(upload, Stray::InDoubt { since });
         Ok(())
     }
 
-    fn set_stray(&mut self, key: DraftKey, stray: Stray) {
-        self.servers.strays.insert(key.clone(), stray);
-        self.journal.strays.insert(key);
+    fn set_stray(&mut self, upload: UploadTry, stray: Stray) {
+        self.servers.strays.insert(upload.clone(), stray);
+        self.journal.strays.insert(upload);
     }
 }
 

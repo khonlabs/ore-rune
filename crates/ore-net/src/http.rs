@@ -108,6 +108,9 @@ pub struct Response {
     pub status: u16,
     /// What the body is, as the service said (`application/json; charset=UTF-8`), when it said.
     pub content_type: Option<String>,
+    /// How long it asked to be left alone before the next request, when it said (`Retry-After`, in
+    /// seconds).
+    pub retry_after: Option<Duration>,
     pub body: Vec<u8>,
 }
 
@@ -144,8 +147,9 @@ impl Http for Web {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
         let mut response = self.ask(request)?;
         let status = response.status().as_u16();
-        let content_type =
-            response.headers().get(http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_owned);
+        let said = |name| response.headers().get(name).and_then(|value| value.to_str().ok());
+        let content_type = said(http::header::CONTENT_TYPE).map(str::to_owned);
+        let retry_after = said(http::header::RETRY_AFTER).and_then(seconds);
         let refused = status >= 400;
         let body = match whole(response.body_mut(), request.takes) {
             Ok(body) => body,
@@ -153,7 +157,7 @@ impl Http for Web {
             Err(_) if refused => Vec::new(),
             Err(error) => return Err(error),
         };
-        Ok(Response { status, content_type, body })
+        Ok(Response { status, content_type, retry_after, body })
     }
 
     fn listen(&self, request: &Request, hear: &mut dyn FnMut(&[u8]) -> bool) -> Result<u16, FetchError> {
@@ -166,6 +170,12 @@ impl Http for Web {
     fn let_go(&self) {
         self.renew();
     }
+}
+
+/// The time a header field gives in whole seconds: none where it gives a date, which no service Ore
+/// asks does.
+pub fn seconds(written: &str) -> Option<Duration> {
+    written.trim().parse().ok().map(Duration::from_secs)
 }
 
 /// The whole of `answer`, of at most `most` bytes: one its service says is longer isn't read at all,

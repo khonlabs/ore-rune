@@ -7,7 +7,7 @@
 
 use std::io::{Read, Write};
 
-use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
+use ore_core::{Discarded, MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
 use ore_imap::{Client, ListItem, decode_name};
 
 /// Whose names the mailboxes of a server that marks no special use go by.
@@ -122,7 +122,17 @@ fn remote(listed: Vec<Listed>, roles: Vec<MailboxRole>) -> Result<Vec<RemoteMail
     if !roles.contains(&MailboxRole::Inbox) {
         return Err(ServerError::Garbled("The server listed no Inbox.".to_owned()));
     }
-    Ok(listed.into_iter().zip(roles).map(|(mailbox, role)| mailbox.remote(role)).collect())
+    let discarded = |(mailbox, role): (&Listed, &MailboxRole)| Some((mailbox.path.clone(), role.discarded()?));
+    let discarded: Vec<(Vec<String>, Discarded)> = listed.iter().zip(&roles).filter_map(discarded).collect();
+    let within = |path: &[String]| {
+        let lies_in = |(above, _): &&(Vec<String>, Discarded)| path.len() > above.len() && path.starts_with(above);
+        discarded.iter().find(lies_in).map(|&(_, place)| place)
+    };
+    let remote = |(mailbox, role): (Listed, MailboxRole)| {
+        let within = within(&mailbox.path);
+        mailbox.remote(role).lying_in(within)
+    };
+    Ok(listed.into_iter().zip(roles).map(remote).collect())
 }
 
 /// A mailbox the server listed that can hold mail.

@@ -177,7 +177,9 @@ pub(super) fn search_in<D: Dial>(
 /// The mailboxes `search` looks in, in the order they are read; those whose contents follow from
 /// the rest (All Mail, Flagged) never, as sync never reads them.
 fn searched(search: &ServerSearch) -> Vec<RemoteMailboxId> {
-    let role = |id: &RemoteMailboxId| search.mailboxes.iter().find(|m| m.id == *id).map(|m| m.role);
+    let is_kept = |id: &RemoteMailboxId| {
+        search.mailboxes.iter().any(|mailbox| mailbox.id == *id && mailbox.discarded().is_none())
+    };
     mailbox_scopes(&search.mailboxes)
         .into_iter()
         .filter_map(|scope| match scope {
@@ -185,7 +187,7 @@ fn searched(search: &ServerSearch) -> Vec<RemoteMailboxId> {
             SyncScope::Account => None,
         })
         .filter(|mailbox| match &search.area {
-            SearchArea::AllMail => role(mailbox).is_some_and(|role| !role.is_discarded()),
+            SearchArea::AllMail => is_kept(mailbox),
             SearchArea::Anywhere => true,
             SearchArea::Mailboxes(ids) => ids.contains(mailbox),
         })

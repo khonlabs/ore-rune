@@ -58,6 +58,12 @@ fn asking(hint: Option<&str>, known: HashSet<RemoteRef>, cursors: HashMap<SyncSc
     }
 }
 
+/// What Outlook has of the conversation asked for, which Ore keeps the mailboxes `session` lists of.
+fn found(session: &mut GraphSession, asked: ThreadSearch) -> Vec<ChangeSet> {
+    let mailboxes = session.mailboxes().unwrap();
+    session.search_thread(&ThreadSearch { mailboxes, ..asked }).unwrap()
+}
+
 fn subjects(found: &[ChangeSet]) -> Vec<String> {
     let mut subjects: Vec<String> =
         found.iter().flat_map(|changes| changes.upserts.iter().map(|header| header.subject.clone())).collect();
@@ -75,7 +81,7 @@ fn the_conversation_outlook_names_is_listed_from_every_folder_ore_shows_but_junk
     let mut session = account(&graph).session();
     let (known, cursors) = synced(&mut session);
 
-    let found = session.search_thread(&asking(Some(ROOT), known, cursors)).unwrap();
+    let found = found(&mut session, asking(Some(ROOT), known, cursors));
 
     assert_eq!(subjects(&found), ["Re: Launch (archived)", "Re: Launch (mine)"], "the Inbox’s start is held");
     let folders: Vec<&SyncScope> = found.iter().map(|changes| &changes.scope).collect();
@@ -90,17 +96,31 @@ fn the_conversation_outlook_names_is_listed_from_every_folder_ore_shows_but_junk
     assert!(!url.contains("orderby"), "Outlook won’t sort a list filtered by another field: {url}");
 }
 
+/// Whether it came since, sync says as it gets to it.
 #[test]
-fn mail_ore_lacks_among_what_sync_has_read_of_its_folder_is_new_and_left_to_sync() {
+fn mail_that_came_since_sync_read_its_folder_is_listed_too() {
     let (graph, _) = launch();
     let mut session = account(&graph).session();
     let (known, cursors) = synced(&mut session);
     graph.put(&answer("Re: Launch, since", "since@example.com"), INBOX, at(60));
-    graph.put(&answer("Re: Launch, archived", "archived@example.com"), "f-archive", at(90));
 
-    let found = session.search_thread(&asking(Some(ROOT), known, cursors)).unwrap();
+    assert_eq!(subjects(&found(&mut session, asking(Some(ROOT), known, cursors))), ["Re: Launch, since"]);
+}
 
-    assert_eq!(subjects(&found), ["Re: Launch, archived"], "the Archive was never read");
+/// Mail in one Ore has yet to list would be filed nowhere here.
+#[test]
+fn mail_in_folders_thrown_away_or_yet_to_be_listed_is_passed_over() {
+    let (graph, _) = launch();
+    graph.folder("f-old", "Old", "f-deleteditems");
+    graph.put(&answer("Re: Launch (old)", "old@example.com"), "f-old", at(60));
+    let mut session = account(&graph).session();
+    let (known, cursors) = synced(&mut session);
+    let mailboxes = session.mailboxes().unwrap();
+    graph.folder("f-new", "New", "f-inbox");
+    graph.put(&answer("Re: Launch (new)", "new@example.com"), "f-new", at(90));
+
+    let asked = ThreadSearch { mailboxes, ..asking(Some(ROOT), known, cursors) };
+    assert_eq!(session.search_thread(&asked), Ok(Vec::new()));
 }
 
 #[test]
@@ -112,7 +132,7 @@ fn a_long_conversation_is_listed_page_by_page() {
     let mut session = account(&graph).session();
     let known = HashSet::from([RemoteRef::new(start.as_str())]);
 
-    let found = session.search_thread(&asking(Some(ROOT), known, HashMap::new())).unwrap();
+    let found = found(&mut session, asking(Some(ROOT), known, HashMap::new()));
 
     assert_eq!(subjects(&found).len(), 105);
 }
@@ -124,6 +144,7 @@ fn without_outlooks_name_for_it_nothing_is_asked() {
     session.mailboxes().unwrap();
     let before = graph.asked().len();
 
-    assert_eq!(session.search_thread(&asking(None, HashSet::new(), HashMap::new())).unwrap(), Vec::new());
+    let asked = asking(None, HashSet::new(), HashMap::new());
+    assert_eq!(session.search_thread(&asked), Ok(Vec::new()));
     assert_eq!(graph.asked().len(), before);
 }

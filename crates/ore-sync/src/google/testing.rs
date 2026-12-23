@@ -55,9 +55,13 @@ impl Keep for Kept {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    fn replace(&self, refresh: &Secret) -> Result<(), ServerError> {
-        *self.0.lock().unwrap() = refresh.clone();
-        Ok(())
+    fn replace(&self, old: &Secret, new: &Secret) -> Result<bool, ServerError> {
+        let mut kept = self.0.lock().unwrap();
+        let replaces = *kept == *old;
+        if replaces {
+            *kept = new.clone();
+        }
+        Ok(replaces)
     }
 }
 
@@ -66,6 +70,7 @@ pub(crate) fn answer(status: u16, json: &str) -> Response {
     Response {
         status,
         content_type: Some("application/json; charset=UTF-8".to_owned()),
+        retry_after: None,
         body: json.as_bytes().to_vec(),
     }
 }
