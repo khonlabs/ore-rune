@@ -23,7 +23,8 @@ pub struct GridItem {
     pub end: i32,
 }
 
-/// A grid item placed: its first column of `columns` and how many it spans.
+/// A grid item placed: the minutes it is drawn over ([`drawn_minutes`]), its first column of
+/// `columns` and how many it spans.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridPlaced {
     pub id: EventId,
@@ -68,12 +69,21 @@ pub fn grid_minutes(time: &EventTime, day: Date, zone: &TimeZone) -> Option<[i32
     Some([start, end.max(start)])
 }
 
+/// The minutes of a day that an item from minute `start` to `end` is drawn over: `minimum` of them
+/// at least, from before its start where the day ends too soon after it.
+pub fn drawn_minutes([start, end]: [i32; 2], minimum: i32) -> [i32; 2] {
+    let start = start.min(MINUTES_PER_DAY - minimum);
+    [start, end.max(start + minimum)]
+}
+
 /// Places `items` as Google Calendar does: overlapping items side by side, each as wide as it can
 /// be without covering another. Items shorter than `minimum` minutes are drawn that tall, and make
 /// room for each other as such.
 pub fn place_in_grid(mut items: Vec<GridItem>, minimum: i32) -> Vec<GridPlaced> {
     items.sort_by(|a, b| (a.start, -a.end, &a.id.event).cmp(&(b.start, -b.end, &b.id.event)));
-    let drawn_end = |item: &GridItem| item.end.max(item.start + minimum).min(MINUTES_PER_DAY);
+    for item in &mut items {
+        [item.start, item.end] = drawn_minutes([item.start, item.end], minimum);
+    }
     let mut placed = Vec::with_capacity(items.len());
     // The items that overlap one another, directly or through others, each with its column.
     let mut cluster: Vec<(GridItem, usize)> = Vec::new();
@@ -84,9 +94,7 @@ pub fn place_in_grid(mut items: Vec<GridItem>, minimum: i32) -> Vec<GridPlaced> 
         for (item, column) in cluster.iter() {
             // Widen into the columns to the right that nothing overlapping it uses.
             let blocked = |next: usize| {
-                cluster
-                    .iter()
-                    .any(|(other, at)| *at == next && other.start < drawn_end(item) && drawn_end(other) > item.start)
+                cluster.iter().any(|(other, at)| *at == next && other.start < item.end && other.end > item.start)
             };
             let span = 1 + (column + 1..columns).take_while(|&next| !blocked(next)).count();
             placed.push(GridPlaced {
@@ -110,8 +118,8 @@ pub fn place_in_grid(mut items: Vec<GridItem>, minimum: i32) -> Vec<GridPlaced> 
         if column == column_ends.len() {
             column_ends.push(0);
         }
-        column_ends[column] = drawn_end(&item);
-        cluster_end = cluster_end.max(drawn_end(&item));
+        column_ends[column] = item.end;
+        cluster_end = cluster_end.max(item.end);
         cluster.push((item, column));
     }
     close(&mut cluster, &mut column_ends);

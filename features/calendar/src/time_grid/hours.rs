@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
-use ore_calendar::layout::{GridPlaced, MINUTES_PER_DAY, days_of, grid_items, grid_minutes, place_in_grid};
+use ore_calendar::layout::{GridPlaced, days_of, drawn_minutes, grid_items, grid_minutes, place_in_grid};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::instant;
 use ore_ui::{Scheme, space};
@@ -245,7 +245,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
     if let Some(ghost) = &grid.ghost
         && let Some(minutes) = grid_minutes(&ghost.time, day, zone)
     {
-        let slot = ghost_slot(ghost.id(), minutes, held);
+        let slot = ghost_slot(ghost.id(), drawn_minutes(minutes, least_minutes(grid.hour)), held);
         let look = Look::new(ghost, store, zone, faded_before(host), true, scheme);
         let size = block_size(&slot, grid.hour, grid.day_width);
         let key = format!("lifted-{day}");
@@ -319,11 +319,9 @@ fn least_minutes(hour: f32) -> i32 {
     ((chips::ONE_LINE + GAP) / hour * 60.0).ceil() as i32
 }
 
-/// How tall the minutes of a day from `start` to `end` are drawn: at least as tall as the shortest
-/// event.
+/// How tall the minutes of a day from `start` to `end` are drawn.
 fn height([start, end]: [i32; 2], hour: f32) -> f32 {
-    let minutes = (end - start).max(least_minutes(hour)).min(MINUTES_PER_DAY - start);
-    (minutes as f32 / 60.0 * hour - GAP).max(0.0)
+    (end - start) as f32 / 60.0 * hour - GAP
 }
 
 /// How far down the hours an event from minute `start` of the day is drawn.

@@ -101,6 +101,13 @@ fn short_events_make_room_for_each_other_as_if_drawn_their_minimum_height() {
 }
 
 #[test]
+fn events_that_start_too_late_for_their_minimum_height_are_drawn_up_to_midnight() {
+    let placed = place_in_grid(vec![item("check", 1_430, 1_440), item("backup", 1_425, 1_430)], 20);
+    let minutes: Vec<_> = placed.iter().map(|p| (p.id.event.as_str(), p.start, p.end, p.column)).collect();
+    assert_eq!(minutes, [("backup", 1_420, 1_440, 0), ("check", 1_420, 1_440, 1)], "the first to start first");
+}
+
+#[test]
 fn whole_days_and_events_a_day_long_are_bars_even_on_a_short_day() {
     let utc = TimeZone::UTC;
     let new_york = TimeZone::get("America/New_York").unwrap();

@@ -1,13 +1,13 @@
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
-use ore_calendar::time::Window;
-use ore_calendar::time::{EventTime, zone_named};
+use ore_calendar::store::EventPage;
+use ore_calendar::time::{EventTime, Window, zone_named};
 use rune::{Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 use super::*;
 use crate::Kind;
-use crate::tests::{Host, OWN, at, carry, click, element, host, let_go, settle, shown, time_of, window};
+use crate::tests::{Host, OWN, at, carry, click, element, host, let_go, meeting, settle, shown, time_of, window};
 
 /// How far down the hours are scrolled, in hours: how far up their days moved with them.
 fn top_hour(rt: &Runtime<Host>) -> f32 {
@@ -48,14 +48,31 @@ fn a_second_zone_reads_the_hours_on_its_own_clock_minutes_and_all() {
 }
 
 #[test]
-fn a_short_event_is_drawn_tall_enough_for_its_title_and_none_runs_past_midnight() {
-    let hour = 48.0;
-    assert_eq!(height([540, 600], hour), hour - GAP);
+fn a_short_event_is_drawn_tall_enough_for_its_title() {
+    assert_eq!(height([540, 600], 48.0), 48.0 - GAP);
     for hour in [24.0, 48.0, 96.0] {
-        let shortest = height([540, 545], hour);
+        let shortest = height(drawn_minutes([540, 545], least_minutes(hour)), hour);
         assert!((chips::ONE_LINE..chips::ONE_LINE + 2.0).contains(&shortest), "{shortest} at {hour} an hour");
     }
-    assert_eq!(height([1435, 1440], hour), hour * 5.0 / 60.0 - GAP, "the day's last five minutes");
+}
+
+#[test]
+fn events_just_before_midnight_show_whole_side_by_side() {
+    let mut late = host(Kind::Week);
+    let events = vec![
+        meeting(OWN, "Backup", "2026-12-09T23:45:00Z", "2026-12-09T23:50:00Z"),
+        meeting(OWN, "Check", "2026-12-09T23:50:00Z", "2026-12-10T00:00:00Z"),
+    ];
+    late.store.apply_events(EventPage { calendar: OWN, events, removed: Vec::new(), listing: None });
+    let rt = window(late);
+    let wednesday = date(2026, 12, 9);
+    let [_, top, _, tall] = element(&rt, &format!("hours-{wednesday}")).rect;
+    let [backup, check] =
+        ["Backup", "Check"].map(|name| element(&rt, &when::event_key_on(&id(OWN, name), wednesday)).rect);
+    for [_, y, _, h] in [backup, check] {
+        assert!(h >= chips::ONE_LINE && y + h <= top + tall + 0.5, "{y} {h} in {top} {tall}");
+    }
+    assert!(backup[0] + backup[2] <= check[0], "{backup:?} {check:?}");
 }
 
 #[test]
