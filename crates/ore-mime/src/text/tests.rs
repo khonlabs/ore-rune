@@ -114,6 +114,11 @@ fn decodes_entities_once() {
     assert_eq!(decode_entities("a&#xD800;b&#99999999999;c&#0;d"), "abcd");
     assert_eq!(decode_entities("&Eacute;&eacute; &frac12; &thetasym; &raquo;&shy;"), "Éé ½ ϑ »");
     assert_eq!(decode_entities("&ldquo;ok&rdquo; &hellip; &zwnj;x &#3585;&#x0E02;"), "“ok” … x กข");
+    assert_eq!(
+        decode_entities("ploy&commat;ore&period;example &lang;x&rang; &NotEqualTilde;"),
+        "ploy@ore.example ⟨x⟩ ≂̸"
+    );
+    assert_eq!(decode_entities("&CounterClockwiseContourIntegral;&notit; &not; &g;"), "∳&notit; ¬ &g;");
     assert!(matches!(decode_entities("no entities"), Cow::Borrowed("no entities")));
 }
 

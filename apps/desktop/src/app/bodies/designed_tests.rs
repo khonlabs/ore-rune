@@ -14,11 +14,14 @@
 //! they are in is read from the body as drawn: a text spans its box's width whatever side its
 //! lines keep to, and its runs are drawn in their own colours over the box's ink.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use ore_core::document::plain;
 use ore_core::{Body, MessageId};
 use ore_feature_settings::{Appearance, Choice};
+use ore_mime::document::from_html;
+use ore_mime::enclosing::enclosable;
 use ore_ui::{Contrast, PaneStyle};
 use rune::{Color, ElementInfo, Key, KeyEvent, Mods, Runtime};
 use rune_kit::Kit;
@@ -811,4 +814,13 @@ fn a_job_alerts_promo_is_as_wide_as_its_card_with_its_words_set_left_beside_its_
 /// The bottom edge of `rect`.
 fn bottom([_, y, _, height]: [f32; 4]) -> f32 {
     y + height
+}
+
+#[test]
+fn a_page_answered_or_passed_on_says_every_word_the_reader_draws_of_it() {
+    let words = |html: &str| plain(&from_html(html).blocks).split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    for page in [REPORT, OUTLOOK, NEWSLETTER, THAI_INVOICE, BANNER, SIGN_IN, ALERT, JOB_ALERT] {
+        let enclosed = enclosable(page, &HashSet::new()).expect("a page read whole");
+        assert_eq!(words(&enclosed), words(page));
+    }
 }

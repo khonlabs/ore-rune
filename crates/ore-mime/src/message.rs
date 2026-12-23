@@ -73,13 +73,9 @@ impl<'a> ParsedMessage<'a> {
             .collect()
     }
 
-    /// The images the page can show by `cid:`, by the Content-ID it shows them by. Other parts with
-    /// a Content-ID (HTML, XML…) are left out, so no reference can open one as a page of its own.
-    pub fn inline_images(&self) -> HashMap<&str, &Part<'a>> {
-        self.image_parts().collect()
-    }
-
-    /// [`inline_images`](Self::inline_images) in document order.
+    /// The images the page can show by `cid:`, in document order, each with the Content-ID it shows
+    /// them by. Other parts with a Content-ID (HTML, XML…) are left out, so no reference can open one
+    /// as a page of its own.
     fn image_parts(&self) -> impl Iterator<Item = (&str, &Part<'a>)> {
         let leaves = leaves_by_id(&self.root);
         self.body.attachments.iter().filter(|attachment| is_inline_image(&attachment.leaf.mime_type)).filter_map(

@@ -37,6 +37,11 @@ pub(super) fn header_lines(bytes: &[u8]) -> Vec<&str> {
     text.split("\r\n").take_while(|line| !line.is_empty()).collect()
 }
 
+/// The Content-IDs of the parts that went with `message`: its pictures, as a file goes without one.
+fn pictures_sent<'m>(message: &'m ParsedMessage) -> Vec<&'m str> {
+    message.body().attachments.iter().filter_map(|part| part.content_id.as_deref()).collect()
+}
+
 pub(super) fn assert_lines_within_998(bytes: &[u8]) {
     for line in bytes.split(|&b| b == b'\n') {
         assert!(line.len() <= 999, "{} octets", line.len());
@@ -274,13 +279,8 @@ fn a_forward_goes_with_the_original_as_it_was_written_and_the_pictures_it_shows(
     let html = body.html.as_deref().unwrap_or_default();
     assert!(html.starts_with("<div dir=\"auto\">Have a look</div>"), "{html}");
     assert!(html.contains("<img src=\"cid:logo@shop.example\">Coupons inside</td>"), "the original as written");
-    let pictures = parsed.inline_images();
-    assert_eq!(
-        pictures.keys().copied().collect::<Vec<_>>(),
-        ["logo@shop.example"],
-        "the picture it shows, and no other"
-    );
-    assert_eq!(pictures["logo@shop.example"].decoded(), vec![9; 40]);
+    assert_eq!(pictures_sent(&parsed), ["logo@shop.example"], "the picture it shows, and no other");
+    assert_eq!(parsed.content().body.images, [logo]);
     let files = parsed.attachments();
     assert_eq!(files.iter().filter_map(|file| file.sent_filename()).collect::<Vec<_>>(), ["terms.pdf"]);
     assert!(text(&built).contains("multipart/related"));
@@ -335,8 +335,7 @@ fn pictures_the_person_set_go_with_its_html_and_those_taken_out_dont() {
     assert!(
         parsed.body().html.as_deref().is_some_and(|html| html.contains("<img src=\"cid:ore_1_d1\" alt=\"cat.png\""))
     );
-    let sent: Vec<String> = parsed.inline_images().into_keys().map(str::to_owned).collect();
-    assert_eq!(sent, ["ore_1_d1"], "one deleted from the text stays behind");
+    assert_eq!(pictures_sent(&parsed), ["ore_1_d1"], "one deleted from the text stays behind");
     assert!(text(&built).contains("multipart/related"));
 }
 

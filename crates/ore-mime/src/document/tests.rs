@@ -213,6 +213,17 @@ fn hostile_pages_are_read_in_linear_time() {
             + &"<div class=\"a\">x".repeat(20_000),
         "<div style=\"display:flex\">".repeat(100_000),
         "<span style=\"display:inline-block\">".repeat(100_000),
+        "<html a>".to_owned() + &(0..100_000).map(|n| format!("<html a{n}>")).collect::<String>(),
+        // Custom properties, each naming the next twenty times over, the last naming none there is.
+        "<p style=\"color: var(--p0)".to_owned()
+            + &(0..8).map(|n| format!("; --p{n}: {}", format!("var(--p{}, )", n + 1).repeat(20))).collect::<String>()
+            + "\">x",
+        format!("<body style=\"--long: {}\">", "x ".repeat(200_000))
+            + &"<p style=\"margin: var(--long)\">x".repeat(10_000),
+        "<body style=\"".to_owned()
+            + &(0..20_000).map(|n| format!("--p{n}: 1; ")).collect::<String>()
+            + "\">"
+            + &"<p style=\"--own: 1\">x".repeat(10_000),
     ];
     for page in pages {
         let document = from_html(&page);

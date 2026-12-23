@@ -8,8 +8,8 @@
 //! Reading is linear in the sheet's length. Rules are filed by what the element itself must be
 //! (its id, a class, its name), so an element is tried only against rules that can match it; a
 //! selector looks at most [`MAX_ANCESTORS`] elements up; and matching a whole page does at most
-//! [`MATCHING_BUDGET`] tests, after which its sheets stop applying, so no page can make reading it
-//! slow.
+//! [`MATCHING_BUDGET`] tests, and gives its elements at most [`STYLING_BUDGET`] of declarations,
+//! after which its sheets stop applying, so no page can make reading it slow.
 
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -19,7 +19,7 @@ use ore_core::document::{Px, Window};
 use super::conditions::{self, Condition, Truth};
 use super::media::Media;
 use super::selectors::{Ancestor, Generated, Selector};
-use super::{Declaration, Declared, split_outside};
+use super::{Declaration, Declared, closing, split_outside};
 
 /// The most ancestors a selector looks among: deeper than any page's own nesting of boxes.
 pub(crate) const MAX_ANCESTORS: usize = 128;
@@ -31,6 +31,10 @@ pub(crate) const MAX_SIBLINGS: usize = 64;
 /// with a large sheet needs.
 pub(crate) const MATCHING_BUDGET: usize = 4_000_000;
 
+/// The most bytes of declarations one page's elements are given, a rule's again for each element that
+/// matches it: many times what a long newsletter needs whose every element a rule resets.
+const STYLING_BUDGET: usize = 128 << 20;
+
 /// The most rules kept from a page's sheets: far more than any message needs, and a bound on the
 /// work of matching every element against them.
 const MAX_RULES: usize = 4096;
@@ -40,13 +44,13 @@ pub(crate) const MAX_MEDIA_NESTING: usize = 4;
 
 /// An element as selectors see it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Element {
+pub(crate) struct Element<'t> {
     /// In lowercase.
-    pub name: String,
-    pub id: Option<String>,
-    pub classes: Vec<String>,
+    pub name: &'t str,
+    pub id: Option<&'t str>,
+    pub classes: Vec<&'t str>,
     /// Attribute `(name, value)` pairs, names in lowercase.
-    pub attributes: Vec<(String, String)>,
+    pub attributes: &'t [(String, String)],
     /// A link: an `a` with an `href`.
     pub link: bool,
     /// The page's root element, `<html>`.
@@ -61,8 +65,8 @@ pub(crate) struct Element {
     pub type_count: u32,
 }
 
-impl Element {
-    pub fn attribute(&self, name: &str) -> Option<&str> {
+impl<'t> Element<'t> {
+    pub fn attribute(&self, name: &str) -> Option<&'t str> {
         self.attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 }
@@ -82,21 +86,32 @@ pub(crate) struct Sheet {
     uses_siblings: bool,
 }
 
-/// What matching a page's elements has left to spend, of [`MATCHING_BUDGET`].
+/// What matching a page's elements has left to spend.
 #[derive(Debug)]
-pub(crate) struct Budget(usize);
+pub(crate) struct Budget {
+    /// Of [`MATCHING_BUDGET`].
+    tests: usize,
+    /// Of [`STYLING_BUDGET`].
+    bytes: usize,
+}
 
 impl Default for Budget {
     fn default() -> Self {
-        Self(MATCHING_BUDGET)
+        Self { tests: MATCHING_BUDGET, bytes: STYLING_BUDGET }
     }
 }
 
 impl Budget {
     /// Spends one test; false once there is none left.
     pub fn spend(&mut self) -> bool {
-        self.0 = self.0.saturating_sub(1);
-        self.0 > 0
+        self.tests = self.tests.saturating_sub(1);
+        self.tests > 0
+    }
+
+    /// Spends the `bytes` of a rule's declarations; false once there are none left.
+    fn give(&mut self, bytes: usize) -> bool {
+        self.bytes = self.bytes.saturating_sub(bytes);
+        self.bytes > 0
     }
 }
 
@@ -106,6 +121,8 @@ struct Rule {
     /// The place in the sheet's list of where it applies: where the `@media` rules it is in hold.
     media: usize,
     declarations: Rc<[Declaration]>,
+    /// How many bytes its declarations are.
+    bytes: usize,
 }
 
 impl Sheet {
@@ -146,6 +163,7 @@ impl Sheet {
             if declarations.is_empty() {
                 continue;
             }
+            let bytes = declarations.iter().map(|declared| declared.property.len() + declared.value.len()).sum();
             let place = *place.get_or_insert_with(|| {
                 self.media.iter().position(|known| *known == media).unwrap_or_else(|| {
                     self.media.push(media.clone());
@@ -154,7 +172,7 @@ impl Sheet {
             });
             for selector in selectors.into_iter().flatten().take(MAX_RULES - self.rules.len()) {
                 self.uses_siblings |= selector.uses_siblings();
-                self.file(Rule { selector, media: place, declarations: declarations.clone() });
+                self.file(Rule { selector, media: place, declarations: declarations.clone(), bytes });
             }
         }
     }
@@ -253,17 +271,17 @@ impl<'s> View<'s> {
     /// [`MAX_ANCESTORS`] are looked among). `None` once `budget` runs out.
     pub fn matching(
         &self,
-        element: &Element,
-        siblings: &VecDeque<Rc<Element>>,
+        element: &Element<'_>,
+        siblings: &VecDeque<Element<'_>>,
         ancestors: &[Ancestor<'_>],
         budget: &mut Budget,
     ) -> Option<Matched<'s>> {
         let sheet = self.sheet;
         let ancestors = &ancestors[ancestors.len().saturating_sub(MAX_ANCESTORS)..];
         let mut candidates: Vec<usize> = Vec::new();
-        let shelves = element.id.iter().filter_map(|id| sheet.by_id.get(id));
-        let shelves = shelves.chain(element.classes.iter().filter_map(|class| sheet.by_class.get(class)));
-        for shelf in shelves.chain(sheet.by_name.get(&element.name)).chain([&sheet.any]) {
+        let shelves = element.id.iter().filter_map(|id| sheet.by_id.get(*id));
+        let shelves = shelves.chain(element.classes.iter().filter_map(|class| sheet.by_class.get(*class)));
+        for shelf in shelves.chain(sheet.by_name.get(element.name)).chain([&sheet.any]) {
             candidates.extend(shelf);
         }
         candidates.sort_unstable();
@@ -271,6 +289,9 @@ impl<'s> View<'s> {
         let mut found: Vec<&'s Rule> = Vec::new();
         for rule in candidates.into_iter().map(|place| &sheet.rules[place]).filter(|rule| self.holds[rule.media]) {
             if rule.selector.matches(element, siblings, ancestors, budget)? {
+                if !budget.give(rule.bytes) {
+                    return None;
+                }
                 found.push(rule);
             }
         }
@@ -323,24 +344,7 @@ pub(crate) fn without_comments(text: &str) -> String {
 /// Where the block opened by the `{` that `text` starts with closes, as an index into `text`;
 /// `None` when it never does.
 pub(crate) fn block_end(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '{') => depth += 1,
-            (None, '}') => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    closing(text.strip_prefix('{')?, '{', '}').map(|close| close + 1)
 }
 
 /// What follows the at-rule `text` starts with: past its block, or past its `;` when it has none.

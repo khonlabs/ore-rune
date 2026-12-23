@@ -67,7 +67,9 @@ pub(super) fn read(tree: &Tree, head: &Head<'_>) -> Document {
         }
     }
     let each = others.into_iter().flat_map(|(windows, document)| {
-        joined(windows).into_iter().map(move |windows| (windows, document.clone())).collect::<Vec<_>>()
+        let windows = joined(windows);
+        let documents = std::iter::repeat_n(document, windows.len());
+        windows.into_iter().zip(documents)
     });
     widest.with_readings(each.collect())
 }

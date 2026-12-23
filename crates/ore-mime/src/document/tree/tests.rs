@@ -25,7 +25,7 @@ fn outline_past(html: &str, past: &[&str]) -> String {
             }
         }
     }
-    impl Reader for Outline<'_> {
+    impl Reader<'_> for Outline<'_> {
         fn start(&mut self, tag: &Tag, _: Content) -> Enter {
             if self.past.contains(&tag.name.as_str()) {
                 return Enter::Past;
@@ -105,7 +105,7 @@ fn what_a_reader_goes_past_it_never_hears_of() {
 #[test]
 fn an_element_holds_words_alone_when_all_inside_it_marks_words() {
     struct Holds(Vec<String>);
-    impl Reader for Holds {
+    impl Reader<'_> for Holds {
         fn start(&mut self, tag: &Tag, content: Content) -> Enter {
             if content == Content::Words {
                 self.0.push(tag.name.clone());
@@ -141,7 +141,7 @@ fn a_page_nested_deeper_than_mail_goes_is_read_as_deep_as_mail_goes() {
         ended: usize,
         text: String,
     }
-    impl Reader for Count {
+    impl Reader<'_> for Count {
         fn start(&mut self, _: &Tag, _: Content) -> Enter {
             self.started += 1;
             Enter::Into

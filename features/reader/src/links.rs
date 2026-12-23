@@ -11,9 +11,8 @@ use rune::{El, Tx};
 use crate::{Asking, ReaderHost};
 
 /// The person pressed a link to `href` in `message`: it opens, or waits for their word when something
-/// about it could mislead them, judged by how every link to it in the message reads. A link followed
-/// in the page as its sender laid it out is checked the same way.
-pub fn press<H: ReaderHost>(host: &mut H, message: MessageId, href: &Href, tx: &mut Tx) {
+/// about it could mislead them, judged by how every link to it in the message reads.
+pub(crate) fn press<H: ReaderHost>(host: &mut H, message: MessageId, href: &Href, tx: &mut Tx) {
     let shown = host.reading(message).document().map(|document| document.link_texts(href)).unwrap_or_default();
     match LinkCheck::of(href, shown) {
         None => host.open_link(href, tx),

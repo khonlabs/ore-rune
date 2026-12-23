@@ -141,3 +141,11 @@ Rune ที่ pin อยู่รองรับพอแล้ว (clipboard �
 อ่านทุกหน้าใน `calendar/`, [คำเชิญในเมล](mail/invitations.md) และ [การออกจาก Ore](app/quitting.md) ทีละข้อ. แก้ชื่อที่ไม่มีแล้ว, ลำดับของ Escape, event ไหนมีเมนู และสิ่งที่ปุ่ม + เปิด.
 หน้า Event แยกเป็น [Event](calendar/events.md), [การซ้ำของ event](calendar/recurrence.md) และ [iCalendar และคำเชิญ](calendar/icalendar.md); การค้นเล่าที่เดียวใน
 [ค้น คีย์ และตั้งค่า](calendar/finding-and-settings.md)
+
+## [2026-12-23] decision | เลิก Original Layout
+
+เมลใน web view ของระบบ (`ore-webview`, `app/web_pages`) สร้างเสร็จแต่ไม่เคยเปิดใช้: ไม่มีที่ให้เลือก และไม่มี view ไหนเรียก. มันมีไว้สำหรับหน้าที่ Ore วาดได้แค่ใกล้เคียง
+ซึ่งหมดความจำเป็นเมื่อ `ore-layout` จัดหน้าแบบเดียวกับ browser ([จัดหน้าเมล](mail/layout.md)). ลบทั้งหมด เพราะของที่ไม่มีใครใช้ก็มีราคา: `wry` กับ dependency ของมัน,
+bytes ของทุกรูปที่เปิดดูถูกเก็บไว้อีกชุดเผื่อ web view ขอ และทุก `Document` ต้องจดว่าขาดอะไร
+
+ที่ยังอยู่คือการเขียนหน้ากลับเป็น HTML ที่ปลอดภัย ซึ่งเมลที่ห่อไปและหน้าที่พิมพ์ใช้ ([Document](mail/document.md)). โค้ดเดิมดูได้จาก `git log -- crates/ore-webview`

@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::Declaration;
+use super::{Declaration, closing, outside_strings, split_outside};
 
 /// Deepest nested `var(…)` expansion before giving up (protects against cyclic references).
 const MAX_SUBSTITUTION_DEPTH: usize = 8;
@@ -18,10 +18,18 @@ const MAX_SUBSTITUTION_DEPTH: usize = 8;
 /// Maximum expanded length of one declaration value, keeping crafted expansions bounded.
 const MAX_EXPANDED_BYTES: usize = 4096;
 
+/// The most text read to expand one declaration value, whatever becomes of it: properties that name
+/// each other many times over can take without end to come to nothing.
+const MAX_READ_BYTES: usize = 4 * MAX_EXPANDED_BYTES;
+
+/// The most custom properties an element has, its own and those it inherits: many times what a
+/// design's own set of them holds. An element that sets one copies the list of them all.
+const MAX_VARIABLES: usize = 2048;
+
 /// Inherited CSS custom properties (`--name` -> raw value).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Variables {
-    values: Rc<HashMap<String, String>>,
+    values: Rc<HashMap<Rc<str>, Rc<str>>>,
 }
 
 impl Variables {
@@ -47,9 +55,9 @@ impl Variables {
             for decl in iter {
                 // If `--x` references `var(--x)` itself, resolve that against the parent value
                 // before overwriting `--x` so it does not turn into a self-cycle.
-                let value = if contains_var(&decl.value) && decl.value.contains(&decl.property) {
-                    match parent.expand(&decl.value, 0) {
-                        Some(expanded) => expanded.into_owned(),
+                let value = if contains_var(&decl.value) && decl.value.contains(&*decl.property) {
+                    match parent.resolve(&decl.value) {
+                        Some(expanded) => expanded.into(),
                         None => {
                             map.remove(&decl.property);
                             continue;
@@ -58,7 +66,9 @@ impl Variables {
                 } else {
                     decl.value.clone()
                 };
-                map.insert(decl.property.clone(), value);
+                if map.len() < MAX_VARIABLES || map.contains_key(&decl.property) {
+                    map.insert(decl.property.clone(), value);
+                }
             }
         }
     }
@@ -66,13 +76,13 @@ impl Variables {
     /// Substitutes every `var(…)` in `value`, returning `None` when a `var(…)` without fallback
     /// names an unset property (making the declaration invalid at computed-value time, per CSS).
     pub fn resolve<'a>(&self, value: &'a str) -> Option<Cow<'a, str>> {
-        if !contains_var(value) {
-            return Some(Cow::Borrowed(value));
-        }
-        self.expand(value, 0)
+        let mut left = MAX_READ_BYTES;
+        self.expand(value, 0, &mut left)
     }
 
-    fn expand<'a>(&self, value: &'a str, depth: usize) -> Option<Cow<'a, str>> {
+    /// `value` with what each `var(…)` in it names in its place, `depth` of them around it, reading
+    /// at most `left` bytes of what they name.
+    fn expand<'a>(&self, value: &'a str, depth: usize, left: &mut usize) -> Option<Cow<'a, str>> {
         if !contains_var(value) {
             return Some(Cow::Borrowed(value));
         }
@@ -84,9 +94,9 @@ impl Variables {
         while let Some(at) = find_var(rest) {
             out.push_str(&rest[..at]);
             let after_open = &rest[at + 4..];
-            let close = closing_paren(after_open)?;
+            let close = closing(after_open, '(', ')')?;
             let inside = &after_open[..close];
-            let substituted = self.substitute_one(inside, depth + 1)?;
+            let substituted = self.substitute_one(inside, depth + 1, left)?;
             if out.len() + substituted.len() > MAX_EXPANDED_BYTES {
                 return None;
             }
@@ -97,87 +107,33 @@ impl Variables {
         Some(Cow::Owned(out))
     }
 
-    fn substitute_one(&self, inside: &str, depth: usize) -> Option<String> {
-        let (name, fallback) = match first_top_level_comma(inside) {
-            Some(comma) => (inside[..comma].trim(), Some(inside[comma + 1..].trim())),
-            None => (inside.trim(), None),
-        };
+    fn substitute_one(&self, inside: &str, depth: usize, left: &mut usize) -> Option<String> {
+        let name = split_outside(inside, ',').next().unwrap_or(inside);
+        let fallback = inside.get(name.len() + 1..).map(str::trim);
+        let name = name.trim();
         if !name.starts_with("--") {
             return None;
         }
-        if let Some(stored) = self.values.get(name)
-            && let Some(expanded) = self.expand(stored, depth)
-        {
-            return Some(expanded.into_owned());
-        }
-        match fallback {
-            Some(fallback) => self.expand(fallback, depth).map(Cow::into_owned),
-            None => None,
-        }
+        let mut read = |text: &str| {
+            *left = left.checked_sub(text.len())?;
+            self.expand(text, depth, left).map(Cow::into_owned)
+        };
+        self.values.get(name).and_then(|stored| read(stored)).or_else(|| read(fallback?))
     }
 }
 
-/// Fast ASCII case-insensitive check for `var(`.
 fn contains_var(value: &str) -> bool {
     find_var(value).is_some()
 }
 
-/// Byte index of the first `,` outside nested brackets and quotes.
-fn first_top_level_comma(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), ch) if ch == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(') => depth += 1,
-            (None, ')') => depth = depth.saturating_sub(1),
-            (None, ',') if depth == 0 => return Some(index),
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Byte index of the next ASCII case-insensitive `var(` outside quotes.
+/// Where the first `var(` outside strings is, in whatever case.
 fn find_var(value: &str) -> Option<usize> {
     let bytes = value.as_bytes();
-    let mut quote: Option<u8> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match (quote, b) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, b'"' | b'\'') => quote = Some(b),
-            (None, _) if i + 4 <= bytes.len() && bytes[i..i + 4].eq_ignore_ascii_case(b"var(") => {
-                let boundary_before = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'-');
-                if boundary_before {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-        i += 1
-    }
-    None
+    outside_strings(value).map(|(at, _)| at).find(|&at| {
+        let named = bytes[at..].get(..4).is_some_and(|name| name.eq_ignore_ascii_case(b"var("));
+        named && !bytes[..at].last().is_some_and(|before| before.is_ascii_alphanumeric() || *before == b'-')
+    })
 }
 
-/// Index of the `)` closing the `(` right before `text`, ignoring brackets inside quotes.
-fn closing_paren(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    for (index, c) in text.char_indices() {
-        match (quote, c) {
-            (Some(open), ch) if ch == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '(') => depth += 1,
-            (None, ')') if depth == 0 => return Some(index),
-            (None, ')') => depth -= 1,
-            _ => {}
-        }
-    }
-    None
-}
+#[cfg(test)]
+mod tests;
