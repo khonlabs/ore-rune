@@ -191,6 +191,8 @@ strip = "symbols"
 
 [profile.release.package.libsqlite3-sys]
 opt-level = 3
+[profile.release.package.ore-core]
+opt-level = 3
 [profile.release.package.ore-layout]
 opt-level = 3
 [profile.release.package.rune-cpu-boot]
