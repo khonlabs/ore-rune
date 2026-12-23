@@ -39,10 +39,10 @@ impl Keychain for MemoryKeychain {
         self.forget(&named(account))
     }
 
-    fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error> {
+    fn replace(&self, account: AccountId, old: &Secret, new: &Secret) -> Result<bool, Error> {
         let mut secrets = self.secrets();
-        let Some(kept) = secrets.get_mut(&named(account)) else { return Ok(false) };
-        *kept = secret.clone();
+        let Some(kept) = secrets.get_mut(&named(account)).filter(|kept| *kept == old) else { return Ok(false) };
+        *kept = new.clone();
         Ok(true)
     }
 }

@@ -31,12 +31,17 @@
 
 ## Sync
 
-- [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และสำเนา draft ที่ upload ทิ้งไว้
+- [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และเมลที่ server บอกเข้ามาที่นี่อย่างไร
+- [สำเนาของ draft บน server](sync/draft-copies.md) — สำเนาไหนเป็นของ draft ไหน, ใครแก้หรือส่งจากที่อื่น และที่ upload ทิ้งไว้
 - [เมลที่อาจไม่ตรงกับ server](sync/in-doubt.md) — สิ่งที่ sync อาจพลาด: survey ของทั้ง account, เมลที่การค้นนำมา และการอ่านใหม่ทีละชุด
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
 - [Sync ต่อ account](sync/account-sync.md) — state machine ของ pass, การล้มและหยุดพัก, `Session`, `Transport`, `Watch`, demo server
 - [Gmail API](sync/gmail.md) — session ของ Gmail: history, label, quota, batch, draft, ส่ง, ค้น และ send-as
-- [Microsoft Graph](sync/outlook.md) — session ของ Outlook: folder, delta, batch, ไฟล์ใหญ่ และค้นด้วย KQL
+- [Microsoft Graph](sync/outlook.md) — session ของ Outlook: เมลกับ draft เป็นอย่างไรที่นั่น และการเปลี่ยนสถานะ ย้าย ลบ
+- [อ่านเมลจาก Outlook](sync/outlook-reading.md) — delta พูดแค่ไหน, folder, รู้ว่าอะไรเปลี่ยน, survey และค้นด้วย KQL
+- [ส่งผ่าน Outlook](sync/outlook-sending.md) — ทุกฉบับเป็น draft ที่มีชื่อก่อนส่ง, ไปหรือยังรู้จากชื่อ และไฟล์ใหญ่
+- [การถาม Microsoft Graph](sync/outlook-api.md) — ประตูที่จำกัด request, batch, และคำตอบของ Graph แปลว่าอะไร
+- [สิ่งที่ยังต้องถาม Outlook จริง](sync/outlook-unknowns.md) — ที่เอกสารของ Microsoft ไม่ได้บอก Ore ถือว่าอย่างไร และลองกับกล่องจริงอย่างไร
 - [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE และสำเนาใน Sent
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
@@ -67,6 +72,7 @@
 - [รูปในเนื้อความ](writing/pictures.md) — วางรูปจากที่ไหนได้ คลิกเพื่อเปลี่ยนขนาด และรูปแบบไหนเอามาไม่ได้
 - [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore
 - [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
+- [Outbox](writing/outbox.md) — รายการของเมลที่ยังไม่ไปและ draft ที่ไม่ได้ save: แต่ละแถวบอกอะไรและให้ทำอะไร
 - [ตั้งเวลาส่ง](writing/scheduling.md) — ตั้งใน Ore และเมลที่ตั้งไว้บน Gmail
 
 ## Calendar

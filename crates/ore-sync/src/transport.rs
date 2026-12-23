@@ -4,9 +4,17 @@
 //! try comes to says what the outbox does next ([`SendError::failure`]). An SMTP server keeps no
 //! copy of what it sends: the transport files the copy in the account's Sent itself
 //! ([`Transport::file_sent`]), once the message has gone.
+//!
+//! Most servers are handed a message whole ([`Transport::send`]), and no one can ask them after what
+//! became of one whose answer never came. A server that sends the drafts it keeps
+//! ([`Provider::sends_drafts`](ore_core::Provider::sends_drafts)) can be asked: there a message goes
+//! in steps, put together first ([`Transport::prepare`]), then sent by the name it has there
+//! ([`Transport::send_draft`]), and looked for by that name when no answer came
+//! ([`Transport::settle`]). What a message no longer to be sent left there is taken away
+//! ([`Transport::clear`]).
 
-use ore_core::outbox::Failure;
-use ore_core::{RemoteMailboxId, RemoteRef, ServerError};
+use ore_core::outbox::{Failed, Failure};
+use ore_core::{Left, Receipt, RemoteMailboxId, RemoteRef, ServerError};
 use ore_mime::builder::Built;
 
 /// What hands an account's mail to its server, for the server to deliver. Making one does no work:
@@ -25,6 +33,77 @@ pub trait Transport: Send {
     /// is there already, which a try before this one, or a server that keeps what it sends after
     /// all, filed: it is filed once however often it is asked.
     fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError>;
+
+    /// Puts `message`, built to be sent, together on the server as a draft, once what an earlier try
+    /// left of it there, `left`, is taken away. It sends nothing: failed, or never answered, it hasn't
+    /// gone.
+    fn prepare(&mut self, _message: &Built, _left: &Left) -> Result<Prepared, Unfinished> {
+        Err(SendError::TurnedBack(handed_whole()).into())
+    }
+
+    /// Has the server send `draft`, which it has ready, to its recipients. Its copy in Sent keeps the
+    /// draft's name.
+    fn send_draft(&mut self, _draft: &RemoteRef) -> Result<(), Unfinished> {
+        Err(SendError::TurnedBack(handed_whole()).into())
+    }
+
+    /// Asks the server what became of `draft`, the message with Message-ID `message_id`, which it was
+    /// asked to send without its answer coming.
+    fn settle(&mut self, _draft: &RemoteRef, _message_id: &str) -> Result<Settled, ServerError> {
+        Err(handed_whole())
+    }
+
+    /// Takes away what `left` says there may be on the server of the message with Message-ID
+    /// `message_id`, which isn't to be sent any more: only while it is a draft.
+    fn clear(&mut self, _left: &Left, _message_id: &str) -> Result<(), ServerError> {
+        Err(handed_whole())
+    }
+}
+
+/// Why a server that is handed mail whole does nothing by a draft's name.
+fn handed_whole() -> ServerError {
+    ServerError::Refused("This account’s server doesn’t send the drafts it keeps.".to_owned())
+}
+
+/// What putting a message together on its server came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Prepared {
+    /// It is there whole, as the draft by this name.
+    Draft(RemoteRef),
+    /// It has gone already, in an earlier try: there is nothing to send.
+    Went(Receipt),
+}
+
+/// What a server says became of a message it was asked to send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Settled {
+    Went(Receipt),
+    /// It is a draft yet, which nothing is sending.
+    Draft,
+    /// The server is sending it.
+    Going,
+    /// The server has nothing by its name or its Message-ID: it may show what it sent only later.
+    Nothing,
+}
+
+/// A try to send a message by its draft that failed, on its way there or being sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unfinished {
+    pub why: SendError,
+    /// What there may be of the message on the server now, where the try changed that.
+    pub left: Option<Left>,
+}
+
+impl From<SendError> for Unfinished {
+    fn from(why: SendError) -> Self {
+        Self { why, left: None }
+    }
+}
+
+impl From<Unfinished> for Failed {
+    fn from(unfinished: Unfinished) -> Self {
+        Self { why: unfinished.why.failure(), left: unfinished.left }
+    }
 }
 
 /// Why a message didn't go, or may not have.

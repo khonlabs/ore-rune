@@ -3,12 +3,11 @@ sources:
   - crates/ore-core/src/remote.rs
   - crates/ore-core/src/store/sync.rs
   - crates/ore-core/src/store/threading.rs
-  - crates/ore-core/src/store/strays.rs
 ---
 
 # สิ่งที่ server มี (`ore-core` `remote`, `store/sync.rs`, `store/listing.rs`)
 
-เกี่ยวข้อง: [สิ่งที่ขอ server](requests.md), [เมลที่อาจไม่ตรงกับ server](in-doubt.md), [Sync ต่อ account](account-sync.md)
+เกี่ยวข้อง: [สำเนาของ draft บน server](draft-copies.md), [สิ่งที่ขอ server](requests.md), [เมลที่อาจไม่ตรงกับ server](in-doubt.md), [Sync ต่อ account](account-sync.md)
 
 ชื่อที่ server ให้เมลและ mailbox และ bookmark ว่าอ่านถึงไหนเป็นของ provider — core เก็บ เทียบ และส่งคืน ไม่อ่านข้างใน
 (`RemoteRef`, `RemoteMailboxId`, `SyncCursor` เป็น `Arc<str>` clone ถูก)
@@ -25,17 +24,23 @@ sources:
 - **`MailStore::replace_mailboxes(account, Vec<RemoteMailbox>)`** — รายการจาก server คือ mailbox ของ account ตอนนี้: จับคู่ด้วย
   ชื่อบน server (เปลี่ยนชื่อ/ย้าย/เปลี่ยน role ได้ `MailboxId` เดิม), ที่ใหม่ได้ id ใหม่, ที่ไม่อยู่ในรายการหายไป
   - ปฏิเสธรายการที่ไม่มี Inbox หรือมีชื่อซ้ำ; รายการเดิมซ้ำ (ลำดับใดก็ได้) ไม่เปลี่ยนอะไร — ไม่มี revision ไม่มี journal
-  - folder หาย → เมลที่ sync มาซึ่ง server เก็บไว้ที่นั่นที่เดียวหายไปด้วย (server เอาไปด้วย); label หาย → เมลเหลือใน label อื่น
-    (ไม่มีเลย = All Mail); mailbox ที่ถูกเปลี่ยนเป็น role ที่ไม่ file อะไร (All Mail, Flagged) ปฏิบัติแบบเดียวกัน
+  - mailbox ที่ Ore เสนอไว้ก่อน server จะสร้าง (Archive ของ Outlook) ได้ชื่อจริงทีหลังแล้วยังเป็นที่เดิม (`RemoteMailbox::formerly`): เมล หน้าที่เปิดอยู่ undo และสิ่งที่รอ file ไปที่นั่นจึงตามไปหมด
+  - ทุกที่ที่เปลี่ยนไปมีชะตาเดียว (`Fate`) ตอบสองคำถามแยกกัน: เมลที่ server file ไว้ที่นั่นเป็นอย่างไร และการเปลี่ยนที่ยังไม่ได้ขอซึ่งจะ file เมลไปที่นั่นไปไหนแทน
+  - folder หาย → เมลที่ sync มาซึ่ง server เก็บไว้ที่นั่นที่เดียวหายไปด้วย เมื่อชื่อเมลเป็นของ folder (IMAP) หรือ folder นั้นถูกทิ้งไปแล้ว (อยู่ใต้ Trash: ถูกลบถาวรไปพร้อมกัน);
+    ที่เหลือ ชื่อที่อยู่รอดการย้าย (Outlook) อาจถูกย้ายออกมาก่อน จึงไม่อยู่ที่ไหนจนกว่าจะ[ถาม](in-doubt.md) (`doubt_unfiled`). label หาย → เมลเหลือใน label อื่น (ไม่มีเลย = All Mail);
+    mailbox ที่ถูกเปลี่ยนเป็น role ที่ไม่ file อะไร (All Mail, Flagged) ปฏิบัติแบบเดียวกัน
+  - การเปลี่ยนที่ยังไม่ได้ขอ (หรือขอแล้วยังไม่ตอบ) ซึ่ง file เมลไปยังที่ที่ไม่รับเมลแล้ว (หาย หรือเพิ่งถูกทิ้งจากเครื่องอื่น) → ที่ที่ตอนนี้ทำหน้าที่เดียวกัน (Archive ใหม่);
+    folder ของผู้ใช้เองไม่มีใครทำแทน → เมลอยู่ที่เดิมของมัน ส่วน flag ที่เปลี่ยนด้วยกันยังไปต่อ. กลับมาอยู่ Inbox ด้วยเหตุนี้ → เลิก snooze และ mute เพราะมันไม่เคยออกไป
   - เมลที่อยู่ที่นี่ที่เดียว (draft ที่เขียนที่นี่) ไม่หายเด็ดขาด: ย้ายไป mailbox ที่ตอนนี้ทำหน้าที่เดียวกัน หรือ Inbox
     (account แบบ folder) เมื่อไม่มี
-  - role เปลี่ยน (folder กลายเป็น Trash) → เมลที่นั่นออกจากทุก list ด้วย role เดิมแล้วเข้าใหม่ด้วย role ใหม่ (`unindex` / `reindex`)
+  - folder ของผู้ใช้ที่อยู่ใต้ Trash หรือ Junk (`within`) ถูกทิ้งทั้งก้อน: ถามว่าเมลถูกทิ้งไหมด้วย `Mailbox::discarded` ไม่ใช่ role
+  - role หรือ `within` เปลี่ยน → เมลที่นั่นออกจากทุก list ด้วย role เดิมแล้วเข้าใหม่ด้วย role ใหม่ (`unindex` / `reindex`)
   - scope ของ mailbox ที่หายไปถูกลืม (`Changes::removed_progress`)
 - **`MailStore::apply_changes(account, ChangeSet)`** — ทั้งชุดหรือไม่เลย: หา mailbox ทุกชื่อก่อนเปลี่ยนอะไร ชื่อที่ server
   ยังไม่ list → `StoreError::UnknownRemoteMailbox` (coordinator list ใหม่แล้วขอใหม่). ทำตามลำดับ field: `reset` →
   `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `left_out` → `came` → cursor
-  - `left_out` — ฉบับที่นี่ซึ่งรายการของทั้ง scope ไม่มี: หายไป หรือแค่ถูกข้ามขณะเมลย้ายระหว่างหน้า → สงสัย (`Beside` ที่ไม่มี `as_of`) แล้วถามด้วยชื่อ ไม่ลบเอง
-  - `came` — server ที่แยกเมลที่เพิ่งมาออกจากเมลเก่าที่ถูก file ใหม่ได้ (Gmail) บอกชื่อที่มา: ในฉบับที่ใหม่ต่อ Ore มีแค่นั้นที่ "มาถึง";
+  - `left_out` — ฉบับที่นี่ซึ่งรายการของทั้ง scope ไม่มี (หายไป หรือแค่ถูกข้ามขณะเมลย้ายระหว่างหน้า) หรือที่ server เอ่ยถึงแต่ไม่ยอมบอกว่าเป็นอย่างไร → สงสัย (`Beside` ที่ไม่มี `as_of`) แล้วถามด้วยชื่อ ไม่ลบเอง
+  - `came` — server ที่แยกเมลที่เพิ่งมาออกจากเมลเก่าที่ถูก file ใหม่ได้ (Gmail, Outlook) บอกชื่อที่มา: ในฉบับที่ใหม่ต่อ Ore มีแค่นั้นที่ "มาถึง";
     `None` = ไม่บอก ถือว่ามาทั้งหมด
   - `changed` — `Change` ของแต่ละเมล (flag และ label ที่เพิ่ม/ออก) สำหรับ server ที่บอกแค่ว่าอะไรเปลี่ยน ไม่บอกว่าเมลเป็นอย่างไร
     ตอนนี้ (history ของ Gmail); วางทับ copy ที่นี่ ส่วนที่ไม่ได้เอ่ยถึงคงเดิม
@@ -54,29 +59,17 @@ sources:
     server ที่ตัวแทนถืออยู่แล้ว (`SyncState::stand_ins` บอก provider ว่าฉบับไหนยังรอคำบอกของ server: Gmail ส่งด้วย Message-ID ของมันเอง)
     ไม่มีชื่อก็ด้วย Message-ID ที่มันมีหรือที่มันถูกส่งมา (`Header::message_ids`; `stand_in_for` หาผ่าน index ของ Message-ID, `Threads::carriers`, ไม่ไล่ทุกฉบับ และไม่ว่าอยู่ conversation ไหน). แทนได้เฉพาะสำเนาที่
     server file ไว้ใน Sent: ส่งถึงตัวเองแล้วฉบับใน Inbox มาก่อน ฉบับใน Sent ยังอยู่. draft ของ
-    Ore ไม่มี Message-ID จึงไม่ถูกแทน; เมลที่มีชื่อบน server แล้วไม่ถูกแทนด้วยชื่ออื่น (ส่งถึงตัวเอง = สองฉบับ)
+    Ore ไม่มี Message-ID จึงไม่ถูกแทน; ตัวแทนที่มีชื่อแล้วแต่ server file สำเนาไว้ด้วยชื่ออื่นก็ถูกแทน, เมลที่ server list แล้วไม่ถูกแทนด้วยชื่ออื่น (ส่งถึงตัวเอง = สองฉบับ).
+    draft ไม่แทนอะไร: server ที่ส่ง draft ตอบว่ารับแล้วก่อนส่งจริง ชื่อของสำเนาจึงยังเป็น draft อยู่พักหนึ่ง
   - ฉบับที่ให้ที่แก่อีกฉบับซึ่งเป็นเมลเดียวกันสำหรับผู้ใช้ (`store/succession.rs`: ตัวแทน → สำเนาของ server, ชื่อเดิมที่พูดอย่างอื่นแล้ว)
     ทิ้งมรดกไว้ให้ (`give_way` → `inherit`): request ที่ขออยู่, การเปลี่ยนที่รอ, snooze, การปิดเสียง — สิ่งที่ผู้ใช้ทำกับมันจึงไม่หายไปกับ id เก่า
     และ store จำไว้เท่าที่ Ore เปิดอยู่ว่า id เก่าไปต่อเป็น id ไหน (`goes_on_as`; รวมฉบับที่มาซ้ำแล้วออกเมื่อคำตอบของการย้ายมาถึง): undo
     เอาคืนจากฉบับที่แทน และทุกอย่างในหน้าต่างที่ถือ id ตามไป (`App::follow_successors`: ที่เปิดและเลือกอยู่ในทุก tab, สิ่งที่ผู้ใช้กางหรือโหลดรูปไว้ใน
     reader, คำตอบที่กำลังเขียนใต้มัน) — สิ่งใหม่ที่ถือ `MessageId` ไว้ข้ามเฟรมต้องเพิ่มที่นั่น. สำเนาที่ยังรอ file ใน Sent ของฉบับที่ให้ที่แล้วไม่ถูก file
     (`leave_unfiled`): server มีอยู่แล้ว
-  - flag ที่ server ของ account ไม่มีคำให้ (`Provider::flags_unsaid`: ตอบแล้ว/ส่งต่อแล้ว บน Gmail) คงอยู่ตามที่ Ore มีเมื่อเมลถูก list ซ้ำ
-  - สำเนาของ draft ที่เขียนที่นี่ (`Header::draft_id` จาก `X-Ore-Draft-ID`, `drafts_copy` → `DraftsCopy`) — ชื่อใหม่ใน Drafts ที่ draft id
-    ตรงกับ draft ของ account นี้: `Of` = เป็นสำเนาของมัน (draft ยังไม่มีสำเนา หรือสำเนาหายในชุดเดียวกัน ขณะ upload ที่ไม่รู้ผลเดินทางอยู่),
-    `Stray` = สำเนาที่ upload อาจทิ้งไว้โดย Ore ไม่รู้ชื่อ (ข้างล่าง) → ถูก `doom` ไม่กลับมาเป็น draft ของเมลที่ส่งหรือทิ้งแล้ว,
-    `Apart` = draft ที่เขียนบนเครื่องอื่นหรือแก้ที่อื่น → เป็นเมลของตัวเอง ไม่มีฝั่งไหน
-    ถูกลบทิ้ง; ที่ mailbox อื่น (draft ที่ถูกทิ้งลง Trash หรือส่งไปแล้วที่อื่น) เป็นเมลธรรมดา. ระหว่าง upload draft ที่นี่ชนะ: ชื่อที่รู้จักมาอีกครั้งยังเป็นของ
-    draft (แสดงแค่ flag และที่ file), สำเนาหาย → ลืมแค่สำเนา (upload ใหม่), `reset` → ลืมสำเนาของ draft ทุกอันแต่ draft อยู่; ไม่มี upload ค้าง
-    สำเนาหาย = draft ถูกลบที่อื่น → ออกจากที่นี่ด้วย
-  - ชื่อที่รู้จักของ draft ที่เขียนที่นี่ถูก list อีกครั้งแต่ไม่ใช่ draft แล้ว (ส่งจากที่อื่น) หรือถูกแก้ที่อื่นหลัง upload ล่าสุด → `Apart`: ฉบับของ server
-    เข้าแทน ไม่เหลือ draft ให้ส่งซ้ำ (ที่นี่มี save ใหม่กว่าค้างอยู่ → draft ไปต่อโดยไม่มีสำเนานั้น). server ส่วนใหญ่ให้ชื่อใหม่ทุกครั้งที่ draft
-    ถูกแก้ แต่ Outlook แก้ในที่ชื่อเดิม (`Provider::changes_drafts_in_place`) จึงเทียบ `Wording` (ผู้รับ หัวเรื่อง และต้นข้อความตามที่
-    server บอก) กับที่ list ครั้งแรกหลัง upload; แก้เฉพาะท้ายข้อความยาว ๆ หรือเฉพาะไฟล์ จึงยังมองไม่เห็นจากการ list
-  - draft ที่เขียนที่อื่นบน server แบบนั้น: `Header::version` (`DraftVersion`; เมลอื่นและ provider อื่นเป็น `None`) บอกว่าเป็นฉบับแก้ครั้งไหน. พูดเหมือนเดิมแต่
-    version ต่าง → `MessageId` เดิม แต่ body และไฟล์ที่เก็บไว้ถูกลืม (`forget_body` → `Changes::forgotten_bodies`) และไฟล์กลับไปเป็นตามที่ server บอก เพื่อให้
-    ถูกอ่านใหม่เมื่อเปิด: ที่นี่ที่เดียวที่ body ของ id หนึ่งเปลี่ยนได้. version ขยับแม้แค่ flag เปลี่ยน อ่านซ้ำเกินจำเป็นได้ แต่ไม่มีทางแสดงไฟล์เก่า. draft ที่เขียนต่อที่นี่
-    ไม่ใช้กฎนี้ ใช้ `Wording` เท่านั้น เพราะ upload ของ Ore เองก็ขยับ version
+  - flag ที่ server ของ account อาจไม่บอกแม้เมลมี (`Provider::flags_unsaid`: ตอบแล้ว/ส่งต่อแล้ว บน Gmail และ Outlook) คงอยู่ตามที่ Ore มี ไม่ว่า server
+    พูดถึง flag มาทางไหน (upsert, `flags`, `changed`): ใส่ที่เดียวใน `show_server_state`
+  - draft: สำเนาไหนเป็นของ draft ที่นี่ ใครแก้ที่อื่น และที่ upload ทิ้งไว้ — [สำเนาของ draft บน server](draft-copies.md)
   - Message-ID เก็บและส่งกลับ (In-Reply-To, References) ตามตัวอักษรที่ผู้ส่งเขียน เทียบกันแบบไม่สนตัวเล็กใหญ่ (`same_message_id`):
     บาง client จับ conversation ด้วยตัวอักษรตรงกันเท่านั้น; เมลที่เก็บไว้ก่อนนี้เรียนตัวเขียนจริงเมื่อ server list มันอีกครั้ง
   - conversation (`store/threading.rs`) — ตาม id ของ provider ก่อน (`thread_hint`) ไม่มีก็ตาม In-Reply-To แล้ว References จากฉบับใกล้สุด
@@ -99,19 +92,7 @@ sources:
   Trash/Junk, role Flagged ไม่มี)
 - **`ServerCopy { reference, mailboxes, flags, wording, version }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ ([สิ่งที่ขอ server](requests.md)) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
-- **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins }`: known = ชื่อเมลของทั้ง account หรือที่ server
+- **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins, drafts, mailboxes }`: known = ชื่อเมลของทั้ง account หรือที่ server
   file ใน mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server; let_go = ที่ลบถาวรที่นี่แล้ว server ยังอาจมี: `lacks` = ไม่มีที่นี่และไม่ใช่ที่ลบ,
-  `wants` = ควร list เมื่อเจอ (`lacks` หรือเป็นตัวแทน)
+  `wants` = ควร list เมื่อเจอ (`lacks` หรือเป็นตัวแทน); drafts = ที่ข้อความเปลี่ยนได้ในที่, mailboxes = แต่ละ mailbox อ่านถึงไหน (ให้ survey)
 - เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นตัวแทนใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)
-
-## สำเนา draft ที่ upload ทิ้งไว้ (`store/strays.rs`)
-
-upload ที่แจกไปแล้วอาจถึง server ไม่ว่าคำตอบจะมาหรือไม่ (connection หลุด, server ล้มหลังเก็บ, Ore ปิด) และ draft อาจถูกส่งหรือทิ้งไป
-แล้วเมื่อสำเนานั้นถูก list. `servers.strays` จึงจำ account + draft id ตั้งแต่ upload ถูกแจก ลง disk ด้วย (`stray`, V33):
-
-- `Awaited { since }` — upload แรกที่กำลังไป: `Saved` บอกชื่อสำเนาแล้ว หรือ `Refused` ว่าไม่มี → ลืม
-- `InDoubt { since }` — มี upload ที่ไม่เคยได้คำตอบ (`Later`, `lose_answers`, Ore ปิดก่อน): ครั้งถัดไปได้คำตอบก็ยังไม่ลืม เพราะแต่ละครั้งอาจ
-  ทิ้งไว้ฉบับหนึ่ง. ลืมเมื่อ Drafts (หรือทั้ง account) ถูกอ่านถึงปัจจุบันหลังจากนั้นหนึ่งชั่วโมง (`settle_strays`, `Syncing::finished` เรียก): ถ้ามี
-  สำเนามันถูก list ไปแล้ว. นับจากการอ่านไม่ใช่จากปฏิทินอย่างเดียว — ปิด Ore ไปสองเดือนสำเนาก็ยังถูกจำได้ และตารางไม่โตเพราะทุกแถวจบที่การอ่าน
-- เลยจากนั้น สำเนาที่ถือ draft id เดียวกันคือฉบับที่แก้ที่อื่น ไม่ถูกลบ — เหตุที่ไม่จำไว้นาน ๆ เผื่อไว้: ลบงานของผู้ใช้แย่กว่ามี draft ซ้ำ.
-  draft ของ Ore เครื่องอื่นไม่มีทางถูกนับเป็นของที่นี่: take up แล้วได้ draft id ใหม่ (`Draft::take_up`) id หนึ่งจึงเป็นของเครื่องเดียว

@@ -10,8 +10,7 @@
 //!
 //! In an account that keeps its drafts on a server, each save is uploaded there in place of the
 //! copy the server had ([`uploads`](super::uploads)), so a draft taken up from elsewhere replaces
-//! the server's copy too. A draft that goes (discarded or sent) goes from its server, as a message
-//! deleted for good does.
+//! the server's copy too. A draft that goes (discarded or sent) has its copy there let go of.
 
 use std::sync::Arc;
 
@@ -78,7 +77,7 @@ impl MailStore {
         let id = earlier.unwrap_or(MessageId(self.last_message + 1));
         if let Some(earlier) = earlier {
             if !goes_on {
-                self.doom(earlier, stamp.date);
+                self.let_go_of_copy(earlier, stamp.date);
             }
             self.remove(earlier);
         }
@@ -115,7 +114,7 @@ impl MailStore {
         }
         // Where mail lives in folders, Drafts is the one it goes to. Saved out of Trash, it is
         // thrown away no more.
-        let wears = |id: &&MailboxId| self.role(**id).is_some_and(|role| !role.is_discarded());
+        let wears = |id: &&MailboxId| self.mailbox(**id).is_some_and(|mailbox| mailbox.discarded().is_none());
         let labels = match account.organization {
             Organization::Labels => message.mailboxes.iter().filter(wears).copied().collect(),
             Organization::Folders => Vec::new(),
@@ -162,7 +161,7 @@ impl MailStore {
     pub fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>, now: Timestamp) {
         let elsewhere = taken_from.filter(|&message| self.is_written_elsewhere(message));
         if let Some(message) = self.draft_message(id).or(elsewhere) {
-            self.doom(message, now);
+            self.let_go_of_copy(message, now);
             self.remove(message);
         }
     }

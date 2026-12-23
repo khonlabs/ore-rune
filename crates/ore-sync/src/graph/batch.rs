@@ -3,7 +3,7 @@
 //! at a time. Each request asks for ids that outlive moves, as every request on its own does.
 
 use ore_core::ServerError;
-use ore_net::Method;
+use ore_net::{Method, Response, seconds};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -34,18 +34,14 @@ impl Item {
         Self { method: Method::Post, path, body: Some(body) }
     }
 
+    pub fn delete(path: String) -> Self {
+        Self { method: Method::Delete, path, body: None }
+    }
+
     /// A request to do what `path` names, sending nothing with it.
     pub fn post_empty(path: String) -> Self {
         Self { method: Method::Post, path, body: None }
     }
-}
-
-/// What one request of a batch was answered: its status, and what it said, as JSON; empty for an
-/// answer with nothing in it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Answer {
-    pub status: u16,
-    pub body: Vec<u8>,
 }
 
 /// The body of the batch asking for `items`, each named by where it is among them.
@@ -76,8 +72,9 @@ pub(super) fn write(items: &[&Item]) -> Vec<u8> {
 }
 
 /// The answer to each of the `count` requests of a batch, by where it was among them, from
-/// `body`. A batch missing an answer, or one Ore can't read, is garbled.
-pub(super) fn read(body: &[u8], count: usize) -> Result<Vec<Answer>, ServerError> {
+/// `body`: what it would have been answered on its own, empty for an answer with nothing in it. A
+/// batch missing an answer, or one Ore can't read, is garbled.
+pub(super) fn read(body: &[u8], count: usize) -> Result<Vec<Response>, ServerError> {
     #[derive(Deserialize)]
     struct Batch {
         responses: Vec<Answered>,
@@ -87,14 +84,24 @@ pub(super) fn read(body: &[u8], count: usize) -> Result<Vec<Answer>, ServerError
         id: String,
         status: u16,
         #[serde(default)]
+        headers: Map<String, Value>,
+        #[serde(default)]
         body: Option<Value>,
     }
     let batch: Batch = serde_json::from_slice(body).map_err(|_| garbled())?;
-    let mut answers: Vec<Option<Answer>> = vec![None; count];
+    let mut answers: Vec<Option<Response>> = vec![None; count];
     for answered in batch.responses {
         let slot = answered.id.parse::<usize>().ok().and_then(|index| answers.get_mut(index)).ok_or_else(garbled)?;
-        let body = answered.body.map(|body| body.to_string().into_bytes()).unwrap_or_default();
-        *slot = Some(Answer { status: answered.status, body });
+        let header = |name: &str| {
+            let said = answered.headers.iter().find(|(given, _)| given.eq_ignore_ascii_case(name));
+            said.and_then(|(_, value)| value.as_str())
+        };
+        *slot = Some(Response {
+            status: answered.status,
+            content_type: header("Content-Type").map(str::to_owned),
+            retry_after: header("Retry-After").and_then(seconds),
+            body: answered.body.map(|body| body.to_string().into_bytes()).unwrap_or_default(),
+        });
     }
     answers.into_iter().collect::<Option<Vec<_>>>().ok_or_else(garbled)
 }

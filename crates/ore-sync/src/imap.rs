@@ -35,8 +35,8 @@ mod threads;
 mod watch;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
-    ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
+    ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 
@@ -48,7 +48,7 @@ pub use watch::ImapWatch;
 
 use crate::session::mailbox_scopes;
 use crate::smtp::{self, Submission};
-use crate::{SendError, Session, Transport};
+use crate::{Answered, SendError, Session, Transport};
 
 /// A session with an IMAP server, reached through `D`.
 pub struct ImapSession<D: Dial> {
@@ -89,12 +89,13 @@ impl<D: Dial> Session for ImapSession<D> {
         self.link.call(|link, _| reading::older(link, mailbox, state))
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-        self.link.call(|link, again| changing::perform(link, call, again || call.tries > 1))
+    fn perform(&mut self, call: &Call) -> Answered {
+        let renamed = self.link.call(|link, again| changing::perform(link, call, again || call.tries > 1));
+        Answered::as_one(call, renamed)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
-        self.link.call(|link, again| changing::save_draft(link, save, message, again))
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
+        self.link.call(|link, again| changing::save_draft(link, save, message, again)).map(SavedCopy::from)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

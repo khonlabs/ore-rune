@@ -55,6 +55,7 @@ fn batch_answer(answers: &[(u16, &str)]) -> Response {
     Response {
         status: 200,
         content_type: Some("multipart/mixed; boundary=batch_x".to_owned()),
+        retry_after: None,
         body: body.into_bytes(),
     }
 }

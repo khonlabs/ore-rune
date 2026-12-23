@@ -58,7 +58,7 @@ fn survey_mailbox<D: Dial>(
         survey.standings.insert(named(uid), standing);
     }
     // What is thrown away shows in Flagged no more than anywhere else.
-    if !mailbox.role.is_discarded() {
+    if mailbox.discarded().is_none() {
         let mut flagged: Vec<u32> = flagged.into_iter().collect();
         flagged.sort_unstable_by(|a, b| b.cmp(a));
         survey.lacking.extend(flagged.into_iter().map(named).filter(|reference| state.lacks(reference)));

@@ -40,7 +40,8 @@ fn what_the_person_did_to_a_message_goes_on_when_its_server_says_something_else_
     assert_eq!(store.request(new), None, "the answer to what was asked of it finds it");
     let refile = Refile::Labels { add: Vec::new(), remove: vec![name("INBOX")] };
     let archive = Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(refile) };
-    let call = Call { account: WORK, work: Work::Change(archive), references: vec![reference("w1")], tries: 1 };
+    let call =
+        Call { account: WORK, work: Work::Change(archive), references: vec![reference("w1")], from: None, tries: 1 };
     assert_eq!(store.claim(WORK, at(12)), [call], "and what waited is asked after it");
 }
 
@@ -72,7 +73,8 @@ fn what_the_person_did_to_a_message_just_sent_goes_on_with_its_servers_copy() {
 
     let to_trash = Refile::To(vec![name("Trash")]);
     let change = Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: Some(to_trash) };
-    let call = Call { account: HOME, work: Work::Change(change), references: vec![reference("2")], tries: 1 };
+    let call =
+        Call { account: HOME, work: Work::Change(change), references: vec![reference("2")], from: None, tries: 1 };
     assert_eq!(store.claim(HOME, at(20)), [call], "its server hears of it now that it has a name there");
 }
 

@@ -59,10 +59,14 @@ impl MailboxRole {
         !matches!(self, Self::Drafts | Self::Sent)
     }
 
-    /// Whether mail filed here is out of the person's way: it stays out of All Mail, the unified
-    /// scopes and conversations.
-    pub fn is_discarded(self) -> bool {
-        matches!(self, Self::Junk | Self::Trash)
+    /// Where mail filed here lies thrown away; none where it is kept. A folder may lie in one of these
+    /// itself: [`Mailbox::discarded`].
+    pub fn discarded(self) -> Option<Discarded> {
+        match self {
+            Self::Junk => Some(Discarded::Junk),
+            Self::Trash => Some(Discarded::Trash),
+            _ => None,
+        }
     }
 }
 
@@ -92,6 +96,9 @@ pub struct Mailbox {
     /// Where it sits under its parents, e.g. `["Projects", "2026"]`; empty for a top-level system
     /// mailbox.
     pub path: Vec<String>,
+    /// Of a folder of the person's own thrown away with the mail in it: whether it lies in Junk or in
+    /// Trash.
+    pub within: Option<Discarded>,
     /// The server's name for it, once the server has listed it; `None` for one known here alone.
     pub remote: Option<RemoteMailboxId>,
 }
@@ -100,13 +107,25 @@ impl Mailbox {
     pub fn new(id: MailboxId, account: AccountId, role: MailboxRole, name: impl Into<String>) -> Self {
         let name = name.into();
         let path = if role == MailboxRole::Custom { vec![name.clone()] } else { Vec::new() };
-        Self { id, account, role, name, path, remote: None }
+        Self { id, account, role, name, path, within: None, remote: None }
     }
 
     /// A custom mailbox under parents: `["Projects", "2026"]` is named "2026".
     pub fn nested(id: MailboxId, account: AccountId, path: Vec<String>) -> Self {
         let name = path.last().cloned().unwrap_or_default();
-        Self { id, account, role: MailboxRole::Custom, name, path, remote: None }
+        Self { id, account, role: MailboxRole::Custom, name, path, within: None, remote: None }
+    }
+
+    /// Where mail filed in it lies thrown away, out of the person's way: it stays out of All Mail, the
+    /// unified scopes and conversations. None where it is kept.
+    pub fn discarded(&self) -> Option<Discarded> {
+        self.role.discarded().or(self.within)
+    }
+
+    /// Whether the person can move mail here ([`MailboxRole::takes_moved_mail`]): not into a folder
+    /// thrown away, which would throw it away with it.
+    pub fn takes_moved_mail(&self) -> bool {
+        self.role.takes_moved_mail() && self.within.is_none()
     }
 
     /// The name the sidebar shows: a system mailbox by its role, whatever the server calls it, so

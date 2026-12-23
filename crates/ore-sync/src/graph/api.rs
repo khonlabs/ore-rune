@@ -7,46 +7,54 @@
 //! down is traded for a new one and the request asked once more. A request for what Graph keeps
 //! nothing of is answered with nothing, for the caller to say what that means.
 //!
-//! Requests for many messages go in JSON batches ([`batch`]). Outlook runs a few of an account's
-//! requests at once and turns the rest of a batch away for the moment: those are asked again in
-//! the next batch, for as long as each batch gets one done.
+//! Outlook runs a few of an account's requests at once: all of them, from whichever worker, go
+//! through one [`Gate`], the person's first. One it turns away for the moment all the same is asked
+//! again as soon as it says ([`Tries`]), and one it fails at, or that ran into someone else's change,
+//! a moment later. Requests for many messages go in JSON batches ([`batch`]), each of which has an
+//! answer of its own ([`Outcome`]).
+//!
+//! What Graph won't do, or fails at however often it is asked, may be about the one message asked for,
+//! or about the account. Its codes don't tell: it denies a message Exchange keeps out of reach in the
+//! words it has for an account that never let Ore in. So the Inbox is asked for, which every account
+//! has ([`Api::stands`]): with that given, only what was asked for failed, and everything else goes on.
 //!
 //! A request whose answer never came may have been done: asked again, most do nothing more, and
 //! their failure is Outlook unavailable for now. One that makes something (a message sent, a draft,
-//! a file added to one) says so instead ([`Api::create`]): asked twice, it makes two.
+//! a file added to one) says so instead ([`Api::create`], [`Api::entrust`]): asked twice, it makes two.
 
-use std::fmt;
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use ore_core::{Secret, ServerError};
-use ore_net::{FetchError, Http, Method, Request, Response};
+use ore_net::{Http, Method, Request, Response, TAKING_IN};
 use ore_oauth::{AccessTokens, Identity};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::batch::{self, Answer, Item};
-use crate::session::too_long;
+use super::batch::{self, Item};
+use super::gate::{Gate, Sent};
+use super::verdict::{Verdict, judge};
+use crate::quota::{Priority, TRIES};
+use crate::web::{self, bearer};
+pub(super) use crate::web::{asked_again, query, segment};
 use crate::{SendError, Timer};
 
+/// What people know the service as.
+const OUTLOOK: &str = "Outlook";
 /// Where Graph answers, and the version of it Ore speaks.
 pub(super) const ROOT: &str = "https://graph.microsoft.com/v1.0";
+/// The header field that lets a request in.
+const AUTHORIZATION: &str = "Authorization";
 /// What every request prefers: ids that outlive moves.
 pub(super) const IMMUTABLE_IDS: &str = "IdType=\"ImmutableId\"";
+/// What Graph answers what it took on, and does after.
+const ACCEPTED: u16 = 202;
 
-/// What a path segment or a query's value keeps as it is: what an address never needs escaped (RFC
-/// 3986 §2.3). A `+` in a search stays a `+`.
-const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
-
-/// Codes Graph gives a request a person who signed in didn't allow Ore to make.
-const DENIED: [&str; 3] = ["ErrorAccessDenied", "AccessDenied", "Authorization_RequestDenied"];
-/// Codes Graph gives an account it keeps no mailbox of: a work account whose organization keeps
-/// its mail elsewhere, or none.
-const NO_MAILBOX: [&str; 3] = ["MailboxNotEnabledForRESTAPI", "MailboxNotSupportedForRESTAPI", "MailboxNotFound"];
-/// Codes Graph gives a delta round it no longer knows.
-const EXPIRED: [&str; 3] = ["syncStateNotFound", "syncStateInvalid", "resyncRequired"];
+/// How long each wait is before Outlook is asked again for what it failed at, or what someone else
+/// was changing: past the last, it is given up.
+const WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 
 /// What Graph answered a request for what it keeps.
 #[derive(Debug, PartialEq, Eq)]
@@ -54,10 +62,15 @@ pub(super) enum Got<T> {
     Found(T),
     /// It keeps nothing there, or no longer does.
     Missing,
-    /// It no longer knows the delta round the request went on with: it forgot it, or the folder's
-    /// changes since outgrew it.
+    /// It no longer knows the link the request went on at: a delta round it forgot, or a list it
+    /// lost its place in.
     Expired,
 }
+
+/// What came of one request of a batch: what Graph said as it did it, none when it keeps nothing
+/// there; or why it wouldn't, or couldn't however often it was asked, which says nothing of the rest
+/// ([`ServerError::stops_all`] is false).
+pub(super) type Outcome = Result<Option<Vec<u8>>, ServerError>;
 
 /// How an upload session took what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,17 +99,64 @@ pub(super) struct Page<T> {
     pub delta_link: Option<String>,
 }
 
-/// The way to an account's mailbox on Graph. Each clone asks with the same access token.
+/// The way to an account's mailbox on Graph. Each clone asks with the same access token, through the
+/// same gate.
 #[derive(Clone)]
 pub(crate) struct Api {
     http: Arc<dyn Http>,
     tokens: Arc<AccessTokens>,
-    timer: Arc<dyn Timer>,
+    gate: Gate,
+    /// Whom what is asked through it is for.
+    priority: Priority,
+}
+
+/// One request made and answered.
+struct Exchanged {
+    response: Response,
+    verdict: Verdict,
+    /// When it went.
+    sent: Sent,
+    /// The access token it carried.
+    token: Secret,
+}
+
+/// How often a request was asked, by what kept it from being answered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Tries {
+    /// How often it was turned away for too many at once.
+    throttled: u32,
+    /// How often Outlook failed at it, or something was in its way.
+    failed: usize,
+    /// Whether it was asked with a new access token.
+    renewed: bool,
+}
+
+impl Tries {
+    /// How long to wait before the request `verdict` is of is asked again: none when it isn't to be,
+    /// answered or asked often enough. One turned away for too many at once waits at the gate.
+    fn again(&mut self, verdict: &Verdict) -> Option<Duration> {
+        match verdict {
+            Verdict::Throttled => {
+                self.throttled += 1;
+                (self.throttled < TRIES).then_some(Duration::ZERO)
+            }
+            Verdict::Failed(_) | Verdict::InTheWay(_) => {
+                self.failed += 1;
+                WAITS.get(self.failed - 1).copied()
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Api {
     pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>) -> Self {
-        Self { http, tokens, timer }
+        Self { http, tokens, gate: Gate::new(timer), priority: Priority::Person }
+    }
+
+    /// The same way, for what Ore reads on its own, which goes after what the person asks.
+    pub fn in_background(&self) -> Self {
+        Self { priority: Priority::Background, ..self.clone() }
     }
 
     /// What Graph keeps `at`, read as `T`: at a path under its root, or a link it handed out. A
@@ -107,8 +167,11 @@ impl Api {
             None => IMMUTABLE_IDS.to_owned(),
         };
         let request = Request::get(url(at)?).header("Accept", "application/json").header("Prefer", prefer);
-        Ok(match got(self.send(request)?)? {
-            Got::Found(body) => Got::Found(read(&body)?),
+        Ok(match self.send(request)? {
+            Got::Found(body) => Got::Found(web::read(OUTLOOK, &body)?),
+            // A link leads where Graph said: what isn't there is Graph's place in the list, not the
+            // list.
+            Got::Missing if is_link(at) => Got::Expired,
             Got::Missing => Got::Missing,
             Got::Expired => Got::Expired,
         })
@@ -125,7 +188,7 @@ impl Api {
     /// The bytes Graph keeps at `path`, up to `most`, as they are: none when it keeps nothing there.
     pub fn bytes(&self, path: &str, most: u64) -> Result<Option<Vec<u8>>, ServerError> {
         let request = Request::get(url(path)?).header("Prefer", IMMUTABLE_IDS).taking(most);
-        Ok(match got(self.send(request)?)? {
+        Ok(match self.send(request)? {
             Got::Found(bytes) => Some(bytes),
             Got::Missing | Got::Expired => None,
         })
@@ -134,21 +197,52 @@ impl Api {
     /// Deletes what `path` names: whether Graph had it.
     pub fn delete(&self, path: &str) -> Result<bool, ServerError> {
         let request = Request::new(Method::Delete, url(path)?).header("Prefer", IMMUTABLE_IDS);
-        Ok(matches!(got(self.send(request)?)?, Got::Found(_)))
+        Ok(matches!(self.send(request)?, Got::Found(_)))
     }
 
-    /// Has Graph make something at `path` from `body`, of `content_type`: what it answered.
-    /// Uncertain when the answer never came, or Graph failed on its way: it may have made it.
+    /// Has Graph make something at `path` from `body`, of `content_type`: what it answered. Asked
+    /// again only while Graph says it did nothing. Uncertain when the answer never came, or Graph
+    /// failed on its way: it may have made it.
     pub fn create(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<Vec<u8>, SendError> {
-        let url = url(path).map_err(SendError::TurnedBack)?;
-        let request = Request::post(url).header("Prefer", IMMUTABLE_IDS).body(content_type, body);
-        let response = self.ask(request)?;
-        match response.status {
-            200..=299 => Ok(response.body),
-            // Busy for a moment: Outlook turned it away before doing anything.
-            503 => Err(SendError::TurnedBack(refusal(503, said(&response.body), Asked::Alone))),
-            status @ 500.. => Err(SendError::Uncertain(format!("Outlook failed taking it in ({status})."))),
-            status => Err(SendError::TurnedBack(refusal(status, said(&response.body), Asked::Alone))),
+        self.post(path, content_type, body).map(|(_, body)| body)
+    }
+
+    /// Has Graph take on what a post to `path` asks, which it does in its own time after: asked
+    /// again as [`create`](Self::create) asks. `202 Accepted` alone is its word that it did: uncertain
+    /// when it says it did well in any other way.
+    pub fn entrust(&self, path: &str) -> Result<(), SendError> {
+        match self.post(path, "application/json", Vec::new())? {
+            (ACCEPTED, _) => Ok(()),
+            (status, _) => Err(SendError::Uncertain(format!("Outlook didn’t say whether it took it ({status})."))),
+        }
+    }
+
+    /// Posts `body`, of `content_type`, to `path`: the status and the body Graph answered as it did
+    /// what that asks.
+    fn post(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<(u16, Vec<u8>), SendError> {
+        let request = Request::post(url(path).map_err(SendError::TurnedBack)?).header("Prefer", IMMUTABLE_IDS);
+        // Given up on, whether it was done would be in doubt: it is waited for longer.
+        let mut request = request.body(content_type, body).quiet_for(TAKING_IN);
+        let mut tries = Tries::default();
+        loop {
+            let Exchanged { response, verdict, sent, .. } = self.exchange(&mut request, 1)?;
+            if let Verdict::Failed(status) = verdict {
+                return Err(SendError::Uncertain(format!("Outlook failed taking it in ({status}).")));
+            }
+            if let Some(wait) = tries.again(&verdict) {
+                self.wait(wait);
+                continue;
+            }
+            self.gate.taken(sent);
+            return match verdict {
+                Verdict::InTheWay(why) => Err(SendError::TurnedBack(ServerError::Unavailable(why))),
+                verdict => match self.settle(verdict, response.body, &mut false).map_err(SendError::TurnedBack)? {
+                    Got::Found(body) => Ok((response.status, body)),
+                    Got::Missing | Got::Expired => Err(SendError::TurnedBack(ServerError::Refused(
+                        "Outlook no longer has what this was to go with.".to_owned(),
+                    ))),
+                },
+            };
         }
     }
 
@@ -171,85 +265,261 @@ impl Api {
             let why = "Outlook pointed Ore somewhere it can’t send a file safely.".to_owned();
             return Taken::Refused(ServerError::Garbled(why));
         }
-        let response = match self.http.send(&request) {
+        let answered = self.http.send(&request).map_err(|error| web::unanswered(OUTLOOK, &request, error));
+        let response = match answered.and_then(|response| web::answered(OUTLOOK, response)) {
             Ok(response) => response,
-            Err(error) => return Taken::Failed(asked_again(unanswered(&request, error))),
+            Err(error) => return Taken::Failed(asked_again(error)),
         };
-        match response.status {
-            201 => Taken::Whole,
-            200..=299 => Taken::UpTo(expected_next(&response.body)),
-            416 => Taken::Elsewhere,
+        match (response.status, judge(&response)) {
+            (201, _) => Taken::Whole,
+            (_, Verdict::Done) => Taken::UpTo(expected_next(&response.body)),
+            (416, _) => Taken::Elsewhere,
             // The session's leave ran out, or Outlook forgot it: the message goes again later.
-            401 | 403 | 404 => Taken::Refused(ServerError::Unavailable("Outlook stopped taking the file.".to_owned())),
-            status @ (408 | 500..) => Taken::Failed(refusal(status, said(&response.body), Asked::InBatch)),
-            status => Taken::Refused(refusal(status, said(&response.body), Asked::InBatch)),
+            (401 | 403 | 404, _) | (_, Verdict::Missing | Verdict::Expired | Verdict::TokenRefused) => {
+                Taken::Refused(ServerError::Unavailable("Outlook stopped taking the file.".to_owned()))
+            }
+            (_, Verdict::Failed(status)) => Taken::Failed(not_answering(status)),
+            (_, Verdict::Throttled) => Taken::Failed(slow_down()),
+            (_, Verdict::InTheWay(why) | Verdict::Unread(why)) => Taken::Failed(ServerError::Unavailable(why)),
+            (_, Verdict::Refused(why) | Verdict::Denied(why)) => Taken::Refused(ServerError::Refused(why)),
         }
     }
 
     /// Waits `how_long` on the thread that asks.
     pub fn wait(&self, how_long: Duration) {
-        self.timer.wait(how_long);
+        if !how_long.is_zero() {
+            self.gate.wait(how_long);
+        }
     }
 
-    /// What Graph answers each of `items`, asked in batches, in the order asked. One Graph turned
-    /// away for the moment (too many at once, a server busy for a moment) is asked again in the
-    /// next batch, for as long as each batch gets one done; why it was turned away then fails them
-    /// all.
-    pub fn batch(&self, items: &[Item]) -> Result<Vec<Answer>, ServerError> {
-        let mut answers: Vec<Option<Answer>> = vec![None; items.len()];
-        let mut waiting: Vec<usize> = (0..items.len()).collect();
+    /// What came of each of `items`, asked in batches, in the order asked.
+    pub fn batch(&self, items: &[Item]) -> Result<Vec<Outcome>, ServerError> {
+        let mut outcomes: Vec<Option<Outcome>> = vec![None; items.len()];
+        self.each(items, |index, outcome| outcomes[index] = Some(outcome))?;
+        Ok(outcomes.into_iter().flatten().collect())
+    }
+
+    /// Asks `items` in batches, telling `came` what came of each, by where it is among them, as soon
+    /// as it has. An error is what stopped them: what became of those `came` wasn't told of isn't
+    /// known.
+    ///
+    /// Outlook turning part of a batch away for too many at once is its everyday way: they are asked
+    /// again in the next, for as long as each batch gets one done.
+    pub fn each(&self, items: &[Item], mut came: impl FnMut(usize, Outcome)) -> Result<(), ServerError> {
+        let mut waiting: VecDeque<(usize, Tries)> = (0..items.len()).map(|index| (index, Tries::default())).collect();
+        // How many batches in a row were turned away whole.
+        let mut shut_out = 0;
+        let mut stands = false;
         while !waiting.is_empty() {
-            let asked: Vec<usize> = waiting.drain(..waiting.len().min(batch::MOST)).collect();
-            let batch: Vec<&Item> = asked.iter().map(|&index| &items[index]).collect();
-            let mut turned_away = Vec::new();
-            for (index, answer) in asked.iter().zip(self.ask_batch(&batch)?) {
-                if is_turned_away(answer.status) {
-                    turned_away.push((*index, answer));
-                } else {
-                    answers[*index] = Some(answer);
+            let asked: Vec<(usize, Tries)> = waiting.drain(..waiting.len().min(batch::MOST)).collect();
+            let batch: Vec<&Item> = asked.iter().map(|&(index, _)| &items[index]).collect();
+            let answers = self.ask_batch(&batch)?;
+            shut_out = if answers.all_throttled { shut_out + 1 } else { 0 };
+            if shut_out == TRIES {
+                return Err(slow_down());
+            }
+            let mut again = Vec::new();
+            let mut wait = Duration::ZERO;
+            for ((index, mut tries), (verdict, body)) in asked.into_iter().zip(answers.each) {
+                let next = match &verdict {
+                    // Not its doing: it waits at the gate with everything else.
+                    Verdict::Throttled => Some(Duration::ZERO),
+                    Verdict::TokenRefused | Verdict::Denied(_) if answers.renewed && !tries.renewed => {
+                        tries.renewed = true;
+                        Some(Duration::ZERO)
+                    }
+                    verdict => tries.again(verdict),
+                };
+                if let Some(next) = next {
+                    wait = wait.max(next);
+                    again.push((index, tries));
+                    continue;
+                }
+                match self.settle(verdict, body, &mut stands) {
+                    Ok(Got::Found(body)) => came(index, Ok(Some(body))),
+                    Ok(Got::Missing | Got::Expired) => came(index, Ok(None)),
+                    Err(error) if error.stops_all() => return Err(error),
+                    Err(error) => came(index, Err(error)),
                 }
             }
-            if let Some((_, answer)) = turned_away.last().filter(|_| turned_away.len() == asked.len()) {
-                return Err(refusal(answer.status, said(&answer.body), Asked::InBatch));
-            }
-            let again: Vec<usize> = turned_away.into_iter().map(|(index, _)| index).collect();
-            waiting.splice(0..0, again);
+            again.into_iter().rev().for_each(|item| waiting.push_front(item));
+            self.wait(wait);
         }
-        Ok(answers.into_iter().flatten().collect())
+        Ok(())
     }
 
-    fn ask_batch(&self, items: &[&Item]) -> Result<Vec<Answer>, ServerError> {
-        let request = Request::post(format!("{ROOT}/$batch"))
+    /// What Graph answers each of `items`, asked in one batch, the gate told how Outlook took them.
+    fn ask_batch(&self, items: &[&Item]) -> Result<Answers, ServerError> {
+        let mut request = Request::post(format!("{ROOT}/$batch"))
             .header("Accept", "application/json")
             .header("Prefer", IMMUTABLE_IDS)
             .body("application/json", batch::write(items));
-        let response = self.send(request)?;
-        if !response.is_success() {
-            return Err(refusal(response.status, said(&response.body), Asked::Alone));
+        let Exchanged { response, verdict, sent, token } = self.repeat(&mut request, items.len())?;
+        let Got::Found(body) = self.settle(verdict, response.body, &mut false)? else {
+            return Err(ServerError::Garbled("Outlook found nothing to ask a batch of requests of.".to_owned()));
+        };
+        let answers = batch::read(&body, items.len())?;
+        let retry_after = answers.iter().filter_map(|answer| answer.retry_after).max();
+        let each: Vec<(Verdict, Vec<u8>)> = answers
+            .into_iter()
+            .map(|answer| match judge(&answer) {
+                // In a batch, which is Graph's own, an answer without a word is Graph's too.
+                Verdict::Unread(_) => (Verdict::Failed(answer.status), answer.body),
+                verdict => (verdict, answer.body),
+            })
+            .collect();
+        let throttled = each.iter().filter(|(verdict, _)| *verdict == Verdict::Throttled).count();
+        let all_throttled = throttled == each.len();
+        if !all_throttled {
+            self.gate.taken(sent);
         }
-        batch::read(&response.body, items.len())
+        if throttled > 0 {
+            self.gate.throttled(sent, retry_after);
+        }
+        let renewed = self.is_outgrown(&token, each.iter().map(|(verdict, _)| verdict));
+        Ok(Answers { each, all_throttled, renewed })
     }
 
-    /// `request` sent with the account's access token, for a request asked again as safely as once.
-    fn send(&self, request: Request) -> Result<Response, ServerError> {
-        self.ask(request).map_err(asked_again)
+    /// What Graph answers `request`, which does no more asked twice than asked once.
+    fn send(&self, mut request: Request) -> Result<Got<Vec<u8>>, ServerError> {
+        let Exchanged { response, verdict, sent, .. } = self.repeat(&mut request, 1)?;
+        if verdict != Verdict::Throttled {
+            self.gate.taken(sent);
+        }
+        self.settle(verdict, response.body, &mut false)
     }
 
-    /// `request` sent with the account's access token. One Graph turns down (it ran out early, or
-    /// was taken back) is traded for a new one, and the request sent once more: Graph turned it
-    /// down before doing anything.
-    fn ask(&self, mut request: Request) -> Result<Response, SendError> {
+    /// `request`, which does no more asked twice than asked once, asked through `places` of the gate
+    /// until it is answered, or was asked often enough ([`Tries`]).
+    fn repeat(&self, request: &mut Request, places: usize) -> Result<Exchanged, ServerError> {
+        let mut tries = Tries::default();
+        loop {
+            let exchanged = self.exchange(request, places).map_err(asked_again)?;
+            match tries.again(&exchanged.verdict) {
+                Some(wait) => self.wait(wait),
+                None => return Ok(exchanged),
+            }
+        }
+    }
+
+    /// `request` asked with the account's access token; once more with a new one when Graph turned
+    /// the token down in a way a new one may not be: it did nothing with it.
+    fn exchange(&self, request: &mut Request, places: usize) -> Result<Exchanged, SendError> {
+        let exchanged = self.exchange_once(request, places)?;
+        if self.is_outgrown(&exchanged.token, [&exchanged.verdict]) {
+            return self.exchange_once(request, places);
+        }
+        Ok(exchanged)
+    }
+
+    /// `request` asked once, through `places` of the gate, which is told if Graph turned it away for
+    /// too many at once.
+    fn exchange_once(&self, request: &mut Request, places: usize) -> Result<Exchanged, SendError> {
+        let place = self.gate.enter(places, self.priority).map_err(SendError::TurnedBack)?;
+        // Asked for once the request goes, so that it lasts until it arrives however long that took.
         let token = self.tokens.token().map_err(SendError::TurnedBack)?;
-        let authorization = request.headers.len();
-        request.headers.push(("Authorization", bearer(&token)));
-        let response = self.http.send(&request).map_err(|error| unanswered(&request, error))?;
-        if response.status != 401 {
-            return Ok(response);
+        request.headers.retain(|(name, _)| *name != AUTHORIZATION);
+        request.headers.push((AUTHORIZATION, bearer(&token)));
+        let response = self.http.send(request).map_err(|error| web::unanswered(OUTLOOK, request, error))?;
+        let response = web::answered(OUTLOOK, response)?;
+        let verdict = judge(&response);
+        if verdict == Verdict::Throttled {
+            self.gate.throttled(place.sent(), response.retry_after);
         }
-        self.tokens.rejected(&token);
-        request.headers[authorization].1 = bearer(&self.tokens.token().map_err(SendError::TurnedBack)?);
-        self.http.send(&request).map_err(|error| unanswered(&request, error))
+        Ok(Exchanged { response, verdict, sent: place.sent(), token })
     }
+
+    /// Whether what came of requests that carried `token`, `verdicts`, turned it down in a way a new
+    /// one may not be, `token` being let go: as no longer good (it ran out early, or was taken back),
+    /// or as not allowing what was asked when the person has signed in again since, perhaps allowing
+    /// it.
+    fn is_outgrown<'v>(&self, token: &Secret, verdicts: impl IntoIterator<Item = &'v Verdict>) -> bool {
+        let (mut refused, mut denied) = (false, false);
+        for verdict in verdicts {
+            refused |= *verdict == Verdict::TokenRefused;
+            denied |= matches!(verdict, Verdict::Denied(_));
+        }
+        if refused {
+            self.tokens.rejected(token);
+        }
+        refused || denied && self.tokens.renewed_since(token)
+    }
+
+    /// What `verdict`, the last on a request, and `body`, what it was answered, come to. One Graph
+    /// denied or kept failing at fails alone where the account `stands`, which is asked for once.
+    fn settle(&self, verdict: Verdict, body: Vec<u8>, stands: &mut bool) -> Result<Got<Vec<u8>>, ServerError> {
+        if !*stands && matches!(verdict, Verdict::Denied(_) | Verdict::Failed(_) | Verdict::InTheWay(_)) {
+            self.stands()?;
+            *stands = true;
+        }
+        Err(match verdict {
+            Verdict::Done => return Ok(Got::Found(body)),
+            Verdict::Missing => return Ok(Got::Missing),
+            Verdict::Expired => return Ok(Got::Expired),
+            Verdict::TokenRefused => turned_out(),
+            Verdict::Throttled => slow_down(),
+            Verdict::Denied(why) | Verdict::Refused(why) => ServerError::Refused(why),
+            Verdict::Failed(status) => {
+                ServerError::Garbled(format!("Outlook failed at it, and only at it ({status})."))
+            }
+            Verdict::InTheWay(why) => ServerError::Garbled(why),
+            Verdict::Unread(why) => ServerError::Unavailable(why),
+        })
+    }
+
+    /// Asks for the Inbox, which every account has: whether Outlook serves the account at all, for
+    /// what it denied or failed at to be about that alone. If not, why.
+    fn stands(&self) -> Result<(), ServerError> {
+        let at = format!("{ROOT}/me/mailFolders/inbox{}", query(&[("$select", "id")]));
+        let mut request = Request::get(at).header("Accept", "application/json").header("Prefer", IMMUTABLE_IDS);
+        let exchanged = self.repeat(&mut request, 1)?;
+        if exchanged.verdict != Verdict::Throttled {
+            self.gate.taken(exchanged.sent);
+        }
+        serves(exchanged.verdict)
+    }
+}
+
+/// What Graph answered the requests of a batch.
+struct Answers {
+    /// What became of each, and what it was told, in the order asked.
+    each: Vec<(Verdict, Vec<u8>)>,
+    /// Outlook turned every one away for too many at once.
+    all_throttled: bool,
+    /// The access token they carried was let go: those it was turned down for may do with a new one.
+    renewed: bool,
+}
+
+/// What `verdict`, on a request for what every account has, says of the account: that Outlook serves
+/// it, or why not.
+fn serves(verdict: Verdict) -> Result<(), ServerError> {
+    Err(match verdict {
+        Verdict::Done => return Ok(()),
+        // The person, or their organization, didn't allow Ore all it asked for as they signed in.
+        Verdict::Denied(_) => ServerError::SignInRefused(
+            "Microsoft didn’t let Ore read and organize this account’s mail: sign in again, and allow it.".to_owned(),
+        ),
+        Verdict::TokenRefused => turned_out(),
+        Verdict::Throttled => slow_down(),
+        Verdict::Failed(status) => not_answering(status),
+        Verdict::InTheWay(why) | Verdict::Unread(why) => ServerError::Unavailable(why),
+        Verdict::Refused(why) => ServerError::Refused(why),
+        Verdict::Missing | Verdict::Expired => {
+            ServerError::Garbled("Outlook has no Inbox for this account.".to_owned())
+        }
+    })
+}
+
+fn turned_out() -> ServerError {
+    ServerError::SignInRefused("Microsoft no longer lets Ore reach this account’s mail.".to_owned())
+}
+
+fn slow_down() -> ServerError {
+    ServerError::RateLimited("Outlook asked Ore to slow down for a while.".to_owned())
+}
+
+fn not_answering(status: u16) -> ServerError {
+    ServerError::Unavailable(format!("Outlook isn’t answering right now ({status})."))
 }
 
 /// Who `access` lets Ore in as: see [`super::who`].
@@ -262,31 +532,16 @@ pub(super) fn who(http: &dyn Http, access: &Secret) -> Result<Identity, ServerEr
         user_principal_name: Option<String>,
     }
     let request = Request::get(format!("{ROOT}/me{}", query(&[("$select", "displayName,mail,userPrincipalName")])))
-        .header("Authorization", bearer(access));
-    let response = http.send(&request).map_err(|error| asked_again(unanswered(&request, error)))?;
-    let me: Me = match got(response)? {
-        Got::Found(body) => read(&body)?,
-        Got::Missing | Got::Expired => {
-            return Err(ServerError::Refused("Microsoft didn’t say who signed in.".to_owned()));
-        }
-    };
+        .header(AUTHORIZATION, bearer(access));
+    let answered = http.send(&request).map_err(|error| web::unanswered(OUTLOOK, &request, error));
+    let response = answered.and_then(|response| web::answered(OUTLOOK, response)).map_err(asked_again)?;
+    serves(judge(&response))?;
+    let me: Me = read(&response.body)?;
     let address = |name: Option<String>| name.map(|name| name.trim().to_owned()).filter(|name| name.contains('@'));
     Ok(Identity {
         email: address(me.mail).or_else(|| address(me.user_principal_name)),
         name: me.display_name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()),
     })
-}
-
-/// `id`, one of Graph's names, as a segment of a path.
-pub(super) fn segment(id: &str) -> impl fmt::Display + '_ {
-    utf8_percent_encode(id, UNRESERVED)
-}
-
-/// What a query with `pairs` adds to a path: none for none.
-pub(super) fn query(pairs: &[(&str, &str)]) -> String {
-    let pairs: Vec<String> =
-        pairs.iter().map(|(name, value)| format!("{name}={}", utf8_percent_encode(value, UNRESERVED))).collect();
-    if pairs.is_empty() { String::new() } else { format!("?{}", pairs.join("&")) }
 }
 
 /// `value` inside an OData string literal: a quote written twice.
@@ -296,8 +551,7 @@ pub(super) fn literal(value: &str) -> String {
 
 /// `body`, JSON Graph answered, read as `T`.
 pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, ServerError> {
-    serde_json::from_slice(body)
-        .map_err(|_| ServerError::Garbled("Outlook answered in a way Ore couldn’t read.".to_owned()))
+    web::read(OUTLOOK, body)
 }
 
 /// The byte an upload session waits for next, as `body`, its answer, says: the start of the first range
@@ -313,19 +567,6 @@ fn expected_next(body: &[u8]) -> Option<usize> {
     session.ranges.first()?.split('-').next()?.trim().parse().ok()
 }
 
-/// What `answer`, one of a batch's, brought: what Graph said when it did as asked, none when it
-/// keeps nothing there. Any other refusal, in the account's terms.
-pub(super) fn found(answer: Answer) -> Result<Option<Vec<u8>>, ServerError> {
-    let response = Response { status: answer.status, content_type: None, body: answer.body };
-    match response.status {
-        200..=299 => Ok(Some(response.body)),
-        status => match said(&response.body) {
-            said if status == 404 && !is_no_mailbox(said.as_ref()) => Ok(None),
-            said => Err(refusal(status, said, Asked::InBatch)),
-        },
-    }
-}
-
 /// Where `at` is asked: a path under Graph's root, or a link Graph handed out, which never leads
 /// anywhere but Graph.
 fn url(at: &str) -> Result<String, ServerError> {
@@ -338,101 +579,9 @@ fn url(at: &str) -> Result<String, ServerError> {
     }
 }
 
-fn bearer(token: &Secret) -> String {
-    format!("Bearer {}", token.expose())
-}
-
-/// What `response` brought: what Graph said when it did as asked; nothing when it keeps nothing
-/// there, or no longer knows the delta round asked on.
-fn got(response: Response) -> Result<Got<Vec<u8>>, ServerError> {
-    let said = said(&response.body);
-    let code = said.as_ref().map_or("", |said| said.code.as_str());
-    match response.status {
-        200..=299 => Ok(Got::Found(response.body)),
-        status if status == 410 || EXPIRED.iter().any(|expired| expired.eq_ignore_ascii_case(code)) => Ok(Got::Expired),
-        404 if !is_no_mailbox(said.as_ref()) => Ok(Got::Missing),
-        status => Err(refusal(status, said, Asked::Alone)),
-    }
-}
-
-/// How Graph says why it turned a request down (OData's JSON error format).
-#[derive(Deserialize)]
-struct Refusal {
-    error: Said,
-}
-
-#[derive(Deserialize)]
-struct Said {
-    #[serde(default)]
-    code: String,
-    #[serde(default)]
-    message: String,
-}
-
-fn said(body: &[u8]) -> Option<Said> {
-    serde_json::from_slice::<Refusal>(body).ok().map(|refusal| refusal.error)
-}
-
-fn is_coded(said: Option<&Said>, codes: &[&str]) -> bool {
-    said.is_some_and(|said| codes.iter().any(|code| code.eq_ignore_ascii_case(&said.code)))
-}
-
-fn is_no_mailbox(said: Option<&Said>) -> bool {
-    is_coded(said, &NO_MAILBOX)
-}
-
-/// Whether Graph turned a request of a batch away for the moment, to be asked again: too many at
-/// once, a token that ran out meanwhile, a server busy or failing for a moment.
-fn is_turned_away(status: u16) -> bool {
-    matches!(status, 401 | 429 | 500..)
-}
-
-/// Where a request Graph turned down was asked.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Asked {
-    Alone,
-    /// In a batch, which itself got past the account's sign-in: a refusal there is about what the
-    /// request asked for.
-    InBatch,
-}
-
-/// What Graph turning a request down with `status`, saying `said`, means for the account.
-fn refusal(status: u16, said: Option<Said>, asked: Asked) -> ServerError {
-    let message = said.as_ref().map(|said| said.message.trim()).filter(|message| !message.is_empty());
-    let why = |otherwise: String| message.map_or(otherwise, str::to_owned);
-    match status {
-        401 => ServerError::SignInRefused("Microsoft no longer lets Ore reach this account’s mail.".to_owned()),
-        // The person didn't allow Ore all it asked for when they signed in.
-        403 if asked == Asked::Alone && is_coded(said.as_ref(), &DENIED) => ServerError::SignInRefused(
-            "Microsoft didn’t let Ore read and organize this account’s mail: sign in again, and allow it.".to_owned(),
-        ),
-        413 => ServerError::Refused("The message is larger than Outlook takes.".to_owned()),
-        429 => ServerError::RateLimited("Outlook asked Ore to slow down for a while.".to_owned()),
-        _ if is_no_mailbox(said.as_ref()) => ServerError::Refused(
-            "This account has no Outlook mailbox Ore can reach: its organization keeps its mail elsewhere.".to_owned(),
-        ),
-        500.. => ServerError::Unavailable(why(format!("Outlook isn’t answering right now ({status})."))),
-        _ => ServerError::Refused(why(format!("Outlook answered {status}."))),
-    }
-}
-
-/// What no answer from Graph to `request` means: not asked, Outlook unavailable for now; asked, with the answer
-/// lost on the way, uncertain; answered at a length Ore won't read, refused.
-fn unanswered(request: &Request, error: FetchError) -> SendError {
-    match error {
-        FetchError::TooLarge => SendError::TurnedBack(too_long("Outlook", request)),
-        FetchError::Unanswered(why) => SendError::Uncertain(format!("Outlook’s answer never came: {why}")),
-        error => SendError::TurnedBack(ServerError::Unavailable(error.to_string())),
-    }
-}
-
-/// What a request comes to where asking it again does no more than asking once: one that may have
-/// been done is asked again later, Outlook being unavailable for now.
-pub(super) fn asked_again(error: SendError) -> ServerError {
-    match error {
-        SendError::TurnedBack(error) => error,
-        SendError::Uncertain(why) => ServerError::Unavailable(why),
-    }
+/// Whether `at` is a link Graph handed out, not a path under its root.
+fn is_link(at: &str) -> bool {
+    !at.starts_with('/')
 }
 
 #[cfg(test)]

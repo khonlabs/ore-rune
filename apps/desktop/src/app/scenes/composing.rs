@@ -3,14 +3,14 @@
 use jiff::SignedDuration;
 use ore_core::formatting::{Mark, Marked};
 use ore_core::outbox::Failure;
-use ore_core::request::HOLD;
 use ore_core::{
-    Address, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill, SaveOutcome, fixture, picture_label,
+    Address, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill, RemoteRef, SaveOutcome, fixture,
+    picture_label,
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_ui::format;
 
-use super::scene_reading;
+use super::{scene_outlook_account, scene_reading};
 use crate::app::sync::demo;
 use crate::app::{App, Quitting, stamp};
 
@@ -137,6 +137,25 @@ pub(super) fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
     sent
 }
 
+/// A message sent from an Outlook account whose server never said whether it took it: Ore is finding
+/// out.
+pub(super) fn scene_unsettled(s: &mut App) {
+    let now = format::now();
+    let Some(outlook) = scene_outlook_account(s) else { return };
+    let mut draft = Draft::start(s.new_draft_id(), &Prefill::default(), &outlook);
+    draft.to = "Pim <pim@ore.example>".to_owned();
+    draft.subject = "Offsite agenda".to_owned();
+    match s.store.queue(draft, stamp(now), now) {
+        Ok(id) => {
+            s.store.send_due(now);
+            s.store.prepared(id, RemoteRef::new("offsite-agenda"), now);
+            let lost = Failure::Uncertain("The connection closed before Outlook answered.".to_owned());
+            s.store.not_delivered(id, lost, now);
+        }
+        Err(err) => s.report(err),
+    }
+}
+
 /// A draft of the demo account's that its server refused to keep, as one too large to keep.
 pub(super) fn scene_unsaved(s: &mut App) {
     let now = format::now();
@@ -146,7 +165,9 @@ pub(super) fn scene_unsaved(s: &mut App) {
     draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
     draft.subject = "Site photos, all 214".to_owned();
     draft.files = vec![scene_file("Site photos 1.zip", 14_200_000), scene_file("Site photos 2.zip", 12_900_000)];
-    if let Err(err) = s.store.save_draft(draft, None, stamp(now - HOLD)) {
+    // Long enough ago for its upload to be due, which waits longer the larger the draft.
+    let saved = stamp(now - SignedDuration::from_hours(1));
+    if let Err(err) = s.store.save_draft(draft, None, saved) {
         return s.report(err);
     }
     let why = "552 5.3.4 The message is larger than the server keeps in Drafts.";

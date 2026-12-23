@@ -43,7 +43,7 @@ use calendar::{
     scene_add_calendar, scene_calendar, scene_calendar_settings, scene_delete_series, scene_details, scene_details_in,
     scene_follow_calendars, scene_read_calendars, scene_search_options,
 };
-use composing::{scene_draft, scene_outbox, scene_unsaved};
+use composing::{scene_draft, scene_outbox, scene_unsaved, scene_unsettled};
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
 pub(crate) type Scene = (&'static str, fn(&mut App));
@@ -269,11 +269,7 @@ pub(crate) const SCENES: &[Scene] = &[
     // ends Ore's access to it, which Ore can't end itself.
     ("remove-outlook-account", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
-        let outlook = Account::new(AccountId(7), Provider::Microsoft(Directory::Personal), "nok@outlook.com", "Nok")
-            .with_organization(Organization::Folders);
-        if let Err(err) = s.store.add_account(outlook.clone(), Vec::new()) {
-            return s.report(err);
-        }
+        let Some(outlook) = scene_outlook_account(s) else { return };
         s.settings.open();
         s.settings.open_account(&outlook);
         settings::ask_to_remove_account(s);
@@ -395,13 +391,15 @@ pub(crate) const SCENES: &[Scene] = &[
     // …and Ore quitting, which waits until it has gone.
     ("quit-waits", composing::quitting),
     // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
-    // the demo account's server refused to keep, and a message waiting for its next try.
+    // the demo account's server refused to keep, a message Ore is finding out about, and one waiting
+    // for its next try.
     ("outbox", |s: &mut App| {
         scene_demo_account(s, None, Here::Newest);
         s.arrangement = Arrangement::restore(&[], []);
         scene_reading(s, fixture::WORK_INBOX);
         scene_outbox(s);
         scene_unsaved(s);
+        scene_unsettled(s);
         s.outbox = Outbox::Open;
     }),
     // The question before a message that may have arrived is sent again.
@@ -713,6 +711,17 @@ enum Here {
     Newest,
     /// All of it, the older mail read back to the first.
     All,
+}
+
+/// A personal Outlook account, holding no mail yet.
+fn scene_outlook_account(s: &mut App) -> Option<Account> {
+    let outlook = Account::new(AccountId(7), Provider::Microsoft(Directory::Personal), "nok@outlook.com", "Nok")
+        .with_organization(Organization::Folders);
+    if let Err(err) = s.store.add_account(outlook.clone(), Vec::new()) {
+        s.report(err);
+        return None;
+    }
+    Some(outlook)
 }
 
 /// The demo account as an earlier run left it, its mailboxes and as much of its mail as `here`

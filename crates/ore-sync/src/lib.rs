@@ -8,7 +8,7 @@
 //! account's worker holds its session and does one [`Job`] at a time ([`run`]). Beside it, a
 //! [`Watch`] waits for the server to say what changes, unasked. [`Syncing`] stands between the
 //! account's state machine ([`ore_core::sync`]) and the store: what each job takes from the store,
-//! and what its result does to it.
+//! and what its result does to it. An [`Errand`] does the same for one message on its way out.
 //!
 //! Nothing here touches the disk, the screen or the clock: the app runs the workers and the timers,
 //! and gives the requests that keep to an API's quota the time ([`Timer`], [`quota`]).
@@ -18,6 +18,9 @@
 pub mod calendar;
 mod credentials;
 pub mod demo;
+#[cfg(test)]
+mod dice;
+mod errand;
 pub mod gmail;
 pub mod google;
 pub mod google_calendar;
@@ -28,20 +31,23 @@ pub mod quota;
 mod session;
 mod sign_in;
 pub mod smtp;
+mod standing;
 mod syncing;
 mod transport;
 mod watch;
+mod web;
 
 pub use calendar::{CalendarSession, CallError, EventsRead, Next};
 pub use credentials::{Credentials, RefreshToken};
+pub use errand::{Errand, Report, Upshot};
 pub use job::{
     Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
 };
 pub use quota::Timer;
-pub use session::Session;
+pub use session::{Answered, Fate, Session};
 pub use sign_in::sign_in;
 pub use syncing::{Older, Syncing, Turn};
-pub use transport::{SendError, Transport};
+pub use transport::{Prepared, SendError, Settled, Transport, Unfinished};
 pub use watch::{Pace, Unwatched, Watch, WatchHandle};
 
 use ore_core::ServerError;

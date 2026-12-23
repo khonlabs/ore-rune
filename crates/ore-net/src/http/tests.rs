@@ -41,8 +41,8 @@ fn plain_http_goes_only_to_this_computer() {
 
 #[test]
 fn a_success_is_any_two_hundred() {
-    assert!(Response { status: 204, content_type: None, body: Vec::new() }.is_success());
-    assert!(!Response { status: 401, content_type: None, body: Vec::new() }.is_success());
+    assert!(Response { status: 204, content_type: None, retry_after: None, body: Vec::new() }.is_success());
+    assert!(!Response { status: 401, content_type: None, retry_after: None, body: Vec::new() }.is_success());
 }
 
 /// A service whose answer is these bytes.
@@ -50,7 +50,7 @@ struct Fixed(&'static [u8]);
 
 impl Http for Fixed {
     fn send(&self, _: &Request) -> Result<Response, FetchError> {
-        Ok(Response { status: 200, content_type: None, body: self.0.to_vec() })
+        Ok(Response { status: 200, content_type: None, retry_after: None, body: self.0.to_vec() })
     }
 }
 
@@ -198,10 +198,21 @@ fn an_answer_is_read_up_to_what_its_request_takes() {
 }
 
 #[test]
+fn how_long_a_service_asks_to_be_left_alone_is_heard_in_seconds() {
+    let asked = |answer: &str| Web::new().send(&Request::get(answering(answer.as_bytes().to_vec()))).unwrap();
+    let busy = asked("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 9\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!((busy.status, busy.retry_after), (429, Some(Duration::from_secs(9))));
+    let unsaid = asked("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!(unsaid.retry_after, None);
+    assert_eq!(seconds(" 120 "), Some(Duration::from_secs(120)));
+    assert_eq!(seconds("Wed, 23 Dec 2026 07:28:00 GMT"), None, "a date");
+}
+
+#[test]
 fn a_refusal_whose_words_break_off_is_still_a_refusal() {
     let broken = b"HTTP/1.1 413 Too Large\r\nContent-Length: 500\r\n\r\n{\"error\":".to_vec();
     let refused = Web::new().send(&Request::get(answering(broken)));
-    assert_eq!(refused, Ok(Response { status: 413, content_type: None, body: Vec::new() }));
+    assert_eq!(refused, Ok(Response { status: 413, content_type: None, retry_after: None, body: Vec::new() }));
     let broken = b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{".to_vec();
     let answered = Web::new().send(&Request::get(answering(broken)));
     assert!(matches!(answered, Err(FetchError::Unanswered(_))), "{answered:?}");

@@ -26,7 +26,7 @@ pub struct Seen {
 
 impl MailStore {
     /// The mailboxes `messages`, whose rows show `rows` whole, can be moved to together at `now`, in
-    /// sidebar order: their account's that take moved mail ([`MailboxRole::takes_moved_mail`]), but
+    /// sidebar order: their account's that take moved mail ([`Mailbox::takes_moved_mail`]), but
     /// not one every message is in already, nor one that would change nothing, as archiving does to
     /// what the person sent. None when they are of more than one account, as each is moved among its
     /// own account's mailboxes, or when there are none.
@@ -239,7 +239,7 @@ fn identity(message: &Message) -> Option<String> {
 /// Whether `mailbox` takes `messages` moved together: it is of the account of each, takes moved mail
 /// and doesn't hold them all already.
 fn takes(mailbox: &Mailbox, messages: &[&Message]) -> bool {
-    mailbox.role.takes_moved_mail()
+    mailbox.takes_moved_mail()
         && messages.iter().all(|message| message.account == mailbox.account)
         && !messages.iter().all(|message| message.mailboxes.contains(&mailbox.id))
 }

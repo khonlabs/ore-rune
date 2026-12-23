@@ -6,7 +6,7 @@ use ore_core::{OutgoingAttachment, RemoteMailboxId, SyncCursor, SyncScope, SyncS
 use super::*;
 use crate::Session;
 use crate::graph::GraphSession;
-use crate::graph::reading::FIRST_READ;
+use crate::graph::cursor::FIRST_READ;
 use crate::graph::testing::{Graph, account, message, note};
 
 const INBOX: &str = "f-inbox";
@@ -66,10 +66,11 @@ fn asking(input: &str, area: SearchArea) -> ServerSearch {
     }
 }
 
-/// One page of `search`: each part found, and where the page ended.
+/// One page of `search` in the mailboxes `session` lists: each part found, and where the page ended.
 fn search(session: &mut GraphSession, search: &ServerSearch) -> (Vec<SearchHits>, SearchPage) {
+    let search = ServerSearch { mailboxes: session.mailboxes().unwrap(), ..search.clone() };
     let mut parts = Vec::new();
-    let page = session.search(search, &mut |part| parts.push(part)).expect("Outlook answers");
+    let page = session.search(&search, &mut |part| parts.push(part)).expect("Outlook answers");
     (parts, page)
 }
 
@@ -241,33 +242,39 @@ fn hits_ore_holds_cost_nothing_and_mail_older_than_sync_read_is_listed() {
     assert_eq!(page.next, None);
 }
 
+/// Whether it came since, or was moved there or passed over, only sync can say: here it is mail that is
+/// there, and would be missing.
 #[test]
-fn new_mail_ore_lacks_is_left_to_sync() {
+fn mail_ore_lacks_of_what_sync_has_read_is_found_too() {
     let (graph, ids) = invoices(2);
     let mut session = account(&graph).session();
     let (known, cursors) = synced(&mut session, &[INBOX]);
     let arrived = graph.put(&message("ploy@example.com", "Invoice 9", "invoice-9@example.com"), INBOX, at(9_000));
-    graph.move_to(&ids[0], "f-archive");
-    // Archive isn't synced yet: what is there is listed.
     let asked = ServerSearch { known, cursors, ..asking("invoice", SearchArea::AllMail) };
 
     let (parts, _) = search(&mut session, &asked);
 
-    assert_eq!(parts[0].hits, references(&[&ids[1], &ids[0]]), "{arrived} left to sync");
-    assert!(listed(&parts[0]).is_empty());
+    assert_eq!(parts[0].hits, references(&[&arrived, &ids[1], &ids[0]]));
+    assert_eq!(listed(&parts[0]), ["Invoice 9"]);
 }
 
+/// The worker that searches keeps its session: the folders are those the search was asked with.
 #[test]
-fn under_a_cursor_this_session_didnt_write_nothing_is_listed_until_sync_reads_anew() {
-    let (graph, _) = invoices(2);
+fn mail_in_a_folder_made_after_the_first_search_is_found_and_in_one_deleted_isnt() {
+    let (graph, ids) = invoices(3);
+    graph.folder("f-old", "Old", "f-msgfolderroot");
+    graph.move_to(&ids[0], "f-old");
     let mut session = account(&graph).session();
-    let mut asked = asking("invoice", SearchArea::AllMail);
-    asked.cursors.insert(SyncScope::Mailbox(RemoteMailboxId::new(INBOX)), SyncCursor::new("imap1:9:9"));
+    let all = |session: &mut GraphSession| {
+        let (parts, _) = search(session, &asking("invoice", SearchArea::AllMail));
+        parts[0].hits.clone()
+    };
+    assert_eq!(all(&mut session), references(&[&ids[2], &ids[1], &ids[0]]));
 
-    let (parts, page) = search(&mut session, &asked);
-
-    assert!(parts.is_empty());
-    assert_eq!(page, SearchPage::default());
+    graph.folder("f-paid", "Paid", "f-msgfolderroot");
+    graph.move_to(&ids[1], "f-paid");
+    graph.move_folder("f-old", "f-deleteditems");
+    assert_eq!(all(&mut session), references(&[&ids[2], &ids[1]]), "Deleted Items left out, with what is in it");
 }
 
 #[test]

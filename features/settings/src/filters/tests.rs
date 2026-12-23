@@ -1,6 +1,6 @@
 use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::fixture::{PERSONAL, RECEIPTS, WORK};
-use ore_core::{AccountEdit, AccountId, MailboxId};
+use ore_core::{AccountEdit, AccountId, Discarded, MailboxId, MailboxRole, RemoteMailbox, RemoteMailboxId};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use crate::SettingsHost;
@@ -111,6 +111,41 @@ fn a_filter_whose_label_went_says_so_until_it_is_edited() {
     settle(&mut rt);
     let kept = Filter { actions: Actions { label: None, ..news().actions }, ..news() };
     assert_eq!(filters(&rt, PERSONAL), [kept], "as the dialog showed it");
+}
+
+#[test]
+fn a_folder_thrown_away_is_offered_to_the_filter_that_files_there_alone() {
+    let mut rt = account(PERSONAL);
+    let folder = |name: &str| RemoteMailbox::new(RemoteMailboxId::new(name), MailboxRole::Custom, name);
+    let inbox = RemoteMailbox::new(RemoteMailboxId::new("INBOX"), MailboxRole::Inbox, "Inbox");
+    let listed = vec![inbox, folder("Bills"), folder("Old").lying_in(Some(Discarded::Trash))];
+    rt.update(move |host, _| host.store.replace_mailboxes(PERSONAL, listed).unwrap());
+    let id = |name: &str| rt.state.store.mailbox_named(PERSONAL, &RemoteMailboxId::new(name)).unwrap().id;
+    let (bills, old) = (id("Bills"), id("Old"));
+    let there = Filter { actions: Actions { label: Some(old), ..news().actions }, ..news() };
+    let filter = there.clone();
+    rt.update(move |host, _| host.edit_account(PERSONAL, AccountEdit::Filters(vec![filter])));
+    settle(&mut rt);
+    let offered = |rt: &mut Runtime<Host>| {
+        rt.click("settings-filter-label-trigger");
+        settle(rt);
+        [bills, old].map(|folder| shown(rt, &format!("settings-filter-label-option-{}", folder.0)))
+    };
+
+    press(&mut rt, "settings-filter-create");
+    assert_eq!(offered(&mut rt), [true, false]);
+    rt.click(&format!("settings-filter-label-option-{}", bills.0));
+    settle(&mut rt);
+    rt.click("settings-filter-cancel");
+    settle(&mut rt);
+
+    press(&mut rt, "settings-filter-0-edit");
+    assert_eq!(offered(&mut rt), [true, true]);
+    rt.click(&format!("settings-filter-label-option-{}", old.0));
+    settle(&mut rt);
+    rt.click("settings-filter-keep");
+    settle(&mut rt);
+    assert_eq!(filters(&rt, PERSONAL), [there], "kept as it was");
 }
 
 #[test]

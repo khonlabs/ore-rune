@@ -199,6 +199,12 @@ impl Stamp {
     pub fn message_id(self, from: &str) -> String {
         format!("{:032x}@{}", self.unique, id_domain(&ascii_domain(&addr_spec(from))))
     }
+
+    /// The stamp of the `tries`th try at uploading the save of a draft stamped so, for the copy each may
+    /// leave on the server to have a Message-ID of its own.
+    pub(crate) fn of_try(self, tries: u32) -> Self {
+        Self { unique: self.unique.wrapping_add(tries.saturating_sub(1).into()), ..self }
+    }
 }
 
 /// The domain of a Message-ID: the sender's, when it is a plain ASCII host name.

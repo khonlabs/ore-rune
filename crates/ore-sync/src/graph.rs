@@ -4,44 +4,51 @@
 //!
 //! Each folder is a mailbox ([`folders`]), read by itself: a message is in one folder at a time,
 //! under an id that outlives its moves. A folder's newest mail is listed first, and what changes in
-//! it read in rounds of Graph's delta after ([`reading`]). A change sets a message's flags and moves
-//! it ([`changing`]). Graph keeps drafts and sends mail from its RFC 5322 source, filing what it
-//! sends in Sent; a message larger than a request carries goes as a draft, its files added one at
-//! a time ([`attaching`]), the large ones in pieces ([`uploading`]). A search is in KQL
+//! it read in rounds of Graph's delta after ([`reading`]), as far as its cursor says ([`cursor`]).
+//! How all the mail stands is listed whole now and then ([`surveying`]). A change sets a message's flags and moves
+//! it ([`changing`]). Graph makes drafts from their RFC 5322 source ([`making`]), what a request can't
+//! carry with it added one file at a time ([`attaching`]), the large ones in pieces ([`uploading`]).
+//! Mail goes as a draft it is asked to send, which it files in Sent ([`sending`]). A search is in KQL
 //! ([`searching`]); the rest of a conversation is listed by the id Graph files it under
 //! ([`threads`]). Every request carries the account's access token ([`api`]), and those for many
 //! messages go in batches ([`batch`]). Graph says what changes only by calling a web address, which
-//! a desktop app has none of: the account's watch asks how many messages each folder holds instead,
-//! every so often ([`watching`]).
+//! a desktop app has none of: the account's watch asks instead, every so often ([`watching`]).
 
 mod api;
 mod attaching;
 mod batch;
 mod changing;
+mod cursor;
+mod drafts;
 mod folders;
+mod gate;
+mod making;
 mod messages;
 mod reading;
 mod searching;
+mod sending;
+mod surveying;
 #[cfg(test)]
 pub(crate) mod testing;
 mod threads;
 mod uploading;
+mod verdict;
 mod watching;
 
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, Secret, ServerError,
-    ServerSearch, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, Left, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
+    Secret, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
 use ore_oauth::{AccessTokens, Client, Identity};
 
 use crate::session::mailbox_scopes;
-use crate::{SendError, Session, Timer, Transport};
+use crate::{Answered, Prepared, SendError, Session, Settled, Timer, Transport, Unfinished};
 use api::Api;
-use folders::Folders;
+use folders::Cabinet;
 pub use watching::GraphWatch;
 
 /// Microsoft's page people sign in on, for work, school and personal accounts alike.
@@ -57,6 +64,7 @@ const SCOPES: [&str; 5] = ["openid", "offline_access", "User.Read", "Mail.ReadWr
 /// Ore from their account's app permissions.
 pub fn client(id: String) -> Client {
     Client {
+        service: "Microsoft",
         authorize: AUTHORIZE.to_owned(),
         token: TOKEN.to_owned(),
         revoke: None,
@@ -74,22 +82,23 @@ pub fn who(http: &dyn Http, access: &Secret) -> Result<Identity, ServerError> {
 }
 
 /// An account kept on Outlook: what its sessions, transport and watch ask Graph through, carrying
-/// one access token between them.
+/// one access token between them and going by one listing of its folders.
 #[derive(Clone)]
 pub struct GraphAccount {
     api: Api,
+    cabinet: Cabinet,
 }
 
 impl GraphAccount {
     /// The account whose requests go through `http` with the access tokens `tokens` hands out,
     /// waiting by `timer` where Outlook needs a moment.
     pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>) -> Self {
-        Self { api: Api::new(http, tokens, timer) }
+        Self { api: Api::new(http, tokens, timer), cabinet: Cabinet::default() }
     }
 
     /// A session with the account. Making one does no work: it asks Graph with its first call.
     pub fn session(&self) -> GraphSession {
-        GraphSession { api: self.api.clone(), folders: None }
+        GraphSession { api: self.api.clone(), cabinet: self.cabinet.clone() }
     }
 
     /// What sends the account's mail.
@@ -100,26 +109,14 @@ impl GraphAccount {
     /// A watch of the account, which tells of each folder whose mail changed while it watched.
     /// Making one does no work: it asks Graph as it starts.
     pub fn watch(&self) -> GraphWatch {
-        GraphWatch::new(self.api.clone())
+        GraphWatch::new(&self.api, self.cabinet.clone())
     }
 }
 
 /// A session with an Outlook account.
 pub struct GraphSession {
     api: Api,
-    /// The folders Graph listed last, read when first needed: mail filed in one it didn't list is
-    /// none Ore shows. Read again with the mailboxes.
-    folders: Option<Folders>,
-}
-
-impl GraphSession {
-    fn folders(&mut self) -> Result<&Folders, ServerError> {
-        let folders = match self.folders.take() {
-            Some(folders) => folders,
-            None => folders::list(&self.api)?,
-        };
-        Ok(self.folders.insert(folders))
-    }
+    cabinet: Cabinet,
 }
 
 /// The folder `scope` is, the scope a Graph session reads by.
@@ -132,10 +129,7 @@ fn folder(scope: &SyncScope) -> Result<&RemoteMailboxId, ServerError> {
 
 impl Session for GraphSession {
     fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
-        let folders = folders::list(&self.api)?;
-        let mailboxes = folders.mailboxes.clone();
-        self.folders = Some(folders);
-        Ok(mailboxes)
+        Ok(self.cabinet.list(&self.api)?.mailboxes.clone())
     }
 
     fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
@@ -143,26 +137,27 @@ impl Session for GraphSession {
     }
 
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
-        let api = self.api.clone();
-        reading::sync(&api, self.folders()?, folder(scope)?, state)
+        reading::sync(&self.api, &self.cabinet, folder(scope)?, state)
     }
 
     fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
-        let api = self.api.clone();
-        reading::older(&api, self.folders()?, folder(scope)?, state)
+        reading::older(&self.api, &self.cabinet, folder(scope)?, state)
     }
 
-    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    fn perform(&mut self, call: &Call) -> Answered {
         changing::perform(&self.api, call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         changing::save_draft(&self.api, save, message)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
-        let api = self.api.clone();
-        Ok(vec![reading::refetch(&api, self.folders()?, references)?])
+        reading::refetch(&self.api.in_background(), &self.cabinet, references)
+    }
+
+    fn survey(&mut self, state: &SyncState) -> Result<Option<Survey>, ServerError> {
+        surveying::survey(&self.api.in_background(), &self.cabinet, state).map(Some)
     }
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
@@ -170,13 +165,11 @@ impl Session for GraphSession {
     }
 
     fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
-        let api = self.api.clone();
-        searching::search(&api, self.folders()?, search, found)
+        searching::search(&self.api, search, found)
     }
 
     fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
-        let api = self.api.clone();
-        threads::search_thread(&api, self.folders()?, thread)
+        threads::search_thread(&self.api, thread)
     }
 }
 
@@ -187,12 +180,35 @@ pub struct GraphTransport {
 
 impl Transport for GraphTransport {
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-        changing::send(&self.api, message)
+        let prepared = self.prepare(message, &Left::Unnamed).map_err(|unfinished| unfinished.why)?;
+        match prepared {
+            Prepared::Draft(draft) => {
+                self.send_draft(&draft).map_err(|unfinished| unfinished.why)?;
+                Ok(Some(draft))
+            }
+            Prepared::Went(receipt) => Ok(receipt.kept_as),
+        }
     }
 
     fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
         // Outlook filed the copy in Sent as it sent the message: there is nothing left to file.
         Ok(())
+    }
+
+    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+        sending::prepare(&self.api, message, left)
+    }
+
+    fn send_draft(&mut self, draft: &RemoteRef) -> Result<(), Unfinished> {
+        sending::send(&self.api, draft)
+    }
+
+    fn settle(&mut self, draft: &RemoteRef, message_id: &str) -> Result<Settled, ServerError> {
+        sending::settle(&self.api, draft, message_id)
+    }
+
+    fn clear(&mut self, left: &Left, message_id: &str) -> Result<(), ServerError> {
+        sending::clear(&self.api, left, message_id).map(drop)
     }
 }
 

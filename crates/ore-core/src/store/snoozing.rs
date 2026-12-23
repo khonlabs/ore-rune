@@ -3,14 +3,16 @@
 //! an [`Action::Snooze`] like any triage, so the server hears of it as an archive and ⌘Z takes it
 //! back; the time to come back is kept here, on this computer, and comes when Ore is open then, or
 //! as soon as it opens after. Any other triage of a snoozed message ends its snooze: the person put
-//! it somewhere themselves. So does its server saying it is back in the inbox or thrown away, put
-//! there elsewhere.
+//! it somewhere themselves. So does its server saying it is back in the inbox, thrown away, or in
+//! another folder than the one it was set aside in, put there elsewhere.
 
 use std::collections::HashMap;
 
 use jiff::Timestamp;
 
-use crate::{Action, MailIntent, MailStore, MailboxRole, Message, MessageId, StoreError, ThreadId};
+use crate::{
+    Action, MailIntent, MailStore, MailboxId, MailboxRole, Message, MessageId, Organization, StoreError, ThreadId,
+};
 
 impl MailStore {
     /// When message `id` comes back to its inbox, while it is snoozed.
@@ -99,6 +101,24 @@ impl MailStore {
             return;
         }
         if let Some(thread) = self.message(id).filter(filed).map(|message| message.thread) {
+            self.set_snooze(id, None);
+            self.forget_snoozed(thread);
+        }
+    }
+
+    /// Ends message `id`'s snooze once its server has it in another folder than `had`, and it shows
+    /// there, out of Archive, where snoozing puts it: filed elsewhere, as filing it here does. A label
+    /// put on mail or taken off leaves it set aside.
+    pub(super) fn end_snooze_if_refiled(&mut self, id: MessageId, had: &[MailboxId]) {
+        if !self.snoozes.contains_key(&id) || self.servers.copy(id).is_none_or(|copy| copy.mailboxes == had) {
+            return;
+        }
+        let elsewhere = |message: &&Message| {
+            let account = self.account(message.account);
+            account.is_some_and(|account| account.organization == Organization::Folders)
+                && !self.lies_in(message, MailboxRole::Archive)
+        };
+        if let Some(thread) = self.message(id).filter(elsewhere).map(|message| message.thread) {
             self.set_snooze(id, None);
             self.forget_snoozed(thread);
         }

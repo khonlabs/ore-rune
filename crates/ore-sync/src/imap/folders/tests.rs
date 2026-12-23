@@ -147,6 +147,32 @@ fn folders_take_their_levels_and_names_decoded() {
 }
 
 #[test]
+fn a_folder_under_the_trash_or_junk_lies_in_it() {
+    let listed = mailboxes(vec![
+        item(&[], "INBOX"),
+        item(&["\\Trash"], "Bin"),
+        item(&["\\Junk"], "Spam"),
+        item(&["\\Sent"], "Sent"),
+        item(&[], "Bin/Old/2025"),
+        item(&[], "Spam/Lists"),
+        item(&[], "Sent/Work"),
+        item(&[], "Binders"),
+    ])
+    .unwrap();
+    let within: Vec<_> = listed.iter().map(|mailbox| (mailbox.id.as_str(), mailbox.within)).collect();
+    assert_eq!(
+        within[4..],
+        [
+            ("Bin/Old/2025", Some(Discarded::Trash)),
+            ("Spam/Lists", Some(Discarded::Junk)),
+            ("Sent/Work", None),
+            ("Binders", None),
+        ]
+    );
+    assert!(within[..4].iter().all(|(_, within)| within.is_none()), "{within:?}");
+}
+
+#[test]
 fn mailboxes_that_hold_no_mail_are_left_out() {
     let listed = mailboxes(vec![
         item(&[], "INBOX"),

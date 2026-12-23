@@ -75,17 +75,18 @@ pub(super) fn key(message_ids: &[String]) -> Option<SearchKey> {
     Some(keys.fold(last, |later, key| SearchKey::Or(Box::new(key), Box::new(later))))
 }
 
-/// The mailboxes sync reads but Trash and Junk, in the order it reads them.
+/// The mailboxes sync reads but Trash and Junk, and the folders there, in the order it reads them.
 fn searched(thread: &ThreadSearch) -> Vec<RemoteMailboxId> {
-    let discarded =
-        |id: &RemoteMailboxId| thread.mailboxes.iter().any(|mailbox| mailbox.id == *id && mailbox.role.is_discarded());
+    let is_kept = |id: &RemoteMailboxId| {
+        thread.mailboxes.iter().any(|mailbox| mailbox.id == *id && mailbox.discarded().is_none())
+    };
     mailbox_scopes(&thread.mailboxes)
         .into_iter()
         .filter_map(|scope| match scope {
             SyncScope::Mailbox(mailbox) => Some(mailbox),
             SyncScope::Account => None,
         })
-        .filter(|mailbox| !discarded(mailbox))
+        .filter(is_kept)
         .collect()
 }
 

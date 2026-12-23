@@ -12,7 +12,7 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
 
 - **domain (`ore_core::server_search`)** — `ServerSearch` = หน้าหนึ่งที่ขอ session ของ account: query, `SearchArea` (`AllMail`
   ไม่รวม Trash/Junk | `Anywhere` | `Mailboxes(ids)`), mailbox ของ account, cursor ของ sync ทุก scope (เมลบน server ที่เลยตรงนั้นคือ
-  เมลใหม่ ของ sync ที่จะนำมา — การค้นไม่แตะ), `known` (ชื่อเมลที่ Ore มี: hit พวกนี้ฟรี ไม่ list ซ้ำ), `after` (หน้าก่อนจบที่ไหน),
+  เมลใหม่: การค้นปล่อยให้ sync เว้นแต่ sync ของ server นั้นบอกได้ทีหลังว่าฉบับที่มีอยู่แล้วเพิ่งมา — `came`: Gmail, Outlook), `known` (ชื่อเมลที่ Ore มี: hit พวกนี้ฟรี ไม่ list ซ้ำ), `after` (หน้าก่อนจบที่ไหน),
   `limit` (`PAGE` = 25 hit ใหม่ต่อ part), `now` + `tz` ของวันที่ใน query
   - session ตอบทีละ part ที่ server ค้นแยกกัน (IMAP: ทีละ mailbox, demo: ทั้ง account) เป็น `SearchHits` (hit ทั้งหมดของ part
     ใหม่สุดก่อน + header ของที่ Ore ไม่มี เป็น change set ที่ไม่มี cursor: ไม่ขยับ scope ไหน และไม่ "มาถึง" — ไม่ notify) แล้วจบหน้า
@@ -30,7 +30,7 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
 (ชื่อหรือ path, ไม่สนตัวพิมพ์, เว้นวรรค `/` `_` พิมพ์เป็น `-` แบบ Gmail); `larger:`/`smaller:` ส่งเป็น bytes
 (IMAP `LARGER`/`SMALLER`, Gmail `larger:`/`smaller:`, Outlook KQL `size:a..b`); store ตัดสินเองเมื่อรู้ขนาด — hit ของ server
 ที่ยังไม่รู้ขนาดผ่าน (`Matcher::admits`), เมลในเครื่องที่ไม่รู้ขนาดมีแค่ขนาดของไฟล์ให้ตัดสิน (ดู [ค้นหา](../mail/search.md));
-คำธรรมดาหาในที่เดียวกับที่ store หา เท่าที่ server ทำได้: Gmail หาในชื่อไฟล์เองอยู่แล้ว, Outlook ต้องขอเพิ่ม (ดู [Outlook](outlook.md)), IMAP `TEXT`
+คำธรรมดาหาในที่เดียวกับที่ store หา เท่าที่ server ทำได้: Gmail หาในชื่อไฟล์เองอยู่แล้ว, Outlook ต้องขอเพิ่ม (ดู [Outlook](outlook-reading.md)), IMAP `TEXT`
 แล้วแต่ server ว่าจะหาใน header ของ part ไหม; None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent`
 ที่ไม่มี Sent บน server หรือ label ที่ไม่มี);
   query ที่ส่งมีเฉพาะสิ่งที่ server นั้นตัดสินได้ (`asked_of`): หมวดเฉพาะ server ที่จัดเมลเอง (`Provider::sorts_mail`: Gmail ทั้งสองทาง),

@@ -82,7 +82,13 @@ fn names(changes: &ChangeSet) -> Vec<&str> {
 }
 
 fn call(work: Work, references: &[&str]) -> Call {
-    Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
+    Call {
+        account: AccountId(1),
+        work,
+        references: references.iter().map(|r| reference(r)).collect(),
+        from: None,
+        tries: 1,
+    }
 }
 
 fn read_and_archive() -> Work {
@@ -152,16 +158,16 @@ fn a_scope_or_cursor_not_its_own_is_refused() {
 fn what_it_is_asked_it_does_to_each_message_it_has() {
     let server = server();
     let mut session = server.session();
-    assert_eq!(session.perform(&call(read_and_archive(), &["m1", "gone"])), Ok(Vec::new()));
+    assert_eq!(session.perform(&call(read_and_archive(), &["m1", "gone"])).renamed(), Ok(Vec::new()));
     let archived = server.message(&reference("m1")).unwrap();
     assert_eq!((archived.mailboxes, archived.flags), (vec![name("Archive")], Flags::SEEN));
 
     let labels = Refile::Labels { add: vec![name("Projects")], remove: vec![name("INBOX")] };
     let relabel = Work::Change(Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(labels) });
-    session.perform(&call(relabel, &["m2"])).unwrap();
+    session.perform(&call(relabel, &["m2"])).renamed().unwrap();
     assert_eq!(server.message(&reference("m2")).unwrap().mailboxes, [name("Projects")]);
 
-    session.perform(&call(Work::DeleteForever, &["m3"])).unwrap();
+    session.perform(&call(Work::DeleteForever, &["m3"])).renamed().unwrap();
     assert_eq!(server.message(&reference("m3")), None);
 }
 
@@ -174,11 +180,14 @@ fn it_refuses_a_mailbox_it_doesnt_list_and_a_message_it_protects() {
         clear: Flags::empty(),
         refile: Some(Refile::To(vec![name("Nowhere")])),
     });
-    assert!(matches!(session.perform(&call(elsewhere, &["m1"])), Err(ServerError::Refused(_))));
+    assert!(matches!(session.perform(&call(elsewhere, &["m1"])).renamed(), Err(ServerError::Refused(_))));
 
     server.protect(reference("m2"));
-    assert!(matches!(session.perform(&call(read_and_archive(), &["m1", "m2"])), Err(ServerError::Refused(_))));
-    assert!(matches!(session.perform(&call(Work::DeleteForever, &["m2"])), Err(ServerError::Refused(_))));
+    assert!(matches!(
+        session.perform(&call(read_and_archive(), &["m1", "m2"])).renamed(),
+        Err(ServerError::Refused(_))
+    ));
+    assert!(matches!(session.perform(&call(Work::DeleteForever, &["m2"])).renamed(), Err(ServerError::Refused(_))));
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::empty(), "nothing done of a refused call");
     assert!(server.message(&reference("m2")).is_some());
 }
@@ -201,7 +210,7 @@ fn while_failing_every_call_meets_the_failure_and_is_counted() {
     server.fail_with(Some(offline.clone()));
     assert_eq!(session.mailboxes(), Err(offline.clone()));
     assert_eq!(session.sync(&SyncScope::Account, &SyncState::default()), Err(offline.clone()));
-    assert_eq!(session.perform(&call(Work::DeleteForever, &["m1"])), Err(offline.clone()));
+    assert_eq!(session.perform(&call(Work::DeleteForever, &["m1"])).renamed(), Err(offline.clone()));
     assert_eq!(session.refetch(&[reference("m1")]), Err(offline));
     assert!(server.message(&reference("m1")).is_some());
     assert_eq!(server.calls(), 4);
@@ -233,7 +242,7 @@ fn it_gives_each_message_whole_as_it_was_put_until_it_is_deleted() {
     assert_eq!(session.source(&reference("m4")).unwrap(), b"Subject: About m4\r\n\r\nHello.\r\n");
     assert_eq!(session.source(&reference("m1")).unwrap(), b"", "put without a source");
 
-    session.perform(&call(read_and_archive(), &["m4"])).unwrap();
+    session.perform(&call(read_and_archive(), &["m4"])).renamed().unwrap();
     assert_eq!(session.source(&reference("m4")).unwrap(), b"Subject: About m4\r\n\r\nHello.\r\n", "filed elsewhere");
 
     server.delete(&reference("m4"));
@@ -404,7 +413,10 @@ fn drafts_listing() -> Vec<RemoteMailbox> {
 
 /// `save` as the worker uploads it.
 fn upload(server: &DemoServer, save: &DraftSave) -> Result<RemoteRef, ServerError> {
-    server.session().save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp))
+    server
+        .session()
+        .save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp))
+        .map(|copy| copy.reference)
 }
 
 #[test]

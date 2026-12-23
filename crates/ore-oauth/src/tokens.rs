@@ -9,6 +9,7 @@ use ore_core::{Secret, ServerError};
 use ore_net::{FetchError, Http, Request, Response};
 use serde::Deserialize;
 
+use crate::refusal::Refusal;
 use crate::{Authorization, Client, form};
 
 /// How long an access token lasts when the server doesn't say.
@@ -72,7 +73,7 @@ pub fn revoke(http: &dyn Http, client: &Client, token: &Secret) -> Result<(), Se
     match response.status {
         // 400: already ended, or never was.
         200..=299 | 400 => Ok(()),
-        status => Err(refusal(status, None)),
+        status => Err(refusal(client.service, status, None)),
     }
 }
 
@@ -86,7 +87,7 @@ fn ask(http: &dyn Http, client: &Client, pairs: &[(&str, &str)]) -> Result<Token
     let request = Request::post(&client.token)
         .header("Accept", "application/json")
         .body("application/x-www-form-urlencoded", form::encode(&pairs));
-    read(&http.send(&request).map_err(unreachable)?)
+    read(client.service, &http.send(&request).map_err(unreachable)?)
 }
 
 #[derive(Deserialize)]
@@ -96,19 +97,27 @@ struct Answer {
     refresh_token: Option<String>,
     id_token: Option<String>,
     error: Option<String>,
-    error_description: Option<String>,
+    /// Microsoft's: what the refusal comes to, where `error` says too little.
+    suberror: Option<String>,
 }
 
-/// The tokens in a token server's `response`, or what its refusal means. An answer with no token in
-/// it is none of the server's, or none Ore can use: no token for now.
-pub(crate) fn read(response: &Response) -> Result<Tokens, ServerError> {
+impl Answer {
+    /// Why the server turned down what it was asked, where it says.
+    fn refusal(&self) -> Option<Refusal> {
+        self.error.as_deref().map(|error| Refusal::of(error, self.suberror.as_deref()))
+    }
+}
+
+/// The tokens in the `response` of `service`'s token server, or what its refusal means. An answer
+/// with no token in it is none of the server's, or none Ore can use: no token for now.
+fn read(service: &str, response: &Response) -> Result<Tokens, ServerError> {
     let answer = serde_json::from_slice::<Answer>(&response.body).ok();
     let answer = match answer {
         Some(answer) if response.is_success() => answer,
-        refused => return Err(refusal(response.status, refused.as_ref())),
+        refused => return Err(refusal(service, response.status, refused.as_ref())),
     };
     let Some(access) = answer.access_token else {
-        return Err(ServerError::Unavailable("The sign-in server handed out no access token.".to_owned()));
+        return Err(ServerError::Unavailable(format!("{service}’s sign-in server handed out no access token.")));
     };
     let claims = answer.id_token.as_deref().map(Claims::of).unwrap_or_default();
     Ok(Tokens {
@@ -120,27 +129,19 @@ pub(crate) fn read(response: &Response) -> Result<Tokens, ServerError> {
     })
 }
 
-/// What a token server's refusal means for the account. Without a token nothing can be asked for it,
-/// so each stops everything ([`ServerError::stops_all`]): for the person to sign in again where the
-/// server turned the account down, and for now where it turned down anything else, or what answered
-/// wasn't it at all (a proxy, a network that wants signing in to).
-fn refusal(status: u16, answer: Option<&Answer>) -> ServerError {
-    let error = answer.and_then(|answer| answer.error.as_deref());
-    let why = answer
-        .and_then(|answer| answer.error_description.as_deref())
-        .or(error)
-        .map_or_else(|| format!("The sign-in server answered {status}."), str::to_owned);
-    match (status, error) {
-        // The client Ore is there was turned down, whoever signed in.
-        (_, Some("invalid_client" | "unauthorized_client")) => ServerError::Unavailable(why),
-        // The grant ended (revoked, expired, a password changed), or the service wants the person
-        // back on its page (another factor, new consent): only signing in again moves on.
-        (_, Some("invalid_grant" | "interaction_required" | "consent_required" | "login_required")) => {
-            ServerError::SignInRefused(why)
-        }
-        (401, _) if answer.is_some() => ServerError::SignInRefused(why),
-        (429, _) => ServerError::RateLimited(why),
-        _ => ServerError::Unavailable(why),
+/// What `service`'s token server answering `status` with no token, saying `answer`, means for the
+/// account. Only what the server says why in OAuth's words is about the account
+/// ([`Refusal::stops`]): anything else is the server out of order for now, or not the server at all
+/// (a proxy, a network that wants signing in to).
+fn refusal(service: &str, status: u16, answer: Option<&Answer>) -> ServerError {
+    match (status, answer.and_then(Answer::refusal)) {
+        (429, _) => ServerError::RateLimited(format!("{service} asked Ore to slow down for a while.")),
+        // Failed on its own, with a code none of OAuth's.
+        (500.., Some(Refusal::Misasked)) => Refusal::Busy.stops(service),
+        (_, Some(refusal)) => refusal.stops(service),
+        // An answer of the server's that lets nobody in, without a word why.
+        (401, None) if answer.is_some() => Refusal::Ended.stops(service),
+        (_, None) => ServerError::Unavailable(format!("{service}’s sign-in server answered {status}.")),
     }
 }
 

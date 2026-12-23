@@ -18,14 +18,23 @@ pub trait Keep: Send + Sync {
     /// next trade uses.
     fn read(&self) -> Result<Secret, ServerError>;
 
-    /// Keeps `refresh`, which the service handed out in place of the one kept; never where none is
-    /// kept any more (the account removed while it was traded).
-    fn replace(&self, refresh: &Secret) -> Result<(), ServerError>;
+    /// Keeps `new`, which the service handed out in place of `old`, as one step among whatever else
+    /// changes what is kept: where another is kept by then (the person signed in again while `old`
+    /// was traded), or none (the account was removed), it stays so, and false says so.
+    fn replace(&self, old: &Secret, new: &Secret) -> Result<bool, ServerError>;
 }
 
 /// How long before it runs out an access token is traded for a new one: time for a request that
 /// carries it to arrive.
 const MARGIN: SignedDuration = SignedDuration::from_secs(60);
+
+/// How long a refresh token's refusal stands for whatever else asks with it: time for all that was
+/// under way for the account, which finds its access token run out at about the same moment, to
+/// hear of it from one trade. No longer, as a refusal may pass with nothing new kept (an account
+/// locked for a while, a network its organization lets no one in from): this is over well before
+/// the account's syncing tries again on its own ([`ServerError::pause_after`]), and before the
+/// person can put right what they were told of and get their mail, so either really asks.
+const REFUSAL_STANDS: SignedDuration = SignedDuration::from_secs(5);
 
 /// Hands an account's requests an access token, trading for a new one as needed. Shared by
 /// whatever asks the account's services (its worker, its sending): one trade at a time, which the
@@ -42,9 +51,8 @@ pub struct AccessTokens {
 struct Held {
     /// The access token handed out.
     current: Option<Current>,
-    /// The refresh token the service last turned down for good, and why: traded again only once
-    /// another is kept, so every request fails at once instead of asking the service again.
-    refused: Option<(Secret, ServerError)>,
+    /// The refresh token the service last turned down.
+    refused: Option<Refused>,
 }
 
 /// An access token handed out, with when it runs out and the refresh token it was traded for.
@@ -52,6 +60,21 @@ struct Current {
     access: Secret,
     expires: Timestamp,
     from: Secret,
+}
+
+/// A refresh token the service turned down: why, and when it said so.
+struct Refused {
+    refresh: Secret,
+    why: ServerError,
+    at: Timestamp,
+}
+
+impl Refused {
+    /// Whether it answers for `refresh` at `now` too. A clock set back since says nothing of how
+    /// long ago it was.
+    fn stands(&self, refresh: &Secret, now: Timestamp) -> bool {
+        self.refresh == *refresh && (self.at..self.at + REFUSAL_STANDS).contains(&now)
+    }
 }
 
 impl AccessTokens {
@@ -79,30 +102,32 @@ impl AccessTokens {
         }
         held.current = None;
         let refresh = self.keep.read()?;
-        if let Some((refused, why)) = &held.refused
-            && *refused == refresh
-        {
-            return Err(why.clone());
+        if let Some(refused) = held.refused.as_ref().filter(|refused| refused.stands(&refresh, now)) {
+            return Err(refused.why.clone());
         }
         match tokens::refresh(&*self.http, &self.client, &refresh) {
             Ok(tokens) => {
-                let mut from = refresh;
-                if let Some(replaced) = tokens.refresh.filter(|replaced| *replaced != from) {
-                    // A service that hands out a new refresh token keeps the old one good for a
-                    // while: one that couldn't be kept now is handed out again by a later trade.
-                    if self.keep.replace(&replaced).is_ok() {
-                        from = replaced;
-                    }
-                }
+                let from = match tokens.refresh.filter(|new| *new != refresh) {
+                    None => Some(refresh),
+                    Some(new) => match self.keep.replace(&refresh, &new) {
+                        Ok(true) => Some(new),
+                        // What was traded is no longer what is kept: the token is good for this
+                        // request, and the next goes by what is kept then.
+                        Ok(false) => None,
+                        // A service that hands out a new refresh token keeps the old one good for a
+                        // while: one that couldn't be kept now is handed out again by a later trade.
+                        Err(_) => Some(refresh),
+                    },
+                };
                 held.refused = None;
                 // Dated from before it was asked for, so it is never taken to last longer than it does.
                 let expires = now.saturating_add(tokens.lasts).unwrap_or(now);
-                held.current = Some(Current { access: tokens.access.clone(), expires, from });
+                held.current = from.map(|from| Current { access: tokens.access.clone(), expires, from });
                 Ok(tokens.access)
             }
             Err(error) => {
                 if matches!(error, ServerError::SignInRefused(_)) {
-                    held.refused = Some((refresh, error.clone()));
+                    held.refused = Some(Refused { refresh, why: error.clone(), at: (self.clock)() });
                 }
                 Err(error)
             }

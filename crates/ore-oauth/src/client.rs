@@ -3,6 +3,8 @@
 /// Where a service signs people in and hands out tokens, and Ore's registration with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Client {
+    /// What people know the service as, in what they are told of it: “Google”.
+    pub service: &'static str,
     /// The page the person signs in on.
     pub authorize: String,
     /// Where codes and refresh tokens are traded for tokens.

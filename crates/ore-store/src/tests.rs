@@ -7,10 +7,10 @@ use ore_core::formatting::{Line, Mark, Marked};
 use ore_core::search::BodyIndex;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
-    Directory, Draft, DraftId, DraftVersion, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent,
-    MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider,
-    Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SearchQuery, Security, Server, Servers,
-    Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
+    Directory, Discarded, Draft, DraftId, DraftVersion, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage,
+    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill,
+    Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SearchQuery, Security,
+    Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -61,6 +61,14 @@ const UNDO: &[&str] = &[
     "DROP TABLE stray;",
     "ALTER TABLE message DROP COLUMN files_read;",
     "ALTER TABLE server_copy DROP COLUMN version;",
+    "DROP TABLE leftover; ALTER TABLE outbox DROP COLUMN asked; ALTER TABLE outbox DROP COLUMN looks;
+     ALTER TABLE outbox DROP COLUMN left_name; ALTER TABLE outbox DROP COLUMN left_as;",
+    "ALTER TABLE doomed DROP COLUMN version; ALTER TABLE doomed DROP COLUMN draft_copy; \
+     CREATE TABLE of_draft (account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE, \
+         draft TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (account, draft)) STRICT, WITHOUT ROWID; \
+     INSERT INTO of_draft SELECT account, draft, max(since) FROM stray GROUP BY account, draft; \
+     DROP TABLE stray; ALTER TABLE of_draft RENAME TO stray;",
+    "ALTER TABLE mailbox DROP COLUMN within;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -91,6 +99,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
         sent_copies: changes.sent_copies().cloned().collect(),
+        leftovers: changes.leftovers().cloned().collect(),
         servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
         progress: changes
             .progress()
@@ -98,9 +107,9 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
             .collect(),
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
-        doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), *deletion)).collect(),
+        doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), deletion.clone())).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
-        strays: changes.strays().map(|(account, draft, since)| (account, draft.clone(), since)).collect(),
+        strays: changes.strays().map(|(upload, since)| (upload.clone(), since)).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
         mutes: changes.messages().filter(|m| changes.muted(m.id)).map(|m| m.id).collect(),
@@ -709,7 +718,7 @@ fn what_a_server_said_a_draft_says_reads_back() {
         ..header("D1", "Drafts")
     };
     let mut save = store.claim_saves(HOME, Timestamp::MAX);
-    store.answer_save(&save.remove(0), SaveOutcome::Saved(RemoteRef::new("D1")), Timestamp::UNIX_EPOCH);
+    store.answer_save(&save.remove(0), SaveOutcome::Saved(RemoteRef::new("D1").into()), Timestamp::UNIX_EPOCH);
     store.apply_changes(HOME, ChangeSet { upserts: vec![listed], ..ChangeSet::new(SyncScope::Account) }).unwrap();
     let copy = store.server_copy(id).unwrap();
     assert!(copy.wording.is_some() && copy.version.is_some());
@@ -900,6 +909,8 @@ pub(crate) fn synced() -> MailStore {
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
         RemoteMailbox::new(remote("Trash"), MailboxRole::Trash, "Trash"),
         RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]),
+        RemoteMailbox::nested(remote("Trash/Old"), vec!["Trash".to_owned(), "Old".to_owned()])
+            .lying_in(Some(Discarded::Trash)),
     ];
     store.replace_mailboxes(HOME, listing).unwrap();
     let changes = ChangeSet {
@@ -957,13 +968,14 @@ fn what_a_server_no_longer_holds_leaves_nothing_behind() {
     db.save(&store.take_changes()).unwrap();
     let inbox = RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX");
 
-    let vanished = ChangeSet { vanished: vec![RemoteRef::new("1")], ..ChangeSet::new(SyncScope::Account) };
+    let gone = vec![RemoteRef::new("1"), RemoteRef::new("2")];
+    let vanished = ChangeSet { vanished: gone, ..ChangeSet::new(SyncScope::Account) };
     store.apply_changes(HOME, vanished).unwrap();
     store.replace_mailboxes(HOME, vec![inbox]).unwrap();
     db.save(&store.take_changes()).unwrap();
 
     let loaded = db.load().unwrap();
-    assert!(loaded.messages.is_empty() && loaded.servers.is_empty(), "the folder took its mail along");
+    assert!(loaded.messages.is_empty() && loaded.servers.is_empty());
     let account = Progress {
         cursor: Some(SyncCursor::new("A")),
         reached_end: true,
