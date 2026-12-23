@@ -1,6 +1,6 @@
 use jiff::civil::date;
 use ore_calendar::calendar::CalendarId;
-use ore_calendar::event::EventId;
+use ore_calendar::event::{Event, EventId};
 use ore_calendar::store::EventPage;
 
 use super::*;
@@ -349,7 +349,7 @@ fn an_events_words_are_whole_lines_inside_its_block_however_short_it_is() {
 }
 
 #[test]
-fn a_narrow_block_says_a_whole_time_or_none() {
+fn a_narrow_block_says_a_whole_time_or_none_and_the_rest_to_a_pointer_resting_on_it() {
     let (planned, wednesday) = (event(OWN, "Planning"), date(2026, 12, 9));
     let mut busy = host(Kind::Week);
     let planning = meeting(OWN, "Planning", "2026-12-09T11:00:00Z", "2026-12-09T13:00:00Z");
@@ -358,8 +358,26 @@ fn a_narrow_block_says_a_whole_time_or_none() {
     for (width, time) in [(1280.0, Some("11:00 – 13:00")), (800.0, Some("11:00")), (560.0, None)] {
         rt.set_viewport((width, 700.0), 1.0);
         settle(&mut rt);
-        let within = format!("{}/", element(&rt, &when::event_key_on(&planned, wednesday)).path);
+        let block = element(&rt, &when::event_key_on(&planned, wednesday));
+        let within = format!("{}/", block.path);
         let words = rt.elements().into_iter().filter(|e| e.path.starts_with(&within)).filter_map(|e| e.text);
         assert_eq!(words.skip(1).collect::<Vec<_>>(), time.into_iter().collect::<Vec<_>>(), "in a window {width} wide");
+        let help = (width < 1000.0).then_some("Planning\n11:00 – 13:00");
+        assert_eq!(block.help.as_deref(), help, "in a window {width} wide");
     }
+}
+
+#[test]
+fn a_word_longer_than_a_block_is_wide_goes_on_to_its_next_line() {
+    let mut long = host(Kind::Week);
+    let word = "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamte";
+    let event = Event {
+        location: format!("{word}nzimmer"),
+        ..meeting(OWN, word, "2026-12-12T12:00:00Z", "2026-12-12T18:00:00Z")
+    };
+    long.store.apply_events(EventPage { calendar: OWN, events: vec![event], removed: Vec::new(), listing: None });
+    let rt = window(long);
+    let shown = rt.elements().into_iter().filter(|e| e.text.as_deref().is_some_and(|words| words.starts_with(word)));
+    let lines: Vec<f32> = shown.map(|words| words.text_size.expect("laid out")[1] / 14.0).collect();
+    assert_eq!(lines, [3.0, 2.0], "its title and its place");
 }

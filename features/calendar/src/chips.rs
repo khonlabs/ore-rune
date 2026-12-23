@@ -55,7 +55,8 @@ pub(crate) fn detail_style(kit: &Kit) -> TextStyle {
 }
 
 /// An event in the day and week grids, `size` points, keyed `key`: its title, its time and its
-/// place, as far as the block has room for them. Its first line is keyed [`title_key`].
+/// place, as far as the block has room for them, and to a pointer resting on it when it has none
+/// for much of its title. Its first line is keyed [`title_key`].
 pub(crate) fn block<H: CalendarHost>(
     occurrence: &Occurrence,
     look: &Look,
@@ -65,7 +66,11 @@ pub(crate) fn block<H: CalendarHost>(
     scheme: &Scheme,
     key: &str,
 ) -> El {
-    picks::<H>(block_shape(occurrence, look, size, zone, scheme, key), occurrence, look, store, zone)
+    let mut shape = block_shape(occurrence, look, size, zone, scheme, key);
+    if size[0] < NARROW {
+        shape = shape.help(format!("{}\n{}", look.title, when::start_and_end(&occurrence.time, zone)));
+    }
+    picks::<H>(shape, occurrence, look, store, zone)
 }
 
 /// A [`block`] with nothing to press.
@@ -142,7 +147,7 @@ fn block_text(
         .child(title_text(look, title, ink, title_lines).key(first_key))
         .children(time.map(|time| text(time).font(detail).color(muted).truncate()));
     if !location.is_empty() {
-        lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap().max_lines(place_lines));
+        lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap_anywhere().max_lines(place_lines));
     }
     lines
 }
@@ -151,7 +156,7 @@ fn block_text(
 /// mark before it, struck through when declined.
 pub(crate) fn title_text(look: &Look, style: TextStyle, ink: Color, lines: usize) -> El {
     let mut words = text(look.title.clone()).font(style).color(ink);
-    words = if lines > 1 { words.wrap().max_lines(lines) } else { words.truncate() };
+    words = if lines > 1 { words.wrap_anywhere().max_lines(lines) } else { words.truncate() };
     if look.answer == Answer::Declined {
         words = words.strike(0, look.title.len(), None);
     }
