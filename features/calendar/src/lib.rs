@@ -161,6 +161,8 @@ pub struct CalendarHalf {
     go_to: go_to::GoToDate,
     /// Quick Event's field, under the toolbar's +.
     quick_event: quick_event::QuickEvent,
+    /// The last press on a day of the year, for the next to make a double press with.
+    day_press: Option<year::DayPress>,
     /// Whether the View menu is open, the views folded into it while the header is narrow.
     view_menu: bool,
     /// Where the page drew each event when it was last drawn ([`CalendarHalf::drew`]): the
@@ -201,6 +203,7 @@ impl CalendarHalf {
             search: search::Search::default(),
             go_to: go_to::GoToDate::default(),
             quick_event: quick_event::QuickEvent::default(),
+            day_press: None,
             view_menu: false,
             shown: RefCell::default(),
             notes: Selector::new(),

@@ -69,6 +69,37 @@ fn a_press_on_a_day_lists_it_beside_the_year_and_a_double_press_shows_it() {
 }
 
 #[test]
+fn a_double_press_shows_the_day_pressed_though_its_list_moves_the_months_from_under_the_pointer() {
+    // The last lands where the list opens, over the months of the last column.
+    for day in [date(2026, 1, 15), date(2026, 6, 30), date(2026, 12, 11)] {
+        let mut rt = window(host(Kind::Year));
+        let key = format!("year-{day}");
+        let before = element(&rt, &key).rect;
+        let (x, y) = (before[0] + before[2] / 2.0, before[1] + before[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert_eq!(rt.state.half.browsing().aside(), &Aside::Day(day));
+        assert_ne!(element(&rt, &key).rect, before, "the months made room for the list");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        let browsing = rt.state.half.browsing();
+        assert_eq!((browsing.kind(), browsing.anchor(), browsing.picked()), (Kind::Day, day, None));
+    }
+}
+
+#[test]
+fn a_press_elsewhere_after_one_on_a_day_presses_what_is_there() {
+    let mut rt = window(host(Kind::Year));
+    click(&mut rt, "year-2026-12-11");
+    click(&mut rt, "year-2026-06-15");
+    let browsing = rt.state.half.browsing();
+    assert_eq!((browsing.kind(), browsing.aside()), (Kind::Year, &Aside::Day(date(2026, 6, 15))));
+}
+
+#[test]
 fn a_months_name_shows_the_month() {
     let mut rt = window(host(Kind::Year));
     click(&mut rt, "year-month-2026-03-name");

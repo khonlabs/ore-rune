@@ -2,16 +2,16 @@
 //! weeks under its name with nothing on the days but their numbers: working days in ink, weekends
 //! quieter, the days of the months either side faint, and today in the signal colour. Each day is
 //! shaded by how busy it is, as Apple Calendar's year view can be, while the person chose so
-//! ([`Heat`]). A press on
-//! a day lists its events beside the year, a double press shows the day, and a month's name shows
-//! the month.
+//! ([`Heat`]). A press on a day lists its events beside the year, a double press shows the day
+//! ([`DayPress`]), and a month's name shows the month.
 
 use std::rc::Rc;
 
 use jiff::civil::Date;
 use ore_calendar::grid::{is_weekend, six_weeks};
 use ore_ui::{Scheme, space};
-use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::time::Instant;
+use rune::{El, PointerButton, PointerEvent, PointerPress, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
 use crate::busyness::{Counts, Heat};
 use crate::day::DAY_NUMBER;
@@ -45,6 +45,28 @@ const SMALLEST_NUMBER: f32 = 10.0;
 /// The least a week is tall: a line of the smallest number. A page too short for the year at
 /// that scrolls, rather than crowd its weeks.
 const SMALLEST_WEEK: f32 = SMALLEST_NUMBER * NUMBER_ROOM[1];
+/// How far apart, across or down, two presses may land and still be a double press, in points.
+const DOUBLE_PRESS_SLOP: f32 = 4.0;
+
+/// The last press on a day: where in the window, and when. The day's list opening beside the year
+/// moves its months, so the second press of a double rarely lands on the day again: it is told by
+/// the press before it, not by what is under it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DayPress {
+    day: Date,
+    at: PointerPress,
+    when: Instant,
+}
+
+impl DayPress {
+    /// Whether a press at `next`, now, makes a double press with this one, `interval` seconds
+    /// apart at most.
+    fn doubled_by(&self, next: PointerPress, interval: f64) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() <= DOUBLE_PRESS_SLOP;
+        self.when.elapsed().as_secs_f64() <= interval && near(self.at.x, next.x) && near(self.at.y, next.y)
+    }
+}
+
 
 /// The year page.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
@@ -64,7 +86,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .w_full()
         .h_full()
         .scroll(ScrollSpec::default())
-        .on_layout_any(move |[_, _, width, height], _: &mut Tx| seen.year_size.set(Some([width, height])));
+        .on_layout_any(move |[_, _, width, height], _: &mut Tx| seen.year_size.set(Some([width, height])))
+        .on_any_press(open_doubled::<H>);
     for first in (1..=12).step_by(layout.columns) {
         let mut months_row = row().key(format!("year-row-{first}")).w_full().grow(1.0);
         for month in first..first + layout.columns as i8 {
@@ -240,11 +263,27 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
         .role("button")
         .label(when::weekday_and_date(day))
         .child(circle)
-        .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().list_day(day))
-        .on_double_press(move |host: &mut H| {
+        .on_press(move |host: &mut H, tx: &mut Tx| {
+            let half = host.calendar_half_mut();
+            half.browsing_mut().list_day(day);
+            half.day_press =
+                tx.press_point().map(|point| DayPress { day, at: point.window(), when: rune::time::now() });
+        })
+}
+
+/// Shows the day pressed last once `button`, going down anywhere in the window, makes that a double
+/// press; what is under it is not pressed.
+fn open_doubled<H: CalendarHost>(host: &mut H, button: PointerButton, at: PointerEvent, tx: &mut Tx) {
+    let first = host.calendar_half_mut().day_press.take();
+    let doubled = |first: &DayPress| first.doubled_by(at.window(), tx.double_click_interval());
+    match first.filter(|first| button == PointerButton::Primary && doubled(first)) {
+        Some(DayPress { day, .. }) => {
+            tx.cancel_pointer();
             show(host, Kind::Day);
             host.calendar_half_mut().browsing_mut().go_to(day);
-        })
+        }
+        None => tx.live_only(),
+    }
 }
 
 #[cfg(test)]
