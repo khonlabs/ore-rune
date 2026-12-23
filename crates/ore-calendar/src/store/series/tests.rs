@@ -6,7 +6,7 @@ use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
 use crate::calendar::{AccessRole, Calendar, CalendarId};
-use crate::change::EventChanges;
+use crate::change::{EventChanges, RecurrenceChange};
 use crate::event::{Event, EventId, Series, Status};
 use crate::intent::{CalendarIntent, Change, Scope};
 use crate::recurrence::Recurrence;
@@ -236,6 +236,16 @@ fn a_series_carried_on_keeps_what_was_changed_or_deleted_on_its_own_from_there_o
     assert_eq!(shown(&store), BEFORE);
     send_all(&mut store);
     assert_eq!(shown(&store), BEFORE);
+}
+
+#[test]
+fn a_series_made_to_happen_once_is_the_event_it_was_made_of() {
+    let mut store = store();
+    let once = EventChanges { recurrence: Some(RecurrenceChange::Once), ..EventChanges::default() };
+    change(&mut store, "2027-01-04", Scope::AllEvents, once);
+    assert_eq!(shown(&store), ["Planning 20270104T090000Z"]);
+    send_all(&mut store);
+    assert_eq!(shown(&store), ["Planning 20270104T090000Z"]);
 }
 
 #[test]

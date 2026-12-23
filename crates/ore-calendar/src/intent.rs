@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use jiff::Span;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
@@ -15,6 +16,7 @@ use crate::change::{CalendarListChange, EventChanges, RecurrenceChange};
 use crate::event::{Attendee, Conference, Event, EventId, Person, Response, Series, new_event_id};
 use crate::recurrence::{Recurrence, SeriesMove};
 use crate::request::{RequestId, Work};
+use crate::rule::Frequency;
 use crate::time::{EventTime, InstanceStart};
 
 /// Which instances of a repeating event a change reaches. A single event is changed whole, whatever
@@ -223,18 +225,52 @@ pub fn copy_of(event: &Event, calendar: &Calendar, time: EventTime, random: &mut
 
 /// `changes`, made to one occurrence of `series` (at `occurrence`), as a change to the series: it
 /// moves whole as the occurrence did ([`SeriesMove`]), its time and its recurrence, or, when the
-/// change says itself how the series repeats, the dates that leaves out and adds. `zone` is the one
-/// the series counts in.
+/// change says itself how the series repeats, the dates that leaves out and adds. A series made to
+/// happen once happens when the occurrence does: that is the event the person had before them. `zone`
+/// is the one the series counts in.
 pub fn series_changes(series: &Event, occurrence: &EventTime, changes: EventChanges, zone: &TimeZone) -> EventChanges {
-    let (Some(moved), Series::Recurring(before)) = (&changes.time, &series.series) else { return changes };
-    let by = SeriesMove::new(&series.time, before, occurrence, moved, zone);
-    let recurrence = match changes.recurrence {
-        None => Some(by.recurrence()).filter(|after| after != before).map(RecurrenceChange::Repeats),
-        Some(RecurrenceChange::Repeats(chosen)) => Some(RecurrenceChange::Repeats(by.moving_dates(&chosen))),
-        Some(RecurrenceChange::Once) => Some(RecurrenceChange::Once),
+    let edited = changes.time.as_ref().unwrap_or(occurrence);
+    if changes.recurrence == Some(RecurrenceChange::Once) {
+        return EventChanges { time: Some(edited.clone()), ..changes };
+    }
+    let Series::Recurring(before) = &series.series else { return changes };
+    let by = changes.time.as_ref().map(|moved| SeriesMove::new(&series.time, before, occurrence, moved, zone));
+    let first = by.as_ref().map_or(&series.time, SeriesMove::time);
+    let (time, recurrence) = match &changes.recurrence {
+        Some(RecurrenceChange::Repeats(chosen)) => {
+            let recurrence = by.as_ref().map_or_else(|| chosen.clone(), |by| by.moving_dates(chosen));
+            (starting_in_step(first, &recurrence, edited, zone), recurrence)
+        }
+        _ => (first.clone(), by.as_ref().map_or_else(|| before.clone(), SeriesMove::recurrence)),
     };
-    let time = Some(by.time().clone()).filter(|time| *time != series.time);
+    let time = Some(time).filter(|time| *time != series.time);
+    let recurrence = (recurrence != *before).then_some(RecurrenceChange::Repeats(recurrence));
     EventChanges { time, recurrence, ..changes }
+}
+
+/// When a series at `time` starts so that `chosen`, a repeat picked for its occurrence at `edited`,
+/// puts an event there: every other week from the first Monday passes the second one by, the one the
+/// person said it of. As it is when it does already, or nothing makes it.
+fn starting_in_step(time: &EventTime, chosen: &Recurrence, edited: &EventTime, zone: &TimeZone) -> EventTime {
+    let zone = &time.zone().unwrap_or_else(|| zone.clone());
+    let puts_one_there = |time: &EventTime| {
+        let series = Series::Recurring(chosen.clone());
+        Event { series, ..Event::new(CalendarId::default(), "", time.clone()) }.makes(edited.instance_start(), zone)
+    };
+    let parsed = chosen.parsed(time.is_all_day(), zone);
+    let Some(rule) = parsed.editable_rule().filter(|_| !puts_one_there(time)) else { return time.clone() };
+    let first = time.first_day(zone);
+    let later = (1..i64::from(rule.interval)).find_map(|steps| {
+        let span = match rule.frequency {
+            Frequency::Daily => Span::new().try_days(steps),
+            Frequency::Weekly => Span::new().try_weeks(steps),
+            Frequency::Monthly => Span::new().try_months(steps),
+            Frequency::Yearly => Span::new().try_years(steps),
+        };
+        let start = rule.picked_dates(first.checked_add(span.ok()?).ok()?).next()?;
+        Some(time.moved_to(InstanceStart::Day(start), zone)).filter(puts_one_there)
+    });
+    later.unwrap_or_else(|| time.clone())
 }
 
 /// The series `series` carried on from its instance at `at` by `recurrence`, the lines that carry

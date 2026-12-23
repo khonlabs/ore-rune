@@ -118,6 +118,44 @@ fn a_series_whose_days_stay_moves_on_the_clock_alone() {
     assert!(dropped("2026-12-16T02:00:00Z").is_empty(), "and there is nothing to change");
 }
 
+/// The changes to all of `series`' events that `changes`, made to its occurrence at `from`, make.
+fn changed(series: &Event, from: &str, changes: EventChanges) -> EventChanges {
+    let occurrence = series.time.moved_to(InstanceStart::At(at(from)), &bangkok());
+    series_changes(series, &occurrence, changes, &bangkok())
+}
+
+fn repeating(rule: &str) -> RecurrenceChange {
+    RecurrenceChange::Repeats(Recurrence::of(&rule.parse().unwrap()))
+}
+
+fn an_hour_from(start: &str) -> EventTime {
+    let start = at(start);
+    EventTime::timed(start, start + jiff::SignedDuration::from_hours(1), Some("Asia/Bangkok"))
+}
+
+#[test]
+fn a_series_made_to_happen_once_happens_when_the_occurrence_it_was_said_of_does() {
+    let series = mondays("FREQ=WEEKLY;BYDAY=MO");
+    let once = EventChanges { recurrence: Some(RecurrenceChange::Once), ..EventChanges::default() };
+    let made = changed(&series, "2026-12-21T02:00:00Z", once.clone());
+    assert_eq!(made.time, Some(an_hour_from("2026-12-21T02:00:00Z")));
+    let later = EventChanges { time: Some(an_hour_from("2026-12-21T05:00:00Z")), ..once };
+    assert_eq!(changed(&series, "2026-12-21T02:00:00Z", later).time, Some(an_hour_from("2026-12-21T05:00:00Z")));
+}
+
+#[test]
+fn a_repeat_picked_for_an_occurrence_puts_an_event_there() {
+    let series = mondays("FREQ=WEEKLY;BYDAY=MO");
+    let repeats = |rule| EventChanges { recurrence: Some(repeating(rule)), ..EventChanges::default() };
+    let first = |from, rule| changed(&series, from, repeats(rule)).time;
+    let every_other = "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO";
+    assert_eq!(first("2026-12-21T02:00:00Z", every_other), None, "every other Monday from the first is there");
+    let second = Some(an_hour_from("2026-12-14T02:00:00Z"));
+    assert_eq!(first("2026-12-14T02:00:00Z", every_other), second, "from the second on");
+    assert_eq!(first("2026-12-28T02:00:00Z", every_other), second);
+    assert_eq!(first("2026-12-28T02:00:00Z", "FREQ=WEEKLY;COUNT=2;BYDAY=MO"), None, "it is said to end before");
+}
+
 #[test]
 fn a_series_carried_on_starts_where_the_series_put_the_instance_it_carries_on_from() {
     let series = mondays("FREQ=WEEKLY");
