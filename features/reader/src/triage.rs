@@ -5,9 +5,10 @@
 
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, on_mac};
-use ore_ui::{Scheme, format, icons, space, widgets};
+use ore_ui::widgets::{self, Answer, Confirm};
+use ore_ui::{Scheme, format, icons, space};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, icon, row};
-use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing, whole_rows};
 
@@ -478,9 +479,7 @@ pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec
     }
 }
 
-/// Whether to delete `messages` for good. Keeping them is the default: Cancel is the emphasised
-/// button, where a dialog's default goes, and Return presses it. Only a deliberate press of
-/// Delete Forever deletes.
+/// Whether to delete `messages` for good.
 fn delete_dialog<H: ReaderHost>(messages: &[&Message], k: &Kit, layer: &mut Vec<El>) {
     let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
     let (title, detail) = match messages {
@@ -493,31 +492,20 @@ fn delete_dialog<H: ReaderHost>(messages: &[&Message], k: &Kit, layer: &mut Vec<
             "They will be gone for good. This can’t be undone.".to_owned(),
         ),
     };
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new("Delete Forever")
-                .variant(ButtonVariant::Danger)
-                .on_press(move |host: &mut H, tx: &mut Tx| delete_forever(host, &ids, tx))
-                .build(k)
-                .key("reader-delete-confirm"),
-        )
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Submit)
-                .on_press(dismiss::<H>)
-                .build(k)
-                .key("reader-delete-cancel")
-                .default_button()
-                .autofocus(),
-        );
-    Dialog::new("reader-delete", title)
-        .child(widgets::dialog_text(k, detail))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close(dismiss::<H>)
-        .build(k, layer);
+    Confirm {
+        key: "reader-delete",
+        title,
+        body: Some(widgets::dialog_text(k, detail)),
+        go: Answer { says: "Delete Forever", key: "reader-delete-confirm", variant: ButtonVariant::Danger },
+        stay: Answer { says: "Cancel", key: "reader-delete-cancel", variant: ButtonVariant::Submit },
+        stay_first: false,
+    }
+    .build(
+        k,
+        move |host: &mut H, tx: &mut Tx| delete_forever(host, &ids, tx),
+        |host: &mut H, _: &mut Tx| dismiss(host),
+        layer,
+    );
 }
 
 fn delete_forever<H: ReaderHost>(host: &mut H, messages: &[MessageId], tx: &mut Tx) {

@@ -2,7 +2,10 @@
 
 use std::ops::Range;
 
-use rune::{Align, AnimExt, Color, El, Icon, Shadow, Span, TextStyle, Transition, Tx, col, el, icon, rich, row, text};
+use rune::{
+    Align, AnimExt, Color, El, Icon, IntoPressHandler, Shadow, Span, TextStyle, Transition, Tx, col, el, icon, rich,
+    row, text,
+};
 use rune_kit::{
     Button, ButtonMetrics, ButtonVariant, ControlSize, Dialog, DialogMetrics, IconButton, IconButtonMetrics,
     IconButtonVariant, Kit, Loader, SegmentedMetrics,
@@ -308,13 +311,59 @@ pub fn dialog_inset(k: &Kit) -> f32 {
     k.metrics.dialog.unwrap_or_else(|| DialogMetrics::kit(k)).padding
 }
 
+/// A question over the window that waits for one of two answers: to go ahead, or to stay, which leaves
+/// things as they are. Staying is the default: Return presses it, as does Space, as it holds the
+/// focus, and Escape closes the dialog as it does. Only a deliberate press goes ahead.
+pub struct Confirm<'a> {
+    pub key: &'a str,
+    pub title: String,
+    /// What it says under its title ([`dialog_text`], [`dialog_body`]), where that isn't all.
+    pub body: Option<El>,
+    pub go: Answer<'a>,
+    pub stay: Answer<'a>,
+    /// Whether staying comes first: at the end, otherwise, where a dialog's default goes.
+    pub stay_first: bool,
+}
+
+/// One of the answers to a [`Confirm`], a button that says `says`.
+pub struct Answer<'a> {
+    pub says: &'a str,
+    pub key: &'a str,
+    pub variant: ButtonVariant,
+}
+
+impl Answer<'_> {
+    fn button<M>(&self, k: &Kit, press: impl IntoPressHandler<M>) -> El {
+        Button::new(self.says).variant(self.variant).on_press(press).build(k).key(self.key.to_owned())
+    }
+}
+
+impl Confirm<'_> {
+    /// Lays the dialog over the window in `layer`: `go` goes ahead, `stay` leaves things as they are.
+    pub fn build<S: 'static, M>(
+        self,
+        k: &Kit,
+        go: impl IntoPressHandler<M>,
+        stay: impl Fn(&mut S, &mut Tx) + Clone + 'static,
+        layer: &mut Vec<El>,
+    ) {
+        let stays = self.stay.button(k, stay.clone()).default_button().autofocus();
+        let mut answers = [self.go.button(k, go), stays];
+        if self.stay_first {
+            answers.reverse();
+        }
+        let mut dialog = Dialog::new(self.key.to_owned(), self.title);
+        if let Some(body) = self.body {
+            dialog = dialog.child(body);
+        }
+        dialog.footer(row().gap(space::SM).children(answers)).fit().open(true).on_close_tx(stay).build(k, layer);
+    }
+}
+
 /// Asks whether to open a link that could mislead, saying why (`reasons`, a sentence each) over
 /// where it really goes: `address`, its host (`host`, a range of it) in full ink and bold as an
-/// address bar sets it apart, the rest muted. Staying is the default, as in a browser's warning:
-/// Cancel is the emphasised button, at the end where a dialog's default goes; Return presses it,
-/// as does Space, as it holds the focus; Escape closes the dialog. Only a deliberate press opens
-/// the link. Keyed `{key}-check`, its address `{key}-address` and its buttons `{key}-open` and
-/// `{key}-cancel`.
+/// address bar sets it apart, the rest muted. Staying is the default, as in a browser's warning.
+/// Keyed `{key}-check`, its address `{key}-address` and its buttons `{key}-open` and `{key}-cancel`.
 pub struct LinkCheckDialog<'a> {
     pub key: &'a str,
     pub address: &'a str,
@@ -341,26 +390,15 @@ impl LinkCheckDialog<'_> {
             .color(k.c.text_muted)
             .wrap_anywhere();
         let address = selectable(k, address);
-        let dismiss = cancel.clone();
-        let footer = row()
-            .gap(space::SM)
-            .child(Button::new("Open Link").on_press(open).build(k).key(format!("{key}-open")))
-            .child(
-                Button::new("Cancel")
-                    .variant(ButtonVariant::Submit)
-                    .on_press(dismiss)
-                    .build(k)
-                    .key(format!("{key}-cancel"))
-                    .default_button()
-                    .autofocus(),
-            );
-        Dialog::new(format!("{key}-check"), "Open this link?")
-            .child(dialog_body(k, col().gap(space::SM).children(reasons).child(address)))
-            .footer(footer)
-            .fit()
-            .open(true)
-            .on_close(cancel)
-            .build(k, layer);
+        Confirm {
+            key: &format!("{key}-check"),
+            title: "Open this link?".to_owned(),
+            body: Some(dialog_body(k, col().gap(space::SM).children(reasons).child(address))),
+            go: Answer { says: "Open Link", key: &format!("{key}-open"), variant: ButtonVariant::Neutral },
+            stay: Answer { says: "Cancel", key: &format!("{key}-cancel"), variant: ButtonVariant::Submit },
+            stay_first: false,
+        }
+        .build(k, open, move |state: &mut S, _: &mut Tx| cancel(state), layer);
     }
 }
 

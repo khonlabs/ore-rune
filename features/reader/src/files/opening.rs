@@ -4,9 +4,10 @@
 
 use ore_core::file_risk::{self, FileRisk};
 use ore_core::{Attachment, MailStore, MessageId, Platform};
-use ore_ui::{space, widgets};
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use ore_ui::space;
+use ore_ui::widgets::{self, Answer, Confirm};
+use rune::{El, Tx, col, text};
+use rune_kit::{ButtonVariant, Kit};
 
 use super::dismiss;
 use crate::{Asking, ReaderHost};
@@ -50,40 +51,22 @@ pub fn ask_before_opening<H: ReaderHost>(host: &mut H, message: MessageId, part:
     true
 }
 
-/// Whether to open a file that could harm the person, and why it could. Staying is the default,
-/// as for a link: Cancel is the emphasised button, where a dialog's default goes, and Return
-/// presses it. Only a deliberate press of Open Anyway opens the file.
+/// Whether to open a file that could harm the person, and why it could.
 pub(super) fn dialog<H: ReaderHost>(check: &FileCheck, file: &Attachment, k: &Kit, layer: &mut Vec<El>) {
     let lines = reasons(check.risk, file).into_iter().enumerate().map(|(i, line)| {
         let line = text(line).font(k.ty.ui).wrap();
         // The first says what the file is; the rest why that matters.
         if i == 0 { line.color(k.c.text_base) } else { line.color(k.c.text_muted) }
     });
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new("Open Anyway")
-                .variant(ButtonVariant::Danger)
-                .on_press(open_anyway::<H>)
-                .build(k)
-                .key("reader-file-open-anyway"),
-        )
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Submit)
-                .on_press(dismiss::<H>)
-                .build(k)
-                .key("reader-file-cancel")
-                .default_button()
-                .autofocus(),
-        );
-    Dialog::new("reader-file-check", "Open this file?")
-        .child(widgets::dialog_body(k, col().gap(space::SM).children(lines)))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close(dismiss::<H>)
-        .build(k, layer);
+    Confirm {
+        key: "reader-file-check",
+        title: "Open this file?".to_owned(),
+        body: Some(widgets::dialog_body(k, col().gap(space::SM).children(lines))),
+        go: Answer { says: "Open Anyway", key: "reader-file-open-anyway", variant: ButtonVariant::Danger },
+        stay: Answer { says: "Cancel", key: "reader-file-cancel", variant: ButtonVariant::Submit },
+        stay_first: false,
+    }
+    .build(k, open_anyway::<H>, |host: &mut H, _: &mut Tx| dismiss(host), layer);
 }
 
 /// What the risk of opening `file` is, a sentence each: what the file is, what its extension

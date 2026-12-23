@@ -4,9 +4,10 @@
 //! message to the host ([`ReaderHost::unsubscribe_from`]), which leaves the list the way it names.
 
 use ore_core::{Message, MessageId, Unsubscribe};
-use ore_ui::{Scheme, space, widgets};
-use rune::{El, Tx, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use ore_ui::Scheme;
+use ore_ui::widgets::{self, Answer, Confirm};
+use rune::{El, Tx};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::{Asking, ReaderHost};
 
@@ -27,33 +28,23 @@ pub(crate) fn dialog<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
     let Some(Asking::Unsubscribe(id)) = host.reader().asking else { return };
     let (Some(message), Some(way)) = (host.store().message(id), host.unsubscribe(id)) else { return };
     let k = &scheme.kit;
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Submit)
-                .on_press(dismiss::<H>)
-                .build(k)
-                .key("reader-unsubscribe-cancel")
-                .default_button()
-                .autofocus(),
-        )
-        .child(
-            Button::new("Unsubscribe")
-                .on_press(move |host: &mut H, tx: &mut Tx| {
-                    dismiss(host);
-                    host.unsubscribe_from(id, tx);
-                })
-                .build(k)
-                .key("reader-unsubscribe-confirm"),
-        );
-    Dialog::new("reader-unsubscribe", format!("Unsubscribe from {}?", message.from.display_name()))
-        .child(widgets::dialog_text(k, what_happens(message, way)))
-        .footer(footer)
-        .fit()
-        .open(true)
-        .on_close(dismiss::<H>)
-        .build(k, layer);
+    Confirm {
+        key: "reader-unsubscribe",
+        title: format!("Unsubscribe from {}?", message.from.display_name()),
+        body: Some(widgets::dialog_text(k, what_happens(message, way))),
+        go: Answer { says: "Unsubscribe", key: "reader-unsubscribe-confirm", variant: ButtonVariant::Neutral },
+        stay: Answer { says: "Cancel", key: "reader-unsubscribe-cancel", variant: ButtonVariant::Submit },
+        stay_first: true,
+    }
+    .build(
+        k,
+        move |host: &mut H, tx: &mut Tx| {
+            dismiss(host);
+            host.unsubscribe_from(id, tx);
+        },
+        |host: &mut H, _: &mut Tx| dismiss(host),
+        layer,
+    );
 }
 
 /// What unsubscribing from `message`'s list `way` does, as the question says it.
