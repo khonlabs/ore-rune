@@ -214,8 +214,9 @@ impl Draft {
         choices
     }
 
-    /// Puts the event on `calendar`. A new event becomes the calendar owner's own; a call still to
-    /// be made goes when the calendar can't make one.
+    /// Puts the event on `calendar`. A new event becomes the calendar owner's own, and an ordinary one
+    /// where its kind isn't made: only a primary calendar has the others. A call still to be made goes
+    /// when the calendar can't make one.
     pub fn set_calendar(&mut self, calendar: &Calendar) {
         self.event.calendar = calendar.id;
         if self.is_new() {
@@ -224,6 +225,9 @@ impl Draft {
             self.event.creator = Some(me);
             self.event.attendees.retain(|attendee| !attendee.is_self);
             add_organizer(&mut self.event.attendees, calendar);
+            if !calendar.primary && self.event.kind != Kind::Standard {
+                self.take_kind(KindChoice::Event);
+            }
         }
         let pending = self.event.conference.as_ref().is_some_and(|call| call.status == Some(ConferenceStatus::Pending));
         if pending && !calendar.can_add_google_meet() {
@@ -352,14 +356,17 @@ impl Draft {
 }
 
 /// Puts the owner of `calendar` at the head of a guest list that lacks them, as its organizer: an
-/// event with guests lists the person too. Only a primary calendar names its owner.
+/// event with guests lists the person too. Only a primary calendar names its owner, who may have
+/// been invited before the event was theirs; and an owner alone is no list.
 fn add_organizer(attendees: &mut Vec<Attendee>, calendar: &Calendar) {
-    let Some(email) = owner(calendar).email.filter(|_| !attendees.is_empty()) else { return };
-    if attendees.iter().any(|attendee| attendee.is_self || attendee.is(&email)) {
+    let Some(email) = owner(calendar).email.filter(|_| !attendees.iter().any(|attendee| attendee.is_self)) else {
         return;
+    };
+    attendees.retain(|attendee| !attendee.is(&email));
+    if !attendees.is_empty() {
+        let me = Attendee { response: Response::Accepted, is_self: true, organizer: true, ..Attendee::new(email) };
+        attendees.insert(0, me);
     }
-    attendees
-        .insert(0, Attendee { response: Response::Accepted, is_self: true, organizer: true, ..Attendee::new(email) });
 }
 
 /// From `start`, written in `zone`, as long as events of the account new ones go on usually are;

@@ -260,6 +260,27 @@ fn a_new_event_may_go_on_any_writable_calendar_and_becomes_its_owners() {
 }
 
 #[test]
+fn a_guest_whose_calendar_a_new_event_goes_on_organizes_it() {
+    let store = store();
+    let mut draft = Draft::new_at(&store, tuesday_ten(), &mut random()).unwrap();
+    draft.set_calendar(store.calendar(TEAM).unwrap());
+    draft.invite("nok@ore.example, ploy@work.example", &store, &mut random()).unwrap();
+    draft.set_calendar(store.calendar(OFFICE).unwrap());
+    let guests: Vec<(&str, bool, Response)> =
+        draft.event().attendees.iter().map(|a| (a.email.as_str(), a.is_self, a.response)).collect();
+    assert_eq!(
+        guests,
+        [("ploy@work.example", true, Response::Accepted), ("nok@ore.example", false, Response::NeedsAction)]
+    );
+
+    let mut alone = Draft::new_at(&store, tuesday_ten(), &mut random()).unwrap();
+    alone.set_calendar(store.calendar(TEAM).unwrap());
+    alone.invite("ploy@work.example", &store, &mut random()).unwrap();
+    alone.set_calendar(store.calendar(OFFICE).unwrap());
+    assert!(alone.event().attendees.is_empty(), "an event with no one else lists no one");
+}
+
+#[test]
 fn a_duplicate_is_the_persons_own_new_event_with_its_guests_invited_anew() {
     let store = store();
     let draft = Draft::duplicate(&occurrence(&review()), &store, &mut random()).unwrap();
