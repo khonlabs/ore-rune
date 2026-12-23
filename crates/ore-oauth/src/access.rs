@@ -28,6 +28,14 @@ pub trait Keep: Send + Sync {
 /// carries it to arrive.
 const MARGIN: SignedDuration = SignedDuration::from_secs(60);
 
+/// How long a refresh token's refusal stands for whatever else asks with it: time for all that was
+/// under way for the account, which finds its access token run out at about the same moment, to
+/// hear of it from one trade. No longer, as a refusal may pass with nothing new kept (an account
+/// locked for a while, a network its organization lets no one in from): this is over well before
+/// the account's syncing tries again on its own ([`ServerError::pause_after`]), and before the
+/// person can put right what they were told of and get their mail, so either really asks.
+const REFUSAL_STANDS: SignedDuration = SignedDuration::from_secs(5);
+
 /// Hands an account's requests an access token, trading for a new one as needed. Shared by
 /// whatever asks the account's services (its worker, its sending): one trade at a time, which the
 /// others wait for and share.
@@ -43,9 +51,8 @@ pub struct AccessTokens {
 struct Held {
     /// The access token handed out.
     current: Option<Current>,
-    /// The refresh token the service last turned down for good, and why: traded again only once
-    /// another is kept, so every request fails at once instead of asking the service again.
-    refused: Option<(Secret, ServerError)>,
+    /// The refresh token the service last turned down.
+    refused: Option<Refused>,
 }
 
 /// An access token handed out, with when it runs out and the refresh token it was traded for.
@@ -53,6 +60,21 @@ struct Current {
     access: Secret,
     expires: Timestamp,
     from: Secret,
+}
+
+/// A refresh token the service turned down: why, and when it said so.
+struct Refused {
+    refresh: Secret,
+    why: ServerError,
+    at: Timestamp,
+}
+
+impl Refused {
+    /// Whether it answers for `refresh` at `now` too. A clock set back since says nothing of how
+    /// long ago it was.
+    fn stands(&self, refresh: &Secret, now: Timestamp) -> bool {
+        self.refresh == *refresh && (self.at..self.at + REFUSAL_STANDS).contains(&now)
+    }
 }
 
 impl AccessTokens {
@@ -80,10 +102,8 @@ impl AccessTokens {
         }
         held.current = None;
         let refresh = self.keep.read()?;
-        if let Some((refused, why)) = &held.refused
-            && *refused == refresh
-        {
-            return Err(why.clone());
+        if let Some(refused) = held.refused.as_ref().filter(|refused| refused.stands(&refresh, now)) {
+            return Err(refused.why.clone());
         }
         match tokens::refresh(&*self.http, &self.client, &refresh) {
             Ok(tokens) => {
@@ -107,7 +127,7 @@ impl AccessTokens {
             }
             Err(error) => {
                 if matches!(error, ServerError::SignInRefused(_)) {
-                    held.refused = Some((refresh, error.clone()));
+                    held.refused = Some(Refused { refresh, why: error.clone(), at: (self.clock)() });
                 }
                 Err(error)
             }

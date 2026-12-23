@@ -80,19 +80,59 @@ fn a_token_turned_down_is_traded_for_another_once() {
     assert_eq!(server.asked().len(), 2);
 }
 
+/// The token server turning a refresh token down.
+fn turned_down() -> Response {
+    answer(400, r#"{"error":"invalid_grant"}"#)
+}
+
 #[test]
-fn a_refresh_token_turned_down_is_not_traded_again_until_another_is_kept() {
-    let refused = answer(400, r#"{"error":"invalid_grant","error_description":"Token has been revoked."}"#);
+fn a_refresh_token_turned_down_is_traded_once_for_all_that_asks_then() {
     let store = Store::holding("r1");
-    let (tokens, server, _) = tokens(Server::answering(vec![refused]), &store);
-    let why = ServerError::SignInRefused("Token has been revoked.".to_owned());
-    assert_eq!(tokens.token(), Err(why.clone()));
-    assert_eq!(tokens.token(), Err(why), "every request fails at once");
+    let (tokens, server, time) = tokens(Server::answering(vec![turned_down()]), &store);
+    let refused = tokens.token().unwrap_err();
+    assert!(matches!(refused, ServerError::SignInRefused(_)));
+    time.store(4, Ordering::SeqCst);
+    assert_eq!(tokens.token(), Err(refused), "every request of the moment hears it");
     assert_eq!(server.asked().len(), 1);
 
     store.sign_in_again("r2");
     server.will_answer(answer(200, r#"{"access_token":"a1"}"#));
     assert_eq!(tokens.token(), Ok(Secret::new("a1")), "the person signed in again");
+}
+
+#[test]
+fn a_refresh_token_turned_down_is_traded_again_as_the_account_is_tried_again() {
+    let (tokens, server, time) = tokens(Server::answering(vec![turned_down()]), &Store::holding("r1"));
+    let refused = tokens.token().unwrap_err();
+    time.fetch_add(refused.pause_after(1).as_secs(), Ordering::SeqCst);
+    server.will_answer(turned_down());
+    assert_eq!(tokens.token(), Err(refused), "still turned down, as the service says anew");
+    assert_eq!(server.asked().len(), 2);
+
+    // The person gets their mail once what was wrong is right: nothing new is kept.
+    time.fetch_add(10, Ordering::SeqCst);
+    server.will_answer(answer(200, r#"{"access_token":"a1"}"#));
+    assert_eq!(tokens.token(), Ok(Secret::new("a1")));
+}
+
+#[test]
+fn a_refresh_token_turned_down_after_a_while_is_traded_once_for_all_that_waited() {
+    let time = Arc::new(AtomicI64::new(0));
+    let slow = time.clone();
+    let server = Meanwhile::new(vec![turned_down()], move || slow.store(30, Ordering::SeqCst));
+    let tokens = AccessTokens::new(client(), server.clone(), Store::holding("r1"), clock(&time));
+    let refused = tokens.token().unwrap_err();
+    assert_eq!(tokens.token(), Err(refused), "it stands from when it was said, not asked for");
+    assert_eq!(server.server.asked().len(), 1);
+}
+
+#[test]
+fn a_clock_set_back_doesnt_have_a_refusal_stand_for_longer() {
+    let (tokens, server, time) = tokens(Server::answering(vec![turned_down()]), &Store::holding("r1"));
+    tokens.token().unwrap_err();
+    time.store(-3600, Ordering::SeqCst);
+    server.will_answer(answer(200, r#"{"access_token":"a1"}"#));
+    assert_eq!(tokens.token(), Ok(Secret::new("a1")));
 }
 
 #[test]

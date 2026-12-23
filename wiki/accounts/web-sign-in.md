@@ -37,7 +37,9 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   `/me` ของ Graph ด้วย access token ที่ได้ — `preferred_username` ใน ID token ของ Microsoft อาจไม่ใช่ address ของ mailbox
 - **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;
   `Mutex`: ทุก thread ของ account (worker, การส่ง) รอการแลกครั้งเดียวกัน; `rejected(token)` (service ตอบ 401) → ไม่แจก
-  อีก; refresh token ที่ถูกปฏิเสธถาวรจำไว้คู่กับตัวมัน: ทุก request fail ทันทีโดยไม่ถามซ้ำจนมีตัวใหม่ใน keychain (sign in
-  ใหม่); service ที่ให้ refresh token ใหม่ทุกครั้งที่แลก (Microsoft) → `Keep::replace(old, new)` (`RefreshToken` =
+  อีก; การปฏิเสธ refresh token ตัวหนึ่งจำไว้แค่ 5 s (`REFUSAL_STANDS`) นับจากที่ service ตอบ: mail, ปฏิทิน, การดาวน์โหลดและ
+  การส่งที่เจอ token หมดอายุพร้อมกันได้คำตอบจากการแลกครั้งเดียว. ไม่จำนานกว่านั้นเพราะบางการปฏิเสธหายเองโดยไม่มีตัวใหม่ใน
+  keychain (account ถูกล็อกชั่วคราว, policy ขององค์กรที่ดูเครือข่ายหรืออุปกรณ์): การลองใหม่ตามเวลาที่บอกผู้ใช้ ("Ore tries again
+  at …", เร็วสุด 15 นาที) จึงถาม service จริงทุกครั้ง และ Get Mail ก็เช่นกัน เว้นแต่กดภายใน 5 s นั้น; service ที่ให้ refresh token ใหม่ทุกครั้งที่แลก (Microsoft) → `Keep::replace(old, new)` (`RefreshToken` =
   `Keychain::replace`) แทนเฉพาะเมื่อที่เก็บอยู่ยังเป็นตัวที่แลก: ผู้ใช้ sign in ใหม่ระหว่างแลก → ของใหม่นั้นอยู่ต่อ, account ถูกลบ →
   ไม่เขียนคืน และทั้งสองกรณี access token ที่แลกมาใช้กับ request ที่รอมันเท่านั้น ไม่ถือไว้: request ถัดไปแลกตัวที่เก็บอยู่ตอนนั้น; นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune
