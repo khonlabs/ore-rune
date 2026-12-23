@@ -217,16 +217,21 @@ impl App {
     }
 
     /// Lets go of the changes to calendars past taking back, their notices closing by the window's
-    /// clock, `now`: those their services were asked for and nothing reverses, and those of the
-    /// requests `let_go`, already as they were.
+    /// clock, `now`: those their services were asked for and nothing reverses, those of the requests
+    /// `let_go`, already as they were, and the newest when it can't be, as one to an event deleted
+    /// since for good.
     pub(super) fn forget_saved(&mut self, let_go: &[RequestId], now: f64) {
         let calendars = &self.calendars;
-        let past = self.history.forget(|change| match change {
+        let mut past = self.history.forget(|change| match change {
             Change::Calendar(change) => {
                 calendars.is_past_undo(change) || change.requests().any(|request| let_go.contains(&request))
             }
             Change::Mail(_) | Change::Send(_) => false,
         });
+        past.extend(self.history.forget_newest(|change| match change {
+            Change::Calendar(change) => !calendars.can_undo(change),
+            Change::Mail(_) | Change::Send(_) => false,
+        }));
         for change in past {
             self.notices.withdraw(change, now);
         }

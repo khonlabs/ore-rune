@@ -154,6 +154,51 @@ fn a_change_its_guests_were_told_of_by_email_isnt_taken_back_once_sent() {
 }
 
 #[test]
+fn a_change_to_an_event_deleted_since_for_good_isnt_taken_back() {
+    let mut store = store();
+    let first = planning_on("2026-12-07");
+    let delete = |occurrence: &EventId| CalendarIntent::Delete {
+        occurrence: occurrence.clone(),
+        scope: Scope::ThisEvent,
+        notify: true,
+    };
+    for occurrence in [id(WORK, "review"), first] {
+        let changes = retitled("Design review");
+        let edit =
+            CalendarIntent::Update { occurrence: occurrence.clone(), scope: Scope::ThisEvent, changes, notify: false };
+        let edited = apply(&mut store, edit).unwrap();
+        send_all(&mut store);
+        assert!(store.can_undo(&edited));
+        apply(&mut store, delete(&occurrence)).unwrap();
+        send_all(&mut store);
+        assert!(!store.can_undo(&edited));
+        assert_eq!(store.undo(&edited, now()), Err(UndoError::NotFound));
+        assert!(waiting(&store).is_empty(), "nothing is asked of what is gone");
+    }
+}
+
+#[test]
+fn a_change_to_an_instance_its_series_ended_before_since_isnt_taken_back() {
+    let mut store = store();
+    let (second, third) = (planning_on("2026-12-14"), planning_on("2026-12-21"));
+    let mut retitle = |occurrence: &EventId| {
+        let changes = retitled("Planning, briefly");
+        let scope = Scope::ThisEvent;
+        let edit = CalendarIntent::Update { occurrence: occurrence.clone(), scope, changes, notify: false };
+        let edited = apply(&mut store, edit).unwrap();
+        send_all(&mut store);
+        edited
+    };
+    let (kept, ended) = (retitle(&second), retitle(&third));
+    let end = CalendarIntent::Delete { occurrence: third, scope: Scope::ThisAndFollowing, notify: false };
+    apply(&mut store, end).unwrap();
+    send_all(&mut store);
+    assert_eq!(store.undo(&ended, now()), Err(UndoError::NotFound));
+    assert_eq!(store.undo(&kept, now()), Ok(()));
+    assert_eq!(waiting(&store), [Work::Update { target: second, changes: retitled("Planning") }]);
+}
+
+#[test]
 fn a_change_is_past_taking_back_once_its_service_is_asked_for_what_nothing_reverses() {
     let mut store = store();
     let update = |changes, notify| CalendarIntent::Update {
