@@ -189,7 +189,7 @@ impl MailStore {
             changes.record_progress(key, progress);
         }
         for key in journal.doomed {
-            let deletion = self.servers.doomed.get(&key).copied();
+            let deletion = self.servers.doomed.get(&key).cloned();
             changes.record_doom(key, deletion);
         }
         for key in journal.strays {

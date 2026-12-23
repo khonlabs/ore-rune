@@ -45,7 +45,7 @@ pub(super) struct Steps {
 impl Steps {
     pub fn of(work: &Work, places: &Places) -> Self {
         let change = match work {
-            Work::DeleteForever => return Self { forever: true, ..Self::default() },
+            Work::DeleteForever | Work::LetGo(_) => return Self { forever: true, ..Self::default() },
             Work::Change(change) => change,
         };
         let mut steps = Self { set: change.set, clear: change.clear, ..Self::default() };

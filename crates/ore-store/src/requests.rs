@@ -1,14 +1,14 @@
 //! What each server is yet to be asked or sent, on disk: each synced message's request (a
 //! `request` row and the mailboxes it names), when each was last changed beyond it (`waiting`),
-//! the messages deleted for good that their servers may have still (`doomed`), where uploading each
+//! the messages gone for good that their servers may have still (`doomed`), where uploading each
 //! draft written here stands (`upload`, or `refused_draft` once its server refused it), and the
 //! drafts whose uploads may have left a copy there that Ore wasn't told of (`stray`). A message's are
 //! written with it, as they now stand; a request and a change that waits go with its copy on its
 //! server, an upload with its draft.
 
 use ore_core::{
-    AccountId, Change, Changes, Deletion, DraftId, Flags, Hold, MailboxId, MessageId, Refile, RemoteRef, Request,
-    Stage, Stamp, Timestamp, Upload,
+    AccountId, Change, Changes, Deletion, DraftId, DraftVersion, Flags, Hold, MailboxId, MessageId, Refile, RemoteRef,
+    Request, Stage, Stamp, Timestamp, Upload,
 };
 use rusqlite::{Connection, Transaction, params};
 
@@ -38,15 +38,18 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
         upload(tx, message.id, changes.upload(message.id))?;
     }
     for (account, reference, deletion) in changes.doomed() {
-        let (tag, at, tries) = match deletion {
-            Deletion::Asked(stage) => columns(stage),
-            Deletion::Trashed { since } => (TRASHED, micros(*since), 0),
+        let ((tag, at, tries), draft_copy, version) = match deletion {
+            Deletion::Asked(stage) => (columns(stage), false, None),
+            Deletion::LettingGo { version, stage } => (columns(stage), true, version.as_ref()),
+            Deletion::Trashed { since } => ((TRASHED, micros(*since), 0), false, None),
         };
+        let version = version.map(|version| version.as_str());
         tx.prepare_cached(
-            "INSERT INTO doomed (account, name, stage, at, tries) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (account, name) DO UPDATE SET stage = ?3, at = ?4, tries = ?5",
+            "INSERT INTO doomed (account, name, stage, at, tries, draft_copy, version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (account, name) DO UPDATE SET stage = ?3, at = ?4, tries = ?5, draft_copy = ?6, version = ?7",
         )?
-        .execute(params![key(account.0)?, reference.as_str(), tag, at, tries])?;
+        .execute(params![key(account.0)?, reference.as_str(), tag, at, tries, draft_copy, version])?;
     }
     for (account, reference) in changes.undoomed() {
         tx.prepare_cached("DELETE FROM doomed WHERE account = ?1 AND name = ?2")?
@@ -198,19 +201,23 @@ pub(crate) fn waiting(connection: &Connection) -> Result<Vec<(MessageId, Timesta
     Ok(waiting)
 }
 
-/// The messages of each account's deleted for good that its server may have still, by their names
-/// there.
+/// The messages of each account's gone for good that its server may have still, by their names there.
 pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRef, Deletion)>, Error> {
     let mut doomed = Vec::new();
-    let mut statement =
-        connection.prepare("SELECT account, name, stage, at, tries FROM doomed ORDER BY account, name")?;
+    let mut statement = connection
+        .prepare("SELECT account, name, stage, at, tries, draft_copy, version FROM doomed ORDER BY account, name")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let account = AccountId(id(row.get(0)?)?);
         let reference = RemoteRef::new(row.get::<_, String>(1)?);
         let deletion = match row.get::<_, String>(2)?.as_str() {
             TRASHED => Deletion::Trashed { since: timestamp(row.get(3)?)? },
-            tag => Deletion::Asked(stage(tag, row.get(3)?, row.get(4)?)?),
+            tag => match (stage(tag, row.get(3)?, row.get(4)?)?, row.get(5)?) {
+                (stage, false) => Deletion::Asked(stage),
+                (stage, true) => {
+                    Deletion::LettingGo { version: row.get::<_, Option<String>>(6)?.map(DraftVersion::new), stage }
+                }
+            },
         };
         doomed.push((account, reference, deletion));
     }

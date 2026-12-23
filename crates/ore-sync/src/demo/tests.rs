@@ -413,7 +413,10 @@ fn drafts_listing() -> Vec<RemoteMailbox> {
 
 /// `save` as the worker uploads it.
 fn upload(server: &DemoServer, save: &DraftSave) -> Result<RemoteRef, ServerError> {
-    server.session().save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp))
+    server
+        .session()
+        .save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp))
+        .map(|copy| copy.reference)
 }
 
 #[test]

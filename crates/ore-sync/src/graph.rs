@@ -18,6 +18,7 @@ mod api;
 mod attaching;
 mod batch;
 mod changing;
+mod drafts;
 mod folders;
 mod gate;
 mod messages;
@@ -33,8 +34,8 @@ mod watching;
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, Secret, ServerError,
-    ServerSearch, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage, Secret,
+    ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
@@ -159,7 +160,7 @@ impl Session for GraphSession {
         changing::perform(&self.api, call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         changing::save_draft(&self.api, save, message)
     }
 

@@ -35,8 +35,8 @@ mod threads;
 mod watch;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
-    ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
+    ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 
@@ -94,8 +94,8 @@ impl<D: Dial> Session for ImapSession<D> {
         Answered::as_one(call, renamed)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
-        self.link.call(|link, again| changing::save_draft(link, save, message, again))
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
+        self.link.call(|link, again| changing::save_draft(link, save, message, again)).map(SavedCopy::from)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

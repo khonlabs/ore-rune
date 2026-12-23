@@ -11,7 +11,7 @@ use ore_core::new_mail::is_recent;
 use ore_core::sync::{Effect, Event, State, step};
 use ore_core::{
     AccountId, Call, ChangeSet, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, SaveOutcome,
-    SenderAlias, ServerError, StoreError, SyncScope, Timestamp, Upload,
+    SenderAlias, ServerError, StoreError, SyncScope, Timestamp, Upload, Work,
 };
 
 use crate::{Answer, Done, DoubtAnswer, DoubtReply, Job, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply};
@@ -288,12 +288,15 @@ impl Syncing {
                 Reply::Gone => store.answer(&call, Outcome::Gone, now),
                 Reply::Later => store.answer(&call, Outcome::Later, now),
                 Reply::Elsewhere { read_back } => {
-                    store.answer(&call, Outcome::Later, now);
+                    store.answer(&call, Outcome::Elsewhere, now);
                     read = read_back;
                 }
                 Reply::Refused { why, read_back } => {
                     store.answer(&call, Outcome::Refused, now);
-                    turn.refused.push((call, why));
+                    // Letting go of a draft's copy is nothing the person asked for: it shows again.
+                    if !matches!(call.work, Work::LetGo(_)) {
+                        turn.refused.push((call, why));
+                    }
                     read = read_back;
                 }
             }
@@ -305,7 +308,7 @@ impl Syncing {
         }
         for SaveAnswer { save, reply } in performed.saves {
             match reply {
-                SaveReply::Saved(reference) => store.answer_save(&save, SaveOutcome::Saved(reference), now),
+                SaveReply::Saved(copy) => store.answer_save(&save, SaveOutcome::Saved(copy), now),
                 SaveReply::Later => store.answer_save(&save, SaveOutcome::Later, now),
                 SaveReply::Refused(why) => {
                     store.answer_save(&save, SaveOutcome::Refused(why.to_string()), now);

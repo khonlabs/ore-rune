@@ -1,93 +1,17 @@
-//! What the person does here on its way to Outlook, end to end: the store, the account's syncing and the
-//! Outlook in memory, with the jobs run in turn as the account's worker would.
-
-use std::sync::Arc;
+//! What the person does here on its way to Outlook, end to end.
 
 use jiff::SignedDuration;
 use ore_core::request::HOLD;
 use ore_core::sync::Event;
 use ore_core::{
-    Account, AccountId, Action, Directory, Draft, DraftId, Flags, MailIntent, MailStore, Message, MessageId, Prefill,
-    Provider, Receipt, RemoteMailboxId, RemoteRef, ServerError, Stamp, SyncScope, Timestamp,
+    Action, Draft, DraftId, Flags, MailIntent, MessageId, Prefill, Receipt, RemoteMailboxId, RemoteRef, ServerError,
+    Stamp, SyncScope,
 };
 use ore_net::FetchError;
 
-use crate::graph::GraphSession;
-use crate::graph::testing::{Failure, Graph, account, at, message};
-use crate::{Job, Session, Syncing, Turn, run};
-
-const ACCOUNT: AccountId = AccountId(1);
-/// When the account is first read.
-const START: i64 = 1_796_600_000;
-
-/// An account kept in step with an Outlook in memory.
-struct InStep {
-    store: MailStore,
-    syncing: Syncing,
-    session: GraphSession,
-    now: Timestamp,
-}
-
-impl InStep {
-    /// The account as its first full pass with `graph` leaves it.
-    fn with(graph: &Arc<Graph>) -> Self {
-        let now = at(START);
-        let mut store = MailStore::new();
-        let outlook = Account::new(ACCOUNT, Provider::Microsoft(Directory::Personal), "me@outlook.com", "Me");
-        store.add_account(outlook, Vec::new()).unwrap();
-        let (syncing, session) = (Syncing::new(ACCOUNT, now), account(graph).session());
-        let mut this = Self { store, syncing, session, now };
-        this.wake();
-        this
-    }
-
-    /// Runs `job` and every job after it: what came of them all.
-    fn work(&mut self, mut job: Option<Job>) -> Turn {
-        let mut all = Turn::default();
-        while let Some(next) = job {
-            let done = run(&mut self.session as &mut dyn Session, next);
-            let turn = self.syncing.finished(&mut self.store, done, self.now);
-            all.refused.extend(turn.refused);
-            all.unsaved.extend(turn.unsaved);
-            job = turn.job;
-        }
-        all
-    }
-
-    /// Does what is due now, and all that follows.
-    fn wake(&mut self) -> Turn {
-        let job = self.syncing.wake(&mut self.store, self.now);
-        self.work(job)
-    }
-
-    /// The person asks for mail.
-    fn refresh(&mut self) -> Turn {
-        let job = self.syncing.handle(&mut self.store, Event::Refresh, self.now);
-        self.work(job)
-    }
-
-    /// The person does `action` to the messages Outlook calls `names`, and its hold ends.
-    fn does(&mut self, action: Action, names: &[&str]) {
-        let messages: Vec<MessageId> = names.iter().map(|name| self.id(name).unwrap()).collect();
-        self.store.apply(&MailIntent::new(action, messages), self.now).unwrap();
-        self.now += HOLD;
-    }
-
-    /// The message Outlook calls `name`, as it is here.
-    fn id(&self, name: &str) -> Option<MessageId> {
-        self.store.message_named(ACCOUNT, &RemoteRef::new(name))
-    }
-
-    fn message(&self, name: &str) -> &Message {
-        self.store.message(self.id(name).unwrap()).unwrap()
-    }
-
-    /// Whether the message Outlook calls `name` is filed in the folder it calls `folder`.
-    fn is_in(&self, name: &str, folder: &str) -> bool {
-        let folder = self.store.mailbox_named(ACCOUNT, &RemoteMailboxId::new(folder)).unwrap();
-        self.message(name).mailboxes == [folder.id]
-    }
-}
+use crate::graph::testing::in_step::{ACCOUNT, InStep, START};
+use crate::graph::testing::{Failure, Graph, at, message};
+use crate::{Job, Session, run};
 
 /// A reply to the message Outlook calls `name`, as the person writes one.
 fn reply_to(ore: &InStep, name: &str) -> Draft {

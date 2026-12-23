@@ -14,8 +14,10 @@
 //! written elsewhere, by Ore on another computer or on the server's own page, and is a draft of its
 //! own ([`DraftsCopy`]). Once its server has its latest save, the draft goes when its copy does,
 //! deleted, sent or written over elsewhere: under another name, as most servers do, or in place
-//! ([`Wording`]). One written elsewhere that its server changes in place stays the message it is, but
-//! what was read of it is forgotten as it comes in another version ([`DraftVersion`]), and read anew.
+//! ([`DraftVersion`], [`Wording`]). Written over or sent in place while a save here waits, the copy is
+//! mail of its own, and that save goes up beside it: neither is lost. One written elsewhere that its
+//! server changes in place stays the message it is, but what was read of it is forgotten as it comes
+//! in another version, and read anew.
 //!
 //! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
 //! up to the present ([`Progress::has_caught_up`]): a first read and a reset read what was there
@@ -30,9 +32,9 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use crate::{
-    AccountId, Applied, Category, Change, ChangeSet, Flags, Header, MailStore, Mailbox, MailboxId, MailboxRole,
-    Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
-    StoreError, SyncCursor, SyncScope, SyncState, Wording,
+    AccountId, Applied, Category, Change, ChangeSet, Deletion, DraftVersion, Flags, Header, MailStore, Mailbox,
+    MailboxId, MailboxRole, Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef,
+    Scope, ServerCopy, StoreError, SyncCursor, SyncScope, SyncState, Wording,
 };
 
 use super::{filing, message_id, same_message_id};
@@ -169,7 +171,7 @@ impl MailStore {
                 false => self.came_unsaid(account, &changes.scope, &header),
             };
             self.found_in_sent(account, &header, &mailboxes);
-            if self.stays_deleted(account, &reference, &mailboxes) {
+            if self.stays_deleted(account, &header, &mailboxes) {
                 continue;
             }
             let new = self.upsert(account, header, mailboxes, &vanished);
@@ -264,7 +266,9 @@ impl MailStore {
         };
         match self.drafts_copy(account, &header, &mailboxes, &vanished.names) {
             DraftsCopy::Of(id) => {
-                let copy = ServerCopy { wording: self.wording_to_keep(account, id, &header), ..copy };
+                let in_place = self.changes_drafts_in_place(account);
+                let wording = in_place.then(|| Wording::of(&header));
+                let copy = ServerCopy { wording, version: self.version_as_uploaded(id, copy.version), ..copy };
                 if self.servers.copy(id).is_none() {
                     self.keep_copy(account, id, copy);
                     self.changed_here(id, header.received);
@@ -275,7 +279,7 @@ impl MailStore {
             }
             DraftsCopy::Stray => {
                 // Due at once: it was there to delete from the moment the server had it.
-                self.doom_named(account, copy.reference, header.received);
+                self.doom_named(account, copy.reference, Deletion::letting_go(copy.version, header.received));
                 return None;
             }
             DraftsCopy::Apart => {}
@@ -287,7 +291,11 @@ impl MailStore {
             // Filed as a draft written here, it is that draft's copy no more, whatever it says.
             Some(message) if !self.drafts.contains_key(&message.id) && says_the_same(message, &new) => {
                 let id = message.id;
-                let changed = self.servers.copy(id).is_some_and(|before| before.version != copy.version);
+                let before = self.servers.copy(id).and_then(|before| before.version.clone());
+                let changed = match (&before, &copy.version) {
+                    (Some(before), Some(now)) => !before.is_marked_as(now),
+                    (before, now) => before.is_some() != now.is_some(),
+                };
                 // A server may say a message anew, and sorts it again where it sorts mail itself. Its
                 // size, its list and its Message-ID as written it says each time it lists it: one
                 // Ore kept before it kept those learns them so. What files it has is Ore's reading
@@ -308,7 +316,9 @@ impl MailStore {
                 if changed {
                     self.forget_body(id);
                 }
-                self.show_server_state(account, id, copy);
+                // Listed again as it was, it says what it was read whole to say.
+                let version = if changed { copy.version } else { before.or(copy.version) };
+                self.show_server_state(account, id, ServerCopy { version, ..copy });
             }
             _ => {
                 // The message of that name changed beyond what changes on a server, or is the
@@ -351,19 +361,24 @@ impl MailStore {
         gone.find(|id| self.messages.get(id).is_some_and(|message| says_the_same(message, new)))
     }
 
-    /// What `header` says, for later listings of the draft filed as message `id` to be held to:
-    /// none where a draft written over comes under another name, or while an upload is to replace
-    /// what the server has.
-    fn wording_to_keep(&self, account: AccountId, id: MessageId, header: &Header) -> Option<Wording> {
-        let in_place = self.account(account).is_some_and(|account| account.provider.changes_drafts_in_place());
-        (in_place && !self.is_uploading(id)).then(|| Wording::of(header))
+    /// The version to hold the copy of the draft filed as message `id` to, listed in version `listed`:
+    /// the one before, where that alone was read whole. Letting go of the copy, its server is then asked
+    /// whether it says still what Ore uploaded, whatever its listings leave out.
+    fn version_as_uploaded(&self, id: MessageId, listed: Option<DraftVersion>) -> Option<DraftVersion> {
+        let tells = |version: &DraftVersion| version.says().is_some();
+        let before = self.servers.copy(id).and_then(|copy| copy.version.clone()).filter(tells);
+        listed.clone().filter(tells).or(before).or(listed)
     }
 
     /// Whether `header` says of the draft filed as message `id` what the server said of its copy
-    /// before: one written over in place elsewhere says otherwise.
+    /// before, on a server that changes drafts in place: one written over elsewhere says otherwise.
+    /// Where its versions don't tell, as neither of a draft in a list was read whole, what is listed of
+    /// it does.
     fn says_as_before(&self, id: MessageId, header: &Header) -> bool {
-        let before = self.servers.copy(id).and_then(|copy| copy.wording.as_ref());
-        before.is_none_or(|wording| *wording == Wording::of(header))
+        let Some(before) = self.servers.copy(id) else { return true };
+        let by_version =
+            before.version.as_ref().zip(header.version.as_ref()).and_then(|(one, other)| one.says_as(other));
+        by_version.unwrap_or_else(|| before.wording.as_ref().is_none_or(|wording| *wording == Wording::of(header)))
     }
 
     /// What the message `header` describes, filed in `mailboxes`, is to the drafts written here, by
@@ -376,16 +391,19 @@ impl MailStore {
         mailboxes: &[MailboxId],
         vanished: &HashSet<&RemoteRef>,
     ) -> DraftsCopy {
-        let drafts = self.mailbox_with_role(account, MailboxRole::Drafts).map(|drafts| drafts.id);
-        let in_drafts = drafts.is_some_and(|drafts| mailboxes.contains(&drafts));
         if let Some(id) = self.servers.named(account, &header.reference) {
             let Some(own) = self.drafts.get(&id) else { return DraftsCopy::Apart };
             // Sent on the server's own page, it may keep its name and is a draft no more.
-            let is_draft = in_drafts || header.flags.contains(Flags::DRAFT);
-            let is_as_saved = || header.draft_id.as_ref() == Some(&own.id) && self.says_as_before(id, header);
-            let is_its_own = self.is_uploading(id) || is_as_saved();
+            let is_draft = self.is_draft_there(account, header, mailboxes);
+            // Written over in place, it is no copy of what was written here, saved again since or not.
+            let is_its_own = match self.changes_drafts_in_place(account) {
+                true => self.says_as_before(id, header),
+                false => self.is_uploading(id) || header.draft_id.as_ref() == Some(&own.id),
+            };
             return if is_draft && is_its_own { DraftsCopy::Of(id) } else { DraftsCopy::Apart };
         }
+        let drafts = self.mailbox_with_role(account, MailboxRole::Drafts).map(|drafts| drafts.id);
+        let in_drafts = drafts.is_some_and(|drafts| mailboxes.contains(&drafts));
         let Some(draft) = header.draft_id.as_ref().filter(|_| in_drafts) else { return DraftsCopy::Apart };
         let in_doubt = self.may_have_strayed(account, draft);
         let stray = if in_doubt { DraftsCopy::Stray } else { DraftsCopy::Apart };

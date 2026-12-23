@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::mem;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SenderAlias, ServerError, SyncScope, SyncState, Work,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SavedCopy, SenderAlias, ServerError, SyncScope, SyncState,
 };
 use ore_mime::builder::{Purpose, build};
 
@@ -95,8 +95,8 @@ pub enum Reply {
     Gone,
     /// Not done, for a reason that passes, or not known to be: asked again later.
     Later,
-    /// Not done, the server having the messages elsewhere than Ore had them: asked again later, of
-    /// where they were read back to be, unless what was done with them there stands against it.
+    /// Not done, the messages having been changed elsewhere since Ore last heard of them: they are read
+    /// back, for what was done with them there to show here and stand against this, or not.
     Elsewhere { read_back: Option<ReadBack> },
     /// Refused for good, for this reason, or never answered so that Ore could read it. Messages it
     /// wouldn't delete are read back, so they show here again, and so are those it refused one by
@@ -114,8 +114,8 @@ pub struct SaveAnswer {
 /// How the server answered a draft's upload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveReply {
-    /// Kept under this name.
-    Saved(RemoteRef),
+    /// Kept, as this copy.
+    Saved(SavedCopy),
     /// Not kept, for a reason that passes, or not known to be: uploaded again later.
     Later,
     /// Refused for good, for this reason, or never answered so that Ore could read it: the draft
@@ -304,16 +304,15 @@ fn sort(answers: &mut Vec<Answer>, call: &Call, reference: RemoteRef, fate: Fate
 /// The answer to `call`, which the server refused as one for `why`. A change it refused so it is taken
 /// to have made no part of.
 fn refusal(session: &mut dyn Session, call: Call, why: ServerError, reach: &mut Reach) -> Answer {
-    let is_deletion = call.work == Work::DeleteForever;
+    let deletes = call.work.deletes();
     let refused = Answer { call, reply: Reply::Refused { why, read_back: None } };
-    if is_deletion { shown_as_kept(session, refused, reach) } else { refused }
+    if deletes { shown_as_kept(session, refused, reach) } else { refused }
 }
 
-/// `answer` with the messages it refuses, or that lie elsewhere, read back, for them to show here as the
-/// server keeps them.
-/// What it wouldn't delete is gone from here until then: until it can be read back, the deletion is
-/// asked again later, and refused again. A change that can't be is undone here whole, and what the
-/// server made of it comes with a sync.
+/// `answer` with the messages it refuses, or that were changed elsewhere, read back, for them to show
+/// here as the server keeps them. What it didn't delete is gone from here until then: until it can be
+/// read back, the deletion is asked again later, and answered so again. A change that can't be is undone
+/// here whole, and what the server made of it comes with a sync.
 fn shown_as_kept(session: &mut dyn Session, answer: Answer, reach: &mut Reach) -> Answer {
     let Answer { call, reply } = answer;
     if !matches!(reply, Reply::Refused { .. } | Reply::Elsewhere { .. }) {
@@ -328,7 +327,7 @@ fn shown_as_kept(session: &mut dyn Session, answer: Answer, reach: &mut Reach) -
         }
     };
     let reply = match (reply, read) {
-        (Reply::Refused { .. }, None) if call.work == Work::DeleteForever => Reply::Later,
+        (_, None) if call.work.deletes() => Reply::Later,
         (Reply::Refused { why, .. }, read_back) => Reply::Refused { why, read_back },
         (_, read_back) => Reply::Elsewhere { read_back },
     };
@@ -410,7 +409,7 @@ fn in_turn<T, R>(
 /// stops everything.
 fn save_reply(session: &mut dyn Session, save: &DraftSave) -> Result<SaveReply, ServerError> {
     match session.save_draft(save, &build(&save.copy, Purpose::Draft, save.stamp)) {
-        Ok(reference) => Ok(SaveReply::Saved(reference)),
+        Ok(copy) => Ok(SaveReply::Saved(copy)),
         Err(error) if error.stops_all() => Err(error),
         Err(error) if may_yet_be_read(&error, save.tries) => Ok(SaveReply::Later),
         Err(why) => Ok(SaveReply::Refused(why)),

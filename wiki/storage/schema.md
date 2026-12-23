@@ -48,7 +48,8 @@ sources:
   version เปลี่ยน → `Changes::forgotten_bodies` ลบแถว `body` และ `file` ของเมลนั้น แล้ว index กลับไปใช้ preview
 - สิ่งที่ขอ server (V7, `ore_store::requests`): `request` + `request_mailbox` (`in`/`out`), `waiting` (เวลาที่เปลี่ยนล่าสุด),
   `doomed` (account + ชื่อ); ทั้งหมดห้อยกับ `server_copy` หรือ account จึงหายตามกัน; `Changes::request(id)` /
-  `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
+  `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`. `doomed.draft_copy` + `version` (V37): สำเนาของ draft ที่ Ore ปล่อย ไม่ใช่เมลที่ผู้ใช้ลบ;
+  แถวจากก่อนหน้านั้นแยกไม่ออก จึงเป็นการลบของผู้ใช้ตามเดิม
 - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
   `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
 - draft ที่ upload อาจทิ้งสำเนาไว้บน server โดย Ore ไม่รู้ชื่อ (V33): `stray` (account + draft id → เมื่อไร) ห้อยกับ account ไม่ใช่ `draft` เพราะ

@@ -3,6 +3,8 @@
 //! its MAPI properties, read alongside. It never says how the message is made up: whether it carries
 //! files, but not which, nor their parts. Its files are listed once it is read whole.
 
+use std::mem;
+
 use ore_core::{
     Address, Attachments, Category, DraftId, DraftVersion, Flags, Header, RemoteMailboxId, RemoteRef, ServerError,
     Traits, single_line,
@@ -14,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::api::{Api, query, read, segment};
 use super::batch::Item;
+use super::drafts::{self, ItemBody};
 
 /// Graph's fields a message is listed by.
 const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,subject,from,toRecipients,ccRecipients,\
@@ -115,6 +118,12 @@ pub(super) struct Message {
     pub flag: Option<FollowUp>,
     #[serde(default, deserialize_with = "nullable")]
     pub single_value_extended_properties: Vec<Property>,
+    /// What it says, where that was asked for ([`drafts`]).
+    #[serde(default)]
+    pub body: Option<ItemBody>,
+    /// What stands for all a draft says, once it was read whole ([`drafts`]).
+    #[serde(skip)]
+    pub says: Option<String>,
     /// Set on an entry of a delta round for a message gone from the folder: deleted, or moved out.
     #[serde(rename = "@removed", default)]
     pub removed: Option<Value>,
@@ -125,6 +134,14 @@ pub(super) struct Message {
 pub(super) struct Recipient {
     #[serde(default)]
     pub email_address: Option<EmailAddress>,
+}
+
+impl Recipient {
+    /// Their address: none where Outlook has none.
+    pub fn email(&self) -> Option<&str> {
+        let written = self.email_address.as_ref()?.address.as_deref()?;
+        Some(written.trim()).filter(|email| !email.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -186,6 +203,13 @@ impl Message {
         })
     }
 
+    /// Which version of a draft it is, saying what it says where it was read whole: none of what is no
+    /// draft.
+    pub fn version(&self) -> Option<DraftVersion> {
+        let version = DraftVersion::new(self.change_key.as_deref().filter(|_| self.is_draft == Some(true))?);
+        Some(self.says.as_ref().map(|says| version.saying(says)).unwrap_or(version))
+    }
+
     /// The folder it is filed in.
     pub fn folder(&self) -> Option<RemoteMailboxId> {
         self.parent_folder_id.as_deref().map(RemoteMailboxId::new)
@@ -210,15 +234,24 @@ pub(super) fn done_with(set: Flags) -> Option<Value> {
 /// What a request for a message, or a listing of messages, asks Graph for to list each: its fields,
 /// and the properties beside them.
 pub(super) fn listed_fields() -> Vec<(&'static str, String)> {
+    selecting(FIELDS.to_owned())
+}
+
+/// [`listed_fields`], asking for the field `more` besides.
+pub(super) fn listed_with(more: &str) -> Vec<(&'static str, String)> {
+    selecting(format!("{FIELDS},{more}"))
+}
+
+fn selecting(fields: String) -> Vec<(&'static str, String)> {
     let properties: Vec<String> = property::ALL.iter().map(|id| format!("id eq '{id}'")).collect();
     vec![
-        ("$select", FIELDS.to_owned()),
+        ("$select", fields),
         ("$expand", format!("singleValueExtendedProperties($filter={})", properties.join(" or "))),
     ]
 }
 
 /// The messages `ids` names that Graph has, described as far as Ore lists them, many at a time in
-/// batches; and the ids of those it hasn't.
+/// batches, the drafts among them read whole ([`drafts`]); and the ids of those it hasn't.
 pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<String>), ServerError> {
     let fields = listed_fields();
     let pairs: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
@@ -230,6 +263,12 @@ pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<Stri
             Some(body) => messages.push(read::<Message>(&body)?),
             None => missing.push(id.clone()),
         }
+    }
+    let mut listed: Vec<&mut Message> = messages.iter_mut().filter(|m| m.is_draft == Some(true)).collect();
+    let ids: Vec<String> = listed.iter().map(|draft| draft.id.clone()).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    for (draft, whole) in listed.iter_mut().zip(drafts::read_whole(api, &ids)?) {
+        **draft = whole.unwrap_or_else(|| mem::take(draft));
     }
     Ok((messages, missing))
 }
@@ -272,7 +311,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         list_id: message.property(property::LIST_ID).map(single_line).filter(|id| !id.trim().is_empty()),
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
-        version: message.change_key.as_deref().filter(|_| message.is_draft == Some(true)).map(DraftVersion::new),
+        version: message.version(),
         category,
     })
 }
@@ -284,8 +323,7 @@ fn addresses(recipients: &[Recipient]) -> Vec<Address> {
 /// `recipient` as an address: without its name when that is only the address again. None without
 /// an address.
 fn address(recipient: &Recipient) -> Option<Address> {
-    let written = recipient.email_address.as_ref()?;
-    let email = written.address.as_deref().map(str::trim).filter(|email| !email.is_empty())?;
+    let (written, email) = (recipient.email_address.as_ref()?, recipient.email()?);
     let name = written.name.as_deref().map(single_line).map(|name| name.trim().to_owned()).unwrap_or_default();
     Some(if name.eq_ignore_ascii_case(email) { Address::email(email) } else { Address::new(name, email) })
 }

@@ -1,5 +1,5 @@
 use ore_core::{
-    AccountId, Call, Change, ChangeSet, DraftSave, Flags, MailboxRole, RemoteMailbox, RemoteRef, SearchHits,
+    AccountId, Call, Change, ChangeSet, DraftSave, Flags, MailboxRole, RemoteMailbox, RemoteRef, SavedCopy, SearchHits,
     SearchPage, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch, Work,
 };
 use ore_mime::builder::Built;
@@ -188,7 +188,7 @@ fn drafts_are_uploaded_after_the_calls_each_as_its_copy() {
     assert_eq!(save, &first);
     assert!(matches!(&refused.reply, SaveReply::Refused(ServerError::Refused(_))), "{refused:?}");
     assert_eq!(performed.failure, None);
-    let copy = server.message(kept).unwrap();
+    let copy = server.message(&kept.reference).unwrap();
     assert_eq!((copy.mailboxes, copy.flags), (vec![name("Drafts")], first.flags));
     assert_eq!((copy.subject, copy.draft_id), (first.copy.subject, first.copy.draft), "built as its copy");
 }
@@ -231,7 +231,7 @@ impl Session for Stubborn {
         Answered { each: Vec::new(), rest: Some(self.why.clone()) }
     }
 
-    fn save_draft(&mut self, _: &DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, _: &DraftSave, _: &Built) -> Result<SavedCopy, ServerError> {
         Err(self.why.clone())
     }
 
@@ -284,7 +284,7 @@ impl Session for Dropping {
         self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         self.session.save_draft(save, message)
     }
 

@@ -94,13 +94,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)
   ไม่เขียนซ้ำ; `discard_draft(id, taken_from, now)` ลบเมลที่ draft file ไว้ (หรือเมลต้นทางเมื่อยังไม่เคย save)
   - `save_draft(draft, taken_from, stamp)` — `Stamp` (เวลา + Message-ID) ของ save นั้นมาจาก app (`app::stamp`, unique สุ่ม)
-  - draft ที่ไป (ทิ้ง, ส่ง — `queue` ใช้เวลาใน `Stamp`, หรือ draft ที่เขียนที่อื่นที่ take up มาแล้วย้ายไป account อื่น) ถูกลบจาก
-    server ด้วยเมื่อ sync อยู่ (`doom` เหมือนลบถาวร) — ไม่กลับมาใน sync ถัดไป
+  - draft ที่ไป (ทิ้ง, ส่ง — `queue` ใช้เวลาใน `Stamp`, หรือ draft ที่เขียนที่อื่นที่ take up มาแล้วย้ายไป account อื่น) ปล่อยสำเนา
+    บน server ด้วยเมื่อ sync อยู่ (`let_go_of_copy`) — ไม่กลับมาใน sync ถัดไป เว้นแต่มันถูกส่งหรือเขียนต่อจากเครื่องอื่นแล้ว ซึ่ง[ไม่ใช่สำเนาอีกต่อไป](../sync/requests.md)
   - **upload (`store/uploads.rs`)** — account ที่เก็บ draft บน server (Drafts มีชื่อบน server): ทุก save มี `Upload::Going { stamp, hold, stage }`
     แล้ว `claim_saves(account, now)` แจก `DraftSave { copy: Draft::filed(account), stamp,
-    mailbox, flags, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(ชื่อ)` → สำเนาใหม่เป็นของ draft และสำเนาเดิมถูก `doom`:
-    ลบจาก server เป็นคำขอลบของมันเอง ขอซ้ำจนสำเร็จ. **อย่าลบสำเนาเดิมใน upload เดียวกัน**: ลบไม่สำเร็จแล้วชื่อของสำเนาใหม่ที่ server เก็บไปแล้วหายไปด้วย
-    draft จึงถูก upload ซ้ำทุกครั้งที่ลองใหม่ (save ใหม่ระหว่างทาง → upload อีกครั้ง; draft ที่ไปแล้ว หรือย้ายไป account อื่นระหว่างทาง → สำเนาใหม่ถูก doom จาก account ที่
+    mailbox, flags, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(SavedCopy)` → สำเนาใหม่ (ชื่อ และบน server ที่แก้ draft
+    ในที่ ฉบับที่ server เก็บไว้จริง) เป็นของ draft และสำเนาเดิมถูกปล่อยเป็นคำขอของมันเอง ขอซ้ำจนสำเร็จ. **อย่าลบสำเนาเดิมใน upload เดียวกัน**: ลบไม่สำเร็จแล้วชื่อของสำเนาใหม่ที่ server เก็บไปแล้วหายไปด้วย
+    draft จึงถูก upload ซ้ำทุกครั้งที่ลองใหม่ (save ใหม่ระหว่างทาง → upload อีกครั้ง; draft ที่ไปแล้ว หรือย้ายไป account อื่นระหว่างทาง → สำเนาใหม่ถูกปล่อยจาก account ที่
     upload นั้นไป และคำตอบของมันไม่แตะ upload ของ account ใหม่), `Later` → ลองใหม่ทีหลัง, `Refused`
     ของ save ล่าสุด → `Upload::Refused { why }`: draft อยู่ที่นี่ตามที่ save ไว้ ไม่มีใครแจกหรือเร่งมัน (`stage()` เป็น `None`)
     จน save ครั้งถัดไปซึ่ง upload ใหม่; `Refused` ของ save ที่มี save ใหม่กว่าตามมาแล้ว → save ใหม่นั้นไปต่อ (อาจถูกเก็บ).

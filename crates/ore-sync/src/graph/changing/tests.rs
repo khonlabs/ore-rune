@@ -255,18 +255,20 @@ fn save(graph: &Arc<Graph>, files: Vec<OutgoingAttachment>) -> Result<RemoteRef,
         flags: Flags::FLAGGED,
         tries: 1,
     };
-    save_draft(&account(graph).api, &save, &message)
+    save_draft(&account(graph).api, &save, &message).map(|copy| copy.reference)
 }
 
 #[test]
-fn a_draft_is_made_in_drafts_with_one_request_and_named_whatever_comes_after() {
+fn a_draft_is_made_in_drafts_with_one_request_then_read_back() {
     let graph = Graph::new();
     let draft = save(&graph, Vec::new()).unwrap();
     assert_eq!(graph.folder_of(draft.as_str()).as_deref(), Some("f-drafts"));
     assert_eq!(graph.flags_of(draft.as_str()), Some((true, false)), "read and unflagged, as Outlook makes one");
     let summary = HeaderSummary::of_message(&graph.source_of(draft.as_str()).unwrap());
     assert_eq!(summary.draft_id.as_deref(), Some("draft-1"));
-    assert_eq!(graph.asked().len(), 1);
+    let asked = graph.asked_for();
+    assert_eq!(asked.iter().filter(|asked| asked.starts_with("Post ")).count(), 1, "{asked:?}");
+    assert_eq!(graph.asked().len(), 2, "the reads in one batch");
 }
 
 #[test]

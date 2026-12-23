@@ -34,8 +34,8 @@ mod watching;
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SenderAlias,
-    ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch, same_email,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
+    SenderAlias, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch, same_email,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
@@ -132,8 +132,8 @@ impl Session for GmailSession {
         Answered::as_one(call, changing::perform(&self.api, &mut self.labels, call).map(|()| Vec::new()))
     }
 
-    fn save_draft(&mut self, _: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
-        changing::save_draft(&self.api, message)
+    fn save_draft(&mut self, _: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
+        changing::save_draft(&self.api, message).map(SavedCopy::from)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

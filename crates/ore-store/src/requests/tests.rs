@@ -1,7 +1,7 @@
 use ore_core::{
-    Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, Hold, MailIntent, MailStore, MailboxRole,
-    MessageId, Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, Stage, SyncScope,
-    Timestamp, Upload, Work, fixture,
+    Account, AccountId, Action, Call, ChangeSet, Deletion, Draft, DraftId, DraftVersion, Hold, MailIntent, MailStore,
+    MailboxRole, MessageId, Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, SavedCopy,
+    Stage, SyncScope, Timestamp, Upload, Work, fixture,
 };
 
 use crate::tests::{HOME, as_left_by, delete_forever, header, remote, saved, synced};
@@ -181,6 +181,38 @@ fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
 }
 
 #[test]
+fn the_copy_of_a_draft_let_go_of_is_remembered_in_the_version_last_known() {
+    let (mut store, _, _) = uploading();
+    let version = DraftVersion::new("CQAAABYA").saying("7f");
+    let copy = SavedCopy { version: Some(version.clone()), ..RemoteRef::new("d2").into() };
+    let save = store.claim_saves(HOME, at(15)).remove(0);
+    store.answer_save(&save, SaveOutcome::Saved(copy), at(16));
+    store.discard_draft(&DraftId::new("D-2"), None, at(17));
+    let mut db = Database::in_memory().unwrap();
+    let changes = store.take_changes();
+    db.save(&changes).unwrap();
+
+    let loaded = db.load().unwrap();
+    let let_go = Deletion::letting_go(Some(version.clone()), at(17));
+    assert_eq!(loaded.doomed, [(HOME, RemoteRef::new("d2"), let_go)]);
+    assert_eq!(loaded.doomed, saved(&changes).doomed);
+    let calls = MailStore::restore(loaded).unwrap().claim(HOME, at(17));
+    assert_eq!(calls.iter().map(|call| &call.work).collect::<Vec<_>>(), [&Work::LetGo(Some(version))]);
+}
+
+/// What an older Ore wrote down to delete is deleted, as it was going to be.
+#[test]
+fn a_file_from_before_copies_were_let_go_of_deletes_what_it_was_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    Database::open(&path).unwrap().save(&asking().take_changes()).unwrap();
+    as_left_by(&path, 35);
+    let doomed = Database::open(&path).unwrap().load().unwrap().doomed;
+    let asked = Deletion::Asked(Stage::Asked { since: at(5), tries: 1 });
+    assert_eq!(doomed, [(HOME, RemoteRef::new("2"), asked)]);
+}
+
+#[test]
 fn a_file_from_before_requests_were_kept_takes_them_once_opened() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
@@ -275,7 +307,7 @@ fn a_draft_its_server_has_or_that_went_leaves_no_upload_behind() {
     assert_eq!(rows(&db, "upload"), 2);
 
     let save = store.claim_saves(HOME, at(15)).remove(0);
-    store.answer_save(&save, SaveOutcome::Saved(RemoteRef::new("d2")), at(16));
+    store.answer_save(&save, SaveOutcome::Saved(RemoteRef::new("d2").into()), at(16));
     store.discard_draft(&DraftId::new("D-1"), Some(one), at(17));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "upload"), 0);

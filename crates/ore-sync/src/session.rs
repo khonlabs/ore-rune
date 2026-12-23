@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias,
+    Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SavedCopy, SearchHits, SearchPage, SenderAlias,
     ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
@@ -68,9 +68,9 @@ pub trait Session: Send {
 
     /// Keeps `message`, the draft `save` uploads, in the server's Drafts (`save.mailbox`), flagged
     /// `save.flags` as far as the server takes flags with one
-    /// ([`Provider::flags_kept`](ore_core::Provider::flags_kept)): the name it keeps it under. A save
-    /// past its first try may have left a copy already: sync finds it by the draft's id.
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError>;
+    /// ([`Provider::flags_kept`](ore_core::Provider::flags_kept)): the copy it keeps. A save past its
+    /// first try may have left a copy already: sync finds it by the draft's id.
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError>;
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
     /// change set with each one the server has as an upsert, and each one it hasn't as vanished.
@@ -127,8 +127,9 @@ pub enum Fate {
     Done { renamed: Option<RemoteRef> },
     /// The server has it no more. One that can't tell says it is done: the next sync says it vanished.
     Gone,
-    /// The server has it elsewhere than Ore had it ([`Call::from`]), so it wasn't filed: what was done
-    /// with it there is to be heard first.
+    /// It was changed elsewhere since Ore last heard of it, so nothing more was done: one to be filed is
+    /// in another mailbox than Ore had it ([`Call::from`]), and the copy of a draft to be let go of was
+    /// sent or written on ([`Work::LetGo`](ore_core::Work::LetGo)). What it is now is to be heard first.
     Elsewhere,
     /// The server won't do it of this one, or didn't answer for it so that Ore could read it. Part of
     /// what was asked may be done.

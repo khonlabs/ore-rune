@@ -28,8 +28,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
     Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
-    Timestamp, Work, same_email,
+    RemoteRef, SavedCopy, SearchHits, SearchPage, ServerError, ServerSearch, Survey, SyncScope, SyncState,
+    ThreadSearch, Timestamp, Work, same_email,
 };
 use ore_mime::builder::Built;
 use ore_mime::message::{HeaderSummary, ParsedMessage};
@@ -370,7 +370,7 @@ impl Server {
         for reference in &call.references {
             match &call.work {
                 Work::Change(change) => self.change(reference, change),
-                Work::DeleteForever => self.delete(reference),
+                Work::DeleteForever | Work::LetGo(_) => self.delete(reference),
             }
         }
         Ok(())
@@ -386,7 +386,7 @@ impl Server {
         let protected = call.references.iter().any(|reference| self.protected.contains(reference));
         let why = match call.work {
             Work::Change(_) => "The server won’t change that message.",
-            Work::DeleteForever => "The server won’t delete that message.",
+            Work::DeleteForever | Work::LetGo(_) => "The server won’t delete that message.",
         };
         protected.then(|| ServerError::Refused(why.to_owned()))
     }
@@ -444,8 +444,8 @@ impl Session for DemoSession {
         Answered::as_one(call, done.map(|()| Vec::new()))
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
-        self.call()?.save_draft(save, message)
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
+        self.call()?.save_draft(save, message).map(SavedCopy::from)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

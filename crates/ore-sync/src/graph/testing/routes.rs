@@ -165,6 +165,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
         }
         (Method::Post, ["me", "messages", id, "move"]) => move_to(state, id, body),
         (Method::Post, ["me", "messages", id, "send"]) => send_draft(state, id),
+        (Method::Get, ["me", "messages", id, "attachments"]) => attached(state, id),
         (Method::Post, ["me", "messages", id, "attachments"]) => attach(state, id, body),
         (Method::Post, ["me", "messages", id, "attachments", "createUploadSession"]) => open_upload(state, id, body),
         (Method::Post, ["me", "sendMail"]) => send_mail(state, header(request, "Content-Type"), body),
@@ -304,6 +305,13 @@ fn send_mail(state: &mut State, content_type: Option<&str>, body: &[u8]) -> Repl
     accepted()
 }
 
+/// The files added to message `id`, those its source carries left out.
+fn attached(state: &State, id: &str) -> Reply {
+    let Some(kept) = state.messages.get(id) else { return not_found() };
+    let files = kept.files.iter().map(|file| json!({ "name": file.name, "size": file.data.len() }));
+    ok(json!({ "value": files.collect::<Vec<_>>() }))
+}
+
 fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {
     let asked = match json_of(body) {
         Ok(asked) => asked,
@@ -440,7 +448,7 @@ fn batch(state: &mut State, body: &[u8]) -> Reply {
 
 /// What a request within a batch is answered: what fails it, or what it would be on its own.
 fn answer_item(state: &mut State, request: &Request) -> Response {
-    match failing::meet(&mut state.failures, &request.url, true) {
+    match failing::meet(&mut state.failures, request, true) {
         Some(met) => {
             if met.done {
                 answer(state, request);

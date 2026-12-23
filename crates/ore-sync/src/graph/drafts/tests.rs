@@ -1,0 +1,217 @@
+use std::sync::Arc;
+
+use jiff::SignedDuration;
+use ore_core::{Action, DraftId, DraftVersion, Flags};
+use ore_net::{FetchError, Method};
+use serde_json::json;
+
+use super::{is_as_known, read_whole};
+use crate::graph::testing::in_step::{ACCOUNT, InStep};
+use crate::graph::testing::{Failure, Graph, account};
+
+/// Has draft `id` say `text` where it said `was`, as written on in Outlook on another device.
+fn write_on(graph: &Graph, id: &str, was: &str, text: &str) {
+    let source = String::from_utf8(graph.source_of(id).unwrap()).unwrap();
+    assert!(source.contains(was), "{source}");
+    graph.rewrite(id, source.replace(was, text).as_bytes());
+}
+
+/// The draft "D-1" written in Ore, saying `text`, and as Outlook has it: its id there.
+fn uploaded(graph: &Arc<Graph>, text: &str) -> (InStep, String) {
+    let mut ore = InStep::with(graph);
+    ore.writes(text);
+    ore.hands_over();
+    let [draft] = graph.ids_in("f-drafts").try_into().unwrap();
+    (ore, draft)
+}
+
+fn named(drafts: &[(&str, &str)]) -> Vec<(String, String)> {
+    drafts.iter().map(|(name, text)| ((*name).to_owned(), (*text).to_owned())).collect()
+}
+
+#[test]
+fn a_draft_sent_on_another_device_stays_sent_whatever_is_done_with_it_here_before_ore_hears() {
+    type Does = fn(&mut InStep);
+    let then: [(&str, Does); 3] = [
+        ("written on", |ore| {
+            ore.writes("Friday at noon?");
+        }),
+        ("thrown away", |ore| ore.store.discard_draft(&DraftId::new("D-1"), None, ore.now)),
+        ("sent", |ore| {
+            let id = ore.store.draft_message(&DraftId::new("D-1")).unwrap();
+            let draft = ore.store.draft(id).unwrap().clone();
+            ore.store.queue(draft, ore_core::Stamp { date: ore.now, unique: 9 }, ore.now).unwrap();
+        }),
+    ];
+    for (what, does) in then {
+        let graph = Graph::new();
+        let (mut ore, draft) = uploaded(&graph, "Friday?");
+        graph.send_elsewhere(&draft);
+
+        does(&mut ore);
+        let turn = ore.hands_over();
+        assert_eq!(graph.folder_of(&draft).as_deref(), Some("f-sentitems"), "{what}");
+        assert_eq!(turn.refused, [], "{what}");
+        assert!(ore.is_in(&draft, "f-sentitems"), "{what}: read back at once");
+        assert_eq!(ore.store.pending_work(ACCOUNT).changes, 0, "{what}");
+        ore.refresh();
+        assert!(ore.is_in(&draft, "f-sentitems"), "{what}");
+        let written_on = if what == "written on" { 1 } else { 0 };
+        assert_eq!(ore.drafts().len(), written_on, "{what}: what was written here since is a draft still");
+    }
+}
+
+#[test]
+fn a_draft_written_on_elsewhere_takes_the_place_of_what_it_said_here_and_nothing_is_deleted() {
+    let graph = Graph::new();
+    let (mut ore, draft) = uploaded(&graph, "Friday?");
+    // Before Ore ever listed it.
+    write_on(&graph, &draft, "Friday?", "Saturday?");
+    ore.refresh();
+    assert_eq!(ore.drafts(), named(&[(&draft, "Saturday?")]));
+    ore.hands_over();
+    assert_eq!(graph.ids_in("f-drafts"), [draft]);
+}
+
+#[test]
+fn a_draft_written_on_here_and_elsewhere_is_kept_as_both() {
+    // Heard of before the save here goes up, or by the copy it takes the place of being looked at.
+    for hears_first in [true, false] {
+        let graph = Graph::new();
+        let (mut ore, draft) = uploaded(&graph, "Friday?");
+        ore.refresh();
+        ore.writes("Friday at noon?");
+        write_on(&graph, &draft, "Friday?", "Saturday?");
+        if hears_first {
+            ore.refresh();
+        }
+        ore.hands_over();
+        ore.refresh();
+        let [_, saved] = graph.ids_in("f-drafts").try_into().unwrap();
+        assert_eq!(ore.drafts(), named(&[(&draft, "Saturday?"), (&saved, "Friday at noon?")]), "{hears_first}");
+    }
+}
+
+/// Outlook lists how a draft starts, no more.
+#[test]
+fn a_draft_written_on_elsewhere_past_where_its_listing_ends_is_kept_too() {
+    let long = "Could we move lunch to Friday?\n".repeat(12);
+    let graph = Graph::new();
+    let (mut ore, draft) = uploaded(&graph, &format!("{long}Ploy"));
+    write_on(&graph, &draft, "Ploy", "Ploy and Bob");
+    ore.writes("Never mind.");
+    ore.hands_over();
+    let source = String::from_utf8(graph.source_of(&draft).unwrap()).unwrap();
+    assert!(source.contains("Ploy and Bob"));
+    assert_eq!(ore.drafts().len(), 2);
+}
+
+/// A flag is no writing on, and nor is what Exchange does by itself: neither leaves a draft behind.
+#[test]
+fn a_draft_in_another_version_that_says_the_same_is_still_the_one_written_here() {
+    let graph = Graph::new();
+    let (mut ore, draft) = uploaded(&graph, "Friday?");
+    graph.touch(&draft);
+    ore.does(Action::Flag(true), &[&draft]);
+    ore.wake();
+    ore.refresh();
+    assert_eq!(ore.drafts(), named(&[(&draft, "Friday?")]));
+    let id = ore.id(&draft).unwrap();
+    assert!(ore.store.draft(id).is_some(), "written here still");
+    assert!(ore.message(&draft).flags.contains(Flags::FLAGGED));
+
+    graph.touch(&draft);
+    ore.writes("Friday at noon?");
+    ore.hands_over();
+    ore.refresh();
+    let [saved] = graph.ids_in("f-drafts").try_into().unwrap();
+    assert_eq!(ore.drafts(), named(&[(&saved, "Friday at noon?")]));
+    assert_eq!(ore.id(&saved), Some(id));
+}
+
+#[test]
+fn a_copy_outlook_wont_delete_shows_again_and_the_person_is_told_of_nothing_they_didnt_ask() {
+    let graph = Graph::new();
+    let (mut ore, draft) = uploaded(&graph, "Friday?");
+    graph.fail(Failure::refusing(403, "ErrorAccessDenied").at(&draft).by(Method::Delete));
+    ore.writes("Friday at noon?");
+    let turn = ore.hands_over();
+    assert_eq!(turn.refused, []);
+    assert_eq!(ore.drafts().len(), 2);
+}
+
+#[test]
+fn a_draft_is_kept_though_it_cant_be_read_back() {
+    let graph = Graph::new();
+    let mut ore = InStep::with(&graph);
+    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("$batch"));
+    ore.writes("Friday?");
+    ore.hands_over();
+    let [draft] = graph.ids_in("f-drafts").try_into().unwrap();
+    assert_eq!(ore.drafts(), named(&[(&draft, "Friday?")]));
+
+    graph.heal();
+    ore.refresh();
+    ore.writes("Friday at noon?");
+    ore.hands_over();
+    ore.refresh();
+    assert_eq!((graph.ids_in("f-drafts").len(), ore.drafts().len()), (1, 1));
+}
+
+#[test]
+fn what_a_draft_says_is_whom_it_goes_to_its_subject_its_text_and_its_files() {
+    let graph = Graph::new();
+    let said = |to: &str, subject: &str, text: &str| {
+        let source = format!("To: {to}\r\nSubject: {subject}\r\n\r\n{text}\r\n");
+        let id = graph.put(source.as_bytes(), "f-drafts", crate::graph::testing::at(0));
+        graph.set_draft(&id);
+        read_whole(&account(&graph).api, &[&id]).unwrap()[0].as_ref().unwrap().version().unwrap()
+    };
+    let draft = said("ploy@example.com", "Lunch", "Friday?");
+    assert_eq!(draft.says_as(&said("ploy@example.com", "Lunch", " Friday?")), Some(true));
+    for other in [
+        said("ploy@example.com, bob@example.com", "Lunch", "Friday?"),
+        said("ploy@example.com", "Dinner", "Friday?"),
+        said("ploy@example.com", "Lunch", "Saturday?"),
+    ] {
+        assert_eq!(draft.says_as(&other), Some(false));
+    }
+}
+
+#[test]
+fn html_says_its_words() {
+    let read = |content: &str| {
+        let body = json!({ "contentType": "html", "content": content });
+        super::text_of(serde_json::from_value(body).ok().as_ref())
+    };
+    assert_eq!(read("<html><body><p>Friday\n at <b>noon</b>?</p></body></html>"), "Friday at noon?");
+    assert_eq!(read("<div>Friday at noon?</div>"), "Friday at noon?");
+}
+
+#[test]
+fn what_was_sent_is_no_draft_in_any_version() {
+    let read = |is_draft: bool| {
+        serde_json::from_value(json!({ "id": "m1", "changeKey": "CQAAABYA7", "isDraft": is_draft })).unwrap()
+    };
+    let known = DraftVersion::new("CQAAABYA7");
+    assert!(is_as_known(&read(true), Some(&known)) && is_as_known(&read(true), None));
+    assert!(!is_as_known(&read(true), Some(&DraftVersion::new("CQAAABYA6"))), "which may say anything");
+    assert!(!is_as_known(&read(false), Some(&known)) && !is_as_known(&read(false), None));
+}
+
+#[test]
+fn a_draft_sent_elsewhere_that_cant_be_read_back_yet_comes_once_it_can() {
+    let graph = Graph::new();
+    let (mut ore, draft) = uploaded(&graph, "Friday?");
+    graph.send_elsewhere(&draft);
+    ore.store.discard_draft(&DraftId::new("D-1"), None, ore.now);
+    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("/mailFolders"));
+    ore.hands_over();
+    assert_eq!(ore.id(&draft), None);
+
+    graph.heal();
+    ore.now += SignedDuration::from_mins(5);
+    ore.refresh();
+    assert!(ore.is_in(&draft, "f-sentitems"));
+    assert_eq!(ore.store.pending_work(ACCOUNT).changes, 0);
+}

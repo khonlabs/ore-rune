@@ -6,7 +6,7 @@ use ore_core::adding::{Kind, NotSignedIn, Trial, Tries};
 use ore_core::sync::Status;
 use ore_core::{
     Account, AccountId, Call, ChangeSet, DraftSave, MailStore, MailboxRole, Protocol, Provider, RemoteMailbox,
-    RemoteRef, Scope, Secret, ServerError, Servers, SyncScope, SyncState, fixture,
+    RemoteRef, SavedCopy, Scope, Secret, ServerError, Servers, SyncScope, SyncState, fixture,
 };
 use ore_feature_accounts::Purpose;
 use ore_feature_settings::Page;
@@ -348,7 +348,7 @@ impl Session for Signed {
         self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         self.signed_in()?;
         self.session.save_draft(save, message)
     }

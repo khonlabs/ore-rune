@@ -1,9 +1,9 @@
 //! Drafts written here on their way to their account's server, so the person finds them in Drafts
 //! on every device. Each save of a draft is uploaded whole: a while after the save ([`Hold`]), so a
 //! run of saves goes as one, and only once the server has the save before it, so a draft is on its
-//! way at most once at a time. Once the server has it, the copy it takes the place of is deleted from
-//! the server as any message deleted for good is, asked again until the server makes it: a save is
-//! done when its copy is kept, whatever comes of the old one. Whoever talks to the server takes what
+//! way at most once at a time. Once the server has it, the copy it takes the place of is let go of
+//! ([`Work::LetGo`](crate::Work::LetGo)), asked again until the server makes it: a save is done when
+//! its copy is kept, whatever comes of the old one, which stays if it was sent or written on elsewhere. Whoever talks to the server takes what
 //! is due as [`DraftSave`]s and answers each with a
 //! [`SaveOutcome`] ([`MailStore::claim_saves`](crate::MailStore::claim_saves),
 //! [`MailStore::answer_save`](crate::MailStore::answer_save)).
@@ -15,7 +15,10 @@
 use jiff::{SignedDuration, Timestamp};
 
 use crate::request::HOLD;
-use crate::{AccountId, Draft, Flags, MessageId, OutgoingMessage, RemoteMailboxId, RemoteRef, Stage, Stamp};
+use crate::{
+    AccountId, Draft, DraftVersion, Flags, MessageId, OutgoingMessage, RemoteMailboxId, RemoteRef, Stage, Stamp,
+    Wording,
+};
 
 /// A draft written here whose latest save its server lacks, and why it lacks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,11 +135,30 @@ pub struct DraftSave {
     pub tries: u32,
 }
 
+/// A draft's copy as its server keeps it once it was uploaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedCopy {
+    /// What the server calls it.
+    pub reference: RemoteRef,
+    /// Which version of it that is, and how the server words what it says, of a server that changes
+    /// drafts in place: what it says otherwise later was written elsewhere. None where a draft that
+    /// changes is named anew, or when the server wouldn't say.
+    pub version: Option<DraftVersion>,
+    pub wording: Option<Wording>,
+}
+
+impl From<RemoteRef> for SavedCopy {
+    /// The copy of which nothing is known but its name.
+    fn from(reference: RemoteRef) -> Self {
+        Self { reference, version: None, wording: None }
+    }
+}
+
 /// How the server answered a [`DraftSave`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveOutcome {
-    /// It keeps the copy under this name.
-    Saved(RemoteRef),
+    /// It keeps this copy.
+    Saved(SavedCopy),
     /// It didn't, for a reason that passes: uploaded again, later each time.
     Later,
     /// It won't, ever, for this reason. The draft stays here as it is, and is uploaded again

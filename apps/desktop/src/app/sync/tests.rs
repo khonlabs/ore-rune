@@ -12,7 +12,7 @@ use ore_core::sync::State;
 use ore_core::{
     Account, AccountId, Action, Address, Attachments, Body, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags,
     Header, MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    RemoteRef, SavedCopy, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_composer as composer;
 use ore_feature_settings::Removal;
@@ -85,7 +85,7 @@ impl Session for Panics {
         panic!("a bug in the session")
     }
 
-    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &Built) -> Result<SavedCopy, ServerError> {
         panic!("a bug in the session")
     }
 
@@ -811,7 +811,7 @@ impl Session for HookedSession {
         self.session.perform(call)
     }
 
-    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
+    fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
         (self.before)(Errand::SaveDraft);
         self.session.save_draft(save, message)
     }

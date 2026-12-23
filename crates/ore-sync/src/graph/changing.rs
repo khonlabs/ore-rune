@@ -6,6 +6,8 @@
 //! says what it did before. Ids outlive moves, so a moved message keeps its name. Doing any of it twice
 //! does no more than once. Outlook keeps a message in one folder, and has no labels.
 //!
+//! The copy of a draft Ore lets go of is deleted only as long as it is one ([`drafts`]).
+//!
 //! A draft is made in Drafts from its RFC 5322 source, read and unflagged as Outlook makes one: a
 //! flag is put on it after, as on any message
 //! ([`Provider::flags_kept`](ore_core::Provider::flags_kept)). Mail is sent from its source too, Bcc
@@ -16,7 +18,9 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
+use ore_core::{
+    Call, DraftSave, DraftVersion, Flags, Refile, RemoteMailboxId, RemoteRef, SavedCopy, ServerError, Work,
+};
 use ore_mime::builder::Built;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -24,6 +28,7 @@ use serde_json::{Map, Value, json};
 use super::api::{Api, asked_again, literal, query, read, segment};
 use super::attaching::{self, MOST_INLINE, Part};
 use super::batch::Item;
+use super::drafts;
 use super::messages::done_with;
 use crate::{Answered, Fate, SendError};
 
@@ -56,6 +61,7 @@ impl Steps<'_> {
                 let delete = |message: &str| Item::post_empty(format!("{message}/permanentDelete"));
                 return self.ask(delete, |_, answer| Some(answer.map_or(Fate::Gone, |_| Fate::DONE)));
             }
+            Work::LetGo(known) => return self.let_go(known.as_ref()),
         };
         let to = match &change.refile {
             None => None,
@@ -89,6 +95,23 @@ impl Steps<'_> {
             fate.get_or_insert(Fate::DONE);
         }
         Ok(())
+    }
+
+    /// Deletes the copies of drafts the messages are, each as long as it is one Ore knows in version
+    /// `known`: what was sent or written on elsewhere goes by the same id, and is left. Deleted so rather
+    /// than for good, a draft written on in the moment between is where Outlook has what was deleted
+    /// recovered from.
+    fn let_go(&mut self, known: Option<&DraftVersion>) -> Result<(), ServerError> {
+        let ids: Vec<&str> = self.messages.iter().map(RemoteRef::as_str).collect();
+        for (fate, found) in self.fates.iter_mut().zip(drafts::read_whole(self.api, &ids)?) {
+            *fate = match found {
+                None => Some(Fate::Gone),
+                Some(copy) if drafts::is_as_known(&copy, known) => None,
+                Some(_) => Some(Fate::Elsewhere),
+            };
+        }
+        let delete = |message: &str| Item::delete(message.to_owned());
+        self.ask(delete, |_, answer| Some(answer.map_or(Fate::Gone, |_| Fate::DONE)))
     }
 
     /// Has Outlook keep `done`, what was done with the messages last. It goes by itself, as Outlook may
@@ -191,10 +214,11 @@ fn flag_fields(set: Flags, clear: Flags) -> Option<Value> {
     (!fields.is_empty()).then_some(Value::Object(fields))
 }
 
-/// Makes `message`, the draft `save` uploads, a draft in Drafts: the name Outlook keeps it under,
-/// read and unflagged.
-pub(super) fn save_draft(api: &Api, save: &DraftSave, message: &Built) -> Result<RemoteRef, ServerError> {
-    make(api, &save.mailbox, &fit(message.clone())?).map_err(asked_again)
+/// Makes `message`, the draft `save` uploads, a draft in Drafts, read and unflagged: the copy Outlook
+/// keeps, in the version it is once its files are on it.
+pub(super) fn save_draft(api: &Api, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {
+    let made = make(api, &save.mailbox, &fit(message.clone())?).map_err(asked_again)?;
+    Ok(drafts::as_saved(api, made))
 }
 
 /// Has Outlook send `message` to its envelope's recipients, those its To and Cc don't name as Bcc.

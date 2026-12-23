@@ -27,7 +27,7 @@ pub(super) fn perform<D: Dial>(
 ) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
     let target = match &call.work {
         Work::Change(change) => target(change)?,
-        Work::DeleteForever => None,
+        Work::DeleteForever | Work::LetGo(_) => None,
     };
     let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
     for name in call.references.iter().filter_map(Name::of) {

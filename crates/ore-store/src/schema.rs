@@ -50,6 +50,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V33)?),
     |c| Ok(c.execute_batch(V34)?),
     |c| Ok(c.execute_batch(V35)?),
+    |c| Ok(c.execute_batch(V37)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -716,6 +717,14 @@ const V34: &str = "ALTER TABLE message ADD COLUMN files_read INTEGER NOT NULL DE
 /// `ServerCopy::version`). NULL of all kept before: each is read again once its server next tells of
 /// it, as it may have changed unseen.
 const V35: &str = "ALTER TABLE server_copy ADD COLUMN version TEXT;";
+
+/// Which of what is gone from here for good are copies of drafts Ore lets go of, and in which version it
+/// last knew each (ore_core's `Deletion::LettingGo`). Those before are deleted as the person's own
+/// deletions are.
+const V37: &str = "
+ALTER TABLE doomed ADD COLUMN draft_copy INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE doomed ADD COLUMN version TEXT;
+";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

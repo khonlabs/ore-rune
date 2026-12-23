@@ -11,6 +11,7 @@
 mod describing;
 mod failing;
 mod finding;
+pub(crate) mod in_step;
 mod listing;
 mod routes;
 
@@ -270,6 +271,12 @@ impl Graph {
         self.lock().change(id, &["subject", "bodyPreview", "toRecipients"], |kept| kept.source = source.to_vec());
     }
 
+    /// Has message `id` be another version, nothing of it changed, as something Exchange does of its own
+    /// accord may.
+    pub fn touch(&self, id: &str) {
+        self.lock().change(id, &["changeKey"], |_| {});
+    }
+
     /// Notes that message `id` was answered (102) or forwarded (104), as another device does.
     pub fn set_verb(&self, id: &str, verb: i64) {
         self.lock().change(id, &["singleValueExtendedProperties"], |kept| kept.verb = Some(verb));
@@ -486,7 +493,7 @@ impl Http for Graph {
             });
         }
         state.asked.push(request.clone());
-        let met = failing::meet(&mut state.failures, &request.url, false);
+        let met = failing::meet(&mut state.failures, request, false);
         if let Some(met) = met {
             if met.done {
                 routes::answer(&mut state, request);

@@ -290,7 +290,7 @@ fn messages_named_under_another_folder_or_numbering_are_passed_over() {
 
 /// The draft `save` describes, saved in Gmail's Drafts.
 fn upload(session: &mut impl Session, save: &DraftSave) -> RemoteRef {
-    session.save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp)).expect("Gmail keeps it")
+    session.save_draft(save, &builder::build(&save.copy, Purpose::Draft, save.stamp)).expect("Gmail keeps it").reference
 }
 
 #[test]
@@ -340,6 +340,6 @@ fn a_draft_gmail_kept_and_doesnt_show_yet_is_found_by_the_next_try() {
     assert_eq!(server.uids(ALL_MAIL), [1, 2], "filed once, however often it is looked for");
     server.catch_up(ALL_MAIL);
     let last = DraftSave { tries: super::LOOKS, ..save };
-    assert_eq!(session.save_draft(&last, &message), Ok(in_all_mail(2)));
+    assert_eq!(session.save_draft(&last, &message), Ok(in_all_mail(2).into()));
     assert_eq!(server.uids(ALL_MAIL), [1, 2]);
 }

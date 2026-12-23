@@ -61,6 +61,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE stray;",
     "ALTER TABLE message DROP COLUMN files_read;",
     "ALTER TABLE server_copy DROP COLUMN version;",
+    "ALTER TABLE doomed DROP COLUMN version; ALTER TABLE doomed DROP COLUMN draft_copy;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -98,7 +99,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
             .collect(),
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
-        doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), *deletion)).collect(),
+        doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), deletion.clone())).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
         strays: changes.strays().map(|(account, draft, since)| (account, draft.clone(), since)).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
@@ -709,7 +710,7 @@ fn what_a_server_said_a_draft_says_reads_back() {
         ..header("D1", "Drafts")
     };
     let mut save = store.claim_saves(HOME, Timestamp::MAX);
-    store.answer_save(&save.remove(0), SaveOutcome::Saved(RemoteRef::new("D1")), Timestamp::UNIX_EPOCH);
+    store.answer_save(&save.remove(0), SaveOutcome::Saved(RemoteRef::new("D1").into()), Timestamp::UNIX_EPOCH);
     store.apply_changes(HOME, ChangeSet { upserts: vec![listed], ..ChangeSet::new(SyncScope::Account) }).unwrap();
     let copy = store.server_copy(id).unwrap();
     assert!(copy.wording.is_some() && copy.version.is_some());

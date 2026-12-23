@@ -18,9 +18,11 @@ sources:
     (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ; เมลที่มีแต่ไฟล์แบบ inline (Apple Mail ส่ง PDF แบบนี้)
     [`hasAttachments` เป็น false](https://learn.microsoft.com/en-us/graph/api/resources/message) จึงยังไม่มีคลิปและไม่เจอด้วย `has:attachment` จนกว่าจะถูกอ่าน.
     Graph ไม่มี field บอกขนาด จึงขอ `PidTagMessageSize` (`Integer 0x0E08`; Graph ตอบ id เป็น `Integer 0xe08` จึงเทียบด้วยค่า tag: `property::is_same`)
-    เป็น `Header::size`: byte ที่ Exchange เก็บ ไฟล์ไม่ได้เป็น base64 จึงน้อยกว่า source ที่ดาวน์โหลดราวหนึ่งในสี่. draft ได้ `changeKey` เป็น `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
-    [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag) จึงรู้ว่าไฟล์หรือท้ายข้อความ
-    อาจต่างจากที่อ่านไว้ แม้ subject และ preview เหมือนเดิม
+    เป็น `Header::size`: byte ที่ Exchange เก็บ ไฟล์ไม่ได้เป็น base64 จึงน้อยกว่า source ที่ดาวน์โหลดราวหนึ่งในสี่. draft ได้ `changeKey` เป็น mark ของ `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
+    [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag)
+  - draft อ่านทั้งฉบับ (`drafts`) — เมื่ออ่านตาม id (delta บอกว่า draft เปลี่ยน, อ่านกลับ), หลัง upload และก่อนปล่อยสำเนา: body กับชื่อและขนาดของไฟล์ใน batch เดียวกับเมล
+    แล้ว version พูดเพิ่มว่า draft *พูดอะไร* (hash ของผู้รับ หัวเรื่อง ข้อความที่ไม่นับรูปแบบและช่องว่าง และไฟล์). `changeKey` อย่างเดียวบอกไม่ได้ว่าใครแก้: flag, การย้าย
+    และ Exchange เองก็ขยับมัน. แก้เฉพาะรูปแบบตัวอักษรจึงมองไม่เห็น; ราคาคือหนึ่ง batch ต่อ upload และต่อ draft ที่เปลี่ยน
   - อ่าน (`reading`) — ทีละ folder (`SyncScope::Mailbox`; `Account` → `Refused`), cursor `graph1:` + JSON (`back` = เวลาของฉบับ
     เก่าสุดที่อ่าน, phase `Listing`/`FirstRound`/`Sweeping`/`Rounds`): ครั้งแรก list ใหม่สุดทีละ 50 จนครบ 200 แล้ว delta รอบแรก
     (ทุกฉบับใน folder: เอาที่มาระหว่าง list เข้า, ตั้ง flag ของที่มี) ตามด้วย sweep ทีละ 100 หาฉบับที่ออกจาก folder ไปโดยไม่เห็น;
@@ -36,8 +38,8 @@ sources:
     แต่ละขั้นจึงขอเฉพาะฉบับที่ขั้นก่อนยังไม่ได้คำตอบสุดท้าย และ call ที่ขาดกลางทางบอกได้ว่าทำอะไรไปแล้ว; 404 = เมลไม่อยู่แล้ว (`Gone`) แต่ 404 ของ `move`
     อาจหมายถึง folder ปลายทาง ([เอกสาร](https://learn.microsoft.com/en-us/graph/api/message-move)ไม่บอกว่าตอบอะไรเมื่อขาดอย่างไหน) จึงถามเมลนั้นตาม id: ยังอยู่ → folder
     หายไป (`Refused` แล้ว folder ถูก list ใหม่พร้อมการอ่านกลับ), ไม่อยู่ → `Gone`; `Refile::To` ต้องมี folder เดียว, label → `Refused`;
-    `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้ง
-    เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
+    `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้งเดียว. `LetGo` อ่านสำเนาทั้งฉบับก่อน: ไม่ใช่ draft แล้วหรือพูดอย่างอื่น → `Elsewhere` ไม่ลบ; ยังเป็นของ Ore → `DELETE`
+    ธรรมดา ซึ่งยังกู้ได้จาก Recoverable Items เผื่อมีใครเขียนต่อระหว่างอ่านกับลบ. draft ที่เขียนที่นี่ = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
     (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
   - ตอบแล้ว/ส่งต่อแล้ว — Outlook ไม่มี field ให้ แต่เก็บสิ่งที่ทำกับเมล *ล่าสุด* อย่างเดียวเป็น `Integer 0x1081`
     ([MS-OXOMSG](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxomsg/87a8b6b8-59a4-4859-9dcd-8b0f36e3d729): 102 ตอบ,
