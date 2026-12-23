@@ -119,7 +119,7 @@ impl App {
     }
 
     /// Has the calendar take up where the clock, the machine's zone and its servers got to while
-    /// it was out of sight, once it shows, and let go of what was picked in it once it doesn't.
+    /// it was out of sight, once it shows, and close what it laid over the window once it doesn't.
     pub(super) fn follow_calendar_pane(&mut self) {
         let shows = self.shows_calendar();
         if std::mem::replace(&mut self.calendar.showing, shows) == shows {

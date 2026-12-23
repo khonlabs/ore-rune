@@ -1,9 +1,8 @@
 //! Changes the person asks for, in their terms: an event added, edited, deleted or moved to another
 //! calendar, an invitation answered, a calendar shown otherwise or taken off its account's list.
-//! The store turns each into
-//! requests to the calendars' services ([`CalendarStore::apply`](crate::CalendarStore::apply)); an
-//! edit to a repeating event reaches the instances the person chose: this one, this one and those
-//! after it, or all of them.
+//! The store turns each into requests to the calendars' services
+//! ([`CalendarStore::apply`](crate::CalendarStore::apply)); an edit to a repeating event reaches the
+//! instances the person chose: this one, this one and those after it, or all of them.
 
 use std::fmt;
 
@@ -130,8 +129,8 @@ pub enum IntentError {
     OtherAccount,
     /// It stays where it is: someone else organizes it, or it is of a kind no calendar moves.
     StaysOnCalendar,
-    /// The series can't be split at that instance: nothing of it is left from there, or its rule
-    /// can't be read.
+    /// The series can't be split at that instance: nothing of it is left from there, or no lines
+    /// say the same instances as a series of their own, as where its rule can't be read.
     CantSplit,
     /// Whether an event repeats is a change to its whole series, never to one instance.
     RepeatsWholeSeries,
@@ -166,7 +165,8 @@ impl std::error::Error for IntentError {}
 pub enum UndoError {
     /// Its service has it, and nothing puts it back as it was.
     AlreadySaved,
-    /// A calendar it changed isn't here any more: its account was removed.
+    /// A calendar it changed isn't here any more: it was taken off its account's list, or its
+    /// account was removed.
     NotFound,
 }
 

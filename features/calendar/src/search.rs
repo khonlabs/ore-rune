@@ -1,9 +1,10 @@
-//! The calendar's search: a field at the head of the sidebar and, while it holds words, the events they find in
-//! place of the page. Those coming up come first, the soonest at the top, then those past, the
-//! latest at the top, each under the day it starts. A press shows the event on its day and ends the
-//! search; so does moving the calendar to another page. Escape empties the field, and leaves it
-//! once it is empty. The button beside it opens Search Options ([`options`]), a form that writes
-//! into it. The calendar services can be asked for more, older events among them ([`services`]).
+//! The calendar's search: a field at the head of the sidebar and, while it holds words, the events
+//! they find in place of the page. Those coming up come first, the soonest at the top, then those
+//! past, the latest at the top, each under the day it starts. A press shows the event on its day
+//! and ends the search; so does moving the calendar to another page. Escape empties the field, and
+//! leaves it once it is empty. The button beside it opens Search Options ([`options`]), a form that
+//! writes into it. The calendar services can be asked for more, older events among them
+//! ([`services`]).
 
 use std::rc::Rc;
 

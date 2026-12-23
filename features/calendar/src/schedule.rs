@@ -1,6 +1,6 @@
 //! The schedule: the page's days that have events, one after another, each under a heading on a
-//! tile of its own that stays at the top while its events scroll under it. Days without events are left out, an event
-//! over several days is listed under each of them, and a page with none says so.
+//! tile of its own that stays at the top while its events scroll under it. Days without events are
+//! left out, an event over several days is listed under each of them, and a page with none says so.
 
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;

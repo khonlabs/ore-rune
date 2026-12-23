@@ -1,17 +1,17 @@
 //! The calendar's keys, and what the menu bar offers of it ([`Command`]): New Event (c, Google
 //! Calendar's, or ⌘N, Apple Calendar's; the mail's New Message keys, which the calendar takes while
-//! it shows), Quick Event (⌥⌘N) and Save Event (⌘S) in the editor, the views (d, w, m, y and a, Google Calendar's, or
-//! ⌘1 to ⌘5, Apple Calendar's), Today (t), Go to Date… (g, ⇧⌘T), the pages either side (j and
-//! k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥ with an arrow changes
-//! workspace, and ← and →), Refresh Calendars (⇧⌘N, the mail's Get All New Mail), how tall an hour
-//! of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's text size), picking
-//! the next or the previous of the events the page draws (↓ or Tab, ↑ or ⇧Tab; past either end Tab
-//! moves on through the window's controls), and the event picked: Open Event (e, ⌘O or Return)
-//! shows its details, Edit Event (⌘E), Duplicate Event (⌘D), Join Video Call (⇧⌘J), Email
-//! Guests…, Accept, Maybe and Decline, ⌥ with an arrow moves it a quarter hour earlier or later or
-//! to the day before or after, as dragging it would, Delete Event (⌫, ⌦ or ⌘⌫, the mail's Trash and
-//! Apple Calendar's), Copy, Cut and Paste Event (⌘C, ⌘X, ⌘V, text's while it is typed or
-//! selected), and Escape lets go of it. While the editor is open, what would change the
+//! it shows), Quick Event (⌥⌘N) and Save Event (⌘S) in the editor, the views (d, w, m, y and a,
+//! Google Calendar's, or ⌘1 to ⌘5, Apple Calendar's), Today (t), Go to Date… (g, ⇧⌘T), the pages
+//! either side (j and k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥
+//! with an arrow changes workspace, and ← and →), Refresh Calendars (⇧⌘N, the mail's Get All New
+//! Mail), how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the
+//! mail's text size), picking the next or the previous of the events the page draws (↓ or Tab, ↑ or
+//! ⇧Tab; past either end Tab moves on through the window's controls), and the event picked: Open
+//! Event (e, ⌘O or Return) shows its details, Edit Event (⌘E), Duplicate Event (⌘D), Join Video
+//! Call (⇧⌘J), Email Guests…, Accept, Maybe and Decline, ⌥ with an arrow moves it a quarter hour
+//! earlier or later or to the day before or after, as dragging it would, Delete Event (⌫, ⌦ or ⌘⌫,
+//! the mail's Trash and Apple Calendar's), Copy, Cut and Paste Event (⌘C, ⌘X, ⌘V, text's while it
+//! is typed or selected), and Escape lets go of it. While the editor is open, what would change the
 //! event picked behind it waits: its details, its answer, its time, deleting it. One table: the
 //! window runs presses through it while the calendar shows, Settings lists it and the menu bar
 //! offers it. A field being typed in keeps the keys held without ⌘, ⌃ or ⌥, and ⌥ with the arrows,

@@ -1,7 +1,7 @@
-//! Where the person is in the calendar: the view, the day it is made around, the event picked in
-//! it and whether its details show, a day of the month or the year listed beside it, and the month
-//! the sidebar shows. The app
-//! holds it rather than a view, so switching to mail and back finds the calendar where it was.
+//! Where the person is in the calendar: the view, the day it is made around, the event picked in it
+//! and whether its details show, a day of the month or the year listed beside it, and the month the
+//! sidebar shows. The app holds it rather than a view, so switching to mail and back finds the
+//! calendar where it was.
 
 use jiff::civil::Date;
 use ore_calendar::event::EventId;
