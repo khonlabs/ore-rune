@@ -18,9 +18,9 @@ use rune_kit::{
     TextInput,
 };
 
-use crate::dock::ComposerId;
+use crate::dock::{Composer, ComposerId};
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, keys};
+use crate::{ComposerHost, files, keys};
 
 /// The assistant of one composer.
 #[derive(Debug, Default)]
@@ -159,6 +159,11 @@ impl Assist {
         self.is_working() || !self.instructions.text.trim().is_empty()
     }
 
+    /// Whether the person is telling it what to write: what they type is its own.
+    pub(crate) fn is_told(&self) -> bool {
+        self.instructions.focused
+    }
+
     /// Whether what it works on is to be written as the person told it to.
     fn writes(&self) -> bool {
         matches!(&self.phase, Phase::Working(job) if job.kind == Kind::Write)
@@ -174,14 +179,9 @@ impl Assist {
 /// composer changed: an answer none waits for, its composer closed or the person having stopped,
 /// changes nothing.
 pub fn assisted<H: ComposerHost>(host: &mut H, ask: AskId, answer: Result<String, Failure>, now: f64) -> bool {
-    let Some(writing) = host
-        .dock_mut()
-        .composers_mut()
-        .filter_map(|composer| composer.writing_mut())
-        .find(|writing| writing.assist.waits_for(ask))
-    else {
-        return false;
-    };
+    let waits = |composer: &&Composer| composer.writing().is_some_and(|writing| writing.assist.waits_for(ask));
+    let Some(id) = host.dock().composers().iter().find(waits).map(|composer| composer.id) else { return false };
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return false };
     let body = writing.edit(Field::Body).text.clone();
     let told = writing.assist.writes();
     let (effect, changed) = step(&mut writing.assist.phase, Event::Came { ask, answer, body });
@@ -192,6 +192,8 @@ pub fn assisted<H: ComposerHost>(host: &mut H, ask: AskId, answer: Result<String
             writing.assist.instructions.replace_text(String::new());
         }
     }
+    // Pictures that came while it wrote waited for it.
+    files::take_in(host, id, now);
     changed
 }
 

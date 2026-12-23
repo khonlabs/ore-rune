@@ -87,6 +87,28 @@ fn a_long_name_makes_room_for_its_number() {
 }
 
 #[test]
+fn a_name_taken_already_gets_a_number_before_its_extension() {
+    let numbered = |name, nth| numbered(name, nth, MAX_LEN, Platform::Linux);
+    assert_eq!(numbered("Plan.pdf", 1), "Plan.pdf");
+    assert_eq!(numbered("Plan.pdf", 2), "Plan (2).pdf");
+    assert_eq!(numbered("notes", 11), "notes (11)");
+    assert_eq!(numbered(".profile", 2), ".profile (2)");
+    assert_eq!(numbered("1. What we agreed on Friday", 2), "1. What we agreed on Friday (2)");
+}
+
+#[test]
+fn a_name_with_less_room_loses_its_middle_and_keeps_its_number_and_extension() {
+    let long = format!("Site {}budget v2.xlsx", "a".repeat(200));
+    for platform in [Platform::Linux, Platform::Windows] {
+        for (nth, end) in [(1, "budget v2.xlsx"), (2, "budget v2 (2).xlsx")] {
+            let name = numbered(&long, nth, 40, platform);
+            assert!(name.starts_with("Site a") && name.ends_with(end), "{name}");
+            assert!((38..=40).contains(&length_on(platform)(&name)), "cut by no more than it must be: {name}");
+        }
+    }
+}
+
+#[test]
 fn escaped_names_show_what_cleaning_removes() {
     assert_eq!(escaped("Invoice\u{202E}fdp.command"), "Invoice[U+202E]fdp.command");
     assert_eq!(escaped("a\r\nb.pdf"), "a[U+000D][U+000A]b.pdf");

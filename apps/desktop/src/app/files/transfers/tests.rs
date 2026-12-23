@@ -174,9 +174,52 @@ fn without_a_folder_of_the_persons_nothing_is_written() {
     assert_eq!(told(transfers.step(save(7, "2", "Plan.pdf"))), format!("Couldn’t save “Plan.pdf”: {why}"));
     let print = Event::Print { subject: "Plans".into(), messages: vec![MessageId(7)] };
     assert_eq!(told(transfers.step(print)), format!("Couldn’t print “Plans”: {why}"));
-    let put = Event::Put { name: "Plans.eml".into(), data: Arc::from(&b"From: a"[..]), to: chosen("/Plans.eml") };
-    assert_eq!(told(transfers.step(put)), format!("Couldn’t save “Plans.eml”: {why}"));
+    let data: Arc<[u8]> = Arc::from(&b"From: a"[..]);
+    let source = Event::SaveHeld { name: "Plans.eml".into(), data: data.clone(), to: chosen("/Plans.eml") };
+    assert_eq!(told(transfers.step(source)), format!("Couldn’t save “Plans.eml”: {why}"));
+    let attached = Event::OpenHeld { name: "Plans.eml".into(), data };
+    assert_eq!(told(transfers.step(attached)), format!("Couldn’t open “Plans.eml”: {why}"));
     assert!(transfers.is_idle());
+}
+
+#[test]
+fn a_file_attached_to_a_message_being_written_opens_from_a_copy_of_what_it_holds() {
+    let root = TempDir::new().unwrap();
+    let mut transfers = transfers(&root);
+    let data: Arc<[u8]> = Arc::from(&b"%PDF"[..]);
+    let open = |name: &str| Event::OpenHeld { name: name.into(), data: data.clone() };
+    let Effect::Put { id, data: put, out } = only(transfers.step(open("Plan.pdf"))) else {
+        panic!("it is written out")
+    };
+    assert_eq!(put, data);
+    assert_eq!(transfers.step(open("Plan.pdf")), Vec::new(), "pressed again, it opens once");
+    let (copy, name) = (path(&out), "Plan.pdf".to_owned());
+    assert_eq!(only(transfers.step(at(id, &out))), Effect::Open { path: copy.clone(), name });
+    assert!(transfers.is_idle());
+
+    // Opened again, it finds the copy there; another file has a folder of its own.
+    let Effect::Put { id, out, .. } = only(transfers.step(open("Plan.pdf"))) else { panic!("it is written out") };
+    assert_eq!(path(&out), copy);
+    assert_eq!(
+        told(transfers.step(Event::Written(id, Err("disk full".into())))),
+        "Couldn’t open “Plan.pdf”: disk full."
+    );
+    let Effect::Put { out, .. } = only(transfers.step(open("Map.pdf"))) else { panic!("it is written out") };
+    assert_ne!(path(&out).parent(), copy.parent());
+}
+
+#[test]
+fn a_messages_source_is_written_out_then_put_where_the_person_chose() {
+    let root = TempDir::new().unwrap();
+    let mut transfers = transfers(&root);
+    let to = chosen("/home/ann/Plans.eml");
+    let source = Event::SaveHeld { name: "Plans.eml".into(), data: Arc::from(&b"From: a"[..]), to: to.clone() };
+    let Effect::Put { id, out, .. } = only(transfers.step(source)) else { panic!("it is written out") };
+    assert!(transfers.saves_wait_for_threads() && !transfers.saves_wait_for_disk(), "the disk has no part in it");
+    assert_eq!(only(transfers.step(at(id, &out))), Effect::Place { id, from: path(&out), to });
+    assert!(transfers.saves_wait_for_threads());
+    assert_eq!(transfers.step(Event::Placed(id, Ok(()))), Vec::new());
+    assert!(transfers.is_idle() && !transfers.saves_wait_for_threads());
 }
 
 /// Save All of `names`, all of message 7: each file's transfer.

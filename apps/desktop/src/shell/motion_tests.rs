@@ -10,7 +10,7 @@ use rune::motion_gate::{self, AllowRow, Job, Recording, Run};
 use rune::{ElementInfo, Key, KeyEvent, Runtime};
 
 use crate::app::App;
-use crate::testing::{arriving, inbox_server, scene, served, settle, shift_command, window, window_sized};
+use crate::testing::{arriving, command, inbox_server, scene, served, settle, shift_command, window, window_sized};
 
 /// What the checker finds that is meant, and why.
 const ALLOW: &[AllowRow] = &[
@@ -370,6 +370,26 @@ fn sidebar_put_away_and_back() -> Recording {
     played.run.rec
 }
 
+/// Files let go on a message being written, then one of them taken off, and given back.
+fn files_attached() -> Recording {
+    let folder = tempfile::tempdir().unwrap();
+    let paths = ["Plan.pdf", "Budget.xlsx", "Notes.txt"].map(|name| folder.path().join(name));
+    for path in &paths {
+        std::fs::write(path, b"What it says.").unwrap();
+    }
+    let mut played = Played::at("compose");
+    let at = played.run.rt.find("composer-1-body");
+    played.act("let go of files", |rt| rt.drop_files(paths.to_vec(), at));
+    played.play(REST);
+    // The one left says itself what the line over them said, which goes, and comes back with the next.
+    for _ in 0..2 {
+        tap(&mut played, "composer-1-file-0-remove");
+    }
+    played.act("⌘Z", |rt| rt.key(KeyEvent { key: Key::Text("z".to_owned()), mods: command() }));
+    played.play(REST);
+    played.run.rec
+}
+
 /// Where the element whose path ends in `key` is drawn now.
 fn drawn(played: &Played, key: &str) -> Option<[f32; 4]> {
     played.run.rt.elements().into_iter().find(|e| e.path.ends_with(key)).map(|e| e.rect)
@@ -424,6 +444,7 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         played("reading", &["reader-reply", "composer-1-pop-out"]),
         played("reading", &["reader-reply", "composer-1-kind", "composer-1-answer-forward"]),
         ("browsing: newer mail".into(), Box::new(newer_mail)),
+        ("compose: attach files".into(), Box::new(files_attached)),
     ];
     motion_gate::gate_rows(cells, ALLOW);
 }

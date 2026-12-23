@@ -1181,7 +1181,7 @@ fn forward_as_attachment_starts_a_message_carrying_the_message_as_a_file_or_says
     assert!(rt.find("composer-2-page").is_none(), "nothing to forward");
     let said: Vec<String> = told(&rt).into_iter().map(|(_, said)| said).collect();
     assert!(
-        said.iter().any(|said| said == "Couldn’t forward “Welcome to your demo account.eml”: No connection."),
+        said.iter().any(|said| said == "Couldn’t forward “Welcome to your demo account.eml”. No connection."),
         "{said:?}"
     );
 }

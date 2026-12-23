@@ -1,126 +1,34 @@
 //! What the app does for the composers docked in its window. The message an answer, or a draft
 //! written elsewhere, starts from is read on the disk thread ([`App::read_original`]); one not on
 //! this computer is downloaded from its server first, and read once it came ([`Originals`]). The
-//! files the person attaches are read on a worker of their own ([`Attaching`]). Drafts are kept in
+//! files the person attaches are read on workers of their own ([`Attaching`]). Drafts are kept in
 //! and thrown out of the store, from which the disk writes them as it writes every change; a message
 //! sent goes to the outbox (`outbox.rs`). A `mailto:` link, from a message or from the system,
 //! opens a composer filled in as it asks.
 
 use std::collections::{HashSet, VecDeque};
-use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::path::PathBuf;
 
 use ore_core::selection::Cause;
-use ore_core::{
-    AccountId, Answer, Draft, DraftId, Message, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk,
-};
+use ore_core::{AccountId, Answer, Draft, DraftId, Message, MessageId, Platform, Prefill, Scope};
 use ore_feature_assistant::Drafted;
-use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request, Unattached};
+use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
 use ore_feature_workspace::Shows;
 use ore_mime::{content_id, mailto};
 use ore_ui::format;
 use rune::Tx;
 
 use super::disk::{FileWanted, OriginalWanted};
-use super::wake::Wake;
 use super::{MailEvent, random_bytes, stamp};
 use crate::App;
 
+mod attaching;
 mod originals;
 
+pub(crate) use attaching::Attaching;
+use attaching::FileRead;
 use originals::Effect;
 pub(crate) use originals::Originals;
-
-/// A file read for a composer: its place among the batch's paths, and the file, or why it can't be
-/// attached.
-pub(crate) struct FileRead {
-    batch: FileBatch,
-    index: usize,
-    read: Result<OutgoingAttachment, Unattached>,
-}
-
-/// Reads the files the person attaches, each batch on a worker of its own, so a large file holds
-/// up no frame, and one after the other, each handed to the window as it is read.
-pub(crate) struct Attaching {
-    /// Where the workers hand what they read, and the window takes it from.
-    read: Sender<FileRead>,
-    attached: Receiver<FileRead>,
-    wake: Wake,
-}
-
-impl Attaching {
-    pub(crate) fn new(wake: Wake) -> Self {
-        let (read, attached) = mpsc::channel();
-        Self { read, attached, wake }
-    }
-
-    /// Reads the files at `paths` for `batch`; each comes in [`Attaching::attached`].
-    fn start(&self, batch: FileBatch, paths: Vec<PathBuf>) {
-        // Named now, for when no worker starts to read them.
-        let names: Vec<String> = paths.iter().map(|path| name(path)).collect();
-        let (read, wake) = (self.read.clone(), self.wake.clone());
-        let started = rune::task::spawn("ore-attach", move || {
-            for (index, path) in paths.iter().enumerate() {
-                // Sending fails only once the window has gone, and with it anyone to read for.
-                if read.send(FileRead { batch, index, read: read_file(path) }).is_err() {
-                    return;
-                }
-                wake.wake();
-            }
-        });
-        if started.is_err() {
-            for (index, name) in names.into_iter().enumerate() {
-                // The receiving end is this one's own, so it is there to take it.
-                self.read.send(FileRead { batch, index, read: Err(Unattached::Unreadable(name)) }).ok();
-            }
-        }
-    }
-
-    /// The files read since the last look.
-    fn attached(&self) -> impl Iterator<Item = FileRead> + '_ {
-        self.attached.try_iter()
-    }
-}
-
-/// The file at `path`, read whole, going out under its name and the type its extension gives it;
-/// or why it can't be attached.
-fn read_file(path: &Path) -> Result<OutgoingAttachment, Unattached> {
-    let name = name(path);
-    let data = read_bytes(path, &name)?;
-    let mime_type = file_risk::mime_type(&name).to_owned();
-    Ok(OutgoingAttachment { name, mime_type, data: data.into() })
-}
-
-/// The bytes of the file at `path`, called `name`, or why it can't be attached: it is no file to
-/// read to its end (a folder, or a pipe or device, which would hold its whole batch up for good),
-/// or it is larger than a message can carry.
-fn read_bytes(path: &Path, name: &str) -> Result<Vec<u8>, Unattached> {
-    let largest = OutgoingAttachment::LARGEST;
-    let unreadable = || Unattached::Unreadable(name.to_owned());
-    let too_large = || Unattached::TooLarge(name.to_owned());
-    // Looked at before it is opened: opening a pipe waits for whoever writes to it.
-    let found = std::fs::metadata(path).map_err(|_| unreadable())?;
-    if !found.is_file() {
-        return Err(unreadable());
-    }
-    if found.len() > largest {
-        return Err(too_large());
-    }
-    let mut data = Vec::new();
-    // A file that grew since is read no further than a byte past the largest.
-    File::open(path).and_then(|file| file.take(largest + 1).read_to_end(&mut data)).map_err(|_| unreadable())?;
-    if data.len() as u64 > largest {
-        return Err(too_large());
-    }
-    Ok(data)
-}
-
-/// The name a file goes out under: its own, as the composer showed it while it came.
-fn name(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
-}
 
 impl App {
     /// Whether the reader shows the conversation `message` is in, in a pane of the tab that shows:
@@ -283,13 +191,13 @@ impl App {
 
     /// Reads the files at `paths` for `batch`, off the UI thread.
     pub(crate) fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
-        self.attaching.start(batch, paths);
+        self.attaching.start(batch, paths, &self.dock);
     }
 
-    /// Hands the composers the files read for them since the last look, at `now`. True when any
-    /// came.
+    /// Hands the composers the files read for them since the last look, at `now`, and goes on to those
+    /// behind them. True when any came.
     pub(crate) fn take_attached(&mut self, now: f64) -> bool {
-        let attached: Vec<FileRead> = self.attaching.attached().collect();
+        let attached = self.attaching.attached(&self.dock);
         let came = !attached.is_empty();
         for FileRead { batch, index, read } in attached {
             composer::attach(self, batch, index, read, now);
@@ -303,6 +211,11 @@ impl App {
     pub(crate) fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
         let saved = self.store.save_draft(draft, filed, stamp(format::now()));
         saved.map_err(|err| self.tell(format!("Couldn’t keep your draft: {err}."))).ok()
+    }
+
+    /// Has draft `id`, whose composer closed, go to its server without waiting for more of it.
+    pub(crate) fn finish_draft(&mut self, id: &DraftId) {
+        self.store.finish_draft(id, format::now());
     }
 
     /// Throws draft `id` away, and `filed`, the draft written elsewhere it was taken up from. What

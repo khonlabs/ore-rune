@@ -13,7 +13,7 @@ use ore_feature_composer as composer;
 use rune::Tx;
 
 use super::App;
-use super::files::{Destination, Event as FileEvent};
+use super::files::{Destination, Event as FileEvent, because};
 use super::sync::{Asked, Sourced};
 
 /// The sources asked for, each request waiting for its messages'.
@@ -147,7 +147,7 @@ impl Waiting {
 
 /// What went wrong `doing` something to `name`, in a sentence.
 fn couldnt(doing: &str, name: &str, why: &str) -> String {
-    format!("Couldn’t {doing} “{name}”: {}.", why.trim_end().trim_end_matches('.'))
+    because(&format!("Couldn’t {doing} “{name}”"), why)
 }
 
 /// The file `subject`'s message is saved or forwarded as, which `is_taken` says no other has:
@@ -224,7 +224,7 @@ impl App {
     fn run_sources(&mut self, effects: Vec<Effect>, tx: &mut Tx) {
         for effect in effects {
             match effect {
-                Effect::Save { name, data, to } => self.step_files(FileEvent::Put { name, data, to }, tx),
+                Effect::Save { name, data, to } => self.step_files(FileEvent::SaveHeld { name, data, to }, tx),
                 Effect::Forward { messages, files } => {
                     let account = messages.first().and_then(|&message| self.store.message(message)).map(|m| m.account);
                     // One message forwards under its subject, as a forward does; several under none.

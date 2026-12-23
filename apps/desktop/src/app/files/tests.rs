@@ -2,7 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-use ore_core::{Account, Attachment, Header, MailStore, MessageId, Provider, Scope, ServerError, fixture};
+use ore_core::{
+    Account, Attachment, Header, MailStore, MessageId, OutgoingAttachment, Prefill, Provider, Scope, ServerError,
+    fixture,
+};
 use ore_sync::demo::DemoServer;
 use rune::dirs::AppDirs;
 use rune::{FileDialogKind, PathAction, Runtime, SaveFileChoice};
@@ -80,6 +83,20 @@ fn pressing_a_file_opens_a_copy_written_out_of_the_mail() {
     let bytes = fs::read(copy).unwrap();
     assert!(bytes.starts_with(b"%PDF-"));
     assert_eq!(bytes.len() as u64, rt.state.store.attachment(message, &part).unwrap().size);
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn pressing_a_file_attached_to_a_message_being_written_opens_it() {
+    let root = TempDir::new().unwrap();
+    let (mut rt, woken) = window(App::demo(Arc::new(FakeWeb::default()), Some(folders(root.path()))));
+    let plan = OutgoingAttachment::read("Plan.pdf".into(), b"%PDF-1.7"[..].into());
+    rt.update(|app, _| assert!(ore_feature_composer::open_with_files(app, &Prefill::default(), vec![plan])));
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "composer-1-file-0");
+    let [copy] = &opened(&mut rt)[..] else { panic!("one file opens") };
+    assert!(copy.ends_with("Plan.pdf"), "{}", copy.display());
+    assert_eq!(fs::read(copy).unwrap(), b"%PDF-1.7");
     assert!(told(&rt).is_empty());
 }
 

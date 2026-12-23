@@ -396,7 +396,7 @@ pub(crate) fn bar<H: ComposerHost>(
 
 /// The text colour button and the menu of colours it opens.
 fn colours<H: ComposerHost>(host: &H, id: ComposerId, body: &TextEdit, k: &Kit, layer: &mut Vec<El>) -> El {
-    let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::Colour));
+    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::Colour));
     let active = body.active_color().map(str::to_owned);
     let trigger = IconButton::new(&icons::TEXT_COLOR)
         .variant(IconButtonVariant::GhostMuted)

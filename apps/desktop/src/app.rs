@@ -440,9 +440,10 @@ impl App {
         let list = self.list_on_screen();
         let accented = self.take_accent();
         self.follow_appearance(tx);
-        let chips = self.files.transfers().shown();
-        let changed = self.take_disk(tx) | self.take_attached(now);
-        self.take_placed(tx);
+        let tiles = self.files.transfers().shown();
+        let changed = self.take_disk(tx);
+        let attached = self.take_attached(now);
+        self.take_files(tx);
         let kept = composer::poll(self, now);
         match self.dock.next_due() {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
@@ -503,7 +504,7 @@ impl App {
         let closed = reader::follow_store(self);
         // An answer written under a conversation the reader no longer shows moves on from it.
         let answers_followed = composer::follow_reader(self);
-        if composer::comes_up(self) {
+        if attached || composer::comes_up(self) {
             tx.animated();
         }
         let quitting = self.follow_quit(now, tx);
@@ -511,11 +512,12 @@ impl App {
         self.look_nearby();
         self.look_up_threads(now, tx);
         self.move_list(list, tx);
-        read | (self.files.transfers().shown() != chips)
+        read | (self.files.transfers().shown() != tiles)
             | self.refresh_invitations()
             | faces
             | scheduled
             | changed
+            | attached
             | kept
             | closed
             | answers_followed

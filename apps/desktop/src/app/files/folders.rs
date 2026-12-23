@@ -2,6 +2,7 @@
 //! user of the computer can look into, for they hold the person's mail.
 
 use std::fs;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -46,6 +47,15 @@ impl Folders {
         // The part is the provider's to name: it is made a name the file system takes.
         let name = filename::on_disk(&format!("{}-{}", file.message.0, file.part), Platform::current());
         self.opened.join(name)
+    }
+
+    /// The folder of the copies of what is attached to messages being written as `name`: its own, so
+    /// one opened again is the copy there.
+    pub(super) fn copies_named(&self, name: &str) -> PathBuf {
+        let mut named = DefaultHasher::new();
+        name.hash(&mut named);
+        // Not the name itself, which would leave a path too long for the file's own.
+        self.opened.join(format!("attached-{:016x}", named.finish()))
     }
 
     /// The folder of the page `id` prints.

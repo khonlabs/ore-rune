@@ -4,7 +4,8 @@
 //! server first.
 //!
 //! Opening writes a copy into Ore's folder of opened files, a folder for each file
-//! (`<message>-<part>/<name>`), and has the system open it. The copy can't be written to: it is for
+//! (`<message>-<part>/<name>`), and has the system open it. A file attached to a message being
+//! written opens so too, from what the message holds. The copy can't be written to: it is for
 //! looking at, and an app the person changes it in asks them where to keep that. Copies go some
 //! days after they were last opened ([`Folders::tidy`]). A file that took a download opens only
 //! where the person still reads its message, and is offered to them otherwise: a window that comes
@@ -28,7 +29,6 @@
 //! `App::print`.
 
 mod folders;
-mod naming;
 mod printing;
 mod quarantine;
 mod transfers;
@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
-use ore_core::{Attachment, MessageId, Platform};
+use ore_core::{Attachment, MessageId, OutgoingAttachment, Platform};
 use ore_feature_reader::{self as reader, FileState};
 use rune::{FileDialogOptions, OpenPathError, Tx};
 
@@ -66,18 +66,20 @@ impl FileRef {
     }
 }
 
-/// The transfers, and the threads that put saved files where the person chose.
+/// The transfers, and the threads that write out what the window holds and put saved files where the
+/// person chose.
 pub(crate) struct Files {
     transfers: Transfers,
-    places: Sender<Event>,
-    placed: Receiver<Event>,
+    /// Where the threads say what came of it, and the window hears so.
+    answers: Sender<Event>,
+    answered: Receiver<Event>,
     wake: Wake,
 }
 
 impl Files {
     pub(crate) fn new(folders: Option<Folders>, wake: Wake) -> Self {
-        let (places, placed) = mpsc::channel();
-        Self { transfers: Transfers::new(folders), places, placed, wake }
+        let (answers, answered) = mpsc::channel();
+        Self { transfers: Transfers::new(folders), answers, answered, wake }
     }
 
     pub(crate) fn transfers(&self) -> &Transfers {
@@ -93,52 +95,58 @@ impl Files {
         self.transfers.step(event)
     }
 
-    /// Puts the file written at `from` at `to` on a thread of its own; it answers as
-    /// [`Event::Placed`] for `id`, among [`Self::placed`].
+    /// Writes `data` out to `out`, answering for `id` as the disk does.
+    fn start_put(&self, id: TransferId, data: Arc<[u8]>, out: Out) {
+        let write = move || match out.write(|file| file.write_all(&data).map(|()| true))? {
+            Some(path) => Ok(Written::At(path)),
+            None => Err(io::ErrorKind::NotFound.into()),
+        };
+        self.start(write, move |written| Event::Written(id, written));
+    }
+
+    /// Puts the file written at `from` at `to`, answering for `id`.
     fn start_place(&self, id: TransferId, from: PathBuf, to: Destination) {
-        self.start(id, move || write::place(&from, &to));
+        self.start(move || write::place(&from, &to), move |placed| Event::Placed(id, placed));
     }
 
-    /// Puts `data` at `to` on a thread of its own, by way of `from`; it answers as
-    /// [`Self::start_place`] does.
-    fn start_put(&self, id: TransferId, data: Arc<[u8]>, from: PathBuf, to: Destination) {
-        self.start(id, move || {
-            Out::Passing(from.clone()).write(|out| out.write_all(&data).map(|()| true))?;
-            write::place(&from, &to)
-        });
-    }
-
-    fn start(&self, id: TransferId, place: impl FnOnce() -> io::Result<()> + Send + 'static) {
-        let (places, wake) = (self.places.clone(), self.wake.clone());
-        let started = rune::task::spawn("ore-save-file", move || {
-            let placed = place().map_err(|err| why(&err));
+    /// Runs `work` on a thread of its own, what comes of it among [`Self::answered`] as `answer`
+    /// says it.
+    fn start<T>(
+        &self,
+        work: impl FnOnce() -> io::Result<T> + Send + 'static,
+        answer: impl Fn(Result<T, String>) -> Event + Copy + Send + 'static,
+    ) {
+        let (answers, wake) = (self.answers.clone(), self.wake.clone());
+        let started = rune::task::spawn("ore-file", move || {
+            let came = work().map_err(|err| why(&err));
             // Sending fails only once the window has gone, and with it anyone to wake.
-            if places.send(Event::Placed(id, placed)).is_ok() {
+            if answers.send(answer(came)).is_ok() {
                 wake.wake();
             }
         });
         if let Err(err) = started {
-            let why = format!("Ore couldn’t start the thread that saves it: {err}");
+            let why = format!("Ore couldn’t start the thread that writes it: {err}");
             // The receiving end is this one's own, so it is there to take it.
-            self.places.send(Event::Placed(id, Err(why))).ok();
+            self.answers.send(answer(Err(why))).ok();
+            self.wake.wake();
         }
     }
 
-    /// The saves finished since the last look.
-    fn placed(&self) -> impl Iterator<Item = Event> + '_ {
-        self.placed.try_iter()
+    /// What the threads finished since the last look.
+    fn answered(&self) -> impl Iterator<Item = Event> + '_ {
+        self.answered.try_iter()
     }
 
-    /// The next save to finish, waited for until `deadline`.
-    fn placed_by(&self, deadline: Instant) -> Option<Event> {
+    /// The next thing a thread finishes, waited for until `deadline`.
+    fn answered_by(&self, deadline: Instant) -> Option<Event> {
         let left = deadline.checked_duration_since(rune::time::now())?;
-        self.placed.recv_timeout(left).ok()
+        self.answered.recv_timeout(left).ok()
     }
 }
 
 /// `said`, a sentence without its full stop, and `why`: a server's own sentence after it, anything
 /// else as its end.
-fn because(said: &str, why: &str) -> String {
+pub(super) fn because(said: &str, why: &str) -> String {
     if why.ends_with('.') { format!("{said}. {why}") } else { format!("{said}: {why}.") }
 }
 
@@ -158,10 +166,11 @@ mod tests;
 
 /// The files of mail, opened and saved from the window.
 impl App {
-    /// Takes in the saved files that are where the person chose, or couldn't be put there.
-    pub(super) fn take_placed(&mut self, tx: &mut Tx) {
-        let placed: Vec<Event> = self.files.placed().collect();
-        for event in placed {
+    /// Takes in what the threads of files finished: files written out, and saved ones that are where
+    /// the person chose, or couldn't be put there.
+    pub(super) fn take_files(&mut self, tx: &mut Tx) {
+        let answered: Vec<Event> = self.files.answered().collect();
+        for event in answered {
             self.step_files(event, tx);
         }
     }
@@ -171,6 +180,12 @@ impl App {
     pub(crate) fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
         let Some(name) = self.file_name(message, part) else { return };
         self.step_files(Event::Open { file: FileRef::new(message, part), name }, tx);
+    }
+
+    /// Opens `file`, attached to a message being written, from what the message holds. The composer
+    /// has asked the person first where opening it could harm them.
+    pub(crate) fn open_attached(&mut self, file: OutgoingAttachment, tx: &mut Tx) {
+        self.step_files(Event::OpenHeld { name: file.file_name(Platform::current()), data: file.data }, tx);
     }
 
     /// Asks where to save file `part` of `message`, and saves it there.
@@ -265,15 +280,15 @@ impl App {
     /// Ore is closing: gives the files being saved until `deadline` to be where the person chose. One
     /// still to come from its server isn't waited for: there is no window left to hear of it.
     pub(super) fn finish_saving_by(&mut self, deadline: Instant, tx: &mut Tx) {
-        while self.files.transfers().is_writing_save()
+        while self.files.transfers().saves_wait_for_disk()
             && let Some(done) = self.disk.finished_by(deadline)
         {
             self.take_done(done, tx);
         }
-        while self.files.transfers().is_placing()
-            && let Some(placed) = self.files.placed_by(deadline)
+        while self.files.transfers().saves_wait_for_threads()
+            && let Some(answer) = self.files.answered_by(deadline)
         {
-            self.step_files(placed, tx);
+            self.step_files(answer, tx);
         }
     }
 
@@ -319,7 +334,7 @@ impl App {
                 }
             }
             Effect::Place { id, from, to } => self.files.start_place(id, from, to),
-            Effect::Put { id, data, from, to } => self.files.start_put(id, data, from, to),
+            Effect::Put { id, data, out } => self.files.start_put(id, data, out),
             Effect::Tell(problem) => self.tell(problem),
         }
     }

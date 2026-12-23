@@ -4,17 +4,22 @@
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
 //! away, close a message kept nowhere or before its files have come, whether to go on with one whose
-//! draft was dealt with elsewhere, whether to send one that might not be what they meant, and what
-//! they have to know. A minimized composer's question waits until
-//! it is in front again.
+//! draft was dealt with elsewhere, whether to send one that might not be what they meant, whether to
+//! open a file that could harm them, and what they have to know. A minimized composer's question
+//! waits until it is in front again, and what there is to tell the person waits for what they are
+//! being asked ([`Questions`]).
 
-use ore_ui::{Scheme, space, widgets};
-use rune::{El, TextEdit, row, text};
+use std::borrow::Cow;
+use std::collections::VecDeque;
+
+use ore_core::file_risk::FileRisk;
+use ore_core::{Doubt, Draft, LimitSetBy, MessageLimit, OutgoingAttachment};
+use ore_ui::{Scheme, format, space, widgets};
+use rune::{El, TextEdit, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 
-use ore_core::Doubt;
-
 use crate::dock::ComposerId;
+use crate::files::opening;
 use crate::following::go_on_anyway;
 use crate::leaving::{Asked, Going, close_as_is, go, let_go};
 use crate::writing::Field;
@@ -47,29 +52,106 @@ pub(crate) enum Asking {
     /// Whether to go on with a message whose draft left Drafts by other hands: sent, deleted or
     /// changed elsewhere.
     Left,
-    /// Something to read under its title, why it can't be sent or what it started without; then the
-    /// field to put right, if there is one.
-    Alert { title: String, message: String, then: Option<Field> },
+    /// Whether to open `file`, attached to the message, though `risk` says how that could harm the person.
+    OpenFile { file: OutgoingAttachment, risk: FileRisk },
+    /// Something the person has to know.
+    Alert(Alert),
 }
 
-impl Asking {
-    pub(crate) fn alert(title: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::Alert { title: title.into(), message: message.into(), then: None }
+/// Something to read under its title: why a message can't be sent, or what it started without.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Alert {
+    pub(crate) title: String,
+    pub(crate) message: String,
+    /// The field to put right, which takes the keyboard once it is read.
+    pub(crate) then: Option<Field>,
+}
+
+impl Alert {
+    pub(crate) fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
+        Self { title: title.into(), message: message.into(), then: None }
+    }
+}
+
+/// What a composer asks now, and what it has to tell after. What the person was asked, or was typing
+/// an answer to, is never taken from under them by what comes meanwhile, a file that couldn't be
+/// attached say: it is told once they have answered.
+#[derive(Debug, Default)]
+pub(crate) struct Questions {
+    asked: Option<Asking>,
+    /// What there is to tell, first first: nothing, while nothing is asked.
+    waiting: VecDeque<Alert>,
+}
+
+impl Questions {
+    /// What is asked now.
+    pub(crate) fn asked(&self) -> Option<&Asking> {
+        self.asked.as_ref()
+    }
+
+    pub(crate) fn asked_mut(&mut self) -> Option<&mut Asking> {
+        self.asked.as_mut()
+    }
+
+    /// Asks `asking` now, in place of what is asked: the person turned to it. An alert they haven't
+    /// read yet is told after.
+    pub(crate) fn ask(&mut self, asking: Asking) {
+        if let Some(Asking::Alert(unread)) = self.asked.replace(asking) {
+            self.waiting.push_front(unread);
+        }
+    }
+
+    /// Tells the person `alert`: now, or once what is asked is answered.
+    pub(crate) fn tell(&mut self, alert: Alert) {
+        match self.asked {
+            None => self.asked = Some(Asking::Alert(alert)),
+            Some(_) => self.waiting.push_back(alert),
+        }
+    }
+
+    /// Tells the person `alert`, in place of one under its title they haven't read yet: how things stood
+    /// then is no news any more.
+    pub(crate) fn tell_anew(&mut self, alert: Alert) {
+        let shown = self.asked.as_mut().and_then(|asked| match asked {
+            Asking::Alert(shown) => Some(shown),
+            _ => None,
+        });
+        match shown.into_iter().chain(&mut self.waiting).find(|unread| unread.title == alert.title) {
+            Some(unread) => *unread = alert,
+            None => self.tell(alert),
+        }
+    }
+
+    /// What is asked is answered, or asked no more: what it was. The next thing there is to tell takes
+    /// its place.
+    pub(crate) fn settle(&mut self) -> Option<Asking> {
+        std::mem::replace(&mut self.asked, self.waiting.pop_front().map(Asking::Alert))
+    }
+
+    /// Whether there is anything to tell the person that they are yet to read.
+    pub(crate) fn is_telling(&self) -> bool {
+        matches!(self.asked, Some(Asking::Alert(_))) || !self.waiting.is_empty()
     }
 }
 
 /// The question of the composer in front, as a dialog over the window.
 pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let Some(id) = host.dock().front() else { return };
-    match host.dock().composer(id).and_then(|composer| composer.asking.as_ref()) {
-        Some(Asking::Discard) => confirm::<H>(id, &DISCARD, discard, stop_asking, scheme, layer),
-        Some(Asking::Close) => confirm::<H>(id, &CLOSE, discard, stop_asking, scheme, layer),
-        Some(Asking::CloseWithoutFiles) => {
-            confirm::<H>(id, &CLOSE_WITHOUT_FILES, close_as_is, stop_asking, scheme, layer);
+    match host.dock().composer(id).and_then(|composer| composer.questions.asked()) {
+        Some(Asking::Discard) => {
+            confirm::<H>(id, &DISCARD, |host, id, _| discard(host, id), stop_asking, scheme, layer)
         }
-        Some(Asking::Left) => confirm::<H>(id, &LEFT, let_go, go_on_anyway, scheme, layer),
-        Some(Asking::Alert { title, message, .. }) => alert::<H>(id, title, message, scheme, layer),
-        Some(Asking::SendAnyway { doubt, going }) => send_anyway::<H>(id, doubt, *going, scheme, layer),
+        Some(Asking::Close) => confirm::<H>(id, &CLOSE, |host, id, _| discard(host, id), stop_asking, scheme, layer),
+        Some(Asking::CloseWithoutFiles) => {
+            let close = |host: &mut H, id: ComposerId, _: &mut Tx| close_as_is(host, id);
+            confirm(id, &CLOSE_WITHOUT_FILES, close, stop_asking, scheme, layer);
+        }
+        Some(Asking::Left) => confirm::<H>(id, &LEFT, |host, id, _| let_go(host, id), go_on_anyway, scheme, layer),
+        Some(Asking::OpenFile { file, risk }) => {
+            confirm::<H>(id, &opening::question(file, *risk), opening::go_ahead, stop_asking, scheme, layer);
+        }
+        Some(Asking::Alert(said)) => alert::<H>(id, said, scheme, layer),
+        Some(Asking::SendAnyway { doubt, going }) => send_anyway(host, id, doubt, *going, scheme, layer),
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
         Some(Asking::Link(address)) => {
             if let Some(writing) = host.dock().writing(id) {
@@ -80,23 +162,23 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
     }
 }
 
-/// A question whose yes loses something of the message, with no way back: keeping it is the
-/// default.
-struct Confirm {
+/// A question whose yes has no way back, something of the message lost by it say: leaving things as they
+/// are is the default.
+pub(crate) struct Confirm {
     /// The dialog's key, after its composer's.
-    key: &'static str,
-    title: &'static str,
-    said: &'static str,
+    pub(crate) key: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) said: Cow<'static, str>,
     /// What the button that goes ahead says.
-    act: &'static str,
-    /// What the button that keeps it says.
-    keep: &'static str,
+    pub(crate) act: &'static str,
+    /// What the button that leaves things as they are says.
+    pub(crate) keep: &'static str,
 }
 
 const DISCARD: Confirm = Confirm {
     key: "discard",
     title: "Discard this draft?",
-    said: "The message is deleted here and from the server’s Drafts.",
+    said: Cow::Borrowed("The message is deleted here and from the server’s Drafts."),
     act: "Discard Draft",
     keep: "Cancel",
 };
@@ -104,7 +186,7 @@ const DISCARD: Confirm = Confirm {
 const CLOSE: Confirm = Confirm {
     key: "close",
     title: "Close this message?",
-    said: "There’s nowhere to keep it as a draft, so it can’t be recovered.",
+    said: Cow::Borrowed("There’s nowhere to keep it as a draft, so it can’t be recovered."),
     act: "Close Message",
     keep: "Cancel",
 };
@@ -112,7 +194,7 @@ const CLOSE: Confirm = Confirm {
 const CLOSE_WITHOUT_FILES: Confirm = Confirm {
     key: "close-without-files",
     title: "Close without the files?",
-    said: "They’re still being attached. The draft is kept without them.",
+    said: Cow::Borrowed("They’re still being attached. The draft is kept without them."),
     act: "Close Anyway",
     keep: "Cancel",
 };
@@ -120,18 +202,20 @@ const CLOSE_WITHOUT_FILES: Confirm = Confirm {
 const LEFT: Confirm = Confirm {
     key: "left",
     title: "This draft is no longer in Drafts",
-    said: "It was deleted, or sent or changed somewhere else, such as on your phone. Keep writing to save what’s here \
-           in Drafts again.",
+    said: Cow::Borrowed(
+        "It was deleted, or sent or changed somewhere else, such as on your phone. Keep writing to save what’s here in \
+         Drafts again.",
+    ),
     act: "Close Message",
     keep: "Keep Writing",
 };
 
-/// `asked` of composer `id` as a dialog over the window: `go_ahead` does it, and `stay` keeps it,
-/// as closing the dialog does.
+/// `asked` of composer `id` as a dialog over the window: `go_ahead` does it, and `stay` leaves things as
+/// they are, as closing the dialog does.
 fn confirm<H: ComposerHost>(
     id: ComposerId,
     asked: &Confirm,
-    go_ahead: fn(&mut H, ComposerId),
+    go_ahead: fn(&mut H, ComposerId, &mut Tx),
     stay: fn(&mut H, ComposerId),
     scheme: &Scheme,
     layer: &mut Vec<El>,
@@ -142,7 +226,7 @@ fn confirm<H: ComposerHost>(
         .child(
             Button::new(asked.act)
                 .variant(ButtonVariant::Danger)
-                .on_press(move |host: &mut H| go_ahead(host, id))
+                .on_press(move |host: &mut H, tx: &mut Tx| go_ahead(host, id, tx))
                 .build(k)
                 .key(id.key(&format!("{}-confirm", asked.key))),
         )
@@ -155,7 +239,7 @@ fn confirm<H: ComposerHost>(
                 .default_button()
                 .autofocus(),
         );
-    let said = text(asked.said).font(k.ty.ui).color(k.c.text_base).wrap();
+    let said = text(asked.said.clone().into_owned()).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key(asked.key), asked.title)
         .child(widgets::dialog_body(k, said))
         .footer(footer)
@@ -166,10 +250,22 @@ fn confirm<H: ComposerHost>(
 }
 
 /// Whether to send a message that might not be what the person meant, as Gmail asks: going ahead
-/// sends it as `going` says, Cancel goes back to it.
-fn send_anyway<H: ComposerHost>(id: ComposerId, doubt: &Doubt, going: Going, scheme: &Scheme, layer: &mut Vec<El>) {
+/// sends it as `going` says, Cancel goes back to it. Going ahead is the default, but for a message
+/// that would come back.
+fn send_anyway<H: ComposerHost>(
+    host: &H,
+    id: ComposerId,
+    doubt: &Doubt,
+    going: Going,
+    scheme: &Scheme,
+    layer: &mut Vec<El>,
+) {
     let k = &scheme.kit;
     let (title, message) = match doubt {
+        Doubt::TooLarge(limit) => {
+            let said = host.dock().writing(id).map(|writing| too_large(host, &writing.draft, limit));
+            ("Send a message this large?", said.unwrap_or_default())
+        }
         Doubt::Empty => {
             ("Send without a subject or text?", "This message has no subject and nothing written in it.".to_owned())
         }
@@ -182,37 +278,47 @@ fn send_anyway<H: ComposerHost>(id: ComposerId, doubt: &Doubt, going: Going, sch
         Going::Now => "Send Anyway",
         Going::At(_) => "Schedule Anyway",
     };
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new(act)
-                .variant(ButtonVariant::Submit)
-                .on_press(move |host: &mut H| {
-                    stop_asking(host, id);
-                    go(host, id, going, Asked::Anyway);
-                })
-                .build(k)
-                .key(id.key("send-anyway-confirm"))
-                .default_button()
-                .autofocus(),
-        )
-        .child(
-            Button::new("Cancel")
-                .on_press(move |host: &mut H| stop_asking(host, id))
-                .build(k)
-                .key(id.key("send-anyway-cancel")),
-        );
+    let go_ahead = Button::new(act).on_press(move |host: &mut H| {
+        stop_asking(host, id);
+        go(host, id, going, Asked::Anyway);
+    });
+    let cancel = Button::new("Cancel").on_press(move |host: &mut H| stop_asking(host, id));
+    let (go_ahead_key, cancel_key) = (id.key("send-anyway-confirm"), id.key("send-anyway-cancel"));
+    let by_default = |button: Button, key: String| {
+        button.variant(ButtonVariant::Submit).build(k).key(key).default_button().autofocus()
+    };
+    let (go_ahead, cancel) = if matches!(doubt, Doubt::TooLarge(_)) {
+        (go_ahead.build(k).key(go_ahead_key), by_default(cancel, cancel_key))
+    } else {
+        (by_default(go_ahead, go_ahead_key), cancel.build(k).key(cancel_key))
+    };
     let said = text(message).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key("send-anyway"), title)
         .child(widgets::dialog_body(k, said))
-        .footer(footer)
+        .footer(row().gap(space::SM).child(go_ahead).child(cancel))
         .fit()
         .open(true)
         .on_close(move |host: &mut H| stop_asking(host, id))
         .build(k, layer);
 }
 
-fn alert<H: ComposerHost>(id: ComposerId, title: &str, message: &str, scheme: &Scheme, layer: &mut Vec<El>) {
+/// Why `draft`, past `limit`, may come back, and what to do instead.
+fn too_large<H: ComposerHost>(host: &H, draft: &Draft, limit: &MessageLimit) -> String {
+    let service = host.store().account(draft.account).map_or("the server", |account| account.provider.name());
+    let (size, most) = (format::file_size(draft.files_size()), format::file_size(limit.files));
+    match limit.set_by {
+        LimitSetBy::Service => format!(
+            "Its files come to {size}, and {service} takes {most} in one message, so it would come back. Send fewer \
+             files, or a link to them."
+        ),
+        LimitSetBy::Administrator => format!(
+            "Its files come to {size}. {service} takes {most} in one message unless your organization allows more, so \
+             it may come back."
+        ),
+    }
+}
+
+fn alert<H: ComposerHost>(id: ComposerId, said: &Alert, scheme: &Scheme, layer: &mut Vec<El>) {
     let k = &scheme.kit;
     let ok = Button::new("OK")
         .variant(ButtonVariant::Submit)
@@ -221,9 +327,9 @@ fn alert<H: ComposerHost>(id: ComposerId, title: &str, message: &str, scheme: &S
         .key(id.key("alert-ok"))
         .default_button()
         .autofocus();
-    let said = text(message.to_owned()).font(k.ty.ui).color(k.c.text_base).wrap();
-    Dialog::new(id.key("alert"), title.to_owned())
-        .child(widgets::dialog_body(k, said))
+    let message = text(said.message.clone()).font(k.ty.ui).color(k.c.text_base).wrap();
+    Dialog::new(id.key("alert"), said.title.clone())
+        .child(widgets::dialog_body(k, message))
         .footer(row().child(ok))
         .fit()
         .open(true)
@@ -234,21 +340,41 @@ fn alert<H: ComposerHost>(id: ComposerId, title: &str, message: &str, scheme: &S
 /// The person read the alert: it goes, and the field it was about takes the keyboard.
 fn answer_alert<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
-    if let Some(Asking::Alert { then, .. }) = composer.asking.take()
-        && let (Some(field), Some(writing)) = (then, composer.writing_mut())
+    if let Some(Asking::Alert(Alert { then: Some(field), .. })) = composer.questions.settle()
+        && let Some(writing) = composer.writing_mut()
     {
         writing.focus(field);
     }
 }
 
+/// What composer `id` asks is answered, or asked no more: it tells the person what waited for that.
 pub(crate) fn stop_asking<H: ComposerHost>(host: &mut H, id: ComposerId) {
     if let Some(composer) = host.dock_mut().composer_mut(id) {
-        composer.asking = None;
+        composer.questions.settle();
     }
 }
 
+/// Has composer `id` ask `asking` now ([`Questions::ask`]).
 pub(crate) fn ask<H: ComposerHost>(host: &mut H, id: ComposerId, asking: Asking) {
     if let Some(composer) = host.dock_mut().composer_mut(id) {
-        composer.asking = Some(asking);
+        composer.questions.ask(asking);
     }
 }
+
+/// Has composer `id` tell the person `alert`, in place of what it had to tell of the same before
+/// ([`Questions::tell_anew`]).
+pub(crate) fn tell_anew<H: ComposerHost>(host: &mut H, id: ComposerId, alert: Alert) {
+    if let Some(composer) = host.dock_mut().composer_mut(id) {
+        composer.questions.tell_anew(alert);
+    }
+}
+
+/// Has composer `id` tell the person `alert`, once it asks nothing else ([`Questions::tell`]).
+pub(crate) fn tell<H: ComposerHost>(host: &mut H, id: ComposerId, alert: Alert) {
+    if let Some(composer) = host.dock_mut().composer_mut(id) {
+        composer.questions.tell(alert);
+    }
+}
+
+#[cfg(test)]
+mod tests;

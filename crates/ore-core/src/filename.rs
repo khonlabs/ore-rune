@@ -1,7 +1,8 @@
 //! Attachment names come from the sender: they may hold line breaks, path separators, invisible
 //! characters or bidirectional controls that make `Invoice[U+202E]fdp.command` read as
 //! `Invoicednammoc.pdf`, and be of any length. Every name Ore shows is cleaned here first
-//! ([`sanitized`]), and made one its file system takes where it is written ([`on_disk`], [`free`]).
+//! ([`sanitized`]), and made one its file system takes where it is written ([`on_disk`]), apart from
+//! those there already ([`numbered`], [`free`]).
 //!
 //! A name too long loses its middle, never its end: what tells two files apart, a version, a date or
 //! a number, stands there, and its extension decides the app that opens it.
@@ -12,7 +13,7 @@ use crate::Platform;
 
 /// Longest name a file system takes, in what it counts: bytes on macOS and Linux (`NAME_MAX`), UTF-16
 /// units on Windows. It is as many characters as any of them holds, so the longest one to show too.
-const MAX_LEN: usize = 255;
+pub const MAX_LEN: usize = 255;
 /// Longest name [`escaped`] returns before it gives up with "…", in characters.
 pub const MAX_ESCAPED_CHARS: usize = 240;
 /// Most scalars [`escaped`] reads. One character can hold any number of combining marks, so the
@@ -38,7 +39,7 @@ const WINDOWS_DEVICES: [&str; 30] = [
 pub fn sanitized(raw: &str) -> Option<String> {
     let name = cleaned(own_name(raw))?;
     let (stem, extension) = split(&name);
-    Some(joined(stem, extension, |text| text.chars().count()))
+    Some(joined(stem, extension, MAX_LEN, |text| text.chars().count()))
 }
 
 /// Removes control characters, line and paragraph separators, bidirectional controls and other
@@ -76,17 +77,26 @@ pub fn on_disk(name: &str, platform: Platform) -> String {
 }
 
 /// The name of a new file on `platform` which `is_taken` says no other has: `stem` cleaned and
-/// `extension`, numbered " (2)", " (3)"… when it must be. The number is never cut off, so each is
-/// another name and one is free.
+/// `extension`, or the first after it that is free ([`numbered`]).
 pub fn free(stem: &str, extension: &str, platform: Platform, is_taken: impl Fn(&str) -> bool) -> String {
     let stem = cleaned(stem).unwrap_or_else(|| NAMELESS.to_owned());
-    let mut name = written(&stem, &format!(".{extension}"), platform);
+    let name = written(&stem, &format!(".{extension}"), platform);
+    let mut free = name.clone();
     let mut nth = 1;
-    while is_taken(&name) {
+    while is_taken(&free) {
         nth += 1;
-        name = written(&stem, &format!(" ({nth}).{extension}"), platform);
+        free = numbered(&name, nth, MAX_LEN, platform);
     }
-    name
+    free
+}
+
+/// The `nth` name for a file written as `name` on `platform`: the name itself, then `name (2)` and
+/// on. One longer than `room` is cut in the middle as any other is, never in its number, so each is
+/// another name and one is free.
+pub fn numbered(name: &str, nth: usize, room: usize, platform: Platform) -> String {
+    let (stem, extension) = split(name);
+    let number = if nth > 1 { format!(" ({nth})") } else { String::new() };
+    joined(stem, &format!("{number}{extension}"), room, length_on(platform))
 }
 
 /// `stem` and `suffix`, both cleaned, as one name the file systems of `platform` take. On Windows,
@@ -94,12 +104,20 @@ pub fn free(stem: &str, extension: &str, platform: Platform, is_taken: impl Fn(&
 /// in front.
 fn written(stem: &str, suffix: &str, platform: Platform) -> String {
     if platform != Platform::Windows {
-        return joined(stem, suffix, str::len);
+        return joined(stem, suffix, MAX_LEN, length_on(platform));
     }
     let before_dot = stem.split('.').next().unwrap_or_default().trim_end();
     let is_device = WINDOWS_DEVICES.iter().any(|device| before_dot.eq_ignore_ascii_case(device));
     let stem = format!("{}{stem}", if is_device { "_" } else { "" });
-    joined(&stem, suffix, |text| text.encode_utf16().count()).replace(WINDOWS_REFUSES, "-")
+    joined(&stem, suffix, MAX_LEN, length_on(platform)).replace(WINDOWS_REFUSES, "-")
+}
+
+/// How the file systems of `platform` count how long a name is.
+fn length_on(platform: Platform) -> fn(&str) -> usize {
+    match platform {
+        Platform::Windows => |name| name.encode_utf16().count(),
+        Platform::Mac | Platform::Linux => str::len,
+    }
 }
 
 /// The name as the sender wrote it, with every scalar [`sanitized`] removes spelled out
@@ -160,10 +178,10 @@ fn split(name: &str) -> (&str, &str) {
     }
 }
 
-/// `stem` then `suffix`, "…" for the middle of a stem that would make them longer than
-/// [`MAX_LEN`] as `length` counts. It is cut between characters, never inside one.
-fn joined(stem: &str, suffix: &str, length: fn(&str) -> usize) -> String {
-    let room = MAX_LEN.saturating_sub(length(suffix));
+/// `stem` then `suffix`, "…" for the middle of a stem that would make them longer than `room` as
+/// `length` counts. It is cut between characters, never inside one.
+fn joined(stem: &str, suffix: &str, room: usize, length: fn(&str) -> usize) -> String {
+    let room = room.saturating_sub(length(suffix));
     if length(stem) <= room {
         return format!("{stem}{suffix}");
     }

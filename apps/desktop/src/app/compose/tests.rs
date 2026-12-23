@@ -1,13 +1,15 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use ore_core::document::Href;
 use ore_core::{
     Account, AccountId, Action, Address, Answer, Attachments, Body, Flags, Header, InlineImage, MailIntent,
-    MailboxRole, MessageId, OutgoingAttachment, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    ServerError, Timestamp, fixture,
+    MailboxRole, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
-use ore_feature_composer::{self as composer, Request};
+use ore_feature_composer::{self as composer, Request, Unattached};
+use ore_mime::builder::{Purpose, build};
 use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
 use rune::{Key, QuitReason, QuitResponse, Runtime};
@@ -16,8 +18,8 @@ use super::originals::Originals;
 use crate::app::App;
 use crate::app::sync::Providers;
 use crate::testing::{
-    SERVED, click, command, demo, inbox_server, press, reading, rows, sent_from, served, settle, shift_command, shows,
-    texts, told, type_text, typing, window,
+    SERVED, click, command, demo, inbox_server, photograph, press, reading, rows, sent_from, served, settle,
+    shift_command, shows, texts, told, type_text, typing, window,
 };
 
 /// The subject of the answer written under the conversation, as its card is named.
@@ -346,7 +348,7 @@ fn what_is_no_file_or_too_large_to_send_is_said_and_holds_nothing_up() {
     std::fs::create_dir(&photos).unwrap();
     // As large as it says, without taking the room.
     let film = folder.path().join("film.mov");
-    std::fs::File::create(&film).unwrap().set_len(OutgoingAttachment::LARGEST + 1).unwrap();
+    std::fs::File::create(&film).unwrap().set_len(OutgoingMessage::MOST_FILES + 1).unwrap();
     let agenda = folder.path().join("agenda.txt");
     std::fs::write(&agenda, "10:00 design review").unwrap();
     let dropped = vec![photos, film, agenda];
@@ -365,11 +367,79 @@ fn what_is_no_file_or_too_large_to_send_is_said_and_holds_nothing_up() {
 
     assert!(shows(&rt, "agenda.txt"), "{:?}", texts(&rt));
     #[cfg(unix)]
-    let unreadable = "Couldn’t read “pipe” and “Photos”, so they aren’t attached.";
+    let unreadable = "Couldn’t read “pipe”, so it isn’t attached. ";
     #[cfg(not(unix))]
-    let unreadable = "Couldn’t read “Photos”, so it isn’t attached.";
-    let said = format!("{unreadable} “film.mov” is too large to send by email, so it isn’t attached.");
+    let unreadable = "";
+    let said = format!(
+        "{unreadable}“Photos” is a folder. Compress it, then attach the .zip. “film.mov” would take the message past \
+         150 MB, the most any mail service takes, so it isn’t attached."
+    );
     assert!(shows(&rt, &said), "{:?}", texts(&rt));
+}
+
+/// Reads as [`attaching::read_file`](super::attaching) does, but for `film.mov`, which is on a server that
+/// stopped answering.
+fn from_far_away(path: &Path, _: u64) -> Result<OutgoingAttachment, Unattached> {
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    if name == "film.mov" {
+        loop {
+            std::thread::park();
+        }
+    }
+    Ok(OutgoingAttachment::read(name, Arc::from(&b"10:00 design review"[..])))
+}
+
+#[test]
+fn stopping_a_file_that_hangs_lets_those_behind_it_come() {
+    let (mut rt, woken) = window(demo());
+    rt.state.attaching.reader = from_far_away;
+    click(&mut rt, &woken, "new-message");
+    let at = rt.find("composer-1-panel");
+    rt.drop_files(["film.mov", "agenda.txt"].map(PathBuf::from).to_vec(), at);
+    rt.frame(1.0 / 60.0);
+    let coming = |rt: &Runtime<App>| -> Vec<String> {
+        let shown = rt.elements().into_iter().filter(|element| !element.exiting);
+        shown.filter_map(|element| element.label).filter(|label| label.starts_with("Attaching ")).collect()
+    };
+    assert_eq!(coming(&rt), ["Attaching film.mov", "Attaching agenda.txt"]);
+
+    let stop = rt.elements().into_iter().find(|element| element.label.as_deref() == Some("Stop Attaching film.mov"));
+    rt.click(&stop.and_then(|stop| stop.key).expect("a way to stop it"));
+    settle(&mut rt, &woken);
+    assert_eq!(coming(&rt), [""; 0]);
+    assert!(rt.find("composer-1-file-0").is_some(), "attached: {:?}", texts(&rt));
+}
+
+#[test]
+fn files_are_attached_only_as_far_as_a_message_can_carry_them_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let films = [1, 2, 3].map(|n| folder.path().join(format!("film-{n}.mov")));
+    for film in &films {
+        std::fs::File::create(film).unwrap().set_len(OutgoingMessage::MOST_FILES / 5 * 2).unwrap();
+    }
+    let (mut rt, woken) = window(demo());
+    click(&mut rt, &woken, "new-message");
+    let at = rt.find("composer-1-panel");
+    rt.drop_files(films.to_vec(), at);
+    settle(&mut rt, &woken);
+    let said =
+        "“film-3.mov” would take the message past 150 MB, the most any mail service takes, so it isn’t attached.";
+    assert!(shows(&rt, said), "{:?}", texts(&rt));
+    assert!(rt.find("composer-1-file-1").is_some() && rt.find("composer-1-file-2").is_none());
+}
+
+#[test]
+fn what_only_calls_itself_a_picture_is_attached_not_set_among_the_words() {
+    let folder = tempfile::tempdir().unwrap();
+    let photo = folder.path().join("IMG_2031.jpg");
+    std::fs::write(&photo, b"\0\0\0\x24ftypheic\0\0\0\0mif1heic").unwrap();
+    let (mut rt, woken) = window(demo());
+    click(&mut rt, &woken, "new-message");
+    let at = rt.find("composer-1-body");
+    rt.drop_files(vec![photo], at);
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.dock.pictures().count(), 0, "a HEIC photograph under a JPEG’s name shows in no mail");
+    assert!(rt.find("composer-1-file-0").is_some());
 }
 
 #[test]
@@ -607,4 +677,44 @@ fn a_message_opened_and_answered_at_once_downloads_once_for_both() {
     click(&mut rt, &woken, "composer-1-quoted");
     assert!(texts(&rt).iter().filter(|text| text.contains("the budget on the last")).count() >= 2, "shown and quoted");
     assert_eq!(server.calls(), before + 1, "downloaded once");
+}
+
+/// What Ore says a message comes to is what its builder makes of it, near enough to hold against what
+/// a service takes.
+#[test]
+fn a_message_comes_to_what_it_is_said_to() {
+    let file = |mime_type: &str, data: Vec<u8>| OutgoingAttachment {
+        name: "a file".to_owned(),
+        mime_type: mime_type.to_owned(),
+        data: data.into(),
+    };
+    let mail = "Subject: Lunch\r\n\r\nFriday?\r\n".repeat(20_000);
+    let message = OutgoingMessage {
+        from: Address::new("Nok", "nok@ore.example"),
+        to: vec![Address::new("Ploy", "ploy@ore.example")],
+        subject: "แผนงานประจำเดือน".to_owned(),
+        text: "ส่งแผนงานมาให้ครับ\n".repeat(2_000),
+        attachments: vec![file("application/pdf", vec![7; 1_000_000]), file("message/rfc822", mail.into_bytes())],
+        ..OutgoingMessage::default()
+    };
+    let built = build(&message, Purpose::Transmission, fixture::stamp(fixture::DAY0)).bytes().len() as f64;
+    let said = message.sent_size() as f64;
+    assert!((said / built - 1.0).abs() < 0.02, "said to be {said} bytes, it is {built}");
+}
+
+#[test]
+fn a_photograph_off_a_camera_shows_among_the_words_it_was_dropped_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("DSC_0001.png");
+    std::fs::write(&path, photograph(6000, 4000)).unwrap();
+    let (mut rt, woken) = window(demo());
+    click(&mut rt, &woken, "new-message");
+    let message = rt.find("composer-1-body");
+    rt.drop_files(vec![path], message);
+    settle(&mut rt, &woken);
+    let (composer, picture) = rt.state.dock.pictures().next().expect("set among its words");
+    let shown = rt.state.bodies.drafted_picture(composer, &picture.content_id);
+    let ore_feature_reader::Picture::Loaded(shown) = shown else { panic!("it is there") };
+    assert_eq!(shown.wait(), Ok([2048, 1365]), "scaled down to what is drawn");
+    assert_eq!(&picture.data[16..24], [6000u32.to_be_bytes(), 4000u32.to_be_bytes()].concat(), "and goes whole");
 }

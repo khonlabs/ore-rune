@@ -5,8 +5,10 @@ use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Seek as _};
 use std::path::{Path, PathBuf};
 
+use ore_core::Platform;
+use ore_core::filename::{MAX_LEN, numbered};
+
 use super::folders::make_private;
-use super::naming::{LONGEST_NAME, numbered, room_in};
 use super::quarantine;
 
 /// Where the disk writes a file out of the mail to, both in Ore's own folders.
@@ -85,7 +87,7 @@ fn write_copy(
     let room = room_in(folder);
     let mut nth = 1;
     loop {
-        let copy = folder.join(numbered(name, nth, room));
+        let copy = folder.join(numbered(name, nth, room, Platform::current()));
         match written.persist_noclobber(&copy) {
             Ok(_) => {
                 // Marked first: nothing more can be written to it after.
@@ -103,6 +105,21 @@ fn write_copy(
         }
         nth += 1;
     }
+}
+
+/// How long a name `folder` has room for, for the apps of this system to open the file by its path:
+/// Excel takes no more than 218 characters of one on Windows, though the system does up to 259.
+#[cfg(windows)]
+fn room_in(folder: &Path) -> usize {
+    use std::os::windows::ffi::OsStrExt as _;
+    const LONGEST_PATH: usize = 218;
+    LONGEST_PATH.saturating_sub(folder.as_os_str().encode_wide().count() + 1).min(MAX_LEN)
+}
+
+/// How long a name `folder` has room for: any the file system takes.
+#[cfg(not(windows))]
+fn room_in(_: &Path) -> usize {
+    MAX_LEN
 }
 
 /// Whether the file at `there` holds what was written to `written`.
@@ -175,7 +192,7 @@ fn followed(path: &Path) -> PathBuf {
 /// not every disk can move a file only where none is.
 fn put_free(from: &Path, folder: &Path, name: &str, mut nth: usize) -> io::Result<()> {
     let taken = loop {
-        let free = folder.join(numbered(name, nth, LONGEST_NAME));
+        let free = folder.join(numbered(name, nth, MAX_LEN, Platform::current()));
         match File::create_new(&free) {
             Ok(_) => break free,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => nth += 1,

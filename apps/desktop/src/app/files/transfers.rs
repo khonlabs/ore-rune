@@ -4,7 +4,7 @@
 //! The disk writes the file out first ([`Effect::Write`]). A file whose message was never
 //! downloaded isn't there to write: the message is asked for from its server ([`Step::Fetching`]),
 //! and the disk asked once more when it has come. What can't be had is said with the server's
-//! reason.
+//! reason. What the window holds already is written out by a thread of its own ([`Effect::Put`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -50,8 +50,8 @@ enum What {
     File(FileRef),
     /// The page that prints these messages, oldest first.
     Page(Vec<MessageId>),
-    /// A message's source, as an `.eml` file.
-    Source,
+    /// Bytes the window holds: a message's source, or a file attached to one being written.
+    Held(Arc<[u8]>),
 }
 
 /// What it is written for.
@@ -66,7 +66,7 @@ enum Goal {
 /// How far a transfer has come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Step {
-    /// The disk writes it out, from what is on this computer.
+    /// It is written out, from what is on this computer.
     Writing,
     /// Not all of it was here. The messages `awaited` are on their way from their servers; those in
     /// `failed` couldn't be had.
@@ -95,9 +95,12 @@ pub(crate) enum Event {
     Save { file: FileRef, name: String, to: Destination },
     /// The person chose `folder` to save `files` in, each with its name on disk.
     SaveAll { files: Vec<(FileRef, String)>, folder: PathBuf },
+    /// The person asked to open `data`, a file attached to a message they are writing, named `name`
+    /// on disk.
+    OpenHeld { name: String, data: Arc<[u8]> },
     /// The person chose where to save `data`, a message's source named `name`.
-    Put { name: String, data: Arc<[u8]>, to: Destination },
-    /// What the disk made of a transfer's file.
+    SaveHeld { name: String, data: Arc<[u8]>, to: Destination },
+    /// What writing a transfer's file out came to.
     Written(TransferId, Result<Written, String>),
     /// `message` was downloaded, for whatever waits for it, or why it couldn't be.
     Fetched { message: MessageId, came: Result<(), String> },
@@ -105,7 +108,7 @@ pub(crate) enum Event {
     Placed(TransferId, Result<(), String>),
 }
 
-/// What the disk made of a file it was to write out.
+/// What writing a file out came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Written {
     /// It is written, here.
@@ -139,10 +142,10 @@ pub(crate) enum Effect {
     /// As [`Effect::Open`], of what had to come from the server first: the person may have gone
     /// elsewhere than `messages` meanwhile.
     OpenLate { path: PathBuf, name: String, messages: Vec<MessageId> },
+    /// Have a thread write `data` out to `out`, answering for `id` as the disk does.
+    Put { id: TransferId, data: Arc<[u8]>, out: Out },
     /// Put the file written at `from` at `to`, answering for `id`.
     Place { id: TransferId, from: PathBuf, to: Destination },
-    /// Put `data` at `to` by way of `from`, answering for `id` as [`Effect::Place`] does.
-    Put { id: TransferId, data: Arc<[u8]>, from: PathBuf, to: Destination },
     /// Tell the person what went wrong, in a sentence.
     Tell(String),
 }
@@ -169,14 +172,13 @@ impl Transfers {
 
     pub(crate) fn step(&mut self, event: Event) -> Vec<Effect> {
         match event {
-            // A file that is opening already opens once.
-            Event::Open { file, .. } if self.is_opening(&file) => Vec::new(),
-            Event::Open { file, name } => self.start(What::File(file), name, Goal::Open),
-            Event::Print { subject, messages } => self.start(What::Page(messages), subject, Goal::Open),
+            Event::Open { file, name } => self.open(What::File(file), name),
+            Event::OpenHeld { name, data } => self.open(What::Held(data), name),
+            Event::Print { subject, messages } => self.open(What::Page(messages), subject),
             // A file being saved twice, to two places, is two saves.
             Event::Save { file, name, to } => self.start(What::File(file), name, Goal::Save { to, batch: None }),
             Event::SaveAll { files, folder } => self.save_all(files, &folder),
-            Event::Put { name, data, to } => self.put(name, data, to),
+            Event::SaveHeld { name, data, to } => self.start(What::Held(data), name, Goal::Save { to, batch: None }),
             Event::Written(id, written) => self.written(id, written),
             Event::Fetched { message, came } => self.fetched(message, &came),
             Event::Placed(id, placed) => match self.live.remove(&id) {
@@ -193,7 +195,7 @@ impl Transfers {
             match &mut transfer.what {
                 What::File(file) => file.message = now(file.message),
                 What::Page(messages) => messages.iter_mut().for_each(|message| *message = now(*message)),
-                What::Source => {}
+                What::Held(_) => {}
             }
             let failed = match &mut transfer.step {
                 Step::Fetching { awaited, failed } => {
@@ -207,7 +209,7 @@ impl Transfers {
         }
     }
 
-    /// What is under way with `message`'s file `part`, which its chip shows. An open the disk has
+    /// What is under way with `message`'s file `part`, which its tile shows. An open the disk has
     /// yet to write is over in a moment, and shows nothing.
     pub(crate) fn state(&self, message: MessageId, part: &str) -> FileState {
         let file = FileRef::new(message, part);
@@ -216,7 +218,7 @@ impl Transfers {
         [FileState::Saving, FileState::Opening].into_iter().find(|&what| is_under_way(what)).unwrap_or_default()
     }
 
-    /// The files whose chips show something under way, each with what: when it changes, they do.
+    /// The files whose tiles show something under way, each with what: when it changes, they do.
     pub(crate) fn shown(&self) -> Vec<(FileRef, FileState)> {
         self.showing().map(|(file, state)| (file.clone(), state)).collect()
     }
@@ -226,7 +228,7 @@ impl Transfers {
             (What::File(_), Goal::Open, Step::Writing) => None,
             (What::File(file), Goal::Open, _) => Some((file, FileState::Opening)),
             (What::File(file), Goal::Save { .. }, _) => Some((file, FileState::Saving)),
-            (What::Page(_) | What::Source, ..) => None,
+            (What::Page(_) | What::Held(_), ..) => None,
         })
     }
 
@@ -236,14 +238,15 @@ impl Transfers {
     }
 
     /// Whether the disk is writing out a file the person saves.
-    pub(super) fn is_writing_save(&self) -> bool {
-        let writing = |step: &Step| matches!(step, Step::Writing | Step::Rewriting { .. });
-        self.live.values().any(|transfer| transfer.is_save() && writing(&transfer.step))
+    pub(super) fn saves_wait_for_disk(&self) -> bool {
+        self.live.values().any(|transfer| transfer.is_save() && transfer.is_being_written() && !transfer.is_held())
     }
 
-    /// Whether a file is on its way to where the person chose.
-    pub(super) fn is_placing(&self) -> bool {
-        self.live.values().any(|transfer| transfer.step == Step::Placing)
+    /// Whether a thread of a save's own is writing its file out, or putting it where the person
+    /// chose.
+    pub(super) fn saves_wait_for_threads(&self) -> bool {
+        let held = |transfer: &Transfer| transfer.is_save() && transfer.is_being_written() && transfer.is_held();
+        self.live.values().any(|transfer| transfer.step == Step::Placing || held(transfer))
     }
 
     /// Whether no file is opening or being saved.
@@ -256,8 +259,10 @@ impl Transfers {
         self.folders.as_ref().and_then(Folders::downloads).map(PathBuf::from)
     }
 
-    fn is_opening(&self, file: &FileRef) -> bool {
-        self.live.values().any(|transfer| !transfer.is_save() && transfer.what == What::File(file.clone()))
+    /// Opens `what`: once, while it is opening already.
+    fn open(&mut self, what: What, name: String) -> Vec<Effect> {
+        let is_opening = self.live.values().any(|transfer| !transfer.is_save() && transfer.what == what);
+        if is_opening { Vec::new() } else { self.start(what, name, Goal::Open) }
     }
 
     fn start(&mut self, what: What, name: String, goal: Goal) -> Vec<Effect> {
@@ -281,56 +286,42 @@ impl Transfers {
         effects
     }
 
-    /// Puts `data` where the person chose: it is here already, so the disk has nothing to write.
-    fn put(&mut self, name: String, data: Arc<[u8]>, to: Destination) -> Vec<Effect> {
-        let id = self.next_id();
-        let goal = Goal::Save { to: to.clone(), batch: None };
-        let transfer = Transfer { what: What::Source, name, goal, step: Step::Placing };
-        let Some(from) = self.folders.as_ref().map(|folders| folders.on_its_way(id)) else {
-            return self.end(transfer, Err(NO_FOLDER.to_owned()));
-        };
-        self.live.insert(id, transfer);
-        vec![Effect::Put { id, data, from, to }]
-    }
-
     fn next_id(&mut self) -> TransferId {
         let id = TransferId(self.next);
         self.next += 1;
         id
     }
 
-    /// Has the disk write `transfer` out as it now stands, with why the messages in `failed` can't
-    /// be had.
+    /// Has `transfer` written out as it now stands, with why the messages in `failed` can't be had.
     fn write(&mut self, id: TransferId, transfer: Transfer, failed: Failed) -> Vec<Effect> {
         let Some(folders) = &self.folders else { return self.end(transfer, Err(NO_FOLDER.to_owned())) };
-        let passing = || Out::Passing(folders.on_its_way(id));
+        let name = transfer.name.clone();
+        let out = match (&transfer.goal, &transfer.what) {
+            (Goal::Save { .. }, _) => Out::Passing(folders.on_its_way(id)),
+            (Goal::Open, What::File(file)) => Out::Copy { folder: folders.copies_of(file), name },
+            (Goal::Open, What::Held(_)) => Out::Copy { folder: folders.copies_named(&name), name },
+            (Goal::Open, What::Page(_)) => {
+                let name = filename::on_disk(&format!("{name}.html"), Platform::current());
+                Out::Copy { folder: folders.page_of(id), name }
+            }
+        };
         let effect = match &transfer.what {
-            What::File(file) => {
-                let out = match &transfer.goal {
-                    Goal::Open => Out::Copy { folder: folders.copies_of(file), name: transfer.name.clone() },
-                    Goal::Save { .. } => passing(),
-                };
-                Effect::Write { id, file: file.clone(), out }
-            }
-            What::Page(messages) => {
-                let name = filename::on_disk(&format!("{}.html", transfer.name), Platform::current());
-                let out = Out::Copy { folder: folders.page_of(id), name };
-                Effect::WritePage { id, messages: messages.clone(), failed, out }
-            }
-            // Never left to the disk to write.
-            What::Source => return Vec::new(),
+            What::File(file) => Effect::Write { id, file: file.clone(), out },
+            What::Page(messages) => Effect::WritePage { id, messages: messages.clone(), failed, out },
+            What::Held(data) => Effect::Put { id, data: data.clone(), out },
         };
         self.live.insert(id, transfer);
         vec![effect]
     }
 
-    /// The disk is done with `transfer`'s file. One it hadn't the bytes of is fetched, once.
+    /// Transfer `id`'s file is written out, or couldn't be. One the disk hadn't the bytes of is
+    /// fetched, once.
     fn written(&mut self, id: TransferId, written: Result<Written, String>) -> Vec<Effect> {
         let Some(transfer) = self.live.remove(&id) else { return Vec::new() };
         let fetched = match &transfer.step {
             Step::Writing => None,
             Step::Rewriting { failed } => Some(failed.clone()),
-            // The disk has nothing of these to write.
+            // Nothing of these is being written.
             Step::Fetching { .. } | Step::Placing => {
                 self.live.insert(id, transfer);
                 return Vec::new();
@@ -442,12 +433,21 @@ impl Transfer {
         matches!(self.goal, Goal::Save { .. })
     }
 
+    fn is_being_written(&self) -> bool {
+        matches!(self.step, Step::Writing | Step::Rewriting { .. })
+    }
+
+    /// Whether the window holds what it writes.
+    fn is_held(&self) -> bool {
+        matches!(self.what, What::Held(_))
+    }
+
     /// What it does, as a message about it says.
     fn doing(&self) -> &'static str {
         match (&self.goal, &self.what) {
             (Goal::Save { .. }, _) => "save",
             (Goal::Open, What::Page(_)) => "print",
-            (Goal::Open, What::File(_) | What::Source) => "open",
+            (Goal::Open, What::File(_) | What::Held(_)) => "open",
         }
     }
 }
@@ -458,7 +458,7 @@ impl What {
         match self {
             Self::File(file) => vec![file.message],
             Self::Page(messages) => messages.clone(),
-            Self::Source => Vec::new(),
+            Self::Held(_) => Vec::new(),
         }
     }
 }

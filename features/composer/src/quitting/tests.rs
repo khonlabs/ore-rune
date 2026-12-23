@@ -5,9 +5,9 @@ use ore_core::{AccountId, Answer, DraftId, OutgoingAttachment, Prefill};
 use rune::Runtime;
 
 use super::Quit;
+use crate::files::Place;
 use crate::files::expect;
 use crate::tests::{Host, added, click, message, only, read_original, settle, type_text, window};
-use crate::writing::Place;
 use crate::{Request, Unattached, attach, follow_reader, may_quit, open, quit_answered};
 
 /// The account [`kept_nowhere`] adds, which has no Drafts: what is written from it is kept nowhere.

@@ -100,7 +100,7 @@ pub(crate) fn dialog<H: ComposerHost>(
 /// Links what is selected to the address typed, the link the caret is on, or the address
 /// itself where nothing is selected; nothing while no address is typed.
 fn apply<H: ComposerHost>(host: &mut H, id: ComposerId, now: f64) {
-    let typed = match host.dock().composer(id).and_then(|composer| composer.asking.as_ref()) {
+    let typed = match host.dock().composer(id).and_then(|composer| composer.questions.asked()) {
         Some(Asking::Link(address)) => address.text.clone(),
         _ => return,
     };

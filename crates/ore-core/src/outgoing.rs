@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{AccountId, Address, Formatting, InlineImage, MessageId, addr_spec, ascii_domain};
+use crate::filename::on_disk;
+use crate::picture::{picture_type, shows_in_mail};
+use crate::{AccountId, Address, Formatting, InlineImage, MessageId, Platform, addr_spec, ascii_domain, file_risk};
 
 /// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
 /// recipients, subject and quote ([`compose`](crate::compose)).
@@ -158,11 +160,28 @@ pub struct OutgoingAttachment {
     pub data: Arc<[u8]>,
 }
 
+/// The type of bytes of no kind Ore knows, which the other end offers to save.
+const UNKNOWN: &str = "application/octet-stream";
+
 impl OutgoingAttachment {
-    /// The largest file a message can carry, in bytes: Outlook's 150 MB, the most any service Ore
-    /// sends through takes in one message. A larger file could never be sent, so it isn't
-    /// attached, nor read into memory to be.
-    pub const LARGEST: u64 = 150_000_000;
+    /// The file `name` holding `data`, read for the person to send, under the type its name's extension gives it.
+    /// A picture goes under the one its bytes are instead, the name being what someone called it: a photograph in
+    /// HEIC is often called `.jpg`, which no program of the recipient's could show under that type.
+    pub fn read(name: String, data: Arc<[u8]>) -> Self {
+        let named = file_risk::mime_type(&name);
+        let mime_type = match picture_type(&data) {
+            Some(shown) if named.starts_with("image/") || named == UNKNOWN => shown,
+            None if shows_in_mail(named) => UNKNOWN,
+            _ => named,
+        };
+        Self { name, mime_type: mime_type.to_owned(), data }
+    }
+
+    /// The name Ore writes the file under on `platform`, and judges what opening it does by, as of a
+    /// file that came ([`Attachment::file_name`](crate::Attachment::file_name)).
+    pub fn file_name(&self, platform: Platform) -> String {
+        on_disk(&self.name, platform)
+    }
 }
 
 /// What makes one build of a message its own, kept with it from the moment it is sent so every try

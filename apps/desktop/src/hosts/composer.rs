@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use ore_ai::AskId;
 use ore_core::document::SourceId;
-use ore_core::{Address, Document, Draft, DraftId, MailStore, MessageId, Timestamp};
+use ore_core::{Address, Document, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
 use ore_feature_composer::{ComposerHost, ComposerId, Dock, FileBatch};
 use ore_feature_reader::{Picture, Reading};
+use rune::Tx;
 
 use crate::App;
 use crate::app::Purpose;
@@ -37,8 +38,16 @@ impl ComposerHost for App {
         App::read_files(self, batch, paths);
     }
 
+    fn open_file(&mut self, file: OutgoingAttachment, tx: &mut Tx) {
+        self.open_attached(file, tx);
+    }
+
     fn save_draft(&mut self, draft: Draft, filed: Option<MessageId>) -> Option<MessageId> {
         App::save_draft(self, draft, filed)
+    }
+
+    fn finish_draft(&mut self, id: &DraftId) {
+        App::finish_draft(self, id);
     }
 
     fn discard_draft(&mut self, id: &DraftId, filed: Option<MessageId>) {

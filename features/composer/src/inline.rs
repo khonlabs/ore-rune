@@ -18,7 +18,7 @@ use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::{Composer, ComposerId, Opened, Seat, Stage};
 use crate::leaving::discard;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, fields, keys, preparing, sheet};
+use crate::{ComposerHost, dropping, fields, files, keys, preparing, sheet};
 
 /// The message's least height in lines: room to start an answer, not a page to fill.
 const BODY_ROWS: usize = 4;
@@ -123,13 +123,12 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
                 .child(written)
         }
         Stage::Preparing(preparing) => {
-            frame.child(preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(PREPARING_HEIGHT))
+            let waits = preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(PREPARING_HEIGHT);
+            frame.child(waits).children(files::shelf::view(host, id, scheme))
         }
     };
     frame = frame.child(reveal(host, composer));
-    if composer.writing().is_some() {
-        frame = sheet::takes_files::<H>(frame, id, composer.dropping, k);
-    }
+    frame = dropping::frame::<H>(frame, id, composer.held, k);
     surface::card(k, motion::stepping(frame)).transition(motion::step_in(Some(Edge::Bottom)))
 }
 
@@ -239,13 +238,13 @@ fn ways<H: ComposerHost>(host: &H, composer: &Composer, k: &Kit, layer: &mut Vec
         .child(icon(glyph, 16.0).color(k.c.icon_muted))
         .child(icon(k.glyph.chevron_down, 12.0).color(k.c.icon_muted))
         .on_press(move |host: &mut H| {
-            let open = matches!(host.dock().composer(id).and_then(|c| c.asking.as_ref()), Some(Asking::Answering));
+            let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::Answering));
             if open { stop_asking(host, id) } else { ask(host, id, Asking::Answering) }
         });
     let menu = Menu::new(id.key("ways"))
         .label("Type of Response")
         .trigger(k.interactive(trigger))
-        .open(matches!(composer.asking, Some(Asking::Answering)))
+        .open(matches!(composer.questions.asked(), Some(Asking::Answering)))
         .on_close(move |host: &mut H| stop_asking(host, id));
     let items = WAYS.iter().map(|&(answer, glyph, label, key)| {
         let item = MenuItem::new(label).key(id.key(key)).icon(glyph).radio(answering == Some(answer));

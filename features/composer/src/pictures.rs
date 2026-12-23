@@ -10,7 +10,8 @@ use ore_ui::space;
 use rune::{ClipboardContent, InlineImage};
 
 use crate::dock::ComposerId;
-use crate::writing::{Place, Writing};
+use crate::files::Place;
+use crate::writing::Writing;
 use crate::{ComposerHost, files};
 
 /// What a picture pasted on its own is called, as Gmail calls one.
@@ -36,21 +37,41 @@ pub(crate) fn shown<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing
         .collect()
 }
 
-/// Takes what the person pasted into composer `id`'s message at `now`, where it is more than
-/// words, as Gmail does: a picture alone (a screenshot, say) is set where the caret is, and files
-/// copied are set there when pictures and attached when not. False for anything else, which the
-/// message takes as words, a picture that comes with words (a copied table, say) included.
-pub(crate) fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, content: &ClipboardContent, now: f64) -> bool {
+/// Takes what the person pasted in composer `id` at `now`, where it is more than words, as Gmail does:
+/// files copied, or a picture alone (a screenshot, say), to go where `into` says. In the message a picture
+/// is set where the caret is; in a header field, which holds only words, it is attached. False for
+/// anything else, which the field takes as words.
+pub(crate) fn pasted<H: ComposerHost>(
+    host: &mut H,
+    id: ComposerId,
+    content: &ClipboardContent,
+    into: Place,
+    now: f64,
+) -> bool {
     if !content.files().is_empty() {
-        files::expect(host, id, content.files().to_vec(), Place::Text);
+        files::expect(host, id, content.files().to_vec(), into);
         return true;
     }
-    let Some(image) = content.image().filter(|_| content.text().trim().is_empty()) else { return false };
-    let Some(writing) = host.dock_mut().writing_mut(id) else { return false };
+    let Some(image) = content.image().filter(|_| is_picture_alone(content)) else { return false };
     let picture =
         OutgoingAttachment { name: PASTED.to_owned(), mime_type: "image/png".to_owned(), data: Arc::from(image.png()) };
-    writing.set_picture(picture, now);
+    files::take(host, id, picture, into, now);
     true
+}
+
+/// Whether what was copied is its picture, rather than words a picture of came with them, a copied table
+/// say. A browser puts the picture's address beside it, as words: Safari does for Copy Image, and it is
+/// no more than where the picture is. A cell that holds an address comes with the table it is in.
+fn is_picture_alone(content: &ClipboardContent) -> bool {
+    let words = content.text().trim();
+    let is_address = || {
+        let is_one = ["https://", "http://", "data:image/"]
+            .iter()
+            .any(|scheme| words.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme)));
+        is_one && !words.contains(char::is_whitespace)
+    };
+    let is_written = || content.html().is_some_and(|html| !html.to_ascii_lowercase().contains("<img"));
+    words.is_empty() || (is_address() && !is_written())
 }
 
 /// Brings along the pictures set among words copied out of another message and pasted into composer

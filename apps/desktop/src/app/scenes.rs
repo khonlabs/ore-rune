@@ -363,6 +363,10 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // …its writing assistant open, the keyboard in it.
     ("compose-assist", assistant::writing),
+    // …with a few files of different kinds.
+    ("compose-files", |s: &mut App| composing::with_files(s, 5, 400_000)),
+    // …with more files than show at once, and more than its account takes in one message.
+    ("compose-files-many", |s: &mut App| composing::with_files(s, 40, 40_000)),
     // …going on with a draft that has left Drafts since, sent from the person's phone say.
     ("compose-draft-left", composing::draft_left),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
