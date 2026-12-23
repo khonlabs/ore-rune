@@ -593,14 +593,15 @@ pub fn calendar_added<H: CalendarHost>(
 
 /// Puts away what the calendar holds of what has gone, as the calendars, their events, the
 /// accounts or the person's choices change: a calendar's menu and settings once it is no longer
-/// listed, Add Calendar for an account no longer here, and the event picked, its details and its
-/// menu, once no page or search would draw it: it is gone, its calendar's events are hidden, or it
-/// is an invitation declined while the person hides those. Nothing then waits on a menu that can't
-/// show, and no key reaches an event out of sight. The host calls it after every change to the
-/// calendars, and to its choices.
+/// listed, Add Calendar for an account no longer here, the question about an event that is gone, and
+/// the event picked, its details and its menu, once no page or search would draw it: it is gone, its
+/// calendar's events are hidden, or it is an invitation declined while the person hides those.
+/// Nothing then waits on a menu that can't show, and no key reaches an event out of sight. The host
+/// calls it after every change to the calendars, and to its choices.
 pub fn follow<H: CalendarHost>(host: &mut H) {
     sidebar::follow(host);
     event_menu::follow(host);
+    asking::follow(host);
     if host.calendar_half().browsing.picked().is_some_and(|id| !shows(host, id)) {
         host.calendar_half_mut().browsing.pick(None);
     }

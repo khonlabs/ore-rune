@@ -191,6 +191,22 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     }
 }
 
+/// Lets go of the question about deleting an event, or answering its invitation, once the event is
+/// gone, as its menu and its details go: nothing is left to do. One about what was written in the
+/// editor stays, for saving to say that the event is gone.
+pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
+    let gone = match &host.calendar_half().asking {
+        Asking::Scope { pending, .. } | Asking::Notify { pending, .. } => match pending {
+            Pending::Delete(id) | Pending::Respond(id, _) => host.calendars().occurrence(id).is_none(),
+            Pending::Save(_) => false,
+        },
+        Asking::Nothing => false,
+    };
+    if gone {
+        host.calendar_half_mut().asking = Asking::Nothing;
+    }
+}
+
 /// The first time a new `event` happens: the event itself, or a series' first instance.
 fn first_occurrence(event: &CalendarEvent) -> EventId {
     let repeats = matches!(event.series, Series::Recurring(_));

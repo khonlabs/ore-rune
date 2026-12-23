@@ -2,14 +2,16 @@ use jiff::civil::date;
 use ore_calendar::calendar::{AccessRole, Calendar, CalendarId};
 use ore_calendar::change::{EventChanges, RecurrenceChange};
 use ore_calendar::draft::{Draft, Save};
-use ore_calendar::event::{EventId, Response};
+use ore_calendar::event::{EventId, Response, Series};
 use ore_calendar::intent::{CalendarIntent, Scope};
 use ore_calendar::recurrence::Recurrence;
-use ore_calendar::store::{CalendarList, CalendarStore};
+use ore_calendar::store::{CalendarList, CalendarStore, EventPage};
 use ore_calendar::time::{EventTime, InstanceStart};
 use ore_core::AccountId;
 
 use super::{Asking, Event, Pending, step};
+use crate::tests::{OWN, at, host, meeting, settle, shown, window};
+use crate::{Kind, actions};
 
 /// The standup of Wednesday 9 December 2026, one of a weekly series.
 fn standup() -> EventId {
@@ -254,5 +256,34 @@ fn every_way_through_the_questions_makes_the_one_change_they_were_answered_with(
                 .collect();
             assert_eq!(made, expected, "{pending:?}, repeats {repeats}, guests {guests}");
         }
+    }
+}
+
+#[test]
+fn a_question_goes_with_its_event_but_for_one_about_what_was_written() {
+    let daily = ore_calendar::Event {
+        series: Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=DAILY".to_owned()] }),
+        ..meeting(OWN, "daily", "2026-12-07T09:00:00Z", "2026-12-07T09:30:00Z")
+    };
+    let wednesday = InstanceStart::At(at("2026-12-09T09:00:00Z"));
+    let id = EventId { calendar: OWN, event: "daily".to_owned(), instance: Some(wednesday) };
+    for writes in [false, true] {
+        let mut host = host(Kind::Week);
+        let page = |events, removed| EventPage { calendar: OWN, events, removed, listing: None };
+        host.store.apply_events(page(vec![daily.clone()], Vec::new()));
+        let mut rt = window(host);
+        rt.update(|host, _| {
+            let asked = if writes { actions::nudge(host, &id, 0, 15) } else { actions::delete(host, &id) };
+            assert!(asked);
+        });
+        rt.update(|host, _| crate::follow(host));
+        settle(&mut rt);
+        assert!(shown(&rt, "calendar-asking-all"), "while its event is there");
+        rt.update(|host, _| {
+            host.store.apply_events(page(Vec::new(), vec![daily.id()]));
+            crate::follow(host);
+        });
+        settle(&mut rt);
+        assert_eq!(shown(&rt, "calendar-asking-all"), writes);
     }
 }
