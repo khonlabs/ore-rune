@@ -47,6 +47,7 @@ fn refuse_a_change(rt: &mut Runtime<App>, woken: &Receiver<()>, service: &DemoCa
     let review = event_id(rt, MINE, "review");
     let retitle = CalendarIntent::Update {
         occurrence: review.clone(),
+        seen: None,
         scope: Scope::ThisEvent,
         changes: EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() },
         notify: false,
@@ -128,6 +129,7 @@ fn undo_isnt_offered_for_a_change_to_an_event_deleted_since_for_good() {
     let review = event_id(&rt, MINE, "review");
     let retitle = CalendarIntent::Update {
         occurrence: review.clone(),
+        seen: None,
         scope: Scope::ThisEvent,
         changes: EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() },
         notify: false,
@@ -157,6 +159,7 @@ fn closing_has_the_calendar_service_take_what_was_just_changed() {
         CalendarIntent::Create { event: Box::new(lunch.clone()), notify: true },
         CalendarIntent::Update {
             occurrence: lunch.id(),
+            seen: None,
             scope: Scope::ThisEvent,
             changes: EventChanges { title: Some("Khao soi".to_owned()), ..EventChanges::default() },
             notify: true,

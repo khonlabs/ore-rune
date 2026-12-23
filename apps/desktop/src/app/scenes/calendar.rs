@@ -37,7 +37,13 @@ pub(super) fn scene_refused(s: &mut App) {
     let Some(review) = s.calendar.half.browsing().picked().cloned() else { return };
     let title = Some("Design review: Calendar and alerts".to_owned());
     let changes = EventChanges { title, ..EventChanges::default() };
-    s.change_calendars(CalendarIntent::Update { occurrence: review, scope: Scope::ThisEvent, changes, notify: false });
+    s.change_calendars(CalendarIntent::Update {
+        occurrence: review,
+        seen: None,
+        scope: Scope::ThisEvent,
+        changes,
+        notify: false,
+    });
     let now = format::now();
     s.calendars.end_hold(now);
     for call in s.calendars.claim(demo::ACCOUNT, now) {

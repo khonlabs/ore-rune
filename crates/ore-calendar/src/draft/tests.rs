@@ -193,7 +193,7 @@ fn an_occurrence_is_edited_at_its_own_time_and_saved_as_its_changes() {
 
     draft.set_location("Room 4".to_owned());
     let changes = EventChanges { location: Some("Room 4".to_owned()), ..EventChanges::default() };
-    assert_eq!(draft.save(), Save::Update { occurrence: occurrence.id(), changes: Box::new(changes) });
+    assert_eq!(draft.save(), Save::Update { occurrence: occurrence.id(), seen: second, changes: Box::new(changes) });
 }
 
 #[test]
@@ -206,7 +206,8 @@ fn guests_are_let_change_the_event_and_with_it_invite_and_see_the_others() {
     let hidden = GuestPermissions { can_see_other_guests: false, ..usual };
     draft.set_guest_permissions(hidden);
     let changes = EventChanges { guest_permissions: Some(hidden), ..EventChanges::default() };
-    assert_eq!(draft.clone().save(), Save::Update { occurrence: review.id(), changes: Box::new(changes) });
+    let seen = review.time.clone();
+    assert_eq!(draft.clone().save(), Save::Update { occurrence: review.id(), seen, changes: Box::new(changes) });
 
     draft.set_guest_permissions(GuestPermissions { can_modify: true, can_invite_others: false, ..hidden });
     let all = GuestPermissions { can_modify: true, can_invite_others: true, can_see_other_guests: true };
@@ -241,7 +242,8 @@ fn an_event_moves_only_within_its_account_and_saves_as_a_move() {
     assert_eq!(draft.event().conference, review().conference, "and a call already made");
     draft.set_title("Review".to_owned());
     let changes = EventChanges { title: Some("Review".to_owned()), ..EventChanges::default() };
-    assert_eq!(draft.save(), Save::Move { occurrence: review().id(), to: TEAM, changes: Box::new(changes) });
+    let (occurrence, seen) = (review().id(), review().time);
+    assert_eq!(draft.save(), Save::Move { occurrence, seen, to: TEAM, changes: Box::new(changes) });
 }
 
 #[test]

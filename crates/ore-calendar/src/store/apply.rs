@@ -19,7 +19,7 @@ use crate::occurrence::Occurrence;
 use crate::permissions::Permissions;
 use crate::recurrence::Recurrence;
 use crate::request::{HOLD, Request, RequestId, Work};
-use crate::time::InstanceStart;
+use crate::time::{EventTime, InstanceStart};
 
 /// What a change to an occurrence reaches.
 enum Reach {
@@ -73,12 +73,12 @@ impl CalendarStore {
                 let reversal = vec![Work::Delete { target: event.id() }];
                 Plan::one(Some(Notice::Added), Work::Create(self.counting(*event)), notify, Some(reversal))
             }
-            CalendarIntent::Update { occurrence, scope, changes, notify } => {
-                self.update(&occurrence, scope, changes, notify, &mut random)?
+            CalendarIntent::Update { occurrence, seen, scope, changes, notify } => {
+                self.update(&occurrence, seen, scope, changes, notify, &mut random)?
             }
             CalendarIntent::Delete { occurrence, scope, notify } => self.delete(&occurrence, scope, notify)?,
-            CalendarIntent::Move { occurrence, to, changes, notify } => {
-                self.move_event(&occurrence, to, changes, notify)?
+            CalendarIntent::Move { occurrence, seen, to, changes, notify } => {
+                self.move_event(&occurrence, seen, to, changes, notify)?
             }
             CalendarIntent::Respond { target, response, comment } => {
                 self.invitation(&target, response, comment.as_deref())?;
@@ -171,6 +171,7 @@ impl CalendarStore {
     fn update(
         &self,
         occurrence: &EventId,
+        seen: Option<EventTime>,
         scope: Scope,
         changes: EventChanges,
         notify: bool,
@@ -181,6 +182,7 @@ impl CalendarStore {
         }
         let notice = if changes.only_moves() { Notice::Moved } else { Notice::Changed };
         let (shown, reach) = self.reach(occurrence, scope)?;
+        let shown = as_changed(shown, seen, &changes);
         let (notice, changing) = match reach {
             Reach::One { target, original } => {
                 if target.instance.is_some() && changes.recurrence.is_some() {
@@ -329,11 +331,13 @@ impl CalendarStore {
     fn move_event(
         &self,
         occurrence: &EventId,
+        seen: Option<EventTime>,
         to: CalendarId,
         changes: EventChanges,
         notify: bool,
     ) -> Result<Plan, IntentError> {
         let shown = self.occurrence(occurrence).ok_or(IntentError::NotFound)?;
+        let shown = as_changed(shown, seen, &changes);
         let whole = occurrence.whole();
         let event = self.event(&whole).cloned().ok_or(IntentError::NotFound)?;
         if event.calendar == to {
@@ -421,6 +425,15 @@ impl CalendarStore {
         let calendar = self.calendars.get(&id).ok_or(IntentError::NotFound)?;
         if calendar.is_writable() { Ok(calendar) } else { Err(IntentError::ReadOnly) }
     }
+}
+
+/// `shown` as the person made `changes` to it: one moved goes from where they saw it, though another
+/// device put it elsewhere since.
+fn as_changed(mut shown: Occurrence, seen: Option<EventTime>, changes: &EventChanges) -> Occurrence {
+    if let Some(seen) = seen.filter(|_| changes.time.is_some()) {
+        shown.time = seen;
+    }
+    shown
 }
 
 #[cfg(test)]

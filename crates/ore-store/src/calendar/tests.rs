@@ -96,6 +96,7 @@ fn synced() -> CalendarStore {
     let renamed = EventChanges { title: Some("Team lunch".to_owned()), ..EventChanges::default() };
     let update = CalendarIntent::Update {
         occurrence: id(TEAM, "lunch", None),
+        seen: None,
         scope: Scope::ThisEvent,
         changes: renamed,
         notify: false,

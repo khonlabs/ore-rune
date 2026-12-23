@@ -340,11 +340,11 @@ impl Run {
             (5 | 6, Some(shown)) => {
                 let to = if shown.event.calendar == MINE { SHARED } else { MINE };
                 let changes = if dice.below(2) == 0 { self.edit(&shown, scope, dice) } else { EventChanges::default() };
-                CalendarIntent::Move { occurrence: shown.id(), to, changes, notify }
+                CalendarIntent::Move { occurrence: shown.id(), seen: None, to, changes, notify }
             }
             (_, Some(shown)) => {
                 let changes = self.edit(&shown, scope, dice);
-                CalendarIntent::Update { occurrence: shown.id(), scope, changes, notify }
+                CalendarIntent::Update { occurrence: shown.id(), seen: None, scope, changes, notify }
             }
         };
         let said = format!("{on} at {}: {}", self.now, asked(&intent));

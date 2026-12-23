@@ -82,11 +82,11 @@ impl Pending {
                 CalendarIntent::Respond { target, response, comment: None }
             }
             Self::Save(Save::Create(event)) => CalendarIntent::Create { event, notify },
-            Self::Save(Save::Update { occurrence, changes }) => {
-                CalendarIntent::Update { occurrence, scope, changes: *changes, notify }
+            Self::Save(Save::Update { occurrence, seen, changes }) => {
+                CalendarIntent::Update { occurrence, seen: Some(seen), scope, changes: *changes, notify }
             }
-            Self::Save(Save::Move { occurrence, to, changes }) => {
-                CalendarIntent::Move { occurrence, to, changes: *changes, notify }
+            Self::Save(Save::Move { occurrence, seen, to, changes }) => {
+                CalendarIntent::Move { occurrence, seen: Some(seen), to, changes: *changes, notify }
             }
         }
     }

@@ -84,6 +84,7 @@ split: series เดิมกับที่ต่อ).
 
 - **This event** — instance ได้แถวของตัวเองทันที. การซ้ำเป็นของ series จึงเปลี่ยนที่ instance ไม่ได้
 - **All events** — ทั้ง series ย้ายเหมือนที่ occurrence ถูกย้าย ([ย้ายทั้ง series](recurrence.md)). ไม่มีอะไรเปลี่ยนจริงก็ไม่มีคำขอ
+- การย้ายวัดจากเวลาที่ผู้ใช้*เห็น*ตอนแก้ (`seen`) ไม่ใช่เวลาที่ occurrence อยู่ตอนบันทึก: เครื่องอื่นอาจย้ายอันนั้นไปวันอื่นขณะ editor เปิดอยู่ และทั้ง series จะเลื่อนไปผิดวัน
 - **This and following** — split: series เดิมจบก่อน instance นั้น และ series ใหม่ต่อจากที่นั่น (แขกถูกเชิญใหม่ call ใหม่). ที่ instance แรกคือทั้ง
   series. split ไม่ได้ก็บอกว่าไม่ได้ (`CantSplit`) ไม่ขยายเป็นทั้ง series
 - instance ที่แก้หรือลบแยกไว้อยู่ต่อทั้งสองแบบ: [แก้ทั้ง series](series-changes.md)

@@ -5,6 +5,7 @@ use ore_core::AccountId;
 
 use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges, RecurrenceChange};
+use crate::draft::{Draft, Save};
 use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Series, Status, WorkPlace};
 use crate::intent::{CalendarIntent, IntentError, Notice, Scope, UndoError};
 use crate::recurrence::Recurrence;
@@ -164,8 +165,13 @@ fn a_change_to_an_event_deleted_since_for_good_isnt_taken_back() {
     };
     for occurrence in [id(WORK, "review"), first] {
         let changes = retitled("Design review");
-        let edit =
-            CalendarIntent::Update { occurrence: occurrence.clone(), scope: Scope::ThisEvent, changes, notify: false };
+        let edit = CalendarIntent::Update {
+            occurrence: occurrence.clone(),
+            seen: None,
+            scope: Scope::ThisEvent,
+            changes,
+            notify: false,
+        };
         let edited = apply(&mut store, edit).unwrap();
         send_all(&mut store);
         assert!(store.can_undo(&edited));
@@ -184,7 +190,7 @@ fn a_change_to_an_instance_its_series_ended_before_since_isnt_taken_back() {
     let mut retitle = |occurrence: &EventId| {
         let changes = retitled("Planning, briefly");
         let scope = Scope::ThisEvent;
-        let edit = CalendarIntent::Update { occurrence: occurrence.clone(), scope, changes, notify: false };
+        let edit = CalendarIntent::Update { occurrence: occurrence.clone(), seen: None, scope, changes, notify: false };
         let edited = apply(&mut store, edit).unwrap();
         send_all(&mut store);
         edited
@@ -203,6 +209,7 @@ fn a_change_is_past_taking_back_once_its_service_is_asked_for_what_nothing_rever
     let mut store = store();
     let update = |changes, notify| CalendarIntent::Update {
         occurrence: id(WORK, "review"),
+        seen: None,
         scope: Scope::AllEvents,
         changes,
         notify,
@@ -253,6 +260,7 @@ fn a_move_from_a_calendar_since_gone_from_the_list_isnt_taken_back() {
     store.apply_events(EventPage { calendar: TEAM, events: vec![lunch], removed: Vec::new(), listing: None });
     let intent = CalendarIntent::Move {
         occurrence: id(TEAM, "lunch"),
+        seen: None,
         to: WORK,
         changes: EventChanges::default(),
         notify: false,
@@ -275,6 +283,7 @@ fn an_edit_shows_at_once_says_what_it_did_and_is_reversed_once_sent() {
     let only_time = EventChanges { time: Some(moved), ..EventChanges::default() };
     let intent = |changes| CalendarIntent::Update {
         occurrence: review.clone(),
+        seen: None,
         scope: Scope::AllEvents,
         changes,
         notify: false,
@@ -295,6 +304,7 @@ fn an_edit_to_this_event_gives_the_instance_a_row_of_its_own_and_leaves_the_othe
     let second = planning_on("2026-12-14");
     let intent = |changes| CalendarIntent::Update {
         occurrence: second.clone(),
+        seen: None,
         scope: Scope::ThisEvent,
         changes,
         notify: false,
@@ -313,14 +323,42 @@ fn an_edit_to_all_events_moves_the_series_as_the_occurrence_moved() {
     let third = planning_on("2026-12-21");
     let tuesday = EventTime::timed(at("2026-12-22T10:00:00Z"), at("2026-12-22T11:00:00Z"), Some("UTC"));
     let changes = EventChanges { time: Some(tuesday), ..EventChanges::default() };
-    apply(&mut store, CalendarIntent::Update { occurrence: third, scope: Scope::AllEvents, changes, notify: false })
-        .unwrap();
+    apply(
+        &mut store,
+        CalendarIntent::Update { occurrence: third, seen: None, scope: Scope::AllEvents, changes, notify: false },
+    )
+    .unwrap();
     let starts: Vec<Timestamp> = shown(&store).into_iter().skip(1).map(|(_, start)| start).collect();
     assert_eq!(
         starts,
         [at("2026-12-08T10:00:00Z"), at("2026-12-15T10:00:00Z"), at("2026-12-22T10:00:00Z")],
         "Tuesdays at 10:00 from the first week, the rule following"
     );
+}
+
+#[test]
+fn a_series_moves_as_far_as_the_person_moved_it_though_another_device_moved_that_occurrence_since() {
+    let hour = |start: &str| EventTime::timed(at(start), at(start) + jiff::SignedDuration::from_hours(1), Some("UTC"));
+    let second = planning_on("2026-12-14");
+    for scope in [Scope::AllEvents, Scope::ThisAndFollowing] {
+        let mut store = store();
+        let mut draft = Draft::of(&store.occurrence(&second).unwrap());
+        let start = second.instance.unwrap();
+        let elsewhere = Event {
+            time: hour("2026-12-15T09:00:00Z"),
+            series: Series::Instance { series: mondays().remote, start },
+            ..Event::new(WORK, "planning_moved", hour("2026-12-15T09:00:00Z"))
+        };
+        store.apply_events(EventPage { calendar: WORK, events: vec![elsewhere], removed: Vec::new(), listing: None });
+
+        draft.set_start(at("2026-12-14T10:00:00Z").to_zoned(TimeZone::UTC).datetime(), &TimeZone::UTC);
+        let Save::Update { occurrence, seen, changes } = draft.save() else { panic!("it stays on its calendar") };
+        let intent = CalendarIntent::Update { occurrence, seen: Some(seen), scope, changes: *changes, notify: false };
+        apply(&mut store, intent).unwrap();
+        let starts: Vec<Timestamp> = shown(&store).into_iter().skip(2).map(|(_, start)| start).collect();
+        let mondays = ["2026-12-14T10:00:00Z", "2026-12-21T10:00:00Z", "2026-12-28T10:00:00Z"].map(at);
+        assert_eq!(starts, mondays, "an hour later, {scope:?}");
+    }
 }
 
 #[test]
@@ -333,7 +371,8 @@ fn an_edit_says_which_id_its_occurrence_has_then() {
     let instance = |event: EventId, start| EventId { instance: Some(InstanceStart::At(at(start))), ..event };
     let edit = |occurrence: &EventId, scope, changes| {
         let mut store = store();
-        let intent = CalendarIntent::Update { occurrence: occurrence.clone(), scope, changes, notify: false };
+        let intent =
+            CalendarIntent::Update { occurrence: occurrence.clone(), seen: None, scope, changes, notify: false };
         let change = apply(&mut store, intent).unwrap();
         if let Some((before, now)) = &change.renamed {
             assert_eq!(before, occurrence);
@@ -356,7 +395,8 @@ fn an_edit_says_which_id_its_occurrence_has_then() {
     assert_eq!(edit(&review, Scope::ThisEvent, on("FREQ=DAILY")), first);
 
     let mut store = store();
-    let going = CalendarIntent::Move { occurrence: second.clone(), to: TEAM, changes: moved(), notify: false };
+    let going =
+        CalendarIntent::Move { occurrence: second.clone(), seen: None, to: TEAM, changes: moved(), notify: false };
     let there = instance(id(TEAM, "planning"), "2026-12-15T11:00:00Z");
     assert_eq!(apply(&mut store, going).unwrap().renamed, Some((second, Some(there))));
 }
@@ -373,11 +413,16 @@ fn a_series_that_keeps_its_days_is_left_as_it_is_when_one_of_them_is_dropped_on_
     let saturday = EventTime::timed(at("2026-12-12T09:00:00Z"), at("2026-12-12T10:00:00Z"), Some("UTC"));
     let changes = EventChanges { time: Some(saturday), ..EventChanges::default() };
     for scope in [Scope::ThisAndFollowing, Scope::AllEvents] {
-        let intent =
-            CalendarIntent::Update { occurrence: friday.clone(), scope, changes: changes.clone(), notify: false };
+        let intent = CalendarIntent::Update {
+            occurrence: friday.clone(),
+            seen: None,
+            scope,
+            changes: changes.clone(),
+            notify: false,
+        };
         assert_eq!(apply(&mut store, intent), Err(IntentError::Unchanged), "{scope:?}: every weekday still");
     }
-    let intent = CalendarIntent::Move { occurrence: friday, to: TEAM, changes, notify: false };
+    let intent = CalendarIntent::Move { occurrence: friday, seen: None, to: TEAM, changes, notify: false };
     assert_eq!(apply(&mut store, intent).unwrap().requests().count(), 1, "moved, with nothing to edit there");
 }
 
@@ -387,6 +432,7 @@ fn an_edit_to_this_and_the_following_events_carries_the_series_on_as_a_new_one()
     let third = planning_on("2026-12-21");
     let intent = |occurrence, title| CalendarIntent::Update {
         occurrence,
+        seen: None,
         scope: Scope::ThisAndFollowing,
         changes: retitled(title),
         notify: false,
@@ -465,8 +511,13 @@ fn a_deleted_event_comes_back_as_sure_to_happen_as_it_was() {
 #[test]
 fn an_event_moves_whole_to_another_calendar_of_its_account_and_back_with_undo() {
     let mut store = store();
-    let move_to =
-        |to, changes| CalendarIntent::Move { occurrence: planning_on("2026-12-14"), to, changes, notify: false };
+    let move_to = |to, changes| CalendarIntent::Move {
+        occurrence: planning_on("2026-12-14"),
+        seen: None,
+        to,
+        changes,
+        notify: false,
+    };
     assert_eq!(apply(&mut store, move_to(WORK, EventChanges::default())), Err(IntentError::Unchanged));
     assert_eq!(apply(&mut store, move_to(HOLIDAYS, EventChanges::default())), Err(IntentError::ReadOnly));
     let change = apply(&mut store, move_to(TEAM, retitled("Team planning"))).unwrap();
@@ -492,6 +543,7 @@ fn an_event_moves_whole_to_another_calendar_of_its_account_and_back_with_undo() 
     let home = other.calendar_named(AccountId(2), "home").unwrap().id;
     let intent = CalendarIntent::Move {
         occurrence: id(WORK, "review"),
+        seen: None,
         to: home,
         changes: EventChanges::default(),
         notify: false,
@@ -641,7 +693,7 @@ fn an_event_stays_on_its_calendar_when_someone_else_organizes_it_or_its_kind_goe
     store.apply_events(EventPage { calendar: WORK, events: vec![away], removed: Vec::new(), listing: None });
     for (event, to) in [(id(TEAM, "offsite"), WORK), (id(WORK, "away"), TEAM)] {
         let changes = EventChanges::default();
-        let moved = CalendarIntent::Move { occurrence: event, to, changes, notify: false };
+        let moved = CalendarIntent::Move { occurrence: event, seen: None, to, changes, notify: false };
         assert_eq!(apply(&mut store, moved), Err(IntentError::StaysOnCalendar));
     }
     assert!(store.requests.is_empty());

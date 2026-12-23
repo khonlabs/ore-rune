@@ -406,8 +406,8 @@ impl World {
         let scope = *self.dice.pick(&[Scope::ThisEvent, Scope::ThisAndFollowing, Scope::AllEvents]).unwrap();
         match self.dice.below(8) {
             0 => CalendarIntent::Delete { occurrence, scope, notify },
-            1 => CalendarIntent::Move { occurrence, to: calendar, changes: self.changes(shown), notify },
-            _ => CalendarIntent::Update { occurrence, scope, changes: self.changes(shown), notify },
+            1 => CalendarIntent::Move { occurrence, seen: None, to: calendar, changes: self.changes(shown), notify },
+            _ => CalendarIntent::Update { occurrence, seen: None, scope, changes: self.changes(shown), notify },
         }
     }
 

@@ -54,14 +54,17 @@ pub struct Draft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Save {
     Create(Box<Event>),
-    /// The occurrence edited by `changes`, as many of its series as the person chooses.
+    /// The occurrence edited by `changes`, as many of its series as the person chooses. `seen` is when
+    /// it happened as they changed it.
     Update {
         occurrence: EventId,
+        seen: EventTime,
         changes: Box<EventChanges>,
     },
     /// The event moved to another of its account's calendars, a series whole, edited on the way.
     Move {
         occurrence: EventId,
+        seen: EventTime,
         to: CalendarId,
         changes: Box<EventChanges>,
     },
@@ -351,9 +354,10 @@ impl Draft {
         let edited = self.edited();
         let Some(occurrence) = self.occurrence else { return Save::Create(Box::new(edited)) };
         let changes = Box::new(EventChanges::between(&self.original, &edited));
+        let seen = self.original.time;
         match edited.calendar == self.original.calendar {
-            true => Save::Update { occurrence, changes },
-            false => Save::Move { occurrence, to: edited.calendar, changes },
+            true => Save::Update { occurrence, seen, changes },
+            false => Save::Move { occurrence, seen, to: edited.calendar, changes },
         }
     }
 }

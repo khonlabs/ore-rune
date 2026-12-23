@@ -24,6 +24,7 @@ use crate::{CalendarHost, details, editor};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Actions {
     id: EventId,
+    time: EventTime,
     /// Its video call's address, to join it: none where it has none, or only its free and busy
     /// times can be read.
     pub call: Option<Href>,
@@ -68,6 +69,7 @@ impl Actions {
         });
         Some(Self {
             id: occurrence.id(),
+            time: occurrence.time.clone(),
             call: call.filter(|_| readable),
             email,
             answer: event.my_response().filter(|_| may.respond),
@@ -90,7 +92,8 @@ impl Actions {
     /// What moving it to `time` asks first: none while the person may not move it.
     fn rescheduling(&self, time: EventTime) -> Option<asking::Event> {
         let changes = EventChanges { time: Some(time), ..EventChanges::default() };
-        let pending = Pending::Save(Save::Update { occurrence: self.id.clone(), changes: Box::new(changes) });
+        let (occurrence, seen) = (self.id.clone(), self.time.clone());
+        let pending = Pending::Save(Save::Update { occurrence, seen, changes: Box::new(changes) });
         self.may_move.then_some(asking::Event::Start { pending, repeats: self.repeats, guests: self.hosting })
     }
 

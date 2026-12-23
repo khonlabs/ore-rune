@@ -40,6 +40,9 @@ pub enum CalendarIntent {
     /// Edit the occurrence `occurrence` names, or as many of its series as `scope` says.
     Update {
         occurrence: EventId,
+        /// When it happened as the person changed it, where that may not be when it does now: a change
+        /// to its time moves its series as far as from there.
+        seen: Option<EventTime>,
         scope: Scope,
         changes: EventChanges,
         notify: bool,
@@ -53,6 +56,8 @@ pub enum CalendarIntent {
     /// `changes` (which may be empty) as an edit to all of a series' events.
     Move {
         occurrence: EventId,
+        /// As for an update.
+        seen: Option<EventTime>,
         to: CalendarId,
         changes: EventChanges,
         notify: bool,

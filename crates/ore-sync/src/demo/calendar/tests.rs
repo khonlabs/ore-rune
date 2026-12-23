@@ -156,7 +156,13 @@ fn a_change_to_an_event_deleted_elsewhere_is_let_go() {
     let (mut syncing, mut store) = synced(&service);
     let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
     let changes = EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() };
-    let intent = CalendarIntent::Update { occurrence: review.clone(), scope: Scope::AllEvents, changes, notify: false };
+    let intent = CalendarIntent::Update {
+        occurrence: review.clone(),
+        seen: None,
+        scope: Scope::AllEvents,
+        changes,
+        notify: false,
+    };
     store.apply(intent, now(), || 7).unwrap();
     service.delete(MINE, "review");
 
@@ -213,7 +219,8 @@ fn an_event_moved_leaves_its_calendar_for_the_other() {
     let (mut syncing, mut store) = synced(&service);
     let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
     let to = id_of(&store, TEAM);
-    let intent = CalendarIntent::Move { occurrence: review, to, changes: EventChanges::default(), notify: false };
+    let intent =
+        CalendarIntent::Move { occurrence: review, seen: None, to, changes: EventChanges::default(), notify: false };
     store.apply(intent, now(), || 7).unwrap();
 
     assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
@@ -235,7 +242,13 @@ fn a_change_leaves_what_another_device_changed_of_the_event_meanwhile() {
     let (mut syncing, mut store) = synced(&service);
     let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
     let changes = retitled("Design review");
-    let intent = CalendarIntent::Update { occurrence: review.clone(), scope: Scope::AllEvents, changes, notify: false };
+    let intent = CalendarIntent::Update {
+        occurrence: review.clone(),
+        seen: None,
+        scope: Scope::AllEvents,
+        changes,
+        notify: false,
+    };
     store.apply(intent, now(), || 7).unwrap();
     let moved = Event { location: "Room 4B".to_owned(), ..service.event(MINE, "review").unwrap() };
     service.put(MINE, moved);
@@ -252,8 +265,13 @@ fn an_event_isnt_put_on_a_calendar_that_is_gone_and_stays_where_it_was() {
     let (mut syncing, mut store) = synced(&service);
     let team = store.calendar(id_of(&store, TEAM)).unwrap().clone();
     let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
-    let moving =
-        CalendarIntent::Move { occurrence: review, to: team.id, changes: EventChanges::default(), notify: false };
+    let moving = CalendarIntent::Move {
+        occurrence: review,
+        seen: None,
+        to: team.id,
+        changes: EventChanges::default(),
+        notify: false,
+    };
     store.apply(moving, now(), || 7).unwrap();
     let time = EventTime::timed(at("2026-12-10T07:00:00Z"), at("2026-12-10T08:00:00Z"), None);
     let making = new_event(&team, time, &mut || 5);
@@ -276,8 +294,13 @@ fn an_instance_its_series_no_longer_makes_goes_by_its_own_id() {
     let (mut syncing, mut store) = synced(&service);
     let instance = standup_on_the_14th(&store);
     let changes = retitled("Standup with Ploy");
-    let intent =
-        CalendarIntent::Update { occurrence: instance.clone(), scope: Scope::ThisEvent, changes, notify: false };
+    let intent = CalendarIntent::Update {
+        occurrence: instance.clone(),
+        seen: None,
+        scope: Scope::ThisEvent,
+        changes,
+        notify: false,
+    };
     store.apply(intent, now(), || 7).unwrap();
     assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
     assert_eq!(service.event(TEAM, "standup_20261214T023000Z").unwrap().title, "Standup with Ploy");

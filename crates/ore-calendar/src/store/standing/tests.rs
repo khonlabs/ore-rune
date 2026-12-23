@@ -61,7 +61,7 @@ fn create(store: &mut CalendarStore, event: Event) -> Change {
 }
 
 fn update(store: &mut CalendarStore, occurrence: EventId, changes: EventChanges) -> Change {
-    let intent = CalendarIntent::Update { occurrence, scope: Scope::AllEvents, changes, notify: false };
+    let intent = CalendarIntent::Update { occurrence, seen: None, scope: Scope::AllEvents, changes, notify: false };
     store.apply(intent, now(), || 0).unwrap()
 }
 
@@ -71,7 +71,7 @@ fn delete(store: &mut CalendarStore, occurrence: EventId) -> Change {
 }
 
 fn move_to(store: &mut CalendarStore, occurrence: EventId, to: CalendarId, changes: EventChanges) -> Change {
-    let intent = CalendarIntent::Move { occurrence, to, changes, notify: false };
+    let intent = CalendarIntent::Move { occurrence, seen: None, to, changes, notify: false };
     store.apply(intent, now(), || 0).unwrap()
 }
 
@@ -288,6 +288,7 @@ fn an_instance_changed_before_its_series_was_made_otherwise_is_one_of_the_series
     let second = EventId { instance: Some(second), ..id(WORK, "lunch") };
     let intent = CalendarIntent::Update {
         occurrence: second.clone(),
+        seen: None,
         scope: Scope::ThisEvent,
         changes: retitled("Alone"),
         notify: false,

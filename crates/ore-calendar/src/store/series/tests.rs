@@ -71,7 +71,7 @@ fn planning_on(day: &str) -> EventId {
 
 fn change(store: &mut CalendarStore, day: &str, scope: Scope, changes: EventChanges) -> Change {
     let mut next = 0;
-    let intent = CalendarIntent::Update { occurrence: planning_on(day), scope, changes, notify: false };
+    let intent = CalendarIntent::Update { occurrence: planning_on(day), seen: None, scope, changes, notify: false };
     let random = || {
         next += 1;
         next
@@ -135,7 +135,7 @@ fn a_series_moved_twice_still_leaves_out_what_was_deleted() {
     let monday = InstanceStart::At(at("2026-12-07T11:00:00Z"));
     let occurrence = EventId { instance: Some(monday), ..planning_on("2026-12-07") };
     let changes = moved_to("2026-12-09T15:00:00Z");
-    let again = CalendarIntent::Update { occurrence, scope: Scope::AllEvents, changes, notify: false };
+    let again = CalendarIntent::Update { occurrence, seen: None, scope: Scope::AllEvents, changes, notify: false };
     let again = store.apply(again, now(), || 0).unwrap();
     let wednesdays = [
         "Planning 20261209T150000Z",
@@ -194,7 +194,7 @@ fn an_instance_made_longer_on_its_own_stays_so_though_its_series_moves_over_the_
     let occurrence =
         EventId { calendar: WORK, event: "trip".to_owned(), instance: Some(InstanceStart::Day(date(2026, 10, 25))) };
     let changes = EventChanges { time: Some(EventTime::day(date(2026, 10, 26))), ..EventChanges::default() };
-    let mondays = CalendarIntent::Update { occurrence, scope: Scope::AllEvents, changes, notify: false };
+    let mondays = CalendarIntent::Update { occurrence, seen: None, scope: Scope::AllEvents, changes, notify: false };
     store.apply(mondays, now(), || 0).unwrap();
     let window = Window::days(date(2026, 10, 25), date(2026, 11, 8), &TimeZone::UTC);
     let times: Vec<EventTime> = store.occurrences(window, &TimeZone::UTC).into_iter().map(|o| o.time).collect();

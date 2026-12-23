@@ -13,6 +13,11 @@ use super::{Asking, Event, Pending, step};
 use crate::tests::{Host, OWN, TEAM, at, host, meeting, now, settle, shown, window};
 use crate::{Kind, actions};
 
+/// When the standup is, as the person changed it.
+fn seen() -> EventTime {
+    EventTime::day(date(2026, 12, 9))
+}
+
 /// The standup of Wednesday 9 December 2026, one of a weekly series.
 fn standup() -> EventId {
     EventId { calendar: CalendarId(1), event: "standup".into(), instance: Some(InstanceStart::Day(date(2026, 12, 9))) }
@@ -119,7 +124,7 @@ fn a_new_change_replaces_the_one_waiting() {
 }
 
 fn update(changes: EventChanges) -> Pending {
-    Pending::Save(Save::Update { occurrence: standup(), changes: Box::new(changes) })
+    Pending::Save(Save::Update { occurrence: standup(), seen: seen(), changes: Box::new(changes) })
 }
 
 fn retitled() -> EventChanges {
@@ -133,8 +138,13 @@ fn an_edit_to_one_of_a_series_asks_which_events_it_reaches_then_whether_to_tell_
     assert_eq!(asking, Asking::Scope { pending: update(retitled()), then_notify: true });
     step(&mut asking, Event::Scope(Scope::ThisEvent));
     let change = step(&mut asking, Event::Notify(true));
-    let expected =
-        CalendarIntent::Update { occurrence: standup(), scope: Scope::ThisEvent, changes: retitled(), notify: true };
+    let expected = CalendarIntent::Update {
+        occurrence: standup(),
+        seen: Some(seen()),
+        scope: Scope::ThisEvent,
+        changes: retitled(),
+        notify: true,
+    };
     assert_eq!(change, Some(expected));
 }
 
@@ -148,6 +158,7 @@ fn a_change_to_how_a_series_repeats_reaches_this_event_and_those_after_it_or_all
     let change = step(&mut asking, Event::Scope(Scope::ThisAndFollowing));
     let expected = CalendarIntent::Update {
         occurrence: standup(),
+        seen: Some(seen()),
         scope: Scope::ThisAndFollowing,
         changes: repeat,
         notify: false,
@@ -159,8 +170,14 @@ fn a_change_to_how_a_series_repeats_reaches_this_event_and_those_after_it_or_all
 fn a_series_moves_whole_once_the_person_says_so_and_a_new_event_asks_only_about_its_invitations() {
     let to = CalendarId(2);
     let mut asking = Asking::Nothing;
-    let moving = Pending::Save(Save::Move { occurrence: standup(), to, changes: Box::default() });
-    let moved = CalendarIntent::Move { occurrence: standup(), to, changes: EventChanges::default(), notify: false };
+    let moving = Pending::Save(Save::Move { occurrence: standup(), seen: seen(), to, changes: Box::default() });
+    let moved = CalendarIntent::Move {
+        occurrence: standup(),
+        seen: Some(seen()),
+        to,
+        changes: EventChanges::default(),
+        notify: false,
+    };
     assert_eq!(step(&mut asking, start(moving.clone(), true, false)), None);
     assert_eq!(step(&mut asking, Event::Scope(Scope::ThisEvent)), None, "one of them alone stays with its series");
     assert_eq!(step(&mut asking, Event::Scope(Scope::AllEvents)), Some(moved.clone()));
@@ -232,7 +249,11 @@ fn every_way_through_the_questions_makes_the_one_change_they_were_answered_with(
         (Pending::Respond(standup(), Response::Declined), &[ThisEvent, AllEvents], false),
         (update(retitled()), &[ThisEvent, ThisAndFollowing, AllEvents], true),
         (update(repeating), &[ThisAndFollowing, AllEvents], true),
-        (Pending::Save(Save::Move { occurrence: standup(), to, changes: Box::default() }), &[AllEvents], true),
+        (
+            Pending::Save(Save::Move { occurrence: standup(), seen: seen(), to, changes: Box::default() }),
+            &[AllEvents],
+            true,
+        ),
         (Pending::Save(Save::Create(lunch)), &[AllEvents], true),
     ];
     for (pending, scopes, may_tell) in cases {
@@ -304,12 +325,18 @@ fn an_event_changed_with_its_series_or_moved_to_another_calendar_stays_in_hand()
     let id = EventId { instance: Some(on("09", "09").instance_start()), ..daily.id() };
     let to = |time, scope| CalendarIntent::Update {
         occurrence: id.clone(),
+        seen: None,
         scope,
         changes: EventChanges { time: Some(time), ..EventChanges::default() },
         notify: false,
     };
-    let to_team =
-        CalendarIntent::Move { occurrence: id.clone(), to: TEAM, changes: EventChanges::default(), notify: false };
+    let to_team = CalendarIntent::Move {
+        occurrence: id.clone(),
+        seen: None,
+        to: TEAM,
+        changes: EventChanges::default(),
+        notify: false,
+    };
     let cases = [
         (to(on("09", "10"), Scope::ThisEvent), OWN, on("09", "10")),
         (to(on("09", "10"), Scope::ThisAndFollowing), OWN, on("09", "10")),
