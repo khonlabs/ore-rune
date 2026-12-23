@@ -71,7 +71,8 @@
 ## Calendar
 
 - [Event](calendar/events.md) — domain ของปฏิทิน: เวลาและ zone, การซ้ำ, occurrence, ค้น, layout, สิทธิ์ และ iCalendar
-- [แก้ปฏิทิน](calendar/changing-events.md) — `CalendarStore`, คำขอถึง service, intent กับ scope ของ series, `Draft` และแขก
+- [แก้ปฏิทิน](calendar/changing-events.md) — `CalendarStore`, คำขอถึง service, intent กับ scope ของ series และ Undo
+- [Event ที่กำลังเขียน](calendar/drafts.md) — `Draft`, การซ้ำแบบของผู้ใช้, หาเวลา และคนที่แขกอาจเป็น
 - [Sync ปฏิทิน](calendar/sync.md) — state machine ของ sync ปฏิทิน, `CalendarSession`, demo และ worker ใน app
 - [Google Calendar API](calendar/google-calendar.md) — การแปล event และคำขอไปมาระหว่าง Ore กับ Google Calendar
 - [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule และ header

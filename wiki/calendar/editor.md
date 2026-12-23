@@ -5,7 +5,7 @@ sources:
 
 # Editor ของ event (`features/calendar/src/editor`)
 
-เกี่ยวข้อง: [แก้ปฏิทิน](changing-events.md), [Event ในหน้าต่าง](event-details.md)
+เกี่ยวข้อง: [Event ที่กำลังเขียน](drafts.md), [แก้ปฏิทิน](changing-events.md), [Event ในหน้าต่าง](event-details.md)
 
 - **Editor** (`editor`, key `calendar-editor`) — panel กว้าง 43 grid ข้างหน้า (แทน list ข้างหน้า) ที่เพิ่มหรือแก้ event: แสดง
   `Draft` และส่งการแก้ของผู้ใช้ให้มัน กฎอยู่ใน domain ทั้งหมด. เปิดจากปุ่ม + ใน toolbar (`header::new_event_button`, key
