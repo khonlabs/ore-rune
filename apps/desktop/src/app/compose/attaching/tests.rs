@@ -47,5 +47,5 @@ fn a_file_is_read_no_further_than_there_is_room_for() {
     std::fs::write(&notes, "12345").unwrap();
     assert_eq!(read_file(&notes, 5).unwrap().data.len(), 5);
     assert_eq!(read_file(&notes, 4), Err(Unattached::TooLarge("notes.txt".to_owned())));
-    assert_eq!(read_file(folder.path(), 5), Err(Unattached::Folder(name(folder.path()))));
+    assert_eq!(read_file(folder.path(), 5), Err(Unattached::Folder(filename::of_path(folder.path()))));
 }

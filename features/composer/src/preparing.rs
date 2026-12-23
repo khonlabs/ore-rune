@@ -8,13 +8,13 @@
 
 use std::path::PathBuf;
 
-use ore_core::OutgoingAttachment;
+use ore_core::{OutgoingAttachment, filename};
 use ore_ui::space;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row};
 use rune_kit::{Kit, Loader};
 
 use crate::dock::{ComposerId, Opened};
-use crate::files::{self, Place};
+use crate::files::Place;
 use crate::{ComposerHost, fields};
 
 /// What a composer that waits has so far.
@@ -47,7 +47,7 @@ impl Given {
     /// Its name, which shows while it waits.
     pub(crate) fn name(&self) -> String {
         match self {
-            Self::File(path, _) => files::name(path),
+            Self::File(path, _) => filename::of_path(path),
             Self::Picture(picture, _) => picture.name.clone(),
         }
     }

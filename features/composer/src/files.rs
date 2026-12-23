@@ -5,10 +5,10 @@
 //! ([`shelf`]), where the person opens one ([`opening`]) or takes it off, and ⌘Z gives it back
 //! ([`removed`]).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use ore_core::{OutgoingAttachment, OutgoingMessage};
+use ore_core::{OutgoingAttachment, OutgoingMessage, filename};
 use ore_ui::format;
 use rune::machine::Attempt;
 use rune::{FileDialogOptions, Tx};
@@ -83,7 +83,7 @@ pub(crate) fn expect<H: ComposerHost>(host: &mut H, id: ComposerId, paths: Vec<P
             preparing.given.extend(paths.into_iter().map(|path| Given::File(path, into)));
         }
         Some(Stage::Writing(writing)) => {
-            let attempt = writing.expect(paths.iter().map(|path| name(path)).collect(), into);
+            let attempt = writing.expect(paths.iter().map(|path| filename::of_path(path)).collect(), into);
             host.read_files(FileBatch { composer: id, attempt }, paths);
         }
         None => {}
@@ -175,11 +175,6 @@ fn said(unattached: &[Unattached]) -> String {
         ));
     }
     sentences.join(" ")
-}
-
-/// The file's name, as it shows until it comes.
-pub(crate) fn name(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
 /// Takes the file holding `data` off composer `id`, now in front if it wasn't, for ⌘Z to give the file back.

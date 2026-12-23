@@ -7,6 +7,8 @@
 //! A name too long loses its middle, never its end: what tells two files apart, a version, a date or
 //! a number, stands there, and its extension decides the app that opens it.
 
+use std::path::Path;
+
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::Platform;
@@ -33,6 +35,11 @@ const WINDOWS_DEVICES: [&str; 30] = [
     "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²",
     "LPT³",
 ];
+
+/// The name of the file at `path` on this computer: its own, or the whole path where it ends in none.
+pub fn of_path(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
 
 /// The name a file is shown under, or `None` when nothing is left of `raw`: its own, should `raw` be
 /// a whole path, [`cleaned`], and at most as long as a file system could take.

@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::OutgoingAttachment;
+use ore_core::{OutgoingAttachment, filename};
 use ore_feature_composer::{Dock, FileBatch, Unattached};
 
 use crate::app::wake::Wake;
@@ -64,7 +64,7 @@ impl Attaching {
         for Turn { batch, index, path, most } in self.turns.next(|batch, index| dock.takes(*batch, index)) {
             let (reader, read, wake) = (self.reader, self.read.clone(), self.wake.clone());
             // Named now, for when no worker starts to read it.
-            let name = name(&path);
+            let name = filename::of_path(&path);
             let started = rune::task::spawn("ore-attach", move || {
                 // Sending fails only once the window has gone, and with it anyone to read for.
                 if read.send(FileRead { batch, index, read: reader(&path, most) }).is_ok() {
@@ -150,7 +150,7 @@ impl<B: Copy + PartialEq> Turns<B> {
 /// to read to its end (a folder, or a pipe or device, which would hold those behind it up for good), or
 /// it is more than `most` bytes.
 fn read_file(path: &Path, most: u64) -> Result<OutgoingAttachment, Unattached> {
-    let name = name(path);
+    let name = filename::of_path(path);
     let unreadable = || Unattached::Unreadable(name.clone());
     let too_large = || Unattached::TooLarge(name.clone());
     // Looked at before it is opened: opening a pipe waits for whoever writes to it.
@@ -171,11 +171,6 @@ fn read_file(path: &Path, most: u64) -> Result<OutgoingAttachment, Unattached> {
         return Err(too_large());
     }
     Ok(OutgoingAttachment::read(name, data.into()))
-}
-
-/// The name a file goes out under: its own, as the composer showed it while it came.
-fn name(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use ore_core::filename;
 use ore_ui::{icons, widgets};
 use rune::{El, Tx};
 use rune_kit::Kit;
@@ -69,8 +70,9 @@ pub(crate) fn message<H: ComposerHost>(message: El, id: ComposerId) -> El {
     message
         .on_drop_files(move |host: &mut H, paths: &[PathBuf], _: &mut Tx| let_go(host, id, paths, Place::Text))
         .on_drop_hover(move |host: &mut H, over: bool, tx: &mut Tx| {
-            let pictures =
-                tx.drag_paths().is_some_and(|paths| paths.iter().all(|path| !Place::Text.attaches(&files::name(path))));
+            let pictures = tx
+                .drag_paths()
+                .is_some_and(|paths| paths.iter().all(|path| !Place::Text.attaches(&filename::of_path(path))));
             moved(host, id, if over { Event::OverMessage { pictures } } else { Event::OffMessage });
         })
 }
