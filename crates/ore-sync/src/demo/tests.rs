@@ -1,11 +1,12 @@
 use ore_core::{
-    AccountId, Address, Attachments, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header, MailboxRole,
-    MessageId, OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp,
-    SyncCursor, SyncScope, SyncState, Timestamp, Work,
+    AccountId, Address, Attachment, Attachments, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header,
+    MailboxRole, MessageId, OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError,
+    Stamp, SyncCursor, SyncScope, SyncState, Timestamp, Work,
 };
 use ore_mime::builder::{self, Built, Purpose};
+use ore_mime::message::ParsedMessage;
 
-use super::DemoServer;
+use super::{DemoServer, listed};
 use crate::{SendError, Session, Transport};
 
 pub(crate) fn name(remote: &str) -> RemoteMailboxId {
@@ -232,6 +233,21 @@ fn it_gives_each_message_whole_as_it_was_put_until_it_is_deleted() {
 
     server.delete(&reference("m4"));
     assert!(matches!(session.source(&reference("m4")), Err(ServerError::Refused(_))));
+}
+
+#[test]
+fn it_lists_files_by_the_mime_tree_and_leaves_what_the_page_shows_of_them_to_the_message_itself() {
+    let source = b"Subject: Logo\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+        --b\r\nContent-Type: text/html\r\n\r\n<p>Ours: <img src=\"cid:logo\"></p>\r\n\
+        --b\r\nContent-Type: image/png; name=logo.png\r\nContent-ID: <logo>\r\n\
+        Content-Disposition: attachment\r\n\r\npng\r\n--b--\r\n";
+    let listed = listed(source, reference("m1"), Timestamp::UNIX_EPOCH);
+    let shown = |inline: bool| ("logo.png".to_owned(), inline);
+    let files = |files: &[Attachment]| files.iter().map(|f| (f.name.clone(), f.inline)).collect::<Vec<_>>();
+    assert_eq!(files(listed.attachments.listed()), [shown(false)]);
+
+    let read = ParsedMessage::parse(source).content();
+    assert_eq!(files(&read.attachments), [shown(true)], "a picture of the page, once it is read");
 }
 
 /// The folders a server sending mail lists: [`listing`] and Sent.

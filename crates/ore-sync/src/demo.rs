@@ -34,6 +34,7 @@ use ore_core::{
 };
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::ParsedMessage;
+use ore_mime::{listing, part};
 
 use crate::{SendError, Session, Transport};
 
@@ -339,7 +340,7 @@ impl Server {
     fn file(&mut self, source: &[u8], mailbox: RemoteMailboxId, flags: Flags, received: Timestamp) -> RemoteRef {
         // Named by the version it comes at, it takes a name no message ever had.
         let reference = RemoteRef::new(format!("filed-{}", self.version + 1));
-        let listed = ParsedMessage::parse(source).listed(reference.clone(), received);
+        let listed = listed(source, reference.clone(), received);
         self.put(Header { mailboxes: vec![mailbox], flags, ..listed }, source.into());
         reference
     }
@@ -509,6 +510,14 @@ fn senders_copy(message: &Built) -> Result<(Cow<'_, [u8]>, Timestamp), ServerErr
     let received =
         date.ok_or_else(|| ServerError::Refused("The server takes no message without a date.".to_owned()))?;
     Ok((copy, received))
+}
+
+/// `source` as the server lists it under `reference`, having come at `received`: with the files its
+/// MIME tree says it has, as real servers do. None reads a page for the pictures it shows, nor
+/// opens what is packed in a file: Ore learns that as it reads the message whole.
+pub fn listed(source: &[u8], reference: RemoteRef, received: Timestamp) -> Header {
+    let attachments = listing::attachments(&part::parse(source).outline());
+    Header { attachments: attachments.into(), ..ParsedMessage::parse(source).listed(reference, received) }
 }
 
 /// The server, even if a thread panicked holding it: each change leaves it whole.
