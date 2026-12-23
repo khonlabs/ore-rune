@@ -222,23 +222,21 @@ impl<'a> Document<'a> {
 
     fn part_has(&self, part: Part, needle: &Needle) -> bool {
         match part {
-            Part::Held(held) => {
-                self.folded[held as usize].get_or_init(|| Folded::new(&self.text(held))).contains(needle)
-            }
+            Part::Held(held) => self.folded[held as usize].get_or_init(|| self.fold(held)).contains(needle),
             Part::Body => self.bodies.has(self.message.id, needle),
         }
     }
 
-    fn text(&self, part: Held) -> Cow<'a, str> {
+    fn fold(&self, part: Held) -> Folded {
         let m = self.message;
         match part {
-            Held::Subject => Cow::Borrowed(&m.subject),
+            Held::Subject => Folded::new(&m.subject),
             Held::Sender => people([&m.from]),
             Held::Recipients => people(m.to.iter().chain(&m.cc).chain(&m.bcc)),
             Held::Copied => people(&m.cc),
             Held::Blind => people(&m.bcc),
-            Held::Files => m.files().flat_map(|file| [file.name.as_str(), "\n"]).collect(),
-            Held::List => Cow::Borrowed(m.list_id.as_deref().unwrap_or_default()),
+            Held::Files => Folded::of(m.files().flat_map(|file| [file.name.as_str(), "\n"])),
+            Held::List => Folded::new(m.list_id.as_deref().unwrap_or_default()),
         }
     }
 }
@@ -250,6 +248,6 @@ impl Searchable for Document<'_> {
 }
 
 /// Names and addresses, each its own word run.
-fn people<'a>(addresses: impl IntoIterator<Item = &'a Address>) -> Cow<'a, str> {
-    addresses.into_iter().flat_map(|address| [address.name.as_str(), " <", &address.email, ">, "]).collect()
+fn people<'a>(addresses: impl IntoIterator<Item = &'a Address, IntoIter: Clone>) -> Folded {
+    Folded::of(addresses.into_iter().flat_map(|address| [address.name.as_str(), " <", &address.email, ">, "]))
 }

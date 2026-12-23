@@ -87,9 +87,17 @@ pub struct Folded {
 
 impl Folded {
     pub fn new(text: &str) -> Self {
-        let mut folded = String::with_capacity(text.len());
-        fold_each(text, |c, _| folded.push(c));
-        Self { text: folded }
+        Self::of(std::iter::once(text))
+    }
+
+    /// `parts` as one text. Room for all of it is made at once: threads that search together wait for one
+    /// another each time a text of theirs outgrows its room.
+    pub(super) fn of<'a>(parts: impl Iterator<Item = &'a str> + Clone) -> Self {
+        let mut text = String::with_capacity(parts.clone().map(str::len).sum());
+        for part in parts {
+            fold_each(part, text.ends_with(' '), |c, _| text.push(c));
+        }
+        Self { text }
     }
 
     /// The folded text.
@@ -144,7 +152,7 @@ impl Traced {
     fn new(text: &str) -> Self {
         let mut folded = String::with_capacity(text.len());
         let mut origin = Vec::with_capacity(text.len());
-        fold_each(text, |c, source| {
+        fold_each(text, false, |c, source| {
             folded.push(c);
             origin.extend(std::iter::repeat_n(source, c.len_utf8()));
         });
@@ -160,10 +168,9 @@ impl Traced {
 }
 
 /// Folds `text` a character at a time, as [`fold`] says, handing `push` each folded character
-/// with the byte range of the character it came from.
-fn fold_each(text: &str, mut push: impl FnMut(char, Range<usize>)) {
+/// with the byte range of the character it came from. `after_space` says whether a space comes before it.
+fn fold_each(text: &str, mut after_space: bool, mut push: impl FnMut(char, Range<usize>)) {
     let nfd = DecomposingNormalizerBorrowed::new_nfd();
-    let mut after_space = false;
     // Where the text the normalizer last found decomposed already ends: every character before
     // it is its own decomposition, so only its case can change. Most text, Thai and English
     // alike, is decomposed already, and is spared decomposing a character at a time.
