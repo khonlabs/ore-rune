@@ -1,6 +1,7 @@
 ---
 sources:
   - crates/ore-sync/src/calendar.rs
+  - crates/ore-sync/src/reach.rs
   - crates/ore-sync/src/demo/calendar.rs
   - apps/desktop/src/app/sync/calendars.rs
 ---
@@ -27,7 +28,9 @@ service, สิ่งที่คำตอบทำกับ store และใ�
   `Refused` ที่ไม่หยุดปฏิทิน)
 - **`Job` + `run`** (`ore_sync::calendar::job`) — งานหนึ่งชิ้นบน worker ของ account: `List { since }` (สิ่งที่เปลี่ยนในรายชื่อหลัง
   token นั้น หรือรายชื่อทั้งหมด + สีและค่าตั้งเมื่อไม่มี; service ที่ไม่ให้สีหรือค่าตั้งแต่ยังตอบอยู่ = คงของเดิม ไม่ทำให้รายชื่อล้ม), `Perform(calls)` (ทีละคำขอ:
-  `Gone`/`Trouble`/`Refused` เป็น `Outcome` ของคำขอนั้น, สิ่งที่หยุดทุกอย่างหยุด job และคำขอนั้นกับที่เหลือเป็น `Unreachable`),
+  `Gone`/`Trouble`/`Refused` เป็น `Outcome` ของคำขอนั้น; ที่ service ล้มกับมันเป็น `Unreachable` และคำขอถัดไปบอกว่า service ยังอยู่
+  ไหม — `ore_sync::reach` ตัวเดียวกับของเมล: ตอบ = คำขอเดียวที่ล้มไม่ถ่วงที่เหลือและ account ไม่พัก, ล้มสองอันติดกันหรือถูกปฏิเสธแบบที่
+  หยุดทุกอย่าง (ขอถี่ไป, sign in) = ที่เหลือไม่ถูกถามรอบนี้),
   `Read { calendar, read, page }`, `Subscribe { remote }` → `Done` (`Subscribed { remote, result }`), `Busy { query }` → `Done::Busy
   { query, result }`; `Job::failed(error)` =
   ผลเมื่อไม่มี worker ทำได้

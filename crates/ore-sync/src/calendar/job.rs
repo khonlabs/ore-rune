@@ -9,6 +9,7 @@ use ore_calendar::{Calendar, CalendarId, Palette, Settings};
 use ore_core::ServerError;
 
 use super::{CalendarSession, CallError, EventsRead};
+use crate::reach::{Reach, in_turn};
 
 /// One job for an account's worker, with what it needs from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +71,7 @@ pub struct AccountRead {
 pub struct Performed {
     /// Every call, answered, in the order they were handed over.
     pub answers: Vec<(Call, Outcome)>,
-    /// What stopped the job short: the calls after it weren't tried, and are asked again later.
+    /// What stopped the job short, or may have: what it left undone is asked again later.
     pub failure: Option<ServerError>,
 }
 
@@ -134,22 +135,11 @@ fn unless_refused<T>(result: Result<T, ServerError>) -> Result<Option<T>, Server
     }
 }
 
-/// Hands `calls` over in turn until one meets a failure that stops everything: each from it on is
-/// asked again later, the rest untried.
+/// Hands `calls` over in turn, going on past one the service fails at alone ([`Reach`]).
 fn perform(session: &mut dyn CalendarSession, calls: Vec<Call>) -> Performed {
-    let mut failure = None;
-    let mut answers = Vec::with_capacity(calls.len());
-    for call in calls {
-        let outcome = match &failure {
-            Some(_) => Outcome::Unreachable,
-            None => outcome(session.perform(&call)).unwrap_or_else(|error| {
-                failure = Some(error);
-                Outcome::Unreachable
-            }),
-        };
-        answers.push((call, outcome));
-    }
-    Performed { answers, failure }
+    let mut reach = Reach::Held;
+    let answers = in_turn(calls, &mut reach, || Outcome::Unreachable, |call| outcome(session.perform(call)));
+    Performed { answers, failure: reach.failure() }
 }
 
 /// How the service answered a call; a failure only when it stops everything. An answer Ore

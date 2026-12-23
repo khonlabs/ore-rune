@@ -149,18 +149,39 @@ fn each_call_is_answered_in_its_services_terms() {
     assert_eq!(failure, None);
 }
 
-#[test]
-fn a_failure_that_stops_everything_leaves_the_rest_for_later_untried() {
-    let mut session = Scripted {
-        answers: VecDeque::from([Ok(Answer::default()), Err(CallError::Server(offline()))]),
-        ..Scripted::default()
-    };
-    let done = run(&mut session, Job::Perform((1..=3).map(call).collect()));
+/// How the service answered each of four calls, the first three as `answers` says, with what stopped
+/// the job, and how many it was asked.
+fn performed(answers: [Result<Answer, ServerError>; 3]) -> (Vec<Outcome>, Option<ServerError>, usize) {
+    let answers = answers.into_iter().map(|answer| answer.map_err(CallError::Server)).chain([Ok(Answer::default())]);
+    let mut session = Scripted { answers: answers.collect(), ..Scripted::default() };
+    let done = run(&mut session, Job::Perform((1..=4).map(call).collect()));
     let Done::Performed(Performed { answers, failure }) = done else { panic!("performed") };
-    let outcomes: Vec<Outcome> = answers.into_iter().map(|(_, outcome)| outcome).collect();
-    assert_eq!(outcomes, [Outcome::Done(Answer::default()), Outcome::Unreachable, Outcome::Unreachable]);
-    assert_eq!(failure, Some(offline()));
-    assert_eq!(session.asked.len(), 2, "the third wasn't asked");
+    (answers.into_iter().map(|(_, outcome)| outcome).collect(), failure, session.asked.len())
+}
+
+#[test]
+fn a_change_the_service_fails_at_alone_waits_while_the_others_go() {
+    let done = || Outcome::Done(Answer::default());
+    let fine = || Ok(Answer::default());
+    let (outcomes, failure, _) = performed([Err(offline()), fine(), fine()]);
+    assert_eq!(outcomes, [Outcome::Unreachable, done(), done(), done()]);
+    assert_eq!(failure, None, "it answers for the rest");
+    let (outcomes, failure, _) = performed([Err(offline()), fine(), Err(offline())]);
+    assert_eq!(outcomes, [Outcome::Unreachable, done(), Outcome::Unreachable, done()]);
+    assert_eq!(failure, None);
+}
+
+#[test]
+fn a_service_that_is_gone_or_wants_no_more_leaves_the_rest_for_later_untried() {
+    let (outcomes, failure, asked) = performed([Ok(Answer::default()), Err(offline()), Err(offline())]);
+    let later = Outcome::Unreachable;
+    assert_eq!(outcomes, [Outcome::Done(Answer::default()), later.clone(), later.clone(), later.clone()]);
+    assert_eq!((failure, asked), (Some(offline()), 3), "the fourth wasn't asked");
+
+    let slowed = ServerError::RateLimited("Slow down.".to_owned());
+    let (outcomes, failure, asked) = performed([Err(slowed.clone()), Ok(Answer::default()), Ok(Answer::default())]);
+    assert_eq!(outcomes, [later.clone(), later.clone(), later.clone(), later]);
+    assert_eq!((failure, asked), (Some(slowed), 1));
 }
 
 #[test]

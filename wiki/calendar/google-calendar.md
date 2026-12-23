@@ -9,7 +9,9 @@ sources:
 
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`,
-  409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
+  409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ. 403 `quotaExceeded` คือ
+  account สร้างหรือเชิญเกินเพดานของ Google ในช่วงหนึ่ง: เรื่องของการเปลี่ยนนั้นอย่างเดียว จึงเป็น `Unavailable` ที่คำขออื่นยังไปต่อ
+  ไม่ใช่ขอถี่ไปที่หยุดทั้ง account
   - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
     `calendar.calendarlist` (รายชื่อ สี การซ่อน การแจ้งเตือนของปฏิทิน), `calendar.settings.readonly` (ความยาว event ตั้งต้น
     ฯลฯ), `calendar.events.freebusy` (เวลาไม่ว่างของคนที่เชิญ บนปฏิทินที่ account เห็นได้) — แคบกว่า `calendar` ที่แชร์และลบ

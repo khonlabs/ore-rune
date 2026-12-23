@@ -139,6 +139,14 @@ fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
 }
 
 #[test]
+fn a_change_past_what_google_calendar_lets_an_account_make_fails_alone() {
+    let used_up = refusing(403, "quotaExceeded", "Calendar usage limits exceeded.");
+    let google = Scripted::answering(vec![used_up; crate::quota::TRIES as usize]);
+    let turned_down = api(&google).insert("c", &json!({}), true);
+    assert_eq!(turned_down.unwrap_err(), ServerError::Unavailable(TOO_MANY_CHANGES.to_owned()));
+}
+
+#[test]
 fn a_token_turned_down_is_put_in_google_calendars_words() {
     let google = Scripted::answering(vec![answer(401, "{}"), answer(401, "{}")]);
     assert_eq!(

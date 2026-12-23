@@ -52,6 +52,13 @@ const CALENDARS_PER_PAGE: &str = "250";
 /// answers for.
 pub(super) const BUSY_PER_QUERY: usize = 50;
 
+/// Why Google Calendar turns down a change for all the account made on it lately, beyond what it lets
+/// anyone make or invite (developers.google.com/workspace/calendar/api/guides/errors).
+const USED_UP: &str = "quotaExceeded";
+
+/// Why such a change waits: others, and what is read, may still go through.
+const TOO_MANY_CHANGES: &str = "Google Calendar takes no more changes like this from this account for a while.";
+
 /// Why nobody's busy time shows when the person didn't let Ore see it as they signed in: the
 /// calendars go on, only this waits for them to sign in again.
 const BUSY_NOT_ALLOWED: &str = "Google didn’t let Ore see when people are busy: sign in again, and allow it.";
@@ -260,6 +267,9 @@ impl Api {
             200..=299 => Ok(Reply::Done(())),
             404 | 410 => Ok(Reply::Gone),
             409 | 412 => Ok(Reply::Conflict),
+            403 if google::reasons(&response.body).is_some_and(|said| said.has_any(&[USED_UP])) => {
+                Err(ServerError::Unavailable(TOO_MANY_CHANGES.to_owned()))
+            }
             status => Err(self.google.refusal(status, &response.body)),
         }
     }
