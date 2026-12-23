@@ -53,6 +53,14 @@ fn an_event_within_a_day_shows_its_times_and_one_across_days_its_days_too() {
 }
 
 #[test]
+fn an_event_that_takes_no_time_says_its_moment_once() {
+    let today = date(2026, 12, 6);
+    let landing = EventTime::timed(at("2026-12-09T09:00:00Z"), at("2026-12-09T09:00:00Z"), None);
+    assert_eq!(range(&landing, &TimeZone::UTC), "09:00");
+    assert_eq!(when(&landing, &bangkok(), today), "Wednesday 9 December · 16:00");
+}
+
+#[test]
 fn an_all_day_event_says_so_or_names_its_days() {
     let one = EventTime::AllDay { start: date(2026, 12, 9), end: date(2026, 12, 10) };
     assert_eq!(range(&one, &TimeZone::UTC), "All day");

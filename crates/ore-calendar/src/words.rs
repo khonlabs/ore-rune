@@ -30,8 +30,8 @@ pub fn when(time: &EventTime, zone: &TimeZone, today: Date) -> String {
     }
 }
 
-/// When an event happens, in `zone`: `09:00 – 10:30` within a day, `Mon 9 Dec 22:00 – Tue 10 Dec
-/// 01:00` across days, `All day` or `9 – 11 Dec` for whole days.
+/// When an event happens, in `zone`: `09:00 – 10:30` within a day, `09:00` for a moment, `Mon 9 Dec
+/// 22:00 – Tue 10 Dec 01:00` across days, `All day` or `9 – 11 Dec` for whole days.
 pub fn range(time: &EventTime, zone: &TimeZone) -> String {
     match time {
         EventTime::AllDay { .. } => {
@@ -46,10 +46,10 @@ pub fn range(time: &EventTime, zone: &TimeZone) -> String {
     }
 }
 
-/// From `start` to `end` in `zone`, each written in `format`.
+/// From `start` to `end` in `zone`, each written in `format`; once where they are one moment.
 fn between(start: Timestamp, end: Timestamp, zone: &TimeZone, format: &str) -> String {
-    let [from, to] = [start, end].map(|at| at.to_zoned(zone.clone()));
-    format!("{} – {}", from.strftime(format), to.strftime(format))
+    let written = |at: Timestamp| at.to_zoned(zone.clone()).strftime(format).to_string();
+    if start == end { written(start) } else { format!("{} – {}", written(start), written(end)) }
 }
 
 /// A run of days: `9 – 11 Dec`, `30 Nov – 2 Dec`, `30 Dec 2026 – 2 Jan 2027`.
