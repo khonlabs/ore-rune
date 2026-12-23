@@ -66,7 +66,8 @@ impl Surveys {
 impl Surveying {
     fn is_due(&self, now: Timestamp) -> bool {
         match self {
-            Self::Asked { since, after } => *since + *after <= now,
+            // Asked later than now, it was before the clock was set back.
+            Self::Asked { since, after } => *since + *after <= now || *since > now,
             Self::Asking(_) | Self::Unsaid => false,
         }
     }

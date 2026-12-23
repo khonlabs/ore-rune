@@ -83,18 +83,16 @@ impl MailStore {
     /// what it takes to undo it; empty for [`Action::DeleteForever`], which can't be undone, and
     /// whose servers are asked at once.
     pub fn apply(&mut self, intent: &MailIntent, now: Timestamp) -> Result<Undo, StoreError> {
-        let changes = self.changes(intent)?;
         if intent.action == Action::DeleteForever {
-            for &id in &intent.messages {
-                self.depart(id, now);
-                self.remove(id);
-            }
+            self.delete_forever(&intent.messages, now);
             return Ok(Undo::default());
         }
+        let changes = self.changes(intent, now)?;
+        // Told by where each message lies before any of them moves.
+        let snoozes = self.resnoozes(&intent.action, &intent.messages, now);
         for change in &changes {
             self.place(change.message, &change.after, now);
         }
-        let snoozes = self.resnoozes(&intent.action, &intent.messages);
         for snooze in &snoozes {
             self.set_snooze(snooze.message, snooze.after);
         }
@@ -109,18 +107,26 @@ impl MailStore {
         Ok(Undo { changes, snoozes, mutes, sorts })
     }
 
-    /// Where each message `intent` names goes, those it leaves as they are left out. Deleting for
-    /// good files none anywhere.
-    fn changes(&self, intent: &MailIntent) -> Result<Vec<Change>, StoreError> {
+    /// Deletes for good those of `messages` that lie in Trash or Junk, at `now`. The person is asked
+    /// first, and what came of a message while they were outlives the answer: one put back, or kept by
+    /// its server's word, stays, and one gone already is gone.
+    fn delete_forever(&mut self, messages: &[MessageId], now: Timestamp) {
+        for &id in messages {
+            if self.message(id).is_some_and(|message| self.is_discarded(message)) {
+                self.depart(id, now);
+                self.remove(id);
+            }
+        }
+    }
+
+    /// Where each message `intent` names goes at `now`, those it leaves as they are left out.
+    fn changes(&self, intent: &MailIntent, now: Timestamp) -> Result<Vec<Change>, StoreError> {
         let mut changes: Vec<Change> = Vec::new();
         for &id in &intent.messages {
             let message = self.message(id).ok_or(StoreError::UnknownMessage(id))?;
             let account = self.account(message.account).ok_or(StoreError::UnknownAccount(message.account))?;
-            if intent.action == Action::DeleteForever {
-                continue;
-            }
             let before = Placement::of(message);
-            let after = self.placement_after(&intent.action, message, account)?;
+            let after = self.placement_after(&intent.action, message, account, now)?;
             if after != before && !changes.iter().any(|c| c.message == id) {
                 changes.push(Change { message: id, before, after });
             }
@@ -128,14 +134,14 @@ impl MailStore {
         Ok(changes)
     }
 
-    /// Whether `intent` can be carried out, and would file or mark any of its messages anew.
-    pub(super) fn would_change(&self, intent: &MailIntent) -> bool {
-        self.changes(intent).is_ok_and(|changes| !changes.is_empty())
+    /// Whether `intent` can be carried out at `now`, and would file or mark any of its messages anew.
+    pub(super) fn would_change(&self, intent: &MailIntent, now: Timestamp) -> bool {
+        self.changes(intent, now).is_ok_and(|changes| !changes.is_empty())
     }
 
-    /// What `action` does to the snoozes of `messages`: Snooze snoozes each of them, and any other
-    /// triage ends the snooze of those snoozed.
-    fn resnoozes(&self, action: &Action, messages: &[MessageId]) -> Vec<Resnooze> {
+    /// What `action` does to the snoozes of `messages` at `now`: Snooze snoozes each of them, and any
+    /// other triage ends the snooze of those snoozed.
+    fn resnoozes(&self, action: &Action, messages: &[MessageId], now: Timestamp) -> Vec<Resnooze> {
         let after = match action {
             Action::Snooze { until } => Some(*until),
             action if action.is_triage() => None,
@@ -143,7 +149,7 @@ impl MailStore {
         };
         let mut snoozes: Vec<Resnooze> = Vec::new();
         for &message in messages {
-            if after.is_some() && self.message(message).is_some_and(|m| self.is_own_outside_inbox(m)) {
+            if after.is_some() && self.message(message).is_some_and(|m| self.is_own_outside_inbox(m, now)) {
                 continue;
             }
             let before = self.snoozed_until(message);
@@ -181,38 +187,43 @@ impl MailStore {
     }
 
     /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
-    /// again since stays where it is now, its snooze with it, and one deleted since stays gone.
-    /// Taken back before its server was asked, a change never reaches it; after, the server is asked
-    /// to change it back.
+    /// again since stays where it is now, its snooze with it, and one deleted since stays gone. What
+    /// was done to a message that gave way to another since is taken back of that one. A mailbox gone
+    /// since is left out, and a message whose folder is gone stays where it is. Taken back before its
+    /// server was asked, a change never reaches it; after, the server is asked to change it back.
     pub fn undo(&mut self, undo: &Undo, now: Timestamp) {
-        let mut moved_again = Vec::new();
+        let mut stays = Vec::new();
         for change in &undo.changes {
-            let Some(message) = self.message(change.message) else { continue };
+            let id = self.goes_on_as(change.message);
+            let Some(message) = self.message(id) else { continue };
             let Some(account) = self.account(message.account) else { continue };
-            let Some(mut back) = Reversal::between(&change.after, &change.before, account.organization) else {
-                continue;
-            };
-            if back.refile.is_some() && !self.lies_as_left(message, &change.after, account) {
-                back.refile = None;
-                moved_again.push(change.message);
+            let Some(back) = Reversal::between(&change.after, &change.before, account.organization) else { continue };
+            let as_left = self.lies_as_left(message, &change.after, account);
+            let refiles = back.refile.is_some();
+            let back = back.within(|mailbox| as_left && self.check_filing(account.id, &[*mailbox]).is_ok());
+            if refiles && back.as_ref().is_none_or(|back| back.refile.is_none()) {
+                stays.push(id);
             }
-            let (stands, placement) = (Placement::of(message), back.applied_to(&Placement::of(message)));
-            if placement != stands {
-                self.place(change.message, &placement, now);
+            let stands = Placement::of(message);
+            if let Some(placement) = back.map(|back| back.applied_to(&stands)).filter(|placement| *placement != stands)
+            {
+                self.place(id, &placement, now);
             }
         }
-        for snooze in undo.snoozes.iter().filter(|snooze| !moved_again.contains(&snooze.message)) {
-            if self.message(snooze.message).is_some() && self.snoozed_until(snooze.message) == snooze.after {
-                self.set_snooze(snooze.message, snooze.before);
+        for snooze in &undo.snoozes {
+            let id = self.goes_on_as(snooze.message);
+            if !stays.contains(&id) && self.message(id).is_some() && self.snoozed_until(id) == snooze.after {
+                self.set_snooze(id, snooze.before);
             }
         }
         for mute in &undo.mutes {
-            if self.message(mute.message).is_some() && self.mutes.contains(&mute.message) == mute.muted {
-                self.set_muted(mute.message, !mute.muted);
+            let id = self.goes_on_as(mute.message);
+            if self.message(id).is_some() && self.mutes.contains(&id) == mute.muted {
+                self.set_muted(id, !mute.muted);
             }
         }
         for mute in undo.mutes.iter().filter(|mute| !mute.before) {
-            self.let_muted_in(mute.message, now);
+            self.let_muted_in(self.goes_on_as(mute.message), now);
         }
         for sort in &undo.sorts {
             let account = self.account(sort.account);
@@ -236,22 +247,29 @@ impl MailStore {
         }
     }
 
-    /// Shows message `id` filed and flagged as `placement` says, changed so at `now`.
+    /// Shows message `id` filed and flagged as `placement` says, changed so at `now`. Mail is only
+    /// ever filed in its own account's mailboxes: whoever places it sees to that, and a placement
+    /// that names any other would leave mail no list shows and no disk takes, so it moves nothing.
     pub(super) fn place(&mut self, id: MessageId, placement: &Placement, now: Timestamp) {
         let Some(message) = self.message(id) else { return };
         let mut message = message.clone();
-        message.mailboxes = placement.mailboxes.clone();
+        let filing = self.check_filing(message.account, &placement.mailboxes);
+        debug_assert_eq!(filing, Ok(()), "mail is filed in mailboxes that are there");
+        if filing.is_ok() {
+            message.mailboxes = placement.mailboxes.clone();
+        }
         message.flags = placement.flags;
         self.put(message);
         self.changed_here(id, now);
     }
 
-    /// Where `action` files and how it flags `message`, of `account`.
+    /// Where `action`, at `now`, files and how it flags `message`, of `account`.
     pub(super) fn placement_after(
         &self,
         action: &Action,
         message: &Message,
         account: &Account,
+        now: Timestamp,
     ) -> Result<Placement, StoreError> {
         let mut after = Placement::of(message);
         let labels = account.organization == Organization::Labels;
@@ -268,10 +286,10 @@ impl MailStore {
             }
             // Sorting leaves mail where it is filed.
             Action::Mute(false) | Action::Sort(_) => {}
-            // The person's own mail out of the Inbox, sent or being written, has no inbox to leave,
-            // and is no junk.
+            // The person's own mail out of the Inbox, sent, to be sent or being written, has no inbox
+            // to leave, and is no junk.
             Action::Archive | Action::Snooze { .. } | Action::Mute(true) | Action::MarkJunk
-                if self.is_own_outside_inbox(message) => {}
+                if self.is_own_outside_inbox(message, now) => {}
             Action::Archive | Action::Snooze { .. } | Action::Mute(true) if labels => {
                 if let Some(inbox) = self.mailbox_with_role(account.id, MailboxRole::Inbox) {
                     after.mailboxes.retain(|m| *m != inbox.id);
@@ -282,18 +300,10 @@ impl MailStore {
             }
             Action::Trash => after.mailboxes = self.discard(message, account, MailboxRole::Trash)?,
             Action::MarkJunk => after.mailboxes = self.discard(message, account, MailboxRole::Junk)?,
-            Action::MoveToInbox => {
-                let inbox = role(MailboxRole::Inbox)?;
-                if labels {
-                    after.mailboxes.retain(|m| !self.is_role(*m, &[MailboxRole::Trash, MailboxRole::Junk]));
-                    after.mailboxes.push(inbox);
-                } else {
-                    after.mailboxes = vec![inbox];
-                }
-            }
+            Action::MoveToInbox => after.mailboxes = self.brought_back(message, account, now)?,
             Action::Move { to, from } => {
                 let to = self.fileable(*to, message)?;
-                if !to.role.takes_moved_mail() {
+                if to.role != MailboxRole::Custom {
                     return Err(StoreError::NotMovedInto { mailbox: to.id, role: to.role });
                 }
                 if labels {
@@ -315,6 +325,7 @@ impl MailStore {
                 after.mailboxes.retain(|m| !remove.contains(m));
                 after.mailboxes.extend(add);
             }
+            // Deleting for good files mail nowhere.
             Action::DeleteForever => {}
         }
         after.mailboxes.sort_unstable();
@@ -336,6 +347,43 @@ impl MailStore {
         Ok(mailboxes)
     }
 
+    /// Where Move to Inbox, at `now`, leaves a message: there alone in a folder; with labels, there
+    /// besides the labels it keeps, out of Trash and Junk. The Inbox is for what came to the person:
+    /// what they wrote stays in Sent or Drafts, or goes back there from Trash, where the rest of its
+    /// conversation took it.
+    fn brought_back(&self, message: &Message, account: &Account, now: Timestamp) -> Result<Vec<MailboxId>, StoreError> {
+        let inbox = self.role_mailbox(account, MailboxRole::Inbox)?;
+        let stays = self.is_own_outside_inbox(message, now);
+        match account.organization {
+            // What they sent themselves came as a copy of its own.
+            Organization::Folders if stays => Ok(message.mailboxes.clone()),
+            Organization::Folders => {
+                let written = self.written_in(message, account).filter(|_| self.is_discarded(message));
+                let kept = written.and_then(|role| self.mailbox_with_role(account.id, role));
+                Ok(vec![kept.map_or(inbox, |mailbox| mailbox.id)])
+            }
+            Organization::Labels => {
+                let thrown = [MailboxRole::Trash, MailboxRole::Junk];
+                let mut mailboxes: Vec<MailboxId> =
+                    message.mailboxes.iter().copied().filter(|m| !self.is_role(*m, &thrown)).collect();
+                // What they sent themselves is the one message, sent and come to them.
+                if !stays || goes_to(message, account) {
+                    mailboxes.push(inbox);
+                }
+                Ok(mailboxes)
+            }
+        }
+    }
+
+    /// Where an account of folders keeps `message`, if the person wrote it to others or is writing it.
+    fn written_in(&self, message: &Message, account: &Account) -> Option<MailboxRole> {
+        if message.flags.contains(Flags::DRAFT) {
+            Some(MailboxRole::Drafts)
+        } else {
+            (self.is_theirs(message) && !goes_to(message, account)).then_some(MailboxRole::Sent)
+        }
+    }
+
     fn role_mailbox(&self, account: &Account, role: MailboxRole) -> Result<MailboxId, StoreError> {
         self.mailbox_with_role(account.id, role)
             .map(|m| m.id)
@@ -355,12 +403,13 @@ impl MailStore {
         Ok(target)
     }
 
-    /// Whether `message` is the person's own, in Sent or Drafts, and not in the Inbox too: Archive,
-    /// Snooze, Mute and Junk leave it where it is, as Gmail's do, so taking a conversation out of the
-    /// Inbox never moves the person's replies or drafts of it.
-    fn is_own_outside_inbox(&self, message: &Message) -> bool {
-        message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Sent, MailboxRole::Drafts]))
-            && !self.lies_in(message, MailboxRole::Inbox)
+    /// Whether `message` is the person's own, in Sent or Drafts or waiting on its server at `now` to
+    /// go ([`scheduled_for`](Self::scheduled_for)), and neither in the Inbox too nor to come back to it:
+    /// Archive, Snooze, Mute and Junk leave it where it is, as Gmail's do, so taking a conversation out
+    /// of the Inbox never moves the person's replies or drafts of it.
+    fn is_own_outside_inbox(&self, message: &Message, now: Timestamp) -> bool {
+        let is_own = message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Sent, MailboxRole::Drafts]));
+        is_own && !self.is_for_the_inbox(message) || self.scheduled_for(message, now).is_some()
     }
 
     /// Whether `message` is filed in a mailbox of `role`, whatever else it lies in.
@@ -371,4 +420,9 @@ impl MailStore {
     fn is_role(&self, mailbox: MailboxId, roles: &[MailboxRole]) -> bool {
         self.mailbox(mailbox).is_some_and(|m| roles.contains(&m.role))
     }
+}
+
+/// Whether `message` goes to the person at `account` themself, whoever else it goes to.
+fn goes_to(message: &Message, account: &Account) -> bool {
+    [&message.to, &message.cc, &message.bcc].into_iter().flatten().any(|to| account.owns(&to.email))
 }

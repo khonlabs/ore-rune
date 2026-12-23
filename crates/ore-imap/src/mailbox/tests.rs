@@ -136,6 +136,15 @@ fn examine_chooses_a_mailbox_to_look_at_alone() {
 }
 
 #[test]
+fn how_a_mailbox_stands_is_asked_without_choosing_it() {
+    let mut client = client("", "* STATUS \"Trash\" (MESSAGES 3 UIDNEXT 9)\r\na1 OK STATUS completed\r\na2 OK\r\n");
+    let status = client.status(b"Trash").unwrap();
+    assert_eq!(sent(&client), "a1 STATUS \"Trash\" (MESSAGES UNSEEN UIDNEXT UIDVALIDITY)\r\n");
+    assert_eq!((status.messages, status.uid_next, status.highest_modseq), (Some(3), Some(9), None));
+    assert!(matches!(client.status(b"Trash"), Err(Error::Garbled(_))), "left unsaid");
+}
+
+#[test]
 fn how_mailboxes_stand_is_asked_in_one_command_where_the_server_answers_so() {
     let mut client = client(
         "LIST-STATUS CONDSTORE",

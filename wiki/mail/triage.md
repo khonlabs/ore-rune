@@ -4,6 +4,8 @@ sources:
   - features/reader/src/toolbar.rs
   - features/reader/src/labeling.rs
   - features/message-list/src/hover.rs
+  - crates/ore-core/src/store/labels.rs
+  - crates/ore-core/src/store/moving.rs
 ---
 
 # จัดการเมล (`reader/triage`)
@@ -36,16 +38,19 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของสิ่งที่ reader
   แสดง จึงจบเมื่อสิ่งที่เลือกเปลี่ยน — `App::choose` เรียก `Reader::leave`
 - **Move to…** — rune-kit `Menu` ของ mailbox ที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่ All Mail, Flagged,
-  Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ และไม่ใช่ที่ที่ทุกข้อความอยู่แล้ว (`MailStore::move_targets`; ข้าม account
-  ก็ย้ายไม่ได้) เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก
-  label ที่เปิดอยู่ด้วย (`Move { from }`) เว้นแต่ Sent และ Drafts ซึ่ง server ไม่เคยเอาออก (`MailboxRole::lets_mail_out`)
+  Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ (ข้าม account ก็ย้ายไม่ได้) และไปแล้วมีอะไรเปลี่ยน: ไม่ใช่ที่ที่ทุก
+  ข้อความอยู่แล้ว และเมลที่ผู้ใช้ส่งไม่มี Archive หรือ Junk ให้ (`MailStore::move_targets`) เรียงและเยื้องแบบ sidebar. ไปที่ไหน
+  คือทำอะไรมีที่เดียว `MailStore::move_to`: Inbox, Archive, Junk, Trash คือคำสั่งชื่อนั้น จากเมนูจึงได้ผลเดียวกับปุ่ม คีย์ และการลากไป
+  sidebar; `Action::Move` ไปได้แต่ folder หรือ label ของผู้ใช้ ที่อื่น store ปฏิเสธ (`StoreError::NotMovedInto`). บัญชี label:
+  ย้ายออกจาก label ที่เปิดอยู่ด้วย (`Move { from }`) เว้นแต่ Sent และ Drafts ซึ่ง server ไม่เคยเอาออก (`MailboxRole::lets_mail_out`)
 - **Label as… (`reader/labeling`)** — แบบ Gmail (l, ปุ่ม tag บนแถบถัดจาก Move to…, submenu "Label as" ใน context menu, เมนู
-  Message): `MailStore::labels_for(messages)` = label ที่ผู้ใช้สร้าง (`MailboxRole::Custom`) ของ account เดียวที่ใช้ label พร้อม
+  Message): `MailStore::labels_for(conversations)` = label ที่ผู้ใช้สร้าง (`MailboxRole::Custom`) ของ account เดียวที่ใช้ label พร้อม
   `Labeled { Every, Some, No }` — Every มีเครื่องหมายถูก, Some บอก "On some"; เลือกแล้ว `labeling::toggled` เป็น `Action::Labels` เดียว
-  (ทุกอันมีแล้ว → เอาออก ไม่งั้นติดให้ทุกอัน) ไม่ย้ายเมล undo ได้; account แบบ folder ไม่มีเมนูนี้. context menu เปิด submenu ทีละอัน
-  (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่เมลติด (`MailStore::labels_of`) เป็น chip เงียบ ๆ (ขอบ
-  `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์) ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก
-  "labelled …"
+  (ทุกอันมีแล้ว → เอาออก ไม่งั้นติดให้ทุกอัน) ไม่ย้ายเมล undo ได้; account แบบ folder ไม่มีเมนูนี้. เครื่องหมายและผลของแถวเป็นของทั้ง
+  conversation: ติดที่ทุกฉบับยกเว้น draft (draft ที่ไม่มีจึงไม่ทำให้เป็น Some) เอาออกจากทุกฉบับที่ติดอยู่; ของเมนู ⋮ ในข้อความเป็นของฉบับนั้น
+  ฉบับเดียว. context menu เปิด submenu ทีละอัน (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่ฉบับไหนก็ตามของ
+  มันติด (`MailStore::labels_of`, `Gathered::labels`) เป็น chip เงียบ ๆ (ขอบ `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์)
+  ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก "labelled …"
 - **ปุ่มของแถว (`message-list/hover`)** — แบบ Gmail: ชี้ที่แถวแล้ว cluster (`surface::cluster`, ทึบ เพราะทับตัวหนังสือ) โผล่ที่ปลายบรรทัดล่าง
   (`group_opacity` ใต้ `hover_group_pointer` ของแถว) มี Archive / Move to Trash (ใน Junk: Not Junk; ใน Trash: Move to Inbox,
   Delete Forever…) และ Mark as Read/Unread; ธงบนบรรทัดบนกดสลับได้ (ปักแล้วเห็นเสมอเป็นสี `signal`, ยังไม่ปักโผล่เมื่อชี้).
@@ -53,8 +58,9 @@ Summarize, Translate และ More (⋯) ที่มี Mark Important, Mute, 
   `reader::run_on` (feature ไม่พึ่งกัน). กด face = checkbox (`selection::Event::Check(row)`, x ส่งแถวที่คีย์บอร์ดอยู่):
   ชี้แล้วเห็นเครื่องหมายถูกทับ face, แถวที่เช็กอยู่ (เลือกโดยไม่มีอันไหนเปิด) แสดงวงกลม `bg_accent` (หมึก) กับเครื่องหมายถูกสี `knob_on` แทน face.
   ปุ่มเหล่านี้ไม่เป็น Tab stop เพราะคีย์และ context menu ทำได้เหมือนกัน
-- **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียว
-  และจำนวนเมื่อหลายข้อความ
+- **Delete Forever** — เฉพาะเมลใน Trash/Junk จากแถวคือทั้ง conversation ที่อยู่ที่นั่นด้วยกันแม้ list แสดงแค่บางฉบับ (`reach`);
+  Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียวและจำนวนเมื่อหลายข้อความ. store ลบเฉพาะที่ยัง
+  อยู่ใน Trash/Junk ตอนกดยืนยัน: ฉบับที่ถูกเอากลับระหว่างที่ถามอยู่ (เช่นจากเครื่องอื่น) ไม่หาย
 - **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) และ chord แบบ Apple Mail
   ที่ใช้ได้แม้ปิดคีย์เดี่ยว (⌃⌘A, ⇧⌘J, ⌃⌘I, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘←) อยู่ในตาราง `KEYS` ของ
   `triage`/`answer`/`conversation` (ดู [Settings และคีย์](../app/settings.md)) — `shell/keys` อ่านตัวที่พิมพ์ด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน

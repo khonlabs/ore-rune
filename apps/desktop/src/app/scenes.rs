@@ -147,6 +147,11 @@ pub(crate) const SCENES: &[Scene] = &[
         s.store.replace(MailStore::new());
         s.mail = Mail::ConfirmingStartOver(scene_unopened());
     }),
+    // Another Ore has the mail file open.
+    ("in-use", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::InUse(scene_unopened().path);
+    }),
     // The sidebar as the person arranged it: Flagged first, the work account closed.
     ("arranged", |s: &mut App| {
         let order = ["flagged", "all-inboxes"].map(str::to_owned);
@@ -320,8 +325,10 @@ pub(crate) const SCENES: &[Scene] = &[
     ("message-gone", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
         let Some(open) = s.selection.open() else { return };
-        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open), format::now()) {
-            s.report(err);
+        for action in [Action::Trash, Action::DeleteForever] {
+            if let Err(err) = s.store.apply(&MailIntent::one(action, open), format::now()) {
+                s.report(err);
+            }
         }
     }),
     // The question before a message in Trash is deleted for good.

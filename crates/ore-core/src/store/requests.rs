@@ -165,16 +165,22 @@ impl MailStore {
     /// was deleted for good here and is to stay gone: its server is yet to delete it, or has it in
     /// its Trash still. One put back elsewhere since is wanted again, and forgotten as deleted.
     pub(super) fn stays_deleted(&mut self, account: AccountId, reference: &RemoteRef, mailboxes: &[MailboxId]) -> bool {
+        let stays = self.is_doomed(account, reference, mailboxes);
+        if !stays {
+            self.undoom(account, reference);
+        }
+        stays
+    }
+
+    /// Whether `account`'s message its server calls `reference` was deleted for good here and, filed
+    /// in `mailboxes` as its server says, would stay gone ([`stays_deleted`](Self::stays_deleted)):
+    /// nothing is decided by asking.
+    pub(super) fn is_doomed(&self, account: AccountId, reference: &RemoteRef, mailboxes: &[MailboxId]) -> bool {
         match self.servers.doomed.get(&(account, reference.clone())) {
             None => false,
             Some(Deletion::Asked(_)) => true,
             Some(Deletion::Trashed { .. }) => {
-                let trash = self.mailbox_with_role(account, MailboxRole::Trash).map(|trash| trash.id);
-                let trashed = trash.is_some_and(|trash| mailboxes.contains(&trash));
-                if !trashed {
-                    self.undoom(account, reference);
-                }
-                trashed
+                self.mailbox_with_role(account, MailboxRole::Trash).is_some_and(|trash| mailboxes.contains(&trash.id))
             }
         }
     }
@@ -329,7 +335,7 @@ impl MailStore {
     /// Message `id`'s server made the change it was asked, giving the message `renamed` as its new
     /// name if it did. When the server's word on it under that name came meanwhile, that stands
     /// for it, and the message it came as goes.
-    fn made(&mut self, account: AccountId, id: MessageId, renamed: Option<RemoteRef>) {
+    pub(super) fn made(&mut self, account: AccountId, id: MessageId, renamed: Option<RemoteRef>) {
         let Some(copy) = self.servers.copy(id).cloned() else { return };
         let waiting = self.waiting_change(id);
         let placed = self.base_on(id, &copy);
@@ -340,6 +346,7 @@ impl MailStore {
                 copy = theirs.clone();
             }
             self.remove(other);
+            self.passes_to(other, id);
         }
         self.servers.requests.remove(&id);
         self.keep_copy(account, id, copy);
@@ -347,14 +354,33 @@ impl MailStore {
         self.show_over(id, waiting);
     }
 
+    /// Whether `account`'s message `id`, which its server no longer has where it was, may have been
+    /// moved from there at Ore's asking, on a server that names it anew where it went.
+    pub(super) fn may_have_moved(&self, account: AccountId, id: MessageId) -> bool {
+        self.account(account).is_some_and(|account| account.provider.names_by_mailbox())
+            && self
+                .servers
+                .requests
+                .get(&id)
+                .is_some_and(|request| request.change.refile.is_some() && request.stage.may_be_done())
+    }
+
     /// Drops message `id`'s request, which its server won't make: it shows again what the server
-    /// has, with what waits made over it.
+    /// has, with what waits made over it. Back in its inbox by that, it is neither snoozed nor muted
+    /// any more: it never left.
     fn drop_request(&mut self, id: MessageId) {
+        let in_inbox =
+            |store: &Self| store.message(id).is_some_and(|message| store.lies_in(message, MailboxRole::Inbox));
+        let was_out = !in_inbox(self);
         let waiting = self.waiting_change(id);
         if self.servers.requests.remove(&id).is_some() {
             self.journal.messages.insert(id);
         }
         self.show_over(id, waiting);
+        if was_out && in_inbox(self) {
+            self.set_snooze(id, None);
+            self.set_muted(id, false);
+        }
     }
 
     fn set_request_stage(&mut self, id: MessageId, stage: Stage) {

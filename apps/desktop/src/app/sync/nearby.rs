@@ -4,6 +4,7 @@
 //! are small enough to fetch ahead, download after any the reader or a composer waits for.
 
 use ore_core::MessageId;
+use ore_core::selection::Rows;
 use ore_feature_message_list as message_list;
 
 use super::Wanted;
@@ -40,13 +41,10 @@ impl Nearby {
 }
 
 /// The rows either side of `open` in `rows`, out to [`REACH`], nearest first and the one after it
-/// before the one before: +1, −1, +2, −2. None when `open` isn't a row.
-fn beside(open: MessageId, rows: &[MessageId]) -> Vec<MessageId> {
-    let Some(at) = rows.iter().position(|&row| row == open) else { return Vec::new() };
-    (1..=REACH)
-        .flat_map(|step| [at.checked_add(step), at.checked_sub(step)])
-        .filter_map(|row| rows.get(row?).copied())
-        .collect()
+/// before the one before: +1, −1, +2, −2. None when `open` has no place among them.
+fn beside(open: MessageId, rows: &Rows) -> Vec<MessageId> {
+    let Some((above, below)) = rows.around(open) else { return Vec::new() };
+    (0..REACH).flat_map(|step| [below.get(step), above.iter().rev().nth(step)]).filter_map(|row| row.copied()).collect()
 }
 
 impl App {

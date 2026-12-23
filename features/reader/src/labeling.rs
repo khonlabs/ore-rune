@@ -1,6 +1,7 @@
 //! Label as…, as Gmail has it: the labels the person made that the chosen messages can wear, each
-//! checked when every one of them wears it and marked "On some" when only some do. Picking a label
-//! puts it on all of them, or takes it off all of them once they all wear it; either is one
+//! checked when every one of them wears it and marked "On some" when only some do. A row's are its
+//! whole conversation's, as its chips are; one message's own menu, that message's alone. Picking a
+//! label puts it on all of them, or takes it off all of them once they all wear it; either is one
 //! [`Action::Labels`] that ⌘Z takes back. Only mail that lives under labels has them: folders file
 //! mail in one place, which Move to… does.
 
@@ -9,7 +10,7 @@ use ore_ui::{icons, space};
 use rune::{El, Tx, icon, row};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
-use crate::triage::{self, Command};
+use crate::triage::{self, Command, Extent};
 use crate::{Asking, ReaderHost};
 
 /// What picking `label`, worn by `messages` as `labeled` says, does to them: on all of them, or
@@ -22,11 +23,11 @@ pub(crate) fn toggled(label: MailboxId, labeled: Labeled, messages: &[MessageId]
     MailIntent::new(action, messages.iter().copied())
 }
 
-/// Label as…: a button that opens the labels the chosen messages can wear. `None` when they can
-/// wear none together: mail that lives in folders, mail of more than one account, an account with
-/// no labels of the person's.
-pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Menu> {
-    let labels = host.store().labels_for(chosen);
+/// Label as…: a button that opens the labels the chosen messages, whose rows show `rows` whole, can
+/// wear. `None` when they can wear none together: mail that lives in folders, mail of more than one
+/// account, an account with no labels of the person's.
+pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>], k: &Kit) -> Option<Menu> {
+    let labels = host.store().labels_for(rows);
     if labels.is_empty() {
         return None;
     }
@@ -45,14 +46,16 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Opt
         .trigger(trigger.build(k).key("reader-label"))
         .open(open)
         .on_close(triage::dismiss::<H>);
-    Some(items::<H>(&labels, &ids, "label-as", k).into_iter().fold(menu, Menu::item))
+    Some(items::<H>(&labels, &ids, Extent::Rows, "label-as", k).into_iter().fold(menu, Menu::item))
 }
 
 /// An item for each of `labels`, as the sidebar lists it, keyed `{prefix}-{label}`: checked when
-/// every one of `messages` wears it, and picking one puts it on them or takes it off.
+/// every one of `messages` wears it, and picking one puts it on them or takes it off, as far into
+/// their conversations as `extent` says.
 pub(crate) fn items<H: ReaderHost>(
     labels: &[(&Mailbox, Labeled)],
     messages: &[MessageId],
+    extent: Extent,
     prefix: &str,
     k: &Kit,
 ) -> Vec<MenuItem> {
@@ -66,7 +69,7 @@ pub(crate) fn items<H: ReaderHost>(
                 .checked(labeled == Labeled::Every)
                 .on_select_tx(move |host: &mut H, tx: &mut Tx| {
                     triage::dismiss(host);
-                    host.apply(intent.clone(), tx);
+                    extent.apply(host, intent.clone(), tx);
                 });
             match labeled {
                 Labeled::Some => item.description("On some"),

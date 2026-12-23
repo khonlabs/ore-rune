@@ -9,8 +9,7 @@
 //! another device goes somewhere, and until that is read again it shows nowhere. A server that
 //! says how all of them stand in one command (LIST-STATUS) is asked between waits, any other once
 //! something left the Inbox. One that has no IDLE is asked how its mailboxes stand alone. Gmail's
-//! is watched in All Mail, which holds what arrives and what is sent, and is news of the whole
-//! account.
+//! is watched in a way of its own ([`GmailImapWatch`](super::GmailImapWatch)).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -19,39 +18,31 @@ use ore_core::{MailboxRole, RemoteMailboxId, ServerError, SyncScope};
 use ore_imap::{Client, Data, Private, Status, Statuses, Wait};
 use ore_net::stream::{self, Hang};
 
+use super::failure::failure;
 use super::folders::{self, Naming};
-use super::link::{Dial, failure};
+use super::link::Dial;
 use crate::session::mailbox_scopes;
 use crate::{Unwatched, Watch, WatchHandle};
 
 /// How long a quiet wait lasts before it is renewed: well inside the 30 minutes a server waits on
 /// a client that says nothing, and short enough for the routers that forget a quiet connection.
 const RENEW: Duration = Duration::from_secs(9 * 60);
+/// How long a watch that asks as well as waits lets pass before it looks at whether it is wanted
+/// sooner than it was: soon enough that a person coming back to Ore finds it asking as they look.
+pub(super) const STRETCH: Duration = Duration::from_secs(1);
+/// How many times as long as another watch waits between questions one of folders does: what comes to
+/// the Inbox it is told of.
+const TURNS: u32 = 2;
 
-/// A watch of an IMAP account, reached through `D`.
+/// A watch of an IMAP account's folders, reached through `D`.
 pub struct ImapWatch<D: Dial> {
     dial: D,
-    watched: Watched,
-}
-
-/// The mailbox a watch waits on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Watched {
-    /// The Inbox, news of its own scope.
-    Inbox,
-    /// All Mail, news of the whole account (Gmail's).
-    AllMail,
 }
 
 impl<D: Dial> ImapWatch<D> {
-    /// A watch of an account's folders, that connects once it starts.
+    /// A watch that connects once it starts.
     pub fn new(dial: D) -> Self {
-        Self { dial, watched: Watched::Inbox }
-    }
-
-    /// A watch of All Mail, Gmail's, that connects once it starts.
-    pub fn all_mail(dial: D) -> Self {
-        Self { dial, watched: Watched::AllMail }
+        Self { dial }
     }
 }
 
@@ -60,79 +51,102 @@ where
     D::Connection: Wait + Hang,
 {
     fn watch(&mut self, handle: &WatchHandle, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
-        if handle.is_stopped() {
-            return Unwatched::Stopped;
-        }
-        let watched = self.watched;
-        let ended = self.dial.dial().and_then(|client| watch_on(client, watched, handle, news));
-        // A watch hung up on fails at what it waited on: it was stopped all the same.
-        if handle.is_stopped() { Unwatched::Stopped } else { ended.unwrap_or_else(Unwatched::Failed) }
+        watch_on(&mut self.dial, handle, |client| {
+            if client.offers("IDLE") {
+                follow(client, handle, news)?
+            } else {
+                ask(client, handle, news)?
+            }
+            Ok(Unwatched::Stopped)
+        })
     }
 }
 
-/// Watches `watched` on `client`'s connection until `handle` stops it, or it fails.
-fn watch_on<S: Private + Wait + Hang>(
-    mut client: Client<S>,
-    watched: Watched,
+/// Watches as `follow` does, on a connection of the watch's own made with `dial`, which `handle`
+/// hangs up once it stops the watch: why it ended.
+pub(super) fn watch_on<D: Dial>(
+    dial: &mut D,
+    handle: &WatchHandle,
+    follow: impl FnOnce(&mut Client<D::Connection>) -> Result<Unwatched, ServerError>,
+) -> Unwatched
+where
+    D::Connection: Wait + Hang,
+{
+    if handle.is_stopped() {
+        return Unwatched::Stopped;
+    }
+    let ended = dial.dial().and_then(|mut client| {
+        let hang_up = client.connection().hang_up_handle();
+        handle.hang_up_with(hang_up.map_err(|error| ServerError::Unavailable(stream::broke(&error)))?);
+        client.capabilities().map_err(failure)?;
+        follow(&mut client)
+    });
+    // A watch hung up on fails at what it waited on: it was stopped all the same.
+    if handle.is_stopped() { Unwatched::Stopped } else { ended.unwrap_or_else(Unwatched::Failed) }
+}
+
+/// Tells `news` of each change in the Inbox, its start first, and of what a look at the others now
+/// and then finds changed, until `handle` stops the watch.
+fn follow<S: Private + Wait>(
+    client: &mut Client<S>,
     handle: &WatchHandle,
     news: &mut dyn FnMut(SyncScope),
-) -> Result<Unwatched, ServerError> {
-    client.capabilities().map_err(failure)?;
-    if !client.offers("IDLE") {
-        return match watched {
-            Watched::Inbox => ask(client, handle, news),
-            Watched::AllMail => Ok(Unwatched::Unsupported),
-        };
-    }
-    let hang_up = client.connection().hang_up_handle();
-    handle.hang_up_with(hang_up.map_err(|error| ServerError::Unavailable(stream::broke(&error)))?);
-    let (mailbox, scope, mut others) = match watched {
-        Watched::Inbox => {
-            let (inbox, others) = folders(&mut client)?;
-            (inbox.clone(), SyncScope::Mailbox(inbox), others)
-        }
-        Watched::AllMail => (all_mail(&mut client)?, SyncScope::Account, Others::none()),
-    };
-    others.look(&mut client)?;
-    client.examine(mailbox.as_str().as_bytes()).map_err(failure)?;
+) -> Result<(), ServerError> {
+    let (inbox, mut others) = folders(client)?;
+    others.look(client)?;
+    client.examine(inbox.as_str().as_bytes()).map_err(failure)?;
+    let scope = SyncScope::Mailbox(inbox);
     news(scope.clone());
+    // Since the others were last looked at: an Inbox that keeps having news doesn't put it off.
+    let mut waited = Duration::ZERO;
+    let left = |waited: Duration| handle.left(waited / TURNS).map(|left| left.saturating_mul(TURNS));
     while !handle.is_stopped() {
-        let wait = if others.at_once { handle.pace().wait() * 2 } else { RENEW };
-        let heard = client.idle(wait).map_err(failure)?;
+        let heard = if others.at_once {
+            client.idle_while(|| {
+                let stretch = left(waited)?.min(STRETCH);
+                waited += stretch;
+                Some(stretch)
+            })
+        } else {
+            client.idle(RENEW)
+        };
+        let heard = heard.map_err(failure)?;
         if heard.iter().any(is_news) {
             news(scope.clone());
         }
-        let left = heard.iter().any(|data| matches!(data, Data::Expunge(_)));
-        if left || (others.at_once && heard.is_empty()) {
-            let looked = others.look(&mut client)?;
+        let went = heard.iter().any(|data| matches!(data, Data::Expunge(_)));
+        let is_due = others.at_once && left(waited).is_none();
+        if (went || is_due) && handle.ask() {
+            waited = Duration::ZERO;
+            let looked = others.look(client)?;
             looked.changed.into_iter().for_each(&mut *news);
             if looked.meanwhile.iter().any(is_news) {
                 news(scope.clone());
             }
         }
     }
-    Ok(Unwatched::Stopped)
+    Ok(())
 }
 
 /// Watches the folders of a server that doesn't say when anything changes by asking how they
 /// stand, at the pace `handle` sets, until it is stopped or fails: one that can't say of all of
 /// them at once, of its Inbox alone.
 fn ask<S: Private>(
-    mut client: Client<S>,
+    client: &mut Client<S>,
     handle: &WatchHandle,
     news: &mut dyn FnMut(SyncScope),
-) -> Result<Unwatched, ServerError> {
-    let (inbox, mut asked) = folders(&mut client)?;
+) -> Result<(), ServerError> {
+    let (inbox, mut asked) = folders(client)?;
     if !asked.at_once {
         asked.stood.clear();
     }
     asked.stood.push((inbox.clone(), None));
-    asked.look(&mut client)?;
+    asked.look(client)?;
     news(SyncScope::Mailbox(inbox));
     while handle.wait() {
-        asked.look(&mut client)?.changed.into_iter().for_each(&mut *news);
+        asked.look(client)?.changed.into_iter().for_each(&mut *news);
     }
-    Ok(Unwatched::Stopped)
+    Ok(())
 }
 
 /// Mailboxes a watch doesn't wait on.
@@ -153,10 +167,6 @@ struct Looked {
 }
 
 impl Others {
-    fn none() -> Self {
-        Self { stood: Vec::new(), at_once: false }
-    }
-
     /// Looks at how they stand now.
     fn look<S: Private>(&mut self, client: &mut Client<S>) -> Result<Looked, ServerError> {
         if self.stood.is_empty() {
@@ -185,7 +195,8 @@ fn folders<S: Private>(client: &mut Client<S>) -> Result<(RemoteMailboxId, Other
     let naming = Naming::of(client);
     let mut listed = folders::mailboxes(client.list().map_err(failure)?, naming)?;
     let inbox = listed.iter().position(|mailbox| mailbox.role == MailboxRole::Inbox);
-    let inbox = listed.remove(inbox.ok_or_else(|| unlisted("Inbox"))?).id;
+    let no_inbox = || ServerError::Garbled("The server listed no Inbox.".to_owned());
+    let inbox = listed.remove(inbox.ok_or_else(no_inbox)?).id;
     let at_once = client.offers("LIST-STATUS");
     listed.retain(|mailbox| at_once || mailbox.role != MailboxRole::Custom);
     let others = mailbox_scopes(&listed).into_iter().filter_map(|scope| match scope {
@@ -195,24 +206,9 @@ fn folders<S: Private>(client: &mut Client<S>) -> Result<(RemoteMailboxId, Other
     Ok((inbox, Others { stood: others.collect(), at_once }))
 }
 
-/// All Mail, as the server spells it in its list: the mailbox it marks for it (`\All`).
-fn all_mail<S: Private>(client: &mut Client<S>) -> Result<RemoteMailboxId, ServerError> {
-    let listed = client.list().map_err(failure)?;
-    listed
-        .into_iter()
-        .filter(|item| item.attributes.iter().any(|attribute| attribute.eq_ignore_ascii_case("\\All")))
-        .find_map(|item| String::from_utf8(item.name).ok())
-        .map(RemoteMailboxId::new)
-        .ok_or_else(|| unlisted("All Mail"))
-}
-
-fn unlisted(mailbox: &str) -> ServerError {
-    ServerError::Garbled(format!("The server listed no {mailbox}."))
-}
-
-/// Whether the server said that something changed in the mailbox: mail came or went, or flags
+/// Whether the server said that something changed in the mailbox chosen: mail came or went, or flags
 /// changed.
-fn is_news(data: &Data) -> bool {
+pub(super) fn is_news(data: &Data) -> bool {
     matches!(data, Data::Exists(_) | Data::Expunge(_) | Data::Fetch(_))
 }
 

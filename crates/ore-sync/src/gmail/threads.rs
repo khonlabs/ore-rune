@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::api::{Api, cost, query};
 use super::cursor::Cursor;
-use super::labels::{Labels, SPAM, TRASH};
+use super::labels::{CHAT, Labels, SPAM, TRASH};
 use super::messages::{self, Message};
 
 /// A conversation as Gmail describes it: as much as the request asked for of its messages.
@@ -41,8 +41,8 @@ pub(super) fn search_thread(
         return Ok(Vec::new());
     };
     let lacking = found.messages.iter().filter(|message| {
-        let discarded = message.label_ids.iter().any(|label| label == SPAM || label == TRASH);
-        !discarded && !thread.known.contains(&RemoteRef::new(message.id.as_str()))
+        let passed_over = [SPAM, TRASH, CHAT].iter().any(|label| message.carries(label));
+        !passed_over && !thread.known.contains(&RemoteRef::new(message.id.as_str()))
     });
     let (upserts, _) = messages::headers(lacking, labels)?;
     Ok(if upserts.is_empty() { Vec::new() } else { vec![ChangeSet { upserts, ..ChangeSet::new(SyncScope::Account) }] })

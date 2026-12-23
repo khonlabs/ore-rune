@@ -1,4 +1,5 @@
-use jiff::SignedDuration;
+use std::time::Duration;
+
 use serde_json::json;
 
 use super::*;
@@ -83,7 +84,7 @@ fn a_batch_asks_many_at_once_and_what_couldnt_be_done_meanwhile_again_once_the_a
     let again = String::from_utf8_lossy(&asked[2].body).into_owned();
     assert!(again.contains("/messages/c HTTP/1.1") && again.contains("/messages/d HTTP/1.1"), "{again}");
     assert!(!again.contains("/messages/a HTTP/1.1"), "what was done isn't asked again");
-    assert_eq!(stopwatch.waits(), [SignedDuration::from_secs(1)], "asked again once the account may");
+    assert_eq!(stopwatch.waits(), [Duration::from_secs(1)], "asked again once the account may");
 }
 
 #[test]
@@ -100,7 +101,7 @@ fn what_gmail_keeps_turning_down_for_asking_too_much_fails_after_the_last_try() 
         Err(ServerError::RateLimited("Gmail asked Ore to slow down for a while.".to_owned()))
     );
     assert_eq!(google.asked().len(), TRIES as usize);
-    assert_eq!(stopwatch.waits(), [1, 2, 4, 8, 16].map(SignedDuration::from_secs), "twice as long each time");
+    assert_eq!(stopwatch.waits(), [1, 2, 4, 8, 16].map(Duration::from_secs), "twice as long each time");
 }
 
 #[test]
@@ -115,7 +116,7 @@ fn a_batch_costs_what_its_requests_do_and_waits_for_room_in_the_accounts_quota()
     let answered = api.batch(&messages(&ids.iter().map(String::as_str).collect::<Vec<_>>())).unwrap();
     assert_eq!(answered.len(), 100);
     assert_eq!(google.asked().len(), 5);
-    assert_eq!(stopwatch.waits(), [SignedDuration::from_mins(1)], "the fifth waits for the first to leave the minute");
+    assert_eq!(stopwatch.waits(), [Duration::from_secs(60)], "the fifth waits for the first to leave the minute");
 }
 
 #[test]

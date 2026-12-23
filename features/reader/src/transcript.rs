@@ -25,6 +25,15 @@ pub(crate) enum Transcript {
     Gathering { open: MessageId, wanted: Wanted },
 }
 
+impl Transcript {
+    /// Calls the message it was asked for on as `now` calls it.
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        if let Self::Gathering { open, .. } = self {
+            *open = now(*open);
+        }
+    }
+}
+
 /// What the person asked of the whole conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Wanted {

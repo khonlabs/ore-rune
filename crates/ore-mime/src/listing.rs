@@ -60,6 +60,7 @@ pub(crate) fn header_of(
         received,
         flags: Flags::empty(),
         message_id: summary.message_id,
+        original_message_id: summary.original_message_id,
         in_reply_to: summary.in_reply_to,
         references: summary.references,
         thread_hint: None,

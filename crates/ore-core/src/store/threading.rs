@@ -1,7 +1,8 @@
 //! Conversations. A message joins the conversation its provider puts it in (Gmail's `threadId`),
 //! or the one its `References` and `In-Reply-To` name under the same subject. Message ids alone
 //! are the sender's word, and public (every list post's are), so they never pull a message into a
-//! conversation about something else.
+//! conversation about something else, nor join two the provider keeps apart: a message written here,
+//! which the provider has given no id yet, may name mail of both.
 
 use std::collections::HashMap;
 
@@ -93,24 +94,23 @@ impl Threads {
         let tokens = tokens(message, hint.as_deref(), trusted);
         let subject = base_subject(message.subject);
 
+        // The provider's id of the conversation the message goes to: its own, or else that of the first
+        // one it joins which has one. What it names in others the provider keeps apart stays there.
+        let mut belongs = hint.clone();
         let mut candidates: Vec<ThreadId> = Vec::new();
         for token in &tokens {
-            let Some(&thread) = self.by_token.get(&(account, token.clone())) else { continue };
-            if candidates.contains(&thread) {
-                continue;
-            }
+            let Some(&id) = self.by_token.get(&(account, token.clone())) else { continue };
+            let Some(thread) = self.threads.get(&id).filter(|_| !candidates.contains(&id)) else { continue };
             let accepted = match token {
                 Token::Native(_) => true,
-                Token::MessageId(_) => self.threads.get(&thread).is_some_and(|t| {
-                    let hints_agree = match (&t.hint, &hint) {
-                        (Some(a), Some(b)) => a == b,
-                        _ => true,
-                    };
-                    hints_agree && same_conversation(&t.subject, &subject)
-                }),
+                Token::MessageId(_) => {
+                    let kept_apart = belongs.is_some() && thread.hint.is_some() && belongs != thread.hint;
+                    !kept_apart && same_conversation(&thread.subject, &subject)
+                }
             };
             if accepted {
-                candidates.push(thread);
+                belongs = belongs.or_else(|| thread.hint.clone());
+                candidates.push(id);
             }
         }
 
@@ -231,8 +231,9 @@ impl Threads {
     }
 }
 
-/// The tokens a message can join a conversation by: the provider's id first, then its own id and
-/// its parent, then the root and nearest ancestors. Untrusted mail offers only the provider's id.
+/// The tokens a message can join a conversation by, those that decide first: the provider's id, then
+/// its own id and its parent, then its ancestors from the nearest up, and the root. Untrusted mail
+/// offers only the provider's id.
 fn tokens(message: Named<'_>, hint: Option<&str>, trusted: bool) -> Vec<Token> {
     let mut tokens = Vec::new();
     if let Some(hint) = hint {
@@ -247,7 +248,7 @@ fn tokens(message: Named<'_>, hint: Option<&str>, trusted: bool) -> Vec<Token> {
     } else {
         (&refs[..0], refs)
     };
-    let references = root.iter().chain(nearest).map(String::as_str);
+    let references = nearest.iter().rev().chain(root).map(String::as_str);
     let ids = message.message_id.into_iter().chain(message.in_reply_to).chain(references);
     for raw in ids {
         let id = normalize_message_id(raw);

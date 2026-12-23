@@ -55,6 +55,7 @@ fn a_server_is_asked_again_a_day_later_or_when_the_person_gets_mail() {
     let now = format::now();
     assert!(!surveys.0[&SYNCED].is_due(now + SignedDuration::from_hours(23)));
     assert!(surveys.0[&SYNCED].is_due(now + SignedDuration::from_hours(25)));
+    assert!(surveys.0[&SYNCED].is_due(now - SignedDuration::from_hours(48)), "the clock was set back since");
 
     surveys.hurry(now + SignedDuration::from_mins(1));
     assert!(surveys.0.contains_key(&SYNCED), "asked a moment ago");

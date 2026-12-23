@@ -38,6 +38,23 @@ fn a_change_shows_from_the_next_poll_and_closes_on_its_own_a_problem_stays() {
 }
 
 #[test]
+fn problems_that_come_up_together_are_all_told_of() {
+    let problem = |why: &str| Notice::Problem(why.to_owned());
+    let (archived, _) = changes();
+    let mut notices = Notices::default();
+    for why in ["Work is out of reach.", "Home refused a change.", "Work is out of reach."] {
+        notices.say(problem(why));
+    }
+    notices.say(changed("Archived", archived));
+    notices.poll(0.0, true);
+    let together = problem("Work is out of reach. Home refused a change.");
+    assert_eq!(shown(&notices), [together, changed("Archived", archived)]);
+    notices.say(problem("Couldn’t save your changes."));
+    notices.poll(1.0, true);
+    assert_eq!(shown(&notices).len(), 2, "a later one takes their place");
+}
+
+#[test]
 fn the_next_change_takes_the_place_of_the_last_and_its_time_starts_again() {
     let (archived, trashed) = changes();
     let mut notices = Notices::default();

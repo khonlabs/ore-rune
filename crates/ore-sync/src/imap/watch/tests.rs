@@ -106,6 +106,40 @@ fn what_changes_in_another_mailbox_is_news_where_the_server_says_how_all_stand_a
     assert_eq!(watch(&server).0, [scope("INBOX")], "asked of each in turn, it waits for the next pass");
 }
 
+/// Each thing the Inbox says ends the wait it is said in: counted from there, a look at the others
+/// would never come due while it has much to say.
+#[test]
+fn a_busy_inbox_doesnt_put_off_the_look_at_the_others() {
+    let server = TestServer::new().offering("LIST-STATUS");
+    server.while_idle((0..6).map(|n| Idle::Deliver { mailbox: "INBOX", source: note(n) }));
+    let mut heard = Vec::new();
+    watching(&server).watch(&WatchHandle::new(Pace::every(Duration::from_secs(2))), &mut |scope| {
+        if heard.is_empty() {
+            server.deliver("Sent", &note(9), &[]);
+        }
+        heard.push(scope);
+    });
+    let inbox = || scope("INBOX");
+    assert_eq!(heard[..6], [inbox(), inbox(), inbox(), inbox(), inbox(), scope("Sent")]);
+}
+
+#[test]
+fn a_person_back_at_ore_has_the_others_looked_at_at_once() {
+    let server = TestServer::new().offering("LIST-STATUS");
+    server.while_idle([Idle::Deliver { mailbox: "INBOX", source: note(1) }, Idle::Quiet]);
+    // A pace at which it never comes to look in its turn.
+    let handle = WatchHandle::new(Pace::every(Duration::MAX));
+    let mut heard = Vec::new();
+    watching(&server).watch(&handle, &mut |scope| {
+        heard.push(scope);
+        if heard.len() == 2 {
+            server.deliver("Sent", &note(2), &[]);
+            handle.set_pace(Pace::CLOSE);
+        }
+    });
+    assert_eq!(heard, ["INBOX", "INBOX", "Sent"].map(scope));
+}
+
 #[test]
 fn mail_that_comes_while_the_other_mailboxes_are_looked_at_isnt_missed() {
     let server = TestServer::new().offering("LIST-STATUS");
@@ -168,14 +202,6 @@ fn a_server_that_doesnt_say_when_mail_comes_is_asked_how_its_mailboxes_stand() {
 }
 
 #[test]
-fn gmail_without_idle_is_unsupported() {
-    let server = TestServer::gmail().without("IDLE");
-    let ended =
-        ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&WatchHandle::new(Pace::EASY), &mut |_| {});
-    assert_eq!(ended, Unwatched::Unsupported);
-}
-
-#[test]
 fn a_password_turned_down_fails_the_watch() {
     let server = TestServer::new();
     let mut watch = ImapWatch::new(server.dial(keeping(Some("a wrong password"))));
@@ -190,33 +216,4 @@ fn a_server_that_lets_go_while_ore_waits_fails_the_watch_saying_why() {
     let (_, ended) = watch(&server);
     let Unwatched::Failed(ServerError::Unavailable(why)) = ended else { panic!("failed: {ended:?}") };
     assert!(why.contains("Autologout"), "{why}");
-}
-
-#[test]
-fn gmail_is_watched_in_all_mail_and_its_news_is_of_the_whole_account() {
-    let server = TestServer::gmail();
-    server.while_idle([
-        Idle::Deliver { mailbox: crate::imap::testing::gmail::ALL_MAIL, source: note(1) },
-        Idle::Deliver { mailbox: crate::imap::testing::gmail::TRASH, source: note(2) },
-    ]);
-    server.take_commands();
-    let mut heard = Vec::new();
-    let ended =
-        ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&WatchHandle::new(Pace::EASY), &mut |scope| {
-            heard.push(scope);
-        });
-    assert_eq!(heard, [SyncScope::Account, SyncScope::Account], "what reaches Trash alone waits for the next pass");
-    assert!(hung_up(&ended), "{ended:?}");
-    let commands = server.take_commands();
-    assert!(commands.iter().any(|command| command.starts_with("EXAMINE \"[Gmail]/All Mail\"")), "{commands:?}");
-}
-
-#[test]
-fn a_gmail_account_whose_all_mail_isn_t_shown_can_t_be_watched() {
-    let server = TestServer::gmail();
-    server.hide(crate::imap::testing::gmail::ALL_MAIL);
-    let ended =
-        ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&WatchHandle::new(Pace::EASY), &mut |_| {});
-    assert!(matches!(ended, Unwatched::Failed(_)), "{ended:?}");
-    assert!(!asked(&server).contains(&"IDLE".to_owned()));
 }

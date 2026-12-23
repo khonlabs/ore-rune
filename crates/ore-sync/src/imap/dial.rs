@@ -3,10 +3,11 @@
 //! password is read before the server is reached, so an account that has none kept reaches no one.
 
 use ore_core::{Secret, Security, Server, ServerError};
-use ore_imap::{Client, Code, Error, Private, State};
+use ore_imap::{Client, Private};
 use ore_net::stream::{self, Secure};
 
-use super::link::{Dial, Way, failure};
+use super::failure::{failure, sign_in_failure};
+use super::link::{Dial, Way};
 use crate::{Credentials, unreachable};
 
 /// An account's IMAP server, signed in to with the password its credentials keep.
@@ -51,50 +52,16 @@ impl Dial for ImapServer {
     }
 }
 
-/// `client`, signed in as `username` with `password`, and told what the server offers them. A
-/// server that says no turned the credentials down, unless it says it can't sign anyone in for now
-/// ([`is_passing`]).
+/// `client`, signed in as `username` with `password`, and told what the server offers them.
 pub(super) fn sign_in<S: Private>(
     mut client: Client<S>,
     username: &str,
     password: &Secret,
 ) -> Result<Client<S>, ServerError> {
-    match client.sign_in(username, password.expose()) {
-        Ok(()) => {}
-        Err(Error::Refused(state)) if is_passing(&state) => return Err(passing(Error::Refused(state))),
-        Err(Error::Refused(state)) => {
-            return Err(ServerError::SignInRefused(Error::Refused(state).to_string()));
-        }
-        Err(error) => return Err(failure(error)),
-    }
+    client.sign_in(username, password.expose()).map_err(sign_in_failure)?;
     // Asked before any other command: iCloud's front misreads the literals that come before it.
     client.capabilities().map_err(failure)?;
     Ok(client)
-}
-
-/// Whether `state`, a server's no to signing in, says that it can't sign the account in for now:
-/// by its code, or in the words servers without one have for it. Taken for a turned-down password,
-/// it would stop the account until the person signed in anew, for nothing.
-fn is_passing(state: &State) -> bool {
-    match &state.code {
-        Some(Code::Unavailable | Code::Limit) => true,
-        Some(Code::SignInRefused) => false,
-        _ => {
-            let said = state.text.to_ascii_lowercase();
-            PASSING.iter().any(|words| said.contains(words))
-        }
-    }
-}
-
-/// What servers say of a no that passes, in lower case.
-const PASSING: [&str; 6] = ["too many", "simultaneous", "temporar", "try again later", "unavailable", "server busy"];
-
-/// A no to signing in that passes, as what it comes to.
-fn passing(error: Error) -> ServerError {
-    match failure(error) {
-        ServerError::Refused(why) => ServerError::Unavailable(why),
-        error => error,
-    }
 }
 
 #[cfg(test)]

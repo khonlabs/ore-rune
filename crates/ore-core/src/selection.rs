@@ -2,8 +2,13 @@
 //! to act on together. Choosing follows the conventions of the system's lists: a click chooses a
 //! row on its own, ⌘-click adds a row or takes it out, ⇧-click and ⇧↑/⇧↓ run from the row last
 //! chosen to another, and ⌘A takes every row. Escape lets go of what is chosen, and the list
-//! keeps its place: ↓ and ↑ go on from where the person was ([`Selection::Closed`]). When rows
-//! leave the list, what is chosen follows it ([`Event::Changed`], [`Event::Relisted`]).
+//! keeps its place: ↓ and ↑ go on from where the person was ([`Selection::Closed`]).
+//!
+//! When rows leave the list, what is chosen follows it ([`Event::Changed`], [`Event::Relisted`]),
+//! and opens another message, which reads it, only where the person was done with the one open:
+//! never for what happens to it without them, nor once they act on rows they checked, as Gmail has
+//! it. A message the list no longer shows stays open while they read it, as one searched for by
+//! `is:unread` does once read, and ↓ and ↑ go on from where its row was ([`Rows`]).
 //!
 //! Gmail checks rows without opening them: x checks the row the keyboard is on, as a press on a
 //! row's face does, j and k move it among checked rows that stay checked ([`Event::Check`],
@@ -13,6 +18,7 @@
 //! the reader does about the outcome ([`Effect`]).
 
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Deref;
 
 use crate::MessageId;
 
@@ -50,6 +56,85 @@ pub struct Several {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Carried(pub Vec<MessageId>);
 
+/// The rows the list shows, in their order, as what is chosen is read against them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rows {
+    rows: Vec<MessageId>,
+    /// Where the row of the open or closed message would lie, while it is here but the list doesn't
+    /// show it: how many rows lie above.
+    gap: Option<usize>,
+}
+
+impl Rows {
+    /// `rows`, and the open or closed message's place among them where they don't hold it: `gap` of
+    /// them lie above it.
+    pub fn new(rows: Vec<MessageId>, gap: Option<usize>) -> Self {
+        let gap = gap.map(|gap| gap.min(rows.len()));
+        Self { rows, gap }
+    }
+
+    /// The rows above `message` and those below it, in their order: from its row, or, for the open
+    /// or closed message the list doesn't show, from where its row would lie. None where it has no
+    /// place among them.
+    pub fn around(&self, message: MessageId) -> Option<(&[MessageId], &[MessageId])> {
+        match position(self, message) {
+            Some(at) => Some((&self.rows[..at], &self.rows[at + 1..])),
+            None => self.gap.map(|gap| self.rows.split_at(gap)),
+        }
+    }
+
+    /// Those of the rows `keep` picks.
+    #[must_use]
+    pub fn only(self, keep: impl Fn(MessageId) -> bool) -> Self {
+        let gap = self.gap.map(|gap| self.rows.iter().take(gap).filter(|row| keep(**row)).count());
+        Self { rows: self.rows.into_iter().filter(|row| keep(*row)).collect(), gap }
+    }
+
+    /// The row `by` rows down from the open or closed message's place among them (up, when
+    /// negative): one down is the row below it, one up the row above.
+    fn past_gap(&self, by: isize) -> Option<usize> {
+        Some(on(self.gap?, if by > 0 { by - 1 } else { by }, self.rows.len()))
+    }
+}
+
+impl From<Vec<MessageId>> for Rows {
+    fn from(rows: Vec<MessageId>) -> Self {
+        Self::new(rows, None)
+    }
+}
+
+impl Deref for Rows {
+    type Target = [MessageId];
+
+    fn deref(&self) -> &[MessageId] {
+        &self.rows
+    }
+}
+
+/// Where what is chosen stood in the list before a change to mail, which says what follows it once
+/// the change is made ([`Event::Changed`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stood {
+    /// Whether the list showed any of it.
+    pub listed: bool,
+    /// The row to go on to where the change leaves none of it chosen: see [`Selection::stood`].
+    pub next: Option<MessageId>,
+}
+
+/// Whose doing a change to mail is, as what is chosen follows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// The person's, in the window: they filed the open message, or deleted it, and are done with
+    /// it, whether or not the list showed it.
+    Filed,
+    /// The person's, in the window, to the open conversation, or to what they chose, in any other
+    /// way: they flagged it, say. They are done with it only where that took it out of the list.
+    Marked,
+    /// Not the person's to what is open, in the window: a notification's button, a snooze come due,
+    /// a filter run from Settings, an account removed, a draft sent from its composer.
+    Elsewhere,
+}
+
 /// What the person did, or what happened to the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -62,8 +147,9 @@ pub enum Event {
     ExtendTo(MessageId),
     /// The row `by` rows down from what is chosen (up, when negative), on its own: ↓ and ↑. From
     /// several, a step down goes below the lowest of them and a step up above the highest; from a
-    /// closed message, as from it open. With nothing chosen or closed in the list, the first row
-    /// going down and the last going up.
+    /// closed message, as from it open; and from one the list doesn't show, on from where its row
+    /// would lie. With no place in the list to go on from, the first row going down and the last
+    /// going up.
     Step(isize),
     /// The run's end `by` rows on, as [`Event::ExtendTo`] that row: ⇧↓ and ⇧↑.
     ExtendBy(isize),
@@ -83,9 +169,13 @@ pub enum Event {
     /// These messages, the listed ones among them: what a change taken back brings back. Nothing
     /// changes when none of them is listed.
     These(Vec<MessageId>),
-    /// A change of the person's is done: what it took out of the list is no longer chosen, the
-    /// open message included, and when nothing chosen is left, `fallback` is, if it is listed.
-    Changed { fallback: Option<MessageId> },
+    /// The mail changed by `cause`, what is chosen having `stood` as it did in the list before: what
+    /// that took out of the list is no longer chosen, the open message included. Once nothing chosen
+    /// is left, the row to go on to opens where the person was done with the open message, and else
+    /// only keeps the place, as Escape does: nothing opens, and is read, without them, nor after what
+    /// they did to several. An open message the list didn't show before either stays open, unless
+    /// they filed it or it is gone.
+    Changed { stood: Stood, cause: Cause },
     /// The list shows other rows, as a search does: several keep only the rows still listed (even
     /// one, which doesn't open), while one open message stays open, since the reader shows it
     /// whatever the list shows.
@@ -168,14 +258,18 @@ impl Selection {
         }
     }
 
-    /// The row the list falls back on when the chosen rows leave it, to choose in their place:
-    /// the first row below the last of them that isn't chosen, or, with none below, the nearest
-    /// above. A closed message's place falls back the same way, to keep it. `None` when nothing
-    /// chosen or closed is listed, or every row is chosen.
-    pub fn fallback(&self, rows: &[MessageId]) -> Option<MessageId> {
-        let last = rows.iter().rposition(|m| self.contains(*m) || self.closed() == Some(*m))?;
-        let below = rows[last + 1..].iter().find(|m| !self.contains(**m));
-        below.or_else(|| rows[..last].iter().rev().find(|m| !self.contains(**m))).copied()
+    /// Where what is chosen stands in the list, before a change to mail ([`Event::Changed`]). The
+    /// row to go on to is the first below the last of the chosen that isn't chosen, or, with none
+    /// below, the nearest above; a closed message's place goes on the same way, and that of an open
+    /// or closed one the list doesn't show. `None` when nothing chosen or closed has a place in the
+    /// list, or every row is chosen.
+    pub fn stood(&self, rows: &Rows) -> Stood {
+        let last = rows.iter().copied().rfind(|m| self.contains(*m) || self.closed() == Some(*m));
+        let place = last.or(self.open()).or(self.closed());
+        let Some((above, below)) = place.and_then(|place| rows.around(place)) else { return Stood::default() };
+        let free = |m: &&MessageId| !self.contains(**m);
+        let next = below.iter().find(free).or_else(|| above.iter().rev().find(free)).copied();
+        Stood { listed: last.is_some(), next }
     }
 
     /// The message closed, while nothing is chosen since: see [`Selection::Closed`].
@@ -199,6 +293,21 @@ impl Selection {
         Carried(self.menu_targets(row))
     }
 
+    /// The same choice with each message called as `now` calls it: one that gave way to another goes
+    /// on chosen, and open, as that one ([`MailStore::goes_on_as`](crate::MailStore::goes_on_as)).
+    pub fn renamed(&self, now: impl Fn(MessageId) -> MessageId) -> Self {
+        match self {
+            Self::None => Self::None,
+            Self::Closed(message) => Self::Closed(now(*message)),
+            Self::One(message) => Self::One(now(*message)),
+            Self::Several(Several { messages, anchor, focus }) => Self::Several(Several {
+                messages: messages.iter().copied().map(&now).collect(),
+                anchor: now(*anchor),
+                focus: now(*focus),
+            }),
+        }
+    }
+
     /// Whether the same messages are chosen in both, wherever a run starts and ends.
     fn chooses_as(&self, other: &Self) -> bool {
         match (self, other) {
@@ -209,7 +318,7 @@ impl Selection {
 }
 
 /// Moves `selection` on by `event`, read against `rows`, the rows the list shows in their order.
-pub fn step(selection: &mut Selection, event: Event, rows: &[MessageId]) -> Effect {
+pub fn step(selection: &mut Selection, event: Event, rows: &Rows) -> Effect {
     let next = next(selection, event, rows);
     let effect = if next.chooses_as(selection) {
         Effect::None
@@ -223,7 +332,7 @@ pub fn step(selection: &mut Selection, event: Event, rows: &[MessageId]) -> Effe
     effect
 }
 
-fn next(selection: &Selection, event: Event, rows: &[MessageId]) -> Selection {
+fn next(selection: &Selection, event: Event, rows: &Rows) -> Selection {
     match event {
         Event::Choose(message) => Selection::One(message),
         Event::Toggle(message) => toggled(selection, message),
@@ -266,15 +375,7 @@ fn next(selection: &Selection, event: Event, rows: &[MessageId]) -> Selection {
                 _ => selection.clone(),
             }
         }
-        Event::Changed { fallback } => match selection {
-            // Nothing is chosen to follow: the place stays, or goes to the row that took it.
-            Selection::Closed(closed) if rows.contains(closed) => selection.clone(),
-            Selection::Closed(_) => fallback.filter(|m| rows.contains(m)).map_or(Selection::None, Selection::Closed),
-            Selection::None | Selection::One(_) | Selection::Several(_) => match listed(selection, rows) {
-                Some(kept) => kept,
-                None => fallback.filter(|m| rows.contains(m)).map_or(Selection::None, Selection::One),
-            },
-        },
+        Event::Changed { stood, cause } => changed(selection, stood, cause, rows),
         Event::Relisted => match selection {
             Selection::Several(_) => listed(selection, rows).unwrap_or_default(),
             Selection::None | Selection::Closed(_) | Selection::One(_) => selection.clone(),
@@ -285,6 +386,24 @@ fn next(selection: &Selection, event: Event, rows: &[MessageId]) -> Selection {
             Selection::Several(several) => Selection::Closed(several.focus),
         },
         Event::Clear => Selection::None,
+    }
+}
+
+/// What is chosen once the mail changed: see [`Event::Changed`].
+fn changed(selection: &Selection, stood: Stood, cause: Cause, rows: &Rows) -> Selection {
+    let next = stood.next.filter(|next| rows.contains(next));
+    let place = || next.map_or(Selection::None, Selection::Closed);
+    match selection {
+        Selection::None => Selection::None,
+        // Nothing is chosen to follow: the place stays, or goes to the row that took it.
+        Selection::Closed(closed) if rows.contains(closed) || !stood.listed && rows.gap.is_some() => selection.clone(),
+        Selection::Closed(_) => place(),
+        Selection::One(open) if rows.contains(open) => selection.clone(),
+        // Here still, where the list didn't show it before either.
+        Selection::One(_) if cause != Cause::Filed && !stood.listed && rows.gap.is_some() => selection.clone(),
+        Selection::One(_) if cause != Cause::Elsewhere => next.map_or(Selection::None, Selection::One),
+        Selection::One(_) => place(),
+        Selection::Several(_) => listed(selection, rows).unwrap_or_else(place),
     }
 }
 
@@ -337,16 +456,12 @@ fn extended(selection: &Selection, to: MessageId, rows: &[MessageId]) -> Selecti
 }
 
 /// The row a step of `by` reaches; see [`Event::Step`]. `None` for an empty list.
-fn stepped(selection: &Selection, by: isize, rows: &[MessageId]) -> Option<MessageId> {
+fn stepped(selection: &Selection, by: isize, rows: &Rows) -> Option<MessageId> {
     let positions = selection.messages().chain(selection.closed()).filter_map(|m| position(rows, m));
     let from = if by < 0 { positions.min() } else { positions.max() };
     let last = rows.len().checked_sub(1)?;
-    let i = match from {
-        Some(i) => on(i, by, rows.len()),
-        None if by < 0 => last,
-        None => 0,
-    };
-    Some(rows[i])
+    let reached = from.map(|i| on(i, by, rows.len())).or_else(|| rows.past_gap(by));
+    Some(rows[reached.unwrap_or(if by < 0 { last } else { 0 })])
 }
 
 /// What is chosen, of what `rows` lists; `None` when nothing is. Several stay several, even one

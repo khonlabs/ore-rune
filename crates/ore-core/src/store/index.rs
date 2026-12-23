@@ -130,9 +130,9 @@ fn placement(message: &Message, discarded: &[MailboxId]) -> (Vec<MailboxId>, boo
 }
 
 /// Newest first; equal times put the higher id first, so order never depends on arrival.
-type OrderKey = (Reverse<Timestamp>, Reverse<MessageId>);
+pub(super) type OrderKey = (Reverse<Timestamp>, Reverse<MessageId>);
 
-fn order_key(message: &Message) -> OrderKey {
+pub(super) fn order_key(message: &Message) -> OrderKey {
     (Reverse(message.received), Reverse(message.id))
 }
 

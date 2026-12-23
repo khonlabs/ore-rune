@@ -58,6 +58,17 @@ fn the_server_taking_a_message_on_its_way_delivers_it() {
 }
 
 #[test]
+fn a_message_tried_whose_copy_its_server_has_went_whatever_was_said_to_its_tries() {
+    let again = Phase::Sending { tries: 2, maybe_sent: true };
+    for phase in [again, retrying(), unsent(true), unsent(false)] {
+        assert_eq!(stepped(phase.clone(), Event::Found).1, Effect::Delivered, "{phase:?}");
+    }
+    for phase in [held(), scheduled()] {
+        assert_eq!(stepped(phase.clone(), Event::Found), (phase, Effect::None), "it was never handed over");
+    }
+}
+
+#[test]
 fn a_try_that_fails_for_now_is_made_again_later_each_time() {
     let failed = || Event::Failed(Failure::Later("Server busy.".to_owned()), at(1000));
     let mut waits = Vec::new();

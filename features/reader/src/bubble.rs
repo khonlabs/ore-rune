@@ -1,7 +1,7 @@
 //! One message of a chat: a bubble of what it says itself, the person's own on the right and
 //! everyone else's on the left beside their sender's face. The first of a run of one sender's
 //! carries their name; each carries when it was sent, or goes while it is scheduled, and marks one
-//! unread or flagged.
+//! new to the person, unread or flagged.
 //!
 //! Brief, it shows what its sender wrote ([`ore_core::document::fresh`]), its first blocks only
 //! when long, under Show More. Once all of that shows, three dots stand where it trims the history
@@ -176,8 +176,8 @@ fn show_more<H: ReaderHost>(message: MessageId, k: &Kit) -> El {
         .key(format!("reader-bubble-{}-more", message.0))
 }
 
-/// When `message` was sent, or goes while it is scheduled, whether it is unread or flagged (its
-/// files show above), and the chevron that opens it whole or brief again.
+/// When `message` was sent, or goes while it is scheduled, a dot where it is unread or new to the
+/// person, whether it is flagged (its files show above), and the chevron that opens it whole or brief again.
 fn footer<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Option<Unfold>, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let id = message.id;
@@ -185,9 +185,14 @@ fn footer<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Op
     if outgoing {
         line = line.child(el().grow(1.0));
     }
-    if !message.is_read() {
-        line = line
-            .child(widgets::unread_dot(scheme.signal).key(format!("reader-bubble-{}-unread", id.0)).label("Unread"));
+    // Opening the conversation reads it, so the dot says which of it was new as they did.
+    let dot = match (message.is_read(), host.reader().is_new(id)) {
+        (false, _) => Some("Unread"),
+        (true, true) => Some("New"),
+        (true, false) => None,
+    };
+    if let Some(says) = dot {
+        line = line.child(widgets::unread_dot(scheme.signal).key(format!("reader-bubble-{}-unread", id.0)).label(says));
     }
     if message.is_flagged() {
         line = line.child(icon(&icons::FLAG_FILLED, 12.0).color(scheme.signal).label("Flagged"));

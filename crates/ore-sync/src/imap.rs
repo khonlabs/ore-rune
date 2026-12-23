@@ -20,6 +20,7 @@
 
 mod changing;
 mod dial;
+mod failure;
 mod folders;
 mod gmail;
 mod link;
@@ -40,7 +41,7 @@ use ore_core::{
 use ore_mime::builder::{Built, adding_bcc};
 
 pub use dial::ImapServer;
-pub use gmail::{GmailImapSession, GmailImapTransport};
+pub use gmail::{GmailImapSession, GmailImapTransport, GmailImapWatch};
 use link::Link;
 pub use link::{Dial, Way};
 pub use watch::ImapWatch;

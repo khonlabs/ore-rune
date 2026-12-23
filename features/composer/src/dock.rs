@@ -275,6 +275,18 @@ impl Dock {
             .flat_map(|(id, writing)| writing.draft.pictures.iter().map(move |picture| (id, picture)))
     }
 
+    /// Calls the message each composer was opened for as `now` calls it: one that gave way to another
+    /// is that one from then on (`MailStore::goes_on_as`), and its answer is written under it still.
+    pub fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        for composer in &mut self.composers {
+            composer.opened_for = match composer.opened_for {
+                Opened::New => Opened::New,
+                Opened::Answer(message, answer) => Opened::Answer(now(message), answer),
+                Opened::Edit(message) => Opened::Edit(now(message)),
+            };
+        }
+    }
+
     pub(crate) fn composers(&self) -> &[Composer] {
         &self.composers
     }

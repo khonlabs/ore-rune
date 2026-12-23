@@ -1,23 +1,23 @@
-use crate::store::outbox::tests::{filing, sending_from, unnamed};
+use crate::store::outbox::tests::{filing, message_id, sending_from, unnamed};
 use crate::store::sync::tests::{
     HOME, WORK, at, cursor, header, inbox, mailbox, name, named, reference, upserts, work_listing,
 };
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 use crate::{
     AccountId, Action, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailIntent, MailStore, MailboxRole,
     MessageId, Prefill, Reading, Receipt, RemoteMailbox, Scope, ServerError, Stamp, SyncScope, fixture,
 };
 
-/// The Message-ID Ore gives the message [`sending_from`] puts on its way.
-const OURS: &str = "abc@work.example";
+/// The Message-ID a server is said to have taken the message [`sending_from`] puts on its way under.
+pub(in crate::store) const OURS: &str = "abc@work.example";
 
 /// What Gmail says as it takes that message: it keeps its copy as `sent-1`.
-fn kept() -> Receipt {
+pub(in crate::store) fn kept() -> Receipt {
     Receipt { message_id: OURS.to_owned(), kept_as: Some(reference("sent-1")) }
 }
 
 /// Gmail's copy of that message, filed in `mailboxes`: under a Message-ID of Gmail's own.
-fn gmails(mailboxes: &[&str]) -> Header {
+pub(in crate::store) fn gmails(mailboxes: &[&str]) -> Header {
     Header {
         subject: "Lunch".to_owned(),
         flags: Flags::SEEN,
@@ -115,13 +115,15 @@ fn no_stand_in_is_filed_for_a_copy_a_sync_brought_first() {
     assert_eq!(filed_in(&store, WORK, "SENT"), [copy]);
     assert_eq!(store.outbox().count(), 0, "gone all the same");
 
-    // A server that says no name keeps the Message-ID, and the copy is known by it.
+    // Told by its Message-ID, the message went before the server's answer is taken in.
     let mut store = filing();
     let id = sending_from(&mut store, WORK);
-    let same = Header { message_id: Some(format!("<{OURS}>")), ..gmails(&["SENT"]) };
+    let ours = message_id(&store, id);
+    let same = Header { message_id: Some(ours.clone()), ..gmails(&["SENT"]) };
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![same])).unwrap();
-    assert_eq!(store.delivered(id, &unnamed(OURS), at(6)), Some(named(&store, WORK, "sent-1")));
-    assert_eq!(filed_in(&store, WORK, "SENT").len(), 1);
+    assert_eq!(store.outbox().count(), 0);
+    assert_eq!(store.delivered(id, &unnamed(&ours), at(6)), None);
+    assert_eq!(filed_in(&store, WORK, "SENT"), [named(&store, WORK, "sent-1")]);
 }
 
 #[test]
@@ -224,9 +226,12 @@ fn flagged_and_trashed(store: &mut MailStore, id: MessageId) {
 
 #[test]
 fn what_the_person_did_to_a_stand_in_is_done_to_its_servers_copy() {
-    // Known by the name its server gave it, or by its Message-ID.
+    // Known by the name its server gave it, by its Message-ID, or by the one it was handed over
+    // with, where the server says that.
     let unnamed_copy = Header { message_id: Some(format!("<{OURS}>")), ..gmails(&["SENT"]) };
-    for (receipt, copy) in [(kept(), gmails(&["SENT"])), (unnamed(OURS), unnamed_copy)] {
+    let renamed_copy = Header { original_message_id: Some(OURS.to_owned()), ..gmails(&["SENT"]) };
+    let known = [(kept(), gmails(&["SENT"])), (unnamed(OURS), unnamed_copy), (unnamed(OURS), renamed_copy)];
+    for (receipt, copy) in known {
         let mut store = filing();
         let id = sending_from(&mut store, WORK);
         let stand_in = store.delivered(id, &receipt, at(6)).unwrap();
@@ -242,13 +247,34 @@ fn what_the_person_did_to_a_stand_in_is_done_to_its_servers_copy() {
     }
 }
 
+/// The server kept a copy of its own after all, or an earlier try to file one was made whose answer
+/// never came: filed again, there would be two in its Sent.
+#[test]
+fn a_copy_its_server_lists_before_ore_files_it_is_filed_no_more() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    let sent = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
+    assert_eq!(store.sent_copy(id).unwrap().filed_as, Some(sent));
+
+    let theirs = Header {
+        subject: "Lunch".to_owned(),
+        flags: Flags::SEEN,
+        message_id: Some("<abc@home.example>".to_owned()),
+        ..header("Sent/1", &["Sent"], 6)
+    };
+    store.apply_changes(HOME, read_to_now(SyncScope::Mailbox(name("Sent")), vec![theirs])).unwrap();
+    assert_eq!(filed_in(&store, HOME, "Sent"), [named(&store, HOME, "Sent/1")], "once here too");
+    assert_eq!(store.sent_copy(id), None);
+    assert_eq!(store.file_due(at(60)), [], "and nothing to file");
+}
+
 #[test]
 fn a_stand_in_deleted_for_good_is_filed_on_no_server() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
     let stand_in = store.delivered(id, &unnamed(OURS), at(6)).unwrap();
     assert!(store.sent_copy(id).is_some(), "its server keeps none itself");
-    store.apply(&MailIntent { action: Action::DeleteForever, messages: vec![stand_in] }, at(7)).unwrap();
+    delete_forever(&mut store, &[stand_in], at(7));
     assert_eq!(store.sent_copy(id), None);
     assert_eq!(store.outbox_due(), None);
 }

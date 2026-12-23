@@ -44,6 +44,10 @@ const STEPS: &[Step] = &[
     |_| Ok(()),
     |c| Ok(c.execute_batch(V28)?),
     |c| Ok(c.execute_batch(V29)?),
+    |c| Ok(c.execute_batch(V30)?),
+    |c| Ok(c.execute_batch(V31)?),
+    |c| Ok(c.execute_batch(V32)?),
+    |c| Ok(c.execute_batch(V33)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -630,6 +634,74 @@ const V29: &str = "
 ALTER TABLE outbox ADD COLUMN filed_as INTEGER;
 ALTER TABLE server_copy ADD COLUMN wording TEXT;
 ALTER TABLE attachment ADD COLUMN given_name TEXT;
+";
+
+/// Since when what comes to each scope is new to it (ore_core's `Progress::new_since`), in place of
+/// whether it had been read up to the present: NULL while it hasn't. One that had was so by the
+/// newest mail kept, but for what is dated ahead, scheduled on its server: no mail before that,
+/// found lacking, passes for new.
+const V30: &str = "
+ALTER TABLE sync_progress ADD COLUMN new_since INTEGER;
+UPDATE sync_progress SET new_since = coalesce(
+    (SELECT max(received) FROM message
+     WHERE message.account = sync_progress.account AND received <= unixepoch() * 1000000),
+    0
+) WHERE caught_up;
+ALTER TABLE sync_progress DROP COLUMN caught_up;
+";
+
+/// The last id a mailbox was given (ore_core's `Saved::last_mailbox`), kept once its mailbox is gone
+/// so that none is given again: a filter naming a label that went would file mail under the next one
+/// made. The mailboxes there are say how far they had come, and so do the filters.
+const V31: &str = "
+CREATE TABLE last_mailbox (
+    only INTEGER PRIMARY KEY CHECK (only = 1),
+    id INTEGER NOT NULL
+) STRICT;
+INSERT INTO last_mailbox (only, id)
+SELECT 1, max(id) FROM (
+    SELECT id FROM mailbox
+    UNION ALL
+    SELECT named.value FROM account, json_tree(account.filters) AS named
+    WHERE named.key = 'label' AND named.type = 'integer'
+)
+HAVING max(id) IS NOT NULL;
+";
+
+/// What the person did to each conversation whole, to be done to what its server has of it that Ore
+/// lacks (ore_core's Deed, deeds.rs).
+const V32: &str = "
+CREATE TABLE deed (
+    id INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- The message it was done to, which may go before its conversation does.
+    message INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    -- What had been seen of the conversation: when, when the newest message of it from someone else
+    -- had come, and the Message-IDs of those that were here, as a list (codec::list).
+    at INTEGER NOT NULL,
+    newest INTEGER,
+    held TEXT NOT NULL
+) STRICT;
+CREATE INDEX deed_account ON deed (account);
+";
+
+/// The drafts written here whose uploads may have left a copy on their server that Ore wasn't told
+/// of, kept until its server's Drafts has surely been read since. Of those before, only an upload
+/// tried and yet to be answered is known to.
+const V33: &str = "
+CREATE TABLE stray (
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- The draft's id, which its copies carry (ore_core::DraftId).
+    draft TEXT NOT NULL,
+    -- When the last upload of it that may have left one went.
+    since INTEGER NOT NULL,
+    PRIMARY KEY (account, draft)
+) STRICT, WITHOUT ROWID;
+INSERT INTO stray (account, draft, since)
+SELECT message.account, draft.id, upload.at
+FROM upload JOIN draft ON draft.message = upload.message JOIN message ON message.id = upload.message
+WHERE upload.tries > 0;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

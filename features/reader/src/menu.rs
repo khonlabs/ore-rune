@@ -27,7 +27,7 @@
 use ore_ai::Offer;
 use ore_core::document::{ColorScheme, fresh, plain};
 use ore_core::{Message, MessageId};
-use ore_ui::{Scheme, icons};
+use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem};
 
@@ -191,16 +191,17 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     for &filing in triage::filing(triage::discarded(store, messages)) {
         menu = menu.item(item::<H>(filing, &ids, extent, single_keys));
     }
-    let targets = store.move_targets(messages);
+    let marked = extent.marked(host, messages);
+    let targets = store.move_targets(messages, &marked, format::now());
     if !targets.is_empty() {
         let entries =
             triage::move_items::<H>(&targets, &ids, extent, "menu-move-to", k).into_iter().map(MenuEntry::item);
         let move_to = MenuItem::new("Move to").key("reader-menu-move").icon(&icons::FOLDER);
         menu = menu.item(submenu::<H>(move_to, Submenu::MoveTo, entries.collect(), open.submenu));
     }
-    let labels = store.labels_for(messages);
+    let labels = store.labels_for(&marked);
     if !labels.is_empty() {
-        let entries = labeling::items::<H>(&labels, &ids, "menu-label-as", k).into_iter().map(MenuEntry::item);
+        let entries = labeling::items::<H>(&labels, &ids, extent, "menu-label-as", k).into_iter().map(MenuEntry::item);
         let label_as = MenuItem::new("Label as").key("reader-menu-label").icon(&icons::LABEL);
         menu = menu.item(submenu::<H>(label_as, Submenu::LabelAs, entries.collect(), open.submenu));
     }
@@ -219,7 +220,6 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         menu = menu.item(item::<H>(mute, &ids, extent, single_keys));
     }
     menu = menu.separator();
-    let marked = extent.marked(host, messages);
     for filing in triage::marking(&marked) {
         menu = menu.item(item::<H>(filing, &ids, extent, single_keys));
     }

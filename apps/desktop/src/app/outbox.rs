@@ -14,13 +14,12 @@ use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 
 use ore_core::outbox::Failure;
-use ore_core::selection::Event;
+use ore_core::selection::Cause;
 use ore_core::{
     Account, AccountId, Draft, MailboxRole, OutboxId, OutgoingMessage, Phase, Receipt, RemoteMailboxId, Scope,
     ServerError, Stamp, StoreError, Timestamp, display_subject,
 };
 use ore_feature_composer as composer;
-use ore_feature_message_list as message_list;
 use ore_mime::builder::{self, Purpose};
 use ore_sync::{SendError, Transport};
 use ore_ui::format;
@@ -194,7 +193,7 @@ impl App {
     pub(crate) fn send(&mut self, draft: Draft) {
         let now = format::now();
         let stamp = stamp(now);
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         let hold = self.choices.undo_send;
         match self.store.queue(draft.clone(), stamp, now + hold) {
             Ok(id) if !hold.is_zero() => {
@@ -207,7 +206,7 @@ impl App {
                 composer::go_on(self, draft);
             }
         }
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 
     /// Schedules `draft` to be sent at `at`: it leaves Drafts for the outbox, where the Outbox lists
@@ -215,7 +214,7 @@ impl App {
     /// Refused, it opens again.
     pub(crate) fn schedule(&mut self, draft: Draft, at: Timestamp) {
         let now = format::now();
-        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let stood = self.stood();
         match self.store.schedule(draft.clone(), stamp(now), at) {
             Ok(id) => {
                 let change = self.history.record(Change::Send(id));
@@ -227,7 +226,7 @@ impl App {
                 composer::go_on(self, draft);
             }
         }
-        self.choose(Event::Changed { fallback });
+        self.follow_change(stood, Cause::Elsewhere);
     }
 
     /// Takes back message `id`, sent as `change`, while it is held or scheduled: the notice closes,
@@ -387,10 +386,7 @@ impl App {
     /// Files message `id`, which its server never said it took, in Sent as one that went: the Outbox's
     /// Mark as Sent.
     pub(crate) fn mark_sent(&mut self, id: OutboxId) {
-        let Some(queued) = self.store.queued(id) else { return };
-        let Some(account) = self.store.account(queued.account()) else { return };
-        let message_id = builder::message_id(&queued.draft.filed(account), queued.stamp);
-        self.store.arrived(id, message_id);
+        self.store.arrived(id);
     }
 
     /// Shows `account`'s Sent, where a message that may have gone would be.

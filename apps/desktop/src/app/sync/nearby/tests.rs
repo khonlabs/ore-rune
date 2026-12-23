@@ -1,9 +1,10 @@
 use ore_core::MessageId;
+use ore_core::selection::Rows;
 
 use super::{Nearby, beside};
 
-fn rows(count: u64) -> Vec<MessageId> {
-    (1..=count).map(MessageId).collect()
+fn rows(count: u64) -> Rows {
+    Rows::from((1..=count).map(MessageId).collect::<Vec<_>>())
 }
 
 #[test]
@@ -12,8 +13,11 @@ fn the_rows_beside_the_one_open_come_nearest_first_the_one_after_before_the_one_
     assert_eq!(beside(MessageId(3), &rows), [MessageId(4), MessageId(2), MessageId(5), MessageId(1)]);
     assert_eq!(beside(MessageId(1), &rows), [MessageId(2), MessageId(3)], "none before the first");
     assert_eq!(beside(MessageId(5), &rows), [MessageId(4), MessageId(3)], "none after the last");
-    assert_eq!(beside(MessageId(9), &rows), [], "a message the list doesn't show has no rows beside it");
-    assert_eq!(beside(MessageId(1), &rows[..1]), [], "a row alone");
+    assert_eq!(beside(MessageId(9), &rows), [], "a message with no place in the list");
+    assert_eq!(beside(MessageId(1), &self::rows(1)), [], "a row alone");
+    let around_a_gap = Rows::new([1, 2, 4, 5].map(MessageId).to_vec(), Some(2));
+    let near = [MessageId(4), MessageId(2), MessageId(5), MessageId(1)];
+    assert_eq!(beside(MessageId(3), &around_a_gap), near, "where its row would be, the list not showing it");
 }
 
 #[test]

@@ -116,12 +116,7 @@ fn mail_deleted_for_good_is_gone_and_one_gone_already_passed_over() {
     assert_eq!(graph.folder_of(&ids[0]), None);
 }
 
-fn save(
-    graph: &Arc<Graph>,
-    flags: Flags,
-    replacing: Option<RemoteRef>,
-    files: Vec<OutgoingAttachment>,
-) -> Result<RemoteRef, ServerError> {
+fn save(graph: &Arc<Graph>, files: Vec<OutgoingAttachment>) -> Result<RemoteRef, ServerError> {
     let copy = OutgoingMessage {
         from: Address::new("Me", "me@outlook.com"),
         to: vec![Address::email("ploy@example.com")],
@@ -139,31 +134,21 @@ fn save(
         copy,
         stamp,
         mailbox: RemoteMailboxId::new("f-drafts"),
-        flags,
-        replacing,
+        flags: Flags::FLAGGED,
         tries: 1,
     };
     save_draft(&account(graph).api, &save, &source)
 }
 
 #[test]
-fn a_draft_is_made_in_drafts_flagged_as_it_shows_and_the_copy_it_replaces_deleted() {
+fn a_draft_is_made_in_drafts_with_one_request_and_named_whatever_comes_after() {
     let graph = Graph::new();
-
-    let first = save(&graph, Flags::SEEN, None, Vec::new()).unwrap();
-    assert_eq!(graph.folder_of(first.as_str()).as_deref(), Some("f-drafts"));
-    assert_eq!(graph.flags_of(first.as_str()), Some((true, false)));
-    let summary = HeaderSummary::of_message(&graph.source_of(first.as_str()).unwrap());
+    let draft = save(&graph, Vec::new()).unwrap();
+    assert_eq!(graph.folder_of(draft.as_str()).as_deref(), Some("f-drafts"));
+    assert_eq!(graph.flags_of(draft.as_str()), Some((true, false)), "read and unflagged, as Outlook makes one");
+    let summary = HeaderSummary::of_message(&graph.source_of(draft.as_str()).unwrap());
     assert_eq!(summary.draft_id.as_deref(), Some("draft-1"));
-    // A read, unflagged draft is what Outlook makes: nothing more is asked.
     assert_eq!(graph.asked().len(), 1);
-
-    let second = save(&graph, Flags::FLAGGED, Some(first.clone()), Vec::new()).unwrap();
-    assert_eq!(graph.folder_of(first.as_str()), None);
-    assert_eq!(graph.flags_of(second.as_str()), Some((false, true)));
-
-    // The copy it replaces gone already is passed over.
-    assert!(save(&graph, Flags::SEEN, Some(first), Vec::new()).is_ok());
 }
 
 #[test]
@@ -171,7 +156,7 @@ fn a_draft_too_large_for_a_request_is_made_then_given_its_files() {
     let graph = Graph::new();
     let files = vec![file("small.pdf", 1_000), file("large.pdf", 5_000_000)];
 
-    let draft = save(&graph, Flags::SEEN, None, files.clone()).unwrap();
+    let draft = save(&graph, files.clone()).unwrap();
 
     let kept: Vec<(String, usize)> =
         graph.files_of(draft.as_str()).unwrap().into_iter().map(|file| (file.name, file.data.len())).collect();
@@ -184,10 +169,10 @@ fn a_draft_whose_answer_never_came_is_saved_again_later() {
     let graph = Graph::new();
     graph.cut_off(FetchError::Unanswered("reset".to_owned()));
 
-    assert!(matches!(save(&graph, Flags::SEEN, None, Vec::new()), Err(ServerError::Unavailable(_))));
+    assert!(matches!(save(&graph, Vec::new()), Err(ServerError::Unavailable(_))));
 
     graph.heal();
-    let saved = save(&graph, Flags::SEEN, None, Vec::new()).unwrap();
+    let saved = save(&graph, Vec::new()).unwrap();
     assert_eq!(graph.ids_in("f-drafts"), vec![saved.as_str().to_owned()]);
 }
 

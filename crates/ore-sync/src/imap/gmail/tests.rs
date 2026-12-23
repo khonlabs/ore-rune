@@ -72,7 +72,7 @@ fn the_account_is_read_whole_not_a_mailbox_at_a_time() {
 fn gmail_files_what_it_sends_itself() {
     let smtp = TestSmtp::new(PASSWORD);
     let mut transport = GmailImapTransport::new(smtp.submission(keeping(Some(PASSWORD))));
-    let built = builder::build(&draft_save(None).copy, Purpose::Transmission, draft_save(None).stamp);
+    let built = builder::build(&draft_save().copy, Purpose::Transmission, draft_save().stamp);
     transport.send(&built).unwrap();
     assert_eq!(smtp.taken().len(), 1);
     assert_eq!(transport.file_sent(&built, &RemoteMailboxId::new("[Gmail]/Sent Mail")), Ok(()));

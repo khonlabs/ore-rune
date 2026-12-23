@@ -198,7 +198,7 @@ fn a_new_account_has_its_mailboxes_made_as_mail_is_first_filed_there() {
         assert_eq!(session.perform(&call).unwrap().len(), 1);
         assert_eq!((server.uids("INBOX"), server.uids(archive.as_str())), (vec![], vec![1]));
 
-        let save = DraftSave { mailbox: drafts.clone(), ..draft_save(None) };
+        let save = DraftSave { mailbox: drafts.clone(), ..draft_save() };
         session.save_draft(&save, note(2).as_bytes()).unwrap();
         assert_eq!(server.uids(drafts.as_str()), [1]);
         let mut transport = transport(&server, &smtp);

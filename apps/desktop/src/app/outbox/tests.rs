@@ -6,9 +6,11 @@ use std::time::Duration;
 use ore_core::request::HOLD;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Draft, DraftId, Mailbox, MailboxId, MailboxRole, MessageId, Phase, Prefill,
-    Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Scope, SenderAlias, ServerError, Stage, fixture,
+    Account, AccountEdit, AccountId, Answer, ChangeSet, Draft, DraftId, Header, Mailbox, MailboxId, MailboxRole,
+    MessageId, Phase, Prefill, Provider, Receipt, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Scope,
+    SenderAlias, ServerError, Stage, SyncScope, fixture,
 };
+use ore_feature_composer as composer;
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, SendError, Session, Transport, Watch};
@@ -664,6 +666,51 @@ fn mail_sent_from_the_demo_account_comes_back_from_its_server() {
     let inbox = about(&rt.state, MailboxRole::Inbox, "Back from the server");
     let [arrived] = inbox[..] else { panic!("sent to itself, it arrived: {inbox:?}") };
     assert!(!rt.state.store.message(arrived).is_some_and(|m| m.is_read()), "new");
+}
+
+/// To the person a message just sent is the same one once its server's copy takes its place, though
+/// that comes as another: it stays open, and the answer they are writing to it stays under it.
+#[test]
+fn a_message_just_sent_goes_on_as_its_servers_copy_with_the_answer_being_written_to_it() {
+    let server = demo::server(&demo::account());
+    let (mut rt, woken) = sending_from_demo(&server);
+    let name = RemoteRef::new("sent-now");
+    let mut filed = None;
+    rt.update(|app, _| {
+        let draft = Draft { subject: "Lunch".to_owned(), ..note_from(app, demo::ACCOUNT, "Noon?") };
+        let now = format::now();
+        let id = app.store.queue(draft, stamp(now), now).unwrap();
+        app.store.send_due(now);
+        let receipt = Receipt { message_id: "ours@ore.example".to_owned(), kept_as: Some(name.clone()) };
+        filed = app.store.delivered(id, &receipt, now);
+        app.open_scope(Scope::Mailbox(app.store.mailbox_with_role(demo::ACCOUNT, MailboxRole::Sent).unwrap().id));
+        app.open_message(filed.unwrap());
+    });
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "reader-reply");
+    testing::type_text(&mut rt, "Or one?");
+    assert!(rt.find("composer-1-inline").is_some());
+
+    rt.update(|app, _| {
+        let sent = app.store.mailbox_with_role(demo::ACCOUNT, MailboxRole::Sent).unwrap().remote.clone().unwrap();
+        let copy = Header {
+            reference: name.clone(),
+            mailboxes: vec![sent],
+            subject: "Lunch".to_owned(),
+            ..testing::arriving("theirs")
+        };
+        let came = ChangeSet { upserts: vec![copy], ..ChangeSet::new(SyncScope::Account) };
+        app.store.apply_changes(demo::ACCOUNT, came).unwrap();
+        app.follow_successors();
+    });
+    settle(&mut rt, &woken);
+    let copy = rt.state.store.message_named(demo::ACCOUNT, &name);
+    assert_ne!(copy, filed, "another message to Ore");
+    assert_eq!(rt.state.selection.open(), copy);
+    assert!(rt.find("composer-1-inline").is_some(), "the answer is where it was");
+    rt.update(|app, _| assert!(composer::open(app, composer::Request::Answer(copy.unwrap(), Answer::Reply))));
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-2-inline").is_none(), "asked for again, it is the same answer");
 }
 
 #[test]

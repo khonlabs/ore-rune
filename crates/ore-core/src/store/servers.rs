@@ -6,10 +6,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::Timestamp;
 
-use crate::{AccountId, Deletion, DraftId, MessageId, Progress, RemoteRef, Request, ServerCopy, SyncScope, Upload};
+use crate::{AccountId, Deletion, MessageId, Progress, RemoteRef, Request, ServerCopy, SyncScope, Upload};
 
 use super::doubt::Doubt;
 use super::journal::{NameKey, ScopeKey};
+use super::renaming::Renamed;
+use super::strays::{DraftKey, Stray};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Servers {
@@ -31,13 +33,26 @@ pub(super) struct Servers {
     pub(super) uploads: BTreeMap<MessageId, Upload>,
     /// The messages that may stand otherwise on their servers than here, by their names there.
     pub(super) doubts: BTreeMap<NameKey, Doubt>,
-    /// The drafts written here with an upload whose answer never came: it may have left a copy on
-    /// the account's server that no one here was told of, which goes once it is listed. Kept in
-    /// memory alone, and for a draft that has left the account since, sent or thrown away, too.
-    pub(super) strays: HashSet<(AccountId, DraftId)>,
+    /// The drafts written here whose uploads may have left a copy on the account's server that no
+    /// one here was told of, which goes once it is listed; one that has left the account since,
+    /// sent or thrown away, among them.
+    pub(super) strays: BTreeMap<DraftKey, Stray>,
+    /// The Message-IDs of messages sent that their servers have changed since Ore opened.
+    pub(super) renamed: Renamed,
     /// The messages that came here beside sync, found by a search or asked for again, by their names
-    /// on their servers: each arrives once sync says it came ([`ChangeSet::came`](crate::ChangeSet::came)).
+    /// on their servers: each arrives once sync says it came ([`ChangeSet::came`](crate::ChangeSet::came)),
+    /// or, new enough, once it is read by its name.
     pub(super) beside: HashSet<NameKey>,
+}
+
+/// What is forgotten with an account, of what is kept by itself rather than with a message.
+pub(super) struct Forgotten {
+    /// The scopes read.
+    pub scopes: Vec<ScopeKey>,
+    /// The messages deleted for good.
+    pub doomed: Vec<NameKey>,
+    /// The drafts whose uploads may have left a copy.
+    pub strays: Vec<DraftKey>,
 }
 
 impl Servers {
@@ -91,11 +106,10 @@ impl Servers {
     }
 
     /// Forgets all `account`'s server held and was to be asked or sent of its `messages`: the
-    /// account is gone. Gives the scopes it forgot and the messages deleted for good it forgot.
-    pub fn forget_account(&mut self, account: AccountId, messages: &[MessageId]) -> (Vec<ScopeKey>, Vec<NameKey>) {
+    /// account is gone. Gives what it forgot that is kept by itself.
+    pub fn forget_account(&mut self, account: AccountId, messages: &[MessageId]) -> Forgotten {
         self.named.remove(&account);
         self.doubts.retain(|(of, _), _| *of != account);
-        self.strays.retain(|(of, _)| *of != account);
         self.beside.retain(|(of, _)| *of != account);
         for id in messages {
             self.copies.remove(id);
@@ -103,11 +117,11 @@ impl Servers {
             self.waiting.remove(id);
             self.uploads.remove(id);
         }
-        let doomed: Vec<NameKey> = self.doomed.keys().filter(|key| key.0 == account).cloned().collect();
-        for key in &doomed {
-            self.doomed.remove(key);
+        Forgotten {
+            scopes: self.forget_progress(|key| key.0 == account),
+            doomed: self.doomed.extract_if(.., |key, _| key.0 == account).map(|(key, _)| key).collect(),
+            strays: self.strays.extract_if(.., |key, _| key.0 == account).map(|(key, _)| key).collect(),
         }
-        (self.forget_progress(|key| key.0 == account), doomed)
     }
 
     pub fn progress(&self, account: AccountId, scope: &SyncScope) -> Option<&Progress> {

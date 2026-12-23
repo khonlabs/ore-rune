@@ -29,12 +29,12 @@ use ore_core::{ChangeSet, Header, Reading, RemoteRef, ServerError, SyncScope, Sy
 use serde::Deserialize;
 
 use super::api::{Api, cost, query};
-use super::categories;
 use super::cursor::{Cursor, Failing, Left};
-use super::history::{BATCH, Fold, Record, history_now, history_since};
+use super::history::{BATCH, Batch, Fold, Record, history_now, history_since};
 use super::labels::{self, Labels};
 use super::messages::{self, LISTING, Listed};
 use super::surveying::{self, Standings};
+use super::{batch, categories};
 
 /// How many of the account's newest messages a first read lists: a list's worth several times
 /// over. Older ones are read back when asked for.
@@ -85,10 +85,11 @@ pub(super) fn older(api: &Api, labels: &mut Labels, state: &SyncState) -> Result
 }
 
 /// The messages Gmail calls by `references`, read again: each it has as an upsert, each it hasn't
-/// as vanished. One it fails to describe is neither, unless it fails on them all.
+/// as vanished. One it fails to describe is neither, unless it fails on them all. Most are Ore's own
+/// to doubt, and no one waits for them.
 pub(super) fn refetch(api: &Api, labels: &mut Labels, references: &[RemoteRef]) -> Result<ChangeSet, ServerError> {
     let ids: Vec<String> = references.iter().map(|reference| reference.as_str().to_owned()).collect();
-    let listed = messages::listed(api, labels, &ids)?;
+    let listed = messages::listed(&api.in_background(), labels, &ids)?;
     let mut changes = ChangeSet::new(SyncScope::Account);
     changes.upserts = listed.headers;
     changes.vanished = listed.missing.into_iter().map(RemoteRef::new).collect();
@@ -127,14 +128,17 @@ fn read_on_first(
     left: usize,
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
-    let step = read_back(api, labels, state, &cursor, Span { since: None, until: cursor.back }, BATCH.min(left))?;
+    let span = Span { since: None, until: cursor.back };
+    let step = read_back(&api.in_background(), labels, state, &cursor, span, BATCH.min(left))?;
     let left = match left.saturating_sub(step.asked) {
         left if left > 0 && !step.exhausted => Left::First(left),
         _ => Left::Nothing,
     };
+    let cursor = Cursor { back: step.back.or(cursor.back), left, ..cursor };
     changes.reached_end = step.exhausted;
     changes.reading = Reading::On { more: left != Left::Nothing };
-    changes.cursor = Some(Cursor { back: step.back.or(cursor.back), left, ..cursor }.write());
+    changes.all_since = cursor.all_since();
+    changes.cursor = Some(cursor.write());
     changes.upserts = step.listed.headers;
     Ok(changes)
 }
@@ -167,47 +171,63 @@ fn read_history(
     for record in &records {
         fold.take(record, places)?;
     }
-    let batch = fold.batch(cursor.history);
     changes.changed = fold.changes(places);
-    let awaited = cursor.failing.iter().filter(|failing| failing.came).map(|failing| &failing.id);
-    let mut came: Vec<RemoteRef> = fold.came().chain(awaited).map(|id| RemoteRef::new(id.as_str())).collect();
-
-    let mut listed = messages::listed(api, labels, &batch.ids)?;
+    let (mut listed, cut_at) = list_on(api, labels, &mut fold, cursor.history)?;
     let mut failing: Vec<Failing> =
         cursor.failing.iter().filter(|failing| !fold.is_gone(&failing.id)).cloned().collect();
-    if batch.cut_at.is_none() {
+    if cut_at.is_none() {
         let ids: Vec<String> = failing.iter().map(|failing| failing.id.clone()).collect();
         let again = messages::listed_alone(api, labels, &ids)?;
         failing.retain(|failing| again.failed.iter().any(|(failed, _)| *failed == failing.id));
+        again.missing.iter().for_each(|id| fold.delete(id));
         listed.headers.extend(again.headers);
-        listed.missing.extend(again.missing);
     }
-    // Changed since, what came in the gap is listed for that before its turn there: it is new, by
-    // when it came, or as far as is known where Gmail failed to describe it.
-    let in_gap = |message: &RemoteRef| cursor.left != Left::Nothing && !state.let_go.contains(message);
-    let since = gap_since(&cursor, state);
-    let recent = |header: &&Header| since.is_none_or(|since| header.received.as_millisecond() >= since);
-    let new = listed.headers.iter().filter(|header| in_gap(&header.reference)).filter(recent);
-    came.extend(new.map(|header| header.reference.clone()));
-    let failing = failing_on(failing, &listed, |id| fold.has_come(id) || in_gap(&RemoteRef::new(id)))?;
+    let awaited = cursor.failing.iter().filter(|failing| failing.came).map(|failing| &failing.id);
+    let awaited = awaited.filter(|id| !fold.is_gone(id));
+    let mut came: Vec<RemoteRef> = fold.came().chain(awaited).map(|id| RemoteRef::new(id.as_str())).collect();
+    for message in new_to(state, &listed) {
+        if !came.contains(&message) {
+            came.push(message);
+        }
+    }
+    let failing = failing_on(failing, &listed, |id| fold.has_come(id))?;
     changes.came = Some(came);
 
     // What is read whole is as it is now, later than anything else that says so.
     let whole: HashSet<&RemoteRef> = listed.headers.iter().map(|header| &header.reference).collect();
     changes.changed.retain(|(message, _)| !whole.contains(message));
     changes.categories.retain(|(message, _)| !whole.contains(message));
-    let missing = listed.missing.iter().map(|id| RemoteRef::new(id.as_str()));
-    changes.vanished = fold.gone().chain(missing.filter(|message| !state.lacks(message))).collect();
+    changes.vanished = fold.gone().collect();
     changes.upserts = listed.headers;
-    changes.reading = Reading::On { more: batch.cut_at.is_some() || cursor.left != Left::Nothing };
-    changes.cursor = Some(Cursor { history: batch.cut_at.unwrap_or(now), failing, ..cursor }.write());
+    changes.reading = Reading::On { more: cut_at.is_some() || cursor.left != Left::Nothing };
+    // Cut where it began, it has more that came than one batch lists.
+    changes.all_since = cursor.all_since().filter(|_| cut_at != Some(cursor.history));
+    changes.cursor = Some(Cursor { history: cut_at.unwrap_or(now), failing, ..cursor }.write());
     Ok(changes)
 }
 
+/// The next batch of the messages `fold` brings since the history's number `start`, and how far the
+/// history is then read, when more is to be listed. Those Gmail no longer has are gone: a batch
+/// with none but such makes way for the next, or the next read would find the same again. What one
+/// request brings is the person's new mail; more than that is a while's worth, and leaves them room.
+fn list_on(api: &Api, labels: &mut Labels, fold: &mut Fold, start: u64) -> Result<(Listed, Option<u64>), ServerError> {
+    loop {
+        let Batch { ids, cut_at } = fold.batch(start);
+        let listed = match ids.len() {
+            0..=batch::MOST => messages::listed(api, labels, &ids)?,
+            _ => messages::listed(&api.in_background(), labels, &ids)?,
+        };
+        listed.missing.iter().for_each(|id| fold.delete(id));
+        if cut_at.is_none() || listed.missing.len() < ids.len() {
+            return Ok((listed, cut_at));
+        }
+    }
+}
+
 /// How everything Ore holds stands now, Gmail no longer keeping the history from where Ore had read
-/// it up to: each message is filed, flagged and sorted as Gmail has it, and those it hasn't are
-/// gone. The history is read on from `cursor`, where it stood before all this was asked, and what
-/// came meanwhile listed beside it ([`read_gap`]).
+/// it up to: each message is filed, flagged and sorted as Gmail has it, and one it doesn't list,
+/// gone or passed over, is to be asked for by its name. The history is read on from `cursor`, where
+/// it stood before all this was asked, and what came meanwhile listed beside it ([`read_gap`]).
 fn catch_up(
     api: &Api,
     labels: &mut Labels,
@@ -215,7 +235,7 @@ fn catch_up(
     cursor: Cursor,
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
-    let Standings { by_name, .. } = surveying::standings(api, labels)?;
+    let Standings { by_name, .. } = surveying::standings(&api.in_background(), labels)?;
     changes.categories.clear();
     for message in &state.known {
         let Some(standing) = by_name.get(message) else { continue };
@@ -223,13 +243,10 @@ fn catch_up(
         changes.changed.push((message.clone(), labels::flagged(standing.flags)));
         changes.categories.extend(standing.category.map(|category| (message.clone(), category)));
     }
-    let held = state.known.iter().chain(&state.let_go);
-    changes.vanished = held.filter(|message| !by_name.contains_key(*message)).cloned().collect();
+    changes.left_out = state.known.iter().filter(|message| !by_name.contains_key(*message)).cloned().collect();
     changes.came = Some(Vec::new());
     changes.reading = Reading::On { more: true };
-    let mut failing = cursor.failing;
-    failing.retain(|failing| by_name.contains_key(&RemoteRef::new(failing.id.as_str())));
-    changes.cursor = Some(Cursor { left: Left::Gap(None), failing, ..cursor }.write());
+    changes.cursor = Some(Cursor { left: Left::Gap(None), ..cursor }.write());
     Ok(changes)
 }
 
@@ -244,14 +261,24 @@ fn read_gap(
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
     let span = Span { since: gap_since(&cursor, state), until: before };
-    let step = read_back(api, labels, state, &cursor, span, BATCH)?;
+    let step = read_back(&api.in_background(), labels, state, &cursor, span, BATCH)?;
     let left = if step.exhausted { Left::Nothing } else { Left::Gap(step.back.or(before)) };
-    let failing = failing_on(cursor.failing, &step.listed, |_| true)?;
-    changes.came = Some(step.seen);
+    let failing = failing_on(cursor.failing, &step.listed, |_| false)?;
+    changes.came = Some(new_to(state, &step.listed).chain(step.held).collect());
+    let cursor = Cursor { left, failing, ..cursor };
     changes.reading = Reading::On { more: true };
-    changes.cursor = Some(Cursor { left, failing, ..cursor }.write());
+    changes.all_since = cursor.all_since();
+    changes.cursor = Some(cursor.write());
     changes.upserts = step.listed.headers;
     Ok(changes)
+}
+
+/// Those of `listed` that came, by when Gmail received them, whether or not its history says so:
+/// it may have lost the record of it, or left out what it was. What was deleted for good here is
+/// old mail put back.
+fn new_to<'a>(state: &'a SyncState, listed: &'a Listed) -> impl Iterator<Item = RemoteRef> + 'a {
+    let headers = listed.headers.iter().filter(|header| !state.let_go.contains(&header.reference));
+    headers.filter(|header| state.progress.is_new(header.received)).map(|header| header.reference.clone())
 }
 
 /// Since when what Ore lacks came while Gmail kept no history of it, in milliseconds since 1970: the
@@ -298,8 +325,9 @@ impl Span {
 /// What one step back in time read.
 struct Step {
     listed: Listed,
-    /// Every message on the pages it went through, those Ore holds included.
-    seen: Vec<RemoteRef>,
+    /// The messages Ore holds on the pages it went through: one that came to it beside sync came
+    /// here too.
+    held: Vec<RemoteRef>,
     /// How many messages Ore lacked it asked Gmail to describe.
     asked: usize,
     /// When the oldest of them came; none when it read none.
@@ -319,7 +347,8 @@ fn read_back(
     wanted: usize,
 ) -> Result<Step, ServerError> {
     let span = span.query();
-    let (mut ids, mut seen): (Vec<String>, Vec<RemoteRef>) = (Vec::new(), Vec::new());
+    let chats = messages::chats(api, span.as_deref())?;
+    let (mut ids, mut held): (Vec<String>, Vec<RemoteRef>) = (Vec::new(), Vec::new());
     let mut page_token: Option<String> = None;
     let exhausted = loop {
         let mut pairs = vec![("includeSpamTrash", "true"), ("maxResults", LISTING)];
@@ -327,7 +356,7 @@ fn read_back(
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
         let page = messages::list(api, &pairs)?;
         let mut left_over = false;
-        for id in page.messages.into_iter().map(|named| named.id) {
+        for id in page.messages.into_iter().map(|named| named.id).filter(|id| !chats.contains(id)) {
             let message = RemoteRef::new(id.as_str());
             if state.wants(&message) && !cursor.failing.iter().any(|failing| failing.id == id) {
                 if ids.len() == wanted {
@@ -335,8 +364,9 @@ fn read_back(
                     break;
                 }
                 ids.push(id);
+            } else if state.known.contains(&message) {
+                held.push(message);
             }
-            seen.push(message);
         }
         if left_over || ids.len() == wanted || page.next_page_token.is_none() {
             // The last message is seen once the last page is, all of it.
@@ -346,7 +376,7 @@ fn read_back(
     };
     let listed = messages::listed(api, labels, &ids)?;
     let back = listed.headers.iter().map(|header: &Header| header.received.as_millisecond()).min();
-    Ok(Step { listed, seen, asked: ids.len(), back, exhausted })
+    Ok(Step { listed, held, asked: ids.len(), back, exhausted })
 }
 
 #[cfg(test)]

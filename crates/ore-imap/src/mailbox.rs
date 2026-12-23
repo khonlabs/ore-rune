@@ -128,16 +128,21 @@ impl<S: Read + Write> Client<S> {
         Ok(Selected { exists: exists.unwrap_or(0), uid_validity, uid_next, highest_modseq, read_only, kept_flags })
     }
 
+    /// How `mailbox`, named as the server lists it, stands, without choosing it. Not for the mailbox
+    /// chosen, whose own news a server needn't say here.
+    pub fn status(&mut self, mailbox: &[u8]) -> Result<Status, Error> {
+        self.capabilities()?;
+        let answer = self.run(&Command::new("STATUS").string(mailbox).arg(self.standing()))?;
+        let said = Statuses::of(answer.data).of.pop();
+        said.ok_or_else(|| Error::Garbled("The server didn’t say how the mailbox stands.".to_owned()))
+    }
+
     /// How each of `mailboxes`, named as the server lists them, stands: asked in one command, of
     /// every mailbox there is, where the server answers so (LIST-STATUS, RFC 5819), else of each in
     /// turn. One the server won't say of is left out.
     pub fn statuses(&mut self, mailboxes: &[&[u8]]) -> Result<Statuses, Error> {
         self.capabilities()?;
-        let items = if self.offers("CONDSTORE") {
-            "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY HIGHESTMODSEQ)"
-        } else {
-            "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY)"
-        };
+        let items = self.standing();
         if self.offers("LIST-STATUS") {
             let list = Command::new("LIST").string(b"").string(b"*").arg(&format!("RETURN (STATUS {items})"));
             match self.run(&list) {
@@ -155,6 +160,16 @@ impl<S: Read + Write> Client<S> {
             }
         }
         Ok(Statuses::of(said))
+    }
+
+    /// What a mailbox is asked of how it stands: with its latest change where the server keeps
+    /// mod-sequences.
+    fn standing(&self) -> &'static str {
+        if self.offers("CONDSTORE") {
+            "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY HIGHESTMODSEQ)"
+        } else {
+            "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY)"
+        }
     }
 }
 

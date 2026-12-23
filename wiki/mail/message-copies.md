@@ -33,7 +33,7 @@ sources:
   แล้วไปต่อใน conversation เท่าที่ `MailStore::reach` บอก.
   สิ่งที่แถวบอกและสิ่งที่ reader อ่านคือทั้ง conversation ที่อยู่ที่เดียวกับมัน (`conversation_at`: เก็บไว้ด้วยกัน
   หรือถูกทิ้งไปที่เดียวกัน — แถวใน Inbox ไม่ไปแตะที่อยู่ใน Trash และกลับกัน): `Gist` บอกคนที่เขียน (`gathered`: "me" แทนผู้ใช้)
-  จำนวนข้อความ ไม่อ่าน/ธง/ไฟล์ถ้าอันใดอันหนึ่งเป็น; ธงของ conversation ปักที่ข้อความใหม่สุดและเอาออกจากทุกอัน. เปิดแถว = อ่านทุก
+  จำนวนข้อความ ไม่อ่าน/ธง/ไฟล์ถ้าอันใดอันหนึ่งเป็น และ label ที่อันใดอันหนึ่งติด. เปิดแถว = อ่านทุก
   ข้อความของ `conversation_at`. selection เก็บ message ที่เลือกจริง (เช่นข้อความที่ผู้ช่วยอ้างถึง) และ
   `message_list::chosen_rows` ให้ `selection::step` เห็นแถวเป็นข้อความที่เลือกของ conversation นั้น — reply ใหม่ที่มาแทนแถว
   จึงไม่ปิด conversation ที่เปิดอยู่; สิ่งที่ pointer ทำกับแถว (⌘-คลิก, face, เมนู, การลาก) ก็แปลงเป็นข้อความที่เลือกนั้นก่อน
@@ -41,12 +41,14 @@ sources:
   (`MailStore::unread_conversations`: `Index` เก็บ conversation ที่มีเมลไม่อ่านต่อ mailbox; conversation ที่ถูกเมลใหม่เชื่อมรวมกัน
   ถูกนับใหม่ตอน insert; `SidebarHost::conversations`), notice นับ conversation ("Archived 2 conversations", `notices::Counted`),
   และ `Gathering::shows` ให้ `App::scope_showing` เห็นข้อความเก่าของ conversation ใน list (เปิดจาก notification ไม่เปลี่ยน scope).
-  ไอคอนของแอปและ Overview ยังนับเป็นข้อความ. Mark as Read / Unread ของแถว (แถบของ reader, เมนู, ปุ่มของแถว, คีย์) ทำกับทั้ง conversation
-  ที่อยู่ที่เดียวกับแถว (`Gathering::marked_together`, `ReaderHost::whole_rows`) เพราะแถวอ่านว่าไม่อ่านจากทั้งหมดนั้น; Important
-  ก็เช่นกัน (ตัวบอกของแถว ของหัวเรื่องใน reader และปุ่ม: important ถ้ามีฉบับไหน important, Not Important เอาออกจากทุกฉบับ) —
-  ใน label ที่ reply ไม่ได้ติด label เดียวกัน ปุ่มจึงไม่เงียบ. Archive, Move to…, Snooze และ Mute ของแถวพาทั้ง conversation ออกจาก Inbox
-  แบบ Gmail (`MailStore::reach` ที่ `App::perform_on_rows` เรียก ทางเดียวของแถว การลาก และปุ่มของ notification: ข้อความของแถว
+  ไอคอนของแอปและ Overview ยังนับเป็นข้อความ. แถวไม่อ่าน ติดธง important หรือติด label เมื่อมีฉบับไหนของ conversation ที่อยู่ที่เดียวกับแถวเป็น
+  (`ReaderHost::whole_rows`) ปุ่มและคีย์ของแถวจึงกลับสิ่งที่แถวแสดงแบบ Gmail: สิ่งที่*จบ*เครื่องหมาย (Mark as Read, Unflag, Not Important, เอา label ออก)
+  ทำกับทุกฉบับ, สิ่งที่*เริ่ม* ทำเท่าที่ Gmail ทำ — Mark as Unread ที่ฉบับใหม่สุดที่มาถึงผู้ใช้ (ไม่ใช่ที่เขาเขียนเองหรือ draft เว้นแต่ไม่มี
+  ฉบับอื่น), ธงที่ฉบับใหม่สุด, Important และ label ที่ทุกฉบับยกเว้น draft (`MailStore::reach`). Archive, Move to…, Snooze และ Mute ของแถวพาทั้ง conversation ออกจาก Inbox
+  แบบ Gmail (`MailStore::reach` ที่ `App::perform_on_rows` เรียก ทางเดียวของแถว การลาก และปุ่มของ notification (`perform_on_rows_unseen`): ข้อความของแถว
   และฉบับของ conversation นั้นที่ยังอยู่ใน Inbox หรือ snooze ไว้ซึ่งจะกลับมา; Move รวมที่อยู่ใน mailbox ที่ย้ายออกด้วย) — archive จาก Sent
   หรือ label จึงไม่เงียบ, reply ของผู้ใช้ยังอยู่ใน Sent. Trash ทิ้งทั้ง conversation ที่อยู่ที่เดียวกับแถวแบบ Gmail รวม reply ใน Sent (ไม่เหลือ
-  แถวใน Sent) ยกเว้น draft ที่ยังเขียนอยู่; Junk ก็ทั้ง conversation ยกเว้นที่ผู้ใช้เขียนเอง. ฉบับที่ Ore ยังไม่มีไปที่เดียวกันเมื่อ server
-  ให้มา (ดู [conversation ที่เหลือจาก server](../sync/rest-of-conversation.md))
+  แถวใน Sent) ยกเว้น draft ที่ยังเขียนอยู่; Junk ก็ทั้ง conversation ยกเว้นที่ผู้ใช้เขียนเอง. Move to Inbox และ Not Junk พากลับทั้ง
+  conversation ที่อยู่ Trash หรือ Junk ด้วยกัน และใน account แบบ label ทุกฉบับที่เก็บไว้แบบ Gmail (จาก folder เฉพาะที่ list แสดง); Inbox
+  มีไว้สำหรับที่มาถึงผู้ใช้ ที่ผู้ใช้เขียนเองจึงอยู่ใน Sent หรือ Drafts หรือกลับไปที่นั่น ไม่เข้า Inbox เว้นแต่ส่งถึงตัวเอง (`brought_back`).
+  ฉบับที่ Ore ยังไม่มีไปที่เดียวกันเมื่อ server ให้มา (ดู [conversation ที่เหลือจาก server](../sync/rest-of-conversation.md))

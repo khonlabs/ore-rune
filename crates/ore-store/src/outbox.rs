@@ -41,7 +41,7 @@ pub(crate) struct Loaded {
 }
 
 /// Writes message `id`, `draft` stamped `stamp`, standing as `columns` say: the whole message the
-/// first time, where it stands after.
+/// first time, and after that where it stands and what it answers, which a server may name anew.
 fn message(
     tx: &Transaction<'_>,
     id: OutboxId,
@@ -56,8 +56,8 @@ fn message(
              enclosure, formatting, filed_as)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
              ?23)
-         ON CONFLICT (id) DO UPDATE SET sent = ?14, stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20,
-             filed_as = ?23",
+         ON CONFLICT (id) DO UPDATE SET in_reply_to = ?10, refs = ?11, sent = ?14, stage = ?16, due = ?17, tries = ?18,
+             error = ?19, maybe_sent = ?20, filed_as = ?23",
     )?
     .execute(params![
         id,

@@ -20,7 +20,12 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("pop-out", "panes/", "new-tab|t-1", "turning to a tab shows it at once"),
     AllowRow::new("pop-out", "-body/overview", "message-4", "a message takes the overview's place at once"),
     AllowRow::new("pop-out", "reader/reader-4", "message-4", "a message takes the last one's place at once"),
-    AllowRow::new("pop-out", "get-mail/", "newer mail", "mail got before its loader shows takes the glyph back at once"),
+    AllowRow::new(
+        "pop-out",
+        "get-mail/",
+        "newer mail",
+        "mail got before its loader shows takes the glyph back at once",
+    ),
     AllowRow::new(
         "pop-out",
         "-written-answer-",

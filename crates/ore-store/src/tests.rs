@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::formatting::{Line, Mark, Marked};
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
@@ -51,6 +52,12 @@ const UNDO: &[&str] = &[
     "DROP TABLE last_message;",
     "ALTER TABLE outbox DROP COLUMN filed_as; ALTER TABLE server_copy DROP COLUMN wording; \
      ALTER TABLE attachment DROP COLUMN given_name;",
+    "ALTER TABLE sync_progress ADD COLUMN caught_up INTEGER NOT NULL DEFAULT 0; \
+     UPDATE sync_progress SET caught_up = new_since IS NOT NULL; \
+     ALTER TABLE sync_progress DROP COLUMN new_since;",
+    "DROP TABLE last_mailbox;",
+    "DROP TABLE deed;",
+    "DROP TABLE stray;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -90,9 +97,12 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
         doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), *deletion)).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
+        strays: changes.strays().map(|(account, draft, since)| (account, draft.clone(), since)).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
         mutes: changes.messages().filter(|m| changes.muted(m.id)).map(|m| m.id).collect(),
+        deeds: changes.deeds().map(|(id, deed)| (id, deed.clone())).collect(),
+        last_mailbox: changes.last_mailbox(),
         last_message: changes.last_message(),
     }
 }
@@ -807,6 +817,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         received: Timestamp::from_second(1_796_428_800).unwrap(),
         flags: Flags::SEEN,
         message_id: Some(format!("<{name}@example.com>")),
+        original_message_id: None,
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
@@ -826,6 +837,7 @@ pub(crate) fn synced() -> MailStore {
     store.add_account(account(HOME), Vec::new()).unwrap();
     let listing = vec![
         RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("Trash"), MailboxRole::Trash, "Trash"),
         RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]),
     ];
     store.replace_mailboxes(HOME, listing).unwrap();
@@ -843,6 +855,13 @@ pub(crate) fn synced() -> MailStore {
     };
     store.apply_changes(HOME, folder).unwrap();
     store
+}
+
+/// Deletes `message` for good at `now`, thrown away first, as only what lies in Trash or Junk is.
+pub(crate) fn delete_forever(store: &mut MailStore, message: MessageId, now: Timestamp) {
+    for action in [Action::Trash, Action::DeleteForever] {
+        store.apply(&MailIntent::one(action, message), now).unwrap();
+    }
 }
 
 pub(crate) fn projects_scope() -> SyncScope {
@@ -884,7 +903,11 @@ fn what_a_server_no_longer_holds_leaves_nothing_behind() {
 
     let loaded = db.load().unwrap();
     assert!(loaded.messages.is_empty() && loaded.servers.is_empty(), "the folder took its mail along");
-    let account = Progress { cursor: Some(SyncCursor::new("A")), reached_end: true, caught_up: true };
+    let account = Progress {
+        cursor: Some(SyncCursor::new("A")),
+        reached_end: true,
+        new_since: Some(header("1", "INBOX").received),
+    };
     assert_eq!(loaded.progress, vec![(HOME, SyncScope::Account, account)], "the folder is read no more");
     for table in ["server_copy", "server_filed"] {
         assert_eq!(orphans(&db, table, "message"), 0, "{table}");
@@ -924,8 +947,28 @@ fn a_file_from_before_scopes_were_known_read_up_to_the_present_takes_none_as_rea
     assert_eq!(loaded.progress.len(), 2);
     for (_, scope, progress) in &loaded.progress {
         assert!(progress.cursor.is_some(), "{scope:?} read as far as it was");
-        assert!(!progress.caught_up, "{scope:?}: nothing already there passes for new mail");
+        assert!(!progress.has_caught_up(), "{scope:?}: nothing already there passes for new mail");
     }
+}
+
+#[test]
+fn a_file_from_before_ore_kept_since_when_mail_is_new_takes_its_newest_mail_for_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = synced();
+    let on = |date: &str| date.parse::<Timestamp>().unwrap();
+    let kept = Header { received: on("2020-01-01T09:00:00Z"), ..header("1", "INBOX") };
+    let scheduled = Header { received: on("2999-01-01T09:00:00Z"), ..header("2", "INBOX") };
+    store
+        .apply_changes(HOME, ChangeSet { upserts: vec![kept, scheduled], ..ChangeSet::new(SyncScope::Account) })
+        .unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 29);
+
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let new_since: Vec<_> = loaded.progress.iter().map(|(_, scope, read)| (scope, read.new_since)).collect();
+    let account = (&SyncScope::Account, Some(on("2020-01-01T09:00:00Z")));
+    assert_eq!(new_since, [account, (&projects_scope(), None)], "a scope never read to the present stays so");
 }
 
 #[test]
@@ -965,9 +1008,9 @@ fn an_accounts_filters_and_blocked_addresses_read_back_as_they_were_kept() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
     let mut store = store();
-    let filter = ore_core::Filter {
-        criteria: ore_core::filter::Criteria::from("news@example.com"),
-        actions: ore_core::filter::Actions { skip_inbox: true, label: Some(PROJECTS), ..Default::default() },
+    let filter = Filter {
+        criteria: Criteria::from("news@example.com"),
+        actions: Actions { skip_inbox: true, label: Some(PROJECTS), ..Actions::default() },
     };
     store.edit_account(HOME, AccountEdit::Filters(vec![filter])).unwrap();
     store.edit_account(HOME, AccountEdit::Blocked(vec!["spam@example.com".to_owned()])).unwrap();
@@ -1059,4 +1102,35 @@ fn the_last_id_given_outlives_its_message_in_the_file() {
     apply(&mut store, Action::DeleteForever, gone);
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().last_message, Some(gone));
+}
+
+#[test]
+fn the_last_id_given_outlives_its_mailbox_in_the_file() {
+    let mut store = store();
+    let mut db = Database::in_memory().unwrap();
+    assert_eq!(db.load().unwrap().last_mailbox, None, "none was given yet");
+    db.save(&store.take_changes()).unwrap();
+    store.remove_account(HOME).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().last_mailbox, Some(PROJECTS));
+}
+
+#[test]
+fn a_file_from_before_mailbox_ids_were_kept_goes_on_past_every_one_its_filters_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    let reopened = || {
+        as_left_by(&path, 30);
+        Database::open(&path).unwrap().load().unwrap().last_mailbox
+    };
+    assert_eq!(reopened(), Some(PROJECTS), "by the mailboxes there are");
+
+    let label = Some(MailboxId(40));
+    let filter =
+        Filter { criteria: Criteria::from("news@example.com"), actions: Actions { label, ..Actions::default() } };
+    store.edit_account(HOME, AccountEdit::Filters(vec![filter])).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    assert_eq!(reopened(), label, "by one that went, which a filter names still");
 }

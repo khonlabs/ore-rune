@@ -4,11 +4,15 @@ use ore_core::{Category, Change, Flags, Refile, RemoteMailboxId, SyncCursor, Tim
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message};
+use crate::google::testing::tokens;
+use crate::quota::testing::Stopwatch;
 
 /// What the store holds of the account, as far as reading goes: what it read, and how far.
 #[derive(Default)]
 struct Held {
     state: SyncState,
+    /// When the newest message it was ever given was received.
+    newest: Timestamp,
 }
 
 impl Held {
@@ -18,13 +22,17 @@ impl Held {
             self.state = SyncState::default();
         }
         self.state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
-        for gone in &changes.vanished {
+        for gone in changes.vanished.iter().chain(&changes.left_out) {
             self.state.known.remove(gone);
         }
         if let Some(cursor) = &changes.cursor {
             self.state.progress.cursor = Some(cursor.clone());
         }
         self.state.progress.reached_end |= changes.reached_end;
+        self.newest = changes.upserts.iter().map(|header| header.received).fold(self.newest, Timestamp::max);
+        if !changes.more() {
+            self.state.progress.new_since.get_or_insert(self.newest);
+        }
     }
 
     /// Reads on until Gmail has no more to say: each change set read.
@@ -128,6 +136,59 @@ fn a_first_read_stops_at_its_size_and_older_mail_is_read_back_after() {
     assert_eq!(held.cursor().history, 360);
 }
 
+/// Messages of Google's old chat, which Gmail keeps among the mail under a label of their own.
+#[test]
+fn chats_are_no_mail() {
+    let (gmail, ids) = filled(260);
+    let chat = |n: usize| {
+        let source = message("ploy@example.com", "Chat", &format!("chat-{n}@example.com"));
+        gmail.put(&source, &["CHAT"], at(60 * i64::try_from(n).unwrap() + 1))
+    };
+    (0..260).for_each(|n| drop(chat(n)));
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    assert_eq!(held.state.known.len(), FIRST_READ, "none counts for mail");
+    while !held.state.progress.reached_end {
+        let back = older(&api, &mut labels(&api), &held.state).unwrap();
+        held.take(&back);
+    }
+    assert!(ids.iter().all(|id| held.holds(id)) && held.state.known.len() == ids.len());
+
+    let said = chat(300);
+    let read = held.sync(&api);
+    assert!(read.iter().all(|changes| changes.upserts.is_empty()) && !held.holds(&said), "{read:?}");
+    gmail.forget_history();
+    let missed = chat(301);
+    held.sync(&api);
+    assert!(!held.holds(&missed));
+    let survey = surveying::survey(&api, &mut labels(&api), &held.state).unwrap();
+    assert_eq!((survey.lacking, survey.standings.len()), (Vec::new(), ids.len()));
+    let again = refetch(&api, &mut labels(&api), &[RemoteRef::new(said.as_str())]).unwrap();
+    assert_eq!(again.vanished.len(), 1, "one Ore took for mail goes");
+}
+
+/// Gmail names in its history more new messages than one batch lists, and has none of the newest.
+#[test]
+fn new_mail_gone_before_it_is_read_keeps_nothing_else_waiting() {
+    let (gmail, ids) = filled(3);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    let put = |n: usize| {
+        let source = message("ploy@example.com", "Late", &format!("late-{n}@example.com"));
+        gmail.put(&source, &["INBOX"], at(60 * i64::try_from(n).unwrap()))
+    };
+    let kept = put(100);
+    let gone: Vec<String> = (101..101 + 2 * BATCH).map(put).collect();
+    gmail.unsaid(|gmail| gone.iter().for_each(|id| gmail.delete(id)));
+    let read = held.sync(&api);
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert_eq!((references(&read[0]), read[0].vanished.len()), (vec![kept.as_str()], 0));
+    assert_eq!(read[0].came.as_deref(), Some(&[RemoteRef::new(kept.as_str())][..]));
+    assert_eq!(held.state.known.len(), ids.len() + 1);
+}
+
 #[test]
 fn mail_that_came_in_one_second_is_read_back_whole() {
     let gmail = Gmail::new();
@@ -195,6 +256,29 @@ fn labels_put_on_and_taken_off_again_change_a_message_by_what_they_left() {
     let refile = Refile::Labels { add: mailboxes(&["INBOX", "Label_1"]), remove: mailboxes(&["TRASH"]) };
     let change = Change { set: Flags::empty(), clear: Flags::SEEN, refile: Some(refile) };
     assert_eq!(read[0].changed, [(RemoteRef::new(ids[0].as_str()), change)]);
+}
+
+/// Some of the history's records name a message, and say nothing of what happened to it.
+#[test]
+fn a_message_the_history_only_names_is_read_whole_and_came_when_it_is_new() {
+    let (gmail, ids) = filled(210);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    let new = gmail.untold(|gmail| {
+        gmail.relabel(&ids[209], &["STARRED"], &["INBOX"]);
+        gmail.delete(&ids[208]);
+        gmail.relabel(&ids[0], &["STARRED"], &[]);
+        gmail.put(&message("a@example.com", "x", "new@y"), &["INBOX"], at(90_000))
+    });
+
+    let read = held.sync(&api);
+    let [changes] = &read[..] else { panic!("one read: {read:?}") };
+    let starred = &changes.upserts[0];
+    assert_eq!(references(changes), [ids[209].as_str(), ids[0].as_str(), new.as_str()]);
+    assert!(starred.flags.contains(Flags::FLAGGED) && starred.mailboxes.is_empty(), "as it is now: {starred:?}");
+    assert_eq!(changes.vanished, [RemoteRef::new(ids[208].as_str())]);
+    assert_eq!(changes.came, Some(vec![RemoteRef::new(new)]), "the first was there before Ore read the account");
 }
 
 #[test]
@@ -283,6 +367,7 @@ fn a_long_history_is_read_a_batch_at_a_time() {
     let read = held.sync(&api);
     assert_eq!(read.iter().map(|changes| changes.upserts.len()).collect::<Vec<_>>(), [50, 20]);
     assert!(read[0].more() && !read[1].more());
+    assert_eq!(read[0].all_since, None, "more that came is left");
     assert!(came.iter().all(|id| held.holds(id)));
 }
 
@@ -334,6 +419,7 @@ fn new_mail_is_listed_first_however_much_else_changed() {
     let read = held.sync(&api);
     assert_eq!(references(&read[0])[..2], [new[1].as_str(), new[0].as_str()], "the newest first");
     assert_eq!(read[0].came, Some(new.iter().map(|id| RemoteRef::new(id.as_str())).collect()));
+    assert_eq!((read[0].more(), read[0].all_since), (true, Some(Timestamp::UNIX_EPOCH)), "none that came is left");
     assert!(old.iter().all(|id| held.holds(id)));
     let listed: Vec<&str> = read.iter().flat_map(references).collect();
     assert_eq!(listed.len(), 202, "each once");
@@ -417,7 +503,8 @@ fn a_history_gmail_no_longer_keeps_leaves_what_ore_holds_and_reads_what_came_sin
     // What Ore holds first: each message as it stands, and none forgotten.
     let caught = &read[0];
     assert!(caught.upserts.is_empty() && caught.more());
-    assert_eq!(caught.vanished, [RemoteRef::new(ids[100].as_str())]);
+    assert_eq!(caught.left_out, [RemoteRef::new(ids[100].as_str())], "gone, or passed over");
+    assert!(caught.vanished.is_empty());
     assert_eq!(caught.placements.len(), 249);
     let first = RemoteRef::new(ids[50].as_str());
     assert!(caught.placements.contains(&(first.clone(), Vec::new())));
@@ -428,6 +515,9 @@ fn a_history_gmail_no_longer_keeps_leaves_what_ore_holds_and_reads_what_came_sin
     // Then what came, newest first, a batch at a time, and the history from there on.
     assert_eq!(read[1..].iter().map(|changes| changes.upserts.len()).collect::<Vec<_>>(), [50, 20, 0]);
     assert_eq!(references(&read[1])[0], came[69]);
+    let all_since: Vec<_> = read.iter().map(|changes| changes.all_since).collect();
+    let nothing_left = Some(Timestamp::UNIX_EPOCH);
+    assert_eq!(all_since, [None, Some(at(90_020)), nothing_left, nothing_left]);
     let said: HashSet<&RemoteRef> = read.iter().flat_map(|changes| changes.came.iter().flatten()).collect();
     assert!(came.iter().all(|id| held.holds(id) && said.contains(&RemoteRef::new(id.as_str()))));
     assert!(!held.holds(&ids[9]), "older mail is still to be read back");
@@ -478,6 +568,7 @@ fn mail_that_comes_while_a_long_gap_is_listed_comes_before_the_rest_of_it() {
     let now = sync(&api, &mut labels, &held.state).unwrap();
     held.take(&now);
     assert_eq!((references(&now), now.changed.len(), now.more()), (vec![late.as_str()], 1, true));
+    assert_eq!(now.all_since, Some(at(670)), "only what came before the batch is left");
     held.sync(&api);
     assert!(away.iter().all(|id| held.holds(id)), "and the rest of them after");
     assert_eq!(held.cursor().left, Left::Nothing);
@@ -604,17 +695,34 @@ fn a_message_is_read_whole_from_its_source() {
 }
 
 #[test]
+fn a_message_opened_never_waits_for_the_mail_ore_is_reading() {
+    let (gmail, ids) = filled(FIRST_READ);
+    let stopwatch = Stopwatch::new();
+    let api = Api::new(gmail.clone(), tokens(gmail.clone()), stopwatch.clone());
+    let mut held = Held::default();
+    held.sync(&api);
+    let waits = stopwatch.waits().len();
+    assert!(waits > 0, "the first read takes more than a minute's quota");
+    source(&api, &RemoteRef::new(ids[0].as_str())).unwrap();
+    gmail.put(&message("a@example.com", "x", "new@x"), &["INBOX"], at(90_000));
+    held.sync(&api);
+    assert_eq!(stopwatch.waits().len(), waits, "nor does new mail");
+}
+
+#[test]
 fn headers_are_read_in_batches() {
     let (gmail, _) = filled(45);
     let mut held = Held::default();
     held.sync(&api(&gmail));
     let urls: Vec<String> = gmail.asked().iter().map(|request| request.url.clone()).collect();
     assert!(urls[0].ends_with("/profile?fields=historyId"));
-    assert!(urls[1].contains("/messages?includeSpamTrash=true&maxResults=500"));
+    // The chats among it, to pass over; then all of it.
+    assert!(urls[1].contains("/messages?includeSpamTrash=true&maxResults=500&labelIds=CHAT"));
+    assert!(urls[2].contains("/messages?includeSpamTrash=true&maxResults=500"));
     // 45 headers, at most 20 a batch; then the labels, to file them by.
-    assert_eq!(urls[2..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
-    assert!(urls[5].ends_with("/labels"));
-    assert_eq!(urls.len(), 6);
+    assert_eq!(urls[3..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
+    assert!(urls[6].ends_with("/labels"));
+    assert_eq!(urls.len(), 7);
 }
 
 #[test]

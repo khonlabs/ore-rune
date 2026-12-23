@@ -10,7 +10,7 @@ pub(crate) mod room;
 mod unopened;
 mod view;
 
-pub(crate) use keys::{on_key, shortcuts};
+pub(crate) use keys::{asking, on_key, shortcuts};
 pub(crate) use menus::{MenuBar, bar as menu_bar};
 pub(crate) use room::settle as settle_sidebar;
 pub(crate) use view::view;

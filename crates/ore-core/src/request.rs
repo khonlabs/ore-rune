@@ -59,6 +59,14 @@ impl Stage {
         }
     }
 
+    /// Whether a try whose answer never came may have done it: nothing told Ore that it didn't.
+    pub fn may_be_done(&self) -> bool {
+        match self {
+            Self::Due { tries, .. } => *tries > 0,
+            Self::Asked { tries, .. } => *tries > 1,
+        }
+    }
+
     /// The stage one saved in this one is in when Ore opens again: a try that was on its way when
     /// Ore closed is asked again at once, as a retry, since it may have reached the server.
     pub fn reopened(self) -> Self {

@@ -15,8 +15,12 @@ fn pane(workspace: &Workspace, shows: Shows) -> PaneId {
 #[test]
 fn the_tabs_come_back_as_they_were_left() {
     let flagged = Place { scope: Scope::Flagged, ..Place::default() };
-    let reading =
-        Place { scope: Scope::Mailbox(MailboxId(7)), selection: Selection::One(MessageId(42)), ..Place::default() };
+    let reading = Place {
+        scope: Scope::Mailbox(MailboxId(7)),
+        selection: Selection::One(MessageId(42)),
+        conversation: OpenConversation::taken_up([(MessageId(41), false), (MessageId(42), true)]),
+        ..Place::default()
+    };
     let mut workspace = Workspace::default();
     workspace.open(Shows::Chat);
     workspace.minimize(pane(&workspace, Shows::List));
@@ -43,10 +47,18 @@ fn every_scope_and_pane_reads_back_by_its_name() {
 #[test]
 fn what_another_ore_kept_is_left_out_and_a_tab_of_nothing_else_is_on_the_mail() {
     let unknown = PaneKept { shows: "hologram".to_owned(), share: 2.0, minimized: false };
-    let tab = TabKept { panes: vec![unknown], scope: "moon".to_owned(), open: None };
+    let tab = TabKept { panes: vec![unknown], scope: "moon".to_owned(), open: None, met: Vec::new() };
     let restored = KeptWorkspace { tabs: vec![tab], shown: 9 }.restored();
     assert_eq!(laid(&restored), [[(Shows::List, Stand::Open), (Shows::Page, Stand::Open)]]);
     assert_eq!(restored.tab().left().scope, Scope::AllInboxes);
+}
+
+#[test]
+fn a_tab_kept_without_what_the_person_knew_of_its_conversation_still_opens_it() {
+    let kept = |open| TabKept { panes: Vec::new(), scope: "flagged".to_owned(), open, met: Vec::new() };
+    let mut written = kept(Some(42)).to_prefs_value().unwrap();
+    written.as_object_mut().unwrap().retain(|(name, _)| name != "met");
+    assert_eq!(TabKept::from_prefs_value(&written), Some(kept(Some(42))));
 }
 
 #[test]

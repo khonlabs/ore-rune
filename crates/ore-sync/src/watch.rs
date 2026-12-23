@@ -5,7 +5,8 @@
 //!
 //! A server that never says so unasked (Gmail, Outlook, to an app with no address on the web) is
 //! asked instead, every so often ([`ask_on`]): closely while the person is at Ore, where a change
-//! they made elsewhere is one they look for, and at ease while they aren't ([`Pace`]).
+//! they made elsewhere is one they look for, and at ease while they aren't ([`Pace`]). One that
+//! says some of it unasked (Gmail, over IMAP) is waited on and asked by turns.
 //!
 //! A watch runs on a thread of its own for as long as it can: until the server or the connection
 //! fails, or the app stops it ([`WatchHandle`]). Stopping hangs up whatever the watch waits on, so
@@ -49,11 +50,6 @@ impl Pace {
     pub const fn every(wait: Duration) -> Self {
         Self(wait)
     }
-
-    /// How long it waits between questions.
-    pub(crate) fn wait(self) -> Duration {
-        self.0
-    }
 }
 
 /// What holds a watch, from any thread: stops it, and sets how often it asks. Each clone holds the
@@ -74,19 +70,28 @@ struct Held {
 
 /// Where a watch stands.
 enum Phase {
-    /// It goes on, waiting on nothing it can be hung up from.
-    Going,
-    /// It goes on, and is to ask its server at once.
-    Wanted,
-    /// It goes on, waiting on what this hangs up.
-    Waiting(HangUp),
+    /// It goes on: when it is to ask its server next, and what hangs up what it waits on, when that
+    /// can be.
+    Going {
+        ask: Ask,
+        hang_up: Option<HangUp>,
+    },
     Stopped,
+}
+
+/// When a watch that asks its server is to ask it next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+    /// Once it has waited as long as its pace has it wait.
+    InTurn,
+    AtOnce,
 }
 
 impl WatchHandle {
     /// What holds a watch yet to start, which asks at `pace`.
     pub fn new(pace: Pace) -> Self {
-        Self(Arc::new(Shared { held: Mutex::new(Held { phase: Phase::Going, pace }), turned: Condvar::new() }))
+        let phase = Phase::Going { ask: Ask::InTurn, hang_up: None };
+        Self(Arc::new(Shared { held: Mutex::new(Held { phase, pace }), turned: Condvar::new() }))
     }
 
     /// Stops the watch: what it waits on is hung up now, and it ends.
@@ -94,7 +99,7 @@ impl WatchHandle {
         let phase = mem::replace(&mut self.lock().phase, Phase::Stopped);
         self.0.turned.notify_all();
         // Hung up once let go of, so that the hang-up never waits on a watch looking meanwhile.
-        if let Phase::Waiting(hang_up) = phase {
+        if let Phase::Going { hang_up: Some(hang_up), .. } = phase {
             hang_up.hang_up();
         }
     }
@@ -103,8 +108,8 @@ impl WatchHandle {
         matches!(self.lock().phase, Phase::Stopped)
     }
 
-    /// Has the watch ask at `pace` from now on: at once, when that is closer than before. One its
-    /// server tells unasked goes on as it was.
+    /// Has the watch ask at `pace` from now on: at once, when that is closer than before. One that
+    /// asks nothing, its server telling it unasked, goes on as it was.
     pub fn set_pace(&self, pace: Pace) {
         let mut held = self.lock();
         let closer = pace < held.pace;
@@ -115,46 +120,69 @@ impl WatchHandle {
         }
     }
 
-    /// How often the watch asks where it has to, now.
-    pub(crate) fn pace(&self) -> Pace {
-        self.lock().pace
-    }
-
     /// Ends the watch's wait with `hang_up` once it is stopped, in place of any before: at once,
     /// when it is stopped already.
     pub fn hang_up_with(&self, hang_up: HangUp) {
         let mut held = self.lock();
-        if let Phase::Stopped = held.phase {
-            drop(held);
-            hang_up.hang_up();
-        } else {
-            held.phase = Phase::Waiting(hang_up);
+        match &mut held.phase {
+            Phase::Going { hang_up: before, .. } => *before = Some(hang_up),
+            Phase::Stopped => {
+                drop(held);
+                hang_up.hang_up();
+            }
         }
     }
 
     /// Has a watch that asks its server do so at once.
     pub(crate) fn want(&self) {
-        let mut held = self.lock();
-        if let Phase::Going = held.phase {
-            held.phase = Phase::Wanted;
+        if let Phase::Going { ask, .. } = &mut self.lock().phase {
+            *ask = Ask::AtOnce;
             self.0.turned.notify_all();
         }
+    }
+
+    /// How much longer a watch that has waited `waited` since it last asked its server is to wait
+    /// before it asks again: none when it is to ask now, or is stopped.
+    pub(crate) fn left(&self, waited: Duration) -> Option<Duration> {
+        let held = self.lock();
+        let Pace(wait) = held.pace;
+        match held.phase {
+            Phase::Going { ask: Ask::InTurn, .. } => wait.checked_sub(waited).filter(|left| !left.is_zero()),
+            Phase::Going { ask: Ask::AtOnce, .. } | Phase::Stopped => None,
+        }
+    }
+
+    /// The watch asks its server now, and next in its turn. False when it is stopped, and is to ask
+    /// nothing more.
+    pub(crate) fn ask(&self) -> bool {
+        self.lock().ask()
     }
 
     /// Waits until the watch is to ask its server again. False once it is stopped instead.
     pub(crate) fn wait(&self) -> bool {
         let held = self.lock();
         let Pace(wait) = held.pace;
-        let going = |held: &mut Held| matches!(held.phase, Phase::Going);
-        let (mut held, _) = self.0.turned.wait_timeout_while(held, wait, going).unwrap_or_else(PoisonError::into_inner);
-        if let Phase::Wanted = held.phase {
-            held.phase = Phase::Going;
-        }
-        !matches!(held.phase, Phase::Stopped)
+        let in_turn = |held: &mut Held| matches!(held.phase, Phase::Going { ask: Ask::InTurn, .. });
+        let (mut held, _) =
+            self.0.turned.wait_timeout_while(held, wait, in_turn).unwrap_or_else(PoisonError::into_inner);
+        held.ask()
     }
 
     fn lock(&self) -> MutexGuard<'_, Held> {
         self.0.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Held {
+    /// The watch asks now, and next in its turn, unless it is stopped.
+    fn ask(&mut self) -> bool {
+        match &mut self.phase {
+            Phase::Going { ask, .. } => {
+                *ask = Ask::InTurn;
+                true
+            }
+            Phase::Stopped => false,
+        }
     }
 }
 

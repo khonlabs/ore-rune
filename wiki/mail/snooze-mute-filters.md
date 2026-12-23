@@ -17,11 +17,16 @@ sources:
   Tomorrow (08:00) / This weekend (เสาร์ 08:00, ไม่แสดงวันเสาร์-อาทิตย์) / Next week (จันทร์ 08:00) จาก `later::Snooze::offered`
   แต่ละอันบอกเวลา. เปิดได้จากปุ่มนาฬิกาบนแถบของ reader, คีย์ `b`, submenu ใน context menu และปุ่มนาฬิกาของแถว
   (`MessageListHost::open_snooze_menu` → `reader::open_snooze_menu`, เมนูเปิดใต้ปุ่ม). Snooze = Archive บน server + เวลาในเครื่อง
-  (`MailStore::snoozes`); triage อื่นล้างเวลานั้น และ server บอกว่ามันกลับเข้า Inbox แล้ว (ย้ายจากที่อื่น) ก็ล้างเช่นกัน
-  (`end_snooze_if_back` ใน `show_server_state`); Archive/Snooze ไม่แตะเมลของผู้ใช้ใน Sent/Drafts; Undo / ⌘Z คืนทั้งที่และเวลา
+  (`MailStore::snoozes`); triage อื่นล้างเวลานั้น และ server บอกว่ามันกลับเข้า Inbox หรือถูกทิ้งแล้ว (ทำจากที่อื่น) ก็ล้างเช่นกัน
+  (`end_snooze_if_filed` ใน `show_server_state`; ปลุกไปก่อนที่ server จะบอก → [ถูกทิ้งที่อื่น](../sync/requests.md) ไม่พากลับมา);
+  Archive/Snooze ไม่แตะเมลของผู้ใช้ใน Sent/Drafts เว้นแต่มันอยู่ใน Inbox ด้วยหรือ snooze ออกมาจากที่นั่น เช่นที่ส่งถึงตัวเอง
+  (`is_own_outside_inbox`); Undo / ⌘Z คืนทั้งที่และเวลา
   (`Undo::snoozes`; เมลที่ย้ายไปที่อื่นแล้วอยู่ที่เดิม และเวลาก็คงอยู่). เมลที่ snooze อยู่ใน
   `Scope::Snoozed` (sidebar: Snoozed ใต้ Flagged). ถึงเวลา `App::poll_snoozes` (wake `SNOOZE_DUE`) เรียก
-  `MailStore::wake_snoozed`: กลับ Inbox แบบยังไม่อ่าน; ปิด Ore ไว้ก็กลับทันทีที่เปิด. Trash/Junk ไม่มี Snooze
+  `MailStore::wake_snoozed`: กลับ Inbox โดยฉบับใหม่สุดของ conversation ที่กลับมาฉบับเดียวเป็นยังไม่อ่าน (เปิดอยู่ใน Snoozed ก็ปิด
+  ไม่เปิดฉบับถัดไปแทน); ปิด Ore ไว้ก็กลับทันทีที่เปิด. คนอื่นเขียนมาใน conversation ที่ snooze (มาถึงใน Inbox: `ore_sync` เรียก
+  `wake_answered` หลัง mute และ filter) → ที่เหลือกลับมาทันทีอย่างที่ผู้ใช้ทิ้งไว้ อ่านแล้วก็ยังอ่านแล้ว. กลับมาก่อนเวลาไม่ว่าทางไหน (คำตอบ, ย้ายกลับหรือทิ้ง
+  ที่อื่น) snooze ที่รอทำกับ[ฉบับที่เหลือจาก server](../sync/rest-of-conversation.md) ก็จบด้วย (`forget_snoozed`) ไม่งั้นฉบับเก่าที่เพิ่งมาถูกซ่อนไว้ฉบับเดียว. Trash/Junk ไม่มี Snooze
 - **Important (`Action::MarkImportant`, `store/importance`, `triage::Command::MarkImportant`)** — แบบ Gmail: เมล important
   เมื่อมี label ที่ role เป็น `MailboxRole::Important` ของ account (`MailStore::importance` → `None` เมื่อ account ไม่มี เช่น IMAP folder);
   แถวในรายการมีตัวบอก (`message-{id}-important`, filled เมื่อ important, โผล่ตอนชี้เมื่อไม่) กดสลับได้ (`RowAct::ToggleImportant`:
@@ -42,7 +47,7 @@ sources:
   Mark read → Star → label (Labels: `Action::Labels`, Folders: `Action::Move` ซึ่งออกจาก Inbox อยู่แล้ว) → Trash หรือ Archive.
   `ore_sync` เรียก `MailStore::apply_filters` หลัง `keep_muted_out`: เฉพาะเมลที่ *มาถึง* (`Applied::arrived`) ใน Inbox — การอ่าน
   ครั้งแรกหรืออ่านย้อนหลังไม่โดน (Gmail ใช้ filter กับเมลใหม่เท่านั้น); ผู้ส่งที่ถูก block → `MarkJunk`, ไม่งั้นรวม action ของทุก
-  filter ที่เจอ (ใช้ preview แทน body); action ที่ทำไม่ได้ (label ที่หายไป) ข้าม; เมลที่ออกจาก Inbox หรือถูกอ่านแล้วไม่นับเป็นเมลใหม่.
+  filter ที่เจอ (ใช้ preview แทน body); action ที่ทำไม่ได้ (label ที่หายไป) ข้าม โดย Settings บอกที่ filter นั้นว่า label หายไปแล้ว; เมลที่ออกจาก Inbox หรือถูกอ่านแล้วไม่นับเป็นเมลใหม่.
   `filter_existing` = "Also apply" กับเมลของ account ที่มีอยู่ (ยกเว้น Trash/Junk) → `Notice::Done`. Reader: เมนู ⋮ ของเมลที่ไม่ใช่
   ของผู้ใช้เอง มี Filter Messages Like This (`ReaderHost::filter_like` → Settings เปิดหน้าของ account พร้อม filter ใหม่
   `Criteria::from(ผู้ส่ง)`, `Settings::new_filter`) และ Block / Unblock "ชื่อ" (`ReaderHost::block_sender` → `Notice::Done`); เมลจาก

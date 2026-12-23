@@ -75,8 +75,12 @@ pub enum Code {
     Limit,
     /// What was named doesn't exist (NONEXISTENT, TRYCREATE).
     NonExistent,
-    /// The account is out of space (OVERQUOTA).
+    /// The account is out of space (OVERQUOTA), or, as Gmail says it, of what it lets one ask.
     OverQuota,
+    /// The server asks to be asked less (THROTTLED, Gmail's own).
+    Throttled,
+    /// The server failed at a bug of its own (SERVERBUG).
+    ServerBug,
     /// Any other code, its name in capitals.
     Other(String),
 }
@@ -393,6 +397,8 @@ fn known(cursor: &mut Cursor<'_>, name: &str) -> Result<Code, Error> {
         "LIMIT" => Code::Limit,
         "NONEXISTENT" | "TRYCREATE" => Code::NonExistent,
         "OVERQUOTA" => Code::OverQuota,
+        "THROTTLED" => Code::Throttled,
+        "SERVERBUG" => Code::ServerBug,
         _ => Code::Other(name.to_owned()),
     })
 }

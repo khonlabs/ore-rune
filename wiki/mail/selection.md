@@ -9,13 +9,13 @@ sources:
 # เลือกเมล (`ore_core::selection`, `message-list`, `reader/several`, `reader/menu`)
 
 แถวที่เลือกเป็น state machine ใน `ore-core` (ไม่รู้จัก UI): `Selection` = `None` | `Closed(id)` (ไม่มีอะไรเลือก แต่จำที่ของ
-ข้อความที่เพิ่งปิด) | `One(id)` (เปิดใน reader) | `Several { messages, anchor, focus }`; `step(&mut Selection, Event, rows) -> Effect` อ่าน event เทียบกับแถวที่ list แสดง
-(`message_list::rows`) แบบ list ของระบบ
+ข้อความที่เพิ่งปิด) | `One(id)` (เปิดใน reader) | `Several { messages, anchor, focus }`; `step(&mut Selection, Event, &Rows) -> Effect` อ่าน event เทียบกับแถวที่ list แสดง
+(`message_list::chosen_rows`) แบบ list ของระบบ
 
 - **Event** — `Choose` (คลิก) · `Toggle` (⌘-คลิก: เพิ่มหรือเอาออก แล้วเป็น anchor) · `ExtendTo` (⇧-คลิก: วาดช่วงจาก anchor
   ใหม่แทนช่วงเดิม แต่คงแถวที่ ⌘ เลือกไว้) · `Step(±1)` (↑/↓; จากหลายแถวไปใต้แถวล่างสุดหรือเหนือแถวบนสุด) · `ExtendBy(±1)`
-  (⇧↑/⇧↓ ขยับปลายช่วง) · `All` (⌘A) · `These` (undo เลือกสิ่งที่เอาคืนมา) · `Changed { fallback }` (หลังการเปลี่ยน: ทิ้งที่ออกจาก
-  list ไม่เหลือก็ไป fallback) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด) ·
+  (⇧↑/⇧↓ ขยับปลายช่วง) · `All` (⌘A) · `These` (undo เลือกสิ่งที่เอาคืนมา) · `Changed { stood, cause }` (หลังเมลเปลี่ยน: ทิ้งที่ออกจาก
+  list; ไม่เหลือเลยก็ดูข้อถัดไป) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด) ·
   `Close` (Escape: ปิดข้อความที่เปิด หรือปล่อยหลายแถวโดยจำปลายช่วงที่ ⇧ วาดล่าสุด) · `Clear` (เปิด scope อื่น)
 - **คีย์ของ Gmail ที่ check แถวโดยไม่เปิด** — `Check` (x: แถวที่ keyboard อยู่เข้าหรือออก, ข้อความที่เปิดเป็นอันแรก; เอาอันสุดท้ายออก →
   `Closed` ที่แถวนั้น) · `Cursor(±1)` (j/k: ขณะ `Several` ขยับ `focus` โดยคงที่ check ไว้ ไม่งั้นเป็น `Step`) · `Pick(ids)` (* ตามด้วย
@@ -24,14 +24,28 @@ sources:
   `Several` ซึ่ง list ขีดขอบ 1 pt (`row.rs`, `CURSOR_OUTLINE`); `message_list::{check, move_on, open, pick}` (`checking.rs`)
 - **ที่ที่ปิดไว้** — `Closed(id)` เป็นสถานะของตัวเอง ไม่ใช่ `None` + `Option`: ไม่มีอะไรเลือก (`is_empty`, `open`, `contains`
   ตอบแบบ `None`, reader ไม่แสดง) แต่ ↑/↓ ไปต่อจากที่นั้นเหมือนข้อความยังเปิด (⇧↑/⇧↓ เริ่มช่วงใหม่ที่แถวถัดไป), ⌘-คลิกข้อความที่เปิด
-  ก็ปิดแบบเดียวกัน; `Changed` คงที่ไว้ถ้าแถวยังอยู่ ไม่งั้นย้ายไป fallback (ยังปิดอยู่ ไม่เปิดให้เอง), `Clear` ลืมมัน
+  ก็ปิดแบบเดียวกัน; `Changed` คงที่ไว้ถ้าแถวยังอยู่ ไม่งั้นย้ายไปแถวถัดไป (ยังปิดอยู่ ไม่เปิดให้เอง), `Clear` ลืมมัน
+- **ที่ของข้อความที่ list ไม่แสดงแล้ว** — ข้อความที่เปิดคงเปิดแม้แถวของมันหายไป (ค้น `is:unread` แล้วเปิด = อ่าน จึงไม่ตรงคำค้นอีก;
+  ย้ายจากเครื่องอื่น) และ ↑/↓/j/k, แถวที่ไปต่อเมื่อเก็บมัน, ด้านที่ข้อความใหม่เข้ามา และการดึงล่วงหน้าข้าง ๆ ไปต่อจากที่ที่แถวของมันควรอยู่:
+  `Rows { rows, gap }` ถือ `gap` = จำนวนแถวเหนือที่นั้น. ที่นั้นคำนวณใหม่ทุกครั้งจากวันที่ของข้อความ (`Gathering::gap_for`; ทุก list
+  เรียงใหม่สุดก่อน, conversation ใช้ฉบับใหม่สุดที่ scope แสดง) ไม่ได้จำไว้ จึงถูกแม้มีเมลใหม่แทรกหรือเปิด Ore ใหม่; ข้อความที่หายจาก store
+  ไม่มีที่
 - **Effect** — `None` (ข้อความชุดเดิม แม้ anchor หรือ focus ขยับ) | `Left` | `Opened(id)`; `App::choose_quietly`
   (`app/choosing`) เป็นที่เดียวที่รัน `step`: `Left` → `Reader::leave`, `Opened` → `Reader::open(Arrival::between(…))`;
-  `App::choose` ใช้มันแล้ว mark read เมลที่เปิด — undo ใช้ `choose_quietly` จึงไม่ mark read, ⌘-คลิกข้อความที่สองไม่เปิด
+  `App::choose` ใช้มันแล้ว mark read เมลที่เปิด (เลือกฉบับที่เปิดอยู่ซ้ำก็อ่านอีกครั้ง; ที่เข้ามาหลังเปิดอ่านเมื่อผู้ใช้เห็น ดู
+  [Conversation](conversation.md)) — undo ใช้ `choose_quietly` จึงไม่ mark read, ⌘-คลิกข้อความที่สองไม่เปิด
   อะไร (`Left`) จึงไม่ mark read
-- **fallback** — `Selection::fallback(rows)`: แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุดด้านบน;
-  `perform` หาไว้ก่อน apply แล้วส่ง `Changed { fallback }` — archive หลายข้อความแล้วแถวใต้มันเปิดต่อ; ถ้า list ยังแสดงที่เหลือของ
-  conversation ที่เปิด (ทิ้งข้อความที่เปิดฉบับเดียวจาก ⋮ ของมัน) แถวนั้นเปิดต่อแทน (`message_list::row_of`)
+- **ไปต่อที่ไหน** — `Selection::stood(&rows) -> Stood { listed, next }`: `next` = แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุด
+  ด้านบน. `App::stood()` หาไว้ก่อนเมลเปลี่ยน แล้ว `App::follow_change(stood, cause)` ส่ง `Changed`; ถ้า list ยังแสดงที่เหลือของ
+  conversation ที่เปิด (ทิ้งข้อความที่เปิดฉบับเดียวจาก ⋮ ของมัน) ก็ไปแถวนั้นแทน (`message_list::row_of`)
+- **เปิดต่อให้เองเมื่อไร** — เปิด = อ่าน และเมลที่อ่านแล้วหายจากสิ่งที่รอผู้ใช้ทุกเครื่อง Ore จึงเปิดฉบับถัดไปเฉพาะเมื่อผู้ใช้จบกับฉบับที่เปิดอยู่
+  ด้วยมือในหน้าต่าง (`Cause`):
+  - `Filed` (เก็บหรือลบฉบับที่เปิด) → เปิด `next` แม้ list ไม่ได้แสดงมันอยู่ก่อน
+  - `Marked` (ทำอย่างอื่นกับ conversation ที่เปิด: ธง, label, อ่าน) → เปิด `next` เฉพาะเมื่อมันทำให้แถวออกจาก list (เอาธงออกใน Flagged);
+    ฉบับที่ list ไม่ได้แสดงอยู่ก่อนคงเปิด
+  - `Elsewhere` (ปุ่มของ notification, snooze ถึงเวลา, filter ที่สั่งจาก Settings, account ที่เอาออก, draft ที่ส่งหรือทิ้งจาก composer,
+    ปุ่มของแถวอื่น) → `Closed(next)`: จำที่ไว้ ไม่เปิดอะไร
+  - `Several` → `Closed(next)` เสมอ แบบ Gmail ที่กลับไปที่ list เมื่อทำกับแถวที่ check ไว้: ผู้ใช้ไม่ได้เปิดอ่านอะไรอยู่ จึงไม่มีอะไรให้อ่านต่อ
 - **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ pane `Page` แสดง **overview** แทน (ดู
   Overview). pane ของ list ไม่ขยับเมื่อเลือกหรือเลิกเลือก (Escape, ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น, ข้อความสุดท้ายออกจาก list)
   และคง scroll กับ focus ของช่องค้นหา; reader ขึ้นทันที ส่วน overview จางกลับเข้ามา (`Transition::opacity`). scene: `browsing`,

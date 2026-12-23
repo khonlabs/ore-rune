@@ -3,7 +3,8 @@
 //! closed and sent once it opens if that time passed meanwhile. A try that fails for a reason that
 //! passes (no connection, a server busy or down) is made again, later each time, or as soon as the
 //! way to the server opens again; a message refused for good, or lost on its way with no word of
-//! whether it arrived, waits for the person to send it again, change it or throw it away.
+//! whether it arrived, waits for the person to send it again, change it or throw it away. Word may
+//! come yet: once its server lists the copy it keeps in Sent, the message went.
 //!
 //! What each message goes through is one state machine, [`step`]: the store keeps each message
 //! with its [`Phase`], and the app does what each step returns.
@@ -15,7 +16,7 @@
 use jiff::Timestamp;
 
 use crate::retry::wait_after;
-use crate::{AccountId, Draft, MessageId, OutboxId, RemoteRef, Stage, Stamp};
+use crate::{Account, AccountId, Draft, MessageId, OutboxId, RemoteRef, Stage, Stamp};
 
 /// What an interrupted try is said to have run into, when Ore opens again.
 const CLOSED_WHILE_SENDING: &str = "Ore closed before the server answered.";
@@ -38,6 +39,11 @@ impl Queued {
     /// The account it goes from.
     pub fn account(&self) -> AccountId {
         self.draft.account
+    }
+
+    /// The Message-ID each try hands it over with, from `account`, its own.
+    pub fn message_id(&self, account: &Account) -> String {
+        self.stamp.message_id(&account.sender(&self.draft.from).email)
     }
 }
 
@@ -168,6 +174,9 @@ pub enum Event {
     Tick(Timestamp),
     /// The server took it.
     Sent,
+    /// Its server lists the copy it keeps of it in Sent: it went, whatever was said to its tries, or
+    /// never was.
+    Found,
     /// The person says it arrived after all, in a try whose answer never came.
     Arrived,
     /// The try failed at this time.
@@ -223,6 +232,7 @@ pub fn step(phase: &mut Phase, event: Event) -> Effect {
             Failure::Uncertain(error) => Phase::Unsent { tries, error, maybe_sent: true },
         },
         (Phase::Sending { .. }, Event::Sent)
+        | (Phase::Sending { .. } | Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Found)
         | (Phase::Retrying { maybe_sent: true, .. } | Phase::Unsent { maybe_sent: true, .. }, Event::Arrived) => {
             return Effect::Delivered;
         }

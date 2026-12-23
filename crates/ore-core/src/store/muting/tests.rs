@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::sync::tests::{HOME, at, header, inbox, mailbox, named, store, upserts};
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 use crate::{Address, Header, Scope};
 
 /// A message its server calls `remote` in HOME's Inbox, answering `answers` when it does, written
@@ -150,6 +150,6 @@ fn mutes_are_saved_and_go_with_their_message() {
     let mut restored = MailStore::restore(saved(&whole.take_changes())).unwrap();
     assert!(restored.is_muted(one));
 
-    restored.apply(&MailIntent::one(Action::DeleteForever, one), at(70)).unwrap();
+    delete_forever(&mut restored, &[one], at(70));
     assert!(restored.mutes.is_empty(), "gone with it");
 }

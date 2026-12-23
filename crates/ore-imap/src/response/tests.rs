@@ -187,6 +187,8 @@ fn a_status_says_how_a_mailbox_stands() {
     );
     let said_little = Status { name: b"Junk".to_vec(), messages: Some(0), ..Status::default() };
     assert_eq!(untagged("* STATUS Junk (MESSAGES 0) \r\n"), Data::Status(said_little));
+    let said_nothing = Status { name: b"Archive".to_vec(), ..Status::default() };
+    assert_eq!(untagged("* STATUS Archive ()\r\n"), Data::Status(said_nothing));
 }
 
 #[test]

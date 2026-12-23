@@ -55,6 +55,20 @@ impl Summary {
         }
     }
 
+    /// Calls each message as `now` calls it.
+    pub(crate) fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
+        if let Self::Gathering { open, .. } = self {
+            *open = now(*open);
+        }
+        match self {
+            Self::Gathering { of: Summed::Message(message), .. }
+            | Self::Asking { of: Summed::Message(message), .. }
+            | Self::Shown { of: Summed::Message(message), .. }
+            | Self::Failed { of: Summed::Message(message), .. } => *message = now(*message),
+            _ => {}
+        }
+    }
+
     fn is_coming(&self) -> bool {
         matches!(self, Self::Gathering { .. } | Self::Asking { .. })
     }

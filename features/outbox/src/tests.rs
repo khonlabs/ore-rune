@@ -48,7 +48,7 @@ impl OutboxHost for Host {
     }
 
     fn mark_sent(&mut self, id: OutboxId) {
-        self.store.arrived(id, "one@home.example".to_owned()).expect("filed in Sent");
+        self.store.arrived(id).expect("filed in Sent");
     }
 
     fn show_sent(&mut self, account: AccountId) {

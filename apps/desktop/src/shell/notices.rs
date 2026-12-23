@@ -52,11 +52,23 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
         Notice::Changed { .. } | Notice::Sending { .. } | Notice::Done(_) => "status",
         Notice::Problem(_) => "alert",
     };
-    let mut line = row().w_full().gap(space::SM).center_y();
+    let mut line = row()
+        .key(format!("notice-{id}"))
+        .role(role)
+        .label(said.to_owned())
+        .max_w(MAX_WIDTH)
+        .pl(space::MD)
+        .pr(space::SM)
+        .py(space::SM)
+        .gap(space::SM)
+        .center_y()
+        .radius(k.radius.md)
+        .fill(c.layer_01);
     if let Notice::Problem(_) = notice {
         line = line.child(icon(k.glyph.circle_x, 16.0).color(c.danger.fg).a11y_hidden());
     }
-    line = line.child(text(said.to_owned()).font(k.ty.ui).color(c.text_base).wrap().grow(1.0).shrink());
+    let said = text(said.to_owned()).key(format!("notice-{id}-said")).font(k.ty.ui).color(c.text_base);
+    line = line.child(said.wrap().shrink());
     if let Some(change) = notice.change() {
         let mut undo = Button::new("Undo")
             .variant(ButtonVariant::Ghost)
@@ -77,18 +89,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
         .on_press(move |s: &mut App, tx: &mut Tx| s.dismiss_notice(id, tx.clock()));
     line = line.child(close.build(k).key(format!("notice-{id}-close")));
 
-    let surface = row()
-        .key(format!("notice-{id}"))
-        .role(role)
-        .label(said.to_owned())
-        .max_w(MAX_WIDTH)
-        .pl(space::MD)
-        .pr(space::SM)
-        .py(space::SM)
-        .radius(k.radius.md)
-        .fill(c.layer_01)
-        .child(line);
-    k.elevate(surface, &k.elevation.floating)
+    k.elevate(line, &k.elevation.floating)
         .transition(Transition::move_edge(Edge::Bottom))
         .motion(Spring::new(0.28, 0.0))
 }

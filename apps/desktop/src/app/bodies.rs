@@ -2,7 +2,8 @@
 //!
 //! A body is read from the disk when its message is shown; one that isn't there downloads from its
 //! server ([`App::body_missing`](super::App::body_missing)), and when its server can't give it, the
-//! reader says why until the person tries again or it is no longer shown. One up to
+//! reader says why until the person tries again, the server that was out of reach is reached again
+//! ([`Bodies::forget_failed`]), or it is no longer shown. One up to
 //! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a millisecond's
 //! work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image
 //! workers, within [`PICTURE_LIMITS`]. Those on the web are fetched only once the person allows
@@ -32,11 +33,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::document::{Document, Href, ImageSource, SourceId};
-use ore_core::{Body, InlineImage, MessageId, ServerError, Unsubscribe};
+use ore_core::{Body, InlineImage, MessageId, ServerError, Timestamp, Unsubscribe};
 use ore_feature_composer::ComposerId;
 use ore_feature_reader::{self as reader, Picture, Reading};
 use ore_mime::document::of_body;
 use ore_net::{Fetch, FetchError};
+use ore_ui::format;
 use rune::{Image, ImageCache, ImageLimits};
 
 use super::App;
@@ -116,8 +118,8 @@ enum Stage {
     Read(Document),
     /// None was saved and none is on a server Ore reaches, or it couldn't be read.
     Unavailable,
-    /// Its server couldn't give it, for this reason.
-    Failed(ServerError),
+    /// Its server couldn't give it, for this reason, as of then.
+    Failed(ServerError, Timestamp),
 }
 
 /// What brings pictures in: Rune's image cache decodes them, the fetcher gets those on the web.
@@ -185,7 +187,7 @@ impl Bodies {
         match self.kept.get(&message).map(|kept| &kept.stage) {
             Some(Stage::Read(document)) => Reading::Read(document),
             Some(Stage::Unavailable) => Reading::Unavailable,
-            Some(Stage::Failed(why)) => Reading::Failed(why),
+            Some(Stage::Failed(why, _)) => Reading::Failed(why),
             Some(Stage::Fetching | Stage::Downloading | Stage::Parsing) | None => Reading::Pending,
         }
     }
@@ -238,7 +240,7 @@ impl Bodies {
             pictures.values().all(|slot| matches!(slot, Slot::Decoded(..) | Slot::Missing))
         };
         self.kept.values().all(|kept| {
-            matches!(kept.stage, Stage::Read(_) | Stage::Unavailable | Stage::Failed(_)) && settled(&kept.pictures)
+            matches!(kept.stage, Stage::Read(_) | Stage::Unavailable | Stage::Failed(..)) && settled(&kept.pictures)
         }) && self.enclosed.values().all(|enclosed| enclosed.is_settled(settled))
             && self.drafted.iter().all(|(_, slot)| matches!(slot, Slot::Decoded(..) | Slot::Missing))
     }
@@ -314,7 +316,7 @@ impl Bodies {
             Ok(body) => self.settle(message, Some(body)),
             Err(why) => {
                 if let Some(kept) = self.kept.get_mut(&message) {
-                    kept.stage = Stage::Failed(why);
+                    kept.stage = Stage::Failed(why, format::now());
                 }
                 true
             }
@@ -328,18 +330,19 @@ impl Bodies {
         self.loader.fetcher.drop_waiting(|job| job.of == Of::Message(message));
     }
 
-    /// Forgets each body its server couldn't give of the messages `of` picks, as
-    /// [`forget`](Self::forget) does: their account signed in again.
-    pub(crate) fn forget_failed(&mut self, of: impl Fn(MessageId) -> bool) {
-        let failed: Vec<MessageId> = self
-            .kept
-            .iter()
-            .filter(|(message, kept)| matches!(kept.stage, Stage::Failed(_)) && of(**message))
-            .map(|(message, _)| *message)
-            .collect();
-        for message in failed {
+    /// Forgets each body its server couldn't give that `may_come` says it may now, told why it
+    /// couldn't and when, as [`forget`](Self::forget) does: the server is in reach again, or its
+    /// account signed in. True when there was any.
+    pub(crate) fn forget_failed(&mut self, may_come: impl Fn(MessageId, &ServerError, Timestamp) -> bool) -> bool {
+        let failed = self.kept.iter().filter_map(|(&message, kept)| match &kept.stage {
+            Stage::Failed(why, at) if may_come(message, why, *at) => Some(message),
+            _ => None,
+        });
+        let failed: Vec<MessageId> = failed.collect();
+        for &message in &failed {
             self.forget(message);
         }
+        !failed.is_empty()
     }
 
     /// Whether `message`'s body is kept, at a stage `at` accepts.
@@ -470,7 +473,7 @@ impl Bodies {
     fn let_go(&mut self, wanted: impl Fn(MessageId) -> bool) {
         let (recent, fetcher) = (&self.recent, &self.loader.fetcher);
         self.kept.retain(|message, kept| {
-            let failed = matches!(kept.stage, Stage::Failed(_));
+            let failed = matches!(kept.stage, Stage::Failed(..));
             let keep = wanted(*message) || (recent.contains(message) && !failed);
             if !keep {
                 fetcher.drop_waiting(|job| job.of == Of::Message(*message));

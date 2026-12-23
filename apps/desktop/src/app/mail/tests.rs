@@ -38,6 +38,17 @@ fn a_file_that_couldnt_be_opened_is_opened_again() {
 }
 
 #[test]
+fn a_file_another_ore_has_open_is_opened_again_and_never_set_aside() {
+    let path = unopened().path;
+    let in_use = Mail::InUse(path.clone());
+    assert_eq!(after(opening(), MailEvent::InUse(path.clone())), (in_use.clone(), MailEffect::None));
+    for event in [MailEvent::AskToStartOver, MailEvent::KeepFile, MailEvent::StartOver] {
+        assert_eq!(after(in_use.clone(), event.clone()), (in_use.clone(), MailEffect::None), "{event:?}");
+    }
+    assert_eq!(after(in_use, MailEvent::TryAgain), (opening(), MailEffect::Open(path)));
+}
+
+#[test]
 fn starting_over_waits_for_the_person_to_confirm() {
     let (asking, effect) = after(Mail::Unopened(unopened()), MailEvent::AskToStartOver);
     assert_eq!((&asking, effect), (&Mail::ConfirmingStartOver(unopened()), MailEffect::None));

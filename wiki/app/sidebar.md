@@ -19,10 +19,9 @@ sources:
   - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
 - **ลากเมลมาวางบน mailbox (`sidebar/taking`, `ore_core` `store/moving.rs`, `app/filing`)** — แถว mailbox ของ account รับ `Carried`
   ที่ลากออกจาก list (ดู [ลากเมลมาวาง](assistant-chat.md)); view ข้าม account ไม่รับ และยังลากเรียงกันได้เหมือนเดิม
-  - **กติกาอยู่ใน core ตาม role** — `MailStore::file_into(messages, to, open, conversations) -> Option<MailIntent>`: Inbox →
-    `MoveToInbox`, Archive → `Archive`, Junk → `MarkJunk`, Trash → `Trash`, Custom → `move_to` ตัวเดียวกับ Move to… (มี label: label
-    ของ mailbox ที่เปิดอยู่หลุดไปด้วย); ปลายทางที่รับได้ใช้กติกาเดียวกับ `move_targets` (account เดียวกับทุกฉบับ,
-    `takes_moved_mail`, ไม่ใช่ที่ที่ทุกฉบับอยู่แล้ว) และ `None` เมื่อไม่มีอะไรเปลี่ยน (`would_change`)
+  - **กติกาอยู่ใน core ตาม role** — `MailStore::file_into(messages, to, open, conversations, now) -> Option<MailIntent>`:
+    ไปที่ไหนคือทำอะไรเป็นของ `move_to` ตัวเดียวกับเมนู Move to… (ดู [จัดการเมล](../mail/triage.md)); ปลายทางที่รับได้ใช้กติกา
+    เดียวกับ `move_targets` และ `None` เมื่อไม่มีอะไรเปลี่ยน (`would_change`)
   - **ไปไกลแค่ไหนใน conversation** — `MailStore::reach(action, messages, conversations)` กติกาเดียวกับคำสั่งของ reader: Trash พา
     reply ของผู้ใช้ไปด้วย, Archive และย้ายไปโฟลเดอร์พาที่อยู่ใน Inbox ออกด้วย
   - **แถวที่ไม่รับก็ไม่บอกว่ารับ** — `accepts_payload` ถาม `SidebarHost::takes` จึงไม่มี hover; แถวที่รับเปลี่ยนสีแบบแท็บของ Inbox

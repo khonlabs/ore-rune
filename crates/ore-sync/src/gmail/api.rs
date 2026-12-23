@@ -101,6 +101,12 @@ impl Api {
         Self { google: Google::new(http, tokens, &GMAIL, timer) }
     }
 
+    /// The same way, for what Ore reads on its own: it leaves the person room in the quota, and goes
+    /// after what they ask.
+    pub fn in_background(&self) -> Self {
+        Self { google: self.google.in_background() }
+    }
+
     /// What Gmail has at `path`, under the account's mailbox and with its query, asked of a method
     /// costing `units`; none when it has nothing there.
     pub fn get<T: DeserializeOwned>(&self, path: &str, units: Units) -> Result<Option<T>, ServerError> {

@@ -9,9 +9,11 @@ use ore_core::{
 
 use super::*;
 use crate::Database;
+use crate::tests::delete_forever;
 
 const HOME: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
+const TRASH: MailboxId = MailboxId(2);
 
 fn now() -> Timestamp {
     Timestamp::from_second(1_796_428_800).unwrap()
@@ -25,10 +27,11 @@ fn needles(input: &str) -> Vec<Needle> {
 fn store() -> MailStore {
     let mut store = MailStore::new();
     let inbox = Mailbox::new(INBOX, HOME, MailboxRole::Inbox, "INBOX");
+    let trash = Mailbox::new(TRASH, HOME, MailboxRole::Trash, "Trash");
     store
         .add_account(
             Account::new(HOME, Provider::Imap(ore_core::fixture::servers()), "me@home.example", "Me"),
-            vec![inbox],
+            vec![inbox, trash],
         )
         .unwrap();
     store
@@ -171,7 +174,7 @@ fn a_message_gone_for_good_is_found_no_more() {
     let mut database = Database::in_memory().unwrap();
     database.save(&store.take_changes()).unwrap();
 
-    store.apply(&MailIntent::one(Action::DeleteForever, lunch), DAY0).unwrap();
+    delete_forever(&mut store, lunch, DAY0);
     database.save(&store.take_changes()).unwrap();
     assert!(!finds(&database, "noon", lunch));
 }

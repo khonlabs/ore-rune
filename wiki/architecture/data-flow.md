@@ -12,10 +12,11 @@ sources:
 - สิ่งที่ต้องรวมจากหลาย list (All Inboxes, All Mail) คำนวณครั้งเดียวต่อ `MailStore::revision()` ผ่าน `rune::Selector`
   (`message_list::rows`) ไม่ใช่ทุกแถว
 
-**เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply_to_rows` → `App::perform_on_rows` (`MailStore::reach`; เมนูของข้อความเดียว:
+**เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply_to_rows` → `App::perform_on_rows` (`MailStore::reach`; ปุ่มของ
+notification: `App::perform_on_rows_unseen`; เมนูของข้อความเดียว:
 `apply` → `App::perform`) → `MailStore::apply` → `Undo` → `History`
-- `perform` ดูแล selection: หา fallback ก่อน apply แล้วส่ง `Changed { fallback }` — ข้อความที่เลือกที่ออกจาก list (archive)
-  หลุดไป ไม่เหลือก็เปิดแถวที่เลื่อนขึ้นมาแทนที่
+- `perform` ดูแล selection: หาที่ของสิ่งที่เลือกก่อน apply (`App::stood`) แล้ว `follow_change` — ข้อความที่เลือกที่ออกจาก list
+  หลุดไป และแถวถัดไปเปิดแทนเฉพาะเมื่อผู้ใช้จบกับฉบับที่เปิดอยู่เอง (ดู [เลือกเมล](../mail/selection.md))
 - การเปลี่ยนทุกครั้งที่ undo ได้เข้า `History` (การ mark read เพราะเปิดอ่านไม่นับ); ⌘Z เอาอันใหม่สุดคืน, ปุ่ม Undo บน
   notice เอาคืนเฉพาะการเปลี่ยนที่ notice นั้นบอก (`ChangeId`) แม้มีการเปลี่ยนอื่นตามมา — ปลอดภัยเพราะ `MailStore::undo`
   คืนเฉพาะส่วนที่ยังเป็นอย่างที่การเปลี่ยนนั้นทิ้งไว้ (mailbox และ flag ทีละตัว) จึงไม่ทับการเปลี่ยนที่ใหม่กว่า

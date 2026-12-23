@@ -1,13 +1,14 @@
 //! What each server is yet to be asked or sent, on disk: each synced message's request (a
 //! `request` row and the mailboxes it names), when each was last changed beyond it (`waiting`),
-//! the messages deleted for good that their servers may have still (`doomed`), and where
-//! uploading each draft written here stands (`upload`, or `refused_draft` once its server refused
-//! it). A message's are written with it, as they now stand; a request and a change that waits go
-//! with its copy on its server, an upload with its draft.
+//! the messages deleted for good that their servers may have still (`doomed`), where uploading each
+//! draft written here stands (`upload`, or `refused_draft` once its server refused it), and the
+//! drafts whose uploads may have left a copy there that Ore wasn't told of (`stray`). A message's are
+//! written with it, as they now stand; a request and a change that waits go with its copy on its
+//! server, an upload with its draft.
 
 use ore_core::{
-    AccountId, Change, Changes, Deletion, Flags, MailboxId, MessageId, Refile, RemoteRef, Request, Stage, Stamp,
-    Timestamp, Upload,
+    AccountId, Change, Changes, Deletion, DraftId, Flags, MailboxId, MessageId, Refile, RemoteRef, Request, Stage,
+    Stamp, Timestamp, Upload,
 };
 use rusqlite::{Connection, Transaction, params};
 
@@ -50,6 +51,17 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
     for (account, reference) in changes.undoomed() {
         tx.prepare_cached("DELETE FROM doomed WHERE account = ?1 AND name = ?2")?
             .execute(params![key(account.0)?, reference.as_str()])?;
+    }
+    for (account, draft, since) in changes.strays() {
+        tx.prepare_cached(
+            "INSERT INTO stray (account, draft, since) VALUES (?1, ?2, ?3)
+             ON CONFLICT (account, draft) DO UPDATE SET since = ?3",
+        )?
+        .execute(params![key(account.0)?, draft.as_str(), micros(since)])?;
+    }
+    for (account, draft) in changes.no_strays() {
+        tx.prepare_cached("DELETE FROM stray WHERE account = ?1 AND draft = ?2")?
+            .execute(params![key(account.0)?, draft.as_str()])?;
     }
     Ok(())
 }
@@ -202,6 +214,18 @@ pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRe
         doomed.push((account, reference, deletion));
     }
     Ok(doomed)
+}
+
+/// The drafts whose uploads may have left a copy on their account's server that Ore wasn't told of,
+/// each with when the last went.
+pub(crate) fn strays(connection: &Connection) -> Result<Vec<(AccountId, DraftId, Timestamp)>, Error> {
+    let mut strays = Vec::new();
+    let mut statement = connection.prepare("SELECT account, draft, since FROM stray ORDER BY account, draft")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        strays.push((AccountId(id(row.get(0)?)?), DraftId::new(row.get::<_, String>(1)?), timestamp(row.get(2)?)?));
+    }
+    Ok(strays)
 }
 
 /// A request as its rows hold it, before it is known to be one Ore writes.

@@ -1,13 +1,13 @@
 use crate::request::HOLD;
 use crate::{
-    AccountId, Action, Call, Change, ChangeSet, Deletion, Flags, MailIntent, MailStore, MailboxId, MessageId, Outcome,
-    Refile, RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope, Work,
+    AccountId, Action, Call, Change, ChangeSet, Deletion, Flags, Header, MailIntent, MailStore, MailboxId, MessageId,
+    Outcome, Refile, RemoteMailboxId, Request, Scope, Stage, StoreError, SyncScope, Work,
 };
 
 use crate::store::sync::tests::{
     HOME, WORK, at, header, home_listing, inbox, listed, mailbox, name, named, reference, upserts, work_listing,
 };
-use crate::store::tests::saved;
+use crate::store::tests::{delete_forever, saved};
 
 /// Both accounts with their servers' mail: HOME's server holds "1", "2" and "3" in its Inbox,
 /// and WORK's holds "w1" with the Design label in its Inbox. Its changes not yet taken, they save
@@ -139,6 +139,42 @@ fn a_change_taken_back_once_asked_asks_the_server_to_change_it_back() {
 }
 
 #[test]
+fn a_move_taken_back_leaves_out_the_label_gone_from_the_server_meanwhile() {
+    let mut store = synced();
+    let w1 = named(&store, WORK, "w1");
+    let (inbox, travel) = (mailbox(&store, WORK, "INBOX"), mailbox(&store, WORK, "Label_2"));
+    let design = mailbox(&store, WORK, "Label_1");
+    let moved = MailIntent::one(Action::Move { to: travel, from: Some(design) }, w1);
+    let undo = store.apply(&moved, at(0)).unwrap();
+    let calls = store.claim(WORK, at(5));
+    store.answer(&calls[0], done(), at(6));
+
+    let left: Vec<_> = work_listing().into_iter().filter(|m| m.id != name("Label_1")).collect();
+    store.replace_mailboxes(WORK, left).unwrap();
+    store.undo(&undo, at(7));
+    assert_eq!(shown_in(&store, w1), [inbox], "back in the Inbox, without the label that is no more");
+    assert_eq!(store.claim(WORK, at(12)), [call(WORK, labels(&["INBOX"], &["Label_2"]), &["w1"], 1)]);
+}
+
+#[test]
+fn mail_moved_out_of_a_folder_gone_meanwhile_stays_where_it_was_moved() {
+    let mut store = synced();
+    let one = named(&store, HOME, "1");
+    let filed = ChangeSet { placements: vec![(reference("1"), vec![name("Projects")])], ..ChangeSet::new(inbox()) };
+    store.apply_changes(HOME, filed).unwrap();
+    let undo = store.apply(&MailIntent::one(Action::Snooze { until: at(100) }, one), at(0)).unwrap();
+    let calls = store.claim(HOME, at(5));
+    store.answer(&calls[0], done(), at(6));
+
+    let left: Vec<_> = home_listing().into_iter().filter(|m| m.id != name("Projects")).collect();
+    store.replace_mailboxes(HOME, left).unwrap();
+    store.undo(&undo, at(7));
+    assert_eq!(shown_in(&store, one), [mailbox(&store, HOME, "Archive")], "the folder it was in is no more");
+    assert_eq!(store.snoozed_until(one), Some(at(100)), "and it comes back to the Inbox as it was to");
+    assert_eq!(store.claim(HOME, at(12)), []);
+}
+
+#[test]
 fn what_changes_while_a_request_is_asked_waits_behind_it_as_one_change() {
     let mut store = synced();
     let w1 = named(&store, WORK, "w1");
@@ -221,6 +257,38 @@ fn a_refused_change_shows_again_what_the_server_has_with_what_waits_over_it() {
 }
 
 #[test]
+fn a_message_its_server_wont_archive_is_neither_snoozed_nor_muted() {
+    let mut store = synced();
+    let (one, two, three) = (named(&store, HOME, "1"), named(&store, HOME, "2"), named(&store, HOME, "3"));
+    act(&mut store, Action::Snooze { until: at(9_000) }, &[one, three], 0);
+    act(&mut store, Action::Mute(true), &[two], 0);
+    let calls = store.claim(HOME, at(5));
+    assert_eq!(calls, [call(HOME, move_to("Archive"), &["1", "2", "3"], 1)]);
+    let projects = mailbox(&store, HOME, "Projects");
+    act(&mut store, Action::Move { to: projects, from: None }, &[three], 6);
+
+    store.answer(&calls[0], Outcome::Refused, at(7));
+    let inbox = mailbox(&store, HOME, "INBOX");
+    assert_eq!((shown_in(&store, one), store.snoozed_until(one)), (vec![inbox], None), "in the Inbox all along");
+    assert_eq!((shown_in(&store, two), store.is_muted(two)), (vec![inbox], false));
+    assert!(store.wake_snoozed(at(9_000)).is_empty(), "so nothing marks it unread at its time");
+    assert_eq!(shown_in(&store, three), [projects], "where the person moved it since");
+}
+
+#[test]
+fn a_refused_mark_leaves_a_muted_conversation_muted() {
+    let mut store = synced();
+    let one = named(&store, HOME, "1");
+    act(&mut store, Action::Mute(true), &[one], 0);
+    act(&mut store, Action::MoveToInbox, &[one], 1);
+    act(&mut store, Action::Flag(true), &[one], 1);
+    let calls = store.claim(HOME, at(6));
+    assert_eq!(calls, [call(HOME, flags(Flags::FLAGGED), &["1"], 1)]);
+    store.answer(&calls[0], Outcome::Refused, at(7));
+    assert!(store.is_muted(one), "the person put it back in the Inbox, muted as it is");
+}
+
+#[test]
 fn a_try_that_fails_for_a_reason_that_passes_is_made_again_later_as_a_retry() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
@@ -240,7 +308,7 @@ fn a_try_that_fails_for_a_reason_that_passes_is_made_again_later_as_a_retry() {
 fn an_answer_to_what_a_message_is_no_longer_asked_is_let_be() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::Archive, &[one], 0);
+    act(&mut store, Action::Flag(true), &[one], 0);
     let calls = store.claim(HOME, at(5));
     store.answer(&calls[0], Outcome::Later, at(6));
     let waiting = store.request(one).cloned();
@@ -274,11 +342,63 @@ fn the_servers_word_on_a_moved_message_may_have_come_before_its_answer() {
     assert_eq!(store.messages_in(Scope::Mailbox(archive)).as_ref(), &[one]);
 }
 
+/// A server that calls a message by the mailbox it is in says only that it is gone from there, whether
+/// or not Ore's own move took it: the answer to that was lost.
+#[test]
+fn a_message_whose_move_may_have_been_made_is_looked_for_where_it_went() {
+    let archive = || SyncScope::Mailbox(name("Archive"));
+    let until = at(3_600);
+    let gone_from_inbox = || {
+        let mut store = synced();
+        let one = named(&store, HOME, "1");
+        act(&mut store, Action::Snooze { until }, &[one], 0);
+        let calls = store.claim(HOME, at(5));
+        store.answer(&calls[0], Outcome::Later, at(6));
+        let gone = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(inbox()) };
+        store.apply_changes(HOME, gone).unwrap();
+        assert_eq!(shown_in(&store, one), [mailbox(&store, HOME, "Archive")]);
+        assert_eq!(store.claim(HOME, at(3_000)), [], "there is nothing left to move");
+        (store, one)
+    };
+
+    let (mut store, one) = gone_from_inbox();
+    let renamed = Header { message_id: Some("<1@example.com>".to_owned()), ..header("Archive/7", &["Archive"], 10) };
+    let found = ChangeSet { upserts: vec![renamed], vanished: vec![reference("1")], ..ChangeSet::new(archive()) };
+    let applied = store.apply_changes(HOME, found).unwrap();
+    assert_eq!((applied.inserted, applied.arrived), (Vec::new(), Vec::new()), "no other message");
+    assert_eq!(store.message_named(HOME, &reference("Archive/7")), Some(one));
+    assert_eq!(store.snoozed_until(one), Some(until), "to come back at its time all the same");
+
+    let (mut store, one) = gone_from_inbox();
+    let not_there = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(archive()) };
+    store.apply_changes(HOME, not_there).unwrap();
+    assert!(store.message(one).is_none(), "deleted elsewhere, then");
+}
+
+/// Never asked, the move can't be why it is gone; and Gmail calls a message the same wherever it is.
+#[test]
+fn a_message_gone_that_ore_never_moved_goes() {
+    let mut store = synced();
+    let one = named(&store, HOME, "1");
+    act(&mut store, Action::Archive, &[one], 0);
+    store.apply_changes(HOME, ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(inbox()) }).unwrap();
+    assert!(store.message(one).is_none());
+
+    let w1 = named(&store, WORK, "w1");
+    act(&mut store, Action::Archive, &[w1], 0);
+    let calls = store.claim(WORK, at(5));
+    store.answer(&calls[0], Outcome::Later, at(6));
+    store
+        .apply_changes(WORK, ChangeSet { vanished: vec![reference("w1")], ..ChangeSet::new(SyncScope::Account) })
+        .unwrap();
+    assert!(store.message(w1).is_none());
+}
+
 #[test]
 fn a_message_deleted_for_good_is_deleted_from_its_server_and_stays_gone() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::DeleteForever, &[one], 0);
+    delete_forever(&mut store, &[one], at(0));
     assert_eq!(store.message(one), None);
     assert_eq!(store.requests_due(HOME), Some(at(0)), "with no hold: it can't be taken back");
 
@@ -296,7 +416,7 @@ fn a_message_deleted_for_good_is_deleted_from_its_server_and_stays_gone() {
 fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_of_there() {
     let mut store = synced();
     let w1 = named(&store, WORK, "w1");
-    act(&mut store, Action::DeleteForever, &[w1], 0);
+    delete_forever(&mut store, &[w1], at(0));
     let calls = store.claim(WORK, at(0));
     store.answer(&calls[0], done(), at(1));
     assert_eq!((store.requests_due(WORK), store.pending_work(WORK).changes), (None, 0), "nothing more to ask");
@@ -316,7 +436,7 @@ fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_o
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![header("w1", &["INBOX"], 40)])).unwrap();
     let back = named(&store, WORK, "w1");
     assert_eq!(shown_in(&store, back), [mailbox(&store, WORK, "INBOX")], "put back elsewhere, it is wanted");
-    act(&mut store, Action::DeleteForever, &[back], 10);
+    delete_forever(&mut store, &[back], at(10));
     assert_eq!(store.claim(WORK, at(10)), [call(WORK, Work::DeleteForever, &["w1"], 1)], "and can go again");
 }
 
@@ -324,7 +444,7 @@ fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_o
 fn a_message_deleted_for_good_is_remembered_no_longer_than_gmail_keeps_it() {
     let mut store = synced();
     let w1 = named(&store, WORK, "w1");
-    act(&mut store, Action::DeleteForever, &[w1], 0);
+    delete_forever(&mut store, &[w1], at(0));
     let calls = store.claim(WORK, at(0));
     store.answer(&calls[0], done(), at(1));
     store.take_changes();
@@ -340,7 +460,7 @@ fn a_message_deleted_for_good_is_remembered_no_longer_than_gmail_keeps_it() {
 fn a_message_gone_from_its_server_needs_deleting_no_more() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::DeleteForever, &[one], 0);
+    delete_forever(&mut store, &[one], at(0));
     store.claim(HOME, at(0));
     store.answer(&call(HOME, Work::DeleteForever, &["1"], 1), Outcome::Later, at(1));
 
@@ -355,7 +475,7 @@ fn a_message_deleted_while_its_move_was_asked_is_deleted_under_the_name_the_move
     let one = named(&store, HOME, "1");
     act(&mut store, Action::Archive, &[one], 0);
     let calls = store.claim(HOME, at(5));
-    act(&mut store, Action::DeleteForever, &[one], 6);
+    delete_forever(&mut store, &[one], at(6));
 
     store.answer(&calls[0], Outcome::Done { renamed: vec![(reference("1"), reference("Archive/7"))] }, at(7));
     assert_eq!(store.claim(HOME, at(7)), [call(HOME, Work::DeleteForever, &["Archive/7"], 1)]);
@@ -365,7 +485,7 @@ fn a_message_deleted_while_its_move_was_asked_is_deleted_under_the_name_the_move
 fn a_server_that_refuses_to_delete_a_message_keeps_it() {
     let mut store = synced();
     let one = named(&store, HOME, "1");
-    act(&mut store, Action::DeleteForever, &[one], 0);
+    delete_forever(&mut store, &[one], at(0));
     let calls = store.claim(HOME, at(0));
     store.answer(&calls[0], Outcome::Refused, at(1));
 
@@ -434,7 +554,7 @@ fn what_an_account_has_yet_to_ask_its_server_counts_as_lost_with_it() {
     act(&mut store, Action::Archive, &[one], 0);
     store.claim(HOME, at(5));
     act(&mut store, Action::Flag(true), &[one], 6);
-    act(&mut store, Action::DeleteForever, &[two], 6);
+    delete_forever(&mut store, &[two], at(6));
     assert_eq!(store.pending_work(HOME).changes, 2, "one message changed, one deleted");
     assert_eq!(store.pending_work(WORK).changes, 0);
 
@@ -451,7 +571,7 @@ fn what_a_server_was_being_asked_is_asked_again_when_ore_opens() {
     act(&mut store, Action::Archive, &[one], 0);
     store.claim(HOME, at(5));
     act(&mut store, Action::Flag(true), &[two], 6);
-    act(&mut store, Action::DeleteForever, &[three], 6);
+    delete_forever(&mut store, &[three], at(6));
     let changes = store.take_changes();
     assert_eq!(changes.request(one), store.request(one));
     assert_eq!(changes.waiting(two), Some(at(6)));

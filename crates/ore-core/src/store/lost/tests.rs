@@ -1,4 +1,5 @@
 use crate::store::sync::tests::{HOME, WORK, at, header, inbox, listed, name, named, reference, upserts};
+use crate::store::tests::delete_forever;
 use crate::{
     Action, Cursors, Draft, DraftId, Flags, Header, MailIntent, MailStore, MessageId, Prefill, Request, Stage, Stamp,
     SyncCursor, SyncScope, Upload, Work, fixture,
@@ -40,7 +41,7 @@ fn what_a_server_was_asked_by_a_worker_that_stopped_is_asked_again_later_as_a_re
     let mut store = store();
     let (read, deleted, other) = (named(&store, HOME, "1"), named(&store, HOME, "2"), named(&store, WORK, "w1"));
     act(&mut store, Action::MarkRead(true), read);
-    act(&mut store, Action::DeleteForever, deleted);
+    delete_forever(&mut store, &[deleted], at(0));
     act(&mut store, Action::MarkRead(true), other);
     let draft = save_draft(&mut store);
     doubt_old(&mut store);
@@ -90,7 +91,7 @@ fn a_copy_left_by_an_upload_whose_answer_was_lost_goes_with_its_draft() {
     let draft = save_draft(&mut store);
     assert_eq!(store.claim_saves(HOME, at(5)).len(), 1);
     store.lose_answers(HOME, at(6));
-    act(&mut store, Action::DeleteForever, draft);
+    delete_forever(&mut store, &[draft], at(0));
 
     let copy = Header { draft_id: Some(DraftId::new("D-1")), ..header("d1", &["Drafts"], 5) };
     store.apply_changes(HOME, upserts(SyncScope::Mailbox(name("Drafts")), vec![copy])).unwrap();
@@ -100,4 +101,18 @@ fn a_copy_left_by_an_upload_whose_answer_was_lost_goes_with_its_draft() {
         calls.iter().map(|call| (&call.work, call.references.as_slice())).collect::<Vec<_>>(),
         [(&Work::DeleteForever, [reference("d1")].as_slice())]
     );
+}
+
+#[test]
+fn a_copy_left_of_a_draft_gone_before_its_answer_was_lost_goes_too() {
+    let mut store = store();
+    save_draft(&mut store);
+    assert_eq!(store.claim_saves(HOME, at(5)).len(), 1);
+    store.discard_draft(&DraftId::new("D-1"), None, at(6));
+    store.lose_answers(HOME, at(7));
+    store.settle_strays(HOME, &SyncScope::Account, at(8));
+
+    let copy = Header { draft_id: Some(DraftId::new("D-1")), ..header("d1", &["Drafts"], 5) };
+    store.apply_changes(HOME, upserts(SyncScope::Mailbox(name("Drafts")), vec![copy])).unwrap();
+    assert_eq!(store.message_named(HOME, &reference("d1")), None);
 }

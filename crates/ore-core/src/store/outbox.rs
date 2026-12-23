@@ -3,15 +3,19 @@
 //! what it leaves, and files the copy Sent keeps once a message has gone
 //! ([`standing_in`](super::standing_in)). Where the account's
 //! server keeps no copy of what it sends, the message stays on as a [`SentCopy`] until Ore has
-//! filed the copy there too.
+//! filed the copy there too. A message whose server lists its copy in Sent before it answered, or
+//! though it never did, went: that copy is the one kept, and nothing more is filed.
 
 use jiff::Timestamp;
 
 use crate::outbox::{self, Effect, Event, Failure, Phase, Queued, Receipt, SentCopy};
 use crate::request::{self, Stage};
 use crate::{
-    AccountId, Draft, Flags, MailStore, MailboxRole, MessageId, OutboxId, Placement, ServerError, Stamp, StoreError,
+    AccountId, Draft, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Placement, ServerError,
+    Stamp, StoreError,
 };
+
+use super::same_message_id;
 
 /// How many tries a copy for Sent is worth to a server that turns it down.
 const FILING_TRIES: u32 = 5;
@@ -34,6 +38,7 @@ impl MailStore {
 
     /// Puts `draft` in the outbox in `phase`, out of Drafts.
     fn enqueue(&mut self, draft: Draft, stamp: Stamp, phase: Phase) -> Result<OutboxId, StoreError> {
+        let draft = self.named_anew(draft);
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         draft.outgoing(account).map_err(StoreError::Unsendable)?;
         self.discard_draft(&draft.id, None, stamp.date);
@@ -100,16 +105,19 @@ impl MailStore {
     /// the server's own before its answer came. Where the server keeps no copy of what it sends,
     /// the copy is to be filed there too, from `at` on ([`file_due`](Self::file_due)). A message it
     /// answers is marked answered. Gives the copy here; `None` when the account has no Sent, or the
-    /// message wasn't on its way.
+    /// message wasn't on its way: taken for gone already, its copy listed first
+    /// ([`found_in_sent`](Self::found_in_sent)).
     pub fn delivered(&mut self, id: OutboxId, receipt: &Receipt, at: Timestamp) -> Option<MessageId> {
         self.went(id, Event::Sent, receipt, at)
     }
 
     /// The person says message `id`, whose server never answered, arrived after all: it leaves the
-    /// outbox as [`delivered`](Self::delivered) has it, sent when its stamp says, under the
-    /// `message_id` it was handed over with. `None` as there, or when it can't have arrived.
-    pub fn arrived(&mut self, id: OutboxId, message_id: String) -> Option<MessageId> {
-        let sent = self.outbox.get(&id)?.stamp.date;
+    /// outbox as [`delivered`](Self::delivered) has it, sent when its stamp says, under the Message-ID
+    /// it was handed over with. `None` as there, or when it can't have arrived.
+    pub fn arrived(&mut self, id: OutboxId) -> Option<MessageId> {
+        let queued = self.outbox.get(&id)?;
+        let sent = queued.stamp.date;
+        let message_id = queued.message_id(self.account(queued.account())?);
         self.went(id, Event::Arrived, &Receipt { message_id, kept_as: None }, sent)
     }
 
@@ -126,6 +134,26 @@ impl MailStore {
             self.sent_copies.insert(id, SentCopy { id, draft, stamp, filed_as: filed, stage: Stage::first(at) });
         }
         filed
+    }
+
+    /// `account`'s server lists `header`, filed in `mailboxes`: in Sent, under a Message-ID a message
+    /// in the outbox was handed over with, it is that message's copy, and the message went. It leaves
+    /// the outbox as one its server answered for, and what it answers is marked answered; a try of
+    /// it still on its way finds it gone, whatever comes of that.
+    pub(super) fn found_in_sent(&mut self, account: AccountId, header: &Header, mailboxes: &[MailboxId]) {
+        if !self.mailbox_with_role(account, MailboxRole::Sent).is_some_and(|sent| mailboxes.contains(&sent.id)) {
+            return;
+        }
+        let Some(from) = self.account(account) else { return };
+        let mut queued = self.outbox.values().filter(|queued| queued.account() == account);
+        let went = queued.find(|queued| {
+            let ours = queued.message_id(from);
+            header.message_ids().any(|id| same_message_id(id, &ours))
+        });
+        let Some(id) = went.map(|queued| queued.id) else { return };
+        if let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Found) {
+            self.mark_answered(&queued.draft, header.received);
+        }
     }
 
     /// Starts filing each copy for Sent due at `now`, oldest first, and gives them, for each to be
@@ -176,8 +204,9 @@ impl MailStore {
         Some(copy)
     }
 
-    /// The person deleted `message` for good: a copy of it Ore was yet to file in Sent on its server
-    /// is filed no more, as it would come back from there.
+    /// The copy Ore was yet to file in Sent on its server of `message`, the one it filed here, is filed
+    /// no more: the person deleted it for good, and it would come back from there, or the server has
+    /// one already, and would have two.
     pub(super) fn leave_unfiled(&mut self, message: MessageId) {
         let unfiled = self.sent_copies.extract_if(.., |_, copy| copy.filed_as == Some(message));
         self.journal.outbox.extend(unfiled.map(|(id, _)| id));

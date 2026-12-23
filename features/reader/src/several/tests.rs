@@ -14,7 +14,7 @@ fn choosing(scope: Scope, n: usize) -> (Runtime<Host>, Vec<MessageId>) {
     let mut rt = reading(store, scope, rows[0], Document::default());
     rt.update(|host, _| {
         // The reader leaves the conversation it showed, as the app has it do.
-        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[n - 1]), &rows);
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[n - 1]), &rows.clone().into());
         assert_eq!(effect, selection::Effect::Left);
         host.reader.leave();
     });

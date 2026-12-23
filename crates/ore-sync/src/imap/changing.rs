@@ -1,6 +1,6 @@
 //! Changing what an IMAP server keeps: flags set and cleared, messages moved to another mailbox
-//! (which gives them new names there) or deleted for good, drafts filed in place of the copy they
-//! replace, and the copy of each message sent filed in Sent.
+//! (which gives them new names there) or deleted for good, drafts filed in Drafts, and the copy of
+//! each message sent filed in Sent.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -37,7 +37,7 @@ pub(super) fn perform<D: Dial>(
     for (mailbox, names) in by_mailbox {
         let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else { continue };
         let validity = selected.uid_validity;
-        let set = UidSet::of(names.iter().filter(|name| name.validity == validity).map(|name| name.uid));
+        let set = UidSet::of(Name::uids(&names, validity));
         if set.is_empty() {
             continue;
         }
@@ -145,11 +145,12 @@ pub(super) fn move_to<D: Dial>(
 ) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
     let mut renamed = Vec::new();
     if copies.retried && !link.offers("MOVE")? {
-        let copied = copied_before(link, from, &set, to, &mut copies.taken)?;
+        let copied = copied_before(link, from, &set, to, &copies.taken)?;
         if !copied.is_empty() {
             let done = UidSet::of(copied.iter().map(|(uid, _)| *uid));
             link.select(from, Choose::AsItWas)?;
             link.run(|client| client.uid_expunge(&done))?;
+            copies.taken.extend(copied.iter().map(|(_, copy)| copy.uid));
             let named =
                 copied.into_iter().map(|(uid, copy)| (Name::new(from, validity, uid).reference(), copy.reference()));
             renamed.extend(named);
@@ -169,15 +170,15 @@ pub(super) fn move_to<D: Dial>(
 }
 
 /// The messages of `set` in `from` that have a copy in `to` already, of the same Message-ID and
-/// size: each with its copy's name, added to `taken`, which none is found among. The size tells a
-/// copy from another message of that id, as a note to oneself has one in Sent and one that came. One
-/// without a Message-ID can't be told apart, and isn't among them.
+/// size: each with its copy's name, a copy of its own that isn't among those `taken` already. The size
+/// tells a copy from another message of that id, as a note to oneself has one in Sent and one that
+/// came. One without a Message-ID can't be told apart, and isn't among them.
 fn copied_before<D: Dial>(
     link: &mut Link<D>,
     from: &RemoteMailboxId,
     set: &UidSet,
     to: &RemoteMailboxId,
-    taken: &mut HashSet<u32>,
+    taken: &HashSet<u32>,
 ) -> Result<Vec<(u32, Name)>, ServerError> {
     link.select(from, Choose::AsItWas)?;
     let originals = identified(link, set)?;
@@ -185,12 +186,12 @@ fn copied_before<D: Dial>(
         return Ok(Vec::new());
     }
     let Some(target) = link.open(to, Choose::AsItWas)? else { return Ok(Vec::new()) };
-    let mut copied = Vec::new();
+    let mut copied: Vec<(u32, Name)> = Vec::new();
     for original in originals {
         let same = with_message_id(link, &original.message_id)?;
-        let is_copy = |found: &&Identified| found.size == original.size && !taken.contains(&found.uid);
+        let is_taken = |uid| taken.contains(&uid) || copied.iter().any(|(_, copy)| copy.uid == uid);
+        let is_copy = |found: &&Identified| found.size == original.size && !is_taken(found.uid);
         if let Some(copy) = same.iter().rev().find(is_copy) {
-            taken.insert(copy.uid);
             copied.push((original.uid, Name::new(to, target.uid_validity, copy.uid)));
         }
     }
@@ -232,41 +233,20 @@ fn with_message_id<D: Dial>(link: &mut Link<D>, message_id: &str) -> Result<Vec<
     Ok(same)
 }
 
-/// Files `source`, the draft `save` uploads, in the server's Drafts, flagged as a draft, then
-/// deletes the copy it replaces, passing over one the server no longer has: the name it is kept
-/// under. Where that copy can't be reached it isn't filed at all, rather than kept twice; nor is it
-/// where a try before this one, on this connection (`again`) or an earlier one, filed it and never
-/// heard so. Once it is filed it is kept, whatever becomes of the copy it replaces: one the server
-/// won't delete stays there, a draft of its own.
+/// Files `source`, the draft `save` uploads, in the server's Drafts, flagged as a draft: the name it
+/// is kept under. It isn't filed again where a try before this one, on this connection (`again`) or
+/// an earlier one, filed it and never heard so.
 pub(super) fn save_draft<D: Dial>(
     link: &mut Link<D>,
     save: &DraftSave,
     source: &[u8],
     again: bool,
 ) -> Result<RemoteRef, ServerError> {
-    let mut replaced = save.replacing.as_ref().and_then(Name::of);
-    if let Some(name) = &replaced {
-        let there = link.open(&name.mailbox, Choose::AsItWas)?;
-        replaced = replaced.filter(|name| there.is_some_and(|there| there.uid_validity == name.validity));
-    }
     let filed_before = if again || save.tries > 1 { filed(link, &save.mailbox, source)? } else { None };
     let kept = match filed_before {
         Some(kept) => kept,
         None => file_draft(link, save, source)?,
     };
-    // Sync may have found the copy a try before left, and named it as the one to replace.
-    if let Some(replaced) = replaced.filter(|replaced| *replaced != kept) {
-        let Name { mailbox, validity, uid } = &replaced;
-        let deleted = link.select(mailbox, Choose::AsItWas).and_then(|_| {
-            on_those_there(link, mailbox, *validity, UidSet::of([*uid]), |link, set| {
-                link.run(|client| client.uid_expunge(&set))
-            })
-        });
-        match deleted {
-            Ok(()) | Err(ServerError::Refused(_)) => {}
-            Err(error) => return Err(error),
-        }
-    }
     Ok(kept.reference())
 }
 

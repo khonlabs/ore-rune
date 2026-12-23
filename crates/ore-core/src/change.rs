@@ -104,6 +104,24 @@ impl<M> Change<M> {
         (!left.is_empty()).then_some(left)
     }
 
+    /// What of it the mailboxes `there` picks allow, each part of it for itself: a label that isn't
+    /// among them is neither put on nor taken off, and a move to a folder that isn't leaves a message
+    /// where it is. None when nothing is left. This takes a change back as far as can be; one that
+    /// goes forward is made of a piece ([`without`](Self::without)).
+    pub fn within(self, there: impl Fn(&M) -> bool) -> Option<Self> {
+        let refile = match self.refile {
+            Some(Refile::Labels { mut add, mut remove }) => {
+                add.retain(&there);
+                remove.retain(&there);
+                (!add.is_empty() || !remove.is_empty()).then_some(Refile::Labels { add, remove })
+            }
+            Some(Refile::To(to)) => to.iter().all(there).then_some(Refile::To(to)),
+            None => None,
+        };
+        let left = Change { refile, ..self };
+        (!left.is_empty()).then_some(left)
+    }
+
     /// The same change with each mailbox called by `name`; none when one has no name there.
     pub fn named<N>(&self, mut name: impl FnMut(&M) -> Option<N>) -> Option<Change<N>> {
         let mut all = |mailboxes: &[M]| mailboxes.iter().map(&mut name).collect::<Option<Vec<N>>>();

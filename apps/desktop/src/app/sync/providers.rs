@@ -2,17 +2,16 @@
 //! ([`super::demo`]), an iCloud, Gmail or other IMAP account's over the network, signed in to with
 //! the password kept for it in the system's credential store, and a Gmail or Outlook account's
 //! through Google's or Microsoft's API, with the refresh token kept for it there. A Google account's
-//! requests keep to the quota each of Google's APIs gives it by the app's clock, waited out on the
-//! worker that asks ([`WorkerClock`]). And what ends Ore's access
-//! to an account at its provider, where Ore can end it itself, once the person removes the account
-//! and asks for that too ([`Servers::revoker`]).
+//! requests keep to the quota each of Google's APIs gives it, waiting on the worker that asks
+//! ([`WorkerTimer`]). And what ends Ore's access to an account at its provider, where Ore can end it
+//! itself, once the person removes the account and asks for that too ([`Servers::revoker`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
-use jiff::SignedDuration;
-use ore_core::{Account, AccountId, Provider, Revocation, Secret, ServerError, Timestamp};
+use ore_core::{Account, AccountId, Provider, Revocation, Secret, ServerError};
 use ore_keychain::Keychain;
 use ore_net::Http;
 use ore_oauth::{AccessTokens, Client};
@@ -20,7 +19,9 @@ use ore_sync::demo::{DemoCalendar, DemoServer};
 use ore_sync::gmail::GmailAccount;
 use ore_sync::google_calendar::GoogleCalendarAccount;
 use ore_sync::graph::GraphAccount;
-use ore_sync::imap::{GmailImapSession, GmailImapTransport, ImapServer, ImapSession, ImapTransport, ImapWatch, Way};
+use ore_sync::imap::{
+    GmailImapSession, GmailImapTransport, GmailImapWatch, ImapServer, ImapSession, ImapTransport, ImapWatch, Way,
+};
 use ore_sync::smtp::SmtpServer;
 use ore_sync::{CalendarSession, Credentials, RefreshToken, Session, Timer, Transport, Watch};
 use ore_ui::format;
@@ -110,17 +111,25 @@ struct GoogleAccount {
     calendar: GoogleCalendarAccount,
 }
 
-/// The app's clock, as the requests of an account that keep to an API's quota read it, waited out
-/// on the worker that asks.
-struct WorkerClock;
+/// What times an account's requests to an API that gives it a quota, by a clock no one sets, and
+/// waits on the worker that asks.
+struct WorkerTimer {
+    started: Instant,
+}
 
-impl Timer for WorkerClock {
-    fn now(&self) -> Timestamp {
-        format::now()
+impl WorkerTimer {
+    fn start() -> Self {
+        Self { started: rune::time::now() }
+    }
+}
+
+impl Timer for WorkerTimer {
+    fn elapsed(&self) -> Duration {
+        rune::time::now().saturating_duration_since(self.started)
     }
 
-    fn wait(&self, how_long: SignedDuration) {
-        thread::sleep(how_long.unsigned_abs());
+    fn wait(&self, how_long: Duration) {
+        thread::sleep(how_long);
     }
 }
 
@@ -187,9 +196,9 @@ impl Providers {
         let (keychain, google) = (self.keychain.clone()?, self.google.as_ref()?);
         let reached = self.google_accounts.entry(account.id).or_insert_with(|| {
             let tokens = google.tokens(keychain, account.id);
-            let clock: Arc<dyn Timer> = Arc::new(WorkerClock);
-            let gmail = GmailAccount::new(google.http.clone(), tokens.clone(), clock.clone(), account.email.clone());
-            let calendar = GoogleCalendarAccount::new(google.http.clone(), tokens, clock);
+            let timer: Arc<dyn Timer> = Arc::new(WorkerTimer::start());
+            let gmail = GmailAccount::new(google.http.clone(), tokens.clone(), timer.clone(), account.email.clone());
+            let calendar = GoogleCalendarAccount::new(google.http.clone(), tokens, timer);
             GoogleAccount { gmail, calendar }
         });
         Some(reached)
@@ -255,7 +264,7 @@ impl Servers for Providers {
         let watch: Box<dyn Watch> = match self.reach(account)? {
             Reached::Demo(server) => Box::new(server.watch()),
             Reached::Imap(servers) => Box::new(ImapWatch::new(servers.imap)),
-            Reached::GmailImap(servers) => Box::new(ImapWatch::all_mail(servers.imap)),
+            Reached::GmailImap(servers) => Box::new(GmailImapWatch::new(servers.imap)),
             Reached::Gmail(account) => Box::new(account.watch()),
             Reached::Outlook(account) => Box::new(account.watch()),
         };

@@ -108,12 +108,12 @@ impl Provider {
         matches!(self, Self::Microsoft(_))
     }
 
-    /// How the account's server flags a draft uploaded flagged as `flags`: Gmail takes no flags with
-    /// one, and has it read and unstarred.
+    /// How the account's server flags a draft uploaded flagged as `flags`: Gmail and Outlook take no
+    /// flags with one, and have it read and unstarred.
     pub fn flags_kept(&self, flags: Flags) -> Flags {
         match self {
-            Self::Gmail => flags.union(Flags::SEEN).difference(Flags::FLAGGED),
-            Self::Demo | Self::GmailImap(_) | Self::Microsoft(_) | Self::Icloud(_) | Self::Imap(_) => flags,
+            Self::Gmail | Self::Microsoft(_) => flags.union(Flags::SEEN).difference(Flags::FLAGGED),
+            Self::Demo | Self::GmailImap(_) | Self::Icloud(_) | Self::Imap(_) => flags,
         }
     }
 
@@ -124,6 +124,12 @@ impl Provider {
             Self::Gmail => Flags::ANSWERED.union(Flags::FORWARDED),
             Self::Demo | Self::GmailImap(_) | Self::Microsoft(_) | Self::Icloud(_) | Self::Imap(_) => Flags::empty(),
         }
+    }
+
+    /// Whether the account's server calls a message by the mailbox it is in, as IMAP does, so that one
+    /// moved goes from the one and comes to the other under a name of its own there.
+    pub fn names_by_mailbox(&self) -> bool {
+        matches!(self, Self::Icloud(_) | Self::Imap(_))
     }
 
     /// Whether the account's server keeps in its Trash what Ore asks it to delete for good, until

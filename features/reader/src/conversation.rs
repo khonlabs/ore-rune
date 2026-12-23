@@ -1,7 +1,10 @@
 //! The open message's conversation, oldest first: its subject, then each message in full or as
-//! a line to open it up by. The open message always shows in full, the others while unread; the
-//! person opens up or closes one by its header, or all of them at once: Expand All and Collapse
-//! All, or `;` and `:` (⌥⌘→ and ⌥⌘← on a Mac besides).
+//! a line to open it up by. The open message always shows in full, and so do the others that are
+//! new to the person: unread as they opened the conversation, or come into it since. Neither
+//! reading them, here or on another device, nor marking them unread folds or opens any up under
+//! the person ([`OpenConversation`](ore_core::OpenConversation)). They open up or close one by its
+//! header, or all of them at once: Expand All and Collapse All, or `;` and `:` (⌥⌘→ and ⌥⌘← on a
+//! Mac besides).
 //!
 //! Each message opens at the top of its conversation, wherever the last one was scrolled to: the
 //! page is keyed by the open message, so another is a page of its own.
@@ -78,7 +81,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
     let messages: Vec<(&Message, Fold)> = messages(host, open.id)
         .into_iter()
         .filter_map(|id| store.message(id))
-        .map(|message| (message, host.reader().fold(message, open.id)))
+        .map(|message| (message, host.reader().fold(message.id, open.id)))
         .collect();
 
     let mut list = col().key("reader-conversation").w_full().gap(space::SM);
@@ -193,24 +196,18 @@ pub(crate) fn turning<H: ReaderHost>(host: &H, opened: bool) -> Vec<MessageId> {
     if host.conversation_view() == ConversationView::Chat {
         return Vec::new();
     }
-    let store = host.store();
-    messages(host, open)
-        .into_iter()
-        .filter(|&id| {
-            store.message(id).is_some_and(|message| match host.reader().fold(message, open) {
-                Fold::Open => false,
-                Fold::OpenedUp => !opened,
-                Fold::Closed => opened,
-            })
-        })
-        .collect()
+    let turns = |&message: &MessageId| match host.reader().fold(message, open) {
+        Fold::Open => false,
+        Fold::OpenedUp => !opened,
+        Fold::Closed => opened,
+    };
+    messages(host, open).into_iter().filter(turns).collect()
 }
 
 /// Opens up `message` when it is closed, and closes it when it is opened up: its header.
 pub(crate) fn turn<H: ReaderHost>(host: &mut H, message: MessageId) {
     let Some(open) = host.selection().open() else { return };
-    let Some(fold) = host.store().message(message).map(|m| host.reader().fold(m, open)) else { return };
-    match fold {
+    match host.reader().fold(message, open) {
         Fold::Open => {}
         Fold::OpenedUp => host.reader_mut().set_opened(message, false),
         Fold::Closed => host.reader_mut().set_opened(message, true),

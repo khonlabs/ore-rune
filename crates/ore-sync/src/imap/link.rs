@@ -1,14 +1,15 @@
 //! A session's connection to its IMAP server: made when first needed, made again when the server
 //! dropped it, and the mailbox chosen on it remembered, so one chosen already isn't chosen again
-//! for what doesn't need it read afresh. What the server answers is put in the store's terms
-//! ([`ServerError`]).
+//! for what doesn't need it read afresh. What the server fails at is put in the store's terms
+//! ([`failure`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ore_core::{RemoteMailbox, RemoteMailboxId, ServerError};
-use ore_imap::{Client, Code, Error, Private, Selected};
+use ore_imap::{Client, Error, Private, Selected};
 
+use super::failure::failure;
 use super::folders::{self, Naming};
 
 /// How a session reaches its server: what makes a connection, private and signed in.
@@ -125,6 +126,11 @@ impl<D: Dial> Link<D> {
         }
     }
 
+    /// Whether the connection last used holds still.
+    pub fn is_connected(&self) -> bool {
+        self.client.is_some()
+    }
+
     /// The account's mailboxes, as the server lists them now.
     pub fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
         let (listed, naming) = self.run(|client| Ok((client.list()?, Naming::of(client))))?;
@@ -169,7 +175,7 @@ impl<D: Dial> Link<D> {
     /// What `error` comes to. A connection that broke, or that said what Ore can't follow, is
     /// let go: where its next answer starts can't be told.
     fn failed(&mut self, error: Error) -> ServerError {
-        if matches!(error, Error::Closed(_) | Error::Garbled(_) | Error::TooLarge) {
+        if matches!(error, Error::Closed(_) | Error::LetGo(_) | Error::Garbled(_) | Error::TooLarge) {
             self.let_go();
         }
         failure(error)
@@ -179,22 +185,6 @@ impl<D: Dial> Link<D> {
     fn let_go(&mut self) {
         self.client = None;
         self.selected = None;
-    }
-}
-
-/// What an IMAP command's failure comes to in the store's terms.
-pub(super) fn failure(error: Error) -> ServerError {
-    let said = error.to_string();
-    match error {
-        Error::Closed(_) => ServerError::Unavailable(said),
-        Error::Refused(state) | Error::Rejected(state) => match state.code {
-            Some(Code::SignInRefused) => ServerError::SignInRefused(said),
-            Some(Code::Unavailable) => ServerError::Unavailable(said),
-            Some(Code::Limit) => ServerError::RateLimited(said),
-            _ => ServerError::Refused(said),
-        },
-        Error::Unsupported(_) => ServerError::Refused(said),
-        Error::Garbled(_) | Error::TooLarge => ServerError::Garbled(said),
     }
 }
 

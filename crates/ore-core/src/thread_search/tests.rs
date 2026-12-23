@@ -17,6 +17,7 @@ fn header(name: &str, answers: Option<&str>, references: &[&str]) -> Header {
         received: Timestamp::UNIX_EPOCH,
         flags: Flags::empty(),
         message_id: Some(format!("<{name}@example.com>")),
+        original_message_id: None,
         in_reply_to: answers.map(str::to_owned),
         references: references.iter().map(|id| (*id).to_owned()).collect(),
         thread_hint: None,
