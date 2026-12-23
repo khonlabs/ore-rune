@@ -223,7 +223,7 @@ struct Writer<'w, 'm> {
     after_pre: bool,
 }
 
-impl Reader for Writer<'_, '_> {
+impl Reader<'_> for Writer<'_, '_> {
     fn start(&mut self, tag: &Tag, _content: Content) -> Enter {
         let element = if self.message.is_file(tag) { Element::LeftOut } else { Element::of(&tag.name) };
         let kept = match element {

@@ -21,10 +21,10 @@ use super::tables::{RowLook, Section, TableParts, span};
 use super::{Builder, Declaration, Element, Ends, Open, Variables};
 
 /// The element being opened.
-pub(super) struct Placing<'t> {
+pub(super) struct Placing<'t, 's> {
     pub tag: &'t Tag,
     pub content: Content,
-    pub element: Element,
+    pub element: Element<'s>,
     pub styled: Styled,
     pub variables: Variables,
     /// Where it goes, where it is a link.
@@ -48,7 +48,7 @@ pub(super) enum Place {
 
 impl<'s> Builder<'s> {
     /// Opens the element `placing` says, `after` being what a sheet writes after what it holds.
-    pub(super) fn place(&mut self, placing: Placing<'_>, after: Vec<&'s [Declaration]>) {
+    pub(super) fn place(&mut self, placing: Placing<'_, 's>, after: Vec<&'s [Declaration]>) {
         let Placing { tag, content, element, styled: Styled { declared, display }, variables, link } = placing;
         let name = tag.name.as_str();
         let (place, display) = self.place_of(&declared, display, content);
@@ -399,7 +399,7 @@ impl<'s> Builder<'s> {
         if matches!(name, "html" | "body") && role == Role::Block && self.containers.is_empty() {
             return (self.open_page(tag, declared, Inner::of(tag, declared, display)), Space::default());
         }
-        let own = own_room(name, self.open.iter().rev().skip(1).any(|open| is_list(&open.element.name)));
+        let own = own_room(name, self.open.iter().rev().skip(1).any(|open| is_list(open.element.name)));
         let mut look = self.look(declared);
         let inner = Inner::of(tag, declared, display);
         let is_level = role != Role::Item;

@@ -100,10 +100,10 @@ pub(crate) enum Content {
 }
 
 /// What reads a [`Tree`], told of its elements and text in document order.
-pub(crate) trait Reader {
+pub(crate) trait Reader<'t> {
     /// An element starts, holding `content`: whether its reader goes [`Into`](Enter::Into) it, to
     /// read what it holds and be told where it ends, or [`Past`](Enter::Past) it and everything in it.
-    fn start(&mut self, tag: &Tag, content: Content) -> Enter;
+    fn start(&mut self, tag: &'t Tag, content: Content) -> Enter;
     /// The innermost element read into ends.
     fn end(&mut self);
     fn text(&mut self, text: &str);
@@ -161,7 +161,7 @@ impl Tree {
     /// Tells `reader` of every element and text in the document in order, each element's start
     /// before what it holds and its end after, but for what is inside an element it goes past.
     /// Iterative, so a page nested however deep can't exhaust the stack.
-    pub fn read(&self, reader: &mut impl Reader) {
+    pub fn read<'t>(&'t self, reader: &mut impl Reader<'t>) {
         let mut inside: Vec<usize> = Vec::new();
         let mut next = self.nodes[DOCUMENT].first;
         loop {

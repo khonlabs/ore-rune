@@ -44,13 +44,13 @@ pub(crate) const MAX_MEDIA_NESTING: usize = 4;
 
 /// An element as selectors see it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Element {
+pub(crate) struct Element<'t> {
     /// In lowercase.
-    pub name: String,
-    pub id: Option<String>,
-    pub classes: Vec<String>,
+    pub name: &'t str,
+    pub id: Option<&'t str>,
+    pub classes: Vec<&'t str>,
     /// Attribute `(name, value)` pairs, names in lowercase.
-    pub attributes: Vec<(String, String)>,
+    pub attributes: &'t [(String, String)],
     /// A link: an `a` with an `href`.
     pub link: bool,
     /// The page's root element, `<html>`.
@@ -65,8 +65,8 @@ pub(crate) struct Element {
     pub type_count: u32,
 }
 
-impl Element {
-    pub fn attribute(&self, name: &str) -> Option<&str> {
+impl<'t> Element<'t> {
+    pub fn attribute(&self, name: &str) -> Option<&'t str> {
         self.attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 }
@@ -271,17 +271,17 @@ impl<'s> View<'s> {
     /// [`MAX_ANCESTORS`] are looked among). `None` once `budget` runs out.
     pub fn matching(
         &self,
-        element: &Element,
-        siblings: &VecDeque<Rc<Element>>,
+        element: &Element<'_>,
+        siblings: &VecDeque<Element<'_>>,
         ancestors: &[Ancestor<'_>],
         budget: &mut Budget,
     ) -> Option<Matched<'s>> {
         let sheet = self.sheet;
         let ancestors = &ancestors[ancestors.len().saturating_sub(MAX_ANCESTORS)..];
         let mut candidates: Vec<usize> = Vec::new();
-        let shelves = element.id.iter().filter_map(|id| sheet.by_id.get(id));
-        let shelves = shelves.chain(element.classes.iter().filter_map(|class| sheet.by_class.get(class)));
-        for shelf in shelves.chain(sheet.by_name.get(&element.name)).chain([&sheet.any]) {
+        let shelves = element.id.iter().filter_map(|id| sheet.by_id.get(*id));
+        let shelves = shelves.chain(element.classes.iter().filter_map(|class| sheet.by_class.get(*class)));
+        for shelf in shelves.chain(sheet.by_name.get(element.name)).chain([&sheet.any]) {
             candidates.extend(shelf);
         }
         candidates.sort_unstable();

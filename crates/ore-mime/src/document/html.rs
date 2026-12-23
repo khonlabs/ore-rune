@@ -23,7 +23,6 @@ mod stack;
 mod tables;
 
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
 
 use ore_core::document::{
     Block, Canvas, Clear, ColorScheme, Document, Frame, Href, ImageSource, Look, SourceId, Space, Window,
@@ -112,7 +111,7 @@ impl<'h> Head<'h> {
 #[derive(Debug)]
 struct Open<'s> {
     /// It as selectors see it.
-    element: Element,
+    element: Element<'s>,
     /// What its styles say, for what inside says `inherit`.
     declared: Declared,
     /// Inherited CSS custom properties (`--*`).
@@ -120,7 +119,7 @@ struct Open<'s> {
     computed: Computed,
     /// Preceding element children that already closed directly inside this element, kept only when
     /// the page's sheets use `+` or `~` combinators.
-    closed_children: VecDeque<Rc<Element>>,
+    closed_children: VecDeque<Element<'s>>,
     /// How many boxes were open where it stands: those above them are its own.
     containers: usize,
     ends: Ends,
@@ -215,7 +214,7 @@ impl<'s> Builder<'s> {
 
     /// The declarations of the rules in the page's sheets that `element` matches, inside the
     /// elements open; none once matching has spent its budget, from when on the sheets don't apply.
-    fn matching(&mut self, element: &Element) -> Matched<'s> {
+    fn matching(&mut self, element: &Element<'_>) -> Matched<'s> {
         let Some(sheet) = &self.sheet else { return Matched::default() };
         let empty = VecDeque::new();
         let siblings = self.open.last().map_or(&empty, |open| &open.closed_children);
@@ -231,7 +230,7 @@ impl<'s> Builder<'s> {
         })
     }
 
-    fn record_closed_sibling(&mut self, element: Element) {
+    fn record_closed_sibling(&mut self, element: Element<'s>) {
         if !self.sheet.as_ref().is_some_and(|view| view.sheet().uses_siblings()) {
             return;
         }
@@ -239,13 +238,13 @@ impl<'s> Builder<'s> {
             if parent.closed_children.len() >= MAX_SIBLINGS {
                 parent.closed_children.pop_front();
             }
-            parent.closed_children.push_back(Rc::new(element));
+            parent.closed_children.push_back(element);
         }
     }
 
     /// Opens the element `tag` starts, with the styles the cascade gives it: [`Enter::Past`] an
     /// element that holds nothing shown, hidden or written all at once (a picture, a line break).
-    fn open_element(&mut self, tag: &Tag, content: Content) -> Enter {
+    fn open_element(&mut self, tag: &'s Tag, content: Content) -> Enter {
         let name = tag.name.as_str();
         let is_poster = name == "video" && tag.attribute("poster").is_some();
         // A form around a table's rows holds nothing, as the parser reads it.
@@ -315,7 +314,7 @@ impl<'s> Builder<'s> {
         let styled = cascade::generated(declarations, &open.variables, around);
         let Some(words) = styled.declared.content.clone().filter(|_| !styled.declared.hidden()) else { return };
         let tag = Tag { name: "::before".to_owned(), ..Tag::default() };
-        let (element, variables) = (element_of(&tag), open.variables.clone());
+        let (element, variables) = (Element { name: "::before", ..Element::default() }, open.variables.clone());
         let placing = place::Placing { tag: &tag, content: Content::Words, element, styled, variables, link: None };
         self.place(placing, Vec::new());
         self.write(&words);
@@ -457,8 +456,8 @@ impl<'s> Builder<'s> {
 }
 
 /// The builder reads a page's tree element by element.
-impl Reader for Builder<'_> {
-    fn start(&mut self, tag: &Tag, content: Content) -> Enter {
+impl<'s> Reader<'s> for Builder<'s> {
+    fn start(&mut self, tag: &'s Tag, content: Content) -> Enter {
         self.open_element(tag, content)
     }
 
@@ -472,12 +471,12 @@ impl Reader for Builder<'_> {
 }
 
 /// `tag` as selectors see it.
-fn element_of(tag: &Tag) -> Element {
+fn element_of(tag: &Tag) -> Element<'_> {
     Element {
-        name: tag.name.clone(),
-        id: tag.attribute("id").map(str::to_owned),
-        classes: tag.attribute("class").map(|c| c.split_whitespace().map(str::to_owned).collect()).unwrap_or_default(),
-        attributes: tag.attributes.clone(),
+        name: &tag.name,
+        id: tag.attribute("id"),
+        classes: tag.attribute("class").map(|classes| classes.split_whitespace().collect()).unwrap_or_default(),
+        attributes: &tag.attributes,
         link: tag.name == "a" && tag.attribute("href").is_some(),
         root: false,
         empty: tag.meta.empty,

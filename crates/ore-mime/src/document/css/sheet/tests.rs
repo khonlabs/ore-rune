@@ -2,13 +2,8 @@ use ore_core::document::ColorScheme;
 
 use super::*;
 
-fn element(name: &str, classes: &[&str], id: Option<&str>) -> Element {
-    Element {
-        name: name.to_owned(),
-        id: id.map(str::to_owned),
-        classes: classes.iter().map(|class| (*class).to_owned()).collect(),
-        ..Element::default()
-    }
+fn element<'t>(name: &'t str, classes: &[&'t str], id: Option<&'t str>) -> Element<'t> {
+    Element { name, id, classes: classes.to_vec(), ..Element::default() }
 }
 
 /// The values `property` takes from the rules `element` matches, in the order they apply, in a
@@ -217,10 +212,9 @@ fn attribute_structural_sibling_and_negation_selectors_match_as_css_specifies() 
     );
     let tr1 = Element { child_index: 1, child_count: 2, type_index: 1, type_count: 2, ..element("tr", &[], None) };
     let tr2 = Element { child_index: 2, child_count: 2, type_index: 2, type_count: 2, ..element("tr", &[], None) };
-    let td_right = Element { attributes: vec![("align".into(), "RIGHT".into())], ..element("td", &[], None) };
+    let td_right = Element { attributes: &[("align".into(), "RIGHT".into())], ..element("td", &[], None) };
     let tr_entry = Ancestor { element: &tr2, closed_children: &VecDeque::new() };
-    let mut table_closed = VecDeque::new();
-    table_closed.push_back(Rc::new(tr1.clone()));
+    let table_closed = VecDeque::from([tr1]);
     let table_el = element("table", &[], None);
     let table_entry = Ancestor { element: &table_el, closed_children: &table_closed };
     let view = sheet.view(Window::wide(ColorScheme::Light));
@@ -235,9 +229,7 @@ fn attribute_structural_sibling_and_negation_selectors_match_as_css_specifies() 
     let a_el = element("div", &["a"], None);
     let mid_el = element("span", &[], None);
     let b_el = element("div", &["b"], None);
-    let mut sibs = VecDeque::new();
-    sibs.push_back(Rc::new(a_el));
-    sibs.push_back(Rc::new(mid_el));
+    let sibs = VecDeque::from([a_el, mid_el]);
     assert_eq!(
         view.matching(&b_el, &sibs, &[], &mut Budget::default())
             .unwrap()
@@ -250,7 +242,7 @@ fn attribute_structural_sibling_and_negation_selectors_match_as_css_specifies() 
     );
 
     let col =
-        Element { attributes: vec![("class".into(), "box col-6".into())], ..element("div", &["box", "col-6"], None) };
+        Element { attributes: &[("class".into(), "box col-6".into())], ..element("div", &["box", "col-6"], None) };
     assert_eq!(values(&sheet, "padding", &col, &[]), ["8px"]);
 
     let li1 = Element { child_index: 1, child_count: 2, ..element("li", &[], None) };

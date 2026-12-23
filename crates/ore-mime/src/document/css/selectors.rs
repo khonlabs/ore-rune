@@ -11,7 +11,6 @@
 mod parse;
 
 use std::collections::{HashSet, VecDeque};
-use std::rc::Rc;
 
 use super::sheet::{Budget, Element};
 
@@ -102,8 +101,8 @@ pub(crate) enum Pseudo {
 /// inside it (oldest first, newest last), used to answer `+` and `~` combinators at any depth.
 #[derive(Clone, Copy)]
 pub(crate) struct Ancestor<'a> {
-    pub element: &'a Element,
-    pub closed_children: &'a VecDeque<Rc<Element>>,
+    pub element: &'a Element<'a>,
+    pub closed_children: &'a VecDeque<Element<'a>>,
 }
 
 impl Selector {
@@ -115,8 +114,8 @@ impl Selector {
     /// open ancestors are `ancestors` nearest last) matches; `None` once `budget` runs out.
     pub fn matches(
         &self,
-        element: &Element,
-        siblings: &VecDeque<Rc<Element>>,
+        element: &Element<'_>,
+        siblings: &VecDeque<Element<'_>>,
         ancestors: &[Ancestor<'_>],
         budget: &mut Budget,
     ) -> Option<bool> {
@@ -127,57 +126,13 @@ impl Selector {
         if !self.compounds[last].0.matches(element) {
             return Some(false);
         }
-        if last == 0 {
-            return Some(true);
-        }
-        if !self.uses_siblings() {
-            let mut failed = vec![false; last * (ancestors.len() + 1)];
-            return self.matches_ancestors(last, ancestors, ancestors.len(), &mut failed, budget);
-        }
-        let mut failed = HashSet::new();
-        self.matches_with_siblings(last, Target::Current { siblings }, ancestors, &mut failed, budget)
+        self.matches_around(last, Target::Current { siblings }, ancestors, &mut HashSet::new(), budget)
     }
 
-    /// Fast memoized upward walk for selectors with only descendant and child combinators.
-    fn matches_ancestors(
-        &self,
-        inner: usize,
-        ancestors: &[Ancestor<'_>],
-        within: usize,
-        failed: &mut [bool],
-        budget: &mut Budget,
-    ) -> Option<bool> {
-        if inner == 0 {
-            return Some(true);
-        }
-        let slot = (inner - 1) * (ancestors.len() + 1) + within;
-        if failed[slot] {
-            return Some(false);
-        }
-        let outer = &self.compounds[inner - 1].0;
-        let candidates = match self.compounds[inner].1 {
-            Combinator::Child => within.checked_sub(1).map_or(0..0, |parent| parent..within),
-            Combinator::Descendant | Combinator::First => 0..within,
-            Combinator::NextSibling | Combinator::SubsequentSibling => 0..0,
-        };
-        let mut found = false;
-        for index in candidates.rev() {
-            if !budget.spend() {
-                return None;
-            }
-            if outer.matches(ancestors[index].element)
-                && self.matches_ancestors(inner - 1, ancestors, index, failed, budget)?
-            {
-                found = true;
-                break;
-            }
-        }
-        failed[slot] = !found;
-        Some(found)
-    }
-
-    /// General memoized matcher supporting `+` and `~` alongside `>` and descendant combinators.
-    fn matches_with_siblings(
+    /// Whether what is around `target`, which matches compound `inner`, matches those before it.
+    /// Each target found not to be is kept in `failed`, so none is looked around twice for the same
+    /// compound; the current one never is.
+    fn matches_around(
         &self,
         inner: usize,
         target: Target<'_>,
@@ -204,7 +159,7 @@ impl Selector {
                 if !outer.matches(ancestors[parent].element) {
                     break 'arm Some(false);
                 }
-                self.matches_with_siblings(inner - 1, Target::Ancestor(parent), ancestors, failed, budget)
+                self.matches_around(inner - 1, Target::Ancestor(parent), ancestors, failed, budget)
             }
             Combinator::Descendant => 'arm: {
                 for index in (0..within).rev() {
@@ -212,7 +167,7 @@ impl Selector {
                         break 'arm None;
                     }
                     if outer.matches(ancestors[index].element)
-                        && self.matches_with_siblings(inner - 1, Target::Ancestor(index), ancestors, failed, budget)?
+                        && self.matches_around(inner - 1, Target::Ancestor(index), ancestors, failed, budget)?
                     {
                         break 'arm Some(true);
                     }
@@ -228,7 +183,7 @@ impl Selector {
                 if !outer.matches(&siblings[prev]) {
                     break 'arm Some(false);
                 }
-                self.matches_with_siblings(
+                self.matches_around(
                     inner - 1,
                     Target::Sibling { within, siblings, at: prev },
                     ancestors,
@@ -243,7 +198,7 @@ impl Selector {
                         break 'arm None;
                     }
                     if outer.matches(&siblings[prev])
-                        && self.matches_with_siblings(
+                        && self.matches_around(
                             inner - 1,
                             Target::Sibling { within, siblings, at: prev },
                             ancestors,
@@ -257,7 +212,7 @@ impl Selector {
                 Some(false)
             }
         }?;
-        if !matched {
+        if !matched && !matches!(target, Target::Current { .. }) {
             failed.insert(key);
         }
         Some(matched)
@@ -268,11 +223,11 @@ impl Selector {
 #[derive(Clone, Copy)]
 enum Target<'a> {
     /// The subject element currently being styled.
-    Current { siblings: &'a VecDeque<Rc<Element>> },
+    Current { siblings: &'a VecDeque<Element<'a>> },
     /// Open ancestor `ancestors[index]`.
     Ancestor(usize),
     /// Preceding closed sibling `siblings[at]` whose open parent is `ancestors[within - 1]`.
-    Sibling { within: usize, siblings: &'a VecDeque<Rc<Element>>, at: usize },
+    Sibling { within: usize, siblings: &'a VecDeque<Element<'a>>, at: usize },
 }
 
 impl<'a> Target<'a> {
@@ -295,7 +250,7 @@ impl<'a> Target<'a> {
 
     /// The closed sibling deque of this target's parent, and this target's slot after the preceding
     /// siblings (`siblings[..slot]` are the preceding siblings).
-    fn siblings(self, ancestors: &'a [Ancestor<'a>]) -> Option<(&'a VecDeque<Rc<Element>>, usize)> {
+    fn siblings(self, ancestors: &'a [Ancestor<'a>]) -> Option<(&'a VecDeque<Element<'a>>, usize)> {
         match self {
             Self::Current { siblings } => Some((siblings, siblings.len())),
             Self::Ancestor(index) => {
@@ -309,10 +264,10 @@ impl<'a> Target<'a> {
 }
 
 impl Compound {
-    pub fn matches(&self, element: &Element) -> bool {
-        self.name.as_ref().is_none_or(|name| *name == element.name)
-            && self.id.as_ref().is_none_or(|id| element.id.as_ref() == Some(id))
-            && self.classes.iter().all(|class| element.classes.contains(class))
+    pub fn matches(&self, element: &Element<'_>) -> bool {
+        self.name.as_ref().is_none_or(|name| name == element.name)
+            && self.id.as_ref().is_none_or(|id| element.id == Some(id))
+            && self.classes.iter().all(|class| element.classes.contains(&class.as_str()))
             && self.attributes.iter().all(|attr| attr.matches(element))
             && self.pseudos.iter().all(|pseudo| pseudo.matches(element))
     }
@@ -338,7 +293,7 @@ impl Compound {
 }
 
 impl AttrMatcher {
-    fn matches(&self, element: &Element) -> bool {
+    fn matches(&self, element: &Element<'_>) -> bool {
         let Some(actual) = element.attribute(&self.name) else { return false };
         let Some((op, expected, ignore_case)) = &self.op else { return true };
         let (actual_cmp, expected_cmp);
@@ -361,7 +316,7 @@ impl AttrMatcher {
 }
 
 impl Pseudo {
-    fn matches(&self, element: &Element) -> bool {
+    fn matches(&self, element: &Element<'_>) -> bool {
         match self {
             Self::Never => false,
             Self::Link => element.link,
