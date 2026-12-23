@@ -82,7 +82,13 @@ fn names(changes: &ChangeSet) -> Vec<&str> {
 }
 
 fn call(work: Work, references: &[&str]) -> Call {
-    Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
+    Call {
+        account: AccountId(1),
+        work,
+        references: references.iter().map(|r| reference(r)).collect(),
+        from: None,
+        tries: 1,
+    }
 }
 
 fn read_and_archive() -> Work {

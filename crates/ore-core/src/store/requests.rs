@@ -12,8 +12,8 @@ use jiff::Timestamp;
 
 use crate::request::{Effect, Event, HOLD, step};
 use crate::{
-    AccountId, Call, Change, Deletion, MailStore, MailboxId, MailboxRole, MessageId, Outcome, Placement, RemoteRef,
-    Request, ServerCopy, Stage, StoreError, Upload, Work,
+    AccountId, Call, Change, Deletion, MailStore, MailboxId, MailboxRole, MessageId, Outcome, Placement, Provider,
+    Refile, RemoteMailboxId, RemoteRef, Request, ServerCopy, Stage, StoreError, Upload, Work,
 };
 
 use super::journal::NameKey;
@@ -59,7 +59,7 @@ impl MailStore {
         alike.sort_by_key(|alike| alike.asked.len());
         let mut calls = Vec::new();
         let mut left = most;
-        for Alike { work, tries, mut asked } in alike {
+        for Alike { work, from, tries, mut asked } in alike {
             asked.sort_by_key(|(at, _)| Reverse(*at));
             asked.truncate(left);
             if asked.is_empty() {
@@ -67,7 +67,7 @@ impl MailStore {
             }
             left -= asked.len();
             let references = asked.into_iter().filter_map(|(_, asked)| self.ask(asked, now)).collect();
-            calls.push(Call { account, work, references, tries: tries + 1 });
+            calls.push(Call { account, work, references, from, tries: tries + 1 });
         }
         calls
     }
@@ -76,18 +76,22 @@ impl MailStore {
     /// each is due. What can't be asked, or needs to be no more, is let go of.
     fn due(&mut self, account: AccountId, now: Timestamp) -> Vec<Alike> {
         let mut due: Vec<Alike> = Vec::new();
-        let mut gather = |work: Work, stage: &Stage, asked: Asked| {
+        let mut gather = |work: Work, from: Option<RemoteMailboxId>, stage: &Stage, asked: Asked| {
             let Some(at) = stage.due().filter(|at| *at <= now) else { return };
             let tries = stage.tries();
-            match due.iter_mut().find(|alike| alike.tries == tries && alike.work == work) {
+            let is_alike = |alike: &&mut Alike| alike.tries == tries && alike.work == work && alike.from == from;
+            match due.iter_mut().find(is_alike) {
                 Some(alike) => alike.asked.push((at, asked)),
-                None => due.push(Alike { work, tries, asked: vec![(at, asked)] }),
+                None => due.push(Alike { work, from, tries, asked: vec![(at, asked)] }),
             }
         };
         let mut unaskable = Vec::new();
         for (id, request) in self.requests_of(account) {
             match request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone()) {
-                Some(change) => gather(Work::Change(change), &request.stage, Asked::Change(id)),
+                Some(change) => {
+                    let from = self.leaves_from(account, id, request);
+                    gather(Work::Change(change), from, &request.stage, Asked::Change(id));
+                }
                 // A mailbox with no name on the server can't be asked for.
                 None => unaskable.push(id),
             }
@@ -95,7 +99,7 @@ impl MailStore {
         let mut over = Vec::new();
         for (key, deletion) in self.doomed_of(account) {
             match deletion.stage() {
-                Some(stage) => gather(Work::DeleteForever, stage, Asked::Deletion(key.clone())),
+                Some(stage) => gather(Work::DeleteForever, None, stage, Asked::Deletion(key.clone())),
                 None if deletion.is_over(now) => over.push(key.1.clone()),
                 None => {}
             }
@@ -103,6 +107,16 @@ impl MailStore {
         unaskable.into_iter().for_each(|id| self.drop_request(id));
         over.into_iter().for_each(|reference| self.undoom(account, &reference));
         due
+    }
+
+    /// The mailbox `account`'s message `id` is to be filed out of by `request` ([`Call::from`]).
+    fn leaves_from(&self, account: AccountId, id: MessageId, request: &Request) -> Option<RemoteMailboxId> {
+        let outlives_moves = |provider: &Provider| !provider.names_by_mailbox();
+        self.account(account).filter(|account| outlives_moves(&account.provider))?;
+        match (&request.change.refile, self.servers.copy(id)?.mailboxes.as_slice()) {
+            (Some(Refile::To(_)), [mailbox]) => self.mailbox(*mailbox)?.remote.clone(),
+            _ => None,
+        }
     }
 
     /// Notes that the server is asked `asked` at `now`: the message to ask it of.
@@ -484,6 +498,8 @@ impl MailStore {
 /// What is due to be asked the same of an account's server, at the same try.
 struct Alike {
     work: Work,
+    /// The mailbox they are to be filed out of ([`Call::from`]).
+    from: Option<RemoteMailboxId>,
     /// How many tries there were before.
     tries: u32,
     /// Of what it is to be asked, each with when it came due.

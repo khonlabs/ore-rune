@@ -20,6 +20,7 @@ fn calls(calls: &[(&Work, &str, ServerError)]) -> Vec<String> {
         account: HOME,
         work: work.clone(),
         references: vec![RemoteRef::new(name)],
+        from: None,
         tries: 1,
     };
     let calls = calls.iter().map(|(work, name, why)| (call(work, name), why.clone())).collect();

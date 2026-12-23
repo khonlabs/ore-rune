@@ -18,7 +18,7 @@ fn notes(count: u32) -> TestServer {
 }
 
 fn call(work: Work, references: &[RemoteRef], tries: u32) -> Call {
-    Call { account: AccountId(1), work, references: references.to_vec(), tries }
+    Call { account: AccountId(1), work, references: references.to_vec(), from: None, tries }
 }
 
 fn change(set: Flags, clear: Flags, refile: Option<Refile<RemoteMailboxId>>) -> Work {

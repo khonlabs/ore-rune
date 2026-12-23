@@ -104,17 +104,60 @@ fn names(ids: &[String]) -> Vec<&str> {
 #[test]
 fn mail_filed_here_that_outlook_no_longer_has_goes_from_here_too() {
     let graph = Graph::new();
-    let ids = arrived(&graph, 2);
+    let ids = arrived(&graph, 3);
     let mut ore = InStep::with(&graph);
     graph.purge(&ids[0]);
+    graph.delete(&ids[1]);
 
     ore.does(Action::Archive, &names(&ids));
     let turn = ore.wake();
 
-    assert_eq!(ore.id(&ids[0]), None);
-    assert!(ore.is_in(&ids[1], "f-archive"));
+    assert_eq!((ore.id(&ids[0]), ore.id(&ids[1])), (None, None));
+    assert_eq!(graph.folder_of(&ids[1]).as_deref(), Some("f-recoverableitemsdeletions"), "nor is it fetched back");
+    assert!(ore.is_in(&ids[2], "f-archive"));
     assert_eq!(turn.refused, []);
     assert_eq!(ore.store.pending_work(ACCOUNT).changes, 0);
+}
+
+#[test]
+fn mail_thrown_away_elsewhere_meanwhile_is_left_there_and_mail_filed_elsewhere_is_filed_as_here() {
+    let graph = Graph::new();
+    graph.folder("f-paid", "Paid", "f-inbox");
+    let ids = arrived(&graph, 2);
+    let mut ore = InStep::with(&graph);
+    graph.move_to(&ids[0], "f-deleteditems");
+    graph.move_to(&ids[1], "f-paid");
+
+    ore.does(Action::Archive, &names(&ids));
+    let turn = ore.wake();
+    assert!(ore.is_in(&ids[0], "f-deleteditems"), "heard of at once");
+    assert!(ore.is_in(&ids[1], "f-archive"), "what the person did here stands over the rest");
+    assert_eq!((turn.refused.len(), ore.store.pending_work(ACCOUNT).changes), (0, 1));
+
+    ore.now += SignedDuration::from_mins(1);
+    ore.wake();
+    let folder = |id: &String| graph.folder_of(id).unwrap();
+    assert_eq!(ids.iter().map(folder).collect::<Vec<_>>(), ["f-deleteditems", "f-archive"]);
+    assert_eq!(ore.store.pending_work(ACCOUNT).changes, 0);
+}
+
+#[test]
+fn a_move_whose_answer_was_lost_is_found_done() {
+    let graph = Graph::new();
+    let ids = arrived(&graph, 1);
+    let mut ore = InStep::with(&graph);
+    graph.fail(Failure::cut_off(FetchError::Unanswered("reset".to_owned())).at("$batch").after(1).though_done());
+
+    ore.does(Action::Archive, &names(&ids));
+    ore.wake();
+    assert_eq!((graph.folder_of(&ids[0]).as_deref(), ore.store.pending_work(ACCOUNT).changes), (Some("f-archive"), 1));
+
+    graph.heal();
+    ore.now += SignedDuration::from_mins(5);
+    ore.refresh();
+    assert!(ore.is_in(&ids[0], "f-archive"));
+    assert_eq!(ore.store.pending_work(ACCOUNT).changes, 0);
+    assert_eq!(graph.asked_for().iter().filter(|asked| asked.ends_with("/move")).count(), 1);
 }
 
 #[test]
@@ -159,7 +202,7 @@ fn what_was_done_before_the_connection_went_isnt_asked_again() {
     let graph = Graph::new();
     let ids = arrived(&graph, 45);
     let mut ore = InStep::with(&graph);
-    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("$batch").after(2));
+    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("$batch").after(5));
 
     ore.does(Action::Archive, &names(&ids));
     ore.wake();

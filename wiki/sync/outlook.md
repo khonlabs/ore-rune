@@ -28,7 +28,11 @@ sources:
     range ของ folder → list, เก่ากว่า → ปล่อยให้ Load Older, ที่หายจาก folder → หาตาม id: อยู่ folder อื่น (placement; ที่ออกจาก Drafts
     อ่านใหม่ทั้งฉบับ เพราะถูกส่งจากที่อื่นแล้วไม่ใช่ draft) หรือหายไป (`vanished`); รอบที่ Graph ลืมแล้ว (410) → เริ่มรอบแรกใหม่ (id ไม่เคย stale จึงไม่ต้องลืมอะไร); `older` = list ก่อน `back`
     ทีละ 50; `refetch` ตาม id; `source` = `$value`
-  - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → ชื่อใหม่); Graph ตอบเป็นรายฉบับ
+  - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → ชื่อใหม่). ก่อนย้ายดูว่าเมลอยู่ที่ไหน *ทุกครั้ง*
+    ไม่ใช่เฉพาะการลองซ้ำ: `move` ตาม id ดึงเมลมาจากที่ไหนก็ได้ รวมถึง Deleted Items ที่เพิ่งถูกทิ้งจากเครื่องอื่น ซึ่งจะกลับมาบนทุกเครื่องเงียบ ๆ ส่วนราคาคือ request เล็ก ๆ
+    ฉบับละหนึ่ง ที่ผู้ใช้ไม่เห็น (local-first) และไม่ต้องขอเมื่อเปลี่ยน flag ด้วย เพราะ
+    [PATCH ตอบเมลทั้งฉบับ](https://learn.microsoft.com/en-us/graph/api/message-update)พร้อม `parentFolderId`. อยู่ปลายทางแล้ว → เสร็จ (คำตอบครั้งก่อนหาย), อยู่ที่อื่นนอกจาก
+    `Call::from` → `Elsewhere`. Graph ตอบเป็นรายฉบับ
     แต่ละขั้นจึงขอเฉพาะฉบับที่ขั้นก่อนยังไม่ได้คำตอบสุดท้าย และ call ที่ขาดกลางทางบอกได้ว่าทำอะไรไปแล้ว; 404 = เมลไม่อยู่แล้ว (`Gone`) แต่ 404 ของ `move`
     อาจหมายถึง folder ปลายทาง ([เอกสาร](https://learn.microsoft.com/en-us/graph/api/message-move)ไม่บอกว่าตอบอะไรเมื่อขาดอย่างไหน) จึงถามเมลนั้นตาม id: ยังอยู่ → folder
     หายไป (`Refused` แล้ว folder ถูก list ใหม่พร้อมการอ่านกลับ), ไม่อยู่ → `Gone`; `Refile::To` ต้องมี folder เดียว, label → `Refused`;

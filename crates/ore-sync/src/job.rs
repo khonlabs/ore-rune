@@ -95,6 +95,9 @@ pub enum Reply {
     Gone,
     /// Not done, for a reason that passes, or not known to be: asked again later.
     Later,
+    /// Not done, the server having the messages elsewhere than Ore had them: asked again later, of
+    /// where they were read back to be, unless what was done with them there stands against it.
+    Elsewhere { read_back: Option<ReadBack> },
     /// Refused for good, for this reason, or never answered so that Ore could read it. Messages it
     /// wouldn't delete are read back, so they show here again, and so are those it refused one by
     /// one, of which it may have done a part.
@@ -279,6 +282,7 @@ fn sort(answers: &mut Vec<Answer>, call: &Call, reference: RemoteRef, fate: Fate
     let reply = match fate {
         Fate::Done { renamed } => Reply::Done(renamed.into_iter().map(|new| (reference.clone(), new)).collect()),
         Fate::Gone => Reply::Gone,
+        Fate::Elsewhere => Reply::Elsewhere { read_back: None },
         Fate::Refused(why) if may_yet_be_read(&why, call.tries) => Reply::Later,
         Fate::Refused(why) => Reply::Refused { why, read_back: None },
     };
@@ -305,12 +309,16 @@ fn refusal(session: &mut dyn Session, call: Call, why: ServerError, reach: &mut 
     if is_deletion { shown_as_kept(session, refused, reach) } else { refused }
 }
 
-/// `answer` with the messages it refuses read back, for them to show here as the server keeps them.
+/// `answer` with the messages it refuses, or that lie elsewhere, read back, for them to show here as the
+/// server keeps them.
 /// What it wouldn't delete is gone from here until then: until it can be read back, the deletion is
 /// asked again later, and refused again. A change that can't be is undone here whole, and what the
 /// server made of it comes with a sync.
 fn shown_as_kept(session: &mut dyn Session, answer: Answer, reach: &mut Reach) -> Answer {
-    let Answer { call, reply: Reply::Refused { why, .. } } = answer else { return answer };
+    let Answer { call, reply } = answer;
+    if !matches!(reply, Reply::Refused { .. } | Reply::Elsewhere { .. }) {
+        return Answer { call, reply };
+    }
     let read = match reach {
         Reach::Lost(_) => None,
         Reach::Held | Reach::InDoubt(_) => {
@@ -319,9 +327,10 @@ fn shown_as_kept(session: &mut dyn Session, answer: Answer, reach: &mut Reach) -
             read.ok()
         }
     };
-    let reply = match (read, &call.work) {
-        (None, Work::DeleteForever) => Reply::Later,
-        (read_back, _) => Reply::Refused { why, read_back },
+    let reply = match (reply, read) {
+        (Reply::Refused { .. }, None) if call.work == Work::DeleteForever => Reply::Later,
+        (Reply::Refused { why, .. }, read_back) => Reply::Refused { why, read_back },
+        (_, read_back) => Reply::Elsewhere { read_back },
     };
     Answer { call, reply }
 }

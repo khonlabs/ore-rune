@@ -127,6 +127,9 @@ pub enum Fate {
     Done { renamed: Option<RemoteRef> },
     /// The server has it no more. One that can't tell says it is done: the next sync says it vanished.
     Gone,
+    /// The server has it elsewhere than Ore had it ([`Call::from`]), so it wasn't filed: what was done
+    /// with it there is to be heard first.
+    Elsewhere,
     /// The server won't do it of this one, or didn't answer for it so that Ore could read it. Part of
     /// what was asked may be done.
     Refused(ServerError),
@@ -156,7 +159,7 @@ impl Answered {
         for (reference, fate) in self.each {
             match fate {
                 Fate::Done { renamed } => names.extend(renamed.map(|new| (reference, new))),
-                Fate::Gone => {}
+                Fate::Gone | Fate::Elsewhere => {}
                 Fate::Refused(why) => return Err(why),
             }
         }

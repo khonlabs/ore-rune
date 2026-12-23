@@ -34,7 +34,7 @@ fn act(store: &mut MailStore, action: Action, messages: &[MessageId], seconds: i
 
 /// A call asking `account`'s server for `work`, of the messages it calls `references`.
 fn call(account: AccountId, work: Work, references: &[&str], tries: u32) -> Call {
-    Call { account, work, references: references.iter().map(|r| reference(r)).collect(), tries }
+    Call { account, work, references: references.iter().map(|r| reference(r)).collect(), from: None, tries }
 }
 
 fn move_to(remote: &str) -> Work {
@@ -226,6 +226,7 @@ fn thousands_go_a_lot_at_a_time_and_what_the_person_does_after_goes_with_the_nex
     let (archive, flag) = (move_to("Archive"), flags(Flags::FLAGGED));
     let first = store.claim(HOME, at(5));
     assert_eq!(sizes(&first), [(&archive, most)]);
+    assert_eq!(first[0].from, Some(name("INBOX")), "Outlook would move them from wherever they are");
     assert_eq!(store.requests_due(HOME), Some(at(5)), "the rest is due still");
 
     let (last, before) = (here(&store, count - 1), here(&store, count - 2));

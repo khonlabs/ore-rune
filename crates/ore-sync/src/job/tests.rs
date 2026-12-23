@@ -13,7 +13,13 @@ use crate::demo::{DemoServer, DemoSession};
 use crate::{Answered, Session};
 
 fn call(work: Work, references: &[&str]) -> Call {
-    Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
+    Call {
+        account: AccountId(1),
+        work,
+        references: references.iter().map(|r| reference(r)).collect(),
+        from: None,
+        tries: 1,
+    }
 }
 
 fn read() -> Work {
@@ -96,7 +102,7 @@ fn refused_and_done(answers: &[Answer]) -> (Vec<&RemoteRef>, Vec<&RemoteRef>) {
 #[test]
 fn a_message_the_server_wont_change_leaves_the_rest_of_its_call_done() {
     let (server, names) = holding(4, &[1]);
-    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), from: None, tries: 1 };
     let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
     let (refused, changed) = refused_and_done(&done.answers);
     assert_eq!((refused, changed), (vec![&names[1]], vec![&names[0], &names[2], &names[3]]));
@@ -114,7 +120,7 @@ fn a_message_the_server_wont_change_leaves_the_rest_of_its_call_done() {
 #[test]
 fn one_message_among_a_thousand_is_found_in_a_few_asks_and_a_change_refused_of_all_in_fewer() {
     let (server, names) = holding(1_000, &[700]);
-    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), tries: 1 };
+    let asked = Call { account: AccountId(1), work: read(), references: names.clone(), from: None, tries: 1 };
     let Done::Performed(done) = run(&mut server.session(), perform(vec![asked.clone()])) else { panic!() };
     let (refused, changed) = refused_and_done(&done.answers);
     assert_eq!((refused, changed.len()), (vec![&names[700]], 999));

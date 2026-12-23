@@ -175,6 +175,11 @@ pub struct Call {
     pub work: Work,
     /// The messages, by their names on the server.
     pub references: Vec<RemoteRef>,
+    /// The mailbox the server last said they are in, for a call that files them elsewhere on a server
+    /// that would from wherever they have come to lie, as Outlook does, whose names outlive moves: one
+    /// it has elsewhere now was filed or thrown away there since, and isn't to be fetched from there
+    /// unseen. None for any other.
+    pub from: Option<RemoteMailboxId>,
     /// Which try this is. Past the first, the server may have done it already: what is asked
     /// again is to be checked first where doing it twice isn't the same as once (an IMAP move
     /// whose message has gone from where it was).

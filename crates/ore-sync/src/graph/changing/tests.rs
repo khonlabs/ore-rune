@@ -18,6 +18,7 @@ fn call(work: Work, references: &[&str]) -> Call {
         account: AccountId(1),
         work,
         references: references.iter().map(|id| RemoteRef::new(*id)).collect(),
+        from: None,
         tries: 1,
     }
 }
@@ -124,7 +125,8 @@ fn a_message_outlook_wont_move_keeps_none_of_the_rest_and_has_none_asked_twice()
 fn a_call_cut_short_says_what_it_did_before() {
     let graph = Graph::new();
     let ids = arrived(&graph, 45);
-    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("$batch").after(2));
+    // Three batches ask where they are, and three move them.
+    graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("$batch").after(5));
     let names: Vec<&str> = ids.iter().map(String::as_str).collect();
 
     let archive = change(Flags::empty(), Flags::empty(), to(&["f-archive"]));
@@ -153,6 +155,33 @@ fn a_move_that_finds_nothing_tells_a_message_gone_from_a_folder_gone() {
     assert!(matches!(&each[0].1, Fate::Refused(ServerError::Refused(why)) if why.contains("folder")), "{each:?}");
     assert_eq!((&each[1].1, rest), (&Fate::Gone, None));
     assert_eq!(graph.folder_of(&ids[0]).as_deref(), Some("f-inbox"));
+}
+
+#[test]
+fn only_a_message_still_where_it_was_to_be_moved_from_is_moved() {
+    let graph = Graph::new();
+    let ids = arrived(&graph, 3);
+    let api = account(&graph).api;
+    graph.move_to(&ids[1], "f-deleteditems");
+    graph.move_to(&ids[2], "f-archive");
+    let moving = |set| Call {
+        from: Some(RemoteMailboxId::new("f-inbox")),
+        ..call(change(set, Flags::empty(), to(&["f-archive"])), &[&ids[0], &ids[1], &ids[2]])
+    };
+    let became = |first: Fate| vec![first, Fate::Elsewhere, Fate::DONE];
+
+    let (each, rest) = fates(perform(&api, &moving(Flags::empty())));
+    let each: Vec<Fate> = each.into_iter().map(|(_, fate)| fate).collect();
+    assert_eq!((each, rest), (became(Fate::DONE), None));
+    assert_eq!(graph.folder_of(&ids[1]).as_deref(), Some("f-deleteditems"));
+
+    // A change of flags says where each is as it answers: nothing more is asked for that.
+    graph.move_to(&ids[0], "f-inbox");
+    let before = graph.asked_for().len();
+    let (each, _) = fates(perform(&api, &moving(Flags::SEEN)));
+    assert_eq!(each.into_iter().map(|(_, fate)| fate).collect::<Vec<_>>(), became(Fate::DONE));
+    let asked = graph.asked_for().split_off(before);
+    assert_eq!((asked.len(), asked.last()), (4, Some(&format!("Post /me/messages/{}/move", ids[0]))), "{asked:?}");
 }
 
 #[test]

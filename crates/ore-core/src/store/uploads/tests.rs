@@ -70,7 +70,7 @@ fn account_changes(upserts: Vec<Header>, vanished: Vec<&str>) -> ChangeSet {
 
 fn delete(remotes: &[&str]) -> Call {
     let references = remotes.iter().map(|remote| reference(remote)).collect();
-    Call { account: HOME, work: Work::DeleteForever, references, tries: 1 }
+    Call { account: HOME, work: Work::DeleteForever, references, from: None, tries: 1 }
 }
 
 /// HOME's draft saved at 0 and uploaded as "D1".
@@ -598,7 +598,7 @@ fn a_flag_changed_while_an_upload_is_on_its_way_is_asked_of_its_copy_after_it() 
     let change = Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: None };
     assert_eq!(
         calls,
-        [Call { account: HOME, work: Work::Change(change), references: vec![reference("D1")], tries: 1 }]
+        [Call { account: HOME, work: Work::Change(change), references: vec![reference("D1")], from: None, tries: 1 }]
     );
 }
 
@@ -634,7 +634,8 @@ fn a_star_on_a_draft_gmail_was_given_is_asked_of_its_copy_after_it() {
 
     assert!(store.message(id).unwrap().is_flagged(), "starred here all along");
     let star = Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: None };
-    let asked = Call { account: WORK, work: Work::Change(star), references: vec![reference("m1")], tries: 1 };
+    let asked =
+        Call { account: WORK, work: Work::Change(star), references: vec![reference("m1")], from: None, tries: 1 };
     assert_eq!(store.claim(WORK, at(11)), [asked], "Gmail keeps no star given with a draft");
 }
 
@@ -662,7 +663,8 @@ fn the_labels_a_draft_wears_stay_on_it_and_are_put_on_its_new_copy() {
     assert!(store.message(id).unwrap().is_filed_in(design));
     let on = Refile::Labels { add: vec![name("Label_1")], remove: Vec::new() };
     let labels = Change { set: Flags::empty(), clear: Flags::empty(), refile: Some(on) };
-    let asked = Call { account: WORK, work: Work::Change(labels), references: vec![reference("m2")], tries: 1 };
+    let asked =
+        Call { account: WORK, work: Work::Change(labels), references: vec![reference("m2")], from: None, tries: 1 };
     assert!(store.claim(WORK, at(31)).contains(&asked), "its server files a new copy in Drafts alone");
 }
 

@@ -121,7 +121,13 @@ fn what_a_server_has_done_leaves_nothing_behind() {
 
     let calls = store.claim(HOME, at(5));
     assert!(calls.is_empty(), "both were asked already");
-    let asked = |work: Work, name: &str| Call { account: HOME, work, references: vec![RemoteRef::new(name)], tries: 1 };
+    let asked = |work: Work, name: &str| Call {
+        account: HOME,
+        work,
+        references: vec![RemoteRef::new(name)],
+        from: None,
+        tries: 1,
+    };
     let moved = store.request(named(&store, HOME, "1")).unwrap().change.clone();
     let moved = moved.named(|mailbox| store.mailbox(*mailbox)?.remote.clone()).unwrap();
     store.answer(&asked(Work::Change(moved), "1"), Outcome::Done { renamed: Vec::new() }, at(6));
@@ -165,7 +171,8 @@ fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
     let w1 = named(&store, WORK, "w1");
     delete_forever(&mut store, w1, at(0));
     store.claim(WORK, at(0));
-    let deleted = Call { account: WORK, work: Work::DeleteForever, references: vec![RemoteRef::new("w1")], tries: 1 };
+    let deleted =
+        Call { account: WORK, work: Work::DeleteForever, references: vec![RemoteRef::new("w1")], from: None, tries: 1 };
     store.answer(&deleted, Outcome::Done { renamed: Vec::new() }, at(1));
 
     let mut db = Database::in_memory().unwrap();

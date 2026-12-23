@@ -28,6 +28,7 @@ fn call(work: Work, references: &[&str]) -> Call {
         account: AccountId(1),
         work,
         references: references.iter().map(|id| RemoteRef::new(*id)).collect(),
+        from: None,
         tries: 1,
     }
 }

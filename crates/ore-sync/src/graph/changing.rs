@@ -29,7 +29,8 @@ use crate::{Answered, Fate, SendError};
 /// Does what `call` asks of each message it names, a step of it at a time: what became of each, as far
 /// as it came.
 pub(super) fn perform(api: &Api, call: &Call) -> Answered {
-    let mut steps = Steps { api, messages: &call.references, fates: vec![None; call.references.len()] };
+    let (messages, from) = (&call.references, call.from.as_ref());
+    let mut steps = Steps { api, messages, from, fates: vec![None; messages.len()] };
     let rest = steps.take(&call.work).err();
     let told = call.references.iter().cloned().zip(steps.fates);
     Answered { each: told.filter_map(|(message, fate)| Some((message, fate?))).collect(), rest }
@@ -39,6 +40,8 @@ pub(super) fn perform(api: &Api, call: &Call) -> Answered {
 struct Steps<'a> {
     api: &'a Api,
     messages: &'a [RemoteRef],
+    /// The folder they are to be moved out of.
+    from: Option<&'a RemoteMailboxId>,
     /// What became of each message, once that is known.
     fates: Vec<Option<Fate>>,
 }
@@ -61,11 +64,19 @@ impl Steps<'_> {
             },
             Some(Refile::Labels { .. }) => return Err(ServerError::Refused("Outlook has no labels.".to_owned())),
         };
-        if let Some(fields) = flag_fields(change.set, change.clear) {
-            self.ask(
-                |message| Item::patch(message.to_owned(), fields.clone()),
-                |_, answer| answer.is_none().then_some(Fate::Gone),
-            )?;
+        // Outlook answers a change with the message as it is then, and so with where it is.
+        let from = self.from;
+        let settle = |_: &RemoteRef, answer: Option<Vec<u8>>| match answer {
+            Some(message) => to.and_then(|to| lying(&message, from, to)),
+            None => Some(Fate::Gone),
+        };
+        match (flag_fields(change.set, change.clear), to) {
+            (Some(fields), _) => self.ask(|message| Item::patch(message.to_owned(), fields.clone()), settle)?,
+            (None, Some(_)) => {
+                let look = query(&[("$select", "parentFolderId")]);
+                self.ask(|message| Item::get(format!("{message}{look}")), settle)?;
+            }
+            (None, None) => {}
         }
         if let Some(folder) = to {
             self.move_to(folder)?;
@@ -107,6 +118,26 @@ impl Steps<'_> {
             };
         })
     }
+}
+
+/// What becomes of a message to be moved out of folder `from` into `to`, for where `message`, as Outlook
+/// describes it, says it is: none when it is still to be moved. A try before this one may have moved
+/// it, and what comes to lie anywhere else was put there since.
+fn lying(message: &[u8], from: Option<&RemoteMailboxId>, to: &RemoteMailboxId) -> Option<Fate> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Lying {
+        parent_folder_id: Option<String>,
+    }
+    let lying: Lying = match read(message) {
+        Ok(lying) => lying,
+        Err(unread) => return Some(Fate::Refused(unread)),
+    };
+    let folder = lying.parent_folder_id?;
+    if folder == to.as_str() {
+        return Some(Fate::DONE);
+    }
+    from.is_some_and(|from| from.as_str() != folder).then_some(Fate::Elsewhere)
 }
 
 /// What became of `message`, which Outlook answered a move of with `answer`.

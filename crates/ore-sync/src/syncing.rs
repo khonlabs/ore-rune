@@ -282,19 +282,25 @@ impl Syncing {
     fn take_answers(&mut self, store: &mut MailStore, performed: Performed, turn: &mut Turn, now: Timestamp) -> Event {
         let mut failure = performed.failure;
         for Answer { call, reply } in performed.answers {
+            let mut read = None;
             match reply {
                 Reply::Done(renamed) => store.answer(&call, Outcome::Done { renamed }, now),
                 Reply::Gone => store.answer(&call, Outcome::Gone, now),
                 Reply::Later => store.answer(&call, Outcome::Later, now),
+                Reply::Elsewhere { read_back } => {
+                    store.answer(&call, Outcome::Later, now);
+                    read = read_back;
+                }
                 Reply::Refused { why, read_back } => {
                     store.answer(&call, Outcome::Refused, now);
-                    if let Some(read_back) = read_back
-                        && let Err(error) = self.show(store, read_back, now)
-                    {
-                        failure.get_or_insert(not_taken(error));
-                    }
                     turn.refused.push((call, why));
+                    read = read_back;
                 }
+            }
+            if let Some(read_back) = read
+                && let Err(error) = self.show(store, read_back, now)
+            {
+                failure.get_or_insert(not_taken(error));
             }
         }
         for SaveAnswer { save, reply } in performed.saves {

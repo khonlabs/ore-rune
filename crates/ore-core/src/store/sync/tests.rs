@@ -687,7 +687,8 @@ fn a_draft_on_a_server_discarded_here_goes_from_it_and_one_taken_up_is_replaced_
     assert_eq!(saved, Ok(taken), "the one message, written here now");
 
     assert_eq!(store.server_copy(taken).map(|copy| &copy.reference), Some(&reference("2")), "until it is replaced");
-    let delete = Call { account: HOME, work: Work::DeleteForever, references: vec![reference("1")], tries: 1 };
+    let delete =
+        Call { account: HOME, work: Work::DeleteForever, references: vec![reference("1")], from: None, tries: 1 };
     assert_eq!(store.claim(HOME, at(25)), [delete]);
     let saves = store.claim_saves(HOME, at(25));
     assert_eq!(saves.iter().map(|save| save.message).collect::<Vec<_>>(), [taken]);

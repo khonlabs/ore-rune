@@ -13,7 +13,7 @@ fn mailbox(name: &str) -> RemoteMailboxId {
 }
 
 fn call(work: Work, references: &[RemoteRef]) -> Call {
-    Call { account: AccountId(1), work, references: references.to_vec(), tries: 1 }
+    Call { account: AccountId(1), work, references: references.to_vec(), from: None, tries: 1 }
 }
 
 /// `call`, asked again: what became of the try before isn't known.
