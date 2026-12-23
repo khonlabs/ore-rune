@@ -104,7 +104,8 @@ sources:
   และมุมเป็นสัดส่วนของด้าน จึงใช้ได้ทุกขนาด),
   `chip` (ป้ายเล็กปลายมนสูง `CHIP` 24: glyph + คำ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น; `dialog_text` เมื่อเนื้อหา
-  เป็นคำล้วน: ตัดขึ้นบรรทัดใหม่ในความกว้างของ dialog) และ `ellipsis_toggle`
+  เป็นคำล้วน: ตัดขึ้นบรรทัดใหม่ในความกว้างของ dialog; `dialog_title` เมื่อชื่อมีคำที่คนอื่นตั้ง: title ของ Dialog ตัดบรรทัดแค่ระหว่างคำ
+  ที่อยู่ยาวจึงล้นออกนอก dialog ถ้าไม่ผ่านมัน) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
   และ `working_button` (`IconButton` GhostMuted ที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง

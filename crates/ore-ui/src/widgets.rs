@@ -12,6 +12,10 @@ use crate::{Scheme, icons, space};
 
 /// The widest an empty state's words run before they wrap: a comfortable line to read.
 const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
+/// How many letters of a word surely fit a line of a dialog's title, the narrowest dialog's too.
+const LONG_WORD: usize = 24;
+/// A place a line may end, zero wide.
+const BREAK: char = '\u{200b}';
 
 /// `text` the person can drag across to select and copy, its selection in the kit's colour, as
 /// the kit's fields show theirs: on the page `k` draws, light or dark. Rune's own highlight is
@@ -277,6 +281,25 @@ pub fn dialog_body(k: &Kit, content: El) -> El {
 /// A dialog's content where it is words alone, wrapped within the dialog.
 pub fn dialog_text(k: &Kit, says: impl Into<String>) -> El {
     dialog_body(k, text(says.into()).font(k.ty.ui).color(k.c.text_base).wrap())
+}
+
+/// `words` as a dialog's title, which wraps between words alone: a word longer than a narrow dialog
+/// is wide, as an address may be, is let break anywhere, so it stays within the dialog.
+pub fn dialog_title(words: &str) -> String {
+    let mut title = String::with_capacity(words.len());
+    for word in words.split_inclusive(char::is_whitespace) {
+        let long = word.len() > LONG_WORD;
+        let mut before = ' ';
+        for letter in word.chars() {
+            // Between plain letters: another script's may belong together, and has breaks of its own.
+            if long && before.is_ascii_graphic() && letter.is_ascii_graphic() {
+                title.push(BREAK);
+            }
+            title.push(letter);
+            before = letter;
+        }
+    }
+    title
 }
 
 /// How far a dialog's title and buttons sit in from its edges, for what goes in its body to line

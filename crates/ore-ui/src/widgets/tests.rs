@@ -120,3 +120,15 @@ fn what_a_dialog_says_wraps_within_it() {
     assert!(width <= WIDTH, "{width} wide");
     assert!(height > 40.0, "on more lines than one: {height} tall");
 }
+
+#[test]
+fn a_dialogs_title_may_break_within_a_word_too_long_for_a_line_and_nowhere_else() {
+    for title in ["Remove “Holidays in Thailand”?", "Remove “ปฏิทินวันหยุดของทีมออกแบบและทีมวิศวกรรม”?", ""]
+    {
+        assert_eq!(dialog_title(title), title);
+    }
+    let address = "https://calendar.example/holidays/basic.ics";
+    let title = dialog_title(&format!("Remove “{address}”?"));
+    assert_eq!(title.replace(BREAK, ""), format!("Remove “{address}”?"), "the same words");
+    assert!(title.starts_with("Remove “h\u{200b}t\u{200b}t"), "{title:?}");
+}

@@ -249,6 +249,29 @@ fn removing_a_calendar_asks_first_and_cancel_keeps_it() {
 }
 
 #[test]
+fn a_calendar_called_by_its_address_keeps_its_name_within_its_dialogs() {
+    let address = format!("https://calendar.example/{}/basic.ics", "0123456789".repeat(8));
+    let mut host = host(Kind::Week);
+    let named =
+        Calendar { access: AccessRole::Reader, ..Calendar::new(CalendarId(0), ACCOUNT, "by-address", &address) };
+    let list = CalendarList { calendars: vec![named], removed: Vec::new(), complete: false, token: None };
+    host.store.apply_calendar_list(ACCOUNT, list);
+    let id = host.store.calendar_named(ACCOUNT, "by-address").unwrap().id;
+    let mut rt = window(host);
+    open_settings(&mut rt, id);
+    click(&mut rt, &key("remove"));
+    for dialog in ["dialog", "removal-dialog"] {
+        let path = element(&rt, &key(dialog)).path;
+        let header = format!("{path}/header");
+        let elements = rt.elements();
+        let title = elements.iter().find(|element| element.path.starts_with(&header) && element.text.is_some());
+        let title = title.expect("a title");
+        let line = title.rect[3] / 24.0;
+        assert!(line >= 3.0, "{dialog}: on {line} lines");
+    }
+}
+
+#[test]
 fn a_calendar_gone_while_its_settings_are_open_takes_them_with_it() {
     let mut rt = colorful();
     open_settings(&mut rt, HOLIDAYS);
