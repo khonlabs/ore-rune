@@ -510,11 +510,11 @@ pub(crate) fn close<H: CalendarHost>(host: &mut H) {
     step(&mut host.calendar_half_mut().editor.editing, Event::Close);
 }
 
-/// Saves the event in the editor, as Add or Save does: the guests typed join it first, and
-/// nothing is saved while one isn't an address. What the change reaches, and whether its guests
-/// hear of it, is asked first; the editor closes once it is made. False when there is nothing to
-/// save.
-pub(crate) fn save<H: CalendarHost>(host: &mut H) -> bool {
+/// Saves the event in the editor, as Add or Save does: the guests typed join it first, and while
+/// one isn't an address nothing is saved, and the person is taken to the field that says so. What
+/// the change reaches, and whether its guests hear of it, is asked first; the editor closes once it
+/// is made. False when there is nothing to save.
+pub(crate) fn save<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     edit(host, |editor, host| {
         let zone = host.calendar_half().zone();
         editor.take_time(Bound::Start, zone);
@@ -522,7 +522,11 @@ pub(crate) fn save<H: CalendarHost>(host: &mut H) -> bool {
         guests::add_typed(editor, host);
     });
     let Some(editor) = host.calendar_half().editor.editor() else { return false };
-    if editor.guest_error.is_some() || !editor.draft.can_save() {
+    if editor.guest_error.is_some() {
+        guests::show_error(tx);
+        return false;
+    }
+    if !editor.draft.can_save() {
         return false;
     }
     let draft = editor.draft.clone();
@@ -637,8 +641,8 @@ fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
         .variant(ButtonVariant::Submit)
         .shortcut(keys::SAVE.hint(false).unwrap_or_default())
         .disabled(!editor.can_save())
-        .on_press(|host: &mut H| {
-            save(host);
+        .on_press(|host: &mut H, tx: &mut Tx| {
+            save(host, tx);
         })
         .build(k)
         .key(format!("{KEY}-save"));

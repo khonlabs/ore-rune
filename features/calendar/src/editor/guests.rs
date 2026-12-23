@@ -21,6 +21,18 @@ pub(super) fn field_key() -> String {
     format!("{KEY}-guests-field")
 }
 
+/// The key of that field with what it says is wrong under it.
+fn typed_key() -> String {
+    format!("{KEY}-guests-typed")
+}
+
+/// Takes the person to the field guests are typed in, which says what is wrong with them, wherever
+/// the editor is scrolled.
+pub(super) fn show_error(tx: &mut Tx) {
+    tx.focus(field_key(), false);
+    tx.scroll_into_view(typed_key());
+}
+
 /// The section, while the event has guests or the person may invite some; the people suggested
 /// for the guest being typed are laid over the window in `layer`.
 pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<El>) -> Option<El> {
@@ -52,12 +64,12 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
             .on_submit(|host: &mut H, _: &mut Tx| edit(host, add_typed))
             .build(k)
             .key(field_key());
-        parts.push(field);
-        suggestions::view::<H>(k, editor, layer);
-        if let Some(error) = &editor.guest_error {
+        let error = editor.guest_error.as_ref().map(|error| {
             let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap();
-            parts.push(says.key(format!("{KEY}-guests-error")));
-        }
+            says.key(format!("{KEY}-guests-error"))
+        });
+        parts.push(col().key(typed_key()).w_full().gap(space::SM).child(field).children(error));
+        suggestions::view::<H>(k, editor, layer);
     }
     if find_time::account_to_ask(editor, sections.host).is_some() {
         parts.push(find_time::button::<H>(k));

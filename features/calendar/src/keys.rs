@@ -383,7 +383,7 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
     match command {
         Command::NewEvent => actions::new_event(host),
         Command::QuickEvent => quick_event::open(host),
-        Command::Save => editor::save(host),
+        Command::Save => editor::save(host, tx),
         Command::Show(kind) => {
             let searching = host.calendar_half().is_searching();
             show(host, kind) || searching

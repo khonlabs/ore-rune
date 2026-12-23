@@ -126,8 +126,8 @@ impl<H: CalendarHost> Sections<'_, H> {
                 let words = typed(host, Field::Title);
                 change(host, |draft, _| draft.set_title(words));
             })
-            .on_submit(|host: &mut H, _: &mut Tx| {
-                super::save(host);
+            .on_submit(|host: &mut H, tx: &mut Tx| {
+                super::save(host, tx);
             })
             .build(k)
             .key(format!("{KEY}-title"))

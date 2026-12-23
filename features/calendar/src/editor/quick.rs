@@ -75,8 +75,8 @@ fn footer<H: CalendarHost>(editor: &Editor, scheme: &Scheme) -> El {
         .variant(ButtonVariant::Submit)
         .shortcut(keys::SAVE.hint(false).unwrap_or_default())
         .disabled(!editor.can_save())
-        .on_press(|host: &mut H| {
-            save(host);
+        .on_press(|host: &mut H, tx: &mut Tx| {
+            save(host, tx);
         })
         .build(k)
         .key(format!("{QUICK}-save"));
