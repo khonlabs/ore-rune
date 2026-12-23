@@ -6,6 +6,7 @@ use rune::{Color, ElementInfo, Runtime};
 
 use super::*;
 use crate::Kind;
+use crate::sidebar::calendar_key;
 use crate::tests::{Host, TEAM, all_day, click, element, host, settle, shown, store, window};
 
 /// What day `day`'s circle holds: its number, and a dot when it has events.
@@ -130,6 +131,19 @@ fn the_arrows_browse_months_and_leave_the_page_where_it_is() {
     click(&mut rt, "mini-month-previous");
     click(&mut rt, "mini-month-previous");
     assert_eq!(title(&rt), "November 2026");
+}
+
+#[test]
+fn the_calendars_listed_below_stay_in_place_from_month_to_month() {
+    let mut rt = window(host(Kind::Month));
+    let team = calendar_key(TEAM);
+    let below = element(&rt, &team).rect;
+    // From Monday, December 2026 has five weeks, February 2027 four and May 2027 six.
+    for (on, month) in [(2, "February 2027"), (3, "May 2027")] {
+        (0..on).for_each(|_| click(&mut rt, "mini-month-next"));
+        assert_eq!(title(&rt), month);
+        assert_eq!(element(&rt, &team).rect, below, "{month}");
+    }
 }
 
 #[test]

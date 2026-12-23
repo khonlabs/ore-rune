@@ -1,9 +1,10 @@
 //! The sidebar's month: the days the day or the week shows on a band, today in a circle, a dot
 //! under each day with events, and a press on a day to go to it. Its own arrows browse months
-//! without moving the page; moving the page brings the month along.
+//! without moving the page; moving the page brings the month along. Every month has room for six
+//! weeks, so the calendars listed below stay where they are from one month to the next.
 
 use jiff::civil::Date;
-use ore_calendar::grid::month_weeks;
+use ore_calendar::grid::six_weeks;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, Icon, TextStyle, Tx, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
@@ -27,7 +28,7 @@ pub(super) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     // The day and the week are banded on the month; the month, the year and the schedule are
     // pages of their own.
     let banded = |day: Date| browsing.kind().has_hours() && browsing.page().contains(day);
-    let weeks = month_weeks(month, browsing.weeks().first);
+    let weeks = six_weeks(month, browsing.weeks().first);
     let heading = row()
         .w_full()
         .gap(space::XS)
