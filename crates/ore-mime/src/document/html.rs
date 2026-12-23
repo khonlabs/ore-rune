@@ -26,8 +26,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use ore_core::document::{
-    Approximation, Approximations, Block, Canvas, Clear, ColorScheme, Document, Frame, Href, ImageSource, Look,
-    SourceId, Space, Window,
+    Block, Canvas, Clear, ColorScheme, Document, Frame, Href, ImageSource, Look, SourceId, Space, Window,
 };
 
 use super::css::{
@@ -188,8 +187,6 @@ struct Builder<'s> {
     canvas: Canvas,
     /// What the page itself passes down.
     reader: Computed,
-    /// What the document leaves out of a page too large to read whole.
-    approximations: Approximations,
 }
 
 impl<'s> Builder<'s> {
@@ -208,7 +205,6 @@ impl<'s> Builder<'s> {
             names,
             canvas: Canvas::default(),
             reader: Computed::default(),
-            approximations: Approximations::default(),
         }
     }
 
@@ -231,7 +227,6 @@ impl<'s> Builder<'s> {
         let matched = sheet.matching(element, siblings, &ancestors, self.budget);
         matched.unwrap_or_else(|| {
             self.sheet = None;
-            self.approximations.insert(Approximation::StylesCut);
             Matched::default()
         })
     }
@@ -492,6 +487,3 @@ fn element_of(tag: &Tag) -> Element {
         type_count: tag.meta.type_count,
     }
 }
-
-#[cfg(test)]
-mod tests;

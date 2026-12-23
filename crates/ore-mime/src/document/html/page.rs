@@ -64,7 +64,6 @@ impl Builder<'_> {
         Document::new(blocks, self.names.sources.clone())
             .on(self.canvas)
             .with_families(self.names.families.lists().to_vec())
-            .approximating(self.approximations)
     }
 }
 

@@ -2,7 +2,7 @@
 //! round them; pictures and blends of colour behind boxes; and where each one's bytes are.
 
 use ore_core::document::{
-    Approximation, Atom, Block, Frame, Href, Image, ImageSource, Layer, LayerSize, Length, Look, Paint, SourceId,
+    Atom, Block, Frame, Href, Image, ImageSource, Layer, LayerSize, Length, Look, Paint, SourceId,
 };
 use ore_core::single_line;
 
@@ -137,7 +137,6 @@ impl Builder<'_> {
             return Some(id);
         }
         if names.sources.len() >= MAX_IMAGES {
-            self.approximations.insert(Approximation::PicturesCut);
             return None;
         }
         let id = SourceId(names.sources.len() as u32);

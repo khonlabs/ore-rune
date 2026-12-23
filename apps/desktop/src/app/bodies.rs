@@ -21,10 +21,6 @@
 //! The pictures the person sets among the words of what a composer writes decode the same way
 //! ([`drafted`]), and are let go once no composer holds them.
 //!
-//! A message kept keeps its body too, and each picture's bytes as they came, for the web page that
-//! shows it as its sender laid it out ([`super::web_pages`]); the pictures only that page names
-//! load with the rest once it names them ([`Bodies::name_pictures`]).
-//!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept. One kept by an earlier Ore is shown so, while its server is
 //! asked for the message again ([`App::body_here`](super::App::body_here)): what this Ore reads in
@@ -110,12 +106,9 @@ struct Kept {
     stage: Stage,
     /// The version of the draft it was asked for as, when it is one its server changes in place.
     version: Option<DraftVersion>,
-    /// The body, once it came: its HTML is what its web page is made from, and it has the pictures
-    /// the message carries for its page to show.
+    /// The body, once it came: it has the pictures the message carries for its page to show, and
+    /// how to leave the list it came from.
     body: Option<Arc<Body>>,
-    /// The pictures its web page names past those of its document, their ids after the
-    /// document's.
-    extra: Vec<ImageSource>,
     /// Each picture asked for so far.
     pictures: HashMap<SourceId, Slot>,
 }
@@ -165,21 +158,10 @@ enum Slot {
     /// On its way from the web.
     Fetching,
     /// Its bytes in hand, decoding.
-    Decoding(Image, Arc<[u8]>),
-    /// Decoded, or found to be something Ore can't draw (its [`Image::error`] says), its bytes
-    /// as they came.
-    Decoded(Image, Arc<[u8]>),
+    Decoding(Image),
+    /// Decoded, or found to be something Ore can't draw: its [`Image::error`] says.
+    Decoded(Image),
     /// Not to be had: the message has no such part, or the web didn't give it.
-    Missing,
-}
-
-/// How far a picture's bytes have come, for a web page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PictureBytes<'a> {
-    /// On their way, or waiting for the person to load pictures from the web.
-    Coming,
-    Here(&'a [u8]),
-    /// Not to be had.
     Missing,
 }
 
@@ -227,44 +209,17 @@ impl Bodies {
         self.kept.contains_key(&message)
     }
 
-    /// `message`'s body and its document, once it is read and has HTML: what its web page is made
-    /// from.
-    pub(crate) fn page(&self, message: MessageId) -> Option<(&Arc<Body>, &Document)> {
-        let kept = self.kept.get(&message)?;
-        let (document, body) = (kept.stage.document()?, kept.body.as_ref()?);
-        body.html.is_some().then_some((body, document))
-    }
-
-    /// Names `sources` the pictures of `message`'s web page, which start with its document's: the
-    /// rest load with them from now on, their ids after the document's.
-    pub(crate) fn name_pictures(&mut self, message: MessageId, sources: &[ImageSource]) {
-        let Some(Kept { stage, extra, .. }) = self.kept.get_mut(&message) else { return };
-        let Some(document) = stage.document() else { return };
-        if let Some(rest) = sources.strip_prefix(document.sources()) {
-            rest.clone_into(extra);
-        }
-    }
-
-    /// How far the bytes of picture `id` of `message`'s web page have come.
-    pub(crate) fn picture_bytes(&self, message: MessageId, id: SourceId) -> PictureBytes<'_> {
-        match self.kept.get(&message).and_then(|kept| kept.pictures.get(&id)) {
-            Some(Slot::Decoding(_, bytes) | Slot::Decoded(_, bytes)) => PictureBytes::Here(bytes),
-            Some(Slot::Missing) => PictureBytes::Missing,
-            Some(Slot::Fetching) | None => PictureBytes::Coming,
-        }
-    }
-
     /// Whether everything asked for has come: every body read, every picture fetched and decoded.
     pub(crate) fn is_settled(&self) -> bool {
         let settled = |pictures: &HashMap<SourceId, Slot>| {
-            pictures.values().all(|slot| matches!(slot, Slot::Decoded(..) | Slot::Missing))
+            pictures.values().all(|slot| matches!(slot, Slot::Decoded(_) | Slot::Missing))
         };
         self.kept.values().all(|kept| {
             let stands =
                 matches!(kept.stage, Stage::Read(_) | Stage::Stale(..) | Stage::Unavailable | Stage::Failed(..));
             stands && settled(&kept.pictures)
         }) && self.enclosed.values().all(|enclosed| enclosed.is_settled(settled))
-            && self.drafted.iter().all(|(_, slot)| matches!(slot, Slot::Decoded(..) | Slot::Missing))
+            && self.drafted.iter().all(|(_, slot)| matches!(slot, Slot::Decoded(_) | Slot::Missing))
     }
 
     /// Brings the bodies of the `shown` messages up to date, and those of the messages `read`
@@ -469,15 +424,14 @@ impl Bodies {
         rune::task::spawn("ore-read-body", work).is_ok()
     }
 
-    /// Asks for each picture of `message`'s document and its web page not asked for yet, those on
-    /// the web only when `allows_web`, and notes those that finished decoding. True when one
-    /// changed how it is drawn.
+    /// Asks for each picture of `message`'s document not asked for yet, those on the web only when
+    /// `allows_web`, and notes those that finished decoding. True when one changed how it is drawn.
     fn load_pictures(&mut self, message: MessageId, allows_web: bool) -> bool {
-        let Some(Kept { stage, body, extra, pictures, .. }) = self.kept.get_mut(&message) else { return false };
+        let Some(Kept { stage, body, pictures, .. }) = self.kept.get_mut(&message) else { return false };
         let Some(document) = stage.document() else { return false };
         let images = body.as_ref().map_or(&[][..], |body| &body.images);
         let mut changed = false;
-        for (id, source) in (0..).map(SourceId).zip(document.sources().iter().chain(extra.iter())) {
+        for (id, source) in document.sources_with_ids() {
             let slot = match pictures.entry(id) {
                 Entry::Occupied(asked) => asked.into_mut(),
                 Entry::Vacant(unasked) => {
@@ -523,7 +477,7 @@ impl Kept {
     /// `body`, of the draft in `version` where it is one, come so far as `stage` says, none of its
     /// pictures asked for yet.
     fn new(stage: Stage, version: Option<DraftVersion>, body: Option<Arc<Body>>) -> Self {
-        Self { stage, version, body, extra: Vec::new(), pictures: HashMap::new() }
+        Self { stage, version, body, pictures: HashMap::new() }
     }
 
     /// Its message is in `version` now, asked of the disk again: what was read of it stays shown.
@@ -619,11 +573,11 @@ impl Loader {
         let is_large =
             probe_raster(&bytes, PICTURE_LIMITS).is_err() && probe_raster(&bytes, LARGE_PICTURE_LIMITS).is_ok();
         let image = if is_large {
-            self.images.load_scaled_with_limits(bytes.clone(), SCALED_TO, 1.0, LARGE_PICTURE_LIMITS)
+            self.images.load_scaled_with_limits(bytes, SCALED_TO, 1.0, LARGE_PICTURE_LIMITS)
         } else {
-            self.images.load_with_limits(bytes.clone(), PICTURE_LIMITS)
+            self.images.load_with_limits(bytes, PICTURE_LIMITS)
         };
-        Slot::Decoding(image, bytes)
+        Slot::Decoding(image)
     }
 }
 
@@ -632,18 +586,18 @@ impl Slot {
     fn shown(slot: Option<&Self>) -> Picture<'_> {
         match slot {
             Some(Self::Fetching) | None => Picture::Pending,
-            Some(Self::Decoding(image, _) | Self::Decoded(image, _)) => Picture::Loaded(image),
+            Some(Self::Decoding(image) | Self::Decoded(image)) => Picture::Loaded(image),
             Some(Self::Missing) => Picture::Unavailable,
         }
     }
 
     /// Done decoding, it is drawn, or its words are. True when that happened just now.
     fn settle(&mut self) -> bool {
-        let Self::Decoding(image, bytes) = self else { return false };
+        let Self::Decoding(image) = self else { return false };
         if !image.is_ready() && image.error().is_none() {
             return false;
         }
-        *self = Self::Decoded(image.clone(), bytes.clone());
+        *self = Self::Decoded(image.clone());
         true
     }
 }
@@ -652,7 +606,5 @@ impl Slot {
 mod conformance_tests;
 #[cfg(test)]
 mod designed_tests;
-#[cfg(test)]
-mod layout_tests;
 #[cfg(test)]
 mod tests;

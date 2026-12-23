@@ -57,7 +57,6 @@ domain ล้วน ไม่มี UI หรือ I/O; feature ใช้ได
 - `ore-oauth` — sign in ผ่านเว็บ ([Sign in ผ่านเว็บ](../accounts/web-sign-in.md))
 - `ore-keychain` — secret ในที่เก็บของระบบ ([รหัสผ่าน](../accounts/passwords.md))
 - `ore-update` — updater ([อัปเดต Ore](../app/updates.md))
-- `ore-webview` — เมลตามที่ผู้ส่งวาง ใน web view ของระบบ ([Original Layout](../mail/original-layout.md))
 
 ## scripts
 

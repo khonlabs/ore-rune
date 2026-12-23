@@ -42,7 +42,6 @@ mod sync;
 mod unsubscribing;
 mod updates;
 mod wake;
-mod web_pages;
 mod welcome;
 mod workers;
 mod workspace;
@@ -110,7 +109,6 @@ pub(crate) use updates::Demo as DemoUpdates;
 use updates::Updating;
 pub(crate) use updates::{data_dir, quit_for_update, this_copy};
 use wake::Wake;
-use web_pages::WebPages;
 use welcome::Mark;
 
 use crate::shell::{self, MenuBar};
@@ -192,8 +190,6 @@ pub struct App {
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
-    /// The pages the reader shows as their senders laid them out, in web views.
-    pub(crate) web_pages: WebPages,
     /// The invitations the messages the reader shows carry, read and matched to the calendars.
     pub(crate) invitations: Invitations,
     /// The message the rows beside it were last fetched around.
@@ -369,7 +365,6 @@ impl App {
             calendar: Calendar::new(kept.calendar_view, kept.calendar_choices),
             disk,
             bodies: Bodies::new(web.clone(), wake.clone()),
-            web_pages: WebPages::new(wake.clone()),
             invitations: Invitations::new(format::zone(), wake.clone()),
             nearby: Nearby::default(),
             avatars: Avatars::new(logos, wake.clone()),
@@ -499,7 +494,6 @@ impl App {
         // A conversation asked for as Markdown, or summed up, goes once every body it needs has
         // come, and a message to translate once its own has.
         let read = self.refresh_bodies()
-            | self.refresh_web_pages(tx)
             | reader::poll_transcript(self, tx)
             | reader::poll_summary(self)
             | reader::poll_translations(self);

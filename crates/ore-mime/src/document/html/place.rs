@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use ore_core::document::{
-    Alignment, Anchor, Approximation, Cell, Clear, Columns, Direction, Extent, Flex, Frame, Gap, Grid, Href, Item,
-    Length, List, ListKind, Look, Marker, Px, Share, Side, Sides, Space, Table, VerticalAlign,
+    Alignment, Anchor, Cell, Clear, Columns, Direction, Extent, Flex, Frame, Gap, Grid, Href, Item, Length, List,
+    ListKind, Look, Marker, Px, Share, Side, Sides, Space, Table, VerticalAlign,
 };
 
 use super::super::css::{Declared, Dimension, Display, Placement, Stroke, VerticalValue};
@@ -127,7 +127,6 @@ impl<'s> Builder<'s> {
         if display.is_table_part() {
             if !matches!(self.container(), Container::Table(_)) {
                 if !self.has_room() {
-                    self.approximations.insert(Approximation::NestingCut);
                     return (Place::Boxed(Role::Block), Display::Block);
                 }
                 self.hold_loose_box();
@@ -405,10 +404,6 @@ impl<'s> Builder<'s> {
         let inner = Inner::of(tag, declared, display);
         let is_level = role != Role::Item;
         if !self.has_room() && (is_level || inner.is_container()) {
-            let is_cut = role != Role::Block || inner.is_container() || look.shows();
-            if is_cut {
-                self.approximations.insert(Approximation::NestingCut);
-            }
             if role == Role::Item {
                 self.open_own(Container::Frame(role, Frame { look, ..Frame::default() }));
                 return (Ends::Nothing, Space::default());

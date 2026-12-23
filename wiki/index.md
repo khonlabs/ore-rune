@@ -16,7 +16,6 @@
 - [Document](mail/document.md) — HTML ในเมล → `Document` ที่แสดงได้อย่างปลอดภัย: สิ่งที่อ่านจาก HTML/CSS ลิงก์ เบอร์โทร
 - [จัดหน้าเมล](mail/layout.md) — `ore-layout`: วางทุกอย่างบนหน้าเมลแบบ browser, หน้าที่กว้างเกิน และวิธีเทียบกับ Chromium เมื่อเมลวาดผิด
 - [หน้าเมลที่วาด](mail/page.md) — `ore-page` วาดหน้าที่จัดแล้ว, การโหลด body และรูปใน app, ขีดจำกัดของ request ไปเว็บ
-- [Original Layout](mail/original-layout.md) — เมลตามที่ผู้ส่งวาง ใน web view ของระบบที่ล็อกไว้ (ยังไม่เปิดใช้)
 - [Conversation](mail/conversation.md) — การ์ดของแต่ละข้อความ พับ/ขยาย header และเนื้อหาที่ตัด
 - [Chat](mail/chat.md) — อ่าน conversation เป็น bubble, `fresh` ตัดประวัติและ signature, transcript
 - [Avatars](mail/avatars.md) — logo ของผู้ส่ง: domain ไหนถามได้ ถามเมื่อไร และจำนานแค่ไหน
