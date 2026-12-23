@@ -93,6 +93,20 @@ fn enter_in_the_title_saves_too() {
 }
 
 #[test]
+fn the_title_takes_the_keyboard_as_the_editor_opens() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    press(&mut rt, Key::Text("today".to_owned()));
+    assert_eq!(draft(&rt).unwrap().event().title, "today", "words, not the calendar's keys");
+    press(&mut rt, Key::Enter);
+    assert!(wednesday(&rt).contains(&"today".to_owned()));
+
+    act(&mut rt, |host| actions::edit(host, &id(OWN, "Standup")));
+    press(&mut rt, Key::Text("!".to_owned()));
+    assert_eq!(draft(&rt).unwrap().event().title, "Standup!");
+}
+
+#[test]
 fn closing_with_changes_asks_whether_to_let_them_go() {
     let mut rt = window(host(Kind::Week));
     act(&mut rt, actions::new_event);
@@ -196,6 +210,21 @@ fn guests_typed_and_not_yet_added_join_as_it_saves() {
     let planning = rt.state.store.occurrences(window, &TimeZone::UTC);
     let planning = planning.iter().find(|occurrence| occurrence.event.title == "Planning").unwrap();
     assert!(planning.event.attendees.iter().any(|guest| guest.email == "mika@ore.example"));
+}
+
+#[test]
+fn a_title_is_one_line_that_goes_on_under_itself_and_return_saves_it_however_long() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    let line = element(&rt, &key("title")).rect[3];
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } });
+    let title = "Quarterly planning review with everyone who works on the calendar".to_owned();
+    press(&mut rt, Key::Text(title.clone()));
+    assert!(!draft(&rt).unwrap().event().title.contains('\n'));
+    let field = element(&rt, &key("title"));
+    assert!(field.rect[3] >= 2.0 * line, "all of it shows: {line} {:?}", field.rect);
+    press(&mut rt, Key::Enter);
+    assert!(!shown(&rt, KEY) && wednesday(&rt).iter().any(|saved| saved.trim() == title));
 }
 
 #[test]

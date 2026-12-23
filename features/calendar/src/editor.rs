@@ -140,10 +140,12 @@ enum Over {
 }
 
 impl Editor {
-    /// `draft` in the editor in `form`, its times shown on the clocks of `zone`.
+    /// `draft` in the editor in `form`, its times shown on the clocks of `zone`. Its title takes the
+    /// keyboard, so the person can write at once, and no letter reaches the calendar's own keys.
     pub(crate) fn new(draft: Draft, form: Form, zone: &TimeZone) -> Self {
         let mut fields = Fields::default();
         fields.show(&draft, zone);
+        fields.title.focused = true;
         Self { form, draft, fields, guest_error: None, over: Over::Nothing, suggesting: Suggesting::Hidden }
     }
 

@@ -15,8 +15,9 @@ sources:
     อื่นหรือปิดขณะมีการแก้ ถาม "Discard your changes to this event?" (Discard Changes / Keep Editing) ก่อน `then` (`Close` หรือ
     `Open(next)`); `Done` (intent ที่ทำแล้วบันทึกหรือลบ event ของมัน: `Panel::settle`) ปิด; ไปเมล (`dismiss`) คงการแก้ไว้
   - **ส่วนต่าง ๆ** (`editor/sections.rs`, `when.rs`, `guests.rs`, `reminders.rs`) จากบนลงล่าง: ชนิด (เฉพาะ event ใหม่บนปฏิทิน
-    ที่รองรับ), ชื่อ (Return บันทึก), When (All day, Starts / Ends เป็น `DateField` ที่ยืดตามที่เหลือข้าง `TimeField` กว้างคงที่,
-    Repeat, "Part of a repeating event", zone ที่เขียนเมื่อต่างจากของผู้ใช้), Calendar (ปฏิทิน + `ColorPicker`: สีของปฏิทินนำหน้าสี event 12 สีของ Google), Details
+    ที่รองรับ), ชื่อ (รับคีย์บอร์ดตั้งแต่เปิด: พิมพ์ได้ทันทีและไม่มีตัวอักษรไหนไปถึงคีย์ของปฏิทิน; ยาวแล้วขึ้นบรรทัดใต้ตัวเองให้อ่านได้ทั้งชื่อ แต่เป็น
+    บรรทัดเดียวเสมอ: Return บันทึก), When (All day, Starts / Ends เป็น `DateField` ที่ยืดตามที่เหลือข้าง `TimeField` กว้างคงที่,
+    Repeat, "Part of a repeating event", zone ที่เขียนเมื่อต่างจากของผู้ใช้), Calendar (ปฏิทิน + `ColorPicker`: สีของปฏิทินนำหน้าสี event 11 สีของ Google), Details
     (ที่, Google Meet, notes), Guests (ช่องพิมพ์ที่อยู่ — คำแนะนำและ error ใต้ช่อง, ลบ/optional ต่อคน, Find a Time, แล้ว "Guests can": Modify event / Invite others / See guest list เมื่อ `change_guest_permissions` — `Draft::set_guest_permissions` ให้คนที่แก้ได้ชวนและเห็นแขกได้ด้วยเสมอ สองช่องนั้นจึงติ๊กค้างและกดไม่ได้), Notifications, ว่าง/ไม่ว่างและใครเห็น;
     ป้ายหน้าแถวกว้าง `LABEL_WIDTH` ทุกแถวเท่ากัน. สิ่งที่สิทธิ์ไม่ให้แก้ปิดอยู่พร้อมบรรทัด `read_only_reason`
   - **ท้าย** — Delete (event ที่มีอยู่และลบได้; ถ้าถูกลบที่อื่นไปแล้วระหว่างนั้น editor ปิดเลย), Cancel, Add / Save (`editor::save`: เวลาที่พิมพ์ค้างและแขกที่พิมพ์ไว้เข้า draft

@@ -34,7 +34,7 @@ pub(super) fn popover<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Schem
     let mut lines = col()
         .w_full()
         .gap(space::XS)
-        .child(sections.title().autofocus())
+        .child(sections.title())
         .child(text(words).key(format!("{QUICK}-when")).font(k.ty.ui).color(k.c.text_muted).wrap());
     if let Some(calendar) = editor.draft.calendar(host.calendars()) {
         let dot = el().size(DOT, DOT).radius(DOT / 2.0).fill(calendar_tint(calendar, k.dark));

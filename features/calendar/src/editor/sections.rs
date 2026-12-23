@@ -6,9 +6,10 @@
 use ore_calendar::draft::KindChoice;
 use ore_calendar::event::{AutoDecline, Availability, ChatStatus, Event as CalendarEvent, Kind, Visibility, WorkPlace};
 use ore_calendar::permissions::Permissions;
+use ore_core::single_line;
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Kit, Select, SelectOption, Switch, TextArea, TextInput};
 
 use super::{Editor, Field, KEY, Menu, Over, change, close_menu, edit, guests, reminders, toggle_menu, when};
@@ -111,26 +112,29 @@ impl<H: CalendarHost> Sections<'_, H> {
         Some(menu.build(self.kit(), layer))
     }
 
-    /// The title, as large as the details show it.
+    /// The title, as large as the details show it, and as whole: a long one goes on under itself.
     pub(super) fn title(&self) -> El {
         let k = self.kit();
-        TextInput::new(&self.editor.fields.title)
-            .plain()
-            .width(None)
-            .text_style(prose::heading(k, 3, TextScale::ACTUAL))
+        let may = self.permissions().edit_details;
+        let ink = if may { k.c.text_base } else { k.c.text_muted };
+        text_input(&self.editor.fields.title, prose::heading(k, 3, TextScale::ACTUAL))
+            .key(format!("{KEY}-title"))
+            .w_full()
+            .wrap_anywhere()
+            .color(ink)
+            .caret(ink, k.selection())
+            .placeholder("Add title", k.field_placeholder_color())
             .label("Title")
-            .placeholder("Add title")
-            .disabled(!self.permissions().edit_details)
+            .disabled(!may)
             .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Title))
-            .on_change(|host: &mut H, _: &mut Tx| {
-                let words = typed(host, Field::Title);
+            .on_input_change(|host: &mut H, _: &mut Tx| {
+                // However a break got into it, a title is on one line.
+                let words = single_line(&typed(host, Field::Title));
                 change(host, |draft, _| draft.set_title(words));
             })
             .on_submit(|host: &mut H, tx: &mut Tx| {
                 super::save(host, tx);
             })
-            .build(k)
-            .key(format!("{KEY}-title"))
     }
 
     /// Why the event can't be changed, by a lock, when it can't.
