@@ -405,7 +405,7 @@ fn a_failed_calendar_save_is_kept_and_written_with_the_next() {
 }
 
 #[test]
-fn calendars_that_cant_be_read_are_let_go_and_the_mail_opens_as_ever() {
+fn what_cant_be_read_of_the_calendars_is_let_go_and_the_rest_opens_as_ever() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
     let (mut disk, _) = open(&path);
@@ -421,14 +421,17 @@ fn calendars_that_cant_be_read_are_let_go_and_the_mail_opens_as_ever() {
 
     let (mut disk, loaded) = open(&path);
     assert_eq!(loaded.mail.accounts(), mail.accounts());
-    assert!(loaded.calendars.calendars().is_empty(), "to be read again from their services");
+    assert!(loaded.calendars.account(HOME).is_none(), "to be read again from their service");
+    assert_eq!(loaded.calendars.calendars(), kept.calendars());
+    assert!(loaded.calendars.event(&review_id()).is_some());
     let why = loaded.calendars_unread.unwrap();
-    assert!(why.starts_with("Ore couldn’t read the calendars it kept"), "{why}");
+    assert!(why.starts_with("Ore couldn’t read some of what it kept of your calendars"), "{why}");
+    assert!(!why.contains("lost"), "{why}");
     close(&mut disk);
 
     let (_, again) = open(&path);
     assert!(again.calendars_unread.is_none(), "they were let go");
-    assert!(again.calendars.calendars().is_empty());
+    assert_eq!(again.calendars.calendars(), kept.calendars());
 }
 
 /// What the disk recalls of `domain`'s logo.
