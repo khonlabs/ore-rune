@@ -31,10 +31,10 @@ pub trait Keychain: Send + Sync {
     /// Forgets `account`'s secret. One that isn't there is forgotten already.
     fn delete(&self, account: AccountId) -> Result<(), Error>;
 
-    /// Keeps `secret` for `account` in place of the one it has, as one step among the changes made
-    /// through this keychain: none is kept where none is (forgotten meanwhile, its account
-    /// removed), and false says so.
-    fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error>;
+    /// Keeps `new` for `account` in place of `old`, as one step among the changes made through this
+    /// keychain: where another is kept by then (the person gave it meanwhile), or none (forgotten,
+    /// its account removed), it stays so, and false says so.
+    fn replace(&self, account: AccountId, old: &Secret, new: &Secret) -> Result<bool, Error>;
 }
 
 /// Secrets kept by name, apart from any account: the API key for each provider the assistant

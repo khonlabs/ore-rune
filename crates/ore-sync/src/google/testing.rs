@@ -55,9 +55,13 @@ impl Keep for Kept {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    fn replace(&self, refresh: &Secret) -> Result<(), ServerError> {
-        *self.0.lock().unwrap() = refresh.clone();
-        Ok(())
+    fn replace(&self, old: &Secret, new: &Secret) -> Result<bool, ServerError> {
+        let mut kept = self.0.lock().unwrap();
+        let replaces = *kept == *old;
+        if replaces {
+            *kept = new.clone();
+        }
+        Ok(replaces)
     }
 }
 

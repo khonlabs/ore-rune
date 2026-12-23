@@ -18,9 +18,10 @@ pub trait Keep: Send + Sync {
     /// next trade uses.
     fn read(&self) -> Result<Secret, ServerError>;
 
-    /// Keeps `refresh`, which the service handed out in place of the one kept; never where none is
-    /// kept any more (the account removed while it was traded).
-    fn replace(&self, refresh: &Secret) -> Result<(), ServerError>;
+    /// Keeps `new`, which the service handed out in place of `old`, as one step among whatever else
+    /// changes what is kept: where another is kept by then (the person signed in again while `old`
+    /// was traded), or none (the account was removed), it stays so, and false says so.
+    fn replace(&self, old: &Secret, new: &Secret) -> Result<bool, ServerError>;
 }
 
 /// How long before it runs out an access token is traded for a new one: time for a request that
@@ -86,18 +87,22 @@ impl AccessTokens {
         }
         match tokens::refresh(&*self.http, &self.client, &refresh) {
             Ok(tokens) => {
-                let mut from = refresh;
-                if let Some(replaced) = tokens.refresh.filter(|replaced| *replaced != from) {
-                    // A service that hands out a new refresh token keeps the old one good for a
-                    // while: one that couldn't be kept now is handed out again by a later trade.
-                    if self.keep.replace(&replaced).is_ok() {
-                        from = replaced;
-                    }
-                }
+                let from = match tokens.refresh.filter(|new| *new != refresh) {
+                    None => Some(refresh),
+                    Some(new) => match self.keep.replace(&refresh, &new) {
+                        Ok(true) => Some(new),
+                        // What was traded is no longer what is kept: the token is good for this
+                        // request, and the next goes by what is kept then.
+                        Ok(false) => None,
+                        // A service that hands out a new refresh token keeps the old one good for a
+                        // while: one that couldn't be kept now is handed out again by a later trade.
+                        Err(_) => Some(refresh),
+                    },
+                };
                 held.refused = None;
                 // Dated from before it was asked for, so it is never taken to last longer than it does.
                 let expires = now.saturating_add(tokens.lasts).unwrap_or(now);
-                held.current = Some(Current { access: tokens.access.clone(), expires, from });
+                held.current = from.map(|from| Current { access: tokens.access.clone(), expires, from });
                 Ok(tokens.access)
             }
             Err(error) => {

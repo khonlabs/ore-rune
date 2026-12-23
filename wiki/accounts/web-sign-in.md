@@ -38,5 +38,6 @@ account ของ Google และ Microsoft sign in บนหน้าของ
 - **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;
   `Mutex`: ทุก thread ของ account (worker, การส่ง) รอการแลกครั้งเดียวกัน; `rejected(token)` (service ตอบ 401) → ไม่แจก
   อีก; refresh token ที่ถูกปฏิเสธถาวรจำไว้คู่กับตัวมัน: ทุก request fail ทันทีโดยไม่ถามซ้ำจนมีตัวใหม่ใน keychain (sign in
-  ใหม่); service ที่ให้ refresh token ใหม่ (Microsoft) → `Keep::replace` (`RefreshToken` = `Keychain::replace`: account ถูกลบ
-  ระหว่างแลก → `NoCredentials`, ไม่เก็บ); นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune
+  ใหม่); service ที่ให้ refresh token ใหม่ทุกครั้งที่แลก (Microsoft) → `Keep::replace(old, new)` (`RefreshToken` =
+  `Keychain::replace`) แทนเฉพาะเมื่อที่เก็บอยู่ยังเป็นตัวที่แลก: ผู้ใช้ sign in ใหม่ระหว่างแลก → ของใหม่นั้นอยู่ต่อ, account ถูกลบ →
+  ไม่เขียนคืน และทั้งสองกรณี access token ที่แลกมาใช้กับ request ที่รอมันเท่านั้น ไม่ถือไว้: request ถัดไปแลกตัวที่เก็บอยู่ตอนนั้น; นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune

@@ -28,7 +28,7 @@ impl Keychain for Locked {
         Err(Error::Locked("it is locked".to_owned()))
     }
 
-    fn replace(&self, _: AccountId, _: &Secret) -> Result<bool, Error> {
+    fn replace(&self, _: AccountId, _: &Secret, _: &Secret) -> Result<bool, Error> {
         Err(Error::Locked("it is locked".to_owned()))
     }
 }
@@ -187,8 +187,8 @@ impl Keychain for Lockable {
         self.open()?.delete(account)
     }
 
-    fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error> {
-        self.open()?.replace(account, secret)
+    fn replace(&self, account: AccountId, old: &Secret, new: &Secret) -> Result<bool, Error> {
+        self.open()?.replace(account, old, new)
     }
 }
 

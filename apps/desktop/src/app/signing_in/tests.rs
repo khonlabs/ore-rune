@@ -99,9 +99,9 @@ impl Keychain for Watched {
         self.kept.delete(account)
     }
 
-    fn replace(&self, account: AccountId, password: &Secret) -> Result<bool, Error> {
+    fn replace(&self, account: AccountId, old: &Secret, new: &Secret) -> Result<bool, Error> {
         self.written.lock().expect("never poisoned").push(account);
-        self.kept.replace(account, password)
+        self.kept.replace(account, old, new)
     }
 }
 
@@ -121,7 +121,7 @@ impl Keychain for Locked {
         Err(Error::Locked("it is locked".to_owned()))
     }
 
-    fn replace(&self, _: AccountId, _: &Secret) -> Result<bool, Error> {
+    fn replace(&self, _: AccountId, _: &Secret, _: &Secret) -> Result<bool, Error> {
         Err(Error::Locked("it is locked".to_owned()))
     }
 }

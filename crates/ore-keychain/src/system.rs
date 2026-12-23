@@ -21,7 +21,7 @@ pub struct SystemKeychain {
     /// after Ore does.
     store: Mutex<Option<Arc<CredentialStore>>>,
     /// Held while a secret is kept or forgotten, for a replacement never to bring back one
-    /// forgotten meanwhile.
+    /// forgotten meanwhile, nor take the place of one given meanwhile.
     changing: Mutex<()>,
 }
 
@@ -112,13 +112,13 @@ impl Keychain for SystemKeychain {
         self.remove(&named(account))
     }
 
-    fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error> {
+    fn replace(&self, account: AccountId, old: &Secret, new: &Secret) -> Result<bool, Error> {
         let _changing = self.changing();
         let name = named(account);
-        if self.get(&name)?.is_none() {
+        if self.get(&name)?.as_ref() != Some(old) {
             return Ok(false);
         }
-        self.set(&name, secret)?;
+        self.set(&name, new)?;
         Ok(true)
     }
 }

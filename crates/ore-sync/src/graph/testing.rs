@@ -472,8 +472,8 @@ pub(crate) fn account_over(http: Arc<dyn Http>, timer: Arc<Stopwatch>) -> GraphA
         fn read(&self) -> Result<Secret, ServerError> {
             Ok(Secret::new("refresh"))
         }
-        fn replace(&self, _: &Secret) -> Result<(), ServerError> {
-            Ok(())
+        fn replace(&self, _: &Secret, _: &Secret) -> Result<bool, ServerError> {
+            Ok(true)
         }
     }
     let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
