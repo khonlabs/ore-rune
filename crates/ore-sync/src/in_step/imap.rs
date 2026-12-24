@@ -179,7 +179,12 @@ impl<R: Reach> Elsewhere for ImapElsewhere<R> {
                 Deed::Flag(on) => self.device.uid_store(&set, store(on), &["\\Flagged"]).expect("a store"),
                 Deed::Move(to) => {
                     let (_, to) = self.names.iter().find(|(role, _)| *role == to).expect("one of each");
-                    self.device.uid_move(&set, to.clone().as_bytes()).expect("a move");
+                    if self.device.offers("MOVE") {
+                        self.device.uid_move(&set, to.as_bytes()).expect("a move");
+                    } else {
+                        self.device.uid_copy(&set, to.as_bytes()).expect("a copy");
+                        self.device.uid_expunge(&set).expect("an expunge");
+                    }
                 }
                 Deed::Delete => self.device.uid_expunge(&set).expect("an expunge"),
             }

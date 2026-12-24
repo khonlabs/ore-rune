@@ -108,22 +108,23 @@ impl<S: Read + Write> Client<S> {
         self.run_on(uids, |set| Command::new("UID STORE").arg(set).arg(change).labels(labels))
     }
 
-    /// Moves each message `uids` names to `mailbox`, named as the server lists it: in one step
-    /// where the server moves (MOVE), else by copying, then deleting. Each time the server says
-    /// where some of them went, in order: none when it doesn't say.
+    /// Moves each message `uids` names to `mailbox`, named as the server lists it, on a server that
+    /// moves (MOVE). Each time the server says where some of them went, in order: none when it doesn't
+    /// say.
     pub fn uid_move(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
-        if uids.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.capabilities()?;
-        let moves = self.offers("MOVE");
-        let verb = if moves { "UID MOVE" } else { "UID COPY" };
+        self.file_in("UID MOVE", uids, mailbox)
+    }
+
+    /// Copies each message `uids` names to `mailbox`, named as the server lists it: where the copies
+    /// are, as [`uid_move`](Self::uid_move) says where messages went.
+    pub fn uid_copy(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
+        self.file_in("UID COPY", uids, mailbox)
+    }
+
+    fn file_in(&mut self, verb: &'static str, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
         let mut went = Vec::new();
         for set in uids.per_command() {
             let answer = self.run(&Command::new(verb).arg(&set.to_string()).string(mailbox))?;
-            if !moves {
-                self.uid_expunge(&set)?;
-            }
             went.extend(answer.codes().filter_map(moved));
         }
         Ok(went)
@@ -151,7 +152,7 @@ impl<S: Read + Write> Client<S> {
     }
 }
 
-/// What COPYUID says of a move.
+/// What COPYUID says of a move, or a copy.
 fn moved(code: &Code) -> Option<Moved> {
     let Code::CopyUid { validity, from, to } = code else { return None };
     Some(Moved { validity: *validity, uids: from.uids().zip(to.uids()).collect() })

@@ -89,6 +89,29 @@ fn without_move_a_move_tried_again_doesnt_copy_what_the_try_before_did() {
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![3], vec![1, 2, 3]));
 }
 
+#[test]
+fn without_move_what_the_server_wont_delete_is_left_where_it_was_alone() {
+    let archive = || change(Flags::empty(), Flags::empty(), Some(Refile::To(vec![mailbox("Archive")])));
+    for without in [&["MOVE"][..], &["MOVE", "UIDPLUS"]] {
+        let server = without.iter().fold(notes(2), |server, capability| server.without(capability));
+        server.deliver("Archive", &note(3), &[]);
+        server.turn_down("UID STORE", &["NO [NOPERM] You may not delete here"]);
+        let both = [named("INBOX", 101, 1), named("INBOX", 101, 2)];
+        let done = server.session().perform(&call(archive(), &both, 1)).renamed();
+        assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
+        assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 2], vec![1]), "{without:?}");
+    }
+}
+
+#[test]
+fn without_move_what_is_marked_deleted_and_not_expunged_yet_was_moved() {
+    let server = notes(1).without("MOVE");
+    server.turn_down("UID EXPUNGE", &["NO [NOPERM] You may not expunge here"]);
+    let renamed = server.session().perform(&call(read_and_archive(), &[named("INBOX", 101, 1)], 1)).renamed();
+    assert_eq!(renamed, Ok(vec![(named("INBOX", 101, 1), named("Archive", 104, 1))]));
+    assert_eq!(flags(&server, "INBOX", 1), ["\\Deleted", "\\Seen"]);
+}
+
 /// A move to Trash of message 1 of the Inbox and message 1 of Sent.
 fn trash_both() -> (Work, [RemoteRef; 2]) {
     let work = change(Flags::empty(), Flags::empty(), Some(Refile::To(vec![mailbox("Trash")])));

@@ -51,8 +51,8 @@ sources:
   - **UID** — `UidSet` เป็น range ขึ้นเสมอ; "ตั้งแต่ n" เขียน `n:4294967295` ไม่ใช่ `n:*` (ที่ได้เมลใหม่สุดแม้เก่ากว่า n);
     ชุดที่ยาวถูกแบ่งที่เดียว (`UidSet::per_command`: ไม่เกิน 300 range ต่อ command ให้บรรทัดไม่เกิน 8 KB ที่ทุก server อ่าน — RFC 7162
     §4) ทุก command ที่เอ่ยถึง UID; `uid_fetch` เก็บเฉพาะ UID ที่ขอ (ข่าวของเมลอื่นที่มาระหว่างทางข้ามไป) และรวม FETCH หลายก้อนของเมลเดียว;
-    `uid_move` = MOVE หรือ COPY → `\Deleted` → UID EXPUNGE (ไม่มี UIDPLUS → EXPUNGE ทั้ง mailbox อย่าง client อื่น) คืน `Moved`
-    ทุกก้อนที่ server บอก
+    `uid_move` (MOVE) และ `uid_copy` คืน `Moved` ทุกก้อนที่ server บอก; `uid_expunge` = `\Deleted` → UID EXPUNGE (ไม่มี UIDPLUS → EXPUNGE
+    ทั้ง mailbox อย่าง client อื่น)
   - **IDLE** (`client/idle`, RFC 2177) — `idle(renew)` หรือ `idle_while(stretch)` ที่รอทีละช่วงและถามก่อนแต่ละช่วงว่าจะ
     รอต่อไหม: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data ใด ๆ หรือความเงียบจนครบเวลา (ดูด้วย `fill_buf`
     ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged OK; คืน data ที่ได้ยิน (capability ที่มา

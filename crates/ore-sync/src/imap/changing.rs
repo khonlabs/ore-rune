@@ -2,10 +2,10 @@
 //! (which gives them new names there) or deleted for good, drafts filed in Drafts, and the copy of
 //! each message sent filed in Sent.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Timestamp, Work};
-use ore_imap::{Appended, Fetch, SearchKey, Selected, Store, UidSet};
+use ore_imap::{Appended, Client, Error, Fetch, Moved, SearchKey, Selected, Store, UidSet};
 use ore_mime::builder::Built;
 use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
@@ -101,10 +101,7 @@ fn on_those_there<D: Dial, T: Default>(
         Err(ServerError::Refused(why)) => ServerError::Refused(why),
         done => return done,
     };
-    let there = match link.open(mailbox, Choose::Afresh)? {
-        Some(selected) if selected.uid_validity == validity => matching(link, &set, "ALL")?,
-        _ => HashSet::new(),
-    };
+    let there = still_there(link, mailbox, validity, &set, "ALL")?;
     if set.uids().all(|uid| there.contains(&uid)) {
         return Err(refusal);
     }
@@ -145,67 +142,141 @@ impl Copies {
 }
 
 /// Moves the messages of `set` from `from`, chosen under `validity`, to `to`: each one moved with
-/// its new name, where the server says (UIDPLUS). Without MOVE a message is copied, then
-/// deleted: a try cut short between the two left a copy where it went, among `copies`, which isn't
-/// copied again.
+/// its new name, where the server says (UIDPLUS). On a server without MOVE, a try before may have left
+/// `copies` where they went.
 pub(super) fn move_to<D: Dial>(
     link: &mut Link<D>,
     from: &RemoteMailboxId,
     validity: u32,
-    mut set: UidSet,
+    set: UidSet,
     to: &RemoteMailboxId,
     copies: &mut Copies,
 ) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
-    let mut renamed = Vec::new();
-    if copies.retried && !link.offers("MOVE")? {
-        let copied = copied_before(link, from, &set, to, &copies.taken)?;
-        if !copied.is_empty() {
-            let done = UidSet::of(copied.iter().map(|(uid, _)| *uid));
-            link.select(from, Choose::AsItWas)?;
-            link.run(|client| client.uid_expunge(&done))?;
-            copies.taken.extend(copied.iter().map(|(_, copy)| copy.uid));
-            let named =
-                copied.into_iter().map(|(uid, copy)| (Name::new(from, validity, uid).reference(), copy.reference()));
-            renamed.extend(named);
-            set = UidSet::of(set.uids().filter(|&uid| !done.contains(uid)));
-        }
-    }
-    let moves = link.filing_in(to, |link| {
-        link.select(from, Choose::AsItWas)?;
-        link.run(|client| client.uid_move(&set, to.as_str().as_bytes()))
-    })?;
-    for moved in moves {
-        renamed.extend(moved.uids.iter().map(|&(old, new)| {
-            (Name::new(from, validity, old).reference(), Name::new(to, moved.validity, new).reference())
-        }));
-    }
-    Ok(renamed)
+    let went = if link.offers("MOVE")? {
+        file_in(link, from, to, |client, to| client.uid_move(&set, to))?
+    } else {
+        copy_over(link, from, validity, &set, to, copies)?
+    };
+    let renamed = |(uid, name): (u32, Name)| (Name::new(from, validity, uid).reference(), name.reference());
+    Ok(went.into_iter().map(renamed).collect())
 }
 
-/// The messages of `set` in `from` that have a copy in `to` already, of the same Message-ID and
-/// size: each with its copy's name, a copy of its own that isn't among those `taken` already. The size
+/// Moves the messages of `set` as [`move_to`] does on a server without MOVE: each is copied, those a try
+/// before left copies of aside, then deleted. Each ends in one mailbox alone, as a server that moves
+/// leaves it (RFC 6851 §3.3): where the server won't delete them, their copies are taken back, and the move is
+/// refused.
+fn copy_over<D: Dial>(
+    link: &mut Link<D>,
+    from: &RemoteMailboxId,
+    validity: u32,
+    set: &UidSet,
+    to: &RemoteMailboxId,
+    copies: &mut Copies,
+) -> Result<BTreeMap<u32, Name>, ServerError> {
+    let before = if copies.retried { copied(link, from, set, to, &copies.taken)? } else { BTreeMap::new() };
+    let rest = UidSet::of(set.uids().filter(|uid| !before.contains_key(uid)));
+    let mut made = file_in(link, from, to, |client, to| client.uid_copy(&rest, to))?;
+    made.extend(before);
+    copies.taken.extend(made.values().map(|copy| copy.uid));
+
+    let Err((why, kept)) = delete(link, from, validity, set)? else { return Ok(made) };
+    let unsaid = UidSet::of(kept.uids().filter(|uid| !made.contains_key(uid)));
+    let mut theirs = copied(link, from, &unsaid, to, &copies.taken)?;
+    theirs.extend(made.into_iter().filter(|(uid, _)| kept.contains(*uid)));
+    if let Some(target) = link.open(to, Choose::AsItWas)? {
+        let copies: Vec<Name> = theirs.into_values().collect();
+        match link.run(|client| client.uid_expunge(&UidSet::of(Name::uids(&copies, target.uid_validity)))) {
+            // It keeps both, and both are shown.
+            Ok(()) | Err(ServerError::Refused(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(ServerError::Refused(why))
+}
+
+/// Does `file`, which files messages of `from` in `to`: where each went, by the UID it had, when the
+/// server says.
+fn file_in<D: Dial>(
+    link: &mut Link<D>,
+    from: &RemoteMailboxId,
+    to: &RemoteMailboxId,
+    mut file: impl FnMut(&mut Client<D::Connection>, &[u8]) -> Result<Vec<Moved>, Error>,
+) -> Result<BTreeMap<u32, Name>, ServerError> {
+    let went = link.filing_in(to, |link| {
+        link.select(from, Choose::AsItWas)?;
+        link.run(|client| file(client, to.as_str().as_bytes()))
+    })?;
+    let named =
+        |Moved { validity, uids }: Moved| uids.into_iter().map(move |(old, new)| (old, Name::new(to, validity, new)));
+    Ok(went.into_iter().flat_map(named).collect())
+}
+
+/// Deletes the messages of `set` from `mailbox`, chosen under `validity`, or gives why the server
+/// won't, with those it keeps. One marked deleted is gone, whoever expunges it; and a server may refuse them all
+/// for one someone else took away.
+fn delete<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    validity: u32,
+    set: &UidSet,
+) -> Result<Result<(), (String, UidSet)>, ServerError> {
+    let mut set = set.clone();
+    loop {
+        link.select(mailbox, Choose::AsItWas)?;
+        let why = match link.run(|client| client.uid_expunge(&set)) {
+            Err(ServerError::Refused(why)) => why,
+            done => return done.map(Ok),
+        };
+        let kept = still_there(link, mailbox, validity, &set, "UNDELETED")?;
+        if kept.is_empty() {
+            return Ok(Ok(()));
+        }
+        if set.uids().all(|uid| kept.contains(&uid)) {
+            return Ok(Err((why, set)));
+        }
+        set = UidSet::of(kept);
+    }
+}
+
+/// Those of the messages of `set` in `mailbox`, chosen under `validity` before, that it has now and `criteria`
+/// matches.
+fn still_there<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    validity: u32,
+    set: &UidSet,
+    criteria: &str,
+) -> Result<HashSet<u32>, ServerError> {
+    match link.open(mailbox, Choose::Afresh)? {
+        Some(selected) if selected.uid_validity == validity => matching(link, set, criteria),
+        _ => Ok(HashSet::new()),
+    }
+}
+
+/// The messages of `set` in `from` that have a copy in `to`, of the same Message-ID and size: each by
+/// its UID with its copy's name, a copy of its own that isn't among those `taken` already. The size
 /// tells a copy from another message of that id, as a note to oneself has one in Sent and one that
 /// came. One without a Message-ID can't be told apart, and isn't among them.
-fn copied_before<D: Dial>(
+fn copied<D: Dial>(
     link: &mut Link<D>,
     from: &RemoteMailboxId,
     set: &UidSet,
     to: &RemoteMailboxId,
     taken: &HashSet<u32>,
-) -> Result<Vec<(u32, Name)>, ServerError> {
+) -> Result<BTreeMap<u32, Name>, ServerError> {
+    let mut copied: BTreeMap<u32, Name> = BTreeMap::new();
     link.select(from, Choose::AsItWas)?;
     let originals = identified(link, set)?;
     if originals.is_empty() {
-        return Ok(Vec::new());
+        return Ok(copied);
     }
-    let Some(target) = link.open(to, Choose::AsItWas)? else { return Ok(Vec::new()) };
-    let mut copied: Vec<(u32, Name)> = Vec::new();
+    let Some(target) = link.open(to, Choose::AsItWas)? else { return Ok(copied) };
     for original in originals {
         let same = with_message_id(link, &original.message_id)?;
-        let is_taken = |uid| taken.contains(&uid) || copied.iter().any(|(_, copy)| copy.uid == uid);
+        let is_taken = |uid| taken.contains(&uid) || copied.values().any(|copy| copy.uid == uid);
         let is_copy = |found: &&Identified| found.size == original.size && !is_taken(found.uid);
         if let Some(copy) = same.iter().rev().find(is_copy) {
-            copied.push((original.uid, Name::new(to, target.uid_validity, copy.uid)));
+            copied.insert(original.uid, Name::new(to, target.uid_validity, copy.uid));
         }
     }
     Ok(copied)

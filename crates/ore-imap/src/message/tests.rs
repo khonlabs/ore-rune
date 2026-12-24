@@ -92,14 +92,11 @@ fn move_says_where_each_message_went() {
 }
 
 #[test]
-fn move_copies_then_deletes_where_the_server_cant_move() {
-    let mut client = client("UIDPLUS", "a1 OK [COPYUID 432 7 300] Copied\r\na2 OK\r\na3 OK\r\n");
-    let moved = client.uid_move(&UidSet::of([7]), b"Trash").unwrap();
-    assert_eq!(
-        sent(&client),
-        "a1 UID COPY 7 \"Trash\"\r\na2 UID STORE 7 +FLAGS.SILENT (\\Deleted)\r\na3 UID EXPUNGE 7\r\n"
-    );
-    assert_eq!(moved, [Moved { validity: 432, uids: vec![(7, 300)] }]);
+fn copy_says_where_each_copy_is() {
+    let mut client = client("UIDPLUS", "a1 OK [COPYUID 432 7 300] Copied\r\n");
+    let copied = client.uid_copy(&UidSet::of([7]), b"Trash").unwrap();
+    assert_eq!(sent(&client), "a1 UID COPY 7 \"Trash\"\r\n");
+    assert_eq!(copied, [Moved { validity: 432, uids: vec![(7, 300)] }]);
 }
 
 /// 301 UIDs no two of which are next to one another: one more than a command names.
