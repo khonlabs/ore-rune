@@ -50,20 +50,25 @@ pub(crate) fn foot<H: ComposerHost>(
 /// Send and Schedule Send, Attach, Insert Photo, Formatting Options, Write with AI and, apart from
 /// them, Discard.
 fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
+    let keyboard = host.keyboard();
     let can_send = host.dock().can_send(id);
     let mut send_button = Button::new("Send")
         .variant(ButtonVariant::Submit)
         .icon(&icons::SEND)
-        .shortcut(keys::SEND.to_string())
         .on_press(move |host: &mut H| send(host, id));
+    if let Some(hint) = keyboard.hint(&keys::SEND) {
+        send_button = send_button.shortcut(hint);
+    }
     if !can_send {
         send_button = send_button.state(State::Disabled);
     }
-    let attach = IconButton::new(&icons::PAPERCLIP)
+    let mut attach = IconButton::new(&icons::PAPERCLIP)
         .variant(IconButtonVariant::GhostMuted)
         .label("Attach Files…")
-        .shortcut(keys::ATTACH.to_string())
         .on_press(move |_: &mut H, tx: &mut Tx| files::choose::<H>(id, tx));
+    if let Some(hint) = keyboard.hint(&keys::ATTACH) {
+        attach = attach.shortcut(hint);
+    }
     let insert_photo = IconButton::new(&icons::INSERT_PHOTO)
         .variant(IconButtonVariant::GhostMuted)
         .label("Insert Photo…")
@@ -77,11 +82,13 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
                 writing.shows_formatting = !writing.shows_formatting;
             }
         });
-    let discard = IconButton::new(&icons::TRASH)
+    let mut discard = IconButton::new(&icons::TRASH)
         .variant(IconButtonVariant::GhostMuted)
         .label("Discard Draft")
-        .shortcut(keys::DISCARD.to_string())
         .on_press(move |host: &mut H| ask_to_discard(host, id));
+    if let Some(hint) = keyboard.hint(&keys::DISCARD) {
+        discard = discard.shortcut(hint);
+    }
     row()
         .key(id.key("actions"))
         .w_full()

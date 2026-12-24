@@ -96,7 +96,8 @@
 
 - [แท็บและ pane](app/workspace.md) — model ของแท็บ, ความกว้างของ pane และ pane ที่ไม่มีที่
 - [Sidebar และ preferences](app/sidebar.md) — สิ่งที่ผู้ใช้จัดใน sidebar และที่เก็บ preferences
-- [Settings และคีย์](app/settings.md) — `Choices`, ไอคอนของ app, ตารางคีย์ และคีย์บน layout ที่ไม่ใช่ละติน
+- [Settings](app/settings.md) — `Choices`, ไอคอนของ app, default mail app และ panel
+- [คีย์ลัด](app/shortcuts.md) — ตารางคีย์, คีย์ที่ผู้ใช้ตั้งเอง, คีย์ไหนชนกัน และหน้าต่างอ่านคีย์ตามลำดับไหน
 - [Menu bar](app/menu-bar.md) — เมนูของ Mac จากตารางคีย์เดียวกัน
 - [Notices](app/notices.md) — บอกว่าทำอะไรไป พร้อม Undo และอะไรผิดพลาด
 - [ออกจาก Ore](app/quitting.md) — สิ่งที่ต้องเสร็จก่อนปิด สิ่งที่ผู้ใช้เห็นระหว่างรอ และเมื่อระบบไม่รอ

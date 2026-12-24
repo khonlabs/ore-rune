@@ -18,11 +18,10 @@
 //! hides the sidebar whatever else is going on. ⌘J shows and hides the assistant beside the mail;
 //! pressed in a composer it is the composer's, which writes with AI there.
 //!
-//! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
-//! every key from the same tables ([`shortcuts`]), and the menu bar offers what they do
-//! ([`offer`], `menus`).
-
-mod latin;
+//! These are the keys Ore comes with: each table is read through the person's own ([`Keymap`]),
+//! which they change in Settings. Single keys act only while the person keeps them on and nothing
+//! takes typing; Settings lists every key from the same tables ([`shortcuts`]), and the menu bar
+//! offers what they do ([`offer`], `menus`).
 
 use ore_core::{MailboxRole, Scope};
 use ore_feature_assistant as assistant;
@@ -32,10 +31,11 @@ use ore_feature_message_list::{self as message_list, Pick};
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page, UpdatesOffer};
 use ore_feature_workspace::Shows;
-use ore_ui::keys::{Keys, Lead, Led, Offer, Press, Shortcut, ShortcutGroup, mac_or};
+use ore_ui::keys::{
+    Binding, Keymap, Keys, Lead, Led, Offer, Press, Reads, Shortcut, ShortcutGroup, is_bare, mac_or, typed_single,
+};
 use ore_ui::prose::TextScale;
-use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
-use rune_kit::shell;
+use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use super::room;
 use crate::App;
@@ -99,89 +99,116 @@ pub(crate) enum Place {
 }
 
 /// c or ⌘N: a new message. The chord works from wherever the keyboard is, a composer included.
-pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Char('n'))]);
+pub(crate) const NEW_MESSAGE: Binding<Action> =
+    Binding::new("window.new-message", Action::NewMessage, Keys::single('c').or(&[command('n')]));
 /// ⌘R, as a browser reloads its page, or ⇧⌘N, Apple Mail's: asks every server what changed, now.
 /// The chords work from wherever the keyboard is.
-pub(crate) const GET_MAIL: Keys =
-    Keys::chords(&[command(ChordKey::Char('r')), command(ChordKey::Char('n')).with(ChordMod::Shift)]);
+pub(crate) const GET_MAIL: Binding<Action> =
+    Binding::new("window.get-mail", Action::GetMail, Keys::chords(&[command('r'), command('n').with(ChordMod::Shift)]));
 /// ⌘J: shows and hides the assistant beside the mail. A composer the keyboard is in takes the key
-/// first, to write with AI there.
-pub(crate) const ASSISTANT: Keys = Keys::chords(&[command(ChordKey::Char('j'))]);
+/// first, to write with AI there ([`composer::ASSIST`]).
+pub(crate) const ASSISTANT: Binding<Action> =
+    Binding::new("window.assistant", Action::Assistant, Keys::chords(&[command('j')]));
 /// ⌘T: another tab.
-pub(crate) const NEW_TAB: Keys = Keys::chords(&[command(ChordKey::Char('t'))]);
-/// No keys.
-const NONE: Keys = Keys::chords(&[]);
+pub(crate) const NEW_TAB: Binding<Action> = Binding::new("tabs.new", Action::NewTab, Keys::chords(&[command('t')]));
 /// z or ⌘Z: takes back the last change.
-pub(crate) const UNDO: Keys = Keys::single('z').or(&[command(ChordKey::Char('z'))]);
+pub(crate) const UNDO: Binding<Action> =
+    Binding::new("window.undo", Action::Undo, Keys::single('z').or(&[command('z')]));
+/// ⇧⌘B, or ⌃⌘S on a Mac, AppKit's: shows and hides the sidebar.
+pub(crate) const SIDEBAR: Binding<Action> = Binding::new(
+    "window.sidebar",
+    Action::Sidebar,
+    Keys::chords(mac_or(
+        &[command('b').with(ChordMod::Shift), command_control('s')],
+        &[command('b').with(ChordMod::Shift)],
+    )),
+);
 
 /// The window's keys for the mail, in the order Settings lists them.
-const WINDOW: [(Action, Keys); 5] = [
-    (Action::NewMessage, NEW_MESSAGE),
-    (Action::GetMail, GET_MAIL),
-    (Action::Search, Keys::single('/').or(&[command(ChordKey::Char('f'))])),
-    (Action::Undo, UNDO),
-    (Action::Settings, Keys::chords(&[settings::OPEN])),
+const WINDOW: [Binding<Action>; 6] = [
+    NEW_MESSAGE,
+    GET_MAIL,
+    Binding::new("window.search", Action::Search, Keys::single('/').or(&[command('f')])),
+    UNDO,
+    Binding::new(settings::OPEN.name, Action::Settings, settings::OPEN.keys),
+    Binding::new("window.shortcuts", Action::Shortcuts, Keys::single('?')),
 ];
 
+/// ⌘W: closes the tab that shows, or the window.
+const CLOSE: Binding<Action> = Binding::new("tabs.close", Action::Close, Keys::chords(&[command('w')]));
+
 /// The window's keys for its tabs, in the order Settings lists them: a browser's.
-const TABS: [(Action, Keys); 4] = [
-    (Action::NewTab, NEW_TAB),
-    (Action::Close, Keys::chords(&[command(ChordKey::Char('w'))])),
-    (Action::NextTab, Keys::chords(&[Chord::new(ChordKey::Tab).with(ChordMod::Ctrl)])),
-    (Action::PreviousTab, Keys::chords(&[Chord::new(ChordKey::Tab).with(ChordMod::Ctrl).with(ChordMod::Shift)])),
+const TABS: [Binding<Action>; 4] = [
+    NEW_TAB,
+    CLOSE,
+    Binding::new("tabs.next", Action::NextTab, Keys::chords(&[Chord::new(ChordKey::Tab).with(ChordMod::Ctrl)])),
+    Binding::new(
+        "tabs.previous",
+        Action::PreviousTab,
+        Keys::chords(&[Chord::new(ChordKey::Tab).with(ChordMod::Ctrl).with(ChordMod::Shift)]),
+    ),
 ];
 
 /// The window's keys for how it shows, in the order Settings lists them. The halves' are Apple
 /// Mail's chords for its windows on a Mac; elsewhere ⌃⌘ is Ctrl alone, and Ctrl with a digit shows
-/// a calendar view. The sidebar's are read before anything else, by `rune_kit`
-/// ([`shell::is_sidebar_toggle`], ⌃⌘S on a Mac besides ⇧⌘B): the table names them for Settings.
-/// ⌘+ is ⌘⇧= on a US keyboard, so ⌘= grows the text too.
-const VIEW: [(Action, Keys); 7] = [
-    (Action::ShowMail, Keys::chords(mac_or(&[command_control('1')], &[alt('1')]))),
-    (Action::ShowCalendar, Keys::chords(mac_or(&[command_control('2')], &[alt('2')]))),
-    (Action::Sidebar, Keys::chords(&[command(ChordKey::Char('b')).with(ChordMod::Shift)])),
-    (Action::Assistant, ASSISTANT),
-    (Action::BiggerText, Keys::chords(&[command(ChordKey::Char('+')), command(ChordKey::Char('='))])),
-    (Action::SmallerText, Keys::chords(&[command(ChordKey::Char('-'))])),
-    (Action::ActualSize, Keys::chords(&[command(ChordKey::Char('0'))])),
+/// a calendar view. ⌘+ is ⌘⇧= on a US keyboard, so ⌘= grows the text too.
+const VIEW: [Binding<Action>; 7] = [
+    Binding::new("window.mail", Action::ShowMail, Keys::chords(mac_or(&[command_control('1')], &[alt('1')]))),
+    Binding::new("window.calendar", Action::ShowCalendar, Keys::chords(mac_or(&[command_control('2')], &[alt('2')]))),
+    SIDEBAR,
+    ASSISTANT,
+    Binding::new("text.bigger", Action::BiggerText, Keys::chords(&[command('+'), command('=')])),
+    Binding::new("text.smaller", Action::SmallerText, Keys::chords(&[command('-')])),
+    Binding::new("text.actual-size", Action::ActualSize, Keys::chords(&[command('0')])),
 ];
 
 /// The window's keys for the list, in the order Settings lists them: the system's arrows, which
 /// choose as they go, and Gmail's keys, which move among checked rows and check them.
-const LIST: [(Action, Keys); 10] = [
-    (Action::Next, Keys::chords(&[Chord::new(ChordKey::Down)])),
-    (Action::Previous, Keys::chords(&[Chord::new(ChordKey::Up)])),
-    (Action::Older, Keys::single('j')),
-    (Action::Newer, Keys::single('k')),
-    (Action::ChooseNext, Keys::chords(&[Chord::new(ChordKey::Down).with(ChordMod::Shift)])),
-    (Action::ChoosePrevious, Keys::chords(&[Chord::new(ChordKey::Up).with(ChordMod::Shift)])),
-    (Action::ChooseAll, Keys::chords(&[command(ChordKey::Char('a'))])),
-    (Action::Check, Keys::single('x')),
-    (Action::OpenMessage, Keys::single('o').or(&[Chord::new(ChordKey::Enter)])),
-    (Action::CloseMessage, Keys::single('u').or(&[Chord::new(ChordKey::Escape)])),
+const LIST: [Binding<Action>; 10] = [
+    Binding::new("list.next", Action::Next, Keys::chords(&[Chord::new(ChordKey::Down)])),
+    Binding::new("list.previous", Action::Previous, Keys::chords(&[Chord::new(ChordKey::Up)])),
+    Binding::new("list.older", Action::Older, Keys::single('j')),
+    Binding::new("list.newer", Action::Newer, Keys::single('k')),
+    Binding::new(
+        "list.choose-next",
+        Action::ChooseNext,
+        Keys::chords(&[Chord::new(ChordKey::Down).with(ChordMod::Shift)]),
+    ),
+    Binding::new(
+        "list.choose-previous",
+        Action::ChoosePrevious,
+        Keys::chords(&[Chord::new(ChordKey::Up).with(ChordMod::Shift)]),
+    ),
+    Binding::new("list.choose-all", Action::ChooseAll, Keys::chords(&[command('a')])),
+    Binding::new("list.check", Action::Check, Keys::single('x')),
+    Binding::new("list.open", Action::OpenMessage, Keys::single('o').or(&[Chord::new(ChordKey::Enter)])),
+    Binding::new("list.close", Action::CloseMessage, Keys::single('u').or(&[Chord::new(ChordKey::Escape)])),
 ];
 
 /// Gmail's g then a letter, in the order Settings lists them.
-const GO: [(Action, Keys); 5] = [
-    (Action::GoTo(Place::Inbox), Keys::then('g', 'i')),
-    (Action::GoTo(Place::Flagged), Keys::then('g', 's')),
-    (Action::GoTo(Place::Sent), Keys::then('g', 't')),
-    (Action::GoTo(Place::Drafts), Keys::then('g', 'd')),
-    (Action::GoTo(Place::AllMail), Keys::then('g', 'a')),
+const GO: [Binding<Action>; 5] = [
+    Binding::new("go.inbox", Action::GoTo(Place::Inbox), Keys::then('g', 'i')),
+    Binding::new("go.flagged", Action::GoTo(Place::Flagged), Keys::then('g', 's')),
+    Binding::new("go.sent", Action::GoTo(Place::Sent), Keys::then('g', 't')),
+    Binding::new("go.drafts", Action::GoTo(Place::Drafts), Keys::then('g', 'd')),
+    Binding::new("go.all-mail", Action::GoTo(Place::AllMail), Keys::then('g', 'a')),
 ];
 
 /// Gmail's * then a letter, in the order Settings lists them.
-const PICK: [(Action, Keys); 6] = [
-    (Action::Pick(Pick::All), Keys::then('*', 'a')),
-    (Action::Pick(Pick::None), Keys::then('*', 'n')),
-    (Action::Pick(Pick::Read), Keys::then('*', 'r')),
-    (Action::Pick(Pick::Unread), Keys::then('*', 'u')),
-    (Action::Pick(Pick::Flagged), Keys::then('*', 's')),
-    (Action::Pick(Pick::Unflagged), Keys::then('*', 't')),
+const PICK: [Binding<Action>; 6] = [
+    Binding::new("check.all", Action::Pick(Pick::All), Keys::then('*', 'a')),
+    Binding::new("check.none", Action::Pick(Pick::None), Keys::then('*', 'n')),
+    Binding::new("check.read", Action::Pick(Pick::Read), Keys::then('*', 'r')),
+    Binding::new("check.unread", Action::Pick(Pick::Unread), Keys::then('*', 'u')),
+    Binding::new("check.flagged", Action::Pick(Pick::Flagged), Keys::then('*', 's')),
+    Binding::new("check.unflagged", Action::Pick(Pick::Unflagged), Keys::then('*', 't')),
 ];
 
-/// ?: every key, in Settings.
-const SHORTCUTS: [(Action, Keys); 1] = [(Action::Shortcuts, Keys::single('?'))];
+/// The shortcuts that have another's keys as well, being the one read while both could be: New
+/// Event while the calendar shows, for New Message, and Write with AI… while a message is being
+/// written, for the assistant beside the mail.
+const OVER: [(&str, &str); 2] =
+    [(calendar::keys::NEW_EVENT.name, NEW_MESSAGE.name), (composer::ASSIST.name, ASSISTANT.name)];
 
 impl Action {
     /// What it does, as Settings, the menu bar and the toolbar name it.
@@ -290,20 +317,36 @@ impl Action {
             | Self::Shortcuts => true,
         }
     }
+
+    /// Whether it does anything in `s` as it stands: the tabs' where the window works in tabs. What
+    /// doesn't leaves its keys to others.
+    fn works_now(self, s: &App) -> bool {
+        match self {
+            Self::NewTab | Self::NextTab | Self::PreviousTab if !s.has_tabs() => false,
+            _ => self.works_in(s.half()),
+        }
+    }
+
+    /// Where its keys are read.
+    fn reads(self) -> Reads {
+        if self.works_in(Half::Calendar) { Reads::Window } else { Reads::Mail }
+    }
 }
 
 /// The window's own keys, table by table, in the order they are read.
-fn tables() -> impl Iterator<Item = &'static (Action, Keys)> {
-    WINDOW.iter().chain(&TABS).chain(&VIEW).chain(&LIST).chain(&GO).chain(&PICK).chain(&SHORTCUTS)
+fn tables() -> impl Iterator<Item = &'static Binding<Action>> {
+    WINDOW.iter().chain(&TABS).chain(&VIEW).chain(&LIST).chain(&GO).chain(&PICK)
 }
 
 /// Whether `key` leads others while the mail shows: g and *, as in Gmail.
-fn leads(key: char) -> bool {
-    tables().any(|(action, keys)| action.works_in(Half::Mail) && keys.lead == Some(key))
+fn leads(keymap: &Keymap, key: char) -> bool {
+    keymap.leads(tables(), key) || reader::leads(keymap, key)
 }
 
 pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if shell::is_sidebar_toggle(ev) {
+    // The sidebar shows and hides whatever asks over the window: by a chord, as what asks may
+    // type the keys pressed on their own, or move by them.
+    if !is_bare(ev) && s.keymap.keys(&SIDEBAR).matches(Press::new(ev, None), tx) {
         return run(s, Action::Sidebar, tx);
     }
     if asking(s) {
@@ -314,7 +357,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Gmail's g and * wait for the key after them, while the mail shows; the calendar has g for
     // its own.
     let led = match s.half() {
-        Half::Mail => s.lead.step(single, tx.clock(), leads),
+        Half::Mail => s.lead.step(single, tx.clock(), |key| leads(&s.keymap, key)),
         Half::Calendar => {
             s.lead = Lead::Idle;
             Led::Key { lead: None }
@@ -322,19 +365,19 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let Led::Key { lead } = led else { return true };
     let press = Press { event: ev, single, led: lead };
-    // The assistant's key is the composer's while a message is being written, wherever the
-    // keyboard is: it helps with the writing then.
-    if writes_with_ai(s) && ASSISTANT.matches(press, tx) {
+    // The composer's key for writing with AI is its own while a message is being written, wherever
+    // the keyboard is, though the assistant beside the mail has it too.
+    if writes_with_ai(s) && s.keymap.keys(&composer::ASSIST).matches(press, tx) {
         return tx.key_repeat() || composer::assist(s);
     }
     // While typing only chords match, and none of the calendar's means anything to a field.
     if s.half() == Half::Calendar
-        && let Some(command) = calendar::keys::command_for(press, tx)
+        && let Some(command) = calendar::keys::command_for(&s.keymap, press, tx)
     {
         return calendar::keys::run(s, command, tx);
     }
-    match tables().find(|(action, keys)| action.works_in(s.half()) && keys.matches(press, tx)) {
-        Some(&(action, _)) if !typing || action.while_typing() => run(s, action, tx),
+    match s.keymap.find(tables().filter(|binding| binding.command.works_now(s)), press, tx) {
+        Some(action) if !typing || (action.while_typing() && !is_bare(ev)) => run(s, action, tx),
         // Keys belong to whatever is being typed into, and chords besides these to the menus.
         _ if typing => false,
         // What files and answers a message does so only while the person sees it.
@@ -361,12 +404,16 @@ pub(crate) fn asking(s: &App) -> bool {
 /// half to show, a size left for the text to take, or a copy that keeps itself current. Whether
 /// anything asks over the window is the menu bar's to weigh ([`asking`]).
 pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
-    let keys = tables().find(|(each, _)| *each == action).map_or(NONE, |&(_, keys)| keys);
+    let keys = tables().find(|binding| binding.command == action).map_or(Keys::NONE, |binding| s.keymap.keys(binding));
     // While the calendar shows, a key it has is its alone: New Message's are New Event's.
-    let keys = if s.half() == Half::Calendar && calendar::keys::takes(&keys) { NONE } else { keys };
-    // While a message is being written the assistant's key reads beside Write with AI…, the
-    // composer's ([`composing`]).
-    let keys = if action == Action::Assistant && writes_with_ai(s) { NONE } else { keys };
+    let keys = if s.half() == Half::Calendar { calendar::keys::left_of(keys, &s.keymap) } else { keys };
+    // While a message is being written a key the assistant shares with Write with AI…, the
+    // composer's, reads beside that ([`composing`]).
+    let keys = if action == Action::Assistant && writes_with_ai(s) {
+        keys.without(&s.keymap.keys(&composer::ASSIST))
+    } else {
+        keys
+    };
     let (title, enabled) = match action {
         Action::Settings => ("Settings…", true),
         Action::Updates => match s.updates_offer() {
@@ -399,39 +446,48 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     Offer { command: action, title, keys, enabled }
 }
 
-/// Whether the assistant's key is the composer's now, its Write with AI…: while a message is being
-/// written. It shows and hides the assistant beside the mail otherwise.
+/// Whether the keys of Write with AI…, the composer's, are read wherever the keyboard is: while a
+/// message is being written. The assistant beside the mail has those it shares otherwise.
 fn writes_with_ai(s: &App) -> bool {
     s.dock.takes_text()
 }
 
-/// The composer's `offer` as the menu bar shows it: Write with AI… has the assistant's key only
-/// while a message is being written, the assistant beside the mail having it otherwise
-/// ([`offer`]), so the key is one item's.
+/// The composer's `offer` as the menu bar shows it: Write with AI… has a key it shares with the
+/// assistant beside the mail only while a message is being written, the assistant having it
+/// otherwise ([`offer`]), so the key is one item's.
 pub(super) fn composing(s: &App, offer: Offer<composer::Command>) -> Offer<composer::Command> {
-    let elsewhere = offer.command == composer::Command::Assist && !writes_with_ai(s);
-    Offer { keys: if elsewhere { NONE } else { offer.keys }, ..offer }
+    if offer.command != composer::Command::Assist || writes_with_ai(s) {
+        return offer;
+    }
+    Offer { keys: offer.keys.without(&s.keymap.keys(&ASSISTANT)), ..offer }
 }
 
-/// Every key that works in `s`, as Settings lists them: the window's for the mail, the list and its
-/// tabs (where it works in tabs), the reader's, the calendar's, the window's for how it shows, then
-/// the composer's.
+/// Every key that works in `s`, as Settings lists them and the person has them: the window's for the
+/// mail, the list and its tabs (where it works in tabs), the reader's, the calendar's, the window's
+/// for how it shows, then the composer's.
 pub(crate) fn shortcuts(s: &App) -> Vec<ShortcutGroup> {
-    let listed = |table: &[(Action, Keys)]| -> Vec<Shortcut> {
-        table.iter().map(|&(action, keys)| Shortcut { does: action.title(), keys }).collect()
+    let keymap = &s.keymap;
+    let listed = |table: &[Binding<Action>]| -> Vec<Shortcut> {
+        table.iter().map(|binding| keymap.shortcut(binding, binding.command.title(), binding.command.reads())).collect()
     };
     let mut groups = vec![
-        ShortcutGroup { title: "Mail", shortcuts: [listed(&WINDOW), listed(&SHORTCUTS)].concat() },
+        ShortcutGroup { title: "Mail", shortcuts: listed(&WINDOW) },
         ShortcutGroup { title: "Message List", shortcuts: [listed(&LIST), listed(&PICK)].concat() },
         ShortcutGroup { title: "Go To", shortcuts: listed(&GO) },
     ];
+    let mut view = listed(&VIEW);
     if s.has_tabs() {
         groups.push(ShortcutGroup { title: "Tabs", shortcuts: listed(&TABS) });
+    } else {
+        view.push(keymap.shortcut(&CLOSE, "Close Window", CLOSE.command.reads()));
     }
-    groups.extend(reader::shortcuts());
-    groups.push(calendar::keys::shortcuts());
-    groups.push(ShortcutGroup { title: "View", shortcuts: listed(&VIEW) });
-    groups.push(composer::shortcuts());
+    groups.extend(reader::shortcuts(keymap));
+    groups.push(calendar::keys::shortcuts(keymap));
+    groups.push(ShortcutGroup { title: "View", shortcuts: view });
+    groups.push(composer::shortcuts(keymap));
+    for shortcut in groups.iter_mut().flat_map(|group| &mut group.shortcuts) {
+        shortcut.over = OVER.iter().find(|(name, _)| *name == shortcut.name).map(|&(_, under)| under);
+    }
     groups
 }
 
@@ -544,24 +600,20 @@ fn show(s: &mut App, half: Half) -> bool {
     other
 }
 
-/// The single key `ev` types, the same key on every layout, while single keys act: the person
-/// keeps them on, nothing takes typing, and no modifier but Shift is held.
+/// The single key `ev` types while single keys act: the person keeps them on, and nothing takes
+/// typing.
 fn single_key(s: &App, ev: &KeyEvent, tx: &Tx) -> Option<char> {
-    let Key::Text(typed) = &ev.key else { return None };
-    if !s.choices.single_keys || tx.text_focused() || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
-        return None;
-    }
-    latin::shortcut_char(typed, tx.key_base(), tx.physical_key(), ev.mods.shift)
+    (s.choices.single_keys && !tx.text_focused()).then(|| typed_single(ev, tx)).flatten()
 }
 
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.
-const fn command(key: ChordKey) -> Chord {
-    Chord::new(key).with(ChordMod::Primary)
+const fn command(key: char) -> Chord {
+    Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
 }
 
 /// `key` with ⌃⌘, on a Mac.
 const fn command_control(key: char) -> Chord {
-    command(ChordKey::Char(key)).with(ChordMod::Ctrl)
+    command(key).with(ChordMod::Ctrl)
 }
 
 const fn alt(key: char) -> Chord {

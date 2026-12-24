@@ -4,7 +4,7 @@
 //! [`ReaderHost::apply_to_rows`]; one message's own menu, to [`ReaderHost::apply`] ([`Extent`]).
 
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId};
-use ore_ui::keys::{Keys, Offer, Press, Shortcut, on_mac};
+use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Offer, Reads, Shortcut, on_mac};
 use ore_ui::widgets::{self, Answer, Confirm};
 use ore_ui::{Scheme, format, icons, space};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, icon, row};
@@ -93,20 +93,40 @@ impl Extent {
 /// Gmail's single keys, so habits carry over, and Apple Mail's chords, which work whether or not
 /// single keys are on: ⌃⌘A archives and ⌃⌘I moves to the Inbox on a Mac alone ([`on_mac`]), and
 /// Delete moves to Trash, ⌫ or ⌦.
-const KEYS: [(Command, Keys); 13] = [
-    (Command::Archive, Keys::single('e').or(on_mac(&[command('a').with(ChordMod::Ctrl)]))),
-    (Command::Junk, Keys::single('!').or(&[command('j').with(ChordMod::Shift)])),
-    (Command::Trash, Keys::single('#').or(&[Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)])),
-    (Command::MoveToInbox, Keys::single('i').or(on_mac(&[command('i').with(ChordMod::Ctrl)]))),
-    (Command::MoveTo, Keys::single('v')),
-    (Command::LabelAs, Keys::single('l')),
-    (Command::Snooze, Keys::single('b')),
-    (Command::Mute, Keys::single('m')),
-    (Command::MarkRead(true), Keys::single('I').or(&[command('u').with(ChordMod::Shift)])),
-    (Command::MarkRead(false), Keys::single('U').or(&[command('u').with(ChordMod::Alt)])),
-    (Command::ToggleFlag, Keys::single('s').or(&[command('l').with(ChordMod::Shift)])),
-    (Command::MarkImportant(true), Keys::single('+')),
-    (Command::MarkImportant(false), Keys::single('-')),
+pub(crate) const KEYS: [Binding<Command>; 13] = [
+    Binding::new(
+        "message.archive",
+        Command::Archive,
+        Keys::single('e').or(on_mac(&[command('a').with(ChordMod::Ctrl)])),
+    ),
+    Binding::new("message.junk", Command::Junk, Keys::single('!').or(&[command('j').with(ChordMod::Shift)])),
+    Binding::new(
+        "message.trash",
+        Command::Trash,
+        Keys::single('#').or(&[Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)]),
+    ),
+    Binding::new(
+        "message.move-to-inbox",
+        Command::MoveToInbox,
+        Keys::single('i').or(on_mac(&[command('i').with(ChordMod::Ctrl)])),
+    ),
+    Binding::new("message.move-to", Command::MoveTo, Keys::single('v')),
+    Binding::new("message.label-as", Command::LabelAs, Keys::single('l')),
+    Binding::new("message.snooze", Command::Snooze, Keys::single('b')),
+    Binding::new("message.mute", Command::Mute, Keys::single('m')),
+    Binding::new(
+        "message.mark-read",
+        Command::MarkRead(true),
+        Keys::single('I').or(&[command('u').with(ChordMod::Shift)]),
+    ),
+    Binding::new(
+        "message.mark-unread",
+        Command::MarkRead(false),
+        Keys::single('U').or(&[command('u').with(ChordMod::Alt)]),
+    ),
+    Binding::new("message.flag", Command::ToggleFlag, Keys::single('s').or(&[command('l').with(ChordMod::Shift)])),
+    Binding::new("message.mark-important", Command::MarkImportant(true), Keys::single('+')),
+    Binding::new("message.mark-not-important", Command::MarkImportant(false), Keys::single('-')),
 ];
 
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.
@@ -114,19 +134,19 @@ const fn command(key: char) -> Chord {
     Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
 }
 
-/// The keys that run `command`: none for Delete Forever, which is asked first.
-pub(crate) fn keys(command: Command) -> Keys {
-    KEYS.iter().find(|(c, _)| *c == command).map_or(Keys::chords(&[]), |&(_, keys)| keys)
+/// The line of [`KEYS`] that runs `command`: none for Delete Forever, which is asked first.
+fn binding(command: Command) -> Option<&'static Binding<Command>> {
+    KEYS.iter().find(|binding| binding.command == command)
 }
 
-/// The command `press` runs.
-pub(crate) fn command_for(press: Press<'_>, tx: &Tx) -> Option<Command> {
-    KEYS.iter().find(|(_, keys)| keys.matches(press, tx)).map(|&(command, _)| command)
+/// The key a tooltip or a menu item names for `command`.
+pub(crate) fn hint(command: Command, keyboard: Keyboard<'_>) -> Option<String> {
+    keyboard.hint(binding(command)?)
 }
 
 /// The commands and their keys, as Settings lists them.
-pub(crate) fn shortcuts() -> Vec<Shortcut> {
-    KEYS.iter().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect()
+pub(crate) fn shortcuts(keymap: &Keymap) -> Vec<Shortcut> {
+    KEYS.iter().map(|binding| keymap.shortcut(binding, binding.command.title(), Reads::Mail)).collect()
 }
 
 /// `command` as a menu offers it for `messages`, the chosen ones, in any order, whose rows show
@@ -135,6 +155,7 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
 /// would do anything to them.
 pub(crate) fn offer(
     store: &MailStore,
+    keymap: &Keymap,
     command: Command,
     messages: &[&Message],
     rows: &[Vec<&Message>],
@@ -163,7 +184,8 @@ pub(crate) fn offer(
         Command::DeleteForever => lie().is_some(),
         _ => !messages.is_empty(),
     };
-    Offer { command, title, keys: keys(command), enabled }
+    let keys = binding(command).map_or(Keys::NONE, |binding| keymap.keys(binding));
+    Offer { command, title, keys, enabled }
 }
 
 /// Runs `command` on the chosen messages. False when none is chosen, or the command has nothing
@@ -365,13 +387,13 @@ pub(crate) fn marking(marked: &[Vec<&Message>]) -> [Filing; 2] {
 }
 
 /// The toolbar's button that runs `command`; its tooltip names the key that does too.
-pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, single_keys: bool, k: &Kit) -> El {
+pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, keyboard: Keyboard<'_>, k: &Kit) -> El {
     let mut button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press(
         move |host: &mut H| {
             run(host, command);
         },
     );
-    if let Some(hint) = keys(command).hint(single_keys) {
+    if let Some(hint) = hint(command, keyboard) {
         button = button.shortcut(hint);
     }
     button.build(k).key(format!("reader-{key}"))
@@ -382,7 +404,7 @@ pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, single
 pub(crate) fn menu<H: ReaderHost>(host: &H, filing: Filing, label: &str, open: bool, k: &Kit) -> Menu {
     Menu::new(format!("reader-{}", filing.0))
         .label(label)
-        .trigger(button::<H>(filing, host.single_keys(), k))
+        .trigger(button::<H>(filing, host.keyboard(), k))
         .open(open)
         .on_close(dismiss::<H>)
 }

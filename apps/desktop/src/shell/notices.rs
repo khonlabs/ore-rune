@@ -77,7 +77,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
             .on_press(move |s: &mut App, tx: &mut Tx| s.undo_change(change, tx.clock()));
         // ⌘Z takes back the newest change: the key is this button's only while it reports that.
         if s.history.latest() == Some(change)
-            && let Some(hint) = keys::UNDO.hint(s.choices.single_keys)
+            && let Some(hint) = s.keyboard().hint(&keys::UNDO)
         {
             undo = undo.shortcut(hint).show_shortcut();
         }

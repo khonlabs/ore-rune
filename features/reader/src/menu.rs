@@ -28,6 +28,7 @@
 use ore_ai::Offer;
 use ore_core::document::{ColorScheme, ImageSource, Window, fresh, plain};
 use ore_core::{Message, MessageId};
+use ore_ui::keys::Keyboard;
 use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem};
@@ -214,10 +215,10 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     if open.on == Opened::Rows && one_conversation && host.has_tabs() {
         menu = menu.item(open_in_tab::<H>(messages[0].id)).separator();
     }
-    let single_keys = host.single_keys();
+    let keyboard = host.keyboard();
     let extent = open.on.extent();
     for &filing in triage::filing(triage::discarded(store, messages)) {
-        menu = menu.item(item::<H>(filing, &ids, extent, single_keys));
+        menu = menu.item(item::<H>(filing, &ids, extent, keyboard));
     }
     let marked = extent.marked(host, messages);
     let targets = store.move_targets(messages, &marked, format::now());
@@ -245,14 +246,14 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         menu = menu.item(submenu::<H>(snooze, Submenu::Snooze, entries.collect(), open.submenu));
     }
     if let Some(mute) = triage::muting(store, messages) {
-        menu = menu.item(item::<H>(mute, &ids, extent, single_keys));
+        menu = menu.item(item::<H>(mute, &ids, extent, keyboard));
     }
     menu = menu.separator();
     for filing in triage::marking(&marked) {
-        menu = menu.item(item::<H>(filing, &ids, extent, single_keys));
+        menu = menu.item(item::<H>(filing, &ids, extent, keyboard));
     }
     if let Some(importance) = triage::importance(store, &marked.concat()) {
-        menu = menu.item(item::<H>(importance, &ids, extent, single_keys));
+        menu = menu.item(item::<H>(importance, &ids, extent, keyboard));
     }
     if host.assistant().offer() != Offer::Off {
         menu = menu.separator().item(add_to_assistant::<H>(&ids));
@@ -366,7 +367,7 @@ pub(crate) fn item<H: ReaderHost>(
     (key, glyph, label, command): Filing,
     messages: &[MessageId],
     extent: Extent,
-    single_keys: bool,
+    keyboard: Keyboard<'_>,
 ) -> MenuItem {
     let messages = messages.to_vec();
     let item = MenuItem::new(label)
@@ -377,7 +378,7 @@ pub(crate) fn item<H: ReaderHost>(
             triage::dismiss(host);
             triage::run_within(host, extent, command, &messages);
         });
-    match triage::keys(command).hint(single_keys) {
+    match triage::hint(command, keyboard) {
         Some(hint) => item.shortcut(hint),
         None => item,
     }

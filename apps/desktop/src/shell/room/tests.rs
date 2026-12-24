@@ -234,7 +234,7 @@ fn the_assistants_key_opens_and_closes_it_and_is_the_composers_while_a_message_i
     settle(&mut rt, &woken);
     assert!(!rt.state.shows_pane(Shows::Chat));
     let shown = keys::offer(&rt.state, Action::Assistant);
-    assert_eq!((shown.title, shown.keys), ("Show Assistant", keys::ASSISTANT));
+    assert_eq!((shown.title, shown.keys), ("Show Assistant", keys::ASSISTANT.keys));
     press(&mut rt, Key::Command('j'), command());
     settle(&mut rt, &woken);
     assert!(rt.state.shows_pane(Shows::Chat));

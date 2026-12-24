@@ -267,8 +267,9 @@ whether pictures on the web load without asking (never in Junk: they tell sender
 message), which new mail Ore notifies you of (none; what comes to Primary, as Gmail does, which is all of it while no
 inbox tabs are on; or all of it), how long a message you send can be taken back and, on a Mac or Windows, whether
 Ore's icon in the Dock or on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns
-the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Each choice holds at
-once and from one launch to the next.
+the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Click one there, then
+press the keys you want for it: if they do something else, Ore says what and asks before it moves them, and Restore puts
+back the ones Ore came with, for one shortcut or for all. Each choice holds at once and from one launch to the next.
 
 On a Mac, on Windows and in Linux's AppImage, General ends with Updates: which Ore this is, and whether a newer one
 is out. Ore looks a little after it opens and every hour, downloads a newer Ore on its own (the row shows how far the
@@ -287,6 +288,8 @@ computer (drafts, messages not yet sent), then deletes the account's mail from t
 the server. Its composers close, and what showed its mail moves on.
 
 ## Keys
+
+These are the keys Ore comes with; change any of them in Settings › Shortcuts.
 
 | Key | Action |
 | --- | --- |

@@ -17,19 +17,38 @@
 
 use ore_core::chat::ConversationView;
 use ore_core::{Message, MessageId, same_email};
-use ore_ui::keys::{Keys, Shortcut, on_mac};
+use ore_ui::keys::{Binding, Keymap, Keys, Reads, Shortcut, on_mac};
 use ore_ui::{Scheme, display, face, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, col, el, icon, row, text};
 
-use crate::{Fold, ReaderHost, WrittenIn, card, chat, summary};
+use crate::{Act, Fold, ReaderHost, WrittenIn, card, chat, summary};
 
 /// The keys that open up every message of the conversation, and close them: Gmail's single keys,
 /// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
-pub(crate) const EXPAND_ALL: Keys = Keys::single(';').or(on_mac(&[command_option(ChordKey::Right)]));
-pub(crate) const COLLAPSE_ALL: Keys = Keys::single(':').or(on_mac(&[command_option(ChordKey::Left)]));
+pub(crate) const EXPAND_ALL: Binding<Act> = Binding::new(
+    "conversation.expand-all",
+    Act::ExpandAll,
+    Keys::single(';').or(on_mac(&[command_option(ChordKey::Right)])),
+);
+pub(crate) const COLLAPSE_ALL: Binding<Act> = Binding::new(
+    "conversation.collapse-all",
+    Act::CollapseAll,
+    Keys::single(':').or(on_mac(&[command_option(ChordKey::Left)])),
+);
+
+/// Summing the conversation up and translating it: no keys until the person gives them some.
+pub(crate) const SUMMARIZE: Binding<Act> = Binding::new("conversation.summarize", Act::Summarize, Keys::NONE);
+pub(crate) const TRANSLATE: Binding<Act> = Binding::new("conversation.translate", Act::Translate, Keys::NONE);
 
 /// The keys that print the whole conversation: ⌘P, as every app's Print.
-pub(crate) const PRINT: Keys = Keys::chords(&[Chord::new(ChordKey::Char('p')).with(ChordMod::Primary)]);
+pub(crate) const PRINT: Binding<Act> = Binding::new(
+    "conversation.print",
+    Act::Print,
+    Keys::chords(&[Chord::new(ChordKey::Char('p')).with(ChordMod::Primary)]),
+);
+
+/// What the keys do with the conversation whole, in the order Settings lists them.
+pub(crate) const KEYS: [Binding<Act>; 5] = [EXPAND_ALL, COLLAPSE_ALL, SUMMARIZE, TRANSLATE, PRINT];
 
 /// ⌥⌘ and `key` on a Mac, Ctrl+Alt and `key` elsewhere.
 const fn command_option(key: ChordKey) -> Chord {
@@ -38,21 +57,14 @@ const fn command_option(key: ChordKey) -> Chord {
 
 /// Opening up every message of the conversation (`opened`), or closing them, as a button, a menu
 /// and a list of shortcuts name it, and its keys.
-pub(crate) const fn fold_all(opened: bool) -> (&'static str, Keys) {
+pub(crate) const fn fold_all(opened: bool) -> (&'static str, Binding<Act>) {
     if opened { ("Expand All", EXPAND_ALL) } else { ("Collapse All", COLLAPSE_ALL) }
 }
 
-/// Opening up and closing the conversation, and printing it, and their keys, as Settings lists
-/// them.
-pub(crate) fn shortcuts() -> Vec<Shortcut> {
-    let mut shortcuts: Vec<Shortcut> = [true, false]
-        .map(|opened| {
-            let (does, keys) = fold_all(opened);
-            Shortcut { does, keys }
-        })
-        .to_vec();
-    shortcuts.push(Shortcut { does: "Print All", keys: PRINT });
-    shortcuts
+/// What the keys do with the conversation whole, and the keys, as Settings lists them.
+pub(crate) fn shortcuts(keymap: &Keymap) -> Vec<Shortcut> {
+    let does = ["Expand All", "Collapse All", "Summarize Conversation", "Translate Conversation", "Print All"];
+    KEYS.iter().zip(does).map(|(binding, does)| keymap.shortcut(binding, does, Reads::Mail)).collect()
 }
 
 /// The messages the reader shows of the conversation of `open`, oldest first

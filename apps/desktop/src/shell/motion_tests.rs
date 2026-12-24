@@ -37,6 +37,12 @@ const ALLOW: &[AllowRow] = &[
         "composer-1-answer-forward",
         "the menu of ways to answer fades as it closes, floating over the forward that comes up under it",
     ),
+    AllowRow::new(
+        "pop-out",
+        "-keys/",
+        "settings-shortcuts",
+        "the field for a shortcut's new keys and the keys it has take each other's place at once",
+    ),
     // A tab made anew comes to rest under the pointer that asked for it, and then shows that it is
     // there, as any tab does: a name drawn shorter, and the close button beside it.
     AllowRow::new("never-settles", "/close", "browsing: new-tab", "the tab under the pointer can be closed").max(1),
@@ -469,6 +475,7 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         ("browsing: sidebar".into(), Box::new(sidebar_put_away_and_back)),
         ("new-tab: turn tabs off".into(), Box::new(tabs_turned_off)),
         ("settings: panes joined and apart".into(), Box::new(panes_joined_and_apart)),
+        played("settings-shortcuts", &["settings-shortcut-window.undo", "settings-shortcut-recorder-cancel"]),
         ("reading: read down".into(), Box::new(read_down)),
         played("reading", &["reader-reply"]),
         played("reading", &["reader-reply", "composer-1-pop-out"]),

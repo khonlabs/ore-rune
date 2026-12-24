@@ -46,8 +46,7 @@ pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut 
         .on_press(|host: &mut H| {
             quick_event::open(host);
         });
-    // A chord alone: the hint is the same whether single keys are on or not.
-    if let Some(hint) = QUICK_EVENT.hint(false) {
+    if let Some(hint) = host.keyboard().hint(&QUICK_EVENT) {
         button = button.shortcut(hint);
     }
     quick_event::popover(host, button.build(&scheme.kit).key(NEW_EVENT_BUTTON), scheme, layer)
@@ -67,8 +66,7 @@ pub fn refresh_button<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .on_press(|host: &mut H| {
             host.refresh_services();
         });
-    // A chord alone: the hint is the same whether single keys are on or not.
-    if let Some(hint) = REFRESH.hint(false) {
+    if let Some(hint) = host.keyboard().hint(&REFRESH) {
         button = button.shortcut(hint);
     }
     button.build(k).key(REFRESH_BUTTON)

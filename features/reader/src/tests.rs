@@ -23,6 +23,8 @@ pub(crate) struct Host {
     pub(crate) selection: Selection,
     pub(crate) remote_content: RemoteContent,
     pub(crate) single_keys: bool,
+    /// The keys the person changed.
+    pub(crate) keymap: Keymap,
     /// Whether the list's rows are conversations.
     pub(crate) conversations: bool,
     /// The tabs over an inbox's rows.
@@ -127,8 +129,8 @@ impl ReaderHost for Host {
         self.remote_content
     }
 
-    fn single_keys(&self) -> bool {
-        self.single_keys
+    fn keyboard(&self) -> Keyboard<'_> {
+        Keyboard { keymap: &self.keymap, single_keys: self.single_keys }
     }
 
     fn conversations(&self) -> bool {
@@ -431,6 +433,7 @@ pub(crate) fn reading_sized(
         selection: Selection::One(open),
         remote_content: RemoteContent::Ask,
         single_keys: true,
+        keymap: Keymap::default(),
         conversations: false,
         tabs: ore_core::Tabs::DEFAULT,
         text_scale: TextScale::ACTUAL,

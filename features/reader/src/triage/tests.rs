@@ -22,6 +22,11 @@ fn mailboxes(rt: &Runtime<Host>, message: MessageId) -> Vec<MailboxId> {
     rt.state.store.message(message).map(|m| m.mailboxes.clone()).unwrap_or_default()
 }
 
+/// The keys `command` comes with.
+fn keys(command: Command) -> Keys {
+    binding(command).map_or(Keys::NONE, |binding| binding.keys)
+}
+
 fn discarded(store: &MailStore, message: MessageId) -> Option<Discarded> {
     store.discarded(store.message(message).unwrap())
 }
@@ -79,7 +84,7 @@ fn a_command_reads_for_the_chosen_messages_as_the_toolbar_names_it() {
     let offered = |rt: &Runtime<Host>, command| {
         let store = &rt.state.store;
         let chosen: Vec<&Message> = rt.state.selection.messages().filter_map(|id| store.message(id)).collect();
-        let offer = offer(store, command, &chosen, &whole_rows(&rt.state, &chosen));
+        let offer = offer(store, &rt.state.keymap, command, &chosen, &whole_rows(&rt.state, &chosen));
         (offer.title, offer.enabled)
     };
     assert_eq!(offered(&rt, Command::Junk), ("Move to Junk", true));
@@ -124,9 +129,9 @@ fn typed_keys_run_their_command_and_both_delete_keys_move_to_trash() {
 
 #[test]
 fn settings_lists_every_command_with_a_key_once() {
-    let listed = shortcuts();
+    let listed = shortcuts(&Keymap::default());
     assert_eq!(listed.len(), KEYS.len());
-    assert_eq!(listed[0], Shortcut { does: "Archive", keys: keys(Command::Archive) });
+    assert_eq!((listed[0].does, listed[0].keys), ("Archive", keys(Command::Archive)));
     assert_eq!(listed[0].keys.single, Some('e'));
     assert!(listed.iter().all(|shortcut| shortcut.does != Command::DeleteForever.title()));
 }

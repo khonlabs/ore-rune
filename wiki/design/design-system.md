@@ -113,5 +113,4 @@ sources:
   `working_glyph` สำหรับ glyph ในปุ่มของตัวเอง, สิ่งที่คนรออยู่ตรงนั้นใช้ `WORK_SHOWS_AFTER` (0.5 s) — loader `enter_delay` และ glyph ออกด้วย
   `child_exit_motion` ที่หน่วงเท่ากัน; งานที่จบเร็วกว่านั้นไม่มีอะไรกระพริบ เพราะ glyph ที่กลับมาระหว่างออกกลับทันที และ loader
   ที่ยังรอหายไปโดยไม่มีใครเห็น)
-- **keys** — `ore_ui::keys`: `Keys` (คีย์เดี่ยว + chord ของ action หนึ่ง), `Press` (คีย์ที่กด + ตัวที่พิมพ์เมื่อคีย์เดี่ยวใช้ได้),
-  `Shortcut`/`ShortcutGroup` (สิ่งที่ Settings แสดง) — ไม่รู้เรื่องเมล ชื่อ action มาจาก feature
+- **keys** — `ore_ui::keys`: ตารางคีย์ของ feature และคีย์ที่ผู้ใช้ตั้งทับ ([คีย์ลัด](../app/shortcuts.md)) — ไม่รู้เรื่องเมล ชื่อ action มาจาก feature
