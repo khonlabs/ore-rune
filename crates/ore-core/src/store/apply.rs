@@ -3,10 +3,12 @@
 //! for one message changes none. A synced message's server is asked to make the same change once
 //! the hold is over ([`request`](crate::request)).
 
+use foldhash::{HashSet, HashSetExt};
 use jiff::Timestamp;
 
 use super::sorting::Resort;
 use crate::change::Change as Reversal;
+use crate::ids::each_once;
 use crate::{
     Account, Action, Flags, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Organization,
     Placement, StoreError,
@@ -55,15 +57,11 @@ impl Undo {
 
     /// The messages the intent changed, each once: those it named of the senders it sorted too.
     pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
-        let mut messages: Vec<MessageId> = Vec::new();
-        let changed = self.changes.iter().map(|c| c.message);
-        let placed = changed.chain(self.snoozes.iter().map(|s| s.message)).chain(self.mutes.iter().map(|m| m.message));
-        for id in placed.chain(self.sorts.iter().flat_map(|sort| sort.messages.iter().copied())) {
-            if !messages.contains(&id) {
-                messages.push(id);
-            }
-        }
-        messages.into_iter()
+        let placed = self.changes.iter().map(|change| change.message);
+        let snoozed = self.snoozes.iter().map(|snooze| snooze.message);
+        let muted = self.mutes.iter().map(|mute| mute.message);
+        let sorted = self.sorts.iter().flat_map(|sort| sort.messages.iter().copied());
+        each_once(placed.chain(snoozed).chain(muted).chain(sorted))
     }
 
     /// Takes in `more`, what takes back the same change where it went on mail that came later
@@ -122,12 +120,12 @@ impl MailStore {
     /// Where each message `intent` names goes at `now`, those it leaves as they are left out.
     fn changes(&self, intent: &MailIntent, now: Timestamp) -> Result<Vec<Change>, StoreError> {
         let mut changes: Vec<Change> = Vec::new();
-        for &id in &intent.messages {
+        for id in each_once(intent.messages.iter().copied()) {
             let message = self.message(id).ok_or(StoreError::UnknownMessage(id))?;
             let account = self.account(message.account).ok_or(StoreError::UnknownAccount(message.account))?;
             let before = Placement::of(message);
             let after = self.placement_after(&intent.action, message, account, now)?;
-            if after != before && !changes.iter().any(|c| c.message == id) {
+            if after != before {
                 changes.push(Change { message: id, before, after });
             }
         }
@@ -148,12 +146,12 @@ impl MailStore {
             _ => return Vec::new(),
         };
         let mut snoozes: Vec<Resnooze> = Vec::new();
-        for &message in messages {
+        for message in each_once(messages.iter().copied()) {
             if after.is_some() && self.message(message).is_some_and(|m| self.is_own_outside_inbox(m, now)) {
                 continue;
             }
             let before = self.snoozed_until(message);
-            if before != after && !snoozes.iter().any(|s| s.message == message) {
+            if before != after {
                 snoozes.push(Resnooze { message, before, after });
             }
         }
@@ -163,27 +161,22 @@ impl MailStore {
     /// What `action` does to the muting of `messages`: Mute mutes each of them; unmuting ends the
     /// muting of every message of their conversations, which are muted while any message is.
     fn remutes(&self, action: &Action, messages: &[MessageId]) -> Vec<Remute> {
-        let mut mutes: Vec<Remute> = Vec::new();
         match action {
-            Action::Mute(true) => {
-                for &message in messages {
-                    if !self.mutes.contains(&message) && !mutes.iter().any(|m| m.message == message) {
-                        mutes.push(Remute { message, muted: true, before: self.is_muted(message) });
-                    }
-                }
-            }
+            Action::Mute(true) => each_once(messages.iter().copied())
+                .filter(|message| !self.mutes.contains(message))
+                .map(|message| Remute { message, muted: true, before: self.is_muted(message) })
+                .collect(),
             Action::Mute(false) => {
-                for message in messages.iter().filter_map(|id| self.message(*id)) {
-                    for &member in self.threads.members(message.thread).iter().chain([&message.id]) {
-                        if self.mutes.contains(&member) && !mutes.iter().any(|m| m.message == member) {
-                            mutes.push(Remute { message: member, muted: false, before: true });
-                        }
-                    }
-                }
+                let named = messages.iter().filter_map(|id| self.message(*id));
+                let members =
+                    named.flat_map(|named| self.threads.members(named.thread).iter().copied().chain([named.id]));
+                each_once(members)
+                    .filter(|member| self.mutes.contains(member))
+                    .map(|message| Remute { message, muted: false, before: true })
+                    .collect()
             }
-            _ => {}
+            _ => Vec::new(),
         }
-        mutes
     }
 
     /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
@@ -192,7 +185,7 @@ impl MailStore {
     /// since is left out, and a message whose folder is gone stays where it is. Taken back before its
     /// server was asked, a change never reaches it; after, the server is asked to change it back.
     pub fn undo(&mut self, undo: &Undo, now: Timestamp) {
-        let mut stays = Vec::new();
+        let mut stays = HashSet::new();
         for change in &undo.changes {
             let id = self.goes_on_as(change.message);
             let Some(message) = self.message(id) else { continue };
@@ -202,7 +195,7 @@ impl MailStore {
             let refiles = back.refile.is_some();
             let back = back.within(|mailbox| as_left && self.check_filing(account.id, &[*mailbox]).is_ok());
             if refiles && back.as_ref().is_none_or(|back| back.refile.is_none()) {
-                stays.push(id);
+                stays.insert(id);
             }
             let stands = Placement::of(message);
             if let Some(placement) = back.map(|back| back.applied_to(&stands)).filter(|placement| *placement != stands)

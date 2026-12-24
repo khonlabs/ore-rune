@@ -18,6 +18,7 @@ use jiff::Timestamp;
 
 use super::copies::Copies;
 use super::index::order_key;
+use crate::ids::each_once;
 use crate::{Account, Action, MailStore, MailboxId, Message, MessageId, ThreadId};
 
 /// What a list shows, as rows: one a message, or one a conversation, each row standing for the
@@ -107,15 +108,11 @@ impl Gathering {
     /// rows, or one opened from it, as one cited) for every message the list shows of it, oldest
     /// first; any other, for itself.
     pub fn stood_for(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
-        let mut seen = HashSet::new();
-        chosen
-            .into_iter()
-            .flat_map(|id| match self.place_of(store, id) {
-                Some(row) => self.members_of(row).to_vec(),
-                None => vec![id],
-            })
-            .filter(|id| seen.insert(*id))
-            .collect()
+        each_once(chosen.into_iter().flat_map(|id| match self.place_of(store, id) {
+            Some(row) => self.members_of(row).to_vec(),
+            None => vec![id],
+        }))
+        .collect()
     }
 
     /// The message that says which of its conversation `id` goes with ([`MailStore::conversation_at`]):
