@@ -52,7 +52,7 @@ impl Pass {
         let held: HashSet<u32> = known
             .iter()
             .filter_map(Name::of)
-            .filter(|name| name.mailbox == mailbox && name.validity == validity)
+            .filter(|name| name.is_in(&mailbox, validity))
             .map(|name| name.uid)
             .collect();
         let (cursor, present) = match read {
@@ -73,7 +73,7 @@ impl Pass {
 
     /// Whether `name` is of a message of the mailbox, as it is numbered now.
     pub fn numbers(&self, name: &Name) -> bool {
-        name.mailbox == self.mailbox && name.validity == self.selected.uid_validity
+        name.is_in(&self.mailbox, self.selected.uid_validity)
     }
 
     /// The name of message `uid` of the mailbox.
@@ -212,11 +212,17 @@ const PASSED_OVER: u32 = 11;
 
 impl Settled {
     /// Whether `mailbox`, `selected` now, is to be passed over: nothing is left to read of it past
-    /// `cursor`.
-    pub fn passes_over(&mut self, mailbox: &RemoteMailboxId, selected: &Selected, cursor: Option<&SyncCursor>) -> bool {
+    /// where `state` has it read to, and all Ore holds of it goes by a name of its own there. One
+    /// Ore moved there without hearing its new name may be there under that, or not at all, as one
+    /// deleted elsewhere before it could be moved: only reading the mailbox tells.
+    pub fn passes_over(&mut self, mailbox: &RemoteMailboxId, selected: &Selected, state: &SyncState) -> bool {
         let Some(left) = self.0.get_mut(mailbox) else { return false };
         left.passed_over += 1;
-        left.selected == *selected && Some(&left.cursor) == cursor && left.passed_over <= PASSED_OVER
+        let is_named = |known| Name::of(known).is_some_and(|name| name.is_in(mailbox, selected.uid_validity));
+        left.selected == *selected
+            && Some(&left.cursor) == state.progress.cursor.as_ref()
+            && left.passed_over <= PASSED_OVER
+            && state.known.iter().all(is_named)
     }
 
     /// `pass` left nothing to read.

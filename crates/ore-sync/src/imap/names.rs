@@ -37,6 +37,11 @@ impl Name {
         RemoteRef::new(format!("{}:{}:{}", self.mailbox, self.validity, self.uid))
     }
 
+    /// Whether it is of a message in `mailbox`, as that is numbered under `validity`.
+    pub fn is_in(&self, mailbox: &RemoteMailboxId, validity: u32) -> bool {
+        self.mailbox == *mailbox && self.validity == validity
+    }
+
     /// The UIDs of those of `names`, names of one mailbox, that hold while it is under `validity`.
     pub fn uids(names: &[Self], validity: u32) -> Vec<u32> {
         names.iter().filter(|name| name.validity == validity).map(|name| name.uid).collect()

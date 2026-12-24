@@ -56,7 +56,7 @@ pub(super) fn sync<D: Dial>(
     // takes it and its mail away.
     let Some(selected) = link.open(mailbox, Choose::Afresh)? else { return Ok(changes) };
     let before = state.progress.cursor.as_ref();
-    if settled.passes_over(mailbox, &selected, before) {
+    if settled.passes_over(mailbox, &selected, state) {
         return Ok(ChangeSet { cursor: before.cloned(), ..changes });
     }
     let validity = selected.uid_validity;
