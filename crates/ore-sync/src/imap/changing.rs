@@ -2,7 +2,7 @@
 //! (which gives them new names there) or deleted for good, drafts filed in Drafts, and the copy of
 //! each message sent filed in Sent.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Timestamp, Work};
 use ore_imap::{Appended, Fetch, SearchKey, Selected, Store, UidSet};
@@ -11,7 +11,7 @@ use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
 
 use super::link::{Choose, Dial, Link};
-use super::names::Name;
+use super::names::{Name, by_mailbox};
 use super::outline;
 use super::reading::{header_block, matching};
 
@@ -29,13 +29,9 @@ pub(super) fn perform<D: Dial>(
         Work::Change(change) => target(change)?,
         Work::DeleteForever | Work::LetGo(_) => None,
     };
-    let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
-    for name in call.references.iter().filter_map(Name::of) {
-        by_mailbox.entry(name.mailbox.clone()).or_default().push(name);
-    }
     let mut copies = Copies::of(retried);
     let mut renamed = Vec::new();
-    for (mailbox, names) in by_mailbox {
+    for (mailbox, names) in by_mailbox(&call.references).0 {
         let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else { continue };
         let validity = selected.uid_validity;
         let set = UidSet::of(Name::uids(&names, validity));

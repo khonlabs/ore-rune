@@ -12,13 +12,13 @@
 //! its labels, which file it in the account's mailboxes, and the conversation Gmail puts it in
 //! (X-GM-THRID).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use ore_core::{ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState};
 use ore_imap::Fetch;
 
 use super::super::link::{Choose, Dial, Link};
-use super::super::names::{Cursor, Name};
+use super::super::names::{Cursor, Name, by_mailbox};
 use super::super::outline;
 use super::super::pass::Pass;
 use super::super::reading::{BATCH, gone, list_with, older_batch};
@@ -151,14 +151,8 @@ pub(super) fn refetch<D: Dial>(
     places: &mut Places,
     references: &[RemoteRef],
 ) -> Result<ChangeSet, ServerError> {
-    let mut changes = ChangeSet::new(SyncScope::Account);
-    let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
-    for reference in references {
-        match Name::of(reference) {
-            Some(name) => by_mailbox.entry(name.mailbox.clone()).or_default().push(name),
-            None => changes.vanished.push(reference.clone()),
-        }
-    }
+    let (by_mailbox, nameless) = by_mailbox(references);
+    let mut changes = ChangeSet { vanished: nameless, ..ChangeSet::new(SyncScope::Account) };
     for (mailbox, names) in by_mailbox {
         if let Some(folder) = places.folder(&mailbox)
             && let Some(selected) = link.open(&mailbox, Choose::Afresh)?

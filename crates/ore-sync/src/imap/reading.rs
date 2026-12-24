@@ -27,7 +27,7 @@ use ore_mime::message::HeaderSummary;
 use ore_mime::transfer::TransferEncoding;
 
 use super::link::{Choose, Dial, Link};
-use super::names::{Cursor, Name};
+use super::names::{Cursor, Name, by_mailbox};
 use super::outline;
 use super::pass::{Pass, Settled};
 
@@ -188,14 +188,7 @@ pub(super) fn matching<D: Dial>(
 /// names nothing on the server. A mailbox it lists and won't have chosen refuses it all, as a message
 /// it has and won't say what it is does: whether it holds them can't be told.
 pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
-    let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
-    let mut unnamed = ChangeSet::new(SyncScope::Account);
-    for reference in references {
-        match Name::of(reference) {
-            Some(name) => by_mailbox.entry(name.mailbox.clone()).or_default().push(name),
-            None => unnamed.vanished.push(reference.clone()),
-        }
-    }
+    let (by_mailbox, nameless) = by_mailbox(references);
     let mut sets = Vec::new();
     for (mailbox, names) in by_mailbox {
         let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
@@ -208,8 +201,8 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
         }
         sets.push(changes);
     }
-    if !unnamed.vanished.is_empty() {
-        sets.push(unnamed);
+    if !nameless.is_empty() {
+        sets.push(ChangeSet { vanished: nameless, ..ChangeSet::new(SyncScope::Account) });
     }
     Ok(sets)
 }

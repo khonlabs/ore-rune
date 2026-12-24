@@ -1,6 +1,8 @@
 //! What an IMAP session writes into the store's opaque names: a message's name on the server, and
 //! how far a mailbox has been read. Both are read back only by this session.
 
+use std::collections::BTreeMap;
+
 use ore_core::{RemoteMailboxId, RemoteRef, SyncCursor};
 
 /// The most UIDs a cursor holds as still to be listed: more than any mailbox gets between syncs,
@@ -39,6 +41,20 @@ impl Name {
     pub fn uids(names: &[Self], validity: u32) -> Vec<u32> {
         names.iter().filter(|name| name.validity == validity).map(|name| name.uid).collect()
     }
+}
+
+/// The names `references` write, by the mailbox each is in, and those of `references` this session
+/// never wrote, which name nothing on the server.
+pub(super) fn by_mailbox(references: &[RemoteRef]) -> (BTreeMap<RemoteMailboxId, Vec<Name>>, Vec<RemoteRef>) {
+    let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
+    let mut nameless = Vec::new();
+    for reference in references {
+        match Name::of(reference) {
+            Some(name) => by_mailbox.entry(name.mailbox.clone()).or_default().push(name),
+            None => nameless.push(reference.clone()),
+        }
+    }
+    (by_mailbox, nameless)
 }
 
 /// How far a mailbox has been read: the UIDVALIDITY it was read under, the UID new mail is looked
